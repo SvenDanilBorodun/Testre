@@ -191,7 +191,9 @@ class ScanArmsTypeAwareTest(unittest.TestCase):
             _show_arm_repair=lambda *a, **k: None,
             running=False,
         )
-        method(owner)
+        # The press after docker answered „no stack“; the probe on a worker is
+        # test_gui_arm_falls_warning.DockerIsAskedOnAWorker.
+        method(owner, arm_up=False)
         self._logs = logs
         self._leader_status = leader_status
         self._follower_status = follower_status

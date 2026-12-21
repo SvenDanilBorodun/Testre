@@ -774,11 +774,15 @@ class EveryOtherWayToTakeTheTorqueOffGoesThroughTheCheck(unittest.TestCase):
         self.assertEqual(set(_self_attribute_owners(self.tree, "_on_close")), {"_on_close_after_tower_check"})
 
     def test_every_scan_entry_runs_the_check(self):
-        """the two scan buttons, „Erneut scannen" and the re-scan after „Arme freigeben"."""
+        """the two scan buttons, „Erneut scannen" and the re-scan after „Arme freigeben". The one other
+        caller is the stack probe, which ``_scan_arms`` itself starts and which hands docker's answer back
+        to it (FVM-6): no entry of its own."""
         entries = _wired_scan_handlers(self.tree)
         self.assertEqual(len(entries), 4, entries)
         self.assertEqual(set(entries), {"self._scan_arms_after_tower_check"}, entries)
-        self.assertEqual(set(_self_attribute_owners(self.tree, "_scan_arms")), {"_scan_arms_after_tower_check"})
+        self.assertEqual(set(_self_attribute_owners(self.tree, "_scan_arms")),
+                         {"_scan_arms_after_tower_check", "_scan_arms_after_stack_probe"})
+        self.assertEqual(set(_self_attribute_owners(self.tree, "_scan_arms_after_stack_probe")), {"_scan_arms"})
 
 
 class _CloseScanRig:

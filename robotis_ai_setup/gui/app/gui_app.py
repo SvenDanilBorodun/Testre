@@ -3040,7 +3040,7 @@ class EduBoticsApp:
 
     # ── Arm Scanning ─────────────────────────────────────────────────
 
-    def _confirm_arm_scan_closes_window(self, fall_warned=False) -> bool:
+    def _confirm_arm_scan_closes_window(self, fall_warned=False, arm_up=False) -> bool:
         """Ask before „Arme scannen" ends a session that is still running.
 
         Returns True when the scan may proceed — including, silently, in the
@@ -3049,7 +3049,8 @@ class EduBoticsApp:
         ONLY ASKS WHEN THERE IS SOMETHING TO LOSE, and says what. A running
         environment with the arm (not cloud-only; ``self.running``, or — as
         `_on_close` asks, since the flag reads False over a stack a failed
-        start left up — `docker_manager.any_container_running`): the scan
+        start left up — ``arm_up``, `docker_manager.any_container_running`'s
+        answer, which `_scan_arms` asks on a worker): the scan
         stops it, which takes the arm's torque off, and the arm falls
         (``tower_stop_dialog.SCAN_FALLS_DE``, the Pi's sentence; owner REL-Q1,
         warning only, on every robot type). On the V1 under the tower the
@@ -3083,7 +3084,8 @@ class EduBoticsApp:
         enabled, so nothing else would stop a SECOND dialog stacking on this
         one and, on two confirms, two workers racing each other onto the same
         /dev/serial ports. `_scan_confirm_open` is that guard, read by
-        `_scan_arms` next to `_scanning`. The `finally` clears it so a DECLINE
+        `_scan_arms` next to `_scanning`, and `_scan_arms` holds it while its
+        worker asks docker too. The `finally` clears it so a DECLINE
         leaves every flag exactly as it found them — nothing to strand the
         button in a disabled or permanently-guarded state.
 
@@ -3094,7 +3096,7 @@ class EduBoticsApp:
         to synchronise.
         """
         arm = (not fall_warned and not self.cloud_only.get()
-               and (self.running or docker_manager.any_container_running()))
+               and (self.running or arm_up))
         window = webview_window.has_live_window()
         if not (arm or window):
             return True
@@ -3164,9 +3166,10 @@ class EduBoticsApp:
             return self._setup_unfinished_de()
         return None
 
-    def _scan_arms(self, fall_warned=False):
+    def _scan_arms(self, fall_warned=False, arm_up=None):
         """Nach Roboterarmen scannen — läuft im Hintergrund. ``fall_warned``: the
-        tower dialog before it already said that the arm falls."""
+        tower dialog before it already said that the arm falls. ``arm_up``:
+        docker's answer whether a project container runs, None until asked."""
         if self._scanning or self._scan_confirm_open:
             return
         # A SEPARATE statement from the re-entrancy guard above on purpose: that
@@ -3177,11 +3180,16 @@ class EduBoticsApp:
             self._log(blocked)
             self._set_status(blocked)
             return
+        # Docker is asked on a worker, never here on the Tk thread
+        # (`_scan_arms_after_stack_probe`), and only when nothing else decides.
+        if arm_up is None and not (fall_warned or self.running or self.cloud_only.get()):
+            self._scan_arms_after_stack_probe(fall_warned)
+            return
         # BEFORE any state changes: a declined scan must leave the GUI exactly
         # as it found it — button live, `_scanning` false, no status, no log,
         # no teardown. Everything below this line is the scan the student
         # confirmed (or never needed to confirm).
-        if not self._confirm_arm_scan_closes_window(fall_warned):
+        if not self._confirm_arm_scan_closes_window(fall_warned, arm_up):
             return
         self._scanning = True
         self.btn_scan_leader.config(state=tk.DISABLED)
@@ -3415,6 +3423,34 @@ class EduBoticsApp:
                     0, lambda: self.btn_scan_arm.config(state=tk.NORMAL))
 
         threading.Thread(target=_do_scan_guarded, daemon=True).start()
+
+    def _scan_arms_after_stack_probe(self, fall_warned):
+        """Ask docker on a worker whether a project container runs, then scan with the answer.
+
+        ``self.running`` reads False over a stack a failed start left up, so
+        the scan question asks docker as `_on_close` does. But one
+        `wsl … docker ps` is a WSL round trip, and up to 10 s against a wedged
+        dockerd: on the Tk thread that froze the window before every scan the
+        flag does not decide. The worker asks under `_scan_confirm_open` (a
+        press meanwhile is ignored, as while the question is up) and hands the
+        answer to the Tk thread through `root.after`, where `_scan_arms` runs
+        again with it: the shape of `_ask_tower_fall_first._check`. A probe
+        that raises is no answer: it asks, as the tower check does.
+        """
+        self._scan_confirm_open = True
+
+        def _probe():
+            try:
+                up = docker_manager.any_container_running()
+            except Exception:  # noqa: BLE001 — a failed probe asks; it never blocks
+                up = True
+            self.root.after(0, lambda: _answered(up))
+
+        def _answered(up):
+            self._scan_confirm_open = False
+            self._scan_arms(fall_warned, arm_up=up)
+
+        threading.Thread(target=_probe, daemon=True).start()
 
     # ── Guided arm repair ────────────────────────────────────────────────
 

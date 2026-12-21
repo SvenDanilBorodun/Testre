@@ -195,6 +195,44 @@ class TheTriggersAndPermissions(unittest.TestCase):
         self.assertNotEqual(group, _load(CI)["concurrency"]["group"])
 
 
+class TheConcurrencyGroup(unittest.TestCase):
+    """native-proof's group cancels an older run of the same pull request only. Every other run (a push
+    to ``main`` or ``release/**``, called from ci.yml; a dispatch; the canary's call; a spike push) has a
+    group of its own (``github.run_id``), as ci.yml's: a newer push to main cancelled the older push's
+    proof legs through ``github.ref`` (CI run 50775391829, 2026-12-21; RV2C-4's class)."""
+
+    @staticmethod
+    def _group(context):
+        expr = _load(PROOF)["concurrency"]["group"]
+        names = {"workflow": "CI", "event.pull_request.number": None, "ref": "refs/heads/main", "run_id": 1}
+        names.update(context)
+
+        def value(m):
+            for option in (o.strip() for o in m.group(1).split("||")):
+                got = names[option[len("github."):]]
+                if got:
+                    return str(got)
+            return ""
+        return re.sub(r"\$\{\{\s*(.*?)\s*\}\}", value, expr)
+
+    def test_it_cancels_an_older_run(self):
+        self.assertIs(_load(PROOF)["concurrency"]["cancel-in-progress"], True)
+
+    def test_two_pushes_to_a_branch_never_share_a_group(self):
+        for ref in ("refs/heads/main", "refs/heads/release/2.41", "refs/heads/spike/c-01"):
+            with self.subTest(ref=ref):
+                self.assertNotEqual(self._group({"ref": ref, "run_id": 101}), self._group({"ref": ref, "run_id": 102}))
+
+    def test_two_runs_of_one_pull_request_share_a_group_and_the_newer_cancels(self):
+        pr = {"event.pull_request.number": 167, "ref": "refs/pull/167/merge"}
+        self.assertEqual(self._group({**pr, "run_id": 101}), self._group({**pr, "run_id": 102}))
+        self.assertNotEqual(self._group({**pr, "run_id": 101}),
+                            self._group({"event.pull_request.number": 168, "ref": "refs/pull/168/merge"}))
+
+    def test_it_never_names_the_ref(self):
+        self.assertNotIn("github.ref", _load(PROOF)["concurrency"]["group"])
+
+
 class EveryActionIsTheRepositorysPin(unittest.TestCase):
     def test_every_uses_is_pinned_to_the_sha_the_repository_pins(self):
         pins = _repository_pins()

@@ -177,14 +177,16 @@ class ModificationLinesAreTrue(unittest.TestCase):
 
 class FontLicences(unittest.TestCase):
     def test_every_shipped_font_has_its_licence(self):
-        fonts = REPO / "physical_ai_tools" / "physical_ai_manager" / "public" / "fonts"
-        licences = {p.stem[len("OFL-"):].lower() for p in fonts.glob("OFL-*.txt")}
-        faces = sorted(fonts.glob("*.woff2")) + sorted(fonts.glob("*.woff")) + sorted(fonts.glob("*.ttf"))
-        self.assertTrue(faces)
-        for face in faces:
-            family = re.split(r"-latin", face.name)[0].replace("-", "").lower()
-            with self.subTest(font=face.name):
-                self.assertIn(family, licences, f"{face.name} ships without OFL-*.txt")
+        # The web app's fonts and the kit PDFs' embedded faces (tools/fonts, the safety poster).
+        web_fonts = REPO / "physical_ai_tools" / "physical_ai_manager" / "public" / "fonts"
+        for fonts in (web_fonts, REPO / "tools" / "fonts"):
+            licences = {p.stem[len("OFL-"):].lower() for p in fonts.glob("OFL-*.txt")}
+            faces = sorted(fonts.glob("*.woff2")) + sorted(fonts.glob("*.woff")) + sorted(fonts.glob("*.ttf"))
+            self.assertTrue(faces, fonts)
+            for face in faces:
+                family = re.split(r"-latin|-(?:Regular|Bold)\.", face.name)[0].replace("-", "").lower()
+                with self.subTest(font=face.name):
+                    self.assertIn(family, licences, f"{face.name} ships without OFL-*.txt")
 
 
 if __name__ == "__main__":

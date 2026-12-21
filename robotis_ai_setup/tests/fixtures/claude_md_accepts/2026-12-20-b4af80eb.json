@@ -1,0 +1,10 @@
+{
+ "date": "2026-12-20",
+ "reason": "RVR-1, RVP-4..RVP-8 (E2E fix round 2, P14a): the safety poster names every way the arm falls and is printed A3 by the print shop with Inter Tight embedded; tools/fonts carries its OFL faces; the classroom_kit row's comma",
+ "changes": [
+  ".claude/rules/licensing.md: paths added ['tools/fonts/**']",
+  ".claude/rules/licensing.md: mentions added ['robotis_ai_setup/tests/test_licence_headers.py']",
+  ".claude/rules/licensing.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  "CLAUDE.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

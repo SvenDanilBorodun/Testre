@@ -81,9 +81,10 @@ HOLD_S = 7200.0
 FIRST_PART_S = 900.0
 # The hold is sampled by the clock, never by counting loop periods (verifier finding P15-5): one sample every
 # SAMPLE_PERIOD_S, so a crossing is warned at most 0.5 s after it begins — a quarter of the servos' 2 s protection
-# timers (Protection_Time and the over-current time; each servo's is recorded) — and a 2-hour hold's raw tables stay
-# under 1.5 MB with every field at its full range (measured), under a third of the record's 5 MB (5 Hz: 3.7 MB). A
-# live line every LIVE_LINE_PERIOD_S; a servo with fewer than FRESH_SHARE_MIN of its due samples fresh fails the hold.
+# timers (Protection_Time and the over-current time; each servo's is recorded) — and a 2-hour hold's raw tables are
+# 2.19 MB with every field at its full range in the tool's own row format (0.68 MB with realistic data; measured by the
+# RV-P15 verifier, finding RVQ-12), 2.39 times under the record's 5 MiB cap, which 5 Hz would exceed. A live line
+# every LIVE_LINE_PERIOD_S; a servo with fewer than FRESH_SHARE_MIN of its due samples fresh fails the hold.
 SAMPLE_PERIOD_S = 0.5
 LIVE_LINE_PERIOD_S = 1.0
 FRESH_SHARE_MIN = 0.95

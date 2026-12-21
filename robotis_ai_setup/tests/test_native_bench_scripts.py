@@ -2057,6 +2057,20 @@ class RoundThree(_Session):
         doc = _left_energised(self, session, "servo reset", said="A SERVO RESET (")
         self.assertIn("servo 6 reads Torque_Enable 0 at the end", doc["summary"]["reset"])
 
+    def test_a_servo_neither_on_nor_off_at_the_end_is_a_reset(self):
+        """FVQ-4 at the end's own read (the verifier's mutant X11): the claw answers Torque_Enable 2 after the hold's
+        last sample at HOME. Anything but 1 holds no goal as a powered servo does: latched as a reset, nothing asks
+        the question before a torque-off."""
+        def damping_then_answer(sim):
+            sim.servo(6).reg[40] = 2
+            return ""
+
+        session = HoldSession(self, ("home", bench_arm.HOME_ARM_RAD), 0.0,
+                              by_prompt={"Hold done": damping_then_answer})
+        self.assertEqual(session.run(), "fail")
+        doc = _left_energised(self, session, "servo reset", said="A SERVO RESET (")
+        self.assertIn("servo 6 reads Torque_Enable 2 at the end", doc["summary"]["reset"])
+
     def test_a_servo_neither_on_nor_off_is_no_limp_arm(self):
         """FVQ-4: Torque_Enable 2 (a damping mode) or 128 on one servo, the rest 0: no proof the arm is limp, so the
         end's sentence and the last question are the energised ones, never „the arm is limp"."""

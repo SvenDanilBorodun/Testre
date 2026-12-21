@@ -261,7 +261,9 @@ Run C1b so (the verifier's instructions, VERIFY-RV-P15 §7, as that round's fixe
    with `--tower-kit` when the kit is mounted; then the same four with `--pose stretched`.
 3. Read the estimate block. At `Press Enter to go on…`, a hand at the 12 V switch, then Enter.
 4. On `STOP RULE CROSSED`: a hand under the forearm, switch the 12 V off, then press Ctrl+C once to end the script (it
-   cannot see the switch) and wait for the `record:` line; a second Ctrl+C is held until the record is written. It
+   cannot see the switch) and wait for the `record:` line; a second Ctrl+C is held until the record is written (keep
+   `--records-dir` on a local disk, as the default is: a write hanging on a network share keeps it held, and then
+   only closing the window ends the script). It
    then says `No answer from servo(s) […]`: expected. Do not run the next weight, and after a stop at HOME do not run
    the stretched pose (the owner's C1b sheet).
 5. At `Hold done`, type the meter's current and Enter (the reads and the stop rules go on while it waits). At the

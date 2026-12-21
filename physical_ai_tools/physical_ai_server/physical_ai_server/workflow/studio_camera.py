@@ -109,13 +109,16 @@ def _start_thread(target, name):
 
 
 def _decode_jpeg(data):
-    """BGR array of a JPEG, or None when it does not decode."""
+    """BGR array of a JPEG, or None when it does not decode. An EXIF orientation
+    tag is ignored (the camera's own JPEG passes through both capture owners
+    unchanged): a tag never turns or mirrors the picture, as in the cloud
+    decode and the recorder's cv_bridge."""
     import cv2
     import numpy as np
     buf = np.frombuffer(bytes(data), dtype=np.uint8)
     if buf.size == 0:
         return None
-    return cv2.imdecode(buf, cv2.IMREAD_COLOR)
+    return cv2.imdecode(buf, cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
 
 
 def _json_object(data):

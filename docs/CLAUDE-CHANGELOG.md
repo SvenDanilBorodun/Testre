@@ -6,6 +6,11 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): the arm-falls dialog's box holds focus, so Escape and Tab still work after a click on its text (port of `main`'s P22 fix round 4, FVM-7)
+
+- **What.** `ArmFallsDialog`'s box takes `tabIndex={-1}` (as the Daten dialog's box): a click on its text moved the focus to `<body>`, after which Escape did nothing and Tab left the dialog. Tab and Shift+Tab from the box enter its first and last button.
+- **Port.** The component and its test are byte-identical to `main`'s. Red first here: the box could not take focus (`toHaveFocus`); green after (136 files, 2385 + 2).
+
 ### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): the window's scan question asks docker on a worker, never on the Tk thread (port of `main`'s P22 fix round 4, FVM-6)
 
 - **What.** Since RV2P-2 the scan question ran `docker_manager.any_container_running` (one `wsl … docker ps`, bounded at 10 s) on the Tk thread whenever the window's flag reads False, the usual scan before a start: a wedged dockerd froze the window. `_scan_arms_after_stack_probe` asks it on a worker under the re-entrancy guard and hands the answer back through `root.after`; a probe that raises asks; `_confirm_arm_scan_closes_window` reads the answer and asks docker nothing.

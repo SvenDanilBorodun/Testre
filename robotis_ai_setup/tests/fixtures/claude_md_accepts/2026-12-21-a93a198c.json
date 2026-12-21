@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-21",
+ "reason": "P15 round 3 (2026-12-21, VERIFY-FINAL-REL-P15): RG-H1 moves and switches off nothing after a stop rule (owner OQ-FV-1); the record is written before any exception ends the session, a Ctrl+C held while the end reads the arm and writes the record",
+ "changes": [
+  ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

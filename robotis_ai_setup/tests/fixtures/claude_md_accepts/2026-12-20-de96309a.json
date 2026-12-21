@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-20",
+ "reason": "P20 (C-1, C-4, C-7): the memory corrected after the end-to-end review",
+ "changes": [
+  ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/managed-training.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/recording-session.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -21,9 +21,10 @@ import CreateClassroomModal from '../../components/teacher/CreateClassroomModal'
 import ClassroomDetail from '../../components/teacher/ClassroomDetail';
 import CreditHistoryDrawer from '../../components/teacher/CreditHistoryDrawer';
 import DeletionRequestList from '../../components/teacher/DeletionRequestList';
+import StudentDeletionDialog from '../../components/teacher/StudentDeletionDialog';
 import Modal from '../../components/teacher/Modal';
 import { hoursDe, numberDe } from '../../utils/hoursDe';
-import { DELETION_DE, announceStudentDeletion } from '../../utils/deletionRequest';
+import { DELETION_DE, runStudentDeletion } from '../../utils/deletionRequest';
 import useRefetchOnFocus from '../../hooks/useRefetchOnFocus';
 import {
   Btn,
@@ -124,31 +125,33 @@ export default function TeacherDashboard({ onLogout }) {
 
   useRefetchOnFocus(fetchDeletionRequests);
 
-  const handleConfirmDeletion = async (req) => {
-    try {
-      const res = await confirmDeletionRequest(token, req.id);
-      setDeletionRequests((list) => list.filter((r) => r.student_id !== req.id));
-      dispatch(removeStudentFromSelected(req.id));
-      announceStudentDeletion(res, toast);
-      fetchClassrooms();
-      try {
-        const me = await getMe(token);
-        dispatch(
-          updateTeacherPool({
-            pool_total: me.pool_total,
-            allocated_total: me.allocated_total,
-            pool_available: me.pool_available,
-            student_count: me.student_count,
-            compensated: me.compensated,
-          })
-        );
-      } catch {}
-    } catch (err) {
-      toast.error(err?.message || 'Fehler');
-      // 409: withdrawn meanwhile; 404: no longer this teacher's student.
-      if (err?.status === 409 || err?.status === 404) fetchDeletionRequests();
-    }
-  };
+  const handleConfirmDeletion = (req) =>
+    runStudentDeletion((opts) => confirmDeletionRequest(token, req.id, opts), {
+      toastApi: toast,
+      onDone: async () => {
+        setDeletionRequests((list) => list.filter((r) => r.student_id !== req.id));
+        dispatch(removeStudentFromSelected(req.id));
+        fetchClassrooms();
+        try {
+          const me = await getMe(token);
+          dispatch(
+            updateTeacherPool({
+              pool_total: me.pool_total,
+              allocated_total: me.allocated_total,
+              pool_available: me.pool_available,
+              student_count: me.student_count,
+              compensated: me.compensated,
+            })
+          );
+        } catch {}
+      },
+      onError: (err) => {
+        toast.error(err?.message || 'Fehler');
+        // 409: withdrawn meanwhile (or a deletion of the same student already
+        // running); 404: no longer this teacher's student.
+        if (err?.status === 409 || err?.status === 404) fetchDeletionRequests();
+      },
+    });
 
   const openDeletions = deletionRequests.length;
 
@@ -390,6 +393,8 @@ export default function TeacherDashboard({ onLogout }) {
           onSubmit={handleCreate}
         />
       )}
+      {/* The roster's and the queue's deletions answer here (utils/deletionRequest.js). */}
+      <StudentDeletionDialog />
     </div>
   );
 }

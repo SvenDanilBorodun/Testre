@@ -1,0 +1,13 @@
+{
+ "date": "2026-12-20",
+ "reason": "Fix round 3 of the arm-falls warnings (P22, RV2P-1..9): the Pi's questions key on the arm container and the start asks too, the leader warning closes when the toggle is blocked, the agent's start is idempotent inside its lifecycle lock, the tower stop text names a control that exists, the dialogs take Escape; react-session-pi, studio-mode-arbiter, windows-gui-installer, orange-pi-agent and react-home-record say so",
+ "changes": [
+  ".claude/rules/orange-pi-agent.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/react-home-record.md: mentions added ['robotis_ai_setup/tests/test_classroom_kit_safety_page.py']",
+  ".claude/rules/react-home-record.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/react-session-pi.md: mentions added ['robotis_ai_setup/gui/app/tower_stop_dialog.py']",
+  ".claude/rules/react-session-pi.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/studio-mode-arbiter.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/windows-gui-installer.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -47,6 +47,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import math
+import struct
 import sys
 import zlib
 from dataclasses import dataclass, field
@@ -314,6 +315,103 @@ class Ruler:
 
 
 # ── the PDF ──────────────────────────────────────────────────────────────────
+class TrueTypeFont:
+    """A TrueType font a kit PDF embeds whole (``write_pdf(..., fonts=...)``), so a print shop gets
+    the glyphs and needs no font of its own: its WinAnsi widths and the descriptor's metrics, read
+    from the file's own tables (``head``, ``hhea``, ``hmtx``, ``OS/2``, ``post``, ``name``, the
+    Windows Unicode ``cmap``). Never subset: the file goes into the PDF byte for byte."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.data = self.path.read_bytes()
+        tables = {}
+        count = struct.unpack_from('>H', self.data, 4)[0]
+        for i in range(count):
+            tag, _check, offset, length = struct.unpack_from('>4sIII', self.data, 12 + 16 * i)
+            tables[tag.decode('ascii')] = (offset, length)
+        self._tables = tables
+        head = self._table('head')
+        self.units = struct.unpack_from('>H', head, 18)[0]
+        self.bbox = struct.unpack_from('>hhhh', head, 36)
+        hhea = self._table('hhea')
+        self.ascent, self.descent = struct.unpack_from('>hh', hhea, 4)
+        metrics = struct.unpack_from('>H', hhea, 34)[0]
+        hmtx = self._table('hmtx')
+        advances = [struct.unpack_from('>H', hmtx, 4 * i)[0] for i in range(metrics)]
+        os2 = self._table('OS/2')
+        self.weight = struct.unpack_from('>H', os2, 4)[0]
+        if struct.unpack_from('>H', os2, 0)[0] < 2:
+            raise ValueError('%s: an OS/2 table older than version 2 names no x-height' % self.path.name)
+        self.x_height, self.cap_height = struct.unpack_from('>hh', os2, 86)
+        self.italic_angle = struct.unpack_from('>i', self._table('post'), 4)[0] / 65536.0
+        self.ps_name = self._ps_name()
+        cmap = self._unicode_cmap()
+        # cp1252's codes 32..255 (five of them are unassigned and get no glyph).
+        self.widths = {}
+        for code in range(32, 256):
+            try:
+                ch = bytes([code]).decode('cp1252')
+            except UnicodeDecodeError:
+                continue
+            glyph = cmap.get(ord(ch))
+            if glyph is not None:
+                self.widths[ch] = advances[min(glyph, metrics - 1)] * 1000.0 / self.units
+
+    def _table(self, tag):
+        offset, length = self._tables[tag]
+        return self.data[offset:offset + length]
+
+    def _ps_name(self):
+        name = self._table('name')
+        count, strings = struct.unpack_from('>HH', name, 2)
+        for i in range(count):
+            platform, encoding, _lang, name_id, length, offset = struct.unpack_from('>6H', name, 6 + 12 * i)
+            if name_id == 6 and (platform, encoding) == (3, 1):
+                return name[strings + offset:strings + offset + length].decode('utf-16-be')
+        raise ValueError('%s names no PostScript name' % self.path.name)
+
+    def _unicode_cmap(self):
+        cmap = self._table('cmap')
+        count = struct.unpack_from('>H', cmap, 2)[0]
+        for i in range(count):
+            platform, encoding, offset = struct.unpack_from('>HHI', cmap, 4 + 8 * i)
+            if (platform, encoding) == (3, 1) and struct.unpack_from('>H', cmap, offset)[0] == 4:
+                return self._format4(cmap, offset)
+        raise ValueError('%s has no Windows Unicode (3, 1) format-4 cmap' % self.path.name)
+
+    @staticmethod
+    def _format4(cmap, offset):
+        segments = struct.unpack_from('>H', cmap, offset + 6)[0] // 2
+        ends = struct.unpack_from('>%dH' % segments, cmap, offset + 14)
+        starts = struct.unpack_from('>%dH' % segments, cmap, offset + 16 + 2 * segments)
+        deltas = struct.unpack_from('>%dh' % segments, cmap, offset + 16 + 4 * segments)
+        ranges_at = offset + 16 + 6 * segments
+        ranges = struct.unpack_from('>%dH' % segments, cmap, ranges_at)
+        out = {}
+        for k in range(segments):
+            for code in range(starts[k], min(ends[k], 0xFFFE) + 1):
+                if ranges[k] == 0:
+                    glyph = (code + deltas[k]) & 0xFFFF
+                else:
+                    at = ranges_at + 2 * k + ranges[k] + 2 * (code - starts[k])
+                    glyph = struct.unpack_from('>H', cmap, at)[0]
+                    glyph = (glyph + deltas[k]) & 0xFFFF if glyph else 0
+                if glyph:
+                    out[code] = glyph
+        return out
+
+    def em(self, value):
+        """A value in font units as 1/1000 em, the unit a PDF font descriptor uses."""
+        return round(value * 1000.0 / self.units)
+
+    def width_mm(self, text, size_mm):
+        """The printed width of ``text`` at ``size_mm``; a letter the font or WinAnsi lacks is refused."""
+        try:
+            return sum(self.widths[ch] for ch in text) * size_mm / 1000.0
+        except KeyError as exc:
+            raise ValueError('no glyph for %r in %r (%s)' % (exc.args[0], text, self.path.name)) from None
+
+
 def _pdf_string(text):
     out = []
     for b in text.encode('cp1252'):
@@ -326,12 +424,14 @@ def _pdf_string(text):
     return ''.join(out)
 
 
-def write_pdf(path, width_mm, height_mm, raster, texts, title):
+def write_pdf(path, width_mm, height_mm, raster, texts, title, fonts=None):
     """One page of ``width_mm`` x ``height_mm`` (its MediaBox), the raster as an
     /Indexed image anchored at the page's top-left corner at its own dpi (what
     overhangs the page by less than a pixel is clipped), then the texts. The
     content stream precedes the image, uncompressed; no date, so the same input
-    gives the same bytes."""
+    gives the same bytes. The texts are in the built-in Helvetica (regular and
+    bold, never embedded), or with ``fonts`` = ``(regular, bold)`` two
+    ``TrueTypeFont``s embedded whole after the image."""
     page_w, page_h = width_mm * _PT_PER_MM, height_mm * _PT_PER_MM
     rows, cols = raster.index.shape
     img_w, img_h = cols * 72.0 / raster.dpi, rows * 72.0 / raster.dpi
@@ -355,10 +455,34 @@ def write_pdf(path, width_mm, height_mm, raster, texts, title):
          f'/ColorSpace [/Indexed /DeviceRGB {len(PALETTE) - 1} <{palette_hex}>] /BitsPerComponent 8 '
          f'/Filter /FlateDecode /Length {len(image_bytes)} >>\nstream\n').encode('ascii')
         + image_bytes + b'\nendstream',
-        b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
-        b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
-        f'<< /Title ({_pdf_string(title)}) /Producer (EduBotics kit tools) >>'.encode('ascii'),
     ]
+    if fonts is None:
+        objects += [b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+                    b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>']
+    else:
+        # Objects 6 and 7 are the two fonts, 8 the Info; each font's descriptor and file follow it.
+        first = len(objects) + len(fonts) + 2
+        for k, font in enumerate(fonts):
+            widths = ' '.join(str(round(font.widths.get(bytes([c]).decode('cp1252', 'replace'), 0)))
+                              for c in range(32, 256))
+            objects.append((f'<< /Type /Font /Subtype /TrueType /BaseFont /{font.ps_name} /FirstChar 32 '
+                            f'/LastChar 255 /Widths [{widths}] /Encoding /WinAnsiEncoding '
+                            f'/FontDescriptor {first + 2 * k} 0 R >>').encode('ascii'))
+    objects.append(f'<< /Title ({_pdf_string(title)}) /Producer (EduBotics kit tools) >>'.encode('ascii'))
+    info = len(objects)
+    for k, font in enumerate(fonts or ()):
+        x0, y0, x1, y1 = (font.em(v) for v in font.bbox)
+        # Flags 32: a nonsymbolic font (its glyphs are reached through WinAnsi). StemV has no
+        # field in a TrueType file; the usual estimate from the weight class.
+        stem_v = round(50 + (font.weight / 65.0) ** 2)
+        objects.append((f'<< /Type /FontDescriptor /FontName /{font.ps_name} /Flags 32 '
+                        f'/FontBBox [{x0} {y0} {x1} {y1}] /ItalicAngle {font.italic_angle:g} '
+                        f'/Ascent {font.em(font.ascent)} /Descent {font.em(font.descent)} '
+                        f'/CapHeight {font.em(font.cap_height)} /XHeight {font.em(font.x_height)} '
+                        f'/StemV {stem_v} /FontFile2 {first + 2 * k + 1} 0 R >>').encode('ascii'))
+        packed = zlib.compress(font.data, 9)
+        objects.append(f'<< /Length {len(packed)} /Length1 {len(font.data)} /Filter /FlateDecode >>\nstream\n'
+                       .encode('ascii') + packed + b'\nendstream')
     out = bytearray(b'%PDF-1.4\n%\xe2\xe3\xcf\xd3\n')
     offsets = []
     for number, body in enumerate(objects, 1):
@@ -367,7 +491,7 @@ def write_pdf(path, width_mm, height_mm, raster, texts, title):
     xref = len(out)
     out += f'xref\n0 {len(objects) + 1}\n0000000000 65535 f \n'.encode('ascii')
     out += b''.join(f'{offset:010d} 00000 n \n'.encode('ascii') for offset in offsets)
-    out += (f'trailer\n<< /Size {len(objects) + 1} /Root 1 0 R /Info {len(objects)} 0 R >>\n'
+    out += (f'trailer\n<< /Size {len(objects) + 1} /Root 1 0 R /Info {info} 0 R >>\n'
             f'startxref\n{xref}\n%%EOF\n').encode('ascii')
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

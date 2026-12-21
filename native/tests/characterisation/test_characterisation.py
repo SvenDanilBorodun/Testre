@@ -82,21 +82,22 @@ def test_every_intentional_difference_names_an_entry_and_the_daten_gap_names_c5_
     names = set(transcripts.INTENTIONAL_CASES.values()) | {entry for _, entry in
                                                            transcripts.INTENTIONAL_PROPERTIES.values()}
     assert names <= set(INTENTIONAL), names - set(INTENTIONAL)
-    daten = {entry for (case, _, key), (_, entry) in transcripts.INTENTIONAL_PROPERTIES.items()
-             if key == "/edubotics/daten_state"}
+    daten = {entry for (case, _, key), (_, entry) in transcripts.DATEN_GAP.items() if key == "/edubotics/daten_state"}
     assert daten == {"daten_state_until_c5_05"} and "C5-05" in INTENTIONAL["daten_state_until_c5_05"]
+    # E2E-14: only Windows still lacks the Daten node service; on macOS and Linux the entries do not apply.
+    assert (set(transcripts.DATEN_GAP) <= set(transcripts.INTENTIONAL_PROPERTIES)) == (sys.platform == "win32")
 
 
 @pytest.mark.stack
 def test_the_tier_answers_today_s_identity_and_runs_a_simulator_program(observed):
     """The properties that matter on their own: the V1's identity on the idle tick, every latched topic of the node
-    replayed at once (the Daten state's pending gap aside), ``/task/status`` never replayed, and a simulator program
+    replayed at once (on Windows the Daten state's pending gap aside, until C5-05), ``/task/status`` never replayed, and a simulator program
     that starts, publishes increasing ``/sim/joint_states`` stamps and finishes."""
     t01 = transcripts.properties("t01_idle_connect", observed["t01_idle_connect"])
     assert t01["heartbeat_1hz"] and t01["idle_tick_every_2_to_5s"] and t01["task_status_not_replayed"]
     assert t01["idle_tick_identity"] == [(transcripts.V1, transcripts.V1)]
-    assert {topic for topic, at_once in t01["latched_replayed_at_once"].items() if not at_once} \
-        <= {"/edubotics/daten_state"}
+    late = {topic for topic, at_once in t01["latched_replayed_at_once"].items() if not at_once}
+    assert late == ({"/edubotics/daten_state"} if sys.platform == "win32" else set()), late
     t02 = transcripts.properties("t02_sim_program", observed["t02_sim_program"])
     assert t02["start"] == {"result": True, "success": True, "unreachable": []} and t02["ended"]
     assert t02["phases"][-1] == "finished" and t02["sim_joint_states"] and t02["sim_stamps_increasing"]

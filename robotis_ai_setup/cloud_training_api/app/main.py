@@ -35,6 +35,11 @@ from app.services.training_sweep import sweep_loop as _training_cancel_sweep_loo
 load_dotenv()
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+# Third-party loggers whose INFO and DEBUG lines name what a request touched: httpx logs every request's URL, during
+# a student's erasure the student's Hugging Face account and dataset (RV2D-7). Only their warnings reach the log.
+QUIET_LOGGERS = ("httpx", "httpcore")
+for _quiet in QUIET_LOGGERS:
+    logging.getLogger(_quiet).setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 

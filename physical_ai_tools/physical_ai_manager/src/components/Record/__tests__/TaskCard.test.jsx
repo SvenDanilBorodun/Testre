@@ -181,6 +181,14 @@ describe('TaskCard', () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
+  it('a running session\'s withheld account reads „…", never „Keine Benutzer-ID gefunden"', () => {
+    renderCard({ form: { ...FORM, userId: '', accountHidden: true }, editable: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Erweitert' }));
+    expect(screen.getByTestId('rec-adv-user-hidden')).toHaveTextContent('…');
+    expect(screen.queryByText('Keine Benutzer-ID gefunden')).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+  });
+
   it('a refused field is marked with the reason', () => {
     renderCard({ invalid: { field: 'taskName', messageDe: 'Bitte gib einen Aufgabennamen ein.' } });
     expect(screen.getByLabelText('Aufgabenname')).toHaveAttribute('aria-invalid', 'true');

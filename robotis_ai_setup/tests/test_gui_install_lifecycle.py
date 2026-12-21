@@ -1366,7 +1366,7 @@ class ScanRefusalAndSetupContextTest(unittest.TestCase):
         scan = _load_method("_scan_arms", ns)
         for name, value in dict(
                 _scanning=False, _scan_confirm_open=False,
-                _confirm_arm_scan_closes_window=lambda: True,
+                _confirm_arm_scan_closes_window=lambda *_a: True,
                 btn_scan_leader=types.SimpleNamespace(config=lambda **kw: rec.buttons.append(kw)),
                 btn_scan_arm=types.SimpleNamespace(config=lambda **kw: rec.buttons.append(kw)),
                 btn_stop=types.SimpleNamespace(config=lambda **kw: None),
@@ -1384,7 +1384,9 @@ class ScanRefusalAndSetupContextTest(unittest.TestCase):
                 _reboot_required_pending=lambda: False).items():
             if not hasattr(owner, name):
                 setattr(owner, name, value)
-        scan(owner)
+        # The press after docker answered „no stack“; the probe on a worker is
+        # test_gui_arm_falls_warning.DockerIsAskedOnAWorker.
+        scan(owner, arm_up=False)
         return rec
 
     def test_a_refused_scan_touches_nothing_and_says_why(self):

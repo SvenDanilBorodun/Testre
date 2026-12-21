@@ -7,7 +7,10 @@
 // §5.4). The three hint sentences are the spec's, word for word; owner
 // decision D88: every V1 tower sentence tells the student to lay the arm
 // FORWARD, never to stand it up (a V1 standing straight up on the tower side
-// is refused too).
+// is refused too). The stop sentence names the Startseite's „Grundstellung
+// erneut anfahren“ (2026-12-20, RV2P-4): the spec's „Roboter Studio → Steuern
+// → Grundstellung“ never existed; where the glide home is refused, the same
+// card shows the hint's way to lay the arm forward.
 
 // The Startseite, „Roboter aktivieren" (52 §5.3 (a), D88).
 export const TOWER_HINT_ACTIVATE_DE =
@@ -39,5 +42,5 @@ export const TOWER_HINT_HOME_DE =
 // „Stoppen" on the Pi's System tab (52 §5.3 (c)).
 export const TOWER_HINT_STOP_TITLE_DE = 'Achtung: Beim Stoppen wird der Arm weich';
 export const TOWER_HINT_STOP_DE =
-  'Beim Stoppen wird der Arm weich. Aus dieser Lage würde er nach hinten zum Kameraturm fallen. Fahre ihn zuerst in die Grundstellung (Roboter Studio → Steuern → Grundstellung) oder halte ihn beim Stoppen fest.';
+  'Beim Stoppen wird der Arm weich. Aus dieser Lage würde er nach hinten zum Kameraturm fallen. Fahre ihn zuerst auf der Startseite mit „Grundstellung erneut anfahren“ in die Grundstellung oder halte ihn beim Stoppen fest.';
 export const TOWER_STOP_ANYWAY_DE = 'Trotzdem stoppen';

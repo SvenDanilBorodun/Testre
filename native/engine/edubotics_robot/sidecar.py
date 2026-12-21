@@ -11,8 +11,9 @@ node's ``main()``:
 
 * start: ``child_argv()`` - this module as the child, the tier's pid (``--parent-pid``) and ``--host 127.0.0.1
   --port 0 --native``, at low priority (on POSIX the launch's own ``nice -n 10`` prefix; the Windows priority class
-  comes with C5-05, before which the sidecar cannot run there) - through ``spawn_child``, the internal secret its one
-  stdin line, in the tier's own environment (the ``HF_*`` names the station handed down, F-20) and in the tier's
+  comes with C5-05, before which the sidecar cannot run there) - through ``spawn_child``, the internal secret its
+  first stdin line and the tier's link-token secret its second (``link_tokens.secret_line``, the same for every
+  child, so a link the node minted verifies across a respawn), in the tier's own environment (the ``HF_*`` names the station handed down, F-20) and in the tier's
   kill-on-close Job. ``child_main`` is that process: on POSIX a parent watch (``_watch_parent``), then
   ``bootstrap.install(with_shim=False)`` puts the server package on its import path and no ROS name (the product
   interpreter's own path names only the engine), then today's ``http_server.main`` runs; a module it cannot load
@@ -35,7 +36,8 @@ node's ``main()``:
 The child's other lines go into the tier's log under ``daten_sidecar``, read as text with universal newlines, so
 without their end (``\\n`` or Windows' ``\\r\\n``). The supervisor takes the internal secret the tier's entry point
 read (``__main__``, which exits 2 before the boot without one) and is never built without one: the sidecar never
-serves without it. No log line holds the secret: a failed start logs the error's type alone.
+serves without it; nor without the link-token secret ``bootstrap.boot`` made. No log line holds either secret: a
+failed start logs the error's type alone.
 """
 
 from __future__ import annotations
@@ -146,15 +148,18 @@ class _Child:
 
 class SidecarSupervisor:
     """Starts, watches, respawns and stops the Daten sidecar (the module docstring). ``argv`` replaces
-    ``child_argv()``."""
+    ``child_argv()``; ``link_secret`` is the tier's link-token secret (32 bytes)."""
 
-    def __init__(self, control, internal_secret, argv=None) -> None:
-        from physical_ai_server.daten import texts_de      # after bootstrap.install(): the server package's path
+    def __init__(self, control, internal_secret, argv=None, *, link_secret=None) -> None:
+        from physical_ai_server.daten import link_tokens, texts_de  # after bootstrap.install(): the package's path
 
         if not isinstance(internal_secret, str) or not internal_secret:
             raise ValueError("the Daten sidecar needs the internal secret")
+        if type(link_secret) is not bytes or len(link_secret) != link_tokens.SECRET_BYTES:
+            raise ValueError("the Daten sidecar needs the link-token secret")
         self._control = control
         self._secret = internal_secret
+        self._link_line = link_tokens.secret_line(link_secret)
         self._argv = list(child_argv() if argv is None else argv)
         self._paused_de = texts_de.SIDECAR_PAUSED_DE
         self._lock = threading.Lock()                     # the current child, and the stop, change under it
@@ -187,7 +192,7 @@ class SidecarSupervisor:
             if self._stopping.is_set():
                 return None
             try:
-                process = spawn.spawn_child(self._argv, stdin_lines=[self._secret])
+                process = spawn.spawn_child(self._argv, stdin_lines=[self._secret, self._link_line])
             except Exception as error:  # noqa: BLE001 - however a start fails, Daten never takes the tier down
                 # the type alone: a message may quote the secret (a UnicodeEncodeError holds the whole line)
                 _LOGGER.error(f"the Daten sidecar could not be started: {type(error).__name__}")

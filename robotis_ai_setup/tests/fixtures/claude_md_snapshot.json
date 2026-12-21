@@ -44,10 +44,10 @@
     "8143e507d1012fde",
     "2343984e519edc7e",
     "edc588744f817afd",
-    "fcc59a7cf4da944f",
-    "b8534ffe1f14dafb",
+    "26c3391bf00849f9",
+    "559218d92406e162",
     "a4262198a78865dc",
-    "1e77c43a0b18fb7b",
+    "be3807d4d407d654",
     "e3b0c44298fc1c14",
     "31ad12eadd5c1734",
     "e3b0c44298fc1c14",
@@ -368,9 +368,14 @@
     ".github/**",
     "robotis_ai_setup/tests/test_ci_*.py",
     "robotis_ai_setup/tests/test_deploy_approval_gate.py",
-    "robotis_ai_setup/tests/test_native_proof_workflow.py"
+    "robotis_ai_setup/tests/test_native_proof_workflow.py",
+    "robotis_ai_setup/tests/test_secret_scan_config.py",
+    ".githooks/**",
+    ".gitleaks.toml",
+    ".gitleaksignore"
    ],
    "mentions": [
+    "native/firmware/hat_a/build.sh",
     "native/firmware/host/hostbuild.py",
     "physical_ai_tools/physical_ai_manager/nginx.conf",
     "physical_ai_tools/physical_ai_manager/nginx.opi.conf.template",
@@ -418,10 +423,11 @@
     "e3b0c44298fc1c14",
     "64dee103ffa16158",
     "e3b0c44298fc1c14",
-    "3407c89d9aa55ad4",
+    "479ec9260348abed",
     "e3b0c44298fc1c14",
     "a3d802c1504cb10b",
     "1273a87485f1e391",
+    "0ce97be04b06c642",
     "ac421326d270d7b5",
     "14b3ac597ac2472a",
     "72d1ece433920d6a",
@@ -437,8 +443,8 @@
     "a86ae7783f77cda0",
     "bb8b8b36a0f3b7ce",
     "ba0d0362a1e778eb",
-    "f3772ff38435da8a",
-    "17bbe4f177d84a46",
+    "0bc490529d6892a1",
+    "50016a9318bb74a4",
     "e3b0c44298fc1c14",
     "76c29ee1582debb4",
     "e3b0c44298fc1c14",
@@ -446,13 +452,14 @@
     "e3b0c44298fc1c14",
     "df0f2051da897aa9",
     "215f4748c4a8a310",
-    "ae7910ea760ed54a",
+    "cdb815d84ee039e7",
     "25b754a5dd50bdd3",
     "d6eda760099ec272",
-    "59c5c868c1f7949e",
+    "4e169b648b189223",
+    "1fe9e4d93e13402b",
     "9b6638313ccea587",
     "0ee34ac40df68ee4",
-    "62e49964a995659b",
+    "9b7ca609f4d5d4d6",
     "3a20e0a998b8fe4c",
     "c0dfe8a5122e893b",
     "e3b0c44298fc1c14"
@@ -472,6 +479,7 @@
     "physical_ai_tools/physical_ai_manager/src/components/LoginForm.js",
     "physical_ai_tools/physical_ai_manager/src/components/PolicySelector.js",
     "physical_ai_tools/physical_ai_manager/src/components/teacher/DeletionRequestList.js",
+    "physical_ai_tools/physical_ai_manager/src/components/teacher/StudentDeletionDialog.js",
     "physical_ai_tools/physical_ai_manager/src/components/teacher/StudentProgramsDrawer.js",
     "physical_ai_tools/physical_ai_manager/src/components/teacher/StudentRow.js",
     "physical_ai_tools/physical_ai_manager/src/components/teacher/StudentTrainingHistoryDrawer.js",
@@ -509,7 +517,7 @@
     "09c3c96125ad4884",
     "b8b30b5125d17545",
     "e3b0c44298fc1c14",
-    "0417e586f297caed",
+    "30a2530265c51bf3",
     "e3b0c44298fc1c14",
     "accf8d82931720d3",
     "e3b0c44298fc1c14",
@@ -581,7 +589,8 @@
     "robotis_ai_setup/tests/test_scene_provenance_lockstep.py"
    ],
    "mentions": [
-    "physical_ai_tools/physical_ai_server/physical_ai_server/signal_status.py"
+    "physical_ai_tools/physical_ai_server/physical_ai_server/signal_status.py",
+    "physical_ai_tools/physical_ai_manager/src/hooks/useRosTopicSubscription.js"
    ],
    "lines": [
     "e3b0c44298fc1c14",
@@ -606,7 +615,7 @@
     "1f54e476fa04b77c",
     "16a6afaaa8fca3e3",
     "b91baeea800db086",
-    "d5bb55b5126d3e9c",
+    "6e84bbfea10267c8",
     "5cb89d117bbbf390",
     "e3b0c44298fc1c14"
    ]
@@ -652,7 +661,7 @@
     "e3b0c44298fc1c14",
     "9ad1be85c11eb89f",
     "e3b0c44298fc1c14",
-    "44dbcc5263ef33d9",
+    "06cc5a83efc8283d",
     "e3b0c44298fc1c14",
     "5f1f662a9f3cd9cc",
     "e3b0c44298fc1c14",
@@ -716,6 +725,7 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_editor_v3.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/edit_worker.py",
     "physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py",
+    "physical_ai_tools/physical_ai_server/test/test_daten_link_secret.py",
     "physical_ai_tools/physical_ai_manager/src/features/editDataset/**",
     "physical_ai_tools/physical_ai_manager/src/components/Daten/**",
     "physical_ai_tools/physical_ai_manager/src/pages/EditDatasetPage.js",
@@ -754,7 +764,7 @@
     "e3b0c44298fc1c14",
     "4e465c7cb6c9041a",
     "559a37eb24cab820",
-    "d21dc0c1efce5392",
+    "6ad0c9cdd44cd5b7",
     "f77ab6af6650a740",
     "bb3f7353b6fb15a8",
     "e3b0c44298fc1c14",
@@ -773,7 +783,7 @@
     "2c8744599c59e289",
     "595f0a3d1967dc4a",
     "6d2f41986d6e104d",
-    "cd893015062a9a97",
+    "637373ff8e61598f",
     "085df5a3affd3f23",
     "8499a6c819ed3088",
     "749f8c211467d047",
@@ -786,6 +796,7 @@
     "physical_ai_tools/physical_ai_manager/src/features/hfToken/**",
     "robotis_ai_setup/pi_agent/robot_key.py",
     "robotis_ai_setup/cloud_training_api/app/routes/hf_token.py",
+    "robotis_ai_setup/cloud_training_api/app/tests/test_erasure_own_namespace.py",
     "robotis_ai_setup/cloud_training_api/app/services/hf_credentials.py",
     "robotis_ai_setup/docker/docker-compose*.yml",
     "robotis_ai_setup/pi_agent/docker/docker-compose.opi.yml",
@@ -806,7 +817,13 @@
     "robotis_ai_setup/tests/test_hf_token_compose.py",
     "robotis_ai_setup/tests/test_robot_key_file_lockstep.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "robotis_ai_setup/cloud_training_api/app/routes/teacher.py",
+    "robotis_ai_setup/cloud_training_api/app/tests/test_platform_token_scope.py",
+    "robotis_ai_setup/cloud_training_api/app/services/hf_identity.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py",
+    "robotis_ai_setup/cloud_training_api/app/main.py"
+   ],
    "lines": [
     "e3b0c44298fc1c14",
     "e6f7a9c39f014243",
@@ -818,6 +835,7 @@
     "f1293d32ff5ef71a",
     "e3b0c44298fc1c14",
     "ac26f60c4166a2d5",
+    "54313648e8cb702d",
     "e3b0c44298fc1c14"
    ]
   },
@@ -871,11 +889,14 @@
     "physical_ai_tools/physical_ai_manager/scripts/write-third-party-licenses.mjs",
     ".github/scripts/third_party_python_notices.py",
     "physical_ai_tools/physical_ai_manager/public/fonts/**",
+    "tools/fonts/**",
     "native/protocol/vectors/gen_guard_vectors.py",
     "native/protocol/vectors/gen_kernel_vectors.py",
     "robotis_ai_setup/tests/test_third_party_notices.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "robotis_ai_setup/tests/test_licence_headers.py"
+   ],
    "lines": [
     "e3b0c44298fc1c14",
     "021e8cc1e26174c3",
@@ -894,11 +915,11 @@
     "e3b0c44298fc1c14",
     "f872cdc5b1ff21c9",
     "46d1d9344ddb591a",
-    "5ad18141135e6725",
+    "0d0b134c83a56b70",
     "4c61088a62387761",
     "e3b0c44298fc1c14",
     "5fe3937967cafd66",
-    "455d270fc2c7fc15",
+    "a06c74b4c5872ff9",
     "e3b0c44298fc1c14"
    ]
   },
@@ -945,7 +966,7 @@
     "e3b0c44298fc1c14",
     "d6481b9f127643f0",
     "d03071cc9f80a201",
-    "f36fa51710bc3a1f",
+    "426fdccb59d6e5a0",
     "8823e6254b425644",
     "23a7afdd69d11dba",
     "97a7666c0a26b3c4",
@@ -1000,6 +1021,7 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py",
     "native/tests/platform_skips.json",
     "physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/daten/link_tokens.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py",
     ".github/scripts/record_fsm_smoke.py",
     "native/packaging/import_roots.py",
@@ -1045,7 +1067,7 @@
     "fced411c7f0440f0",
     "a44b06c439618f48",
     "9fe734b4e266d2a2",
-    "aec7761920a482e3",
+    "45fbe3883e7f1f30",
     "ca3cc4cbaa946222",
     "97027acb4cc2396d",
     "2d6a23def3ce9c83",
@@ -1212,6 +1234,7 @@
     "e3b0c44298fc1c14",
     "8cb18732908d1532",
     "8935f3d9d961bfa3",
+    "85d626036b1616c0",
     "e3b0c44298fc1c14"
    ]
   },
@@ -1249,7 +1272,7 @@
     "2a94e32352801e9a",
     "55f85dd0aa14bf89",
     "eaca53fc1f479b15",
-    "73eb82a7b33ff749",
+    "ae11a6513cd47b64",
     "c84c60cbca413dbe",
     "e3b0c44298fc1c14",
     "d141aa6cbf293a60",
@@ -1313,7 +1336,9 @@
     "robotis_ai_setup/pi_agent/constants.py",
     "robotis_ai_setup/tests/test_record_r5_lockstep.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "robotis_ai_setup/tests/test_classroom_kit_safety_page.py"
+   ],
    "lines": [
     "e3b0c44298fc1c14",
     "f007e4e12fcfaf68",
@@ -1323,7 +1348,7 @@
     "1b948e2806c7a89b",
     "e3b0c44298fc1c14",
     "244aa69dce5742a4",
-    "2838cbc0cc4fb481",
+    "2b62cf11adb7cd18",
     "88cf558b5ff870e4",
     "31850849fc4d2f13",
     "c689f9b86c0760f4",
@@ -1331,7 +1356,7 @@
     "7b2b7cd1192515e9",
     "26e2a4b712f864b3",
     "40ffd2ce432b53ac",
-    "292bc670862b0a1f",
+    "1a828c5b49506a79",
     "70d3fd6f65017161",
     "dfec5b25858c3507",
     "e3b0c44298fc1c14"
@@ -1358,6 +1383,7 @@
     "physical_ai_tools/physical_ai_manager/src/components/LoginForm.js",
     "physical_ai_tools/physical_ai_manager/src/components/PiClaimScreen.jsx",
     "physical_ai_tools/physical_ai_manager/src/components/PiUpdateGate.jsx",
+    "physical_ai_tools/physical_ai_manager/src/components/ArmFalls/**",
     "physical_ai_tools/physical_ai_manager/src/components/StartupGate.js",
     "physical_ai_tools/physical_ai_manager/src/components/Workshop/__tests__/useAutosave.scope.test.js",
     "physical_ai_tools/physical_ai_manager/src/components/Workshop/layout/layoutPrefs.js",
@@ -1395,7 +1421,10 @@
     "robotis_ai_setup/tests/test_shutdown_teardown.py",
     "robotis_ai_setup/tests/test_student_nginx_rebinding.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "physical_ai_tools/physical_ai_manager/src/components/TowerHint/TowerHint.jsx",
+    "robotis_ai_setup/gui/app/tower_stop_dialog.py"
+   ],
    "lines": [
     "e3b0c44298fc1c14",
     "7e19625de677e000",
@@ -1408,12 +1437,13 @@
     "9f8212e4512bfc25",
     "1e8f47e896b1b6a6",
     "7514d30fbefb70f9",
+    "3f7a09ecfdfda27f",
     "32ed5bfb172ea3ab",
     "10410d8f2adbbdf4",
     "e9e80c5e5df44383",
     "c74eff45c6bb7517",
     "e3dac3ee38eb156e",
-    "9ab370276f879ff7",
+    "88004f197dd0a6db",
     "e3b0c44298fc1c14"
    ]
   },
@@ -1526,7 +1556,7 @@
     "6e32d012dbb056ac",
     "0dc2687bfc398866",
     "b9375fead2de714f",
-    "18782945ff8661eb",
+    "21d1d8e488a89119",
     "ce71baf5ed050928",
     "4ae5b83329bacfce",
     "4db5cfaa363c44ab",
@@ -2047,19 +2077,20 @@
     "e3b0c44298fc1c14",
     "bffe531637dd33ee",
     "e3b0c44298fc1c14",
-    "8be5ba0e52a38331",
+    "b67207d59b04773a",
     "e3b0c44298fc1c14",
-    "8ae9c0fe74bdb906",
+    "ad06748bc5fb5db5",
     "71dd9d4d40fa742f",
     "48aa124e08efef75",
     "9e6c2a2e9bf77221",
-    "21e2a9b6fa9f4226",
+    "f7d9d6814ee0e2c0",
+    "443e2d474d27e514",
     "6dd2619882b385e0",
-    "e2e9edcc1556d565",
+    "7c6dff055ddaa5e2",
     "7786c20b410cca7e",
     "6386a325a016a71f",
     "889aa1d9e05edb42",
-    "68a9a3272b4a6345",
+    "a7ccf0a59bd3b748",
     "4451535d45c860ac",
     "954cf04aa2e0f64a",
     "214d763f5a99e9e9",
@@ -2091,7 +2122,7 @@
     "e3b0c44298fc1c14",
     "af3abb83180a11f1",
     "e3b0c44298fc1c14",
-    "9b78881db853a37e",
+    "e208a9a72daac8b9",
     "e3b0c44298fc1c14",
     "4ac72b342a88c1e4",
     "e3b0c44298fc1c14",
@@ -2595,7 +2626,9 @@
     "robotis_ai_setup/tests/test_roboter_studio_control.py"
    ],
    "mentions": [
-    "native/engine/compat_ros/rclpy/executors.py"
+    "native/engine/compat_ros/rclpy/executors.py",
+    "physical_ai_tools/physical_ai_manager/src/components/ArmFalls/ArmFallsDialog.jsx",
+    "physical_ai_tools/physical_ai_manager/src/components/ArmFalls/armFallsCopy.js"
    ],
    "lines": [
     "e3b0c44298fc1c14",
@@ -2607,7 +2640,7 @@
     "e3b0c44298fc1c14",
     "296ba55581a392c1",
     "e3b0c44298fc1c14",
-    "a05878bc4f15d3f3",
+    "ff4826e21f21358b",
     "001d0c30f71ba760",
     "77f93f0332cee446",
     "4f9416b76f0f7a00",
@@ -2951,7 +2984,10 @@
     "robotis_ai_setup/gui/app/scene_split.py",
     "robotis_ai_setup/pi_agent/constants.py",
     "robotis_ai_setup/pi_agent/identify_arm.py",
-    "robotis_ai_setup/tests/test_retired_robot_types.py"
+    "robotis_ai_setup/tests/test_retired_robot_types.py",
+    "native/bench/rg_h1_hold_home.py",
+    "native/bench/lib/bench_arm.py",
+    "native/bench/lib/driver_ast.py"
    ],
    "mentions": [
     "native/firmware/core/generated/bp_arm_spec.h",
@@ -2997,6 +3033,7 @@
     "05d98ae88dd09e56",
     "121fd27bfbee3e10",
     "02d30ac7353f6007",
+    "fc570c95a16cfd02",
     "3993859b22f285cf",
     "2c12510a47d8852e",
     "18ac47b55d4a9a07",
@@ -3028,7 +3065,9 @@
     "robotis_ai_setup/pi_agent/update_checker.py",
     "robotis_ai_setup/tests/test_hub_sync_upload.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "physical_ai_tools/physical_ai_manager/src/components/ArmFalls/armFallsCopy.js"
+   ],
    "lines": [
     "e3b0c44298fc1c14",
     "b0ac4e3de1f28ab4",
@@ -3041,7 +3080,7 @@
     "e3b0c44298fc1c14",
     "0469bc0d3adc7a00",
     "e3b0c44298fc1c14",
-    "8fad4979e834a599",
+    "5734cab822a81461",
     "e3b0c44298fc1c14",
     "279a057b7a14f990",
     "e3b0c44298fc1c14",

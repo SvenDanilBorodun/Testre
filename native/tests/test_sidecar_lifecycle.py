@@ -12,9 +12,8 @@ one German ``[FEHLER]`` line) and ends it before the tier exits.
 Two halves. The supervisor's rules run against stand-in children (``FAKE_CHILD``: standard library only, so they run
 everywhere). The lifecycle runs on the REAL robot tier, started as the station starts it - its control channel, the
 environment ``tier_environment`` hands it, the internal secret on its stdin - with the real sidecar (``child_main``,
-today's ``http_server.main``). One thing is redirected there: the link-token secret's directory, since
-``/run/edubotics-daten`` is root's on Linux and absent on macOS until C5-05's ``runtime_dir`` (the node's Daten
-service fails on it the same way today). On Windows the sidecar cannot import until C5-05 (``hub_sync`` needs
+today's ``http_server.main``), which takes the tier's link-token secret as its second stdin line (E2E-14: in memory,
+never ``/run/edubotics-daten``, which is root's on Linux and absent on macOS). On Windows the sidecar cannot import until C5-05 (``hub_sync`` needs
 ``fcntl``): there the lifecycle tests assert that gap as it is - ``code: "sidecar_unavailable"`` and no quick retry.
 """
 
@@ -44,10 +43,12 @@ sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(SERVER_PARENT))      # the supervisor reads its German sentence from the server package
 from edubotics_proc import channel, spawn  # noqa: E402
 from edubotics_robot import bootstrap, sidecar  # noqa: E402
-from physical_ai_server.daten import http_server, texts_de  # noqa: E402
+from physical_ai_server.daten import http_server, link_tokens, texts_de  # noqa: E402
 from test_robot_tier_boot import product_python, tier_environment  # noqa: E402,F401  (a fixture and a helper)
 
 INTERNAL = "aB3_" + "x" * 39 + "-Z9"        # an internal secret of the station's shape (46 URL-safe characters)
+LINK = bytes(range(32))                     # a link-token secret of the tier's shape (32 bytes)
+LINK_LINE = link_tokens.secret_line(LINK)
 CHILD_TIMEOUT_S = 300                       # a tier boot took 2.5 s on a workstation
 START_BUDGET_S = 120.0                      # the tier's start to its ready (test_robot_tier_boot.START_BUDGET_S)
 STOP_BUDGET_S = 5.0                         # C4-05 acceptance (4): the tier exits within 5 s of the stop
@@ -58,8 +59,16 @@ EVENT_BOUND_S = 10.0                        # an exit reached the station within
 # start it before C5-05.
 SIDECAR_START_BOUND_S = 10.0
 SPAWN_SLACK_S = 2.0                         # an exit to the next spawn, beyond the delay: measured below 0.05 s
-# A tier's hard end to its sidecar's: 0.24-0.70 s measured (the watch's 0.5 s and the server's own stop); the stand-in
-# child of the watch's own tests, with its ORPHAN_EXIT_S at 0.5 s, ended within 1.1 s.
+# A tier's hard end to its sidecar's: 0.24-0.70 s measured (the watch's 0.5 s and the server's own stop). The stand-in
+# child of the watch's own tests, measured 2026-12-20 on an 18-core workstation, idle, with 36 busy loops and beside a
+# native-suite run (up to 36 children at once): the graceful one ended 0.53-0.62 s after its start (1500 runs; from
+# the interrupt to its end at most 0.061 s, the main loop's 0.05 s sleep), the stuck one with ORPHAN_EXIT_S at 0.5 s
+# within 1.02-1.07 s (300 runs). Once, under a full native-suite run (-n 8), the graceful child answered (3, '')
+# instead of (0, "interrupted"). Reproduced exactly (VERIFY-RV2-CI, RV2C-1) by a child that inherits an ignored SIGINT,
+# as a `cmd &` job of a non-interactive shell does: the stand-in lacked the real child's reset to Python's own handler
+# (`sidecar.child_main`), so the watch's interrupt did nothing and only its forced exit ended the child. CPU stress
+# never reproduced it (3000 of 3000 runs with 54 and 216 busy loops, worst start to exit 0.811 s). The stand-in now
+# resets SIGINT as the real child does, and a child that ends by itself keeps the product's 10 s (the bound below).
 ORPHAN_BOUND_S = 10.0
 MARK = "@@lifecycle@@ "
 
@@ -72,10 +81,13 @@ for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platfo
     _stream.reconfigure(newline="\\r\\n")
 mode = sys.argv[1]
 secret = sys.stdin.readline().rstrip()
+link = sys.stdin.readline().rstrip()
 print("@@fake@@ " + json.dumps({"pid": os.getpid(), "secret": hashlib.sha256(secret.encode()).hexdigest(),
+                                "link": hashlib.sha256(link.encode()).hexdigest(),
                                 "nice": os.nice(0) if hasattr(os, "nice") else None,
-                                "in_argv": bool(secret) and any(secret in a for a in sys.argv),
-                                "in_environment": bool(secret) and any(secret in v for v in os.environ.values())}),
+                                "in_argv": any(s and any(s in a for a in sys.argv) for s in (secret, link)),
+                                "in_environment": any(s and any(s in v for v in os.environ.values())
+                                                      for s in (secret, link))}),
       file=sys.stderr, flush=True)
 if mode == "import_error":
     raise ModuleNotFoundError("No module named 'fcntl'")
@@ -199,7 +211,8 @@ def supervised(monkeypatch, mode: str, secret=INTERNAL, prefix=(), **constants):
     monkeypatch.setattr(sidecar, "_CHILD_LOGGER", child_log)
     station = _Station()
     supervisor = sidecar.SidecarSupervisor(station, secret,
-                                           argv=[*prefix, *spawn.python_argv("-c", FAKE_CHILD, mode)])
+                                           argv=[*prefix, *spawn.python_argv("-c", FAKE_CHILD, mode)],
+                                           link_secret=LINK)
     try:
         supervisor.start()
         yield supervisor, station, log, child_log
@@ -392,7 +405,23 @@ def test_the_supervisor_is_never_built_without_a_secret(monkeypatch, secret):
     log, station = _Log(), _Station()
     monkeypatch.setattr(sidecar, "_LOGGER", log)
     with pytest.raises(ValueError, match="needs the internal secret"):
-        sidecar.SidecarSupervisor(station, secret)
+        sidecar.SidecarSupervisor(station, secret, link_secret=LINK)
+    assert station.events == [] and log.texts() == []
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("link", [None, b"", bytes(31), bytes(33), LINK_LINE, bytearray(32)],
+                         ids=["none", "empty", "31", "33", "line", "bytearray"])
+def test_the_supervisor_is_never_built_without_the_link_secret(monkeypatch, link):
+    """E2E-14: the tier makes the link-token secret at its boot and hands it over; a supervisor without 32 bytes of
+    it refuses at once, so no sidecar ever falls back to a ``/run`` file the node does not read."""
+    def refused(*args, **kwargs):
+        raise AssertionError("a child was started")
+    monkeypatch.setattr(spawn, "spawn_child", refused)
+    log, station = _Log(), _Station()
+    monkeypatch.setattr(sidecar, "_LOGGER", log)
+    with pytest.raises(ValueError, match="needs the link-token secret"):
+        sidecar.SidecarSupervisor(station, INTERNAL, link_secret=link)
     assert station.events == [] and log.texts() == []
 
 
@@ -403,6 +432,7 @@ def test_the_secret_goes_on_stdin_never_into_argv_or_the_environment(monkeypatch
         assert _wait(lambda: _fake_reports(child_log), EVENT_BOUND_S)
     (report,) = _fake_reports(child_log)
     assert report["secret"] == hashlib.sha256(INTERNAL.encode()).hexdigest()
+    assert report["link"] == hashlib.sha256(LINK_LINE.encode()).hexdigest()       # the second stdin line
     assert report["in_argv"] is False and report["in_environment"] is False
 
 
@@ -510,7 +540,7 @@ def test_the_secret_is_read_once_and_handed_to_the_sidecar():
     assert [a.arg for a in boot.args.kwonlyargs] == ["internal_secret"] and boot.args.kw_defaults == [None]
     made = [ast.unparse(node) for node in ast.walk(boot) if isinstance(node, ast.Call)
             and ast.unparse(node.func) == "sidecar.SidecarSupervisor"]
-    assert made == ["sidecar.SidecarSupervisor(control, internal_secret)"]
+    assert made == ["sidecar.SidecarSupervisor(control, internal_secret, link_secret=link_secret)"]
 
 
 @pytest.mark.depsfree
@@ -525,13 +555,13 @@ def test_no_log_line_ever_holds_the_secret(monkeypatch):
         with supervised(monkeypatch, "serve", UNAVAILABLE_RETRY_S=60.0) as (_, station, log, _child_log):
             station.wait_ports(1, FAKE_START_BOUND_S)
     assert "the Daten sidecar could not be started: UnicodeEncodeError" in log.texts("ERROR")
-    assert not [t for t in log.texts() if INTERNAL in t]
+    assert not [t for t in log.texts() if INTERNAL in t or LINK_LINE in t]
     with supervised(monkeypatch, "serve", RESPAWN_DELAY_S=0.05) as (_, station, log, child_log):
         station.wait_ports(1, FAKE_START_BOUND_S)
         assert _wait(lambda: _fake_reports(child_log), EVENT_BOUND_S)
         _kill(_fake_reports(child_log)[0]["pid"])
         station.wait_ports(3, FAKE_START_BOUND_S)
-    assert not [t for t in log.texts() + child_log.texts() if INTERNAL in t]
+    assert not [t for t in log.texts() + child_log.texts() if INTERNAL in t or LINK_LINE in t]
 
 
 SEQUENCE_CHILD = """
@@ -562,7 +592,7 @@ def sequenced(monkeypatch, tmp_path, plan: str, **constants):
     monkeypatch.setattr(sidecar, "_CHILD_LOGGER", child_log)
     station = _Station()
     supervisor = sidecar.SidecarSupervisor(station, INTERNAL, argv=spawn.python_argv(
-        "-c", SEQUENCE_CHILD, str(tmp_path / "started"), plan))
+        "-c", SEQUENCE_CHILD, str(tmp_path / "started"), plan), link_secret=LINK)
     try:
         supervisor.start()
         yield station, log
@@ -622,7 +652,8 @@ def test_the_delay_before_the_next_start_is_never_shorter_than_promised(monkeypa
     monkeypatch.setattr(sidecar, "UNAVAILABLE_RETRY_S", 0.2)
     monkeypatch.setattr(sidecar, "_LOGGER", _Log())
     station = _Station()
-    supervisor = sidecar.SidecarSupervisor(station, INTERNAL, argv=spawn.python_argv("-c", FAKE_CHILD, "serve"))
+    supervisor = sidecar.SidecarSupervisor(station, INTERNAL, argv=spawn.python_argv("-c", FAKE_CHILD, "serve"),
+                                           link_secret=LINK)
     supervisor._stopping.__class__ = _EarlyWait
     try:
         supervisor.start()
@@ -656,8 +687,8 @@ def test_a_sidecar_that_cannot_load_its_modules_says_so_in_one_line():
     supervisor retries every 30 s, and each try's traceback went into the tier's log. Simulated by a finder that
     refuses ``fcntl`` (stack: the server package's own imports run first)."""
     result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", MISSING_MODULE_CHILD, str(ENGINE),
-                             *sidecar.CHILD_ARGS], input=INTERNAL + "\n", capture_output=True, text=True,
-                            timeout=CHILD_TIMEOUT_S)
+                             *sidecar.CHILD_ARGS], input=INTERNAL + "\n" + LINK_LINE + "\n", capture_output=True,
+                            text=True, timeout=CHILD_TIMEOUT_S)
     assert (result.returncode, result.stdout) == (sidecar.EXIT_UNLOADABLE, ""), result.stderr
     assert result.stderr.splitlines() == [
         "[daten-sidecar] refusing to start: a module it needs cannot be loaded (ModuleNotFoundError: No module "
@@ -694,7 +725,8 @@ def test_a_stop_between_the_delay_and_the_next_start_starts_nothing(monkeypatch)
     monkeypatch.setattr(sidecar, "RESPAWN_DELAY_S", 0.2)
     monkeypatch.setattr(sidecar, "_LOGGER", _Log())
     monkeypatch.setattr(sidecar, "_CHILD_LOGGER", _Log())
-    supervisor = sidecar.SidecarSupervisor(_Station(), INTERNAL, argv=spawn.python_argv("-c", FAKE_CHILD, "crash"))
+    supervisor = sidecar.SidecarSupervisor(_Station(), INTERNAL, argv=spawn.python_argv("-c", FAKE_CHILD, "crash"),
+                                           link_secret=LINK)
     monkeypatch.setattr(_StopInTheDelay, "supervisor", supervisor)
     monkeypatch.setattr(_StopInTheDelay, "stopper", None)
     supervisor._stopping.__class__ = _StopInTheDelay
@@ -743,7 +775,8 @@ def test_a_ready_that_arrives_after_the_stop_began_is_not_reported(monkeypatch, 
     monkeypatch.setattr(sidecar, "_end", end_after_a_late_ready)
     station = _Station()
     supervisor = sidecar.SidecarSupervisor(station, INTERNAL,
-                                           argv=spawn.python_argv("-c", LATE_READY_CHILD, str(trigger)))
+                                           argv=spawn.python_argv("-c", LATE_READY_CHILD, str(trigger)),
+                                           link_secret=LINK)
     supervisor.start()
     time.sleep(0.5)
     supervisor.stop()
@@ -788,7 +821,11 @@ for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platfo
 sys.path.insert(0, sys.argv[1])
 from edubotics_robot import sidecar
 mode = sys.argv[2]
-sidecar.ORPHAN_EXIT_S = 0.5
+if os.name == "posix":                  # as sidecar.child_main: Python's own handler, also over an inherited SIG_IGN
+    import signal
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+if mode == "stuck":                     # never ends by itself: the watch ends it, after a deadline short for a test
+    sidecar.ORPHAN_EXIT_S = 0.5
 parent = os.getppid() if mode == "parent_alive" else os.getppid() + 1      # another pid: the tier is gone
 watch = threading.Thread(target=sidecar._watch_parent, args=(parent,), daemon=True)
 while True:
@@ -800,21 +837,42 @@ while True:
     except KeyboardInterrupt:
         if mode == "stuck":                 # a main thread that swallows the interrupt
             continue
+        if mode == "slow":                  # a main thread the system does not run for a second
+            time.sleep(1.0)
         print("interrupted", flush=True)
         sys.exit(0)
 """
 
 
 @pytest.mark.depsfree
-@pytest.mark.parametrize("mode, expected", [("graceful", (0, "interrupted")), ("stuck", (3, ""))])
+@pytest.mark.parametrize("mode, expected", [("graceful", (0, "interrupted")), ("slow", (0, "interrupted")),
+                                            ("stuck", (3, ""))])
 def test_the_sidecar_ends_itself_when_its_tier_is_gone(mode, expected):
     """The conductor's decision (2026-12-14), the parent watch (``download_worker``'s pattern): once the process's
     parent is no longer the tier, the watch interrupts the main thread - ``http_server.main``'s own stop:
     ``serve_forever`` ends, the socket closes - and a main thread that does not end within ``ORPHAN_EXIT_S`` is ended
-    with exit 3."""
+    with exit 3. A main thread that ends by itself has the product's ``ORPHAN_EXIT_S`` for it, a slow one too (it
+    stands for a main thread the system did not run for a second); only the stuck one waits for the shortened
+    deadline."""
     result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", ORPHAN_CHILD, str(ENGINE), mode],
                             capture_output=True, text=True, timeout=ORPHAN_BOUND_S, stdin=subprocess.DEVNULL)
     assert (result.returncode, result.stdout.strip()) == expected, result.stderr
+
+
+@pytest.mark.depsfree
+@pytest.mark.skipif(os.name != "posix", reason="a POSIX child inherits an ignored SIGINT; the watch is POSIX-only")
+@pytest.mark.parametrize("mode", ["graceful", "slow"])
+def test_a_child_that_inherits_an_ignored_sigint_still_ends_by_the_interrupt(mode):
+    """RV2C-1: a tier started as a background job of a non-interactive shell (``cmd &``) hands its children an
+    ignored SIGINT, under which ``interrupt_main`` does nothing. The sidecar child resets it to Python's own handler
+    (``sidecar.child_main``), and so does the stand-in: the main thread still ends by the interrupt, not by the
+    watch's forced exit."""
+    def ignore_sigint():
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", ORPHAN_CHILD, str(ENGINE), mode],
+                            capture_output=True, text=True, timeout=ORPHAN_BOUND_S, stdin=subprocess.DEVNULL,
+                            preexec_fn=ignore_sigint)
+    assert (result.returncode, result.stdout.strip()) == (0, "interrupted"), result.stderr
 
 
 @pytest.mark.depsfree
@@ -897,8 +955,9 @@ def test_the_product_command_line_reaches_the_sidecars_main(product_python):
 
 # ── the lifecycle on the real robot tier ─────────────────────────────────────────────────────────────────────
 
-# The sidecar child: today's ``child_main`` after one redirection (the link-token secret's directory, see the module
-# docstring) and one report on stderr, which the supervisor puts into the tier's log.
+# The sidecar child: today's ``child_main`` after one redirection (the link-token secret's directory, to a temp path
+# native mode never uses: the tier hands the secret on stdin, E2E-14) and one report on stderr, which the supervisor
+# puts into the tier's log.
 SIDECAR_CHILD = """
 import importlib.util, json, os, sys
 for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)

@@ -14,7 +14,9 @@ the driver's own deps-free unit test), so the bench behaves like the product:
 - ``glide_home()`` is ``run_home``'s glide: the re-read, on the camera tower the pull-in re-read, the floor
   check (``boot_home_floor_decision``), on the tower the tower check (``boot_home_tower_decision`` under
   ``tower_v1``), ``build_boot_home``, then the write loop at ``LOOP_HZ`` (``interpolate_trajectory`` →
-  ``_write_targets``, which clamps through ``rad_to_command_tick``);
+  ``_write_targets``, which clamps through ``rad_to_command_tick``). The bench adds two things before every
+  glide: the start reading is read again while a reply is missing (``GLIDE_READ_ATTEMPTS``), and no glide starts
+  while a servo reads ``Torque_Enable`` other than 1 (``unpowered``: a servo that reset);
 - ``glide_to()`` drives another pose along the path a Roboter-Studio program's leg takes (``quintic_leg``: the
   server's ``build_segment``, 30 Hz quintic with its velocity floor) but installs the whole leg at once, where
   the product sends it in ~1 s chunks, each replacing the last; judged first by the driver's own box model
@@ -24,14 +26,16 @@ the driver's own deps-free unit test), so the bench behaves like the product:
 - ``run()`` / ``hold()`` is the driver's read tick (``_read_tick``, unchanged) and one iteration of its write
   loop per period, on one thread, on the injected clock. That iteration (``write_step``) is the one re-typed
   piece: ``_write_loop`` cannot run one period at a time, so its body is mirrored and held byte-equal to the
-  loop itself by ``test_native_bench_arm.py::WriteStepIsTheDriversWriteLoop``;
+  loop itself by ``test_native_bench_arm.py::WriteStepIsTheDriversWriteLoop``; a stall of the one thread never
+  makes the goal jump (``run``);
 - ``torque_off()`` is the driver's shutdown: the trajectory dropped first, then ``set_torque(False)``.
 
 A ``BenchArm`` is a context manager: leaving it any way — normally, by an exception, by Ctrl+C, by SIGTERM
 (``protect``) — switches the torque off; a torque-off that fails or is interrupted is tried once more, and one
-that still fails says, in the terminal, to switch off the 12 V supply. The one exception is an arm a script hands
-to the operator's 12 V switch (``leave_energised``: a held pose where a torque-off would drop it): leaving then
-closes the port, sends no torque-off and says so. Closing the console window is not
+that still fails says, in the terminal, to switch off the 12 V supply. The one exception is a script that keeps
+every torque-off to itself (``leave_energised``: a held pose where a torque-off would drop the arm; RG-H1's whole
+session): leaving then closes the port, sends no torque-off and, while the arm is energised, says so — until the
+operator answers ``LIMP_AT_END`` (``write_then_release``, ``release_at_close``). Closing the console window is not
 covered: Windows ends the process within moments, before a torque-off can be relied on. Nothing here moves the
 arm except ``glide_home``/``glide_to``, and nothing writes the EEPROM. ``OperatorLines`` is a bench process's
 one reader of the keyboard.
@@ -66,12 +70,22 @@ HOVER_LEFT_ARM_RAD = (-1.309, 0.9381, 0.9944, -1.6271, 0.0)
 HOVER_RIGHT_ARM_RAD = (1.309, 0.9381, 0.9944, -1.6271, 0.0)
 CLAW_OPEN_RAD, CLAW_CLOSED_RAD = 0.90, 0.05
 TORQUE_OFF_ATTEMPTS = 2             # a failed or interrupted torque-off is tried once more
+# A glide's start reading (positions, Torque_Enable) is read up to this often: one dropped CDC-ACM reply is a normal
+# event (the driver's POST_ENERGISE_READ_ATTEMPTS), and three attempts ride out twice the one drop measured.
+GLIDE_READ_ATTEMPTS = 3
+# A glide's start is two consecutive readings agreeing within this on every joint: the reply checksum is one byte, so
+# a corrupted value can pass it, and a leg started from it steps the servo by the corruption (verifier finding RVQ-8).
+# Two reads of an arm at rest differ by a tick of encoder noise; a joint the torque-on is still pulling in moves at the
+# driver's seed speed (SEED_SPEED_STEPS, 200 steps/s), 2 ticks in a generous 10 ms between two reads: 4 is twice that.
+START_AGREE_TICKS = 4
 LIMP_AT_END = ("The torque goes off next and the arm falls limp where it stands (from HOME: forward). Support it "
                "or clear its way, then press Enter ")
 TORQUE_OFF_FAILED = ("TORQUE-OFF FAILED: the arm may still be energised and can move. "
                      "Switch off the arm's 12 V supply now, before touching it.")
 LEFT_ENERGISED = ("THE ARM IS STILL ENERGISED: the script left the torque on, where the arm would drop. "
                   "Put a hand under the forearm and switch the arm's 12 V supply off.")
+NOT_ANSWERING = ("No answer from servo(s) {}: if the arm's 12 V supply is still on, switch it off before touching "
+                 "the arm.")
 
 
 @dataclass(frozen=True)
@@ -95,6 +109,7 @@ class Glide:
     start: tuple | None    # the reading the checks judged
     floor_depth_m: float | None
     tower: tuple | None    # (verdict, margin_m, part) on the tower, else None
+    stopped: bool = False  # the leg was on the rail and did not run to its end: the arm halted part-way
 
 
 def quintic_blend(s):
@@ -197,10 +212,10 @@ class BenchNode:
 class BenchArm:
     """Today's V1 driver on the bench's bus (see the module docstring)."""
 
-    def __init__(self, bus, *, time_module=None, tower_kit=False, say=print):
+    def __init__(self, bus, *, time_module=None, tower_kit=False, say=print, keep_torque=False):
         self.bus = bus
         self.fb = bus.fb
-        self.time = _real_time if time_module is None else time_module
+        self.time = driver_ast.fine_time() if time_module is None else time_module
         self.driver = d = driver_ast.load_driver(self.fb, self.time)
         self.geometry = driver_ast.load_geometry()
         self.tower_kit = bool(tower_kit)
@@ -210,7 +225,7 @@ class BenchArm:
         self.node = node_type(bus, self.time, say)
         self.period_s = 1.0 / d["LOOP_HZ"]
         self.closed = False
-        self.keep_torque = False
+        self.keep_torque = bool(keep_torque)   # as after leave_energised, from the start (verifier finding RVQ-10)
 
     # ── the driver's steps ──────────────────────────────────────────────────
     def probe(self) -> Probe:
@@ -252,21 +267,83 @@ class BenchArm:
         return out
 
     def read_positions(self):
-        """One fresh reading of the six joints (radians), or None."""
-        return self.node._read_positions_once()
+        """One fresh reading of the six joints (radians), or None: the driver's read, made up to
+        ``GLIDE_READ_ATTEMPTS`` times while a reply is missing (a port error, an ``OSError``, counts as one)."""
+        for _attempt in range(GLIDE_READ_ATTEMPTS):
+            try:
+                reading = self.node._read_positions_once()
+            except OSError:
+                reading = None
+            if reading is not None:
+                return reading
+        return None
+
+    def start_reading(self):
+        """A glide's start: two consecutive readings (``read_positions``'s one read each) that agree within
+        ``START_AGREE_TICKS`` on every joint, the later one; up to ``GLIDE_READ_ATTEMPTS + 1`` reads, so two dropped
+        replies, or one corrupted, still leave a start. None if no two agree."""
+        previous = None
+        for _attempt in range(GLIDE_READ_ATTEMPTS + 1):
+            try:
+                reading = self.node._read_positions_once()
+            except OSError:
+                reading = None
+            if reading is None:
+                continue
+            if previous is not None and all(abs(a - b) <= START_AGREE_TICKS * self.driver["RAD_PER_TICK"]
+                                            for a, b in zip(previous, reading)):
+                return reading
+            previous = reading
+        return None
+
+    def torque_readings(self):
+        """``{sid: Torque_Enable}`` of every servo that answered one SYNC_READ of register 40 (a port error: none)."""
+        try:
+            with self.node._bus_lock:
+                return self.bus.torques(self.driver["SERVO_IDS"])
+        except OSError:
+            return {}
+
+    def unpowered(self):
+        """Why a glide may not start on the servos as they read now, or None: every servo must read
+        ``Torque_Enable`` 1 (read up to ``GLIDE_READ_ATTEMPTS`` times while one does not answer). A servo that reset
+        — a brown-out; it powers on with its torque off — is never glided, whatever ``_torque_on`` believes: a goal
+        write may energise it by itself (F3, bench B7), past the driver's seed and its guards."""
+        ids = self.driver["SERVO_IDS"]
+        torques = {}
+        for _attempt in range(GLIDE_READ_ATTEMPTS):
+            torques = self.torque_readings()
+            if len(torques) == len(ids):
+                break
+        off = [(sid, torques[sid]) for sid in ids if sid in torques and torques[sid] != 1]
+        if off:
+            return (", ".join(f"servo {sid} reads Torque_Enable {value}" for sid, value in off)
+                    + " (a reset: a servo powers on with its torque off): no glide on a servo without torque")
+        missing = [sid for sid in ids if sid not in torques]
+        if missing:
+            return f"no Torque_Enable reading of servo(s) {missing}: no glide"
+        return None
 
     def health(self, sid):
         with self.node._bus_lock:
             return self.bus.health(sid)
 
+    def feedback(self, sid):
+        with self.node._bus_lock:
+            return self.bus.feedback(sid)
+
     # ── motion ──────────────────────────────────────────────────────────────
     def glide_home(self, on_tick=None) -> Glide:
         """``run_home``'s glide on an energised arm; refused (the arm stays torqued where it stands) by the
-        driver's floor check and, on the tower, its tower check. ``on_tick`` as in ``run``."""
+        driver's floor check and, on the tower, its tower check, and before them by a servo without torque
+        (``unpowered``). ``on_tick`` as in ``run``."""
         d, node = self.driver, self.node
         if not node._torque_on:
             return Glide(False, "energise first", None, None, None)
-        current = node._read_positions_once()
+        unpowered = self.unpowered()
+        if unpowered is not None:
+            return Glide(False, unpowered, None, None, None)
+        current = self.start_reading()
         if current is None:
             return Glide(False, "[FEHLER] Die aktuelle Armstellung konnte nicht gelesen werden — die "
                                 "Grundstellungs-Fahrt entfällt.", None, None, None)
@@ -278,18 +355,21 @@ class BenchArm:
         ok, message, judged = d["boot_home_tower_decision"](current, env=self.tower_env)
         if not ok:
             return Glide(False, message, tuple(current), depth, judged)
-        self._execute(d["build_boot_home"](current), on_tick)
-        return Glide(True, "", tuple(current), depth, judged)
+        stopped = self._execute(d["build_boot_home"](current), on_tick)
+        return Glide(not stopped, stopped or "", tuple(current), depth, judged, bool(stopped))
 
     def glide_to(self, target, duration_s, on_tick=None) -> Glide:
         """A move to ``target`` (five arm joints and the claw) along the path of a program's leg — the server's
         ``build_segment`` quintic, installed whole (the product sends ~1 s chunks) — judged first by the
-        driver's box model and, on the tower, its tower check; refused, nothing moves. ``on_tick`` as in
-        ``run``."""
+        driver's box model and, on the tower, its tower check, and before them by a servo without torque
+        (``unpowered``); refused, nothing moves. ``on_tick`` as in ``run``."""
         d, node, fg = self.driver, self.node, self.geometry
         if not node._torque_on:
             return Glide(False, "energise first", None, None, None)
-        current = node._read_positions_once()
+        unpowered = self.unpowered()
+        if unpowered is not None:
+            return Glide(False, unpowered, None, None, None)
+        current = self.start_reading()
         if current is None:
             return Glide(False, "no reading of the arm", None, None, None)
         n = d["N_ARM_JOINTS"]
@@ -306,14 +386,25 @@ class BenchArm:
                 message = (d["TOWER_GLIDE_REFUSAL_DE"] if judged[0] == fg.TOWER_REFUSED
                            else d["TOWER_GLIDE_UNJUDGEABLE_DE"])
                 return Glide(False, message, tuple(current), depth, judged)
-        self._execute(quintic_leg(list(current)[:n + 1], target[:n + 1], duration_s), on_tick)
-        return Glide(True, "", tuple(current), depth, judged)
+        stopped = self._execute(quintic_leg(list(current)[:n + 1], target[:n + 1], duration_s), on_tick)
+        return Glide(not stopped, stopped or "", tuple(current), depth, judged, bool(stopped))
 
     def _execute(self, points, on_tick=None):
-        """Put ``points`` on the rail (the single writer ``_replace_trajectory``) and run the loop until the
-        write loop drops the finished trajectory (one second after its end, like the driver)."""
-        self.node._replace_trajectory(points, self.time.monotonic())
-        self.run(points[-1][1] + 2.0, on_tick=on_tick, until_idle=True)
+        """Put ``points`` on the rail (the single writer ``_replace_trajectory``) and run the loop until the write
+        loop drops the finished leg (one second after its end, like the driver), never returning with it still on
+        the rail (a stall moves its clock on, ``run``). ``None`` when it ran to its end, else why it did not: the
+        driver emptied the rail (its bus-fault latch: a servo silent for ``READ_FAIL_STOP_S``), and the arm halted
+        part-way (verifier finding RVQ-4)."""
+        node = self.node
+        generation = node._replace_trajectory(points, self.time.monotonic())
+        end = points[-1][1] + 2.0
+        while node._traj_points and node._traj_gen == generation:
+            self.run(max(self.period_s, node._traj_start + end - self.time.monotonic()), on_tick=on_tick,
+                     until_idle=True)
+        if node._traj_gen == generation and not node._bus_fault:
+            return None
+        return ("stopped before its end: the driver's bus fault stopped the goal writes" if node._bus_fault
+                else "stopped before its end: its leg was taken off the rail")
 
     # ── the loops ───────────────────────────────────────────────────────────
     def write_step(self):
@@ -331,14 +422,31 @@ class BenchArm:
 
     def run(self, seconds, on_tick=None, until_idle=False):
         """The driver's read tick and one write-loop iteration every ``1 / LOOP_HZ``, for ``seconds`` (or, with
-        ``until_idle``, until the rail is empty). ``on_tick(arm, k, t_s)`` after each period's bus work."""
+        ``until_idle``, until the rail is empty). ``on_tick(arm, k, t_s)`` after the period's read and before its
+        goal write, so a check there decides whether that goal is written at all (an exception from it ends the run
+        first: verifier finding RVQ-5).
+
+        Both loops share this one thread, so whatever holds it up (a print into a console that takes no output, a
+        slow read) holds up the goal writes too. A write step that comes more than two periods after the one before
+        moves the trajectory's clock on by the delay beyond one period: the goal then advances along its path by one
+        period a step, never by the stall in one jump (verifier finding P15-7). Below two periods it is jitter, or a
+        coarse clock's step (15.6 ms on Windows before Python 3.13), and moving the clock would slow every leg
+        (verifier finding RVQ-2). The rail itself is untouched (no ``_traj_gen`` bump): only its start time moves, as
+        the write loop's own expiry leaves the generation."""
+        node = self.node
         t0 = self.time.monotonic()
         k = 0
+        last = None
         while self.time.monotonic() - t0 < seconds:
-            self.node._read_tick()
-            self.write_step()
+            node._read_tick()
             if on_tick is not None:
                 on_tick(self, k, self.time.monotonic() - t0)
+            now = self.time.monotonic()
+            if last is not None and now - last > 2 * self.period_s:
+                with node._traj_lock:
+                    node._traj_start += now - last - self.period_s
+            last = now
+            self.write_step()
             if until_idle and not self.node._traj_points:
                 return
             k += 1
@@ -350,23 +458,39 @@ class BenchArm:
 
     # ── leaving ─────────────────────────────────────────────────────────────
     def leave_energised(self):
-        """Every way out from now on closes the port and sends no torque-off: the operator supports the arm and
-        switches the 12 V off himself (a held pose a script could not glide back from, where a torque-off would
-        drop the arm). The servos hold their last goal until then."""
+        """Every way out from now on closes the port and sends no torque-off, until ``release_at_close``: the
+        operator supports the arm and switches the 12 V off himself (a held pose a script could not glide back
+        from, where a torque-off would drop the arm), or the script switches the torque off itself where it knows
+        the arm safe. The servos hold their last goal until then."""
         self.keep_torque = True
+
+    def release_at_close(self):
+        """Undo ``leave_energised``: leaving switches the torque off again (the operator has answered
+        ``LIMP_AT_END``)."""
+        self.keep_torque = False
 
     def close(self):
         """Torque off (the driver's order), then the port. ``closed`` only once a torque-off is confirmed: a
         torque-off that fails or is interrupted (a second Ctrl+C) is tried once more, a failure is said
         loudly, the port stays open and a later call (``atexit``'s) tries again; an interrupt that arrived
-        meanwhile is raised again once the torque-off is done. After ``leave_energised``: the port only, and
-        ``LEFT_ENERGISED`` said loudly."""
+        meanwhile is raised again once the torque-off is done. After ``leave_energised``: the port only, and, for an
+        arm the session energised, a sentence read from the servos before the port closes, never from ``_torque_on``
+        (a reset does not clear it): ``LEFT_ENERGISED`` while one reads anything but Torque_Enable 0 (verifier finding
+        FVQ-4: 2, 128 or a corrupted byte is no proof it holds nothing), ``NOT_ANSWERING`` for those that do not answer
+        (a 12 V the operator switched off, a loose plug), nothing when all six read 0 (verifier finding RVQ-3: capitals
+        the operator had already obeyed taught him to ignore them)."""
         if self.closed:
             return
         if self.keep_torque:
+            torques = self.torque_readings() if self.node._torque_on else None
             self.closed = True
             self.bus.close()
-            print(LEFT_ENERGISED, file=sys.stderr, flush=True)
+            if torques is not None:
+                silent = [sid for sid in self.driver["SERVO_IDS"] if sid not in torques]
+                if any(value != 0 for value in torques.values()):
+                    print(LEFT_ENERGISED, file=sys.stderr, flush=True)
+                elif silent:
+                    print(NOT_ANSWERING.format(silent), file=sys.stderr, flush=True)
             return
         interrupt = None
         ok = False
@@ -398,12 +522,21 @@ class BenchArm:
 def write_then_release(arm, ask, write):
     """``write()`` (a script's record), then — while the arm still holds — the operator asked before the
     torque goes off (``LIMP_AT_END``): also when the record is refused (its data is kept by
-    ``record.write_record``), never a torque-off without the question. Returns what ``write`` returns."""
+    ``record.write_record``), never a torque-off without the question. Only its answer releases the torque-off at
+    the way out (``release_at_close``): after ``leave_energised``, a question that gets none (end of input, Ctrl+C)
+    leaves the arm energised. Returns what ``write`` returns."""
     try:
         return write()
     finally:
-        if arm.node._torque_on:
-            ask(LIMP_AT_END)
+        ask_then_release(arm, ask)
+
+
+def ask_then_release(arm, ask):
+    """While the arm still holds, the operator asked before the torque goes off (``LIMP_AT_END``); only an answer
+    releases the torque-off at the way out (``release_at_close``)."""
+    if arm.node._torque_on:
+        ask(LIMP_AT_END)
+        arm.release_at_close()
 
 
 def protect(arm):
@@ -425,9 +558,10 @@ class OperatorLines:
     is typed and keeps it with the run time it arrived at, so a run never waits for the keyboard.
     ``drain()`` takes what was typed during a run (a meter reading, a plug event); ``ask(prompt)`` prints a
     question and waits for the next line typed after it (a line typed before the question is left for
-    ``drain``, never taken as its answer). Before and after are the ORDER in which the reader received the
-    lines, never their times: a run time is rounded to the millisecond and a clock can be coarser still, so a
-    line read just before the question can carry the question's own time. Never mix it with ``input()``: two
+    ``drain``, never taken as its answer); ``ask_while`` runs the caller's loop meanwhile. Before and after are
+    the ORDER in which the reader received the lines, never their times: a run time is rounded to the
+    millisecond and a clock can be coarser still, so a line read just before the question can carry the
+    question's own time. Never mix it with ``input()``: two
     readers of one stdin race for every line. A test hands ``ScriptedLines`` instead."""
 
     def __init__(self, stream=None, clock=_real_time.monotonic, out=None):
@@ -464,20 +598,28 @@ class OperatorLines:
     def ask(self, prompt):
         """``prompt`` printed, then the first line typed after it. Waits in short slices, so Ctrl+C (and the
         SIGTERM ``protect`` turns into it) still ends the wait on Windows; EOF on stdin is ``EOFError``."""
+        return self.ask_while(prompt, None)
+
+    def ask_while(self, prompt, poll):
+        """``ask``, with ``poll()`` called while the answer is awaited instead of waiting (each call a loop period
+        of the caller's own work, as RG-H1's hold reads on while ``Hold done`` waits: verifier finding RVQ-9)."""
         out = self._out or sys.stdout
         with self._changed:
             asked = self._arrived   # every line received so far was typed before the question
         out.write(prompt)
         out.flush()
-        with self._changed:
-            while True:
+        while True:
+            with self._changed:
                 for i, (number, _t, text) in enumerate(self._lines):
                     if number >= asked:
                         del self._lines[i]
                         return text
                 if self._eof:
                     raise EOFError("stdin closed")
-                self._changed.wait(0.1)
+                if poll is None:
+                    self._changed.wait(0.1)
+                    continue
+            poll()
 
 
 class ScriptedLines:

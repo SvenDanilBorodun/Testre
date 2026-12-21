@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-20",
+ "reason": "RVC-1, RVC-4, RVC-5 (E2E fix round 2, P18a): the firmware job's decision is git's own exit code, no pipe, no rename blind spot; its inputs and its unconditional run are fenced; the timeout's measurement is a merge precondition",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

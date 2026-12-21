@@ -8,9 +8,13 @@ paths:
   - "physical_ai_tools/physical_ai_manager/scripts/write-third-party-licenses.mjs"
   - ".github/scripts/third_party_python_notices.py"
   - "physical_ai_tools/physical_ai_manager/public/fonts/**"
+  - "tools/fonts/**"
   - "native/protocol/vectors/gen_guard_vectors.py"
   - "native/protocol/vectors/gen_kernel_vectors.py"
   - "robotis_ai_setup/tests/test_third_party_notices.py"
+# Named in this rule but governed by another one: no load from these.
+mentions:
+  - "robotis_ai_setup/tests/test_licence_headers.py"
 ---
 
 # licensing
@@ -29,8 +33,8 @@ _The licence files, manifests, generated licence lists, fonts. Loaded automatica
 
 - **The manifests:** `physical_ai_server`'s and `physical_ai_interfaces`' `package.xml` declare both licences; the web app's `package.json` reads `SEE LICENSE IN ../../LICENSE`.
 - **The shipped licence lists are GENERATED, never written by hand:**
-  - `.github/scripts/third_party_python_notices.py`, run by `release-installer.yml` in the PyInstaller interpreter, writes `{app}\gui\THIRD_PARTY_PYTHON.txt`;
+  - `.github/scripts/third_party_python_notices.py`, run by `installer-build.yml` (W5's read-only build) in the PyInstaller interpreter, writes `{app}\gui\THIRD_PARTY_PYTHON.txt`;
   - `physical_ai_manager/scripts/write-third-party-licenses.mjs`, run by `npm run build`, writes the served `/third-party-licenses.txt`.
 
   Both fail the build on an empty result.
-- **Every font in `public/fonts`** ships beside its OFL text.
+- **Every font in `public/fonts` and `tools/fonts`** ships beside its OFL text (`test_licence_headers.py::FontLicences`). The two faces in `tools/fonts` are static instances of the teacher web's own Inter Tight, made by `tools/fonts/derive_inter_tight.py` (no outline changed; Inter Tight names no Reserved Font Name), for the kit PDFs that embed their glyphs (the safety poster), which the OFL permits.

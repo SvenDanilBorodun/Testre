@@ -7,7 +7,8 @@
 """The Daten sidecar's native mode (spec C, C4-05c; Appendix 4 B1.1 and B2).
 
 ``http_server.main()`` takes ``--host`` (default ``0.0.0.0``), ``--port`` (default ``contract.HTTP_PORT``) and
-``--native``: the internal secret as the first line of stdin and ``READY <port>`` as the first stdout line. A
+``--native``: the internal secret as the first line of stdin, the link-token secret as the second
+(``test_daten_link_secret.py``) and ``READY <port>`` as the first stdout line. A
 sidecar built with ``internal_secret`` answers a request whose ``X-EduBotics-Internal`` header is missing or wrong
 404 JSON before it reads a link token, and on Windows the listener is exclusive (``SO_EXCLUSIVEADDRUSE`` before
 ``bind``, never ``SO_REUSEADDR``). Without ``--native`` every byte of today's behaviour stays.
@@ -40,6 +41,7 @@ from physical_ai_server.daten import link_tokens as LT
 TEST_DIR = Path(__file__).resolve().parent
 PKG_PARENT = TEST_DIR.parent
 SECRET = b'z' * 32                          # the link-token HMAC secret (``secret=``)
+LINK_LINE = LT.secret_line(SECRET)          # the link-token secret as the tier hands it, the second stdin line
 INTERNAL = secrets.token_urlsafe(32)        # the internal secret, as the station mints it (43 characters)
 HEADER = 'X-EduBotics-Internal'
 CHILD_TIMEOUT_S = 120                       # a sidecar child reached READY in 0.6 s on a workstation
@@ -204,7 +206,8 @@ def test_native_main_reads_the_secret_and_says_ready_first(monkeypatch, capsys):
     first stdin line, the listener is bound to 127.0.0.1 on a port the system chose, and stdout holds exactly
     ``READY <port>``."""
     _BoundOnce.served.clear()
-    stdin = io.StringIO(INTERNAL + '\n' + 'a second line nobody reads\n')
+    monkeypatch.setattr(LT, '_process_secret', None)
+    stdin = io.StringIO(INTERNAL + '\n' + LINK_LINE + '\n' + 'a third line nobody reads\n')
     code, _ = _main(monkeypatch, ['--host', '127.0.0.1', '--port', '0', '--native'], stdin, server=_BoundOnce)
     out = capsys.readouterr()
     assert code == 0
@@ -212,7 +215,8 @@ def test_native_main_reads_the_secret_and_says_ready_first(monkeypatch, capsys):
     assert address[0] == '127.0.0.1' and address[1] not in (0, C.HTTP_PORT)
     assert out.out == f'READY {address[1]}\n'
     assert internal == INTERNAL.encode('ascii')
-    assert stdin.readline() == 'a second line nobody reads\n'       # ONE line was read
+    assert LT._process_secret == SECRET                            # the second line, set as the process secret
+    assert stdin.readline() == 'a third line nobody reads\n'        # TWO lines were read
 
 
 @pytest.mark.parametrize('line', ['', '\n', 'short\n', INTERNAL[:42] + '\n', INTERNAL + ' \n', INTERNAL + '=\n',
@@ -265,7 +269,8 @@ def _lan_addresses():
 
 
 # The real ``main`` in a fresh interpreter with the real heavy half. The link-token secret's directory is the one
-# thing redirected: ``/run/edubotics-daten`` is root's on Linux and absent on macOS until C5-05's runtime_dir.
+# thing redirected, to a path that must stay absent: native mode takes the secret from stdin and writes no file
+# (``/run/edubotics-daten`` is root's on Linux and absent on macOS, E2E-14).
 REAL_CHILD = """
 import json, sys
 for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
@@ -291,7 +296,7 @@ def test_the_real_sidecar_says_ready_first_and_serves_loopback_behind_the_header
                               str(tmp_path / 'daten-secret'), '--host', '127.0.0.1', '--port', '0', '--native'],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
-        child.stdin.write(INTERNAL.encode('ascii') + b'\n')
+        child.stdin.write(INTERNAL.encode('ascii') + b'\n' + LINK_LINE.encode('ascii') + b'\n')
         child.stdin.close()
         first = _first_line(child.stdout, CHILD_TIMEOUT_S)
         assert first is not None and first.startswith('READY '), (first, child.poll())
@@ -315,6 +320,7 @@ def test_the_real_sidecar_says_ready_first_and_serves_loopback_behind_the_header
         for address in _lan_addresses():
             with pytest.raises(OSError):
                 socket.create_connection((address, port), timeout=10).close()
+        assert not (tmp_path / 'daten-secret').exists()
     finally:
         child.kill()
         child.wait(CHILD_TIMEOUT_S)

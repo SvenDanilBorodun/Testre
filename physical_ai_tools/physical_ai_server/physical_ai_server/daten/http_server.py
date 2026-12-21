@@ -508,7 +508,8 @@ def _rig_robot_type():
 def main(argv=()):
     """Without arguments today's sidecar (``0.0.0.0:8095``, today's line); ``python -m`` hands it ``sys.argv[1:]``,
     and nothing else reads the command line. ``--native`` (the native app's robot tier, C4-05c): the internal secret
-    is the first line of stdin, and ``READY <port>`` the first line of stdout."""
+    is the first line of stdin, the link-token secret the second (``link_tokens.secret_line``; the tier made it in
+    memory, so no ``/run`` file is read or written, E2E-14), and ``READY <port>`` the first line of stdout."""
     parser = argparse.ArgumentParser(prog='physical_ai_server.daten.http_server', description='The Daten sidecar.')
     parser.add_argument('--host', default='0.0.0.0')
     parser.add_argument('--port', type=int, default=C.HTTP_PORT)
@@ -523,6 +524,14 @@ def main(argv=()):
                   '(43 to 128 characters of A-Z, a-z, 0-9, - and _)', file=sys.stderr, flush=True)
             return 2
         internal_secret = line.encode('ascii')
+        line = (sys.stdin.readline() if sys.stdin is not None else '').rstrip('\r\n')
+        try:
+            link_secret = LT.secret_from_line(line)
+        except ValueError:
+            print('[daten-sidecar] refusing to start: --native needs the link-token secret as the second line of '
+                  'stdin (43 characters of A-Z, a-z, 0-9, - and _)', file=sys.stderr, flush=True)
+            return 2
+        LT.use_process_secret(link_secret)
     _, hub_mod = load_modules()
     hub_mod.install_client_factory(C.HUB_CALL_TIMEOUT_S)          # G-6: every hub request bounded
     server = make_server(args.host, args.port, internal_secret=internal_secret)

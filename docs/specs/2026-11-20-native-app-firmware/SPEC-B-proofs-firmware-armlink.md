@@ -1276,6 +1276,8 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
 - **risk** high (provisioning safety EEPROM and the authority key; ask-first). **lenses** correctness, delivery, regression.
 
 #### B12 — Bluetooth: transport and security design; radio-on loop jitter (bench variant only)
+**Deferred (owner Q7, 2026-12-15):** built only if a radio requirement appears; `prod` stays radio-free, and B18 no
+longer waits for it.
 - **summary.** The design of appendix protocol §10 becomes `native/firmware/BLE-DESIGN.md`; the `bench` variant gains
   NimBLE (BLE 4.2): advertising (identify/status) and one GATT byte pipe carrying the same COBS frames, **no** security
   layer implementation and **no** control over BLE (STATE notify only, commands refused); `native/bench/b11_radio_jitter.py`
@@ -1954,7 +1956,7 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   layouts (`ipc.py`) and the sentence parameters into the IPC part, and give `superseded` (today `ok` with `detail` 1:
   not executed, no `traj_done` follows) a non-displayed code of its own; none of that may touch the firmware's
   generated files or its hash.
-- **dependsOn** [B10, B11, B12, B15, B16, B17]. **externalGates** Phase-2 and Phase-3 sign-offs recorded (ported guards,
+- **dependsOn** [B10, B11, B15, B16, B17] (B12 deferred, owner Q7 2026-12-15). **externalGates** Phase-2 and Phase-3 sign-offs recorded (ported guards,
   link loss, runaway, tracking, collision + O10, teleop lag/O8, update path, LEADER-LIMP).
   **releaseGate (not a merge gate) `OWNER-FW-CI`** (Q-B1, D-B18): when B18 merges — the protocol is then frozen and
   the next firmware step is a pilot image — the build session puts the question to the owner: "add a
@@ -2041,11 +2043,11 @@ B01, B06 ── B02            │            ├─ B15
                                                 ├─ B17 ←─ B02, B09
                                                 └─ B10
 B04 ── B05          (B04 depends on nothing)
-B10, B11, B12, B15, B16, B17 ── B18 ── B19
+B10, B11, B15, B16, B17 ── B18 ── B19      (B12: deferred, owner Q7 2026-12-15)
 ```
 Edge list (authoritative): B02←B01,B06; B03←B01,B07a; B05←B04; B07a←B01; B07←B07a; B08←B06,B07a,B07; B09←B03,B08;
 B10←B09,B14; B11←B02,B06,B10; B12←B09; B13a←B08; B13←B13a; B14←B13; B15←B09; B16←B14; B17←B02,B09,B14;
-B18←B10,B11,B12,B15,B16,B17; B19←B18. Roots: B01, B04, B06.
+B18←B10,B11,B15,B16,B17; B19←B18 (B12←B09 deferred). Roots: B01, B04, B06.
 B01, B04 and B06 can start at once; B02 after B01 and B06 (B01's `reference_paths.py`, B06's shared arm cases) — its
 X7 part (revision 7, MD14: measured on today's product now) after B01 alone, as a commit of its own —, B07a after B01. The Phase-1 gate
 (records, approved bars, decided fixes of B02–B05) is an external gate of B09; nothing from B09 on is merged before it

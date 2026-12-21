@@ -6,12 +6,12 @@
 
 ``BenchBus`` subclasses the driver bus module's ``FeetechBus`` (``bench_bus_type``; the module is loaded per
 clock by ``driver_ast.load_bus``), so every packet it frames is the driver's own. It adds reads — a servo's
-health block (registers 62..70 and 40), a register dump — and LEADER-LIMP's one-servo enable (the driver's
-seed rule, then ``Torque_Enable`` 1). It writes nothing the driver would not: the register-40 rule is the
-driver's {0, 1} (``assert_safe_torque_enable``, inherited; 2 and 128 refused, and there is no damping method,
-owner R5), and a write into the EEPROM (registers 0..39) or ``Lock`` (55) is refused before anything is framed
-unless the bus was opened for exactly those servo ids (``eeprom_ids``: bench B7's window on a proven loose
-servo).
+health block (registers 62..70 and 40), its feedback block (56..70 and 40), a register dump — and LEADER-LIMP's
+one-servo enable (the driver's seed rule, then ``Torque_Enable`` 1). It writes nothing the driver would not: the
+register-40 rule is the driver's {0, 1} (``assert_safe_torque_enable``, inherited; 2 and 128 refused, and there is
+no damping method, owner R5), and a write into the EEPROM (registers 0..39) or ``Lock`` (55) is refused before
+anything is framed unless the bus was opened for exactly those servo ids (``eeprom_ids``: bench B7's window on a
+proven loose servo).
 
 ``open_bus`` opens a real port with the arm link's own open (``edubotics_armlink.transport.open_serial``:
 exclusive, DTR and RTS deasserted before the open) at the bus's baud and the driver's timeouts; a test hands
@@ -34,6 +34,7 @@ from . import driver_ast  # noqa: E402
 DRIVER_TIMEOUT_S = 0.02        # FeetechBus's default reply timeout (the driver's)
 DRIVER_WRITE_TIMEOUT_S = 0.1   # the driver's serial write_timeout (FeetechBus.__init__)
 HEALTH_ADDR, HEALTH_LEN = 62, 9  # Present_Voltage .. Present_Current (62..70)
+FEEDBACK_ADDR, FEEDBACK_LEN = 56, 15  # Present_Position .. Present_Current (56..70)
 DUMP_BLOCK = 16
 
 
@@ -53,6 +54,8 @@ class Health:
     current_raw: int | None = None    # Present_Current (69), 6.5 mA per count, signed
     torque_enable: int | None = None  # register 40
     error_byte: int | None = None     # the reply's own error byte
+    position_raw: int | None = None   # Present_Position (56), ticks; the feedback block only
+    load_raw: int | None = None       # Present_Load (60), per mille of the PWM duty, signed; the feedback block only
 
     @property
     def current_ma(self):
@@ -96,14 +99,33 @@ def bench_bus_type(fb):
         # ── the bench's reads ────────────────────────────────────────────────
         def health(self, sid) -> Health:
             """READ 62..70 and READ 40 of one servo (the board's health round robin, main spec D-B5)."""
+            return self._block_and_torque(sid, HEALTH_ADDR, HEALTH_LEN)
+
+        def feedback(self, sid) -> Health:
+            """READ 56..70 and READ 40 of one servo: the driver's own read (56..61: position, speed, load) joined to the
+            health block, no register the two do not read already, so one reading holds everything a hold watches."""
+            return self._block_and_torque(sid, FEEDBACK_ADDR, FEEDBACK_LEN)
+
+        def _block_and_torque(self, sid, addr, length):
+            """READ ``addr`` .. 70 and READ 40 of one servo, decoded. A read that gets no valid reply, or meets a port
+            error (pyserial's ``SerialException`` is an ``OSError``: the driver's write timeout on a wedged CDC-ACM
+            endpoint, a port gone), is ``Health(sid, False)`` — a failed read, never an exception out of it."""
             try:
-                error, data = self.read(sid, HEALTH_ADDR, HEALTH_LEN)
+                error, data = self.read(sid, addr, length)
                 _err40, torque = self.read(sid, fb.REG_TORQUE_ENABLE, 1)
-            except fb.FeetechBusError:
+            except (fb.FeetechBusError, OSError):
                 return Health(sid, False)
-            current = fb.decode_sign_magnitude(fb.from_le16(data[7], data[8]), 15)
-            return Health(sid, True, voltage_dv=data[0], temperature_c=data[1], status=data[3], moving=data[4],
-                          current_raw=current, torque_enable=torque[0], error_byte=error)
+
+            def u16(reg, sign_bit):
+                return fb.decode_sign_magnitude(fb.from_le16(data[reg - addr], data[reg - addr + 1]), sign_bit)
+
+            before = addr <= fb.REG_PRESENT_POSITION
+            return Health(sid, True, voltage_dv=data[fb.REG_PRESENT_VOLTAGE - addr],
+                          temperature_c=data[fb.REG_PRESENT_TEMPERATURE - addr], status=data[fb.REG_STATUS - addr],
+                          moving=data[fb.REG_STATUS + 1 - addr], current_raw=u16(fb.REG_PRESENT_CURRENT, 15),
+                          torque_enable=torque[0], error_byte=error,
+                          position_raw=u16(fb.REG_PRESENT_POSITION, 15) if before else None,
+                          load_raw=u16(fb.REG_PRESENT_LOAD, 10) if before else None)
 
         def dump(self, sid, start, count):
             """``count`` registers of one servo from ``start``: one READ, else blocks of ``DUMP_BLOCK``, else one
@@ -190,7 +212,13 @@ def require_bench(args):
 
 def exclusive_serial(port, baudrate, timeout_s):
     """The ``serial_factory`` of a real port: the arm link's own open (exclusive, DTR and RTS deasserted
-    before ``open()``), then the driver's reply and write timeouts."""
+    before ``open()``), then the driver's reply and write timeouts.
+
+    Exclusive means two things (verifier finding P15-13). On Windows, where the bench runs, a COM port opens once:
+    a second opener — another bench script, the native arm link — gets ``PortBusy`` before a byte is written. On
+    Linux and macOS pyserial's ``exclusive`` is an advisory ``flock``, which keeps out only openers that take one
+    too: the product's driver (``FeetechBus``) takes none, so on such a host stop the product first, or both master
+    the bus."""
     from edubotics_armlink import transport  # noqa: PLC0415 - pyserial only where a real port opens
 
     ser = transport.open_serial(port, baudrate).port
@@ -200,8 +228,8 @@ def exclusive_serial(port, baudrate, timeout_s):
 
 
 def open_bus(port, *, fb=None, serial_factory=None, timeout_s=DRIVER_TIMEOUT_S, eeprom_ids=()):
-    """A ``BenchBus`` on ``port``: the driver's bus module (``fb``, the wall clock by default) over the arm
-    link's exclusive open, or over ``serial_factory``."""
+    """A ``BenchBus`` on ``port``: the driver's bus module (``fb``; by default on ``driver_ast.fine_time()``, the
+    performance counter) over the arm link's exclusive open, or over ``serial_factory``."""
     fb = driver_ast.load_bus() if fb is None else fb
     return bench_bus_type(fb)(port, timeout_s=timeout_s,
                               serial_factory=exclusive_serial if serial_factory is None else serial_factory,

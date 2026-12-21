@@ -21,11 +21,10 @@
 //     toward the tower.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import ReactDOM from 'react-dom';
 import clsx from 'clsx';
 
+import ArmFallsDialog from '../ArmFalls/ArmFallsDialog';
 import { Btn } from '../EbUI';
-import Icon from '../icons/Icon';
 import { towerHintPicture } from '../icons/robotAssets';
 import { Screen, useReducedMotion } from '../sucher';
 import { useRosServiceCaller } from '../../hooks/useRosServiceCaller';
@@ -258,48 +257,20 @@ export function TowerActivationHint({ profile, blockedReason = null, onActiveCha
 
 /**
  * „Stoppen" while the limp arm would fall back toward the tower (52 §5.3 (c)):
- * the limp-fall animation and two choices. Focus starts on „Abbrechen", the
- * choice that takes no torque off. Portalled to <body>, like the home-glide
- * warning: a `fixed` overlay inside a transformed ancestor would be clipped.
+ * the limp-fall animation and two choices — ArmFallsDialog with the tower's
+ * picture and sentence.
  */
 export function TowerStopDialog({ open, profile, onCancel, onConfirm }) {
-  if (!open) return null;
-  const overlay = (
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm"
-      role="alertdialog"
-      aria-modal="true"
-      aria-labelledby="tower-stop-title"
-      aria-describedby="tower-stop-text"
-    >
-      <div className="mx-4 max-w-md rounded-2xl border-2 border-amber-500 bg-white p-6 shadow-2xl">
-        <div className="flex flex-col items-center gap-3 text-center">
-          <Icon name="warning" size="2.5rem" className="text-amber-600" />
-          <h2 id="tower-stop-title" className="text-xl font-bold text-amber-700">{TOWER_HINT_STOP_TITLE_DE}</h2>
-          <TowerHint profile={profile} scene="fall" />
-          <p id="tower-stop-text" className="text-sm text-gray-700">{TOWER_HINT_STOP_DE}</p>
-          <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={onCancel}
-              // eslint-disable-next-line jsx-a11y/no-autofocus
-              autoFocus
-              className="rounded-xl border border-gray-300 bg-white px-5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
-            >
-              {TOWER_CANCEL_DE}
-            </button>
-            <button
-              type="button"
-              onClick={onConfirm}
-              className="rounded-xl bg-red-600 px-5 py-2.5 text-sm font-semibold text-white shadow hover:bg-red-700"
-            >
-              {TOWER_STOP_ANYWAY_DE}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+  return (
+    <ArmFallsDialog
+      open={open}
+      idPrefix="tower-stop"
+      title={TOWER_HINT_STOP_TITLE_DE}
+      text={TOWER_HINT_STOP_DE}
+      confirmLabel={TOWER_STOP_ANYWAY_DE}
+      picture={<TowerHint profile={profile} scene="fall" />}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />
   );
-  if (typeof document === 'undefined' || !document.body) return overlay;
-  return ReactDOM.createPortal(overlay, document.body);
 }

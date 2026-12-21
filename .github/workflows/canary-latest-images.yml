@@ -10,20 +10,20 @@
 #
 # It never blocks anything and writes nothing. It runs on its schedule and by hand only (never on a
 # pull request or a push, so it is never a check a merge or a release waits for, and no workflow
-# calls it); contents: read, no credential of any kind, no environment, no upload (each job's summary
-# goes to its log only; what it downloads is what the jobs it watches download). A red run is
-# handled by a pull request that makes the newest image pass and moves the pins to it; never
-# ignored (ci-guardrails.md).
+# calls it); contents: read, no credential of any kind, no environment. A red run is handled by a
+# pull request that makes the newest image pass and moves the pins to it; never ignored
+# (ci-guardrails.md).
 #
-# Its four jobs are the jobs they watch, step for step, without what would write or publish:
-#   native-linux, native-windows  native-proof.yml's two legs, every leg as on a dispatch: no
-#                                 `changes` job, no artifact upload
-#   rootfs                        release-installer.yml's build-rootfs, no artifact upload
-#   installer                     release-installer.yml's build-installer up to the compiled .exe:
-#                                 no artifact download (random bytes of the rootfs's size class
-#                                 stand in), no artifact upload, no release channel, no release
-# robotis_ai_setup/tests/test_ci_runner_labels.py holds each job equal to its source up to exactly
-# these differences, and this file to its triggers, its permissions and its two labels.
+# Its two jobs CALL the workflows they watch, so no copy of them can drift:
+#   native-proof     native-proof.yml (owner Q8, 2026-12-15): its own legs on the moving labels,
+#                    every leg (this run's event), skip-upload; its `changes` job stays on its pin
+#   installer-build  installer-build.yml, the read-only build release-installer.yml calls (owner,
+#                    P19b, 2026-12-15): the real rootfs on the moving Linux label, handed to the
+#                    installer build on the moving Windows label as the build's own artifact (kept
+#                    one day) and checked by its SHA-256 there; skip-upload: the .exe is not uploaded.
+#                    No version input, so the payload pins `latest`; it is never shipped.
+# robotis_ai_setup/tests/test_ci_runner_labels.py holds the two calls to exactly their inputs, and
+# this file to its triggers, its permissions and its two labels.
 
 name: canary-latest-images
 
@@ -44,379 +44,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  native-linux:
-    name: Newest Linux image - native-proof.yml's Linux leg
-    runs-on: ubuntu-latest
-    # Estimate (spec C, C4-01): about 30 minutes on a 2-vCPU runner; native/ci/README.md holds the
-    # measured ones. Within 15 minutes of this bound is a finding for the owner.
-    timeout-minutes: 60
-    env:
-      # The server suite's real-detector tests: a lost detector fails, never skips.
-      EDUBOTICS_REQUIRE_PUPIL: "1"
-      # physical_ai_server/test/conftest.py applies native/tests/platform_skips.json only with this:
-      # every skip is then an entry or an allowed ROS import, and the parity tests must run.
-      EDUBOTICS_NATIVE_STACK: "1"
-      # C4-04's reference re-check, as on a dispatch of native-proof.yml.
-      EDUBOTICS_REFERENCE_CHECK: "1"
-      # C4-06: the rosbridge subset's check with the app's own roslib must run here, never skip
-      # (the native tests' step installs the app's locked node_modules first).
-      EDUBOTICS_REQUIRE_ROSLIB: "1"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
+  native-proof:
+    # native-proof.yml itself (owner Q8, 2026-12-15, E2E-22): each leg on the moving counterpart of its
+    # pin; this run's event (the schedule or a dispatch) runs every leg; no summary uploaded.
+    name: Newest images - native-proof.yml, every leg
+    uses: ./.github/workflows/native-proof.yml
+    with:
+      runner-linux: ubuntu-latest
+      runner-windows: windows-latest
+      skip-upload: true
 
-      - name: Start the clock
-        run: |
-          date -u +%s > "$RUNNER_TEMP/native-proof-started"
-          mkdir -p "$RUNNER_TEMP/native-proof"
-
-      - name: Read the CPython version python.pin names
-        id: pin
-        run: python3 -I -c 'import json; print("version=" + json.load(open("native/packaging/python.pin"))["version"])' >> "$GITHUB_OUTPUT"
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: ${{ steps.pin.outputs.version }}
-
-      - name: Install the engine and test locks into a fresh venv (hash-checked wheels, no deps, nothing else)
-        id: install
-        run: |
-          python -m venv "$RUNNER_TEMP/native-stack"
-          # torch and torchvision are PyTorch's +cpu builds; every file must match a hash of the lock,
-          # whichever index serves it.
-          "$RUNNER_TEMP/native-stack/bin/python" -m pip --isolated install --no-input --disable-pip-version-check --no-cache-dir --require-hashes --only-binary :all: --no-deps -r native/packaging/requirements-engine.linux.lock -r native/packaging/requirements-test.linux.lock --extra-index-url https://download.pytorch.org/whl/cpu
-
-      - name: Run the server suite on the native stack
-        working-directory: physical_ai_tools/physical_ai_server
-        run: |
-          py="$RUNNER_TEMP/native-stack/bin/python"
-          "$py" -m pytest test/ -q -rfEs -n auto --dist loadfile -p no:cacheprovider --deselect test/test_tower_guard.py::test_runtime_budget_here --junitxml="$RUNNER_TEMP/native-proof/server.xml"
-          "$py" -m pytest test/test_tower_guard.py::test_runtime_budget_here -q -p no:cacheprovider --junitxml="$RUNNER_TEMP/native-proof/budget.xml"
-
-      - name: Run the native tests on the native stack
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: |
-          (cd physical_ai_tools/physical_ai_manager && npm ci --ignore-scripts --no-audit --no-fund)
-          "$RUNNER_TEMP/native-stack/bin/python" -m pytest native/tests -q -rfEs -p no:cacheprovider --junitxml="$RUNNER_TEMP/native-proof/native.xml"
-
-      - name: Write the run summary
-        if: ${{ always() }}
-        env:
-          JOB_STATUS: ${{ job.status }}
-          CHANGES_WINDOWS: "true"
-          CHANGES_PACKAGING: "true"
-          CHANGES_DIFFERENTIAL: "true"
-        run: |
-          python3 -I - "$RUNNER_TEMP/native-proof" native-linux <<'PY'
-          import json, os, subprocess, sys, time
-          import xml.etree.ElementTree as ET
-          out, job = sys.argv[1], sys.argv[2]
-          # The interpreter build and the detector the run used (the same probe as the Windows leg's).
-          PROBE = "import json, platform, sys; from importlib import metadata; print(json.dumps(dict(implementation=sys.implementation.name, version=platform.python_version(), build=platform.python_build(), compiler=platform.python_compiler(), pupil_apriltags=metadata.version('pupil-apriltags'))))"
-          stack_python = os.path.join(os.environ["RUNNER_TEMP"], "native-stack", "bin", "python")
-          try:
-              probe = subprocess.run([stack_python, "-I", "-c", PROBE], capture_output=True, text=True, timeout=120)
-              stack = json.loads(probe.stdout) if probe.returncode == 0 else {"error": f"exit {probe.returncode}"}
-          except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
-              stack = {"error": type(exc).__name__}
-          started = int(open(os.path.join(os.environ["RUNNER_TEMP"], "native-proof-started")).read())
-          suites = []
-          for name in ("server", "budget", "native"):
-              path = os.path.join(out, name + ".xml")
-              if not os.path.isfile(path):
-                  suites.append({"name": name, "ran": False})
-                  continue
-              root = ET.parse(path).getroot()
-              suite = root if root.tag == "testsuite" else root.find("testsuite")
-              counts = {k: int(suite.get(k, 0)) for k in ("tests", "failures", "errors", "skipped")}
-              suites.append({"name": name, "ran": True, **counts, "seconds": round(float(suite.get("time", 0)), 1)})
-          summary = {
-              "schema": "edubotics-native-proof-summary/1", "job": job,
-              "run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
-              "sha": os.environ["GITHUB_SHA"], "event": os.environ["GITHUB_EVENT_NAME"],
-              "ref": os.environ["GITHUB_REF"], "status": os.environ["JOB_STATUS"],
-              "seconds": int(time.time()) - started,
-              "changes": {k: os.environ.get("CHANGES_" + k.upper()) for k in ("windows", "packaging", "differential")},
-              "stack": stack,
-              "suites": suites,
-          }
-          with open(os.path.join(out, f"summary-{job}.json"), "w", encoding="utf-8") as fh:
-              json.dump(summary, fh, indent=2)
-          print(json.dumps(summary))
-          PY
-
-  native-windows:
-    name: Newest Windows image - native-proof.yml's Windows leg
-    runs-on: windows-latest
-    # At least each step's own bound, so a step's bound always fires first and the summary is still
-    # written (owner rule 2026-12-13: every bound >= 2x its measured worst case): checkout to prepare
-    # 16 s and the stage 127 s at 2x (the worst of runs 49098577330, 49104414649, 49115332483), the
-    # three standard-user steps' bounds 4 200 + 1 200 + 900 s with 60 s each to set their user up and
-    # remove it (measured at most 15 s), the summary 10 s: 6 760 s. native/ci/README.md has the legs.
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: powershell
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Start the clock
-        run: |
-          [IO.File]::WriteAllText("$env:RUNNER_TEMP\native-proof-started", [string][DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
-          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\native-proof" | Out-Null
-
-      - name: Prepare the Windows leg (the one administrator step)
-        run: |
-          & "$env:GITHUB_WORKSPACE\native\ci\prepare_windows_leg.ps1" -Root C:\ebproof
-          exit $LASTEXITCODE
-
-      - name: Stage python.pin's base with the engine and test sites
-        id: stage
-        run: |
-          & "$env:GITHUB_WORKSPACE\native\packaging\stage_base.ps1" -Destination C:\ebproof\stage -TestLock "$env:GITHUB_WORKSPACE\native\packaging\requirements-test.win.lock" -ProofPath "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server"
-          exit $LASTEXITCODE
-
-      # Bound 4 200 s, >= 2x the measured worst case (owner rule 2026-12-13): in run 49115332483 the
-      # two xdist workers (-n auto = psutil's physical cores, 2 of the runner's 4 vCPUs) were busy
-      # 1 334 s and 615 s (the second then hung in one test until this step's old 3 600 s bound),
-      # 1 949 s of work, plus 22 s to set the user up: 1 971 s even if one worker had run it all.
-      - name: Run the server suite as a standard user
-        run: |
-          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name server-suite -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server" -Log C:\ebproof\results\server.log -Work C:\ebproof\work -TimeoutSeconds 4200 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_REQUIRE_PUPIL=1','EDUBOTICS_PROOF_DIAGNOSTICS=C:\ebproof\results\server-diagnostics' -Arguments '-m','pytest','test/','-q','-rfEs','-n','auto','--dist','loadfile','-p','no:cacheprovider','--deselect','test/test_tower_guard.py::test_runtime_budget_here','--junitxml=C:\ebproof\results\server.xml'
-          exit $LASTEXITCODE
-
-      - name: Run the native tests as a standard user
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
-        run: |
-          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name native-tests -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE" -Log C:\ebproof\results\native.log -Work C:\ebproof\work -TimeoutSeconds 1200 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_WINDOWS_LEG_EVIDENCE=C:\ebproof\evidence\windows-leg.json' -Arguments '-m','pytest','native/tests','-q','-rfEs','-p','no:cacheprovider','--junitxml=C:\ebproof\results\native.xml'
-          exit $LASTEXITCODE
-
-      - name: The tower guard's runtime budget as a standard user (report-only)
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
-        run: |
-          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name tower-budget -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server" -Log C:\ebproof\results\budget.log -Work C:\ebproof\work -TimeoutSeconds 900 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_PROOF_DIAGNOSTICS=C:\ebproof\results\budget-diagnostics' -Arguments '-m','pytest','test/test_tower_guard.py::test_runtime_budget_here','-q','-p','no:cacheprovider','--junitxml=C:\ebproof\results\budget.xml'
-          Write-Host "::notice::The tower guard's runtime budget on Windows ended with exit code $LASTEXITCODE (report-only on this leg, spec C, C4-01)."
-          exit 0
-
-      - name: Write the run summary
-        if: ${{ always() }}
-        env:
-          JOB_STATUS: ${{ job.status }}
-          CHANGES_WINDOWS: "true"
-          CHANGES_PACKAGING: "true"
-          CHANGES_DIFFERENTIAL: "true"
-        run: |
-          $out = "$env:RUNNER_TEMP\native-proof"
-          New-Item -ItemType Directory -Force -Path $out | Out-Null
-          $started = [int64](Get-Content -Raw -LiteralPath "$env:RUNNER_TEMP\native-proof-started")
-          $suites = @()
-          foreach ($name in @('server', 'native', 'budget')) {
-              foreach ($ext in @('xml', 'log')) {
-                  $file = "C:\ebproof\results\$name.$ext"
-                  if (Test-Path -LiteralPath $file) { Copy-Item -LiteralPath $file -Destination $out -Force }
-              }
-              $junit = Join-Path $out "$name.xml"
-              if (-not (Test-Path -LiteralPath $junit)) { $suites += [ordered]@{ name = $name; ran = $false }; continue }
-              $doc = [xml](Get-Content -Raw -LiteralPath $junit)
-              $suite = if ($doc.DocumentElement.Name -eq 'testsuite') { $doc.DocumentElement } else { $doc.DocumentElement.testsuite }
-              $suites += [ordered]@{
-                  name = $name; ran = $true
-                  tests = [int]$suite.tests; failures = [int]$suite.failures; errors = [int]$suite.errors
-                  skipped = [int]$suite.skipped; seconds = [math]::Round([double]$suite.time, 1)
-              }
-          }
-          foreach ($extra in @('C:\ebproof\stage\stage.json', 'C:\ebproof\evidence\windows-leg.json')) {
-              if (Test-Path -LiteralPath $extra) { Copy-Item -LiteralPath $extra -Destination $out -Force }
-          }
-          # The server suite's conftest writes these as the run goes (EDUBOTICS_PROOF_DIAGNOSTICS): every
-          # failure the moment it happens, and each process's threads, children and stacks once its tests
-          # are done, so a run stopped at its bound still says what failed and where it hung.
-          foreach ($name in @('server', 'budget')) {
-              $diag = "C:\ebproof\results\$name-diagnostics"
-              if (Test-Path -LiteralPath $diag) { Copy-Item -LiteralPath $diag -Destination $out -Recurse -Force }
-          }
-          # The interpreter build and the detector the run used (the same probe as the Linux leg's).
-          $probe = 'import json, platform, sys; from importlib import metadata; print(json.dumps(dict(implementation=sys.implementation.name, version=platform.python_version(), build=platform.python_build(), compiler=platform.python_compiler(), pupil_apriltags=metadata.version(''pupil-apriltags''))))'
-          $stack = [ordered]@{ error = 'no staged interpreter' }
-          if (Test-Path -LiteralPath C:\ebproof\stage\python\python.exe) {
-              $raw = & C:\ebproof\stage\python\python.exe -I -c $probe
-              $stack = if ($LASTEXITCODE -eq 0) { $raw | ConvertFrom-Json } else { [ordered]@{ error = "exit $LASTEXITCODE" } }
-          }
-          $summary = [ordered]@{
-              schema = 'edubotics-native-proof-summary/1'; job = 'native-windows'
-              run_id = $env:GITHUB_RUN_ID; run_attempt = $env:GITHUB_RUN_ATTEMPT
-              sha = $env:GITHUB_SHA; event = $env:GITHUB_EVENT_NAME; ref = $env:GITHUB_REF; status = $env:JOB_STATUS
-              seconds = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $started
-              changes = [ordered]@{ windows = $env:CHANGES_WINDOWS; packaging = $env:CHANGES_PACKAGING; differential = $env:CHANGES_DIFFERENTIAL }
-              stack = $stack
-              suites = $suites
-          }
-          $json = $summary | ConvertTo-Json -Depth 5
-          [IO.File]::WriteAllText((Join-Path $out 'summary-native-windows.json'), $json, (New-Object System.Text.UTF8Encoding $false))
-          Write-Host $json
-
-  rootfs:
-    name: Newest Linux image - release-installer.yml's rootfs build
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Build rootfs tarball via Docker
-        run: |
-          cd robotis_ai_setup/wsl_rootfs
-          bash build_rootfs.sh
-          ls -la ../../robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz*
-
-
-  installer:
-    name: Newest Windows image - release-installer.yml's installer build
-    runs-on: windows-latest
-    # 90-min budget: Windows runner is slow, PyInstaller + Inno Setup
-    # together are typically ~25 min; pad for `choco install innosetup`
-    # network jitter and pip wheel-building when pythonnet 3.1.0rc lacks
-    # a wheel for the runner's Python patch level.
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Python 3.11
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.11"
-
-      - name: Stand in for the rootfs artifact (random bytes of its size class)
-        # No artifact carries the job rootfs's tarball over here (this workflow uploads nothing),
-        # so 200 MiB of random bytes take its place: as incompressible as the ~192 MB tarball,
-        # so the size gates below and Inno Setup's lzma2 meet the payload a release gives them.
-        # The sidecar is written the way wsl_rootfs/build_rootfs.sh writes it.
-        shell: bash
-        run: |
-          set -euo pipefail
-          out=robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz
-          head -c 209715200 /dev/urandom > "$out"
-          printf '%s  %s\n' "$(sha256sum "$out" | awk '{print $1}')" "$(basename "$out")" > "$out.sha256"
-          ls -l "$out" "$out.sha256"
-
-      - name: Emit docker/versions.env for the installer payload
-        # Pins the IMAGE_TAG that pull_images.ps1, verify_system.ps1, and
-        # gui/app/constants.py will resolve at install time. Without this,
-        # they fall back to ":latest" — which is fine immediately after a
-        # release but drifts past the .exe as new versions ship to Docker
-        # Hub. Mirrors the content of the artifact emitted by
-        # docker-publish.yml::versions-env (intentional duplication —
-        # cross-workflow artifact download requires a token-scoped lookup
-        # and we prefer self-contained workflows).
-        shell: bash
-        env:
-          # No version input here: the script reads the branch ref instead and pins
-          # IMAGE_TAG to latest (this payload is never shipped).
-          INPUT_TAG: ""
-        run: |
-          set -e
-          if [ -n "$INPUT_TAG" ]; then
-            REF="${INPUT_TAG#refs/tags/}"
-          else
-            REF="${GITHUB_REF#refs/tags/}"
-          fi
-          case "$REF" in
-            v*.*.*) IMAGE_TAG="${REF#v}" ;;
-            *)      IMAGE_TAG="latest" ;;
-          esac
-          mkdir -p robotis_ai_setup/docker
-          cat > robotis_ai_setup/docker/versions.env <<EOF
-          # Generated by .github/workflows/release-installer.yml — DO NOT EDIT BY HAND.
-          # Pins the Docker image tag + registry this installer build targets so
-          # first-boot pulls match the .exe even months after a release ships.
-          # Readers: pull_images.ps1, verify_system.ps1, gui/app/constants.py.
-          # REGISTRY is the student-facing primary (GHCR); REGISTRY_FALLBACK is
-          # the digest-identical Docker Hub twin used when GHCR is degraded.
-          IMAGE_TAG=${IMAGE_TAG}
-          REGISTRY=ghcr.io/svendanilborodun
-          REGISTRY_FALLBACK=nettername
-          EOF
-          echo "Wrote versions.env:"
-          cat robotis_ai_setup/docker/versions.env
-
-      - name: Verify rootfs artifact
-        shell: pwsh
-        run: |
-          $tgz = "robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz"
-          $sha = "robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz.sha256"
-          if (-not (Test-Path $tgz)) { throw "rootfs missing: $tgz" }
-          if (-not (Test-Path $sha)) { throw "sha sidecar missing: $sha" }
-          $size = (Get-Item $tgz).Length
-          Write-Host "rootfs: $size bytes"
-          if ($size -lt 100000000) { throw "rootfs too small ($size bytes) — build_rootfs.sh probably failed" }
-
-      - name: Install GUI build deps
-        shell: pwsh
-        run: |
-          cd robotis_ai_setup/gui
-          # E1 (2026-11-11): every package hash-checked, nothing unpinned
-          # (the old unpinned `pip install --upgrade pip` is gone; the
-          # runner's pip installs hash-locked files). requirements.lock is
-          # requirements.txt + requirements-build.txt (PyInstaller and its
-          # hooks) locked for this interpreter by .github/scripts/python_locks.sh,
-          # exactly the versions that built v2.37.0 (release run 41416948649).
-          # Its one source-only package (proxy_tools) is built WITHOUT build
-          # isolation, which would fetch setuptools/wheel unchecked: with the
-          # runner's own setuptools (left out of the lock: it is what
-          # PyInstaller bundles, as before) and the hash-locked wheel below.
-          python -m pip install --no-cache-dir --require-hashes --only-binary :all: -r requirements-build-backend.lock
-          if ($LASTEXITCODE -ne 0) { throw "pip install requirements-build-backend.lock failed ($LASTEXITCODE)" }
-          python -m pip install --no-cache-dir --require-hashes --no-build-isolation --only-binary :all: --no-binary proxy-tools -r requirements.lock
-          if ($LASTEXITCODE -ne 0) { throw "pip install requirements.lock failed ($LASTEXITCODE)" }
-
-      - name: Build GUI with PyInstaller
-        shell: pwsh
-        run: |
-          cd robotis_ai_setup/gui
-          pyinstaller build.spec --clean --noconfirm
-          if (-not (Test-Path "dist/EduBotics/EduBotics.exe")) {
-            throw "PyInstaller did not produce dist/EduBotics/EduBotics.exe"
-          }
-          # The licence notices of every Python package in the environment
-          # PyInstaller bundled from (the same interpreter), plus Python's own
-          # LICENSE.txt. The .iss copies dist/EduBotics/* to {app}\gui, so this
-          # ships as {app}\gui\THIRD_PARTY_PYTHON.txt (THIRD_PARTY_NOTICES.txt
-          # section 1.1 points there). The script exits non-zero on an empty
-          # environment.
-          python ../../.github/scripts/third_party_python_notices.py --out dist/EduBotics/THIRD_PARTY_PYTHON.txt
-          if ($LASTEXITCODE -ne 0) { throw "third_party_python_notices.py failed ($LASTEXITCODE)" }
-
-      - name: Install Inno Setup
-        shell: pwsh
-        run: |
-          # Pinned like the action SHAs above: an unpinned ISCC major bump
-          # could silently change compiled-installer behavior (the .iss
-          # Pascal [Code] section has no other compile check in CI).
-          # v2.6.1 shipped built with 6.7.0 — bump deliberately, with a
-          # workflow_dispatch test build against the PREVIOUS release tag.
-          # --allow-downgrade --force: the Windows runner image started
-          # pre-installing a NEWER Inno Setup (6.7.1, 2026-06-07) and bare
-          # choco refuses to downgrade (exit 1) — the flags make the pin
-          # win over whatever the runner image ships.
-          choco install innosetup --version=6.7.0 -y --no-progress --allow-downgrade --force
-          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { throw "Inno Setup ISCC.exe not at expected path" }
-          echo "ISCC=$iscc" >> $env:GITHUB_ENV
-
-      - name: Build installer
-        shell: pwsh
-        run: |
-          cd robotis_ai_setup/installer
-          & $env:ISCC robotis_ai_setup.iss
-          if (-not (Test-Path "output/EduBotics_Setup.exe")) {
-            throw "Inno Setup did not produce output/EduBotics_Setup.exe"
-          }
-          $size = (Get-Item "output/EduBotics_Setup.exe").Length
-          Write-Host "installer: $size bytes"
-          if ($size -lt 100000000) { throw "installer suspiciously small ($size bytes)" }
+  installer-build:
+    # installer-build.yml itself (owner, P19b, 2026-12-15): each job on the moving counterpart of its
+    # pin; the .exe built and its SHA-256 recorded, but not uploaded.
+    name: Newest images - installer-build.yml, the rootfs and the installer
+    uses: ./.github/workflows/installer-build.yml
+    with:
+      runner-linux: ubuntu-latest
+      runner-windows: windows-latest
+      skip-upload: true

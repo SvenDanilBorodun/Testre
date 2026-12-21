@@ -182,7 +182,9 @@ class TeacherConfirm(unittest.TestCase):
     def _confirm(self, db, student_id, teacher_id=T1):
         erased = []
         with _Patched(db), patch.object(teacherroute, "erase_student_account",
-                                        lambda sid: erased.append(sid) or {"ok": True, "hf_erasure_complete": True}):
+                                        lambda sid, **kw: erased.append(sid) or self.assertIs(
+                                            kw.get("requires_request"), True) or {"ok": True,
+                                                                                 "hf_erasure_complete": True}):
             status = _status(teacherroute.confirm_deletion_request, student_id, teacher={"id": teacher_id})
         return status, erased
 
@@ -214,10 +216,11 @@ class TeacherConfirm(unittest.TestCase):
         body = tree.body[0].body
         self.assertEqual(len(body), 2)
         self.assertIn("_assert_student_owned", ast.unparse(body[0]))
-        self.assertEqual(ast.unparse(body[1]), "return erase_student_account(student_id)")
-        src = inspect.getsource(teacherroute.erase_student_account)
-        for outcome in ("status_code=503", "status_code=500", '"hf_erasure_complete": False',
-                        '"hf_erasure_complete": True', "hf_attempted == 0"):
+        self.assertEqual(ast.unparse(body[1]),
+                         "return erase_student_account(student_id, proceed_without_hub=proceed_without_hub)")
+        src = inspect.getsource(teacherroute._erase_student_account)
+        for outcome in ("status_code=503", "status_code=500", 'code="hub_unreachable"', "status_code=409",
+                        '"hf_erasure_complete": not hf_failures and hf_attempted > 0', "hf_attempted == 0"):
             self.assertIn(outcome, src)
 
     def test_end_to_end_the_account_is_deleted(self):
@@ -246,7 +249,9 @@ class AdminQueue(unittest.TestCase):
     def _confirm(self, db, user_id):
         erased = []
         with _Patched(db), patch.object(adminroute, "erase_student_account",
-                                        lambda sid: erased.append(sid) or {"ok": True, "hf_erasure_complete": True}):
+                                        lambda sid, **kw: erased.append(sid) or self.assertIs(
+                                            kw.get("requires_request"), True) or {"ok": True,
+                                                                                 "hf_erasure_complete": True}):
             status = _status(adminroute.confirm_deletion_request, user_id, admin={"id": "adm"})
         return status, erased
 

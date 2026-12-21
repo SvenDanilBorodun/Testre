@@ -32,7 +32,8 @@ re-typed piece, one iteration of the driver's write loop, is held byte-equal to 
   about 13 GB).
 - The bench PC (Windows 11): **Python 3.12** (exactly: numpy 1.26.4 has no Windows wheel for 3.13 or newer),
   then `python -m pip install pyserial esptool==5.6.0` (esptool 5.6.0 is the version in the pinned image); for
-  the analysers (`teleop_lag.py`, `x7/x7_analyze.py`) also `numpy==1.26.4`, the server image's.
+  the analysers (`teleop_lag.py`, `x7/x7_analyze.py`) and RG-H1's typed poses also `numpy==1.26.4`, the server
+  image's.
 - HAT (A) #1, the V1 follower on its bus, the 12 V supply.
 - For sections 6–14: the pilot V1 on its plain adapter (the Waveshare Bus Servo Adapter (A)); for the fall
   record and X7 the tower kit; for B7 and B9 a loose STS3215 and a loose STS3250; for OMX-LAG today's OMX
@@ -123,14 +124,18 @@ p99 < 5 ms.
   in a terminal (or unplug the adapter's USB cable and plug it in again). Then check that Device Manager shows
   it under „Anschlüsse (COM & LPT)" as a COM port (CH343, `1A86:55D3`), and pass that port to `--port`.
 - Every script that touches hardware needs `--bench` (it refuses, and opens nothing, without it) and opens
-  the port exclusively, with DTR and RTS low, the way the arm link does.
+  the port exclusively, with DTR and RTS low, the way the arm link does. On Windows a COM port opens once, so a
+  second program gets „busy" before a byte is written; on a Linux or macOS bench host the lock is only advisory
+  and the product's driver takes none: stop the product there first.
 - Every V1 script ends by switching the torque off — normally, on an error and on Ctrl+C — and the arm then
   falls limp where it stands (from HOME it tips forward). At a normal end the script asks first, so you can
   support it; on an error it does not wait. A second Ctrl+C during that torque-off is caught and the torque-off
   is tried once more. If a torque-off fails the script says so in capitals: switch off the 12 V supply then,
-  before touching the arm. One exception, RG-H1 away from HOME (section 7): when it cannot glide back to HOME, or
-  on Ctrl+C there, it leaves the arm energised and says so in capitals — put a hand under the forearm and switch the
-  12 V off.
+  before touching the arm. RG-H1 (section 7) is different: it switches the torque off only where it knows the arm
+  safe. At HOME — a fresh reading of the arm says so — it always asks first, on Ctrl+C too, and only Enter lets the
+  torque go off. Anywhere else — a pose, a glide under way or stopped part-way, an arm it cannot read — and after a
+  servo reset or a stop rule, at HOME too, every way out (the end, Ctrl+C, an error) leaves the arm energised and says
+  so, in capitals while a servo answers that it holds: put a hand under the forearm and switch the 12 V off.
 - **Never end a session by closing the terminal window**: Windows then ends the process within moments, and
   the torque-off cannot be relied on — the arm may stay energised. End it with Ctrl+C; if the window was closed anyway, switch off
   the 12 V supply.
@@ -145,46 +150,81 @@ p99 < 5 ms.
 python native/bench/rg_h1_hold_home.py --bench --port COM7 --tower-kit --arm-serial V1-0001
 ```
 
-The script probes, energises and glides to HOME exactly as the product's activation does (the driver's
-floor check; with `--tower-kit` its tower check too: mount the kit for the fall), then holds for 2 hours.
-Have the meter on the 12 V input: type its current in amperes and Enter when the script asks (start,
-15 minutes, end) — any line you type during the hold is kept with its time. Ctrl+C ends the hold early;
-the record is still written (and fails the 2-hour bar).
+The script first asks once (`Press Enter to go on (the arm energises and glides to HOME…), or Ctrl+C to stop`):
+nothing has been sent to the arm before that Enter. Then it probes, reads each servo's protection registers,
+energises and glides to HOME exactly as the product's activation does (the driver's floor check; with `--tower-kit`
+its tower check too: mount the kit for the fall), then holds for 2 hours. Have the meter on the 12 V input: type its
+current in amperes and Enter when the script asks (start, 15 minutes, end) — any line you type during the hold is
+kept with its time. Ctrl+C ends the hold early; the record is still written (and fails the 2-hour bar).
 
-Every second of a hold the script prints one line: the time held, then for servos 2, 3 and 4 the current (A), the
-temperature (°C) and the overload or over-current flag (`-` for none):
+Twice a second the script reads all six servos afresh, by the clock (the PC's performance counter: Python 3.12's
+`time.monotonic` steps every 15.6 ms on Windows), and once a second it prints one line: the time held, then for each
+servo its current (A), temperature (°C), load (% of the motor's duty) and flags (`-` for none; `torque_off` for a servo
+that reset), then how far joints 2–4 are off their pose (rad). The first reading of that is the sag the arm settles to
+under its load, C1b's measurement: it is recorded (`sag_rad.settled`), never judged. The reads go on while `Hold done`
+waits for your answer.
 
 ```
-   12 s | s2 0.42 A 34 °C - | s3 1.17 A 36 °C - | s4 0.20 A 33 °C -
+   12 s | s1 0.02 A 30 °C 1 % - | s2 0.42 A 34 °C 25 % - | s3 1.17 A 36 °C 41 % - | s4 0.20 A 33 °C 12 % - | s5 0.01 A 30 °C 0 % - | s6 0.03 A 30 °C 2 % - | sag j2 +0.004 j3 -0.012 j4 +0.001 rad
 ```
 
-When a reading crosses one of C1b's stop rules — a servo's current above 90 % of its own over-current trip (1.81 A
-for each of servos 2–4: provisioning writes the same 2.0 A trip to every servo), above 60 °C, an overload or
-over-current flag — the terminal beeps and prints `!!! STOP RULE CROSSED: … SWITCH THE 12 V OFF NOW …` with the
-servo and the reading: put a hand under the forearm and switch the 12 V off. The script does not switch off or move
-by itself; it keeps recording, and the record fails the bars. Clicking into the window (which pauses a Windows
-console's output) only delays the lines, never the record.
+A servo that does not answer reads `no reply` and is recorded as not read (never with an older reading); a hold
+with fewer than 95 % of any servo's readings fresh fails. When a reading crosses one of C1b's stop rules, the
+terminal beeps and prints `!!! STOP RULE CROSSED: … SWITCH THE 12 V OFF NOW …` naming the servo and the reading, at
+once and then once a second while it lasts: put a hand under the forearm and switch the 12 V off. The stop rules,
+for every servo:
 
-If the HOME glide is refused, the script switches the torque off and says what to do: lift the arm a little
-for the floor or the tower, or — when a joint reads outside its window after the torque-on (section 14) — which
-joint to move and which way (the claw: open it a little).
+- its current above 90 % of its own over-current trip (1.81 A: provisioning writes the same 2.0 A trip to every
+  servo);
+- its load above 90 % of its own overload threshold, read from the servo (`Overload_Torque` × `Max_Torque_Limit`:
+  64 % on servos 1–5, 12 % on the claw), the quantity its overload protection trips on after 2 s;
+- above 60 °C;
+- an overload, over-current or voltage flag, or its voltage below 10.8 V;
+- `Torque_Enable` 0: the servo reset (a brown-out) and holds nothing;
+- no reading for a second, or the driver's bus-fault latch;
+- joint 2, 3 or 4 moving more than 0.02 rad from where it settled (owner Q-RV1) — the hold gives way.
+
+The script does not switch off or move by itself; it keeps recording, and every crossing fails the record. Once a
+stop rule has crossed — in the hold or while `Hold done` waits — the script moves nothing more and switches nothing off
+for the rest of the run (owner decision OQ-FV-1): no glide back to HOME, no question before a torque-off, no falls; it
+ends with `THE ARM STAYS ENERGISED AFTER A STOP RULE …` and leaves the arm to the 12 V switch. Clicking into the window (which
+pauses a Windows console's output) only delays the lines, never a glide or the record.
+
+If the HOME glide is refused before the arm moved, from where it lay limp, the script switches the torque off and
+then says what to do: lift the arm a little for the floor or the tower, or — when a joint reads outside its window
+after the torque-on (section 14) — which joint to move and which way (the claw: open it a little). After three
+refusals it ends, limp, with its record. A glide refused anywhere else, or stopped part-way (the driver halts the arm
+when a servo stays silent for a second), ends the run as below, by where the arm is.
 
 Then the limp fall, three times (HOME, the observation pose, a far reach at the zone's edge): the script
 drives the arm there, tells you which way the driver expects it to fall, and waits. Start the 60 fps video,
 put a hand **near, not on** the arm, nobody beside its fall direction, press Enter: the torque goes off and
 the fall is recorded. Answer whether it touched the tower kit, lay the arm forward on the table, press Enter
-for the next one. `--part hold` or `--part fall` runs only one half. Proposed bars, for each of servos 2–4:
-≤ 1.5 A, ≤ 60 °C, no overload or over-current flag, no unexpected Torque_Enable 0 over the 2 hours; the
-fall has no bar (you read it before signing off the idle torque-off). Keep the video with the record's id.
+for the next one. `--part hold` or `--part fall` runs only one half. Proposed bars, for each of the six servos:
+≤ 1.5 A, ≤ 60 °C, no overload, over-current or voltage flag, no unexpected Torque_Enable 0 over the 2 hours, at
+least 95 % of its readings fresh, no stop rule crossed (`docs/KNOWN-ISSUES.md` names what the one current bar and the
+60 °C leave open); the fall has no bar (you read it before signing off the idle torque-off). Keep the video with the
+record's id.
+
+**How it ends.** At HOME — read afresh at the end, within the driver's own 0.30 rad, never assumed because a glide
+once got there — the record is written, then the script asks before the torque goes off (`The torque goes off next and
+the arm falls limp where it stands…`), also after Ctrl+C or an error there; only Enter lets the torque go off, so
+support the arm or take the payload off first. Anywhere else (a pose other than HOME, a glide under way or stopped
+part-way), every way out — Ctrl+C, an error, a glide back to HOME it refuses — leaves the arm energised and prints
+`THE ARM STAYS ENERGISED AWAY FROM HOME …` (`THE ARM STAYS ENERGISED: no reading of the arm …` when it cannot read the
+arm): a hand under the forearm, switch the 12 V off, lay the arm down. After a servo reset (`A SERVO RESET (…)`; the
+end reads every servo once more before it asks, so a reset after the last sample is caught too) or a stop rule
+(`THE ARM STAYS ENERGISED AFTER A STOP RULE …`) nothing glides any more and nothing is energised or switched off: support the arm,
+switch the 12 V off; a new run energises it again through the driver's own torque-on. What it says there is read from
+the servos: the capitals while one answers anything but „torque off", `No answer from servo(s) […]` when none does
+(the 12 V you switched off), `the arm is limp` only when all six read their torque off. The record is always written
+before the script stops: a Ctrl+C while it reads the arm or writes the record (up to a few seconds after a 2-hour hold,
+with nothing new on the screen) is held until the `record:` line, then ends the script.
 
 **C1b — a payload at the fingertip, at HOME and at the stretched pose.** `--pose` sets the hold's pose and
-`--payload-g` the grams taped at the claw's fingertip; both go into the record (`--part fall` refuses them). For each
-load (0, 20, 50, 100 g) at each pose:
-
-```
-python native/bench/rg_h1_hold_home.py --bench --port COM7 --arm-serial V1-0001 --part hold --hold-s 120 --pose home --payload-g 50
-python native/bench/rg_h1_hold_home.py --bench --port COM7 --arm-serial V1-0001 --part hold --hold-s 120 --pose stretched --payload-g 50
-```
+`--payload-g` the grams taped at the claw's fingertip; both go into the record. `--part fall` refuses them, and
+`--part both` (the default) refuses a payload unless `--falls-with-payload` says the bag stays on for the falls (their
+estimate is then printed too): a C1b run is `--part hold`.
 
 - `home` (the default) is HOME. `stretched` is `(0, 1.5708, 2.85, −1.2792, 0)` with the claw at 0.90: the upper arm
   upright, the elbow nearly straight, the claw level, its tip 0.28 m in front of joint 1 and 0.46 m above the table.
@@ -195,17 +235,55 @@ python native/bench/rg_h1_hold_home.py --bench --port COM7 --arm-serial V1-0001 
 - Before anything is sent to the arm the script prints, between two lines of `=`, the pose, the payload and each
   joint's estimated holding torque with its share of the servo's rated torque, and a `WARNING` naming every joint
   above 60 % (HOME with 100 g names joint 3). The warning refuses nothing: the stop rules watch the real currents.
-- Five numbers instead of a name hold any pose: joints 1–5 in radians, `--pose 0 1.3 2.3 -1.0 0`. Such a pose is
-  asked about after its estimate: Enter goes on, Ctrl+C stops before anything is sent.
+- Five numbers instead of a name hold any pose: joints 1–5 in radians, `--pose 0 1.3 2.3 -1.0 0`. Its question asks
+  you to check it and its estimate. A typed pose needs numpy on the bench PC (`python -m pip install numpy==1.26.4`):
+  the server's self-collision model judges it.
+- Every pose is asked about once after its estimate: Enter goes on, Ctrl+C stops before anything is sent.
 - Every pose is judged before anything is sent to the arm; a refused one stops the script with the reason. Each joint
   lies inside the driver's limits and clear of its goal edge margin, every link box stays at least 20 mm above the
-  table on the way from HOME (the driver's box model), and with `--tower-kit` the driver's tower check passes the move.
+  table on the way from HOME (the driver's box model), and with `--tower-kit` the driver's tower check passes the move;
+  a typed pose's way from HOME also keeps every two links of the arm apart (the server's self-collision model).
 - The script glides to HOME as always, then to the pose along a program move's path (2.5 s), and holds it with the
   reads, the live lines and the record above. After `Hold done` it glides back to HOME (the driver's own glide and
-  checks) and ends as at HOME: it asks, then the torque goes off and the arm tips forward from HOME.
-- If that glide back is refused, or you press Ctrl+C while the arm is away from HOME, the script does **not** switch
-  the torque off there (the arm would drop from there): it says so in capitals, writes the record and leaves the
-  arm holding. Put a hand under the forearm and switch the 12 V off, then lay the arm down as the script says.
+  checks) and ends as at HOME: it asks, then the torque goes off and the arm tips forward from HOME. After a stop rule
+  it does not glide back: the arm stays at the pose, energised, for the 12 V switch.
+- If that glide back is refused, or anything ends the script while the arm is away from HOME, the script does **not**
+  switch the torque off there (the arm would drop from there): it says so in capitals, writes the record and leaves
+  the arm holding. Put a hand under the forearm and switch the 12 V off, then lay the arm down as the script says.
+- If the glide to the pose is refused, the arm is still at HOME: the script ends there as after a hold (the record,
+  the question, then the torque off), and the record names the refusal.
+
+Run C1b so (the verifier's instructions, VERIFY-RV-P15 §7, as that round's fixes and the final verification's leave them):
+
+1. Close EduBotics, run `wsl --shutdown`, and check that Device Manager shows the CH343 under „Anschlüsse (COM &
+   LPT)". A hand stays at the 12 V switch for the whole session.
+2. For 0, 20, 50 and 100 g in that order (the arm cool again after RG-H1), run
+   `python native/bench/rg_h1_hold_home.py --bench --port COMx --arm-serial V1-0001 --part hold --hold-s 120 --pose home --payload-g <g>`,
+   with `--tower-kit` when the kit is mounted; then the same four with `--pose stretched`.
+3. Read the estimate block. At `Press Enter to go on…`, a hand at the 12 V switch, then Enter.
+4. On `STOP RULE CROSSED`: a hand under the forearm, switch the 12 V off, then press Ctrl+C once to end the script (it
+   cannot see the switch) and wait for the `record:` line; a second Ctrl+C is held until the record is written (keep
+   `--records-dir` on a local disk, as the default is: a write hanging on a network share keeps it held, and then
+   only closing the window ends the script). It
+   then says `No answer from servo(s) […]`: expected. Do not run the next weight, and after a stop at HOME do not run
+   the stretched pose (the owner's C1b sheet).
+5. At `Hold done`, type the meter's current and Enter (the reads and the stop rules go on while it waits). At the
+   stretched pose this Enter starts the glide back to HOME: hands clear, and watch it arrive. If a `STOP RULE CROSSED`
+   line appeared, follow instruction 4 instead: after a stop rule the script glides nothing back and switches nothing
+   off, whatever you answer.
+6. At `The torque goes off next…` (asked only when a fresh reading puts the arm at HOME and no reset or stop rule came),
+   first look: the arm stands at HOME and no `[FEHLER]` line appeared since `Hold done` → support the forearm and the
+   claw, then Enter. Otherwise do not press Enter yet: a hand under the forearm, switch the 12 V off, then Enter, and
+   write in the notes what you saw.
+7. On `THE ARM STAYS ENERGISED…` (after a stop rule too) or `A SERVO RESET…`: a hand under the forearm, switch the
+   12 V off, lay the arm down forward on the table, then press Enter. A `No answer from servo(s) […]` after that is
+   expected.
+8. A run is failed, whatever `verdict by script` says, if it printed a `[FEHLER]` line, a `no reply` in a live line or
+   `STOP RULE CROSSED`. Do not go on to the next weight then.
+
+Session C1 (the 2-hour hold and the falls, no payload) is one run, `--part both`, the default; instructions 1 and 3–8
+apply to its hold. After a stop rule or a reset in the hold the falls do not run: the run ends there, energised, and
+instruction 7 applies.
 
 ## 8. B2 — power (`b2_power.py`)
 

@@ -226,10 +226,16 @@ CASES = {"t01_idle_connect": t01_idle_connect, "t02_sim_program": t02_sim_progra
 INTENTIONAL_CASES: dict = {}
 # One property of a case that differs on purpose: (case, property, key) -> (the robot tier's value, its INTENTIONAL.py
 # entry). It must still occur with that value (else the entry fails: remove it).
-INTENTIONAL_PROPERTIES = {
+INTENTIONAL_PROPERTIES: dict = {}
+# The Daten state the tier does not publish on Windows until C5-05 (its node service needs hub_sync, which imports
+# fcntl). On macOS and Linux it does since E2E-14 (the link-token secret in memory, no /run), so there the
+# difference no longer occurs and the entries do not apply.
+DATEN_GAP = {
     ("t01_idle_connect", "latched_replayed_at_once", "/edubotics/daten_state"): (False, "daten_state_until_c5_05"),
     ("t01_idle_connect", "latched_keys", "/edubotics/daten_state"): (None, "daten_state_until_c5_05"),
 }
+if sys.platform == "win32":
+    INTENTIONAL_PROPERTIES.update(DATEN_GAP)
 
 
 def _phases(statuses) -> list:

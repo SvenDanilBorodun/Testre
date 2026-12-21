@@ -5,7 +5,9 @@
 # Licence Agreement; see LICENSE at the repository root.
 #
 # Build the HAT (A) firmware in the digest-pinned ESP-IDF v6.1.1 image (spec B, B03; D-B3).
-# Local and on spike branches only, never in CI (owner Q-B1).
+# Locally, and in CI: ci.yml's firmware-build job runs the bench variant with --scratch-key and every check
+# when a change touches native/firmware/ or native/protocol/ (owner Q8, 2026-12-15, OWNER-FW-CI). Never with a
+# signing key (owner Q-B3).
 #
 #   build.sh --variant prod|bench|diag [--check-repro] [--map-check] [--check-key] [--qemu-vectors]
 #            [--scratch-key | --bench-key <public key>]

@@ -10,6 +10,12 @@
 // (`due_by`: one calendar month after the request, Art. 12(3)); this file only
 // shows it.
 
+// The cloud's 503 code when Hugging Face kept failing while the student's own
+// datasets were deleted (cloud_training_api/app/routes/teacher.py::
+// _erase_student_account): the account still exists, and the teacher may try
+// again later or go on without Hugging Face (owner OQ-RV2).
+export const HUB_UNREACHABLE_CODE = 'hub_unreachable';
+
 export const DELETION_DE = Object.freeze({
   // Teacher web + admin
   title: 'Löschanfragen',
@@ -57,6 +63,17 @@ export const DELETION_DE = Object.freeze({
     + 'Repository/-s konnten NICHT gelöscht werden — die Daten '
     + 'liegen noch dort. Bitte im HuggingFace-Konto der '
     + 'Schülerin/des Schülers manuell löschen.',
+  // The dashboards' dialog (components/teacher/StudentDeletionDialog.js).
+  outcomeTitle: 'Was mit den Hugging-Face-Daten geschehen ist',
+  outcomeList: 'Datensätze im eigenen Hugging-Face-Konto der Schülerin bzw. des Schülers:',
+  outcomeWord: Object.freeze({ deleted: 'gelöscht', kept: 'nicht gelöscht', left: 'liegt noch dort' }),
+  understood: 'Verstanden',
+  hubTitle: 'Hugging Face antwortet nicht',
+  hubLater: 'Später erneut versuchen',
+  hubWithout: 'Ohne Hugging Face fortfahren',
+  hubWithoutNote:
+    'Dann wird das Konto gelöscht. Die übrigen Datensätze bleiben im Hugging-Face-Konto der '
+    + 'Schülerin bzw. des Schülers; die Liste danach nennt jeden.',
 });
 
 const DATE_DE = new Intl.DateTimeFormat('de-DE', {
@@ -105,4 +122,54 @@ export function announceStudentDeletion(res, toastApi) {
   }
   toastApi.success(DELETION_DE.studentDeleted);
   return 'complete';
+}
+
+// The dashboards' one dialog listens here (components/teacher/StudentDeletionDialog.js,
+// mounted by TeacherDashboard and AdminDashboard): a module-level signal like
+// features/auth/mfaRequired.js, because the roster row that started a deletion
+// leaves the page once the account is gone.
+const dialogListeners = new Set();
+
+/** Subscribe; returns the unsubscribe function. */
+export function onStudentDeletionDialog(listener) {
+  dialogListeners.add(listener);
+  return () => dialogListeners.delete(listener);
+}
+
+function showDialog(dialog) {
+  for (const listener of [...dialogListeners]) listener(dialog);
+}
+
+/**
+ * Carry out one student deletion and tell the teacher (or the admin) what it did.
+ *
+ * `call(opts)` sends it (`opts.withoutHub`: the explicit „Ohne Hugging Face
+ * fortfahren"); `onDone(res)` runs once the account is deleted, `onError(err)`
+ * for every refusal. A 200 that lists the student's own datasets (`hf_repos`,
+ * owner OQ-RV3) opens the dialog with each one's reason instead of the toast;
+ * a 503 `hub_unreachable` opens the question whether to go on without Hugging
+ * Face. Without a mounted dialog both fall back to the toast and the caller.
+ */
+export async function runStudentDeletion(call, { onDone, onError, toastApi }) {
+  let res;
+  try {
+    res = await call({ withoutHub: false });
+  } catch (err) {
+    if (err?.status === 503 && err?.code === HUB_UNREACHABLE_CODE && dialogListeners.size > 0) {
+      showDialog({
+        kind: 'hub',
+        detail: err.message,
+        proceed: () => runStudentDeletion(() => call({ withoutHub: true }), { onDone, onError, toastApi }),
+      });
+      return;
+    }
+    onError(err);
+    return;
+  }
+  if (Array.isArray(res?.hf_repos) && res.hf_repos.length > 0 && dialogListeners.size > 0) {
+    showDialog({ kind: 'outcome', res });
+  } else {
+    announceStudentDeletion(res, toastApi);
+  }
+  await onDone(res);
 }

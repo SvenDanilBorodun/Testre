@@ -7,11 +7,10 @@
 // (spec §6.5, D28, R-5). Pure.
 //
 // Exactly useRosServiceCaller.sendRecordCommand's mapping, then the overrides.
-// The robot echoes this object on /task/status while the run lasts and
-// useRosTopicSubscription adopts it into `tasks.taskInfo`: built from the form
-// itself, the echo changes nothing but the overridden fields (policyPath, fps,
-// recordInferenceMode). The status echo of the PREVIOUS task would otherwise
-// overwrite the student's Aufnahme form.
+// The robot echoes this object on /task/status while the run lasts;
+// useRosTopicSubscription adopts only a recording into `tasks.taskInfo`, so the
+// echo of this inference task changes nothing in the student's Aufnahme form
+// (the model's fps never becomes the next recording's).
 
 /**
  * @param {object} form       state.tasks.taskInfo

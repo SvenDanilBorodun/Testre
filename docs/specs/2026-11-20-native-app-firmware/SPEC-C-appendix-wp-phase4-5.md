@@ -1185,6 +1185,12 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   `Host` must be exactly `127.0.0.1:<P>`; `PORT_BASE` / `PORT_SPAN` lie below 49152; `/__session`
   answers `no-referrer` and `no-store` and takes an encoded `next`. Static files are served from the
   build's `web-manifest.json` only (F-15). The lan zone's listener is NOT bound in this package (C7-03).
+  **The engine's network trust (E2E-09, 2026-12-15) is in this package's scope and is built right after it as P17**
+  (it touches the station's process start): every engine process that makes HTTPS calls injects `truststore`
+  (the Windows certificate store, so a school's TLS-inspection certificate is trusted where Windows trusts it), and
+  the system proxy, PAC included, is resolved through WinHTTP once per fixed cloud origin and handed to the engine's
+  children as `HTTPS_PROXY`/`NO_PROXY` (loopback always in `NO_PROXY`), with every aiohttp session `trust_env=True`;
+  the school-PC record's network row (session B) proves it on a real school network.
 - **dependsOn** C4-06, C4-05c · **externalGates** `B-S12` (a second Windows account gets nothing —
   extended in the main file's §3.1 by "another account binds `0.0.0.0:P` and `[::]:P`, before and
   after the station"), `PROOF-RUN`
@@ -2017,6 +2023,8 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C4-10c — The raw Media Foundation reader behind the same interface (revision 10)
+**Conditional (owner Q7, 2026-12-15):** built only if a camera row of session B or the pilot fails under
+OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the default it already is.
 - **Why (OD-CAM-3 (c) and OD-CAM-4, delegated to reviewer A and standing with the owner's decisions of 2026-12-11).**
   OpenCV refuses a FOURCC on MSMF, ignores `BUFFERSIZE`, picks a camera mode by size and rate alone, and exposes
   neither the auto-exposure priority nor the power-line frequency (PROVEN by reviewer A); OBS, Chromium and GStreamer
@@ -2478,7 +2486,10 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   from 80 to 95 in THIS commit, so the tower's outside frame names `profile_id` `8b7f72cb250c`, and a native test
   holds `CAPTURE_JPEG_QUALITY == (95 if record_profiles.RECORD_PROFILES[record_profiles.DEFAULT_PROFILE]['crf'] <= 23
   else 80)`; a revert of this package takes both back together.
-  **Rule §5 as amended (owner N3, 2026-12-11; the CLAUDE.md text lands in THIS commit).** Rule §5 gains: „The native
+  **Rule §5 as amended (owner N3, 2026-12-11; the CLAUDE.md text lands in THIS commit), with its convergence trigger
+  (E2E-21, 2026-12-15), which the amendment carries verbatim:** „When a LeRobot release contains the resume-order fix
+  (PR #4692 or an equivalent, proven by `runpod_training/proof`'s resume comparison), ONE PR moves every pin site and
+  the training lock to that version.“ Rule §5 gains: „The native
   app's engine lock may name a newer LeRobot than the training, inference and WSL sites (today 0.6.1, for the recorder
   and Daten), only while it writes datasets of codebase `v3.0` and the cross-version fence passes: the 0.5.1 trainer
   trains, and the API's preflight accepts, a dataset the native recorder wrote (`native/tests/fence/`,
@@ -2738,6 +2749,10 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C5-02 — Teleop is a state: activation `home → sync → teleop`, the gates re-keyed, link loss
+**„Leader prüfen“ (E2E-20, 2026-12-15; owner O4 Q3, `LEADER-DESIGN-O4.md` §6.6) is in this package:** a read-only
+check on the System page with the leader in its printed holder: PREPARE's reads (the fingerprint and one sample;
+no motion, nothing written), the mapped pose compared with HOME at 0.05 rad per joint, B11's provisioning record
+as data; the three German sentences of §6.6. No calibration step for students.
 - **Summary.** The arm bridge publishes the latched `/edubotics/teleop_state`
   (`{"v":1,"teleop":bool,"leader":"ok"|"absent"|"lost","reason":…,"seq":n}`), subscribed on the sensor
   node (the ONE added subscription is created in `CollisionMonitorMixin._init_collision_monitor`,

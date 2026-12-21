@@ -13,9 +13,11 @@ column since 052). The history and account helpers here are shared by
 import logging
 import os
 import re
+import threading
 import time
 import uuid
 
+import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from huggingface_hub import HfApi
 from huggingface_hub.utils import RepositoryNotFoundError
@@ -24,9 +26,10 @@ from pydantic import BaseModel, Field
 from app.auth import get_current_teacher, get_user_profile
 from app.services import credit_texts_de as credit_texts
 from app.services import deletion_requests
+from app.services import hf_credentials
 from app.services import passwords
 from app.services import provisioning
-from app.services.hf_identity import is_org_repo, namespace_of, proven_hf_username
+from app.services.hf_identity import is_denied_author, is_org_repo, namespace_of, proven_hf_username
 from app.services.supabase_client import get_supabase
 from app.services.usernames import synthetic_email, validate_username
 from app.validators.workflow import validate_blockly_json
@@ -814,9 +817,87 @@ def patch_student(
 # an erasure it did not perform.
 _KEEP_OWN_NAMESPACE_DE = (
     "Nicht gelöscht: liegt im eigenen Hugging-Face-Konto der Schülerin bzw. des "
-    "Schülers. Die Plattform löscht dort nichts – bitte dort löschen lassen."
+    "Schülers. Ohne ihren bzw. seinen Löschantrag löscht EduBotics dort nichts – "
+    "bitte dort löschen lassen."
 )
 _KEEP_NOT_PROVEN_DE = "Nicht gelöscht: gehört nicht nachweislich zu diesem Konto."
+# G.2 (owner Q9, 2026-12-15; scope OQ-1/OQ-2, 2026-12-20): while the student's own deletion request is open, the
+# deletion (a teacher's or the admin's confirmation, or the teacher's direct deletion) also deletes, with the
+# student's own stored token, what EduBotics recorded for that student in the student's own account. Why one of the
+# student's registry datasets there stays:
+_OWN_SHARED_ACCOUNT_DE = (
+    "Nicht gelöscht: Dieses Hugging-Face-Konto ist auch bei einem anderen EduBotics-Konto hinterlegt. Damit "
+    "keine Aufnahmen anderer verloren gehen, löscht EduBotics darin nichts. Ob etwas davon gelöscht werden darf, "
+    "klärt die Lehrkraft mit der Person, die das Konto verwaltet – nicht von Hand löschen: Das Konto enthält auch "
+    "Aufnahmen anderer."
+)
+# The same, as the first sentence of the deletion's summary (RVD-1): never „delete it by hand" in a shared account.
+_OWN_SHARED_SUMMARY_DE = (
+    "Das Hugging-Face-Konto der Schülerin bzw. des Schülers ist auch bei einem anderen EduBotics-Konto "
+    "hinterlegt: Damit keine Aufnahmen anderer verloren gehen, hat EduBotics darin nichts gelöscht. Ob dort etwas "
+    "gelöscht werden darf, klärt die Lehrkraft mit der Person, die das Konto verwaltet; bitte dort nichts von Hand "
+    "löschen."
+)
+_OWN_NOT_UPLOADED_DE = (
+    "Nicht gelöscht: nicht beim Hochladen einer EduBotics-Aufnahme dieses Kontos registriert, sondern nur beim "
+    "Abgleich mit Hugging Face gefunden – bitte im Hugging-Face-Konto selbst löschen lassen."
+)
+_OWN_ONLY_TRAINED_DE = (
+    "Nicht gelöscht: nur von einem Training genannt, nicht als Aufnahme dieses Kontos registriert – bitte im "
+    "Hugging-Face-Konto selbst löschen lassen."
+)
+_OWN_RENAMED_DE = (
+    "Nicht gelöscht: unter diesem Namen nicht mehr vorhanden, aber unter einem anderen Namen weiterhin auf Hugging "
+    "Face (umbenannt oder verschoben) – bitte dort löschen lassen."
+)
+_OWN_WITHDRAWN_DE = "Nicht gelöscht: Der Löschantrag wurde während der Löschung zurückgezogen."
+# A recording in the student's own account that the student's workgroup uses: it stays, and is listed (RV2D-1).
+_OWN_WORKGROUP_DE = (
+    "Nicht gelöscht: Die Arbeitsgruppe nutzt diese Aufnahme noch – bitte mit der Gruppe klären und sie danach im "
+    "Hugging-Face-Konto der Schülerin bzw. des Schülers löschen lassen."
+)
+# The same for a dataset in any other account, which the answer counts but never names.
+_KEEP_WORKGROUP_DE = "Nicht gelöscht: Eine Arbeitsgruppe nutzt diesen Datensatz noch."
+# Hugging Face answers „not found" for a private repository the token may not see; with a token that does not cover
+# every repository of its account that is no proof of erasure (RV2D-4).
+_OWN_UNCONFIRMED_DE = (
+    "Nicht bestätigt: Das gespeicherte Hugging-Face-Token kann diesen Datensatz womöglich nicht sehen – bitte im "
+    "Hugging-Face-Konto der Schülerin bzw. des Schülers prüfen und dort löschen lassen."
+)
+_OWN_LEFT_WITHOUT_HUB_DE = (
+    "Nicht gelöscht: ohne Hugging Face fortgefahren – der Datensatz liegt noch im Hugging-Face-Konto der Schülerin "
+    "bzw. des Schülers; bitte dort löschen lassen."
+)
+# „Ohne Hugging Face fortfahren“ while one dataset's delete was already sent: it may be gone or not.
+_OWN_UNCHECKED_DE = (
+    "Nicht bestätigt: ohne Hugging Face fortgefahren, bevor das Löschen bestätigt war – der Datensatz kann bereits "
+    "gelöscht sein; bitte im Hugging-Face-Konto der Schülerin bzw. des Schülers prüfen."
+)
+_OWN_DELETED_DE = "Gelöscht."
+_HUB_RATE_LIMITED_DE = "Hugging Face begrenzt die Anfragen gerade, bitte frühestens in %d Minuten erneut versuchen"
+_OWN_NOT_RECORDED_DE = (
+    "Nicht gelöscht: Der Name stammt nicht von einer EduBotics-Aufnahme (Konto/Robotertyp_Aufgabe) – bitte im "
+    "Hugging-Face-Konto selbst löschen lassen."
+)
+_OWN_AFTER_REQUEST_DE = (
+    "Nicht gelöscht: erst nach dem Löschantrag registriert – bitte im Hugging-Face-Konto selbst löschen lassen."
+)
+_OWN_USED_BY_OTHERS_DE = (
+    "Nicht gelöscht: Ein anderes EduBotics-Konto nutzt diesen Datensatz ebenfalls – bitte im Hugging-Face-Konto "
+    "selbst löschen lassen."
+)
+_OWN_TOKEN_UNUSABLE_DE = (
+    "Nicht gelöscht: Das gespeicherte Hugging-Face-Token der Schülerin bzw. des Schülers ließ sich nicht "
+    "verwenden – bitte dort löschen lassen."
+)
+_OWN_DELETE_REFUSED_DE = (
+    "Nicht gelöscht: Hugging Face hat das Löschen mit dem Token der Schülerin bzw. des Schülers abgelehnt "
+    "(Token widerrufen oder ohne Schreibrecht) – bitte dort löschen lassen."
+)
+_OWN_DELETE_FAILED_DE = (
+    "Nicht gelöscht: Hugging Face hat das Löschen nicht ausgeführt – bitte im Hugging-Face-Konto selbst löschen "
+    "lassen."
+)
 _KEEP_ORG_DATASET_DE = (
     "Nicht gelöscht: Datensätze der EduBotics-Organisation werden nie "
     "automatisch gelöscht."
@@ -857,8 +938,11 @@ def _enumerate_student_hf_artifacts(
     Returns ``(entries, registry_readable)``. ``entries`` are deduplicated
     ``(repo_id, repo_type, keep_reason)`` triples in erasure order (registry
     datasets first, then trainings-derived repos); ``keep_reason`` is None for a
-    repo to delete. Workgroup-shared datasets are left out entirely (migration
-    011: siblings still depend on them).
+    repo to delete. Workgroup-shared datasets are never deleted (migration 011:
+    siblings still depend on them) and are reported like every kept repo
+    (``_OWN_WORKGROUP_DE`` in the student's own account, else
+    ``_KEEP_WORKGROUP_DE``; RV2D-1: leaving them out let the answer claim
+    completeness).
 
     ``registry_readable`` is False when any of the reads failed — the
     ``datasets`` registry is the only source of the shared-repo skip list, the
@@ -890,8 +974,7 @@ def _enumerate_student_hf_artifacts(
                 continue
             if d.get("workgroup_id"):
                 shared_dataset_repos.add(repo)
-            else:
-                registry_repos.append(repo)
+            registry_repos.append(repo)
         proven = proven_hf_username(supabase, student_id)
     except Exception as e:
         registry_readable = False
@@ -937,14 +1020,10 @@ def _enumerate_student_hf_artifacts(
         if not repo_id or (repo_id, repo_type) in seen:
             continue
         seen.add((repo_id, repo_type))
-        if repo_type == "dataset" and repo_id in shared_dataset_repos:
-            logger.info(
-                "Skipping HF dataset %s — still shared with workgroup",
-                repo_id,
-            )
-            continue
         owner = (namespace_of(repo_id) or "").lower()
-        if is_org_repo(repo_id):
+        if repo_type == "dataset" and repo_id in shared_dataset_repos:
+            keep = _OWN_WORKGROUP_DE if proven_l and owner == proven_l else _KEEP_WORKGROUP_DE
+        elif is_org_repo(repo_id):
             if repo_type != "model":
                 keep = _KEEP_ORG_DATASET_DE
             elif repo_id in shared_models or not registry_readable:
@@ -1111,23 +1190,411 @@ def _delete_student_hf_artifacts(
     return failures, attempted
 
 
+# OQ-1 (owner, 2026-12-20): only what EduBotics recorded for THIS student. The recorder names a dataset
+# `<account>/<robot type>_<task>` (`DataManager.__init__`'s `_save_repo_name`, mirrored by
+# `datasetName.js::datasetRepoId`): the robot type is an arm profile's `data_robot_type` (`robot_profiles.py`)
+# and the task part a fixed point of `safe_dataset_task_name` (`[A-Za-z0-9._-]`, no run of `-` or `.`, no `-` at
+# either end). `test_erasure_own_namespace.py::TheRecorderNameRule` holds both to the recorder's own.
+RECORDER_ROBOT_TYPES = ("omx_f", "v1_studio")
+_RECORDED_NAME = re.compile(
+    r"(?:%s)_(?!-)(?!.*--)(?!.*\.\.)[A-Za-z0-9._-]*[A-Za-z0-9._]" % "|".join(map(re.escape, RECORDER_ROBOT_TYPES)))
+# The cross-reference reads of one namespace (other accounts' `datasets` and `trainings` rows); a read that fills
+# this many rows may be cut short by PostgREST's row cap, so nothing in that namespace is proven the student's alone.
+_OWN_XREF_LIMIT = 1000
+# The own-account erasure's Hub calls go through ITS OWN client (`_own_hub_client`): huggingface_hub's shared client
+# sets no timeout, so an abandoned call held a pooled connection of the whole API (RVD-3). These bound every call;
+# the deadline bounds the erasure, well inside Railway's 5-minute cut of a silent request, and the teacher's retry
+# finds what was deleted gone. A transient answer (no answer, a network error, a 5xx, a 429 without its reset time)
+# is asked again after the delays. UNMEASURED (no erasure has run against the Hub; each call logs its duration,
+# docs/KNOWN-ISSUES.md): provisional, like the numbers they replace.
+_OWN_HUB_CONNECT_S = 10.0
+_OWN_HUB_READ_S = 30.0
+_OWN_ERASURE_DEADLINE_S = 120.0
+_OWN_DELETE_RETRY_S = (2.0, 4.0)
+# Only one erasure of one student at a time (RVD-11): the API runs one worker (`--workers 1`), so this in-process
+# set is exact; a second confirmation while the first runs is told so instead of failing at the account delete.
+_ERASING: set[str] = set()
+_ERASING_LOCK = threading.Lock()
+ERASURE_RUNNING_DE = "Die Löschung dieses Kontos läuft bereits. Bitte das Ergebnis abwarten."
+
+
+def _is_recorded_name(repo_id: str) -> bool:
+    """True when the repo's name part is one the recorder writes (``_RECORDED_NAME``)."""
+    _, _, name = repo_id.partition("/")
+    return bool(_RECORDED_NAME.fullmatch(name))
+
+
+def _own_namespace_plan(supabase, student_id: str) -> dict | None:
+    """BLOCKING and read-only, run before anything is deleted: what the deletion erases in the student's OWN Hugging
+    Face account with the student's own stored token, or None when no deletion request is open (then nothing acts
+    there at all; G.2, OQ-1, OQ-2, OQ-RV1).
+
+    The account is the token's proven one (``proven_hf_username``), never a denied one. The candidates are the
+    student's registry rows there that no workgroup shares; each one is DELETED only when (first failing reason wins,
+    every one reported in German):
+
+      * no other EduBotics account stores the same Hugging Face name (``user_hf_credentials`` or
+        ``users.hf_username``, case-insensitive): otherwise nothing in that account is touched (``shared``);
+      * no cross-reference read may have been cut short (``_OWN_XREF_LIMIT``);
+      * its name is one the recorder writes (``_is_recorded_name``);
+      * its row came from the student's own upload registration: ``datasets.robot_type`` is set only by the live
+        registration (``POST /datasets``), never by the sweep or „Synchronisieren“, which find whatever the account
+        holds (owner OQ-RV1);
+      * its row was registered before the request (``created_at``, strictly earlier);
+      * no other account's ``datasets`` or ``trainings`` row names it (case-insensitive);
+      * the stored token decrypts and matches its fingerprint (``hf_credentials.decrypt_row``).
+
+    Returns ``{"delete": [repo], "keep": [(repo, reason)], "token": str | None, "shared": bool}``; the token is
+    decrypted only when something is to be deleted. Raises when a table cannot be read: the caller refuses
+    retryably."""
+    asked = (
+        supabase.table("users").select("deletion_requested_at").eq("id", student_id).limit(1).execute()
+    ).data or []
+    requested_at = deletion_requests.parse_timestamp(asked[0].get("deletion_requested_at")) if asked else None
+    if requested_at is None:
+        return None
+    plan = {"delete": [], "keep": [], "token": None, "shared": False}
+    name = proven_hf_username(supabase, student_id)
+    if not name or is_denied_author(name):
+        return plan
+    name_l = name.lower()
+
+    def others(table, column, owner):
+        found = (
+            supabase.table(table).select(f"{column}, {owner}").ilike(column, name).limit(_OWN_XREF_LIMIT).execute()
+        ).data or []
+        return [r for r in found if str(r.get(owner)) != str(student_id)
+                and (r.get(column) or "").strip().lower() == name_l]
+
+    # Read first: the answer names a shared account even for a repo only a training names (RVD-1).
+    shared = bool(others("user_hf_credentials", "hf_username", "user_id") or others("users", "hf_username", "id"))
+    plan["shared"] = shared
+    rows = (
+        supabase.table("datasets").select("hf_repo_id, workgroup_id, created_at, robot_type")
+        .eq("owner_user_id", student_id).execute()
+    ).data or []
+    candidates = {r["hf_repo_id"]: r for r in rows
+                  if r.get("hf_repo_id") and not r.get("workgroup_id") and not is_org_repo(r["hf_repo_id"])
+                  and (namespace_of(r["hf_repo_id"]) or "").lower() == name_l}
+    if not candidates:
+        return plan
+
+    named, complete = set(), True
+    for table, column, owner in (("datasets", "hf_repo_id", "owner_user_id"), ("trainings", "dataset_name", "user_id")):
+        found = (
+            supabase.table(table).select(f"{column}, {owner}").ilike(column, f"{name}/%")
+            .limit(_OWN_XREF_LIMIT).execute()
+        ).data or []
+        complete = complete and len(found) < _OWN_XREF_LIMIT
+        named |= {(r.get(column) or "").lower() for r in found if str(r.get(owner)) != str(student_id)}
+
+    for repo in sorted(candidates):
+        row = candidates[repo]
+        created = deletion_requests.parse_timestamp(row.get("created_at"))
+        if shared:
+            plan["keep"].append((repo, _OWN_SHARED_ACCOUNT_DE))
+        elif not complete:
+            plan["keep"].append((repo, _KEEP_NOT_PROVEN_DE))
+        elif not _is_recorded_name(repo):
+            plan["keep"].append((repo, _OWN_NOT_RECORDED_DE))
+        elif not row.get("robot_type"):
+            plan["keep"].append((repo, _OWN_NOT_UPLOADED_DE))
+        elif created is None or created >= requested_at:
+            plan["keep"].append((repo, _OWN_AFTER_REQUEST_DE))
+        elif repo.lower() in named:
+            plan["keep"].append((repo, _OWN_USED_BY_OTHERS_DE))
+        else:
+            plan["delete"].append(repo)
+    if plan["delete"]:
+        creds = (
+            supabase.table("user_hf_credentials").select("token_ciphertext, token_fp")
+            .eq("user_id", str(student_id)).limit(1).execute()
+        ).data or []
+        try:
+            plan["token"] = hf_credentials.decrypt_row(str(student_id), creds[0]) if creds else None
+        except hf_credentials.HfCredentialError:
+            plan["token"] = None
+        if plan["token"] is None:
+            plan["keep"] += [(repo, _OWN_TOKEN_UNUSABLE_DE) for repo in plan["delete"]]
+            plan["delete"] = []
+    return plan
+
+
+def _own_hub_client() -> httpx.Client:
+    """The own-account erasure's client, used by nothing else: every call ends by its own timeouts (connect, read,
+    write and the pool's wait), and it is closed when the erasure ends, so nothing it opened outlives the answer and
+    the shared Hub client of the rest of the API is never touched (RVD-3)."""
+    return httpx.Client(timeout=httpx.Timeout(_OWN_HUB_READ_S, connect=_OWN_HUB_CONNECT_S), follow_redirects=False)
+
+
+def _hub_answer_class(exc: Exception) -> str:
+    """The one classifier of a failed own-account Hub call, over huggingface_hub's and httpx's exception types
+    (RVD-10; ``TheHubAnswerClasses`` pins them to the installed versions): ``"gone"`` only for the Hub's own
+    repository-not-found answer (``RepositoryNotFoundError`` with a 404: a bare 404 from a proxy or a moved endpoint
+    proves nothing, RVD-4); ``"refused"`` 401/403 (the token is revoked or cannot write there); ``"rate_limited"``
+    429; ``"transient"`` a 5xx and every error without an HTTP answer (a timeout, a network error, anything else),
+    which is asked again within the deadline; ``"failed"`` any other HTTP refusal."""
+    from huggingface_hub.errors import HfHubHTTPError, RepositoryNotFoundError  # noqa: PLC0415 - as the services do
+
+    if isinstance(exc, HfHubHTTPError):
+        status = getattr(exc.response, "status_code", None)
+        if isinstance(exc, RepositoryNotFoundError) and status == 404:
+            return "gone"
+        if status in (401, 403):
+            return "refused"
+        if status == 429:
+            return "rate_limited"
+        if status is not None and status >= 500:
+            return "transient"
+        return "failed" if status is not None else "transient"
+    return "transient"
+
+
+def _own_hub_request(client, method: str, url: str, token: str, body, deadline: float):
+    """BLOCKING: one HTTP exchange that ends by ``deadline`` whatever the peer does, or None when it did not.
+
+    httpx bounds each phase and each read, never the whole: a peer that sends a byte now and then holds a call as
+    long as it likes (RV2D-8). So the exchange runs on a worker that the caller waits for only until the deadline.
+    The worker uses the erasure's own client, never the shared Hub client, with phase timeouts no longer than the
+    time left when the call starts. Closing that client does not wake a read the worker is blocked in: an abandoned
+    worker ends at that read's own timeout, min(``_OWN_HUB_READ_S``, the time left at the start) after the last byte
+    it received (measured, a peer trickling a byte every 0.2 s: 3.9 s for a 2 s deadline, 39.9 s for 20 s; a silent
+    peer: at the deadline). It is one daemon thread on a closed socket and delays no answer. A call past the
+    deadline stops the erasure, so the client is never used by two calls at once."""
+    from huggingface_hub.utils import build_hf_headers  # noqa: PLC0415 - imported where used, as the services do
+
+    remaining = deadline - time.monotonic()
+    timeout = httpx.Timeout(min(_OWN_HUB_READ_S, remaining), connect=min(_OWN_HUB_CONNECT_S, remaining))
+    headers = build_hf_headers(token=token)
+    box: dict = {}
+
+    def exchange():
+        try:
+            box["response"] = client.request(method, url, headers=headers, json=body, timeout=timeout,
+                                             follow_redirects=method == "GET")
+        except Exception as exc:  # noqa: BLE001 - classified by the caller
+            box["error"] = exc
+    worker = threading.Thread(target=exchange, name="own-hub-call", daemon=True)
+    worker.start()
+    worker.join(remaining)
+    if worker.is_alive():
+        return None
+    if "error" in box:
+        raise box["error"]
+    return box["response"]
+
+
+def _own_hub_call(client, method: str, repo_id: str | None, token: str, deadline: float,
+                  what: str) -> tuple[str, float, dict | None]:
+    """BLOCKING: one Hub call of the own-account erasure, asked again on a transient answer, never past the
+    deadline. ``method`` is ``"DELETE"`` (the dataset), ``"GET"`` (the dataset's read, following the Hub's redirect
+    of a renamed repo) or ``"WHOAMI"`` (the token's own description). ``what`` names the call in the log line
+    (``"delete 2/5"``): its duration and answer, no repo id, no name, no token (RVD-5). Returns
+    ``(answer, wait_s, info)``: ``answer`` is ``"ok"`` (no HTTP error; a 3xx passes ``hf_raise_for_status`` too, so
+    an ``"ok"`` proves nothing about a delete, the caller's read decides, RV2D-3), ``"gone"``, ``"refused"``,
+    ``"failed"``, ``"unreachable"`` (still transient at the last try, or the deadline) or ``"rate_limited"`` with the
+    Hub's reset time when that lies beyond the deadline; ``info`` is whoami's JSON. A 429 is asked again at most as often as a transient answer (RV2D-15). A falsy token is refused
+    without a call: ``build_hf_headers`` would send the machine's own token instead (RV2D-12)."""
+    from huggingface_hub import constants  # noqa: PLC0415 - imported where used, as the services do
+    from huggingface_hub.utils import hf_raise_for_status, parse_ratelimit_headers  # noqa: PLC0415
+
+    if not token:
+        return "refused", 0.0, None
+    if method == "WHOAMI":
+        method, url, body = "GET", f"{constants.ENDPOINT}/api/whoami-v2", None
+    elif method == "DELETE":
+        organization, _, name = repo_id.rpartition("/")
+        url, body = f"{constants.ENDPOINT}/api/repos/delete", {"name": name, "organization": organization,
+                                                                  "type": "dataset"}
+    else:
+        url, body = f"{constants.ENDPOINT}/api/datasets/{repo_id}", None
+    delays = list(_OWN_DELETE_RETRY_S)
+    while True:
+        if deadline - time.monotonic() <= 0:
+            return "unreachable", 0.0, None
+        started = time.monotonic()
+        info = None
+        try:
+            response = _own_hub_request(client, method, url, token, body, deadline)
+            if response is None:
+                logger.info("own-dataset erasure: %s answered unreachable at the deadline in %d ms", what,
+                            round((time.monotonic() - started) * 1000))
+                return "unreachable", 0.0, None
+            hf_raise_for_status(response)
+            answer, wait = "ok", 0.0
+            if url.endswith("/api/whoami-v2") and response.is_success:
+                try:
+                    info = response.json()
+                except ValueError:
+                    info = None     # unreadable: the token proves nothing (`_token_sees_every_own_repo`)
+        except Exception as exc:  # noqa: BLE001 - classified by _hub_answer_class
+            answer, wait = _hub_answer_class(exc), 0.0
+            if answer == "rate_limited":
+                limit = parse_ratelimit_headers(exc.response.headers)
+                wait = float(limit.reset_in_seconds) + 1.0 if limit is not None else 0.0
+        logger.info("own-dataset erasure: %s answered %s in %d ms", what, answer,
+                    round((time.monotonic() - started) * 1000))
+        if answer in ("transient", "rate_limited"):
+            pause = wait if answer == "rate_limited" and wait else (delays[0] if delays else 0.0)
+            if not delays or time.monotonic() + pause >= deadline:
+                return ("rate_limited", wait, None) if answer == "rate_limited" and wait else ("unreachable", 0.0, None)
+            delays.pop(0)
+            time.sleep(pause)
+            continue
+        return answer, 0.0, info
+
+
+def _token_sees_every_own_repo(info) -> bool:
+    """Whether a token's whoami says it sees every repository of its own account, so that its „not found" proves
+    a repository gone (RV2D-4): a classic write token, or a fine-grained one with a repository write on its own user
+    (``repo.write`` includes reading the content). Anything else (read-only, scoped to single repositories, a shape
+    nobody recognises) fails closed."""
+    access = ((info or {}).get("auth") or {}).get("accessToken") if isinstance(info, dict) else None
+    role = access.get("role") if isinstance(access, dict) else None
+    if role == "write":
+        return True
+    return role == hf_credentials.FINE_GRAINED_ROLE and hf_credentials.fine_grained_repo_write(info) is True
+
+
+def _erase_own_datasets(student_id: str, plan: dict | None, *, proceed_without_hub: bool) -> dict:
+    """BLOCKING, run BEFORE the account delete, so the token and the registry are still there for a retry: each
+    planned dataset deleted with the student's own token (G.2).
+
+    One whoami first: whether the token sees every repository of its account (RV2D-4). Before each delete the
+    request is read again: a request withdrawn meanwhile stops the erasure (RVD-6), and one that cannot be read
+    stops it as ``unreadable`` (RV2D-10). Every delete is followed by a read of the same name, and only that read's
+    „not found", from a token that sees every repository of its account, is „gelöscht" (the observed end state, never
+    an answer code a proxy can produce, RV2D-3): found there it stays (renamed after a „not found", else not
+    deleted), and with a narrower token it is „nicht bestätigt". With ``proceed_without_hub`` (the teacher's or the
+    admin's explicit „Ohne Hugging Face fortfahren“, OQ-RV2) the Hub is tried all the same, and only when it fails
+    in THIS call do the datasets not done yet count as left in the student's account (RV2D-5, RV2D-6).
+
+    Returns ``{"repos": [{repo_id, outcome, reason}], "attempted": n, "stopped": None | "withdrawn" | "unreachable"
+    | "rate_limited" | "unreadable", "wait_s": s, "deleted": n}``; ``outcome`` is ``deleted``, ``kept`` or ``left``.
+    The token is never logged, raised or answered."""
+    result = {"repos": [], "attempted": 0, "stopped": None, "wait_s": 0.0, "deleted": 0}
+    if plan is None:
+        return result
+    result["repos"] = [{"repo_id": r, "outcome": "kept", "reason": why} for r, why in plan["keep"]]
+    todo = list(plan["delete"])
+    if not todo:
+        return result
+    token = plan["token"]
+    deadline = time.monotonic() + _OWN_ERASURE_DEADLINE_S
+    rest: list[str] = []         # not sent to the Hub when the erasure stopped
+    in_flight = None             # its delete sent, its end state unknown when the erasure stopped
+    with _own_hub_client() as client:
+        answer, wait, info = _own_hub_call(client, "WHOAMI", None, token, deadline, "whoami")
+        if answer in ("unreachable", "rate_limited"):
+            result["stopped"], result["wait_s"], rest = answer, wait, todo
+        sees_all = answer == "ok" and _token_sees_every_own_repo(info)
+        for i, repo_id in enumerate(todo if not rest else [], 1):
+            try:
+                still_open = open_deletion_request(student_id)
+            except Exception as e:  # noqa: BLE001 - the register, not the Hub: never proceeds without it
+                logger.error("own-dataset erasure: the request could not be read again (%s)", type(e).__name__)
+                result["stopped"], rest = "unreadable", todo[i - 1:]
+                break
+            if not still_open:
+                result["stopped"] = "withdrawn"
+                result["repos"] += [{"repo_id": r, "outcome": "kept", "reason": _OWN_WITHDRAWN_DE}
+                                    for r in todo[i - 1:]]
+                return result
+            result["attempted"] += 1
+            answer, wait, _ = _own_hub_call(client, "DELETE", repo_id, token, deadline, f"delete {i}/{len(todo)}")
+            if answer in ("ok", "gone"):
+                seen, wait, _ = _own_hub_call(client, "GET", repo_id, token, deadline, f"check {i}/{len(todo)}")
+                if seen == "gone":
+                    answer = "deleted" if sees_all else "unconfirmed"
+                elif seen == "ok":
+                    answer = "renamed" if answer == "gone" else "failed"
+                else:
+                    answer = seen
+            if answer in ("unreachable", "rate_limited"):
+                result["stopped"], result["wait_s"], rest, in_flight = answer, wait, todo[i:], repo_id
+                break
+            if answer == "deleted":
+                result["deleted"] += 1
+                result["repos"].append({"repo_id": repo_id, "outcome": "deleted", "reason": _OWN_DELETED_DE})
+            else:
+                reason = {"refused": _OWN_DELETE_REFUSED_DE, "renamed": _OWN_RENAMED_DE,
+                          "unconfirmed": _OWN_UNCONFIRMED_DE}.get(answer, _OWN_DELETE_FAILED_DE)
+                result["repos"].append({"repo_id": repo_id, "outcome": "kept", "reason": reason})
+    if proceed_without_hub and result["stopped"] in ("unreachable", "rate_limited"):
+        result["stopped"] = None
+        if in_flight is not None:
+            result["repos"].append({"repo_id": in_flight, "outcome": "left", "reason": _OWN_UNCHECKED_DE})
+        result["repos"] += [{"repo_id": r, "outcome": "left", "reason": _OWN_LEFT_WITHOUT_HUB_DE} for r in rest]
+    return result
+
+
+def _erasure_detail(own_repos: list[dict], shared: bool, other_kept: int, org_deleted: int) -> str:
+    """The German summary of a finished deletion (RVD-1): the shared-account sentence first and verbatim, then what
+    happened in the student's own Hugging Face account (the list beside it names each dataset and why), then the
+    organisation's models and the entries in other accounts, counted, never named."""
+    parts = []
+    if shared:
+        parts.append(_OWN_SHARED_SUMMARY_DE)
+    parts.append("Das Konto wurde gelöscht.")
+    deleted = sum(1 for r in own_repos if r["outcome"] == "deleted")
+    stays = len(own_repos) - deleted
+    if own_repos:
+        parts.append(f"Im eigenen Hugging-Face-Konto der Schülerin bzw. des Schülers: {deleted} gelöscht, {stays} "
+                     "NICHT gelöscht (die Liste nennt jeden Datensatz und den Grund).")
+    if org_deleted:
+        parts.append(f"Modelle der EduBotics-Organisation: {org_deleted} gelöscht.")
+    if other_kept:
+        parts.append(f"{other_kept} weitere Einträge (Datensätze der EduBotics-Organisation, geteilte Modelle oder "
+                     "andere Hugging-Face-Konten) wurden NICHT gelöscht.")
+    return " ".join(parts)
+
+
 @router.delete("/students/{student_id}")
-def delete_student(student_id: str, teacher=Depends(get_current_teacher)):
+def delete_student(student_id: str, proceed_without_hub: bool = Query(default=False),
+                   teacher=Depends(get_current_teacher)):
     _assert_student_owned(teacher["id"], student_id)
-    return erase_student_account(student_id)
+    return erase_student_account(student_id, proceed_without_hub=proceed_without_hub)
 
 
-def erase_student_account(student_id: str) -> dict:
+def _deleted_already_de(own: dict) -> str:
+    """What a refused deletion must still say: the student's own datasets already deleted (RVD-1)."""
+    if not own["deleted"]:
+        return ""
+    return (f" Bereits gelöscht: {own['deleted']} Datensatz bzw. Datensätze im eigenen Hugging-Face-Konto der "
+            "Schülerin bzw. des Schülers.")
+
+
+def erase_student_account(student_id: str, *, requires_request: bool = False,
+                          proceed_without_hub: bool = False) -> dict:
     """BLOCKING: delete a student's account and attempt the HuggingFace erasure.
 
     The whole deletion, shared by ``DELETE /teacher/students/{id}``, a teacher's
     confirmation of a deletion request (``confirm_deletion_request`` below) and the
     admin's (``routes/admin.py::confirm_deletion_request``). It asserts nothing:
-    every caller has proven its right to the student first (Rule §4). Answers one
-    of the five outcomes below (503 and 500 raised; 200 with
-    ``hf_erasure_complete`` true, or false with ``hf_failures`` and a German
-    ``detail``).
+    every caller has proven its right to the student first (Rule §4). With
+    ``requires_request`` (the two confirmations) a request withdrawn during the
+    deletion stops it before the account goes (409, naming what was already
+    deleted). ``proceed_without_hub`` is the explicit „Ohne Hugging Face fortfahren“
+    after the Hub kept failing (OQ-RV2). One erasure of a student at a time (409
+    ``ERASURE_RUNNING_DE``, RVD-11). Answers: 503 (nothing more deleted, retryable;
+    ``code`` ``hub_unreachable`` when the Hub kept failing), 409, 500 (naming what
+    was already deleted), or 200 with ``hf_erasure_complete``, ``hf_failures``,
+    ``hf_repos`` (each dataset of the student's own Hugging Face account the erasure
+    looked at: ``repo_id``, ``outcome`` ``deleted``/``kept``/``left``, German
+    ``reason``; never another account's) and a German ``detail``.
     """
+    with _ERASING_LOCK:
+        if student_id in _ERASING:
+            raise HTTPException(status_code=409, detail=ERASURE_RUNNING_DE)
+        _ERASING.add(student_id)
+    try:
+        return _erase_student_account(student_id, requires_request, proceed_without_hub)
+    finally:
+        with _ERASING_LOCK:
+            _ERASING.discard(student_id)
+
+
+def _erase_student_account(student_id: str, requires_request: bool, proceed_without_hub: bool) -> dict:
     # ORDER MATTERS HERE, and until 2026-08-31 it was wrong in a way that made
     # a lawful Art. 17 request destructive AND unfinishable:
     #
@@ -1142,10 +1609,14 @@ def erase_student_account(student_id: str) -> dict:
     #     `_assert_student_owned` → 404. The request could never be completed.
     #
     # So: enumerate (read-only) → refuse retryably if we cannot see straight →
-    # delete the account (if this fails, nothing has been erased) → erase HF.
-    # Enumerating first is safe: `_enumerate_student_hf_artifacts` reads
-    # `trainings` and `datasets`, both of which the account delete cascades
-    # away, and it takes its HF token from the environment, not from a row.
+    # the student's own datasets (G.2) → delete the account → erase the
+    # organisation's models. Enumerating first is safe:
+    # `_enumerate_student_hf_artifacts` reads `trainings` and `datasets`, both of
+    # which the account delete cascades away, and it takes its HF token from the
+    # environment, not from a row. The student's own datasets go BEFORE the
+    # account, with the student's own token, which the account delete cascades
+    # away: a retry stays possible, since the registry and the token stay in
+    # place until the account goes, and a dataset already deleted reads as gone.
     candidates, registry_readable = _enumerate_student_hf_artifacts(student_id)
 
     if not registry_readable:
@@ -1164,15 +1635,101 @@ def erase_student_account(student_id: str) -> dict:
         )
 
     supabase = get_supabase()
+    # G.2: what the student's own token erases in the student's own account, read (and the token decrypted) first;
+    # unreadable is the same retryable refusal as the registry.
+    try:
+        own_plan = _own_namespace_plan(supabase, student_id)
+    except Exception as e:
+        logger.error("Refusing to delete student %s: the own-account erasure could not be read (%s)",
+                     student_id, type(e).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Das Datensatz-Register ist zurzeit nicht erreichbar. Es wurde "
+                "nichts gelöscht — bitte in einigen Minuten erneut versuchen."
+            ),
+        )
+    requested = own_plan is not None
+    shared = bool(own_plan and own_plan["shared"])
+    planned_deletes = len(own_plan["delete"]) if own_plan else 0
+
+    # The student's own datasets go BEFORE the account (VP-3): the account delete cascades the token row away, so
+    # only now can a Hub that does not answer still be retried. Then nothing more is deleted and the teacher is told
+    # to try again (or to go on without Hugging Face); what was already deleted stays deleted, and the retry finds it
+    # gone.
+    own = _erase_own_datasets(student_id, own_plan, proceed_without_hub=proceed_without_hub)
+    own_plan = None     # the decrypted token goes no further
+
+    if own["stopped"] in ("unreachable", "rate_limited"):
+        logger.error("Student %s NOT deleted: the own-dataset erasure stopped (%s, %d of %d done)",
+                     student_id, own["stopped"], own["deleted"], planned_deletes)
+        later = (_HUB_RATE_LIMITED_DE % max(1, -(-int(own["wait_s"]) // 60)) if own["stopped"] == "rate_limited"
+                 else "bitte in einigen Minuten erneut versuchen")
+        # The class main.py renders as {"detail", "code"}: the teacher web offers „Ohne Hugging Face fortfahren“ on
+        # this code. Imported here: the route tests stub app.auth.
+        from app.auth import CodedHTTPException  # noqa: PLC0415
+        raise CodedHTTPException(
+            status_code=503, code="hub_unreachable",
+            detail=(
+                "Hugging Face hat beim Löschen der Datensätze im eigenen Hugging-Face-Konto der Schülerin bzw. "
+                f"des Schülers nicht rechtzeitig geantwortet ({own['deleted']} von {planned_deletes} gelöscht). "
+                f"Das Konto wurde NICHT gelöscht — {later}. Oder „Ohne Hugging Face fortfahren“ wählen: Dann wird "
+                "das Konto gelöscht, und die übrigen Datensätze bleiben im Hugging-Face-Konto der Schülerin bzw. "
+                "des Schülers."
+            ),
+        )
+    unreadable = HTTPException(
+        status_code=503,
+        detail=(f"Das Datensatz-Register ist zurzeit nicht erreichbar ({own['deleted']} von {planned_deletes} "
+                "Datensätzen im eigenen Hugging-Face-Konto gelöscht). Das Konto wurde NICHT gelöscht — bitte in "
+                "einigen Minuten erneut versuchen."),
+    )
+    if own["stopped"] == "unreadable":
+        raise unreadable
+    if requires_request:
+        try:
+            withdrawn = own["stopped"] == "withdrawn" or not open_deletion_request(student_id)
+        except Exception as e:  # noqa: BLE001 - a register outage is the retryable refusal, never a bare 500 (RV2D-10)
+            logger.error("Student %s NOT deleted: the request could not be read again (%s)", student_id,
+                         type(e).__name__)
+            raise unreadable
+        if withdrawn:
+            raise HTTPException(status_code=409, detail=deletion_requests.NOT_OPEN_DE + _deleted_already_de(own))
+
     try:
         supabase.auth.admin.delete_user(student_id)
     except Exception as e:
-        logger.error("delete_user failed: %s", e)
-        raise HTTPException(status_code=500, detail="Konto konnte nicht gelöscht werden")
+        logger.error("delete_user failed: %s (%d own dataset(s) already deleted)", e, own["deleted"])
+        raise HTTPException(status_code=500, detail="Konto konnte nicht gelöscht werden"
+                            + ("." + _deleted_already_de(own) if own["deleted"] else ""))
 
     hf_failures, hf_attempted = _delete_student_hf_artifacts(
         student_id, (candidates, registry_readable)
     )
+    own_repos = list(own["repos"])
+    listed = {r["repo_id"].lower() for r in own_repos}     # one entry per dataset, in any case (RV2D-13)
+    other = []
+    for f in hf_failures:
+        if f["reason"] in (_KEEP_OWN_NAMESPACE_DE, _OWN_WORKGROUP_DE):
+            if f["repo_type"] == "dataset" and f["repo_id"].lower() in listed:
+                continue    # its own outcome replaces the enumeration's "own account" report
+            # A repo of the student's own account the plan did not act on: a workgroup's recording (RV2D-1), or one
+            # the registry does not hold as a recording (a training's dataset).
+            reason = (_OWN_SHARED_ACCOUNT_DE if shared else f["reason"] if f["reason"] == _OWN_WORKGROUP_DE
+                      else _OWN_ONLY_TRAINED_DE if requested else f["reason"])
+            listed.add(f["repo_id"].lower())
+            own_repos.append({"repo_id": f["repo_id"], "outcome": "kept", "reason": reason})
+        elif f["reason"] in (_KEEP_NOT_PROVEN_DE, _KEEP_WORKGROUP_DE):
+            # Another account's repo: counted, never named (RV2D-14; OQ-RV3's list names the own account only).
+            other.append(dict(f, repo_id=None))
+        else:
+            other.append(f)
+    # The organisation models handed to the Hub (the enumeration kept nothing back) minus those that failed there.
+    handed = {r for r, t, keep in candidates if keep is None and t == "model" and is_org_repo(r)}
+    org_deleted = hf_attempted - sum(1 for f in other if f["repo_id"] in handed)
+    hf_failures = other + [{"repo_id": r["repo_id"], "repo_type": "dataset", "reason": r["reason"]}
+                           for r in own_repos if r["outcome"] != "deleted"]
+    hf_attempted += own["attempted"]
 
     # `ok` refers to the ACCOUNT deletion, which did succeed. HF erasure is
     # best-effort and must not block it — but it must also not be reported as
@@ -1181,25 +1738,15 @@ def erase_student_account(student_id: str) -> dict:
     # in the STUDENT's namespace) was swallowed into a log line and this
     # endpoint answered a bare {"ok": true}, so a teacher discharging a GDPR
     # Art. 17 request was told the data was erased when it was not.
+    answer = {"ok": True, "hf_erasure_complete": not hf_failures and hf_attempted > 0,
+              "hf_failures": hf_failures, "hf_repos": own_repos}
     if hf_failures:
-        logger.error(
-            "Student %s deleted but %d HF repo(s) NOT erased: %s",
-            student_id, len(hf_failures),
-            [f["repo_id"] for f in hf_failures],
-        )
-        return {
-            "ok": True,
-            "hf_erasure_complete": False,
-            "hf_failures": hf_failures,
-            "detail": (
-                "Das Konto wurde gelöscht, aber "
-                f"{len(hf_failures)} HuggingFace-Repository/-s konnten NICHT "
-                "gelöscht werden — die Daten liegen noch dort. Bitte im "
-                "HuggingFace-Konto der Schülerin/des Schülers manuell löschen."
-            ),
-        }
-
-    if hf_attempted == 0:
+        logger.error("Student %s deleted but %d HF repo(s) NOT erased", student_id, len(hf_failures))
+        answer["detail"] = _erasure_detail(own_repos, shared, len(other), org_deleted)
+    elif hf_attempted == 0 and shared:
+        # A class account with nothing EduBotics may act on: the shared sentence, never „look there" (RV2D-9).
+        answer["detail"] = _erasure_detail(own_repos, shared, 0, 0)
+    elif hf_attempted == 0:
         # Nothing failed — but nothing was tried either, because this student
         # had no registered HuggingFace dataset we are allowed to delete. That
         # is NOT the same as "erasure complete", and saying so would repeat the
@@ -1210,21 +1757,17 @@ def erase_student_account(student_id: str) -> dict:
             "Student %s deleted; no HF repos were enumerable, so HuggingFace "
             "was never contacted", student_id,
         )
-        return {
-            "ok": True,
-            "hf_erasure_complete": False,
-            "hf_failures": [],
-            "detail": (
-                "Das Konto wurde gelöscht. Für diese Schülerin/diesen Schüler "
-                "waren keine HuggingFace-Datensätze registriert, die hier "
-                "gelöscht werden können — es wurde deshalb nicht bei "
-                "HuggingFace nachgefragt und nicht geprüft, ob dort noch Daten "
-                "liegen. Bitte im HuggingFace-Konto der Schülerin/des Schülers "
-                "nachsehen."
-            ),
-        }
-
-    return {"ok": True, "hf_erasure_complete": True}
+        answer["detail"] = (
+            "Das Konto wurde gelöscht. Für diese Schülerin/diesen Schüler "
+            "waren keine HuggingFace-Datensätze registriert, die hier "
+            "gelöscht werden können — es wurde deshalb nicht bei "
+            "HuggingFace nachgefragt und nicht geprüft, ob dort noch Daten "
+            "liegen. Bitte im HuggingFace-Konto der Schülerin/des Schülers "
+            "nachsehen."
+        )
+    else:
+        answer["detail"] = _erasure_detail(own_repos, shared, 0, org_deleted)
+    return answer
 
 
 # ---------- Deletion requests (GDPR Art. 17, launch plan step 5) ----------
@@ -1294,18 +1837,20 @@ def open_deletion_request(user_id: str) -> str | None:
 
 
 @router.post("/deletion-requests/{student_id}/confirm")
-def confirm_deletion_request(student_id: str, teacher=Depends(get_current_teacher)):
+def confirm_deletion_request(student_id: str, proceed_without_hub: bool = Query(default=False),
+                             teacher=Depends(get_current_teacher)):
     """The teacher carries out a student's deletion request (owner decision
     „Teacher confirms"): the same full deletion as ``DELETE /students/{id}``, with
-    its five outcomes, but only while the request is still OPEN — a request the
-    student withdrew while the dialog was up is refused with 409 and nothing is
-    deleted. (The check runs before the deletion's read-only enumeration; a
-    withdrawal in those milliseconds is the accepted residual.)"""
+    its outcomes, but only while the request is still OPEN — a request the student
+    withdrew while the dialog was up is refused with 409 and nothing is deleted,
+    and one withdrawn while the deletion runs stops it before the next Hub call and
+    before the account goes (409, naming what was already deleted; RVD-6).
+    ``proceed_without_hub``: the teacher's explicit „Ohne Hugging Face fortfahren“."""
     _assert_student_owned(teacher["id"], student_id)
     if not open_deletion_request(student_id):
         raise HTTPException(status_code=409, detail=deletion_requests.NOT_OPEN_DE)
     logger.info("deletion request of student=%s confirmed by teacher=%s", student_id, teacher["id"])
-    return erase_student_account(student_id)
+    return erase_student_account(student_id, requires_request=True, proceed_without_hub=proceed_without_hub)
 
 
 @router.post("/students/{student_id}/password")

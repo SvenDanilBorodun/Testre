@@ -41,8 +41,9 @@ _spec.loader.exec_module(partition)
 
 # The jobs and the part each runs.
 JOB_PARTS = {"python-tests": "main", "native-tests": "native"}
-# A step that runs ONE module a second time, on purpose: the firewall test as root (SA-05).
-SECOND_RUNS = {"test_pi_firewall_netns.py"}
+# A step that runs ONE module a second time, on purpose: the firewall test as root (SA-05), and the secret
+# scan's real-binary class with the installed gitleaks (secret-scan's self-test; it skips in the partition run).
+SECOND_RUNS = {"test_pi_firewall_netns.py", "test_secret_scan_config.py"}
 _CALL = re.compile(r"^python \.\./\.github/scripts/unit_test_partition\.py (\S+)$")
 _DISCOVER = re.compile(r"\bunittest discover\b.*?-s\s+(\S+)(.*)$")
 _CD = re.compile(r"^cd\s+(\S+)")

@@ -533,18 +533,23 @@ def test_only_the_wiring_imports_the_guard():
         'workflow/arm_model.py', 'physical_ai_server.py'}
 
 
-def test_the_guard_imports_only_numpy_arm_geometry_arm_cells_and_scene_fixture():
+def test_the_guard_imports_only_numpy_its_geometry_the_contract_and_the_slope_rotation():
+    """Pure: numpy, ``arm_geometry``, ``arm_cells``, ``scene_fixture`` and, since 2.41.14's D-M2, the arm model's own
+    slope rotation ``autocal.chain.tilt_rotation`` (ONE source for the R_t that carries the arm and the tower; chain
+    is pure NumPy and the two closed-form solvers), and from it that one name only."""
     tree = ast.parse((_PKG / 'workflow' / 'fixture_guard.py').read_text(encoding='utf-8'))
     mods = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             mods.update(a.name for a in node.names)
         elif isinstance(node, ast.ImportFrom):
-            mods.update(f'{node.module}.{a.name}' if node.module == 'physical_ai_server.workflow' else node.module
-                        for a in node.names)
+            mods.update(f'{node.module}.{a.name}' if node.module in ('physical_ai_server.workflow',
+                                                                     'physical_ai_server.workflow.autocal.chain')
+                        else node.module for a in node.names)
     assert mods <= {'__future__', 'math', 'dataclasses', 'typing', 'collections', 'numpy',
                     'physical_ai_server.workflow.arm_geometry', 'physical_ai_server.workflow.arm_cells',
-                    'physical_ai_server.workflow.scene_fixture'}, mods
+                    'physical_ai_server.workflow.scene_fixture',
+                    'physical_ai_server.workflow.autocal.chain.tilt_rotation'}, mods
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             assert node.func.id not in ('open', 'eval', 'exec', 'input'), node.func.id
@@ -1860,3 +1865,121 @@ def test_wiring_the_ik_precheck_warns_about_a_target_the_guard_refuses():
     assert wm._ik_precheck(_Interp(), ik) == []
     got = wm._ik_precheck(_Interp(), ik, fixture_guard=guard)
     assert got == [{'block_id': 'turm', 'message': _TOO_CLOSE_DE}]
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# 2.41.14 fix round 2 (owner decision D-M2, verify report M2): the mat slope carries the tower too
+# ══════════════════════════════════════════════════════════════════════════
+
+_SLOPES = ((0.012, -0.008), (-0.02, 0.0), (0.0, 0.02), (0.015, 0.015))
+_TILT_POSE = (math.radians(0.4), 0.0015, -0.001)
+# How far a 0.02 rad slope (the arm check's SLOPE_MAX) still moves the exact smallest margin of the probe legs once
+# the tower turns with the arm: measured 0.66 mm (V1) / 0.77 mm (OMX) with the design droop envelope — the droop's
+# gravity torque (g along W's z) is 0.55 / 0.66 mm of it, the allowance's height term 0.10 mm — against 6.45 / 7.14 mm
+# with the tower left upright; held at about twice the measured (no tight budgets).
+TILT_MARGIN_MOVE_M = {'v1': 0.0014, 'omx': 0.0016}
+
+
+def _sloped_ik(arm, slopes):
+    """the real robot's arm model with only the arm check's two mat slopes (``chain.tilt_rotation``'s R_t)."""
+    return arm_model.CalibratedIK(_base_solver(arm), slopes=slopes)
+
+
+def _guard_tilted(arm, ik, tilt):
+    check = {'tower_pose': _TILT_POSE, 'droop_envelope_rad': H.DESIGN_ENV[arm]}
+    if tilt is not None:
+        check['tilt'] = tilt
+    g = fg().make_guard(H.PROFILE[arm], ik.guard_frames, base_axis_x=ik.base_axis_x, arm_check=check,
+                        contract_hash=SF.contract_hash())
+    assert isinstance(g, fg().TowerGuard), g
+    return g
+
+
+def _probe_poses(arm):
+    rng = np.random.default_rng(7 if arm == 'v1' else 8)
+    lo = np.array([lo for lo, _hi in _arm_ik(arm).joint_limits])
+    hi = np.array([hi for _lo, hi in _arm_ik(arm).joint_limits])
+    return np.vstack([H.HOME[arm], H.OBS[arm], lo + (hi - lo) * rng.uniform(0.15, 0.85, (40, 5))])
+
+
+@pytest.mark.parametrize('arm', ['v1', 'omx'])
+@pytest.mark.parametrize('slopes', _SLOPES)
+def test_a_tilted_mat_keeps_the_tower_where_the_arm_sees_it(arm, slopes):
+    """The arm model carries the arm's frames by the arm check's slope rotation R_t about P0 = (base_axis_x, 0,
+    MAT_THICKNESS_M) (``chain.tilt_rotation``: the arm's frame and everything rigid to its base); the guard now
+    carries the tower parts by the same R_t. Every arm box corner, expressed in each tower part's own frame, is the
+    flat mat's to 1e-12: the arm and the tower keep their relative pose (before, the tower stayed upright in W)."""
+    F = fg()
+    flat, tilted = _sloped_ik(arm, (0.0, 0.0)), _sloped_ik(arm, slopes)
+    g0, g1 = _guard_tilted(arm, flat, (0.0, 0.0)), _guard_tilted(arm, tilted, slopes)
+    Rt = arm_model._chain.tilt_rotation(*slopes)
+    P0 = np.array([flat.base_axis_x, 0.0, SF.MAT_THICKNESS_M])
+    for a, b in zip(g0.parts, g1.parts):
+        assert a.name == b.name
+        np.testing.assert_allclose(b.centre, P0 + Rt @ (a.centre - P0), atol=1e-12)
+        np.testing.assert_allclose(b.axes, Rt @ a.axes, atol=1e-12)
+        np.testing.assert_array_equal(b.half, a.half)
+    Q = _probe_poses(arm)
+    for claw in H.GR[arm].values():
+        boxes = F.arm_boxes(arm, claw, claw, level=1)
+        c0, _ = F.world_boxes(flat.guard_frames(Q), boxes)
+        c1, _ = F.world_boxes(tilted.guard_frames(Q), boxes)
+        for a, b in zip(g0.parts, g1.parts):
+            np.testing.assert_allclose((c1 - b.centre) @ b.axes, (c0 - a.centre) @ a.axes, atol=1e-12)
+
+
+@pytest.mark.parametrize('arm', ['v1', 'omx'])
+def test_a_tilted_mat_moves_the_margins_only_through_the_height_terms(arm):
+    """What still differs between a tilted and a flat mat is what the guard reads in W on purpose: the allowance's
+    height term (a box's and a part's z above the table) and the droop's gravity torque (g along W's z). Over the
+    probe legs the exact smallest margin (no certificate, no broad phase) moves by at most TILT_MARGIN_MOVE_M; with
+    the tower left upright it moved by more than three times that (verify report M2: up to h·|slope|)."""
+    slopes = (0.02, 0.0)
+    flat, tilted = _sloped_ik(arm, (0.0, 0.0)), _sloped_ik(arm, slopes)
+    g0, g1 = _guard_tilted(arm, flat, (0.0, 0.0)), _guard_tilted(arm, tilted, slopes)
+    g_old = _guard_tilted(arm, tilted, None)                   # the tower left upright in W, as before the fix
+    Q = _probe_poses(arm)
+    legs = [(Q[i], Q[i + 1]) for i in range(len(Q) - 1)]
+    moved, moved_old = 0.0, 0.0
+    for claw in (H.GR[arm]['open'], H.GR[arm]['holding']):
+        m0, m1, mo = (H.leg_minima(g, arm, legs, claw, precheck=False, broad=False) for g in (g0, g1, g_old))
+        fin = np.isfinite(m0)
+        moved = max(moved, float(np.max(np.abs(m1[fin] - m0[fin]))))
+        moved_old = max(moved_old, float(np.max(np.abs(mo[fin] - m0[fin]))))
+    assert moved <= TILT_MARGIN_MOVE_M[arm], moved
+    assert moved_old > 3 * TILT_MARGIN_MOVE_M[arm], moved_old
+
+
+@pytest.mark.parametrize('arm', ['v1', 'omx'])
+@pytest.mark.parametrize('calibrated', [True, False])
+def test_a_flat_mat_places_the_tower_byte_for_byte_as_before(arm, calibrated):
+    """Zero slopes (or none given, or no arm check at all) place every part exactly as ``tower_obbs_w`` does."""
+    ik = _arm_ik(arm)
+    pose = _TILT_POSE if calibrated else None
+    want = [(n, np.asarray(c, float).tobytes(), np.asarray(r, float).tobytes(), np.asarray(h, float).tobytes())
+            for n, c, r, h in SF.tower_obbs_w(ik.base_axis_x, pose)]
+    checks = ([{'tower_pose': _TILT_POSE, 'droop_envelope_rad': H.DESIGN_ENV[arm]},
+               {'tower_pose': _TILT_POSE, 'droop_envelope_rad': H.DESIGN_ENV[arm], 'tilt': (0.0, 0.0)},
+               {'tower_pose': _TILT_POSE, 'droop_envelope_rad': H.DESIGN_ENV[arm], 'tilt': None}]
+              if calibrated else [None])
+    for check in checks:
+        g = fg().make_guard(H.PROFILE[arm], ik.guard_frames, base_axis_x=ik.base_axis_x, arm_check=check)
+        got = [(p.name, p.centre.tobytes(), p.axes.tobytes(), p.half.tobytes()) for p in g.parts]
+        assert got == want, check
+
+
+@pytest.mark.parametrize('tilt', [(math.nan, 0.0), (0.0, math.inf), (0.01,), (0.01, 0.0, 0.0), 'flat', (None, 0.0)])
+def test_malformed_mat_slopes_refuse_every_leg(tilt):
+    ik = _arm_ik('v1')
+    check = {'tower_pose': _TILT_POSE, 'droop_envelope_rad': H.DESIGN_ENV['v1'], 'tilt': tilt}
+    g = fg().make_guard(H.PROFILE['v1'], ik.guard_frames, base_axis_x=ik.base_axis_x, arm_check=check)
+    assert isinstance(g, fg().RefusingGuard), tilt
+
+
+def test_the_node_hands_the_guard_the_slopes_the_arm_model_reads():
+    """Both guard builders of the node pass the arm check's ``tilt`` beside its tower pose (the same stored field the
+    arm model's frames read, ``arm_model.CalibratedIK._read_arm_check``); the simulator's guard passes a flat mat,
+    as its arm model never reads an arm check."""
+    src = (_PKG / 'physical_ai_server.py').read_text(encoding='utf-8')
+    assert "'tilt': calibration['tilt']" in src
+    assert "'tilt': (0.0, 0.0) if simulated else got.data.get('tilt')" in src

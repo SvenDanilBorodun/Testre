@@ -48,9 +48,11 @@ p01_residual.py`` and ``p04_uncalibrated.py``, local and gitignored), restated o
 * ``--labels`` (R33): each fixture label's black square off its pocket centre by N(0, 0.3 mm) per axis clipped at
   1.0 mm (the print shop's registration), on top of the simulator's pocket term.
 
-Also reported per kit: ``res_W`` — the same distance with the model corner in W (``guard_frames`` as the guard uses
-it) while the true tower stays upright in the arm's frame (the guard places the tower upright in W, the solved mat
-slope tilts the arm only; revision 6 did not measure this term); the droop ratios behind κ (revision 6's
+Also reported per kit: ``res_W`` — the same distance in the guard's OWN frame: the model corner in W
+(``guard_frames`` as the guard uses it) taken back by the rigid map the guard applied to the arm-frame tower (fitted
+from its placed parts' corners, :func:`guard_tower_map`). Until 2.41.14's fix round 2 the guard left the tower upright
+in W while the solved mat slope tilted the arm (res_W > res_A by up to h·|slope|, verify report M2); since D-M2 it
+carries the tower by the same R_t, so res_W equals res_A (revision 6 did not measure this term); the droop ratios behind κ (revision 6's
 ``droop_ratio_to_gravity_abs_bound``: per corner true sag / Σ_j θ_j(κ = 1)·D_j over joints 2–4, θ from the product's
 ``TowerGuard.droop_angles``, and the product's own per-box form ``max_corner sag / δ_box(κ = 1)``); the lens solve
 error across the contract axis in the tower's frame (the 6.6 mm of ``TOWER_LEAN_AT_LENS_M``); the tower-pose fit RMS.
@@ -189,6 +191,19 @@ def undo_tilt(Pw, slopes, ax):
     return (np.asarray(Pw, float) - P0) @ Rt + P0
 
 
+def guard_tower_map(guard, base_axis_x, pose):
+    """``(R, t)``: the rigid map the guard applied to the tower placed in the arm's frame
+    (``tower_obbs_w(base_axis_x, pose)``), fitted (Kabsch) from every part's corners — identity for an upright tower,
+    the slopes' R_t about P0 for a carried one. Read from ``guard.parts``, so it measures the product's placement."""
+    A = np.vstack([FG.Part(n, c, r, h).corners for n, c, r, h in sf.tower_obbs_w(base_axis_x, pose)])
+    B = np.vstack([part.corners for part in guard.parts])
+    ca, cb = A.mean(0), B.mean(0)
+    U, _s, Vt = np.linalg.svd((A - ca).T @ (B - cb))
+    D = np.diag([1.0, 1.0, float(np.sign(np.linalg.det(Vt.T @ U.T)))])
+    R = Vt.T @ D @ U.T
+    return R, cb - R @ ca
+
+
 def remount(P, kit, seed, trial):
     rr = np.random.default_rng([seed, trial, 29])
     r = REMOUNT_DISC_M * math.sqrt(rr.uniform())
@@ -238,7 +253,9 @@ def calibrated_kit(kind, cell, seed, trial, contract_mode, population, do_remoun
     cik = CalibratedIK(S.solver(kind), offsets=offsets, axis_tilts=tilts, slopes=slopes)
     env = arm_check.droop_envelope(prep.records)
     guard = FG.make_guard(PROFILE[kind], cik.guard_frames, base_axis_x=kit.ax,
-                          arm_check={'tower_pose': pose, 'droop_envelope_rad': [float(v) for v in env[1:4]]})
+                          arm_check={'tower_pose': pose, 'droop_envelope_rad': [float(v) for v in env[1:4]],
+                                     'tilt': slopes})
+    R_g, t_g = guard_tower_map(guard, kit.ax, pose)
     kappa = sf.TOWER_DROOP_KAPPA[kind]
     rp = np.random.default_rng([seed, trial, 13])
     res_a, res_w, gabs, prod, excess, res_a_box = {}, {}, {}, {}, {}, {}
@@ -265,7 +282,7 @@ def calibrated_kit(kind, cell, seed, trial, contract_mode, population, do_remoun
             T_true = to_tower_frame_true(ct_room, kit.tower_true)
             dA = _near_only(kind, grp, g, np.linalg.norm(T_true - to_tower_frame_est(undo_tilt(cm, slopes, kit.ax),
                                                                                     pose), axis=-1))
-            dW = _near_only(kind, grp, g, np.linalg.norm(T_true - to_tower_frame_est(cm, pose), axis=-1))
+            dW = _near_only(kind, grp, g, np.linalg.norm(T_true - to_tower_frame_est((cm - t_g) @ R_g, pose), axis=-1))
             mA, mW = max(mA, float(dA.max())), max(mW, float(dW.max()))
             # per level-1 box (links 1-4, housing, the two blades: r6 p01's per_box_nd_max_mm order)
             box_max = dA.max(axis=(0, 2))

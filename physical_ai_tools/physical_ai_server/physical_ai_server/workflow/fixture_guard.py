@@ -16,8 +16,12 @@ box ``p`` and arm box ``b``::
 
 * THE TOWER is the nine oriented boxes ``scene_fixture.TOWER_OBB_F`` placed by
   ``tower_obbs_w(base_axis_x, pose)`` — the pose the arm check measured from
-  fixture tags 480/481, else the contract place. Never grown: the allowance
-  carries every tolerance.
+  fixture tags 480/481, else the contract place — and carried by the arm
+  check's two mat slopes exactly as the arm model carries the arm: R_t
+  (``chain.tilt_rotation``) about ``P0 = (base_axis_x, 0, MAT_THICKNESS_M)``
+  (2.41.14, owner decision D-M2: the slope turns the arm's base and everything
+  rigid to it, the tower on the same plate included, so the guard compares the
+  two in one frame). Never grown: the allowance carries every tolerance.
 * THE ARM is links 1–4 (V1: ``arm_geometry.V1_LINK_BOXES``; OMX: the generated
   raw-vertex boxes of ``arm_cells``) and the gripper end in two levels — the
   housing fixed to link 5 and each blade / finger in its own frame at the
@@ -100,6 +104,7 @@ import numpy as np
 from physical_ai_server.workflow import arm_cells
 from physical_ai_server.workflow import arm_geometry
 from physical_ai_server.workflow import scene_fixture as sf
+from physical_ai_server.workflow.autocal.chain import tilt_rotation
 
 TOWER_TOO_CLOSE_DE = ('Diese Bewegung käme dem Kameraturm zu nahe – bitte ein Ziel weiter vorne oder weiter vom '
                       'Turm entfernt wählen.')
@@ -762,6 +767,19 @@ def _masses_ok(masses):
         return False
 
 
+def _carried_by_slopes(placed, base_axis_x, tilt):
+    """``placed`` (``(name, centre, R rows, half)`` per box) turned by the mat slopes' R_t about
+    ``(base_axis_x, 0, MAT_THICKNESS_M)`` — the arm model's own transform (``arm_model.CalibratedIK``): every centre
+    ``c`` goes to ``P0 + R_t (c − P0)``, every box's axes (the columns of R) to ``R_t R``."""
+    Rt = tilt_rotation(float(tilt[0]), float(tilt[1]))
+    P0 = np.array([float(base_axis_x), 0.0, sf.MAT_THICKNESS_M])
+    out = []
+    for name, centre, rows, half in placed:
+        c = np.asarray(centre, dtype=np.float64)
+        out.append((name, tuple(P0 + Rt @ (c - P0)), Rt @ np.asarray(rows, dtype=np.float64), half))
+    return tuple(out)
+
+
 def make_guard(profile_id, frames, *, base_axis_x, arm_check=None, contract_hash=None, tower=None, cells=None,
                link_masses=None):
     """The guard for a robot profile under ``tower_v1`` — or a :class:`RefusingGuard` when anything it needs is
@@ -769,7 +787,10 @@ def make_guard(profile_id, frames, *, base_axis_x, arm_check=None, contract_hash
 
     ``frames(Q (N, 5)) -> (N, 5, 4, 4)``: the per-link frames ``[link1 … link5]`` in W. ``arm_check``: ``None``
     (no valid arm check: the contract place, the UNCALIBRATED residual, the design droop envelope) or the valid arm
-    check's ``{'tower_pose': (psi, tx, ty), 'droop_envelope_rad': (j2, j3, j4)}`` (the calibrated residual).
+    check's ``{'tower_pose': (psi, tx, ty), 'droop_envelope_rad': (j2, j3, j4)}`` (the calibrated residual), and
+    ``'tilt': (ta, tb)``, its two mat slopes — the SAME ones the caller's ``frames`` apply (``CalibratedIK`` reads
+    the stored ``tilt``): the tower is turned by their R_t about ``(base_axis_x, 0, MAT_THICKNESS_M)`` like the arm
+    (absent or ``None``: a flat mat; malformed: refused).
     ``contract_hash``: the contract the caller's calibration was made under; another one than this image's refuses.
     ``tower`` / ``cells`` / ``link_masses`` replace the contract's tables (tests)."""
     arm = sf.arm_key(profile_id)
@@ -781,6 +802,7 @@ def make_guard(profile_id, frames, *, base_axis_x, arm_check=None, contract_hash
     if bax is None:
         return RefusingGuard('base_axis_x is not finite')
     spec = sf.ARMS[arm]
+    tilt = None
     if arm_check is None:
         pose, envelope = None, sf.TOWER_DROOP_DESIGN_ENV_RAD[arm]
         residual, calibrated = sf.TOWER_RESIDUAL_UNCALIBRATED_M[arm], False
@@ -788,13 +810,23 @@ def make_guard(profile_id, frames, *, base_axis_x, arm_check=None, contract_hash
         try:
             pose = _finite(arm_check.get('tower_pose'), 3)
             envelope = _finite(arm_check.get('droop_envelope_rad'), 3)
+            given = arm_check.get('tilt')
         except AttributeError:
-            pose = envelope = None
+            pose = envelope = given = None
         if pose is None or envelope is None or min(envelope) < 0.0:
             return RefusingGuard('the arm check has no finite tower pose or droop envelope')
+        if given is not None:
+            try:
+                tilt = _finite(given, 2)
+            except (TypeError, ValueError):
+                tilt = None
+            if tilt is None:
+                return RefusingGuard('the arm check has no finite mat slopes')
         residual, calibrated = sf.TOWER_RESIDUAL_SERVER_M[arm], True
     try:
         placed = sf.tower_obbs_w(bax[0], pose) if tower is None else tower
+        if tilt is not None and (tilt[0] != 0.0 or tilt[1] != 0.0):
+            placed = _carried_by_slopes(placed, bax[0], tilt)
         parts = _parts(placed)
     except (TypeError, ValueError):
         parts = None

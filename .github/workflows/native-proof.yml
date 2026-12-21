@@ -52,10 +52,14 @@ permissions:
   contents: read
 
 concurrency:
-  # A newer run for the same pull request or ref replaces this one (ci.yml's own group cancels
-  # the calling run the same way; this group's name is distinct from ci.yml's, so the caller never
-  # waits on itself).
-  group: native-proof-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # A newer run of the same pull request replaces this one, as ci.yml's own group does. Every other
+  # run (a push to main or release/**, a dispatch, the canary's call, a spike push) has a group of
+  # its own through github.run_id: github.ref is shared by every push to a branch, so a newer push
+  # to main cancelled the older push's proof legs while ci.yml itself let that run finish (CI run
+  # 50775391829, 2026-12-21: the Windows leg cancelled 10 s after the next push's CI started; the
+  # same class as RV2C-4). When ci.yml calls this file, github.workflow and github.run_id are the
+  # caller's. This group's name is distinct from ci.yml's, so the caller never waits on itself.
+  group: native-proof-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:

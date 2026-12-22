@@ -160,6 +160,11 @@ def test_cameras_in_two_codecs_are_refused(P, tmp_path):
         P.dataset_encoder(_dataset(tmp_path, BLOCK_051, dict(BLOCK_051, **{'video.codec': 'hevc'})))
 
 
+def test_cameras_in_two_pixel_formats_are_refused(P, tmp_path):
+    with pytest.raises(P.ResumeCodecRefused, match='different formats'):
+        P.dataset_encoder(_dataset(tmp_path, BLOCK_051, dict(BLOCK_051, **{'video.pix_fmt': 'yuv444p'})))
+
+
 def test_an_unreadable_info_json_is_no_codec_refusal(P, tmp_path):
     root = _dataset(tmp_path, BLOCK_051)
     (root / 'meta' / 'info.json').write_text('{"features": ', encoding='utf-8')

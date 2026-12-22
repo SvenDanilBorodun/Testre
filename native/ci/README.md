@@ -111,4 +111,6 @@ Windows leg skips the test until C5-08.
 
 C5-00, the cross-version fence step (2026-12-22), run as the workflow has it in the trainer's base image, linux/amd64
 emulated on the workstation with 4 CPUs: 7 min 35 s, of which the training 103 s, the server package's LeRobot tests on
-0.5.1 80 s and the install most of the rest. The first proof run replaces this with a runner's numbers.
+0.5.1 80 s and the install most of the rest. On a runner (run 51042365273) the step took 3 min 20 s and the Linux leg
+44 min 26 s, 34 s below the line at which it is the owner's finding (R13); the server suite alone was 7.5 minutes slower
+than in the last run on `main`. The step is the leg's last one: a leg that runs into its 60 minutes is red without it.

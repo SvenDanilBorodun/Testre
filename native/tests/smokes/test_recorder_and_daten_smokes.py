@@ -15,7 +15,8 @@ code and the scenarios it reports:
   control scenarios start the recording child as the station starts the robot tier and stop it with ``shutdown``
   or by closing its control channel; each then checks on disk what the signal scenarios check (acceptance 3);
   Every dataset it leaves is then the recorder profile's (spec C, C5-00 acceptance 3), read from what x264 wrote
-  into each MP4 and from ``info.json``;
+  into each MP4 and from ``info.json``, and has the columns of the dataset the cross-version fence trains: the
+  product's ``DataManager`` decides them here, a list written by hand there;
 * the Daten smoke (``reference_paths.DATEN_SMOKE``), unchanged: its one JSON line says ``ok`` with no failure and
   times each of its 16 scenarios. That script puts nothing on ``sys.path``: its child gets the server package's
   directory in its own code (a ``-c`` launcher that runs the script with ``runpy`` as ``python <script>`` does),
@@ -56,6 +57,7 @@ RECORD_SMOKE_SCRIPT = reference_paths.abspath(reference_paths.RECORD_FSM_SMOKE)
 # info.json's encoder settings of the default profile (record_profiles.RECORD_PROFILES['h264']).
 RECORDER_PROFILE = {"video.codec": "h264", "video.pix_fmt": "yuv420p", "video.g": 2, "video.crf": 21,
                     "video.preset": "veryfast", "video.extra_options": {"tune": "psnr"}}
+FENCE_DATASET = REPO / "native" / "tests" / "fixtures" / "v1_dataset_061"
 DATEN_SMOKE_SCRIPT = reference_paths.abspath(reference_paths.DATEN_SMOKE)
 SERVER_PARENT = reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT)
 
@@ -130,15 +132,30 @@ def _x264_options():
     return x264_options
 
 
+def _columns(meta: dict) -> list:
+    """``info.json``'s columns in their order, with type, shape and names; not how large a picture is and not what the
+    arm's joints are called, which differ between the smoke's robot and the fence's."""
+    columns = []
+    for name, column in meta["features"].items():
+        shape, names = column["shape"], column["names"]
+        if column["dtype"] == "video":
+            shape = shape[2:]
+        elif name in ("observation.state", "action"):
+            shape, names = shape == [len(names)], "joints"
+        columns.append((name, column["dtype"], shape, names))
+    return columns
+
+
 def _written(datasets: Path) -> dict:
-    """{dataset: (codebase version, each camera's settings in info.json, each MP4's x264 options)} of what was saved."""
+    """{dataset: (codebase version, each camera's settings in info.json, each MP4's x264 options, the columns)} of what
+    was saved."""
     found = {}
     for info in datasets.glob("*/*/meta/info.json"):
         root, meta = info.parents[1], json.loads(info.read_text(encoding="utf-8"))
         if meta["total_episodes"]:
             cameras = [f["info"] for f in meta["features"].values() if f["dtype"] == "video"]
             found[root.name] = (meta["codebase_version"], [{k: c.get(k) for k in RECORDER_PROFILE} for c in cameras],
-                                list(_x264_options().of_every_video(root).values()))
+                                list(_x264_options().of_every_video(root).values()), _columns(meta))
     return found
 
 
@@ -158,9 +175,11 @@ def test_the_recorder_smoke_passes_on_the_native_runtime(tmp_path, record_proper
     assert lines[-1] == "SMOKE RESULT: PASS", detail
     written = _written(tmp_path / "datasets")
     assert len(written) >= 12, sorted(written)       # every scenario that keeps an episode, each in its own dataset
-    for name, (version, cameras, videos) in written.items():
+    trained = _columns(json.loads((FENCE_DATASET / "meta" / "info.json").read_text(encoding="utf-8")))
+    for name, (version, cameras, videos, columns) in written.items():
         assert version == "v3.0" and cameras == [RECORDER_PROFILE] * 2, (name, version, cameras)
         assert videos and all(v == _x264_options().PSNR_VERYFAST_CRF21 for v in videos), (name, videos)
+        assert columns == trained, f"{name}: the fence trains other columns than the recorder writes"
 
 
 @pytest.mark.stack

@@ -52,6 +52,7 @@ MAX_PATH_CHARS = 240 if WINDOWS else None
 
 IDLE_PRIORITY_CLASS = 0x00000040
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+WER_FAULT_REPORTING_FLAG_NOHEAP = 1
 
 DATA_ROOT_ENV = 'EDUBOTICS_DATA_ROOT'
 
@@ -213,6 +214,16 @@ def unlock_file(fd):
     names no time for it."""
     import msvcrt
     msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+
+
+# ── memory ─────────────────────────────────────────────────────────────────────
+
+def keep_out_of_crash_reports():
+    """Should this process crash, Windows writes nothing of its memory into the error
+    report, which is a file and may be sent to Microsoft."""
+    if WINDOWS:
+        import ctypes
+        ctypes.WinDLL('kernel32').WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP)
 
 
 # ── folders ────────────────────────────────────────────────────────────────────

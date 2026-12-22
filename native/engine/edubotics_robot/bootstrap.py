@@ -45,8 +45,9 @@ REQUIRED_ENVIRONMENT = {
     "EDUBOTICS_DATA_ROOT": "without it the datasets lie in the user profile's cache, not under the user root",
     "HF_HOME": "the Hugging Face cache of this account (without it the cache is the user profile's)",
     "HF_HUB_DISABLE_TELEMETRY": "must be 1, set before any import (huggingface_hub reads it once, at its import)",
+    "HF_HUB_DISABLE_IMPLICIT_TOKEN": "must be 1: the student's Hugging Face token then lives in memory, not in a file",
 }
-REQUIRED_VALUES = {"HF_HUB_DISABLE_TELEMETRY": "1"}
+REQUIRED_VALUES = {"HF_HUB_DISABLE_TELEMETRY": "1", "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1"}
 
 
 def missing_environment(environ) -> list[str]:

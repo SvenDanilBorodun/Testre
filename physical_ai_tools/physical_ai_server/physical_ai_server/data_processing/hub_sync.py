@@ -82,6 +82,7 @@ def _sibling(name):
 S = _sibling('dataset_sync')
 P = _sibling('dataset_paths')
 PC = P.platform_compat
+TOKENS = _sibling('hf_token_store')
 
 # The tmp/bak/trash suffixes of a dataset's transactions (contract.RESERVED_SUFFIXES).
 TMP_SUFFIXES = ('.tmp_sync', '.tmp_keep', '.tmp_base', '.tmp_edit')
@@ -738,10 +739,6 @@ def remember_identical(dataset, repo, hub, hub_files):
 
 # ── the guarded single-commit upload (§E2) ─────────────────────────────────────
 
-def account_of(api):
-    return api.whoami()['name']
-
-
 def _local_ops(root, hub_files):
     """One addition per local file under data/, meta/, videos/ plus README.md
     (``CommitOperationAdd`` hashes each file now), one deletion per hub file
@@ -818,12 +815,11 @@ def upload(dataset, repo, *, expected=UNSET, private=True, api=None, progress=No
     nothing of ours was committed, and a dataset the local gate refuses never
     creates a repo (V1-6: the gate runs before ``create_repo`` when there is
     none yet)."""
-    from huggingface_hub import HfApi
-    api = api or HfApi()
+    api = api or TOKENS.hub_api()
     root = P.live_dir(dataset)
     _gate_cheap(dataset)                                  # M3: before any network call
     rec = S.own_record(dataset, repo)                     # G-11: another repo's record is ignored
-    if repo.split('/')[0] != account_of(api):             # R-10: the token's ACCOUNT only
+    if repo.split('/')[0] != TOKENS.account_of(api):             # R-10: the token's ACCOUNT only
         raise Refused('namespace')
     gated = not api.repo_exists(repo, repo_type='dataset')
     if gated:                                             # nothing exists yet: refuse a broken copy BEFORE creating
@@ -947,12 +943,11 @@ def _disk_free(path):
     return shutil.disk_usage(str(p)).free
 
 
-def _link_base_videos(api, repo, base, root, keep_dir, bdir, token):
+def _link_base_videos(api, repo, base, root, keep_dir, bdir):
     """The base copy's video files: linked from this copy or the hub copy when a
     file with the same path has the base's ``lfs.sha256`` (always, unless both
     sides rewrote it by an edit), else fetched at the base revision and
     checked. Returns the number fetched."""
-    from huggingface_hub import snapshot_download
     vids = _listing(api, repo, base, ('videos/',))
     missing = []
     for rel, e in vids.items():
@@ -968,8 +963,8 @@ def _link_base_videos(api, repo, base, root, keep_dir, bdir, token):
         else:
             missing.append(rel)
     if missing:
-        snapshot_download(repo, repo_type='dataset', revision=base, local_dir=str(bdir),
-                          allow_patterns=missing, token=token)
+        api.snapshot_download(repo, repo_type='dataset', revision=base, local_dir=str(bdir),
+                              allow_patterns=missing)
         PC.remove_tree(Path(bdir) / '.cache')
         for rel in missing:
             if S.sha256_file(Path(bdir) / rel) != vids[rel]['lfs_sha256']:
@@ -978,7 +973,7 @@ def _link_base_videos(api, repo, base, root, keep_dir, bdir, token):
 
 
 def download(api, repo, revision, target, *, mode, robot_type=None, display_name=None, progress=None,
-             meta_digest=None, token=None, disk_floor=DISK_START_FLOOR_BYTES, after_check=None,
+             meta_digest=None, disk_floor=DISK_START_FLOOR_BYTES, after_check=None,
              on_total=None, before_swap=None, on_tmp=None):
     """The ONE dataset download. ``mode``: the page's ``new`` | ``replace`` |
     ``copy``; the recorder's ``sync`` (D14 „newer", D7 „exists":
@@ -989,7 +984,7 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
     the hashes match, else fetched; no record). ``revision`` None = main's head,
     resolved here. ``replace`` must carry the ``meta_digest`` of the local copy
     the page showed (T-1 c, checked under the dataset's lock). Every request is
-    made with ``token``. ``after_check(tmp)`` (tests) runs after the check;
+    made as ``api``. ``after_check(tmp)`` (tests) runs after the check;
     ``on_total(bytes)`` once the size is known; ``before_swap()`` right before
     the swap of a swapping mode (the worker's exit guard: a token watch that
     fires then waits for the swap instead of removing a tmp mid-rename);
@@ -1005,7 +1000,6 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
     ``unsupported``, ``in_session``, ``local_broken``, ``namespace``,
     ``tmp_stuck``) or the library's own error; the tmp is always removed on
     failure."""
-    from huggingface_hub import snapshot_download
     from huggingface_hub.errors import RepositoryNotFoundError, RevisionNotFoundError
     V = _sibling('v3_surgery')
     if mode not in DOWNLOAD_MODES:
@@ -1027,7 +1021,7 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
                 raise Refused('stale')
         if mode == 'keep':                                # an upload path: refused before anything is fetched
             local_gate(target, S.own_record(target, repo))
-            if repo.split('/')[0] != account_of(api):     # H-3: a partner's dataset is never merged here
+            if repo.split('/')[0] != TOKENS.account_of(api):     # H-3: a partner's dataset is never merged here
                 raise Refused('namespace')
         try:
             revision = revision or head_of(api, repo)
@@ -1056,13 +1050,13 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
         if on_tmp is not None:
             on_tmp(tmp)
         listing = _listing(api, repo, revision, allow)
-        snapshot_download(repo, repo_type='dataset', revision=revision, local_dir=str(tmp),
-                          allow_patterns=['data/**', 'meta/**'] if allow else None, token=token)
+        api.snapshot_download(repo, repo_type='dataset', revision=revision, local_dir=str(tmp),
+                              allow_patterns=['data/**', 'meta/**'] if allow else None)
         PC.remove_tree(tmp / '.cache')
         sha = _verify_against_listing(tmp, listing, progress)   # m5
         fetched = 0
         if mode == 'base':
-            fetched = _link_base_videos(api, repo, revision, here, tmp_path_of(target, 'keep'), tmp, token)
+            fetched = _link_base_videos(api, repo, revision, here, tmp_path_of(target, 'keep'), tmp)
         else:
             meta = S.read_json(tmp / 'meta' / 'info.json')
             if meta is None:

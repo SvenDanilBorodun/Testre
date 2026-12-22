@@ -67,6 +67,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 
+def _token_store():
+    """The Hugging Face token's slot (``--native`` alone asks here; ``hub_reads`` imports it too)."""
+    return importlib.import_module('physical_ai_server.data_processing.hf_token_store')
+
+
 def _daten(name):
     try:
         return importlib.import_module(f'physical_ai_server.daten.{name}')
@@ -496,6 +501,14 @@ def make_server(host='0.0.0.0', port=C.HTTP_PORT, *, library=None, hub=None, sec
     return Server((host, port), sidecar, max_connections=max_connections)
 
 
+def _follow_the_token():
+    """Every later line of stdin is the robot tier's token now; at its end the tier is gone, and the token with it."""
+    line = 'unread'
+    while line:
+        line = sys.stdin.readline()
+        _token_store().take(line)
+
+
 def _rig_robot_type():
     """The dataset robot type this rig records (``data_robot_type``)."""
     try:
@@ -509,7 +522,9 @@ def main(argv=()):
     """Without arguments today's sidecar (``0.0.0.0:8095``, today's line); ``python -m`` hands it ``sys.argv[1:]``,
     and nothing else reads the command line. ``--native`` (the native app's robot tier, C4-05c): the internal secret
     is the first line of stdin, the link-token secret the second (``link_tokens.secret_line``; the tier made it in
-    memory, so no ``/run`` file is read or written, E2E-14), and ``READY <port>`` the first line of stdout."""
+    memory, so no ``/run`` file is read or written, E2E-14), and ``READY <port>`` the first line of stdout. With the
+    Hugging Face token in memory every later line is that token, or empty: the student's, first and after each change
+    (C5-06)."""
     parser = argparse.ArgumentParser(prog='physical_ai_server.daten.http_server', description='The Daten sidecar.')
     parser.add_argument('--host', default='0.0.0.0')
     parser.add_argument('--port', type=int, default=C.HTTP_PORT)
@@ -532,6 +547,9 @@ def main(argv=()):
                   'stdin (43 characters of A-Z, a-z, 0-9, - and _)', file=sys.stderr, flush=True)
             return 2
         LT.use_process_secret(link_secret)
+        if _token_store().in_memory():
+            _token_store().take(sys.stdin.readline())           # before anything asks the Hub
+            threading.Thread(target=_follow_the_token, daemon=True, name='daten-token').start()
     _, hub_mod = load_modules()
     hub_mod.install_client_factory(C.HUB_CALL_TIMEOUT_S)          # G-6: every hub request bounded
     server = make_server(args.host, args.port, internal_secret=internal_secret)

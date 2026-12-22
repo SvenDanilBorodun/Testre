@@ -13,7 +13,7 @@ Every child gets:
 * no console window: ``CREATE_NO_WINDOW`` on Windows, so the child of a ``pythonw`` host opens none;
 * defined standard handles, never the parent's: stdin a pipe that carries ``stdin_lines`` - the secrets (the
   internal secret, a one-time key, the capture preamble), never in ``argv`` or the environment - and is closed
-  after them, or NUL without them; stdout and stderr pipes, which the PARENT must read (C4-08a pumps them into the
+  after them (``keep_stdin``: the caller writes more and closes it), or NUL without them; stdout and stderr pipes, which the PARENT must read (C4-08a pumps them into the
   rotating log and the Protokoll). So a child of a ``pythonw`` parent, whose own ``sys.stdout`` is ``None``, still
   has its streams. The secrets are written before ``spawn_child`` returns, while nobody reads the child's output
   yet, so together they take at most ``STDIN_MAX_BYTES``: 512, POSIX's least ``PIPE_BUF``, which an empty pipe
@@ -58,11 +58,12 @@ def python_argv(*args: str) -> list[str]:
 
 
 def spawn_child(argv, *, inherit_handles=(), stdin_lines=(), env=None, kill_on_close: bool = True,
-                low_priority: bool = False) -> subprocess.Popen:
+                low_priority: bool = False, keep_stdin: bool = False) -> subprocess.Popen:
     """Start ``argv`` as described in the module docstring; answer its ``Popen`` (``stdout`` and ``stderr`` are
     pipes the caller must read). ``env`` is the child's whole environment (``None``: this process's).
     ``low_priority``: Windows' class below normal, every thread of the child in it from its first instruction; on
-    POSIX the caller's ``argv`` starts with ``nice`` instead."""
+    POSIX the caller's ``argv`` starts with ``nice`` instead. ``keep_stdin``: ``child.stdin`` stays open after
+    ``stdin_lines`` and is the caller's."""
     lines = [line.encode("utf-8") + b"\n" for line in stdin_lines]
     if any(line.count(b"\n") != 1 for line in lines):
         raise ValueError("a stdin line must not contain a newline")
@@ -95,8 +96,11 @@ def spawn_child(argv, *, inherit_handles=(), stdin_lines=(), env=None, kill_on_c
     if lines:                    # a child that ended before it read them: its exit code says why
         try:
             child.stdin.write(b"".join(lines))
+            child.stdin.flush()
         except OSError:
             pass
+        if keep_stdin:
+            return child
         try:
             child.stdin.close()
         except OSError:

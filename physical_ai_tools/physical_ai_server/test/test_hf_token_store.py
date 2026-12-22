@@ -430,13 +430,13 @@ class TestModuleHygiene(unittest.TestCase):
         path = pathlib.Path(store.__file__)
         tree = ast.parse(path.read_text(encoding='utf-8'))
         imported = set()
-        for node in ast.walk(tree):
+        for node in tree.body:                       # at the module's top; the Hub's library only where it is asked
             if isinstance(node, ast.Import):
                 imported.update(a.name.split('.')[0] for a in node.names)
             elif isinstance(node, ast.ImportFrom):
                 imported.add((node.module or '').split('.')[0])
         self.assertLessEqual(imported, {'__future__', 'json', 'logging', 'hashlib', 'os', 're',
-                                        'typing'})
+                                        'threading', 'typing'})
         # env-forwarding-guard greps every EDUBOTICS_* name in this tree and demands a
         # compose forward; the token slot must not introduce one.
         import re

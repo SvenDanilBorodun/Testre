@@ -502,7 +502,7 @@ def test_the_tier_reads_one_well_formed_line(raw, expected):
 
 
 def _secret_rule(path: Path, name: str) -> str:
-    """``<name> = re.compile(...)`` of a module, read without importing it (``internal_http`` needs aiohttp)."""
+    """``<name> = re.compile(...)`` of a module, read without importing it."""
     (value,) = [node.value for node in ast.parse(path.read_text(encoding="utf-8")).body
                 if isinstance(node, ast.Assign) and [ast.unparse(t) for t in node.targets] == [name]]
     return ast.unparse(value)
@@ -510,10 +510,10 @@ def _secret_rule(path: Path, name: str) -> str:
 
 @pytest.mark.depsfree
 def test_the_tier_and_the_sidecar_hold_the_secret_to_one_rule():
-    """One rule: the tier's read and its internal HTTP server (``internal_http.SECRET_PATTERN``) and the sidecar
+    """One rule: the tier's read and its internal HTTP server (``internal_zone.SECRET_PATTERN``) and the sidecar
     child's own read (``http_server.INTERNAL_SECRET_RE``), each the same ``re.compile`` without flags."""
     rule = "re.compile('[A-Za-z0-9_-]{43,128}')"
-    assert _secret_rule(ENGINE / "edubotics_robot" / "internal_http.py", "SECRET_PATTERN") == rule
+    assert _secret_rule(ENGINE / "edubotics_proc" / "internal_zone.py", "SECRET_PATTERN") == rule
     assert _secret_rule(SERVER_PARENT / "physical_ai_server" / "daten" / "http_server.py",
                         "INTERNAL_SECRET_RE") == rule
     assert http_server.INTERNAL_SECRET_RE.pattern == "[A-Za-z0-9_-]{43,128}"
@@ -521,15 +521,16 @@ def test_the_tier_and_the_sidecar_hold_the_secret_to_one_rule():
 
 @pytest.mark.depsfree
 def test_the_secret_is_read_once_and_handed_to_the_sidecar():
-    """ONE read of the tier's stdin in the whole engine: ``__main__.main``'s ``internal_http.read_secret`` before the
-    boot, whose secret ``bootstrap.boot`` takes as a required keyword and hands to ``SidecarSupervisor`` - a second
-    read would find stdin consumed and start no sidecar."""
+    """ONE read of a process's stdin in the whole engine: the station's own (its one-time key, C4-07) and the tier's,
+    ``__main__.main``'s ``internal_http.read_secret`` before the boot, whose secret ``bootstrap.boot`` takes as a
+    required keyword and hands to ``SidecarSupervisor`` - a second read would find stdin consumed and start no
+    sidecar."""
     reads = []
     for path in sorted(ENGINE.rglob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Attribute) and ast.unparse(node) == "sys.stdin":
                 reads.append(path.relative_to(ENGINE).as_posix())
-    assert reads == ["edubotics_robot/__main__.py"]
+    assert reads == ["edubotics_robot/__main__.py", "edubotics_station/__main__.py"]
     main = [node for node in ast.walk(ast.parse((ENGINE / "edubotics_robot" / "__main__.py").read_text("utf-8")))
             if isinstance(node, ast.FunctionDef) and node.name == "main"][0]
     calls = {ast.unparse(node) for node in ast.walk(main) if isinstance(node, ast.Call)}

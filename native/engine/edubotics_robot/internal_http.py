@@ -16,8 +16,8 @@ anything else runs; one without it is closed without an answer (no ``101``, no `
 logged without its path. A head the parser refuses (malformed, overlong) is answered 400 by aiohttp before any
 check can run, and logged as one line naming the refusal's kind: aiohttp's own log line would quote up to 100
 bytes of the head - the secret, a session cookie (``_ServerLog``). The secret is the first line of the tier's stdin
-(``read_secret``; the station mints 256 bits per start and ``spawn_child`` writes it): 43 to 128 characters of
-base64url, so it fits a header.
+(``read_secret``; the station mints 256 bits per start and ``spawn_child`` writes it). The header, the two paths and
+the secret's shape are ``edubotics_proc.internal_zone``'s, which the station's front reads too.
 
 A handler whose connection is lost is cancelled (``handler_cancellation``): a stream that waits for a frame and a
 pending ``call_service`` end with their client. ``stop`` ends every client (WebSocket close 1001, the end of each
@@ -31,23 +31,18 @@ import asyncio
 import hmac
 import logging
 from pathlib import Path
-import re
 import threading
 import traceback
 
 from aiohttp import web
 from aiohttp.http_exceptions import HttpProcessingError
 
-from edubotics_proc import net
+from edubotics_proc import listening_loop, net
+from edubotics_proc.internal_zone import HEADER, ROSBRIDGE_PATH, SECRET_PATTERN, STREAM_PATH, read_secret  # noqa: F401
 from edubotics_robot.mjpeg import MjpegSource
 from edubotics_robot.rosbridge import RosbridgeSubset
 from edubotics_runtime.logger import Logger
 
-HEADER = "X-EduBotics-Internal"
-ROSBRIDGE_PATH = "/rosbridge"
-STREAM_PATH = "/video/stream"
-SECRET_PATTERN = re.compile(r"[A-Za-z0-9_-]{43,128}")
-SECRET_LINE_BYTES = 256
 START_S = 30.0       # the server was up within 0.5 ms on a workstation; the Windows leg is unmeasured
 STOP_S = 10.0        # a WebSocket closed, a stream ended and the loop closed within 1 ms on a workstation
 _LOGGER = Logger("internal_http")
@@ -74,18 +69,6 @@ _SERVER_LOG.setLevel(logging.DEBUG)       # aiohttp logs a first request's bad m
 _SERVER_LOG.addHandler(_ServerLog())
 
 
-def read_secret(stream) -> str:
-    """The internal secret: the first line of ``stream`` (binary), without its end (``\\n`` or ``\\r\\n``);
-    ``ValueError`` when there is none or it is not exactly one line of ``SECRET_PATTERN`` (a ``\\r`` inside it is
-    no line end: the part before it is no secret the station sent). The tier's one read of its stdin (``__main__``,
-    before the boot, which hands the secret to the Daten sidecar)."""
-    lines = stream.readline(SECRET_LINE_BYTES).splitlines()
-    secret = lines[0].decode("ascii", "replace") if len(lines) == 1 else ""
-    if not SECRET_PATTERN.fullmatch(secret):
-        raise ValueError("no internal secret (43 to 128 characters of base64url) as the first line of stdin")
-    return secret
-
-
 def live_bus():
     """The default context's bus while the context is up, else ``None``."""
     from edubotics_runtime.context import get_default_context
@@ -97,16 +80,19 @@ def live_bus():
 class InternalServer:
     """The internal HTTP server of one robot tier (module docstring)."""
 
-    def __init__(self, secret: str, bus_of=live_bus) -> None:
+    def __init__(self, secret: str, bus_of=live_bus, end_tier=lambda: True) -> None:
         if not SECRET_PATTERN.fullmatch(secret):
             raise ValueError("the internal secret is not 43 to 128 characters of base64url")
         self._secret = secret.encode("ascii")
         self.rosbridge = RosbridgeSubset(bus_of)
         self.mjpeg = MjpegSource(bus_of)
         self._endpoints = {("GET", ROSBRIDGE_PATH): self.rosbridge.handle, ("GET", STREAM_PATH): self.mjpeg.handle}
+        self._end_tier = end_tier       # ends the tier when nobody can reach it; ``False`` while there is none to end
+        self.not_reachable = False
         self.loop = None
         self._thread = None
         self._runner = None
+        self._watching = None
 
     async def _handle(self, request: web.BaseRequest) -> web.StreamResponse:
         """Every request the parser reads: the secret first, then the endpoint of its method and exact path."""
@@ -124,7 +110,7 @@ class InternalServer:
     def start(self) -> int:
         """Bind, serve on the server's own thread, answer the port."""
         listener = net.listen_exclusive()
-        self.loop = asyncio.new_event_loop()
+        self.loop = listening_loop.new_event_loop()
         started = threading.Event()
         failure: list = []
         self._thread = threading.Thread(target=self._serve, args=(listener, started, failure), daemon=True,
@@ -153,8 +139,19 @@ class InternalServer:
         self._runner = web.ServerRunner(server, handle_signals=False, shutdown_timeout=STOP_S / 2)
         await self._runner.setup()
         await web.SockSite(self._runner, listener).start()
+        self._watching = self.loop.create_task(self._watch(listener))
+
+    async def _watch(self, listener) -> None:
+        """The station has one way to this server, the port of its ``ready``. Without it the node would go on, with a
+        robot no new page can reach or stop, and the station would believe it healthy: the tier ends, as at ``shutdown``."""
+        await listening_loop.ended(listener)
+        self.not_reachable = True
+        _LOGGER.error("the internal HTTP server's listener ended, the station cannot reach this tier: it stops")
+        while not self._end_tier():
+            await asyncio.sleep(listening_loop.WATCH_S)
 
     async def _shutdown(self) -> None:
+        self._watching.cancel()
         await self.rosbridge.close_all()
         await self.mjpeg.close_all()
         await self._runner.cleanup()

@@ -213,7 +213,7 @@ Control events, named here so every package uses the same words:
 
 | Channel | Parent → child | Child → parent |
 |---|---|---|
-| host ↔ station | `shutdown {reason: window_closed \| session_end \| update}`, `rebind {new_port: bool}` | `port {port}` (after a successful bind, before `ready`), `bind_failed {port}`, `ready`, `close` (the orderly end is done: the host may exit), `update {version}`. There is no event that makes the host open a URL: external links are the host's own business (C4-12) |
+| host ↔ station | `shutdown {reason: window_closed \| session_end \| update}`, `rebind {new_port: bool}`, `new_session {key}` (C4-12: the window's browser process died) | `port {port}` (after a successful bind, before `ready`), `bind_failed {port}`, `ready`, `session_ready` (C4-12, the answer to `new_session`), `close` (the orderly end is done: the host may exit), `update {version}`. There is no event that makes the host open a URL: external links are the host's own business (C4-12) |
 | station ↔ robot tier | `shutdown`, `orderly_end {force: bool}`, `session_end {budget_s}` | `ready {internal_port, ingest_port}`, `port {name: "daten", port \| null, code}`, `orderly_end_result {…}` |
 | station ↔ capture | `scan`, `preview_start/stop`, `probe {device}`, `bridge_start {…}`, `bridge_stop`, `shutdown` | `scan_result`, `probe_result {reason_de, log_de}`, `state {ok, code}` |
 | robot tier ↔ sidecar | (stdin: the secret; no control channel) | stdout `READY <port>` |

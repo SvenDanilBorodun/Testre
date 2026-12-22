@@ -1230,8 +1230,9 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C4-08a — The station's `/api/system`, the kit and user state, policy, and ownership of every child
-- **Summary.** Write `native/engine/edubotics_station/system_api.py`, `settings.py` (the USER root's
-  `settings.json`), `kit_state.py` (the KIT root: `kit.json`, `owner.lock`, the channel rule and the
+- **Summary.** Write `native/engine/edubotics_station/system_api.py`, the keys of `settings.py` (the USER root's
+  `settings.json`; C4-07 wrote the file's rules: `locked`, `read`, `store`, a damaged file is kept, one that cannot be
+  read refuses the start; every writer goes through them), `kit_state.py` (the KIT root: `kit.json`, `owner.lock`, the channel rule and the
   kit-root trust check — Appendix 4 B6, owner R8), `native/engine/edubotics_proc/kit_calib.py` (owner
   R17, below), `policy.py` (`LanMode`, `UpdateMode`, the
   `DataRoot` template and its refusals), `supervisor.py`, `robot_env.py` (`FORWARDED`, `RETIRED`, and
@@ -1245,7 +1246,8 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   arm link first, the station's own copies closed — seam §1); the start order arm link → robot tier →
   on its `ready` the capture `bridge_start`, sent again after every robot-tier respawn; the stop order
   robot tier → capture `bridge_stop` → arm link; the robot-tier respawn after 2.0 s (R13 of
-  Appendix 1) with the pair rule and the back-off; ONE kill-on-close Job Object for its children;
+  Appendix 1) with the pair rule and the back-off, also after its exit 5 (its internal port is gone and it
+  ended itself: `internal_http.InternalServer._watch`); ONE kill-on-close Job Object for its children;
   `<user root>\run\station.lock` (pid, creation time, image path), which this package WRITES at
   start and removes at exit, so that the next HOST can find and end a station that survived a killed
   host (C4-12 owns that: one owner, one test — the station never ends another process); EOF on the
@@ -2275,12 +2277,26 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   `native/tests/e2e/phase4.spec.mjs`. Revision 4 names the host's channel and its failure modes
   (F-14), the port rule (F-11) and the ends of a session (F-13):
   - `__main__.py`, `supervisor.py` — starts the station through `spawn_child`, reads its control events
-    (`port`, `bind_failed`, `ready`, `close`, `update`; Appendix 4 B1.3), restarts it with back-off.
+    (`port`, `bind_failed`, `ready`, `session_ready`, `close`, `update`; Appendix 4 B1.3), restarts it with back-off.
+    **It gives a start 60 s** to say `port` or `bind_failed`: the station's own waits for a file or a port
+    somebody holds add up to 25 s (`settings.PATIENCE_S` five times: the lock's file, the lock, the read, a damaged
+    file's new name, the store).
     **It navigates only to `http://127.0.0.1:<the port the station reported>`** — never to `localhost`,
     never to a stored or computed port. On `bind_failed` it shows `PORT_TAKEN_DE` (Appendix 4 B2) with
     „Erneut versuchen" and „Mit neuem Anschluss starten" and sends `rebind {new_port: true}` only for
     the second. The host holds NO kill-on-close job for the station; it ends, at start, a station that
     `<user root>\run\station.lock` names (pid, creation time and image path must all match).
+    **A station that died is started again only after the window has left it** (C4-07, 2026-12-22): the host
+    first shows its crash page (`load_html`), so the student sees what happens. A `bind_failed` that answers such
+    a restart is not the user's question yet: the host sends `rebind {new_port: false}` again for 15 s and
+    shows `PORT_TAKEN_DE` only then. That is a precaution, not a known case: Microsoft's page on exclusive
+    ports says a port may stay refused while a connection of its last owner is open, but on the Windows leg
+    the next station had it at the first try, 0.55 s after its start, with the window's connection still open
+    (run 51045558720, `test_stable_port.py::test_a_killed_station_leaves_its_port_to_the_next`: `held_open` =
+    `port`). **Exit code 5** is such an end, too: the station's listener ended and nobody could reach it.
+    **Exit code 4** of the station is for the user: the last line of its
+    stderr is the German sentence (`edubotics_station/settings.py::UNREADABLE_DE`: the account's settings
+    cannot be read); the host shows it with „Erneut versuchen" and starts nothing by itself.
   - `window.py` — pywebview with `gui='edgechromium'`, `private_mode=False`, the persistent non-roaming
     profile `%LOCALAPPDATA%\EduBoticsStation\webview` (never under a `DataRoot`, Appendix 4 B6;
     per account as before — owner R17 changes nothing here). The host creates and writes NOTHING
@@ -2308,8 +2324,8 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
     with `OPEN_EXTERNAL_LINKS_IN_BROWSER = False`, NAVIGATES THE MAIN WINDOW to the popup's URL — .NET events are
     multicast, so `install()` detaches pywebview's handler (`-=`) before attaching ours, and likewise removes
     pywebview's `'*'` `WebResourceRequested` filter, which runs Python for every request the page makes), and
-    `ProcessFailed` (a dead RENDERER reloads the page; a dead
-    station is the supervisor's business). A test fails loudly when the attribute path it uses moves,
+    `ProcessFailed` (a dead RENDERER reloads the page; a dead BROWSER process needs a new window and a new
+    key, `session.py` below; a dead station is the supervisor's business). A test fails loudly when the attribute path it uses moves,
     and at run time the module fails CLOSED: when the navigation lock or the new-window hook cannot
     be attached, `install()` returns `False` and the host ends with `texts_de.HOST_SHELL_UNLOCKED_DE`
     („EduBotics kann das Fenster auf diesem PC nicht sicher öffnen. Bitte EduBotics neu installieren
@@ -2327,6 +2343,31 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
     **mints the `fresh` nonce ONCE per app start** and reuses it when it navigates again after a
     station restart (a new nonce would make `bootScrub` sign the student out); navigates to
     `/__session?k=<key>&next=%2F%3F_v%3D<version>%26fresh%3D<nonce>` (encoded).
+    **One key per station start leaves no way back when WebView2's browser process dies alone** (C4-07,
+    2026-12-22). Microsoft on `BrowserProcessExited`: „The WebView automatically moves to the Closed state.
+    The app has to recreate a new WebView to recover from this failure." The window's cookie has no expiry, so
+    it ends with that process; the key is spent; and a restart of the station would end the running robot
+    environment, a recording included (B1.3), because of a broken window. Therefore, over the control channel
+    as it is (one JSON object a line, B1.3):
+    - **host → station `new_session {key}`**, `key` a fresh one-time key of the same shape (256 bits,
+      `internal_zone.SECRET_PATTERN`), never in `argv` or a log;
+    - **station → host `session_ready {}`** once that key, and only that key, opens a session: the old cookie
+      and an unspent old key are refused from then on (`HostSession` is replaced, not extended), and open
+      relays of the old session are closed. The robot tier, its children and the port stay. A key of another
+      shape changes nothing and is answered by nothing;
+    - **the host** makes a NEW window first, on the same profile, with a page of its own („Das Fenster von
+      EduBotics wird neu geöffnet …"): every WebView2 control of the dead process is closed, so the old window
+      can show nothing any more. Only then it closes the old one, **with the close guard taken off it**: this
+      close is not the user's, so it asks nothing, sends no `edubotics:close-requested` and no `shutdown`; and
+      while a window is open, pywebview's loop, which returns with the last one, goes on. It sends
+      `new_session`, and on `session_ready` navigates as at the start, **with the same `fresh` nonce**. Without an
+      answer in 10 s, or at the third such end within 10 minutes,
+      it shows the crash page with „Erneut versuchen", which restarts the station;
+    - **the student** sees that page for a few seconds and then the Startseite, still signed in (the sign-in
+      and the drafts are in the profile on disk); the robot, a running program and a recording go on.
+    The station's half is written here, with the host that uses it. The channel needs no change for it: a
+    station that does not know the event skips it and logs its name only
+    (`test_stable_port.py::test_a_message_that_is_no_event_changes_nothing`).
   - `single_instance.py` — a `Local\` mutex named for the station (`EduBoticsStation-…`, never a name
     the WSL product's GUI uses): a second launch focuses the existing window. AND
     `<user root>\run\host.lock`, opened without sharing: a second launch from ANOTHER Windows session
@@ -2352,7 +2393,9 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   directory; the workflow is not edited), `MGR/src/components/StationCloseGuard.jsx` + its test, `MGR/src/StudentApp.js`
   (the mount only), `native/tests/test_host_*.py`, `native/tests/e2e/**`,
   `RAS/tests/test_python_hash_locks.py`
-- **files.mustNot** `RAS/gui/**`, `native/engine/edubotics_station/**` except `system_api.py`'s `POST /host/close`
+- **files.mustNot** `RAS/gui/**`, `native/engine/edubotics_station/**` except `system_api.py`'s `POST /host/close` and
+  `new_session` (`__main__.py`, `front.py`, `session.py`; with `native/tests/test_front_local_zone.py` and
+  `test_stable_port.py`)
 - **testCommands** T-NATIVE (`tests/test_host_*.py`), T-REACT, `npx playwright test native/tests/e2e/phase4.spec.mjs`
   (Chromium, against the station with the fake link and synthetic cameras), T-WIN
 - **acceptance** (1) A second launch focuses the first window and exits; with the mutex bypassed in the
@@ -2389,7 +2432,17 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   (a stubbed `os.startfile` receives the staged path; no browser call) and
   `::test_every_same_origin_blank_link_is_known` (a scan of `MGR/src`, non-test, finds every `target="_blank"`; each
   href is `https://…`, a value built from `legal_links` or the Hub, or in `open_bundled`'s allowlist) (revision 8).
-  This keeps React unchanged (PLAN §2.5).
+  This keeps React unchanged (PLAN §2.5). (12) A dead browser process (C4-07, 2026-12-22):
+  `test_host_session.py::test_a_dead_browser_process_gets_a_new_window_and_a_new_key` (a simulated
+  `BrowserProcessExited`: one new window, open before the dead one is closed, whose close raises neither the guard nor
+  `shutdown`; `new_session` with a key never used before, no navigation before
+  `session_ready`, the same `fresh` nonce, the station's pid unchanged; no answer, or the third end within 10 minutes,
+  ends on the crash page), `test_front_local_zone.py::test_a_new_session_replaces_the_old_one` (the old cookie is 401,
+  the unspent old key 403, an open `/rosbridge` of the old session closed, the tier's port kept) and
+  `test_stable_port.py::test_the_host_asks_for_a_new_session_over_the_channel`; the key is in no log line. (13)
+  `test_host_supervisor.py::test_a_dead_station_comes_back_without_a_question` (exit 5 and a kill; the crash page before
+  the new start; `bind_failed` twice, then `port`: no question was shown), `::test_a_slow_start_is_no_dead_station` (`port`
+  after 25 s) and `::test_exit_4_shows_the_stations_own_sentence`.
 - **Failing tests** `native/tests/test_host_session.py::test_the_key_is_single_use_and_never_on_a_command_line`
   and `::test_the_host_navigates_only_to_the_reported_port`.
 - **risk** high · **lenses** correctness, delivery, regression

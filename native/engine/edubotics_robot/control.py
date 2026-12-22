@@ -42,7 +42,7 @@ class Control:
     def __init__(self, channel: Channel) -> None:
         self._channel = channel
         self.ready_fields = {"internal_port": None, "ingest_port": None}
-        self.stopped = threading.Event()      # the station asked for the stop: ``shutdown``, or its end is gone
+        self.stopped = threading.Event()      # a stop was asked for: ``shutdown``, the station's end, ``end_tier``
 
     @classmethod
     def from_handle(cls, number: int) -> "Control":
@@ -56,6 +56,18 @@ class Control:
 
         shutdown.configure(self._watched(self._channel.lines()), self._on_event)
         threading.Thread(target=self._announce_ready, args=(node_name,), daemon=True, name="edubotics-ready").start()
+
+    def end_tier(self) -> bool:
+        """The tier's own end, as the station's ``shutdown`` would end it; ``False`` before the node's ``rclpy.init()``
+        and after a stop: there is no context to shut down."""
+        from edubotics_runtime.context import get_default_context
+
+        context = get_default_context()
+        if not context.ok():
+            return False
+        self.stopped.set()
+        context.try_shutdown()
+        return True
 
     def send(self, event: str, **fields) -> None:
         """Send one event to the station; a station that is gone is logged (its end of the stream stops the tier)."""

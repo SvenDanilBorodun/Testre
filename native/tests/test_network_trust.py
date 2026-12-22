@@ -170,19 +170,25 @@ def test_the_libraries_read_the_two_variables_as_they_are_meant(no_proxy, direct
     """A name whose answer was DIRECT with everything under it, loopback, and everything else: urllib, httpx and the
     cloud client agree on ``HTTPS_PROXY`` and ``NO_PROXY``."""
     hosts = ["huggingface.co", "us.aws.cdn.hf.co", "eu.aws.cdn.hf.co", "localhost", "127.0.0.1"]
-    said = _child(WAYS + f"ways(*{hosts!r})\n", env={"HTTPS_PROXY": "http://proxy.example:8080",
-                                                    "NO_PROXY": "localhost,127.0.0.1,::1" + no_proxy}, store=False)
+    said = _child(WAYS + f"ways(*{hosts!r})\n", store=False, env={
+        "HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "localhost,127.0.0.1,::1" + no_proxy})
     wanted = [None if host in [*direct, "localhost", "127.0.0.1"] else "proxy.example:8080" for host in hosts]
     assert said == {"by_ours": wanted, "by_httpx": wanted, "by_urllib": wanted}
 
 
-# CPython's own Windows branch of ``urllib.request``, which each library asks, over a stand-in for the registry.
+# CPython's own Windows branch of ``urllib.request``, which each library asks, over a stand-in for the registry's one key
+# of the proxy settings; on Windows every other key is the real one's.
 REGISTRY = """
-import importlib.util, mimetypes, os, sys, types, urllib.request        # mimetypes keeps the real registry
+import importlib.util, os, sys, types, urllib.request
+try:
+    import winreg as real
+except ImportError:
+    real = types.ModuleType("winreg")
+settings = types.SimpleNamespace(Close=lambda: None)
 winreg = types.ModuleType("winreg")
-winreg.HKEY_CURRENT_USER = 1
-winreg.OpenKey = lambda root, path: types.SimpleNamespace(Close=lambda: None)
-winreg.QueryValueEx = lambda key, name: (values[name], 1)
+vars(winreg).update(vars(real), HKEY_CURRENT_USER=1)
+winreg.OpenKey = lambda root, path, *more: settings if path.endswith("Internet Settings") else real.OpenKey(root, path, *more)
+winreg.QueryValueEx = lambda key, name: (values[name], 1) if key is settings else real.QueryValueEx(key, name)
 sys.modules["winreg"] = winreg
 spec = importlib.util.find_spec("urllib.request")
 request = importlib.util.module_from_spec(spec)

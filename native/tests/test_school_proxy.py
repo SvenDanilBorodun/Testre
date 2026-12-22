@@ -493,7 +493,8 @@ def test_windows_may_take_its_time(clean, lines):
 
 def test_a_childs_start_waits_for_windows_only(clean, lines):
     """The variables are all a child needs: neither its start nor the next look-up waits for the proxy's own answers,
-    and a check that a later look-up has overtaken - the laptop is at home by now - changes nothing and has no German line."""
+    and a check that a later look-up has overtaken - the laptop is at home by now - changes nothing and has no German
+    line."""
     asked, go_on = threading.Event(), threading.Event()
 
     def answer(proxy, host):

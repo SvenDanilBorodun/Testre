@@ -48,11 +48,11 @@ PROXY_USED_DE = "Proxy der Schule wird verwendet: {proxy}"
 _UNTIL_THEN_DE = " Bis dahin funktionieren Hugging Face und die Cloud-Inferenz auf diesem PC nicht."
 PROXY_SIGN_IN_DE = ("Der Proxy der Schule ({proxy}) verlangt eine Anmeldung, die EduBotics nicht leisten kann. Bitte die IT "
                     "bitten, diese Adressen (HTTPS, Port 443) ohne Anmeldung freizugeben: {hosts}." + _UNTIL_THEN_DE)
-PROXY_PAGE_DE = ("Der Proxy der Schule ({proxy}) antwortet für diese Adressen (HTTPS, Port 443) mit einer Webseite, meist einer "
-                 "Anmeldung: {hosts}. Bitte zuerst im Browser auf diesem PC anmelden. Hilft das nicht, die IT bitten, die "
-                 "Adressen ohne Anmeldung freizugeben." + _UNTIL_THEN_DE)
-PROXY_REFUSES_DE = ("Der Proxy der Schule ({proxy}) lässt diese Adressen (HTTPS, Port 443) nicht durch: {hosts}. Bitte die IT "
-                    "bitten, sie freizugeben." + _UNTIL_THEN_DE)
+PROXY_PAGE_DE = ("Der Proxy der Schule ({proxy}) antwortet für diese Adressen (HTTPS, Port 443) mit einer Webseite, meist "
+                 "einer Anmeldung: {hosts}. Bitte zuerst im Browser auf diesem PC anmelden. Hilft das nicht, die IT "
+                 "bitten, die Adressen ohne Anmeldung freizugeben." + _UNTIL_THEN_DE)
+PROXY_REFUSES_DE = ("Der Proxy der Schule ({proxy}) lässt diese Adressen (HTTPS, Port 443) nicht durch: {hosts}. Bitte die "
+                    "IT bitten, sie freizugeben." + _UNTIL_THEN_DE)
 PROXY_ERROR_DE = ("Der Proxy der Schule ({proxy}) meldet einen Fehler und erreicht diese Adressen (HTTPS, Port 443) nicht: "
                   "{hosts}. Bitte die IT bitten, den Proxy und seine Verbindung ins Internet zu prüfen." + _UNTIL_THEN_DE)
 PROXY_SILENT_DE = ("Der Proxy der Schule ({proxy}) antwortet nicht. Hugging Face und die Cloud-Inferenz sind deshalb von "

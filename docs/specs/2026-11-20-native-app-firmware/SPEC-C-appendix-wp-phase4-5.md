@@ -1246,7 +1246,8 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   arm link first, the station's own copies closed — seam §1); the start order arm link → robot tier →
   on its `ready` the capture `bridge_start`, sent again after every robot-tier respawn; the stop order
   robot tier → capture `bridge_stop` → arm link; the robot-tier respawn after 2.0 s (R13 of
-  Appendix 1) with the pair rule and the back-off; ONE kill-on-close Job Object for its children;
+  Appendix 1) with the pair rule and the back-off, also after its exit 5 (its internal port is gone and it
+  ended itself: `internal_http.InternalServer._watch`); ONE kill-on-close Job Object for its children;
   `<user root>\run\station.lock` (pid, creation time, image path), which this package WRITES at
   start and removes at exit, so that the next HOST can find and end a station that survived a killed
   host (C4-12 owns that: one owner, one test — the station never ends another process); EOF on the
@@ -2278,7 +2279,8 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   - `__main__.py`, `supervisor.py` — starts the station through `spawn_child`, reads its control events
     (`port`, `bind_failed`, `ready`, `session_ready`, `close`, `update`; Appendix 4 B1.3), restarts it with back-off.
     **It gives a start 60 s** to say `port` or `bind_failed`: the station's own waits for a file or a port
-    somebody holds add up to 20 s (`settings.PATIENCE_S` four times, or twice and `ports.PORT_RELEASE_S`).
+    somebody holds add up to 25 s (`settings.PATIENCE_S` five times: the lock's file, the lock, the read, a damaged
+    file's new name, the store).
     **It navigates only to `http://127.0.0.1:<the port the station reported>`** — never to `localhost`,
     never to a stored or computed port. On `bind_failed` it shows `PORT_TAKEN_DE` (Appendix 4 B2) with
     „Erneut versuchen" and „Mit neuem Anschluss starten" and sends `rebind {new_port: true}` only for

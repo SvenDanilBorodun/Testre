@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-22",
+ "reason": "C4-07: the pause after a lost connection ends at 50 ms",
+ "changes": [
+  ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

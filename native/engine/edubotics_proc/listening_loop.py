@@ -25,7 +25,7 @@ from __future__ import annotations
 import asyncio
 import sys
 
-FIRST_PAUSE_S, LONGEST_PAUSE_S = 0.01, 1.0
+FIRST_PAUSE_S, LONGEST_PAUSE_S = 0.01, 0.05      # a page that waits behind 20 lost connections still gets in within 1 s
 WATCH_S = 1.0
 
 if sys.platform == "win32":

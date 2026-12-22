@@ -249,6 +249,7 @@ def test_a_lock_file_that_stays_closed_refuses_the_start(stored, monkeypatch):
 def test_a_lock_another_writer_never_gives_back_refuses_the_start(stored):
     """And the lock's file is closed again there, so that a later try does not meet its own."""
     before = stored.read_bytes()
+    gc.collect()                                        # what an earlier test left behind is not this one's
     with settings.locked(stored), warnings.catch_warnings(record=True) as warned:
         warnings.simplefilter("always")
         with pytest.raises(settings.Unreadable):

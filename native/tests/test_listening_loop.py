@@ -185,8 +185,8 @@ def test_a_listener_that_cannot_accept_any_more_ends(loops, what):
 
 
 def test_accepts_that_fail_at_once_do_not_spin(loops):
-    """A network stack that refuses every accept at once: tried again after 10 ms, then twice as long each time, and
-    the first one that works starts anew."""
+    """A network stack that refuses every accept at once: tried again after 10 ms, then twice as long each time up to
+    50 ms, and the first one that works starts anew."""
     loop, listener, tried = loops[1](), net.listen_exclusive(), []
     register = loop._proactor._register
 
@@ -202,7 +202,7 @@ def test_accepts_that_fail_at_once_do_not_spin(loops):
     with _bare_server(loop, listener) as (port, reported):
         time.sleep(1.0)
         loop._proactor._register = register
-        assert 4 <= len(tried) <= 8, len(tried)
+        assert 8 <= len(tried) <= 24, len(tried)       # 21 on time; fewer where a timer is late (Windows: 16 ms)
         assert _answers(port) and len(reported) == len(tried)
 
 

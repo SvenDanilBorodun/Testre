@@ -143,7 +143,7 @@ class InternalServer:
 
     async def _watch(self, listener) -> None:
         """The station has one way to this server, the port of its ``ready``. Without it the node would go on, with a
-        robot nobody can see or drive, and the station would believe it healthy: the tier ends, as at ``shutdown``."""
+        robot no new page can reach or stop, and the station would believe it healthy: the tier ends, as at ``shutdown``."""
         await listening_loop.ended(listener)
         self.not_reachable = True
         _LOGGER.error("the internal HTTP server's listener ended, the station cannot reach this tier: it stops")

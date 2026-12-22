@@ -608,11 +608,18 @@ def test_a_stdin_that_is_kept_takes_more_lines_until_the_parent_closes_it():
     close."""
     code = "import sys\nfor line in sys.stdin: print(line.strip(), flush=True)"
     child = spawn.spawn_child(spawn.python_argv("-c", code), stdin_lines=["secret"], keep_stdin=True)
+
+    def next_line() -> list:                                   # bounded: a line that stays here never comes
+        said: list = []
+        reader = threading.Thread(target=lambda: said.append(child.stdout.readline()), daemon=True)
+        reader.start()
+        reader.join(CHILD_TIMEOUT_S)
+        return [line.strip() for line in said]
     try:
-        assert child.stdout.readline().split() == [b"secret"]
+        assert next_line() == [b"secret"]
         child.stdin.write(b"later\n")
         child.stdin.flush()
-        assert child.stdout.readline().split() == [b"later"]
+        assert next_line() == [b"later"]
         child.stdin.close()
         assert child.wait(CHILD_TIMEOUT_S) == 0
     finally:

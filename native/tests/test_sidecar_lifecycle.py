@@ -574,6 +574,8 @@ def test_no_log_line_ever_holds_the_secret(monkeypatch):
 # A child that says the hash of every line after the two secrets: the tokens it was handed.
 TOKEN_CHILD = """
 import hashlib, sys
+for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
+    _stream.reconfigure(newline="\\r\\n")
 sys.stdin.readline(), sys.stdin.readline()
 print("READY 4242", flush=True)
 for line in sys.stdin:

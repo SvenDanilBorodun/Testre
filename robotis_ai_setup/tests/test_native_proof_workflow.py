@@ -83,6 +83,12 @@ STEPS = {
         "The tower guard's runtime budget as a standard user (report-only)", "Write the run summary", UPLOAD,
     ],
 }
+# The Linux leg's two parts, side by side: what each runs of the leg's test steps. Every other step runs in both.
+LINUX_PARTS = {
+    "server": {"Run the server suite on the native stack": "${{ matrix.part == 'server' }}"},
+    "native": {"Run the native tests on the native stack": "${{ matrix.part == 'native' }}",
+               FENCE: "${{ matrix.part == 'native' && !cancelled() }}"},
+}
 WINDOWS_CONDITION = "${{ needs.changes.outputs.windows == 'true' }}"
 BUDGET = "test/test_tower_guard.py::test_runtime_budget_here"
 # The whole selection of each call: a -m, -k or --deselect beyond the budget's would choose tests away.
@@ -256,7 +262,7 @@ class EveryActionIsTheRepositorysPin(unittest.TestCase):
                 self.assertEqual(upload["if"], "${{ always() && !inputs.skip-upload }}")
                 self.assertEqual(upload["with"]["retention-days"], 7)
                 self.assertEqual(upload["with"]["name"], {"changes": "native-proof-changes",
-                                                          "native-linux": "native-proof-linux",
+                                                          "native-linux": "native-proof-linux-${{ matrix.part }}",
                                                           "native-windows": "native-proof-windows"}[job_id])
 
     def test_every_checkout_drops_its_credentials(self):
@@ -292,6 +298,30 @@ class ExactlyThreeJobs(unittest.TestCase):
         self.assertEqual(self.jobs["native-windows"]["needs"], "changes")
         self.assertEqual(self.jobs["native-windows"]["if"], WINDOWS_CONDITION)
         self.assertEqual(set(self.jobs["changes"]["outputs"]), {"windows", "packaging", "differential"})
+
+    def test_the_linux_leg_is_two_parts_that_together_run_every_step(self):
+        """Split because the leg came past 45 of its 60 minutes: nothing of it is dropped, and a part that
+        fails never cancels the other. A test step without its part's condition would run twice, one with
+        a condition no part meets never."""
+        job = self.jobs["native-linux"]
+        self.assertEqual(job["strategy"], {"fail-fast": False, "matrix": {"part": list(LINUX_PARTS)}})
+        self.assertEqual(job["name"], "The native stack on Linux (${{ matrix.part }})")
+        conditions = {name: step["if"] for name, step in _steps(job).items() if "if" in step}
+        always = {"Write the run summary": "${{ always() }}", UPLOAD: "${{ always() && !inputs.skip-upload }}"}
+        self.assertEqual(conditions, {**LINUX_PARTS["server"], **LINUX_PARTS["native"], **always})
+        for name, step in _steps(job).items():
+            if _pytest_calls(step.get("run", "")):
+                self.assertIn(name, conditions, "a step with tests belongs to one part")
+
+    def test_the_linux_summary_names_its_part_and_every_suite(self):
+        step = _steps(self.jobs["native-linux"])["Write the run summary"]
+        self.assertEqual(step["env"]["PART"], "${{ matrix.part }}")
+        self.assertIn('python3 -I - "$RUNNER_TEMP/native-proof" "native-linux-$PART" <<', step["run"])
+        written = {Path(arg).stem for name in {**LINUX_PARTS["server"], **LINUX_PARTS["native"]}
+                   for call in _pytest_calls(_steps(self.jobs["native-linux"])[name]["run"])
+                   for arg in call if arg.startswith("--junitxml=")}
+        found = re.search(r"for name in \(([^)]*)\):", step["run"])
+        self.assertEqual(set(re.findall(r'"(\w+)"', found.group(1))), written)
 
     def test_no_step_may_fail_quietly(self):
         for job_id, job in self.jobs.items():

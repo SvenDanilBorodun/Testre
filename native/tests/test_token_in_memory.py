@@ -363,6 +363,43 @@ def test_a_new_tier_knows_no_token_until_the_page_brings_it(story):
     assert story.answers["the page hands it over again"]["success"] and story.library_again == "lena-schmidt"
 
 
+SPEAKS = {"the Hub's client": """
+from huggingface_hub import HfApi
+HfApi(token=TOKEN).whoami()
+""", "hf_xet, which renews its own": """
+import hf_xet
+with hf_xet.XetSession().new_upload_commit(token_refresh_url="https://huggingface.co/api/datasets/a/b/xet-write-token/main",
+        token_refresh_headers={"authorization": "Bearer " + TOKEN}, custom_headers={}) as commit:
+    commit.start_upload_bytes(b"x" * 1000)
+"""}
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("who", SPEAKS)
+def test_a_schools_proxy_is_told_an_address_and_no_token(tmp_path, who):
+    """P17: both clients ask the proxy for a tunnel and say who they are only inside it, to a certificate they trust.
+    (A school that opens TLS with a certificate of its own reads it there, like every password; the sheet for its IT
+    asks it to leave the Hub alone.)"""
+    import subprocess
+    sys.path.insert(0, str(HERE / "tools"))
+    from school_network import SchoolNetwork
+    token = "hf_" + "a" * 34
+    with SchoolNetwork(tmp_path) as school:
+        environment = tier_environment(tmp_path, HTTPS_PROXY=f"http://{school.address}", NO_PROXY=None, no_proxy=None)
+        child = subprocess.Popen([sys.executable, "-c", f"TOKEN = {token!r}\n" + SPEAKS[who]], env=environment,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            end = time.monotonic() + STEP_S
+            while not school.heads and time.monotonic() < end:
+                time.sleep(LOOK_S)
+        finally:
+            child.kill()                                  # hf_xet would try for minutes
+            child.wait(STEP_S)
+        assert school.heads and all(head.startswith("CONNECT huggingface.co:443 ") for head in school.heads)
+        assert not [head for head in school.heads if token in head or "authorization" in head.lower()]
+        assert school.requests == []                      # nobody spoke to a stranger's certificate
+
+
 @pytest.mark.depsfree
 def test_no_module_of_the_tier_sets_what_the_station_hands_down():
     """Acceptance 4: the library reads its three variables once, at its import, so a module that set one would come

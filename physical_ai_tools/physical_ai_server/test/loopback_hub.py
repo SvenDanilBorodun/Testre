@@ -158,6 +158,7 @@ class _Handler(BaseHTTPRequestHandler):
                                                           for k, v in refs['tags'].items()]})
         if m := match(rf'/api/datasets/{_REPO}/preupload/(?P<rev>[^/]+)'):
             FS.check_access(m['repo'], token, write=True)
+            hub.bytes_pass()                       # every upload comes this way, also one hf_xet has a token for
             return _Answer(200, {'files': [{'path': f['path'], 'shouldIgnore': False,
                                             'uploadMode': 'lfs' if f['path'].endswith(FS.LFS_EXT) else 'regular'}
                                            for f in json.loads(body)['files']]})

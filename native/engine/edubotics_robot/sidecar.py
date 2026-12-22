@@ -14,7 +14,8 @@ node's ``main()``:
   normal) - through ``spawn_child``, the internal secret its first stdin line and the tier's link-token secret its
   second (``link_tokens.secret_line``, the same for every child, so a link the node minted verifies across a
   respawn) and the student's Hugging Face token its third (``hf_token_store``'s memory slot, C5-06; empty without
-  one, and written again after every change), in the tier's own environment (the ``HF_*`` names the station handed down, F-20) and in the tier's
+  one, and written again after every change), in the tier's own environment (the ``HF_*`` names the station handed
+  down, F-20) and in the tier's
   kill-on-close Job. ``child_main`` is that process: on POSIX a parent watch (``_watch_parent``), then
   ``bootstrap.install(with_shim=False)`` puts the server package on its import path and no ROS name (the product
   interpreter's own path names only the engine), then today's ``http_server.main`` runs; a module it cannot load is
@@ -168,7 +169,7 @@ class SidecarSupervisor:
         self._thread = None
         self._exits = collections.deque()
         self._loop_reported = False                       # this crash loop's [FEHLER] line is written
-        self._token = hf_token_store.read
+        self._token_now = hf_token_store.read
         hf_token_store.follow(self._hand_over)
 
     def start(self) -> None:
@@ -194,8 +195,8 @@ class SidecarSupervisor:
             if self._stopping.is_set():
                 return None
             try:
-                process = spawn.spawn_child(self._argv, stdin_lines=[self._secret, self._link_line, self._token() or ""],
-                                            low_priority=True, keep_stdin=True)
+                lines = [self._secret, self._link_line, self._token_now() or ""]
+                process = spawn.spawn_child(self._argv, stdin_lines=lines, low_priority=True, keep_stdin=True)
             except Exception as error:  # noqa: BLE001 - however a start fails, Daten never takes the tier down
                 # the type alone: a message may quote the secret (a UnicodeEncodeError holds the whole line)
                 _LOGGER.error(f"the Daten sidecar could not be started: {type(error).__name__}")
@@ -209,7 +210,8 @@ class SidecarSupervisor:
         return child
 
     def _hand_over(self, token) -> None:
-        """The student's token changed. A child that starts meanwhile holds the lock until it is known here."""
+        """The student's token changed: tell the child. One being started right now is told too: ``_launch`` read the
+        token under the lock and is waited for here."""
         with self._lock:
             child = self._child
         if child is not None:

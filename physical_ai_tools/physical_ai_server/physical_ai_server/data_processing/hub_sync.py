@@ -819,7 +819,7 @@ def upload(dataset, repo, *, expected=UNSET, private=True, api=None, progress=No
     root = P.live_dir(dataset)
     _gate_cheap(dataset)                                  # M3: before any network call
     rec = S.own_record(dataset, repo)                     # G-11: another repo's record is ignored
-    if repo.split('/')[0] != TOKENS.account_of(api):             # R-10: the token's ACCOUNT only
+    if repo.split('/')[0] != TOKENS.account_of(api):      # R-10: the token's ACCOUNT only
         raise Refused('namespace')
     gated = not api.repo_exists(repo, repo_type='dataset')
     if gated:                                             # nothing exists yet: refuse a broken copy BEFORE creating
@@ -1021,7 +1021,7 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
                 raise Refused('stale')
         if mode == 'keep':                                # an upload path: refused before anything is fetched
             local_gate(target, S.own_record(target, repo))
-            if repo.split('/')[0] != TOKENS.account_of(api):     # H-3: a partner's dataset is never merged here
+            if repo.split('/')[0] != TOKENS.account_of(api):   # H-3: a partner's dataset is never merged here
                 raise Refused('namespace')
         try:
             revision = revision or head_of(api, repo)

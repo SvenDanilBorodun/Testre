@@ -179,13 +179,14 @@ def test_a_process_that_holds_the_token_stays_out_of_windows_crash_reports(memor
     """A crash report is a file with the process's memory in it, and may go to Microsoft."""
     import ctypes
 
+    assert platform_compat.WER_FAULT_REPORTING_FLAG_NOHEAP == 1        # werapi.h
     if platform_compat.WINDOWS:
         store.take(LENA)
         flags = ctypes.c_uint32()
         kernel32 = ctypes.WinDLL('kernel32')
         kernel32.GetCurrentProcess.restype = ctypes.c_void_p
         assert kernel32.WerGetFlags(ctypes.c_void_p(kernel32.GetCurrentProcess()), ctypes.byref(flags)) == 0
-        assert flags.value & platform_compat.WER_FAULT_REPORTING_FLAG_NOHEAP
+        assert flags.value & 1
         return
     asked = []
     monkeypatch.setattr(platform_compat, 'WINDOWS', True)

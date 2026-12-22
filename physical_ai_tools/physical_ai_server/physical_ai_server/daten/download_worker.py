@@ -22,12 +22,13 @@ checked, the bytes hashed so far — the supervisor's stall rule counts that as
 progress, H-10) and ONE ``DL_RESULT::{"ok": true, "revision", …}`` /
 ``{"ok": false, "code", …}`` line. Every print tolerates a closed pipe (R-19).
 
-The token is read once from the robot's slot (with the memory slot it is the
-second line on stdin); its fingerprint must be the request's (the student who
-started it), and it is passed explicitly to every call. The worker watches for itself (G-14): a changed fingerprint, or a parent
-that died (a node respawn — this process runs in its own session and would
-outlive it with the previous student's token), prints its result and exits
-(``token_changed`` / ``orphaned``); its tmp is removed by a small cleaner process
+The token is read once from the robot's slot (the memory slot's is the second
+line on stdin); its fingerprint must be the request's (the student who started
+it), and it is passed explicitly to every call. The worker watches for itself
+(G-14; a changed memory slot ends it from outside, ``DownloadProcess.run``): a
+changed fingerprint, or a parent that died (a node respawn — this process runs
+in its own session and would outlive it with the previous student's token),
+prints its result and exits (``token_changed`` / ``orphaned``); its tmp is removed by a small cleaner process
 once this one has ended (``_remove_after_exit``: the download's own threads write
 into the tmp until the exit, so an rmtree from inside raced them), under the
 dataset's stage lock and only through a handle on the directory this worker's

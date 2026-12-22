@@ -13,8 +13,8 @@ Every child gets:
 * no console window: ``CREATE_NO_WINDOW`` on Windows, so the child of a ``pythonw`` host opens none;
 * defined standard handles, never the parent's: stdin a pipe that carries ``stdin_lines`` - the secrets (the
   internal secret, a one-time key, the capture preamble), never in ``argv`` or the environment - and is closed
-  after them (``keep_stdin``: the caller writes more and closes it), or NUL without them; stdout and stderr pipes, which the PARENT must read (C4-08a pumps them into the
-  rotating log and the Protokoll). So a child of a ``pythonw`` parent, whose own ``sys.stdout`` is ``None``, still
+  after them (``keep_stdin``: stays open for the caller's later lines), or NUL without them; stdout and stderr pipes,
+  which the PARENT must read (C4-08a pumps them into the rotating log and the Protokoll). So a child of a ``pythonw`` parent, whose own ``sys.stdout`` is ``None``, still
   has its streams. The secrets are written before ``spawn_child`` returns, while nobody reads the child's output
   yet, so together they take at most ``STDIN_MAX_BYTES``: 512, POSIX's least ``PIPE_BUF``, which an empty pipe
   takes in one write on every platform (Linux and macOS hold 64 KiB; ``subprocess`` creates the Windows pipe
@@ -63,7 +63,7 @@ def spawn_child(argv, *, inherit_handles=(), stdin_lines=(), env=None, kill_on_c
     pipes the caller must read). ``env`` is the child's whole environment (``None``: this process's).
     ``low_priority``: Windows' class below normal, every thread of the child in it from its first instruction; on
     POSIX the caller's ``argv`` starts with ``nice`` instead. ``keep_stdin``: ``child.stdin`` stays open after
-    ``stdin_lines`` and is the caller's."""
+    ``stdin_lines``; the caller writes to it and closes it."""
     lines = [line.encode("utf-8") + b"\n" for line in stdin_lines]
     if any(line.count(b"\n") != 1 for line in lines):
         raise ValueError("a stdin line must not contain a newline")

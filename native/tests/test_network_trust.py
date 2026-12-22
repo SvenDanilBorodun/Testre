@@ -28,6 +28,7 @@ sys.path.insert(0, str(HERE / "tools"))
 sys.path.insert(0, str(REPO / "native" / "protocol"))
 import reference_paths  # noqa: E402
 from school_network import SchoolNetwork, engine_child  # noqa: E402
+from test_robot_tier_boot import product_python  # noqa: E402,F401 - a fixture
 
 SERVER = Path(reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT))
 
@@ -470,9 +471,10 @@ def report():
 
 
 @pytest.mark.stack
-def test_a_worker_of_its_own_command_line_finds_the_hook(tmp_path, monkeypatch):
+def test_a_worker_of_its_own_command_line_finds_the_hook(tmp_path, monkeypatch, product_python):  # noqa: F811
     """The download worker starts isolated and is handed the server package's folder alone. ``system_trust.py`` is
-    silent where it finds no engine, so one it cannot find would cost a school every download without a word."""
+    silent where it finds no engine, so one it cannot find would cost a school every download without a word. The
+    engine reaches such a child only by the interpreter's own path files, so it is the product's interpreter."""
     import subprocess
     import types
 
@@ -483,7 +485,7 @@ def test_a_worker_of_its_own_command_line_finds_the_hook(tmp_path, monkeypatch):
         "import ssl, truststore\nfrom edubotics_proc import net_trust\nnet_trust.trust_the_system_store()\n"
         "print(ssl.SSLContext is truststore.SSLContext)\n", encoding="utf-8")
     monkeypatch.setattr(platform_compat.sys, "flags", types.SimpleNamespace(isolated=1))
-    argv = platform_compat.worker_argv("probe", 10)
+    argv = platform_compat.worker_argv("probe", 10, python=str(product_python))
     assert "-I" in argv and argv[-2] == str(SERVER)
     done = subprocess.run([*argv[:-2], str(tmp_path), "probe"], capture_output=True, text=True, encoding="utf-8",
                           timeout=60, stdin=subprocess.DEVNULL)

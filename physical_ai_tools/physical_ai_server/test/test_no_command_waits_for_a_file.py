@@ -10,11 +10,13 @@ The node's default callback group runs one callback at a time: ``/task/command``
 recording), the stop of a Cloud-Inferenz that moves the arm, the hand-over of a collision. A list of datasets waited
 there 5 s for each pointer it could not read.
 
-Two halves make the proof. A thread waits only inside ``platform_compat.patience``
-(``test_platform_compat.py::test_nobody_waits_who_was_not_given_the_time``); and here every callback of the group is
-walked through the package's code: none reaches a function that opens one. The walk follows a name to every function
-it may mean (a method to every class that has one, a module's function through the module's name in that file), so it
-can only find too much.
+A thread waits for a held file only inside ``platform_compat.patience``
+(``test_platform_compat.py::test_nobody_waits_who_was_not_given_the_time``), and for a lock where the dataset code
+sleeps by itself (``hub_sync.stage_lock``). Here every callback of the group is walked through the package's code: none
+reaches either. The walk follows a name to every function it may mean, called or kept in a table of handlers (a method
+to every class that has one, a module's function through the module's name in that file), so it can only find too much.
+Which callbacks the group has is read off every registration without a group of its own;
+``native/tests/test_no_command_waits.py`` boots the node and holds that list to the real group.
 """
 
 from __future__ import annotations
@@ -44,13 +46,16 @@ def _name(func):
 
 
 def _calls(function):
-    """``{(name, receiver)}`` of what the function itself calls, or fetches by name with ``getattr``; what it only
-    hands on (a thread's target) runs elsewhere."""
+    """``{(name, receiver)}`` of what the function itself calls, puts into a table, or fetches by name with
+    ``getattr``; what it only hands on (a thread's target) runs elsewhere."""
     out, todo = set(), list(ast.iter_child_nodes(function))
     while todo:
         node = todo.pop()
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
+        for kept in getattr(node, 'elts', None) or getattr(node, 'values', None) or ():
+            if isinstance(kept, ast.Attribute):
+                out.add((kept.attr, ast.unparse(kept.value).split('.')[-1]))
         if isinstance(node, ast.Call) and _name(node.func):
             receiver = ast.unparse(node.func.value).split('.')[-1] if isinstance(node.func, ast.Attribute) else ''
             out.add((_name(node.func), receiver))
@@ -84,7 +89,9 @@ def _functions():
                     decorators = ' '.join(map(ast.unparse, child.decorator_list))
                     found[child.name].append(Function(
                         path.relative_to(PKG).as_posix(), cls, child.name, inside, calls,
-                        any(name == 'patience' for name, _ in calls) or any(g in decorators for g in GIVES_TIME)))
+                        any(name == 'patience' or name == 'sleep' and receiver == 'time' and child.name != 'retry_busy'
+                            and path.relative_to(PKG).parts[0] in DATASET_CODE for name, receiver in calls)
+                        or any(g in decorators for g in GIVES_TIME)))
                     walk(child, cls, True)
                 else:
                     walk(child, child.name if isinstance(child, ast.ClassDef) else cls, inside)
@@ -92,22 +99,27 @@ def _functions():
     return found
 
 
+# How a callback is registered, and which argument it is.
+REGISTERS = {'create_timer': 1, 'create_service': 2, 'create_subscription': 2, 'create_guard_condition': 0, 'set_timer': 2}
+
+
 def _default_group():
-    """Every callback the node registers without a group of its own."""
+    """Every callback the package registers without a group of its own."""
     out = set()
-    for file in NODE:
-        for node in ast.walk(ast.parse((PKG / file).read_text(encoding='utf-8'))):
+    for path in PKG.rglob('*.py'):
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
             if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == 'service_definitions':
                 out |= {_name(entry.elts[2]) for entry in node.value.elts if len(entry.elts) == 3}
             if not isinstance(node, ast.Call):
                 continue
             keywords = {k.arg: k.value for k in node.keywords}
-            if ast.unparse(node.func) in ('self.create_timer', 'self.create_subscription', 'self.create_service') \
-                    and 'callback_group' not in keywords:
-                out.add(_name(node.args[1 if node.func.attr == 'create_timer' else 2]))
+            at = REGISTERS.get(_name(node.func))
+            if at is not None and 'callback_group' not in keywords:
+                given = [*node.args[at:at + 1], *(keywords[k] for k in ('callback', 'callback_function') if k in keywords)]
+                out |= {_name(callback) for callback in given}
             if _name(keywords.get('timer_callback')):                   # Cloud-Inferenz's tick, by the timer manager
                 out.add(_name(keywords['timer_callback']))
-    return out - {'callback'}                                           # the loop over service_definitions
+    return out - {'callback', None}                                     # the loop over service_definitions; a lambda
 
 
 def _reached(start, functions, modules):
@@ -157,8 +169,9 @@ def package():
 def test_the_group_is_the_one_of_task_command():
     group = _default_group()
     assert {'user_interaction_callback', 'cloud_inference_stop_callback', 'get_dataset_list_callback',
-            'control_hf_server_callback', '_on_resync_complete', '_cloud_inference_tick', '_stale_session_poll'} <= group
-    assert 20 <= len(group) <= 40 and None not in group
+            'control_hf_server_callback', '_on_resync_complete', '_cloud_inference_tick', '_stale_session_poll',
+            '_hf_status_timer_callback', 'get_image_topic_list_callback'} <= group
+    assert 20 <= len(group) <= 45
 
 
 def test_no_callback_of_the_group_can_wait_for_a_file(package):
@@ -192,10 +205,13 @@ def test_everyone_who_gives_himself_time_is_known(package):
         ('data_processing/data_manager.py', '_upload_dataset_guarded'),                         # the HF worker process
         ('data_processing/data_manager.py', 'check_lerobot_dataset'),                           # the record tick, opening
         ('data_processing/data_manager.py', '_ask'),                                            # its hub thread
+        ('data_processing/data_manager.py', '_check_dataset_exists'),                           # a Start behind an edit,
+        ('data_processing/data_manager.py', '_run_sync_download'),                              # or its sync download
         ('data_processing/data_manager.py', 'wrapper'),                                         # _given_time itself
         ('daten/node_service.py', 'command'),                                                   # /daten/command's group
         ('daten/node_service.py', '_recover'), ('daten/node_service.py', '_recover_held'),      # job and boot threads
         ('daten/node_service.py', '_delete_job'), ('daten/node_service.py', 'recover_all'),
+        ('data_processing/hub_sync.py', 'stage_lock'),                                          # whoever holds a dataset
         *(('daten/library.py', name) for name in (                                              # the sidecar process
             'asked', 'path_of', 'folder_of', 'record_of', 'decide', 'meta_digest', 'summary', 'episode_data', 'clip',
             'thumb', 'local_for_hubstate', 'scan', '_entry_or_unreadable', '_hint_loop', 'remember_one')),

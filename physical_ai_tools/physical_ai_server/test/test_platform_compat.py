@@ -534,7 +534,8 @@ def test_a_workers_output_is_read_as_utf8_whatever_the_pcs_code_page_is(jobs, mo
 
     def windows_popen(argv, creationflags, **options):
         process = subprocess.Popen(argv, **{'encoding': 'cp1252', **options})
-        process._handle = 0xABC
+        if not hasattr(process, '_handle'):                             # on Windows it has its own, and needs it
+            process._handle = 0xABC
         return process
     child = ("import sys; sys.stdout.buffer.write('\\r22%|\u2588\u2588\u258f'.encode() + b'RESULT ' "
              "+ 'Würfel'.encode() + b'\\n' + b'cut \\xe2\\x96')")

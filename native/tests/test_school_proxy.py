@@ -16,7 +16,6 @@ import ast
 import contextlib
 import os
 from pathlib import Path
-import socket
 import sys
 import threading
 import time
@@ -27,6 +26,8 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "native" / "engine"))
 from edubotics_runtime.logger import SINK  # noqa: E402
 from edubotics_station import school_proxy  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+from school_network import Listener  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
 
@@ -214,24 +215,16 @@ def test_the_addresses_are_the_engines_own():
 def _proxy_that_answers(answer: bytes):
     """A real proxy on 127.0.0.1 that gives every CONNECT this answer: its address and the requests it read."""
     heads: list[bytes] = []
-    with socket.create_server(("127.0.0.1", 0)) as listener:
-        def serve():
-            with contextlib.suppress(OSError):
-                while True:
-                    client, _ = listener.accept()
-                    with client:
-                        head = b""
-                        while b"\r\n\r\n" not in head and (chunk := client.recv(4096)):
-                            head += chunk
-                        heads.append(head)
-                        client.sendall(answer)
-        thread = threading.Thread(target=serve, daemon=True)
-        thread.start()
-        try:
-            yield f"127.0.0.1:{listener.getsockname()[1]}", heads
-        finally:
-            listener.close()
-            thread.join(WAIT_S)
+
+    def serve(client):
+        with client, contextlib.suppress(OSError):
+            head = b""
+            while b"\r\n\r\n" not in head and (chunk := client.recv(4096)):
+                head += chunk
+            heads.append(head)
+            client.sendall(answer)
+    with Listener(serve) as address:
+        yield address, heads
 
 
 @pytest.mark.parametrize("answer, text", [

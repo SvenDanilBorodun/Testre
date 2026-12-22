@@ -27,9 +27,40 @@ import threading
 HOSTS = ("huggingface.co", "*.xethub.hf.co", "*.eu-west.modal.direct", "*.up.railway.app")
 CHILD_S = 120.0
 
+
+class Listener:
+    """A listener on 127.0.0.1 whose connections ``serve(client)`` gets, each on a thread of its own. Its end waits for
+    the accepting thread: one that still sat in ``accept`` would take the next listener's connections, whose descriptor
+    has the closed one's number."""
+
+    def __init__(self, serve) -> None:
+        self._serve = serve
+        self._ending = threading.Event()
+
+    def __enter__(self) -> str:
+        self._socket = socket.create_server(("127.0.0.1", 0))
+        self._socket.settimeout(0.05)
+        self._thread = threading.Thread(target=self._accept, daemon=True)
+        self._thread.start()
+        return f"127.0.0.1:{self._socket.getsockname()[1]}"
+
+    def __exit__(self, *exc) -> None:
+        self._ending.set()
+        self._thread.join()
+        self._socket.close()
+
+    def _accept(self) -> None:
+        while not self._ending.is_set():
+            try:
+                client, _ = self._socket.accept()
+            except TimeoutError:
+                continue
+            client.settimeout(CHILD_S)
+            threading.Thread(target=self._serve, args=(client,), daemon=True).start()
+
 # In front of the child's own code: the store holds the school's authority, however truststore asks for it here.
 _STORE = """
-import json, ssl, sys
+import contextlib, json, ssl, sys
 from cryptography import x509
 from cryptography.x509.oid import NameOID
 import truststore._api as _api
@@ -42,7 +73,18 @@ def _store(context, chain, server_hostname=None):
     issuer = leaf.issuer.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
     if issuer != "Die Schule":
         raise ssl.SSLCertVerificationError("not in this store")
-_api._verify_peercerts_impl = _store
+@contextlib.contextmanager
+def _handshake_without_a_judgement(context):        # truststore's own on Windows and macOS; on Linux OpenSSL judges
+    from truststore._ssl_constants import _set_ssl_context_verify_mode as set_mode
+    before = context.check_hostname, context.verify_mode
+    context.check_hostname = False
+    set_mode(context, ssl.CERT_NONE)
+    try:
+        yield
+    finally:
+        context.check_hostname = before[0]
+        set_mode(context, before[1])
+_api._verify_peercerts_impl, _api._configure_context = _store, _handshake_without_a_judgement
 def say(**fields):
     print("@@" + json.dumps(fields), flush=True)
 """
@@ -94,24 +136,14 @@ class SchoolNetwork:
         self.requests: list[str] = []
 
     def __enter__(self) -> "SchoolNetwork":
-        self._listener = socket.create_server(("127.0.0.1", 0))
-        self.address = f"127.0.0.1:{self._listener.getsockname()[1]}"
-        threading.Thread(target=self._accept, daemon=True).start()
+        self._listener = Listener(self._serve)
+        self.address = self._listener.__enter__()
         return self
 
     def __exit__(self, *exc) -> None:
-        self._listener.close()
-
-    def _accept(self) -> None:
-        while True:
-            try:
-                client, _ = self._listener.accept()
-            except OSError:
-                return
-            threading.Thread(target=self._serve, args=(client,), daemon=True).start()
+        self._listener.__exit__()
 
     def _serve(self, client: socket.socket) -> None:
-        client.settimeout(CHILD_S)
         try:
             with client:
                 self.connected.append(self._head(client).split()[1])

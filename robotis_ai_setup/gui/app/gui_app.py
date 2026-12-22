@@ -1211,7 +1211,7 @@ class EduBoticsApp:
 
         self.btn_open_browser = ttk.Button(
             btn_frame, text="Web-Oberfläche öffnen",
-            command=self._open_webview,
+            command=self._open_webview_by_hand,
             state=tk.DISABLED,
         )
         self.btn_open_browser.pack(side=tk.LEFT, padx=5)
@@ -4579,6 +4579,12 @@ class EduBoticsApp:
                 if not health_checker.wait_for_web_ui(
                     callback=lambda e, t: self._set_status(f"Warte auf Web-Oberfläche... {e}s/{t}s")
                 ):
+                    if health_checker.foreign_web_ui():
+                        # Docker reports nothing when the port is held on the Windows side. The
+                        # containers stay up, as after every later failure (`_on_close` asks Docker).
+                        self._log("[FEHLER] " + docker_manager.port_taken_de(PORT_WEB_UI))
+                        self._set_status("Start fehlgeschlagen")
+                        return
                     self._log("[WARNUNG] Web-Oberfläche antwortet noch nicht. Container starten möglicherweise noch.")
                     self._log("Du kannst die Web-Oberfläche manuell über die Schaltfläche öffnen.")
                 else:
@@ -4854,6 +4860,19 @@ class EduBoticsApp:
             self.camera_bridge = None
 
     # ── Stop Environment ─────────────────────────────────────────────
+
+    def _open_webview_by_hand(self):
+        """„Web-Oberfläche öffnen": a web server started after EduBotics can hold the port by now, and its
+        page is not opened. The question can take seconds, so it is not asked on the Tk thread."""
+        def _refuse():
+            reason = docker_manager.port_taken_de(PORT_WEB_UI, "Web-Oberfläche öffnen")
+            self._log(f"[FEHLER] {reason}")
+            messagebox.showwarning("Web-Oberfläche", reason)
+
+        def _ask():
+            self.root.after(0, _refuse if health_checker.foreign_web_ui() else self._open_webview)
+
+        threading.Thread(target=_ask, daemon=True).start()
 
     def _open_webview(self):
         """Open the web UI in an embedded WebView2 window.

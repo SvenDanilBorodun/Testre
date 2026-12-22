@@ -251,7 +251,7 @@ class StartFixesTheProfileForTheSession(unittest.TestCase):
             _hardware_ready=lambda *a: True,
             btn_start=types.SimpleNamespace(config=lambda **kw: None),
             btn_stop=types.SimpleNamespace(config=lambda **kw: None),
-            btn_factory_reset=types.SimpleNamespace(config=lambda **kw: None), _stack_left_up=False,
+            btn_factory_reset=types.SimpleNamespace(config=lambda **kw: None), _stack_left_up=False, _rs_cloud_only=False,
             btn_open_browser=types.SimpleNamespace(config=lambda **kw: None),
             _update_robot_type_combo_state=lambda: None,
             root=types.SimpleNamespace(after=lambda _d, fn=None, *a: None),

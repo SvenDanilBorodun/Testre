@@ -1455,8 +1455,9 @@ def ensure_environment_stopped(log=None) -> bool:
     present = [name for name, s in status.items() if s not in ("not found", "error")]
     if all(s == "not found" for s in status.values()):
         return False
-    if log and present:
-        log(f"Vorherige Container gefunden ({', '.join(present)}) — werden gestoppt...")
+    if log:
+        log(f"Vorherige Container gefunden ({', '.join(present)}) — werden gestoppt..." if present else
+            "Container-Status konnte nicht ermittelt werden — Container werden vorsorglich gestoppt...")
     if not stop_containers(gpu=False):
         raise StackStillUpError("compose down failed")
     return True
@@ -1916,7 +1917,8 @@ def read_tower_fall(timeout: int = TOWER_STATE_EXEC_TIMEOUT_S) -> str:
 def get_container_status() -> dict[str, str]:
     """Get status of all project containers.
 
-    Returns dict of container_name -> status (e.g. "running", "exited", "not found").
+    Returns dict of container_name -> status (e.g. "running", "exited", "not found",
+    or "error" when Docker gave no answer about it).
     """
     status = {}
     for name in PROJECT_CONTAINERS:
@@ -1926,8 +1928,11 @@ def get_container_status() -> dict[str, str]:
                 capture_output=True, text=True, timeout=10,
                 **_SUBPROCESS_KWARGS,
             )
-            status[name] = result.stdout.strip() if result.returncode == 0 else "not found"
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+            if result.returncode == 0:
+                status[name] = result.stdout.strip()
+            else:           # a daemon that refuses the connection fails too, and says nothing about the container
+                status[name] = "not found" if "no such object" in (result.stderr or "").lower() else "error"
+        except (OSError, subprocess.TimeoutExpired):
             status[name] = "error"
     return status
 

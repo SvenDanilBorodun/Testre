@@ -1191,11 +1191,15 @@ class TestContainerStatus(_LifecycleBase):
     def test_get_container_status(self):
         def run(argv, *a, **kw):
             name = argv[-1]
-            return _Proc(0, stdout="running") if name == "physical_ai_manager" else _Proc(1)
+            if name == "physical_ai_manager":
+                return _Proc(0, stdout="running")
+            return _Proc(1, stderr=f"Error: No such object: {name}" if name == "open_manipulator" else
+                         "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.")
         with patch.object(dm.subprocess, "run", side_effect=run):
             st = dm.get_container_status()
         self.assertEqual(st["physical_ai_manager"], "running")
         self.assertEqual(st["open_manipulator"], "not found")
+        self.assertEqual(st["physical_ai_server"], "error")     # no answer is not „nothing there"
 
     def test_manager_and_robot_tier_running(self):
         with patch.object(dm, "get_container_status",

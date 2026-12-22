@@ -868,7 +868,8 @@ def images_exist() -> dict:
 
 
 def get_container_status() -> dict:
-    """Status of all project containers → {name: "running"|"exited"|"not found"}."""
+    """Status of all project containers → {name: "running"|"exited"|"not found"},
+    or "error" when Docker gave no answer about it."""
     status = {}
     for name in _ALL_SERVICES:
         try:
@@ -876,8 +877,11 @@ def get_container_status() -> dict:
                 _docker("inspect", "-f", "{{.State.Status}}", name),
                 capture_output=True, text=True, timeout=10, env=_scrubbed_env(),
             )
-            status[name] = result.stdout.strip() if result.returncode == 0 else "not found"
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+            if result.returncode == 0:
+                status[name] = result.stdout.strip()
+            else:           # a daemon that refuses the connection fails too, and says nothing about the container
+                status[name] = "not found" if "no such object" in (result.stderr or "").lower() else "error"
+        except (OSError, subprocess.TimeoutExpired):
             status[name] = "error"
     return status
 

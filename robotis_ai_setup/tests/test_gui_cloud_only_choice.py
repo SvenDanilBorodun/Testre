@@ -92,7 +92,7 @@ class _Window:
         self.foreign = False                    # another program's page on port 80: the start fails
         self.docker, self.log, self.status, self.urls, self.asked, self.closed = _Docker(), [], [], [], [], False
         self.buttons, self.checkbox = {"start": "normal", "stop": "disabled", "reset": "normal"}, "normal"
-        self.tower_box, self.scans = "normal", 0
+        self.tower_box, self.scans, self.disk_works = "normal", 0, True
 
         def button(name):
             return types.SimpleNamespace(
@@ -135,7 +135,7 @@ class _Window:
             "IMAGE_TAG": "9.9.9", "IMAGE_OPEN_MANIPULATOR": "arm", "ARM_FAMILY_MISMATCH_DE": "Falscher Robotertyp",
             "docker_manager": self.docker, "tower_stop_dialog": tower_stop_dialog,
             "config_generator": types.SimpleNamespace(
-                generate_env_file=lambda *a, **k: "", generate_cloud_only_env=lambda *a, **k: ""),
+                generate_env_file=self._written, generate_cloud_only_env=lambda *a, **k: ""),
             "wsl_bridge": types.SimpleNamespace(list_serial_devices=lambda: ["/dev/f"]),
             "device_manager": types.SimpleNamespace(scan_and_identify_arms=self._scanned),
             "webview_window": types.SimpleNamespace(
@@ -158,6 +158,11 @@ class _Window:
 
     def _tower_box_state(self, flags):
         self.tower_box = "disabled" if flags == ["disabled"] else "normal"
+
+    def _written(self, *_a, **_k):
+        if not self.disk_works:
+            raise OSError("disk full")
+        return ""
 
     def _scanned(self, *_a, **_k):
         self.scans += 1
@@ -393,6 +398,46 @@ class AStopThatFailsIsNeverReportedAsDone(unittest.TestCase):
                 window.press("Arme scannen")
                 self.assertEqual((window.scans, window.docker.up, window.buttons["stop"]), (1, set(), "disabled"))
 
+    def test_a_stop_that_finished_behind_its_time_thaws_at_the_next_scan(self):
+        """`down` ran out of its time and compose finished after it: nothing is up, and Docker says so."""
+        window = _Window().start()
+
+        def late(gpu=False):
+            window.docker.up.clear()
+            return False
+        works, window.docker.stop_containers = window.docker.stop_containers, late
+        window.press("Arme scannen")
+        self.assertEqual((window.buttons["stop"], window.buttons["reset"], window.scans), ("normal", "disabled", 0))
+        window.docker.stop_containers = works
+        window.press("Arme scannen")
+        self.assertEqual((window.buttons["stop"], window.buttons["reset"], window.buttons["type"], window.tower_box,
+                          window.checkbox, window.scans), ("disabled", "normal", "readonly", "normal", "normal", 1))
+        asked = len(window.asked)
+        window.press("Arme scannen")
+        self.assertEqual(len(window.asked), asked)
+
+    def test_a_cloud_only_session_that_cannot_be_stopped_never_speaks_of_an_arm(self):
+        window = _Window(ticked=True).start()
+        window.docker.stop_works = False
+        window.press("Stoppen")
+        window.start()                      # refused: it could not stop what is up
+        self.assertEqual(window.status[-1], "Start fehlgeschlagen")
+        window.press("Stoppen")
+        self.assertIn(tower_stop_dialog.STOP_FAILED_DE, window.log[-1])
+        self.assertNotIn(tower_stop_dialog.ARM_STILL_ON_DE, "\n".join(window.log))
+
+    def test_only_docker_says_that_a_container_is_not_there(self):
+        for stderr, status in (("Error: No such object: open_manipulator", "not found"),
+                               ("error: no such object: open_manipulator", "not found"),       # 29.10.1
+                               ("Cannot connect to the Docker daemon at unix:///x.", "error"), ("", "error")):
+            answer = types.SimpleNamespace(returncode=1, stdout="", stderr=stderr)
+            with self.subTest(stderr), mock.patch.object(docker_manager.subprocess, "run", lambda *a, **k: answer):
+                self.assertEqual(set(docker_manager.get_container_status().values()), {status})
+        log = []
+        with mock.patch.object(docker_manager.subprocess, "run", lambda *a, **k: answer):
+            self.assertRaises(docker_manager.StackStillUpError, docker_manager.ensure_environment_stopped, log.append)
+        self.assertIn("vorsorglich gestoppt", log[0])
+
     def test_the_teardown_of_launch_and_scan_cannot_fail_unnoticed(self):
         status = dict.fromkeys(docker_manager.PROJECT_CONTAINERS, "not found")
         with mock.patch.object(docker_manager, "get_container_status", lambda: status), \
@@ -454,13 +499,15 @@ class WhatIsKnownToBeUpNeedsNoProbe(unittest.TestCase):
         self.assertEqual((window.asked, window.docker.up), ([tower_stop_dialog.SCAN_FALLS_DE], ROBOT))
 
     def test_a_second_start_that_fails_keeps_the_stop_live(self):
-        window = self._window()
-        window.docker.start_works = False
-        window.start()
-        self.assertEqual((window.status[-1], window.buttons["stop"], window.buttons["reset"]),
-                         ("Start fehlgeschlagen", "normal", "disabled"))
-        window.press("Stoppen")
-        self.assertEqual((window.docker.up, window.buttons["stop"]), (set(), "disabled"))
+        for fails in ("docker", "disk"):        # `up` was issued, or the start never got that far
+            with self.subTest(fails):
+                window = self._window()
+                window.docker.start_works, window.disk_works = fails != "docker", fails != "disk"
+                window.start()
+                self.assertEqual((window.owner.running, window.buttons["stop"], window.buttons["reset"]),
+                                 (False, "normal", "disabled"))
+                window.press("Stoppen")
+                self.assertEqual((window.docker.up, window.buttons["stop"]), (set(), "disabled"))
 
     def test_a_start_that_ran_out_of_time_counts_as_up_until_docker_says_otherwise(self):
         for answers in (False, True):

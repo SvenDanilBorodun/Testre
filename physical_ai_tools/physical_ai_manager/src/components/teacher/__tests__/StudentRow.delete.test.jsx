@@ -401,3 +401,11 @@ describe('the student row\'s training hours', () => {
       .toContain('Im Lehrer-Pool sind nicht genug freie Stunden.'));
   });
 });
+
+describe('StudentRow — the workgroup chip', () => {
+  it('says on hover that the name is the student’s workgroup', () => {
+    student = { ...BASE_STUDENT, workgroup_id: 'g1', workgroup_name: 'Team Blau' };
+    renderRow();
+    expect(screen.getByTitle('In Arbeitsgruppe')).toHaveTextContent('Team Blau');
+  });
+});

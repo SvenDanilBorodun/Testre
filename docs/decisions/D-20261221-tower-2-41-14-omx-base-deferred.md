@@ -5,6 +5,7 @@ status: accepted
 decided-by: owner
 title: Tower 2.41.14: the OMX's base for plate 13b is deferred until after the software round
 amends: D-20261214-tower-d13-location-v1-only
+amended-by: D-20261222-omx-kits-first
 ---
 
 # Tower 2.41.14: the OMX's base for plate 13b is deferred until after the software round

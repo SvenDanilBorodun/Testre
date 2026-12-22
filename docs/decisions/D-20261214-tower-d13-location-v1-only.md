@@ -5,7 +5,7 @@ status: accepted
 decided-by: owner
 title: Tower D13: the pin location is designed for the V1 arm only
 amends: D-20261214-tower-d8-e1-plate-both-arms
-amended-by: D-20261221-tower-2-41-14-omx-base-deferred
+amended-by: D-20261221-tower-2-41-14-omx-base-deferred, D-20261222-omx-kits-first
 ---
 
 # Tower D13: the pin location is designed for the V1 arm only

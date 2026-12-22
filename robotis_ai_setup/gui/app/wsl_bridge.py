@@ -191,7 +191,7 @@ def distro_registration(attempts: int = 1, delay_s: float = 5.0) -> str:
             )
             list_ran, rc = True, result.returncode
             text = (result.stdout or "") + (result.stderr or "")
-        except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        except (FileNotFoundError, subprocess.TimeoutExpired, OSError, RuntimeError):   # the last: no thread left to read the answer
             list_ran, rc, text = False, -1, ""
         readable, names = _lxss_distro_names()
         answer = resolve_distro_registration(list_ran, rc, text, readable, names)
@@ -240,7 +240,7 @@ def probe_distro_start(timeout: int = 30) -> tuple[bool, str]:
         text = _decode_wsl_bytes(result.stdout) + _decode_wsl_bytes(result.stderr)
     except subprocess.TimeoutExpired as exc:
         text = _decode_wsl_bytes(exc.stdout) + _decode_wsl_bytes(exc.stderr)
-    except (FileNotFoundError, OSError):
+    except (FileNotFoundError, OSError, RuntimeError):
         return False, ""
     started = any(line.strip() == DISTRO_STARTED_SENTINEL for line in text.splitlines())
     return started, text

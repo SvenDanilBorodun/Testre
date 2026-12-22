@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import toast from 'react-hot-toast';
-import { useDispatch, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
+import usePersonDispatch from '../../hooks/usePersonDispatch';
 import {
   changeStudentHours,
   deleteStudent as apiDeleteStudent,
@@ -173,7 +174,7 @@ function MoveInline({ student, classrooms, onSave, onCancel }) {
 }
 
 export default function StudentRow({ student, classrooms, onShowHistory, onShowProgress }) {
-  const dispatch = useDispatch();
+  const dispatch = usePersonDispatch();
   const token = useSelector((s) => s.auth.session?.access_token);
   const [busy, setBusy] = useState(false);
   const [showPwModal, setShowPwModal] = useState(false);

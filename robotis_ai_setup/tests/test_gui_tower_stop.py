@@ -517,6 +517,7 @@ class TheStopAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
                 config=lambda **kw: rec.calls.append((name, kw.get("state"))))
 
         owner = types.SimpleNamespace(
+            btn_start=button("btn_start"),
             btn_stop=button("btn_stop"),
             btn_open_browser=button("btn_open_browser"),
             root=types.SimpleNamespace(after=after),
@@ -529,7 +530,8 @@ class TheStopAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
             _stop_phone_server=note("phone_server"),
             _stop_rs_control_server=note("rs_control"),
             _update_start_button=lambda: None,
-            cloud_only=types.SimpleNamespace(get=lambda: cloud_only),
+            _rs_cloud_only=cloud_only,
+            _stack_left_up=False, _stack_busy=False,
             gpu_available=False,
             running=True,
             _rs_robot_type=robot_type,
@@ -542,8 +544,7 @@ class TheStopAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
         docker = types.SimpleNamespace(
             read_tower_fall=read,
             TOWER_FALL_UNKNOWN=docker_manager.TOWER_FALL_UNKNOWN,
-            stop_containers=note("containers"),
-            stop_cloud_only=note("containers"),
+            stop_containers=lambda **k: note("containers")() or True,
             stop_keepalive=note("keepalive"),
         )
         quietly = read_raises_once is not None
@@ -573,7 +574,8 @@ class TheStopAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
             self.assertLess(order.index(first), containers, order)
         for source in ("camera_bridge", "phone_server"):
             self.assertGreater(order.index(source), containers, order)
-        self.assertEqual(order[-1], "keepalive", order)
+        # The next start needs the distro awake; only closing the window lets it sleep.
+        self.assertNotIn("keepalive", order)
 
     def _assert_stopped_nothing(self, rec):
         for name in ("containers", "webview", "camera_bridge", "phone_server", "rs_control",
@@ -591,7 +593,7 @@ class TheStopAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
         rec = self._rig(sentinel="back", answer=False)
         self._assert_stopped_nothing(rec)
         buttons = [c for c in rec.calls if isinstance(c, tuple) and c[0].startswith("btn_")]
-        self.assertEqual(buttons, [("btn_stop", "disabled"), ("btn_open_browser", "disabled"),
+        self.assertEqual(buttons, [("btn_start", "disabled"), ("btn_stop", "disabled"), ("btn_open_browser", "disabled"),
                                    ("btn_stop", "normal"), ("btn_open_browser", "normal")])
         self.assertIn(("status", tower_stop_dialog.CHECKING_DE), rec.calls)
         statuses = [c for c in rec.calls if isinstance(c, tuple) and c[0] == "status"]
@@ -837,7 +839,8 @@ class _CloseScanRig:
             _scanning=scanning,
             _scan_confirm_open=False,
             _tower_check_running=False,
-            cloud_only=types.SimpleNamespace(get=lambda: cloud_only),
+            _rs_cloud_only=cloud_only,
+            _stack_left_up=False, _stack_busy=False,
             gpu_available=False,
             running=running,
             _rs_robot_type=robot_type,
@@ -848,8 +851,7 @@ class _CloseScanRig:
             TOWER_FALL_UNKNOWN=docker_manager.TOWER_FALL_UNKNOWN,
             TOWER_FALL_NONE=docker_manager.TOWER_FALL_NONE,
             any_container_running=probe,
-            stop_containers=note("containers"),
-            stop_cloud_only=note("containers"),
+            stop_containers=lambda **k: note("containers")() or True,
             stop_keepalive=note("keepalive"),
         )
         quietly = probe_raises_once is not None

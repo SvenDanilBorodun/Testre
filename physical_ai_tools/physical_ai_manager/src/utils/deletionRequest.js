@@ -11,9 +11,9 @@
 // shows it.
 
 // The cloud's 503 code when Hugging Face kept failing while the student's own
-// datasets were deleted (cloud_training_api/app/routes/teacher.py::
-// _erase_student_account): the account still exists, and the teacher may try
-// again later or go on without Hugging Face (owner OQ-RV2).
+// datasets or the organisation's models were deleted (cloud_training_api/app/
+// routes/teacher.py::_erase_student_account): the account still exists, and the
+// teacher may try again later or go on without Hugging Face (owner OQ-RV2).
 export const HUB_UNREACHABLE_CODE = 'hub_unreachable';
 
 export const DELETION_DE = Object.freeze({
@@ -72,8 +72,9 @@ export const DELETION_DE = Object.freeze({
   hubLater: 'Später erneut versuchen',
   hubWithout: 'Ohne Hugging Face fortfahren',
   hubWithoutNote:
-    'Dann wird das Konto gelöscht. Die übrigen Datensätze bleiben im Hugging-Face-Konto der '
-    + 'Schülerin bzw. des Schülers; die Liste danach nennt jeden.',
+    'Dann wird das Konto gelöscht. Was Hugging Face bis dahin nicht gelöscht hat, bleibt dort: '
+    + 'Datensätze im Hugging-Face-Konto der Schülerin bzw. des Schülers, Modelle in der '
+    + 'EduBotics-Organisation. Die Meldung danach sagt, was geblieben ist.',
 });
 
 const DATE_DE = new Intl.DateTimeFormat('de-DE', {

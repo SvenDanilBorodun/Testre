@@ -492,7 +492,7 @@ class TheCloseIsAuthoritativeAboutTheStack(unittest.TestCase):
 
     def test_the_flag_is_still_the_fast_path(self):
         # A running stack must not pay for a `docker ps` on every close.
-        self.assertIn('bool(self.running) or docker_manager.any_container_running()',
+        self.assertIn('bool(self.running or self._stack_left_up) or docker_manager.any_container_running()',
                       self.code)
 
     def test_the_process_local_resources_are_stopped_UNCONDITIONALLY(self):
@@ -535,15 +535,13 @@ class TheCloseIsAuthoritativeAboutTheStack(unittest.TestCase):
             'the window is destroyed before the decline can cancel it')
 
     def test_the_containers_are_only_stopped_when_one_is_actually_up(self):
-        # Stopping a stack that is not there is harmless but slow, and it would
-        # also fire stop_cloud_only on a machine that never started anything.
+        # Stopping a stack that is not there is harmless but slow.
         self.assertIn('docker_manager.stop_containers(gpu=self.gpu_available)',
                       self.code)
-        self.assertIn('docker_manager.stop_cloud_only()', self.code)
         self.assertIn('if stack_up:', self.code)
 
     def test_the_keepalive_always_stops(self):
-        # WSL2's ~60 s vmIdleTimeout is only held off while this runs; leaking
+        # WSL puts an idle distro to sleep unless this runs; leaking
         # it past the GUI keeps a process alive for nothing.
         self.assertIn('docker_manager.stop_keepalive()', self.code)
 
@@ -553,8 +551,8 @@ class StoppingTheEnvironmentAlsoClosesTheBrowserWindow(unittest.TestCase):
 
     „Umgebung stoppen" then „Umgebung starten" is how the product is operated,
     and `_do_start` ends in `_open_webview()`. `_stop_environment` tore down the
-    camera bridge, the phone server, the `:8769` bridge, the containers and the
-    keepalive — and left the WEBVIEW CHILD alive. So the next start hit
+    camera bridge, the phone server, the `:8769` bridge and the containers
+    — and left the WEBVIEW CHILD alive. So the next start hit
     `open_student_window`'s live-child short-circuit, which DISCARDS the freshly
     minted `?fresh=<nonce>` URL and returns True: the GUI logged that a window
     had been opened while the next student was looking at the previous one's
@@ -587,9 +585,11 @@ class StoppingTheEnvironmentAlsoClosesTheBrowserWindow(unittest.TestCase):
 
     def test_it_still_stops_everything_it_did_before(self):
         for call in ('self._stop_camera_bridge()', 'self._stop_phone_server()',
-                     'self._stop_rs_control_server()',
-                     'docker_manager.stop_keepalive()'):
+                     'self._stop_rs_control_server()'):
             self.assertIn(call, self.code)
+
+    def test_it_leaves_the_distro_awake_for_the_next_start(self):
+        self.assertNotIn('stop_keepalive', self.code)
 
     def test_the_close_happens_BEFORE_the_containers_go_down(self):
         """Ordering, so the graceful close still has a live rosbridge.
@@ -601,10 +601,7 @@ class StoppingTheEnvironmentAlsoClosesTheBrowserWindow(unittest.TestCase):
         exists to deliver.
         """
         close = self.code.index('webview_window.destroy_all()')
-        stop = min(
-            self.code.index('docker_manager.stop_containers'),
-            self.code.index('docker_manager.stop_cloud_only'),
-        )
+        stop = self.code.index('docker_manager.stop_containers')
         self.assertLess(close, stop)
 
     def test_every_path_that_ends_a_session_closes_the_child(self):
@@ -682,7 +679,7 @@ class TheRecordingSourcesOutliveTheContainers(unittest.TestCase):
 
     Executed, not grepped: the shipped methods run against recording doubles."""
 
-    def _owner(self, rec, *, cloud_only=False, running=True):
+    def _owner(self, rec, *, running=True):
         def note(name):
             return lambda *a, **k: rec.append(name)
 
@@ -699,9 +696,9 @@ class TheRecordingSourcesOutliveTheContainers(unittest.TestCase):
             _stop_phone_server=note('phone_server'),
             _stop_rs_control_server=note('rs_control'),
             _update_start_button=lambda: None,
-            cloud_only=types.SimpleNamespace(get=lambda: cloud_only),
             gpu_available=False,
             running=running,
+            _stack_left_up=False, _stack_busy=False,
         )
 
     def _ns(self, rec):
@@ -720,8 +717,7 @@ class TheRecordingSourcesOutliveTheContainers(unittest.TestCase):
             'tk': types.SimpleNamespace(DISABLED='disabled', NORMAL='normal'),
             'webview_window': types.SimpleNamespace(destroy_all=note('webview')),
             'docker_manager': types.SimpleNamespace(
-                stop_containers=note('containers'),
-                stop_cloud_only=note('containers'),
+                stop_containers=lambda **k: note('containers')() or True,
                 stop_keepalive=note('keepalive'),
                 any_container_running=lambda: True),
             'messagebox': types.SimpleNamespace(askyesno=lambda *a, **k: True),
@@ -754,22 +750,18 @@ class TheRecordingSourcesOutliveTheContainers(unittest.TestCase):
         self.assertEqual(order.count('phone_server'), 1, order)
 
     def test_stopping_the_environment(self):
-        for cloud_only in (False, True):
-            with self.subTest(cloud_only=cloud_only):
-                rec = []
-                method = self._load('_stop_environment', self._ns(rec))
-                method(self._owner(rec, cloud_only=cloud_only))
-                self._check(rec)
-                self.assertEqual(rec[-1], 'keepalive', rec)
+        rec = []
+        method = self._load('_stop_environment', self._ns(rec))
+        method(self._owner(rec))
+        self._check(rec)
+        self.assertNotIn('keepalive', rec)      # the next start needs the distro awake
 
     def test_closing_the_gui(self):
-        for cloud_only in (False, True):
-            with self.subTest(cloud_only=cloud_only):
-                rec = []
-                method = self._load('_on_close', self._ns(rec))
-                method(self._owner(rec, cloud_only=cloud_only))
-                self._check(rec)
-                self.assertEqual(rec[-1], 'root.destroy', rec)
+        rec = []
+        method = self._load('_on_close', self._ns(rec))
+        method(self._owner(rec))
+        self._check(rec)
+        self.assertEqual(rec[-1], 'root.destroy', rec)
 
     def test_closing_the_gui_with_no_stack_still_stops_the_bridge(self):
         rec = []
@@ -1009,13 +1001,19 @@ class TheStackProbeIsBoundedAndFailsClosed(unittest.TestCase):
     def test_that_call_is_bounded(self):
         self.assertIn('timeout=10', self.code)
 
-    def test_every_failure_path_returns_False(self):
-        """A broken probe must not turn closing the GUI into an unclosable modal."""
+    def test_every_failure_path_returns_what_the_caller_knows_and_False_by_default(self):
+        """A broken probe must not turn closing the GUI into an unclosable modal; after a start
+        that was issued it must not say that nothing runs either."""
         returns = [ast.unparse(n.value) for n in ast.walk(self.fn)
                    if isinstance(n, ast.Return) and n.value is not None]
-        self.assertIn('False', returns)
-        for exc in ('FileNotFoundError', 'TimeoutExpired', 'OSError'):
+        self.assertEqual(sorted(returns), ['bool(names & set(PROJECT_CONTAINERS))', 'unanswered', 'unanswered'])
+        self.assertEqual([ast.unparse(d) for d in self.fn.args.defaults], ['False'])
+        for exc in ('TimeoutExpired', 'OSError'):       # a missing wsl.exe is an OSError
             self.assertIn(exc, self.code)
+        gui = ast.parse(_GUI_APP_SRC.read_text(encoding='utf-8'))
+        told = [fn.name for fn in ast.walk(gui) if isinstance(fn, ast.FunctionDef)
+                and 'any_container_running(unanswered=' in ast.unparse(fn)]
+        self.assertEqual(told, ['_start_environment', '_do_start'])
 
     def test_it_re_checks_the_names_because_the_docker_filter_is_a_substring(self):
         self.assertIn('PROJECT_CONTAINERS', self.code)
@@ -1199,7 +1197,7 @@ class TheScanAsksFirstWhenThereIsASessionToLose(unittest.TestCase):
             _update_start_button=lambda: None,
             _show_arm_repair=lambda *a: None,
             running=False,
-            cloud_only=types.SimpleNamespace(get=lambda: False),
+            _rs_cloud_only=False, _stack_left_up=False, _stack_busy=False,
         )
         owner._confirm_arm_scan_closes_window = (
             lambda fall_warned=False, arm_up=False: confirm(owner, fall_warned, arm_up))

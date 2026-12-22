@@ -580,6 +580,7 @@ def test_spawn_child_closes_the_secret_pipe_itself():
     import gc
     import warnings
 
+    gc.collect()                                # what an earlier test of this process left behind is not the pipe
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
         child = spawn.spawn_child(spawn.python_argv("-c", "import sys; print(len(sys.stdin.read()))"),
@@ -587,7 +588,9 @@ def test_spawn_child_closes_the_secret_pipe_itself():
         gc.collect()
         out, _ = child.communicate(timeout=CHILD_TIMEOUT_S)
     assert child.stdin is None and out.split() == [b"7"]
-    assert [str(w.message) for w in caught if issubclass(w.category, ResourceWarning)] == []
+    # A pipe is „unclosed file“; a socket another test's thread lets go of meanwhile says otherwise.
+    unclosed = [str(w.message) for w in caught if issubclass(w.category, ResourceWarning)]
+    assert [text for text in unclosed if text.startswith("unclosed file")] == []
 
 
 @pytest.mark.depsfree

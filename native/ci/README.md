@@ -10,7 +10,7 @@ edit). The file is written ONCE and keeps its three jobs: later packages add tes
 | Job | Runs | What |
 |---|---|---|
 | `changes` | always | `git diff --name-only` against the merge base: `windows` (R13's two paths `native/**` and `physical_ai_tools/physical_ai_server/**`), `packaging` (`native/packaging/**`, `python_locks.sh`, the uv pins), `differential` (C4-04's reference re-check: the runtime, the shim, the rosbridge subset, `native/tests/differential/`, the fixtures `native/tests/fixtures/rclpy_reference/`, `test_differential.py`, `test_reference_drift.py`, `native/engine/edubotics_idl/`). An unknown base turns all three on; a dispatch too. |
-| `native-linux` | always | CPython `python.pin`'s version from actions/setup-python, a fresh venv with `requirements-engine.linux.lock` and `requirements-test.linux.lock` (`--require-hashes --only-binary :all: --no-deps`, pip `--isolated`, PyTorch's CPU index as an extra index), then `physical_ai_tools/physical_ai_server/test` (in parallel, the tower guard's runtime budget alone after it) and `native/tests`; last the cross-version fence (`native/tests/fence/`) in a venv of its own: `requirements-reference-lerobot051.linux.lock` on the runner image's CPython 3.12. |
+| `native-linux` | always, as two parts side by side, each on its own runner | Both parts: CPython `python.pin`'s version from actions/setup-python, a fresh venv with `requirements-engine.linux.lock` and `requirements-test.linux.lock` (`--require-hashes --only-binary :all: --no-deps`, pip `--isolated`, PyTorch's CPU index as an extra index). Part `server`: `physical_ai_tools/physical_ai_server/test` (in parallel, the tower guard's runtime budget alone after it). Part `native`: `native/tests`, then the cross-version fence (`native/tests/fence/`) in a venv of its own: `requirements-reference-lerobot051.linux.lock` on the runner image's CPython 3.12. |
 | `native-windows` | `windows == 'true'`, every dispatch, every `spike/c-**` push | `prepare_windows_leg.ps1` (the one administrator step), `native/packaging/stage_base.ps1` (python.pin's base, verified, with the engine and test sites, exactly as the product stages it), then the same two roots on THAT interpreter as a freshly created local standard user through `run_proof_as_standard_user.ps1`; the tower guard's budget runs report-only. |
 
 Both legs set `EDUBOTICS_REQUIRE_PUPIL=1` (a lost detector fails) and `EDUBOTICS_NATIVE_STACK=1`,
@@ -38,7 +38,7 @@ calls pytest with exactly the options `test_native_proof_workflow.py` pins: no `
 A pull request's own run (the Windows leg when it touches the two paths), a push of the package
 head to `spike/c-<package>-<yyyymmdd>-<n>` (both legs; never a pull request from it), or a
 `workflow_dispatch` (both legs, the reference re-check included). Each job uploads
-`native-proof-<changes|linux|windows>` (kept 7 days): `summary-<job>.json` (schema
+`native-proof-<changes|linux-server|linux-native|windows>` (kept 7 days): `summary-<job>.json` (schema
 `edubotics-native-proof-summary/1`: the job's seconds, the `changes` outputs, `stack` — the
 interpreter's implementation, version, build and compiler and the `pupil-apriltags` version, one
 probe on both legs — and per suite the tests, failures, errors, skips and seconds of its JUnit
@@ -114,3 +114,9 @@ emulated on the workstation with 4 CPUs: 7 min 35 s, of which the training 103 s
 0.5.1 80 s and the install most of the rest. On a runner (run 51042365273) the step took 3 min 20 s and the Linux leg
 44 min 26 s, 34 s below the line at which it is the owner's finding (R13); the server suite alone was 7.5 minutes slower
 than in the last run on `main`. The step is the leg's last one: a leg that runs into its 60 minutes is red without it.
+
+**The Linux leg runs in two parts since 2026-12-22**, because it came past that line: 50 min 49 s in run 51071734363
+(the server suite 28.3 minutes, `native/tests` 18.1, the fence 3.3), and between 36 and 45 in the day's other runs with
+the same tests. Nothing was dropped or thinned: each part installs the locks itself (under a minute) and runs its share
+of the same steps, and a part that fails does not stop the other. The proof's wait is then its longer part, the server
+suite's 19–28 minutes, at the cost of about one runner-minute.

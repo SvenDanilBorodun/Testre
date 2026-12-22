@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-22",
+ "reason": "The proof's Linux leg runs in two parts side by side (server suite; native tests and fence): it came past 45 of its 60 minutes.",
+ "changes": [
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

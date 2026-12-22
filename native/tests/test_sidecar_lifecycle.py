@@ -502,7 +502,7 @@ def test_the_tier_reads_one_well_formed_line(raw, expected):
 
 
 def _secret_rule(path: Path, name: str) -> str:
-    """``<name> = re.compile(...)`` of a module, read without importing it (``internal_http`` needs aiohttp)."""
+    """``<name> = re.compile(...)`` of a module, read without importing it."""
     (value,) = [node.value for node in ast.parse(path.read_text(encoding="utf-8")).body
                 if isinstance(node, ast.Assign) and [ast.unparse(t) for t in node.targets] == [name]]
     return ast.unparse(value)
@@ -510,10 +510,10 @@ def _secret_rule(path: Path, name: str) -> str:
 
 @pytest.mark.depsfree
 def test_the_tier_and_the_sidecar_hold_the_secret_to_one_rule():
-    """One rule: the tier's read and its internal HTTP server (``internal_http.SECRET_PATTERN``) and the sidecar
+    """One rule: the tier's read and its internal HTTP server (``internal_zone.SECRET_PATTERN``) and the sidecar
     child's own read (``http_server.INTERNAL_SECRET_RE``), each the same ``re.compile`` without flags."""
     rule = "re.compile('[A-Za-z0-9_-]{43,128}')"
-    assert _secret_rule(ENGINE / "edubotics_robot" / "internal_http.py", "SECRET_PATTERN") == rule
+    assert _secret_rule(ENGINE / "edubotics_proc" / "internal_zone.py", "SECRET_PATTERN") == rule
     assert _secret_rule(SERVER_PARENT / "physical_ai_server" / "daten" / "http_server.py",
                         "INTERNAL_SECRET_RE") == rule
     assert http_server.INTERNAL_SECRET_RE.pattern == "[A-Za-z0-9_-]{43,128}"
@@ -521,15 +521,16 @@ def test_the_tier_and_the_sidecar_hold_the_secret_to_one_rule():
 
 @pytest.mark.depsfree
 def test_the_secret_is_read_once_and_handed_to_the_sidecar():
-    """ONE read of the tier's stdin in the whole engine: ``__main__.main``'s ``internal_http.read_secret`` before the
-    boot, whose secret ``bootstrap.boot`` takes as a required keyword and hands to ``SidecarSupervisor`` - a second
-    read would find stdin consumed and start no sidecar."""
+    """ONE read of a process's stdin in the whole engine: the station's own (its one-time key, C4-07) and the tier's,
+    ``__main__.main``'s ``internal_http.read_secret`` before the boot, whose secret ``bootstrap.boot`` takes as a
+    required keyword and hands to ``SidecarSupervisor`` - a second read would find stdin consumed and start no
+    sidecar."""
     reads = []
     for path in sorted(ENGINE.rglob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Attribute) and ast.unparse(node) == "sys.stdin":
                 reads.append(path.relative_to(ENGINE).as_posix())
-    assert reads == ["edubotics_robot/__main__.py"]
+    assert reads == ["edubotics_robot/__main__.py", "edubotics_station/__main__.py"]
     main = [node for node in ast.walk(ast.parse((ENGINE / "edubotics_robot" / "__main__.py").read_text("utf-8")))
             if isinstance(node, ast.FunctionDef) and node.name == "main"][0]
     calls = {ast.unparse(node) for node in ast.walk(main) if isinstance(node, ast.Call)}
@@ -918,8 +919,10 @@ def test_the_child_watches_the_tier_it_was_given(monkeypatch):
     parent only once it ran would take the re-parented one for its tier, had the tier died in the meantime) and hands
     the rest to ``http_server.main``; on Windows it starts no watch (the Job ends the child there). On POSIX it
     restores Python's own SIGINT handler first: a SIGINT the tier ignored (a job a non-interactive shell put in the
-    background) is ignored in the child too, and the watch's interrupt would then do nothing."""
+    background) is ignored in the child too, and the watch's interrupt would then do nothing. Before all of it, the
+    certificate store of its calls to the Hub."""
     watched, served = [], []
+    monkeypatch.setattr(sidecar.net_trust, "trust_the_system_store", lambda: served.append("the store"))
     monkeypatch.setattr(sidecar, "_watch_parent", watched.append)
     monkeypatch.setattr(bootstrap, "install", lambda with_shim=True: None)
     monkeypatch.setattr(http_server, "main", lambda argv: served.append(argv) or 0)
@@ -929,7 +932,7 @@ def test_the_child_watches_the_tier_it_was_given(monkeypatch):
         handler = signal.getsignal(signal.SIGINT)
     finally:
         signal.signal(signal.SIGINT, inherited)
-    assert served == [list(sidecar.CHILD_ARGS)]
+    assert served == ["the store", list(sidecar.CHILD_ARGS)]
     if os.name == "posix":
         assert _wait(lambda: watched == [424242], EVENT_BOUND_S), watched
         assert handler is signal.default_int_handler

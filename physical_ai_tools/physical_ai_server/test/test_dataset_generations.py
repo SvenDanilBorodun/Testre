@@ -700,6 +700,8 @@ RENAMES_ONLY = {
     'test_a_kill_before_the_first_rename_keeps_the_old_copy_its_record_and_its_marker',
     'test_a_kill_between_the_renames_is_recovered_at_once', 'test_a_stage_never_takes_over_a_tmp_it_could_not_clear',
     'test_a_stalled_cleaner_never_spoils_the_recovery_of_a_killed_download', 'test_the_cleaners_lock_is_the_stage_lock'}
+# What an interpreter without the package skips: importorskip's text and `needs_lerobot`'s (CI's python-tests).
+NOT_INSTALLED = ('could not import', 'LeRobot only in the server image')
 
 
 def test_the_daten_suites_pass_with_every_dataset_in_generations(tmp_path):
@@ -720,7 +722,7 @@ def test_the_daten_suites_pass_with_every_dataset_in_generations(tmp_path):
     assert out.returncode == 0, out.stdout[-6000:]
     cases = ElementTree.parse(report).getroot().iter('testcase')
     skipped = {c.get('name') for c in cases for s in c.iter('skipped')
-               if not (s.get('message') or '').startswith('could not import')}
+               if not (s.get('message') or '').startswith(NOT_INSTALLED)}
     assert skipped == RENAMES_ONLY
     named = [p.name for p in runs.rglob('*.gen-*')]
     assert len([n for n in named if n.endswith('.gen-1')]) > 50, 'the run was not in generations'

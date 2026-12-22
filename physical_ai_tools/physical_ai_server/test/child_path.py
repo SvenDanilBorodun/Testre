@@ -18,5 +18,7 @@ child gets its path in its own code instead, which every interpreter runs alike.
 
 
 def with_path(code: str, *paths) -> str:
-    """``code`` behind one line that puts ``paths`` first on the child's ``sys.path``."""
-    return f'import sys; sys.path[:0] = {[str(p) for p in paths]!r}\n{code}'
+    """``code`` behind one line that puts ``paths`` first on the child's ``sys.path``.
+    A Python that ships a ``sitecustomize`` (Homebrew's) has loaded its own by then: forgotten,
+    so that a test's is found, never the real Hugging Face behind a fake hub that was not loaded."""
+    return f'import sys; sys.path[:0] = {[str(p) for p in paths]!r}; sys.modules.pop("sitecustomize", None)\n{code}'

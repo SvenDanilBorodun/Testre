@@ -918,10 +918,10 @@ STUB = textwrap.dedent('''
     if mode == 'heartbeat':
         for i in range(12):
             print('DL_PROGRESS::' + json.dumps({'stage': 'verify', 'done': (i + 1) * 1000}), flush=True)
-            time.sleep(0.05)
+            time.sleep(0.25)
         print('DL_RESULT::' + json.dumps({'ok': True, 'revision': 'r'}), flush=True)
     elif mode == 'silent':
-        time.sleep(0.6)
+        time.sleep(30)
         print('DL_RESULT::' + json.dumps({'ok': True, 'revision': 'r'}), flush=True)
     elif mode in ('bar_then_old_result', 'bar_then_worker_result'):
         # snapshot_download's bar on stderr (merged into the same pipe): '\\r' + text, no newline
@@ -975,9 +975,9 @@ def _stub_process(hub, monkeypatch, mode, target, stall_s=60.0, nice=True):
 
 def test_a_check_slower_than_the_stall_survives_on_its_heartbeats(hub, tmp_path, monkeypatch):
     target = hub.root / 'lena-schmidt/omx_f_a'
-    svc, proc = _stub_process(hub, monkeypatch, 'heartbeat', target, stall_s=0.25)
+    svc, proc = _stub_process(hub, monkeypatch, 'heartbeat', target, stall_s=2.0)      # a slow start is silence too
     assert proc.run(threading.Event()) == {'ok': True, 'revision': 'r'}
-    svc, proc = _stub_process(hub, monkeypatch, 'silent', target, stall_s=0.25)
+    svc, proc = _stub_process(hub, monkeypatch, 'silent', target, stall_s=2.0)
     assert proc.run(threading.Event()) == {'ok': False, 'code': 'stalled'}
 
 

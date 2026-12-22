@@ -22,8 +22,9 @@
 
 """Thin EduBotics shim over LeRobotDataset.
 
-EduBotics v2.5.0 (LeRobot v0.5.1) defaults vcodec='h264' + streaming_encoding=True
-so:
+Runs on LeRobot 0.5.1 (the robot images) and 0.6.1 (the native engine). New
+datasets get record_profiles' encoder settings, a resumed one its own, both with
+streaming_encoding=True, so:
   - Student PCs always record with software H.264 (the upstream default is
     libsvtav1, which is slow to decode on Windows 10 CPUs in the React preview).
   - No PNG-per-frame temp files written to disk during recording. Frames go
@@ -46,38 +47,41 @@ import os
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
 
-def _load_encoder_drop_watch():
-    """encoder_drop_watch (stdlib only): by package name in the image, by
-    path when a deps-free test loader gave the package no __path__."""
+def _sibling(name):
+    """A stdlib-only sibling module: by package name in the image, by path when
+    a deps-free test loader gave the package no __path__."""
     try:
-        return importlib.import_module(
-            'physical_ai_server.data_processing.encoder_drop_watch')
+        return importlib.import_module(f'physical_ai_server.data_processing.{name}')
     except ImportError:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            'encoder_drop_watch.py')
-        spec = importlib.util.spec_from_file_location('_edubotics_encoder_drop_watch', path)
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), f'{name}.py')
+        spec = importlib.util.spec_from_file_location(f'_edubotics_{name}', path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
 
+
+record_profiles = _sibling('record_profiles')
 
 # Round 5 (owner Q2): frame drops are detected through LeRobot's PUBLIC logged
 # warning („Encoder queue full for <key>, dropped N frame(s)“, logger
 # lerobot.datasets.video_utils), never through the encoder's private counter.
 # One handler for the process; the thin Dockerfile asserts the message text is
 # still in StreamingVideoEncoder.feed_frame (the tripwire for a LeRobot bump).
-_FRAME_DROP_WATCH = _load_encoder_drop_watch().install()
+_FRAME_DROP_WATCH = _sibling('encoder_drop_watch').install()
 
 
-# v0.5.1 vcodec allowed set: {'auto','h264','hevc','libsvtav1', plus HW encoders}.
-# 'h264' = software x264 (libx264 underneath) — fast CPU decode on student
-# Windows 10 PCs in the React video preview.
-EDUBOTICS_VCODEC = os.environ.get('EDUBOTICS_VCODEC', 'h264')
+# This robot's encoder for NEW datasets: a profile of record_profiles, or one of
+# LeRobot's video codecs ('hevc', 'libsvtav1', ...). 'h264' = software x264, a
+# fast CPU decode on student PCs in the React video preview.
+EDUBOTICS_VCODEC = os.environ.get('EDUBOTICS_VCODEC', record_profiles.DEFAULT_PROFILE)
 
 
-def _apply_edubotics_defaults(kwargs: dict) -> dict:
-    """Mutate kwargs in place to set EduBotics' recording defaults if absent."""
-    kwargs.setdefault('vcodec', EDUBOTICS_VCODEC)
+def _apply_edubotics_defaults(kwargs: dict, root=None) -> dict:
+    """Mutate kwargs in place to set EduBotics' recording defaults if absent: the
+    encoder of the dataset at ``root`` when one is resumed, else this robot's."""
+    if 'vcodec' not in kwargs and 'rgb_encoder' not in kwargs:
+        own = {} if root is None else record_profiles.dataset_encoder(root)
+        kwargs.update(own or record_profiles.new_encoder(EDUBOTICS_VCODEC))
     kwargs.setdefault('streaming_encoding', True)
     return kwargs
 
@@ -85,7 +89,8 @@ def _apply_edubotics_defaults(kwargs: dict) -> dict:
 # The PUBLIC write settings a dataset is made, opened or resumed with. reopen()
 # resumes with exactly these, so a checkpoint never changes the session's codec
 # or encoder (LeRobot's own resume() defaults to libsvtav1 without streaming).
-_WRITE_SETTINGS = ('vcodec', 'streaming_encoding', 'encoder_queue_maxsize', 'encoder_threads',
+# The encoder is rgb_encoder on LeRobot >= 0.6, vcodec on 0.5.1.
+_WRITE_SETTINGS = ('vcodec', 'rgb_encoder', 'streaming_encoding', 'encoder_queue_maxsize', 'encoder_threads',
                    'batch_encoding_size')
 
 
@@ -102,8 +107,7 @@ class LeRobotDatasetWrapper(LeRobotDataset):
     """
 
     def __init__(self, *args, **kwargs):
-        _apply_edubotics_defaults(kwargs)
-        self._edubotics_write = _write_settings(kwargs)
+        # Opens for reading only; create() and resume() write.
         super().__init__(*args, **kwargs)
         self._robot_type = 'default'
 
@@ -116,9 +120,11 @@ class LeRobotDatasetWrapper(LeRobotDataset):
 
     @classmethod
     def resume(cls, repo_id, root=None, **kwargs):
-        """LeRobot's public resume() with the recording defaults (it builds the
-        object without __init__, so the wrapper's own attributes are set here)."""
-        _apply_edubotics_defaults(kwargs)
+        """LeRobot's public resume() in the dataset's own encoder settings
+        (record_profiles.ResumeCodecRefused before LeRobot opens it when this
+        recorder cannot write them). It builds the object without __init__, so
+        the wrapper's own attributes are set here."""
+        _apply_edubotics_defaults(kwargs, root)
         obj = super().resume(repo_id, root=root, **kwargs)
         obj._edubotics_write = _write_settings(kwargs)
         obj._robot_type = 'default'
@@ -135,13 +141,17 @@ class LeRobotDatasetWrapper(LeRobotDataset):
     # ---------- EduBotics shim methods (data_manager.py call sites) ----------
 
     def set_robot_type(self, robot_type: str) -> None:
-        """Set the robot_type field. With v0.5.1 we'd prefer to pass robot_type
+        """Set the robot_type field. We'd prefer to pass robot_type
         at .create() time, but the current data_manager flow sets it post-create
         after the joint list is resolved — keep this method as a back-compat
         alias that also patches meta.info."""
         self._robot_type = robot_type
         if hasattr(self, 'meta') and self.meta is not None and getattr(self.meta, 'info', None) is not None:
-            self.meta.info['robot_type'] = robot_type
+            info = self.meta.info
+            if isinstance(info, dict):          # LeRobot 0.5.1
+                info['robot_type'] = robot_type
+            else:
+                info.robot_type = robot_type
 
     def get_episode_index(self):
         """Return the current episode index from the writer's episode buffer."""

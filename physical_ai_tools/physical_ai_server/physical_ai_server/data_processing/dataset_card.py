@@ -40,6 +40,11 @@ def card_tags(tags: Optional[Iterable]) -> list:
 def build_dataset_card(repo_id: str, info: dict, tags: Optional[Iterable], public: bool) -> str:
     """The README.md text for ``repo_id`` (``info`` = the dataset's meta/info.json)."""
     from lerobot.datasets.utils import create_lerobot_dataset_card
+    try:                                    # LeRobot >= 0.6 takes its DatasetInfo
+        from lerobot.datasets.utils import DatasetInfo
+        info = DatasetInfo.from_dict(info)
+    except ImportError:                     # LeRobot 0.5.1 takes the dict
+        pass
 
     kwargs = {'license': PUBLIC_LICENSE} if public else {}
     card = create_lerobot_dataset_card(

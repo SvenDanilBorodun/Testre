@@ -3,7 +3,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 #
-# The native app's engine site directory (spec C, C4-01): LeRobot 0.5.1's recorder, Daten and
+# The native app's engine site directory (spec C, C4-01): LeRobot 0.6.1's recorder, Daten and
 # cloud-client closure on CPython 3.13, and nothing else. .github/scripts/python_locks.sh writes
 # two hash locks from this file:
 #
@@ -22,16 +22,25 @@
 # the installed set misses exactly these names and that the recorder closure imports none of
 # them.
 
-# Rule §5's version, without extras (the recorder, Daten and the cloud client need none).
-lerobot==0.5.1
+# Rule §5's one exception: the recorder and Daten run on a newer LeRobot than the trainer, while the
+# cross-version fence proves that the trainer trains what they write (native/tests/fence/, spec C,
+# C5-00). `[dataset]` is not optional: datasets, pandas, pyarrow, av and jsonlines are in that extra,
+# and without them `import lerobot.datasets.lerobot_dataset` raises.
+lerobot[dataset]==0.6.1
+# LeRobot 0.5.1 brought these three in by itself; 0.6.1 does not, and our code imports them: LeRobot's
+# resume check (sanity_check_dataset_robot_compatibility), the recorder's CPU and RAM checkers, and the
+# arm link's serial port (native/armlink).
+deepdiff==8.6.2
+psutil==7.2.2
+pyserial==3.5
 # Rule §5's PyTorch surface; the CPU build on both platforms (a student PC has no GPU).
 torch==2.7.0
 torchvision==0.22.0
-# LeRobot 0.5.1 requires numpy>=2.0,<2.3: the newest inside that range. numpy 2.x needs no
+# LeRobot 0.6.1 requires numpy>=2.0,<2.3: the newest inside that range. numpy 2.x needs no
 # 1.26.4 floor here — that floor exists only for the WSL images' cv_bridge, which the native
 # stack does not have (it decodes with OpenCV, spec C, C4-05).
 numpy==2.2.6
-# The engine's only OpenCV (LeRobot 0.5.1 requires opencv-python-headless<4.14). Headless is
+# The engine's only OpenCV (LeRobot 0.6.1 requires opencv-python-headless<4.14). Headless is
 # built without Media Foundation: the capture process has its own site directory with the full
 # wheel (requirements-capture.in).
 opencv-python-headless==4.13.0.92
@@ -48,14 +57,8 @@ cryptography==49.0.0
 # build the product ships.
 pupil-apriltags==1.0.4.post11
 
-# Left out of the resolution (`--excludes`): LeRobot 0.5.1 requires each, and nothing on the
+# Left out of the resolution (`--excludes`): LeRobot 0.6.1 requires each, and nothing on the
 # recorder, Daten or cloud-client import path imports it (spec B's S7 run on Windows, record
-# S7-github-20261211-4, and test_stack_lock.py on both legs).
-#! exclude rerun-sdk: LeRobot's visualiser, never imported by the recorder; about 60 MB of native code.
-#! exclude wandb: experiment tracking for training, which runs in the cloud; it pulls sentry-sdk, gitpython and protobuf.
+# S7-github-20261222-11, and test_stack_lock.py on both legs).
 #! exclude cmake: a build tool LeRobot declares; nothing at run time imports it.
-#! exclude imageio-ffmpeg: imageio's bundled ffmpeg executable; the recorder encodes through PyAV.
-#! exclude pynput: keyboard control of LeRobot's own record script; the app records through its own engine.
-#! exclude evdev: pynput's Linux build dependency, an sdist that --only-binary :all: refuses.
-#! exclude python-xlib: pynput's other Linux dependency.
-#! exclude torchcodec: Rule §5 (no torchcodec on any robot stack; LeRobot's default decoder is PyAV). LeRobot requires it on Linux x86-64 only, so only the Linux lock would carry it.
+#! exclude torchcodec: Rule §5 (no torchcodec on any robot stack; LeRobot's default decoder is PyAV). The `dataset` extra requires it on every platform.

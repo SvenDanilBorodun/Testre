@@ -663,7 +663,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         mounted; absent it, this skips silently (a rig without the coding
         suite). Never raises out of __init__ (its caller also guards)."""
         self._code_rpc = None
-        socket_dir = '/run/edubotics/code'
+        socket_dir = str(dataset_paths.platform_compat.runtime_dir('code', '/run/edubotics/code'))
         if not os.path.isdir(socket_dir):
             self.get_logger().info(
                 f'code RPC socket dir {socket_dir} absent — text programs disabled')
@@ -3693,8 +3693,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             # that broke „Modellpfad auswählen" twice on this branch.
             if mode == 'upload':
                 try:
-                    local_dir = str(dataset_paths.confine_any(
-                        local_dir, dataset_paths.browsable_roots()))
+                    local_dir = str(dataset_paths.live_dir(dataset_paths.confine_any(
+                        local_dir, dataset_paths.browsable_roots())))
                 except dataset_paths.DatasetPathError as e:
                     self.get_logger().error(f'Refused HF local_dir: {e}')
                     response.success = False

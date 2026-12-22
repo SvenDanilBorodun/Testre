@@ -48,9 +48,33 @@ and must stay importable for compileall and the deps-free unit tests.
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import os
 from pathlib import Path
+import re
+import sys
 from typing import Optional, Union
+
+
+def _platform_compat():
+    """``utils/platform_compat``: by package name in the image, by file path for the
+    deps-free loaders (the loaders' usual pair, cached by key)."""
+    try:
+        return importlib.import_module('physical_ai_server.utils.platform_compat')
+    except ImportError:
+        key = '_edubotics_platform_compat'
+        module = sys.modules.get(key)
+        if module is None:
+            path = Path(__file__).resolve().parent.parent / 'utils' / 'platform_compat.py'
+            spec = importlib.util.spec_from_file_location(key, str(path))
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[key] = module
+            spec.loader.exec_module(module)
+        return module
+
+
+platform_compat = _platform_compat()
 
 # Where recorded datasets live: <root>/<hf-user>/<dataset-name>.
 # Single source of truth — PhysicalAIServer.DEFAULT_SAVE_ROOT_PATH is derived
@@ -93,6 +117,8 @@ OUTSIDE_ROOT_DE = (
     'Sicherheitsgründen abgelehnt.'
 )
 EMPTY_PATH_DE = 'Es wurde kein Pfad angegeben.'
+RESERVED_NAME_DE = 'Ein Name darf nicht auf „.gen-“ und eine Zahl enden. Wähle einen anderen Namen.'
+PATH_TOO_LONG_DE = 'Dieser Name ist für Windows zu lang. Wähle einen kürzeren Namen.'
 
 
 # Windows opens these names as DEVICES in every directory (``C:\\data\\NUL`` is the null device,
@@ -130,7 +156,7 @@ class DatasetPathError(Exception):
 
 def dataset_root() -> Path:
     """The one directory client-supplied dataset paths may live under."""
-    return Path.home() / DATASET_ROOT_RELATIVE
+    return platform_compat.data_root() or Path.home() / DATASET_ROOT_RELATIVE
 
 
 def model_root() -> Path:
@@ -146,7 +172,8 @@ def model_root() -> Path:
     subprocess and the deps-free unit tests import it without lerobot. That is
     also why it can no longer fail: there is nothing left to resolve.
     """
-    return Path.home() / MODEL_ROOT_RELATIVE
+    root = platform_compat.data_root()
+    return Path.home() / MODEL_ROOT_RELATIVE if root is None else root.parent / 'models'
 
 
 def browsable_roots():
@@ -317,3 +344,138 @@ def safe_child(
     if os.sep in name or (os.altsep and os.altsep in name):
         raise DatasetPathError(OUTSIDE_ROOT_DE)
     return confine(Path(root) / name, root, allow_root=allow_root)
+
+
+# ── where a dataset's files are (spec C, C5-05) ───────────────────────────────
+#
+# ``<root>/<ns>/<name>`` is a dataset's LOGICAL path: its id, the key of its lease
+# and the stem of its sibling files. On POSIX it is also the folder that holds the
+# files. On Windows (``platform_compat.DATASET_GENERATIONS``) no folder is ever
+# renamed: the files are in the generation folder ``<name>.gen-<n>``, an edit or a
+# download builds the next one, and the pointer file ``<name>.current`` (the number)
+# is replaced in one step. A folder that is not a dataset yet, or no longer, has a
+# mark beside it (``.<name>.gen-<n>.unfinished``). So the dataset is the generation
+# the pointer names or, when the pointer is missing or damaged, the newest one
+# without a mark: neither file alone can hide a recording. A dataset the recorder
+# makes has no pointer until its first edit or the next start. A plain folder
+# ``<name>`` (recorded before generations, or copied in by hand) is generation 0.
+
+_GENERATION = re.compile(r'(.+)\.gen-([1-9][0-9]*)')
+_MARK_SUFFIX = '.unfinished'
+# The longest file name LeRobot writes below a dataset's folder.
+_LONGEST_FILE = os.path.join('videos', 'observation.images.gripper', 'chunk-000', 'file-000.mp4')
+
+
+def generations_on() -> bool:
+    return platform_compat.DATASET_GENERATIONS
+
+
+def _split_name(name):
+    """``(dataset name, generation)`` of a folder name; 0 for a plain one."""
+    m = _GENERATION.fullmatch(name)
+    return (m.group(1), int(m.group(2))) if m else (name, 0)
+
+
+def generation_of(directory) -> int:
+    return _split_name(Path(directory).name)[1]
+
+
+def logical_path(directory) -> Path:
+    """The dataset a folder belongs to (the path itself without generations)."""
+    directory = Path(directory)
+    return directory.with_name(_split_name(directory.name)[0]) if generations_on() else directory
+
+
+def generation_dir(logical, n) -> Path:
+    logical = Path(logical)
+    return logical.with_name(f'{logical.name}.gen-{n}') if n else logical
+
+
+def pointer_path(logical) -> Path:
+    logical = Path(logical)
+    return logical.with_name(f'{logical.name}.current')
+
+
+def mark_path(directory) -> Path:
+    directory = Path(directory)
+    return directory.with_name(f'.{directory.name}{_MARK_SUFFIX}')
+
+
+def marked_folder(name):
+    """The folder that a file name beside a dataset marks, None for any other file."""
+    return name[1:-len(_MARK_SUFFIX)] if name.startswith('.') and name.endswith(_MARK_SUFFIX) else None
+
+
+def read_pointer(logical):
+    """The generation the pointer names, None for a missing or damaged one."""
+    try:
+        text = platform_compat.retry_busy(pointer_path(logical).read_text, 'ascii').strip()
+    except (OSError, ValueError):
+        return None
+    return int(text) if re.fullmatch(r'[0-9]{1,9}', text) else None
+
+
+def _is_folder(path) -> bool:
+    return path.is_dir() and not path.is_symlink() and not path.is_junction()
+
+
+def generations(logical):
+    """``({n: folder}, {marked n})`` of a dataset, from one listing."""
+    logical = Path(logical)
+    want = os.path.normcase(logical.name)
+    folders, marked = {}, set()
+    try:
+        names = os.listdir(logical.parent)
+    except OSError:
+        return folders, marked
+    for name in names:
+        mark = marked_folder(name)
+        if mark is not None:
+            base, n = _split_name(mark)
+            if os.path.normcase(base) == want:
+                marked.add(n)
+            continue
+        base, n = _split_name(name)
+        if os.path.normcase(base) == want and _is_folder(logical.parent / name):
+            folders[n] = logical.parent / name
+    return folders, marked
+
+
+def live_generation(logical):
+    """The generation that IS the dataset, None when there is none."""
+    n = read_pointer(logical)
+    if n is not None and _is_folder(generation_dir(logical, n)):
+        return n
+    folders, marked = generations(logical)
+    return max(set(folders) - marked, default=None)
+
+
+def next_generation(logical) -> Path:
+    """The folder of the next generation: a number no folder, mark or pointer holds."""
+    folders, marked = generations(logical)
+    return generation_dir(logical, max([0, read_pointer(logical) or 0, *folders, *marked]) + 1)
+
+
+def dataset_dir(logical) -> Path:
+    """The folder with the files of the dataset ``logical``; for one that does not exist
+    the folder a new one is made in. Raises DatasetPathError (German) for a name that
+    cannot be a dataset's with generations, or too long for Windows."""
+    logical = Path(logical)
+    if not generations_on():
+        return logical
+    if generation_of(logical):
+        raise DatasetPathError(RESERVED_NAME_DE)
+    n = live_generation(logical)
+    if n is not None:
+        return generation_dir(logical, n)
+    new = next_generation(logical)
+    limit = platform_compat.MAX_PATH_CHARS
+    if limit and len(os.path.join(new, _LONGEST_FILE)) > limit:
+        raise DatasetPathError(PATH_TOO_LONG_DE)
+    return new
+
+
+def live_dir(path) -> Path:
+    """``dataset_dir`` for a logical path or any generation folder of the dataset: a stage
+    asks again under the dataset's lock, since another may have finished meanwhile."""
+    return dataset_dir(logical_path(path))

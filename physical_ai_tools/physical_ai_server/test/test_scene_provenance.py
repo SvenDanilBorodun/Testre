@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+from ntfs_like import WindowsOpen
 from physical_ai_server import scene_provenance as P
 
 STAMP = 'meta/edubotics_scene_camera.json'
@@ -186,7 +187,7 @@ def test_the_temp_file_lives_in_the_root_and_is_fsynced(tmp_path, monkeypatch):
     assert seen['meta_files'] == ['info.json'], 'nothing under meta/ before the rename'
     assert json.loads(seen['tmp_bytes'])['profile_id'] == '8b7f72cb250c'
     assert seen['synced_before'] == 1, 'the file is fsynced before the rename'
-    assert len(synced) == 2, 'and the directory after it'
+    assert len(synced) == (1 if os.name == 'nt' else 2), 'and the directory after it, where it can be opened'
 
 
 def test_a_crash_before_the_rename_leaves_nothing_the_upload_or_the_digest_sees(tmp_path, monkeypatch):
@@ -202,6 +203,15 @@ def test_a_crash_before_the_rename_leaves_nothing_the_upload_or_the_digest_sees(
     with pytest.raises(OSError):
         P.write_stamp(root, None, 'windows')
     assert _tree(root) == before, 'no partial stamp, the temp file removed'
+
+
+def test_write_stamp_on_a_platform_without_directory_fsync(tmp_path, monkeypatch):
+    """C5-05: on Windows every Start of a new dataset failed here, after the stamp was written."""
+    root, copy = _dataset(tmp_path / 'ds'), _dataset(tmp_path / 'copy')
+    opened = WindowsOpen(monkeypatch)
+    P.write_stamp(root, '3efca10f3a05', 'windows')
+    assert P.dataset_profile(root) == 'tower_v1' and P.copy_stamp([root], copy) and P.read_stamp(copy)
+    assert opened.text == [], 'opened without O_BINARY'
 
 
 # ── the resume rule and the provider ──────────────────────────────────────────

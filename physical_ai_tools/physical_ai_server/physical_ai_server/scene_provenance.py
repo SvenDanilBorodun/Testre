@@ -124,7 +124,8 @@ def _stamp_bytes(root):
         raise ValueError('the stamp is not a regular file')
     if st.st_size > STAMP_MAX_BYTES:
         raise ValueError('the stamp is too large')
-    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+    flags = (os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
+             | getattr(os, 'O_NONBLOCK', 0))
     fd = os.open(path, flags)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -175,7 +176,8 @@ def _write_into_meta(root, data: bytes) -> None:
     root, fsynced, renamed into meta/, the directory fsynced."""
     meta = _meta_dir(root)
     tmp = os.path.join(os.fspath(root), _TMP_NAME)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0)
+    flags = (os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_BINARY', 0)   # Windows: no text mode
+             | getattr(os, 'O_NOFOLLOW', 0))
     fd = os.open(tmp, flags, 0o644)
     try:
         try:
@@ -192,7 +194,10 @@ def _write_into_meta(root, data: bytes) -> None:
         except OSError:
             pass
         raise
-    dir_fd = os.open(meta, os.O_RDONLY)
+    try:
+        dir_fd = os.open(meta, os.O_RDONLY)
+    except PermissionError:                  # Windows opens no folder; NTFS journals names itself
+        return
     try:
         os.fsync(dir_fd)
     finally:

@@ -29,6 +29,8 @@ pa = pytest.importorskip('pyarrow')
 pq = pytest.importorskip('pyarrow.parquet')
 np = pytest.importorskip('numpy')
 
+from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
+from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
 from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
 from test_v3_surgery_layout import build_dataset, build_real_dataset, tree_digest  # noqa: E402
 
@@ -167,7 +169,7 @@ def _repair(root, **kw):
 
 
 def _marker(root):
-    return Path(f'{root}.session.json')
+    return S.session_marker_path(root)
 
 
 @needs_lerobot
@@ -187,6 +189,7 @@ def test_a_dataset_a_hard_end_broke_is_rebuilt_from_its_readable_episodes(tmp_pa
 
     result = _repair(root)
     assert result == {'intact': False, 'rebuilt': True, 'kept': 3, 'lost': lost}
+    root = P.live_dir(root)
     src = V.integrity(root)
     assert [V.episode_identity(src, e) for e in range(3)] == before, 'the kept episodes are bit-identical'
     assert LeRobotDataset('lena/omx_f_rebuild', root=root).num_episodes == 3

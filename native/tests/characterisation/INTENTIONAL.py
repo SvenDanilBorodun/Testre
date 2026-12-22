@@ -55,9 +55,4 @@ INTENTIONAL = {
         "(aiohttp's form of a body of unknown length) and neither header. Its one client is the station's relay "
         "(C4-07), which answers the browser on its own origin with its own headers; the framing is that hop's only, "
         "and the app's reader reads the chunked stream (test_mjpeg_source.py's React reader)."),
-    "daten_state_until_c5_05": (
-        "t01: the reference's Daten node service publishes /edubotics/daten_state (latched) at once; on Windows the "
-        "robot tier starts no Daten node service until C5-05's portability layer (hub_sync imports fcntl), so no "
-        "state and no keys reach the page there. On macOS and Linux it starts since E2E-14 (2026-12-15: the "
-        "link-token secret in memory, no /run), so the entry applies on Windows only. C5-05 removes this entry."),
 }

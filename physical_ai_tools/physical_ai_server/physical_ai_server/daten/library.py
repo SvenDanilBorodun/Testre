@@ -17,7 +17,7 @@ lock (``hub_sync.remember_identical``), never inside a request.
 
 Confinement (§B6): a dataset id is ``<ns>/<name>``, each part one component
 matching ``DATASET_PART_RE``, the name without a reserved suffix; its folder is
-``safe_child(safe_child(root, ns), name)``. Inside a dataset nothing is opened
+``dataset_dir(safe_child(safe_child(root, ns), name))``. Inside a dataset nothing is opened
 by a path the dataset names: it is read only when its ``info.json`` carries
 LeRobot's default templates (``v3_surgery.check_layout``/``Source``, which build
 and confine every path themselves); anything else is ``unsupported``.
@@ -60,6 +60,7 @@ from physical_ai_server.data_processing import dataset_sync as S
 from physical_ai_server.data_processing import hub_sync as HS
 from physical_ai_server.data_processing import v3_surgery as V
 
+PC = dataset_paths.platform_compat
 _PART = re.compile(C.DATASET_PART_RE)
 _UNREAD = object()
 THUMB_WIDTH = 320
@@ -167,11 +168,11 @@ def joint_names(info) -> dict:
 class Library:
     """The local half of the sidecar."""
 
-    def __init__(self, root=None, robot_type='omx_f', clip_tmp_dir=C.CLIP_TMP_DIR,
+    def __init__(self, root=None, robot_type='omx_f', clip_tmp_dir=None,
                  clip_cache_max=C.CLIP_CACHE_MAX_BYTES):
         self.root = Path(root) if root is not None else dataset_paths.dataset_root()
         self.robot_type = robot_type
-        self.clip_tmp_dir = Path(clip_tmp_dir)
+        self.clip_tmp_dir = Path(clip_tmp_dir or PC.runtime_dir('daten-clips', C.CLIP_TMP_DIR))
         self.clip_cache_max = int(clip_cache_max)
         self._lock = threading.Lock()
         self._digests = {}                       # path -> (meta signature, digest)
@@ -201,7 +202,8 @@ class Library:
         if (self.root / ns).is_symlink() or (self.root / ns / name).is_symlink():
             raise LibraryError('invalid')        # the library never lists one; never read through one
         try:
-            path = dataset_paths.safe_child(dataset_paths.safe_child(self.root, ns), name)
+            path = dataset_paths.dataset_dir(
+                dataset_paths.safe_child(dataset_paths.safe_child(self.root, ns), name))
         except dataset_paths.DatasetPathError:
             raise LibraryError('invalid')
         if not path.is_dir():
@@ -271,11 +273,7 @@ class Library:
             return []
         if not base.is_dir():
             return []
-        out = []
-        for child in sorted(base.iterdir()):
-            if valid_part(child.name) and child.is_dir() and not child.is_symlink():
-                out.append(child.name)
-        return out
+        return sorted(S.listed_names(base))
 
     # ── the meta digest, memoised ─────────────────────────────────────────
 

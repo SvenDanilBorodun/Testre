@@ -14,8 +14,10 @@ code and the scenarios it reports:
   two control scenarios in place of the two signal ones), every one ``[OK]``, and its last line the PASS line. The
   control scenarios start the recording child as the station starts the robot tier and stop it with ``shutdown``
   or by closing its control channel; each then checks on disk what the signal scenarios check (acceptance 3);
-* the Daten smoke (``reference_paths.DATEN_SMOKE``), unchanged: its one JSON line says ``ok`` with no failure and
-  times each of its 16 scenarios. That script puts nothing on ``sys.path``: its child gets the server package's
+* the Daten smoke (``reference_paths.DATEN_SMOKE``): its one JSON line says ``ok`` with no failure and times each of
+  its 16 scenarios. It runs a second time with ``--generations`` (C5-05): its datasets stored as on Windows, one mp4
+  and one parquet of four of them held open by a second process; on Windows only so. That script puts nothing on
+  ``sys.path``: its child gets the server package's
   directory in its own code (a ``-c`` launcher that runs the script with ``runpy`` as ``python <script>`` does),
   never through PYTHONPATH, which the staged Windows interpreter ignores.
 
@@ -23,10 +25,8 @@ Both take a smoke's own verdicts, which are only as good as its verdict code: ``
 statement of both scripts.
 
 ``stack``: without the native stack (LeRobot 0.5.1, PyAV, pyarrow) the scripts fail and so does the test; it never
-skips for a missing package. On Windows it is skipped until C5-08, which runs both smokes on that leg as a standard
-user once C5-05's portability layer exists (the Daten engine's ``hub_sync`` imports POSIX's ``fcntl``,
-``platform_skips.json``) and removes the skip. Each run gets its own session, so a bound that fires ends the
-smoke's own children with it.
+skips for a missing package. The recorder smoke is skipped on Windows until C5-08. Each run gets its own session, so
+a bound that fires ends the smoke's own children with it.
 """
 
 from __future__ import annotations
@@ -76,8 +76,8 @@ LAUNCHER = ("import runpy, sys\n"
             "sys.argv = sys.argv[2:]\n"
             "runpy.run_path(sys.argv[0], run_name='__main__')\n")
 WINDOWS_UNTIL_C5_08 = pytest.mark.skipif(sys.platform == "win32", reason=(
-    "C5-08 runs the smokes on the Windows leg once C5-05's portability layer exists: the Daten engine's hub_sync "
-    "imports POSIX's fcntl (platform_skips.json)"))
+    "C5-08 runs the recorder smoke on the Windows leg, once the token lives in memory (C5-06) too"))
+DATEN_LAYOUTS = ["--generations"] if sys.platform == "win32" else ["", "--generations"]
 
 
 def _run(argv: list[str], tmp_path: Path, bound_s: float, **environment) -> tuple[subprocess.CompletedProcess, float]:
@@ -90,7 +90,7 @@ def _run(argv: list[str], tmp_path: Path, bound_s: float, **environment) -> tupl
     try:
         stdout, stderr = process.communicate(timeout=bound_s)
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
+        os.killpg(process.pid, signal.SIGKILL) if os.name == "posix" else process.kill()
         stdout, stderr = process.communicate()
         pytest.fail(f"{Path(argv[-1]).name} ran past {bound_s} s\n" + _tails(stdout, stderr))
     result = subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
@@ -135,13 +135,17 @@ def test_the_recorder_smoke_passes_on_the_native_runtime(tmp_path, record_proper
 
 
 @pytest.mark.stack
-@WINDOWS_UNTIL_C5_08
-def test_the_daten_smoke_passes_unchanged_on_the_native_stack(tmp_path, record_property):
-    result, seconds = _run(spawn.python_argv("-c", LAUNCHER, SERVER_PARENT, DATEN_SMOKE_SCRIPT), tmp_path,
-                           DATEN_BOUND_S)
+@pytest.mark.parametrize("layout", DATEN_LAYOUTS, ids=[flag.strip("-") or "today" for flag in DATEN_LAYOUTS])
+def test_the_daten_smoke_passes_on_the_native_stack(tmp_path, record_property, layout):
+    result, seconds = _run(
+        spawn.python_argv("-c", LAUNCHER, SERVER_PARENT, DATEN_SMOKE_SCRIPT, *filter(None, [layout])), tmp_path,
+        DATEN_BOUND_S)
     record_property("seconds", round(seconds, 1))
     detail = _tails(result.stdout, result.stderr)
     assert result.returncode == 0, detail
     report = json.loads(result.stdout.splitlines()[-1])
     assert report["ok"] is True and report["failed"] == [], detail
-    assert [key[:-len("_s")] for key in report if key.endswith("_s")] == DATEN_SCENARIOS, report
+    assert [key[:-len("_s")] for key in report if key.endswith("_s")] == \
+        DATEN_SCENARIOS + (["held"] if layout else []), report
+    if layout:
+        assert report["held_datasets"] == 4, report

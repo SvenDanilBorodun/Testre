@@ -44,7 +44,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -82,6 +81,7 @@ R = _mod('data_processing', 'record_texts_de')
 S = _mod('data_processing', 'dataset_sync')
 HS = _mod('data_processing', 'hub_sync')
 DP = _mod('data_processing', 'dataset_paths')
+PC = DP.platform_compat
 SIG = _mod(None, 'signal_status')
 
 _PART = re.compile(C.DATASET_PART_RE)
@@ -163,16 +163,6 @@ def _default_account_resolver():
     return DataManager.get_huggingface_user_id()
 
 
-def _kill_group(proc):
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError, OSError):
-        try:
-            proc.kill()
-        except Exception:  # noqa: BLE001
-            pass
-
-
 class SyncHandle:
     """The recorder's handle on its sync download (§C4): ``poll()`` → None
     while queued or running, else the result dict ``{'ok', 'revision'|'code',
@@ -203,10 +193,9 @@ class DownloadProcess:
         self.result = None
         self.total = 0
         self.verify_done = 0
-        cmd = ['nice', '-n', '10', sys.executable, '-m', DOWNLOAD_WORKER_MODULE]
-        self.p = service._popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, start_new_session=True,
-                                env={**os.environ, 'HF_HUB_DISABLE_XET': '1'})
+        self.p = PC.start_worker(service._popen, PC.worker_argv(DOWNLOAD_WORKER_MODULE, 10), 10,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, env={**os.environ, 'HF_HUB_DISABLE_XET': '1'})
         try:
             self.p.stdin.write(json.dumps(request) + '\n')
             self.p.stdin.flush()
@@ -242,20 +231,24 @@ class DownloadProcess:
             self.p.wait(timeout=10)
         except Exception:  # noqa: BLE001
             pass
+        self._recover()
+        if not DP.generations_on():
+            shutil.rmtree(self.tmp, ignore_errors=True)
+        self.result = {'ok': False, 'code': code}
+        return self.result
+
+    def _recover(self):
+        """Recover the dataset of an ended worker, under its lock."""
         try:
             fd = HS.stage_lock(self.req['target_dir'])
         except (BlockingIOError, OSError):
-            fd = None                                        # another stage owns it: boot recovery later
-        if fd is not None:
-            try:
-                HS.recover(self.req['target_dir'])
-            except Exception as e:  # noqa: BLE001
-                self.svc._log(f'recover after a killed download failed: {e!r}')
-            finally:
-                HS.release_lock(fd)
-        shutil.rmtree(self.tmp, ignore_errors=True)
-        self.result = {'ok': False, 'code': code}
-        return self.result
+            return                                           # another stage owns it: boot recovery later
+        try:
+            HS.recover(self.req['target_dir'])
+        except Exception as e:  # noqa: BLE001
+            self.svc._log(f'recover after a killed download failed: {e!r}')
+        finally:
+            HS.release_lock(fd)
 
     def run(self, cancel_event):
         """Supervise until the worker ends; returns its result dict."""
@@ -265,6 +258,8 @@ class DownloadProcess:
             if self.p.poll() is not None:
                 self._reader.join(2)
                 result = self.result or {'ok': False, 'code': 'internal'}
+                if not result.get('ok') and DP.generations_on():
+                    self._recover()                                  # Windows has no cleaner (download_worker)
                 if result.get('ok') and self.on_progress and self.total:
                     self.on_progress(self.total, self.total)         # done: the job shows it whole
                 return result
@@ -307,7 +302,7 @@ class DatenService:
         self._seq = 0
         self.last_state = None
         self._popen = popen or subprocess.Popen
-        self._kill = kill or _kill_group
+        self._kill = kill or PC.kill_tree
         self._token_reader = token_reader
         self._state_reader = state_reader
         self._name_rule = name_rule
@@ -448,7 +443,7 @@ class DatenService:
     # ── paths and ids ───────────────────────────────────────────────────────
 
     def _key(self, path):
-        return os.path.abspath(os.path.normpath(str(path)))
+        return os.path.abspath(os.path.normpath(str(DP.logical_path(path))))
 
     def _id_of(self, key):
         p = Path(key)
@@ -457,16 +452,17 @@ class DatenService:
         return None
 
     def path_of(self, dataset_id):
-        """The confined folder of a dataset id (Refusal invalid / outside)."""
+        """The confined folder of a dataset id, the one with its files (Refusal
+        invalid / outside)."""
         if not valid_id(dataset_id):
             raise _invalid()
         ns, name = dataset_id.split('/')
         if (self.root / ns).is_symlink() or (self.root / ns / name).is_symlink():
             raise Refusal('outside', DP.OUTSIDE_ROOT_DE)
         try:
-            return Path(DP.safe_child(DP.safe_child(self.root, ns), name))
-        except DP.DatasetPathError:
-            raise Refusal('outside', DP.OUTSIDE_ROOT_DE)
+            return Path(DP.dataset_dir(DP.safe_child(DP.safe_child(self.root, ns), name)))
+        except DP.DatasetPathError as e:
+            raise Refusal('outside', str(e))
 
     def _existing(self, dataset_id):
         path = self.path_of(dataset_id)
@@ -824,8 +820,9 @@ class DatenService:
         on stdin, progress lines into the job, the result line back; killed
         after ``edit_timeout_s``."""
         ew = _mod('data_processing', 'edit_worker')
-        proc = self._popen(ew.build_command(sys.executable), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, text=True, env=os.environ.copy(), start_new_session=True)
+        proc = PC.start_worker(self._popen, ew.build_command(sys.executable), 19, stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                               env=os.environ.copy())
         timed_out = threading.Event()
 
         def _timeout():
@@ -938,6 +935,7 @@ class DatenService:
             except BlockingIOError:
                 self._job_finish(job_id, False, 'internal', T.BUSY_EDIT_DE)
                 return
+            path = DP.live_dir(path)
             if not path.exists():
                 self._job_finish(job_id, False, 'not_found', T.NOT_FOUND_DE)
                 return
@@ -945,17 +943,21 @@ class DatenService:
                 self._job_finish(job_id, False, 'stale', T.STALE_ACTION_DE)
                 return
             self._job_update(job_id, stage='swap')
-            trash = Path(f'{path}{HS.TRASH_SUFFIX}')
-            shutil.rmtree(trash, ignore_errors=True)
-            os.rename(path, trash)
-            for sibling in (S.record_path(path), S.session_marker_path(path), S.record_next_path(path),
-                            S.journal_path(path)):
-                Path(sibling).unlink(missing_ok=True)
-            shutil.rmtree(trash, ignore_errors=True)
+            if DP.generations_on():
+                HS.delete_dataset(DP.logical_path(path))
+            else:
+                trash = Path(f'{path}{HS.TRASH_SUFFIX}')
+                shutil.rmtree(trash, ignore_errors=True)
+                os.rename(path, trash)
+                for sibling in (S.record_path(path), S.session_marker_path(path), S.record_next_path(path),
+                                S.journal_path(path)):
+                    Path(sibling).unlink(missing_ok=True)
+                shutil.rmtree(trash, ignore_errors=True)
             self._job_finish(job_id, True)
         except Exception as e:  # noqa: BLE001
             self._log(f'delete_dataset failed: {e!r}')
-            self._job_finish(job_id, False, 'internal', T.RUN_EDIT_FAILED_DE)
+            self._job_finish(job_id, False, 'internal',
+                             T.DATASET_FILE_BUSY_DE if PC.is_busy(e) else T.RUN_EDIT_FAILED_DE)
         finally:
             if fd is not None:
                 HS.release_lock(fd)
@@ -1153,7 +1155,7 @@ class DatenService:
             'stale': ('stale', T.STALE_ACTION_DE), 'auth': ('auth', hf['auth']),
             'unreachable': ('unreachable', hf['network']), 'cancelled': ('cancelled', ''),
             'in_session': ('broken', R.UPLOAD_IN_SESSION_DE), 'local_broken': ('broken', R.UPLOAD_BROKEN_DE),
-            'namespace': ('auth', R.NAMESPACE_REFUSED_DE),
+            'namespace': ('auth', R.NAMESPACE_REFUSED_DE), 'file_busy': ('internal', T.DATASET_FILE_BUSY_DE),
         }
         job_code, message = table.get(code, ('internal', T.DOWNLOAD_FAILED_DE))
         if code == 'disk':
@@ -1251,7 +1253,8 @@ class DatenService:
             with self._lock:
                 self._upload_waiters[dataset_id] = waiter
             record = S.own_record(path, dataset_id)
-            request = {'mode': 'upload', 'repo_id': dataset_id, 'local_dir': str(path), 'repo_type': 'dataset',
+            request = {'mode': 'upload', 'repo_id': dataset_id, 'local_dir': str(DP.live_dir(path)),
+                       'repo_type': 'dataset',
                        'author': '', 'private': bool(record.get('private', False)), 'expected_hub_sha': head}
             try:
                 self._enqueue_upload(key, request, release_after=key)
@@ -1362,11 +1365,11 @@ class DatenService:
         for path in with_journal + [p for p in found if p not in with_journal]:
             outcome = self._recover_one(path)
             if outcome:
-                done.append((f'{path.parent.name}/{path.name}', outcome))
+                done.append((S.folder_id(path), outcome))
         for path in self._interrupted():
             outcome = self._judge_interrupted(path)
             if outcome:
-                done.append((f'{path.parent.name}/{path.name}', outcome))
+                done.append((S.folder_id(path), outcome))
         self.publish_state()
         return done
 
@@ -1380,8 +1383,11 @@ class DatenService:
             for entry in sorted(os.listdir(ns)):
                 if not entry.endswith(S.SESSION_MARKER_SUFFIX):
                     continue
-                path = ns / entry[:-len(S.SESSION_MARKER_SUFFIX)]
-                if valid_id(f'{ns.name}/{path.name}') and path.is_dir() and not path.is_symlink():
+                name = entry[:-len(S.SESSION_MARKER_SUFFIX)]
+                if not valid_id(f'{ns.name}/{name}'):
+                    continue
+                path = DP.live_dir(ns / name)
+                if path.is_dir() and not path.is_symlink():
                     out.append(path)
         return out
 
@@ -1405,10 +1411,10 @@ class DatenService:
         finally:
             self._release([key], slot='edit')
         if not res.get('success'):
-            self._log(f'interrupted session of {path.parent.name}/{path.name} not judged: {res.get("code")}')
+            self._log(f'interrupted session of {S.folder_id(path)} not judged: {res.get("code")}')
             return None
         outcome = 'intact' if res.get('intact') else 'broken'
-        self._log(f'interrupted session of {path.parent.name}/{path.name}: {outcome}')
+        self._log(f'interrupted session of {S.folder_id(path)}: {outcome}')
         return outcome
 
     @staticmethod
@@ -1423,6 +1429,8 @@ class DatenService:
                 names.add(entry[1:-len('.journal.json')])
             if entry.startswith('.') and entry.endswith('.sync.next.json'):
                 names.add(entry[1:-len('.sync.next.json')])
+        if DP.generations_on():
+            names |= HS.leftover_datasets(ns)
         return {n for n in names if _PART.fullmatch(n)}
 
     def _recover_one(self, path):
@@ -1457,7 +1465,7 @@ class DatenService:
                 if not path.exists():                              # a whole-dataset delete that was cut short
                     for sibling in (S.record_path(path), S.session_marker_path(path)):
                         Path(sibling).unlink(missing_ok=True)
-            self._log(f'recovered {path.parent.name}/{path.name}: {outcome}')
+            self._log(f'recovered {S.folder_id(path)}: {outcome}')
             return outcome
         except Exception as e:  # noqa: BLE001 — one dataset never stops the rest
             self._log(f'recovery of {path.name} failed: {e!r}')

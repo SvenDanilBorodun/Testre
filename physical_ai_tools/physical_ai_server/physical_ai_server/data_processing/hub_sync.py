@@ -28,7 +28,9 @@
   the hub's ``lfs.sha256`` / git sha1 (audit m5), swapped in with its record.
 * ``stage_lock`` / ``swap_in`` / ``recover``: the per-stage lock file (R-19,
   G-3) and the swap of a verified tmp copy into place together with the record
-  that describes it (H-8), finished or undone from the rename state alone.
+  that describes it (H-8), finished or undone from the rename state alone. With
+  generations (Windows, ``dataset_paths``) the copy is built where it stays and
+  the pointer's replacement is the swap: ``begin_build``, ``swap_in``, ``settle``.
 * ``remember_identical``: the sync record of a dataset WITHOUT one that is
   provably identical to its hub copy (T2-1, „remember the state first“) — the
   library's background step, so a later local edit reads „changed“.
@@ -42,7 +44,10 @@ by file path when a deps-free loader gave the package no ``__path__``.
 
 from __future__ import annotations
 
-import fcntl
+try:
+    import fcntl
+except ImportError:                    # Windows: platform_compat.lock_file
+    fcntl = None
 import hashlib
 import importlib
 import importlib.util
@@ -75,6 +80,8 @@ def _sibling(name):
 
 
 S = _sibling('dataset_sync')
+P = _sibling('dataset_paths')
+PC = P.platform_compat
 
 # The tmp/bak/trash suffixes of a dataset's transactions (contract.RESERVED_SUFFIXES).
 TMP_SUFFIXES = ('.tmp_sync', '.tmp_keep', '.tmp_base', '.tmp_edit')
@@ -114,7 +121,7 @@ class Refused(Exception):
 # ── the per-stage lock and the swap transaction ─────────────────────────────
 
 def stage_lock(root, wait_s=None):
-    """``<ns>/.<name>.lock``, ``flock(LOCK_EX | LOCK_NB)``, held by the process of
+    """``<ns>/.<name>.lock``, locked exclusively, held by the process of
     ONE stage (G-3: a job never holds it across its child stages — a flock is per
     open file, so its own child stage would fail). Returns the fd; raises
     ``BlockingIOError`` when another stage/process still owns it after
@@ -129,7 +136,10 @@ def stage_lock(root, wait_s=None):
     while True:
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            else:
+                PC.lock_file(fd)
         except BlockingIOError:
             os.close(fd)
             if time.monotonic() >= deadline:
@@ -142,6 +152,8 @@ def stage_lock(root, wait_s=None):
 
 
 def _is_the_file_at(fd, path):
+    if PC.WINDOWS:                                        # an open file keeps its name there
+        return True
     try:
         st = os.stat(path)
     except OSError:
@@ -165,7 +177,11 @@ def swap_in(tmp, target, rec, tmp_suffix, bak_suffix, check=None):
     removed (H-1: the content it warned about is gone), the bak dropped.
     ``rec`` None writes no record. ``check(target)`` (optional) re-verifies the
     promoted tree before the record is promoted; a failure rolls the swap back
-    and re-raises. ``recover`` finishes or undoes any break."""
+    and re-raises. ``recover`` finishes or undoes any break. With generations no
+    folder is renamed (``_swap_generation``)."""
+    if P.generations_on():
+        _swap_generation(tmp, target, rec, check)
+        return
     target = Path(target)
     nxt = S.record_next_path(target)
     S.write_json_atomic(nxt, {'record': rec, 'tmp': tmp_suffix, 'bak': bak_suffix})
@@ -193,15 +209,23 @@ def swap_in(tmp, target, rec, tmp_suffix, bak_suffix, check=None):
         shutil.rmtree(bak, ignore_errors=True)
 
 
-def _promote_next(target, nxt):
+def _read_json(path):
+    """The object in ``path``, None when it is missing or damaged."""
     try:
-        j = json.loads(Path(nxt).read_text(encoding='utf-8'))
+        j = json.loads(PC.retry_busy(Path(path).read_text, 'utf-8'))
     except (OSError, ValueError):
+        return None
+    return j if isinstance(j, dict) else None
+
+
+def _promote_next(target, nxt):
+    j = _read_json(nxt)
+    if j is None:
         return
-    if isinstance(j, dict) and j.get('record') is not None:
+    if j.get('record') is not None:
         S.write_record(target, j['record'])
-    Path(nxt).unlink(missing_ok=True)
-    S.session_marker_path(target).unlink(missing_ok=True)
+    PC.unlink_with_retry(nxt)
+    PC.unlink_with_retry(S.session_marker_path(target))
 
 
 def recover(target):
@@ -216,15 +240,18 @@ def recover(target):
       crash marker removed;
     * a next record whose tmp still exists: the swap never started → dropped;
     * ``X.bak_*`` WITH ``X``: removed; every tmp dir of ``X``: removed (LAST, so a
-      caller that recovers before removing the tmp sees the true state, U-1)."""
+      caller that recovers before removing the tmp sees the true state, U-1).
+
+    With generations there is no rename state: ``settle``, then the tmp dirs."""
+    if P.generations_on():
+        target = P.logical_path(target)
+        settle(target)
+        for x in TMP_SUFFIXES:
+            shutil.rmtree(f'{target}{x}', ignore_errors=True)
+        return
     target = Path(target)
     nxt = S.record_next_path(target)
-    try:
-        j = json.loads(nxt.read_text(encoding='utf-8'))
-        if not isinstance(j, dict):
-            j = None
-    except (OSError, ValueError):
-        j = None
+    j = _read_json(nxt)
     baks = [Path(f'{target}{x}') for x in BAK_SUFFIXES]
     bak = next((b for b in baks if b.exists()), None)
     if bak and not target.exists():                   # broke between the two renames: roll back
@@ -239,6 +266,148 @@ def recover(target):
             shutil.rmtree(b, ignore_errors=True)
     for x in TMP_SUFFIXES:
         shutil.rmtree(f'{target}{x}', ignore_errors=True)
+
+
+# ── the swap without a rename (generations, ``dataset_paths``) ───────────────
+
+def build_dir(dataset, suffix):
+    """Where the next content of ``dataset`` is built: ``<dataset><suffix>``, with
+    generations the next one."""
+    return P.next_generation(P.logical_path(dataset)) if P.generations_on() else Path(f'{dataset}{suffix}')
+
+
+def begin_build(folder):
+    """Before a stage makes ``folder`` (``build_dir``), under the dataset's lock. With
+    generations: what an earlier stage left is settled, so the pointer names today's
+    content, and ``folder`` is marked as no dataset."""
+    if P.generations_on() and P.generation_of(folder):
+        settle(P.logical_path(folder))
+        P.mark_path(folder).touch()
+
+
+def discard(folder):
+    """Remove a build that will not be swapped in; never a generation that is the
+    dataset (a failure after the swap names the same folder)."""
+    n = P.generation_of(folder) if P.generations_on() else 0
+    if n and P.live_generation(P.logical_path(folder)) == n:
+        return
+    shutil.rmtree(folder, ignore_errors=True)
+    if n:
+        _unmark_if_gone(folder)
+
+
+def _unmark_if_gone(folder):
+    if not Path(folder).exists():
+        _forget(P.mark_path(folder))
+
+
+def _forget(path):
+    """Remove a file whose removal can wait for the next ``settle``."""
+    try:
+        PC.unlink_with_retry(path)
+    except OSError:
+        pass
+
+
+def point_to(logical, n):
+    """The generation ``n`` IS the dataset from this one replacement on."""
+    S.write_json_atomic(P.pointer_path(logical), n)
+
+
+def _swap_generation(tmp, target, rec, check):
+    """``swap_in`` with generations: ``tmp`` is checked and on the disk before the
+    pointer names it, so a crash or a power cut at any point leaves the old content or
+    the new one, and a reader keeps the folder it opened. Up to the pointer a failure
+    leaves the old content and raises; after it the new content stands, and whatever is
+    left to do is finished by the next stage or the next start (``settle``)."""
+    logical = P.logical_path(target)
+    old, new = P.live_generation(logical), P.generation_of(tmp)
+    if not new:
+        raise ValueError(f'{tmp} is no generation')
+    nxt = S.record_next_path(logical)
+    try:
+        if check is not None:
+            check(tmp)
+        PC.fsync_tree(tmp)
+        S.write_json_atomic(nxt, {'record': rec, 'generation': new})
+        point_to(logical, new)
+    except BaseException:
+        _forget(nxt)
+        discard(tmp)
+        raise
+    try:
+        if old == 0:                                      # a plain folder is ours to remove only when marked
+            P.mark_path(logical).touch()
+        settle(logical)
+    except OSError as e:
+        print(f'swap of {S.folder_id(logical)}: the new content stands, the rest is finished later ({e})',
+              file=sys.stderr, flush=True)
+
+
+def settle(logical):
+    """Bring the files beside a dataset in line with its current generation, under its
+    lock; every step may be repeated. The record of a finished swap is promoted, the
+    pointer written when it is missing or damaged, and every folder that is not the
+    dataset removed: a marked one, and a generation below the pointer's. What another
+    program holds open stays for the next time."""
+    logical = Path(logical)
+    folders, marked = P.generations(logical)
+    now = P.live_generation(logical)
+    pointed = P.read_pointer(logical) == now
+    nxt = S.record_next_path(logical)
+    j = _read_json(nxt)
+    if j is not None and now is not None and j.get('generation') == now:
+        _promote_next(logical, nxt)
+    else:
+        PC.unlink_with_retry(nxt)
+    if now is not None and not pointed:
+        point_to(logical, now)
+    for n, folder in folders.items():
+        if n != now and (n in marked or (pointed and 0 < n < now)):
+            shutil.rmtree(folder, ignore_errors=True)
+    for n in marked:
+        if n == now:
+            _forget(P.mark_path(P.generation_dir(logical, n)))
+        else:
+            _unmark_if_gone(P.generation_dir(logical, n))
+
+
+def delete_dataset(logical):
+    """The whole dataset and its sibling files, under its lock, with generations. Every
+    folder is marked, then the pointer goes: from that one step on it is no dataset,
+    whoever still holds its files. A pointer another program holds leaves it as it was."""
+    folders, _ = P.generations(logical)
+    now = P.live_generation(logical)
+    marks = [P.mark_path(folders[n]) for n in sorted(folders, key=lambda n: (n == now, n))]
+    for mark in marks:
+        try:
+            mark.touch()
+        except OSError:                                   # a full disk must not keep a dataset
+            pass
+    try:
+        PC.unlink_with_retry(P.pointer_path(logical))
+    except OSError:
+        for mark in marks:
+            _forget(mark)
+        raise
+    for sibling in (S.record_path(logical), S.session_marker_path(logical), S.record_next_path(logical),
+                    S.journal_path(logical)):
+        _forget(sibling)
+    for folder in folders.values():
+        shutil.rmtree(folder, ignore_errors=True)
+        _unmark_if_gone(folder)
+
+
+def leftover_datasets(ns):
+    """The datasets of a namespace folder that ``settle`` has work for."""
+    out = set()
+    names = {P.marked_folder(n) or n for n in os.listdir(ns) if P.marked_folder(n) or not n.startswith('.')}
+    for name in {P.logical_path(Path(ns) / n).name for n in names}:
+        logical = Path(ns) / name
+        folders, marked = P.generations(logical)
+        if marked or len(folders) > 1 or (any(folders) and P.read_pointer(logical) not in folders):
+            out.add(name)
+    return out
 
 
 # ── the hub view ───────────────────────────────────────────────────────────────
@@ -460,6 +629,8 @@ def remember_identical(root, repo, hub, hub_files):
     except (BlockingIOError, OSError):
         return 'busy'
     try:
+        if P.live_dir(root) != root:                      # swapped meanwhile; a reader may still hold ``root``
+            return 'changed'
         if S.session_marker_path(root).exists():
             return 'in_session'
         kind = _record_kind(root, repo)
@@ -549,7 +720,7 @@ def upload(root, repo, *, expected=UNSET, private=True, api=None, progress=None,
     none yet)."""
     from huggingface_hub import HfApi
     api = api or HfApi()
-    root = Path(root)
+    root = P.live_dir(root)
     _gate_cheap(root)                                     # M3: before any network call
     rec = S.own_record(root, repo)                        # G-11: another repo's record is ignored
     if repo.split('/')[0] != account_of(api):             # R-10: the token's ACCOUNT only
@@ -587,7 +758,7 @@ def upload(root, repo, *, expected=UNSET, private=True, api=None, progress=None,
         api.preupload_lfs_files(repo, additions=[a], repo_type='dataset')
         if progress:
             progress(i + 1, len(adds))
-    title = f'{S.marker(digest)} EduBotics: {root.name}'   # G-13: the marker first
+    title = f'{S.marker(digest)} EduBotics: {P.logical_path(root).name}'   # G-13: the marker first
     try:
         new = api.create_commit(repo, repo_type='dataset', operations=adds + dels, parent_commit=head,
                                 commit_message=title).oid
@@ -662,8 +833,11 @@ _TMP_OF_MODE = {'keep': '.tmp_keep', 'base': '.tmp_base'}
 
 
 def tmp_path_of(target, mode):
-    """The tmp copy a download of ``mode`` lands in, beside ``target``."""
-    return Path(f'{target}{_TMP_OF_MODE.get(mode, ".tmp_sync")}')
+    """The tmp copy a download of ``mode`` lands in, beside ``target``. With
+    generations a mode that swaps builds the next one."""
+    if mode in _TMP_OF_MODE:
+        return Path(f'{P.logical_path(target)}{_TMP_OF_MODE[mode]}')
+    return build_dir(target, '.tmp_sync')
 
 
 def _disk_free(path):
@@ -736,12 +910,13 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
     V = _sibling('v3_surgery')
     if mode not in DOWNLOAD_MODES:
         raise Refused('invalid', f'mode {mode}')
-    target = Path(target)
     if mode == 'replace' and not meta_digest:
         raise Refused('invalid', 'replace without meta_digest')
     tmp = tmp_path_of(target, mode)
     lock = stage_lock(target)                             # this stage's own lock (G-3)
     try:
+        target = P.live_dir(target)
+        tmp = tmp_path_of(target, mode)
         if mode in ('new', 'copy') and target.exists():
             raise Refused('exists')
         if mode == 'replace':                             # T-1: never over a copy the page did not see
@@ -772,6 +947,7 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
         if on_total is not None:
             on_total(need)
         shutil.rmtree(tmp, ignore_errors=True)
+        begin_build(tmp)
         try:
             tmp.mkdir()
         except FileExistsError as e:                      # never taken over: it may be another stage's
@@ -828,10 +1004,10 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
         if before_swap is not None:
             before_swap()
         swap_in(tmp, target, rec, '.tmp_sync', '.bak_sync')
-        return {'revision': revision, 'dir': target, 'files': sha, 'trees': trees, 'private': private,
-                'fetched': 0}
+        return {'revision': revision, 'dir': P.live_dir(target), 'files': sha, 'trees': trees,
+                'private': private, 'fetched': 0}
     except BaseException:
-        shutil.rmtree(tmp, ignore_errors=True)
+        discard(tmp)
         raise
     finally:
         release_lock(lock)

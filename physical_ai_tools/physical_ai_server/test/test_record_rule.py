@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 
+from ntfs_like import WindowsOpen
 from physical_ai_server import record_rule as R
 
 STAMP = 'meta/edubotics_record_rule.json'
@@ -160,6 +161,15 @@ def test_a_meta_folder_outside_the_dataset_is_unreadable_and_never_written(tmp_p
         R.write_stamp(root, 'grid')
     with pytest.raises(ValueError):
         R.copy_stamp_bytes(outside, root)
+
+
+def test_write_stamp_on_a_platform_without_directory_fsync(tmp_path, monkeypatch):
+    """C5-05: on Windows every Start of a new dataset failed here, after the stamp was written."""
+    root, copy = _dataset(tmp_path / 'ds'), _dataset(tmp_path / 'copy')
+    opened = WindowsOpen(monkeypatch)
+    R.write_stamp(root, 'grid')
+    assert R.dataset_rule(root) == 'grid' and R.copy_stamp([root], copy) and R.dataset_rule(copy) == 'grid'
+    assert opened.text == [], 'opened without O_BINARY'
 
 
 # ── the resume rule ───────────────────────────────────────────────────────────

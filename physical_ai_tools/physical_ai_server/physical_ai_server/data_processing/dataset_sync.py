@@ -29,8 +29,9 @@ Face's official fields (an LFS entry by ``lfs.sha256`` — its ``blob_id`` is th
 POINTER's id —, any other by its git blob sha1), videos by size; the upload
 verifies every file this decision assumed equal exactly (``assumed_equal``).
 
-The sibling files of a dataset folder ``<root>/<ns>/<name>`` (never inside it,
-so never uploaded and never part of a swap):
+The sibling files of a dataset ``<root>/<ns>/<name>`` (never inside its folder,
+so never uploaded and never part of a swap; named after the LOGICAL path, whatever
+folder of the dataset a helper is given, ``dataset_paths.logical_path``):
 ``<name>.sync.json`` (the record), ``.<name>.sync.next.json`` (a swap's next
 record, H-8), ``<name>.session.json`` (the recorder's crash marker),
 ``.<name>.lock`` (the per-stage lock file, R-19), ``.<name>.journal.json`` (a
@@ -42,10 +43,36 @@ from __future__ import annotations
 from collections import Counter
 import datetime
 import hashlib
+import importlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import sys
+
+
+def _sibling(name):
+    """A sibling module of this package: by package name in the image, by file
+    path when a deps-free test loader gave the package no ``__path__``."""
+    try:
+        return importlib.import_module(f'physical_ai_server.data_processing.{name}')
+    except ImportError:
+        key = f'_edubotics_dp_{name}'
+        module = sys.modules.get(key)
+        if module is None:
+            spec = importlib.util.spec_from_file_location(key, str(Path(__file__).with_name(f'{name}.py')))
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[key] = module
+            try:
+                spec.loader.exec_module(module)
+            except BaseException:
+                sys.modules.pop(key, None)
+                raise
+        return module
+
+
+P = _sibling('dataset_paths')
 
 RECORD_VERSION = 1
 SYNC_DIRS = ('data', 'meta', 'videos')
@@ -68,12 +95,12 @@ _CHUNK = 1 << 20
 
 def folder_id(root) -> str:
     """The dataset id a folder stands for: ``<ns>/<name>`` of ``<root>/<ns>/<name>``."""
-    root = Path(root)
+    root = P.logical_path(root)
     return f'{root.parent.name}/{root.name}'
 
 
 def record_path(root) -> Path:
-    root = Path(root)
+    root = P.logical_path(root)
     return root.parent / (root.name + RECORD_SUFFIX)
 
 
@@ -81,26 +108,26 @@ def record_next_path(root) -> Path:
     """The record a swap is about to make true, written BEFORE its first rename
     and promoted right after its second one (H-8); recovery promotes or drops it
     from the rename state alone (``hub_sync.recover``)."""
-    root = Path(root)
+    root = P.logical_path(root)
     return root.parent / f'.{root.name}.sync.next.json'
 
 
 def session_marker_path(root) -> Path:
     """The recorder's crash marker (``DataManager._session_marker_path``):
     present while a session runs and after one that never finalized."""
-    root = Path(root)
+    root = P.logical_path(root)
     return root.parent / (root.name + SESSION_MARKER_SUFFIX)
 
 
 def lock_path(root) -> Path:
     """``<ns>/.<name>.lock``: the per-stage lock file (R-19, G-3)."""
-    root = Path(root)
+    root = P.logical_path(root)
     return root.parent / f'.{root.name}.lock'
 
 
 def journal_path(root) -> Path:
     """``<ns>/.<name>.journal.json``: a split's two promotions as one transaction."""
-    root = Path(root)
+    root = P.logical_path(root)
     return root.parent / f'.{root.name}.journal.json'
 
 
@@ -155,13 +182,16 @@ def listed_names(base) -> list:
     """R-28: the folder names under ``base`` a list may show, in directory
     order — a valid dataset/namespace name only: no hidden sibling (a lock, a
     journal, a next record), no record or marker file, no tmp/bak/trash
-    directory of a running or broken transaction, no symlink."""
+    directory of a running or broken transaction, no symlink. A dataset stored
+    in generations is listed once, under its own name."""
     base = Path(base)
     out = []
     for name in os.listdir(base):
         p = base / name
+        name = P.logical_path(p).name
         if (DATASET_PART_RE.fullmatch(name) and not name.endswith(RESERVED_SUFFIXES)
-                and p.is_dir() and not p.is_symlink()):
+                and p.is_dir() and not p.is_symlink() and name not in out
+                and (not P.generations_on() or P.live_generation(base / name) is not None)):
             out.append(name)
     return out
 
@@ -176,7 +206,7 @@ def read_record(root):
     """The record, read tolerantly: absent, unreadable, not an object, another
     schema version → None."""
     try:
-        rec = json.loads(record_path(root).read_text(encoding='utf-8'))
+        rec = json.loads(P.platform_compat.retry_busy(record_path(root).read_text, 'utf-8'))
     except (OSError, ValueError):
         return None
     if not isinstance(rec, dict) or rec.get('v') != RECORD_VERSION:
@@ -185,14 +215,19 @@ def read_record(root):
 
 
 def write_json_atomic(path, obj) -> None:
-    """temp in the same dir + fsync + ``os.replace``."""
+    """temp in the same dir + fsync + ``os.replace`` (tried again on Windows while
+    another program holds the old file)."""
     path = Path(path)
     tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
-    with open(tmp, 'wb') as f:
-        f.write(json.dumps(obj, ensure_ascii=False, sort_keys=True).encode('utf-8'))
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    try:
+        with open(tmp, 'wb') as f:
+            f.write(json.dumps(obj, ensure_ascii=False, sort_keys=True).encode('utf-8'))
+            f.flush()
+            os.fsync(f.fileno())
+        P.platform_compat.replace_with_retry(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def write_record(root, rec, path=None) -> None:

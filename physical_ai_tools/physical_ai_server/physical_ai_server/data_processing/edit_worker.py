@@ -258,11 +258,9 @@ def run_edit(
 
 
 def build_command(python_exe: str, nice_level: str = '19') -> List[str]:
-    """argv prefix to launch this module low-priority; payload goes via stdin."""
-    return [
-        'nice', '-n', str(nice_level),
-        python_exe, '-m', 'physical_ai_server.data_processing.edit_worker',
-    ]
+    """argv to launch this module low-priority; payload goes via stdin."""
+    return dataset_paths.platform_compat.worker_argv(
+        'physical_ai_server.data_processing.edit_worker', nice_level, python_exe)
 
 
 def _marked(line: str, marker: str) -> Optional[dict]:

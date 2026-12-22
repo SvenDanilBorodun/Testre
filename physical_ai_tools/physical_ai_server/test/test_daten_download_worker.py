@@ -58,6 +58,7 @@ TEST_TIMEOUT_S = 240.0
 
 from physical_ai_server.daten import node_service as NS  # noqa: E402
 from physical_ai_server.daten import download_worker as W  # noqa: E402
+from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
 from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
 from physical_ai_server.data_processing import hf_token_store  # noqa: E402
 from physical_ai_server.data_processing import hub_sync as HS  # noqa: E402
@@ -65,6 +66,12 @@ from test_v3_surgery_layout import build_dataset  # noqa: E402
 
 PKG_PARENT = Path(__file__).resolve().parents[1]
 HUB_TESTS = PKG_PARENT.parents[1] / 'robotis_ai_setup' / 'tests' / 'test_hub_sync_upload.py'
+# C5-05: today's swap and its fixed tmp names. With generations (Windows; a run with ``-p generation_mode``)
+# nothing is renamed and no tmp has a fixed name: ``test_daten_generations.py`` holds the same rules there.
+renames_only = pytest.mark.skipif(P.generations_on(), reason='the swap by two renames')
+# The cleaner process and the signals these tests stop and end processes with exist on POSIX only; on Windows the
+# supervisor removes what a worker leaves (``download_worker``'s module docstring).
+posix_only = pytest.mark.skipif(os.name == 'nt', reason='the cleaner process and POSIX signals')
 LENA = 'hf_harnesslenaAAAAAAAAAAAAAAAAAA'
 TOKENS = {LENA: {'name': 'lena-schmidt', 'orgs': []},
           'hf_harnessotherAAAAAAAAAAAAAAAAA': {'name': 'someone-else', 'orgs': []}}
@@ -167,11 +174,18 @@ def child_env(hub, **extra):
     e = dict(os.environ)
     for k in ('HF_TOKEN', 'HF_HUB_OFFLINE', 'HF_ENDPOINT'):
         e.pop(k, None)
-    e.update({'PYTHONPATH': os.pathsep.join([str(hub.env.fakehub), str(PKG_PARENT), str(hub.env.wrap)]),
-              'FAKEHUB_ROOT': str(hub.env.hub_root), 'HF_TOKEN_PATH': str(hub.token_file),
+    e.update({'FAKEHUB_ROOT': str(hub.env.hub_root), 'HF_TOKEN_PATH': str(hub.token_file),
               'HF_HUB_DISABLE_TELEMETRY': '1', 'HF_HOME': str(hub.tmp / 'hf_home'), 'HF_HUB_DISABLE_XET': '1'})
     e.update({k: str(v) for k, v in extra.items()})
     return e
+
+
+def child(hub, module='d2_dl_wrapper'):
+    """``python -m <module>`` with the fake hub (its ``sitecustomize`` patches the client), the package and the
+    test's own modules on the path in the child's own code: the native interpreter ignores PYTHONPATH."""
+    return [sys.executable, '-X', 'utf8', '-I', '-c', with_path(
+        f"import sitecustomize, runpy\nrunpy.run_module({module!r}, run_name='__main__')", hub.env.fakehub,
+        PKG_PARENT, hub.env.wrap)]
 
 
 def request(hub, repo, target, mode, revision=None, **kw):
@@ -184,8 +198,8 @@ def request(hub, repo, target, mode, revision=None, **kw):
 
 
 def run_worker(hub, req, timeout=120, **extra):
-    r = subprocess.run([sys.executable, '-m', 'd2_dl_wrapper'], input=json.dumps(req) + '\n', text=True,
-                       capture_output=True, env=child_env(hub, **extra), timeout=timeout)
+    r = subprocess.run(child(hub), input=json.dumps(req) + '\n', text=True, capture_output=True,
+                       env=child_env(hub, **extra), timeout=timeout)
     lines = [ln for ln in r.stdout.splitlines() if ln.startswith('DL_RESULT::')]
     assert len(lines) == 1, (r.stdout[-2000:], r.stderr[-3000:])
     return json.loads(lines[0][len('DL_RESULT::'):])
@@ -238,6 +252,7 @@ def test_new_writes_the_record_with_head_trees_and_files(hub, tmp_path):
     target = hub.root / 'lena-schmidt/omx_f_a'
     r = run_worker(hub, request(hub, 'lena-schmidt/omx_f_a', target, 'new', head, display_name='Würfel'))
     assert r['ok'] and r['revision'] == head and r['xet_disabled'] is True
+    target = P.live_dir(target)
     rec = S.read_record(target)
     assert rec['hub_sha'] == head and rec['display_name'] == 'Würfel'
     assert rec['hub_trees'] == r['trees'] and all(rec['hub_trees'][d] for d in S.SYNC_DIRS)
@@ -258,11 +273,13 @@ def test_sync_resolves_mains_head_and_replace_over_a_crash_removes_the_marker(hu
     assert r['ok'] and r['revision'] == head2
     rec = S.read_record(target)
     assert (rec['hub_sha'], rec['display_name'], rec['private']) == (head2, 'Mein Name', True)
+    target = P.live_dir(target)
     S.session_marker_path(target).write_text('{}')                  # a stop/crash left it behind
     r = run_worker(hub, request(hub, 'lena-schmidt/omx_f_a', target, 'replace', head1,
                                 meta_digest=S.meta_digest(target)))
     assert r['ok']
     assert not S.session_marker_path(target).exists()
+    target = P.live_dir(target)
     assert json.loads((target / 'meta/info.json').read_text())['total_episodes'] == 2
 
 
@@ -354,10 +371,11 @@ def test_base_links_the_videos_it_already_has_and_fetches_the_rest(hub, tmp_path
 SLOW = {'FAKEHUB_DELAY_S': 3}          # dataset_info 3 s, then 0.3 s per file: the tmp exists mid-download
 
 
+@posix_only
 def test_a_changed_slot_ends_the_worker_with_nobody_polling(hub, tmp_path):
     head, _ = seed(hub, 'omx_f_a', tmp_path)
     target = hub.root / 'lena-schmidt/omx_f_a'
-    p = subprocess.Popen([sys.executable, '-m', 'd2_dl_wrapper'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    p = subprocess.Popen(child(hub), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, env=child_env(hub, **SLOW), start_new_session=True)
     p.stdin.write(json.dumps(request(hub, 'lena-schmidt/omx_f_a', target, 'new', head)) + '\n')
     p.stdin.close()
@@ -403,12 +421,13 @@ def _running(pid):
     return True
 
 
+@posix_only
 def test_a_dead_parent_ends_the_worker(hub, tmp_path):
     head, _ = seed(hub, 'omx_f_a', tmp_path)
     target = hub.root / 'lena-schmidt/omx_f_a'
     parent = textwrap.dedent(f'''
         import json, subprocess, sys, time
-        p = subprocess.Popen([sys.executable, '-m', 'd2_dl_wrapper'], stdin=subprocess.PIPE,
+        p = subprocess.Popen({child(hub)!r}, stdin=subprocess.PIPE,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, text=True)
         p.stdin.write({json.dumps(json.dumps(request(hub, 'lena-schmidt/omx_f_a', target, 'new', head)))} + '\\n')
         p.stdin.close()
@@ -472,6 +491,7 @@ RACE = textwrap.dedent('''
 ''')
 
 
+@posix_only
 def test_the_tmp_goes_although_the_writers_run_until_the_exit(tmp_path):
     """The watch's exit path against writers that never stop: the tmp must be gone
     soon after the process ended. An rmtree from inside the process lost this race
@@ -486,7 +506,7 @@ def test_the_tmp_goes_although_the_writers_run_until_the_exit(tmp_path):
         while tmp.exists() and time.monotonic() - t0 < 5:
             time.sleep(0.02)
         # The cleaner creates the stage lock's file only once it judged the process ended.
-        lock = S.lock_path(Path(str(tmp)[:-len('.tmp_sync')]))
+        lock = W._lock_path_of_tmp(tmp)
         assert not tmp.exists(), (f'trial {n}: the tmp survived the writers with '
                                   f'{sum(len(f) for _d, _s, f in os.walk(tmp))} files; the cleaner '
                                   f'{"took" if lock.exists() else "never reached"} the stage lock')
@@ -562,7 +582,7 @@ def _counted_lock_opens(count):
 def _cleaner(pid, tmp, own, lock_wait_s=W.CLEANUP_LOCK_WAIT_S, before=''):
     """The cleaner as ``_remove_after_exit`` starts it, handed ``own`` (``_claim``); the
     test's copy of the handle is closed once it runs, as the worker's goes with its exit."""
-    lock = S.lock_path(Path(str(tmp)[:-len('.tmp_sync')]))
+    lock = W._lock_path_of_tmp(tmp)
     try:
         return subprocess.Popen([sys.executable, '-I', '-S', '-c', before + W._CLEANER, str(pid), str(tmp), '30',
                                  str(lock), str(lock_wait_s), str(own)], pass_fds=(own,))
@@ -580,6 +600,7 @@ def _soon(done, bound=CLEANER_BOUND_S):
     return True
 
 
+@posix_only
 def test_the_cleaner_waits_for_the_stage_lock_and_leaves_a_download_that_holds_it(tmp_path):
     target = tmp_path / 'lena-schmidt' / 'omx_f_a'
     target.parent.mkdir(parents=True)
@@ -596,6 +617,7 @@ def test_the_cleaner_waits_for_the_stage_lock_and_leaves_a_download_that_holds_i
     assert (tmp / 'data' / 'a-left-this').exists()          # B's stage removes it itself
 
 
+@posix_only
 def test_the_cleaner_leaves_a_tmp_that_was_made_anew_while_it_waited(tmp_path):
     """A „Beide behalten" copy outlives its download stage WITHOUT the lock: a B
     that re-created the tmp and released the lock inside the cleaner's wait must
@@ -617,6 +639,7 @@ def test_the_cleaner_leaves_a_tmp_that_was_made_anew_while_it_waited(tmp_path):
     assert (tmp / 'data' / 'b-made-this').exists()
 
 
+@posix_only
 def test_the_cleaner_removes_the_leftover_when_the_lock_is_free(tmp_path):
     target = tmp_path / 'lena-schmidt' / 'omx_f_a'
     target.parent.mkdir(parents=True)
@@ -626,6 +649,7 @@ def test_the_cleaner_removes_the_leftover_when_the_lock_is_free(tmp_path):
     assert not tmp.exists()
 
 
+@posix_only
 def test_the_cleaner_removes_only_through_its_handle(tmp_path):
     """The worker's directory goes through the handle the cleaner inherited, never by
     the tmp's name: a directory made at the path at the cleaner's first removal step
@@ -641,6 +665,7 @@ def test_the_cleaner_removes_only_through_its_handle(tmp_path):
     assert list(Path(f'{tmp}.moved').iterdir()) == []
 
 
+@posix_only
 def test_the_cleaner_leaves_its_directory_once_it_is_the_dataset(tmp_path):
     """The emptying happens only while the handle's directory is still at the tmp's
     path: a directory renamed onto the dataset while the cleaner waited for the lock,
@@ -662,6 +687,7 @@ def test_the_cleaner_leaves_its_directory_once_it_is_the_dataset(tmp_path):
     assert (target / 'data' / 'the-dataset').exists()
 
 
+@posix_only
 def test_the_cleaner_waits_for_the_lock_exactly_as_long_as_it_is_told(tmp_path):
     """The lock wait is the cleaner's argument (``CLEANUP_LOCK_WAIT_S``, pinned below),
     never a number in its text: told 0 s while the lock is held, it tries once and leaves."""
@@ -705,7 +731,7 @@ def _a_ends_by_its_watch(hub, req):
     cleaner, which the wrapper starts STOPPED: the scheduler may stall it that long.
     Returns its pid and argv. The stage claims its tmp before it writes into it, so a
     tmp with entries is a claimed one; a bare tmp may not be yet."""
-    p = subprocess.Popen([sys.executable, '-m', 'd2_dl_wrapper'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    p = subprocess.Popen(child(hub), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True,
                          env=child_env(hub, D2_HOLD_CHECK=1, D2_STOP_CLEANER=1), start_new_session=True)
     p.stdin.write(json.dumps(req) + '\n')
@@ -743,6 +769,7 @@ def _remake(tmp, number):
     (tmp / 'data' / 'b-made-this').write_bytes(b'x' * 1024)
 
 
+@posix_only
 def test_a_stalled_cleaner_never_removes_the_next_downloads_keep_copy(hub, tmp_path):
     """Download A's cleaner, stalled from its start until the next download B of the
     dataset has made and finished its „Beide behalten" copy, leaves that copy. Before
@@ -791,6 +818,7 @@ A_THEN_EXIT = textwrap.dedent('''
 ''')
 
 
+@posix_only
 def test_a_cleaner_from_download_a_never_removes_download_bs_tmp(tmp_path):
     """End to end through _remove_after_exit: download B holds the dataset's stage lock
     and writes into the same deterministic tmp while download A ends by its watch before
@@ -818,6 +846,7 @@ def test_a_cleaner_from_download_a_never_removes_download_bs_tmp(tmp_path):
         assert spawned == [], mode                          # no tmp of its own, no cleaner
 
 
+@renames_only
 def test_a_stage_never_takes_over_a_tmp_it_could_not_clear(hub, tmp_path):
     """A stage claims only a directory it made itself. An old tmp its cleanup could not
     remove (a parent it may not write; on Windows a handle open without
@@ -835,6 +864,7 @@ def test_a_stage_never_takes_over_a_tmp_it_could_not_clear(hub, tmp_path):
     assert not target.exists()
 
 
+@renames_only
 def test_the_cleaners_lock_is_the_stage_lock():
     assert W.CLEANUP_LOCK_WAIT_S == 1.0
     assert HS.STAGE_LOCK_WAIT_S == 1.0
@@ -852,6 +882,7 @@ def _service(hub, token=LENA):
     svc = NS.DatenService(node, root=hub.root, ros=False, start_threads=False, token_reader=lambda: token,
                           secret=b's' * 32)
     svc.download_poll_s = 0.05
+    svc._popen = lambda cmd, **k: subprocess.Popen([*cmd[:cmd.index(sys.executable)], *child(hub, cmd[-1])], **k)
     return svc
 
 
@@ -931,13 +962,13 @@ STUB = textwrap.dedent('''
 def _stub_process(hub, monkeypatch, mode, target, stall_s=60.0, nice=True):
     (hub.env.wrap / 'd2_stub_worker.py').write_text(STUB)
     monkeypatch.setattr(NS, 'DOWNLOAD_WORKER_MODULE', 'd2_stub_worker')
-    monkeypatch.setenv('PYTHONPATH', str(hub.env.wrap))
+    monkeypatch.setenv('FAKEHUB_ROOT', str(hub.env.hub_root))
     monkeypatch.setenv('D2_STUB', mode)
     monkeypatch.setenv('D2_PKG', str(PKG_PARENT))
     svc = _service(hub)
     svc.download_stall_s = stall_s
     if not nice:                                    # the supervisor's command without its `nice -n 10`
-        svc._popen = lambda cmd, **kwargs: subprocess.Popen(cmd[cmd.index(sys.executable):], **kwargs)
+        svc._popen = lambda cmd, **kwargs: subprocess.Popen(child(hub, cmd[-1]), **kwargs)
     req = request(hub, 'x/y', target, 'sync', 'r')
     return svc, NS.DownloadProcess(svc, req)
 
@@ -981,6 +1012,7 @@ def _kill_when(proc, pred):
     return proc.run(cancel)
 
 
+@renames_only
 def test_a_kill_between_the_renames_is_recovered_at_once(hub, tmp_path, monkeypatch):
     target = hub.root / 'lena-schmidt/omx_f_a'
     _old_copy(target)
@@ -993,6 +1025,7 @@ def test_a_kill_between_the_renames_is_recovered_at_once(hub, tmp_path, monkeypa
     assert not Path(f'{target}.tmp_sync').exists()
 
 
+@renames_only
 def test_a_kill_before_the_first_rename_keeps_the_old_copy_its_record_and_its_marker(hub, tmp_path, monkeypatch):
     target = hub.root / 'lena-schmidt/omx_f_a'
     _old_copy(target)
@@ -1007,6 +1040,7 @@ def test_a_kill_before_the_first_rename_keeps_the_old_copy_its_record_and_its_ma
         ['omx_f_a', 'omx_f_a.sync.json', 'omx_f_a.session.json', '.omx_f_a.lock'])
 
 
+@renames_only
 def test_a_stalled_cleaner_never_spoils_the_recovery_of_a_killed_download(hub, tmp_path, monkeypatch):
     """U-1 with download A's cleaner stalled until the next sync download B of the
     dataset has made its tmp and written its next record, and B killed before its first

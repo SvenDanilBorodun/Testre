@@ -213,6 +213,8 @@ class HfApiWorker:
             )
 
             self.process.start()
+            from physical_ai_server.utils import platform_compat
+            platform_compat.end_with_this_process(self.process)
             self.logger.info(f'HF API worker process started with PID: {self.process.pid}')
             return True
 

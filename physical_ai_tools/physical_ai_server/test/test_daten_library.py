@@ -28,6 +28,7 @@ from daten_timeout import per_test_time_limit  # noqa: E402,F401 — V1-3: a han
 
 from physical_ai_server.daten import contract as C  # noqa: E402
 from physical_ai_server.daten import library as L  # noqa: E402
+from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
 from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
 from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
 from test_daten_hub_cache import FakeApi, make_hub  # noqa: E402
@@ -134,7 +135,7 @@ def test_an_ok_entry_carries_the_contract_fields(lib, root):
                       'modified_at', 'cameras', 'joints', 'stat_names', 'tasks', 'hint_episodes', 'record',
                       'scene_camera_profile', 'record_rule'}
     assert (e['ns'], e['name'], e['display_name']) == (NS, 'omx_f_ok', 'Würfel legen')
-    assert e['meta_digest'] == S.meta_digest(root / NS / 'omx_f_ok')
+    assert e['meta_digest'] == S.meta_digest(P.live_dir(root / NS / 'omx_f_ok'))
     assert (e['fps'], e['total_episodes'], e['total_frames']) == (30, 3, sum(LENGTHS))
     assert e['duration_s'] == round(sum(LENGTHS) / 30, 3)
     assert [c['name'] for c in e['cameras']] == ['gripper', 'scene']

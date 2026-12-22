@@ -1,6 +1,6 @@
 {
   "schema": "edubotics-platform-skips/2",
-  "$comment": "What the server suite (physical_ai_tools/physical_ai_server/test) cannot pass yet on a native leg, by platform (sys.platform: linux, win32), with the package that closes it (spec C, C4-01). Applied by that suite's conftest.py ONLY under EDUBOTICS_NATIVE_STACK=1, which both proof legs set; its docstring defines the kinds: `raises` (the module must fail to import with exactly that text, then it is skipped), `xfail` (the tests run and must fail: strict, one that passes or skips fails the run), `skips_itself` (the tests skip themselves there; one that passes fails the run) and `skip` (not run at all, only with `skip_because` hangs or kills_the_worker). The run also fails on a stale entry, on any other skip but an import `import_skips` names, and on a `must_run` module that ran no test. The win32 entries were PREDICTED on 2026-12-12 and re-predicted in C4-01's second fix round by running the suite on macOS with what CPython does differently on Windows given to the server package and its tests: no fcntl, resource, pwd, grp or termios; no socket.AF_UNIX; none of the POSIX-only signal names; os.chmod keeping only the read-only flag and os.stat reporting 0o666/0o444/0o777; os.kill with any other signal than CTRL_C/CTRL_BREAK terminating the process; no os.killpg, os.getuid or os.geteuid. Symbolic links are allowed, as on the proof's windows-2025 runner, whose image turns Developer Mode on (actions/runner-images, Configure-DeveloperMode.ps1). The first Windows proof run confirms or corrects them: an xfail that passes there fails the run. A package that closes an entry removes it.",
+  "$comment": "What the server suite (physical_ai_tools/physical_ai_server/test) cannot pass yet on a native leg, by platform (sys.platform: linux, win32), with the package that closes it (spec C, C4-01). Applied by that suite's conftest.py ONLY under EDUBOTICS_NATIVE_STACK=1, which both proof legs set; its docstring defines the kinds: `raises` (the module must fail to import with exactly that text, then it is skipped), `xfail` (the tests run and must fail: strict, one that passes or skips fails the run), `skips_itself` (the tests skip themselves there; one that passes fails the run) and `skip` (not run at all, only with `skip_because` hangs or kills_the_worker). The run also fails on a stale entry, on any other skip but an import `import_skips` names, and on a `must_run` module that ran no test. The win32 entries were PREDICTED on 2026-12-12 and re-predicted in C4-01's second fix round by running the suite on macOS with what CPython does differently on Windows given to the server package and its tests: no fcntl, resource, pwd, grp or termios (since C5-05 the package itself needs no fcntl); no socket.AF_UNIX; none of the POSIX-only signal names; os.chmod keeping only the read-only flag and os.stat reporting 0o666/0o444/0o777; os.kill with any other signal than CTRL_C/CTRL_BREAK terminating the process; no os.killpg, os.getuid or os.geteuid. Symbolic links are allowed, as on the proof's windows-2025 runner, whose image turns Developer Mode on (actions/runner-images, Configure-DeveloperMode.ps1). The first Windows proof run confirms or corrects them: an xfail that passes there fails the run. A package that closes an entry removes it.",
   "import_skips": {
     "cv_bridge": "ROS's image bridge; the native stack decodes with OpenCV, and the decode goldens hold that decode to cv_bridge's",
     "sensor_msgs": "ROS's message package; the native stack generates its messages from the IDL text (C4-03), not from ROS"
@@ -27,80 +27,38 @@
       "platforms": [
         "win32"
       ],
-      "kind": "raises",
-      "raises": "ModuleNotFoundError: No module named 'fcntl'",
-      "reason": "imports data_processing/hub_sync.py, which locks a dataset's stage with fcntl, a POSIX-only module",
-      "closes_by": "C5-05"
-    },
-    {
-      "module": "test/test_daten_http_server.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "raises",
-      "raises": "ModuleNotFoundError: No module named 'fcntl'",
-      "reason": "imports data_processing/hub_sync.py, which locks a dataset's stage with fcntl, a POSIX-only module",
-      "closes_by": "C5-05"
-    },
-    {
-      "module": "test/test_daten_http_server_native.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
+      "kind": "skips_itself",
       "tests": [
-        "test_every_existing_sidecar_route_test_passes_with_the_header",
-        "test_the_real_sidecar_says_ready_first_and_serves_loopback_behind_the_header"
+        "test_a_changed_slot_ends_the_worker_with_nobody_polling",
+        "test_a_cleaner_from_download_a_never_removes_download_bs_tmp",
+        "test_a_dead_parent_ends_the_worker",
+        "test_a_stalled_cleaner_never_removes_the_next_downloads_keep_copy",
+        "test_the_cleaner_leaves_a_tmp_that_was_made_anew_while_it_waited",
+        "test_the_cleaner_leaves_its_directory_once_it_is_the_dataset",
+        "test_the_cleaner_removes_only_through_its_handle",
+        "test_the_cleaner_removes_the_leftover_when_the_lock_is_free",
+        "test_the_cleaner_waits_for_the_lock_exactly_as_long_as_it_is_told",
+        "test_the_cleaner_waits_for_the_stage_lock_and_leaves_a_download_that_holds_it",
+        "test_the_tmp_goes_although_the_writers_run_until_the_exit"
       ],
-      "reason": "the sidecar's heavy half cannot be imported: daten/library.py imports data_processing/hub_sync.py, which locks a dataset's stage with fcntl, a POSIX-only module; so on Windows the robot tier's sidecar never says READY, and its supervisor reports port daten null with the code sidecar_unavailable and retries every 30 s (C4-05c acceptance 8). The other tests of the module, the exclusive listener and the header check among them, run there",
-      "closes_by": "C5-05"
+      "reason": "the cleaner process (dir_fd, pass_fds, O_DIRECTORY) and the signals that stop and end processes exist on POSIX only; on Windows no cleaner is started and the supervisor removes what a worker leaves, which test_daten_generations.py holds",
+      "closes_by": "C5-08"
     },
     {
-      "module": "test/test_daten_hub_cache.py",
+      "module": "test/test_daten_download_worker.py",
       "platforms": [
         "win32"
       ],
-      "kind": "raises",
-      "raises": "ModuleNotFoundError: No module named 'fcntl'",
-      "reason": "imports data_processing/hub_sync.py, which locks a dataset's stage with fcntl, a POSIX-only module",
-      "closes_by": "C5-05"
-    },
-    {
-      "module": "test/test_daten_hub_timeout.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
+      "kind": "skips_itself",
       "tests": [
-        "test_every_hub_call_raises_within_the_bound_on_its_first_call",
-        "test_the_factory_keeps_the_library_client_and_appends_one_hook",
-        "test_the_hook_lowers_and_never_raises",
-        "test_without_the_factory_a_listing_hangs_past_three_bounds"
+        "test_a_kill_before_the_first_rename_keeps_the_old_copy_its_record_and_its_marker",
+        "test_a_kill_between_the_renames_is_recovered_at_once",
+        "test_a_stage_never_takes_over_a_tmp_it_could_not_clear",
+        "test_a_stalled_cleaner_never_spoils_the_recovery_of_a_killed_download",
+        "test_the_cleaners_lock_is_the_stage_lock"
       ],
-      "reason": "imports the Daten library at run time, in the test or in its probe child, which imports data_processing/hub_sync.py and its POSIX-only fcntl",
-      "closes_by": "C5-05"
-    },
-    {
-      "module": "test/test_v3_surgery_salvage.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
-      "tests": [
-        "test_a_dataset_a_hard_end_broke_is_rebuilt_from_its_readable_episodes"
-      ],
-      "reason": "its repair rebuilds the dataset through the edit engine, which loads data_processing/hub_sync.py and its POSIX-only fcntl at run time",
-      "closes_by": "C5-05"
-    },
-    {
-      "module": "test/test_daten_library.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "raises",
-      "raises": "ModuleNotFoundError: No module named 'fcntl'",
-      "reason": "imports data_processing/hub_sync.py, which locks a dataset's stage with fcntl, a POSIX-only module",
-      "closes_by": "C5-05"
+      "reason": "the swap by two renames and its fixed tmp names; on Windows a dataset is stored in generations and no folder is renamed, whose rules test_dataset_generations.py and test_daten_generations.py hold",
+      "closes_by": "C5-08"
     },
     {
       "module": "test/test_daten_timeout.py",
@@ -112,60 +70,7 @@
         "test_a_wait_that_never_ends_fails_within_the_limit"
       ],
       "reason": "the Daten tests' hang guard (test/daten_timeout.py) is a SIGALRM timer and Windows has no SIGALRM: the test skips itself there (its own skipif), and without the guard its child pytest's waits would never end before the test's 60 s subprocess timeout",
-      "closes_by": "C5-05"
-    },
-    {
-      "module": "test/test_record_rule.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
-      "tests": [
-        "test_every_local_entry_names_its_record_rule"
-      ],
-      "reason": "imports the Daten library at run time, which imports data_processing/hub_sync.py and its POSIX-only fcntl",
-      "closes_by": "C5-05"
-    },
-    {
-      "module": "test/test_record_rule.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
-      "tests": [
-        "test_one_source_is_copied_byte_for_byte",
-        "test_several_sources_carry_their_common_rule",
-        "test_write_stamp_writes_exactly_the_grid_bytes"
-      ],
-      "reason": "writes the stamp through _write_into_meta, whose directory fsync opens meta/ with os.open, which Windows refuses for a directory (PermissionError); C5-05 routes it through the portability helper (spec C, appendix T18)",
-      "closes_by": "C5-05"
-    },
-    {
-      "module": "test/test_scene_provenance.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
-      "tests": [
-        "test_every_local_entry_names_its_scene_camera_profile"
-      ],
-      "reason": "imports the Daten library at run time, which imports data_processing/hub_sync.py and its POSIX-only fcntl",
-      "closes_by": "C5-05"
-    },
-    {
-      "module": "test/test_scene_provenance.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
-      "tests": [
-        "test_one_source_is_copied_byte_for_byte_whatever_it_says",
-        "test_several_sources_carry_their_common_stamp",
-        "test_the_temp_file_lives_in_the_root_and_is_fsynced",
-        "test_the_writer_keeps_the_key_order_compact"
-      ],
-      "reason": "writes the stamp through _write_into_meta, whose directory fsync opens meta/ with os.open, which Windows refuses for a directory (PermissionError); C5-05 routes it through the portability helper (spec C, appendix T18)",
-      "closes_by": "C5-05"
+      "closes_by": "C5-08"
     },
     {
       "module": "test/test_hf_token_crypto.py",

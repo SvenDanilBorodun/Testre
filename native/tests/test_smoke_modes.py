@@ -87,10 +87,11 @@ PINNED = {
 # The shutdown scenarios' on-disk assertions at 5dc691c3, which the control scenarios share (acceptance 3).
 ON_DISK = "731429c3dfe65363e717445b6c7b9a5ba3a1680e2b0baa737b20255fe56b636b"
 # sha256 of ast.unparse of whole modules: the recorder smoke as its native run was proven with (667eccc2), the same
-# script without the variable and without its docstring at 5dc691c3, and the Daten smoke at 5dc691c3.
+# script without the variable and without its docstring at 5dc691c3, and the Daten smoke as both its runs were proven
+# with (C5-05: re-pinned for `--generations`; the script of 5dc691c3 passed on the same engine that day).
 WHOLE_SCRIPT = "b61016550dd188169a020f75ecacd9c306a78554f326ad29e8cebab9d424b716"
 ROS_VIEW = "17a3c3981139521fba62a4b2675d5005c9ef41dceb525cc3a4e87905b5a7a4c6"
-DATEN_UNCHANGED = "421fb4ce63000c8e7c04b9d1c987910a6bdd196a88a48a0b7b6966e524262f6d"
+DATEN_UNCHANGED = "cccd441347a2f5de11483b1e22a72c1615515e9b7d1c9c69432ec43895ccbb67"
 # The recorder smoke's top-level statements that exist for the native mode alone, by ``_label``.
 NATIVE_ONLY = ("SMOKE_RUNTIME", "if SMOKE_RUNTIME not in ('', 'native')", "NATIVE", "CONTROL_FLAG",
                "_start_like_the_robot_tier")
@@ -269,11 +270,12 @@ def test_without_the_variable_the_recorder_smoke_is_the_script_at_5dc691c3():
 
 @pytest.mark.depsfree
 def test_the_daten_smoke_is_unchanged():
-    """It runs unchanged on the native stack (C4-05b), and its run test believes its JSON line: every statement is
-    held to its text at 5dc691c3, so a weakened ``check`` cannot pass a broken engine. C5-08 may change it only for a
-    Windows primitive its run proves necessary, and re-pins it then."""
+    """Its run test believes its JSON line, so every statement is held to the text its two runs were proven with: a
+    weakened ``check`` cannot pass a broken engine. C5-08 may change it only for a Windows primitive its run proves
+    necessary, and re-pins it then."""
     actual = _digest(ast.parse(DATEN_SCRIPT.read_text(encoding="utf-8")))
-    assert actual == DATEN_UNCHANGED, f"{DATEN_SCRIPT.name} is no longer its text at 5dc691c3 ({actual})"
+    assert actual == DATEN_UNCHANGED, (f"{DATEN_SCRIPT.name} is not the script its runs were proven with: run "
+                                       f"it in both layouts, then re-pin it on purpose with the reason ({actual})")
 
 
 @pytest.mark.depsfree

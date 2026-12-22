@@ -157,13 +157,6 @@
   },
   {
    "file": ".claude/rules/native-engine.md",
-   "citation": "EDUBOTICS_DATA_ROOT",
-   "count": 1,
-   "kind": "absent",
-   "reason": "Read by no code yet; the line says it joins REQUIRED_ENVIRONMENT when C5-05's package reads it."
-  },
-  {
-   "file": ".claude/rules/native-engine.md",
    "citation": "PyFloat_Check",
    "count": 1,
    "kind": "external",

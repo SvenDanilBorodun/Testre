@@ -27,12 +27,19 @@ end broke from its readable episodes (the P1 full check against the source, the
 crash marker and the encoder's temp folder gone, the result recording on) and
 leaving an intact interrupted copy byte-equal; a hint on an injected fault;
 meta_digest stability.
+
+``--generations`` runs the same checks on datasets stored as on Windows (spec C,
+C5-05: ``dataset_paths``' generation folders behind a pointer file). A second
+process keeps one mp4 and one parquet of the datasets that the delete, the split
+and keep_both replace, and of one the merge reads, open for the whole run; then it
+reads them once more, lets go, and the recovery leaves one folder per dataset.
 Prints ONE JSON line of numbers; exit 0 only when every check holds.
 """
 import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -54,9 +61,17 @@ from lerobot.datasets.compute_stats import aggregate_stats  # noqa: E402
 from lerobot.datasets.lerobot_dataset import LeRobotDataset  # noqa: E402
 from lerobot.datasets.utils import DEFAULT_FEATURES  # noqa: E402
 from lerobot.datasets.video_utils import decode_video_frames  # noqa: E402
+from physical_ai_server.utils import platform_compat  # noqa: E402
+
+GENERATIONS = '--generations' in sys.argv[1:]
+if GENERATIONS:
+    platform_compat.DATASET_GENERATIONS = True
+
 from physical_ai_server.data_processing import data_editor_v3 as E  # noqa: E402
 from physical_ai_server.data_processing import dataset_hints as HINTS  # noqa: E402
+from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
 from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
+from physical_ai_server.data_processing import hub_sync as HS  # noqa: E402
 from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
 from physical_ai_server.data_processing.lerobot_dataset_wrapper import LeRobotDatasetWrapper  # noqa: E402
 
@@ -99,8 +114,8 @@ def image(cam, ep, f, seed=0):
 
 def write(root, sessions, *, offset=0, seed=0, faults=None, video_mb=None):
     """The recorder's writer: each session a resumed LeRobotDatasetWrapper."""
-    root = Path(root)
-    repo = f'{root.parent.name}/{root.name}'
+    repo = S.folder_id(root)
+    root = P.live_dir(root)
     features = DEFAULT_FEATURES.copy()
     for cam in CAMS:
         features[f'observation.images.{cam}'] = {'dtype': 'video', 'names': ['height', 'width', 'channels'],
@@ -133,7 +148,7 @@ def write(root, sessions, *, offset=0, seed=0, faults=None, video_mb=None):
 
 
 def copy(src, dst):
-    dst = Path(dst)
+    dst = P.live_dir(dst)
     shutil.rmtree(dst, ignore_errors=True)
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(src, dst)
@@ -144,6 +159,7 @@ def full_check(out_root, parts):
     """The P1 full check (spec §0): every frame decodes pixel-equal, data rows,
     spans, totals, __getitem__, and every statistic = aggregate_stats(kept)."""
     probs = []
+    out_root = P.live_dir(out_root)
     out = V.Source(out_root)
     ds = LeRobotDataset('smoke/check', root=out_root)
     fps = out.info['fps']
@@ -192,6 +208,46 @@ def full_check(out_root, parts):
     return probs, frames, n_stats
 
 
+READER = """
+import hashlib, sys
+held = [open(path, 'rb') for path in sys.argv[1:]]
+print('open', flush=True)
+sys.stdin.read()
+print(' '.join(hashlib.sha256(f.read()).hexdigest() for f in held), flush=True)
+"""
+HELD = []
+
+
+def hold(root):
+    """``--generations``: another process keeps one mp4 and one parquet of ``root`` open until ``held``."""
+    if GENERATIONS:
+        root = P.live_dir(root)
+        files = [next((root / top).rglob(what)) for top, what in (('videos', '*.mp4'), ('data', '*.parquet'))]
+        p = subprocess.Popen([sys.executable, '-c', READER, *map(str, files)], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, text=True)
+        p.stdout.readline()
+        HELD.append((P.logical_path(root), P.generation_of(root), [S.sha256_file(f) for f in files], p))
+    return root
+
+
+def held():
+    for logical, n, want, p in HELD:
+        now = P.live_generation(logical)
+        replaced = logical.name != 'omx_f_merge_b'              # a merge only reads its sources
+        if replaced:
+            check(f'held_{logical.name}_pointer', now > n and P.read_pointer(logical) == now, f'{n} -> {now}')
+        got = p.communicate(timeout=60)[0].split()
+        check(f'held_{logical.name}_reader', got == want)
+        HS.recover(logical)
+        left = sorted(x for x in os.listdir(logical.parent) if x.strip('.').startswith(f'{logical.name}.'))
+        check(f'held_{logical.name}_one_folder', left == sorted([f'{logical.name}.gen-{now}', f'{logical.name}.current',
+                                                                 *[f'{logical.name}.sync.json'][:replaced]]), str(left))
+    named = [name for _, folders, files in os.walk(ROOT) for name in folders + files if '.gen-' in name]
+    check('siblings_carry_the_datasets_name',
+          not [name for name in named if name.endswith(('.sync.json', '.session.json', '.lock', '.journal.json'))])
+    NUMBERS['held_datasets'] = len(HELD)
+
+
 def run(name, fn):
     t = time.time()
     try:
@@ -204,7 +260,7 @@ def run(name, fn):
 
 # ── the fixture ──────────────────────────────────────────────────────────────
 
-BASE = ROOT / 'ds' / 'lena-schmidt' / 'omx_f_smoke'
+BASE = P.dataset_dir(ROOT / 'ds' / 'lena-schmidt' / 'omx_f_smoke')
 
 
 def fixture():
@@ -228,7 +284,7 @@ def digest():
 
 
 def delete():
-    target = copy(BASE, ROOT / 'ds' / 'lena-schmidt' / 'omx_f_del')
+    target = hold(copy(BASE, ROOT / 'ds' / 'lena-schmidt' / 'omx_f_del'))
     src = V.Source(BASE)
     left = E.delete_episodes_v3(str(target), [0, 5, 9])
     keep = [e for e in range(10) if e not in (0, 5, 9)]
@@ -236,11 +292,11 @@ def delete():
     NUMBERS['delete_frames_checked'] = frames
     NUMBERS['delete_stats_checked'] = n_stats
     check('delete_full_check', left == 7 and probs == [], str(probs[:3]))
-    check('delete_record_files', S.read_record(target)['files'] == S.files_manifest(target))
+    check('delete_record_files', S.read_record(target)['files'] == S.files_manifest(P.live_dir(target)))
 
 
 def split():
-    target = copy(BASE, ROOT / 'ds' / 'lena-schmidt' / 'omx_f_split')
+    target = hold(copy(BASE, ROOT / 'ds' / 'lena-schmidt' / 'omx_f_split'))
     new = ROOT / 'ds' / 'lena-schmidt' / 'omx_f_split_neu'
     src = V.Source(BASE)
     kept, moved = E.split_episodes_v3(str(target), [1, 2, 7], str(new), display_name='Neu')
@@ -251,7 +307,7 @@ def split():
 
 
 def merge():
-    other = write(ROOT / 'ds' / 'max-weber' / 'omx_f_smoke', [(32, 30, 31)], offset=40, seed=3)
+    other = hold(write(ROOT / 'ds' / 'max-weber' / 'omx_f_merge_b', [(32, 30, 31)], offset=40, seed=3))
     out = ROOT / 'ds' / 'lena-schmidt' / 'omx_f_merged'
     n = E.merge_datasets_v3([str(BASE), str(other)], str(out), display_name='Zusammen')
     a, b = V.Source(BASE), V.Source(other)
@@ -391,7 +447,7 @@ def roll_over():
     (d / 'meta' / 'info.json').write_text(json.dumps(info))
     ref = copy(d, ROOT / 'ds' / 'lena-schmidt' / 'omx_f_roll_ref')
     E.delete_episodes_v3(str(d), [4])
-    files = len(list((d / 'data').rglob('*.parquet')))
+    files = len(list((P.live_dir(d) / 'data').rglob('*.parquet')))
     NUMBERS['rollover_data_files'] = files
     probs, _, _ = full_check(d, [(V.Source(ref), e) for e in range(10) if e != 4])
     check('rollover', files > 1 and probs == [], f'{files} {probs[:3]}')
@@ -401,15 +457,18 @@ def keep_both():
     base = write(ROOT / 'ds' / 'kb' / 'omx_f_base', [(30, 31, 32, 30)], offset=60)
     local = copy(base, ROOT / 'ds' / 'lena-schmidt' / 'omx_f_kb')
     E.delete_episodes_v3(str(local), [1])                          # deleted HERE since the sync
+    local = hold(local)
     hub = copy(base, ROOT / 'ds' / 'kb' / 'omx_f_hubcopy')
     write(hub, [(31, 30, 32)], offset=70)                          # a session THERE (resumed)
     write(local, [(30, 33)], offset=80)                            # and one HERE (resumed on the engine output)
-    tmp_keep = copy(hub, Path(f'{local}.tmp_keep'))
-    tmp_base = copy(base, Path(f'{local}.tmp_base'))
+    tmp_keep, tmp_base = HS.tmp_path_of(local, 'keep'), HS.tmp_path_of(local, 'base')
+    shutil.copytree(hub, tmp_keep)
+    shutil.copytree(base, tmp_base)
     ids = lambda root: [V.episode_identity(s, e) for s in [V.Source(root)] for e in range(len(s.episodes))]  # noqa: E731
     want = ids(base)
     want = [want[0], want[2], want[3]] + ids(hub)[4:] + ids(local)[3:]
     res = E.union_episodes_v3(str(local), str(tmp_keep), str(tmp_base), hub_sha='a' * 40, hub_trees={'data': 'x'})
+    local = P.live_dir(local)
     got = ids(local)
     NUMBERS['keep_both_episodes'] = len(got)
     check('keep_both_three_way', sorted(got) == sorted(want) and len(got) == len(set(got)) == 8
@@ -460,6 +519,7 @@ def repair():
     stray.mkdir()
     (stray / 'observation.images.scene_streaming.mp4').write_bytes(b'\x00' * 64)
     result = E.repair_dataset_v3(str(crashed))
+    crashed = P.live_dir(crashed)
     check('repair_result', result == {'intact': False, 'rebuilt': True, 'kept': 6, 'lost': 4}, str(result))
     probs, frames, _ = full_check(crashed, [(src, e) for e in range(6)])
     NUMBERS['repair_frames'] = frames
@@ -496,7 +556,8 @@ def hints():
 for name, fn in (('fixture', fixture), ('digest', digest), ('delete', delete), ('split', split), ('merge', merge),
                  ('verify', verify_mutations), ('clips', clips), ('r2', r2_refusals), ('unaligned', unaligned),
                  ('stats', stats_refusal), ('rollover', roll_over), ('keep_both', keep_both),
-                 ('still', still_takes), ('integrity', integrity), ('repair', repair), ('hints', hints)):
+                 ('still', still_takes), ('integrity', integrity), ('repair', repair), ('hints', hints),
+                 *([('held', held)] if GENERATIONS else [])):
     if name != 'fixture' and FAILED and FAILED[0].startswith('fixture'):
         break
     run(name, fn)

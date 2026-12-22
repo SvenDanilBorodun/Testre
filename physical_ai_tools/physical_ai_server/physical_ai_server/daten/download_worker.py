@@ -248,8 +248,10 @@ def _claim_tmp(tmp):
     the dataset's lock. Keep a handle on that directory; only the directory it names
     is ever removed for this worker (VA-06). A claim that cannot be made leaves the
     tmp to the next download of the dataset and boot recovery; on Windows none is made
-    (the supervisor recovers, the module docstring)."""
+    (the supervisor recovers, the module docstring), but the supervisor is told where
+    the bytes arrive: the folder's name is drawn here."""
     if _sibling('data_processing', 'dataset_paths').generations_on():
+        _say(PROGRESS_PREFIX, {'stage': 'download', 'tmp': str(tmp)})
         return
     try:
         _held['tmp'] = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)

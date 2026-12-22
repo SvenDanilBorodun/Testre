@@ -277,38 +277,37 @@ def recover(target):
 
 def build_dir(dataset, suffix):
     """Where the next content of ``dataset`` is built: ``<dataset><suffix>``, with
-    generations the next one, whose number nothing of the dataset holds."""
-    if P.generations_on():
-        return P.generation_dir(dataset, P.read_layout(dataset).taken + 1)
-    return Path(f'{dataset}{suffix}')
+    generations a folder of its own (another one with every call)."""
+    return P.new_dir(dataset) if P.generations_on() else Path(f'{dataset}{suffix}')
 
 
 def begin_build(folder):
     """Before a stage makes ``folder`` (``build_dir``), under the dataset's lock. With
-    generations: what an earlier stage left is settled, so the pointer names today's
-    content, and ``folder`` is marked as not whole."""
-    n = P.number_of(folder) if P.generations_on() else None
-    if n:
+    generations: what an earlier stage left is settled, and ``folder`` gets its mark,
+    which already says what the pointer to it will say."""
+    name = P.name_of(folder) if P.generations_on() else None
+    if name:
         dataset = Path(folder).parent
         settle(dataset)
-        now = P.read_layout(dataset)
-        if now.live is not None and not now.pointed:
-            point_to(dataset, now.live)                   # a plain dataset has a neighbour from now on
         dataset.mkdir(parents=True, exist_ok=True)
-        P.mark_path(dataset, n).touch()
+        with open(P.mark_path(dataset, name), 'x', encoding='utf-8') as f:
+            json.dump({'generation': name}, f)
+            f.flush()
+            os.fsync(f.fileno())
 
 
 def discard(folder):
     """Remove a build that will not be swapped in; never the generation that is the
     dataset (a failure after the swap names the same folder)."""
-    n = P.number_of(folder) if P.generations_on() else None
-    if not n:
+    name = P.name_of(folder) if P.generations_on() else None
+    if not name:
         shutil.rmtree(folder, ignore_errors=True)
         return
     dataset = Path(folder).parent
     try:
-        if P.read_layout(dataset).live != n:
-            _remove_generation(dataset, n)
+        now = P.read_layout(dataset)
+        if name != now.live and name in now.folders | now.marked:
+            _remove_generation(dataset, name)
             settle(dataset)
     except OSError as e:                                  # the next stage or the next start does it
         _later(dataset, f'a build is still there ({e})')
@@ -326,43 +325,29 @@ def _forget(path):
         pass
 
 
-def point_to(dataset, n):
-    """The generation ``n`` IS the dataset from this one replacement on."""
-    S.write_json_atomic(P.pointer_path(dataset), {'generation': n})
-
-
-def _folder_number(dataset, n):
-    """The disk's own number of a content's folder: a copy of it has another one."""
-    try:
-        return os.stat(P.generation_dir(dataset, n) / 'meta').st_ino
-    except FileNotFoundError:
-        return None
+def point_to(dataset, name):
+    """The generation ``name`` IS the dataset from this one replacement on."""
+    S.write_json_atomic(P.pointer_path(dataset), {'generation': name})
 
 
 def _swap_generation(tmp, dataset, rec, check):
-    """``swap_in`` with generations. The new content is checked and on the disk before
-    its mark goes, and whole before the pointer names it: a crash, a power cut or a
-    refusal at any point leaves the old content or the new one, and a dataset that is
-    pointed at is never marked. A reader keeps the folder it opened. Up to the pointer a
-    failure leaves the old content and raises; after it the new content stands, and what
-    is left to do is finished by the next stage or the next start (``settle``)."""
-    dataset, new = Path(dataset), P.number_of(tmp)
+    """``swap_in`` with generations. The new content is checked and on the disk before ONE
+    rename makes its mark the pointer: a crash, a power cut or a refusal at any point
+    leaves the old content, and the new one marked, or the new one, whole and pointed at.
+    A reader keeps the folder it opened. Up to that rename a failure leaves the old
+    content and raises; after it the new content stands, and what is left to do is
+    finished by the next stage or the next start (``settle``)."""
+    dataset, new = Path(dataset), P.name_of(tmp)
     if not new or Path(tmp).parent != dataset:
         raise ValueError(f'{tmp} is no generation of {dataset}')
     try:
         if check is not None:
             check(tmp)
         PC.fsync_tree(tmp)
-        was = P.read_layout(dataset).live
         S.write_json_atomic(S.record_next_path(dataset), {
-            'record': rec, 'generation': new, 'marker': S.marker_stamp(dataset),
-            'replaced': None if was is None else [was, _folder_number(dataset, was)]})
-        PC.unlink_with_retry(P.mark_path(dataset, new))
-        try:
-            point_to(dataset, new)
-        except OSError:
-            if was is not None:                           # a first content is the dataset without a pointer too
-                raise
+            'record': rec and {**rec, 'generation': new}, 'generation': new,
+            'marker': S.marker_stamp(dataset), 'replaced': P.read_layout(dataset).live})
+        PC.replace_with_retry(P.mark_path(dataset, new), P.pointer_path(dataset))
     except BaseException:
         discard(tmp)
         raise
@@ -374,51 +359,36 @@ def _swap_generation(tmp, dataset, rec, check):
 
 def settle(dataset):
     """Bring everything beside a dataset's content in line with it, under its lock; every
-    step may be repeated. A swap that never reached its pointer is undone; what is marked,
-    deleted or was replaced is removed, as far as no other program holds it; then a missing
-    or damaged pointer is written, for which a full disk may need that room; at last the
-    record of a finished swap is promoted, whose note until then says what it replaced.
-    Raises OSError when one of the small files cannot be read, with nothing removed, or
-    when the pointer or the record cannot be written yet."""
+    step may be repeated. What a finished swap replaced gets its mark, and its record is
+    promoted; what is marked or deleted is removed, as far as no other program holds it;
+    then a missing or damaged pointer is written, for which a full disk may need that
+    room. Raises OSError when one of the small files cannot be read, with nothing removed,
+    or when the pointer or the record cannot be written yet."""
     dataset = Path(dataset)
-    now = _undo_unfinished(dataset)
+    now = P.read_layout(dataset)
+    S.pending_record(dataset)                             # raises while nothing is removed yet
     for sign, named in ((P.mark_path, now.marked), (P.tombstone_path, now.deleted)):
-        if now.live in named:                             # it is not what that was said of (``read_layout``)
+        if now.live in named:                             # it came with a backup (``read_layout``)
             PC.unlink_with_retry(sign(dataset, now.live))
     if now.live is None:                                  # nothing here any more: neither are its files
         for sibling in (S.record_path(dataset), S.session_marker_path(dataset)):
             _forget(sibling)
-    _sweep(dataset)
-    now = P.read_layout(dataset)
-    if now.live is not None and not now.pointed and now.folders != {0}:     # alone, a plain dataset needs none
-        point_to(dataset, now.live)
-    if not _replaced(dataset, now) - now.marked:          # else its note is all that names that content
-        S.promote_record(dataset)
+    try:
+        _mark_replaced(dataset, now)
+        S.promote_record(dataset)                         # its note goes before what it names does
+    finally:
+        _sweep(dataset)
+        now = P.read_layout(dataset)
+        if now.live is not None and not now.pointed:
+            point_to(dataset, now.live)
 
 
-def _replaced(dataset, now):
-    """The content that the one that is the dataset took the place of, as long as nothing
-    else says so: the note of the swap names it, whatever happens to the pointer, and by
-    its folder, so that no other one copied in under its number is taken for it."""
-    n, folder = (S.pending_record(dataset) or {}).get('replaced') or (None, None)
-    return {n} if n in now.folders - {now.live} and _folder_number(dataset, n) == folder else set()
-
-
-def _undo_unfinished(dataset):
-    """A swap that ended between its new content's mark and the pointer: that content is
-    whole, and never was the dataset. (One whose replaced content is no longer there as it
-    was did reach its pointer: a backup was copied over the folder since.) Answers the
-    layout after it."""
-    now = P.read_layout(dataset)
-    note = S.read_json(S.record_next_path(dataset))
-    n = (note or {}).get('generation')
-    if note is None or n != now.live:
-        was, folder = (note or {}).get('replaced') or (None, None)
-        untouched = was is None or was not in now.marked and _folder_number(dataset, was) == folder
-        if n in now.folders - now.marked and untouched:
-            _sign(P.mark_path(dataset, n), P.generation_dir(dataset, n))
-        PC.unlink_with_retry(S.record_next_path(dataset))
-    return P.read_layout(dataset)
+def _mark_replaced(dataset, now):
+    """The content that the one that is the dataset took the place of: until it has its
+    mark only the note of the swap says so."""
+    old = (S.pending_record(dataset) or {}).get('replaced')
+    if old in now.folders - now.marked - {now.live}:
+        _sign(P.mark_path(dataset, old), P.generation_dir(dataset, old))
 
 
 def _sign(path, folder):
@@ -436,18 +406,17 @@ def _sign(path, folder):
         raise
 
 
-def _remove_generation(dataset, n):
-    """Marked first: half of a folder must never pass for a whole one."""
-    try:
-        if n not in P.read_layout(dataset).marked:
-            _sign(P.mark_path(dataset, n), P.generation_dir(dataset, n))
-    except OSError:                                       # full, and every file held: a tombstone or the note names it
-        pass
-    if n:
-        PC.remove_tree(P.generation_dir(dataset, n))
+def _remove_generation(dataset, name):
+    """As far as no other program holds it. Its mark or its tombstone says so until it is
+    gone: half of a folder never passes for a whole one."""
+    folder = P.generation_dir(dataset, name)
+    if folder != dataset:
+        PC.remove_tree(folder)
         return
-    for name in (*P.PLAIN_FOLDERS, 'images'):
-        PC.remove_tree(dataset / name)
+    for part in ('images', 'videos', 'data', 'meta'):     # a plain one is called after ``meta``, which goes last
+        PC.remove_tree(dataset / part)
+        if (dataset / part).exists():
+            return
     S.remove_encoder_strays(dataset)
 
 
@@ -455,16 +424,15 @@ def _sweep(dataset):
     now = P.read_layout(dataset)
     for name in now.litter:
         _forget(dataset / name)
-    for n in now.rubbish | _replaced(dataset, now):
-        _remove_generation(dataset, n)
+    for name in now.rubbish:
+        _remove_generation(dataset, name)
     now = P.read_layout(dataset)
-    for n in now.marked - now.folders:
-        _forget(P.mark_path(dataset, n))
-    for n in now.deleted - now.folders:
-        _forget(P.tombstone_path(dataset, n))
-    if now.folders <= {0}:
-        _forget(P.pointer_path(dataset))
+    for name in now.marked - now.folders:
+        _forget(P.mark_path(dataset, name))
+    for name in now.deleted - now.folders:
+        _forget(P.tombstone_path(dataset, name))
     if not now.folders:
+        _forget(P.pointer_path(dataset))
         try:
             dataset.rmdir()
         except OSError:                                   # someone's own file is in it, or it never was there
@@ -477,11 +445,10 @@ def delete_dataset(dataset):
     free space, and a pointer another program holds leaves the dataset as it was. (What
     that content had replaced is marked before: it would be the dataset next.)"""
     dataset = Path(dataset)
-    now = _undo_unfinished(dataset)
+    now = P.read_layout(dataset)
     if now.live is None:
         return
-    for n in _replaced(dataset, now) - now.marked:
-        _sign(P.mark_path(dataset, n), P.generation_dir(dataset, n))
+    _mark_replaced(dataset, now)
     tombstone = P.tombstone_path(dataset, now.live)
     if P.pointer_path(dataset).exists():
         PC.replace_with_retry(P.pointer_path(dataset), tombstone)
@@ -495,10 +462,10 @@ def drop_content(dataset):
     """The content that is the dataset, and only that, under its lock: a Start found it
     incomplete. A whole one that was copied in beside it is the dataset then."""
     dataset = Path(dataset)
-    now = _undo_unfinished(dataset)
-    if now.live is None:
+    live = P.read_layout(dataset).live
+    if live is None:
         return
-    _sign(P.mark_path(dataset, now.live), P.generation_dir(dataset, now.live))
+    _sign(P.mark_path(dataset, live), P.generation_dir(dataset, live))
     PC.unlink_with_retry(P.pointer_path(dataset))
     _forget_siblings(dataset)
     settle(dataset)
@@ -526,8 +493,7 @@ def leftover_datasets(ns):
         if now.live is None:
             work = now.marked or now.deleted or now.empty
         else:
-            work = now.rubbish or now.marked or now.deleted or now.litter or \
-                (not now.pointed and now.folders != {0})
+            work = now.marked or now.deleted or now.litter or not now.pointed
         if work:
             out.add(dataset.name)
     return out

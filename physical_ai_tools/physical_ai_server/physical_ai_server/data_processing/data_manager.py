@@ -2013,8 +2013,8 @@ class DataManager:
 
     def _folder_at_start(self, dataset):
         """The folder with the files of ``dataset`` once nobody else holds it, for a new
-        one the folder it will be made in. With generations what an earlier edit or
-        download left goes first."""
+        one a folder it can be made in. With generations what an earlier edit or download
+        left goes first, and a dataset without its pointer gets it."""
         if dataset_paths.generations_on():
             try:
                 self._with_stage_lock('settle', dataset)
@@ -2404,6 +2404,7 @@ class DataManager:
                     dataset = self._create_dataset(
                         self._save_repo_name,
                         images, joint_list)
+                    folder = self._folder_at_start(self._save_path)     # with generations: gets its pointer
                     # D58: a tower session stamps the dataset it created, before
                     # its record and its first frame. A failed write ends the
                     # Start (the `except` below); the empty folder stays and the

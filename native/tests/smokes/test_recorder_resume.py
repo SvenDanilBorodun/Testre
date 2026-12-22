@@ -166,7 +166,8 @@ def test_a_dataset_in_generations_is_edited_and_recorded_on_and_loses_nothing(da
     assert result.returncode == 0, _tails(result.stdout, result.stderr)
     report = json.loads(result.stdout.splitlines()[-1])
     whole = {"edited": True, "kept": True, "new": 2, "warnings": []}
+    names = [step["in"] for step in report["steps"]]
     assert report == {"episodes": 4, "steps": [
-        {**whole, "in": "gen-1", "folder": ["current", "gen-1"]},
-        {**whole, "in": "gen-2", "folder": ["current", "gen-2"]}]}, report
+        {**whole, "in": name, "folder": ["current", name]} for name in names]}, report
+    assert len(set(names)) == 2 and all(name.startswith("gen-") for name in names), "each edit makes a content of its own"
     assert (dataset.with_name(f"{NAME}.sync.json")).is_file() and not dataset.with_name(f"{NAME}.session.json").exists()

@@ -217,6 +217,8 @@ class DownloadProcess:
                 p = parse_marked(line, DL_PROGRESS)
                 if p is None:
                     continue
+                if 'tmp' in p:
+                    self.tmp = Path(p['tmp'])
                 if 'total' in p:
                     self.total = int(p.get('total') or 0)
                 if 'done' in p:

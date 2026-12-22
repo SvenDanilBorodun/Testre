@@ -54,6 +54,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import sys
 from typing import NamedTuple, Optional, Union
 
@@ -352,24 +353,28 @@ def safe_child(
 # sibling files. On POSIX it is also the folder with the files. On Windows
 # (``platform_compat.DATASET_GENERATIONS``) that folder is never renamed and holds:
 #
-#   gen-<n>/             a generation: ``meta/``, ``data/``, ``videos/``
-#   gen-<n>.incomplete   its mark: the content is not whole, it is being built or removed
-#   current              the pointer: the generation that is the dataset
-#   gen-<n>.deleted      the tombstone, the pointer of a dataset that was deleted: gen-<n>
-#                        is gone
+#   gen-<8 hex>/             a generation: ``meta/``, ``data/``, ``videos/``
+#   gen-<8 hex>.incomplete   its mark: it is being built or removed
+#   current                  the pointer: the generation that is the dataset
+#   gen-<8 hex>.deleted      the tombstone, the pointer of a dataset that was deleted
 #
-# An edit or a download builds the next generation in place, and replacing ``current``
-# makes it the dataset. ``meta/``, ``data/`` and ``videos/`` directly in the folder are
-# generation 0: a dataset from before generations, or one copied in by hand. A dataset the
-# recorder makes has no pointer until its first edit or the next start.
+# A generation's NAME is its identity: drawn at random, never made from what is there and
+# never used again. So whatever a hand copies over the folder (another PC's dataset of
+# that name, a backup) lies beside what was there, and no mark counts for another content.
+# An edit or a download builds the next generation in place under its mark, and that mark,
+# renamed to ``current``, is its pointer: ONE step makes it whole and the dataset.
+#
+# ``meta/``, ``data/`` and ``videos/`` directly in the folder are a generation too: a
+# dataset from before generations, or one copied in by hand. It is called after the disk's
+# number of its ``meta`` folder, which a copy of it does not have.
 #
 # The dataset is the generation the pointer names or, when the pointer is missing or
 # damaged, the whole one that was written last: neither file alone can hide a recording.
 # A file that cannot be READ is neither: every function here then raises, and nothing is
 # changed.
 
-_GENERATION = re.compile(r'gen-([1-9][0-9]*)')
-_BESIDE = re.compile(r'gen-(0|[1-9][0-9]*)\.(incomplete|deleted)')
+_GENERATION = re.compile(r'gen-[0-9a-f]{8}')
+_BESIDE = re.compile(r'(gen-[0-9a-f]{8}|plain-[0-9]+)\.(incomplete|deleted)')
 _UNWRITTEN = re.compile(r'\.current\.\d+\.tmp')            # a pointer whose writer ended before its replacement
 PLAIN_FOLDERS = ('meta', 'data', 'videos')
 # The longest path LeRobot opens below a generation, but for one 9 characters longer
@@ -381,52 +386,50 @@ def generations_on() -> bool:
     return platform_compat.DATASET_GENERATIONS
 
 
-def generation_dir(dataset, n) -> Path:
-    return Path(dataset) / f'gen-{n}' if n else Path(dataset)
+def generation_dir(dataset, name) -> Path:
+    return Path(dataset) / name if _GENERATION.fullmatch(name) else Path(dataset)
 
 
-def number_of(folder):
-    """The number of a generation's folder, None for any other name."""
-    m = _GENERATION.fullmatch(Path(folder).name)
-    return int(m.group(1)) if m else None
+def name_of(folder):
+    """The name of a generation's own folder, None for any other folder."""
+    name = Path(folder).name
+    return name if _GENERATION.fullmatch(name) else None
 
 
 def pointer_path(dataset) -> Path:
     return Path(dataset) / 'current'
 
 
-def mark_path(dataset, n) -> Path:
-    return Path(dataset) / f'gen-{n}.incomplete'
+def mark_path(dataset, name) -> Path:
+    return Path(dataset) / f'{name}.incomplete'
 
 
-def tombstone_path(dataset, n) -> Path:
-    return Path(dataset) / f'gen-{n}.deleted'
+def tombstone_path(dataset, name) -> Path:
+    return Path(dataset) / f'{name}.deleted'
 
 
 def _read_pointer(path):
     """The generation it names, None for a missing or damaged file."""
     try:
-        j = json.loads(platform_compat.read_small(path) or '')
-        n = j['generation']
+        name = json.loads(platform_compat.read_small(path) or '')['generation']
     except (ValueError, TypeError, KeyError):
         return None
-    return n if type(n) is int and n >= 0 else None
+    return name if isinstance(name, str) else None
 
 
 class _Names(NamedTuple):
     """What the names in a dataset's folder say; no file is opened for it."""
 
-    folders: set                # every generation there is a folder of
+    folders: set                # every generation there
     marked: set
     deleted: set                # the tombstones
     pointer: bool               # there is one
-    highest: int                # the highest number anything there has
     litter: list                # names of pointers never finished
     empty: bool                 # nothing but the pointer and litter is in it, or it is not there
 
 
 def _look(dataset) -> _Names:
-    folders, marked, deleted, pointer, numbers, litter, empty = set(), set(), set(), False, {0}, [], True
+    folders, marked, deleted, pointer, litter, empty = set(), set(), set(), False, [], True
     try:
         with os.scandir(dataset) as entries:
             for e in entries:
@@ -439,30 +442,23 @@ def _look(dataset) -> _Names:
                 empty = False
                 beside = _BESIDE.fullmatch(e.name)
                 if beside:
-                    n = int(beside.group(1))
-                    (marked if beside.group(2) == 'incomplete' else deleted).add(n)
-                    numbers.add(n)
-                    continue
-                n = 0 if e.name in PLAIN_FOLDERS else number_of(e.name)
-                if n is not None:
-                    numbers.add(n)
-                    if e.is_dir(follow_symlinks=False) and not e.is_junction():
-                        folders.add(n)
+                    (marked if beside.group(2) == 'incomplete' else deleted).add(beside.group(1))
+                elif (e.name == 'meta' or name_of(e.name)) and e.is_dir(follow_symlinks=False) and not e.is_junction():
+                    folders.add(name_of(e.name) or f'plain-{e.inode()}')
     except (FileNotFoundError, NotADirectoryError):
         pass
-    return _Names(folders, marked, deleted, pointer, max(numbers), litter, empty)
+    return _Names(folders, marked, deleted, pointer, litter, empty)
 
 
 class Layout(NamedTuple):
     """What a dataset's folder holds, from one look."""
 
-    live: Optional[int]         # the generation that is the dataset
+    live: Optional[str]         # the generation that is the dataset
     pointed: bool               # the pointer names it
-    folders: frozenset          # every generation there is a folder of
+    folders: frozenset          # every generation there
     rubbish: frozenset          # those of them that are to be removed
     marked: frozenset
     deleted: frozenset          # what a tombstone names
-    taken: int                  # the highest number anything there has or names
     litter: tuple               # names of pointers never finished
     empty: bool                 # nothing but the pointer is in the folder, or it is not there
 
@@ -470,19 +466,16 @@ class Layout(NamedTuple):
 def read_layout(dataset) -> Layout:
     """Raises OSError when the pointer, or the folder, cannot be read."""
     dataset = Path(dataset)
-    now = _read_pointer(pointer_path(dataset))
     there = _look(dataset)
+    now = _read_pointer(pointer_path(dataset))
     gone = there.marked | there.deleted
     if now in there.folders & gone and _has_every_part(generation_dir(dataset, now)):
         gone = gone - {now}             # no step of ours points at it: a backup was copied over the folder
     whole = there.folders - gone
     pointed = now in whole
-    live = now if pointed else max(whole, key=lambda n: (_written_at(dataset, n), n), default=None)
-    if live is None and now in there.folders - there.deleted:
-        live = now                      # marked, and still all there is: no swap leaves that, so it is not ours to judge
-    return Layout(live, pointed, frozenset(there.folders), frozenset(there.folders & gone - {live}),
-                  frozenset(there.marked), frozenset(there.deleted), max(there.highest, now or 0),
-                  tuple(there.litter), there.empty)
+    live = now if pointed else max(whole, key=lambda name: (_written_at(dataset, name), name), default=None)
+    return Layout(live, pointed, frozenset(there.folders), frozenset(there.folders & gone),
+                  frozenset(there.marked), frozenset(there.deleted), tuple(there.litter), there.empty)
 
 
 def _has_every_part(folder) -> bool:
@@ -491,25 +484,31 @@ def _has_every_part(folder) -> bool:
         platform_compat.files_below(folder / part) for part in PLAIN_FOLDERS)
 
 
-def _written_at(dataset, n):
+def _written_at(dataset, name):
     """When a session or an edit last wrote to the generation: each ends with info.json."""
     try:
-        return os.stat(generation_dir(dataset, n) / 'meta' / 'info.json').st_mtime_ns
+        return os.stat(generation_dir(dataset, name) / 'meta' / 'info.json').st_mtime_ns
     except (FileNotFoundError, NotADirectoryError):
         return 0
 
 
 def live_dir(dataset) -> Path:
-    """The folder with the files of ``dataset``; for one that does not exist the folder
-    a new one is made in. Raises DatasetPathError (German) for a new one whose files
-    Windows could not open. A stage asks once it holds the dataset's lock."""
+    """The folder with the files of ``dataset``; for one that does not exist the folder a
+    new one can be made in (``new_dir``). A stage asks once it holds the dataset's lock."""
     dataset = Path(dataset)
     if not generations_on():
         return dataset
-    layout = read_layout(dataset)
-    if layout.live is not None:
-        return generation_dir(dataset, layout.live)
-    new = generation_dir(dataset, layout.taken + 1)
+    live = read_layout(dataset).live
+    return new_dir(dataset) if live is None else generation_dir(dataset, live)
+
+
+def new_dir(dataset) -> Path:
+    """The folder of a generation nobody has yet: another one with every call. Raises
+    DatasetPathError (German) when Windows could not open its files."""
+    while True:
+        new = Path(dataset) / f'gen-{secrets.token_hex(4)}'
+        if not new.exists():
+            break
     limit = platform_compat.MAX_PATH_CHARS
     if limit and len(os.path.join(new, _LONGEST_FILE)) > limit:
         raise DatasetPathError(PATH_TOO_LONG_DE)
@@ -532,11 +531,11 @@ def is_listed(folder) -> bool:
 
 
 def walk(root):
-    """``(folder, files)`` of a dataset's content below ``root`` (``live_dir``): in
-    generation 0 the other generations lie beside it."""
+    """``(folder, files)`` of a dataset's content below ``root`` (``live_dir``): beside a
+    plain one lie the other generations."""
     for folder, folders, files in os.walk(root):
         if generations_on() and folder == str(root):
-            folders[:] = [name for name in folders if number_of(name) is None]
+            folders[:] = [name for name in folders if name_of(name) is None]
         yield folder, files
 
 

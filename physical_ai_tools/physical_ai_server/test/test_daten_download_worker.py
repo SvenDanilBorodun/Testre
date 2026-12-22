@@ -311,6 +311,7 @@ def test_each_refusal_removes_the_tmp_and_leaves_the_target(hub, tmp_path, case)
                                 meta_digest=S.meta_digest(target)), **extra)
     assert r['code'] == {'old_format': 'old_format', 'other_robot': 'other_robot', 'unsupported': 'unsupported',
                          'noload': 'broken', 'flip': 'broken'}[case]
+    P.pointer_path(target).unlink(missing_ok=True)                      # with generations a dataset without one gets it
     assert tree_digest(target) == before
     assert not HS.tmp_path_of(target, 'replace').exists()
     assert not Path(f'{target}.bak_sync').exists()

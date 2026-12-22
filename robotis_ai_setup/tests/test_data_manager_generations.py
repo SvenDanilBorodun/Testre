@@ -27,6 +27,7 @@ import test_data_manager_hard_end as E
 import test_data_manager_scene_provenance as S
 
 F = S.F
+G1, G2, G3, G7 = (f'gen-{n:08x}' for n in (1, 2, 3, 7))
 ENGINE = 'physical_ai_server.data_processing.'
 
 
@@ -75,10 +76,10 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
             {'codebase_version': 'v3.0', 'fps': 30, 'total_episodes': episodes, 'features': {}}), encoding='utf-8')
 
     def edited(self, *beside):
-        """The dataset after an edit: its content is ``gen-2``; ``beside`` it what a hand copied in."""
-        for name in ('gen-2', *beside):
+        """The dataset after an edit: its content is ``G2``; ``beside`` it what a hand copied in."""
+        for name in (G2, *beside):
             self.recorded(self.path / name)
-        self.H.point_to(self.path, 2)
+        self.H.point_to(self.path, G2)
 
     def files(self):
         return sorted(p.relative_to(self.path).as_posix() for p in self.path.rglob('*') if p.is_file())
@@ -95,8 +96,8 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
         encoder = mock.Mock(return_value={})
         with mock.patch.object(S.MOD.record_profiles, 'dataset_encoder', encoder):
             self.assertEqual(self.start(), (True, ''))
-        self.assertEqual(self.opened, [('__init__', 'gen-2'), ('resume', 'gen-2')], 'the generation, both times')
-        self.assertEqual([str(c.args[0]) for c in encoder.call_args_list], [str(self.path / 'gen-2')])
+        self.assertEqual(self.opened, [('__init__', G2), ('resume', G2)], 'the generation, both times')
+        self.assertEqual([str(c.args[0]) for c in encoder.call_args_list], [str(self.path / G2)])
         self.assertEqual((self.files(), self.created), (before, []), 'no recording was removed')
 
     def test_a_plain_dataset_goes_on_where_it_lies(self):
@@ -108,19 +109,19 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
         self.edited()
 
         def download(dm, repo_id, root):
-            self.recorded(self.path / 'gen-3', episodes=5)
-            self.H.point_to(self.path, 3)
+            self.recorded(self.path / G3, episodes=5)
+            self.H.point_to(self.path, G3)
             return True
         with mock.patch.object(S.MOD.DataManager, '_check_dataset_exists', download):
             self.assertEqual(self.start(), (True, ''))
-        self.assertEqual(self.opened, [('__init__', 'gen-3'), ('resume', 'gen-3')])
+        self.assertEqual(self.opened, [('__init__', G3), ('resume', G3)])
 
     def test_the_stamps_that_refuse_are_the_contents_own(self):
         self.edited()
-        (self.path / 'gen-2' / S.STAMP).write_bytes(S.TOWER_STAMP)
+        (self.path / G2 / S.STAMP).write_bytes(S.TOWER_STAMP)
         self.assertEqual(self.start(), (False, S.texts().resume_scene_camera_de(S.NAME, 'tower_v1', 'legacy')))
-        (self.path / 'gen-2' / S.STAMP).unlink()
-        S.MOD.record_rule.write_stamp(self.path / 'gen-2', 'grid')
+        (self.path / G2 / S.STAMP).unlink()
+        S.MOD.record_rule.write_stamp(self.path / G2, 'grid')
         self.assertEqual(self.start(_record_rule='phase'),
                          (False, S.texts().resume_record_rule_de(S.NAME, 'grid', 'phase')))
         self.assertEqual(self.opened, [])
@@ -140,30 +141,55 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
         dm._record_rule = 'grid'
         dm._dataset_features = lambda images, joints: {}
         self.assertTrue(self.check(dm), dm._last_warning_message)
-        self.assertEqual(made, [(S.REPO, 'gen-1')])
-        self.assertEqual(self.files(), ['gen-1/meta/edubotics_record_rule.json', 'gen-1/' + S.STAMP])
+        name = self.P.live_dir(self.path).name
+        self.assertRegex(name, '^gen-[0-9a-f]{8}$')
+        self.assertEqual(made, [(S.REPO, name)])
+        self.assertEqual(self.files(), ['current', f'{name}/meta/edubotics_record_rule.json', f'{name}/' + S.STAMP])
+        self.assertEqual(json.loads((self.path / 'current').read_text(encoding='utf-8')), {'generation': name},
+                         'every copy and every backup of it brings its pointer along')
         record = json.loads((self.path.parent / (self.path.name + '.sync.json')).read_text(encoding='utf-8'))
-        self.assertEqual((record['repo_id'], record['display_name']), (S.REPO, S.NAME))
+        self.assertEqual((record['repo_id'], record['display_name'], record['generation']), (S.REPO, S.NAME, name))
+
+    def test_a_pointer_a_scanner_refuses_costs_no_new_dataset(self):
+        """It is written by the next stage or start; until then the only content there is the dataset."""
+        replace = os.replace
+
+        def refused(src, dst, **k):
+            if os.path.basename(dst) == 'current':
+                raise held(dst)
+            return replace(src, dst, **k)
+        dm = self.dm(S.legacy)
+
+        def create(repo, images, joints):
+            self.recorded(self.P.live_dir(self.path))
+            return F._OpenedDataset()
+        dm._create_dataset = create
+        with mock.patch.object(os, 'replace', refused):
+            self.assertTrue(self.check(dm), dm._last_warning_message)
+        name = self.P.live_dir(self.path).name
+        self.assertFalse((self.path / 'current').exists())
+        self.H.recover(self.path)
+        self.assertEqual((self.P.live_dir(self.path).name, self.P.read_layout(self.path).pointed), (name, True))
 
     def test_an_incomplete_copy_is_made_anew_and_nothing_else_goes(self):
         """A Start whose stamp failed left ``meta/`` alone. A copy from another PC beside it stays, and the first Start
         then failed with „Prüfe die Internetverbindung“."""
-        self.edited('gen-7')
+        self.edited(G7)
         for top in ('data', 'videos'):
-            S.shutil.rmtree(self.path / 'gen-2' / top)
+            S.shutil.rmtree(self.path / G2 / top)
         dm = self.dm(S.legacy)
         self.assertTrue(self.check(dm), dm._last_warning_message)
-        self.assertEqual(self.files(), ['current'] + [n for n in self.files() if n.startswith('gen-7/')])
-        self.assertEqual((self.created, self.opened), ([], [('__init__', 'gen-7'), ('resume', 'gen-7')]),
+        self.assertEqual(self.files(), ['current'] + [n for n in self.files() if n.startswith(f'{G7}/')])
+        self.assertEqual((self.created, self.opened), ([], [('__init__', G7), ('resume', G7)]),
                          'the whole copy beside it is the dataset now, at once and not from the second Start on')
 
     def test_what_an_earlier_edit_left_goes_before_the_session(self):
-        self.edited('gen-1')
-        self.P.mark_path(self.path, 1).touch()
-        self.P.mark_path(self.path, 3).touch()
-        self.recorded(self.path / 'gen-3')
+        self.edited(G1)
+        self.P.mark_path(self.path, G1).touch()
+        self.P.mark_path(self.path, G3).touch()
+        self.recorded(self.path / G3)
         self.assertEqual(self.start(), (True, ''))
-        self.assertEqual(sorted(os.listdir(self.path)), ['current', 'gen-2'])
+        self.assertEqual(sorted(os.listdir(self.path)), ['current', G2])
 
     def test_a_file_another_program_holds_refuses_in_its_own_words_and_changes_nothing(self):
         """Not „lässt sich nicht öffnen“ and not „Reparieren“: nothing is wrong with the dataset."""
@@ -201,7 +227,7 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
     def test_a_stamp_nobody_can_read_lets_no_other_session_in(self):
         """A ``phase`` session was recorded into a ``grid`` dataset: two rules in one dataset, for good."""
         self.edited()
-        S.MOD.record_rule.write_stamp(self.path / 'gen-2', 'grid')
+        S.MOD.record_rule.write_stamp(self.path / G2, 'grid')
         lstat = os.lstat
         for stamp in ('edubotics_record_rule.json', 'edubotics_scene_camera.json'):
             real = os.open
@@ -211,8 +237,8 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
                     raise held(path)
                 return _real(path, *a, **k)
             if stamp.startswith('edubotics_scene'):
-                (self.path / 'gen-2' / S.STAMP).write_bytes(S.TOWER_STAMP)
-            self.assertTrue(lstat(self.path / 'gen-2' / 'meta' / stamp))
+                (self.path / G2 / S.STAMP).write_bytes(S.TOWER_STAMP)
+            self.assertTrue(lstat(self.path / G2 / 'meta' / stamp))
             with self.subTest(stamp), mock.patch.object(os, 'open', shut):
                 self.assertEqual(self.start(_record_rule='phase'),
                                  (False, S.MOD._daten_texts().DATASET_FILE_BUSY_DE))

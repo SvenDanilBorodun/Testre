@@ -74,6 +74,7 @@ def _sibling(name):
 P = _sibling('dataset_paths')
 
 RECORD_VERSION = 1
+SYNC_STATE = ('hub_sha', 'hub_trees', 'local_digest', 'files', 'synced_at', 'tag_ok')      # of the record's keys
 SYNC_DIRS = ('data', 'meta', 'videos')
 SYNC_TOP = ('data/', 'meta/', 'videos/')
 EPISODE_TOP = ('data/', 'meta/episodes/', 'videos/')   # files a resumed session never rewrites (P15)
@@ -212,11 +213,18 @@ def read_json(path):
 def read_record(root):
     """The record, read tolerantly: absent, unreadable, not an object, another
     schema version → None. With generations the record of a finished swap counts from
-    the moment its content is the dataset, promoted or not, and a held one raises."""
+    the moment its content is the dataset, promoted or not, and a held one raises; and
+    what a record says about the hub counts for the content it was written for alone (a
+    backup copied over the folder is another one: an upload would take the newer
+    episodes off the hub)."""
     pending = pending_record(root)
     rec = pending['record'] if pending and pending.get('record') else read_json(record_path(root))
     if not isinstance(rec, dict) or rec.get('v') != RECORD_VERSION:
         return None
+    if P.generations_on():
+        live = P.read_layout(root).live or ''
+        if rec.pop('generation', '' if P.name_of(live) else live) != live:   # (a plain one may bring its own)
+            rec = {k: v for k, v in rec.items() if k not in SYNC_STATE}
     return rec
 
 
@@ -239,6 +247,8 @@ def write_json_atomic(path, obj) -> None:
 
 def write_record(root, rec, path=None) -> None:
     promote_record(root)
+    if P.generations_on():
+        rec = {**rec, 'generation': P.read_layout(root).live}
     write_json_atomic(path or record_path(root), rec)
 
 
@@ -258,12 +268,12 @@ def pending_record(root):
 
 
 def promote_record(root) -> None:
-    """Make the record of a finished swap THE record. The crash marker it noted warned
-    of the content that is gone; one of a later session stays. Every step may be
-    repeated."""
-    note = pending_record(root)
-    if note is None:
+    """Make the record of a finished swap THE record; the note of any other one goes. The
+    crash marker it noted warned of the content that is gone; one of a later session
+    stays. Every step may be repeated."""
+    if not P.generations_on():
         return
+    note = pending_record(root) or {}
     if note.get('marker') is not None and marker_stamp(root) == note['marker']:
         P.platform_compat.unlink_with_retry(session_marker_path(root))
     if note.get('record'):

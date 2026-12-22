@@ -768,8 +768,8 @@ def test_the_environment_check_names_every_absent_blank_or_wrong_value():
     # huggingface_hub 1.23.0 switches telemetry off only for ``value.upper() in {"1", "ON", "YES", "TRUE"}``
     # (``constants._is_true``, no strip): " 1" keeps it on. A required value is held exactly.
     for padded in (" 1", "1 ", "\t1", "1\n", "01"):
-        assert bootstrap.missing_environment({**complete, "HF_HUB_DISABLE_TELEMETRY": padded}) == [
-            "HF_HUB_DISABLE_TELEMETRY"], repr(padded)
+        for name in ("HF_HUB_DISABLE_TELEMETRY", "HF_HUB_DISABLE_IMPLICIT_TOKEN"):
+            assert bootstrap.missing_environment({**complete, name: padded}) == [name], repr(padded)
 
 
 INSTALL_CHILD = """

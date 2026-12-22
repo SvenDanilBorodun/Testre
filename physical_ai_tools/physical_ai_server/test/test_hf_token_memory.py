@@ -247,6 +247,29 @@ def test_nobody_acts_as_whoever_logged_in_on_this_pc(app):
     assert [token for *_, token in app.hub.requests] == [LENA]
 
 
+def test_with_the_file_slot_the_library_reads_the_file_at_every_request(app, monkeypatch):
+    """The images and the Orange Pi, as ever: one client, and each of its requests carries what the file holds then."""
+    slot = app.home / 'slot'
+    monkeypatch.delenv(store.MEMORY_ENV)
+    monkeypatch.setenv(store.PATH_ENV, str(slot))
+    code = '''
+import sys
+from physical_ai_server.data_processing import hf_token_store as store
+api = store.hub_api()
+for token in sys.argv[1:]:
+    store.write(token)
+    print(store.account_of(api))
+store.clear()
+try:
+    store.account_of(api)
+except Exception as e:
+    print(type(e).__name__)
+'''
+    done = subprocess.run(python(code, LENA, MAX), capture_output=True, text=True, timeout=STARTS_S)
+    assert done.stdout.split() == ['lena-schmidt', 'max-weber', 'LocalTokenNotFoundError'], done.stderr
+    assert [token for *_, token in app.hub.requests] == [LENA, MAX]
+
+
 # ── the download worker ────────────────────────────────────────────────────────
 
 def test_no_file_holds_the_token(app, tmp_path):
@@ -416,6 +439,40 @@ def test_the_sidecar_reads_the_hub_as_whoever_the_tier_says(app, tmp_path):
         assert soon(lambda: running.library()['state'], 'no_token') == 'no_token'
     assert None not in {token for *_, token in app.hub.requests}
     assert loopback_hub.names_holding(LENA, app.home) == []
+
+
+def test_the_sidecar_is_ready_only_once_it_knows_who_asks(memory, monkeypatch):
+    """Its first answer would else be „nobody is signed in“ to a student who is."""
+    from physical_ai_server.daten import http_server
+
+    ended = threading.Event()
+
+    class SlowPipe:
+        lines = [secrets.token_urlsafe(32), LT.secret_line(b'l' * 32), LENA]
+
+        def readline(self):
+            if len(self.lines) == 1:
+                time.sleep(0.3)
+            if not self.lines:
+                ended.wait(STARTS_S)
+                return ''
+            return self.lines.pop(0) + '\n'
+    monkeypatch.setattr(sys, 'stdin', SlowPipe())
+    monkeypatch.setattr(LT, '_process_secret', None)
+    monkeypatch.setattr(http_server, 'load_modules', lambda: (None, types.SimpleNamespace(
+        install_client_factory=lambda bound: None)))
+    held = []
+
+    def make_server(*args, **options):
+        held.append(store.read())
+        raise InterruptedError
+    monkeypatch.setattr(http_server, 'make_server', make_server)
+    try:
+        with pytest.raises(InterruptedError):
+            http_server.main(['--native'])
+    finally:
+        ended.set()
+    assert held == [LENA]
 
 
 # ── the Hugging Face worker ────────────────────────────────────────────────────

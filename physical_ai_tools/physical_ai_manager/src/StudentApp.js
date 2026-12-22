@@ -280,8 +280,8 @@ function StudentApp() {
     } catch (err) {
       // An image built with no Supabase build args gets lib/supabaseClient's
       // stub proxy, whose every property THROWS synchronously. Without this the
-      // effect's throw is uncaught (there is no ErrorBoundary) and the app
-      // white-screens instead of showing the gate + BuildConfigBanner.
+      // effect's throw reaches the root ErrorBoundary, which replaces the whole
+      // app instead of showing the gate + BuildConfigBanner.
       // eslint-disable-next-line no-console
       console.error('supabase auth bootstrap failed', err);
       dispatch(setIsLoading(false));

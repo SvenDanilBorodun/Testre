@@ -139,28 +139,94 @@ def record_streams(tool):
     return {"factory": first, "again": [p.raw.hex() for p in sim.packets]}
 
 
-class Changed(fs.Rule):
-    """A write that did not hold: once every servo is re-locked and the last jig re-read is done, servo ``sid``'s
-    register changes, just before the tool reads it back."""
+class InReadBack(fs.Rule):
+    """``reading`` is true from the read-back's first packet on: every servo re-locked, the last jig re-read done."""
 
-    def __init__(self, sid, addr, value, size=1):
-        self.sid, self.addr, self.value, self.size = sid, addr, value, size
-        self.locked, self.jig_reads, self.done = set(), 0, False
+    def __init__(self):
+        self.locked, self.jig_reads, self.reading = set(), 0, False
 
     def on_applied(self, sim, servo, addr, data, pkt):
         if addr == 55 and data == b"\x01":
             self.locked.add(servo.id)
 
     def on_packet(self, sim, pkt):
-        if len(self.locked) < 6 or self.done:
-            return False
-        if self.jig_reads < 6 and pkt.reads_register(56):
-            self.jig_reads += 1
-            return False
-        self.done = True
-        servo = sim.servo(self.sid)
-        servo.poke(self.addr, self.value(servo) if callable(self.value) else self.value, self.size)
+        if len(self.locked) == 6 and not self.reading:
+            if self.jig_reads == 6:
+                self.reading = True
+            elif pkt.reads_register(56):
+                self.jig_reads += 1
         return False
+
+
+class Changed(InReadBack):
+    """A write that did not hold: servo ``sid``'s register changes just before the tool reads it back."""
+
+    def __init__(self, sid, addr, value, size=1):
+        super().__init__()
+        self.sid, self.addr, self.value, self.size, self.done = sid, addr, value, size, False
+
+    def on_packet(self, sim, pkt):
+        super().on_packet(sim, pkt)
+        if self.reading and not self.done:
+            self.done = True
+            servo = sim.servo(self.sid)
+            servo.poke(self.addr, self.value(servo) if callable(self.value) else self.value, self.size)
+        return False
+
+
+class Unanswered(InReadBack):
+    """``count`` replies of the read-back (of servo ``sid``, when given) are lost, garbled or never asked for."""
+
+    def __init__(self, kind, count=1, sid=None):
+        super().__init__()
+        self.kind, self.left, self.sid = kind, count, sid
+
+    def _take(self, sid):
+        if not self.reading or not self.left or self.sid not in (None, sid):
+            return False
+        self.left -= 1
+        return True
+
+    def on_packet(self, sim, pkt):
+        super().on_packet(sim, pkt)
+        return self.kind == "lost" and self._take(pkt.id)
+
+    def on_reply(self, sim, servo, pkt):
+        return self.kind if self.kind != "lost" and self._take(servo.id) else None
+
+
+class At(fs.Rule):
+    """The ``n``-th host packet from now meets ``kind``: lost on the line, its reply dropped or garbled, or the
+    supply gone for a moment just before the servos hear it (``dip``: nothing is lost on the wire)."""
+
+    def __init__(self, n, kind):
+        self.n, self.kind, self.i = n, kind, -1
+
+    def on_packet(self, sim, pkt):
+        self.i += 1
+        if self.i == self.n and self.kind == "dip":
+            sim.brown_out()
+        return self.i == self.n and self.kind == "lost"
+
+    def on_reply(self, sim, servo, pkt):
+        return self.kind if self.i == self.n and self.kind in ("drop", "corrupt") else None
+
+
+class DipBefore(fs.Rule):
+    """The supply gone for a moment just before the first WRITE to ``addr`` of servo ``sid`` arrives."""
+
+    def __init__(self, sid, addr):
+        self.sid, self.addr, self.done = sid, addr, False
+
+    def on_packet(self, sim, pkt):
+        if not self.done and pkt.instr == fs.WRITE and pkt.id == self.sid and pkt.params[0] == self.addr:
+            self.done = True
+            sim.brown_out()
+        return False
+
+
+def eeprom(sim):
+    return [bytes(servo.eeprom) for servo in sim.servos]
 
 
 class TheFollowerIsUnchanged(unittest.TestCase):
@@ -330,6 +396,20 @@ class RoleRefusals(unittest.TestCase):
         self.assertIn("Follower", message)
         self.assertIn("[1, 2, 3, 4, 5, 6]", message)
 
+    def test_a_new_leader_servo_still_on_id_1_is_named_too(self):
+        sim = leader()
+        sim.servo(16).poke(5, 1)
+        message = self.refused(sim)
+        self.assertIn("[1]", message)
+        self.assertIn("assign-id", message)
+
+    def test_only_a_12_volt_reading_blames_the_12_volt_supply(self):
+        for dv, blamed in ((90, False), (99, False), (100, True), (120, True)):
+            with self.subTest(dv=dv):
+                message = self.refused(leader(dv=dv))
+                self.assertEqual("12-V-Netzteil" in message, blamed, message)
+                self.assertIn("Netzteil des Leader-Arms", message)
+
     def test_one_follower_servo_beside_the_leader_is_refused(self):
         sim = leader()
         sim.add_servo(fs.extra_device(3))
@@ -401,6 +481,61 @@ class ReadBack(unittest.TestCase):
                     self.assertIn("Abschluss-Kontrolle", message)
                     self.assertIn(f"Servo {sid}", message)
                     self.assertIn(key, message)
+
+    def test_a_value_that_did_not_hold_keeps_the_arm_in_the_jig(self):
+        sim = follower()
+        sim.add_rule(Changed(3, 16, 1000, 2))
+        with self.assertRaises(SystemExit) as ctx:
+            provision(self.tool, sim)
+        self.assertIn("im Jig belassen", str(ctx.exception))
+
+    def test_one_or_two_lost_or_garbled_replies_are_read_again(self):
+        clean, _out = provision(self.tool, quirks(follower(), FOLLOWER))
+        clean.pop("provisioned_at")
+        for kind in ("lost", "drop", "corrupt"):
+            for count in (1, 2):
+                with self.subTest(kind=kind, count=count):
+                    sim = quirks(follower(), FOLLOWER)
+                    sim.add_rule(Unanswered(kind, count))
+                    record, _out = provision(self.tool, sim)
+                    record.pop("provisioned_at")
+                    self.assertEqual(record, clean)
+
+    def test_a_servo_that_stops_answering_ends_in_german_and_keeps_the_arm_in_the_jig(self):
+        for kind in ("lost", "drop", "corrupt"):
+            with self.subTest(kind=kind):
+                sim = follower()
+                sim.add_rule(Unanswered(kind, count=3, sid=4))
+                with self.assertRaises(SystemExit) as ctx:
+                    provision(self.tool, sim)
+                message = str(ctx.exception)
+                self.assertIn("Servo 4 antwortet nicht", message)
+                self.assertIn("im Jig belassen", message)
+
+    def test_a_supply_dip_after_the_unlock_stops_before_a_record(self):
+        sim = follower()
+        sim.add_rule(DipBefore(6, 16))          # the claw's pinch floor would live in RAM only
+        with self.assertRaises(SystemExit) as ctx:
+            provision(self.tool, sim)
+        message = str(ctx.exception)
+        for words in ("Servo 6", "Versorgung", "Netzteil", "im Jig belassen"):
+            self.assertIn(words, message)
+
+    def test_no_supply_dip_anywhere_ends_in_a_record_the_servos_do_not_hold(self):
+        for role, ids, build in (("follower", FOLLOWER, follower), ("leader", LEADER, leader)):
+            clean = quirks(build(), ids)
+            provision(self.tool, clean, role=role)
+            want = eeprom(clean)
+            for n in range(len(clean.packets)):
+                sim = quirks(build(), ids)
+                sim.add_rule(At(n, "dip"))
+                try:
+                    provision(self.tool, sim, role=role)
+                except SystemExit as stopped:
+                    self.assertIn("[FEHLER]", str(stopped), (role, n))
+                    continue
+                sim.brown_out()
+                self.assertEqual(eeprom(sim), want, (role, n))
 
     def test_a_dry_run_reads_nothing_back(self):
         record, _out = provision(self.tool, leader(), role="leader", dry_run=True)
@@ -481,6 +616,92 @@ class AssignId(unittest.TestCase):
         self.assertIn("Versorgung", message)
         self.assertIn("derselben ID", message)
 
+    def test_a_limp_servo_never_gets_a_follower_id(self):
+        # A leader's windows are the follower's: the driver would boot with a joint that has no torque.
+        arm_sim = leader()
+        provision(self.tool, arm_sim, role="leader")
+        arm_sim.brown_out()
+        servo = arm_sim.servo(11)
+        for new in FOLLOWER:
+            for level in (1, 0):
+                with self.subTest(new=new, level=level):
+                    sim = fs.SimBus(fs.SimClock())
+                    servo.poke(8, level)
+                    servo.power_on()            # its own clock of the last bus is over
+                    sim.add_servo(servo)
+                    message = self.refused(sim, 11, new)
+                    self.assertIn("Register 16", message)
+                    self.assertIn("Follower", message)
+        servo.poke(8, 1)
+        servo.power_on()
+        sim = fs.SimBus(fs.SimClock())
+        sim.add_servo(servo)
+        self.assign(sim, 11, 12)        # a leader spare keeps a leader id
+        self.assertEqual([s.id for s in sim.servos], [12])
+
+    def test_a_slow_commit_or_one_lost_reply_is_not_taken_for_a_refusal(self):
+        for commit_ms in (410, 900):
+            with self.subTest(commit_ms=commit_ms):
+                sim = fs.SimBus(fs.SimClock(), eeprom_commit_ms=commit_ms)
+                servo = fs.factory_servo(1, STS3215, raw=2000)
+                servo.voltage_dv = LEADER_DV
+                sim.add_servo(servo)
+                self.assign(sim, 1, 11)
+                sim.brown_out()
+                self.assertEqual([s.id for s in sim.servos], [11])
+        sim = self.loose((1, 2000))
+        sim.drop_replies(11, count=2)
+        self.assign(sim, 1, 11)
+        self.assertEqual([s.id for s in sim.servos], [11])
+
+    def test_no_single_fault_ends_in_a_traceback_or_a_false_success(self):
+        def build(level):
+            sim = self.loose((1, 2000))
+            sim.servo(1).poke(8, level)
+            return sim
+
+        for level in (1, 0):
+            reference = build(level)
+            self.assign(reference, 1, 11)
+            for kind in ("lost", "drop", "corrupt", "dip"):
+                for n in range(len(reference.packets)):
+                    sim = build(level)
+                    sim.add_rule(At(n, kind))
+                    try:
+                        self.assign(sim, 1, 11)
+                    except SystemExit as stopped:
+                        self.assertIn("[FEHLER]", str(stopped), (level, kind, n))
+                        continue
+                    sim.brown_out()
+                    self.assertEqual([(s.id, s.peek(8)) for s in sim.servos], [(11, 1)], (level, kind, n))
+
+    def test_a_supply_dip_before_the_id_write_is_reported(self):
+        sim = self.loose((1, 2000))
+        sim.add_rule(DipBefore(1, 5))
+        with self.assertRaises(SystemExit) as ctx:
+            self.assign(sim, 1, 11)
+        self.assertIn("Netzteil", str(ctx.exception))
+
+    def test_two_servos_with_one_id_of_which_one_misses_the_write(self):
+        sim = self.loose((1, 2000), (1, 2000))
+        deaf = sim.servos[1]
+
+        class Deaf(fs.Rule):
+            def on_write(self, sim_, servo, addr, data):
+                return servo is deaf and addr == 5
+
+        sim.add_rule(Deaf())
+        with self.assertRaises(SystemExit) as ctx:
+            self.assign(sim, 1, 11)
+        self.assertIn("ID 11", str(ctx.exception))
+
+    def test_a_servo_at_the_last_scanned_id_counts(self):
+        self.assertIn("[1, 20]", self.refused(self.loose((1, 2000), (20, 2100)), 1, 11))
+
+    def test_it_says_what_it_cannot_see(self):
+        out = self.assign(self.loose((1, 2000)), 1, 11)
+        self.assertIn("derselben ID nicht unterscheiden", out)
+
     def test_a_level_0_servo_is_renamed_too(self):
         sim = self.loose((1, 2000))
         sim.servo(1).poke(8, 0)
@@ -556,6 +777,32 @@ class LimpLoose(unittest.TestCase):
         self.limp(sim)
         self.assertEqual(writes_to(sim, 40), [(1, 0)])
         self.assertEqual((sim.servo(1).peek(16, 2), sim.servo(1).peek(8), sim.servo(1).peek(55)), (0, 1, 1))
+
+    def test_a_mirrored_follower_window_is_refused_too(self):
+        sim = self.loose()
+        sim.servo(1).poke_u16(11, 3072)         # min 0 as from the factory, max not
+        self.assertIn("3072", self.refused(sim))
+
+    def test_no_single_fault_ends_in_a_traceback_or_a_false_success(self):
+        def build(level):
+            sim = self.loose()
+            sim.servo(1).poke(8, level)
+            return sim
+
+        for level in (1, 0):
+            reference = build(level)
+            self.limp(reference)
+            for kind in ("lost", "drop", "corrupt", "dip"):
+                for n in range(len(reference.packets)):
+                    sim = build(level)
+                    sim.add_rule(At(n, kind))
+                    try:
+                        self.limp(sim)
+                    except SystemExit as stopped:
+                        self.assertIn("[FEHLER]", str(stopped), (level, kind, n))
+                        continue
+                    sim.brown_out()
+                    self.assertEqual((sim.servo(1).peek(16, 2), sim.servo(1).peek(8)), (0, 1), (level, kind, n))
 
     def test_refused_before_any_write(self):
         provisioned = self.loose()

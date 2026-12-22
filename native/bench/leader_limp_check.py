@@ -6,20 +6,26 @@
 
 On the leader, provisioned as a leader (``--role leader``), alone on its own plain adapter with its 6 V supply,
 laid on the table, the supply switched off and on once since. Or on one loose sample made torque-free with
-``limp-loose`` (``--ids 1``).
+``limp-loose`` (``--ids 11``).
 
 Nothing is written until every servo answers, its supply is the leader's, and Torque_Enable (40) and
-Max_Torque_Limit (16) read 0: a servo that could push is never switched on. Then, one servo at a time:
+Max_Torque_Limit (16) read 0. A RAM Torque_Limit (48) that is not 0 is switched on all the same, after a warning
+not to force the joint: whether register 16 alone caps the output is what the bar asks. The goal is the present
+position, so nothing moves by itself. Then, one servo at a time:
 
 1. Torque off: the operator moves the joint by hand through its window; Present_Position and Present_Load are read
    at 50 Hz (the noise floor of the load).
 2. The driver's seed (Goal = Present), Torque_Enable 1, and the same move again.
 3. Torque_Enable 0, read back; the operator says whether the joint resisted.
 
+A move in which Torque_Enable did not read 1 throughout proves nothing and fails. A servo that stops answering
+fails alone, and what was measured is recorded also when the run ends early (Ctrl+C included).
+
 The product's arm link never writes a leader: this bench is the one place that does, with the torque limit at 0.
 
-Bar (a proposal): register 48 reads 0; the move with the torque on covers at least 80 % of the window; |Present_Load|
-with the torque on at most 20 per mille (2 %) above the floor with it off; no felt resistance.
+Bar (a proposal): register 48 reads 0; Torque_Enable reads 1 in every reading of the move; that move covers at least
+80 % of the window; |Present_Load| with the torque on at most 20 per mille (2 %) above the floor with it off; no felt
+resistance.
 
     python native/bench/leader_limp_check.py --bench --port COM7 --arm-serial V1L-0001
 """
@@ -67,7 +73,8 @@ def parse_ids(text):
 
 
 def check_before_any_write(bus, ids):
-    """``{sid: facts}``; SystemExit, nothing written, when a servo does not answer or could push."""
+    """``{sid: facts}``; SystemExit, nothing written, when a servo does not answer, is not on a leader's supply or
+    reads torque on or a torque limit."""
     fb = bus.fb
     missing = [sid for sid in ids if not bus.ping(sid)]
     if missing:
@@ -75,12 +82,16 @@ def check_before_any_write(bus, ids):
     facts, problems = {}, []
     lo_dv, hi_dv = spec.LEADER_VOLTAGE_RANGE_DV
     for sid in ids:
-        row = {"model": bus.read_u16(sid, fb.REG_MODEL_NUMBER),
-               "voltage_dv": bus.read(sid, fb.REG_PRESENT_VOLTAGE, 1)[1][0],
-               "max_torque_limit": bus.read_u16(sid, fb.REG_MAX_TORQUE_LIMIT),
-               "torque_limit_ram": bus.read_u16(sid, fb.REG_TORQUE_LIMIT),
-               "window": [bus.read_u16(sid, fb.REG_MIN_POSITION_LIMIT), bus.read_u16(sid, fb.REG_MAX_POSITION_LIMIT)]}
-        torque = bus.read(sid, fb.REG_TORQUE_ENABLE, 1)[1][0]
+        try:
+            row = {"model": bus.read_u16(sid, fb.REG_MODEL_NUMBER),
+                   "voltage_dv": bus.read(sid, fb.REG_PRESENT_VOLTAGE, 1)[1][0],
+                   "max_torque_limit": bus.read_u16(sid, fb.REG_MAX_TORQUE_LIMIT),
+                   "torque_limit_ram": bus.read_u16(sid, fb.REG_TORQUE_LIMIT),
+                   "window": [bus.read_u16(sid, fb.REG_MIN_POSITION_LIMIT),
+                              bus.read_u16(sid, fb.REG_MAX_POSITION_LIMIT)]}
+            torque = bus.read(sid, fb.REG_TORQUE_ENABLE, 1)[1][0]
+        except (fb.FeetechBusError, OSError) as exc:
+            raise SystemExit(f"LEADER-LIMP refused, nothing written: servo {sid} stopped answering ({exc})") from exc
         if not lo_dv <= row["voltage_dv"] <= hi_dv:
             problems.append(f"servo {sid}: supply {row['voltage_dv'] / 10:.1f} V, a leader needs "
                             f"{lo_dv / 10:.1f} to {hi_dv / 10:.1f} V")
@@ -95,17 +106,20 @@ def check_before_any_write(bus, ids):
 
 
 def _move(bus, sid, phase, seconds, sleep, clock, rows):
-    """The operator's move, read at ``RATE_HZ`` for ``seconds``: ``(positions, the largest |load| or None)``."""
-    positions, loads = [], []
+    """The operator's move, read at ``RATE_HZ`` for ``seconds``: the readings that were answered."""
+    readings = []
     end = clock() + seconds
     while clock() < end:
         reading = bus.feedback(sid)
         if reading.ok:
-            positions.append(reading.position_raw)
-            loads.append(abs(reading.load_raw))
-            rows.append([sid, phase, reading.position_raw, reading.load_raw])
+            readings.append(reading)
+            rows.append([sid, phase, reading.position_raw, reading.load_raw, reading.torque_enable])
         sleep(1.0 / RATE_HZ)
-    return positions, max(loads, default=None)
+    return readings
+
+
+def _load(readings):
+    return max((abs(r.load_raw) for r in readings), default=None)
 
 
 def _torque_off(bus, sid):
@@ -126,7 +140,7 @@ def one_servo(bus, driver, sid, facts, seconds, ask, sleep, clock, rows):
     """Steps 1–3 on one servo: its row of the record, ``failures`` empty when it passes. Ends torque-free."""
     ask(f"Servo {sid}: the torque is off. Press Enter, then move its joint by hand through its whole window "
         f"for {seconds:g} s ")
-    _positions, floor = _move(bus, sid, "off", seconds, sleep, clock, rows)
+    quiet = _move(bus, sid, "off", seconds, sleep, clock, rows)
     ask(f"Servo {sid}: hold its joint near the middle of its window, then press Enter ")
     may_be_on = True
     try:
@@ -135,21 +149,30 @@ def one_servo(bus, driver, sid, facts, seconds, ask, sleep, clock, rows):
         except bench_bus.BenchRefused as exc:
             may_be_on = False                   # refused before anything was written
             return dict(facts, failures=[str(exc)])
-        ask(f"Servo {sid}: the torque is ON. Press Enter, then move its joint the same way ")
-        positions, load = _move(bus, sid, "on", seconds, sleep, clock, rows)
+        except (bus.fb.FeetechBusError, OSError) as exc:
+            return dict(facts, failures=[f"no reply while the torque was switched on: {exc}"])
+        held = (f"Register 48 reads {facts['torque_limit_ram']}, so it may hold: do not force the joint. "
+                if facts["torque_limit_ram"] else "")
+        ask(f"Servo {sid}: the torque is ON. {held}Press Enter, then move its joint the same way ")
+        on = _move(bus, sid, "on", seconds, sleep, clock, rows)
     finally:
         off = _torque_off(bus, sid) if may_be_on else True
         if not off:
             print(f"SWITCH OFF THE LEADER'S SUPPLY: servo {sid} did not confirm Torque_Enable 0.", flush=True)
     low, high = facts["window"]
-    row = dict(facts, travel_of_window=round(travel_ticks(positions) / max(1, high - low), 3), load_floor=floor,
-               load_on=load, resisted=_yes(ask, f"Servo {sid}: did the joint resist you with the torque on? (y/n) "))
+    travel = travel_ticks([r.position_raw for r in on]) / max(1, high - low)
+    row = dict(facts, travel_of_window=round(travel, 3), load_floor=_load(quiet), load_on=_load(on),
+               torque_off_readings=sum(r.torque_enable != 1 for r in on),
+               resisted=_yes(ask, f"Servo {sid}: did the joint resist you with the torque on? (y/n) "))
     row["failures"] = judge(row, off)
     return row
 
 
 def judge(row, torque_off):
     failures = []
+    if row["torque_off_readings"]:
+        failures.append(f"Torque_Enable read other than 1 in {row['torque_off_readings']} readings of the move with "
+                        "the torque on: the servo was not switched on throughout, so nothing is proven")
     if row["torque_limit_ram"] != 0:
         failures.append(f"register 48 (Torque_Limit) reads {row['torque_limit_ram']}, not 0: switch the supply off "
                         "and on; if it stays, register 16 alone would have to cap the output")
@@ -174,19 +197,25 @@ def run(bus, args, started_at, ask=input, sleep=None, clock=None, script=__file_
     ask(POWER_CYCLE)
     facts = check_before_any_write(bus, args.ids)
     driver = driver_ast.load_driver(bus.fb)
-    rows, servos = [], {}
-    for sid in args.ids:
-        servos[str(sid)] = one_servo(bus, driver, sid, facts[sid], args.seconds, ask, sleep, clock, rows)
-        print(f"servo {sid}: {'; '.join(servos[str(sid)]['failures']) or 'limp'}", flush=True)
-    verdict = "fail" if any(row["failures"] for row in servos.values()) else "pass"
-    folder = record.write_record(
-        GATE, script, started_at=started_at, rig=rig, firmware=None, parameters=parameters,
-        summary={"servos": servos},
-        proposed_bar={"torque_limit_ram": 0, "min_travel_of_window": MIN_TRAVEL,
-                      "max_load_above_floor_permille": LOAD_ABOVE_FLOOR, "resisted": False},
-        verdict=verdict, raw_tables={"samples": (["sid", "phase", "position", "load_permille"], rows)},
-        notes=args.notes, records_dir=args.records_dir)
-    print(f"LEADER-LIMP: verdict by script {verdict}\nrecord: {folder}", flush=True)
+    rows, servos, complete = [], {}, False
+    try:
+        for sid in args.ids:
+            servos[str(sid)] = one_servo(bus, driver, sid, facts[sid], args.seconds, ask, sleep, clock, rows)
+            print(f"servo {sid}: {'; '.join(servos[str(sid)]['failures']) or 'limp'}", flush=True)
+        complete = True
+    finally:
+        if servos:                          # what was measured is kept, however the run ends
+            passed = complete and not any(row["failures"] for row in servos.values())
+            verdict = "pass" if passed else "fail"
+            folder = record.write_record(
+                GATE, script, started_at=started_at, rig=rig, firmware=None, parameters=parameters,
+                summary={"servos": servos, "complete": complete},
+                proposed_bar={"torque_limit_ram": 0, "torque_off_readings": 0, "min_travel_of_window": MIN_TRAVEL,
+                              "max_load_above_floor_permille": LOAD_ABOVE_FLOOR, "resisted": False},
+                verdict=verdict,
+                raw_tables={"samples": (["sid", "phase", "position", "load_permille", "torque_enable"], rows)},
+                notes=args.notes, records_dir=args.records_dir)
+            print(f"LEADER-LIMP: verdict by script {verdict}\nrecord: {folder}", flush=True)
     return {"servos": servos, "verdict": verdict}
 
 

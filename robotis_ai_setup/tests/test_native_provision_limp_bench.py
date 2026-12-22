@@ -26,12 +26,23 @@ for _p in (_TESTS, os.path.join(_REPO, "native", "bench"), os.path.join(_REPO, "
         sys.path.insert(0, _p)
 
 import leader_limp_check as limp  # noqa: E402
+import vr_checks  # noqa: E402
 import test_native_provision_leader as provisioning  # noqa: E402
 from edubotics_devboard import driver_harness as dh  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from lib import bench_bus, record  # noqa: E402
 
 LEADER = (11, 12, 13, 14, 15, 16)
+
+
+class NotLimp(fs.SimServo):
+    """A firmware that does not take a zero torque limit as „no output“: the case this bench exists for."""
+
+    def output(self):
+        return self.reg[40] == 1 and self.reg[33] == 0
+
+    def torque_limit(self):
+        return fs._u16(self.reg, 48) or 1000
 
 
 class Operator:
@@ -135,8 +146,116 @@ class LeaderLimp(_Bench):
         self.assertIn("load", text)
         self.assertEqual(sim.torque(13), 0)
 
+    def not_limp(self):
+        sim = self.leader()
+        for servo in sim.servos:
+            servo.__class__ = NotLimp
+        return sim
+
+    def test_a_torque_that_is_not_on_proves_nothing(self):
+        def mid_move(sim):
+            operator = Operator(sim)
+            move, readings = operator.sleep, []
+
+            def sleep(seconds):
+                if sim.torque(11) == 1:
+                    readings.append(1)
+                    if len(readings) == 20:
+                        sim.brown_out()
+                move(seconds)
+
+            operator.sleep = sleep
+            return operator
+
+        cases = (("acknowledged but not taken", lambda sim: sim.ignore_writes(11, 40, count=1), Operator),
+                 ("the supply dips as it comes on", lambda sim: sim.on_write(40, 1, lambda s: s.brown_out()),
+                  Operator),
+                 ("the supply dips during the move", lambda sim: None, mid_move))
+        for name, fault, operator in cases:
+            with self.subTest(case=name):
+                self.folder = tempfile.mkdtemp(dir=self.folder)
+                sim = self.not_limp()
+                fault(sim)
+                summary = self.run_bench(sim, operator(sim), ids=(11,))
+                self.assertEqual(summary["verdict"], "fail", summary)
+                self.assertIn("Torque_Enable", " ".join(summary["servos"]["11"]["failures"]))
+
+    def test_one_reading_without_the_torque_in_the_middle_of_a_move_is_enough(self):
+        sim = self.leader()
+
+        class Blink(fs.Rule):
+            reads = 0
+
+            def on_packet(self, sim_, pkt):
+                servo = sim_.servo(11)
+                if pkt.instr == fs.READ and pkt.params[0] == 40 and (servo.reg[40] == 1 or self.reads == 10):
+                    self.reads += 1
+                    servo.reg[40] = 0 if self.reads == 10 else 1
+                return False
+
+        sim.add_rule(Blink())
+        summary = self.run_bench(sim, Operator(sim), ids=(11,))
+        self.assertEqual(summary["servos"]["11"]["torque_off_readings"], 1)
+        self.assertEqual(summary["verdict"], "fail")
+
+    def test_one_lost_reply_costs_only_its_own_servo(self):
+        sim = self.leader()
+
+        class Lost(fs.Rule):
+            def on_reply(self, sim_, servo, pkt):
+                lost = servo.id == 16 and pkt.instr == fs.WRITE and tuple(pkt.params[:2]) == (40, 1)
+                return "drop" if lost else None
+
+        sim.add_rule(Lost())
+        summary = self.run_bench(sim, Operator(sim))
+        self.assertEqual(summary["verdict"], "fail")
+        self.assertEqual({sid for sid, row in summary["servos"].items() if row["failures"]}, {"16"})
+        self.assertEqual(sim.torque(16), 0)
+        self.assertEqual(sorted(self.record()["summary"]["servos"]), [str(s) for s in LEADER])
+
+    def test_ctrl_c_keeps_what_was_measured(self):
+        sim = self.leader()
+        operator = Operator(sim)
+        move = operator.sleep
+
+        def sleep(seconds):
+            if sim.torque(13) == 1:
+                raise KeyboardInterrupt
+            move(seconds)
+
+        operator.sleep = sleep
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_bench(sim, operator)
+        doc = self.record()
+        self.assertEqual(sorted(doc["summary"]["servos"]), ["11", "12"])
+        self.assertEqual((doc["summary"]["complete"], doc["verdict_by_script"]), (False, "fail"))
+
+    def test_the_bars(self):
+        row = {"torque_limit_ram": 0, "torque_off_readings": 0, "travel_of_window": 0.8, "load_floor": 5,
+               "load_on": 25, "resisted": False}
+        self.assertEqual(limp.judge(row, True), [])
+        self.assertIn("window", " ".join(limp.judge(dict(row, travel_of_window=0.799), True)))
+        self.assertIn("load", " ".join(limp.judge(dict(row, load_on=26), True)))
+
+    def test_a_ram_limit_that_is_not_0_is_announced_before_the_torque_goes_on(self):
+        sim = self.leader()
+        sim.servo(11).poke(48, 1000, 2)
+        operator = Operator(sim)
+        seen = []
+        ask = operator.ask
+
+        def watching(prompt):
+            if "torque is ON" in prompt:
+                seen.append(prompt)
+            return ask(prompt)
+
+        operator.ask = watching
+        self.run_bench(sim, operator, ids=(11,))
+        self.assertIn("do not force", seen[0])
+
     def test_a_servo_that_could_push_is_never_switched_on(self):
-        for change in (lambda s: s.servo(14).poke(16, 1000, 2), lambda s: s.servo(14).poke(40, 1)):
+        for change in (lambda s: s.servo(14).poke(16, 1000, 2), lambda s: s.servo(14).poke(16, 1, 2),
+                       lambda s: s.servo(14).poke(40, 1)):
             sim = self.leader()
             change(sim)
             with self.assertRaises(SystemExit) as ctx:
@@ -232,6 +351,24 @@ class LeaderLimp(_Bench):
         self.assertEqual(limp.travel_ticks([4000, 4090, 20, 110]), 206)
         self.assertEqual(limp.travel_ticks([100, 4050, 100]), 146)
         self.assertEqual(limp.travel_ticks([]), 0)
+
+
+class TheSamplesGetARecord(_Bench):
+    """LEADER-SAMPLES: the turning force, the point of the comparison, entered into a bench record."""
+
+    def test_the_manual_gate_writes_a_valid_record(self):
+        answers = iter(["pass", "C001 0.9 N, C044 0.6 N, C046 0.5 N at 100 mm"])
+        ns = types.SimpleNamespace(**dict(vars(args(self.folder)), manual="LEADER-SAMPLES", gate=[]))
+        with contextlib.redirect_stdout(io.StringIO()):
+            verdicts = vr_checks.run(None, ns, "2026-12-22T10:00:00Z", ask=lambda _p: next(answers))
+        self.assertEqual(verdicts, {"LEADER-SAMPLES": "no_bar"})
+        doc = self.record()
+        self.assertEqual(doc["gate"], "LEADER-SAMPLES")
+        self.assertIn("0.9 N", doc["summary"]["values"])
+        with mock.patch.object(bench_bus, "open_bus", side_effect=AssertionError("opened")), \
+                mock.patch.object(vr_checks, "run") as run:
+            self.assertEqual(vr_checks.main(["--manual", "LEADER-SAMPLES"]), 0)
+        self.assertEqual(run.call_args[0][1].manual, "LEADER-SAMPLES")
 
 
 class CommandLine(unittest.TestCase):

@@ -20,6 +20,8 @@ On the pilot V1 on its plain adapter, the arm LIMP throughout (nothing here swit
   angles by protractor (design 18:19).
 - ``--manual VR5`` (VR6, VR7, VR8, VR10, VR12, VR13, VR14, VR15): a gate run under today's WSL product, its
   outcome and values entered and recorded (no bench hardware access; ``--port`` is not opened).
+- ``--manual LEADER-SAMPLES``: the turning force of the loose leader samples (appendix proofs §2), entered as the
+  values and recorded the same way.
 
 Proposed bars: VR1 the design layout; VR3 every sign +1; VR9 within ±1.0 mm of 50.2 mm; VR11 no contact;
 VR16 the ratio within ±0.03 of 18/19. VR4 and the manual gates have none (the record is the evidence).
@@ -42,7 +44,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import bench_bus, driver_ast, record  # noqa: E402
 
 BENCH_GATES = ("VR1", "VR3", "VR4", "VR9", "VR11", "VR16")
-MANUAL_GATES = ("VR5", "VR6", "VR7", "VR8", "VR10", "VR12", "VR13", "VR14", "VR15")
+MANUAL_GATES = ("VR5", "VR6", "VR7", "VR8", "VR10", "VR12", "VR13", "VR14", "VR15", "LEADER-SAMPLES")
 ARM_IDS = (1, 2, 3, 4, 5, 6)
 SILENT_IDS = (7, 8)
 MOVE_MIN_TICKS = 40                  # a hand turn of ~20° moves ~230 ticks; 40 (3.5°) is the least that counts

@@ -578,21 +578,26 @@ Why: the leader is only a sensor. Its six servos get `Max_Torque_Limit` 0, so th
 gives no output. This step proves that a real servo does that.
 
 The leader runs on its **own plain adapter with its own 6 V supply**. A 12 V supply must never reach it (its
-servos are 7.4 V parts); a follower on the plain adapter takes 12 V on the same barrel plug. The tool and the
-script refuse a supply outside 5.0–8.4 V. Unplug the follower's adapter.
+servos are 7.4 V parts); a follower on the plain adapter takes 12 V on the same barrel plug. `--role leader`,
+`limp-loose`, `assign-id` to a leader id and the script refuse a supply outside 5.0–8.4 V. Unplug the follower's
+adapter.
+
+**One servo at a time.** `assign-id` and `limp-loose` refuse when a second servo answers. They cannot see two new
+servos with one id at the same position (both answer alike, and a servo has no serial number to read): connect
+one only.
 
 **Samples, before a set is ordered** (one loose C001, C044 and C046; nothing on the horn, one servo alone on the
-adapter at 6 V, the same steps for each):
+adapter at 6 V, the same steps for each; the id is 11 for the C001, 12 for the C044, 13 for the C046):
 
-1. Its registers: `python native/bench/b9_register_dump.py --bench --port COM7 --servos loose --arm-serial C001-sample`
+1. Its own id: `python tools/feetech_provision.py assign-id --port COM7 --from 1 --to 11` (a sample that reports
+   another model than 777 keeps its id 1: tell the build session).
+2. Its registers: `python native/bench/b9_register_dump.py --bench --port COM7 --servos loose --arm-serial C001-sample`
    (model, firmware, the voltage limits 14/15).
-2. The force it takes to turn it, on a new servo (its torque is off): your spring gauge, 100 mm arm.
-3. `python tools/feetech_provision.py limp-loose --port COM7 --id 1` — writes `Max_Torque_Limit` 0 and nothing
+3. The force it takes to turn it, on a new servo (its torque is off): your spring gauge, 100 mm arm. Enter it in
+   a record: `python native/bench/vr_checks.py --manual LEADER-SAMPLES --arm-serial C001-sample`
+4. `python tools/feetech_provision.py limp-loose --port COM7 --id 11` — writes `Max_Torque_Limit` 0 and nothing
    else (it refuses a provisioned servo). Switch the supply off and on.
-4. `python native/bench/leader_limp_check.py --bench --port COM7 --ids 1 --arm-serial C001-sample --supply "6 V 2 A"`
-
-To have several samples on one adapter, give each its own id first:
-`python tools/feetech_provision.py assign-id --port COM7 --from 1 --to 2`.
+5. `python native/bench/leader_limp_check.py --bench --port COM7 --ids 11 --arm-serial C001-sample --supply "6 V 2 A"`
 
 **The built leader**:
 
@@ -606,10 +611,13 @@ To have several samples on one adapter, give each its own id first:
 
 The script reads first and writes nothing unless every servo answers on a leader supply with torque off and
 `Max_Torque_Limit` 0. Then, per joint: move it by hand through its window with the torque off, hold it near the
-middle, move it again with the torque on, and say whether it resisted (y/n). It ends with the torque off.
+middle, move it again with the torque on, and say whether it resisted (y/n). If register 48 is not 0 the script
+says so before that move: the joint may hold, do not force it. It ends with the torque off, and records what was
+measured also when it ends early.
 
-Proposed bar: register 48 reads 0; the move covers ≥ 80 % of the window; `Present_Load` with the torque on at
-most 2 % above the floor with it off; no felt resistance. If it fails, tell the build session which way:
+Proposed bar: register 48 reads 0; `Torque_Enable` reads 1 throughout the move (otherwise nothing was tested);
+the move covers ≥ 80 % of the window; `Present_Load` with the torque on at most 2 % above the floor with it off;
+no felt resistance. If it fails, tell the build session which way:
 
 - a joint resists although register 48 reads 0: the servo does not take a zero limit as "no output";
 - register 48 is not 0 after the power cycle while every joint still follows the hand: register 16 alone caps

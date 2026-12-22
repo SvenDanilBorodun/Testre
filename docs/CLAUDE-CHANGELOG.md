@@ -6,7 +6,7 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
-### 2026-12-22, after release 2.41.13 (maintenance, `release/2.41`): seven repairs from the architect review (port of `main`'s)
+### 2026-12-22, after release 2.41.13 (maintenance, `release/2.41`): eight repairs from the architect review (port of `main`'s)
 
 - **D1, the update dialog locked itself.** `os.startfile` raises when the student declines the administrator prompt (WinError 1223) or Windows forbids it. Both buttons of the non-closable dialog were disabled for the attempt and nothing gave them back, so the PC was locked out until the program was killed. The start now returns its German reason and ends like a failed download; a retry checks the SHA-256 of the file already downloaded and starts it again. A retry that finished after „Ohne Update fortfahren“ still started the installer in the middle of the lesson; a closed dialog now starts nothing.
 - **D7, a dead socket could close a healthy one.** The handlers of `rosConnectionManager._openSocket` changed the manager's state without asking whether their socket was still the current one, and the 10 s connect timeout left its socket open. The fix names one socket (`held`). It uncovered two older faults the test double had hidden, because `fakeRoslib` let a closed socket open: a refused FIRST attempt was never retried, and each refused call of a page started a reconnect loop of its own.
@@ -15,7 +15,8 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 - **D12.** No error boundary stood around the app, so one render error gave a white page; one stands in `index.js` now.
 - **D14.** `EbUI.Pill` dropped the `title` it was given; the workgroup chip's hint never showed.
 - **XAMPP's page could be opened as EduBotics'.** With port 80 held on the Windows side Docker reports nothing, and the check took any 200, a followed redirect included, for „bereit“. It now knows EduBotics' page by its title and root element, waits the whole time in case the foreign page gives way, and then ends the start with the German port sentence. Two older faults went with it: an answer that is no HTTP raised out of the check, and on a PC with a proxy urllib asked the proxy for localhost.
-- **Port.** The changed files of D1, D7, D11, D12 and the port-80 check equal `main`'s. D6 (the erasure order), D15 (the legacy client contract) and the teacher web's half of D10 concern only `main`: this branch deploys no cloud and no teacher web and holds no contract.
+- **„Stoppen“ stayed disabled after a failed start that left the containers up** (found by the independent check; older than the port-80 sentence for every other late failure). Only closing the window stopped them. The button follows the containers now. „Stoppen“ had never been usable with `running` False, so a new start locks it, no start or reset runs beside a stop, and „Abbrechen“ in the V1's tower question gives back the buttons that were there.
+- **Port.** The changed files of D1, D7, D11, D12, the port-80 check and „Stoppen“ equal `main`'s. D6 (the erasure order, with the model that is published during it), D15 (the legacy client contract) and the teacher web's half of D10 concern only `main`: this branch deploys no cloud and no teacher web and holds no contract.
 - **Not run on a real Windows PC**: the administrator prompt, `os.startfile`, the dialog's layout at Windows' scaling, XAMPP on port 80.
 
 ### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): tagged; the W5 split proven on GitHub

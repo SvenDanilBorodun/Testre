@@ -48,7 +48,7 @@ from unittest.mock import patch
 import httpx
 
 from app.tests.test_dataset_identity_routes import _ensure_stubs
-from app.tests.test_gdpr_erasure_honesty import ORG, _Supabase, _t, _Table
+from app.tests.test_gdpr_erasure_honesty import ORG, _coded_exception, _Supabase, _t, _Table, _use_the_real_hub
 
 REPO = Path(__file__).resolve().parents[4]
 PROFILES = REPO / "physical_ai_tools" / "physical_ai_server" / "physical_ai_server" / "robot_profiles.py"
@@ -110,9 +110,11 @@ class _Hub:
     successive calls get (the last repeats): a status, ``(status, headers)``, ``(status, headers, json)`` or an
     exception to raise. Unlisted, a DELETE deletes (200) and a GET finds nothing (``GONE``). The erasure's one
     whoami (``("WHOAMI", None)``, recorded in ``whoami``, not in ``calls``) answers ``WRITE_TOKEN``.
-    ``on_call(method, repo)`` runs first for a dataset call."""
+    ``on_call(method, repo)`` runs first for a dataset call. ``kind="model"``: the organisation models' Hub, behind
+    the REAL ``HfApi`` (``OwnNamespaceErasure._erase_models``)."""
 
-    def __init__(self, answers=None, on_call=None):
+    def __init__(self, answers=None, on_call=None, kind="dataset"):
+        self.kind = kind
         self.calls = []
         self.whoami = []
         self.deleted = []
@@ -140,7 +142,7 @@ class _Hub:
         if request.method == "DELETE":
             body = json.loads(request.content)
             repo = "%s/%s" % (body["organization"], body["name"])
-            assert body["type"] == "dataset", body
+            assert body["type"] == self.kind, body
         else:
             repo = request.url.path.split("/api/datasets/", 1)[1]
         self.calls.append((request.method, repo, token))
@@ -178,40 +180,6 @@ class _Recorder:
         self.HfApi = _HfApi
 
 
-def _use_the_real_hub(testcase):
-    """These tests need huggingface_hub's OWN answer classification (``hf_raise_for_status``). A sibling module's
-    ``_ensure_stubs`` puts a stub package into ``sys.modules`` when the real one was not imported yet; the real one
-    is swapped in for the test and the stub put back after it."""
-    names = [k for k in sys.modules if k == "huggingface_hub" or k.startswith("huggingface_hub.")]
-    if getattr(sys.modules.get("huggingface_hub"), "__file__", None) is not None:
-        return     # the real package is already the one in use
-    saved = {k: sys.modules.pop(k) for k in names}
-    importlib.import_module("huggingface_hub.utils")
-
-    def restore():
-        for k in [k for k in sys.modules if k == "huggingface_hub" or k.startswith("huggingface_hub.")]:
-            del sys.modules[k]
-        sys.modules.update(saved)
-    testcase.addCleanup(restore)
-
-
-def _coded_exception(testcase):
-    """The 503 the teacher web reads a ``code`` from is ``app.auth.CodedHTTPException``; where a sibling module's
-    stub of ``app.auth`` lacks it, a stand-in of the same shape for the test."""
-    auth = sys.modules["app.auth"]
-    if hasattr(auth, "CodedHTTPException"):
-        return
-    from fastapi import HTTPException  # noqa: PLC0415 - whichever fastapi the suite runs with
-
-    class _Coded(HTTPException):
-        def __init__(self, status_code, detail, code):
-            super().__init__(status_code=status_code, detail=detail)
-            self.code = code
-    p = patch.object(auth, "CodedHTTPException", _Coded, create=True)
-    p.start()
-    testcase.addCleanup(p.stop)
-
-
 class OwnNamespaceErasure(unittest.TestCase):
     def setUp(self):
         _ensure_stubs()
@@ -241,7 +209,7 @@ class OwnNamespaceErasure(unittest.TestCase):
 
     def _store(self, requested=True, cred=None, datasets=None, trainings=None, others=(), users=()):
         return {
-            "users": [{"id": "stu1", "hf_username": "alice",
+            "users": [{"id": "stu1", "role": "student", "hf_username": "alice",
                        "deletion_requested_at": REQUESTED if requested else None}, *users],
             "user_hf_credentials": [cred if cred is not None else self._cred_row(), *others],
             "datasets": datasets if datasets is not None else [
@@ -270,6 +238,26 @@ class OwnNamespaceErasure(unittest.TestCase):
             self.teacher.logger.info("end of the erasure")
         self.sb, self.hub, self.rec = sb, hub, rec
         return out, hub, "\n".join(logs.output)
+
+    def _erase_models(self, answers=None, route=None, datasets=(), models=None, **kwargs):
+        """A deletion whose organisation models (three) go through the REAL ``HfApi.delete_repo`` over a mock
+        transport, so huggingface_hub itself raises what the erasure classifies. Returns the answer and that Hub."""
+        from huggingface_hub import HfApi, hf_api
+        names = [f"{ORG}/act-{i}" for i in range(3)]
+        store = self._store(datasets=list(datasets), trainings=[_t(n) for n in names])
+        hub = models or _Hub({("DELETE", f"{ORG}/{r}"): a for r, a in (answers or {}).items()}, kind="model")
+        rec = SimpleNamespace(HfApi=HfApi, deleted=[], calls=[])
+        with hub.client() as client, patch.object(hf_api, "get_session", lambda: client), \
+                patch(f"{__name__}._Recorder", lambda: rec):
+            out, _, logs = self._erase(store, route=route, **kwargs)
+        self.assertNotIn(PLATFORM, logs + repr(out) + repr(getattr(out, "detail", "")))
+        return out, hub
+
+    def _admin(self, student_id, **kwargs):
+        """The admin's confirmation of the request (POST /admin/deletion-requests/{id}/confirm)."""
+        from app.routes import admin
+        with patch.object(admin, "get_supabase", self.teacher.get_supabase):
+            return admin.confirm_deletion_request(student_id, admin={"id": "adm"}, **kwargs)
 
     def _direct(self, student_id, **kwargs):
         """The teacher's own „Schüler löschen" (DELETE /teacher/students/{id}), ownership asserted."""
@@ -683,6 +671,63 @@ class OwnNamespaceErasure(unittest.TestCase):
         self.assertEqual(len(self.rec.deleted), 1)
         self.assertIn("Konto wurde NICHT gelöscht", out.detail)
         self.assertIn("1 Modell", out.detail)
+
+    # -- the organisation's models and a Hub that does not answer (VP-3's policy, 2026-12-22) ----------------------
+
+    def test_a_hub_that_fails_on_an_organisation_model_leaves_the_account_for_the_retry(self):
+        """The account delete cascades away the only rows that name the models: while Hugging Face is only down for
+        the moment the account stays, whichever route the deletion came through."""
+        for answer in (503, 500, 502, httpx.ConnectError("down"), httpx.ReadTimeout("slow"), 429):
+            for route in (self._direct, self._confirm, self._admin):
+                with self.subTest(answer=answer, route=route.__name__):
+                    out, hub = self._erase_models({"act-1": [answer]}, route=route, datasets=[_d("alice/omx_f_a")])
+                    self.assertEqual(getattr(out, "status_code", None), 503, out)
+                    self.assertEqual(getattr(out, "code", None), "hub_unreachable")
+                    self.assertIsNone(self.sb.deleted_user, "the account stays")
+                    self.assertEqual([r for _, r in hub.deleted], [f"{ORG}/act-0"])
+                    self.assertEqual([r for _, r, _ in hub.calls], [f"{ORG}/act-0"] + [f"{ORG}/act-1"] * 3,
+                                     "asked again like an own dataset, and nothing after it")
+                    self.assertIn("Modelle der EduBotics-Organisation", out.detail)
+                    self.assertIn("1 von 3", out.detail)
+                    self.assertIn("Konto wurde NICHT gelöscht", out.detail)
+                    self.assertIn("Ohne Hugging Face fortfahren", out.detail)
+                    self.assertIn("Bereits gelöscht: 1 Datensatz", out.detail)
+        # The retry: what is gone reads as gone, the rest is deleted, then the account.
+        out, hub = self._erase_models({"act-0": [GONE]})
+        self.assertEqual((out["ok"], out["hf_erasure_complete"], self.sb.deleted_user), (True, True, "stu1"))
+
+    def test_a_short_failure_on_an_organisation_model_is_asked_again(self):
+        out, hub = self._erase_models({"act-1": [502, httpx.ConnectError("reset"), 200]})
+        self.assertIs(out["hf_erasure_complete"], True)
+        self.assertEqual(len(hub.deleted), 3)
+
+    def test_a_permanent_refusal_on_an_organisation_model_never_blocks_the_account(self):
+        for answer in (403, 401, 400, 404, 409):
+            with self.subTest(answer=answer):
+                out, hub = self._erase_models({"act-1": [answer]}, route=self._confirm)
+                self.assertEqual(self.sb.deleted_user, "stu1", out)
+                self.assertEqual([r for _, r, _ in hub.calls], [f"{ORG}/act-{i}" for i in range(3)], "asked once each")
+                self.assertEqual([f["repo_id"] for f in out["hf_failures"]], [f"{ORG}/act-1"])
+                self.assertIs(out["hf_erasure_complete"], False)
+
+    def test_without_hugging_face_the_account_goes_and_the_models_that_stay_are_counted(self):
+        for route in (self._direct, self._confirm, self._admin):
+            with self.subTest(route=route.__name__):
+                out, hub = self._erase_models({"act-1": [503]}, route=route, proceed_without_hub=True)
+                self.assertEqual(self.sb.deleted_user, "stu1", out)
+                self.assertEqual([r for _, r in hub.deleted], [f"{ORG}/act-0", f"{ORG}/act-2"], "the Hub is still tried")
+                self.assertEqual([f["repo_id"] for f in out["hf_failures"]], [f"{ORG}/act-1"])
+                self.assertIn("Modelle der EduBotics-Organisation: 2 gelöscht, 1 NICHT gelöscht.", out["detail"])
+                self.assertNotIn("weitere Einträge", out["detail"], "a model that stays is no shared or foreign one")
+
+    def test_a_rate_limit_on_a_model_waits_or_names_the_time(self):
+        out, _ = self._erase_models({"act-1": [(429, {"RateLimit": '"api";r=0;t=7'}), 200]})
+        self.assertIs(out["hf_erasure_complete"], True)
+        self.assertEqual(self.sleeps, [8.0])
+        out, _ = self._erase_models({"act-1": [(429, {"RateLimit": '"api";r=0;t=240'})]})
+        self.assertEqual(getattr(out, "code", None), "hub_unreachable")
+        self.assertIn("frühestens in 5 Minuten", out.detail)
+        self.assertIsNone(self.sb.deleted_user)
 
     def test_a_withdrawal_during_a_direct_deletion_stops_the_own_deletes_only(self):
         store = self._store(datasets=[_d("alice/omx_f_a"), _d("alice/omx_f_b")], trainings=[])

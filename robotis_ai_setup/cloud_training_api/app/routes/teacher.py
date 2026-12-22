@@ -1038,9 +1038,40 @@ def _enumerate_student_hf_artifacts(
     return entries, registry_readable
 
 
+# The organisation models' deletes together (one is a single small request). With `_OWN_ERASURE_DEADLINE_S` before it,
+# still inside Railway's 5-minute cut of a silent request. UNMEASURED like that one.
+_ORG_ERASURE_DEADLINE_S = 120.0
+_ORG_HUB_TIMEOUT_DE = "Hugging Face hat nicht rechtzeitig geantwortet."
+
+
+def _by_deadline(call, deadline: float) -> None:
+    """BLOCKING: run ``call``, waiting for it only until ``deadline`` (then ``TimeoutError``).
+
+    huggingface_hub's shared client has no timeout, so a Hub that never answers would hold the account delete that
+    follows for ever. An abandoned call ends on its own daemon thread; past the deadline none is started."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError(_ORG_HUB_TIMEOUT_DE)
+    box: dict = {}
+
+    def run():
+        try:
+            call()
+        except BaseException as exc:  # noqa: BLE001 - raised again in the caller's thread
+            box["error"] = exc
+    worker = threading.Thread(target=run, name="org-hub-delete", daemon=True)
+    worker.start()
+    worker.join(remaining)
+    if worker.is_alive():
+        raise TimeoutError(_ORG_HUB_TIMEOUT_DE)
+    if "error" in box:
+        raise box["error"]
+
+
 def _delete_student_hf_artifacts(
     student_id: str,
     enumeration: tuple[list[tuple[str, str, str | None]], bool] | None = None,
+    before_delete=None,
 ) -> tuple[list[dict], int]:
     """Best-effort deletion of HuggingFace repos owned by the student.
 
@@ -1067,7 +1098,11 @@ def _delete_student_hf_artifacts(
 
     Errors are logged but do not block the auth deletion; an HF Hub
     outage during a deletion request would otherwise leave the auth
-    user dangling. A cron-style cleanup pass can reconcile later.
+    user dangling. For the same reason all the deletes together end by
+    ``_ORG_ERASURE_DEADLINE_S``; what was not reached by then is reported.
+
+    ``before_delete(deleted)`` runs before each delete with the number already
+    done; what it raises ends the erasure there (a withdrawn request).
 
     2026-08-06 — WHAT THIS STILL DOES NOT DO, and why the caller must say so.
     Erasure here is best-effort in a way that was previously INVISIBLE:
@@ -1155,23 +1190,29 @@ def _delete_student_hf_artifacts(
         return failures, 0
 
     api = HfApi(token=hf_token)
-    attempted = 0
+    attempted = deleted = 0
+    deadline = time.monotonic() + _ORG_ERASURE_DEADLINE_S
     for repo_id, repo_type, _keep in candidates:
         if repo_type != "model" or not is_org_repo(repo_id):
             # Belt to the enumeration: the platform token deletes only an
             # organisation MODEL (SA-08). Never reached through the enumerator.
             failures.append({"repo_id": repo_id, "repo_type": repo_type, "reason": _KEEP_NOT_PROVEN_DE})
             continue
-        # Counted BEFORE the call: a repo that was already gone
+        if before_delete is not None:
+            before_delete(deleted)
+        # Counted BEFORE the call (one the deadline cut off is counted and
+        # reported): a repo that was already gone
         # (RepositoryNotFoundError) and a repo that 403s were both genuinely
         # asked about, which is exactly what `attempted` claims.
         attempted += 1
         try:
-            api.delete_repo(repo_id=repo_id, repo_type=repo_type, missing_ok=True)
+            _by_deadline(
+                lambda r=repo_id, t=repo_type: api.delete_repo(repo_id=r, repo_type=t, missing_ok=True), deadline)
+            deleted += 1
             logger.info("Deleted HF %s repo %s", repo_type, repo_id)
         except RepositoryNotFoundError:
             # Already gone — that is the desired end state, not a failure.
-            continue
+            deleted += 1
         except Exception as e:
             # NOT swallowed any more. The common case is a 403: we hold the
             # PLATFORM token and the repo lives in the STUDENT's namespace, so
@@ -1556,12 +1597,16 @@ def delete_student(student_id: str, proceed_without_hub: bool = Query(default=Fa
     return erase_student_account(student_id, proceed_without_hub=proceed_without_hub)
 
 
-def _deleted_already_de(own: dict) -> str:
-    """What a refused deletion must still say: the student's own datasets already deleted (RVD-1)."""
-    if not own["deleted"]:
-        return ""
-    return (f" Bereits gelöscht: {own['deleted']} Datensatz bzw. Datensätze im eigenen Hugging-Face-Konto der "
-            "Schülerin bzw. des Schülers.")
+def _deleted_already_de(datasets: int, models: int) -> str:
+    """What a refused deletion must still say: the student's own datasets (RVD-1) and the organisation's models
+    already deleted."""
+    gone = []
+    if datasets:
+        gone.append(f"{datasets} Datensatz bzw. Datensätze im eigenen Hugging-Face-Konto der Schülerin bzw. des "
+                    "Schülers")
+    if models:
+        gone.append(f"{models} Modell bzw. Modelle der EduBotics-Organisation")
+    return f" Bereits gelöscht: {' und '.join(gone)}." if gone else ""
 
 
 def erase_student_account(student_id: str, *, requires_request: bool = False,
@@ -1609,14 +1654,15 @@ def _erase_student_account(student_id: str, requires_request: bool, proceed_with
     #     `_assert_student_owned` → 404. The request could never be completed.
     #
     # So: enumerate (read-only) → refuse retryably if we cannot see straight →
-    # the student's own datasets (G.2) → delete the account → erase the
-    # organisation's models. Enumerating first is safe:
-    # `_enumerate_student_hf_artifacts` reads `trainings` and `datasets`, both of
-    # which the account delete cascades away, and it takes its HF token from the
-    # environment, not from a row. The student's own datasets go BEFORE the
-    # account, with the student's own token, which the account delete cascades
-    # away: a retry stays possible, since the registry and the token stay in
-    # place until the account goes, and a dataset already deleted reads as gone.
+    # the student's own datasets (G.2) → the organisation's models → delete the
+    # account. Everything on the Hub goes BEFORE the account, because the account
+    # delete cascades away the only rows that name it (`trainings`, `datasets`)
+    # and the student's own token: until then a retry finds it all again, and a
+    # repo already deleted reads as gone. The models used to go after it, from a
+    # list held only in memory: an API restarted right then left them on the Hub
+    # for ever (2026-12-22). What makes this order safe where the first one was
+    # not: migration 038 removed the 23503, a refusal names what is already gone,
+    # and the wait for the Hub is bounded.
     candidates, registry_readable = _enumerate_student_hf_artifacts(student_id)
 
     if not registry_readable:
@@ -1678,34 +1724,50 @@ def _erase_student_account(student_id: str, requires_request: bool, proceed_with
                 "des Schülers."
             ),
         )
-    unreadable = HTTPException(
-        status_code=503,
-        detail=(f"Das Datensatz-Register ist zurzeit nicht erreichbar ({own['deleted']} von {planned_deletes} "
-                "Datensätzen im eigenen Hugging-Face-Konto gelöscht). Das Konto wurde NICHT gelöscht — bitte in "
-                "einigen Minuten erneut versuchen."),
-    )
-    if own["stopped"] == "unreadable":
-        raise unreadable
-    if requires_request:
+
+    def unreadable(models: int = 0) -> HTTPException:
+        return HTTPException(
+            status_code=503,
+            detail=(f"Das Datensatz-Register ist zurzeit nicht erreichbar ({own['deleted']} von {planned_deletes} "
+                    "Datensätzen im eigenen Hugging-Face-Konto gelöscht). Das Konto wurde NICHT gelöscht — bitte in "
+                    "einigen Minuten erneut versuchen." + _deleted_already_de(0, models)),
+        )
+
+    def refuse_when_withdrawn(models: int) -> None:
+        """Before each organisation model and before the account: with ``requires_request``, a request withdrawn
+        meanwhile stops the deletion here, naming what is already gone (``models`` of the organisation's)."""
+        if not requires_request:
+            return
         try:
             withdrawn = own["stopped"] == "withdrawn" or not open_deletion_request(student_id)
         except Exception as e:  # noqa: BLE001 - a register outage is the retryable refusal, never a bare 500 (RV2D-10)
             logger.error("Student %s NOT deleted: the request could not be read again (%s)", student_id,
                          type(e).__name__)
-            raise unreadable
+            raise unreadable(models)
         if withdrawn:
-            raise HTTPException(status_code=409, detail=deletion_requests.NOT_OPEN_DE + _deleted_already_de(own))
+            already = _deleted_already_de(own["deleted"], models)
+            raise HTTPException(status_code=409, detail=deletion_requests.NOT_OPEN_DE + already)
+
+    if own["stopped"] == "unreadable":
+        raise unreadable()
+
+    hf_failures, hf_attempted = _delete_student_hf_artifacts(
+        student_id, (candidates, registry_readable), before_delete=refuse_when_withdrawn
+    )
+    # The organisation models handed to the Hub (the enumeration kept nothing back) minus those that failed there.
+    handed = {r for r, t, keep in candidates if keep is None and t == "model" and is_org_repo(r)}
+    org_deleted = hf_attempted - sum(1 for f in hf_failures if f["repo_id"] in handed)
+    refuse_when_withdrawn(org_deleted)
 
     try:
         supabase.auth.admin.delete_user(student_id)
     except Exception as e:
-        logger.error("delete_user failed: %s (%d own dataset(s) already deleted)", e, own["deleted"])
-        raise HTTPException(status_code=500, detail="Konto konnte nicht gelöscht werden"
-                            + ("." + _deleted_already_de(own) if own["deleted"] else ""))
+        logger.error("delete_user failed: %s (%d own dataset(s) and %d organisation model(s) already deleted)", e,
+                     own["deleted"], org_deleted)
+        already = _deleted_already_de(own["deleted"], org_deleted)
+        raise HTTPException(status_code=500,
+                            detail="Konto konnte nicht gelöscht werden" + ("." + already if already else ""))
 
-    hf_failures, hf_attempted = _delete_student_hf_artifacts(
-        student_id, (candidates, registry_readable)
-    )
     own_repos = list(own["repos"])
     listed = {r["repo_id"].lower() for r in own_repos}     # one entry per dataset, in any case (RV2D-13)
     other = []
@@ -1724,9 +1786,6 @@ def _erase_student_account(student_id: str, requires_request: bool, proceed_with
             other.append(dict(f, repo_id=None))
         else:
             other.append(f)
-    # The organisation models handed to the Hub (the enumeration kept nothing back) minus those that failed there.
-    handed = {r for r, t, keep in candidates if keep is None and t == "model" and is_org_repo(r)}
-    org_deleted = hf_attempted - sum(1 for f in other if f["repo_id"] in handed)
     hf_failures = other + [{"repo_id": r["repo_id"], "repo_type": "dataset", "reason": r["reason"]}
                            for r in own_repos if r["outcome"] != "deleted"]
     hf_attempted += own["attempted"]

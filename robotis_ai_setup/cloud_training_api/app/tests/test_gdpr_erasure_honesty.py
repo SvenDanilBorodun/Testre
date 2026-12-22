@@ -28,6 +28,8 @@ erased is named, and zero attempts is never „erasure complete".
 from __future__ import annotations
 
 import sys
+import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -515,7 +517,7 @@ class DeleteStudentTellsTheTeacherTheTruth(unittest.TestCase):
         sb = _Supabase({})
         with patch.object(self.teacher, '_assert_student_owned', lambda *a: {}), \
                 patch.object(self.teacher, '_delete_student_hf_artifacts',
-                             lambda _sid, _enum=None: (failures, attempted)), \
+                             lambda _sid, _enum=None, **_k: (failures, attempted)), \
                 patch.object(self.teacher, 'get_supabase', lambda: sb):
             return self.teacher.delete_student('stu1', teacher={'id': 't1'}), sb
 
@@ -654,7 +656,7 @@ class TheDestructiveEndpointIsOwnershipGated(unittest.TestCase):
         sb = _Supabase({})
         with patch.object(self.teacher, '_assert_student_owned', _refuse), \
                 patch.object(self.teacher, '_delete_student_hf_artifacts',
-                             lambda sid, _enum=None: (touched.append(sid) or [], 0)), \
+                             lambda sid, _enum=None, **_k: (touched.append(sid) or [], 0)), \
                 patch.object(self.teacher, '_enumerate_student_hf_artifacts',
                              lambda sid: (touched.append(sid) or [], True)), \
                 patch.object(self.teacher, 'get_supabase', lambda: sb):
@@ -801,25 +803,86 @@ class TheRouteIsWiredEndToEnd(unittest.TestCase):
         self.assertNotIn('PostgREST', detail)
         self.assertNotIn('stu1', detail)
 
-    # ---- nothing irreversible happens before the reversible step --------
+    # ---- the models go while a retry can still find them ----------------
 
-    def test_an_account_delete_failure_erases_no_huggingface_data(self):
-        """THE ordering defect that migration 038 made routine.
-
-        HF erasure used to run FIRST. With `trainings.user_id` at NO ACTION,
-        every student who had ever trained hit 23503 on the account delete —
-        AFTER their data was already gone from the Hub. The teacher was told
-        only „Konto konnte nicht gelöscht werden", and no retry could succeed.
-        Erasure must now be unreachable unless the account delete won.
-        """
+    def test_an_account_delete_failure_names_the_models_already_gone_and_a_retry_finishes(self):
+        """The models go BEFORE the account (D6, 2026-12-22), so a failed account delete must not say
+        only „Konto konnte nicht gelöscht werden" (the 2026-08-31 defect), and the retry must succeed."""
         store = {'trainings': [_t(OWN_MODEL)], 'datasets': [_d('alice/omx_f_pick')]}
         res, sb, api = self._route(store, delete_user_raises=True)
         self.assertIsInstance(res, self.teacher.HTTPException)
         self.assertEqual(res.status_code, 500)
-        self.assertEqual(
-            api.deleted, [],
-            'the student\'s HuggingFace data was erased on a request that then '
-            'failed to delete the account — irreversible loss on a failed call')
+        self.assertEqual(api.deleted, [(OWN_MODEL, 'model')])
+        self.assertIn('Konto konnte nicht gelöscht werden', res.detail)
+        self.assertIn('Bereits gelöscht: 1 Modell', res.detail)
+        res, sb, api = self._route(store)
+        self.assertEqual((res['ok'], sb.deleted_user, api.deleted), (True, 'stu1', [(OWN_MODEL, 'model')]))
+
+    def test_a_restart_during_the_erasure_never_loses_a_model(self):
+        """D6: the list of the organisation's models lives in memory, and the account delete cascades the
+        rows it comes from away. Whenever the process dies, either the account (and with it the list) is
+        still there for a retry, or every model is gone."""
+        models = [f'{ORG}/act-{i}' for i in range(3)]
+        store = {'trainings': [_t(m) for m in models], 'datasets': []}
+
+        class _Killed(BaseException):
+            """The container is stopped (a deploy, a crash)."""
+
+        for dies_at in ['account', *models]:
+            with self.subTest(dies_at=dies_at):
+                sb, api = _Supabase(store), _Api()
+                delete_user, delete_repo = sb.auth.admin.delete_user, api.delete_repo
+
+                def account(uid, delete_user=delete_user, dies_at=dies_at):
+                    delete_user(uid)
+                    if dies_at == 'account':
+                        raise _Killed
+
+                def repo(repo_id, delete_repo=delete_repo, dies_at=dies_at, **k):
+                    if repo_id == dies_at:
+                        raise _Killed
+                    delete_repo(repo_id, **k)
+
+                sb.auth.admin.delete_user, api.delete_repo = account, repo
+                with patch.dict('os.environ', {'HF_TOKEN': 'hf_platform'}), \
+                        patch.object(self.teacher, '_assert_student_owned', lambda *a: {}), \
+                        patch.object(self.teacher, 'get_supabase', lambda: sb), \
+                        patch.object(self.teacher, 'HfApi', lambda **k: api):
+                    try:
+                        self.teacher.delete_student('stu1', teacher={'id': 't1'})
+                    except _Killed:
+                        pass
+                left = set(models) - {r for r, _ in api.deleted}
+                self.assertFalse(sb.deleted_user and left,
+                                 f'the account is gone and nothing names {sorted(left)} any more')
+
+    def test_a_hugging_face_that_never_answers_does_not_hold_the_account(self):
+        """The shared Hub client has no timeout (`httpx.Client(timeout=None)`): the wait is bounded here, the
+        rest is reported and the account goes, as after every other Hub failure."""
+        store = {'trainings': [_t(f'{ORG}/act-a'), _t(f'{ORG}/act-b'), _t(f'{ORG}/act-c')], 'datasets': []}
+        answer = threading.Event()
+        self.addCleanup(answer.set)
+        asked = []
+
+        def delete_repo(repo_id, repo_type=None, missing_ok=False):
+            asked.append(repo_id)
+            if repo_id != f'{ORG}/act-a':
+                answer.wait(30)
+
+        api, sb = SimpleNamespace(delete_repo=delete_repo), _Supabase(store)
+        with patch.dict('os.environ', {'HF_TOKEN': 'hf_platform'}), \
+                patch.object(self.teacher, '_ORG_ERASURE_DEADLINE_S', 0.3, create=True), \
+                patch.object(self.teacher, '_assert_student_owned', lambda *a: {}), \
+                patch.object(self.teacher, 'get_supabase', lambda: sb), \
+                patch.object(self.teacher, 'HfApi', lambda **k: api):
+            started = time.monotonic()
+            res = self.teacher.delete_student('stu1', teacher={'id': 't1'})
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual(sb.deleted_user, 'stu1')
+        self.assertEqual(asked, [f'{ORG}/act-a', f'{ORG}/act-b'], 'nothing is started after the deadline')
+        self.assertIs(res['hf_erasure_complete'], False)
+        self.assertEqual([f['repo_id'] for f in res['hf_failures']], [f'{ORG}/act-b', f'{ORG}/act-c'])
+        self.assertIn('Modelle der EduBotics-Organisation: 1 gelöscht', res['detail'])
 
     def test_the_account_delete_failure_message_is_unchanged_german(self):
         res, _, _ = self._route({'trainings': []}, delete_user_raises=True)

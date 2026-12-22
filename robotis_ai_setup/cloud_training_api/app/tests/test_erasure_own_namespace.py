@@ -302,7 +302,9 @@ class OwnNamespaceErasure(unittest.TestCase):
         self.assertNotIn("bob", json.dumps(out))
         self.assertEqual(reasons["alice/only_trained"], self.teacher._OWN_ONLY_TRAINED_DE)  # not a registry row
 
-    def test_the_own_datasets_go_before_the_account(self):
+    def test_the_own_datasets_and_the_organisation_models_go_before_the_account(self):
+        """What the account delete cascades away names both (the token, the registry, the trainings): only while
+        it is there can a retry find what an interrupted erasure left."""
         order = []
         store = self._store()
         hub = _Hub(on_call=lambda method, repo: order.append((method, repo)))
@@ -319,8 +321,8 @@ class OwnNamespaceErasure(unittest.TestCase):
         with patch.object(self.teacher, "get_supabase", lambda: sb), patch.object(self.teacher, "HfApi", _Ordered), \
                 patch.object(self.teacher, "_own_hub_client", hub.client), self.assertLogs(level="INFO"):
             self.teacher.erase_student_account("stu1")
-        self.assertEqual(order, [("DELETE", "alice/omx_f_a"), ("GET", "alice/omx_f_a"), "account",
-                                 f"{ORG}/act-stu1"])
+        self.assertEqual(order, [("DELETE", "alice/omx_f_a"), ("GET", "alice/omx_f_a"), f"{ORG}/act-stu1",
+                                 "account"])
 
     def test_a_direct_deletion_without_a_request_never_acts_in_the_students_account(self):
         out, hub, _ = self._erase(self._store(requested=False), route=self._direct)
@@ -508,8 +510,9 @@ class OwnNamespaceErasure(unittest.TestCase):
     def test_no_hub_call_with_the_students_token_after_the_account_deletion_fails(self):
         out, hub, _ = self._erase(self._store(), fail_account=RuntimeError("auth down"))
         self.assertEqual(getattr(out, "status_code", None), 500)
-        self.assertEqual(self.rec.calls, [], "the organisation's models wait")
-        self.assertIn("Bereits gelöscht: 1", out.detail, "the refusal names what was already deleted (RVD-1)")
+        self.assertEqual([token for token, _, _ in self.rec.calls if token == STUDENT_TOKEN], [])
+        self.assertIn("Bereits gelöscht: 1 Datensatz", out.detail, "the refusal names what was already deleted (RVD-1)")
+        self.assertIn("und 1 Modell", out.detail, "the organisation's models went before the account too")
 
     def test_a_complete_erasure_says_so(self):
         store = self._store(datasets=[_d("alice/omx_f_a")], trainings=[_t(f"{ORG}/act-stu1")])
@@ -643,6 +646,43 @@ class OwnNamespaceErasure(unittest.TestCase):
         out, hub, _ = self._erase(store, route=self._confirm, hub=_Hub(on_call=withdraw))
         self.assertEqual(getattr(out, "status_code", None), 409)
         self.assertIsNone(self.sb.deleted_user)
+
+    def _confirm_while_models_go(self, on_model):
+        """The confirmation of a student with three organisation models; ``on_model(store)`` runs as the first of
+        them is deleted."""
+        store = self._store(datasets=[_d("alice/omx_f_a")], trainings=[_t(f"{ORG}/act-{i}") for i in range(3)])
+        real = _Recorder.__init__
+
+        def init(rec):
+            real(rec)
+
+            class _Api(rec.HfApi):
+                def delete_repo(self, repo_id=None, **k):
+                    super().delete_repo(repo_id=repo_id, **k)
+                    on_model(store)
+            rec.HfApi = _Api
+        with patch.object(_Recorder, "__init__", init):
+            return self._erase(store, route=self._confirm)[0]
+
+    def test_a_withdrawal_while_the_organisation_models_go_stops_the_confirmation(self):
+        def withdraw(store):
+            store["users"][0]["deletion_requested_at"] = None
+        out = self._confirm_while_models_go(withdraw)
+        self.assertEqual(getattr(out, "status_code", None), 409)
+        self.assertIsNone(self.sb.deleted_user, "the account stays")
+        self.assertEqual([r for _, r, _ in self.rec.deleted], [f"{ORG}/act-0"], "nothing after the withdrawal")
+        self.assertIn("Bereits gelöscht: 1 Datensatz", out.detail)
+        self.assertIn("1 Modell", out.detail)
+
+    def test_a_request_that_cannot_be_read_while_the_models_go_is_a_retryable_503(self):
+        def outage(store):
+            store["users"] = None       # the next read of the request raises
+        out = self._confirm_while_models_go(outage)
+        self.assertEqual(getattr(out, "status_code", None), 503)
+        self.assertIsNone(self.sb.deleted_user, "the account stays")
+        self.assertEqual(len(self.rec.deleted), 1)
+        self.assertIn("Konto wurde NICHT gelöscht", out.detail)
+        self.assertIn("1 Modell", out.detail)
 
     def test_a_withdrawal_during_a_direct_deletion_stops_the_own_deletes_only(self):
         store = self._store(datasets=[_d("alice/omx_f_a"), _d("alice/omx_f_b")], trainings=[])

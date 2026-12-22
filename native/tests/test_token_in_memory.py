@@ -160,11 +160,21 @@ class Page:
         self._loop.close()
 
 
-def _worker(tier):
+def _workers(tier) -> list:
     import psutil
-    (worker,) = [p for p in psutil.Process(tier.process.pid).children(recursive=True)
-                 if "spawn_main" in " ".join(p.cmdline())]
-    return worker
+    found = []
+    for process in psutil.Process(tier.process.pid).children(recursive=True):
+        with contextlib.suppress(psutil.Error):
+            found += [process] if "spawn_main" in " ".join(process.cmdline()) else []
+    return found
+
+
+def _rested(tier) -> None:
+    """Until the idle Hugging Face worker has been shut down: an upload asked for in that very second is lost
+    (docs/KNOWN-ISSUES.md), and this story is about another thing."""
+    end = time.monotonic() + STEP_S
+    while _workers(tier) and time.monotonic() < end:
+        time.sleep(LOOK_S)
 
 
 @pytest.fixture(scope="module")
@@ -212,6 +222,7 @@ def story(tmp_path_factory, product_python):  # noqa: F811
             digest = page.library()["local"][0]["meta_digest"]
             job = page.daten("edit", op="delete", dataset=DATASET, meta_digest=digest, episodes=[1])["job_id"]
             told.edit = page.ends(job)
+            _rested(tier)
             since = page.now()
             page.daten("upload", dataset=DATASET, private=True, expected_hub_sha=head)
             told.upload = page.until("/huggingface/status", lambda s: s["status"] in ("Success", "Failed"), since)
@@ -227,13 +238,15 @@ def story(tmp_path_factory, product_python):  # noqa: F811
             faults.unlink()
             digest = page.library()["local"][0]["meta_digest"]
             page.ends(page.daten("edit", op="delete", dataset=DATASET, meta_digest=digest, episodes=[1])["job_id"])
+            _rested(tier)
             hub.held.set()
             page.daten("upload", dataset=DATASET, private=True, expected_hub_sha=told.head_after)
             assert hub.holding.wait(STEP_S), tier.tail()
             since = page.now()
             told.answers["sign-out while it uploads"] = page.call("/register_hf_user", {"token": ""})
             told.during = page.token_is(True, since)
-            _worker(tier).kill()
+            (worker,) = _workers(tier)
+            worker.kill()
             told.killed = page.until("/huggingface/status", lambda s: s["status"] in ("Success", "Failed"), since)
             told.after_the_kill = page.token_is(False, page.now(), within=3 * STATE_TICK_S)
             hub.held.clear()

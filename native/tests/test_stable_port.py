@@ -471,8 +471,10 @@ def _free_listeners():
 
 
 @pytest.mark.stack
-def test_the_last_lines_are_written_before_the_exit(tmp_path, monkeypatch):
-    """The log's writer is a daemon thread, slow here: ``main()`` returns when it has nothing left to write."""
+@pytest.mark.parametrize("code", [0, 5])
+def test_the_last_lines_are_written_before_the_exit(tmp_path, monkeypatch, code):
+    """The log's writer is a daemon thread, slow here: ``main()`` returns when it has nothing left to write, and with
+    what the run ended with (5: its listener ended)."""
     from edubotics_runtime.logger import SINK
     from edubotics_station import __main__ as station
 
@@ -486,6 +488,7 @@ def test_the_last_lines_are_written_before_the_exit(tmp_path, monkeypatch):
         coroutine.close()
         for number in range(40):
             station._LOGGER.info(number)
+        return code
     monkeypatch.setattr(station.Channel, "from_handle", lambda number: None)
     monkeypatch.setattr(SINK, "_put", slowly)
     monkeypatch.setattr(station.asyncio, "run", forty_lines)
@@ -493,7 +496,7 @@ def test_the_last_lines_are_written_before_the_exit(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     handlers = list(logging.getLogger().handlers)
     try:
-        assert station.main(["--control", "0", "--web", str(write_web(tmp_path))]) == 0
+        assert station.main(["--control", "0", "--web", str(write_web(tmp_path))]) == code
     finally:
         logging.getLogger().handlers = handlers
         logging.captureWarnings(False)

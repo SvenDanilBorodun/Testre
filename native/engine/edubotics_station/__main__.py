@@ -10,7 +10,8 @@ exactly that port. A stored port that is taken is ``bind_failed {port}`` and not
 ``rebind {new_port}``, tries the same port again, or with ``new_port`` moves to the next free one and says so in German.
 ``shutdown`` and the channel's end stop it, exit 0. It refuses to start in one English line: exit 2 without a key, the
 account's ``LOCALAPPDATA`` or a build it can serve, exit 3 when ``--control`` names no channel. Exit 4 is the user's:
-the account's settings cannot be read, and the last line of stderr is the German sentence the host shows.
+the account's settings cannot be read, and the last line of stderr is the German sentence the host shows. Exit 5: its
+listener ended, so nobody can reach it any more; the host starts the next one.
 
 ``main`` imports the front itself, because aiohttp makes its TLS contexts when it is imported: what must come before
 them (Windows' certificate store, P17) goes in front of that import.
@@ -35,6 +36,8 @@ from edubotics_runtime.logger import SINK, Logger
 EXIT_REFUSED = 2
 EXIT_BAD_CONTROL = 3
 EXIT_UNREADABLE_SETTINGS = 4
+EXIT_NOT_REACHABLE = 5
+_LISTENER_ENDED = {"event": "the listener ended"}      # ours, never the host's: compared by identity
 _LOGGER = Logger("edubotics_station")
 
 
@@ -68,7 +71,8 @@ def _read(control: Channel, loop, events: asyncio.Queue) -> None:
             loop.call_soon_threadsafe(events.put_nowait, None)
 
 
-async def _run(control: Channel, front, account: str, settings_file: Path) -> None:
+async def _run(control: Channel, front, account: str, settings_file: Path) -> int:
+    """Serve until the host's stop, or until the listener ended; the exit code."""
     from edubotics_station import ports
 
     events: asyncio.Queue = asyncio.Queue()
@@ -76,7 +80,7 @@ async def _run(control: Channel, front, account: str, settings_file: Path) -> No
                      name="station-control").start()
     serving = False
     event = {"event": "rebind", "new_port": False}          # the start is the first try
-    while event is not None and event["event"] != "shutdown":
+    while event is not None and event is not _LISTENER_ENDED and event["event"] != "shutdown":
         if event["event"] == "rebind" and not serving:
             new_port = event.get("new_port") is True
             try:
@@ -87,15 +91,18 @@ async def _run(control: Channel, front, account: str, settings_file: Path) -> No
                 port = listener.getsockname()[1]
                 await front.serve(listener)
                 serving = True
-                if new_port:
-                    _LOGGER.warning("[WARNUNG] " + ports.PORT_MOVED_DE.format(port=port))
+                watching = asyncio.create_task(listening_loop.ended(listener))
+                watching.add_done_callback(lambda task: events.put_nowait(_LISTENER_ENDED))
                 _say(control, "port", port=port)
                 _say(control, "ready")
         else:
             _LOGGER.warning(f"control channel: the event {event['event']!r} changes nothing now")
         event = await events.get()
+    if event is _LISTENER_ENDED:
+        _LOGGER.error("the listener ended, nobody can reach the station any more: it stops")
     if serving:
         await front.stop()
+    return EXIT_NOT_REACHABLE if event is _LISTENER_ENDED else 0
 
 
 def main(argv=None) -> int:
@@ -124,13 +131,14 @@ def main(argv=None) -> int:
     settings_file = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation", "settings.json")
     unreadable = None
     try:
-        asyncio.run(_run(control, front, ports.user_sid(), settings_file), loop_factory=listening_loop.new_event_loop)
+        code = asyncio.run(_run(control, front, ports.user_sid(), settings_file),
+                           loop_factory=listening_loop.new_event_loop)
     except settings.Unreadable as error:
         unreadable = error
     finally:
         log_drain.drain(SINK.pending)
     if unreadable is None:
-        return 0
+        return code
     print(unreadable, file=sys.stderr, flush=True)
     return EXIT_UNREADABLE_SETTINGS
 

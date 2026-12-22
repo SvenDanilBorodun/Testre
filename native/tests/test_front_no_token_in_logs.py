@@ -181,7 +181,12 @@ def test_a_library_record_is_one_line_naming_where_and_what_kind(station_log):
     assert len(mine) == 2 and [line for line in lines if "]: py.warnings: " in line]
     here = "test_front_no_token_in_logs.py"
     assert mine[0].startswith("[WARN] [edubotics_station]: aiohttp.server: ") and here in mine[0]
-    assert mine[1].startswith("[ERROR] [edubotics_station]: aiohttp.server: ") and "ValueError" in mine[1]
+    assert mine[1].startswith("[ERROR] [edubotics_station]: aiohttp.server: ") and "ValueError at" in mine[1]
+    try:
+        raise PermissionError(13, DATEN_URL)
+    except OSError:
+        logger.exception("failed at %s", DATEN_URL)
+    assert "PermissionError 13 at" in lines[-1]                    # the system's number, which says why
     assert not [line for line in lines if "\n" in line or TOKEN in line]
 
 

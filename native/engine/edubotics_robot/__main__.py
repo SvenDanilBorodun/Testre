@@ -14,7 +14,8 @@ today's node runs unchanged on the compatibility runtime until its control chann
 server stops after it (every client is closed). The runtime's log sink writes from a thread of its own, so before
 the exit the tier waits until it has written every line (``edubotics_proc.log_drain``) - the node's last lines, its
 ``finally`` block's, reach the parent.
-Exit 0 when the node's ``main()`` returned, and when the station's stop landed while the node was being built:
+Exit 5 when the internal HTTP server's listener ended (``InternalServer._watch``): the tier then ends by itself the way
+``shutdown`` ends it, the running recording included. Exit 0 when the node's ``main()`` returned, and when the station's stop landed while the node was being built:
 the exception left ``main()`` before the ``try`` whose ``finally`` tears the node down, the statement after
 ``executor.add_node(node)`` (``_stopped_while_building``; ``main()`` judges a stop during ``spin()`` itself); then
 the processes the half-built node started are ended first, since its ``finally`` never ran. Any other exception
@@ -46,6 +47,7 @@ from edubotics_runtime.logger import SINK, Logger
 
 EXIT_REFUSED = 2
 EXIT_BAD_CONTROL = 3
+EXIT_NOT_REACHABLE = 5
 CHILD_END_S = 2.0          # a terminated spawn child ended within 0.05 s, starting or running (macOS, 20 each)
 _LOGGER = Logger("edubotics_robot")
 
@@ -135,7 +137,7 @@ def main(argv=None) -> int:
     except (AttributeError, ValueError) as error:          # AttributeError: no stdin at all
         return _refuse(EXIT_REFUSED, f"the parent did not hand over the internal secret on stdin ({error})")
     win_timing.apply()
-    server = internal_http.InternalServer(secret)
+    server = internal_http.InternalServer(secret, end_tier=control.end_tier)
     control.ready_fields["internal_port"] = server.start()
     try:
         bootstrap.boot(control, internal_secret=secret)
@@ -149,7 +151,7 @@ def main(argv=None) -> int:
     finally:
         server.stop()
         _drain_log()
-    return 0
+    return EXIT_NOT_REACHABLE if server.not_reachable else 0
 
 
 if __name__ == "__main__":

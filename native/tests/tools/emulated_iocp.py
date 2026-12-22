@@ -197,7 +197,11 @@ def _modules() -> dict:
 
 
 class _Accepted(socket.socket):
-    """A connection that was reset after its accept: Windows says so to the next receive, not to these."""
+    """The socket of an accepted connection. This system answers these three with an error once the peer has reset the
+    connection. Windows does not: on the proof's leg (run 51045558720, Windows Server 2025) a connection that was reset
+    after its accept passed all three in both servers, when any error of the first two still ended the listener. So they
+    are quiet here too. An error Windows answers for another reason cannot be known here: a test puts it in itself
+    (``test_listening_loop.py::_fail_once``)."""
 
     def getpeername(self):
         with contextlib.suppress(OSError):

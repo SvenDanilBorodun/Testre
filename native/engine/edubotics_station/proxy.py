@@ -37,7 +37,7 @@ from edubotics_runtime.logger import Logger
 from edubotics_station import ports
 
 DATEN_PREFIX = "/daten-api/"
-CONNECT_S = 10.0          # on loopback in 1 ms; Windows needs about 2 s to be told that nobody listens (unmeasured)
+CONNECT_S = 10.0          # on loopback in 1 ms; Windows takes 2.0 s to say that nobody listens (the proof's leg)
 DATEN_READ_S = 120.0      # nginx's proxy_read_timeout of the same location
 CLOSE_S = 5.0             # a WebSocket's wait for the other side's close frame (rosbridge.CLOSE_S)
 REQUEST_HEADERS = ("Range", "If-Range", "If-None-Match", "If-Modified-Since")

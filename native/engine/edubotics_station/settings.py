@@ -40,19 +40,21 @@ class Unreadable(Exception):
 
 @contextlib.contextmanager
 def locked(path: Path):
-    """No other station reads, changes or moves the file meanwhile. In a folder nobody can write there is nothing to
-    protect, and no lock."""
-    try:
+    """No other writer reads, changes or moves the file meanwhile. Where the lock's file is not there and cannot be made,
+    nobody can store anything either: there is nothing to protect, and no lock. One that is there and cannot be opened may
+    be another writer's, so it is waited for like everything else here."""
+    with contextlib.suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True)
-        lock = open(path.with_name(path.name + ".lock"), "ab")
-    except OSError:
-        yield
-        return
-    with lock:                                          # closing it, or the end of the process, releases it
-        try:
-            _patiently(lambda: _lock(lock.fileno()))
-        except OSError as error:
-            raise Unreadable(path) from error
+    try:
+        lock = _patiently(lambda: _lock_file(path.with_name(path.name + ".lock")))
+    except OSError as error:
+        raise Unreadable(path) from error
+    with lock or contextlib.nullcontext():              # closing it, or the end of the process, releases it
+        if lock is not None:
+            try:
+                _patiently(lambda: _lock(lock.fileno()))
+            except OSError as error:
+                raise Unreadable(path) from error
         yield
 
 
@@ -106,6 +108,18 @@ def _patiently(action):
             if time.monotonic() >= end:
                 raise
         time.sleep(POLL_S)
+
+
+def _lock_file(path: Path):
+    """The open file, ``None`` when it is not there and cannot be made."""
+    try:
+        return open(path, "ab")
+    except OSError:
+        try:
+            os.stat(path)
+        except FileNotFoundError:
+            return None
+        raise
 
 
 def _lock(number: int) -> None:

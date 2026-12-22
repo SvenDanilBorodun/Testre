@@ -37,6 +37,9 @@ PORT_RELEASE_S = 3.0
 RELEASE_POLL_S = 0.1
 PORT_MOVED_DE = ("EduBotics benutzt ab jetzt den Anschluss {port}. Dabei gingen die Anmeldung und lokale Entwürfe in "
                  "diesem Fenster verloren.")
+PORT_NOT_KEPT_DE = ("EduBotics benutzt jetzt den Anschluss {port}, konnte ihn aber nicht speichern: Der nächste Start "
+                    "versucht wieder den alten Anschluss. Bitte prüfen, ob auf diesem PC noch Speicherplatz frei ist. Die "
+                    "Anmeldung und lokale Entwürfe sind in diesem Fenster nicht verfügbar.")
 _LOGGER = Logger("edubotics_station")
 
 
@@ -67,10 +70,14 @@ def open_listener(account: str, path: Path, new_port: bool = False):
                     listener = net.listen_exclusive(port=port)
                 except OSError:
                     continue
+                said = PORT_MOVED_DE
                 try:
                     settings.store(path, {**content, "port": port})
-                except OSError as error:              # the next start derives the same port again
+                except OSError as error:              # a first start: the next one derives the same port again
                     _LOGGER.error(f"the port {port} could not be stored in settings.json ({type(error).__name__})")
+                    said = PORT_NOT_KEPT_DE
+                if new_port:
+                    _LOGGER.warning("[WARNUNG] " + said.format(port=port))
                 return listener
             raise PortTaken(first if stored is None else stored)
     end = time.monotonic() + PORT_RELEASE_S

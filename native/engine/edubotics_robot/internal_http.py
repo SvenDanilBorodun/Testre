@@ -80,16 +80,19 @@ def live_bus():
 class InternalServer:
     """The internal HTTP server of one robot tier (module docstring)."""
 
-    def __init__(self, secret: str, bus_of=live_bus) -> None:
+    def __init__(self, secret: str, bus_of=live_bus, end_tier=lambda: True) -> None:
         if not SECRET_PATTERN.fullmatch(secret):
             raise ValueError("the internal secret is not 43 to 128 characters of base64url")
         self._secret = secret.encode("ascii")
         self.rosbridge = RosbridgeSubset(bus_of)
         self.mjpeg = MjpegSource(bus_of)
         self._endpoints = {("GET", ROSBRIDGE_PATH): self.rosbridge.handle, ("GET", STREAM_PATH): self.mjpeg.handle}
+        self._end_tier = end_tier       # ends the tier when nobody can reach it; ``False`` while there is none to end
+        self.not_reachable = False
         self.loop = None
         self._thread = None
         self._runner = None
+        self._watching = None
 
     async def _handle(self, request: web.BaseRequest) -> web.StreamResponse:
         """Every request the parser reads: the secret first, then the endpoint of its method and exact path."""
@@ -136,8 +139,19 @@ class InternalServer:
         self._runner = web.ServerRunner(server, handle_signals=False, shutdown_timeout=STOP_S / 2)
         await self._runner.setup()
         await web.SockSite(self._runner, listener).start()
+        self._watching = self.loop.create_task(self._watch(listener))
+
+    async def _watch(self, listener) -> None:
+        """The station has one way to this server, the port of its ``ready``. Without it the node would go on, with a
+        robot nobody can see or drive, and the station would believe it healthy: the tier ends, as at ``shutdown``."""
+        await listening_loop.ended(listener)
+        self.not_reachable = True
+        _LOGGER.error("the internal HTTP server's listener ended, the station cannot reach this tier: it stops")
+        while not self._end_tier():
+            await asyncio.sleep(listening_loop.WATCH_S)
 
     async def _shutdown(self) -> None:
+        self._watching.cancel()
         await self.rosbridge.close_all()
         await self.mjpeg.close_all()
         await self._runner.cleanup()

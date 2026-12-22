@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-22",
+ "reason": "C4-07 re-check: only a listener that cannot accept any more ends (libuv's rule, further than CPython's fix), a process nobody can reach ends with exit 5, the settings lock is waited for",
+ "changes": [
+  ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/native-station-front.md: 3 line(s) removed or changed, 3 added or changed (see git diff)"
+ ]
+}

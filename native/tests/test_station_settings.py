@@ -11,10 +11,12 @@ a damaged one is kept under another name. The tests start as the station does, w
 
 from __future__ import annotations
 
+import gc
 import json
 from pathlib import Path
 import threading
 import time
+import warnings
 
 import pytest
 
@@ -194,6 +196,106 @@ def test_two_first_starts_at_once_store_the_port_that_is_served(tmp_path, quiet_
         thread.join(ANSWER_S)
     bound = [_bound(listener) for listener in served]
     assert bound == [ports.stable_port(SID)] == refused == [json.loads(path.read_bytes())["port"]]
+
+
+def _refuse_the_lock_file(monkeypatch, times: float) -> None:
+    """``PermissionError`` for the next ``times`` tries to open the lock's file, as while a scanner reads it."""
+    left = [times]
+
+    def opened(path, *mode, **how):
+        if str(path).endswith(".lock") and left[0] > 0:
+            left[0] -= 1
+            raise PermissionError(13, "Permission denied", str(path))
+        return open(path, *mode, **how)
+    monkeypatch.setattr(settings, "open", opened, raising=False)
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("refused", [0, 3])
+def test_two_writers_never_lose_each_others_keys(stored, monkeypatch, refused):
+    """Another writer (C4-08a's arm trim) holds the lock from its read to its store. The station waits for it, also when
+    the lock's file cannot be opened at first: without the lock one of the two keys was gone."""
+    stored.write_text(json.dumps({"schema": 1}), "utf-8")
+    inside, go = threading.Event(), threading.Event()
+
+    def writer():
+        with settings.locked(stored):
+            content = settings.read(stored)
+            inside.set()
+            go.wait(ANSWER_S)
+            settings.store(stored, {**content, "arm_trim": {"x": 2}})
+    other = threading.Thread(target=writer)
+    other.start()
+    assert inside.wait(ANSWER_S)
+    _refuse_the_lock_file(monkeypatch, refused)
+    threading.Timer(0.5, go.set).start()
+    port = _bound(ports.open_listener(SID, stored))
+    other.join(ANSWER_S)
+    assert json.loads(stored.read_bytes()) == {"schema": 1, "arm_trim": {"x": 2}, "port": port}
+
+
+@pytest.mark.depsfree
+def test_a_lock_file_that_stays_closed_refuses_the_start(stored, monkeypatch):
+    """It is there, so another station may hold it: nothing is read, stored or served without it."""
+    before = stored.read_bytes()
+    stored.with_name("settings.json.lock").write_bytes(b"")
+    _refuse_the_lock_file(monkeypatch, float("inf"))
+    with pytest.raises(settings.Unreadable):
+        ports.open_listener(SID, stored, new_port=True)
+    assert stored.read_bytes() == before and _others(stored.parent) == {}
+
+
+@pytest.mark.depsfree
+def test_a_lock_another_writer_never_gives_back_refuses_the_start(stored):
+    """And the lock's file is closed again there, so that a later try does not meet its own."""
+    before = stored.read_bytes()
+    with settings.locked(stored), warnings.catch_warnings(record=True) as warned:
+        warnings.simplefilter("always")
+        with pytest.raises(settings.Unreadable):
+            ports.open_listener(SID, stored)
+        gc.collect()
+    assert stored.read_bytes() == before and [w for w in warned if w.category is ResourceWarning] == []
+    assert _bound(ports.open_listener(SID, stored)) == json.loads(before)["port"]
+
+
+@pytest.mark.windows
+def test_a_lock_file_another_program_holds_is_waited_for(stored):
+    """The real thing, as for the settings themselves."""
+    import _winapi
+
+    lock = stored.with_name("settings.json.lock")
+    lock.write_bytes(b"")
+    held = _winapi.CreateFile(str(lock), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0)
+    released = threading.Timer(0.4, _winapi.CloseHandle, (held,))
+    released.start()
+    started = time.monotonic()
+    assert _bound(ports.open_listener(SID, stored)) == json.loads(stored.read_bytes())["port"]
+    assert time.monotonic() - started > 0.3
+    released.join(ANSWER_S)
+
+
+@pytest.mark.depsfree
+def test_a_folder_that_takes_no_new_file_needs_no_lock(stored, monkeypatch):
+    """The lock's file is not there and cannot be made: nobody can store anything here, so nobody can lose anything, and
+    the stored port is served at once."""
+    _refuse_the_lock_file(monkeypatch, float("inf"))
+    started = time.monotonic()
+    assert _bound(ports.open_listener(SID, stored)) == json.loads(stored.read_bytes())["port"]
+    assert time.monotonic() - started < settings.PATIENCE_S
+
+
+@pytest.mark.depsfree
+def test_a_new_port_that_could_not_be_stored_is_not_called_the_new_one(stored, station_lines, monkeypatch):
+    """A full disk: the station serves on the new port, and the user is told that the next start asks again."""
+    before = json.loads(stored.read_bytes())
+
+    def full(number):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(settings.os, "fsync", full)
+    port = _bound(ports.open_listener(SID, stored, new_port=True))
+    german = [line for line in station_lines if "[WARNUNG]" in line]
+    assert len(german) == 1 and german[0].endswith("[WARNUNG] " + ports.PORT_NOT_KEPT_DE.format(port=port))
+    assert "ab jetzt" not in german[0] and json.loads(stored.read_bytes()) == before
 
 
 @pytest.mark.depsfree

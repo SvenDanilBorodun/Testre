@@ -16,9 +16,9 @@ variable somebody set is left alone.
 A child keeps what it was started with. Whoever starts one (C4-08a, „Umgebung starten") calls ``look_up`` before it, so a
 laptop that went home is right again with the next start of the robot's environment.
 
-The proxy is then asked for each address. One that is not there, or answers for none, gives way to the next one Windows
-names that answers, and the next look-up begins with that one. One that wants a sign-in, refuses, fails or does not answer is said in German, with what is
-to be done: every later call would only fail. The engine signs in nowhere.
+The proxy is then asked for each address. One that answers for none gives way to the next one Windows names that does, and
+the next look-up begins with that one. One that wants a sign-in, refuses, fails or does not answer is said in German, with
+what is to be done: every later call would only fail. The engine signs in nowhere.
 """
 
 from __future__ import annotations
@@ -45,8 +45,8 @@ HOSTS = tuple(host for hosts in ADDRESSES.values() for host in hosts)
 LOOPBACK = ("localhost", "127.0.0.1", "::1")
 CHECK_S = 10.0           # the proxy's answer to one CONNECT
 PROXY_USED_DE = "Proxy der Schule wird verwendet: {proxy}"
-PROXY_CHANGED_DE = ("Der erste Proxy der Schule antwortet nicht, deshalb wird jetzt {proxy} verwendet. Läuft die Umgebung "
-                    "schon, bitte neu starten.")
+PROXY_CHANGED_DE = ("Der Proxy der Schule ({silent}) antwortet nicht, deshalb wird jetzt {proxy} verwendet. Läuft die "
+                    "Umgebung schon, bitte neu starten.")
 _UNTIL_THEN_DE = " Bis dahin funktioniert auf diesem PC nicht, was EduBotics dort braucht."
 PROXY_SIGN_IN_DE = ("Der Proxy der Schule ({proxy}) verlangt eine Anmeldung, die EduBotics nicht leisten kann. Bitte die IT "
                     "bitten, diese Adressen (HTTPS, Port 443) ohne Anmeldung freizugeben: {hosts}." + _UNTIL_THEN_DE)
@@ -150,30 +150,33 @@ class SchoolProxy:
             if proxy != proxies[0]:
                 os.environ["HTTPS_PROXY"] = f"http://{proxy}"
                 _LOGGER.warning(f"the proxy {proxies[0]} gave no answer and {proxy} does: it is used from now on")
-                _LOGGER.info("[INFO] " + PROXY_CHANGED_DE.format(proxy=proxy))
+                _LOGGER.info("[INFO] " + PROXY_CHANGED_DE.format(silent=proxies[0], proxy=proxy))
             for line, names in _german_lines(said).items():
                 _LOGGER.warning("[WARNUNG] " + line.format(proxy=proxy, hosts=", ".join(names)))
 
 
-class NobodyThere(OSError):
-    """No connection to the proxy itself."""
-
-
 def _what_it_says(proxy: str, hosts: list) -> dict:
-    """The proxy's status per host, ``None`` for no answer; nothing at all when nobody is there or it answers for none."""
-    said: dict = {}
-    for host in hosts:
+    """The proxy's status per host, ``None`` for no answer; nothing at all when it answers for none. All are asked at once:
+    a proxy that takes the call and says nothing costs one wait."""
+    said, silent = {}, {}
+
+    def ask(host: str) -> None:
         try:
-            status, sign_ins = _answer_to_connect(proxy, host)
+            said[host], sign_ins = _answer_to_connect(proxy, host)
         except (OSError, http.client.HTTPException) as error:
-            _LOGGER.warning(f"the proxy {proxy} gave no answer for {host} ({type(error).__name__})")
-            if isinstance(error, NobodyThere) and not any(said.values()):
-                return {}
-            status, sign_ins = None, ""
+            said[host] = None
+            silent.setdefault(type(error).__name__, []).append(host)
         else:
-            if status != 200:
-                _LOGGER.warning(f"the proxy {proxy} answered {status} for {host}" + (sign_ins and f", it wants {sign_ins}"))
-        said[host] = status
+            if said[host] != 200:
+                _LOGGER.warning(f"the proxy {proxy} answered {said[host]} for {host}"
+                                + (sign_ins and f", it wants {sign_ins}"))
+    asking = [threading.Thread(target=ask, args=(host,), daemon=True) for host in hosts]
+    for thread in asking:
+        thread.start()
+    for thread in asking:
+        thread.join()
+    for why, unanswered in silent.items():
+        _LOGGER.warning(f"the proxy {proxy} gave no answer for {', '.join(sorted(unanswered, key=hosts.index))} ({why})")
     return said if any(said.values()) else {}
 
 
@@ -203,10 +206,6 @@ def _answer_to_connect(proxy: str, host: str) -> tuple:
     """The status a ``CONNECT`` for ``host`` gets from the proxy, and the sign-ins it offers."""
     connection = http.client.HTTPConnection(proxy, timeout=CHECK_S)
     try:
-        try:
-            connection.connect()
-        except OSError as error:
-            raise NobodyThere(type(error).__name__) from error
         connection.request("CONNECT", f"{host}:443", headers={"Host": f"{host}:443", "User-Agent": "EduBotics"})
         answer = connection.getresponse()
         kinds = [value.split(" ")[0] for value in answer.headers.get_all("Proxy-Authenticate", [])]

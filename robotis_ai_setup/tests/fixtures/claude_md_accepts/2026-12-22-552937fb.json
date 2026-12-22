@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-22",
+ "reason": "P17: the proxy is asked for all addresses at once",
+ "changes": [
+  ".claude/rules/native-network-trust.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

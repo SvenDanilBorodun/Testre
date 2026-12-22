@@ -347,7 +347,8 @@ def test_a_proxy_that_does_not_let_us_through_is_said_in_german(clean, lines, an
         hosts = ", ".join(school_proxy.ADDRESSES)
         assert "*.hf.co" in hosts and len(german) == 1 and german[0].endswith(
             "[WARNUNG] " + getattr(school_proxy, text).format(proxy=proxy, hosts=hosts)), german
-    name, *headers = heads[0].decode().split("\r\n")
+    (head,) = [head for head in heads if head.startswith(f"CONNECT {school_proxy.API}:".encode())]      # asked all at once
+    name, *headers = head.decode().split("\r\n")
     assert name == f"CONNECT {school_proxy.API}:443 HTTP/1.1"
     assert {header for header in headers if header} == {f"Host: {school_proxy.API}:443", "User-Agent: EduBotics",
                                                         "Accept-Encoding: identity"}          # http.client's own
@@ -427,9 +428,10 @@ def test_the_station_keeps_one_school_proxy():
 
 
 def test_a_proxy_nobody_answers_at_is_said_once(clean, lines):
-    asked = _reaches(clean, status=school_proxy.NobodyThere("refused"))
+    _reaches(clean, status=ConnectionRefusedError(61, "refused"))
     _look_up(clean, FakeWindows(lambda url: PROXY))
-    assert len(asked) == 1
+    assert [line for line in lines if "gave no answer" in line and "ConnectionRefusedError" in line and all(
+        host in line for host in HOSTS)], lines
     assert [line.partition("[WARNUNG] ")[2] for line in lines if "[WARNUNG]" in line] == [
         school_proxy.PROXY_SILENT_DE.format(proxy=PROXY)]
 
@@ -445,7 +447,7 @@ def test_the_proxy_that_answers_takes_the_place_of_a_silent_one(clean, lines):
     assert os.environ["HTTPS_PROXY"] == f"http://{alive}" and len(heads) == len(HOSTS)
     assert os.environ["NO_PROXY"].split(",") == ["localhost", "127.0.0.1", "::1"]
     used = [line.partition("]: [INFO] ")[2] for line in lines if "]: [INFO] " in line]
-    assert used == [school_proxy.PROXY_USED_DE.format(proxy=dead), school_proxy.PROXY_CHANGED_DE.format(proxy=alive)]
+    assert used == [school_proxy.PROXY_USED_DE.format(proxy=dead), school_proxy.PROXY_CHANGED_DE.format(silent=dead, proxy=alive)]
     assert "neu starten" in school_proxy.PROXY_CHANGED_DE           # what runs already keeps the dead one
     assert any(dead in line and alive in line and line.startswith("[WARN] ") for line in lines)
     assert not [line for line in lines if "[WARNUNG]" in line]
@@ -457,17 +459,18 @@ def test_the_proxy_that_answers_takes_the_place_of_a_silent_one(clean, lines):
 
 
 def test_a_second_proxy_that_is_silent_too_changes_nothing(clean, lines):
-    asked = _reaches(clean, status=school_proxy.NobodyThere("refused"))
+    asked = _reaches(clean, status=ConnectionRefusedError(61, "refused"))
     _look_up(clean, FakeWindows(lambda url: "a.example:1;b.example:2"))
-    assert asked == [("a.example:1", school_proxy.API), ("b.example:2", school_proxy.API)]
+    assert [proxy for proxy, _ in asked] == ["a.example:1"] * len(HOSTS) + ["b.example:2"] * len(HOSTS)
     assert os.environ["HTTPS_PROXY"] == "http://a.example:1"
     (german,) = [line for line in lines if "[WARNUNG]" in line]
     assert german.endswith(school_proxy.PROXY_SILENT_DE.format(proxy="a.example:1"))
 
 
 def test_a_proxy_that_takes_the_call_and_says_nothing_is_given_up(clean, lines):
-    """Within ``CHECK_S``, not when it pleases."""
-    clean.setattr(school_proxy, "CHECK_S", 0.2)
+    """Within one ``CHECK_S`` for all addresses together, not when it pleases."""
+    clean.setattr(school_proxy, "CHECK_S", 1.0)
+    began = time.monotonic()
     ending = threading.Event()
 
     def serve(client):
@@ -477,6 +480,7 @@ def test_a_proxy_that_takes_the_call_and_says_nothing_is_given_up(clean, lines):
         with Listener(serve) as proxy:
             _look_up(clean, FakeWindows(lambda url: proxy))
             assert [line for line in lines if line.endswith(school_proxy.PROXY_SILENT_DE.format(proxy=proxy))]
+            assert time.monotonic() - began < 3.0                   # one after the other they take five
     finally:
         ending.set()
 

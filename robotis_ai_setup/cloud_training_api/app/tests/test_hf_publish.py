@@ -563,6 +563,17 @@ class TheStudentIsDeletedMeanwhile(PublishBase):
             with self.subTest(table):
                 self.run_both(check)
 
+    def test_an_answer_without_a_list_is_not_nobody_else(self):
+        for table in ("trainings", "datasets"):
+            answer = lambda name, table=table: SimpleNamespace(data=None if name == table else [])  # noqa: E731
+
+            def query(name, answer=answer):
+                chain = SimpleNamespace(execute=lambda: answer(name))
+                chain.select = chain.in_ = lambda *_a: chain
+                return chain
+            with self.subTest(table), self.assertRaises(RuntimeError):
+                self.teacher._models_named_elsewhere(SimpleNamespace(table=query), [REPO])
+
     def test_a_hub_that_is_down_is_asked_again_and_a_model_left_is_logged_without_its_name(self):
         from app.tests.test_gdpr_erasure_honesty import _use_the_real_hub
         for failures, level in ((2, "INFO"), (3, "ERROR")):

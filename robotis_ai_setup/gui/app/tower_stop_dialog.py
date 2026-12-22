@@ -66,13 +66,21 @@ SCAN_FALLS_DE = (
     "abgeschaltet und der Arm fällt. Halte ihn fest oder lege ihn vorher ab, "
     "keine Hand darunter."
 )
-# A stop that failed or ran out of time (gui_app._stop_environment, _on_close):
-# the containers, and with them the arm's torque, can still be on.
+# A stop that failed or ran out of time („Stoppen", the window's close button, a
+# scan, the launch): the containers, and with them the arm's torque, can still
+# be on. Said by stop_failed_de.
 STOP_FAILED_DE = "Die Umgebung konnte nicht vollständig gestoppt werden."
 ARM_STILL_ON_DE = (
     "Der Arm kann noch unter Strom stehen: Halte ihn fest und schalte sein "
     "Netzteil aus."
 )
+
+
+def stop_failed_de(cloud_only):
+    """What a failed stop is reported as; a session started cloud-only has no arm."""
+    return STOP_FAILED_DE if cloud_only else f"{STOP_FAILED_DE} {ARM_STILL_ON_DE}"
+
+
 DIALOG_FAILED_DE = (
     "[WARNUNG] Die Rückfrage vor dem Stoppen konnte nicht angezeigt werden — "
     "die Umgebung wird trotzdem gestoppt."

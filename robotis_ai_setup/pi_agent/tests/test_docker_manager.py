@@ -1078,6 +1078,22 @@ class TestLifecycleCommands(_LifecycleBase):
         # And never touch the always-on manager.
         self.assertFalse(rec.any_call(lambda a: "physical_ai_manager" in a))
 
+    def test_a_stop_that_failed_is_not_a_stop(self):
+        """`rm -f` leaves a running container alone and answers 0: the arm may still hold its torque."""
+        present = dict.fromkeys(("open_manipulator", "physical_ai_server", "code_runner"), "running")
+        for failing in ("stop", "rm"):
+            for how in ("code", "timeout", "raise"):
+                def run(argv, **_k):
+                    if failing not in argv:
+                        return _Proc(0)
+                    if how == "code":
+                        return _Proc(1)
+                    raise dm.subprocess.TimeoutExpired(argv, 1) if how == "timeout" else PermissionError()
+                with self.subTest(failing=failing, how=how), patch.object(dm.subprocess, "run", run), \
+                        patch.object(dm, "get_container_status", return_value=present):
+                    self.assertFalse(dm.stop_robot_tier())
+                    self.assertRaises(dm.StackStillUpError, dm.ensure_environment_stopped)
+
     def test_ensure_environment_stopped_present(self):
         with patch.object(dm, "get_container_status",
                           return_value={"open_manipulator": "running",

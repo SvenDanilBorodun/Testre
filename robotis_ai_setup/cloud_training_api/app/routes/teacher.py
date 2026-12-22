@@ -910,19 +910,21 @@ _KEEP_SHARED_MODEL_DE = (
 
 def _models_named_elsewhere(supabase, org_models: list[str], student_id: str | None = None) -> set[str]:
     """Those of ``org_models`` that a training of anybody but ``student_id`` or a ``datasets`` row names too: an
-    erasure never deletes them. A read that fails propagates."""
+    erasure never deletes them. A read that fails, or answers without a list, propagates."""
     others = (
         supabase.table("trainings")
         .select("user_id, model_name")
         .in_("model_name", org_models)
         .execute()
-    ).data or []
+    ).data
     named = (
         supabase.table("datasets")
         .select("hf_repo_id")
         .in_("hf_repo_id", org_models)
         .execute()
-    ).data or []
+    ).data
+    if others is None or named is None:     # never "nobody else": this decides what is deleted
+        raise RuntimeError("no answer about who else names a model")
     return ({o.get("model_name") for o in others if str(o.get("user_id")) != str(student_id)}
             | {n.get("hf_repo_id") for n in named})
 

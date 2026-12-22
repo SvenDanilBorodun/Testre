@@ -932,6 +932,27 @@ class TestEnvironmentLifecycle(_EnvTempBase):
         self.assertEqual(code, 200)
         stop.assert_called_once()
 
+    def test_a_failed_stop_says_that_the_arm_may_still_be_energised(self):
+        with patch.object(agent.docker_manager, "stop_robot_tier", return_value=False), \
+             patch.object(self.app, "_log") as log:
+            code, payload = self.app.handle_environment_stop()
+        self.assertEqual((code, payload), (500, {"ok": False, "message": agent.ROBOT_TIER_STILL_UP_DE}))
+        self.assertIn(agent.ROBOT_TIER_STILL_UP_DE, log.call_args.args[0])
+
+    def test_a_scan_that_cannot_stop_the_tier_scans_nothing(self):
+        for force in (False, True):
+            with self.subTest(force=force), \
+                 patch.object(agent.docker_manager, "ensure_environment_stopped",
+                              side_effect=agent.docker_manager.StackStillUpError), \
+                 patch.object(agent.identify_arm, "fast_rehydrate_arms") as quick, \
+                 patch.object(agent.identify_arm, "scan_and_identify_arms") as scan:
+                code, payload = self.app.handle_scan_arms({"force": force})
+                self.assertEqual((code, payload), (500, {"ok": False, "message": agent.ROBOT_TIER_STILL_UP_DE}))
+                quick.assert_not_called()
+                scan.assert_not_called()
+        self.assertTrue(self.app._lifecycle_lock.acquire(blocking=False))   # given back
+        self.app._lifecycle_lock.release()
+
     # ── idempotent start (RV2P-3) ───────────────────────────────────────────
     # A start over the running tier must neither rewrite the .env (that undid
     # „Leader abschalten") nor recreate the arm container (that takes the

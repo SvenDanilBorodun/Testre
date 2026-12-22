@@ -107,7 +107,7 @@ class _Window:
     """The program on a V1 under the camera tower, whose limp arm would fall towards the tower."""
 
     def __init__(self, ticked=False):
-        self.ticked, self.profile, self.hardware_fits = ticked, "v1_studio", True
+        self.ticked, self.profile, self.tower, self.hardware_fits = ticked, "v1_studio", True, True
         self.foreign = False                    # another program's page on port 80: the start fails
         self.docker, self.log, self.status, self.urls, self.asked, self.closed = _Docker(), [], [], [], [], False
         self.buttons, self.checkbox = {"start": "normal", "stop": "disabled", "reset": "normal",
@@ -125,7 +125,7 @@ class _Window:
             _rs_robot_type="v1_studio", _rs_scene_profile="tower_v1", _rs_cloud_only=False,
             cloud_only=types.SimpleNamespace(get=lambda: self.ticked),
             cloud_only_check=types.SimpleNamespace(state=self._checkbox_state),
-            tower_camera_enabled=types.SimpleNamespace(get=lambda: True),
+            tower_camera_enabled=types.SimpleNamespace(get=lambda: self.tower),
             phone_camera_enabled=types.SimpleNamespace(get=lambda: False), gpu_available=False,
             hardware=types.SimpleNamespace(leader=None, follower=types.SimpleNamespace(
                 serial_path="/dev/f", description="V1")),
@@ -404,7 +404,9 @@ class WslStaysAwakeFromTheLaunchToTheClose(unittest.TestCase):
             raise RuntimeError("wsl")
         for reason, broken in (("Docker does not come up", {"boots": False}), ("no distro", {"registered": False}),
                                ("the wait raises", {"wait_for_docker": raises}), ("the stop raises", {"stop_containers": raises}),
-                               ("another robot type", {"boots": False, "ticked": False, "profile": "omx_full"})):
+                               ("another robot type", {"boots": False, "ticked": False, "profile": "omx_full"}),
+                               ("the tower box unticked", {"boots": False, "ticked": False, "tower": False}),
+                               ("an `up` that replaced nothing", {"start_works": False, "ticked": False, "tower": False})):
             with self.subTest(reason):
                 window = _Window(ticked=True)
                 window.docker.up, window.owner._stack_left_up = set(ROBOT), True
@@ -413,12 +415,25 @@ class WslStaysAwakeFromTheLaunchToTheClose(unittest.TestCase):
                     setattr(window if hasattr(window, name) else window.docker, name, value)
                 window.start()
                 self.assertEqual((window.owner._rs_cloud_only, window.buttons["stop"]), (False, "normal"))
-                if "raises" not in reason:
+                if not ("raises" in reason or "`up`" in reason):
                     self.assertEqual(window.status[-1], "Start fehlgeschlagen")
                     self.assertIn("Bitte zuerst „Stoppen“ klicken.", window.log[-1])
                 window.docker.stop_containers = stop
                 window.press("Stoppen")
                 self.assertEqual((len(window.asked), window.docker.up), (1, set()))
+
+    def test_an_up_that_failed_over_a_web_page_left_up_counts_as_the_new_arm(self):
+        """It can have run out of time after it started the V1."""
+        window = _Window()
+        window.docker.up, window.owner._stack_left_up, window.owner._rs_cloud_only = {WEB}, True, True
+
+        def runs_out_of_time(gpu=False, log=None):
+            window.docker.up = set(ROBOT)
+            return False
+        window.docker.start_containers = runs_out_of_time
+        window.start()
+        window.press("Stoppen")
+        self.assertEqual((len(window.asked), window.docker.up), (1, set()))
 
     def test_closing_while_the_child_starts_ends_it(self):
         starting, go_on, ended = threading.Event(), threading.Event(), []

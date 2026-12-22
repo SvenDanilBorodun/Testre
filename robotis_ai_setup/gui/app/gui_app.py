@@ -1867,8 +1867,8 @@ class EduBoticsApp:
             self.root.after(0, self._prompt_finalize_install)
             return
         # Pin the distro awake for the lifetime of this GUI session BEFORE the
-        # rest of the prerequisite scan runs. Without this, WSL2's vmIdleTimeout
-        # shuts the distro down ~60s after the last wsl.exe call, killing
+        # rest of the prerequisite scan runs. Without this, WSL's idle timeout
+        # shuts the distro down soon after the last wsl.exe call, killing
         # dockerd and the manager container — the embedded WebView then loads
         # http://localhost:80/ into a dead port. Starting it here (not after the
         # docker-wait below) keeps the distro pinned through the potentially slow
@@ -4548,8 +4548,9 @@ class EduBoticsApp:
 
         # Only now: a refused start leaves what an earlier one left up running.
         self._stack_busy = True
+        ran_before = self._rs_robot_type, self._rs_scene_profile, self._rs_cloud_only
         self._rs_robot_type = robot_type
-        ran_cloud_only, self._rs_cloud_only = self._rs_cloud_only, is_cloud_only
+        self._rs_cloud_only = is_cloud_only
         # The scene camera's profile is fixed here too, like the robot type: the
         # .env below and the camera bridge take it. A robot type without a scene
         # camera has no tower camera, whatever the (hidden) box says.
@@ -4579,6 +4580,16 @@ class EduBoticsApp:
             startup_ok = containers_up = up_issued = False
             try:
                 self.root.after(0, lambda: self.progress.start(10))
+                # The launch check's own attempt can have failed, and the process can have ended.
+                # Docker answers at once, unless the distro slept and is still booting it: `up` would
+                # fail then, and the image pull would take the silence for a stalled network.
+                if not docker_manager.start_keepalive() or not docker_manager.wait_for_docker(
+                    callback=lambda e, t: self._set_status(f"Warte auf EduBotics-Umgebung... {e}s/{t}s")
+                ):
+                    self._log("[FEHLER] EduBotics-Umgebung konnte nicht gestartet werden." + (
+                        " Bitte zuerst „Stoppen“ klicken." if self._stack_left_up else ""))
+                    self._set_status("Start fehlgeschlagen")
+                    return
 
                 if is_cloud_only:
                     self._log("Cloud-Modus: nur die Web-Oberfläche wird gestartet (kein Roboter).")
@@ -4589,7 +4600,6 @@ class EduBoticsApp:
                     if docker_manager.stop_containers(gpu=self.gpu_available):
                         self._stack_left_up = False
                     elif self._stack_left_up or docker_manager.any_container_running():
-                        self._rs_cloud_only = ran_cloud_only
                         self._log("[FEHLER] Die vorherige Umgebung konnte nicht gestoppt werden. "
                                   "Bitte zuerst „Stoppen“ klicken.")
                         self._set_status("Start fehlgeschlagen")
@@ -4715,6 +4725,11 @@ class EduBoticsApp:
                 import traceback
                 self._log(traceback.format_exc())
             finally:
+                # What can still be up is what ran before: always without an `up`, and for a V1 under
+                # the tower also after one that failed, which may have replaced nothing.
+                if not up_issued or (not containers_up and self._stack_left_up and not ran_before[2]
+                                     and tower_stop_dialog.applies(*ran_before[:2])):
+                    self._rs_robot_type, self._rs_scene_profile, self._rs_cloud_only = ran_before
                 self._stack_busy = False
                 self.root.after(0, lambda: self.progress.stop())
                 if not startup_ok:
@@ -5431,12 +5446,13 @@ class EduBoticsApp:
             self._stop_phone_server()
             if not stopped:
                 # `down` failed or ran out of time: never „gestoppt" over an arm that may still hold its
-                # torque. The keep-alive stays, so that the next press reaches Docker.
+                # torque.
                 self._log(f"[FEHLER] {tower_stop_dialog.stop_failed_de(self._rs_cloud_only)} "
                           "Bitte noch einmal „Stoppen“ klicken.")
                 self._set_status("Stoppen fehlgeschlagen — siehe Protokoll")
                 return False
-            docker_manager.stop_keepalive()
+            # The keep-alive stays until the window closes, as before the first start: without it
+            # WSL puts the idle distro to sleep, and the next start would find no Docker and no arm.
 
             self._log("Alle Container gestoppt.")
             self._set_status("Gestoppt")

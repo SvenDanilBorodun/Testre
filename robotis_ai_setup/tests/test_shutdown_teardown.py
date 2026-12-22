@@ -541,7 +541,7 @@ class TheCloseIsAuthoritativeAboutTheStack(unittest.TestCase):
         self.assertIn('if stack_up:', self.code)
 
     def test_the_keepalive_always_stops(self):
-        # WSL2's ~60 s vmIdleTimeout is only held off while this runs; leaking
+        # WSL puts an idle distro to sleep unless this runs; leaking
         # it past the GUI keeps a process alive for nothing.
         self.assertIn('docker_manager.stop_keepalive()', self.code)
 
@@ -551,8 +551,8 @@ class StoppingTheEnvironmentAlsoClosesTheBrowserWindow(unittest.TestCase):
 
     „Umgebung stoppen" then „Umgebung starten" is how the product is operated,
     and `_do_start` ends in `_open_webview()`. `_stop_environment` tore down the
-    camera bridge, the phone server, the `:8769` bridge, the containers and the
-    keepalive — and left the WEBVIEW CHILD alive. So the next start hit
+    camera bridge, the phone server, the `:8769` bridge and the containers
+    — and left the WEBVIEW CHILD alive. So the next start hit
     `open_student_window`'s live-child short-circuit, which DISCARDS the freshly
     minted `?fresh=<nonce>` URL and returns True: the GUI logged that a window
     had been opened while the next student was looking at the previous one's
@@ -585,9 +585,11 @@ class StoppingTheEnvironmentAlsoClosesTheBrowserWindow(unittest.TestCase):
 
     def test_it_still_stops_everything_it_did_before(self):
         for call in ('self._stop_camera_bridge()', 'self._stop_phone_server()',
-                     'self._stop_rs_control_server()',
-                     'docker_manager.stop_keepalive()'):
+                     'self._stop_rs_control_server()'):
             self.assertIn(call, self.code)
+
+    def test_it_leaves_the_distro_awake_for_the_next_start(self):
+        self.assertNotIn('stop_keepalive', self.code)
 
     def test_the_close_happens_BEFORE_the_containers_go_down(self):
         """Ordering, so the graceful close still has a live rosbridge.
@@ -752,7 +754,7 @@ class TheRecordingSourcesOutliveTheContainers(unittest.TestCase):
         method = self._load('_stop_environment', self._ns(rec))
         method(self._owner(rec))
         self._check(rec)
-        self.assertEqual(rec[-1], 'keepalive', rec)
+        self.assertNotIn('keepalive', rec)      # the next start needs the distro awake
 
     def test_closing_the_gui(self):
         rec = []

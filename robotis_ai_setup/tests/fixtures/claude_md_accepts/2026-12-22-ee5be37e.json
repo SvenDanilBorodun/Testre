@@ -1,0 +1,10 @@
+{
+ "date": "2026-12-22",
+ "reason": "P17: a rule file for the engine's own HTTPS calls in a school's network (the operating system's certificate store, the school's proxy, what stays on loopback)",
+ "changes": [
+  ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-network-trust.md: new file",
+  ".claude/rules/native-station-front.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

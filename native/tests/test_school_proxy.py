@@ -147,18 +147,20 @@ def test_a_variable_somebody_set_is_left_alone(clean, lines, name):
     assert len(lines) == 1 and "it.example" not in lines[0] and "ppp" not in lines[0]
 
 
-def test_a_laptop_that_goes_home_is_asked_again(clean, lines):
+@pytest.mark.parametrize("own", [[], ["intern.example"]])
+def test_a_laptop_that_goes_home_is_asked_again(clean, lines, own):
     """Every look-up starts from what was there before the first one: the next start of the robot's environment gets the
     home network's answer, and nothing of the school's stays."""
-    clean.setenv("NO_PROXY", "intern.example")
+    if own:
+        clean.setenv("NO_PROXY", *own)
     _reaches(clean)
     proxy = _look_up(clean, FakeWindows(lambda url: PROXY))
-    assert os.environ["NO_PROXY"].split(",") == ["intern.example", "localhost", "127.0.0.1", "::1"]
+    assert os.environ["NO_PROXY"].split(",") == [*own, "localhost", "127.0.0.1", "::1"]
     _look_up(clean, FakeWindows(), proxy)
-    assert "HTTPS_PROXY" not in os.environ and os.environ["NO_PROXY"] == "intern.example"
+    assert "HTTPS_PROXY" not in os.environ and os.environ.get("NO_PROXY") == (own[0] if own else None)
     _look_up(clean, FakeWindows(proxy="other.example:80"), proxy)
     assert os.environ["HTTPS_PROXY"] == "http://other.example:80"
-    assert os.environ["NO_PROXY"].split(",") == ["intern.example", "localhost", "127.0.0.1", "::1"]
+    assert os.environ["NO_PROXY"].split(",") == [*own, "localhost", "127.0.0.1", "::1"]
 
 
 # ── in Microsoft's order, in Microsoft's syntax ──────────────────────────────────────────────────────────────
@@ -309,3 +311,118 @@ def test_windows_may_take_its_time(clean, lines):
     answered.set()
     first.join(WAIT_S), second.join(WAIT_S)
     assert os.environ["HTTPS_PROXY"] == f"http://{PROXY}"
+
+
+# ── the calls WinHTTP gets ───────────────────────────────────────────────────────────────────────────────────
+
+class _WinHttp:
+    """``winhttp.dll`` and ``kernel32.dll`` in Python, called through ctypes with the prototypes the code declares, so
+    its structures and its memory are real. ``proxies``: the answer of ``WinHttpGetProxyForUrl``, an error code or a
+    list."""
+
+    def __init__(self, config=(0, None, None, None), proxies="", config_error=0) -> None:
+        self.config, self.proxies, self.config_error = config, proxies, config_error
+        self.calls: list = []
+        self.living: dict = {}                       # the strings handed out and not freed yet, by address
+        self.last_error = 0
+
+    def _string(self, text):
+        import ctypes
+        if text is None:
+            return None
+        memory = ctypes.create_unicode_buffer(text)
+        self.living[ctypes.addressof(memory)] = memory
+        return ctypes.addressof(memory)
+
+    def __getattr__(self, name):
+        import ctypes
+        import types
+
+        implementation = {"WinHttpGetIEProxyConfigForCurrentUser": self._config, "WinHttpOpen": self._open,
+                          "WinHttpGetProxyForUrl": self._for_url, "WinHttpCloseHandle": self._close,
+                          "GlobalFree": self._free}[name]
+        function = types.SimpleNamespace(argtypes=None, restype=ctypes.c_int)
+
+        class Function:
+            def __setattr__(self, key, value) -> None:
+                setattr(function, key, value)
+
+            def __call__(self, *args):
+                return ctypes.CFUNCTYPE(function.restype, *function.argtypes)(implementation)(*args)
+        self.__dict__[name] = Function()
+        return self.__dict__[name]
+
+    def _config(self, pointer) -> int:
+        self.last_error = self.config_error
+        if self.config_error:
+            return 0
+        to, (detect, *strings) = pointer.contents, self.config
+        to.detect = detect
+        to.script, to.proxy, to.bypass = [self._string(text) for text in strings]
+        return 1
+
+    def _open(self, agent, access_type, proxy, bypass, flags):
+        self.calls.append(("open", access_type, proxy, bypass, flags))
+        return 0x1234
+
+    def _for_url(self, session, url, options, info) -> int:
+        given = options.contents
+        self.calls.append((session, url, given.flags, given.detect_flags, given.script, given.reserved,
+                           given.reserved_too, given.auto_logon))
+        if isinstance(self.proxies, int):
+            self.last_error = self.proxies
+            return 0
+        info.contents.access_type = 3 if self.proxies else 1
+        info.contents.proxy, info.contents.bypass = self._string(self.proxies or None), self._string("<local>")
+        return 1
+
+    def _close(self, session) -> int:
+        self.calls.append(("close", session))
+        return 1
+
+    def _free(self, pointer):
+        if self.living.pop(pointer, None) is None:
+            self.calls.append("freed twice, or not ours")
+        return None
+
+
+@pytest.fixture
+def winhttp(monkeypatch):
+    """``_windows()`` as on Windows over a ``_WinHttp``."""
+    import ctypes
+
+    def made(**how):
+        dll = _WinHttp(**how)
+        monkeypatch.setattr(ctypes, "WinDLL", lambda name, **kw: dll, raising=False)
+        monkeypatch.setattr(ctypes, "get_last_error", lambda: dll.last_error, raising=False)
+        monkeypatch.setattr(ctypes, "WinError", lambda code: OSError(code, f"error {code}"), raising=False)
+        monkeypatch.setattr(sys, "platform", "win32")
+        return dll, school_proxy._windows()
+    return made
+
+
+@pytest.mark.parametrize("detect, script, flags, detect_flags", [
+    (1, None, 1, 3), (0, "http://wpad/p.pac", 2, 0), (1, "http://wpad/p.pac", 3, 3)])
+def test_winhttp_is_asked_as_microsoft_describes_it(winhttp, detect, script, flags, detect_flags):
+    """The settings of this account, a session without a proxy of its own, the flags of what is set, no sign-in for the
+    script; every string is freed once and the session closed."""
+    dll, windows = winhttp(config=(detect, script, "fixed.example:1", "*.intern"), proxies="p.example:8080;q.example:1")
+    assert windows.settings == school_proxy.Settings(bool(detect), script or "", "fixed.example:1", "*.intern")
+    assert school_proxy.windows_answers(("huggingface.co",), windows) == {"huggingface.co": "p.example:8080"}
+    windows.close()
+    assert dll.calls == [("open", 1, None, None, 0),
+                         (0x1234, "https://huggingface.co/", flags, detect_flags, script, None, 0, 0), ("close", 0x1234)]
+    assert dll.living == {}
+
+
+def test_winhttps_other_answers(winhttp, lines):
+    """DIRECT, a script nobody serves (12167), a PC nobody ever set a proxy on (ERROR_FILE_NOT_FOUND), and an error."""
+    dll, windows = winhttp(config=(0, "http://wpad/p.pac", "fixed.example:1", None), proxies="")
+    assert school_proxy.windows_answers(("a.example",), windows) == {"a.example": None} and dll.living == {}
+    dll, windows = winhttp(config=(0, "http://wpad/p.pac", "fixed.example:1", None), proxies=12167)
+    assert school_proxy.windows_answers(("a.example",), windows) == {"a.example": "fixed.example:1"}
+    assert len(lines) == 1 and "12167" in lines[0] and dll.living == {}
+    _, windows = winhttp(config_error=2)
+    assert windows.settings == school_proxy.Settings(False, "", "", "")
+    with pytest.raises(OSError):
+        winhttp(config_error=12004)

@@ -360,4 +360,4 @@ _api._verify_peercerts_impl = judge
     said = _child(code, env={"HTTPS_PROXY": f"http://{school.address}"}, store=False)
     record_property("codes", str(said["codes"]))
     assert not said["ok"] and school.requests == []
-    assert said["codes"] and set(said["codes"]) == {0x800B0109 - (1 << 32) if min(said["codes"]) < 0 else 0x800B0109}
+    assert set(said["codes"]) == {0x800B0109}                 # CERT_E_UNTRUSTEDROOT

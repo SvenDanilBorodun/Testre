@@ -1186,11 +1186,14 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   answers `no-referrer` and `no-store` and takes an encoded `next`. Static files are served from the
   build's `web-manifest.json` only (F-15). The lan zone's listener is NOT bound in this package (C7-03).
   **The engine's network trust (E2E-09, 2026-12-15) is in this package's scope and is built right after it as P17**
-  (it touches the station's process start): every engine process that makes HTTPS calls injects `truststore`
-  (the Windows certificate store, so a school's TLS-inspection certificate is trusted where Windows trusts it), and
-  the system proxy, PAC included, is resolved through WinHTTP once per fixed cloud origin and handed to the engine's
-  children as `HTTPS_PROXY`/`NO_PROXY` (loopback always in `NO_PROXY`), with every aiohttp session `trust_env=True`;
-  the school-PC record's network row (session B) proves it on a real school network.
+  (it touches the station's process start): every engine process that makes HTTPS calls calls
+  `edubotics_proc/net_trust.py` first (`truststore`: the Windows certificate store, so a school's TLS-inspection
+  certificate is trusted where Windows trusts it), and `edubotics_station/school_proxy.py` resolves the system proxy,
+  PAC included, through WinHTTP, once per address the engine calls (the cloud API, the Hub and its storage, the Modal
+  edge; Supabase is the page's alone), beside the station's start. The answer is the station's own
+  `HTTPS_PROXY`/`NO_PROXY` (loopback always in `NO_PROXY`), which its children inherit; every aiohttp session that
+  leaves the PC has `trust_env=True`, and the station's hops never have it. The school-PC record's network row
+  (session B) proves it on a real school network.
 - **dependsOn** C4-06, C4-05c · **externalGates** `B-S12` (a second Windows account gets nothing —
   extended in the main file's §3.1 by "another account binds `0.0.0.0:P` and `[::]:P`, before and
   after the station"), `PROOF-RUN`
@@ -1241,6 +1244,10 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   `EDUBOTICS_WRIST_CAMERA` from the kit state), `protokoll.py` (the ring, `MARKERS`, the pumps of
   every child's `stdout` / `stderr` into ring and rotating log), `netcheck.py`, `texts_de.py`; record
   the contract fixture from the Pi agent (Appendix 4 B4).
+  **The school's proxy (P17):** the supervisor calls the station's one `SchoolProxy.look_up()` before every start of
+  the robot tier, waits for its thread at most `school_proxy.LOOK_UP_S` in a worker thread, and hands the tier the
+  station's `HTTPS_PROXY` and `NO_PROXY` as they are then; the System page's status shows the last of its lines
+  („Proxy der Schule wird verwendet: …", or what the IT has to do) for as long as it holds.
   **The supervisor owns every child** (Appendix 4 B1): the capture process for the whole app session;
   the arm link and the robot tier as a PAIR per „Umgebung starten" (one fresh pre-connected pipe, the
   arm link first, the station's own copies closed — seam §1); the start order arm link → robot tier →

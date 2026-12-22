@@ -36,6 +36,8 @@ import truststore._api as _api
 judged = []
 def _store(context, chain, server_hostname=None):
     leaf = x509.load_der_x509_certificate(chain[0])
+    if context.verify_mode == ssl.CERT_NONE:        # as Windows' own: such a call asks for no judgement
+        return
     judged.append(server_hostname)
     issuer = leaf.issuer.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
     if issuer != "Die Schule":

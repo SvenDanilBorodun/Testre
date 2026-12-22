@@ -722,7 +722,8 @@ def test_daten_reaches_the_reported_port(front, sidecar):
     asked = front.ask(clip, method="HEAD")
     assert (asked.status, asked.body, asked.one("Content-Length")) == (200, b"", str(len(CLIP)))
     assert front.ask(clip, headers=["Range: bytes=999999-"]).status == 416
-    forged = front.ask(f"/daten-api/v1/ds/{token[:-1]}x/summary")
+    another = link_tokens.mint(LINK[::-1], link_tokens.dataset_scope("lena/omx_f_wuerfel"))
+    forged = front.ask(f"/daten-api/v1/ds/{another}/summary")
     assert (forged.status, json.loads(forged.body)) == (403, {"error": "token_invalid"})
     for method in ("POST", "PUT", "DELETE", "OPTIONS"):
         assert front.ask(clip, method=method, origin="ours").status == 405

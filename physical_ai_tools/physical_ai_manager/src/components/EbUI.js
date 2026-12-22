@@ -16,7 +16,7 @@ import clsx from 'clsx';
 import Icon from './icons/Icon';
 import { releasePointerFocus } from './sucher/pointerFocus';
 
-export const Pill = ({ tone = 'neutral', children, dot, className }) => {
+export const Pill = ({ tone = 'neutral', children, dot, className, title }) => {
   const toneMap = {
     neutral: 'bg-[var(--bg-sunk)] text-[var(--ink-2)] border-[var(--line)]',
     accent: 'bg-[var(--accent-wash)] text-[var(--accent-ink)] border-transparent',
@@ -27,6 +27,7 @@ export const Pill = ({ tone = 'neutral', children, dot, className }) => {
   };
   return (
     <span
+      title={title}
       className={clsx(
         'eb-pill',
         `eb-pill--${toneMap[tone] ? tone : 'neutral'}`,

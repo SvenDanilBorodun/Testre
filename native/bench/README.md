@@ -572,6 +572,51 @@ blades' levers; the blades are geared 18:19), about half; a finger-sized load ce
 directly. The gauge is rigid (DGUV's „hard" configuration): at a given servo output the quasi-static force does not
 depend on the gauge's stiffness; the force of an impact would, and PF-1 does not measure impacts.
 
+## 16. LEADER-LIMP — is the leader limp? (`leader_limp_check.py`)
+
+Why: the leader is only a sensor. Its six servos get `Max_Torque_Limit` 0, so that even a torque switched on
+gives no output. This step proves that a real servo does that.
+
+The leader runs on its **own plain adapter with its own 6 V supply**. A 12 V supply must never reach it (its
+servos are 7.4 V parts); a follower on the plain adapter takes 12 V on the same barrel plug. The tool and the
+script refuse a supply outside 5.0–8.4 V. Unplug the follower's adapter.
+
+**Samples, before a set is ordered** (one loose C001, C044 and C046; nothing on the horn, one servo alone on the
+adapter at 6 V, the same steps for each):
+
+1. Its registers: `python native/bench/b9_register_dump.py --bench --port COM7 --servos loose --arm-serial C001-sample`
+   (model, firmware, the voltage limits 14/15).
+2. The force it takes to turn it, on a new servo (its torque is off): your spring gauge, 100 mm arm.
+3. `python tools/feetech_provision.py limp-loose --port COM7 --id 1` — writes `Max_Torque_Limit` 0 and nothing
+   else (it refuses a provisioned servo). Switch the supply off and on.
+4. `python native/bench/leader_limp_check.py --bench --port COM7 --ids 1 --arm-serial C001-sample --supply "6 V 2 A"`
+
+To have several samples on one adapter, give each its own id first:
+`python tools/feetech_provision.py assign-id --port COM7 --from 1 --to 2`.
+
+**The built leader**:
+
+1. Before assembly, each new servo alone on the adapter gets its id (11 to 16, the claw 16):
+   `python tools/feetech_provision.py assign-id --port COM7 --from 1 --to 11`
+2. Assembled and jigged like the follower (every joint at its zero, the claw closed), all six on the leader's
+   adapter: `python tools/feetech_provision.py --role leader --port COM7 --serial V1L-0001`. The record is
+   `tools/v1_records/V1L-0001-leader.json`.
+3. Switch the leader's supply off and on once (the RAM torque limit copies register 16 only then).
+4. `python native/bench/leader_limp_check.py --bench --port COM7 --arm-serial V1L-0001 --supply "6 V 2 A"`
+
+The script reads first and writes nothing unless every servo answers on a leader supply with torque off and
+`Max_Torque_Limit` 0. Then, per joint: move it by hand through its window with the torque off, hold it near the
+middle, move it again with the torque on, and say whether it resisted (y/n). It ends with the torque off.
+
+Proposed bar: register 48 reads 0; the move covers ≥ 80 % of the window; `Present_Load` with the torque on at
+most 2 % above the floor with it off; no felt resistance. If it fails, tell the build session which way:
+
+- a joint resists although register 48 reads 0: the servo does not take a zero limit as "no output";
+- register 48 is not 0 after the power cycle while every joint still follows the hand: register 16 alone caps
+  the output.
+
+Either changes what the arm link checks (spec B, appendix proofs §2).
+
 ## After the session
 
 Commit the records under `native/bench/records/phase1/`. Tell the build session which proposed bars

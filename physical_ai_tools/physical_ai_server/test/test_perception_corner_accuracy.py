@@ -12,8 +12,9 @@ on an object's label, the rim of its narrow white margin: it moves single corner
 grasp and shifts it. These tests hold the RESULT, the tag's centre and its angle, so any such step fails them.
 
 Each tag is drawn cell by cell through a perspective map at a random place, turn and tilt, every pixel the mean of
-``SUPERSAMPLE``² samples, then blurred like the lens and given sensor noise; the truth is the map itself, in OpenCV's
-convention (pixel centres on the integers). Seeded, no file, no clock.
+``SUPERSAMPLE``² samples, then blurred like the lens, sharpened like the tower camera sharpens (its pictures dip about
+12 % below black beside an edge; the halo is what pulls a corner search along) and given sensor noise; the truth is the
+map itself, in OpenCV's convention (pixel centres on the integers). Seeded, no file, no clock.
 """
 
 from __future__ import annotations
@@ -30,24 +31,25 @@ from pupil_required import require_pupil
 SIZE = 112                     # the drawn picture, px
 SUPERSAMPLE = 4                # samples per pixel and axis
 PAPER, INK = 225.0, 30.0
-VIEWS = 30                     # drawn views per case
+VIEWS = 100                    # drawn views per case
+SHARPEN, SHARPEN_RADIUS_PX = 1.0, 1.2      # an edge dips 12 % below black, as in the tower camera's own pictures
 
-# The printed tags as the tower camera shows them: px per cell, white margin in cells, the grey around the label.
+# The printed tags as the tower camera shows them: px per cell, white margin in cells, the grey around the label, and
+# the largest angle error allowed (deg rms). Every case FAILS on an 11 x 11 px corner search: over 25 seeds the search
+# read at least 0.82 / 0.46 / 0.21 / 0.20 / 0.38 deg (and the cube on a dark table 0.58 px off), the detector's own
+# corners at most 0.13 / 0.13 / 0.09 / 0.08 / 0.13 deg. On a light table the two hardly differ, so it is no case.
 PRINTS = {
-    'object cube on a dark table': (4.7, 1.0, 40.0),     # 24 mm on a 30 mm label: the narrowest margin
-    'object cube on a light table': (4.7, 1.0, 190.0),
-    'scene mat': (5.9, 1.33, PAPER),
-    'tower fixture on its dark plate': (6.1, 1.6, 45.0),
-    'arm-check target, Kamera-Tafel': (4.0, 1.2, PAPER),
+    'object cube on a dark table': (4.7, 1.0, 40.0, 0.3),     # 24 mm on a 30 mm label: the narrowest margin
+    'object cube on a wooden table': (4.7, 1.0, 120.0, 0.3),
+    'scene mat': (5.9, 1.33, PAPER, 0.19),
+    'tower fixture on its dark plate': (6.1, 1.6, 45.0, 0.17),
+    'arm-check target, Kamera-Tafel': (4.0, 1.2, PAPER, 0.3),
 }
-# Bounds: at least 2.4 times the worst of 25 seeds on the detector's own corners (0.071 px, 0.142 deg, bias 0.018 px).
-# With an 11 x 11 px corner search the cube on the dark table reads at least 0.52 px and 0.56 deg on every seed.
-CENTRE_RMS_MAX_PX = 0.2
-ANGLE_RMS_MAX_DEG = 0.35
-CENTRE_BIAS_MAX_PX = 0.05
+CENTRE_RMS_MAX_PX = 0.2        # 2.7 times the worst of 25 seeds (0.072 px)
+CENTRE_BIAS_MAX_PX = 0.05      # 7 times the worst of 25 seeds; the half pixel taken as 0.4 px gives 0.1
 
 
-def _draw(tag_id, corners, margin_cells, surround, blur, noise, rng) -> np.ndarray:
+def _draw(tag_id, corners, margin_cells, surround, blur, sharpen, noise, rng) -> np.ndarray:
     """A BGR picture of the tag whose black square has the pixel ``corners`` (top left, top right, bottom right,
     bottom left as printed), on a white label ``margin_cells`` wider on each side, on a ground of grey ``surround``."""
     dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_APRILTAG_36H11)
@@ -64,7 +66,9 @@ def _draw(tag_id, corners, margin_cells, surround, blur, noise, rng) -> np.ndarr
     tag = (col >= 0) & (col < 8) & (row >= 0) & (row < 8)
     grey[tag] = np.where(white[row[tag], col[tag]], PAPER, INK)
     grey = grey.reshape(SIZE, SUPERSAMPLE, SIZE, SUPERSAMPLE).mean(axis=(1, 3))
-    grey = cv2.GaussianBlur(grey, (0, 0), blur) + rng.normal(0.0, noise, grey.shape)
+    grey = cv2.GaussianBlur(grey, (0, 0), blur)
+    grey = grey + sharpen * (grey - cv2.GaussianBlur(grey, (0, 0), SHARPEN_RADIUS_PX))
+    grey = grey + rng.normal(0.0, noise, grey.shape)
     return cv2.cvtColor(np.clip(np.round(grey), 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
 
 
@@ -102,14 +106,15 @@ def perception():
     return p
 
 
-def _errors(perception, cell_px, margin_cells, surround, blur, seed=7):
+def _errors(perception, name, blur=0.6, sharpen=SHARPEN, seed=7):
     """``(centre errors (n, 2) px, angle errors (n,) deg)`` over ``VIEWS`` drawn views; every tag must be found."""
+    cell_px, margin_cells, surround, _angle_max = PRINTS[name]
     rng = np.random.default_rng([seed, int(100 * cell_px), int(surround), int(10 * blur)])
     centres, angles = [], []
     for _ in range(VIEWS):
         tag_id, truth = int(rng.integers(0, 400)), _view(cell_px, rng)
-        found = [d for d in perception.detect(_draw(tag_id, truth, margin_cells, surround, blur, 2.0, rng), 'scene',
-                                              'apriltag') if d.aruco_id == tag_id]
+        picture = _draw(tag_id, truth, margin_cells, surround, blur, sharpen, 2.0, rng)
+        found = [d for d in perception.detect(picture, 'scene', 'apriltag') if d.aruco_id == tag_id]
         assert len(found) == 1, tag_id
         corners = np.asarray(found[0].corners_px, dtype=np.float64)
         # the detector starts at another corner than the print's: the rotation of the order that fits best
@@ -122,17 +127,18 @@ def _errors(perception, cell_px, margin_cells, surround, blur, seed=7):
 
 @pytest.mark.parametrize('name', PRINTS)
 def test_a_small_tags_centre_and_angle_are_read_as_exactly_as_its_edges_give_them(perception, name):
-    """FAILS on a corner search over a fixed window: the cube's tag comes back turned by about 1° and shifted by half a
-    pixel, its search having found the rim of the white label or a cell of the tag."""
-    centre, angle = _errors(perception, *PRINTS[name], blur=0.6)
+    """FAILS, in every case, on a corner search over a fixed window: its search finds the rim of the white label or a
+    cell of the tag, and the tag comes back turned, the cube's on a dark table by about 1° and half a pixel off."""
+    centre, angle = _errors(perception, name)
     centre_rms = float(np.sqrt(np.mean(np.sum(centre ** 2, axis=1))))
     angle_rms = float(np.sqrt(np.mean(angle ** 2)))
-    assert centre_rms <= CENTRE_RMS_MAX_PX and angle_rms <= ANGLE_RMS_MAX_DEG, (centre_rms, angle_rms)
+    assert centre_rms <= CENTRE_RMS_MAX_PX and angle_rms <= PRINTS[name][3], (centre_rms, angle_rms)
 
 
 def test_the_corners_lie_on_opencvs_pixel_convention_without_a_shift(perception):
-    """Over many places and turns the centre's error has no mean: a wrong constant (−0.4 for the detector's half pixel)
-    shifts every reading the same way and shows here, however small it is beside one reading's scatter."""
-    centre = np.concatenate([_errors(perception, *PRINTS[name], blur=blur)[0]
-                             for name, blur in (('scene mat', 0.6), ('tower fixture on its dark plate', 1.0))])
+    """Over many places and turns the centre's error has no mean, in a sharpened and in a soft picture: a wrong constant
+    (−0.4 for the detector's half pixel) shifts every reading the same way and shows here, however small it is beside
+    one reading's scatter. The accuracy cases above would let it pass."""
+    centre = np.concatenate([_errors(perception, 'scene mat')[0],
+                             _errors(perception, 'tower fixture on its dark plate', blur=1.0, sharpen=0.0)[0]])
     assert np.all(np.abs(centre.mean(axis=0)) <= CENTRE_BIAS_MAX_PX), centre.mean(axis=0)

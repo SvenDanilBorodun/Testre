@@ -12,7 +12,7 @@
   pixels cast through the lens onto the board, lens blur, sensor noise, the camera's JPEG), read by
   ``service.detect_tags`` as the node hands looks to the capture: the production detector's per-corner error is
   at most about 0.2 px rms (the number ``handheld_sim.DETECTOR_PX`` carries), a still view passes its own check, a
-  board that is still moving gets no photo, and the table plan's rendered photos (each spot laid with a student's
+  board that still slides gets no photo, and the table plan's rendered photos (each spot laid with a student's
   error until the robot's match says in place) measure the lens through the capture and the solve.
 
 Needs ``pupil_apriltags`` (``pupil_required.require_pupil``); CI sets ``EDUBOTICS_REQUIRE_PUPIL=1``.
@@ -97,10 +97,11 @@ def test_a_rendered_still_view_measures_like_the_simulated_detector(perception, 
 
 
 @pytest.mark.parametrize('speed_m_s', [0.0, 0.03, 0.2])
-def test_a_board_still_moving_gets_no_photo_and_a_resting_one_does(perception, speed_m_s):
+def test_a_board_still_sliding_gets_no_photo_and_a_resting_one_does(perception, speed_m_s):
     """The rest rule on real detections: a board in place that still slides (at 0.03 m/s about 60 px/s, seven times
     ``REST_PX_S``) gets no photo however well its tags decode. The photo's own check is no guard against motion: a
-    smear is symmetric, the detector finds its middle and the view still fits. The same board at rest gets its photo."""
+    smear is symmetric, the detector finds its middle and the view still fits. (The rest rule does not catch every
+    motion either: a sway in step with the looks can pass both.) The same board at rest gets its photo."""
     lens, kit = HS.kit_lens('v1', 3)
     rng = np.random.default_rng(5)
     capture = HH.Capture('v1')

@@ -1615,22 +1615,24 @@ class EduBoticsApp:
         and in CLOUD-ONLY mode (no robot, so the type is irrelevant). Restores
         the readonly (dropdown) state otherwise. Main-thread only; tolerant of a
         not-yet-built widget so early prereq ticks can't raise.
-        „Nur Cloud-Training" beside it is frozen until nothing runs any more,
-        the containers a failed start left up included."""
-        disabled = self.running or self.cloud_only.get() or self._tower_probe_running
+        It and „Nur Cloud-Training" beside it stay frozen until nothing runs any
+        more, the containers a failed start or stop left up included: „Stoppen"
+        still has to know which arm it lets go."""
+        up = self.running or self._stack_left_up
+        disabled = up or self.cloud_only.get() or self._tower_probe_running
         try:
             self.robot_type_combo.config(
                 state="disabled" if disabled else "readonly")
             self.cloud_only_check.state(
-                ["disabled"] if self.running or self._stack_left_up else ["!disabled"])
+                ["disabled"] if up else ["!disabled"])
         except (tk.TclError, AttributeError):
             pass
         self._update_tower_camera_check()
 
     def _update_tower_camera_check(self):
         """Show „Turm-Kamera (Turm-Kit)" only for a robot type with a scene
-        camera, and freeze it while its value is in use: a running environment
-        (the profile is fixed at „Umgebung starten"), cloud-only mode and the
+        camera, and freeze it while its value is in use: an environment that is
+        up (the profile is fixed at „Umgebung starten"), cloud-only mode and the
         probe of a tick. Main-thread only; tolerant of a not-yet-built widget."""
         check = getattr(self, "tower_camera_check", None)
         if check is None:
@@ -1643,7 +1645,7 @@ class EduBoticsApp:
                 return
             if not check.winfo_manager():
                 check.pack(anchor=tk.W, pady=(6, 0), before=self.phone_cam_check)
-            frozen = (self.running or self.cloud_only.get()
+            frozen = (self.running or self._stack_left_up or self.cloud_only.get()
                       or self._tower_probe_running)
             check.state(["disabled"] if frozen else ["!disabled"])
         except tk.TclError:
@@ -1941,9 +1943,14 @@ class EduBoticsApp:
             webview_window.destroy_all()
         except Exception:
             pass
-        if docker_manager.ensure_environment_stopped(log=self._log):
-            self._log("[INFO] Umgebung gestoppt — sie startet erst, wenn du auf "
-                  "„Umgebung starten“ klickst.")
+        try:
+            if docker_manager.ensure_environment_stopped(log=self._log):
+                self._stack_left_up = False
+                self.root.after(0, lambda: self.btn_stop.config(state=tk.DISABLED))
+                self._log("[INFO] Umgebung gestoppt — sie startet erst, wenn du auf "
+                      "„Umgebung starten“ klickst.")
+        except docker_manager.StackStillUpError:
+            self._stack_stays_up("Bitte „Stoppen“ klicken.")
 
         # ── Rootfs ↔ image version handshake ──────────────────────────────
         # A rootfs bump ships new dockerd pins / modprobe list / udev rules that
@@ -2056,7 +2063,9 @@ class EduBoticsApp:
 
         self._prerequisites_done = True
         self._update_start_button()
-        self._set_status("Bereit — Hardware scannen, um zu beginnen")
+        # The checks have scrolled the line about a stop that failed away; the status keeps it in view.
+        self._set_status("Die vorherige Umgebung läuft noch — bitte „Stoppen“ klicken."
+                         if self._stack_left_up else "Bereit — Hardware scannen, um zu beginnen")
         self.root.after(0, lambda: self.progress.stop())
         self._log("Systemprüfung abgeschlossen. Arme und Kamera anschließen, dann auf Scannen klicken.")
 
@@ -3146,7 +3155,7 @@ class EduBoticsApp:
         to synchronise.
         """
         arm = (not fall_warned and not self._rs_cloud_only
-               and (self.running or arm_up))
+               and (self.running or self._stack_left_up or arm_up))
         window = webview_window.has_live_window()
         if not (arm or window):
             return True
@@ -3232,7 +3241,8 @@ class EduBoticsApp:
             return
         # Docker is asked on a worker, never here on the Tk thread
         # (`_scan_arms_after_stack_probe`), and only when nothing else decides.
-        if arm_up is None and not (fall_warned or self.running or self._rs_cloud_only):
+        if arm_up is None and not (fall_warned or self.running or self._stack_left_up
+                                   or self._rs_cloud_only):
             self._scan_arms_after_stack_probe(fall_warned)
             return
         # BEFORE any state changes: a declined scan must leave the GUI exactly
@@ -3296,7 +3306,16 @@ class EduBoticsApp:
             # arms fail to identify (the original "Arme konnten nicht
             # zugeordnet werden" while teleop was visibly running). Free the
             # bus first: tear down any running environment before scanning.
-            if docker_manager.ensure_environment_stopped(log=self._log):
+            try:
+                stopped = docker_manager.ensure_environment_stopped(log=self._log)
+            except docker_manager.StackStillUpError:
+                # The arm's container may still hold the ports, and its torque.
+                self._stop_camera_bridge()
+                self._stop_rs_control_server()
+                self._stack_stays_up("Bitte „Stoppen“ klicken und danach erneut scannen.")
+                self._set_status("Scannen abgebrochen — siehe Protokoll")
+                return
+            if stopped:
                 self._log("Laufende Umgebung wurde für den Scan gestoppt.")
                 self._stop_camera_bridge()
                 self._stop_rs_control_server()
@@ -4501,6 +4520,8 @@ class EduBoticsApp:
 
         self.btn_start.config(state=tk.DISABLED)
         self.btn_stop.config(state=tk.DISABLED)   # live after a failed start that left containers up
+        # It stops the containers, and the arm falls without the question „Stoppen" asks.
+        self.btn_factory_reset.config(state=tk.DISABLED)
         self.running = True
         # Freeze the Robotertyp selector for the life of the session — the type
         # is hardset here (the successful-start path never routes through
@@ -4514,7 +4535,7 @@ class EduBoticsApp:
             # the body takes. Previously, the exception-handler at the
             # bottom was the only place that ran on error paths and the
             # early `return` branches above left the UI locked.
-            startup_ok = containers_up = False
+            startup_ok = containers_up = up_issued = False
             try:
                 self.root.after(0, lambda: self.progress.start(10))
 
@@ -4524,8 +4545,9 @@ class EduBoticsApp:
                     # environment whose stop failed (at launch, or by „Stoppen") would keep
                     # its arm energised behind a session that counts as one without a robot.
                     # Not asked first: a probe that fails says that nothing runs.
-                    if (not docker_manager.stop_containers(gpu=self.gpu_available)
-                            and docker_manager.any_container_running()):
+                    if docker_manager.stop_containers(gpu=self.gpu_available):
+                        self._stack_left_up = False
+                    elif self._stack_left_up or docker_manager.any_container_running():
                         self._rs_cloud_only = False
                         self._log("[FEHLER] Die vorherige Umgebung läuft noch und konnte nicht gestoppt "
                                   "werden. Bitte zuerst „Stoppen“ klicken.")
@@ -4588,6 +4610,7 @@ class EduBoticsApp:
 
                 # 2. Container starten
                 use_gpu = self.gpu_available and not is_cloud_only
+                up_issued = True
                 self._set_status("Container werden gestartet...")
                 if is_cloud_only:
                     self._log("Container werden gestartet (nur physical_ai_manager, ohne Roboter)...")
@@ -4657,8 +4680,10 @@ class EduBoticsApp:
                     # raising) would otherwise leave the :8769 socket + daemon
                     # thread running with no environment behind it. Tear it down.
                     self._stop_rs_control_server()
-                    # Whatever failed, containers of this start or the one before can be up.
-                    self._stack_left_up = containers_up or docker_manager.any_container_running()
+                    # Whatever failed, containers of this start (an `up` that ran out of time too) or
+                    # the one before can be up. Only Docker's own answer says that none is.
+                    self._stack_left_up = containers_up or docker_manager.any_container_running(
+                        unanswered=up_issued or self._stack_left_up)
                     self.running = False
                     self._update_start_button()
                     if self._stack_left_up:
@@ -5229,7 +5254,8 @@ class EduBoticsApp:
         The one check before „Stoppen", the window's close button and „Arme
         scannen" (spec 40 WP-GUISTOP, 52 §5.3 (c) and §6.3, D56 (c); X-C4);
         the caller has decided it applies. On a worker thread: with
-        ``probe_stack``, whether the stack is up (``self.running`` or one
+        ``probe_stack``, whether the stack is up (``self.running``, what a failed
+        start or stop left up, or one
         bounded ``docker ps``, which fails closed — a stack that is down has
         no energised arm, so "none" and WSL is never asked), then the
         driver's verdict ONCE (``docker_manager.read_tower_fall``, bounded at
@@ -5280,7 +5306,8 @@ class EduBoticsApp:
             # The worker must reach `_decide`, or the check stays marked
             # running and every later press is ignored.
             try:
-                if probe_stack and not (self.running or docker_manager.any_container_running()):
+                if probe_stack and not (self.running or self._stack_left_up
+                                        or docker_manager.any_container_running()):
                     fall = docker_manager.TOWER_FALL_NONE
                 else:
                     fall = docker_manager.read_tower_fall()
@@ -5289,6 +5316,15 @@ class EduBoticsApp:
             self.root.after(0, lambda: _decide(fall))
 
         threading.Thread(target=_check, daemon=True).start()
+
+    def _stack_stays_up(self, what_to_do_de):
+        """The launch or a scan could not stop the environment: say so, and leave „Stoppen" live over it."""
+        self._stack_left_up = True
+        self.running = False
+        self._log(f"[FEHLER] {tower_stop_dialog.stop_failed_de(self._rs_cloud_only)} {what_to_do_de}")
+        self.root.after(0, lambda: self.btn_stop.config(state=tk.NORMAL))
+        self.root.after(0, lambda: self.btn_open_browser.config(state=tk.DISABLED))
+        self._update_start_button()
 
     def _stop_environment(self):
         """Alle Container in der EduBotics-Umgebung stoppen."""
@@ -5345,8 +5381,8 @@ class EduBoticsApp:
             if not stopped:
                 # `down` failed or ran out of time: never „gestoppt" over an arm that may still hold its
                 # torque. The keep-alive stays, so that the next press reaches Docker.
-                self._log(f"[FEHLER] {tower_stop_dialog.STOP_FAILED_DE} Bitte noch einmal „Stoppen“ klicken."
-                          + ("" if self._rs_cloud_only else f" {tower_stop_dialog.ARM_STILL_ON_DE}"))
+                self._log(f"[FEHLER] {tower_stop_dialog.stop_failed_de(self._rs_cloud_only)} "
+                          "Bitte noch einmal „Stoppen“ klicken.")
                 self._set_status("Stoppen fehlgeschlagen — siehe Protokoll")
                 return False
             docker_manager.stop_keepalive()
@@ -5457,7 +5493,7 @@ class EduBoticsApp:
 
         # Fast path first: if the flag already says yes there is nothing to
         # probe, and we keep the close instant in the common case.
-        stack_up = bool(self.running) or docker_manager.any_container_running()
+        stack_up = bool(self.running or self._stack_left_up) or docker_manager.any_container_running()
 
         if stack_up:
             if not messagebox.askyesno(
@@ -5486,17 +5522,19 @@ class EduBoticsApp:
         webview_window.destroy_all()
         self._stop_camera_health_poll()
 
-        stopped = not stack_up or docker_manager.stop_containers(gpu=self.gpu_available)
+        stopped = True
+        if stack_up:
+            try:
+                stopped = docker_manager.stop_containers(gpu=self.gpu_available)
+            except Exception:  # noqa: BLE001 — a stop that raised is one that failed; the window closes
+                stopped = False
 
         self._stop_camera_bridge()
         self._stop_phone_server()
         if not stopped:
             # Said, never a reason to stay open: a window that cannot be closed
             # is worse, and the next launch stops what is left.
-            messagebox.showwarning(
-                "EduBotics beenden",
-                tower_stop_dialog.STOP_FAILED_DE
-                + ("" if self._rs_cloud_only else f" {tower_stop_dialog.ARM_STILL_ON_DE}"))
+            messagebox.showwarning("EduBotics beenden", tower_stop_dialog.stop_failed_de(self._rs_cloud_only))
         docker_manager.stop_keepalive()
         self.root.destroy()
 

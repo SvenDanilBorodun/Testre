@@ -30,8 +30,8 @@ ARM, WEB = "open_manipulator", "physical_ai_manager"
 ROBOT = set(docker_manager.PROJECT_CONTAINERS)
 
 SHIPPED = (
-    "_start_environment", "_update_start_button", "_update_robot_type_combo_state", "_open_webview",
-    "_stop_environment", "_stop_environment_after_tower_check", "_on_close", "_on_close_after_tower_check",
+    "_start_environment", "_update_start_button", "_update_robot_type_combo_state", "_update_tower_camera_check",
+    "_open_webview", "_stop_environment", "_stack_stays_up", "_stop_environment_after_tower_check", "_on_close", "_on_close_after_tower_check",
     "_ask_tower_fall_first", "_scan_arms", "_scan_arms_after_tower_check", "_scan_arms_after_stack_probe",
     "_confirm_arm_scan_closes_window",
 )
@@ -49,8 +49,9 @@ class _Docker:
 
     def __init__(self):
         self.up, self.at_web_start, self.reads, self.stop_works, self.start_works = set(), None, 0, True, True
+        self.answers = True                     # does `docker ps`?
         self.TOWER_FALL_NONE, self.TOWER_FALL_UNKNOWN = docker_manager.TOWER_FALL_NONE, "unknown"
-        self.port_taken_de = docker_manager.port_taken_de
+        self.port_taken_de, self.StackStillUpError = docker_manager.port_taken_de, docker_manager.StackStillUpError
 
     def start_containers(self, gpu=False, log=None):
         self.up |= ROBOT if self.start_works else set()
@@ -67,10 +68,13 @@ class _Docker:
         return self.stop_works
 
     def ensure_environment_stopped(self, log=None):
-        return bool(self.up) and (self.stop_containers() or True)
+        with mock.patch.object(docker_manager, "stop_containers", self.stop_containers), \
+                mock.patch.object(docker_manager, "get_container_status",
+                                  lambda: {n: "running" if n in self.up else "not found" for n in ROBOT}):
+            return docker_manager.ensure_environment_stopped(log)
 
-    def any_container_running(self):
-        return bool(self.up)
+    def any_container_running(self, unanswered=False):
+        return bool(self.up) if self.answers else unanswered
 
     def read_tower_fall(self):
         self.reads += 1
@@ -88,6 +92,7 @@ class _Window:
         self.foreign = False                    # another program's page on port 80: the start fails
         self.docker, self.log, self.status, self.urls, self.asked, self.closed = _Docker(), [], [], [], [], False
         self.buttons, self.checkbox = {"start": "normal", "stop": "disabled", "reset": "normal"}, "normal"
+        self.tower_box, self.scans = "normal", 0
 
         def button(name):
             return types.SimpleNamespace(
@@ -109,7 +114,8 @@ class _Window:
             status_var=types.SimpleNamespace(get=lambda: self.status[-1] if self.status else ""),
             btn_start=button("start"), btn_stop=button("stop"), btn_factory_reset=button("reset"),
             btn_open_browser=button("open"), btn_scan_leader=button("scan"), btn_scan_arm=button("scan"),
-            robot_type_combo=types.SimpleNamespace(config=nothing), _update_tower_camera_check=nothing,
+            robot_type_combo=button("type"), phone_cam_check=None, tower_camera_check=types.SimpleNamespace(
+                winfo_manager=lambda: "pack", state=self._tower_box_state),
             leader_status_var=types.SimpleNamespace(set=nothing), follower_status_var=types.SimpleNamespace(set=nothing),
             _selected_robot_profile=lambda: self.profile, _hardware_ready=lambda *a: self.hardware_fits,
             _arms_conflict_with_family=lambda *a: True, _scan_blocked_reason=lambda: None,
@@ -131,8 +137,7 @@ class _Window:
             "config_generator": types.SimpleNamespace(
                 generate_env_file=lambda *a, **k: "", generate_cloud_only_env=lambda *a, **k: ""),
             "wsl_bridge": types.SimpleNamespace(list_serial_devices=lambda: ["/dev/f"]),
-            "device_manager": types.SimpleNamespace(
-                scan_and_identify_arms=lambda *a, **k: (None, owner.hardware.follower)),
+            "device_manager": types.SimpleNamespace(scan_and_identify_arms=self._scanned),
             "webview_window": types.SimpleNamespace(
                 destroy_all=nothing, has_live_window=lambda: False, open_student_window=opened),
             "health_checker": types.SimpleNamespace(
@@ -150,6 +155,13 @@ class _Window:
 
     def _checkbox_state(self, flags):
         self.checkbox = "disabled" if flags == ["disabled"] else "normal"
+
+    def _tower_box_state(self, flags):
+        self.tower_box = "disabled" if flags == ["disabled"] else "normal"
+
+    def _scanned(self, *_a, **_k):
+        self.scans += 1
+        return None, self.owner.hardware.follower
 
     def start(self, foreign=False):
         self.foreign = foreign
@@ -251,6 +263,23 @@ class TheCheckboxIsFrozenWhileSomethingRuns(unittest.TestCase):
         window.start()
         self.assertEqual((window.status[-1], window.checkbox), ("Start fehlgeschlagen", "normal"))
 
+    def test_what_the_stop_has_to_know_stays_frozen_with_it(self):
+        """Another arm, or a V1 without its tower, picked over containers that are up: a second start that
+        fails would take that over, and „Stoppen" would drop the V1 without its question."""
+        window = _Window().start(foreign=True)
+        self.assertEqual((window.buttons["type"], window.tower_box), ("disabled", "disabled"))
+        window.press("Stoppen")
+        self.assertEqual((window.buttons["type"], window.tower_box), ("readonly", "normal"))
+
+    def test_no_reset_while_a_session_runs(self):
+        for ticked in (False, True):
+            with self.subTest(ticked=ticked):
+                window = _Window(ticked).start()
+                self.assertEqual((window.status[-1], window.buttons["reset"]),
+                                 ("Aktiv — Umgebung läuft", "disabled"))
+                window.press("Stoppen")
+                self.assertEqual(window.buttons["reset"], "normal")
+
     def test_no_reset_beside_containers_a_failed_start_left_up(self):
         """It stops them first, so the arm would fall without the question „Stoppen" asks."""
         window = _Window().start(foreign=True)
@@ -273,7 +302,7 @@ class ACloudOnlyStartRunsNoArm(unittest.TestCase):
             with self.subTest(probe_fails=probe_fails):
                 window = self._window()
                 if probe_fails:
-                    window.docker.any_container_running = lambda: False
+                    window.docker.answers = False
                 window.start()
                 self.assertEqual((window.docker.at_web_start, window.docker.up), (set(), {WEB}))
                 self.assertEqual(window.status[-1], "Aktiv — Umgebung läuft")
@@ -348,11 +377,115 @@ class AStopThatFailsIsNeverReportedAsDone(unittest.TestCase):
                 self.assertIn(tower_stop_dialog.STOP_FAILED_DE, warned[0])
                 self.assertEqual(tower_stop_dialog.ARM_STILL_ON_DE in warned[0], not cloud_only)
 
+    def test_a_scan_that_cannot_stop_it_says_so_and_scans_nothing(self):
+        for foreign in (False, True):
+            with self.subTest(failed_start=foreign):
+                window = _Window().start(foreign)
+                window.docker.stop_works = False
+                window.press("Arme scannen")
+                self.assertEqual((window.scans, window.docker.up), (0, ROBOT))
+                self.assertNotIn("Laufende Umgebung wurde für den Scan gestoppt.", window.log)
+                self.assertIn(tower_stop_dialog.ARM_STILL_ON_DE, window.log[-1])
+                self.assertEqual(window.status[-1], "Scannen abgebrochen — siehe Protokoll")
+                self.assertEqual((window.buttons["stop"], window.buttons["reset"], window.checkbox,
+                                  window.buttons["scan"]), ("normal", "disabled", "disabled", "normal"))
+                window.docker.stop_works = True
+                window.press("Arme scannen")
+                self.assertEqual((window.scans, window.docker.up, window.buttons["stop"]), (1, set(), "disabled"))
+
+    def test_the_teardown_of_launch_and_scan_cannot_fail_unnoticed(self):
+        status = dict.fromkeys(docker_manager.PROJECT_CONTAINERS, "not found")
+        with mock.patch.object(docker_manager, "get_container_status", lambda: status), \
+                mock.patch.object(docker_manager.subprocess, "run") as run:
+            self.assertIs(docker_manager.ensure_environment_stopped(), False)
+            run.assert_not_called()
+            status[ARM] = "error"               # no answer about it: `down` settles it
+            run.return_value = types.SimpleNamespace(returncode=0)
+            self.assertIs(docker_manager.ensure_environment_stopped(), True)
+            status[ARM] = "running"
+            run.return_value = types.SimpleNamespace(returncode=0)
+            self.assertIs(docker_manager.ensure_environment_stopped(), True)
+            run.return_value = types.SimpleNamespace(returncode=1)
+            self.assertRaises(docker_manager.StackStillUpError, docker_manager.ensure_environment_stopped)
+            for error in (docker_manager.subprocess.TimeoutExpired("docker", 120), OSError(1455, "paging file")):
+                run.side_effect = error
+                self.assertRaises(docker_manager.StackStillUpError, docker_manager.ensure_environment_stopped)
+
+    def test_a_window_whose_stop_raises_closes_and_says_so(self):
+        window, warned = _Window().start(), []
+        window.ns["messagebox"].showwarning = lambda title, text: warned.append(text)
+
+        def broken(gpu=False):
+            raise RuntimeError("wsl")
+        window.docker.stop_containers = broken
+        window.press("closing the window")
+        self.assertIs(window.closed, True)
+        self.assertEqual(warned, [tower_stop_dialog.stop_failed_de(False)])
+
     def test_a_stop_that_works_warns_about_nothing(self):
         window, warned = _Window().start(), []
         window.ns["messagebox"].showwarning = lambda title, text: warned.append(text)
         window.press("closing the window")
         self.assertEqual((window.closed, warned, window.docker.up), (True, [], set()))
+
+
+class WhatIsKnownToBeUpNeedsNoProbe(unittest.TestCase):
+    """`docker ps` that gets no answer says that nothing runs; a failed start has already said otherwise."""
+
+    def _window(self, tower=True):
+        window = _Window()
+        window.profile = "v1_studio" if tower else "omx_full"
+        window.start(foreign=True)
+        window.docker.answers = False
+        return window
+
+    def test_every_way_out_still_asks_and_stops_it(self):
+        for way in WAYS_OUT:
+            with self.subTest(way):
+                window = self._window()
+                window.press(way, answer=False)
+                self.assertEqual((window.asked, window.docker.up), (["the tower question"], ROBOT))
+                window.press(way)
+                self.assertEqual(window.docker.up, set())
+
+    def test_the_scans_own_question_too(self):
+        window = self._window(tower=False)
+        window.press("Arme scannen", answer=False)
+        self.assertEqual((window.asked, window.docker.up), ([tower_stop_dialog.SCAN_FALLS_DE], ROBOT))
+
+    def test_a_second_start_that_fails_keeps_the_stop_live(self):
+        window = self._window()
+        window.docker.start_works = False
+        window.start()
+        self.assertEqual((window.status[-1], window.buttons["stop"], window.buttons["reset"]),
+                         ("Start fehlgeschlagen", "normal", "disabled"))
+        window.press("Stoppen")
+        self.assertEqual((window.docker.up, window.buttons["stop"]), (set(), "disabled"))
+
+    def test_a_start_that_ran_out_of_time_counts_as_up_until_docker_says_otherwise(self):
+        for answers in (False, True):
+            with self.subTest(answers=answers):
+                window = _Window()
+                window.docker.answers = answers
+
+                def late(gpu=False, log=None):  # `up` started the arm, then its time ran out
+                    window.docker.up |= ROBOT
+                    return False
+                window.docker.start_containers = late
+                window.start()
+                self.assertEqual((window.buttons["stop"], window.checkbox), ("normal", "disabled"))
+
+    def test_only_an_answer_says_that_nothing_runs(self):
+        run = types.SimpleNamespace(returncode=0, stdout="")
+        silent = types.SimpleNamespace(returncode=1, stdout="")
+        for unanswered in (False, True):
+            with mock.patch.object(docker_manager.subprocess, "run", lambda *a, **k: run):
+                self.assertIs(docker_manager.any_container_running(unanswered=unanswered), False)
+            with mock.patch.object(docker_manager.subprocess, "run", lambda *a, **k: silent):
+                self.assertIs(docker_manager.any_container_running(unanswered=unanswered), unanswered)
+            for error in (docker_manager.subprocess.TimeoutExpired("docker", 10), OSError()):
+                with mock.patch.object(docker_manager.subprocess, "run", side_effect=error):
+                    self.assertIs(docker_manager.any_container_running(unanswered=unanswered), unanswered)
 
 
 if __name__ == "__main__":

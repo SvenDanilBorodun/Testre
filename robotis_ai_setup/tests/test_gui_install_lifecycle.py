@@ -1036,6 +1036,7 @@ class PrerequisiteLifecycleTeardownTest(unittest.TestCase):
                 f"finalize({reason})"),
             _rootfs_rebuild_required=_rootfs_gate,
             _prerequisites_done=False,
+            _stack_left_up=False,
             _update_start_button=lambda: None,
             _try_rehydrate_arms=lambda: None,
             progress=types.SimpleNamespace(start=lambda *_a: None,
@@ -1068,6 +1069,37 @@ class PrerequisiteLifecycleTeardownTest(unittest.TestCase):
                 method, owner, events = self._make(rootfs_mismatch=mismatch)
                 method(owner)
                 self.assertEqual(events.count("teardown"), 1, events)
+
+    def test_a_teardown_that_failed_is_said_and_stoppen_goes_live(self):
+        """The arm of the last session may still hold its torque: no „Umgebung gestoppt", and the
+        button that lets it go works before anything was started."""
+        from gui.app import docker_manager, tower_stop_dialog
+
+        method, owner, events = self._make(rootfs_mismatch=False)
+        log, status, button = [], [], {"stop": "disabled", "open": "disabled"}
+
+        def failed(log=None):
+            raise docker_manager.StackStillUpError
+        method.__globals__["docker_manager"].ensure_environment_stopped = failed
+        method.__globals__["docker_manager"].StackStillUpError = docker_manager.StackStillUpError
+        method.__globals__.update(
+            tower_stop_dialog=tower_stop_dialog, tk=types.SimpleNamespace(NORMAL="normal", DISABLED="disabled"))
+        owner._rs_cloud_only, owner.running, owner._log, owner._set_status = False, False, log.append, status.append
+        for name in button:
+            setattr(owner, {"stop": "btn_stop", "open": "btn_open_browser"}[name], types.SimpleNamespace(
+                config=lambda state, name=name: button.__setitem__(name, state)))
+        owner._stack_stays_up = types.MethodType(_load_method("_stack_stays_up", method.__globals__), owner)
+        method(owner)
+        self.assertEqual((owner._stack_left_up, button["stop"], status[-1]),
+                         (True, "normal", "Die vorherige Umgebung läuft noch — bitte „Stoppen“ klicken."))
+        self.assertTrue(any(tower_stop_dialog.ARM_STILL_ON_DE in line for line in log), log)
+        self.assertFalse([line for line in log if "Umgebung gestoppt" in line])
+        self.assertTrue(owner._prerequisites_done)      # the checks go on
+
+        method.__globals__["docker_manager"].ensure_environment_stopped = lambda log=None: True
+        method(owner)                                   # a later check stops it after all
+        self.assertEqual((owner._stack_left_up, button["stop"], status[-1]),
+                         (False, "disabled", "Bereit — Hardware scannen, um zu beginnen"))
 
     def test_teardown_follows_the_docker_ready_gate(self):
         # It has to run at the EARLIEST point dockerd is known reachable —
@@ -1119,7 +1151,7 @@ class PrerequisiteRegistrationRoutingTest(unittest.TestCase):
             _log=logs.append, _set_status=statuses.append,
             _reboot_required_pending=lambda: reboot_pending, _finalize_completed=False,
             _prompt_finalize_install=lambda reason=None: events.append("finalize"),
-            _rootfs_rebuild_required=lambda: False, _prerequisites_done=False,
+            _rootfs_rebuild_required=lambda: False, _prerequisites_done=False, _stack_left_up=False,
             _last_setup_outcome=None, _update_start_button=lambda: None,
             _try_rehydrate_arms=lambda: None,
             progress=types.SimpleNamespace(start=lambda *_a: None, stop=lambda *_a: None),
@@ -1228,7 +1260,7 @@ class DistroStartProbeTest(unittest.TestCase):
             _log=logs.append, _set_status=statuses.append,
             _reboot_required_pending=lambda: False, _finalize_completed=False,
             _prompt_finalize_install=lambda reason=None: events.append("finalize"),
-            _rootfs_rebuild_required=lambda: False, _prerequisites_done=False,
+            _rootfs_rebuild_required=lambda: False, _prerequisites_done=False, _stack_left_up=False,
             _last_setup_outcome=None, _last_setup_detail=None,
             _update_start_button=lambda: None, _try_rehydrate_arms=lambda: None,
             progress=types.SimpleNamespace(start=lambda *_a: None, stop=lambda *_a: None),

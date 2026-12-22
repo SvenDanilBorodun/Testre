@@ -1419,6 +1419,10 @@ def manager_container_running() -> bool:
         return False
 
 
+class StackStillUpError(DockerError):
+    """A teardown failed or ran out of time: the arm's container may still run."""
+
+
 def ensure_environment_stopped(log=None) -> bool:
     """Tear down any EduBotics containers left over from a previous session.
 
@@ -1443,16 +1447,18 @@ def ensure_environment_stopped(log=None) -> bool:
     gpu override file is not needed for `down`. Idempotent: a fast no-op
     (exit 0) when nothing is present.
 
-    Returns True iff at least one project container was present and a
-    teardown was issued.
+    Returns True iff at least one project container was present, or Docker gave
+    no answer about one, and all are down now. Raises StackStillUpError when the teardown failed: an answer the
+    caller could overlook was once reported as „gestoppt" over a live arm.
     """
     status = get_container_status()
     present = [name for name, s in status.items() if s not in ("not found", "error")]
-    if not present:
+    if all(s == "not found" for s in status.values()):
         return False
-    if log:
+    if log and present:
         log(f"Vorherige Container gefunden ({', '.join(present)}) — werden gestoppt...")
-    stop_containers(gpu=False)
+    if not stop_containers(gpu=False):
+        raise StackStillUpError("compose down failed")
     return True
 
 
@@ -1479,7 +1485,7 @@ def stop_containers(gpu: bool = False) -> bool:
             **_SUBPROCESS_KWARGS,
         )
         return result.returncode == 0
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired):    # wsl.exe missing, or Windows cannot start it
         return False
 
 
@@ -1932,7 +1938,7 @@ def all_containers_running() -> bool:
     return all(s == "running" for s in status.values())
 
 
-def any_container_running() -> bool:
+def any_container_running(unanswered: bool = False) -> bool:
     """True if ANY project container is up — the „is a stack live?" question.
 
     `all_containers_running()` answers a different one and is the wrong tool
@@ -1947,9 +1953,10 @@ def any_container_running() -> bool:
     most of a minute. Names are re-checked against PROJECT_CONTAINERS because
     docker's `--filter name=` is a SUBSTRING match.
 
-    Fails CLOSED for the caller's purposes — anything unexpected returns False,
-    so a broken probe can never turn closing the GUI into a modal the student
-    cannot get past. A leaked container is recoverable (the next launch's
+    Without an answer from Docker it returns ``unanswered``. That is True where
+    the caller knows that something was started: no answer is not „nothing runs".
+    It is False otherwise, so a broken probe can never turn closing the GUI into
+    a modal the student cannot get past. A leaked container is recoverable (the next launch's
     `ensure_environment_stopped` tears it down); an unclosable window is not.
     """
     try:
@@ -1960,11 +1967,11 @@ def any_container_running() -> bool:
             **_SUBPROCESS_KWARGS,
         )
         if result.returncode != 0:
-            return False
+            return unanswered
         names = {line.strip() for line in result.stdout.splitlines() if line.strip()}
         return bool(names & set(PROJECT_CONTAINERS))
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-        return False
+    except (subprocess.TimeoutExpired, OSError):
+        return unanswered
 
 
 def get_container_logs(container_name: str, lines: int = 50) -> str:

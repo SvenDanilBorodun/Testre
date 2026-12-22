@@ -492,7 +492,7 @@ class TheCloseIsAuthoritativeAboutTheStack(unittest.TestCase):
 
     def test_the_flag_is_still_the_fast_path(self):
         # A running stack must not pay for a `docker ps` on every close.
-        self.assertIn('bool(self.running) or docker_manager.any_container_running()',
+        self.assertIn('bool(self.running or self._stack_left_up) or docker_manager.any_container_running()',
                       self.code)
 
     def test_the_process_local_resources_are_stopped_UNCONDITIONALLY(self):
@@ -696,6 +696,7 @@ class TheRecordingSourcesOutliveTheContainers(unittest.TestCase):
             _update_start_button=lambda: None,
             gpu_available=False,
             running=running,
+            _stack_left_up=False,
         )
 
     def _ns(self, rec):
@@ -998,13 +999,19 @@ class TheStackProbeIsBoundedAndFailsClosed(unittest.TestCase):
     def test_that_call_is_bounded(self):
         self.assertIn('timeout=10', self.code)
 
-    def test_every_failure_path_returns_False(self):
-        """A broken probe must not turn closing the GUI into an unclosable modal."""
+    def test_every_failure_path_returns_what_the_caller_knows_and_False_by_default(self):
+        """A broken probe must not turn closing the GUI into an unclosable modal; after a start
+        that was issued it must not say that nothing runs either."""
         returns = [ast.unparse(n.value) for n in ast.walk(self.fn)
                    if isinstance(n, ast.Return) and n.value is not None]
-        self.assertIn('False', returns)
-        for exc in ('FileNotFoundError', 'TimeoutExpired', 'OSError'):
+        self.assertEqual(sorted(returns), ['bool(names & set(PROJECT_CONTAINERS))', 'unanswered', 'unanswered'])
+        self.assertEqual([ast.unparse(d) for d in self.fn.args.defaults], ['False'])
+        for exc in ('TimeoutExpired', 'OSError'):       # a missing wsl.exe is an OSError
             self.assertIn(exc, self.code)
+        gui = ast.parse(_GUI_APP_SRC.read_text(encoding='utf-8'))
+        told = [fn.name for fn in ast.walk(gui) if isinstance(fn, ast.FunctionDef)
+                and 'any_container_running(unanswered=' in ast.unparse(fn)]
+        self.assertEqual(told, ['_start_environment', '_do_start'])
 
     def test_it_re_checks_the_names_because_the_docker_filter_is_a_substring(self):
         self.assertIn('PROJECT_CONTAINERS', self.code)
@@ -1188,7 +1195,7 @@ class TheScanAsksFirstWhenThereIsASessionToLose(unittest.TestCase):
             _update_start_button=lambda: None,
             _show_arm_repair=lambda *a: None,
             running=False,
-            _rs_cloud_only=False,
+            _rs_cloud_only=False, _stack_left_up=False,
         )
         owner._confirm_arm_scan_closes_window = (
             lambda fall_warned=False, arm_up=False: confirm(owner, fall_warned, arm_up))

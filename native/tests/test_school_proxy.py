@@ -505,10 +505,10 @@ def test_a_childs_start_waits_for_windows_only(clean, lines):
     try:
         clean.setattr(school_proxy, "_windows", lambda: FakeWindows(lambda url: "a.example:1;b.example:2"))
         proxy = school_proxy.SchoolProxy()
-        assert proxy.look_up().wait(WAIT_S) and asked.wait(WAIT_S)
+        assert proxy.look_up().wait(WAIT_S / 2) and asked.wait(WAIT_S / 2)         # the answer is held longer
         assert os.environ["HTTPS_PROXY"] == "http://a.example:1"
         clean.setattr(school_proxy, "_windows", FakeWindows)
-        assert proxy.look_up().wait(WAIT_S) and "HTTPS_PROXY" not in os.environ
+        assert proxy.look_up().wait(WAIT_S / 2) and "HTTPS_PROXY" not in os.environ
         said = list(lines)
     finally:
         go_on.set()

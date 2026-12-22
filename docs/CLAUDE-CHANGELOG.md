@@ -6,6 +6,11 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-22, `release/2.41` on top of 2.41.14: a program that prints without a pause meets its 10 minute limit (port of `main`'s)
+
+- **What was wrong.** `CodeProgram._event_loop` asked for the 10 minute limit (`CODE_RUN_MAX_S`) and for the stop flag only after 0.25 s without a frame, so a student's program that prints four times a second or more met neither. „Stoppen“ worked all the same, because the manager also sends the kill on a connection of its own; the limit had no second way.
+- **Now** both are asked before every frame. Measured with the real supervisor in a Linux container, the limit set to 3 s: a loud program ends after 3.4 s (before: still running at 20 s), a stop under a flood takes 0.31 s as before, 400 prints and a normal end lose no line, a paused debugger behaves as before. A program that ends in the very moment its limit passes, with its output still unread, is reported as timed out.
+
 ### 2026-12-22, `release/2.41` on top of 2.41.14: tag corners without the corner search (`fix/tag-corners-r241`)
 
 - **What was wrong.** `Perception` ran `cv2.cornerSubPix` with a fixed 11 × 11 px window on corners `pupil_apriltags` had already fitted from the tag's edges. On the tower's small tags that window reaches the inner cells, and on a 30 mm cube label (24 mm tag, 3 mm white margin) the label's rim: single corners jumped by a pixel and more. The corners it could not polish were moved by −0.4 px. Both are gone: every corner is the detector's own, moved by −0.5 px.

@@ -38,6 +38,7 @@ import generation_mode  # noqa: E402
 from ntfs_like import NtfsLike  # noqa: E402
 import test_daten_download_worker as D  # noqa: E402
 from test_daten_download_worker import env, hub  # noqa: E402,F401 — fixtures
+from physical_ai_server import record_rule, scene_provenance  # noqa: E402
 from physical_ai_server.daten import library as L  # noqa: E402
 from physical_ai_server.daten import node_service as NS  # noqa: E402
 from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
@@ -222,12 +223,106 @@ def test_a_pointer_that_cannot_be_read_is_never_a_missing_dataset(service, hub, 
         links = service.command('link', json.dumps({'datasets': [f'{NS_NAME}/omx_f_a', f'{NS_NAME}/omx_f_no']}))
         assert list(links['result']['tokens']) == [f'{NS_NAME}/omx_f_a'] and links['result']['missing'] == [
             f'{NS_NAME}/omx_f_no']
-        with pytest.raises(L.LibraryError) as overloaded:               # 503 with Retry-After: the page asks again
-            sidecar.scan([NS_NAME])
+        assert sidecar.scan([NS_NAME]) == [UNREADABLE]
+        with pytest.raises(L.LibraryError) as overloaded:               # one dataset asked for: 503 with Retry-After
+            sidecar.summary(f'{NS_NAME}/omx_f_a')
         assert overloaded.value.code == 'overloaded'
-    with NtfsLike(shut=[S.record_path(ds)]), pytest.raises(L.LibraryError):
-        sidecar.scan([NS_NAME])
-    assert [e['id'] for e in sidecar.scan([NS_NAME])] == [f'{NS_NAME}/omx_f_a']
+    with NtfsLike(shut=[S.record_path(ds)]):
+        assert sidecar.scan([NS_NAME]) == [UNREADABLE]
+    assert [(e['id'], e['state']) for e in sidecar.scan([NS_NAME])] == [(f'{NS_NAME}/omx_f_a', 'ok')]
+
+
+UNREADABLE = {'id': f'{NS_NAME}/omx_f_a', 'ns': NS_NAME, 'name': 'omx_f_a', 'state': 'unreadable'}
+
+
+def test_a_dataset_nobody_can_read_takes_no_other_one_away(service, hub, tmp_path, monkeypatch):  # noqa: F811
+    """One pointer the account may never read, and the page showed no dataset at all; at the start no interrupted
+    recording was judged any more, the healthy ones included."""
+    _local(hub)
+    for name in ('omx_f_b', 'omx_f_c'):
+        build_dataset(P.live_dir(dataset(hub, name)), lengths=(20,))
+    for name in ('omx_f_a', 'omx_f_c'):
+        S.session_marker_path(dataset(hub, name)).write_text('{}', encoding='utf-8')
+    monkeypatch.setattr(L, 'LIST_WAIT_S', 0.05)
+    monkeypatch.setattr(HS.PC, 'REPLACE_RETRY_S', 0.05)
+    judged = []
+    monkeypatch.setattr(service, '_judge_interrupted', lambda path: judged.append(path.name))
+    sidecar = L.Library(root=hub.root, clip_tmp_dir=tmp_path / 'clips')
+    with NtfsLike(shut=[P.pointer_path(dataset(hub))]):
+        local = sidecar.scan([NS_NAME])
+        assert [(e['name'], e['state']) for e in local] == [
+            ('omx_f_a', 'unreadable'), ('omx_f_b', 'ok'), ('omx_f_c', 'in_session')] and local[0] == UNREADABLE
+        listed = {e['id']: {'id': e['id'], 'head': 'h'} for e in local}
+        sync = L.sync_map(sidecar, local, {}, listed)
+        assert sidecar.records(local).keys() == {f'{NS_NAME}/omx_f_b', f'{NS_NAME}/omx_f_c'}
+        service.recover_all()
+        assert judged == ['omx_f_c']
+        # What an older page would offer for a state it does not know: the robot refuses it by itself.
+        for digest in (None, '', 'x'):
+            out = service.command('delete_dataset', json.dumps(
+                {'dataset': f'{NS_NAME}/omx_f_a', 'meta_digest': digest}))
+            assert not out['success'], out
+    assert sync[f'{NS_NAME}/omx_f_a'] == {'state': 'unknown', 'reason': 'not_asked', 'head': None}, \
+        'never „only online“: that card offers a download over it'
+    assert [e['state'] for e in sidecar.scan([NS_NAME])] == ['in_session', 'ok', 'in_session']
+
+
+@pytest.mark.parametrize('stamp, key, value', [
+    ('edubotics_record_rule.json', 'record_rule', 'grid'),
+    ('edubotics_scene_camera.json', 'scene_camera_profile', 'tower_v1')])
+def test_a_card_never_keeps_a_guess_about_a_held_stamp(hub, tmp_path, monkeypatch, stamp, key, value):  # noqa: F811
+    """It read „unbekannt“, and the library remembered that until the dataset changed: no merge took it any more."""
+    ds = _local(hub)
+    record_rule.write_stamp(P.live_dir(ds), 'grid')
+    scene_provenance.write_stamp(P.live_dir(ds), '3efca10f3a05', 'windows')
+    monkeypatch.setattr(L, 'LIST_WAIT_S', 0.05)
+    sidecar = L.Library(root=hub.root, clip_tmp_dir=tmp_path / 'clips')
+    sidecar.meta_digest(P.live_dir(ds))                 # which reads the stamp too: the scanner comes right after it
+    with NtfsLike(shut=[P.live_dir(ds) / 'meta' / stamp]):
+        assert sidecar.scan([NS_NAME]) == [UNREADABLE]
+    assert [(e['state'], e[key]) for e in sidecar.scan([NS_NAME])] == [('ok', value)]
+
+
+def test_a_damaged_data_file_costs_the_summary_only_its_size(tmp_path):
+    """Held is asked again; damaged is an answer, and the episodes are still shown."""
+    ds = tmp_path / NS_NAME / 'omx_f_a'
+    build_dataset(ds, lengths=(20, 21))
+    sidecar = L.Library(root=tmp_path, clip_tmp_dir=tmp_path / 'clips')
+    sidecar.hints(f'{NS_NAME}/omx_f_a', S.meta_digest(P.live_dir(ds)))         # the list has them by now
+    next((ds / 'data').rglob('*.parquet')).write_bytes(b'no footer')
+    told = sidecar.summary(f'{NS_NAME}/omx_f_a')
+    assert [(e['i'], e['length'], e['bytes']['data_estimate']) for e in told['episodes']] == [(0, 20, 0), (1, 21, 0)]
+
+
+def test_a_decision_over_a_held_file_is_asked_again(hub, tmp_path, monkeypatch):  # noqa: F811
+    """The page's „Hochladen“ dialog: 503, which it asks again for, and never 500 or a state somebody guessed."""
+    ds = _local(hub)
+    sidecar = L.Library(root=hub.root, clip_tmp_dir=tmp_path / 'clips')
+    monkeypatch.setattr(HS.PC, 'REPLACE_RETRY_S', 0.05)
+    view = {'state': 'present', 'head': 'h' * 40, 'complete': True, 'trees': {}, 'files': dict}
+    with NtfsLike(shut=[P.live_dir(ds) / 'meta' / 'info.json']), pytest.raises(L.LibraryError) as held:
+        sidecar.decide(P.live_dir(ds), {'hub_sha': 'old', 'local_digest': 'other'}, view)
+    assert held.value.code == 'overloaded'
+
+    def no_net(*a):
+        raise ConnectionResetError(104, 'reset')
+    monkeypatch.setattr(S, 'decide', no_net)
+    with pytest.raises(ConnectionResetError):
+        sidecar.decide(P.live_dir(ds), {}, view)
+
+
+def test_a_list_waits_a_moment_for_each_dataset_and_never_for_all(hub, tmp_path, monkeypatch):  # noqa: F811
+    for name in ('omx_f_a', 'omx_f_b', 'omx_f_c'):
+        build_dataset(P.live_dir(dataset(hub, name)), lengths=(20,))
+        HS.recover(dataset(hub, name))
+    sidecar = L.Library(root=hub.root, clip_tmp_dir=tmp_path / 'clips')
+    assert L.LIST_WAIT_S == 0.5
+    with NtfsLike(shut=[P.pointer_path(dataset(hub, 'omx_f_b'))], for_s=0.2):
+        assert [e['state'] for e in sidecar.scan([NS_NAME])] == ['ok'] * 3, 'a scanner is gone in a moment'
+    began = time.monotonic()
+    with NtfsLike(shut=[P.pointer_path(dataset(hub, n)) for n in ('omx_f_a', 'omx_f_b', 'omx_f_c')]):
+        assert [e['state'] for e in sidecar.scan([NS_NAME])] == ['unreadable'] * 3
+    assert 1.4 < time.monotonic() - began < 5.0
 
 
 # ── a file another program holds is no verdict about a dataset ────────────────
@@ -245,12 +340,22 @@ def _second_session(ds):
 @pytest.fixture()
 def hold(monkeypatch):
     """The files another program has open and shares with nobody, for pyarrow and PyAV, which open files themselves
-    (``NtfsLike`` holds Python's own ``open``)."""
-    held = []
+    (``NtfsLike`` holds Python's own ``open``); with ``for_s`` until that long after the first refusal."""
+    class Held(list):
+        for_s = began = None
+
+        def refuses(self, path):
+            if self.for_s is not None and self.began is not None and time.monotonic() - self.began >= self.for_s:
+                return False
+            if not any(os.path.exists(one) and os.path.samefile(path, one) for one in self):
+                return False
+            self.began = self.began or time.monotonic()
+            return True
+    held = Held()
 
     def refusing(real):
         def read(path, *a, **k):
-            if any(os.path.samefile(path, one) for one in held):
+            if isinstance(path, (str, os.PathLike)) and os.path.exists(path) and held.refuses(path):
                 raise PermissionError(13, 'Permission denied', str(path))
             return real(path, *a, **k)
         return read
@@ -310,14 +415,119 @@ def test_a_dataset_whose_files_are_held_is_never_called_incomplete(service, hub,
     with NtfsLike(shut=[held]):
         if what != 'meta':
             sidecar.meta_digest = lambda folder: digest                 # it was read just before the program came
-        with pytest.raises(L.LibraryError) as overloaded:
-            sidecar.scan([NS_NAME])
-        assert overloaded.value.code == 'overloaded'
+        assert sidecar.scan([NS_NAME]) == [UNREADABLE]
         for action, args in (('delete_dataset', {}), ('edit', {'op': 'delete', 'episodes': [0]})):
             out = service.command(action, json.dumps({'dataset': f'{NS_NAME}/omx_f_a', 'meta_digest': digest, **args}))
             assert (out['code'], out['message']) == ('internal', NS.T.DATASET_FILE_BUSY_DE), (action, out)
     hold.clear()
     assert [e['state'] for e in sidecar.scan([NS_NAME])] == ['ok']
+
+
+EDITS = {'delete': {'mode': 'delete', 'delete_episode_num': [0]},
+         'split': {'mode': 'split', 'episodes': [0], 'new_name': 'teil'},
+         'merge': {'mode': 'merge'}}
+FILES_OF_A_DATASET = (
+    'meta/info.json', 'meta/tasks.parquet', 'meta/stats.json', 'meta/edubotics_record_rule.json',
+    'meta/edubotics_scene_camera.json', 'meta/episodes/**/*.parquet', 'data/**/*.parquet', 'videos/**/*.mp4',
+    '../current', '../../omx_f_a.sync.json')
+
+
+@pytest.mark.parametrize('op', EDITS)
+@pytest.mark.parametrize('name', FILES_OF_A_DATASET)
+def test_a_file_held_for_a_moment_costs_an_edit_only_the_moment(tmp_path, monkeypatch, hold, op, name):
+    """Every file of a real dataset, one by one, through the real engine: held for a moment the edit is done; held for
+    good it is refused in the words that name the cause, and no byte of the dataset has changed."""
+    pytest.importorskip('lerobot')
+    ns = tmp_path / NS_NAME
+    ds, other = ns / 'omx_f_a', ns / 'omx_f_b'
+    for one in (ds, other)[:2 if op == 'merge' else 1]:
+        build_real_dataset(P.generation_dir(one, 1), sessions=((5, 6),))
+        record_rule.write_stamp(P.generation_dir(one, 1), 'grid')
+        scene_provenance.write_stamp(P.generation_dir(one, 1), '3efca10f3a05', 'windows')
+        HS.point_to(one, 1)
+        S.write_record(one, {'v': 1, 'repo_id': S.folder_id(one)})
+    paths = {'delete': {'delete_dataset_path': str(ds)},
+             'split': {'dataset_path': str(ds), 'new_path': str(ns / 'omx_f_teil')},
+             'merge': {'merge_dataset_list': [str(ds), str(other)], 'output_path': str(ns / 'omx_f_gesamt')}}[op]
+    file = next((ds / 'gen-1').glob(name)) if '..' not in name else (ds / 'gen-1' / name).resolve()
+
+    def run(for_s):
+        hold[:], hold.for_s, hold.began = [file], for_s, None
+        with NtfsLike(shut=[file], for_s=for_s) as disk, HS.PC.patience(HS.PC.ACTION_WAIT_S):
+            result = edit_worker.run_edit({**EDITS[op], **paths}, root=str(tmp_path))
+        hold.clear()
+        return result, bool(disk.refused) or hold.began is not None
+    before = D.tree_digest(ns)
+    monkeypatch.setattr(HS.PC, 'REPLACE_RETRY_S', 0.3)
+    result, met = run(None)
+    needs_it = met and not result['success']
+    if needs_it:
+        assert result['message'] == NS.T.DATASET_FILE_BUSY_DE, (name, result)
+        assert {k: v for k, v in D.tree_digest(ns).items() if not k.endswith('.lock')} == {
+            k: v for k, v in before.items() if not k.endswith('.lock')}, f'{name}: changed by a refused {op}'
+    else:
+        # Nobody reads it: an edit counts its own from the episodes, and a held one goes later.
+        assert name == 'meta/stats.json' and op != 'split', f'{op} never read {name}'
+        return
+    monkeypatch.setattr(HS.PC, 'REPLACE_RETRY_S', 5.0)
+    result, met = run(0.25)
+    assert result['success'] and met, (name, result)
+
+
+@pytest.fixture()
+def unlistable(monkeypatch):
+    """The folders nobody may list now. ``Path.rglob`` passes over one in silence."""
+    shut, scandir, listdir = [], os.scandir, os.listdir
+
+    def refusing(real):
+        def lists(path='.'):
+            if any(str(path) == str(one) for one in shut):
+                raise PermissionError(13, 'Permission denied', str(path))
+            return real(path)
+        return lists
+    monkeypatch.setattr(os, 'scandir', refusing(scandir))
+    monkeypatch.setattr(os, 'listdir', refusing(listdir))
+    return shut
+
+
+def test_a_folder_nobody_can_list_is_never_taken_for_an_empty_one(tmp_path, unlistable):
+    """Its files were „gone“: an upload deleted them on Hugging Face, a digest and a manifest left them out, and the
+    page called the dataset incomplete."""
+    ds = tmp_path / NS_NAME / 'omx_f_a'
+    build_dataset(ds, lengths=(20, 21))
+    hub_files = {p.relative_to(ds).as_posix(): {} for p in ds.rglob('*') if p.is_file()}
+    assert HS._local_ops(ds, hub_files)[1] == []
+    readers = {
+        'the upload': lambda: HS._local_ops(ds, hub_files), 'the manifest': lambda: S.files_manifest(ds),
+        'the content decision': lambda: S.local_files(ds), 'the snapshot': lambda: HS.sync_snapshot(ds)}
+    for folder, more in ((next((ds / 'videos').glob('*/*')), {}),
+                         (next((ds / 'data').glob('*')), {'the gate': lambda: V.integrity(ds)}),
+                         (next((ds / 'meta' / 'episodes').glob('*')), {
+                             'the version': lambda: S.meta_digest(ds), 'the state': lambda: L.dataset_state(ds),
+                             'the engine': lambda: V.Source(ds), 'a repair': lambda: V.salvage(ds)})):
+        unlistable[:] = [folder]
+        for what, read in {**readers, **more}.items():
+            with pytest.raises(PermissionError):
+                read()
+                pytest.fail(f'{what} did not see that {folder.relative_to(ds)} cannot be listed')
+    unlistable.clear()
+    assert L.dataset_state(ds) == 'ok' and HS._local_ops(ds, hub_files)[1] == []
+
+
+def test_a_download_whose_files_are_held_is_not_called_damaged(service, hub, tmp_path, monkeypatch):  # noqa: F811
+    """„Der Datensatz auf Hugging Face ist beschädigt“ was said of a whole one."""
+    head, _ = D.seed(hub, 'omx_f_a', tmp_path)
+    monkeypatch.setitem(WRAPS, 'held_check', '''
+        import runpy
+        import pyarrow.parquet as pq
+        from physical_ai_server.utils import platform_compat as PC
+        PC.REPLACE_RETRY_S = 0.1
+        def held(path, *a, **k):
+            raise PermissionError(13, 'Permission denied', str(path))
+        pq.read_table = held
+        runpy.run_module('d2_dl_wrapper', run_name='__main__')
+    ''')
+    assert download(service, hub, monkeypatch, 'held_check', 'new', head) == {'ok': False, 'code': 'file_busy'}
 
 
 # ── an edit worker that ends without a result ─────────────────────────────────
@@ -326,11 +536,11 @@ STANDS_STILL = '''
 import json, os, sys, time
 from physical_ai_server.data_processing import hub_sync as H
 point_to, seen = H.point_to, []
-def stop(dataset, n, replaced=()):
+def stop(dataset, n):
     if os.path.basename(str(dataset)) == os.environ['BEFORE'] and n > 1:
         print('standing', flush=True)
         time.sleep(3600)
-    point_to(dataset, n, replaced)
+    point_to(dataset, n)
 H.point_to = stop
 from physical_ai_server.data_processing import edit_worker
 sys.exit(edit_worker.main())
@@ -391,6 +601,27 @@ def test_a_recovery_that_cannot_read_the_journal_touches_neither_dataset(service
     assert not part.exists() and P.live_dir(ds).is_dir(), 'taken back once both are held'
 
 
+def test_a_recovery_holds_both_locks_of_a_split_or_touches_nothing(service, hub, monkeypatch):  # noqa: F811
+    """The new dataset's own worker may outlive the job (POSIX kills its group, Windows its Job, neither at once)."""
+    assert NS.LOCK_AFTER_KILL_S == 5.0
+    ds, part = _local(hub), dataset(hub, 'omx_f_teil')
+    build_dataset(P.live_dir(part), lengths=(20,))
+    S.write_json_atomic(S.journal_path(ds), {
+        'op': 'split', 'path': str(ds), 'new': str(part), 'was': S.meta_digest(P.live_dir(ds)),
+        'part': S.meta_digest(P.live_dir(part))})
+    monkeypatch.setattr(HS, 'STAGE_LOCK_WAIT_S', 0.05)
+    monkeypatch.setattr(NS, 'LOCK_AFTER_KILL_S', 0.05)
+    for one in (part, ds):
+        lock = HS.stage_lock(one)
+        try:
+            service.recover_all()
+            assert P.live_dir(part).is_dir() and S.journal_path(ds).exists(), f'{one.name} was held'
+        finally:
+            HS.release_lock(lock)
+    service.recover_all()
+    assert not part.exists() and not S.journal_path(ds).exists() and P.live_dir(ds).is_dir()
+
+
 # ── the download, and what an ended worker leaves ─────────────────────────────
 
 WRAPS = {
@@ -414,8 +645,8 @@ WRAPS = {
         import runpy, time
         from physical_ai_server.data_processing import hub_sync as H
         point_to = H.point_to
-        def stop(dataset, n, replaced=()):
-            point_to(dataset, n, replaced)
+        def stop(dataset, n):
+            point_to(dataset, n)
             if n > 1:
                 time.sleep(3600)
         H.point_to = stop
@@ -493,7 +724,8 @@ def _second_generation(hub):  # noqa: F811
     ds = _local(hub)
     digest = S.meta_digest(P.live_dir(ds))
     build_dataset(P.generation_dir(ds, 2), lengths=(20, 21))
-    HS.point_to(ds, 2, [1])
+    HS.point_to(ds, 2)
+    P.mark_path(ds, 1).touch()
     return ds, digest
 
 
@@ -507,6 +739,35 @@ def test_a_stage_never_acts_on_yesterdays_folder(service, hub, tmp_path):  # noq
     service._delete_job(job_id, ds, old, service._key(ds))
     assert next(j for j in service.state_payload()['jobs'] if j['job_id'] == job_id)['code'] == 'stale'
     assert P.read_layout(ds).live == 2 and len(S.local_files(P.live_dir(ds))) > 0
+
+
+UPLOAD_WITH_A_HELD_RECORD = '''
+import json, sitecustomize, sys
+from huggingface_hub import HfApi
+from ntfs_like import NtfsLike
+from physical_ai_server.data_processing import dataset_sync as S, hub_sync as H
+create = HfApi.create_commit
+def commit(self, *a, **k):
+    out = create(self, *a, **k)
+    NtfsLike(shut=[S.record_path(sys.argv[1])]).__enter__()             # a scanner opens it right then, for good
+    return out
+HfApi.create_commit = commit
+print(json.dumps(H.upload(sys.argv[1], sys.argv[2], private=False)["commit"]))
+'''
+
+
+def test_an_upload_that_landed_is_never_called_failed_for_a_held_record(service, hub):  # noqa: F811
+    """The data is on Hugging Face. The record is written by the next decision, which knows the commit by its title."""
+    pytest.importorskip('lerobot')
+    ds = _local(hub)
+    build_real_dataset(P.live_dir(ds), sessions=((12, 13),))
+    S.record_path(ds).unlink()
+    S.write_record(ds, {'v': 1, 'repo_id': f'{NS_NAME}/omx_f_a'})
+    code = D.with_path(UPLOAD_WITH_A_HELD_RECORD, hub.env.fakehub, D.PKG_PARENT, Path(__file__).parent)
+    out = subprocess.run([sys.executable, '-X', 'utf8', '-I', '-c', code, str(ds), f'{NS_NAME}/omx_f_a'],
+                         env=D.child_env(hub), capture_output=True, text=True, encoding='utf-8', timeout=120)
+    assert out.returncode == 0 and len(json.loads(out.stdout.splitlines()[-1])) == 40, out.stderr[-1500:]
+    assert 'hub_sha' not in S.read_record(ds)
 
 
 UPLOAD = '''
@@ -523,7 +784,8 @@ def test_an_upload_sends_todays_folder_under_the_datasets_own_name(service, hub)
     ds = _local(hub)
     new = P.generation_dir(ds, 2)
     build_real_dataset(new, sessions=((12, 13),))
-    HS.point_to(ds, 2, [1])
+    HS.point_to(ds, 2)
+    P.mark_path(ds, 1).touch()
     S.record_path(ds).unlink()
     out = subprocess.run([sys.executable, '-X', 'utf8', '-I', '-c', D.with_path(UPLOAD, hub.env.fakehub, D.PKG_PARENT),
                           str(ds), f'{NS_NAME}/omx_f_a'], env=D.child_env(hub), capture_output=True, text=True,

@@ -276,6 +276,20 @@ def _recorder_locked(method):
     return wrapper
 
 
+def _given_time(seconds_of):
+    """The decorated step may wait for files another program holds (Windows), all waits
+    together at most ``seconds_of`` of platform_compat's constants. Only what runs before
+    a session's first frame, or in another process, has it."""
+    def wrap(method):
+        @functools.wraps(method)
+        def wrapper(*args, **kwargs):
+            platform = dataset_paths.platform_compat
+            with platform.patience(getattr(platform, seconds_of)):
+                return method(*args, **kwargs)
+        return wrapper
+    return wrap
+
+
 class DataManager:
     RECORDING = False
     RECORD_COMPLETED = True
@@ -540,6 +554,8 @@ class DataManager:
         # stamp, so a reset timer does not count the cancel. (After a collision
         # the monitor has already done it, before releasing the arm.)
         self.cancel_pending_discard()
+        if getattr(self, '_checkpoint_pending', False) or self._save_waits_for_a_file():
+            return self.RECORDING               # another program holds a file: the next tick tries again
 
         if self._start_time_s == 0:
             self._start_time_s = time.perf_counter()
@@ -966,7 +982,9 @@ class DataManager:
         next record step for a count the collision trip made (Q7,
         _run_pending_checkpoint). Never for the last episode (the finish
         finalizes it) and never sets _dataset_finalized (the session goes on).
-        A failure ends the session like „Beenden“ with CHECKPOINT_FAILED_DE: a
+        A file another program holds is tried again by the next step
+        (_held_for_now). A failure ends the session like „Beenden“ with
+        CHECKPOINT_FAILED_DE: a
         failed reopen with the finalized episodes kept and uploaded; a failed
         finalize through the finish branch's own finalize, whose second failure
         is FINALIZE_FAILED_DE with the upload blocked."""
@@ -978,7 +996,9 @@ class DataManager:
         episode = self._record_episode_count
         started = time.perf_counter()
         try:
-            ds.finalize()
+            if getattr(self, '_checkpoint_closed', None) is not ds:
+                ds.finalize()
+                self._checkpoint_closed = ds
         except Exception as e:  # noqa: BLE001 — the finish branch retries the finalize
             print(f'[FEHLER] checkpoint after episode {episode}: finalize failed ({e!r}); '
                   f'the session ends', file=sys.stderr, flush=True)
@@ -988,14 +1008,50 @@ class DataManager:
             reopened = reopen()
             self._prepare_dataset(reopened)
         except Exception as e:  # noqa: BLE001 — the saved episodes are finalized: end with them
+            if self._held_for_now(e):
+                self._checkpoint_pending = True
+                return False
             print(f'[FEHLER] checkpoint after episode {episode}: reopen failed ({e!r}); '
                   f'the session ends', file=sys.stderr, flush=True)
             self._end_after_failed_checkpoint(record_texts_de.checkpoint_failed_de(episode))
             return False
         self._lerobot_dataset = reopened
+        self._held_since = self._checkpoint_closed = None
         print(f'checkpoint after episode {episode}: '
               f'{1000.0 * (time.perf_counter() - started):.0f} ms', flush=True)
         return True
+
+    def _held_for_now(self, error) -> bool:
+        """Another program holds a file of the dataset (Windows, a virus scanner): the next
+        record step tries again, for as long as a scan may take. No step ever waits: the
+        lock, and in a collision's resync the group of /task/command, stay free."""
+        platform = dataset_paths.platform_compat
+        if not platform.is_busy(error):
+            return False
+        now = time.perf_counter()
+        if getattr(self, '_held_since', None) is None:
+            self._held_since = now
+            print(f'a file of the dataset is held, trying again: {error}', file=sys.stderr, flush=True)
+        if now - self._held_since < platform.SCAN_WAIT_S:
+            return True
+        self._held_since = None
+        return False
+
+    def _save_waits_for_a_file(self) -> bool:
+        """LeRobot rewrites these three in the middle of a save: refused there, the take
+        would be half in the dataset. So a save begins once they are free."""
+        if (not dataset_paths.generations_on() or self._status not in ('save', 'finish', 'stop')
+                or getattr(self, '_on_saving', False) or getattr(self, '_finish_drops_run', False)
+                or not self._buffer_has_frames()):
+            return False
+        meta = Path(getattr(self._lerobot_dataset, 'root', self._save_path)) / 'meta'
+        try:
+            for name in ('info.json', 'stats.json', 'tasks.parquet'):
+                dataset_paths.platform_compat.free_to_write(meta / name)
+        except OSError as e:
+            return self._held_for_now(e)
+        self._held_since = None
+        return False
 
     def _end_after_failed_checkpoint(self, warning) -> None:
         self._last_warning_message = warning
@@ -1913,9 +1969,9 @@ class DataManager:
                 return self._resume_against_hub(repo_id, dataset)
             print(f'Dataset {repo_id} is incomplete (missing {missing}), re-creating dataset.')
             if dataset_paths.generations_on():
-                self._with_stage_lock('delete_dataset', dataset)     # this content only
-            else:
-                shutil.rmtree(root)
+                self._with_stage_lock('drop_content', dataset)
+                return self._check_dataset_exists(repo_id, dataset)  # a copy beside it is the dataset now
+            shutil.rmtree(root)
 
         # 3. No local copy: D7, a LOGGED-IN existence check. A failure to ask is
         # never „absent“ (round 6, F4): no token / a token the hub refuses at
@@ -1968,12 +2024,11 @@ class DataManager:
 
     @staticmethod
     def _with_stage_lock(stage, dataset):
-        """One of hub_sync's stages, under the dataset's lock and one bound for all its waits."""
-        hub_sync, platform = _sibling('hub_sync'), dataset_paths.platform_compat
+        """One of hub_sync's stages, under the dataset's lock."""
+        hub_sync = _sibling('hub_sync')
         lock = hub_sync.stage_lock(dataset)
         try:
-            with platform.patience(platform.ACTION_WAIT_S):
-                getattr(hub_sync, stage)(dataset)
+            getattr(hub_sync, stage)(dataset)
         finally:
             hub_sync.release_lock(lock)
 
@@ -1994,7 +2049,7 @@ class DataManager:
                       file=sys.stderr, flush=True)
                 self._last_warning_message = record_texts_de.dataset_interrupted_de(name)
                 raise HubCheckRefused(repo_id)
-            marker.unlink(missing_ok=True)
+            dataset_paths.platform_compat.unlink_with_retry(marker)
             print(f'Dataset {repo_id}: an interrupted session left it intact, its crash marker '
                   f'is removed', flush=True)
         removed = dataset_sync.remove_encoder_strays(dataset_paths.live_dir(root))
@@ -2005,14 +2060,14 @@ class DataManager:
     def _dataset_intact(root) -> bool:
         """The Daten integrity gate (v3_surgery.integrity: LeRobot loads the
         dataset, its totals equal its episode table, every data file reads,
-        every video holds its episodes' frames). Raises only for a file another
-        program holds (Windows)."""
+        every video holds its episodes' frames). Raises only for a file that is
+        there and cannot be read (Windows)."""
         try:
             _sibling('v3_surgery').integrity(root)
             return True
         except Exception as e:  # noqa: BLE001 — anything that does not prove intact is broken
-            if dataset_paths.platform_compat.is_busy(e):
-                raise                           # a file another program holds proves nothing
+            if dataset_paths.platform_compat.unreadable(e):
+                raise                           # that proves nothing
             print(f'Integrity check of {root}: {e!r}', file=sys.stderr, flush=True)
             return False
 
@@ -2108,9 +2163,12 @@ class DataManager:
         RepositoryNotFoundError of any status is „absent“); the record; for a
         record-less dataset the recursive listing and the content decision.
         Returns {'kind': 'decided'|'no_token'|'token_refused'|'auth_refused'|
-        'unreachable', 'state', 'view', 'record', 'repair', 'error'}."""
+        'unreachable', 'state', 'view', 'record', 'repair', 'error'}. Raises for a
+        file of the local copy another program holds (Windows): that is no answer
+        of the hub's."""
         result = {}
 
+        @_given_time('REPLACE_RETRY_S')
         def _ask():
             try:
                 hub_sync = _sibling('hub_sync')
@@ -2146,6 +2204,8 @@ class DataManager:
         error = result.get('error')
         if result.get('stage') == 'done':
             return dict(result, kind='decided')
+        if isinstance(error, OSError) and dataset_paths.platform_compat.is_busy(error):
+            raise error
         kind = hf_errors.classify_hf_error(error)
         if result.get('stage') == 'whoami':
             if self._is_no_token(error):
@@ -2250,6 +2310,7 @@ class DataManager:
             return 'unreachable', error
         return ('auth_refused' if kind == 'auth' else 'unreachable'), error
 
+    @_given_time('ACTION_WAIT_S')
     def check_lerobot_dataset(self, images, joint_list):
         """Open or create the session's dataset on the first tick.
 
@@ -2277,11 +2338,14 @@ class DataManager:
                     or self._save_repo_name
                 # Of the copy D14 settled on: a sync download makes a new one.
                 folder = dataset_paths.live_dir(self._save_path)
+                # Waits for a file another program holds (Windows); on POSIX a plain call.
+                patiently = dataset_paths.platform_compat.retry_busy
                 if exists:
                     # D58: a dataset recorded with another scene camera is never
                     # continued. Judged on the copy D14 settled on, BEFORE LeRobot
                     # opens anything (D4 below is LeRobot's own check).
-                    then = scene_provenance.dataset_profile(folder)
+                    then = patiently(scene_provenance.dataset_profile, folder,
+                                     dataset_paths.platform_compat.unreadable)
                     if scene_provenance.resume_refused(then, live['profile']):
                         print(f'Resume refused for {self._save_repo_name}: scene camera '
                               f'{then} -> {live["profile"]}', file=sys.stderr, flush=True)
@@ -2294,7 +2358,8 @@ class DataManager:
                     # 2.41.6 (D3/D9): a dataset recorded under the other record
                     # rule is never continued (no stamp = phase). After D14 and
                     # D58, BEFORE LeRobot opens anything and before D4.
-                    rule_then = record_rule.dataset_rule(folder)
+                    rule_then = patiently(record_rule.dataset_rule, folder,
+                                          dataset_paths.platform_compat.unreadable)
                     if record_rule.resume_refused(rule_then, rule_now):
                         print(f'Resume refused for {self._save_repo_name}: record rule '
                               f'{rule_then} -> {rule_now}', file=sys.stderr, flush=True)
@@ -2307,13 +2372,11 @@ class DataManager:
                     try:
                         # The dataset's own encoder settings (C5-00), after the
                         # record rule and BEFORE LeRobot opens anything.
-                        encoder = record_profiles.dataset_encoder(folder)
+                        encoder = patiently(record_profiles.dataset_encoder, folder)
                         # Read only, but whole: resume() below reads the metadata
                         # alone and would append to a dataset whose data is broken.
-                        dataset = LeRobotDatasetWrapper(
-                            self._save_repo_name,
-                            folder
-                        )
+                        dataset = patiently(
+                            LeRobotDatasetWrapper, self._save_repo_name, folder)
                     except record_profiles.ResumeCodecRefused as e:
                         print(f'Resume refused for {self._save_repo_name}: video format: {e}',
                               file=sys.stderr, flush=True)
@@ -2332,8 +2395,8 @@ class DataManager:
                     if not self._resume_is_compatible(dataset, images, joint_list):
                         return False
                     try:
-                        dataset = LeRobotDatasetWrapper.resume(
-                            self._save_repo_name, root=folder, **encoder)
+                        dataset = patiently(functools.partial(
+                            LeRobotDatasetWrapper.resume, self._save_repo_name, root=folder, **encoder))
                     except Exception:
                         self._last_warning_message = record_texts_de.dataset_unreadable_de(name)
                         raise
@@ -2347,8 +2410,8 @@ class DataManager:
                     # next Start re-creates it (_check_dataset_exists).
                     if live['profile'] == 'tower_v1':
                         try:
-                            dataset_paths.platform_compat.retry_busy(
-                                scene_provenance.write_stamp, folder, live['profile_id'], live['platform'])
+                            patiently(scene_provenance.write_stamp, folder,
+                                      live['profile_id'], live['platform'])
                         except Exception:
                             self._last_warning_message = record_texts_de.scene_stamp_failed_de(name)
                             raise
@@ -2361,7 +2424,7 @@ class DataManager:
                     # write ends the Start like D58's.
                     if rule_now == 'grid':
                         try:
-                            dataset_paths.platform_compat.retry_busy(record_rule.write_stamp, folder, 'grid')
+                            patiently(record_rule.write_stamp, folder, 'grid')
                         except Exception:
                             self._last_warning_message = record_texts_de.record_rule_stamp_failed_de(name)
                             raise
@@ -2807,8 +2870,8 @@ class DataManager:
         info_path = Path(local_dir) / 'meta' / 'info.json'
         dataset_info = None
         if info_path.exists():
-            with open(info_path, 'r', encoding='utf-8') as f:
-                dataset_info = json.load(f)
+            dataset_info = json.loads(dataset_paths.platform_compat.retry_busy(
+                info_path.read_text, 'utf-8'))
         tags = ['robotis']
         robot_type = (dataset_info or {}).get('robot_type') or ''
         if robot_type:
@@ -2987,6 +3050,7 @@ class DataManager:
         return DataManager._upload_model(repo_id, repo_type, local_dir, private)
 
     @staticmethod
+    @_given_time('ACTION_WAIT_S')
     def _upload_dataset_guarded(repo_id, local_dir, private, expected_hub_sha):
         hub_sync = _sibling('hub_sync')
         root = Path(local_dir)
@@ -3012,7 +3076,10 @@ class DataManager:
             print(f'Error uploading {repo_id}: {e}')
             import traceback
             print(f'Detailed error traceback:\n{traceback.format_exc()}')
-            DataManager._last_hf_failure_reason_de = DataManager._classify_hf_failure_de(e)
+            DataManager._last_hf_failure_reason_de = (
+                _daten_texts().DATASET_FILE_BUSY_DE
+                if isinstance(e, OSError) and dataset_paths.platform_compat.is_busy(e)
+                else DataManager._classify_hf_failure_de(e))
             kind = hf_errors.classify_hf_error(e)
             DataManager._last_upload_extras['code'] = (
                 'auth' if kind == 'auth' else 'unreachable' if kind else 'internal')
@@ -3037,7 +3104,10 @@ class DataManager:
             info = json.loads((dataset_paths.live_dir(root) / 'meta' / 'info.json').read_text(encoding='utf-8'))
         except Exception:  # noqa: BLE001
             info = {}
-        record = dataset_sync.own_record(root, repo_id)
+        try:
+            record = dataset_sync.own_record(root, repo_id)
+        except OSError:                         # held (Windows): the upload is there all the same
+            record = {}
         return {'fps': info.get('fps'), 'total_episodes': info.get('total_episodes'),
                 'total_frames': info.get('total_frames'), 'robot_type': info.get('robot_type'),
                 'display_name': record.get('display_name'), 'private': bool(private)}

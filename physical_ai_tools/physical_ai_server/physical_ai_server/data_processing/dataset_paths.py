@@ -354,9 +354,9 @@ def safe_child(
 #
 #   gen-<n>/             a generation: ``meta/``, ``data/``, ``videos/``
 #   gen-<n>.incomplete   its mark: the content is not whole, it is being built or removed
-#   current              the pointer: the generation that is the dataset, and the ones it
-#                        replaced
-#   gen-<n>.deleted      the pointer of a dataset that was deleted: what it names is gone
+#   current              the pointer: the generation that is the dataset
+#   gen-<n>.deleted      the tombstone, the pointer of a dataset that was deleted: gen-<n>
+#                        is gone
 #
 # An edit or a download builds the next generation in place, and replacing ``current``
 # makes it the dataset. ``meta/``, ``data/`` and ``videos/`` directly in the folder are
@@ -404,15 +404,53 @@ def tombstone_path(dataset, n) -> Path:
 
 
 def _read_pointer(path):
-    """``(generation, [replaced ones])``; ``(None, [])`` for a missing or damaged file."""
+    """The generation it names, None for a missing or damaged file."""
     try:
         j = json.loads(platform_compat.read_small(path) or '')
-        numbers = [j['generation'], *j['replaced']]
+        n = j['generation']
     except (ValueError, TypeError, KeyError):
-        return None, []
-    if any(type(n) is not int or n < 0 for n in numbers):
-        return None, []
-    return numbers[0], numbers[1:]
+        return None
+    return n if type(n) is int and n >= 0 else None
+
+
+class _Names(NamedTuple):
+    """What the names in a dataset's folder say; no file is opened for it."""
+
+    folders: set                # every generation there is a folder of
+    marked: set
+    deleted: set                # the tombstones
+    pointer: bool               # there is one
+    highest: int                # the highest number anything there has
+    litter: list                # names of pointers never finished
+    empty: bool                 # nothing but the pointer and litter is in it, or it is not there
+
+
+def _look(dataset) -> _Names:
+    folders, marked, deleted, pointer, numbers, litter, empty = set(), set(), set(), False, {0}, [], True
+    try:
+        with os.scandir(dataset) as entries:
+            for e in entries:
+                if _UNWRITTEN.fullmatch(e.name):
+                    litter.append(e.name)
+                    continue
+                if e.name == pointer_path('').name:
+                    pointer = True
+                    continue
+                empty = False
+                beside = _BESIDE.fullmatch(e.name)
+                if beside:
+                    n = int(beside.group(1))
+                    (marked if beside.group(2) == 'incomplete' else deleted).add(n)
+                    numbers.add(n)
+                    continue
+                n = 0 if e.name in PLAIN_FOLDERS else number_of(e.name)
+                if n is not None:
+                    numbers.add(n)
+                    if e.is_dir(follow_symlinks=False) and not e.is_junction():
+                        folders.add(n)
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    return _Names(folders, marked, deleted, pointer, max(numbers), litter, empty)
 
 
 class Layout(NamedTuple):
@@ -422,51 +460,27 @@ class Layout(NamedTuple):
     pointed: bool               # the pointer names it
     folders: frozenset          # every generation there is a folder of
     rubbish: frozenset          # those of them that are to be removed
-    replaced: tuple             # what the pointer says it took the place of
     marked: frozenset
-    deleted: dict               # {tombstone: [what it names]}
-    taken: int                  # the highest number anything there has
+    deleted: frozenset          # what a tombstone names
+    taken: int                  # the highest number anything there has or names
     litter: tuple               # names of pointers never finished
-    empty: bool                 # nothing else is in the folder, or it is not there
+    empty: bool                 # nothing but the pointer is in the folder, or it is not there
 
 
 def read_layout(dataset) -> Layout:
-    """Raises OSError when a file of it, or the folder, cannot be read."""
+    """Raises OSError when the pointer, or the folder, cannot be read."""
     dataset = Path(dataset)
-    now, replaced = _read_pointer(pointer_path(dataset))
-    folders, marked, deleted, numbers, litter, empty = set(), set(), {}, {0}, [], True
-    try:
-        with os.scandir(dataset) as entries:
-            for e in entries:
-                if _UNWRITTEN.fullmatch(e.name):
-                    litter.append(e.name)
-                    continue
-                empty = False
-                beside = _BESIDE.fullmatch(e.name)
-                if beside:
-                    n = int(beside.group(1))
-                    if beside.group(2) == 'incomplete':
-                        marked.add(n)
-                    else:
-                        deleted[n] = [n, *_read_pointer(e.path)[1]]
-                    continue
-                n = 0 if e.name in PLAIN_FOLDERS else number_of(e.name)
-                if n is not None:
-                    numbers.add(n)
-                    if e.is_dir(follow_symlinks=False) and not e.is_junction():
-                        folders.add(n)
-    except (FileNotFoundError, NotADirectoryError):
-        pass
-    gone = marked.union(*deleted.values())
-    whole = folders - gone
+    now = _read_pointer(pointer_path(dataset))
+    there = _look(dataset)
+    gone = there.marked | there.deleted
+    whole = there.folders - gone
     pointed = now in whole
     live = now if pointed else max(whole, key=lambda n: (_written_at(dataset, n), n), default=None)
-    if live is None and now in folders and now not in set().union(*deleted.values()):
+    if live is None and now in there.folders - there.deleted:
         live = now                      # marked, and still all there is: no swap leaves that, so it is not ours to judge
-    if pointed:
-        gone.update(replaced)
-    return Layout(live, pointed, frozenset(folders), frozenset(folders & gone - {live}),
-                  tuple(replaced if pointed else ()), frozenset(marked), deleted, max(numbers | gone), tuple(litter), empty)
+    return Layout(live, pointed, frozenset(there.folders), frozenset(there.folders & gone - {live}),
+                  frozenset(there.marked), frozenset(there.deleted), max(there.highest, now or 0),
+                  tuple(there.litter), there.empty)
 
 
 def _written_at(dataset, n):
@@ -496,15 +510,17 @@ def live_dir(dataset) -> Path:
 
 def is_listed(folder) -> bool:
     """A dataset's or an account's folder is shown by a list, but for one that is empty or
-    only holds what a delete or a first download left. One that cannot be read now is
-    shown."""
+    only holds what a delete or a first download left. The names alone say so: a list
+    opens no file and waits for nobody, since the node answers one between two commands
+    to a moving arm. A folder that cannot be listed now is shown."""
     if not generations_on():
         return True
     try:
-        layout = read_layout(folder)
+        there = _look(folder)
     except OSError:
         return True
-    return layout.live is not None or not (layout.marked or layout.deleted or layout.empty)
+    whole = there.folders - there.marked - there.deleted
+    return bool(whole or there.pointer and there.folders or not (there.marked or there.deleted or there.empty))
 
 
 def walk(root):

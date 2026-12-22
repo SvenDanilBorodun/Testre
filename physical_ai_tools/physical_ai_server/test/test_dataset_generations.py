@@ -22,6 +22,7 @@ from __future__ import annotations
 import ast
 from concurrent.futures import ThreadPoolExecutor
 import errno
+import io
 import json
 import os
 from pathlib import Path
@@ -55,6 +56,8 @@ def generations(monkeypatch):
     monkeypatch.setattr(PC, 'DATASET_GENERATIONS', True)
     monkeypatch.setattr(PC, 'REPLACE_RETRY_S', 0.2)
     monkeypatch.setattr(PC, 'SCAN_WAIT_S', 0.2)
+    with PC.patience(3600.0):                                           # every process that changes a dataset has it
+        yield
 
 
 @pytest.fixture()
@@ -111,7 +114,7 @@ def settled(dataset, want):
     if want is None:
         return beside(dataset) == []
     n = P.read_layout(dataset).live
-    return (content(dataset) == want and pointer_of(dataset) == {'generation': n, 'replaced': []}
+    return (content(dataset) == want and pointer_of(dataset) == {'generation': n}
             and inside(dataset) == ['current', f'gen-{n}'] and S.read_record(dataset)['display_name'] == want
             and beside(dataset) == [dataset.name, f'{dataset.name}.sync.json'])
 
@@ -179,9 +182,8 @@ def test_a_list_shows_every_dataset_and_every_account_and_no_leftover(ns):
 
 
 @pytest.mark.parametrize('damage', [
-    None, '', ' \n', '\x00' * 30, '2', '{}', '[2]', '{"generation": 2}', '{"generation": 7, "replaced": []}',
-    '{"generation": -2, "replaced": []}', '{"generation": true, "replaced": []}', '{"generation": 2, "replaced": 3}',
-    '{"generation": 2, "replaced": ["1"]}', '{"generation": 3, "replaced": []}', '{"gener'])
+    None, '', ' \n', '\x00' * 30, '2', '{}', '[2]', '{"generation": "2"}', '{"generation": 7}',
+    '{"generation": -2}', '{"generation": true}', '{"generation": 2.0}', '{"generation": 3}', '{"gener'])
 def test_a_damaged_pointer_hides_no_recording(ns, damage):
     """Missing, empty, cut short, or a number whose folder is not there or not whole: the newest whole generation."""
     fill(ns / 'ds' / 'gen-1', 'older')
@@ -193,7 +195,7 @@ def test_a_damaged_pointer_hides_no_recording(ns, damage):
         P.pointer_path(dataset).write_text(damage, encoding='utf-8')
     assert P.live_dir(dataset) == dataset / 'gen-2' and content(dataset) == 'old'
     H.recover(dataset)
-    assert pointer_of(dataset) == {'generation': 2, 'replaced': []} and content(dataset) == 'old'
+    assert pointer_of(dataset) == {'generation': 2} and content(dataset) == 'old'
     assert inside(dataset) == ['current', 'gen-1', 'gen-2'], 'what no swap recorded as replaced is not removed'
 
 
@@ -243,7 +245,7 @@ def test_a_number_is_used_again_only_when_nothing_of_it_is_left(ns):
     dataset = make(ns, n=2)
     P.mark_path(dataset, 4).touch()
     assert H.build_dir(dataset, '') == dataset / 'gen-5'
-    P.tombstone_path(dataset, 6).write_text('{"generation": 6, "replaced": [8]}', encoding='utf-8')
+    P.tombstone_path(dataset, 8).touch()
     assert H.build_dir(dataset, '') == dataset / 'gen-9'
     fresh = ns / 'fresh'
     fresh.mkdir()
@@ -253,29 +255,132 @@ def test_a_number_is_used_again_only_when_nothing_of_it_is_left(ns):
     assert content(fresh) == 'recorded' and inside(fresh) == ['current', 'gen-2']
 
 
+def test_the_number_the_pointer_names_is_taken_even_when_its_folder_is_gone(ns):
+    """Somebody removed the folder in Explorer. The next build got its number, died, and the pointer, which another
+    program held, named the half-built content as the dataset."""
+    dataset = ns / 'ds'
+    dataset.mkdir()
+    H.point_to(dataset, 2)
+    assert P.live_dir(dataset).name == H.build_dir(dataset, '').name == 'gen-3'
+
+
+def test_a_replaced_content_keeps_its_name_whatever_happens_to_the_pointer(tmp_path):
+    """An edit ended between its pointer and its clean-up, and then the pointer was lost: nobody knew any more that
+    the old content had been replaced. It stayed for good, and deleting the dataset brought it back into the list."""
+    ends = 0
+    for step, ns in every_crash(tmp_path, 'swap', lambda ns: make(ns)):
+        dataset = ns / 'ds'
+        if P.read_layout(dataset).live == 2:
+            ends += 1
+            P.pointer_path(dataset).unlink()
+            H.recover(dataset)
+            assert settled(dataset, 'new'), step
+            H.delete_dataset(dataset)
+            assert content(dataset) is None and S.listed_names(ns) == [], step
+    assert ends > 5
+
+
+def test_a_replaced_content_nobody_could_mark_stays_known(ns, monkeypatch):
+    """A full disk, and every file of it held: no mark can be made, and nothing of it can go. Only the swap's note
+    says that it was replaced, so the note stays until that is said elsewhere."""
+    dataset = make(ns)
+    new = swap_steps.build(dataset, 'new')
+    touch = Path.touch
+
+    def full(path, *a, **k):
+        if path == P.mark_path(dataset, 1):
+            raise OSError(errno.ENOSPC, 'No space left on device', str(path))
+        return touch(path, *a, **k)
+    monkeypatch.setattr(Path, 'touch', full)
+    with NtfsLike([dataset / 'gen-1' / f for f in FILES]):
+        H.swap_in(new, dataset, swap_steps.record(dataset, 'new'), '', '')
+        assert content(dataset) == 'new' and S.read_record(dataset)['display_name'] == 'new'
+        assert S.pending_record(dataset)['replaced'][0] == 1
+    monkeypatch.setattr(Path, 'touch', touch)
+    P.pointer_path(dataset).unlink()
+    H.recover(dataset)
+    assert settled(dataset, 'new')
+
+
+def test_a_build_in_the_place_of_a_deleted_dataset_brings_nothing_back(ns):
+    """Its files were still held. The pointer the build wrote named them, and the list showed the dataset again."""
+    dataset = make(ns, pointer=False, n=0)
+    with NtfsLike([dataset / f for f in FILES]):
+        H.delete_dataset(dataset)
+        assert S.listed_names(ns) == [] and P.read_layout(dataset).folders == {0}
+        new = swap_steps.build(dataset, 'half')
+        assert S.listed_names(ns) == [] and content(dataset) is None
+        H.swap_in(new, dataset, swap_steps.record(dataset, 'half'), '', '')
+        assert S.listed_names(ns) == ['ds'] and content(dataset) == 'half'
+
+
+def test_a_whole_copy_beside_an_incomplete_content_is_the_dataset(ns):
+    dataset = make(ns)
+    fill(P.generation_dir(dataset, 5), 'from the other PC')
+    H.drop_content(dataset)
+    assert content(dataset) == 'from the other PC'
+    assert (inside(dataset), beside(dataset)) == (['current', 'gen-5'], ['ds'])
+
+
 def test_a_link_is_no_generation(ns, tmp_path):
     outside = tmp_path / 'outside'
     fill(outside, 'foreign')
     (ns / 'ds').mkdir()
     (ns / 'ds' / 'gen-1').symlink_to(outside, target_is_directory=True)
-    P.pointer_path(ns / 'ds').write_text('{"generation": 1, "replaced": []}', encoding='utf-8')
+    P.pointer_path(ns / 'ds').write_text('{"generation": 1}', encoding='utf-8')
     assert not P.live_dir(ns / 'ds').exists()
+
+
+def test_a_list_asks_the_names_and_never_a_file(ns, monkeypatch):
+    """/training/get_dataset_list waited 5 s for every pointer it could not read, in the group of /task/command: a
+    moving arm got its stop that much later."""
+    for name in 'abc':
+        make(ns, name)
+    make(ns, 'gone')
+    with NtfsLike([ns / 'gone' / 'gen-1' / FILES[2]]):
+        H.delete_dataset(ns / 'gone')
+    opened, real = [], io.open
+    monkeypatch.setattr(io, 'open', lambda p, *a, **k: opened.append(p) or real(p, *a, **k))
+    monkeypatch.setattr(PC, 'time', types.SimpleNamespace(
+        monotonic=PC.time.monotonic, sleep=lambda s: pytest.fail('a list waited')))
+    with NtfsLike(shut=[P.pointer_path(ns / n) for n in 'abc'] + [P.tombstone_path(ns / 'gone', 1)]) as disk:
+        with PC.patience(60.0):
+            assert sorted(S.listed_names(ns)) == ['a', 'b', 'c']
+    assert disk.refused == opened == [] and inside(ns / 'gone') == ['gen-1', 'gen-1.deleted', 'gen-1.incomplete']
+
+
+@pytest.mark.parametrize('state,listed', [
+    ({'gen-1': 0}, True), ({'gen-2': 0, 'current': 2}, True), ({'data': 0, 'meta': 0}, True), ({}, False),
+    ({'gen-1': 0, 'gen-1.incomplete': 0}, False), ({'gen-1': 0, 'gen-1.deleted': 0}, False),
+    ({'gen-1': 0, 'gen-1.incomplete': 0, 'current': 1}, True), ({'gen-1.deleted': 0}, False), ({'current': 1}, False),
+    ({'gen-1': 0, 'gen-1.deleted': 0, 'gen-2': 0}, True), ({'notes.txt': 0}, True)], ids=lambda v: str(v)[:60])
+def test_what_a_list_shows_follows_from_the_names(ns, state, listed):
+    """The same answer as the pointer's own, for every folder a delete, a first download or a crash leaves."""
+    dataset = ns / 'ds'
+    dataset.mkdir()
+    for name, number in state.items():
+        if '.' in name:
+            (dataset / name).touch()
+        elif name == 'current':
+            H.point_to(dataset, number)
+        else:
+            fill(dataset / name if name.startswith('gen') else dataset, name)
+    assert P.is_listed(dataset) is listed
+    assert listed is (P.read_layout(dataset).live is not None or 'notes.txt' in state)
 
 
 # ── unreadable is not missing ─────────────────────────────────────────────────
 
-@pytest.mark.parametrize('what', ['the pointer', 'the note', 'a tombstone'])
+@pytest.mark.parametrize('what', ['the pointer', 'the note'])
 def test_a_file_that_cannot_be_read_stops_the_stage_and_nothing_is_removed(ns, what):
     """20 episodes recorded after an edit were gone at the next start: the pointer could not be read, so the folder
     it named counted as rest."""
     dataset = make(ns, n=3, content='edited, then 20 more recorded')
-    H.point_to(dataset, 3, [2])
     fill(dataset / 'gen-2', 'before the edit')
+    P.mark_path(dataset, 2).touch()
     P.mark_path(dataset, 3).touch()                                     # and were it marked too
     S.write_json_atomic(S.record_next_path(dataset), {'record': None, 'generation': 9, 'marker': None})
-    P.tombstone_path(dataset, 1).write_text('{}', encoding='utf-8')
-    shut = {'the pointer': P.pointer_path(dataset), 'the note': S.record_next_path(dataset),
-            'a tombstone': P.tombstone_path(dataset, 1)}[what]
+    shut = {'the pointer': P.pointer_path(dataset), 'the note': S.record_next_path(dataset)}[what]
     P.mark_path(dataset, 3).unlink()
     before = inside(dataset), beside(dataset)
     with NtfsLike(shut=[shut]):
@@ -488,8 +593,8 @@ def test_a_delete_that_dies_anywhere_leaves_the_dataset_whole_or_gone(tmp_path, 
     def prepare(ns):
         make(ns, n=2, pointer=pointer)
         if pointer:
-            H.point_to(ns / 'ds', 2, [1])
             fill(ns / 'ds' / 'gen-1', 'older')                          # what another program still held
+            P.mark_path(ns / 'ds', 1).touch()
     ends = set()
     for step, ns in every_crash(tmp_path, 'delete', prepare, held):
         dataset = ns / 'ds'
@@ -509,8 +614,9 @@ def test_a_recovery_that_dies_anywhere_is_finished_by_the_next_one(tmp_path):
         dataset = make(ns)
         fill(dataset / 'gen-2', 'new')
         S.write_json_atomic(S.record_next_path(dataset), {
-            'record': swap_steps.record(dataset, 'new'), 'generation': 2, 'marker': None})
-        H.point_to(dataset, 2, [1])
+            'record': swap_steps.record(dataset, 'new'), 'generation': 2, 'marker': None,
+            'replaced': [1, H._folder_number(dataset, 1)]})
+        H.point_to(dataset, 2)
 
     def journaled(ns):
         ds, part = make(ns), make(ns, 'part', content='part')
@@ -680,7 +786,7 @@ def test_only_a_generation_of_the_dataset_is_ever_pointed_at(ns):
     for build in (ns / 'ds.tmp_edit', ns / 'other' / 'gen-2', dataset):
         with pytest.raises(ValueError):
             H.swap_in(build, dataset, None, '.tmp_edit', '.bak_edit')
-    assert content(dataset) == 'old' and pointer_of(dataset) == {'generation': 1, 'replaced': []}
+    assert content(dataset) == 'old' and pointer_of(dataset) == {'generation': 1}
 
 
 def test_a_content_that_fails_its_check_is_never_pointed_at(ns):
@@ -902,6 +1008,17 @@ def test_a_remembered_state_is_never_written_for_a_generation_that_was_swapped_a
     assert S.read_record(dataset) is None
 
 
+def test_a_lock_that_cannot_be_released_is_closed_all_the_same(ns, monkeypatch):
+    """Its descriptor stayed open, and with it the lock, for as long as the process lived."""
+    closed, close = [], os.close
+    fd = H.stage_lock(ns / 'ds')
+    monkeypatch.setattr(H, 'fcntl', None)
+    monkeypatch.setattr(PC, 'unlock_file', lambda fd: (_ for _ in ()).throw(OSError(errno.EIO, 'the drive is gone')))
+    monkeypatch.setattr(os, 'close', lambda n: closed.append(n) or close(n))
+    H.release_lock(fd)
+    assert closed == [fd]
+
+
 # ── a plain dataset, and what a hand put there ────────────────────────────────
 
 @pytest.mark.parametrize('action', ['swap', 'split', 'delete'])
@@ -960,17 +1077,22 @@ def test_a_plain_dataset_does_not_count_its_neighbours(ns):
 
 def test_a_folder_copied_in_by_hand_is_never_removed(ns):
     """From another PC, above and below the dataset's own number, and a plain copy: hidden, but kept. A swap removes
-    only what it noted as replaced, and a number it noted once is not noted for good."""
+    only the folder it noted as replaced, never another one under its number."""
     dataset = make(ns, n=2)
     fill(dataset / 'gen-1', 'copied in, older')
     fill(dataset / 'gen-7', 'copied in, newer')
     fill(dataset, 'from the USB stick')
     swap(dataset, 'new')
-    assert content(dataset) == 'new' and pointer_of(dataset) == {'generation': 8, 'replaced': []}
+    assert content(dataset) == 'new' and pointer_of(dataset) == {'generation': 8}
     fill(dataset / 'gen-2', 'copied in under the replaced number')
     later(dataset / 'gen-2', 60)
     H.recover(dataset)
     assert inside(dataset) == ['current', 'data', 'gen-1', 'gen-2', 'gen-7', 'gen-8', 'meta', 'videos']
+    with NtfsLike([S.record_path(dataset), P.pointer_path(dataset)]) as program:
+        S.write_json_atomic(S.record_next_path(dataset), {'record': None, 'generation': 8, 'marker': None,
+                                                          'replaced': [2, 4711]})
+        H.settle(dataset)                                               # the swap's note was still there
+    assert 'gen-2' in inside(dataset) and not program.refused
     H.delete_dataset(dataset)
     assert content(dataset) == 'copied in under the replaced number', 'the student sees it before he deletes it'
 
@@ -989,8 +1111,8 @@ def test_a_whole_dataset_copied_back_by_hand_is_the_dataset(ns, tmp_path):
 def test_the_datasets_a_start_has_work_for(ns):
     make(ns, 'fine')
     make(ns, 'recorded', pointer=False)
-    H.point_to(make(ns, 'held', n=2), 2, [1])
-    fill(ns / 'held' / 'gen-1', 'rest')
+    fill(make(ns, 'held', n=2) / 'gen-1', 'rest')
+    P.mark_path(ns / 'held', 1).touch()
     (ns / 'gone').mkdir()
     P.mark_path(ns / 'gone', 1).touch()
     (ns / 'empty').mkdir()

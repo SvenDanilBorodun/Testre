@@ -58,10 +58,31 @@ DATA_ROOT_ENV = 'EDUBOTICS_DATA_ROOT'
 
 # ── files ──────────────────────────────────────────────────────────────────────
 
+def _os_error(error):
+    """The OSError in or behind ``error``: LeRobot reads through libraries that raise
+    their own from it."""
+    for _ in range(10):
+        if error is None or isinstance(error, OSError):
+            return error
+        error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
+    return None
+
+
+def unreadable(error) -> bool:
+    """With generations: a file that is THERE could not be read, for whatever reason (held
+    by another program, no file handle left, its content not on this PC). That says
+    nothing about its content, so nobody may conclude anything from it: not that it is
+    missing, not that it is damaged, not that it says „no“."""
+    error = _os_error(error)
+    return (DATASET_GENERATIONS and error is not None and error.errno is not None
+            and not isinstance(error, (FileNotFoundError, NotADirectoryError)))
+
+
 def is_busy(error) -> bool:
     """Another program holds the file; never true on POSIX. A rename or a removal
     says so with Windows' own code, an ``open`` only as EACCES: CPython opens through
     ``_wopen``, which keeps no Windows code."""
+    error = _os_error(error)
     code = getattr(error, 'winerror', None)
     if code is None:
         return DATASET_GENERATIONS and getattr(error, 'errno', None) == errno.EACCES
@@ -71,37 +92,50 @@ def is_busy(error) -> bool:
 def retry_busy(operation, *args, wait_s=None):
     """``operation(*args)``, tried again while another program holds the file, for at
     most ``wait_s`` (default ``REPLACE_RETRY_S``) and what ``patience`` has left; then
-    its own error. Never call it where a frame is recorded."""
-    wait = REPLACE_RETRY_S if wait_s is None else wait_s
-    left = getattr(_waiting, 'left', None)
+    its own error. Outside ``patience`` it is one try: a thread waits only where it was
+    given the time, so no callback of the node can be held by a dataset's file."""
+    left = getattr(_waiting, 'left', None) or 0.0
+    wait = min(REPLACE_RETRY_S if wait_s is None else wait_s, left)
     began = None
     try:
         while True:
             try:
                 return operation(*args)
-            except OSError as e:
+            except Exception as e:  # noqa: BLE001 — only a held file is tried again
                 now = time.monotonic()
                 began = now if began is None else began
-                if not is_busy(e) or now - began >= (wait if left is None else min(wait, left)) \
-                        or (getattr(e, 'winerror', None) is None and os.path.isdir(e.filename or '')):
+                held = _os_error(e)
+                if not is_busy(held) or now - began >= wait \
+                        or (getattr(held, 'winerror', None) is None and os.path.isdir(held.filename or '')):
                     raise                                         # (a folder can never be opened)
             time.sleep(_RETRY_POLL_S)
     finally:
-        if left is not None and began is not None:
+        if left and began is not None:
             _waiting.left = max(0.0, left - (time.monotonic() - began))
 
 
 @contextlib.contextmanager
 def patience(seconds):
-    """Every wait of this thread inside the block together takes at most ``seconds``:
-    a program that holds many files, or a file the account may never read, stops an
-    action once and not for each of them. An inner block only shortens the outer one."""
+    """Give this thread ``seconds`` to wait for held files, all waits inside the block
+    together: a program that holds many of them, or a file the account may never read,
+    stops an action once and not for each. An inner block only shortens the outer one.
+    Never in a callback of the node's default group: ``/task/command`` is one of them."""
     outer = getattr(_waiting, 'left', None)
     _waiting.left = began = seconds if outer is None else min(outer, seconds)
     try:
         yield
     finally:
         _waiting.left = None if outer is None else outer - (began - _waiting.left)
+
+
+def free_to_write(path):
+    """Raises while another program holds the file; a missing one is free. One try, and
+    nothing is changed."""
+    try:
+        with open(path, 'r+b'):
+            pass
+    except FileNotFoundError:
+        pass
 
 
 def read_small(path):
@@ -111,10 +145,8 @@ def read_small(path):
     missing."""
     try:
         return retry_busy(Path(path).read_text, 'utf-8')
-    except (FileNotFoundError, NotADirectoryError):
-        return None
-    except OSError:
-        if DATASET_GENERATIONS:
+    except OSError as e:
+        if unreadable(e):
             raise
         return None
 
@@ -133,6 +165,20 @@ def unlink_with_retry(path):
         pass
 
 
+def files_below(path) -> list:
+    """Every file below ``path``; none when it is not there. With generations a folder that
+    IS there and cannot be listed raises: ``Path.rglob`` passes over it in silence, and a
+    file nobody saw is one the upload deletes on the hub."""
+    if not DATASET_GENERATIONS:
+        return [p for p in Path(path).rglob('*') if p.is_file()]
+
+    def refused(error):
+        if unreadable(error):
+            raise error
+    return [file for folder, _, names in os.walk(path, onerror=refused)
+            for file in (Path(folder, name) for name in names) if file.is_file()]
+
+
 def remove_tree(path):
     """The folder with everything in it, as far as no other program holds it. On
     Windows by its extended path: the hub client's own files lie deeper than MAX_PATH."""
@@ -143,9 +189,8 @@ def remove_tree(path):
 def fsync_tree(path):
     """The content of every file below ``path`` on the disk. They were written a moment
     ago, so a scanner may be reading them."""
-    for folder, _, names in os.walk(path):
-        for name in names:
-            retry_busy(_fsync_file, os.path.join(folder, name), wait_s=SCAN_WAIT_S)
+    for file in files_below(path):
+        retry_busy(_fsync_file, file, wait_s=SCAN_WAIT_S)
 
 
 def _fsync_file(path):

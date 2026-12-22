@@ -3208,9 +3208,12 @@ as data; the three German sentences of §6.6. No calibration step for students.
   need a migration. So the dataset's path is the same on every platform and is what every function is handed;
   `dataset_paths.live_dir` answers the folder with its files, and there is no `logical_path` back. The mark (not in the
   text above) says that a content is not whole; it goes before the pointer moves, so a lost pointer never makes a
-  half-built content the dataset. The pointer also names what it replaced, and nothing else is ever removed. A split is
+  half-built content the dataset. The swap's note names what it replaced, and nothing else is ever removed. A split is
   never rolled forward. The retry also counts CPython's bare EACCES of a refused `open`, and a file just written is
-  waited for up to 60 s. The recorder opens the folder it asked for at the Start. The rules: `.claude/rules/dataset-generations.md`.
+  waited for up to 60 s; a thread waits only where it was given the time, never in the group of `/task/command`. A file
+  that is there and cannot be read is never an answer; Daten shows such a dataset as `unreadable` (`datenContract.js`,
+  `cardModel.js`, `useDatenSession.js`, `DatenPage.jsx` and `PlayerView.jsx`, five files this package did not name).
+  The recorder opens the folder it asked for at the Start. The rules: `.claude/rules/dataset-generations.md`.
 - **Failing test** `SRV/test/test_platform_compat.py::test_hub_sync_imports_without_fcntl` — CONFIRMED
   red today: with `fcntl` unimportable, `hub_sync`, `daten.hub_reads`, `daten.library` and
   `daten.node_service` fail to import (my simulation); and

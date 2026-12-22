@@ -23,8 +23,9 @@ from pathlib import Path
 
 import pytest
 
-from ntfs_like import WindowsOpen
+from ntfs_like import NtfsLike, WindowsOpen
 from physical_ai_server import scene_provenance as P
+from physical_ai_server.utils import platform_compat as PC
 
 STAMP = 'meta/edubotics_scene_camera.json'
 TOWER = {'v': 1, 'scene_camera_profile': 'tower_v1', 'profile_id': '3efca10f3a05', 'platform': 'windows'}
@@ -212,6 +213,22 @@ def test_write_stamp_on_a_platform_without_directory_fsync(tmp_path, monkeypatch
     P.write_stamp(root, '3efca10f3a05', 'windows')
     assert P.dataset_profile(root) == 'tower_v1' and P.copy_stamp([root], copy) and P.read_stamp(copy)
     assert opened.text == [], 'opened without O_BINARY'
+
+
+def test_on_windows_a_held_stamp_is_an_error_and_never_unknown(tmp_path, monkeypatch):
+    """„Unknown“ refuses nothing: two scene cameras would end up in one dataset."""
+    root = _dataset(tmp_path / 'ds')
+    P.write_stamp(root, '3efca10f3a05', 'windows')
+    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', True)
+    with NtfsLike(shut=[root / P.STAMP_RELPATH]), pytest.raises(PermissionError):
+        P.dataset_profile(root, PC.unreadable)
+    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', False)
+    with NtfsLike(shut=[root / P.STAMP_RELPATH]):
+        assert P.dataset_profile(root, PC.unreadable) is None, 'POSIX reads tolerantly, as before'
+    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', True)
+    assert P.dataset_profile(root) == 'tower_v1' and P.dataset_profile(_dataset(tmp_path / 'other')) == 'legacy'
+    (root / P.STAMP_RELPATH).write_text('{', encoding='utf-8')
+    assert P.dataset_profile(root) is None, 'a damaged one is still unknown'
 
 
 # ── the resume rule and the provider ──────────────────────────────────────────

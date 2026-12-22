@@ -1419,8 +1419,11 @@ class DatenService:
                 if not valid_id(f'{ns.name}/{name}'):
                     continue
                 path = DP.on_disk(ns / name)
-                if self._folder(path).is_dir() and not path.is_symlink():
-                    out.append(path)
+                try:
+                    if self._folder(path).is_dir() and not path.is_symlink():
+                        out.append(path)
+                except (Refusal, OSError) as e:                    # this one is judged at the next start or by its next Start
+                    self._log(f'interrupted session of {S.folder_id(path)} not judged: {e!r}')
         return out
 
     def _judge_interrupted(self, path):

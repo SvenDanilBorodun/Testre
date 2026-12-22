@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+#
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""No callback in the group of ``/task/command`` can wait for a dataset's file (spec C, C5-05).
+
+The node's default callback group runs one callback at a time: ``/task/command`` (the FINISH and STOP of a
+recording), the stop of a Cloud-Inferenz that moves the arm, the hand-over of a collision. A list of datasets waited
+there 5 s for each pointer it could not read.
+
+Two halves make the proof. A thread waits only inside ``platform_compat.patience``
+(``test_platform_compat.py::test_nobody_waits_who_was_not_given_the_time``); and here every callback of the group is
+walked through the package's code: none reaches a function that opens one. The walk follows a name to every function
+it may mean (a method to every class that has one, a module's function through the module's name in that file), so it
+can only find too much.
+"""
+
+from __future__ import annotations
+
+import ast
+import collections
+import functools
+from pathlib import Path
+import re
+import types
+
+import pytest
+
+PKG = Path(__file__).resolve().parents[1] / 'physical_ai_server'
+NODE = ('physical_ai_server.py', 'safety/collision_monitor.py')         # one object: the node and its mixin
+GIVES_TIME = ('patience', '_given_time', '_of_one_dataset')
+DATASET_CODE = ('data_processing', 'daten')
+# What the rest of the package calls the objects of that code: a method is followed into it only from these.
+ITS_OBJECTS = re.compile(r'self|daten|dm|job|library|.*(data_manager|DataManager|hf_api_worker|worker|store|converter).*')
+NOT_OURS = ('np', 'math', 'cv2', 'process')                             # the last: an operating system's process
+
+Function = collections.namedtuple('Function', 'file cls name nested calls gives_time')
+
+
+def _name(func):
+    return func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
+
+
+def _calls(function):
+    """``{(name, receiver)}`` of what the function itself calls, or fetches by name with ``getattr``; what it only
+    hands on (a thread's target) runs elsewhere."""
+    out, todo = set(), list(ast.iter_child_nodes(function))
+    while todo:
+        node = todo.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if isinstance(node, ast.Call) and _name(node.func):
+            receiver = ast.unparse(node.func.value).split('.')[-1] if isinstance(node.func, ast.Attribute) else ''
+            out.add((_name(node.func), receiver))
+            if _name(node.func) == 'getattr' and len(node.args) > 1 and isinstance(node.args[1], ast.Constant):
+                out.add((node.args[1].value, ast.unparse(node.args[0]).split('.')[-1]))
+        todo += ast.iter_child_nodes(node)
+    return out
+
+
+def _modules(tree):
+    """``{name: module}``: what a file calls the package's modules, and the functions it imports from them."""
+    out = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                out[alias.asname or alias.name.split('.')[-1]] = (
+                    alias.name.split('.')[-1], (getattr(node, 'module', None) or '').split('.')[-1])
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and node.value.args \
+                and 'sibling' in ast.unparse(node.value.func) + '_mod' and isinstance(node.value.args[-1], ast.Constant):
+            out[_name(node.targets[0])] = (str(node.value.args[-1].value), '')
+    return out
+
+
+def _functions():
+    found = collections.defaultdict(list)
+    for path in PKG.rglob('*.py'):
+        def walk(node, cls, inside):
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    calls = _calls(child)
+                    decorators = ' '.join(map(ast.unparse, child.decorator_list))
+                    found[child.name].append(Function(
+                        path.relative_to(PKG).as_posix(), cls, child.name, inside, calls,
+                        any(name == 'patience' for name, _ in calls) or any(g in decorators for g in GIVES_TIME)))
+                    walk(child, cls, True)
+                else:
+                    walk(child, child.name if isinstance(child, ast.ClassDef) else cls, inside)
+        walk(ast.parse(path.read_text(encoding='utf-8')), None, False)
+    return found
+
+
+def _default_group():
+    """Every callback the node registers without a group of its own."""
+    out = set()
+    for file in NODE:
+        for node in ast.walk(ast.parse((PKG / file).read_text(encoding='utf-8'))):
+            if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == 'service_definitions':
+                out |= {_name(entry.elts[2]) for entry in node.value.elts if len(entry.elts) == 3}
+            if not isinstance(node, ast.Call):
+                continue
+            keywords = {k.arg: k.value for k in node.keywords}
+            if ast.unparse(node.func) in ('self.create_timer', 'self.create_subscription', 'self.create_service') \
+                    and 'callback_group' not in keywords:
+                out.add(_name(node.args[1 if node.func.attr == 'create_timer' else 2]))
+            if _name(keywords.get('timer_callback')):                   # Cloud-Inferenz's tick, by the timer manager
+                out.add(_name(keywords['timer_callback']))
+    return out - {'callback'}                                           # the loop over service_definitions
+
+
+def _reached(start, functions, modules):
+    """``{function: (caller, …)}`` of everything a call of ``start`` may run."""
+
+    def follows(caller, name, receiver):
+        same = [f for f in functions[name] if not f.nested or f.file == caller.file]
+        for f in same:
+            if receiver == 'self' and (f.cls != caller.cls and not {f.file, caller.file} <= set(NODE)):
+                continue
+            if receiver in NOT_OURS:
+                continue
+            if f.cls is None and f.file != caller.file and len({o.file for o in same}) > 1:
+                there = Path(f.file).stem
+                if there not in (modules[caller.file].get(receiver) or ()) + (modules[caller.file].get(name) or ()) \
+                        and there not in receiver:
+                    continue
+            entered = f.cls and f.file.split('/')[0] in DATASET_CODE and caller.file.split('/')[0] not in DATASET_CODE
+            if entered and not ITS_OBJECTS.fullmatch(receiver):
+                continue
+            yield f
+    paths, todo = {}, collections.deque()
+    for f in functions[start]:
+        paths[f[:3]] = ()
+        todo.append(f)
+    while todo:
+        f = todo.popleft()
+        if f.gives_time and paths[f[:3]]:
+            continue                                                    # it is found; who it calls is its own affair
+        for name, receiver in f.calls:
+            for g in follows(f, name, receiver):
+                if g[:3] not in paths:
+                    paths[g[:3]] = (*paths[f[:3]], f.name)
+                    todo.append(g)
+    return paths
+
+
+@pytest.fixture(scope='module')
+def package():
+    functions = _functions()
+    return types.SimpleNamespace(
+        reached=functools.partial(_reached, functions=functions, modules={
+            p.relative_to(PKG).as_posix(): _modules(ast.parse(p.read_text(encoding='utf-8'))) for p in PKG.rglob('*.py')}),
+        given={f[:3] for fs in functions.values() for f in fs if f.gives_time})
+
+
+def test_the_group_is_the_one_of_task_command():
+    group = _default_group()
+    assert {'user_interaction_callback', 'cloud_inference_stop_callback', 'get_dataset_list_callback',
+            'control_hf_server_callback', '_on_resync_complete', '_cloud_inference_tick', '_stale_session_poll'} <= group
+    assert 20 <= len(group) <= 40 and None not in group
+
+
+def test_no_callback_of_the_group_can_wait_for_a_file(package):
+    for callback in sorted(_default_group()):
+        paths = package.reached(callback)
+        waits = {f'{file}::{name}': ' -> '.join((*paths[(file, cls, name)], name))
+                 for file, cls, name in package.given & set(paths)}
+        assert not waits, f'{callback} may wait for a file of a dataset, and nobody can stop the arm meanwhile: {waits}'
+
+
+def test_the_walk_would_see_one(package):
+    """The record tick and Daten's command (groups of their own) have the time, and are found."""
+    for callback, waits in (('_data_collection_timer_callback', ('data_processing/data_manager.py', 'DataManager',
+                                                                 'check_lerobot_dataset')),
+                            ('_command_callback', ('daten/node_service.py', 'DatenService', 'command'))):
+        assert waits in package.given & set(package.reached(callback))
+    # From the group itself it goes through the recorder and Daten into the dataset's files.
+    paths = package.reached('_on_resync_complete')
+    assert {('data_processing/data_manager.py', 'DataManager', '_checkpoint_dataset'),
+            ('data_processing/lerobot_dataset_wrapper.py', 'LeRobotDatasetWrapper', 'reopen')} <= set(paths)
+    assert ('daten/node_service.py', 'DatenService', '_enqueue_upload') in package.reached('control_hf_server_callback')
+    paths = package.reached('get_dataset_list_callback')
+    assert ('data_processing/dataset_paths.py', None, 'is_listed') in paths
+    assert ('data_processing/dataset_paths.py', None, '_read_pointer') not in paths, 'a list asks the names alone'
+
+
+def test_everyone_who_gives_himself_time_is_known(package):
+    """A new one is a decision: it runs in a process or a callback group of its own, or before the first frame."""
+    assert {(file, name) for file, _, name in package.given} == {
+        ('data_processing/edit_worker.py', 'main'), ('daten/download_worker.py', 'main'),       # worker processes
+        ('data_processing/data_manager.py', '_upload_dataset_guarded'),                         # the HF worker process
+        ('data_processing/data_manager.py', 'check_lerobot_dataset'),                           # the record tick, opening
+        ('data_processing/data_manager.py', '_ask'),                                            # its hub thread
+        ('data_processing/data_manager.py', 'wrapper'),                                         # _given_time itself
+        ('daten/node_service.py', 'command'),                                                   # /daten/command's group
+        ('daten/node_service.py', '_recover'), ('daten/node_service.py', '_recover_held'),      # job and boot threads
+        ('daten/node_service.py', '_delete_job'), ('daten/node_service.py', 'recover_all'),
+        *(('daten/library.py', name) for name in (                                              # the sidecar process
+            'asked', 'path_of', 'folder_of', 'record_of', 'decide', 'meta_digest', 'summary', 'episode_data', 'clip',
+            'thumb', 'local_for_hubstate', 'scan', '_entry_or_unreadable', '_hint_loop', 'remember_one')),
+    }

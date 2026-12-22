@@ -303,7 +303,7 @@ def update_record(root, repo_id, **changes):
 
 def sha256_file(path) -> str:
     h = hashlib.sha256()
-    with open(path, 'rb') as f:
+    with P.platform_compat.retry_busy(open, path, 'rb') as f:
         for b in iter(lambda: f.read(_CHUNK), b''):
             h.update(b)
     return h.hexdigest()
@@ -315,7 +315,7 @@ def git_sha1_bytes(data: bytes) -> str:
 
 def git_sha1_file(path) -> str:
     h = hashlib.sha1(b'blob %d\x00' % os.path.getsize(path))
-    with open(path, 'rb') as f:
+    with P.platform_compat.retry_busy(open, path, 'rb') as f:
         for b in iter(lambda: f.read(_CHUNK), b''):
             h.update(b)
     return h.hexdigest()
@@ -335,9 +335,8 @@ def meta_digest(root) -> str:
     lines = []
     meta = root / 'meta'
     if meta.is_dir():
-        for p in sorted(meta.rglob('*')):
-            if p.is_file():
-                lines.append(f'{p.relative_to(root).as_posix()}\0{sha256_file(p)}\n')
+        for p in sorted(P.platform_compat.files_below(meta)):
+            lines.append(f'{p.relative_to(root).as_posix()}\0{sha256_file(p)}\n')
     return hashlib.sha256(''.join(lines).encode('utf-8')).hexdigest()
 
 
@@ -358,9 +357,9 @@ def files_manifest(root) -> dict:
         base = root / top
         if not base.is_dir():
             continue
-        for p in base.rglob('*'):
+        for p in P.platform_compat.files_below(base):
             rel = p.relative_to(root).as_posix()
-            if p.is_file() and rel.startswith(EPISODE_TOP) and '.cache' not in p.relative_to(root).parts:
+            if rel.startswith(EPISODE_TOP) and '.cache' not in p.relative_to(root).parts:
                 out[rel] = sha256_file(p)
     return manifest(out)
 
@@ -375,8 +374,8 @@ def local_files(root) -> dict:
         base = root / top
         if not base.is_dir():
             continue
-        for p in base.rglob('*'):
-            if p.is_file() and '.cache' not in p.relative_to(root).parts:
+        for p in P.platform_compat.files_below(base):
+            if '.cache' not in p.relative_to(root).parts:
                 out[p.relative_to(root).as_posix()] = p.stat().st_size
     return out
 

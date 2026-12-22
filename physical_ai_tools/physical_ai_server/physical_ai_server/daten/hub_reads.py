@@ -443,7 +443,7 @@ class HubReads:
                 out['hub'] = hub
         except Exception:  # noqa: BLE001
             view = {'state': 'unreachable'}
-        state, reason, _ = S.decide(folder, rec, view)
+        state, reason, _ = library.decide(folder, rec, view)
         out['sync'] = {'state': state, 'reason': reason}
         library.remember_if_current(dataset_id, path, rec, view, state)        # T2-1
         return out

@@ -23,6 +23,7 @@ import types
 import unittest
 from unittest import mock
 
+import test_data_manager_hard_end as E
 import test_data_manager_scene_provenance as S
 
 F = S.F
@@ -48,11 +49,12 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
         self.addCleanup(siblings.stop)
         self.P, self.H = S.MOD.dataset_paths, S.MOD._sibling('hub_sync')
         sys.modules[ENGINE + 'hub_sync'] = self.H
-        for compat in {self.P.platform_compat, S.MOD.dataset_sync.P.platform_compat, self.H.PC}:
-            for name, value in (('DATASET_GENERATIONS', True), ('REPLACE_RETRY_S', 0.02)):
-                patch = mock.patch.object(compat, name, value)
-                patch.start()
-                self.addCleanup(patch.stop)
+        compats = {self.P.platform_compat, S.MOD.dataset_sync.P.platform_compat, self.H.PC}
+        as_on_windows = [(c, n, v) for c in compats for n, v in (('DATASET_GENERATIONS', True), ('REPLACE_RETRY_S', 0.05))]
+        for owner, name, value in as_on_windows:
+            patch = mock.patch.object(owner, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
         self.opened = []
 
         def opening(how):
@@ -107,7 +109,7 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
 
         def download(dm, repo_id, root):
             self.recorded(self.path / 'gen-3', episodes=5)
-            self.H.point_to(self.path, 3, [2])
+            self.H.point_to(self.path, 3)
             return True
         with mock.patch.object(S.MOD.DataManager, '_check_dataset_exists', download):
             self.assertEqual(self.start(), (True, ''))
@@ -144,19 +146,20 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
         self.assertEqual((record['repo_id'], record['display_name']), (S.REPO, S.NAME))
 
     def test_an_incomplete_copy_is_made_anew_and_nothing_else_goes(self):
-        """A Start whose stamp failed left ``meta/`` alone. What another PC's copy lies beside it stays."""
+        """A Start whose stamp failed left ``meta/`` alone. A copy from another PC beside it stays, and the first Start
+        then failed with „Prüfe die Internetverbindung“."""
         self.edited('gen-7')
         for top in ('data', 'videos'):
             S.shutil.rmtree(self.path / 'gen-2' / top)
         dm = self.dm(S.legacy)
-        dm._create_dataset = lambda repo, images, joints: self.created.append(repo) or F._OpenedDataset()
-        self.check(dm)
-        self.assertEqual({name.split('/')[0] for name in self.files() if '/' in name}, {'gen-7'})
-        self.assertEqual(self.created, [S.REPO])
+        self.assertTrue(self.check(dm), dm._last_warning_message)
+        self.assertEqual(self.files(), ['current'] + [n for n in self.files() if n.startswith('gen-7/')])
+        self.assertEqual((self.created, self.opened), ([], [('__init__', 'gen-7'), ('resume', 'gen-7')]),
+                         'the whole copy beside it is the dataset now, at once and not from the second Start on')
 
     def test_what_an_earlier_edit_left_goes_before_the_session(self):
         self.edited('gen-1')
-        self.H.point_to(self.path, 2, [1])
+        self.P.mark_path(self.path, 1).touch()
         self.P.mark_path(self.path, 3).touch()
         self.recorded(self.path / 'gen-3')
         self.assertEqual(self.start(), (True, ''))
@@ -195,6 +198,69 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
             self.assertEqual(self.start(), (False, busy))
         self.assertTrue(S.MOD.dataset_sync.session_marker_path(self.path).exists())
 
+    def test_a_stamp_nobody_can_read_lets_no_other_session_in(self):
+        """A ``phase`` session was recorded into a ``grid`` dataset: two rules in one dataset, for good."""
+        self.edited()
+        S.MOD.record_rule.write_stamp(self.path / 'gen-2', 'grid')
+        lstat = os.lstat
+        for stamp in ('edubotics_record_rule.json', 'edubotics_scene_camera.json'):
+            real = os.open
+
+            def shut(path, *a, _stamp=stamp, _real=real, **k):
+                if str(path).endswith(_stamp):
+                    raise held(path)
+                return _real(path, *a, **k)
+            if stamp.startswith('edubotics_scene'):
+                (self.path / 'gen-2' / S.STAMP).write_bytes(S.TOWER_STAMP)
+            self.assertTrue(lstat(self.path / 'gen-2' / 'meta' / stamp))
+            with self.subTest(stamp), mock.patch.object(os, 'open', shut):
+                self.assertEqual(self.start(_record_rule='phase'),
+                                 (False, S.MOD._daten_texts().DATASET_FILE_BUSY_DE))
+        self.assertEqual(self.opened, [])
+
+    def test_a_start_waits_for_a_scanner_that_is_gone_in_a_moment(self):
+        self.edited()
+        for what, target in (('the encoder settings', (S.MOD.record_profiles, 'dataset_encoder')),
+                             ('read to resume', (S.CountingWrapper, '__init__')), ('opened to write', (S.CountingWrapper, 'resume'))):
+            owner, name = target
+            real, refusals = getattr(owner, name), [held('info.json')] * 2
+
+            def scanned(*a, _real=real, _refusals=refusals, **k):
+                if _refusals:
+                    raise _refusals.pop()
+                return _real(*a, **k)
+            with self.subTest(what), mock.patch.object(self.P.platform_compat, 'REPLACE_RETRY_S', 5.0), \
+                    mock.patch.object(owner, name, scanned):
+                self.assertEqual(self.start(), (True, ''))
+                self.assertEqual(refusals, [])
+
+    def test_a_held_record_is_no_missing_internet(self):
+        """Beside the hub's answers: the page said „ohne Internet“ and the session went on over a copy nobody had
+        compared. A school that really has no internet still records."""
+        self.edited()
+        busy = S.MOD._daten_texts().DATASET_FILE_BUSY_DE
+        view = {'state': 'present', 'head': 'h' * 40, 'trees': {'data': 't'}, 'complete': True, 'files': dict}
+
+        def ask(own_record=None, decide=None, hub_view=None):
+            def raises(error):
+                def do(*a, **k):
+                    raise error
+                return do
+            with mock.patch.object(S.MOD, 'HfApi', lambda: types.SimpleNamespace(whoami=lambda: {'name': 'maxmuster'})), \
+                    mock.patch.object(self.H, 'hub_view', raises(hub_view) if hub_view else lambda *a, **k: view), \
+                    mock.patch.object(S.MOD.dataset_sync, 'own_record', raises(own_record) if own_record else lambda *a: {}), \
+                    mock.patch.object(S.MOD.dataset_sync, 'decide', raises(decide) if decide else lambda *a: ('current', None, None)):
+                dm = self.dm(S.legacy)
+                dm._task_info.push_to_hub = True
+                return self.check(dm), dm._last_warning_message
+        self.assertEqual(ask(own_record=held('record')), (False, busy))
+        self.assertEqual(ask(decide=held('file-000.parquet')), (False, busy))
+        self.assertEqual(ask(), (True, ''))
+        for network in (ConnectionResetError(errno.ECONNRESET, 'reset'), TimeoutError(), OSError(errno.ENETUNREACH, 'no net')):
+            started, said = ask(hub_view=network)
+            self.assertTrue(started, network)
+            self.assertNotEqual(said, busy)
+
     def test_a_name_windows_cannot_open_the_files_of_is_refused_before_anything_is_recorded(self):
         with mock.patch.object(self.P.platform_compat, 'MAX_PATH_CHARS', 60):
             self.assertEqual(self.start(), (False, self.P.PATH_TOO_LONG_DE))
@@ -212,6 +278,18 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
         info = S.MOD.DataManager._upload_info_json(self.path, S.REPO, True)
         self.assertEqual((info['fps'], info['total_episodes']), (30, 2))
 
+    def test_an_upload_that_met_a_held_file_says_so(self):
+        """It said that Hugging Face was the cause, or nothing at all."""
+        self.edited()
+        for error, said in ((held('file-000.mp4'), S.MOD._daten_texts().DATASET_FILE_BUSY_DE),
+                            (OSError(errno.ENOSPC, 'full'), None)):
+            def upload(*a, _error=error, **k):
+                raise _error
+            with self.subTest(error), mock.patch.object(self.H, 'upload', upload):
+                self.assertFalse(S.MOD.DataManager.upload_huggingface_repo(S.REPO, 'dataset', str(self.path)))
+                reason = S.MOD.DataManager._last_hf_failure_reason_de
+                self.assertEqual(reason == S.MOD._daten_texts().DATASET_FILE_BUSY_DE, said is not None, reason)
+
     def test_the_session_is_named_as_the_disk_spells_the_dataset(self):
         """„würfel in die schale“ goes on in „Wuerfel-in-die-Schale“ where the disk says they are one."""
         self.edited()
@@ -221,6 +299,125 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
         task.task_name, task.user_id = S.NAME.upper(), 'MaxMuster'
         dm = S.MOD.DataManager(self.base, 'omx_f', task)
         self.assertEqual((dm._save_repo_name, dm._save_path), (S.REPO, self.path))
+
+
+class AHeldFileInASession(F._FsmTestCase):
+    """A scanner reads the dataset's fresh ``info.json`` for 0.3 s: the session ended after episode 1 of 3. The step
+    that meets it returns and the next tick tries again: no step waits, so no command does either."""
+
+    def setUp(self):
+        self.dm, self.uploads, self.chain = E.make(n=3, reset=1)
+        self.platform = F.MOD.dataset_paths.platform_compat
+        for name, value in (('DATASET_GENERATIONS', True), ('time', types.SimpleNamespace(
+                monotonic=lambda: F._Clock.t, sleep=lambda s: self.fail('a record step waited')))):
+            patch = mock.patch.object(self.platform, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.held_until = self.tries = 0
+        reopen = E._Dataset.reopen
+
+        def held_reopen(dataset):
+            self.tries += 1
+            if self.held_until and F._Clock.t < self.held_until:
+                raise held('meta/info.json')
+            return reopen(dataset)
+        patch = mock.patch.object(E._Dataset, 'reopen', held_reopen)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def first_episode_saved(self, held_for):
+        self.assertTrue(F.run_until(self.dm, 'save'))
+        self.held_until = F._Clock.t + held_for
+
+    def test_a_file_held_at_a_checkpoint_costs_a_moment_and_never_the_session(self):
+        self.first_episode_saved(0.3)
+        self.assertTrue(E.run_to_end(self.dm))
+        self.assertEqual((self.dm._record_episode_count, self.dm._last_warning_message, len(self.uploads)), (3, '', 1))
+        self.assertGreater(self.tries, 5)
+        self.assertEqual([d.committed for d in self.chain], [1, 1, 1], 'every take is in the dataset that was opened for it')
+        self.assertEqual(E.kinds(self.chain).count('finalize'), 3, 'closed once per episode')
+
+    def test_no_take_begins_before_the_dataset_is_open_again(self):
+        self.first_episode_saved(20.0)
+        for _ in range(590):
+            self.assertFalse(F.tick(self.dm))
+            self.assertNotEqual(self.dm.get_status(), 'run')
+        self.assertEqual((len(self.chain), self.chain[0].finalized), (1, True))
+        self.assertTrue(F.run_until(self.dm, 'run'))
+        self.assertEqual(len(self.chain), 2)
+
+    def test_a_file_held_for_good_ends_the_session_as_before(self):
+        self.first_episode_saved(1e9)
+        began = F._Clock.t
+        self.assertTrue(E.run_to_end(self.dm, limit=9000))
+        self.assertGreater(F._Clock.t - began, 59.0)
+        self.assertEqual(self.dm._record_episode_count, 1)
+        self.assertEqual(self.dm._last_warning_message, F.MOD.record_texts_de.checkpoint_failed_de(1))
+
+    def test_finish_is_taken_while_the_file_is_held(self):
+        self.first_episode_saved(1e9)
+        for _ in range(30):
+            F.tick(self.dm)
+        self.assertTrue(self.dm.request_end('finish'))
+        for _ in range(5):
+            if F.tick(self.dm):
+                break
+        else:
+            self.fail('the session did not end')
+        self.assertEqual((self.dm._record_episode_count, self.dm._last_warning_message), (1, ''))
+
+    def test_the_collisions_resync_leaves_it_to_the_next_step(self):
+        """It runs in the group of /task/command: one try, and the session goes on."""
+        self.first_episode_saved(1e9)
+        while not self.tries:
+            F.tick(self.dm)
+        self.dm.cancel_pending_discard()
+        self.assertEqual((self.dm.get_status(), self.dm._last_warning_message), ('reset', ''))
+        self.held_until = 0
+        self.assertTrue(E.run_to_end(self.dm))
+        self.assertEqual(self.dm._record_episode_count, 3)
+
+    def test_an_end_that_has_no_later_step_ends_all_the_same(self):
+        """A forced collision recovery drives the end itself, the record timer is stopped: „try again next step“
+        would leave the dataset open for ever, and the monitor would call the session ended."""
+        free = self.platform.free_to_write
+        for waiting_for in ('the checkpoint', 'the save'):
+            with self.subTest(waiting_for):
+                self.dm, self.uploads, self.chain = E.make(n=3, reset=1)
+                self.held_until, self.tries = 0, 0
+                if waiting_for == 'the checkpoint':
+                    self.first_episode_saved(1e9)
+                    while not self.tries:
+                        F.tick(self.dm)
+                    saved = 1
+                else:
+                    self.assertTrue(F.run_until(self.dm, 'save'))
+                    self.platform.free_to_write = mock.Mock(side_effect=held('info.json'))
+                    self.addCleanup(setattr, self.platform, 'free_to_write', free)
+                    F.ticks(self.dm, 5)
+                    self.dm.request_collision_discard()
+                    saved = 0
+                self.assertTrue(self.dm.end_session_now())
+                self.assertEqual((self.dm._record_episode_count, self.chain[-1].finalized), (saved, True))
+
+    def test_a_save_begins_once_lerobot_may_write_its_small_files(self):
+        """It rewrites info.json in the middle of a save: refused there, the take is half in the dataset."""
+        asked, real = [], self.platform.free_to_write
+
+        def free(path):
+            asked.append(path.name)
+            if F._Clock.t < self.held_until:
+                raise held(path)
+        self.assertTrue(callable(real))
+        with mock.patch.object(self.platform, 'free_to_write', free):
+            self.assertTrue(F.run_until(self.dm, 'save'))
+            self.held_until = F._Clock.t + 2.0
+            F.ticks(self.dm, 55)
+            self.assertEqual((self.chain[-1].committed, self.dm.get_status()), (0, 'save'))
+            self.held_until = 0
+            self.assertTrue(E.run_to_end(self.dm))
+        self.assertEqual(self.dm._record_episode_count, 3)
+        self.assertEqual(set(asked), {'info.json', 'stats.json', 'tasks.parquet'})
 
 
 if __name__ == '__main__':

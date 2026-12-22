@@ -83,7 +83,7 @@ class Clock:
 
 
 @pytest.mark.parametrize('code', [5, 32, 33])
-def test_a_file_another_program_holds_is_tried_again(monkeypatch, tmp_path, code):
+def test_a_file_another_program_holds_is_tried_again(monkeypatch, given_time, tmp_path, code):
     clock, left = Clock(monkeypatch), [None] * 7
 
     def replace(src, dst):
@@ -110,7 +110,46 @@ def test_nothing_else_is(monkeypatch, error):
     assert raised.value is error and clock.slept == 0 and not PC.is_busy(error)
 
 
-def test_the_retry_ends_after_its_bound_with_the_programs_error(monkeypatch):
+def test_nobody_waits_who_was_not_given_the_time(monkeypatch, windows_like):
+    """The rule that keeps /task/command free: outside ``patience`` a held file is one try. A forgotten place then
+    refuses at once; it never holds the callback of a stop."""
+    clock = Clock(monkeypatch)
+    for error in (refusal(32, 'x'), PermissionError(errno.EACCES, 'a refused open', 'x')):
+        tries = []
+
+        def refused(*a):
+            tries.append(a)
+            raise error
+        for wait_s in (None, 60.0):
+            with pytest.raises(PermissionError):
+                PC.retry_busy(refused, wait_s=wait_s)
+        assert len(tries) == 2 and clock.slept == 0
+    with PC.patience(3.0):
+        with pytest.raises(PermissionError):
+            PC.retry_busy(refused, wait_s=60.0)
+    assert 3.0 <= clock.now - 100.0 <= 3.1
+    with pytest.raises(PermissionError):
+        PC.retry_busy(refused)
+    assert clock.now - 100.0 <= 3.1, 'and nothing of it is left behind'
+
+
+def test_a_held_file_is_known_behind_the_error_that_wraps_it(windows_like):
+    """LeRobot reads its episode files through ``datasets``, which raises an error of its own from the refused open."""
+    def loads(error):
+        try:
+            try:
+                raise error
+            except OSError as e:
+                raise RuntimeError('An error occurred while generating the dataset') from e
+        except RuntimeError as e:
+            return e
+    assert PC.is_busy(loads(PermissionError(errno.EACCES, 'x'))) and PC.unreadable(loads(OSError(errno.EMFILE, 'x')))
+    for verdict in (FileNotFoundError(errno.ENOENT, 'x'), OSError("Couldn't deserialize thrift: No more data")):
+        assert not PC.is_busy(loads(verdict)) and not PC.unreadable(loads(verdict)), verdict
+    assert not PC.unreadable(ValueError('no parquet'))
+
+
+def test_the_retry_ends_after_its_bound_with_the_programs_error(monkeypatch, given_time):
     clock = Clock(monkeypatch)
     monkeypatch.setattr(os, 'replace', lambda *a: (_ for _ in ()).throw(refusal(32, 'x')))
     with pytest.raises(PermissionError) as raised:
@@ -122,6 +161,13 @@ def test_the_retry_ends_after_its_bound_with_the_programs_error(monkeypatch):
 @pytest.fixture()
 def windows_like(monkeypatch):
     monkeypatch.setattr(PC, 'DATASET_GENERATIONS', True)
+
+
+@pytest.fixture()
+def given_time():
+    """What every process that changes a dataset has: time to wait for held files."""
+    with PC.patience(3600.0):
+        yield
 
 
 def test_the_stand_in_knows_a_held_file_by_its_extended_path(tmp_path):
@@ -157,7 +203,7 @@ def test_only_a_file_that_is_not_there_is_missing(monkeypatch, windows_like, tmp
     assert PC.read_small(path) is None
 
 
-def test_a_refused_open_carries_no_windows_code_and_is_tried_again(monkeypatch, windows_like, tmp_path):
+def test_a_refused_open_carries_no_windows_code_and_is_tried_again(monkeypatch, windows_like, given_time, tmp_path):
     """CPython reports a refused ``open`` as errno 13 alone, so for the pointer, a record or a fresh mp4 the wait
     never happened: an edit failed after one try, and an unreadable pointer read as a missing one."""
     (tmp_path / 'current').write_text('text', encoding='utf-8')
@@ -176,7 +222,7 @@ def test_a_refused_open_carries_no_windows_code_and_is_tried_again(monkeypatch, 
         assert PC.read_small(tmp_path / 'current') is None
 
 
-def test_a_fresh_file_waits_as_long_as_a_scan_may_take(monkeypatch, windows_like, tmp_path):
+def test_a_fresh_file_waits_as_long_as_a_scan_may_take(monkeypatch, windows_like, given_time, tmp_path):
     """Defender holds a file 10 s for its cloud, and an administrator may add 50."""
     (tmp_path / 'new.mp4').write_bytes(b'x')
     clock = Clock(monkeypatch)
@@ -186,7 +232,7 @@ def test_a_fresh_file_waits_as_long_as_a_scan_may_take(monkeypatch, windows_like
     assert PC.SCAN_WAIT_S == 60.0 and 60.0 <= clock.now - 100.0 <= 60.06
 
 
-def test_a_folder_is_not_waited_for(monkeypatch, windows_like, tmp_path):
+def test_a_folder_is_not_waited_for(monkeypatch, windows_like, given_time, tmp_path):
     clock = Clock(monkeypatch)
     with NtfsLike(), pytest.raises(PermissionError):
         PC.retry_busy(open, tmp_path)
@@ -210,7 +256,7 @@ def test_all_waits_of_an_action_together_have_a_bound(monkeypatch, windows_like)
         assert 12.0 <= tries(30) <= 12.2
         with PC.patience(5.0):                                          # an inner action never gets more
             assert tries(1) == 0
-    assert 5.0 <= tries(1) <= 5.06, 'the next action waits again'
+    assert tries(1) == 0, 'and nobody waits after it'
     with PC.patience(12.0):
         with PC.patience(3.0):
             assert 3.0 <= tries(2) <= 3.1
@@ -227,7 +273,7 @@ def test_the_student_reads_which_program_to_think_of():
     assert 'wiederhergestellt' in E._swap_failure_de(OSError(errno.ENOSPC, 'full'))
 
 
-def test_an_unlink_waits_too_and_takes_a_missing_file(monkeypatch, tmp_path):
+def test_an_unlink_waits_too_and_takes_a_missing_file(monkeypatch, given_time, tmp_path):
     PC.unlink_with_retry(tmp_path / 'never there')
     (tmp_path / 'f').touch()
     monkeypatch.setattr(PC, 'REPLACE_RETRY_S', 0.1)
@@ -269,19 +315,22 @@ def test_a_file_is_flushed_through_a_handle_that_may_write(tmp_path, monkeypatch
 
 
 def test_no_retry_can_hold_up_a_frame():
-    """A retry waits up to 5 s. The recorder's own files name none, and what it calls of the others while a take runs
-    (its crash marker, ``os.replace`` and one try) neither."""
+    """The recorder names a retry only where it opens a dataset, and on the tick that finds none open yet; what it
+    calls of the others while a take runs (its crash marker, ``os.replace`` and one try) names none. A file held at a
+    checkpoint or before a save is tried again by the next tick (``test_data_manager_generations.py``)."""
     callers = _callers({'retry_busy', 'replace_with_retry', 'unlink_with_retry', 'fsync_tree', 'read_small'})
-    # Before a session's first frame: a START writes the stamps of the dataset it made.
-    assert callers.pop('data_processing/data_manager.py') == {'check_lerobot_dataset'}
+    assert callers.pop('data_processing/data_manager.py') == {
+        'check_lerobot_dataset', '_settle_interrupted_session',         # a START, before the first frame
+        '_create_dataset_card'}                                         # an upload, in its own process
     assert set(callers) == {'utils/platform_compat.py', 'data_processing/dataset_paths.py',
                             'data_processing/dataset_sync.py', 'data_processing/hub_sync.py',
-                            'data_processing/data_editor_v3.py'}, callers
+                            'data_processing/data_editor_v3.py', 'data_processing/v3_surgery.py',
+                            'daten/library.py'}, callers
     recorder = ast.parse((PKG / 'data_processing' / 'data_manager.py').read_text(encoding='utf-8'))
-    # Both read the pointer, or hold the dataset's lock: at a START, and where an upload answers in its own process.
-    waiting = _callers({'live_dir', '_with_stage_lock'})['data_processing/data_manager.py']
-    assert waiting == {'_folder_at_start', '_check_dataset_exists', '_settle_interrupted_session', '_ask',
-                       'check_lerobot_dataset', '_create_dataset', '_write_create_record', '_upload_info_json'}
+    # These read the pointer, or hold the dataset's lock: at a START, and where an upload answers in its own process.
+    asking = _callers({'live_dir', '_with_stage_lock'})['data_processing/data_manager.py']
+    assert asking == {'_folder_at_start', '_check_dataset_exists', '_settle_interrupted_session', '_ask',
+                      'check_lerobot_dataset', '_create_dataset', '_write_create_record', '_upload_info_json'}
     opening = next(n for n in ast.walk(recorder) if isinstance(n, ast.FunctionDef) and n.name == 'check_lerobot_dataset')
     once = next(n for n in ast.walk(opening) if isinstance(n, ast.If) and ast.unparse(n.test) == 'dataset is None')
     inside = set(ast.walk(once))
@@ -312,6 +361,9 @@ def test_every_text_file_of_a_dataset_and_of_its_tests_names_its_encoding():
     files += [PKG / 'scene_provenance.py', PKG / 'record_rule.py']
     files += [p for pattern in ('test_da*.py', 'test_v3_*.py', 'test_platform_compat.py', 'swap_steps.py', 'ntfs_like.py')
               for p in Path(__file__).parent.glob(pattern)]
+    # the fake hub every worker test runs against, and the recorder's tests
+    root_tests = Path(__file__).resolve().parents[3] / 'robotis_ai_setup' / 'tests'
+    files += [root_tests / 'test_hub_sync_upload.py', root_tests / 'test_data_manager_generations.py']
     assert len(files) > 40
     assert {p.name: lines for p in files if (lines := list(_without_an_encoding(p)))} == {
         'data_editor.py': list(_without_an_encoding(PKG / 'data_processing' / 'data_editor.py'))}

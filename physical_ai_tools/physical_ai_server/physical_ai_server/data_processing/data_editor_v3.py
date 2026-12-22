@@ -58,6 +58,7 @@ this file by path). Student-facing failures raise ``DataEditError`` whose
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import importlib
 import importlib.util
 import json
@@ -325,6 +326,19 @@ def _build(out: Path, parts, repo_id, progress: ProgressFn, logger):
                             code='internal') from e
 
 
+@contextmanager
+def _or_discarded(*builds):
+    """What is read after a build can be held too (Windows): the edit is refused then, and
+    its builds go with it."""
+    try:
+        yield
+    except OSError:
+        if _paths().generations_on():
+            for build in builds:
+                _hub_sync().discard(build)
+        raise
+
+
 def _open_source(path: Path, logger):
     V = _load_sibling('data_processing', 'v3_surgery')
     try:
@@ -402,8 +416,9 @@ def delete_episodes_v3(
     logger.info(f'delete_episodes_v3: removing {chosen} from {src_path} ({total} -> {len(keep)} episodes)')
     _build(tmp, [(src, e) for e in keep], _derive_repo_id(src_path), progress, logger)
     S = _load_sibling('data_processing', 'dataset_sync')
-    rec = _record_with_files(src_path, S.own_record(src_path, S.folder_id(src_path)),
-                             S.files_manifest(tmp))
+    with _or_discarded(tmp):
+        rec = _record_with_files(src_path, S.own_record(src_path, S.folder_id(src_path)),
+                                 S.files_manifest(tmp))
     _swap(tmp, src_path, rec, logger, progress=progress)
     logger.info(f'delete_episodes_v3: success, {len(keep)} episodes remain')
     return len(keep)
@@ -446,11 +461,12 @@ def split_episodes_v3(
     except DataEditError:
         _hub_sync().discard(tmp_new)
         raise
-    old_rec = S.own_record(src_path, S.folder_id(src_path))
-    rec_rest = _record_with_files(src_path, old_rec, S.files_manifest(tmp_rest))
-    rec_new = _record_with_files(new_path, None, S.files_manifest(tmp_new),
-                                 display_name=display_name or None,
-                                 private=old_rec.get('private') if old_rec else None)
+    with _or_discarded(tmp_rest, tmp_new):
+        old_rec = S.own_record(src_path, S.folder_id(src_path))
+        rec_rest = _record_with_files(src_path, old_rec, S.files_manifest(tmp_rest))
+        rec_new = _record_with_files(new_path, None, S.files_manifest(tmp_new),
+                                     display_name=display_name or None,
+                                     private=old_rec.get('private') if old_rec else None)
     records = {'path': rec_rest, 'new': rec_new}
     _progress(progress, 'swap', 0, 1)
     if _paths().generations_on():
@@ -489,6 +505,7 @@ def _promote_split(tmp_rest, tmp_new, records, logger):
     except Exception as e:  # noqa: BLE001
         logger.error(f'split promotion failed, taking the new dataset back: {e!r}')
         H.discard(tmp_rest)
+        H.discard(tmp_new)                                # still a build, unless its swap was made
         try:
             recover_split(source)
         except OSError as later:                          # its journal stays, for the node's recovery right after
@@ -538,7 +555,7 @@ def repair_dataset_v3(
         logger.info(f'repair_dataset_v3: {src_path.name} is broken ({e})')
     if intact is not None:
         S.remove_encoder_strays(root)
-        S.session_marker_path(src_path).unlink(missing_ok=True)
+        _paths().platform_compat.unlink_with_retry(S.session_marker_path(src_path))
         logger.info(f'repair_dataset_v3: {src_path.name} is intact, its crash marker removed')
         return {'intact': True, 'rebuilt': False, 'kept': len(intact.episodes), 'lost': 0}
     if not rebuild:
@@ -555,7 +572,8 @@ def repair_dataset_v3(
     logger.info(f'repair_dataset_v3: rebuilding {kept} readable episodes of {src_path.name} '
                 f'(skipped {src.skipped})')
     _build(tmp, [(src, e) for e in range(kept)], _derive_repo_id(src_path), progress, logger)
-    rec = _record_with_files(src_path, S.own_record(src_path, S.folder_id(src_path)), S.files_manifest(tmp))
+    with _or_discarded(tmp):
+        rec = _record_with_files(src_path, S.own_record(src_path, S.folder_id(src_path)), S.files_manifest(tmp))
     _swap(tmp, src_path, rec, logger, progress=progress)
     lost = max(0, claimed - kept) if isinstance(claimed, int) and not isinstance(claimed, bool) else None
     logger.info(f'repair_dataset_v3: success, {kept} episodes kept, {lost} lost')
@@ -664,9 +682,10 @@ def merge_datasets_v3(
     _progress(progress, 'prepare', 1, 1)
     logger.info(f'merge_datasets_v3: merging {len(sources)} datasets ({len(parts)} episodes) into {out}')
     _build(tmp, parts, _derive_repo_id(out), progress, logger)
-    first = S.own_record(sources[0], S.folder_id(sources[0]))
-    rec = _record_with_files(out, None, S.files_manifest(tmp), display_name=display_name or None,
-                             private=first.get('private') if first else None)
+    with _or_discarded(tmp):
+        first = S.own_record(sources[0], S.folder_id(sources[0]))
+        rec = _record_with_files(out, None, S.files_manifest(tmp), display_name=display_name or None,
+                                 private=first.get('private') if first else None)
     _swap(tmp, out, rec, logger, progress=progress)
     logger.info(f'merge_datasets_v3: success ({len(parts)} episodes)')
     return len(parts)
@@ -714,12 +733,13 @@ def union_episodes_v3(
         _clear_stale(tmp, src_path.parent / (src_path.name + _BAK_SUFFIX), logger=logger)
         _progress(progress, 'prepare', 1, 1)
         _build(tmp, parts, _derive_repo_id(src_path), progress, logger)
-        old = S.own_record(src_path, S.folder_id(src_path))
-        rec = _record_with_files(
-            src_path, None, S.files_manifest(tmp), hub_sha=hub_sha or None, hub_trees=hub_trees or None,
-            local_digest=S.meta_digest(hub_path), synced_at=S.now_iso(),
-            display_name=old.get('display_name') if old else None,
-            private=old.get('private') if old else None)
+        with _or_discarded(tmp):
+            old = S.own_record(src_path, S.folder_id(src_path))
+            rec = _record_with_files(
+                src_path, None, S.files_manifest(tmp), hub_sha=hub_sha or None, hub_trees=hub_trees or None,
+                local_digest=S.meta_digest(hub_path), synced_at=S.now_iso(),
+                display_name=old.get('display_name') if old else None,
+                private=old.get('private') if old else None)
         _swap(tmp, src_path, rec, logger, progress=progress)
     finally:
         shutil.rmtree(hub_path, ignore_errors=True)

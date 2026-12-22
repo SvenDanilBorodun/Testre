@@ -67,6 +67,7 @@ def split(dataset, new, rest='rest', part='part'):
 def main():
     PC.DATASET_GENERATIONS = sys.argv[1] == '1'
     PC.REPLACE_RETRY_S = PC.SCAN_WAIT_S = 0.2
+    PC.patience(3600.0).__enter__()
     ns, what, die_at, held = Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), sys.argv[5:]
     ds = ns / 'ds'
 

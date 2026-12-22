@@ -28,12 +28,13 @@ _CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 _SUBPROCESS_KWARGS = {"creationflags": _CREATE_NO_WINDOW} if sys.platform == "win32" else {}
 
 # Long-lived `wsl.exe` child that keeps the EduBotics distro from idling out.
-# WSL2's default vmIdleTimeout (~60s) shuts the distro down once no wsl.exe
-# client is attached, taking dockerd and the manager container with it — at
+# By default WSL stops a distro 15 s after its last wsl.exe client is gone
+# (`instanceIdleTimeout`) and the VM after 60 s, taking dockerd and the manager container with it — at
 # which point http://localhost:80/ returns "connection refused" inside the
 # embedded WebView. Holding one `wsl -d EduBotics -- sleep ...` open as long
 # as the GUI is alive keeps the distro warm.
 _keepalive_proc: Optional[subprocess.Popen] = None
+_keepalive_lock = threading.Lock()      # the launch check and a start can ask at once
 
 from .constants import (
     ALL_IMAGES,
@@ -103,7 +104,7 @@ def distro_registration(attempts: int = 1, delay_s: float = 5.0) -> str:
 def is_distro_registered() -> bool:
     """Return True iff the EduBotics WSL2 distro is installed (and WSL answers).
 
-    A boolean on purpose for the keep-alive / boot / success-gate callers, where
+    A boolean on purpose for the boot / success-gate callers, where
     "not answering" and "absent" both mean "do not proceed"."""
     return wsl_bridge.distro_registration() == wsl_bridge.DISTRO_REGISTERED
 
@@ -117,7 +118,7 @@ def is_docker_running() -> bool:
             **_SUBPROCESS_KWARGS,
         )
         return result.returncode == 0
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    except (FileNotFoundError, subprocess.TimeoutExpired, RuntimeError):   # the last: no thread left to read the answer
         return False
 
 
@@ -166,31 +167,34 @@ def start_keepalive() -> bool:
     global _keepalive_proc
     if _keepalive_proc is not None and _keepalive_proc.poll() is None:
         return True
-    if not is_distro_registered():
+    if distro_registration() == wsl_bridge.DISTRO_ABSENT:       # no answer is no reason: the child needs none
         return False
     # POSIX `sleep infinity` works on the bundled Ubuntu rootfs (GNU coreutils),
     # but a `while sleep 3600` loop is portable across BusyBox too. Either
-    # holds the WSL plan9 pipe open, which is what defeats vmIdleTimeout.
-    try:
-        _keepalive_proc = subprocess.Popen(
-            ["wsl", "-d", WSL_DISTRO_NAME, "--",
-             "sh", "-c", "while sleep 3600; do :; done"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            **_SUBPROCESS_KWARGS,
-        )
-    except (FileNotFoundError, OSError):
-        _keepalive_proc = None
-        return False
+    # holds the WSL plan9 pipe open, which is what defeats WSL's idle timeouts.
+    with _keepalive_lock:
+        if _keepalive_proc is not None and _keepalive_proc.poll() is None:
+            return True
+        try:
+            _keepalive_proc = subprocess.Popen(
+                ["wsl", "-d", WSL_DISTRO_NAME, "--",
+                 "sh", "-c", "while sleep 3600; do :; done"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                **_SUBPROCESS_KWARGS,
+            )
+        except (FileNotFoundError, OSError):
+            _keepalive_proc = None
+            return False
     return True
 
 
 def stop_keepalive() -> None:
     """Terminate the keep-alive child if running. Safe to call repeatedly."""
     global _keepalive_proc
-    proc = _keepalive_proc
-    _keepalive_proc = None
+    with _keepalive_lock:
+        proc, _keepalive_proc = _keepalive_proc, None
     if proc is None or proc.poll() is not None:
         return
     try:
@@ -236,7 +240,7 @@ def wait_for_docker(timeout: int = DOCKER_STARTUP_TIMEOUT, callback=None) -> boo
                     capture_output=True, text=True, timeout=10,
                     **_SUBPROCESS_KWARGS,
                 )
-            except (FileNotFoundError, subprocess.TimeoutExpired):
+            except (FileNotFoundError, subprocess.TimeoutExpired, RuntimeError):
                 pass
             nudged_service = True
         time.sleep(2)
@@ -1474,7 +1478,10 @@ STACK_STOP_TIMEOUT_S = 120
 
 def stop_containers(gpu: bool = False) -> bool:
     """Stop all containers via docker compose down, those of a cloud-only session too. Without `-v` every
-    volume stays."""
+    volume stays.
+
+    Its output goes nowhere, never into pipes: nothing reads it, on Windows each pipe takes a thread that
+    Windows may refuse, and after the timeout `subprocess.run` waits on the pipes without a limit."""
     cmd = _docker_cmd(
         *_compose_args(gpu), "down",
         cwd_wsl=DOCKER_DIR_WSL,
@@ -1482,7 +1489,7 @@ def stop_containers(gpu: bool = False) -> bool:
     try:
         result = subprocess.run(
             cmd,
-            capture_output=True, text=True, timeout=STACK_STOP_TIMEOUT_S,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=STACK_STOP_TIMEOUT_S,
             **_SUBPROCESS_KWARGS,
         )
         return result.returncode == 0
@@ -1932,7 +1939,7 @@ def get_container_status() -> dict[str, str]:
                 status[name] = result.stdout.strip()
             else:           # a daemon that refuses the connection fails too, and says nothing about the container
                 status[name] = "not found" if "no such object" in (result.stderr or "").lower() else "error"
-        except (OSError, subprocess.TimeoutExpired):
+        except (OSError, subprocess.TimeoutExpired, RuntimeError):      # the last: no thread left to read the answer
             status[name] = "error"
     return status
 

@@ -33,7 +33,7 @@ SHIPPED = (
     "_start_environment", "_update_start_button", "_update_robot_type_combo_state", "_update_tower_camera_check",
     "_open_webview", "_stop_environment", "_stack_stays_up", "_stop_environment_after_tower_check", "_on_close", "_on_close_after_tower_check",
     "_ask_tower_fall_first", "_scan_arms", "_scan_arms_after_tower_check", "_scan_arms_after_stack_probe",
-    "_confirm_arm_scan_closes_window",
+    "_confirm_arm_scan_closes_window", "_scan_blocked_reason", "_factory_reset",
 )
 WAYS_OUT = {"Stoppen": "_stop_environment_after_tower_check", "closing the window": "_on_close_after_tower_check",
             "Arme scannen": "_scan_arms_after_tower_check"}
@@ -76,6 +76,10 @@ class _Docker:
     def any_container_running(self, unanswered=False):
         return bool(self.up) if self.answers else unanswered
 
+    def factory_reset(self, log=None):
+        self.up.clear()
+        return True, "gelöscht"
+
     def read_tower_fall(self):
         self.reads += 1
         return "back" if ARM in self.up else docker_manager.TOWER_FALL_NONE
@@ -91,15 +95,17 @@ class _Window:
         self.ticked, self.profile, self.hardware_fits = ticked, "v1_studio", True
         self.foreign = False                    # another program's page on port 80: the start fails
         self.docker, self.log, self.status, self.urls, self.asked, self.closed = _Docker(), [], [], [], [], False
-        self.buttons, self.checkbox = {"start": "normal", "stop": "disabled", "reset": "normal"}, "normal"
+        self.buttons, self.checkbox = {"start": "normal", "stop": "disabled", "reset": "normal",
+                                        "scan": "normal"}, "normal"
         self.tower_box, self.scans, self.disk_works = "normal", 0, True
+        self.behind_the_question = lambda: None
 
         def button(name):
             return types.SimpleNamespace(
                 config=lambda state=None, **_k: state and self.buttons.__setitem__(name, state))
         nothing = lambda *a, **k: None          # noqa: E731
         self.owner = owner = types.SimpleNamespace(
-            running=False, _stack_left_up=False, _prerequisites_done=True, _tower_probe_running=False,
+            running=False, _stack_left_up=False, _stack_busy=False, _prerequisites_done=True, _tower_probe_running=False,
             _tower_check_running=False, _scanning=False, _scan_confirm_open=False,
             _rs_robot_type="v1_studio", _rs_scene_profile="tower_v1", _rs_cloud_only=False,
             cloud_only=types.SimpleNamespace(get=lambda: self.ticked),
@@ -118,7 +124,7 @@ class _Window:
                 winfo_manager=lambda: "pack", state=self._tower_box_state),
             leader_status_var=types.SimpleNamespace(set=nothing), follower_status_var=types.SimpleNamespace(set=nothing),
             _selected_robot_profile=lambda: self.profile, _hardware_ready=lambda *a: self.hardware_fits,
-            _arms_conflict_with_family=lambda *a: True, _scan_blocked_reason=lambda: None,
+            _arms_conflict_with_family=lambda *a: True,
             _set_status=self.status.append, _log=self.log.append, _clear_arm_repair=nothing,
             _stop_camera_previews=nothing, _start_camera_bridge=nothing, _stop_camera_bridge=nothing,
             _stop_camera_health_poll=nothing, _stop_phone_server=nothing, _start_rs_control_server=nothing,
@@ -143,7 +149,7 @@ class _Window:
             "health_checker": types.SimpleNamespace(
                 wait_for_web_ui=lambda callback=None: not self.foreign, foreign_web_ui=lambda: self.foreign,
                 full_health_check=lambda: {}),
-            "messagebox": types.SimpleNamespace(showwarning=nothing, askyesno=lambda *a, **k: True),
+            "messagebox": types.SimpleNamespace(showwarning=nothing, askyesno=self._yes, NO="no"),
             "_redact_secret_env_line": str,
         }
         lines = _SOURCE.splitlines()
@@ -163,6 +169,10 @@ class _Window:
         if not self.disk_works:
             raise OSError("disk full")
         return ""
+
+    def _yes(self, *_a, **_k):
+        self.behind_the_question()
+        return True
 
     def _scanned(self, *_a, **_k):
         self.scans += 1
@@ -533,6 +543,97 @@ class WhatIsKnownToBeUpNeedsNoProbe(unittest.TestCase):
             for error in (docker_manager.subprocess.TimeoutExpired("docker", 10), OSError()):
                 with mock.patch.object(docker_manager.subprocess, "run", side_effect=error):
                     self.assertIs(docker_manager.any_container_running(unanswered=unanswered), unanswered)
+
+
+class OneAtATimeWorksOnTheContainers(unittest.TestCase):
+    """Start, „Stoppen", „Arme scannen" and „Daten zurücksetzen" each end by saying what is up. A scan
+    pressed while a start still loaded its images freed every field, and the arm came up behind them."""
+
+    BUTTON = {"start": "start", "Stoppen": "stop", "Arme scannen": "scan", "Daten zurücksetzen": "reset"}
+    AT_WORK = {"start": ("start_containers",), "Stoppen": ("stop_containers",), "Daten zurücksetzen": ("factory_reset",),
+               "Arme scannen": ("ensure_environment_stopped", "identify")}
+
+    def _press(self, window, action):
+        """What the student can do: only a live button answers."""
+        if window.buttons[self.BUTTON[action]] != "normal":
+            return
+        if action in WAYS_OUT:
+            window.press(action)
+        else:
+            {"start": window.owner._start_environment, "Daten zurücksetzen": window.owner._factory_reset}[action]()
+
+    def _seen(self, window):
+        owner = window.owner
+        return (window.docker.up, owner.running, owner._stack_left_up, owner._stack_busy, window.scans, window.checkbox,
+                window.tower_box, {k: v for k, v in window.buttons.items() if k != "open"})
+
+    def _run(self, work, moment, meanwhile, session):
+        window = _Window()
+        if session:
+            window.start()
+        place, name = ((window.ns["device_manager"], "scan_and_identify_arms") if moment == "identify" else
+                       (window.docker, moment))
+        real, met = getattr(place, name), []
+
+        def at_work(*a, **k):
+            setattr(place, name, real)
+            for action in meanwhile:
+                before = self._seen(window)
+                self._press(window, action)
+                met.append((action, before == self._seen(window)))
+            return real(*a, **k)
+        setattr(place, name, at_work)
+        self._press(window, work)
+        return window, met
+
+    def test_no_other_gets_in_between(self):
+        for work, moments in self.AT_WORK.items():
+            for moment in moments:
+                for session in ((True,) if work == "Stoppen" else (True, False) if work == "Arme scannen" else (False,)):
+                    with self.subTest(work, moment=moment, over_a_session=session):
+                        alone, _ = self._run(work, moment, (), session)
+                        window, met = self._run(work, moment, tuple(self.BUTTON), session)
+                        self.assertEqual(met, [(action, True) for action in self.BUTTON])
+                        self.assertEqual(self._seen(window), self._seen(alone))
+                        up = work == "start"
+                        self.assertEqual((window.docker.up, window.owner.running, window.buttons["stop"]),
+                                         (ROBOT, True, "normal") if up else (set(), False, "disabled"))
+
+    def test_a_click_before_its_button_was_grey_does_nothing(self):
+        """Tk greys a button after the clicks that wait already; the closing window asks what falls meanwhile."""
+        for busy in ("_stack_busy", "_tower_check_running"):
+            for handler in ("_start_environment", "_stop_environment"):
+                if (busy, handler) == ("_tower_check_running", "_stop_environment"):
+                    continue                    # what runs once the question is answered
+                with self.subTest(busy=busy, handler=handler):
+                    window = _Window()
+                    setattr(window.owner, busy, True)
+                    before = self._seen(window)
+                    getattr(window.owner, handler)()
+                    self.assertEqual((self._seen(window), window.log), (before, []))
+
+    def test_the_refused_scan_says_why(self):
+        for work in ("start", "Stoppen", "Daten zurücksetzen"):
+            with self.subTest(work):
+                window, _ = self._run(work, self.AT_WORK[work][0], ("Arme scannen",), work == "Stoppen")
+                self.assertTrue(any("ist erst danach möglich" in line for line in window.log))
+
+    def test_a_scan_that_broke_off_gives_stoppen_back(self):
+        window = _Window().start()
+
+        def broken(log=None):
+            raise RuntimeError("wsl")
+        window.docker.ensure_environment_stopped = broken
+        window.press("Arme scannen")
+        self.assertEqual((window.docker.up, window.owner._stack_busy, window.buttons["stop"], window.buttons["reset"]),
+                         (ROBOT, False, "normal", "disabled"))
+
+    def test_a_scan_that_began_behind_the_reset_question_keeps_the_data(self):
+        window = _Window()
+        window.behind_the_question = lambda: setattr(window.owner, "_stack_busy", True)
+        window.docker.factory_reset = lambda log=None: self.fail("deleted during a scan")
+        window.owner._factory_reset()
+        self.assertIn("nichts gelöscht", window.log[-1])
 
 
 if __name__ == "__main__":

@@ -812,6 +812,10 @@ class EduBoticsApp:
         self._rs_cloud_only = False
         # A failed start left containers up: „Stoppen" is live over them.
         self._stack_left_up = False
+        # True while a start, „Stoppen", „Arme scannen", „Daten zurücksetzen" or the system check's
+        # clean-up works on the containers. One at a time: each of them ends by saying what is up,
+        # and that is only true when no other one was changing it. Cleared by the worker that ends.
+        self._stack_busy = False
         # True while ticking the box probes the scene camera.
         self._tower_probe_running = False
         # True while THIS GUI is mid-leader-toggle (rewriting the .env +
@@ -1588,7 +1592,7 @@ class EduBoticsApp:
             # state on every transition that routes through here (stop, factory
             # reset, failed start, hardware scan).
             self._update_robot_type_combo_state()
-            if not self._prerequisites_done or self.running:
+            if not self._prerequisites_done or self.running or self._stack_busy:
                 self.btn_start.config(state=tk.DISABLED)
                 self.btn_factory_reset.config(state=tk.DISABLED)
                 return
@@ -1923,6 +1927,15 @@ class EduBoticsApp:
         # follower torqued up and running its boot quintic while the GUI showed
         # a destructive-rebuild consent dialog over a live arm, and a consent
         # would then run `wsl --unregister` against a live VM.
+        if self.running or self._stack_busy:
+            # Never at launch: a check repeated after a repair, over a session or a start or scan at work.
+            self._log("Systemprüfung beendet — die Umgebung ist schon in Gebrauch.")
+            self._set_status("Systemprüfung beendet — die Umgebung ist schon in Gebrauch.")
+            self.root.after(0, lambda: self.progress.stop())
+            return
+        self._stack_busy = True
+        self._update_start_button()
+        self.root.after(0, lambda: self.btn_stop.config(state=tk.DISABLED))
         self._set_status("Vorherige Sitzung wird aufgeräumt...")
         # Close a browser window this GUI process left open, for the same
         # reason `_stop_environment` and the arm scan do: while the child is
@@ -1944,15 +1957,17 @@ class EduBoticsApp:
         except Exception:
             pass
         try:
-            stopped = docker_manager.ensure_environment_stopped(log=self._log)
-            if self._stack_left_up:         # from an earlier check; nothing is up any more
-                self._stack_left_up = False
-                self.root.after(0, lambda: self.btn_stop.config(state=tk.DISABLED))
-            if stopped:
+            if docker_manager.ensure_environment_stopped(log=self._log):
                 self._log("[INFO] Umgebung gestoppt — sie startet erst, wenn du auf "
-                      "„Umgebung starten“ klickst.")
+                          "„Umgebung starten“ klickst.")
+            self._stack_left_up = False     # left up by an earlier check too: nothing is up any more
         except docker_manager.StackStillUpError:
             self._stack_stays_up("Bitte „Stoppen“ klicken.")
+        finally:
+            self._stack_busy = False
+            self._update_start_button()
+            if self._stack_left_up:
+                self.root.after(0, lambda: self.btn_stop.config(state=tk.NORMAL))
 
         # ── Rootfs ↔ image version handshake ──────────────────────────────
         # A rootfs bump ships new dockerd pins / modprobe list / udev rules that
@@ -3225,6 +3240,9 @@ class EduBoticsApp:
                 return ("Die Systemprüfung läuft noch — „Arme scannen“ ist erst "
                         "danach möglich.")
             return self._setup_unfinished_de()
+        if getattr(self, "_stack_busy", False):
+            return ("Die Umgebung wird gerade gestartet oder gestoppt — „Arme scannen“ "
+                    "ist erst danach möglich.")
         return None
 
     def _scan_arms(self, fall_warned=False, arm_up=None):
@@ -3254,6 +3272,9 @@ class EduBoticsApp:
         if not self._confirm_arm_scan_closes_window(fall_warned, arm_up):
             return
         self._scanning = True
+        self._stack_busy = True
+        self._update_start_button()
+        self.btn_stop.config(state=tk.DISABLED)     # the scan stops whatever runs
         self.btn_scan_leader.config(state=tk.DISABLED)
         # BOTH scan buttons: only one is packed at a time, but the hidden twin
         # keeps its own state, and a re-pack (a robot-type switch mid-scan)
@@ -3489,6 +3510,10 @@ class EduBoticsApp:
                 self._set_status("Arm-Scan fehlgeschlagen — siehe Protokoll")
             finally:
                 self._scanning = False
+                self._stack_busy = False
+                self._update_start_button()
+                if self.running or self._stack_left_up:
+                    self.root.after(0, lambda: self.btn_stop.config(state=tk.NORMAL))
                 self.root.after(0, lambda: self.progress.stop())
                 self.root.after(
                     0, lambda: self.btn_scan_leader.config(state=tk.NORMAL))
@@ -4485,6 +4510,8 @@ class EduBoticsApp:
 
     def _start_environment(self):
         """EduBotics-Umgebung starten und Web-Oberfläche öffnen."""
+        if self._stack_busy or self._tower_check_running:
+            return      # a click before the button was grey, or while the closing window asks what falls
         # The capture bridge claims the cameras exclusively — previews must
         # be released first (PR-4; the leLab 5-revert contention class).
         self._stop_camera_previews()
@@ -4510,6 +4537,7 @@ class EduBoticsApp:
             return
 
         # Only now: a refused start leaves what an earlier one left up running.
+        self._stack_busy = True
         self._rs_robot_type = robot_type
         ran_cloud_only, self._rs_cloud_only = self._rs_cloud_only, is_cloud_only
         # The scene camera's profile is fixed here too, like the robot type: the
@@ -4677,6 +4705,7 @@ class EduBoticsApp:
                 import traceback
                 self._log(traceback.format_exc())
             finally:
+                self._stack_busy = False
                 self.root.after(0, lambda: self.progress.stop())
                 if not startup_ok:
                     # A failure after _start_rs_control_server (e.g. _open_webview
@@ -5331,11 +5360,14 @@ class EduBoticsApp:
 
     def _stop_environment(self):
         """Alle Container in der EduBotics-Umgebung stoppen."""
+        if self._stack_busy:
+            return      # a click before the button was grey: a scan at work stops them itself
         self.btn_stop.config(state=tk.DISABLED)
         self.btn_open_browser.config(state=tk.DISABLED)
         # False after a failed start that left containers up: no start (and no
         # „Daten zurücksetzen") until the stop has ended, as after a good one.
         self.running = True
+        self._stack_busy = True
         self._update_start_button()
 
         def _do_stop():
@@ -5413,6 +5445,7 @@ class EduBoticsApp:
                 # Only a `down` that worked says that nothing is up any more.
                 self._stack_left_up = not stopped
                 self.running = False
+                self._stack_busy = False
                 self._update_start_button()
                 if not stopped:
                     self.root.after(0, lambda: self.btn_stop.config(state=tk.NORMAL))
@@ -5438,10 +5471,11 @@ class EduBoticsApp:
             "Das Programm und die EduBotics-Umgebung bleiben installiert.",
             default=messagebox.NO,
         )
-        if not confirmed:
+        if not confirmed or self._stack_busy:       # a scan can begin behind the question
             self._log("Daten zurücksetzen abgebrochen — nichts gelöscht.")
             return
 
+        self._stack_busy = True
         self.btn_factory_reset.config(state=tk.DISABLED)
         self.btn_start.config(state=tk.DISABLED)
 
@@ -5473,6 +5507,7 @@ class EduBoticsApp:
                           f"abgebrochen: {exc}")
                 self._set_status("Daten zurücksetzen fehlgeschlagen — siehe Protokoll")
             finally:
+                self._stack_busy = False
                 self.root.after(0, lambda: self.progress.stop())
                 self._update_start_button()
 

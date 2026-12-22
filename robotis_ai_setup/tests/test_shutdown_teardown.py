@@ -696,7 +696,7 @@ class TheRecordingSourcesOutliveTheContainers(unittest.TestCase):
             _update_start_button=lambda: None,
             gpu_available=False,
             running=running,
-            _stack_left_up=False,
+            _stack_left_up=False, _stack_busy=False,
         )
 
     def _ns(self, rec):
@@ -1195,7 +1195,7 @@ class TheScanAsksFirstWhenThereIsASessionToLose(unittest.TestCase):
             _update_start_button=lambda: None,
             _show_arm_repair=lambda *a: None,
             running=False,
-            _rs_cloud_only=False, _stack_left_up=False,
+            _rs_cloud_only=False, _stack_left_up=False, _stack_busy=False,
         )
         owner._confirm_arm_scan_closes_window = (
             lambda fall_warned=False, arm_up=False: confirm(owner, fall_warned, arm_up))

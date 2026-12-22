@@ -1021,6 +1021,7 @@ class PrerequisiteLifecycleTeardownTest(unittest.TestCase):
         ns = {
             "os": os,
             "sys": types.SimpleNamespace(frozen=False),
+            "tk": types.SimpleNamespace(DISABLED="disabled", NORMAL="normal"),
             "device_manager": fake_devm,
             "docker_manager": fake_dm,
             "IMAGE_TAG": "2.13.0",
@@ -1036,7 +1037,8 @@ class PrerequisiteLifecycleTeardownTest(unittest.TestCase):
                 f"finalize({reason})"),
             _rootfs_rebuild_required=_rootfs_gate,
             _prerequisites_done=False,
-            _stack_left_up=False,
+            running=False, _stack_left_up=False, _stack_busy=False,
+            btn_stop=types.SimpleNamespace(config=lambda **_k: None),
             _update_start_button=lambda: None,
             _try_rehydrate_arms=lambda: None,
             progress=types.SimpleNamespace(start=lambda *_a: None,
@@ -1069,6 +1071,19 @@ class PrerequisiteLifecycleTeardownTest(unittest.TestCase):
                 method, owner, events = self._make(rootfs_mismatch=mismatch)
                 method(owner)
                 self.assertEqual(events.count("teardown"), 1, events)
+
+    def test_a_repeated_check_leaves_a_session_or_a_start_at_work_alone(self):
+        """After a repair (usbipd) the check runs again: it dropped the arm of a running session unasked."""
+        for in_use in ("running", "_stack_busy"):
+            with self.subTest(in_use):
+                method, owner, events = self._make(rootfs_mismatch=False)
+                setattr(owner, in_use, True)
+                status = []
+                owner._set_status = status.append
+                method(owner)
+                self.assertNotIn("teardown", events)
+                self.assertIn("schon in Gebrauch", status[-1])
+                self.assertTrue(getattr(owner, in_use))
 
     def test_a_teardown_that_failed_is_said_and_stoppen_goes_live(self):
         """The arm of the last session may still hold its torque: no „Umgebung gestoppt", and the
@@ -1144,6 +1159,7 @@ class PrerequisiteRegistrationRoutingTest(unittest.TestCase):
         )
         ns = {
             "os": os, "sys": types.SimpleNamespace(frozen=False),
+            "tk": types.SimpleNamespace(DISABLED="disabled", NORMAL="normal"),
             "device_manager": types.SimpleNamespace(usbipd_reachable=lambda: True,
                                                     usbipd_path=lambda: r"C:\usbipd.exe"),
             "docker_manager": fake_dm, "IMAGE_TAG": "2.21.0", "__package__": "gui.app",
@@ -1154,7 +1170,9 @@ class PrerequisiteRegistrationRoutingTest(unittest.TestCase):
             _log=logs.append, _set_status=statuses.append,
             _reboot_required_pending=lambda: reboot_pending, _finalize_completed=False,
             _prompt_finalize_install=lambda reason=None: events.append("finalize"),
-            _rootfs_rebuild_required=lambda: False, _prerequisites_done=False, _stack_left_up=False,
+            _rootfs_rebuild_required=lambda: False, _prerequisites_done=False,
+            running=False, _stack_left_up=False, _stack_busy=False,
+            btn_stop=types.SimpleNamespace(config=lambda **_k: None),
             _last_setup_outcome=None, _update_start_button=lambda: None,
             _try_rehydrate_arms=lambda: None,
             progress=types.SimpleNamespace(start=lambda *_a: None, stop=lambda *_a: None),
@@ -1239,6 +1257,7 @@ class DistroStartProbeTest(unittest.TestCase):
         )
         ns = {
             "os": os, "sys": types.SimpleNamespace(frozen=False),
+            "tk": types.SimpleNamespace(DISABLED="disabled", NORMAL="normal"),
             "device_manager": types.SimpleNamespace(usbipd_reachable=lambda: True,
                                                     usbipd_path=lambda: r"C:\usbipd.exe"),
             "docker_manager": fake_dm, "wsl_bridge": wsl_bridge, "IMAGE_TAG": "2.21.0",
@@ -1263,7 +1282,9 @@ class DistroStartProbeTest(unittest.TestCase):
             _log=logs.append, _set_status=statuses.append,
             _reboot_required_pending=lambda: False, _finalize_completed=False,
             _prompt_finalize_install=lambda reason=None: events.append("finalize"),
-            _rootfs_rebuild_required=lambda: False, _prerequisites_done=False, _stack_left_up=False,
+            _rootfs_rebuild_required=lambda: False, _prerequisites_done=False,
+            running=False, _stack_left_up=False, _stack_busy=False,
+            btn_stop=types.SimpleNamespace(config=lambda **_k: None),
             _last_setup_outcome=None, _last_setup_detail=None,
             _update_start_button=lambda: None, _try_rehydrate_arms=lambda: None,
             progress=types.SimpleNamespace(start=lambda *_a: None, stop=lambda *_a: None),
@@ -1400,7 +1421,7 @@ class ScanRefusalAndSetupContextTest(unittest.TestCase):
         }
         scan = _load_method("_scan_arms", ns)
         for name, value in dict(
-                _scanning=False, _scan_confirm_open=False, _stack_left_up=False,
+                _scanning=False, _scan_confirm_open=False, _stack_left_up=False, _stack_busy=False,
                 _confirm_arm_scan_closes_window=lambda *_a: True,
                 btn_scan_leader=types.SimpleNamespace(config=lambda **kw: rec.buttons.append(kw)),
                 btn_scan_arm=types.SimpleNamespace(config=lambda **kw: rec.buttons.append(kw)),

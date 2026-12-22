@@ -169,7 +169,7 @@ class ScanArmsTypeAwareTest(unittest.TestCase):
             # coverage (asks only with a live window, a decline does nothing)
             # lives in test_shutdown_teardown.py.
             _scan_confirm_open=False,
-            _stack_left_up=False,
+            _stack_left_up=False, _stack_busy=False,
             _scan_blocked_reason=lambda: None,
             _confirm_arm_scan_closes_window=lambda *_a: True,
             btn_scan_leader=types.SimpleNamespace(config=lambda **kw: None),
@@ -177,6 +177,7 @@ class ScanArmsTypeAwareTest(unittest.TestCase):
             # hidden and this is the one the student presses. `_scan_arms`
             # disables/re-enables both, so a double missing it errors.
             btn_scan_arm=types.SimpleNamespace(config=lambda **kw: None),
+            btn_stop=types.SimpleNamespace(config=lambda **kw: None),
             _selected_robot_profile=lambda: profile_id,
             root=types.SimpleNamespace(after=_after),
             progress=types.SimpleNamespace(start=lambda *a: None, stop=lambda *a: None),
@@ -602,6 +603,7 @@ class ArmFamilyMismatchWordingTest(unittest.TestCase):
         def run(profile, conflict):
             shown.clear()
             owner = types.SimpleNamespace(
+                _stack_busy=False, _tower_check_running=False,
                 _stop_camera_previews=lambda: None,
                 cloud_only=types.SimpleNamespace(get=lambda: False),
                 phone_camera_enabled=types.SimpleNamespace(get=lambda: False),

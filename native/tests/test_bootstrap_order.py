@@ -121,11 +121,13 @@ def test_the_sidecar_is_stopped_on_every_way_out_of_boot():
 
 @pytest.mark.depsfree
 def test_the_entry_point_checks_the_environment_then_applies_win_timing_then_boots():
-    """The refusals first (the environment, the control channel, the internal secret), then ``win_timing``, then
+    """The refusals first (the environment, the control channel, the internal secret, before which the certificate
+    store is set: reading it imports aiohttp, whose TLS contexts are made then), then ``win_timing``, then
     the internal HTTP server (C4-06: its port goes out in ``ready``) before the boot, and its stop after it."""
     calls = []
-    wanted = ("bootstrap.missing_environment", "Control.from_handle", "internal_http.read_secret", "win_timing.apply",
-              "internal_http.InternalServer", "server.start", "bootstrap.boot", "server.stop")
+    wanted = ("bootstrap.missing_environment", "Control.from_handle", "net_trust.trust_the_system_store",
+              "internal_http.read_secret", "win_timing.apply", "internal_http.InternalServer", "server.start", "bootstrap.boot",
+              "server.stop")
     for node in ast.walk(_function(ROBOT / "__main__.py", "main")):
         if isinstance(node, ast.Call):
             text = ast.unparse(node.func)
@@ -197,6 +199,7 @@ sys.exit(code)
 @pytest.mark.stack
 def test_the_real_boot_imports_the_node_after_the_shim_the_channel_and_the_parameters(tmp_path):
     env = dict(os.environ, EDUBOTICS_ROBOT_TYPE="v1_studio", EDUBOTICS_CALIB_DIR=str(tmp_path),
+               EDUBOTICS_DATA_ROOT=str(tmp_path / "datasets"),
                HF_HOME=str(tmp_path / "hf"), HF_HUB_DISABLE_TELEMETRY="1", HOME=str(tmp_path),
                USERPROFILE=str(tmp_path))
     parent, child_end = channel.pair()

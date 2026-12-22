@@ -42,12 +42,39 @@ from __future__ import annotations
 from collections import Counter
 import datetime
 import hashlib
+import importlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import sys
+
+
+def _sibling(name):
+    """A sibling module of this package: by package name in the image, by file
+    path when a deps-free test loader gave the package no ``__path__``."""
+    try:
+        return importlib.import_module(f'physical_ai_server.data_processing.{name}')
+    except ImportError:
+        key = f'_edubotics_dp_{name}'
+        module = sys.modules.get(key)
+        if module is None:
+            spec = importlib.util.spec_from_file_location(key, str(Path(__file__).with_name(f'{name}.py')))
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[key] = module
+            try:
+                spec.loader.exec_module(module)
+            except BaseException:
+                sys.modules.pop(key, None)
+                raise
+        return module
+
+
+P = _sibling('dataset_paths')
 
 RECORD_VERSION = 1
+SYNC_STATE = ('hub_sha', 'hub_trees', 'local_digest', 'files', 'synced_at', 'tag_ok')      # of the record's keys
 SYNC_DIRS = ('data', 'meta', 'videos')
 SYNC_TOP = ('data/', 'meta/', 'videos/')
 EPISODE_TOP = ('data/', 'meta/episodes/', 'videos/')   # files a resumed session never rewrites (P15)
@@ -155,13 +182,14 @@ def listed_names(base) -> list:
     """R-28: the folder names under ``base`` a list may show, in directory
     order — a valid dataset/namespace name only: no hidden sibling (a lock, a
     journal, a next record), no record or marker file, no tmp/bak/trash
-    directory of a running or broken transaction, no symlink."""
+    directory of a running or broken transaction, no symlink; with generations no
+    folder that only holds what a delete or a first download left."""
     base = Path(base)
     out = []
     for name in os.listdir(base):
         p = base / name
         if (DATASET_PART_RE.fullmatch(name) and not name.endswith(RESERVED_SUFFIXES)
-                and p.is_dir() and not p.is_symlink()):
+                and p.is_dir() and not p.is_symlink() and P.is_listed(p)):
             out.append(name)
     return out
 
@@ -172,51 +200,105 @@ def now_iso() -> str:
 
 # ── the record ─────────────────────────────────────────────────────────────────
 
+def read_json(path):
+    """The object in a dataset's small file, None when it is missing or damaged. With
+    generations one that another program holds raises OSError."""
+    try:
+        j = json.loads(P.platform_compat.read_small(path) or '')
+    except ValueError:
+        return None
+    return j if isinstance(j, dict) else None
+
+
 def read_record(root):
     """The record, read tolerantly: absent, unreadable, not an object, another
-    schema version → None."""
-    try:
-        rec = json.loads(record_path(root).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return None
+    schema version → None. With generations the record of a finished swap counts from
+    the moment its content is the dataset, promoted or not, and a held one raises; and
+    what a record says about the hub counts for the content it was written for alone (a
+    backup copied over the folder is another one: an upload would take the newer
+    episodes off the hub)."""
+    pending = pending_record(root)
+    rec = pending['record'] if pending and pending.get('record') else read_json(record_path(root))
     if not isinstance(rec, dict) or rec.get('v') != RECORD_VERSION:
         return None
+    if P.generations_on():
+        live = P.read_layout(root).live or ''
+        if rec.pop('generation', '' if P.name_of(live) else live) != live:   # (a plain one may bring its own)
+            rec = {k: v for k, v in rec.items() if k not in SYNC_STATE}
     return rec
 
 
 def write_json_atomic(path, obj) -> None:
-    """temp in the same dir + fsync + ``os.replace``."""
+    """temp in the same dir + fsync + ``os.replace`` (with generations tried again while
+    another program holds the old file, and no temp left behind)."""
     path = Path(path)
     tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
-    with open(tmp, 'wb') as f:
-        f.write(json.dumps(obj, ensure_ascii=False, sort_keys=True).encode('utf-8'))
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    try:
+        with open(tmp, 'wb') as f:
+            f.write(json.dumps(obj, ensure_ascii=False, sort_keys=True).encode('utf-8'))
+            f.flush()
+            os.fsync(f.fileno())
+        P.platform_compat.replace_with_retry(tmp, path)
+    except OSError:
+        if P.generations_on():
+            tmp.unlink(missing_ok=True)
+        raise
 
 
 def write_record(root, rec, path=None) -> None:
+    promote_record(root)
+    if P.generations_on():
+        rec = {**rec, 'generation': P.read_layout(root).live}
     write_json_atomic(path or record_path(root), rec)
+
+
+def marker_stamp(root):
+    """The crash marker there is now, as a fact a swap can note; None without one."""
+    try:
+        return session_marker_path(root).stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
+
+
+def pending_record(root):
+    """With generations: what a swap noted (``{'record', 'generation', 'marker'}``) when
+    its content is the dataset and the note is still there, else None."""
+    note = read_json(record_next_path(root)) if P.generations_on() else None
+    return note if note and note.get('generation') == P.read_layout(root).live else None
+
+
+def promote_record(root) -> None:
+    """Make the record of a finished swap THE record; the note of any other one goes. The
+    crash marker it noted warned of the content that is gone; one of a later session
+    stays. Every step may be repeated."""
+    if not P.generations_on():
+        return
+    note = pending_record(root) or {}
+    if note.get('marker') is not None and marker_stamp(root) == note['marker']:
+        P.platform_compat.unlink_with_retry(session_marker_path(root))
+    if note.get('record'):
+        write_json_atomic(record_path(root), note['record'])
+    P.platform_compat.unlink_with_retry(record_next_path(root))
 
 
 def own_record(root, repo_id) -> dict:
     """The record only when ``repo_id`` is the folder's own id ``<ns>/<name>`` AND
     the record names it (G-11, H-7: an old page can upload folder X as repo Y;
     nothing about Y is ever read from or written into X's record). ``{}`` else."""
-    if repo_id != folder_id(root):
+    if not P.same_id(repo_id, folder_id(root)):
         return {}
     rec = read_record(root)
-    return rec if rec and rec.get('repo_id') == repo_id else {}
+    return rec if rec and P.same_id(rec.get('repo_id'), repo_id) else {}
 
 
 def update_record(root, repo_id, **changes):
     """Read-modify-write; a value of None removes the key. Only for the folder's
     own id (H-7): any other repo id writes nothing (returns None); a record that
     names another repo is invalid and is replaced."""
-    if repo_id != folder_id(root):
+    if not P.same_id(repo_id, folder_id(root)):
         return None
     rec = read_record(root)
-    if not rec or rec.get('repo_id') != repo_id:
+    if not rec or not P.same_id(rec.get('repo_id'), repo_id):
         rec = {'v': RECORD_VERSION, 'repo_id': repo_id}
     for k, v in changes.items():
         if v is None:
@@ -231,7 +313,7 @@ def update_record(root, repo_id, **changes):
 
 def sha256_file(path) -> str:
     h = hashlib.sha256()
-    with open(path, 'rb') as f:
+    with P.platform_compat.retry_busy(open, path, 'rb') as f:
         for b in iter(lambda: f.read(_CHUNK), b''):
             h.update(b)
     return h.hexdigest()
@@ -243,7 +325,7 @@ def git_sha1_bytes(data: bytes) -> str:
 
 def git_sha1_file(path) -> str:
     h = hashlib.sha1(b'blob %d\x00' % os.path.getsize(path))
-    with open(path, 'rb') as f:
+    with P.platform_compat.retry_busy(open, path, 'rb') as f:
         for b in iter(lambda: f.read(_CHUNK), b''):
             h.update(b)
     return h.hexdigest()
@@ -263,9 +345,8 @@ def meta_digest(root) -> str:
     lines = []
     meta = root / 'meta'
     if meta.is_dir():
-        for p in sorted(meta.rglob('*')):
-            if p.is_file():
-                lines.append(f'{p.relative_to(root).as_posix()}\0{sha256_file(p)}\n')
+        for p in sorted(P.platform_compat.files_below(meta)):
+            lines.append(f'{p.relative_to(root).as_posix()}\0{sha256_file(p)}\n')
     return hashlib.sha256(''.join(lines).encode('utf-8')).hexdigest()
 
 
@@ -286,9 +367,9 @@ def files_manifest(root) -> dict:
         base = root / top
         if not base.is_dir():
             continue
-        for p in base.rglob('*'):
+        for p in P.platform_compat.files_below(base):
             rel = p.relative_to(root).as_posix()
-            if p.is_file() and rel.startswith(EPISODE_TOP) and '.cache' not in p.relative_to(root).parts:
+            if rel.startswith(EPISODE_TOP) and '.cache' not in p.relative_to(root).parts:
                 out[rel] = sha256_file(p)
     return manifest(out)
 
@@ -303,8 +384,8 @@ def local_files(root) -> dict:
         base = root / top
         if not base.is_dir():
             continue
-        for p in base.rglob('*'):
-            if p.is_file() and '.cache' not in p.relative_to(root).parts:
+        for p in P.platform_compat.files_below(base):
+            if '.cache' not in p.relative_to(root).parts:
                 out[p.relative_to(root).as_posix()] = p.stat().st_size
     return out
 

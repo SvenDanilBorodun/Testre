@@ -787,6 +787,11 @@ jobs:
     # satisfies this job (it is in the union) AND compose-env-parity (absent
     # from student and opi alike, so they agree). Such a key reaches neither
     # Windows nor the Pi. Nothing today is in that state.
+    #
+    # NATIVE_ONLY names the variables of the native app, which has no compose:
+    # its robot tier demands them (edubotics_robot/bootstrap.py), and in a
+    # container they would move the image's folders, so a compose that forwards
+    # one fails here too.
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -838,7 +843,18 @@ jobs:
               | sed -E 's/^[[:space:]]*-[[:space:]]*//;s/=.*//' \
               | sort -u
           )
-          missing=$(comm -23 <(echo "$referenced") <(echo "$forwarded"))
+          NATIVE_ONLY="EDUBOTICS_DATA_ROOT"
+          for name in $NATIVE_ONLY; do
+            if ! grep -qE "^    \"$name\": " native/engine/edubotics_robot/bootstrap.py; then
+              echo "::error::$name is listed as native-only, but the native robot tier does not require it."
+              exit 1
+            fi
+            if grep -nE "(^|[^A-Z0-9_])$name([^A-Z0-9_]|$)" robotis_ai_setup/docker/docker-compose*.yml; then
+              echo "::error::$name belongs to the native app alone; no compose file may carry it."
+              exit 1
+            fi
+          done
+          missing=$(comm -23 <(echo "$referenced") <(printf '%s\n' "$forwarded" $NATIVE_ONLY | sort -u))
           if [ -n "$missing" ]; then
             echo "::error::The following EDUBOTICS_* env vars are read by entrypoint scripts but NOT forwarded by ANY compose file:"
             echo "$missing" | sed 's/^/  - /'

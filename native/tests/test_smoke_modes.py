@@ -16,14 +16,17 @@ on every interpreter (``depsfree``):
   scenarios replaced, in place, by the two control scenarios, every kept scenario run by the same expression;
 * no kept scenario changed, and the shutdown scenarios keep today's child and today's on-disk assertions: each is
   held to its ``ast.unparse`` text at ``5dc691c3`` (the same text on Python 3.12, 3.13 and 3.14), the shutdown
-  scenario with its native branches folded away; a deliberate change re-pins it here, with its reason;
+  scenario with its native branches folded away; a deliberate change re-pins it here, with its reason: C5-00
+  re-pinned ``frame_drop_rerecord``, whose hevc encoder is ``record_profiles.new_encoder('hevc')``, because LeRobot
+  0.6.1 takes an ``rgb_encoder`` where 0.5.1 takes ``vcodec`` (there it is still ``{'vcodec': 'hevc'}``);
 * the shim is installed before the first ROS or server import, an unknown value of the variable is refused, and the
   mode reaches nothing but its preamble, ``main()``, the shutdown scenario and the script's entry;
 * the run tests take each smoke's own verdicts, so a smoke whose verdict code is weakened (a ``check`` that never
   fails) would pass them with a broken stop: every statement of both smokes is pinned. The recorder smoke whole, as
   its native run was proven with, and without the variable, every ``NATIVE`` branch folded to its ROS arm and the
-  native-only statements dropped, equal to the script at ``5dc691c3``; the Daten smoke, which runs unchanged, equal
-  to its text at ``5dc691c3``.
+  native-only statements dropped, equal to the script at ``5dc691c3`` but for that encoder and its import; the Daten
+  smoke, which runs unchanged, equal to its text at ``5dc691c3`` but for C5-00's two lines (``DEFAULT_FEATURES``'
+  import on both LeRobots, the second session's ``resume()``).
 """
 
 from __future__ import annotations
@@ -64,7 +67,9 @@ RUNNERS = {
     "shutdown_parent_gone_after_two_episodes": "_shutdown_scenario('parent_gone')",
 }
 # sha256 of ast.unparse of each function at 5dc691c3: the kept scenarios, the shutdown child, and the shutdown
-# scenario seen without the variable (every ``if NATIVE:`` folded to its ``else``).
+# scenario seen without the variable (every ``if NATIVE:`` folded to its ``else``). C5-05 changed three by exactly
+# this: ``folder_of(dm)`` for the dataset's folder and ``*GENERATIONS`` at the end of a child's arguments
+# (record_rule_resume_refused, hard_kill_after_resume, _shutdown_scenario).
 PINNED = {
     "finish_in_warmup": "09870fcdb7c7a98ab6be192ac2a417567a9ff7628730a5145d8f485be3b15640",
     "finish_under_1s": "930bccb794fb4ff0a017246cae3187d3bbac9b115de7a596ebed11588e0ce2e7",
@@ -74,23 +79,24 @@ PINNED = {
     "normal_episode": "a8f0652ae4acb2fe1a5e9539eca7ace56122839ca9a50195ac0cf510fb964231",
     "slot_sampler_take": "978da7ced24efb3b5a94f6eb285f6f6cf29f1c50e5453d417e459d235d02c447",
     "grid_rule_take": "c5af67a39cd58b7add6d617a20186766a7bd30c586873cbf514bb6a6af689af5",
-    "record_rule_resume_refused": "13b4b137c78140a2f117d19fe3bec1c250ec56fe7b802a625145889c2d20adbf",
+    "record_rule_resume_refused": "3d3311fd24b230b0cb40f72516f9aa0b1959c3015b6e8b94399a15868a1e217c",
     "multitask_next_first_warmup": "566021ae8381162adeac56b9695c87ce9a167ce0a720ff3aa1b03b0bf61d5b03",
     "source_gap_redo": "97edf3d4bab7e9ae6438c823ae81d297755f0b21b2fd6d8cd6e98b4a76f46ed7",
     "official_discard_timing": "75732a2eb0f27336cb1d7dde0033de37ecc95a31c9c71f06bd28fe2878fe841d",
     "queued_finish_during_discard": "e82121864df1eff2cfc7ae73c2153e708a10bbd12ea9a98d83cf729f9e5fe999",
-    "frame_drop_rerecord": "09bf0ed9596b579818faf10fb2bb448a90fd68eb3f2d85cf46be6b83920c3d0b",
-    "hard_kill_after_resume": "14cdca9823b80011b3aa7e54051cce060164cd8f9dd04ca813930c003d11ae04",
+    "frame_drop_rerecord": "3097cc93e4c8854eedbde0d4fbb1f1b9f34d124c03af73d2515e1e511561d68c",
+    "hard_kill_after_resume": "63d42d8bf456d0e880d00b9a6a86674ee2e2d6d81e3e057e8495332c5b30373d",
     "shutdown_child": "a03dba6c065a2c9fec366e76072416ad58ee2547d33c49bb976bfd1ddb7c8047",
-    "_shutdown_scenario": "c4b1bb02bb17c3e7cee7431ac2798270730e8a8d831b1274e09283633f356a85",
+    "_shutdown_scenario": "cb8415e99967021522572fc39a8bec397f9e17f112835145de9e2bf474a17ea9",
 }
 # The shutdown scenarios' on-disk assertions at 5dc691c3, which the control scenarios share (acceptance 3).
 ON_DISK = "731429c3dfe65363e717445b6c7b9a5ba3a1680e2b0baa737b20255fe56b636b"
-# sha256 of ast.unparse of whole modules: the recorder smoke as its native run was proven with (667eccc2), the same
-# script without the variable and without its docstring at 5dc691c3, and the Daten smoke at 5dc691c3.
-WHOLE_SCRIPT = "b61016550dd188169a020f75ecacd9c306a78554f326ad29e8cebab9d424b716"
-ROS_VIEW = "17a3c3981139521fba62a4b2675d5005c9ef41dceb525cc3a4e87905b5a7a4c6"
-DATEN_UNCHANGED = "421fb4ce63000c8e7c04b9d1c987910a6bdd196a88a48a0b7b6966e524262f6d"
+# sha256 of ast.unparse of whole modules: the recorder smoke as its native run was proven with, the same script
+# without the variable and without its docstring, and the Daten smoke, each as C5-00 (LeRobot 0.6.1) and C5-05
+# (`--generations`) changed them and as both its runs were proven with.
+WHOLE_SCRIPT = "6eabfb27949471895a5129226cc443e16dcad1bb63aa2f7a870abd5075849650"
+ROS_VIEW = "8c8c4601981506f9124bb8e835f5ef6025fae5c64b42f8e5fe4b64242fd6990b"
+DATEN_UNCHANGED = "b8e4dbd16c3cb78fd32c548b2905097a228780c3b6cc52b7f757b6b621ced4e5"
 # The recorder smoke's top-level statements that exist for the native mode alone, by ``_label``.
 NATIVE_ONLY = ("SMOKE_RUNTIME", "if SMOKE_RUNTIME not in ('', 'native')", "NATIVE", "CONTROL_FLAG",
                "_start_like_the_robot_tier")
@@ -269,11 +275,12 @@ def test_without_the_variable_the_recorder_smoke_is_the_script_at_5dc691c3():
 
 @pytest.mark.depsfree
 def test_the_daten_smoke_is_unchanged():
-    """It runs unchanged on the native stack (C4-05b), and its run test believes its JSON line: every statement is
-    held to its text at 5dc691c3, so a weakened ``check`` cannot pass a broken engine. C5-08 may change it only for a
-    Windows primitive its run proves necessary, and re-pins it then."""
+    """Its run test believes its JSON line, so every statement is held to the text its two runs were proven with: a
+    weakened ``check`` cannot pass a broken engine. C5-08 may change it only for a Windows primitive its run proves
+    necessary, and re-pins it then."""
     actual = _digest(ast.parse(DATEN_SCRIPT.read_text(encoding="utf-8")))
-    assert actual == DATEN_UNCHANGED, f"{DATEN_SCRIPT.name} is no longer its text at 5dc691c3 ({actual})"
+    assert actual == DATEN_UNCHANGED, (f"{DATEN_SCRIPT.name} is not the script its runs were proven with: run "
+                                       f"it in both layouts, then re-pin it on purpose with the reason ({actual})")
 
 
 @pytest.mark.depsfree
@@ -286,7 +293,7 @@ def test_the_control_scenarios_start_and_stop_the_child_as_the_station_does():
             if isinstance(statement, ast.If) and _is_mode(statement.test)]
     assert [(ast.unparse(arm.body), ast.unparse(arm.orelse)) for arm in arms] == [
         ("proc, control = _start_like_the_robot_tier(name, env)",
-         "proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), SHUTDOWN_CHILD_FLAG, name], "
+         "proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), SHUTDOWN_CHILD_FLAG, name, *GENERATIONS], "
          "stdout=subprocess.PIPE, text=True, env=env)"),
         ("if sig_name == 'shutdown':\n    control.send('shutdown')\nelse:\n    control.close()",
          "proc.send_signal(getattr(signal, sig_name))"),

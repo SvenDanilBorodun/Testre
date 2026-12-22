@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-22",
+ "reason": "C5-05, second check: a file or folder of a dataset that is there and cannot be read is no answer; waiting is opt-in and never in the group of /task/command; lists ask the names alone; the swap's note names what it replaced; Daten shows an unreadable dataset as its own state",
+ "changes": [
+  ".claude/rules/dataset-generations.md: paths added ['physical_ai_tools/physical_ai_server/test/test_no_command_waits_for_a_file.py']",
+  ".claude/rules/dataset-generations.md: mentions added ['physical_ai_tools/physical_ai_manager/src/features/editDataset/datenContract.js', 'physical_ai_tools/physical_ai_manager/src/features/editDataset/model/cardModel.js', 'physical_ai_tools/physical_ai_manager/src/features/editDataset/hooks/useDatenSession.js', 'physical_ai_tools/physical_ai_manager/src/components/Daten/DatenPage.jsx']",
+  ".claude/rules/dataset-generations.md: 10 line(s) removed or changed, 14 added or changed (see git diff)"
+ ]
+}

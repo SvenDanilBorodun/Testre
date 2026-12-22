@@ -2,7 +2,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""The characterisation transcripts t01 and t02: today's node through its rosbridge (spec C, C4-06; Appendix 1 A7).
+"""The characterisation transcripts t01, t02 and t05: today's node through its rosbridge (spec C, C4-06, C5-05;
+Appendix 1 A7).
 
     python native/tests/characterisation/transcripts.py --record [--out DIR]
 
@@ -12,7 +13,7 @@ the node, rosbridge 2.4.2, web_video_server, the Daten sidecar), started without
 ``edubotics_robot.__main__.main`` started as the station starts it (``spawn_child``, a control channel, the
 environment, the internal secret on stdin); the client connects to the ``internal_port`` of its ``ready``. Neither
 side has an arm or a camera: t01 sees an idle node, t02 runs a program in the simulator (``sim`` sibling), which
-drives no arm on either side. The client is ``rosbridge_transcript``'s (one aiohttp client for both).
+drives no arm on either side, t05 asks the Daten service, which has no dataset on either side. The client is ``rosbridge_transcript``'s (one aiohttp client for both).
 
 A case's observation is reduced by ``properties`` to what may be compared: identities, JSON keys, phase
 sequences, monotonic stamps and timing CLASSES, never values that differ per run (Appendix 1 A4). A property that
@@ -28,6 +29,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -106,8 +108,8 @@ class RobotTier:
         from edubotics_proc import channel, spawn
         self.secret = secrets.token_urlsafe(32)
         env = dict(os.environ, EDUBOTICS_ROBOT_TYPE=V1, EDUBOTICS_CALIB_DIR=str(self.workdir / "calib"),
-                   HF_HOME=str(self.workdir / "hf"), HF_HUB_DISABLE_TELEMETRY="1", HOME=str(self.workdir),
-                   USERPROFILE=str(self.workdir))
+                   EDUBOTICS_DATA_ROOT=str(self.workdir / "datasets"), HF_HOME=str(self.workdir / "hf"),
+                   HF_HUB_DISABLE_TELEMETRY="1", HOME=str(self.workdir), USERPROFILE=str(self.workdir))
         (self.workdir / "calib").mkdir(parents=True, exist_ok=True)
         self.parent, end = channel.pair()
         self.process = spawn.spawn_child(spawn.python_argv("-c", TIER_DRIVER, str(ENGINE), "--control",
@@ -221,21 +223,34 @@ async def t02_sim_program(case: transcript.Case) -> dict:
             "joint_names": [list(n) for n in names]}
 
 
-CASES = {"t01_idle_connect": t01_idle_connect, "t02_sim_program": t02_sim_program}
+DATEN_COMMANDS = (("state", {}), ("link", {"library": True, "datasets": ["lena-schmidt/omx_f_none"]}),
+                  ("link", {"library": True, "datasets": ["../omx_f_none"]}),
+                  ("delete_dataset", {"dataset": "lena-schmidt/omx_f_none", "meta_digest": "0"}), ("format_disk", {}))
+
+
+async def t05_daten_commands(case: transcript.Case) -> dict:
+    """``/daten/command``: its state, a link for a dataset that is not there and one with a path in its id, a delete
+    of a dataset that is not there, an unknown action; and the latched ``/edubotics/daten_state``."""
+    link = await case.link()
+    answers = []
+    for action, args in DATEN_COMMANDS:
+        reply = await link.call("/daten/command", {"action": action, "args_json": json.dumps(args)})
+        if reply is not None:                                      # a link token is no fixture's business
+            values = reply["frame"]["values"]
+            values["result_json"] = re.sub(r'(?<="library_token": ")[^"]+', "TOKEN", values["result_json"])
+        answers.append(None if reply is None else reply["frame"])
+    await link.send({"op": "subscribe", "topic": "/edubotics/daten_state", "type": "std_msgs/msg/String", "id": "d"})
+    await link.quiet(3.5)
+    return {"answers": answers, "states": [_payload(e) for e in link.publishes(topic="/edubotics/daten_state")]}
+
+
+CASES = {"t01_idle_connect": t01_idle_connect, "t02_sim_program": t02_sim_program,
+         "t05_daten_commands": t05_daten_commands}
 # A case whose properties differ from the reference names its INTENTIONAL.py entry here.
 INTENTIONAL_CASES: dict = {}
 # One property of a case that differs on purpose: (case, property, key) -> (the robot tier's value, its INTENTIONAL.py
 # entry). It must still occur with that value (else the entry fails: remove it).
 INTENTIONAL_PROPERTIES: dict = {}
-# The Daten state the tier does not publish on Windows until C5-05 (its node service needs hub_sync, which imports
-# fcntl). On macOS and Linux it does since E2E-14 (the link-token secret in memory, no /run), so there the
-# difference no longer occurs and the entries do not apply.
-DATEN_GAP = {
-    ("t01_idle_connect", "latched_replayed_at_once", "/edubotics/daten_state"): (False, "daten_state_until_c5_05"),
-    ("t01_idle_connect", "latched_keys", "/edubotics/daten_state"): (None, "daten_state_until_c5_05"),
-}
-if sys.platform == "win32":
-    INTENTIONAL_PROPERTIES.update(DATEN_GAP)
 
 
 def _phases(statuses) -> list:
@@ -276,6 +291,21 @@ def properties(case: str, o: dict) -> dict:
             "joint_names": o["joint_names"],
             "stop": None if o["stop"] is None else {"result": o["stop"]["frame"]["result"],
                                                     "keys": sorted(o["stop"]["frame"]["values"])},
+        }
+    if case == "t05_daten_commands":
+        answers = []
+        for (action, _), frame in zip(DATEN_COMMANDS, o["answers"]):
+            values = (frame or {}).get("values") or {}
+            result = json.loads(values.get("result_json") or "{}")
+            answers.append({"action": action, "result": (frame or {}).get("result"), "success": values.get("success"),
+                            "code": values.get("code"), "message": values.get("message"), "keys": sorted(result),
+                            "missing": result.get("missing"), "ttl_s": result.get("ttl_s")})
+        seqs = [state.get("seq") for state in o["states"]]
+        return {
+            "answers": answers,
+            "states": sorted({json.dumps({k: v for k, v in state.items() if k != "seq"}, sort_keys=True)
+                              for state in o["states"]}),
+            "state_every_second": len(seqs) >= 3 and all(b > a for a, b in zip(seqs, seqs[1:])),
         }
     raise KeyError(case)
 

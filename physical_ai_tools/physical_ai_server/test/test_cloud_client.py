@@ -12,6 +12,7 @@ import ast
 import asyncio
 import inspect
 import logging
+import os
 import threading
 import time
 from pathlib import Path
@@ -236,6 +237,26 @@ def test_both_tokens_only_as_headers_on_every_request(fake, clients):
             assert h[cp.CONN_HEADER.lower()] == CONN
     assert TOK not in repr(c) and EDGE not in repr(c)
     assert TOK not in repr(c.snapshot()) and EDGE not in repr(c.snapshot())
+
+
+def test_a_netrc_of_the_account_changes_nothing(fake, clients, monkeypatch, tmp_path):
+    """No proxy variable, as in the images, and a ``default`` entry: aiohttp's ``trust_env`` would read it and refuse
+    its own request over it."""
+    for name in list(os.environ):
+        if name.lower().endswith('_proxy'):
+            monkeypatch.delenv(name)
+    (tmp_path / 'netrc').write_text('default login lena password ' + 'p' * 9 + '\n', encoding='utf-8')
+    monkeypatch.setenv('NETRC', str(tmp_path / 'netrc'))
+    ready_client(fake, clients)
+    assert fake.requests[0]['headers']['Authorization'] == 'Bearer ' + TOK
+
+
+@pytest.mark.parametrize('given', ['proxy.schule.example:8080', 'http://proxy.schule.example:8080'])
+def test_a_proxy_is_named_with_or_without_its_scheme(monkeypatch, given):
+    """httpx and urllib take ``host:port`` for an HTTP proxy; aiohttp ends every call over it."""
+    monkeypatch.setattr(cc.urllib.request, 'getproxies', lambda: {'https': given})
+    monkeypatch.setattr(cc.urllib.request, 'proxy_bypass', lambda host: False)
+    assert cc.proxy_for('https://cloud.example/x') == 'http://proxy.schule.example:8080'
 
 
 # ── frameless answers (D38, F-11) ───────────────────────────────────────────

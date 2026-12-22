@@ -66,12 +66,14 @@ PROOF_CALL = "./.github/workflows/native-proof.yml"
 JOBS = ["changes", "native-linux", "native-windows"]
 TIMEOUTS = {"changes": 5, "native-linux": 60, "native-windows": 120}
 CHECKOUT, SETUP_PYTHON, UPLOAD = "uses actions/checkout", "uses actions/setup-python", "Upload the run summary"
+# Rule §5's cross-version fence (spec C, C5-00; gate OWNER-CI-EDIT, approved for exactly this step).
+FENCE = "Train the native recorder's dataset with the trainer's LeRobot (the cross-version fence)"
 STEPS = {
     "changes": [CHECKOUT, "Start the clock", "Decide which legs run", "Write the run summary", UPLOAD],
     "native-linux": [
         CHECKOUT, "Start the clock", "Read the CPython version python.pin names", SETUP_PYTHON,
         "Install the engine and test locks into a fresh venv (hash-checked wheels, no deps, nothing else)",
-        "Run the server suite on the native stack", "Run the native tests on the native stack",
+        "Run the server suite on the native stack", "Run the native tests on the native stack", FENCE,
         "Write the run summary", UPLOAD,
     ],
     "native-windows": [
@@ -80,6 +82,12 @@ STEPS = {
         "Run the native tests as a standard user",
         "The tower guard's runtime budget as a standard user (report-only)", "Write the run summary", UPLOAD,
     ],
+}
+# The Linux leg's two parts, side by side: what each runs of the leg's test steps. Every other step runs in both.
+LINUX_PARTS = {
+    "server": {"Run the server suite on the native stack": "${{ matrix.part == 'server' }}"},
+    "native": {"Run the native tests on the native stack": "${{ matrix.part == 'native' }}",
+               FENCE: "${{ matrix.part == 'native' && !cancelled() }}"},
 }
 WINDOWS_CONDITION = "${{ needs.changes.outputs.windows == 'true' }}"
 BUDGET = "test/test_tower_guard.py::test_runtime_budget_here"
@@ -254,7 +262,7 @@ class EveryActionIsTheRepositorysPin(unittest.TestCase):
                 self.assertEqual(upload["if"], "${{ always() && !inputs.skip-upload }}")
                 self.assertEqual(upload["with"]["retention-days"], 7)
                 self.assertEqual(upload["with"]["name"], {"changes": "native-proof-changes",
-                                                          "native-linux": "native-proof-linux",
+                                                          "native-linux": "native-proof-linux-${{ matrix.part }}",
                                                           "native-windows": "native-proof-windows"}[job_id])
 
     def test_every_checkout_drops_its_credentials(self):
@@ -290,6 +298,30 @@ class ExactlyThreeJobs(unittest.TestCase):
         self.assertEqual(self.jobs["native-windows"]["needs"], "changes")
         self.assertEqual(self.jobs["native-windows"]["if"], WINDOWS_CONDITION)
         self.assertEqual(set(self.jobs["changes"]["outputs"]), {"windows", "packaging", "differential"})
+
+    def test_the_linux_leg_is_two_parts_that_together_run_every_step(self):
+        """Split because the leg came past 45 of its 60 minutes: nothing of it is dropped, and a part that
+        fails never cancels the other. A test step without its part's condition would run twice, one with
+        a condition no part meets never."""
+        job = self.jobs["native-linux"]
+        self.assertEqual(job["strategy"], {"fail-fast": False, "matrix": {"part": list(LINUX_PARTS)}})
+        self.assertEqual(job["name"], "The native stack on Linux (${{ matrix.part }})")
+        conditions = {name: step["if"] for name, step in _steps(job).items() if "if" in step}
+        always = {"Write the run summary": "${{ always() }}", UPLOAD: "${{ always() && !inputs.skip-upload }}"}
+        self.assertEqual(conditions, {**LINUX_PARTS["server"], **LINUX_PARTS["native"], **always})
+        for name, step in _steps(job).items():
+            if _pytest_calls(step.get("run", "")):
+                self.assertIn(name, conditions, "a step with tests belongs to one part")
+
+    def test_the_linux_summary_names_its_part_and_every_suite(self):
+        step = _steps(self.jobs["native-linux"])["Write the run summary"]
+        self.assertEqual(step["env"]["PART"], "${{ matrix.part }}")
+        self.assertIn('python3 -I - "$RUNNER_TEMP/native-proof" "native-linux-$PART" <<', step["run"])
+        written = {Path(arg).stem for name in {**LINUX_PARTS["server"], **LINUX_PARTS["native"]}
+                   for call in _pytest_calls(_steps(self.jobs["native-linux"])[name]["run"])
+                   for arg in call if arg.startswith("--junitxml=")}
+        found = re.search(r"for name in \(([^)]*)\):", step["run"])
+        self.assertEqual(set(re.findall(r'"(\w+)"', found.group(1))), written)
 
     def test_no_step_may_fail_quietly(self):
         for job_id, job in self.jobs.items():
@@ -477,6 +509,21 @@ class BothLegsRunTheLocksAndTheTwoRoots(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertTrue((REPO / "physical_ai_tools" / "physical_ai_manager" / "package-lock.json").is_file())
 
+    def test_the_fence_runs_in_the_trainers_environment_and_nothing_else(self):
+        """An environment of its own, on the trainer's CPython minor from the runner's tool cache; the marker that
+        chooses the fence's tests is set for this step alone, so the native stack's run leaves them out."""
+        step = self.linux[FENCE]
+        self.assertEqual(step["env"], {"EDUBOTICS_REFERENCE_STACK": "1"})
+        self.assertEqual(PROOF.read_text(encoding="utf-8").count("EDUBOTICS_REFERENCE_STACK"), 1)
+        lines = [line.strip() for line in step["run"].strip().splitlines()]
+        self.assertEqual(lines[:2], ['python312=("$RUNNER_TOOL_CACHE"/Python/3.12.*/x64/bin/python3.12)',
+                                     '"${python312[0]}" -m venv "$RUNNER_TEMP/trainer-stack"'])
+        self.assertIn("-r native/packaging/requirements-reference-lerobot051.linux.lock ", lines[2])
+        self.assertEqual(_pytest_calls(step["run"]),
+                         [["native/tests/fence", *NATIVE_OPTIONS, "--junitxml=$RUNNER_TEMP/native-proof/fence.xml"]])
+        self.assertEqual(len(lines), 4)
+        self.assertTrue(all(line.startswith('"$RUNNER_TEMP/trainer-stack/bin/python" -m p') for line in lines[2:]))
+
     def test_the_windows_leg_runs_exactly_the_same_selection(self):
         """The same tests as the Linux leg, nothing chosen away: no -m, -k or other --deselect."""
         calls = {name: _runner_call(self.windows[name]["run"]) for name in WINDOWS_RUNS}
@@ -613,13 +660,10 @@ class NoServerTestHandsAChildItsPathThroughPythonpath(unittest.TestCase):
     """The Windows leg's interpreter has a ``._pth`` file, and with one "all registry and environment
     variables are ignored, isolated mode is enabled" (docs.python.org/3.13/library/sys_path_init.html,
     "._pth files"): run 49104414649's tower budget child found no ``test_fixture_guard``. A child gets
-    its path in the code it runs (``test/child_path.py``). The one exception: the Daten download
-    worker's ``-m`` children, which the product's own launcher starts as well; that module cannot run
-    on Windows yet (``platform_skips.json``: fcntl)."""
+    its path in the code it runs (``test/child_path.py``), the product's own workers too
+    (``platform_compat.worker_argv``)."""
 
-    ALLOWED = {("test_daten_download_worker.py", "child_env"), ("test_daten_download_worker.py", "_stub_process")}
-
-    def test_only_the_download_workers_module_children_read_pythonpath(self):
+    def test_no_child_reads_pythonpath(self):
         found = set()
 
         def visit(node, file, where):
@@ -635,7 +679,7 @@ class NoServerTestHandsAChildItsPathThroughPythonpath(unittest.TestCase):
         self.assertGreater(len(files), 100)
         for path in files:
             visit(ast.parse(path.read_text(encoding="utf-8")), path.name, "<module>")
-        self.assertEqual(found, self.ALLOWED)
+        self.assertEqual(found, set())
 
 
 class EveryFileTheServerSuiteComparesByItsBytesChecksOutLf(unittest.TestCase):

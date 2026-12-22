@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-22",
+ "reason": "What a folder copied over a dataset can still cost: an older state of the same content, named as the limit (the check of 2026-12-22).",
+ "changes": [
+  ".claude/rules/dataset-generations.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

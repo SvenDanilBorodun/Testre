@@ -1,0 +1,12 @@
+{
+ "date": "2026-12-22",
+ "reason": "C5-05: datasets on Windows are stored in generations; a rule file of its own, and what the native rules said until then",
+ "changes": [
+  ".claude/rules/dataset-generations.md: new file",
+  ".claude/rules/daten-datasets.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-engine.md: 3 line(s) removed or changed, 3 added or changed (see git diff)",
+  ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

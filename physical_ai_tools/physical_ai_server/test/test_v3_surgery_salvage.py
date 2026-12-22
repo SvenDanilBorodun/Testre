@@ -29,6 +29,8 @@ pa = pytest.importorskip('pyarrow')
 pq = pytest.importorskip('pyarrow.parquet')
 np = pytest.importorskip('numpy')
 
+from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
+from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
 from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
 from test_v3_surgery_layout import build_dataset, build_real_dataset, tree_digest  # noqa: E402
 
@@ -46,10 +48,10 @@ def _crashed_second_session(root, *, extra_episodes=2, extra_frames=40):
     data.write_bytes(data.read_bytes()[:-200])
     (root / EPISODES / 'file-001.parquet').write_bytes(b'PAR1' + b'\x00' * 64)
     p = root / 'meta' / 'info.json'
-    info = json.loads(p.read_text())
+    info = json.loads(p.read_text(encoding='utf-8'))
     info['total_episodes'] += extra_episodes
     info['total_frames'] += extra_frames
-    p.write_text(json.dumps(info))
+    p.write_text(json.dumps(info), encoding='utf-8')
 
 
 def _split_episode_file(root, first_rows):
@@ -138,7 +140,7 @@ _HARD_KILLED_SESSION = textwrap.dedent('''
         out['action'] = np.full(6, f + 0.5, np.float32)
         out['task'] = 'Lege den gelben Würfel in die blaue Schale.'
         return out
-    ds = LeRobotDatasetWrapper({repo!r}, {root!r})
+    ds = LeRobotDatasetWrapper.resume({repo!r}, root={root!r})
     for ep in range({episodes}):
         for f in range({n}):
             ds.add_frame(frame(ep, f))
@@ -167,52 +169,56 @@ def _repair(root, **kw):
 
 
 def _marker(root):
-    return Path(f'{root}.session.json')
+    return S.session_marker_path(root)
 
 
 @needs_lerobot
 @pytest.mark.parametrize('lost', [2, 12])
 def test_a_dataset_a_hard_end_broke_is_rebuilt_from_its_readable_episodes(tmp_path, lost):
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
-    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_rebuild', sessions=((12, 13, 12),))
+    dataset = tmp_path / 'lena' / 'omx_f_rebuild'
+    root = build_real_dataset(dataset, sessions=((12, 13, 12),))
     first = V.Source(root)
     before = [V.episode_identity(first, e) for e in range(3)]
     _hard_killed_resumed_session(root, episodes=lost)
-    _marker(root).write_text('{}', encoding='utf-8')
+    _marker(dataset).write_text('{}', encoding='utf-8')
     with pytest.raises(V.SurgeryError):
         V.integrity(root)
     assert [p.name for p in root.iterdir() if p.name.startswith('tmp')], 'the encoder left its temp folder'
     episode_files = sorted((root / EPISODES).glob('*.parquet'))
     assert len(episode_files) == (2 if lost > 10 else 1), 'a footer-less episode file only beyond the buffer'
 
-    result = _repair(root)
+    result = _repair(dataset)
     assert result == {'intact': False, 'rebuilt': True, 'kept': 3, 'lost': lost}
+    assert not _marker(dataset).exists()
+    root = P.live_dir(dataset)
     src = V.integrity(root)
     assert [V.episode_identity(src, e) for e in range(3)] == before, 'the kept episodes are bit-identical'
     assert LeRobotDataset('lena/omx_f_rebuild', root=root).num_episodes == 3
-    assert not _marker(root).exists()
     assert not [p.name for p in root.iterdir() if p.name.startswith('tmp')]
     assert not list(tmp_path.joinpath('lena').glob('omx_f_rebuild.*_edit'))
 
 
 @needs_lerobot
 def test_an_intact_interrupted_dataset_only_loses_its_marker_and_temp_folders(tmp_path):
-    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_intact', sessions=((12, 13),))
+    dataset = tmp_path / 'lena' / 'omx_f_intact'
+    root = build_real_dataset(dataset, sessions=((12, 13),))
     stray = root / 'tmpab12cd_9'
     stray.mkdir()
     (stray / 'observation.images.scene_streaming.mp4').write_bytes(b'\x00' * 64)
-    _marker(root).write_text('{}', encoding='utf-8')
+    _marker(dataset).write_text('{}', encoding='utf-8')
     digest = tree_digest(root / 'data'), tree_digest(root / 'meta'), tree_digest(root / 'videos')
-    assert _repair(root) == {'intact': True, 'rebuilt': False, 'kept': 2, 'lost': 0}
+    assert _repair(dataset) == {'intact': True, 'rebuilt': False, 'kept': 2, 'lost': 0}
     assert (tree_digest(root / 'data'), tree_digest(root / 'meta'), tree_digest(root / 'videos')) == digest
-    assert not _marker(root).exists() and not stray.exists()
+    assert not _marker(dataset).exists() and not stray.exists()
 
 
 @needs_lerobot
 def test_the_boot_judgement_never_rebuilds(tmp_path):
-    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_boot', sessions=((12,),))
+    dataset = tmp_path / 'lena' / 'omx_f_boot'
+    root = build_real_dataset(dataset, sessions=((12,),))
     _hard_killed_resumed_session(root, n=8)
-    _marker(root).write_text('{}', encoding='utf-8')
+    _marker(dataset).write_text('{}', encoding='utf-8')
     digest = tree_digest(root)
-    assert _repair(root, rebuild=False) == {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None}
-    assert tree_digest(root) == digest and _marker(root).exists()
+    assert _repair(dataset, rebuild=False) == {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None}
+    assert tree_digest(root) == digest and _marker(dataset).exists()

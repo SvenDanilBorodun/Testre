@@ -301,7 +301,7 @@ class TestRegisterHfUser(_Base):
 
     def test_an_empty_request_sweeps_a_garbage_file_but_still_says_none(self):
         os.makedirs(os.path.dirname(self.slot))
-        with open(self.slot, 'w') as fh:
+        with open(self.slot, 'w', encoding='utf-8') as fh:
             fh.write('garbage')
         node = self.node(recording=True)
         response = node.request('')

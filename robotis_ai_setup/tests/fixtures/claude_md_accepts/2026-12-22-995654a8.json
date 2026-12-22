@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-22",
+ "reason": "C5-05: a backup copied over a dataset's folder is the dataset, whatever mark or tombstone of the old content is still beside it",
+ "changes": [
+  ".claude/rules/dataset-generations.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -43,7 +43,7 @@ GRAVITY_JOINTS = 0x0E                               # gravity_tau's joints 2–4
 GATE_STEPS = math.floor(spec.COLLISION_VELOCITY_GATE_RAD_S / spec.RAD_PER_TICK)
 OVERLOAD_BIT = {name: mask for mask, name in spec.STATUS_BITS}["overload"]
 SCOPE_BIT = G.BITS["collision_scope"]
-_STATE = G.ENUMS["kernel_state"]
+_KERNEL_STATE = G.ENUMS["kernel_state"]
 
 
 class Model:
@@ -204,11 +204,11 @@ def compiled_scope_bits(compiled=spec.COLLISION_SCOPE_COMPILED):
 def in_scope(kernel_state, added, compiled=spec.COLLISION_SCOPE_COMPILED):
     """Whether the detector is armed in ``kernel_state`` (its number) with CONFIG key 1's ``added`` bits."""
     bits = compiled_scope_bits(compiled) | added
-    if kernel_state == _STATE["teleop"]:
+    if kernel_state == _KERNEL_STATE["teleop"]:
         return True
-    if kernel_state == _STATE["setpoint"]:
+    if kernel_state == _KERNEL_STATE["setpoint"]:
         return bool(bits >> SCOPE_BIT["setpoint"] & 1)
-    if kernel_state in (_STATE["moving"], _STATE["stopping"]):
+    if kernel_state in (_KERNEL_STATE["moving"], _KERNEL_STATE["stopping"]):
         return bool(bits >> SCOPE_BIT["program"] & 1)
     return False
 

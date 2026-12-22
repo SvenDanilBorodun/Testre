@@ -5,13 +5,13 @@
 # Licence Agreement; see LICENSE at the repository root.
 #
 # The ONE command that builds a development venv of the native stack on a workstation (spec C,
-# C4-01): `.venv-native` at the repository root, CPython 3.13, LeRobot 0.5.1 and exactly the
+# C4-01): `.venv-native` at the repository root, CPython 3.13, LeRobot 0.6.1 and exactly the
 # packages and versions of the Linux locks (requirements-engine.linux.lock and
 # requirements-test.linux.lock), installed with --no-deps like every install of the curated set,
 # on the CPython patch native/packaging/python.pin names, and ONE .pth naming the native app's import
 # roots (native/packaging/import_roots.py), so `python -I -m edubotics_robot` resolves in it as on the
 # staged base (C4-05).
-# This is what every "a venv with LeRobot 0.5.1" of spec C means.
+# This is what every "a venv with LeRobot 0.5.1" of spec C means (C5-00 moved the engine to 0.6.1).
 #
 #   bash native/packaging/make_dev_venv.sh           build (or rebuild) .venv-native
 #   .venv-native/bin/python -m pytest native/tests   run the native tests on it

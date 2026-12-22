@@ -28,7 +28,9 @@
   the hub's ``lfs.sha256`` / git sha1 (audit m5), swapped in with its record.
 * ``stage_lock`` / ``swap_in`` / ``recover``: the per-stage lock file (R-19,
   G-3) and the swap of a verified tmp copy into place together with the record
-  that describes it (H-8), finished or undone from the rename state alone.
+  that describes it (H-8), finished or undone from the rename state alone. With
+  generations (Windows, ``dataset_paths``) the copy is built where it stays and
+  the pointer's replacement is the swap: ``begin_build``, ``swap_in``, ``settle``.
 * ``remember_identical``: the sync record of a dataset WITHOUT one that is
   provably identical to its hub copy (T2-1, „remember the state first“) — the
   library's background step, so a later local edit reads „changed“.
@@ -42,7 +44,10 @@ by file path when a deps-free loader gave the package no ``__path__``.
 
 from __future__ import annotations
 
-import fcntl
+try:
+    import fcntl
+except ImportError:                    # Windows: platform_compat.lock_file
+    fcntl = None
 import hashlib
 import importlib
 import importlib.util
@@ -75,6 +80,8 @@ def _sibling(name):
 
 
 S = _sibling('dataset_sync')
+P = _sibling('dataset_paths')
+PC = P.platform_compat
 
 # The tmp/bak/trash suffixes of a dataset's transactions (contract.RESERVED_SUFFIXES).
 TMP_SUFFIXES = ('.tmp_sync', '.tmp_keep', '.tmp_base', '.tmp_edit')
@@ -114,7 +121,7 @@ class Refused(Exception):
 # ── the per-stage lock and the swap transaction ─────────────────────────────
 
 def stage_lock(root, wait_s=None):
-    """``<ns>/.<name>.lock``, ``flock(LOCK_EX | LOCK_NB)``, held by the process of
+    """``<ns>/.<name>.lock``, locked exclusively, held by the process of
     ONE stage (G-3: a job never holds it across its child stages — a flock is per
     open file, so its own child stage would fail). Returns the fd; raises
     ``BlockingIOError`` when another stage/process still owns it after
@@ -127,9 +134,12 @@ def stage_lock(root, wait_s=None):
     path = S.lock_path(root)
     deadline = time.monotonic() + max(0.0, STAGE_LOCK_WAIT_S if wait_s is None else float(wait_s))
     while True:
-        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        fd = _open_lock(path)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            else:
+                PC.lock_file(fd)
         except BlockingIOError:
             os.close(fd)
             if time.monotonic() >= deadline:
@@ -141,7 +151,18 @@ def stage_lock(root, wait_s=None):
         os.close(fd)                                      # unlinked meanwhile: lock the file that is there now
 
 
+def _open_lock(path):
+    try:
+        return PC.retry_busy(os.open, path, os.O_RDWR | os.O_CREAT, 0o644, wait_s=STAGE_LOCK_WAIT_S)
+    except OSError as e:
+        if PC.is_busy(e):                                 # Windows: removed, and somebody still has it open
+            raise BlockingIOError(e.errno, 'the lock file is held') from e
+        raise
+
+
 def _is_the_file_at(fd, path):
+    if PC.WINDOWS:                                        # an open file keeps its name there
+        return True
     try:
         st = os.stat(path)
     except OSError:
@@ -152,9 +173,15 @@ def _is_the_file_at(fd, path):
 
 def release_lock(fd):
     try:
-        os.close(fd)
-    except OSError:
+        if fcntl is None:
+            PC.unlock_file(fd)
+    except OSError:                                       # the close frees it all the same
         pass
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 def swap_in(tmp, target, rec, tmp_suffix, bak_suffix, check=None):
@@ -165,7 +192,11 @@ def swap_in(tmp, target, rec, tmp_suffix, bak_suffix, check=None):
     removed (H-1: the content it warned about is gone), the bak dropped.
     ``rec`` None writes no record. ``check(target)`` (optional) re-verifies the
     promoted tree before the record is promoted; a failure rolls the swap back
-    and re-raises. ``recover`` finishes or undoes any break."""
+    and re-raises. ``recover`` finishes or undoes any break. With generations no
+    folder is renamed (``_swap_generation``)."""
+    if P.generations_on():
+        _swap_generation(tmp, target, rec, check)
+        return
     target = Path(target)
     nxt = S.record_next_path(target)
     S.write_json_atomic(nxt, {'record': rec, 'tmp': tmp_suffix, 'bak': bak_suffix})
@@ -194,11 +225,10 @@ def swap_in(tmp, target, rec, tmp_suffix, bak_suffix, check=None):
 
 
 def _promote_next(target, nxt):
-    try:
-        j = json.loads(Path(nxt).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+    j = S.read_json(nxt)
+    if j is None:
         return
-    if isinstance(j, dict) and j.get('record') is not None:
+    if j.get('record') is not None:
         S.write_record(target, j['record'])
     Path(nxt).unlink(missing_ok=True)
     S.session_marker_path(target).unlink(missing_ok=True)
@@ -216,15 +246,17 @@ def recover(target):
       crash marker removed;
     * a next record whose tmp still exists: the swap never started → dropped;
     * ``X.bak_*`` WITH ``X``: removed; every tmp dir of ``X``: removed (LAST, so a
-      caller that recovers before removing the tmp sees the true state, U-1)."""
+      caller that recovers before removing the tmp sees the true state, U-1).
+
+    With generations there is no rename state: ``settle``, then the tmp dirs."""
+    if P.generations_on():
+        settle(target)
+        for x in TMP_SUFFIXES:
+            PC.remove_tree(f'{target}{x}')
+        return
     target = Path(target)
     nxt = S.record_next_path(target)
-    try:
-        j = json.loads(nxt.read_text(encoding='utf-8'))
-        if not isinstance(j, dict):
-            j = None
-    except (OSError, ValueError):
-        j = None
+    j = S.read_json(nxt)
     baks = [Path(f'{target}{x}') for x in BAK_SUFFIXES]
     bak = next((b for b in baks if b.exists()), None)
     if bak and not target.exists():                   # broke between the two renames: roll back
@@ -239,6 +271,232 @@ def recover(target):
             shutil.rmtree(b, ignore_errors=True)
     for x in TMP_SUFFIXES:
         shutil.rmtree(f'{target}{x}', ignore_errors=True)
+
+
+# ── the swap without a rename (generations, ``dataset_paths``) ───────────────
+
+def build_dir(dataset, suffix):
+    """Where the next content of ``dataset`` is built: ``<dataset><suffix>``, with
+    generations a folder of its own (another one with every call)."""
+    return P.new_dir(dataset) if P.generations_on() else Path(f'{dataset}{suffix}')
+
+
+def begin_build(folder):
+    """Before a stage makes ``folder`` (``build_dir``), under the dataset's lock. With
+    generations: what an earlier stage left is settled, and ``folder`` gets its mark,
+    which already says what the pointer to it will say."""
+    name = P.name_of(folder) if P.generations_on() else None
+    if name:
+        dataset = Path(folder).parent
+        settle(dataset)
+        dataset.mkdir(parents=True, exist_ok=True)
+        with open(P.mark_path(dataset, name), 'x', encoding='utf-8') as f:
+            json.dump({'generation': name}, f)
+            f.flush()
+            os.fsync(f.fileno())
+
+
+def discard(folder):
+    """Remove a build that will not be swapped in; never the generation that is the
+    dataset (a failure after the swap names the same folder)."""
+    name = P.name_of(folder) if P.generations_on() else None
+    if not name:
+        shutil.rmtree(folder, ignore_errors=True)
+        return
+    dataset = Path(folder).parent
+    try:
+        now = P.read_layout(dataset)
+        if name != now.live and name in now.folders | now.marked:
+            _remove_generation(dataset, name)
+            settle(dataset)
+    except OSError as e:                                  # the next stage or the next start does it
+        _later(dataset, f'a build is still there ({e})')
+
+
+def _later(dataset, what):
+    print(f'dataset {S.folder_id(dataset)}: {what}', file=sys.stderr, flush=True)
+
+
+def _forget(path):
+    """Remove a file whose removal can wait for the next ``settle``, so nobody waits here."""
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def point_to(dataset, name):
+    """The generation ``name`` IS the dataset from this one replacement on."""
+    S.write_json_atomic(P.pointer_path(dataset), {'generation': name})
+
+
+def _swap_generation(tmp, dataset, rec, check):
+    """``swap_in`` with generations. The new content is checked and on the disk before ONE
+    rename makes its mark the pointer: a crash, a power cut or a refusal at any point
+    leaves the old content, and the new one marked, or the new one, whole and pointed at.
+    A reader keeps the folder it opened. Up to that rename a failure leaves the old
+    content and raises; after it the new content stands, and what is left to do is
+    finished by the next stage or the next start (``settle``)."""
+    dataset, new = Path(dataset), P.name_of(tmp)
+    if not new or Path(tmp).parent != dataset:
+        raise ValueError(f'{tmp} is no generation of {dataset}')
+    try:
+        if check is not None:
+            check(tmp)
+        PC.fsync_tree(tmp)
+        S.write_json_atomic(S.record_next_path(dataset), {
+            'record': rec and {**rec, 'generation': new}, 'generation': new,
+            'marker': S.marker_stamp(dataset), 'replaced': P.read_layout(dataset).live})
+        PC.replace_with_retry(P.mark_path(dataset, new), P.pointer_path(dataset))
+    except BaseException:
+        discard(tmp)
+        raise
+    try:
+        settle(dataset)
+    except OSError as e:
+        _later(dataset, f'the new content stands, the rest is finished later ({e})')
+
+
+def settle(dataset):
+    """Bring everything beside a dataset's content in line with it, under its lock; every
+    step may be repeated. What a finished swap replaced gets its mark, and its record is
+    promoted; what is marked or deleted is removed, as far as no other program holds it;
+    then a missing or damaged pointer is written, for which a full disk may need that
+    room. Raises OSError when one of the small files cannot be read, with nothing removed,
+    or when the pointer or the record cannot be written yet."""
+    dataset = Path(dataset)
+    now = P.read_layout(dataset)
+    S.pending_record(dataset)                             # raises while nothing is removed yet
+    for sign, named in ((P.mark_path, now.marked), (P.tombstone_path, now.deleted)):
+        if now.live in named:                             # it came with a backup (``read_layout``)
+            PC.unlink_with_retry(sign(dataset, now.live))
+    if now.live is None:                                  # nothing here any more: neither are its files
+        for sibling in (S.record_path(dataset), S.session_marker_path(dataset)):
+            _forget(sibling)
+    try:
+        _mark_replaced(dataset, now)
+        S.promote_record(dataset)                         # its note goes before what it names does
+    finally:
+        _sweep(dataset)
+        now = P.read_layout(dataset)
+        if now.live is not None and not now.pointed:
+            point_to(dataset, now.live)
+
+
+def _mark_replaced(dataset, now):
+    """The content that the one that is the dataset took the place of: until it has its
+    mark only the note of the swap says so."""
+    old = (S.pending_record(dataset) or {}).get('replaced')
+    if old in now.folders - now.marked - {now.live}:
+        _sign(P.mark_path(dataset, old), P.generation_dir(dataset, old))
+
+
+def _sign(path, folder):
+    """The empty file ``path``, which says that ``folder`` is not (or no longer) whole. On
+    a full disk any file of its content becomes it: a rename needs no space."""
+    try:
+        path.touch()
+    except OSError:
+        for one in [Path(sub) / f for sub, files in P.walk(folder) for f in files if sub != str(folder)]:
+            try:
+                os.replace(one, path)
+                return
+            except OSError:                               # another program holds this one
+                continue
+        raise
+
+
+def _remove_generation(dataset, name):
+    """As far as no other program holds it. Its mark or its tombstone says so until it is
+    gone: half of a folder never passes for a whole one."""
+    folder = P.generation_dir(dataset, name)
+    if folder != dataset:
+        PC.remove_tree(folder)
+        return
+    for part in ('images', 'videos', 'data', 'meta'):     # a plain one is called after ``meta``, which goes last
+        PC.remove_tree(dataset / part)
+        if (dataset / part).exists():
+            return
+    S.remove_encoder_strays(dataset)
+
+
+def _sweep(dataset):
+    now = P.read_layout(dataset)
+    for name in now.litter:
+        _forget(dataset / name)
+    for name in now.rubbish:
+        _remove_generation(dataset, name)
+    now = P.read_layout(dataset)
+    for name in now.marked - now.folders:
+        _forget(P.mark_path(dataset, name))
+    for name in now.deleted - now.folders:
+        _forget(P.tombstone_path(dataset, name))
+    if not now.folders:
+        _forget(P.pointer_path(dataset))
+        try:
+            dataset.rmdir()
+        except OSError:                                   # someone's own file is in it, or it never was there
+            pass
+
+
+def delete_dataset(dataset):
+    """The whole dataset and its sibling files, under its lock, with generations. ONE
+    rename decides: the pointer becomes the tombstone of the content it named. It needs no
+    free space, and a pointer another program holds leaves the dataset as it was. (What
+    that content had replaced is marked before: it would be the dataset next.)"""
+    dataset = Path(dataset)
+    now = P.read_layout(dataset)
+    if now.live is None:
+        return
+    _mark_replaced(dataset, now)
+    tombstone = P.tombstone_path(dataset, now.live)
+    if P.pointer_path(dataset).exists():
+        PC.replace_with_retry(P.pointer_path(dataset), tombstone)
+    else:
+        _sign(tombstone, P.live_dir(dataset))
+    _forget_siblings(dataset)
+    _sweep(dataset)
+
+
+def drop_content(dataset):
+    """The content that is the dataset, and only that, under its lock: a Start found it
+    incomplete. A whole one that was copied in beside it is the dataset then."""
+    dataset = Path(dataset)
+    live = P.read_layout(dataset).live
+    if live is None:
+        return
+    _sign(P.mark_path(dataset, live), P.generation_dir(dataset, live))
+    PC.unlink_with_retry(P.pointer_path(dataset))
+    _forget_siblings(dataset)
+    settle(dataset)
+
+
+def _forget_siblings(dataset):
+    for sibling in (S.record_path(dataset), S.session_marker_path(dataset), S.record_next_path(dataset),
+                    S.journal_path(dataset)):
+        _forget(sibling)
+
+
+def leftover_datasets(ns):
+    """The datasets of a namespace folder that ``settle`` has work for."""
+    out = set()
+    for name in os.listdir(ns):
+        is_record = name.endswith(S.RECORD_SUFFIX)        # one may have outlived its dataset
+        dataset = Path(ns) / name.removesuffix(S.RECORD_SUFFIX)
+        if name.startswith('.') or not (is_record or dataset.is_dir()):
+            continue
+        try:
+            now = P.read_layout(dataset)
+        except OSError:                                   # held now; the recovery tries again
+            out.add(dataset.name)
+            continue
+        if now.live is None:
+            work = now.marked or now.deleted or now.empty
+        else:
+            work = now.marked or now.deleted or now.litter or not now.pointed
+        if work:
+            out.add(dataset.name)
+    return out
 
 
 # ── the hub view ───────────────────────────────────────────────────────────────
@@ -324,15 +582,14 @@ def _read_back(api, repo, head=None):
 
 # ── the local gate (audit M3, m2) ──────────────────────────────────────────────
 
-def _gate_cheap(root):
-    root = Path(root)
-    if S.session_marker_path(root).exists():
+def _gate_cheap(dataset):
+    if S.session_marker_path(dataset).exists():
         raise Refused('in_session', 'crash marker')
-    if not (root / 'meta' / 'info.json').is_file():
+    if not (P.live_dir(dataset) / 'meta' / 'info.json').is_file():
         raise Refused('local_broken', 'no meta/info.json')
 
 
-def local_gate(root, rec, sha=None, *, integrity=True):
+def local_gate(dataset, rec, sha=None, *, integrity=True):
     """The local gate of every upload path: no crash marker; every file the
     record vouches for (``files``: data/, meta/episodes/, videos/ as last known
     good) still has its sha256 — an already-synced video included; the dataset
@@ -342,8 +599,8 @@ def local_gate(root, rec, sha=None, *, integrity=True):
     ``integrity=False``: the caller ran the whole gate earlier in the same
     upload (a repo that does not exist yet), only the hashes are compared again."""
     V = _sibling('v3_surgery')
-    root = Path(root)
-    _gate_cheap(root)
+    _gate_cheap(dataset)
+    root = P.live_dir(dataset)
     known = (rec or {}).get('files') or {}
     if sha is None:
         sha = {p: S.sha256_file(root / p) for p in known if (root / p).is_file()}
@@ -373,9 +630,9 @@ def sync_snapshot(root):
         base = root / top
         if not base.is_dir():
             continue
-        for p in base.rglob('*'):
+        for p in PC.files_below(base):
             rel = p.relative_to(root)
-            if p.is_file() and '.cache' not in rel.parts:
+            if '.cache' not in rel.parts:
                 s = p.stat()
                 out[rel.as_posix()] = (s.st_size, s.st_mtime_ns, s.st_ino)
     return out
@@ -386,7 +643,7 @@ def _hash_file(path, lfs):
     sha1, in one read (the hub's own identities, P11)."""
     h256 = hashlib.sha256()
     h1 = None if lfs else hashlib.sha1(b'blob %d\x00' % os.path.getsize(path))
-    with open(path, 'rb') as f:
+    with PC.retry_busy(open, path, 'rb') as f:
         for b in iter(lambda: f.read(1 << 20), b''):
             h256.update(b)
             if h1 is not None:
@@ -394,21 +651,21 @@ def _hash_file(path, lfs):
     return h256.hexdigest(), (h1.hexdigest() if h1 is not None else None)
 
 
-def _record_kind(root, repo):
+def _record_kind(dataset, repo):
     """``'free'`` (no record, or one without ``hub_sha`` that names this repo),
     ``'foreign'`` (it names another repo, G-11), ``'synced'`` (``hub_sha``, or
     an unconfirmed first upload: ``tag_ok`` false)."""
-    rec = S.read_record(root)
+    rec = S.read_record(dataset)
     if not rec:
         return 'free'
-    if rec.get('repo_id') != repo:
+    if not P.same_id(rec.get('repo_id'), repo):
         return 'foreign'
     if rec.get('hub_sha') or rec.get('tag_ok') is False:
         return 'synced'
     return 'free'
 
 
-def remember_identical(root, repo, hub, hub_files):
+def remember_identical(dataset, repo, hub, hub_files):
     """T2-1 (owner: „remember the state first“): the sync record of a dataset
     WITHOUT one that is identical to its hub copy at ``hub['head']`` — exactly
     what a download or an upload writes (``hub_sha`` = that head,
@@ -428,17 +685,17 @@ def remember_identical(root, repo, hub, hub_files):
     the lock file that is at the path, and only if nothing changed since the
     hashing began. Returns ``written`` | ``differs`` | ``foreign`` | ``synced``
     | ``in_session`` | ``no_hub`` | ``busy`` | ``changed``."""
-    root = Path(root)
-    if repo != S.folder_id(root):
+    if not P.same_id(repo, S.folder_id(dataset)):
         return 'foreign'
     if not hub or hub.get('state') != 'present' or not hub.get('head') or not any((hub.get('trees') or {}).values()):
         return 'no_hub'
-    if S.session_marker_path(root).exists():
+    if S.session_marker_path(dataset).exists():
         return 'in_session'
-    kind = _record_kind(root, repo)
+    kind = _record_kind(dataset, repo)
     if kind != 'free':
         return kind
     try:
+        root = P.live_dir(dataset)
         before = sync_snapshot(root)
         digest = S.meta_digest(root)
         local = set(before) - {''}
@@ -456,13 +713,15 @@ def remember_identical(root, repo, hub, hub_files):
     except OSError:
         return 'changed'                                  # a file vanished while it was read
     try:
-        fd = stage_lock(root, wait_s=0)
+        fd = stage_lock(dataset, wait_s=0)
     except (BlockingIOError, OSError):
         return 'busy'
     try:
-        if S.session_marker_path(root).exists():
+        if P.live_dir(dataset) != root:                   # swapped meanwhile; a reader may still hold ``root``
+            return 'changed'
+        if S.session_marker_path(dataset).exists():
             return 'in_session'
-        kind = _record_kind(root, repo)
+        kind = _record_kind(dataset, repo)
         if kind != 'free':
             return kind
         try:
@@ -470,7 +729,7 @@ def remember_identical(root, repo, hub, hub_files):
                 return 'changed'
         except OSError:
             return 'changed'
-        S.update_record(root, repo, hub_sha=hub['head'], hub_trees=dict(hub['trees']), local_digest=digest,
+        S.update_record(dataset, repo, hub_sha=hub['head'], hub_trees=dict(hub['trees']), local_digest=digest,
                         files=S.manifest(sha), synced_at=S.now_iso())
         return REMEMBER_WRITTEN
     finally:
@@ -490,10 +749,11 @@ def _local_ops(root, hub_files):
     from huggingface_hub import CommitOperationAdd, CommitOperationDelete
     root = Path(root)
     adds = []
-    for p in sorted(root.rglob('*')):
+    for p in sorted(PC.files_below(root)):
         rel = p.relative_to(root).as_posix()
-        if p.is_file() and (rel.startswith(S.SYNC_TOP) or rel == 'README.md') and '.cache' not in rel.split('/'):
-            adds.append(CommitOperationAdd(path_in_repo=rel, path_or_fileobj=str(p)))
+        if (rel.startswith(S.SYNC_TOP) or rel == 'README.md') and '.cache' not in rel.split('/'):
+            adds.append(PC.retry_busy(lambda rel=rel, p=p: CommitOperationAdd(
+                path_in_repo=rel, path_or_fileobj=str(p))))
     local = {a.path_in_repo for a in adds}
     dels = [CommitOperationDelete(path_in_repo=f) for f in sorted(hub_files)
             if f.startswith(S.SYNC_TOP) and f not in local]
@@ -532,7 +792,18 @@ def move_tag(api, repo, new, trees_new):
     return 'failed'
 
 
-def upload(root, repo, *, expected=UNSET, private=True, api=None, progress=None, write_card=None):
+def _note_upload(dataset, repo, **changes):
+    """The record of a commit that has landed. One another program holds for longer
+    (Windows) makes no failure of it: the next decision knows the commit by its title."""
+    try:
+        S.update_record(dataset, repo, **changes)
+    except OSError as e:
+        if not PC.unreadable(e):
+            raise
+        _later(dataset, f'the upload landed, its record is written later ({e})')
+
+
+def upload(dataset, repo, *, expected=UNSET, private=True, api=None, progress=None, write_card=None):
     """The ONE dataset upload. ``expected``: the head the caller's decision saw
     (the Start check, the upload dialog); ``None`` = the hub must hold no
     dataset; ``UNSET`` = decide here and now (the old page, a Start that could
@@ -549,14 +820,14 @@ def upload(root, repo, *, expected=UNSET, private=True, api=None, progress=None,
     none yet)."""
     from huggingface_hub import HfApi
     api = api or HfApi()
-    root = Path(root)
-    _gate_cheap(root)                                     # M3: before any network call
-    rec = S.own_record(root, repo)                        # G-11: another repo's record is ignored
+    root = P.live_dir(dataset)
+    _gate_cheap(dataset)                                  # M3: before any network call
+    rec = S.own_record(dataset, repo)                     # G-11: another repo's record is ignored
     if repo.split('/')[0] != account_of(api):             # R-10: the token's ACCOUNT only
         raise Refused('namespace')
     gated = not api.repo_exists(repo, repo_type='dataset')
     if gated:                                             # nothing exists yet: refuse a broken copy BEFORE creating
-        local_gate(root, rec)
+        local_gate(dataset, rec)
     api.create_repo(repo, repo_type='dataset', private=bool(private), exist_ok=True)
     hub = hub_view(api, repo, strict=True)
     head = hub['head']
@@ -578,16 +849,16 @@ def upload(root, repo, *, expected=UNSET, private=True, api=None, progress=None,
     digest = S.meta_digest(root)
     adds, dels = _local_ops(root, hub_files)
     sha = {a.path_in_repo: a.upload_info.sha256.hex() for a in adds}
-    local_gate(root, rec, sha, integrity=not gated)       # M3 + m2, on the hashes CommitOperationAdd computed
+    local_gate(dataset, rec, sha, integrity=not gated)       # M3 + m2, on the hashes CommitOperationAdd computed
     for p in check_exact:                                 # nothing is overwritten on a guess (record-less)
         want = hub_files.get(p, {}).get('lfs_sha256')
         if want and sha.get(p) != want:
             raise Refused('hub_differs', f'exact check {p}')
     for i, a in enumerate(adds):                          # the bytes, per file (progress + stall watch)
-        api.preupload_lfs_files(repo, additions=[a], repo_type='dataset')
+        PC.retry_busy(lambda a=a: api.preupload_lfs_files(repo, additions=[a], repo_type='dataset'))
         if progress:
             progress(i + 1, len(adds))
-    title = f'{S.marker(digest)} EduBotics: {root.name}'   # G-13: the marker first
+    title = f'{S.marker(digest)} EduBotics: {Path(dataset).name}'   # G-13: the marker first
     try:
         new = api.create_commit(repo, repo_type='dataset', operations=adds + dels, parent_commit=head,
                                 commit_message=title).oid
@@ -602,14 +873,14 @@ def upload(root, repo, *, expected=UNSET, private=True, api=None, progress=None,
     else:
         after = _read_back(api, repo, head=new)           # G-1: never trust the returned commit
         if after is None:                                 # G-13: landed, only the confirmation failed
-            S.update_record(root, repo, tag_ok=False)     # the card reads `changed`; the next upload settles it
+            _note_upload(dataset, repo, tag_ok=False)        # the card reads `changed`; the next upload settles it
             return {'commit': new, 'tag': 'unconfirmed', 'tag_ok': False, 'unconfirmed': True,
                     'private': real_private, 'files': S.manifest(sha)}
         if new != head and not S.ours(after, digest) and after['trees'] != hub['trees']:
             raise Refused('hub_changed', 'the no-op return names a main that moved to other data')
     tag = move_tag(api, repo, new, after['trees'])
-    S.update_record(root, repo, hub_sha=new, hub_trees=after['trees'], local_digest=digest,
-                    files=S.manifest(sha), synced_at=S.now_iso(), tag_ok=False if tag == 'failed' else None)
+    _note_upload(dataset, repo, hub_sha=new, hub_trees=after['trees'], local_digest=digest,
+                 files=S.manifest(sha), synced_at=S.now_iso(), tag_ok=False if tag == 'failed' else None)
     return {'commit': new, 'tag': tag, 'tag_ok': tag != 'failed', 'unconfirmed': False,
             'private': real_private, 'files': S.manifest(sha)}
 
@@ -622,8 +893,8 @@ def _verify_against_listing(tmp, listing, progress=None):
     ``progress(bytes_hashed)`` after every file is the heartbeat the supervisor
     counts as progress while nothing new arrives in the tmp (H-10)."""
     tmp = Path(tmp)
-    have = {p.relative_to(tmp).as_posix() for p in tmp.rglob('*')
-            if p.is_file() and '.cache' not in p.relative_to(tmp).parts}
+    have = {p.relative_to(tmp).as_posix() for p in PC.files_below(tmp)
+            if '.cache' not in p.relative_to(tmp).parts}
     if have != set(listing):
         raise Refused('broken', f'files {sorted(have ^ set(listing))[:3]}')
     out, done = {}, 0
@@ -631,7 +902,7 @@ def _verify_against_listing(tmp, listing, progress=None):
         p = tmp / rel
         size = p.stat().st_size
         h256, h1 = hashlib.sha256(), hashlib.sha1(b'blob %d\x00' % size)
-        with open(p, 'rb') as f:
+        with PC.retry_busy(open, p, 'rb') as f:
             for b in iter(lambda: f.read(1 << 20), b''):
                 h256.update(b)
                 h1.update(b)
@@ -662,8 +933,11 @@ _TMP_OF_MODE = {'keep': '.tmp_keep', 'base': '.tmp_base'}
 
 
 def tmp_path_of(target, mode):
-    """The tmp copy a download of ``mode`` lands in, beside ``target``."""
-    return Path(f'{target}{_TMP_OF_MODE.get(mode, ".tmp_sync")}')
+    """The tmp copy a download of ``mode`` lands in, beside ``target``. With
+    generations a mode that swaps builds the next one."""
+    if mode in _TMP_OF_MODE:
+        return Path(f'{target}{_TMP_OF_MODE[mode]}')
+    return build_dir(target, '.tmp_sync')
 
 
 def _disk_free(path):
@@ -689,14 +963,14 @@ def _link_base_videos(api, repo, base, root, keep_dir, bdir, token):
                 try:
                     os.link(cand, dst)
                 except OSError:
-                    shutil.copyfile(cand, dst)
+                    PC.retry_busy(shutil.copyfile, cand, dst)
                 break
         else:
             missing.append(rel)
     if missing:
         snapshot_download(repo, repo_type='dataset', revision=base, local_dir=str(bdir),
                           allow_patterns=missing, token=token)
-        shutil.rmtree(Path(bdir) / '.cache', ignore_errors=True)
+        PC.remove_tree(Path(bdir) / '.cache')
         for rel in missing:
             if S.sha256_file(Path(bdir) / rel) != vids[rel]['lfs_sha256']:
                 raise Refused('broken', f'base bytes {rel}')
@@ -736,18 +1010,20 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
     V = _sibling('v3_surgery')
     if mode not in DOWNLOAD_MODES:
         raise Refused('invalid', f'mode {mode}')
-    target = Path(target)
     if mode == 'replace' and not meta_digest:
         raise Refused('invalid', 'replace without meta_digest')
+    target = Path(target)
     tmp = tmp_path_of(target, mode)
     lock = stage_lock(target)                             # this stage's own lock (G-3)
     try:
-        if mode in ('new', 'copy') and target.exists():
+        here = P.live_dir(target)
+        tmp = tmp_path_of(target, mode)
+        if mode in ('new', 'copy') and here.exists():
             raise Refused('exists')
         if mode == 'replace':                             # T-1: never over a copy the page did not see
-            if not target.exists():
+            if not here.exists():
                 raise Refused('not_found', 'no local copy')
-            if S.meta_digest(target) != meta_digest:
+            if S.meta_digest(here) != meta_digest:
                 raise Refused('stale')
         if mode == 'keep':                                # an upload path: refused before anything is fetched
             local_gate(target, S.own_record(target, repo))
@@ -772,6 +1048,7 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
         if on_total is not None:
             on_total(need)
         shutil.rmtree(tmp, ignore_errors=True)
+        begin_build(tmp)
         try:
             tmp.mkdir()
         except FileExistsError as e:                      # never taken over: it may be another stage's
@@ -781,16 +1058,15 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
         listing = _listing(api, repo, revision, allow)
         snapshot_download(repo, repo_type='dataset', revision=revision, local_dir=str(tmp),
                           allow_patterns=['data/**', 'meta/**'] if allow else None, token=token)
-        shutil.rmtree(tmp / '.cache', ignore_errors=True)
+        PC.remove_tree(tmp / '.cache')
         sha = _verify_against_listing(tmp, listing, progress)   # m5
         fetched = 0
         if mode == 'base':
-            fetched = _link_base_videos(api, repo, revision, target, tmp_path_of(target, 'keep'), tmp, token)
+            fetched = _link_base_videos(api, repo, revision, here, tmp_path_of(target, 'keep'), tmp, token)
         else:
-            try:
-                meta = json.loads((tmp / 'meta' / 'info.json').read_text(encoding='utf-8'))
-            except (OSError, ValueError) as e:
-                raise Refused('broken', 'meta/info.json') from e
+            meta = S.read_json(tmp / 'meta' / 'info.json')
+            if meta is None:
+                raise Refused('broken', 'meta/info.json')
             if not str(meta.get('codebase_version', '')).startswith('v3'):
                 raise Refused('old_format')
             if robot_type and meta.get('robot_type') != robot_type:
@@ -798,10 +1074,12 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
             try:
                 V.Source(tmp)
                 from lerobot.datasets.lerobot_dataset import LeRobotDataset
-                LeRobotDataset('download/check', root=tmp)
+                PC.retry_busy(lambda: LeRobotDataset('download/check', root=tmp))
             except V.SurgeryError as e:
                 raise Refused('unsupported' if e.code == 'unsupported' else 'broken', str(e)) from e
             except Exception as e:  # noqa: BLE001
+                if PC.unreadable(e):
+                    raise
                 raise Refused('broken', type(e).__name__) from e
         if after_check is not None:
             after_check(tmp)
@@ -831,7 +1109,7 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
         return {'revision': revision, 'dir': target, 'files': sha, 'trees': trees, 'private': private,
                 'fetched': 0}
     except BaseException:
-        shutil.rmtree(tmp, ignore_errors=True)
+        discard(tmp)
         raise
     finally:
         release_lock(lock)

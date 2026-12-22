@@ -23,7 +23,9 @@ from pathlib import Path
 
 import pytest
 
+from ntfs_like import NtfsLike, WindowsOpen
 from physical_ai_server import scene_provenance as P
+from physical_ai_server.utils import platform_compat as PC
 
 STAMP = 'meta/edubotics_scene_camera.json'
 TOWER = {'v': 1, 'scene_camera_profile': 'tower_v1', 'profile_id': '3efca10f3a05', 'platform': 'windows'}
@@ -186,7 +188,7 @@ def test_the_temp_file_lives_in_the_root_and_is_fsynced(tmp_path, monkeypatch):
     assert seen['meta_files'] == ['info.json'], 'nothing under meta/ before the rename'
     assert json.loads(seen['tmp_bytes'])['profile_id'] == '8b7f72cb250c'
     assert seen['synced_before'] == 1, 'the file is fsynced before the rename'
-    assert len(synced) == 2, 'and the directory after it'
+    assert len(synced) == (1 if os.name == 'nt' else 2), 'and the directory after it, where it can be opened'
 
 
 def test_a_crash_before_the_rename_leaves_nothing_the_upload_or_the_digest_sees(tmp_path, monkeypatch):
@@ -202,6 +204,31 @@ def test_a_crash_before_the_rename_leaves_nothing_the_upload_or_the_digest_sees(
     with pytest.raises(OSError):
         P.write_stamp(root, None, 'windows')
     assert _tree(root) == before, 'no partial stamp, the temp file removed'
+
+
+def test_write_stamp_on_a_platform_without_directory_fsync(tmp_path, monkeypatch):
+    """C5-05: on Windows every Start of a new dataset failed here, after the stamp was written."""
+    root, copy = _dataset(tmp_path / 'ds'), _dataset(tmp_path / 'copy')
+    opened = WindowsOpen(monkeypatch)
+    P.write_stamp(root, '3efca10f3a05', 'windows')
+    assert P.dataset_profile(root) == 'tower_v1' and P.copy_stamp([root], copy) and P.read_stamp(copy)
+    assert opened.text == [], 'opened without O_BINARY'
+
+
+def test_on_windows_a_held_stamp_is_an_error_and_never_unknown(tmp_path, monkeypatch):
+    """„Unknown“ refuses nothing: two scene cameras would end up in one dataset."""
+    root = _dataset(tmp_path / 'ds')
+    P.write_stamp(root, '3efca10f3a05', 'windows')
+    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', True)
+    with NtfsLike(shut=[root / P.STAMP_RELPATH]), pytest.raises(PermissionError):
+        P.dataset_profile(root, PC.unreadable)
+    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', False)
+    with NtfsLike(shut=[root / P.STAMP_RELPATH]):
+        assert P.dataset_profile(root, PC.unreadable) is None, 'POSIX reads tolerantly, as before'
+    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', True)
+    assert P.dataset_profile(root) == 'tower_v1' and P.dataset_profile(_dataset(tmp_path / 'other')) == 'legacy'
+    (root / P.STAMP_RELPATH).write_text('{', encoding='utf-8')
+    assert P.dataset_profile(root) is None, 'a damaged one is still unknown'
 
 
 # ── the resume rule and the provider ──────────────────────────────────────────

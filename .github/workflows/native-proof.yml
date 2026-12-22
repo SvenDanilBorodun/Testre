@@ -7,8 +7,10 @@
 # file and the one ci.yml job that calls it). Three jobs, and only these three:
 #
 #   changes         which legs run: a plain `git diff --name-only` against the merge base
-#   native-linux    EVERY run: the engine and test locks on CPython python.pin's version, then the
-#                   two test roots, physical_ai_tools/physical_ai_server/test and native/tests
+#   native-linux    EVERY run, in two parts side by side, each on a runner of its own: the engine and
+#                   test locks on CPython python.pin's version, then one of the two test roots:
+#                   physical_ai_tools/physical_ai_server/test (part `server`) or native/tests and
+#                   the cross-version fence (part `native`)
 #   native-windows  only when the change touches native/** or physical_ai_tools/physical_ai_server/**
 #                   (R13's two paths), and always on a dispatch and on a spike/c-** push: python.pin's
 #                   base staged exactly as the product stages it (native/packaging/stage_base.ps1),
@@ -166,11 +168,16 @@ jobs:
           if-no-files-found: warn
 
   native-linux:
-    name: The native stack on Linux
+    name: The native stack on Linux (${{ matrix.part }})
     needs: changes
+    strategy:
+      # One part's failure never hides the other's result.
+      fail-fast: false
+      matrix:
+        part: [server, native]
     runs-on: ${{ inputs.runner-linux || 'ubuntu-26.04' }}
-    # Estimate (spec C, C4-01): about 30 minutes on a 2-vCPU runner; native/ci/README.md holds the
-    # measured ones. Within 15 minutes of this bound is a finding for the owner.
+    # At least twice the longest part so far (28 minutes, the server suite); native/ci/README.md holds
+    # the measured ones. Within 15 minutes of this bound is a finding for the owner.
     timeout-minutes: 60
     env:
       # The server suite's real-detector tests: a lost detector fails, never skips.
@@ -202,7 +209,6 @@ jobs:
           python-version: ${{ steps.pin.outputs.version }}
 
       - name: Install the engine and test locks into a fresh venv (hash-checked wheels, no deps, nothing else)
-        id: install
         run: |
           python -m venv "$RUNNER_TEMP/native-stack"
           # torch and torchvision are PyTorch's +cpu builds; every file must match a hash of the lock,
@@ -210,6 +216,7 @@ jobs:
           "$RUNNER_TEMP/native-stack/bin/python" -m pip --isolated install --no-input --disable-pip-version-check --no-cache-dir --require-hashes --only-binary :all: --no-deps -r native/packaging/requirements-engine.linux.lock -r native/packaging/requirements-test.linux.lock --extra-index-url https://download.pytorch.org/whl/cpu
 
       - name: Run the server suite on the native stack
+        if: ${{ matrix.part == 'server' }}
         working-directory: physical_ai_tools/physical_ai_server
         run: |
           py="$RUNNER_TEMP/native-stack/bin/python"
@@ -217,20 +224,34 @@ jobs:
           "$py" -m pytest test/test_tower_guard.py::test_runtime_budget_here -q -p no:cacheprovider --junitxml="$RUNNER_TEMP/native-proof/budget.xml"
 
       - name: Run the native tests on the native stack
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ matrix.part == 'native' }}
         run: |
           (cd physical_ai_tools/physical_ai_manager && npm ci --ignore-scripts --no-audit --no-fund)
           "$RUNNER_TEMP/native-stack/bin/python" -m pytest native/tests -q -rfEs -p no:cacheprovider --junitxml="$RUNNER_TEMP/native-proof/native.xml"
 
+      # Rule §5 (spec C, C5-00): the native engine records on a newer LeRobot than the cloud trains on, only while
+      # the trainer's own packages train what it records. They get an environment of their own on the trainer's
+      # CPython minor, which the runner image keeps in its tool cache.
+      - name: Train the native recorder's dataset with the trainer's LeRobot (the cross-version fence)
+        if: ${{ matrix.part == 'native' && !cancelled() }}
+        env:
+          EDUBOTICS_REFERENCE_STACK: "1"
+        run: |
+          python312=("$RUNNER_TOOL_CACHE"/Python/3.12.*/x64/bin/python3.12)
+          "${python312[0]}" -m venv "$RUNNER_TEMP/trainer-stack"
+          "$RUNNER_TEMP/trainer-stack/bin/python" -m pip --isolated install --no-input --disable-pip-version-check --no-cache-dir --require-hashes --only-binary :all: --no-deps -r native/packaging/requirements-reference-lerobot051.linux.lock --extra-index-url https://download.pytorch.org/whl/cpu
+          "$RUNNER_TEMP/trainer-stack/bin/python" -m pytest native/tests/fence -q -rfEs -p no:cacheprovider --junitxml="$RUNNER_TEMP/native-proof/fence.xml"
+
       - name: Write the run summary
         if: ${{ always() }}
         env:
+          PART: ${{ matrix.part }}
           JOB_STATUS: ${{ job.status }}
           CHANGES_WINDOWS: ${{ needs.changes.outputs.windows }}
           CHANGES_PACKAGING: ${{ needs.changes.outputs.packaging }}
           CHANGES_DIFFERENTIAL: ${{ needs.changes.outputs.differential }}
         run: |
-          python3 -I - "$RUNNER_TEMP/native-proof" native-linux <<'PY'
+          python3 -I - "$RUNNER_TEMP/native-proof" "native-linux-$PART" <<'PY'
           import json, os, subprocess, sys, time
           import xml.etree.ElementTree as ET
           out, job = sys.argv[1], sys.argv[2]
@@ -244,7 +265,7 @@ jobs:
               stack = {"error": type(exc).__name__}
           started = int(open(os.path.join(os.environ["RUNNER_TEMP"], "native-proof-started")).read())
           suites = []
-          for name in ("server", "budget", "native"):
+          for name in ("server", "budget", "native", "fence"):
               path = os.path.join(out, name + ".xml")
               if not os.path.isfile(path):
                   suites.append({"name": name, "ran": False})
@@ -272,7 +293,7 @@ jobs:
         if: ${{ always() && !inputs.skip-upload }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: native-proof-linux
+          name: native-proof-linux-${{ matrix.part }}
           path: ${{ runner.temp }}/native-proof/
           retention-days: 7
           if-no-files-found: warn

@@ -228,7 +228,8 @@ class D14Case(BoundedTestCase):
         self.addCleanup(self._restore, saved)
         MOD.HfApi = self.hub
         self.opened = []
-        MOD.LeRobotDatasetWrapper = lambda repo, root: self.opened.append(repo) or F._OpenedDataset()
+        MOD.LeRobotDatasetWrapper = F.wrapper_stub(
+            lambda repo, root: self.opened.append(repo) or F._OpenedDataset())
         MOD._resume_compatibility_check = lambda *a, **k: None
         self.root = pathlib.Path(tempfile.mkdtemp(prefix='dm_d14_'))
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
@@ -740,10 +741,13 @@ class TheHfWorker(BoundedTestCase):
         for r in requests:
             inq.put(r)
         inq.put(None)
-        with mock.patch.dict(sys.modules):
+        trust = types.ModuleType('physical_ai_server.utils.system_trust')
+        trust.trust_the_system_store = lambda: _WorkerDataManager.calls.append('trust')
+        with mock.patch.dict(sys.modules, {trust.__name__: trust}):
             sys.modules.pop('physical_ai_server.data_processing.hf_token_store', None)
             sys.modules.pop('physical_ai_server.data_processing.progress_tracker', None)
             self.W.HfApiWorker._worker_process_loop(inq, outq, progq)
+        self.assertEqual(_WorkerDataManager.calls.pop(0), 'trust', 'a call to the Hub before its certificates are judged')
         out, prog = [], []
         while not outq.empty():
             out.append(outq.get_nowait())

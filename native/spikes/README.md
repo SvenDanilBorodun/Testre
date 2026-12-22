@@ -8,7 +8,7 @@ check that failed.
 
 | Spike | Script | Measures | Where |
 |---|---|---|---|
-| S7 | `windows/s07_stack_imports.py` | the curated cp313 lock installs (hashes, wheels only), the recorder/Daten/cloud-client closure imports, libx264, LeRobot's own two-camera writer, and which modules block `record_fsm_smoke.py` | GitHub (the school PC runs it to build the stack) |
+| S7 | `windows/s07_stack_imports.py` | the curated cp313 lock installs (hashes, wheels only), the recorder/Daten/cloud-client closure imports, libx264, LeRobot's own two-camera writer, and which modules block `record_fsm_smoke.py`; then gate B-S7-061 on a lock and venv of its own: LeRobot 0.6.1 installs, its closure imports, and it records with the recorder profile (`probes/recorder_061.py`) | GitHub (the school PC runs it to build the stack) |
 | S8 | `windows/s08_install_size.py` | the stack's size, whole and with `torch/lib/*.lib` + `torch/include` stripped (S7's smoke re-run stripped) | GitHub |
 | S9 | `windows/s09_paths.py` | `dataset_paths.confine` against Windows path shapes; pyarrow/PyAV under a 250-character root and umlauts | GitHub |
 | S10 | `windows/s10_daten_concurrency.py` | `daten_smoke.py` with an `fcntl` stand-in; 2 × 200 dataset swaps while a foreign reader holds an mp4 and a parquet | GitHub + school PC |
@@ -32,8 +32,9 @@ C6-03 decide the product's sandbox (revision 7, seam SB2).
 - **The interpreter** is pinned in `windows/stack/runtime.json` (python-build-standalone 3.13.18, the
   one base spec C pins; sha256 checked, unpacked with Windows' `tar.exe`). The stack spikes (S7–S10,
   S16) run their probes in a venv S7 builds from `windows/stack/spike-lock-cp313-win.txt` (S16 a
-  second one from `capture-lock-cp313-win.txt`). Regenerate the locks with the repository's pinned
-  uv: `native/spikes/windows/stack/compile_lock.sh write` (`check` proves them current).
+  second one from `capture-lock-cp313-win.txt`); S7's gate B-S7-061 builds its own,
+  `stack/venv-061`, from `spike-lock-061-cp313-win.txt`. Regenerate the locks with the repository's
+  pinned uv: `native/spikes/windows/stack/compile_lock.sh write` (`check` proves them current).
 - **The standard user**: every spike's first check reads its own token (no Administrators group —
   enabled or deny-only — and Medium integrity). A run that is not a plain standard user writes a
   record the validator refuses.

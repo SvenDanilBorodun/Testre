@@ -117,6 +117,32 @@ if options.get("stop_at") == "timer":        # the sensor snapshot timer, after 
         return real_create_timer(self, period, callback, *args, **kwargs)
     node_file.PhysicalAIServer.create_timer = held_create_timer
 
+def close(loop, listener):                    # closed under the server, as asyncio does it on Windows
+    if sys.platform != "win32":
+        loop.remove_reader(listener.fileno())
+    listener.close()
+
+def lose_the_listener_once_ready():
+    from edubotics_runtime.context import get_default_context
+    while not (get_default_context().ok() and (
+            node := get_default_context().find_node("physical_ai_server")) is not None and node.executor is not None):
+        time.sleep(0.01)
+    loop, listener = servers[0]
+    loop.call_soon_threadsafe(close, loop, listener)
+
+if options.get("lose_the_listener"):
+    from edubotics_robot import internal_http
+    servers = []
+    real_setup = internal_http.InternalServer._setup
+    async def setup(self, listener):
+        await real_setup(self, listener)
+        servers.append((self.loop, listener))
+        if options["lose_the_listener"] == "at once":        # before start() has answered the port
+            close(self.loop, listener)
+    internal_http.InternalServer._setup = setup
+    if options["lose_the_listener"] == "ready":
+        threading.Thread(target=lose_the_listener_once_ready, daemon=True).start()
+
 def observe():
     import rclpy
     from rclpy.executors import SingleThreadedExecutor
@@ -180,12 +206,12 @@ def is_daten_port(event: dict) -> bool:
 
 def tier_environment(tmp_path: Path, **changes) -> dict:
     """What the station hands the tier (C4-08a computes it): this environment with the V1 and the account's
-    folders, the home itself under ``tmp_path`` (the dataset root lies in it). A ``None`` value drops a name."""
+    folders, its home and its user root under ``tmp_path``. A ``None`` value drops a name."""
     home = tmp_path / "home"
     env = dict(os.environ)
     env.update({"EDUBOTICS_ROBOT_TYPE": V1, "EDUBOTICS_CALIB_DIR": str(tmp_path / "calib"),
-                "HF_HOME": str(tmp_path / "hf"), "HF_HUB_DISABLE_TELEMETRY": "1", "HOME": str(home),
-                "USERPROFILE": str(home)})
+                "EDUBOTICS_DATA_ROOT": str(tmp_path / "datasets"), "HF_HOME": str(tmp_path / "hf"),
+                "HF_HUB_DISABLE_TELEMETRY": "1", "HOME": str(home), "USERPROFILE": str(home)})
     for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_HUB_DISABLE_IMPLICIT_TOKEN"):
         env.pop(name, None)
     for name, value in changes.items():
@@ -385,10 +411,8 @@ def test_the_production_command_line_boots_and_writes_every_line_before_it_exits
     """``python -X utf8 -I -m edubotics_robot --control <n>`` on an interpreter whose path the product made
     (``product_python``): ``ready``, then ``shutdown``; the node's ``finally`` lines and the tier's last line reach
     the parent although the runtime's log sink writes from a daemon thread (``__main__`` drains it), and the tier
-    exits 0 within 5 s. On Windows the Daten service does not start until C5-05 (``hub_sync`` imports POSIX's
-    ``fcntl``, ``platform_skips.json``'s ``closes_by: C5-05``): exactly that one named line, and the node lives on.
-    On macOS and Linux it starts: its link-token secret is the one the tier made in memory (E2E-14), never a file
-    in ``/run``, which is absent on macOS and root's on Linux."""
+    exits 0 within 5 s. The Daten service starts on every platform: its link-token secret is the one the tier made in
+    memory (E2E-14), never a file in ``/run``, which is absent on macOS and Windows and root's on Linux."""
     tier = Tier(tmp_path, python=product_python)
     record_property("start_s", round(tier.wait_ready(), 3))
     stop_s = tier.stop("shutdown")
@@ -398,11 +422,7 @@ def test_the_production_command_line_boots_and_writes_every_line_before_it_exits
     assert tier.stderr[-1] == "[INFO] [edubotics_robot]: the node's main() returned", tier.tail()
     assert "[INFO] [physical_ai_server]: HF API Worker cleaned up successfully" in tier.stderr
     daten = [line for line in tier.stderr if "Daten service not started" in line]
-    if sys.platform == "win32":     # until C5-05's portability layer: hub_sync locks a dataset's stage with fcntl
-        assert daten == [
-            "[ERROR] [physical_ai_server]: Daten service not started: ModuleNotFoundError: No module named 'fcntl'"]
-    else:
-        assert daten == [], tier.tail()
+    assert daten == [], tier.tail()
 
 
 @pytest.mark.stack
@@ -428,6 +448,29 @@ def test_a_stop_while_the_node_is_built_ends_the_tier_with_exit_0(tmp_path, poin
             f"({raised})") in tier.stderr, tier.tail()
     assert not any("Traceback" in line for line in tier.stderr), tier.tail()
     assert stop_s <= STOP_BUDGET_S, stop_s
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("when, at, finalized", [("ready", None, 1), ("at once", "node", 0)])
+def test_a_tier_nobody_can_reach_ends_by_itself(tmp_path, when, at, finalized, record_property):
+    """Its internal HTTP server's listener is gone, so no page sees or drives the robot any more, and the station would
+    believe the tier healthy: it ends the way ``shutdown`` ends it - the node's ``finally`` once - with exit code 5 and
+    one line that says why. Lost before ``rclpy.init()``, the tier ends as soon as there is a context to shut down,
+    here while the node is being built, as at the station's stop."""
+    tier = Tier(tmp_path, driver_options={"lose_the_listener": when, "stop_at": at})
+    if when == "ready":
+        tier.wait_ready()
+    since = time.monotonic()
+    try:
+        assert tier.process.wait(START_BUDGET_S) == 5, tier.tail()
+    finally:
+        tier.kill()
+    record_property("ended_s", round(time.monotonic() - since, 3))
+    report = tier.marked("exit")
+    assert report["exit"] == 5 and report["deaths"] == [] and report["children"] == 0
+    assert report["finalize_calls"] == finalized
+    assert sum("the internal HTTP server's listener ended" in line for line in tier.stderr) == 1, tier.tail()
+    assert not [line for line in tier.stderr if "Traceback" in line], tier.tail()
 
 
 @pytest.mark.stack
@@ -716,8 +759,8 @@ def test_a_missing_or_malformed_internal_secret_is_refused(tmp_path, product_pyt
 def test_the_environment_check_names_every_absent_blank_or_wrong_value():
     from edubotics_robot import bootstrap
 
-    complete = {"EDUBOTICS_ROBOT_TYPE": V1, "EDUBOTICS_CALIB_DIR": "/c", "HF_HOME": "/h",
-                "HF_HUB_DISABLE_TELEMETRY": "1"}
+    complete = {"EDUBOTICS_ROBOT_TYPE": V1, "EDUBOTICS_CALIB_DIR": "/c", "EDUBOTICS_DATA_ROOT": "/d",
+                "HF_HOME": "/h", "HF_HUB_DISABLE_TELEMETRY": "1"}
     assert bootstrap.missing_environment(complete) == []
     assert bootstrap.missing_environment({**complete, "HF_HOME": "  ", "HF_HUB_DISABLE_TELEMETRY": "true"}) == [
         "HF_HOME", "HF_HUB_DISABLE_TELEMETRY"]

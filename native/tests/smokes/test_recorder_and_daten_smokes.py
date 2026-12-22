@@ -14,19 +14,22 @@ code and the scenarios it reports:
   two control scenarios in place of the two signal ones), every one ``[OK]``, and its last line the PASS line. The
   control scenarios start the recording child as the station starts the robot tier and stop it with ``shutdown``
   or by closing its control channel; each then checks on disk what the signal scenarios check (acceptance 3);
-* the Daten smoke (``reference_paths.DATEN_SMOKE``), unchanged: its one JSON line says ``ok`` with no failure and
-  times each of its 16 scenarios. That script puts nothing on ``sys.path``: its child gets the server package's
-  directory in its own code (a ``-c`` launcher that runs the script with ``runpy`` as ``python <script>`` does),
-  never through PYTHONPATH, which the staged Windows interpreter ignores.
+  It runs a second time with ``--generations`` (C5-05): every dataset stored as on Windows. Every dataset it leaves
+  is then the recorder profile's (spec C, C5-00 acceptance 3), read from what x264 wrote
+  into each MP4 and from ``info.json``, and has the columns of the dataset the cross-version fence trains: the
+  product's ``DataManager`` decides them here, a list written by hand there;
+* the Daten smoke (``reference_paths.DATEN_SMOKE``): its one JSON line says ``ok`` with no failure and times each of
+  its 16 scenarios. Its second run, ``--generations``, also has a second process hold one mp4 and one parquet of four
+  datasets open. That script puts nothing on ``sys.path``: its child gets the server package's directory in its own
+  code (a ``-c`` launcher that runs the script with ``runpy`` as ``python <script>`` does), never through
+  PYTHONPATH, which the staged Windows interpreter ignores.
 
 Both take a smoke's own verdicts, which are only as good as its verdict code: ``test_smoke_modes.py`` pins every
 statement of both scripts.
 
-``stack``: without the native stack (LeRobot 0.5.1, PyAV, pyarrow) the scripts fail and so does the test; it never
-skips for a missing package. On Windows it is skipped until C5-08, which runs both smokes on that leg as a standard
-user once C5-05's portability layer exists (the Daten engine's ``hub_sync`` imports POSIX's ``fcntl``,
-``platform_skips.json``) and removes the skip. Each run gets its own session, so a bound that fires ends the
-smoke's own children with it.
+``stack``: without the native stack (LeRobot 0.6.1, PyAV, pyarrow) the scripts fail and so does the test; it never
+skips for a missing package. The recorder smoke is skipped on Windows until C5-08. Each run gets its own session, so
+a bound that fires ends the smoke's own children with it.
 """
 
 from __future__ import annotations
@@ -51,6 +54,10 @@ sys.path.insert(0, str(REPO / "native" / "protocol"))
 import reference_paths  # noqa: E402
 
 RECORD_SMOKE_SCRIPT = reference_paths.abspath(reference_paths.RECORD_FSM_SMOKE)
+# info.json's encoder settings of the default profile (record_profiles.RECORD_PROFILES['h264']).
+RECORDER_PROFILE = {"video.codec": "h264", "video.pix_fmt": "yuv420p", "video.g": 2, "video.crf": 21,
+                    "video.preset": "veryfast", "video.extra_options": {"tune": "psnr"}}
+FENCE_DATASET = REPO / "native" / "tests" / "fixtures" / "v1_dataset_061"
 DATEN_SMOKE_SCRIPT = reference_paths.abspath(reference_paths.DATEN_SMOKE)
 SERVER_PARENT = reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT)
 
@@ -76,8 +83,10 @@ LAUNCHER = ("import runpy, sys\n"
             "sys.argv = sys.argv[2:]\n"
             "runpy.run_path(sys.argv[0], run_name='__main__')\n")
 WINDOWS_UNTIL_C5_08 = pytest.mark.skipif(sys.platform == "win32", reason=(
-    "C5-08 runs the smokes on the Windows leg once C5-05's portability layer exists: the Daten engine's hub_sync "
-    "imports POSIX's fcntl (platform_skips.json)"))
+    "C5-08 runs the recorder smoke on the Windows leg, once the token lives in memory (C5-06) too"))
+# Each smoke runs with its datasets as the image stores them and as Windows does (C5-05); on Windows only so.
+LAYOUTS = ["--generations"] if sys.platform == "win32" else ["", "--generations"]
+IN_BOTH_LAYOUTS = pytest.mark.parametrize("layout", LAYOUTS, ids=[flag.strip("-") or "today" for flag in LAYOUTS])
 
 
 def _run(argv: list[str], tmp_path: Path, bound_s: float, **environment) -> tuple[subprocess.CompletedProcess, float]:
@@ -90,7 +99,7 @@ def _run(argv: list[str], tmp_path: Path, bound_s: float, **environment) -> tupl
     try:
         stdout, stderr = process.communicate(timeout=bound_s)
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
+        os.killpg(process.pid, signal.SIGKILL) if os.name == "posix" else process.kill()
         stdout, stderr = process.communicate()
         pytest.fail(f"{Path(argv[-1]).name} ran past {bound_s} s\n" + _tails(stdout, stderr))
     result = subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
@@ -118,10 +127,55 @@ def test_a_smoke_past_its_bound_is_ended_with_every_process_it_started(tmp_path)
     assert time.monotonic() - started < hold_s / 3
 
 
+def _x264_options():
+    """The server suite's reader of what x264 wrote (it imports PyAV, so only where the stack is)."""
+    sys.path.insert(0, str(Path(SERVER_PARENT) / "test"))
+    import x264_options
+    return x264_options
+
+
+def _columns(meta: dict) -> list:
+    """``info.json``'s columns in their order, with type, shape and names; not how large a picture is and of the arm's
+    joints only how many, not their names, which differ between the smoke's robot and the fence's."""
+    columns = []
+    for name, column in meta["features"].items():
+        shape, names = column["shape"], column["names"]
+        if column["dtype"] == "video":
+            shape = shape[2:]
+        elif name in ("observation.state", "action"):
+            shape, names = shape == [len(names)], f"{len(names)} joints"
+        columns.append((name, column["dtype"], shape, names))
+    return columns
+
+
+@pytest.mark.depsfree
+def test_the_columns_tell_an_arm_with_another_number_of_joints():
+    """A recorder that writes five joints where the fence trains six has other columns, however they are called."""
+    def meta(joints):
+        arm = {"dtype": "float32", "shape": [joints], "names": [f"j{i}" for i in range(joints)]}
+        return {"features": {"observation.state": arm, "action": arm}}
+    assert _columns(meta(6)) == _columns(meta(6)) != _columns(meta(5))
+
+
+def _written(datasets: Path) -> dict:
+    """{dataset: (codebase version, each camera's settings in info.json, each MP4's x264 options, the columns, the
+    folder with its files)} of what was saved."""
+    found = {}
+    for info in datasets.glob("*/*/**/meta/info.json"):                 # in the dataset's folder or its generation
+        root, meta = info.parents[1], json.loads(info.read_text(encoding="utf-8"))
+        if meta["total_episodes"]:
+            cameras = [f["info"] for f in meta["features"].values() if f["dtype"] == "video"]
+            found[info.relative_to(datasets).parts[1]] = (
+                meta["codebase_version"], [{k: c.get(k) for k in RECORDER_PROFILE} for c in cameras],
+                list(_x264_options().of_every_video(root).values()), _columns(meta), root)
+    return found
+
+
 @pytest.mark.stack
 @WINDOWS_UNTIL_C5_08
-def test_the_recorder_smoke_passes_on_the_native_runtime(tmp_path, record_property):
-    result, seconds = _run(spawn.python_argv(RECORD_SMOKE_SCRIPT), tmp_path, RECORDER_BOUND_S,
+@IN_BOTH_LAYOUTS
+def test_the_recorder_smoke_passes_on_the_native_runtime(tmp_path, record_property, layout):
+    result, seconds = _run(spawn.python_argv(RECORD_SMOKE_SCRIPT, *filter(None, [layout])), tmp_path, RECORDER_BOUND_S,
                            EDUBOTICS_SMOKE_RUNTIME="native", EDUBOTICS_SMOKE_ROOT=str(tmp_path / "datasets"))
     record_property("seconds", round(seconds, 1))
     lines = result.stdout.splitlines()
@@ -132,16 +186,28 @@ def test_the_recorder_smoke_passes_on_the_native_runtime(tmp_path, record_proper
     assert [name for _, name in verdicts] == RECORDER_SCENARIOS, detail
     assert all(verdict == "OK" for verdict, _ in verdicts), detail
     assert lines[-1] == "SMOKE RESULT: PASS", detail
+    written = _written(tmp_path / "datasets")
+    assert len(written) >= 12, sorted(written)       # every scenario that keeps an episode, each in its own dataset
+    trained = _columns(json.loads((FENCE_DATASET / "meta" / "info.json").read_text(encoding="utf-8")))
+    for name, (version, cameras, videos, columns, root) in written.items():
+        assert root.name.startswith("gen-") == bool(layout), f"{name} is stored in {root}"
+        assert version == "v3.0" and cameras == [RECORDER_PROFILE] * 2, (name, version, cameras)
+        assert videos and all(v == _x264_options().PSNR_VERYFAST_CRF21 for v in videos), (name, videos)
+        assert columns == trained, f"{name}: the fence trains other columns than the recorder writes"
 
 
 @pytest.mark.stack
-@WINDOWS_UNTIL_C5_08
-def test_the_daten_smoke_passes_unchanged_on_the_native_stack(tmp_path, record_property):
-    result, seconds = _run(spawn.python_argv("-c", LAUNCHER, SERVER_PARENT, DATEN_SMOKE_SCRIPT), tmp_path,
-                           DATEN_BOUND_S)
+@IN_BOTH_LAYOUTS
+def test_the_daten_smoke_passes_on_the_native_stack(tmp_path, record_property, layout):
+    result, seconds = _run(
+        spawn.python_argv("-c", LAUNCHER, SERVER_PARENT, DATEN_SMOKE_SCRIPT, *filter(None, [layout])), tmp_path,
+        DATEN_BOUND_S)
     record_property("seconds", round(seconds, 1))
     detail = _tails(result.stdout, result.stderr)
     assert result.returncode == 0, detail
     report = json.loads(result.stdout.splitlines()[-1])
     assert report["ok"] is True and report["failed"] == [], detail
-    assert [key[:-len("_s")] for key in report if key.endswith("_s")] == DATEN_SCENARIOS, report
+    assert [key[:-len("_s")] for key in report if key.endswith("_s")] == \
+        DATEN_SCENARIOS + (["held"] if layout else []), report
+    if layout:
+        assert report["held_datasets"] == 4, report

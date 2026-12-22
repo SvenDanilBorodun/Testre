@@ -68,20 +68,32 @@ LOCKS = {
 LOCKS["darwin"] = LOCKS["linux"]
 CAPTURE_LOCK = PACKAGING / "requirements-capture.win.lock"
 
-# Acceptance (1)'s exclusions, plus torchcodec (Rule §5; LeRobot 0.5.1 requires it on Linux x86-64).
+# What no lock may hold: C4-01's acceptance (1), plus torchcodec (Rule §5).
 EXCLUDED = {"rerun-sdk", "wandb", "cmake", "imageio-ffmpeg", "pynput", "evdev", "python-xlib", "torchcodec"}
+# The part of it LeRobot 0.6.1 with its `dataset` extra still asks for: requirements-engine.in's `#! exclude` lines.
+ASKED_FOR = {"cmake", "torchcodec"}
 # The import names of the excluded distributions: what must never be in sys.modules.
 EXCLUDED_MODULES = {"rerun", "wandb", "cmake", "imageio_ffmpeg", "pynput", "evdev", "Xlib", "torchcodec"}
 # The recorder's, Daten's and the cloud client's import closure on the stack (spec B's S7 probe,
-# plus the server modules of those three paths that import without ROS).
+# CLOSURE_061, plus the server modules of those three paths that import without ROS). "module:name"
+# also requires the name. psutil and serial are here because no requirement declares them: LeRobot
+# 0.5.1 brought them in by itself.
 CLOSURE = (
-    "numpy", "torch", "torchvision", "av", "pyarrow", "pyarrow.parquet", "pyarrow.compute", "cv2",
-    "pupil_apriltags", "huggingface_hub", "aiohttp", "cryptography.hazmat.primitives.ciphers.aead",
-    "cryptography.hazmat.primitives.asymmetric.ec", "lerobot.datasets.utils",
-    "lerobot.datasets.video_utils", "lerobot.datasets.compute_stats", "lerobot.datasets.lerobot_dataset",
+    "numpy", "torch", "torchvision", "av", "pyarrow", "pyarrow.parquet", "pyarrow.compute", "pandas", "cv2",
+    "pupil_apriltags", "psutil", "serial", "serial.tools.list_ports", "tqdm", "deepdiff", "httpx",
+    "huggingface_hub", "aiohttp", "cryptography.hazmat.primitives.ciphers.aead",
+    "cryptography.hazmat.primitives.asymmetric.ec", "cryptography.hazmat.primitives.kdf.hkdf",
+    "lerobot.configs:RGBEncoderConfig", "lerobot.configs:encoder_config_from_video_info",
+    "lerobot.utils.constants:DEFAULT_FEATURES",
+    "lerobot.common.control_utils:sanity_check_dataset_robot_compatibility",
+    "lerobot.datasets.utils:create_lerobot_dataset_card",
+    "lerobot.datasets.dataset_metadata:LeRobotDatasetMetadata",
+    "lerobot.datasets.video_utils:decode_video_frames", "lerobot.datasets.compute_stats:aggregate_stats",
+    "lerobot.datasets.lerobot_dataset:LeRobotDataset",
+    "physical_ai_server.data_processing.lerobot_dataset_wrapper",
     "physical_ai_server.data_processing.dataset_sync", "physical_ai_server.data_processing.v3_surgery",
     "physical_ai_server.data_processing.hf_token_crypto", "physical_ai_server.inference.chunk_engine",
-    "physical_ai_server.inference.cloud_client",
+    "physical_ai_server.inference.cloud_client", "truststore",
 )
 
 _ENTRY = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)==([0-9][0-9A-Za-z.+!-]*) \\$")
@@ -129,6 +141,9 @@ def exclusions() -> dict[str, str]:
     return found
 
 
+_REQUIREMENT = re.compile(r"([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[([a-z,]+)\])?(?:==([0-9][0-9A-Za-z.+!-]*))?")
+
+
 def requirement_lines(path: Path) -> dict[str, str | None]:
     """name -> exact version (None when unpinned) of every requirement line of an input."""
     out = {}
@@ -136,10 +151,17 @@ def requirement_lines(path: Path) -> dict[str, str | None]:
         line = line.split("#", 1)[0].strip()
         if not line:
             continue
-        match = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9_.-]*)(?:==([0-9][0-9A-Za-z.+!-]*))?", line)
-        assert match, f"{path.name}: only `name` or `name==version` lines, not {line!r}"
-        out[norm(match[1])] = match[2]
+        match = _REQUIREMENT.fullmatch(line)
+        assert match, f"{path.name}: only `name[extras]` or `name[extras]==version` lines, not {line!r}"
+        out[norm(match[1])] = match[3]
     return out
+
+
+def asked_extras(path: Path) -> list[tuple[str, str]]:
+    """(name, extra) of every extra an input asks for."""
+    lines = (line.split("#", 1)[0].strip() for line in path.read_text(encoding="utf-8").splitlines())
+    found = [_REQUIREMENT.fullmatch(line) for line in lines if line]
+    return [(norm(m[1]), extra) for m in found if m and m[2] for extra in m[2].split(",")]
 
 
 def release(version: str) -> tuple[int, ...]:
@@ -167,7 +189,7 @@ def test_the_engine_locks_pin_the_stack():
     """Acceptance (1), the text half: the same LeRobot, numpy, torch and detector on both platforms."""
     win, linux = versions(LOCKS["win32"][0]), versions(LOCKS["linux"][0])
     for plat, pins in (("win32", win), ("linux", linux)):
-        assert pins["lerobot"] == "0.5.1", plat
+        assert pins["lerobot"] == "0.6.1", plat
         assert (2, 0) <= release(pins["numpy"])[:2] < (2, 3), (plat, pins["numpy"])
         assert pins["pupil-apriltags"] == "1.0.4.post11", plat
         assert release(pins["opencv-python-headless"]) < (4, 14), plat
@@ -200,7 +222,7 @@ def test_every_input_pin_is_in_its_locks():
 @pytest.mark.depsfree
 def test_every_exclusion_is_named_with_its_reason_and_reaches_the_resolver():
     named = exclusions()
-    assert set(named) == EXCLUDED
+    assert set(named) == ASKED_FOR
     for name, reason in named.items():
         assert len(reason.split()) >= 4, f"{name}: say why it is excluded"
     script = LOCK_SCRIPT.read_text(encoding="utf-8")
@@ -446,8 +468,11 @@ def test_the_recorder_closure_never_imports_an_excluded_package():
         import importlib, json
         failed = {{}}
         for name in {CLOSURE!r}:
+            module, _, attribute = name.partition(':')
             try:
-                importlib.import_module(name)
+                found = importlib.import_module(module)
+                if attribute:
+                    getattr(found, attribute)
             except Exception as exc:
                 failed[name] = repr(exc)
         loaded = sorted(m for m in sys.modules if m.split('.')[0] in {sorted(EXCLUDED_MODULES)!r})
@@ -482,8 +507,9 @@ def test_the_interpreter_holds_exactly_its_locks():
 @pytest.mark.stack
 def test_every_unmet_requirement_is_a_named_exclusion():
     """The curated set is LeRobot's closure minus EXACTLY the named exclusions: every requirement an
-    installed package declares (its extras included where they are asked for) is installed at a
-    version it accepts, except the excluded names."""
+    installed package declares, and every extra asked for (by a package, or by the input: LeRobot's
+    `dataset`, which no installed package names), is installed at a version it accepts, except the
+    excluded names."""
     from importlib import metadata
 
     from packaging.markers import default_environment
@@ -491,7 +517,7 @@ def test_every_unmet_requirement_is_a_named_exclusion():
 
     dists = {norm(d.metadata["Name"]): d for d in metadata.distributions()}
     unmet, wrong = set(), {}
-    pending = [(name, "") for name in dists]
+    pending = [(name, "") for name in dists] + asked_extras(ENGINE_IN)
     seen = set()
     while pending:
         name, extra = pending.pop()
@@ -513,11 +539,7 @@ def test_every_unmet_requirement_is_a_named_exclusion():
                 wrong[f"{name} -> {target}"] = (str(req.specifier), dists[target].version)
             pending.extend((target, e) for e in req.extras)
     assert wrong == {}
-    assert unmet <= EXCLUDED, sorted(unmet - EXCLUDED)
-    # LeRobot requires these five everywhere and torchcodec on Linux x86-64 (and macOS arm64, a
-    # workstation's venv); pynput's own evdev and python-xlib are never asked for, pynput is absent.
-    assert {"rerun-sdk", "wandb", "cmake", "imageio-ffmpeg", "pynput"} <= unmet
-    assert ("torchcodec" in unmet) == (sys.platform != "win32")
+    assert unmet == set(exclusions())
 
 
 @pytest.mark.stack
@@ -607,8 +629,9 @@ def test_the_platform_skip_registry_is_well_formed():
     # The only imports a native leg may skip: ROS, which the native stack does not have.
     assert set(doc["import_skips"]) == {"cv_bridge", "sensor_msgs"}
     assert all(len(why.split()) >= 6 for why in doc["import_skips"].values())
-    # Acceptance (3): the chunk engine's parity runs on the native stack, never skipped.
-    assert "test/test_chunk_engine_parity.py" in doc["must_run"]
+    # C4-01's acceptance (3): the chunk engine's parity is proven, on the LeRobot the cloud runs (the fence).
+    fence = (REPO / "native" / "tests" / "fence" / "test_server_on_lerobot051.py").read_text(encoding="utf-8")
+    assert '"test_chunk_engine_parity.py"' in fence
     for module, why in doc["must_run"].items():
         assert (SERVER_ROOT / module).is_file() and len(why.split()) >= 6, module
     seen = set()

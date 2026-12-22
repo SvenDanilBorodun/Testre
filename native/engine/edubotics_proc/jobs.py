@@ -75,6 +75,7 @@ def _kernel32():
             ("CreateJobObjectW", (ctypes.c_void_p, ctypes.c_wchar_p), handle),
             ("SetInformationJobObject", (handle, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32), ctypes.c_int),
             ("AssignProcessToJobObject", (handle, handle), ctypes.c_int),
+            ("TerminateJobObject", (handle, ctypes.c_uint32), ctypes.c_int),
             ("OpenThread", (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32), handle),
             ("ResumeThread", (handle,), ctypes.c_uint32),
             ("CloseHandle", (handle,), ctypes.c_int),
@@ -94,24 +95,29 @@ def _check(ok, what: str):
     return ok
 
 
+def new_job() -> int:
+    """A kill-on-close job of its own; ``close`` it, or the end of this process does."""
+    import ctypes
+
+    kernel32 = _kernel32()
+    handle = _check(kernel32.CreateJobObjectW(None, None), "CreateJobObjectW")
+    limits = _types()[0]()
+    limits.BasicLimitInformation.LimitFlags = (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                                               | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION)
+    if not kernel32.SetInformationJobObject(handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                                            ctypes.byref(limits), ctypes.sizeof(limits)):
+        error = ctypes.WinError(ctypes.get_last_error(), "SetInformationJobObject failed")
+        kernel32.CloseHandle(handle)
+        raise error
+    return handle
+
+
 def job() -> int:
     """This process's kill-on-close job (created at the first call, never closed)."""
     global _job
-    import ctypes
-
     with _lock:
         if _job is None:
-            kernel32 = _kernel32()
-            handle = _check(kernel32.CreateJobObjectW(None, None), "CreateJobObjectW")
-            limits = _types()[0]()
-            limits.BasicLimitInformation.LimitFlags = (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-                                                       | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION)
-            if not kernel32.SetInformationJobObject(handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
-                                                    ctypes.byref(limits), ctypes.sizeof(limits)):
-                error = ctypes.WinError(ctypes.get_last_error(), "SetInformationJobObject failed")
-                kernel32.CloseHandle(handle)
-                raise error
-            _job = handle
+            _job = new_job()
         return _job
 
 
@@ -145,9 +151,26 @@ def _resume_threads(kernel32, pid: int) -> None:
             kernel32.CloseHandle(thread)
 
 
-def adopt_suspended(process: int, pid: int) -> None:
+def adopt_suspended(process: int, pid: int, into=None) -> None:
     """Put the suspended process (``process``: the handle ``CreateProcess`` returned for it, ``pid``: its id) into
-    this process's job, then let it run. Any failure raises, and the caller ends the child (``spawn_child``)."""
+    this process's job (or the job ``into``), then let it run. Any failure raises, and the caller ends the child
+    (``spawn_child``)."""
     kernel32 = _kernel32()
-    _check(kernel32.AssignProcessToJobObject(job(), process), "AssignProcessToJobObject")
+    _check(kernel32.AssignProcessToJobObject(job() if into is None else into, process), "AssignProcessToJobObject")
     _resume_threads(kernel32, pid)
+
+
+def adopt_running(process: int) -> None:
+    """Put a process that already runs into this process's job (the server package's Hugging Face worker, which
+    ``multiprocessing`` starts). What it started before this call stays outside; it starts nothing that early."""
+    _check(_kernel32().AssignProcessToJobObject(job(), process), "AssignProcessToJobObject")
+
+
+def terminate(job_handle: int) -> None:
+    """End every process of a job ``new_job`` made (``TerminateJobObject``)."""
+    _check(_kernel32().TerminateJobObject(job_handle, 1), "TerminateJobObject")
+
+
+def close(job_handle: int) -> None:
+    """Close a job ``new_job`` made; Windows ends every process still in it."""
+    _kernel32().CloseHandle(job_handle)

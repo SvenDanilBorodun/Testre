@@ -65,7 +65,7 @@ The licensing principle (EduBotics' own code proprietary, ROBOTIS-derived code A
 2. **Windows tkinter GUI (`EduBotics.exe`)**: `robotis_ai_setup/gui/` (PyInstaller); wraps every Docker call as `wsl -d EduBotics -- docker …`
 3. **Robot-arm bringup (ROS 2 Jazzy + Dynamixel / Feetech)**: `open_manipulator/`, overlay + plain-COPY scripts in `robotis_ai_setup/docker/open_manipulator/`
 4. **Docker Compose (3 containers on `ros_net`, plus the network-less `code_runner`)**: `robotis_ai_setup/docker/`
-5. **Dataset recording (LeRobot 0.5.1, dataset codebase v3.0)**: `physical_ai_tools/physical_ai_server/`
+5. **Dataset recording (LeRobot 0.5.1, in the native engine 0.6.1; dataset codebase v3.0)**: `physical_ai_tools/physical_ai_server/`
 6. **React 19 SPA (student + web dashboard)**: `physical_ai_manager/`; `Dockerfile` (student), `Dockerfile.web` (Railway), `Dockerfile.opi` (Orange Pi)
 7. **Cloud training (Railway + RunPod + Modal + Cloudflare R2 + Supabase)**: `cloud_training_api/`, `modal_training/`, `runpod_training/`, `supabase/` (see „Managed ACT training")
 8. **Inference**: Cloud-Inferenz only (`main` has no local inference since spec C's C4-02; `release/2.41` keeps its GPU-gated one) = `physical_ai_server/inference/cloud_*.py` + `chunk_engine.py`, `robotis_ai_setup/modal_inference/`, `cloud_training_api/app/routes/inference.py` + migration 048 (see „Cloud-Inferenz")
@@ -117,7 +117,7 @@ Every cloud-API query runs as service-role, so every endpoint touching another u
 
 ### 5. Don't introduce drift between the LeRobot pinning sites
 
-`lerobot[pi,smolvla,peft]==0.5.1` agrees across its pin sites (the inference app's plain `lerobot==0.5.1` is one of them) and the generated training lock; a bump is one PR across every site; `numpy==1.26.4` and `scipy>=1.14.0,<1.18` cap every server image; no server image carries torchcodec. Full rule: `.claude/rules/rule-5-lerobot-pins.md`.
+`lerobot[pi,smolvla,peft]==0.5.1` agrees across its pin sites (the inference app's plain `lerobot==0.5.1` is one of them) and the generated training lock; a bump is one PR across every site. Only the native engine's lock names another (0.6.1, the recorder and Daten), while the cross-version fence proves that the 0.5.1 trainer trains what it records; `numpy==1.26.4` and `scipy>=1.14.0,<1.18` cap every server image; no server image carries torchcodec. Full rule: `.claude/rules/rule-5-lerobot-pins.md`.
 
 ### 6. CI/CD deploys
 
@@ -265,6 +265,7 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/cloud-api.md` | Cloud API invariants: one worker, schema fingerprint, /health and /version, GDPR deletion and export, rate limits, CORS, routes, admin MFA, passwords |
 | `.claude/rules/supabase-migrations.md` | The migration list, rollback order, timestamp ordering |
 | `.claude/rules/daten-datasets.md` | Daten 2.0: sidecar, link tokens, download worker, node service, sync model, guarded uploads, the edit engine, the Daten tab |
+| `.claude/rules/dataset-generations.md` | How a dataset is stored on Windows: generation folders behind a pointer file, `platform_compat`, the native data root, the workers and their clean-up there |
 | `.claude/rules/recording-session.md` | Recording: path confinement, private uploads, the FSM, environment-stop finalize, checkpoints, the recorder lock |
 | `.claude/rules/recording-capture.md` | Capture: decided slots, the record rules, never overwriting a dataset, names and disk floors, signal status |
 | `.claude/rules/dataset-provenance.md` | D14 and the scene-camera and record-rule stamps of a dataset |
@@ -289,3 +290,5 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/native-wire-inventory.md` | The wire inventory (spec C, C4-02, C4-02b): the typed manifest of every ROS name between React and the robot, both halves that hold the code to it, what each refuses |
 | `.claude/rules/native-engine.md` | Spec C's native engine: messages built from the IDL text, the `compat_ros` shim packages, rosbridge's JSON conversion, the compatibility runtime under rclpy's vendored scheduler, the differential proof, the robot tier and how every process is spawned |
 | `.claude/rules/native-rosbridge-mjpeg.md` | Spec C's robot-tier HTTP: the internal secret and the exclusive listener, the rosbridge 2.4.2 subset, the MJPEG source, their transcripts against the reference image |
+| `.claude/rules/native-station-front.md` | Spec C's station front: the rules of a request in their order, the window's session, static files by manifest, the hops to the robot tier and the Daten sidecar, the account's port, what its log may hold |
+| `.claude/rules/native-network-trust.md` | The engine's own HTTPS calls in a school's network (P17): Windows' certificate store in every process, the school's proxy through WinHTTP, what stays on loopback |

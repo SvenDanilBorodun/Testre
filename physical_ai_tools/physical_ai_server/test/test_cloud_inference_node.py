@@ -1128,11 +1128,11 @@ def test_marker_written_and_removed(_env):
     marker = _env.ACTIVE_MARKER_PATH
     node, c = running_node()
     assert os.path.exists(marker)
-    assert open(marker).read() == ''                          # nothing in it, no token
+    assert open(marker, encoding='utf-8').read() == ''                          # nothing in it, no token
     node.cloud_inference_stop_callback(None, types.SimpleNamespace(success=None, message=None))
     assert not os.path.exists(marker)
     # a stale marker of a crashed node is removed at boot
-    open(marker, 'w').close()
+    open(marker, 'w', encoding='utf-8').close()
     fresh = Node()
     fresh._init_cloud_inference_state()
     assert not os.path.exists(marker)

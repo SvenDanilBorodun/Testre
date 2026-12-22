@@ -64,6 +64,10 @@ VERIFY_FAILED_DE = ('Das Ergebnis der Bearbeitung war nicht in Ordnung. Der Date
                     'verändert.')
 RUN_EDIT_FAILED_DE = ('Beim Bearbeiten des Datensatzes ist ein unerwarteter Fehler aufgetreten. Der '
                       'Datensatz wurde nicht verändert.')
+# Windows: another program held a file of the dataset for longer than the retry
+# (platform_compat.REPLACE_RETRY_S); nothing was changed.
+DATASET_FILE_BUSY_DE = ('Eine Datei des Datensatzes wird gerade von einem anderen Programm benutzt, zum '
+                        'Beispiel vom Virenscanner. Bitte in ein paar Sekunden erneut versuchen.')
 # F1 (2026-12-11): „Reparieren“ found nothing it can prove whole (the salvage).
 REPAIR_IMPOSSIBLE_DE = ('Dieser Datensatz lässt sich nicht sicher reparieren – zu viel davon ist '
                         'nicht mehr lesbar. Es wurde nichts verändert. Du kannst ihn ganz löschen '

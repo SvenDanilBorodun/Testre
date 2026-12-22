@@ -13,9 +13,7 @@ sidecar built with ``internal_secret`` answers a request whose ``X-EduBotics-Int
 404 JSON before it reads a link token, and on Windows the listener is exclusive (``SO_EXCLUSIVEADDRUSE`` before
 ``bind``, never ``SO_REUSEADDR``). Without ``--native`` every byte of today's behaviour stays.
 
-The tests that need the sidecar's heavy half (``library`` and ``hub_reads``, which import ``hub_sync`` and its
-POSIX-only ``fcntl``) are the one ``platform_skips.json`` entry on Windows until C5-05; every other test here runs
-on every platform, the real exclusive listener on the Windows leg included.
+Every test here runs on every platform, the real exclusive listener on the Windows leg included.
 """
 
 from __future__ import annotations

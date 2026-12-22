@@ -438,6 +438,10 @@ class _FakeKernel32:
         self.calls.append(("AssignProcessToJobObject", job, process))
         return 0 if self.fail == "assign" else 1
 
+    def TerminateJobObject(self, job, code):
+        self.calls.append(("TerminateJobObject", job, code))
+        return 0 if self.fail == "terminate" else 1
+
     def CreateToolhelp32Snapshot(self, flags, pid):
         self._entries = iter(self.threads)
         return 0x60
@@ -519,6 +523,36 @@ def test_the_child_joins_the_job_through_its_own_handle_and_runs():
 
 
 @pytest.mark.depsfree
+def test_a_low_priority_child_is_created_in_the_class_below_normal():
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        _windows_spawn(monkeypatch, _FakeKernel32())
+        child = spawn.spawn_child(["child.exe"], low_priority=True)
+    assert child.options["creationflags"] == spawn.CREATE_NO_WINDOW | spawn.CREATE_SUSPENDED | 0x4000
+
+
+@pytest.mark.depsfree
+def test_the_server_packages_workers_get_their_jobs():
+    """C5-05: an edit or download worker gets a kill-on-close job of its own, which ``terminate`` ends with all it
+    started; the Hugging Face worker, which ``multiprocessing`` starts, joins this process's job as it runs."""
+    kernel32 = _FakeKernel32()
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        _windows_spawn(monkeypatch, kernel32)
+        own = jobs.new_job()
+        assert kernel32.calls[1][2] & jobs.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE and jobs._job is None
+        jobs.adopt_suspended(0x7A0, 4242, own + 1)
+        jobs.adopt_running(0x7A1)
+        jobs.terminate(own)
+        jobs.close(own)
+        assert jobs._job == 0x50, "adopt_running takes this process's one job"
+        kernel32.fail = "terminate"
+        with pytest.raises(OSError, match="TerminateJobObject"):
+            jobs.terminate(own)
+    assert [c for c in kernel32.calls if c[0] == "AssignProcessToJobObject"] == [
+        ("AssignProcessToJobObject", 0x51, 0x7A0), ("AssignProcessToJobObject", 0x50, 0x7A1)]
+    assert ("TerminateJobObject", 0x50, 1) in kernel32.calls and kernel32.calls[-2] == ("CloseHandle", 0x50)
+
+
+@pytest.mark.depsfree
 @pytest.mark.parametrize("fail", ["kernel32", "create_job", "set_information", "assign", "no_thread", "resume"])
 def test_a_child_the_job_cannot_take_is_killed_waited_for_and_released(fail):
     """Every failure point of the adoption, simulated: ``spawn_child`` raises the failure, after killing the
@@ -580,6 +614,7 @@ def test_spawn_child_closes_the_secret_pipe_itself():
     import gc
     import warnings
 
+    gc.collect()                                # what an earlier test of this process left behind is not the pipe
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
         child = spawn.spawn_child(spawn.python_argv("-c", "import sys; print(len(sys.stdin.read()))"),
@@ -587,7 +622,9 @@ def test_spawn_child_closes_the_secret_pipe_itself():
         gc.collect()
         out, _ = child.communicate(timeout=CHILD_TIMEOUT_S)
     assert child.stdin is None and out.split() == [b"7"]
-    assert [str(w.message) for w in caught if issubclass(w.category, ResourceWarning)] == []
+    # A pipe is „unclosed file“; a socket another test's thread lets go of meanwhile says otherwise.
+    unclosed = [str(w.message) for w in caught if issubclass(w.category, ResourceWarning)]
+    assert [text for text in unclosed if text.startswith("unclosed file")] == []
 
 
 @pytest.mark.depsfree
@@ -922,7 +959,7 @@ def test_the_fence_sees_every_way_to_start_a_process():
 @pytest.mark.depsfree
 def test_spawn_child_is_the_only_process_start_of_the_native_processes():
     """Appendix 4 B1.3: the host, the station, the robot tier and the sandbox broker start a process through
-    ``spawn_child`` only (the server package's own three workers are C5-05's)."""
+    ``spawn_child`` only (the server package's own three workers start through its ``platform_compat``)."""
     roots = [REPO / root for root in FENCED_ROOTS if (REPO / root).is_dir()]
     assert REPO / "native" / "engine" in roots
     starts = {}

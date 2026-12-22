@@ -113,8 +113,9 @@ function dropLocalStudent(dispatch) {
 }
 
 /**
- * A DIFFERENT student signed in although nobody pressed „Abmelden": the previous
- * session ended by itself, or another tab replaced it. Drops what a sign-out
+ * A DIFFERENT person signed in although nobody pressed „Abmelden": the previous
+ * session ended by itself, or another tab replaced it (hooks/useTakeSession.js,
+ * in the student app and the teacher web). Drops what a sign-out
  * drops of the previous student, and only that: the revoke would end the NEW
  * login, and the robot's token slot is moved to the new student by
  * useHfTokenSync, which waits while the robot records (a clear sent from here

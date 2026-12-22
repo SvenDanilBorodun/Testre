@@ -16,7 +16,6 @@
 // Author: Kiwoong Park
 
 import React, { useCallback, useEffect, useRef } from 'react';
-import { flushSync } from 'react-dom';
 import clsx from 'clsx';
 import toast from 'react-hot-toast';
 import './App.css';
@@ -49,11 +48,11 @@ import { setRosHost } from './features/ros/rosSlice';
 import { moveToPage } from './features/ui/uiSlice';
 import PageType from './constants/pageType';
 import { supabase } from './lib/supabaseClient';
-import { setSession, setIsLoading } from './features/auth/authSlice';
+import { setIsLoading } from './features/auth/authSlice';
 import { useMeProfile } from './hooks/useMeProfile';
+import useTakeSession from './hooks/useTakeSession';
 import { isCloudOnlyMode } from './utils/cloudMode';
 import {
-  dropPreviousStudent,
   signOutStudent,
   logoutBlockReason,
   LOGOUT_BLOCK_TITLES_DE,
@@ -237,25 +236,7 @@ function StudentApp() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [taskStatus.running]);
 
-  // Every session this page gets goes through here. A session can end without
-  // „Abmelden" (a revoked refresh token, a sign-out in another tab), and then
-  // the form and the program stay for the same student coming back. When the
-  // NEXT session is another person's, everything of the previous student goes
-  // first. A token refresh is the same person and clears nothing.
-  const lastSessionRef = useRef(null);
-  const takeSession = useCallback(
-    (next) => {
-      const last = lastSessionRef.current;
-      if (next) lastSessionRef.current = next;
-      if (last && next && last.user?.id !== next.user?.id) {
-        // flushSync: the login gate closes for one commit, so a page still open
-        // (the session was swapped in place) is unmounted with what it holds.
-        flushSync(() => dispatch(dropPreviousStudent(last.access_token)));
-      }
-      dispatch(setSession(next));
-    },
-    [dispatch]
-  );
+  const takeSession = useTakeSession();
 
   useEffect(() => {
     let subscription = null;

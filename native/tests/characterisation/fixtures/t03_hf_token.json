@@ -1,0 +1,234 @@
+{
+ "case": "t03_hf_token",
+ "image": {
+  "ref": "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "id": "sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "repo_digests": [
+   "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c"
+  ]
+ },
+ "recorded_by": "native/tests/characterisation/transcripts.py --record",
+ "ros_packages": [
+  "ros-jazzy-rcl 9.2.7-1noble.20250623.171853",
+  "ros-jazzy-rclpy 7.1.4-1noble.20250623.172252",
+  "ros-jazzy-rosbridge-library 2.4.2-1noble.20260126.182733",
+  "ros-jazzy-rosbridge-server 2.4.2-1noble.20260126.202430",
+  "ros-jazzy-web-video-server 2.1.1-1noble.20260126.190945"
+ ],
+ "recorded_on": {
+  "machine": "arm64",
+  "system": "Darwin",
+  "amd64_emulated": true
+ },
+ "observation": {
+  "answers": [
+   {
+    "op": "service_response",
+    "service": "/register_hf_user",
+    "values": {
+     "user_id_list": [],
+     "success": true,
+     "message": "Dein Hugging-Face-Token ist auf dem Roboter aktiv."
+    },
+    "result": true,
+    "id": "call-1"
+   },
+   {
+    "op": "service_response",
+    "service": "/register_hf_user",
+    "values": {
+     "user_id_list": [],
+     "success": true,
+     "message": "Dein Hugging-Face-Token ist auf dem Roboter aktiv."
+    },
+    "result": true,
+    "id": "call-2"
+   },
+   {
+    "op": "service_response",
+    "service": "/register_hf_user",
+    "values": {
+     "user_id_list": [],
+     "success": false,
+     "message": "Das ist kein g\u00fcltiges Hugging-Face-Token. Es beginnt mit \u201ehf_\u201c und enth\u00e4lt keine Leerzeichen."
+    },
+    "result": true,
+    "id": "call-3"
+   },
+   {
+    "op": "service_response",
+    "service": "/register_hf_user",
+    "values": {
+     "user_id_list": [],
+     "success": true,
+     "message": "Das Hugging-Face-Token wurde vom Roboter entfernt."
+    },
+    "result": true,
+    "id": "call-4"
+   },
+   {
+    "op": "service_response",
+    "service": "/register_hf_user",
+    "values": {
+     "user_id_list": [],
+     "success": true,
+     "message": "Auf dem Roboter ist kein Hugging-Face-Token gespeichert."
+    },
+    "result": true,
+    "id": "call-5"
+   },
+   {
+    "op": "service_response",
+    "service": "/register_hf_user",
+    "values": {
+     "user_id_list": [],
+     "success": true,
+     "message": "Dein Hugging-Face-Token ist auf dem Roboter aktiv."
+    },
+    "result": true,
+    "id": "call-6"
+   },
+   {
+    "op": "service_response",
+    "service": "/register_hf_user",
+    "values": {
+     "user_id_list": [],
+     "success": false,
+     "message": "Diese verschl\u00fcsselte \u00dcbertragung wurde schon einmal angenommen und gilt kein zweites Mal. Bitte das Token erneut \u00fcbertragen."
+    },
+    "result": true,
+    "id": "call-7"
+   },
+   {
+    "op": "service_response",
+    "service": "/register_hf_user",
+    "values": {
+     "user_id_list": [],
+     "success": true,
+     "message": "Das Hugging-Face-Token wurde vom Roboter entfernt."
+    },
+    "result": true,
+    "id": "call-8"
+   }
+  ],
+  "states": [
+   {
+    "v": 1,
+    "seq": 22,
+    "accepts": true,
+    "present": false,
+    "fp": null,
+    "busy": false,
+    "enc": "enc1",
+    "key": [
+     16,
+     87
+    ]
+   },
+   {
+    "v": 1,
+    "seq": 24,
+    "accepts": true,
+    "present": true,
+    "fp": "c1770a7966b0771e",
+    "busy": false,
+    "enc": "enc1",
+    "key": [
+     16,
+     87
+    ]
+   },
+   {
+    "v": 1,
+    "seq": 26,
+    "accepts": true,
+    "present": true,
+    "fp": "c1770a7966b0771e",
+    "busy": false,
+    "enc": "enc1",
+    "key": [
+     16,
+     87
+    ]
+   },
+   {
+    "v": 1,
+    "seq": 27,
+    "accepts": true,
+    "present": true,
+    "fp": "c1770a7966b0771e",
+    "busy": false,
+    "enc": "enc1",
+    "key": [
+     16,
+     87
+    ]
+   },
+   {
+    "v": 1,
+    "seq": 30,
+    "accepts": true,
+    "present": false,
+    "fp": null,
+    "busy": false,
+    "enc": "enc1",
+    "key": [
+     16,
+     87
+    ]
+   },
+   {
+    "v": 1,
+    "seq": 31,
+    "accepts": true,
+    "present": false,
+    "fp": null,
+    "busy": false,
+    "enc": "enc1",
+    "key": [
+     16,
+     87
+    ]
+   },
+   {
+    "v": 1,
+    "seq": 34,
+    "accepts": true,
+    "present": true,
+    "fp": "c1770a7966b0771e",
+    "busy": false,
+    "enc": "enc1",
+    "key": [
+     16,
+     87
+    ]
+   },
+   {
+    "v": 1,
+    "seq": 35,
+    "accepts": true,
+    "present": true,
+    "fp": "c1770a7966b0771e",
+    "busy": false,
+    "enc": "enc1",
+    "key": [
+     16,
+     87
+    ]
+   },
+   {
+    "v": 1,
+    "seq": 38,
+    "accepts": true,
+    "present": false,
+    "fp": null,
+    "busy": false,
+    "enc": "enc1",
+    "key": [
+     16,
+     87
+    ]
+   }
+  ]
+ }
+}

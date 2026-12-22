@@ -12,11 +12,11 @@ top toward +x) and the tower's two fixture tags on their labels are drawn pixel
 by pixel through the contract camera (``mat_check.contract_camera``, a
 Kannala-Brandt lens inside ``41`` H1's band), each pixel supersampled, the
 image blurred like a lens and given sensor noise per look. ``Perception`` (the
-production path: ``pupil_apriltags`` plus the ``cornerSubPix`` refinement of
-A13) reads three looks, and ``autocal.mat_check`` judges them against an arm
-check that stored the camera about 2 mm and 0.2° away: the check is ``ok`` and
-the camera it reports lies within 0.5 mm of the contract camera, so the solve
-moved from where it started to the truth on real detector corners.
+production path over ``pupil_apriltags``) reads three looks, and
+``autocal.mat_check`` judges them against an arm check that stored the camera
+about 2 mm and 0.2° away: the check is ``ok`` and the camera it reports lies
+within 0.5 mm of the contract camera, so the solve moved from where it started
+to the truth on real detector corners.
 
 Needs ``pupil_apriltags`` (``pupil_required.require_pupil``). CI installs it
 and sets ``EDUBOTICS_REQUIRE_PUPIL=1`` (``ci.yml::python-tests``), so a lost

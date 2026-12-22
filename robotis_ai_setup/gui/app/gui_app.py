@@ -1867,8 +1867,8 @@ class EduBoticsApp:
             self.root.after(0, self._prompt_finalize_install)
             return
         # Pin the distro awake for the lifetime of this GUI session BEFORE the
-        # rest of the prerequisite scan runs. Without this, WSL2's vmIdleTimeout
-        # shuts the distro down ~60s after the last wsl.exe call, killing
+        # rest of the prerequisite scan runs. Without this, WSL's idle timeout
+        # shuts the distro down soon after the last wsl.exe call, killing
         # dockerd and the manager container — the embedded WebView then loads
         # http://localhost:80/ into a dead port. Starting it here (not after the
         # docker-wait below) keeps the distro pinned through the potentially slow
@@ -4581,6 +4581,14 @@ class EduBoticsApp:
                 self.root.after(0, lambda: self.progress.start(10))
                 # The launch check's own attempt can have failed, and the process can have ended.
                 docker_manager.start_keepalive()
+                # At once when Docker answers. A distro that slept is still booting it: `up` would
+                # fail, and the image pull would take the silence for a stalled network.
+                if not docker_manager.wait_for_docker(
+                    callback=lambda e, t: self._set_status(f"Warte auf EduBotics-Umgebung... {e}s/{t}s")
+                ):
+                    self._log("[FEHLER] EduBotics-Umgebung konnte nicht gestartet werden.")
+                    self._set_status("Start fehlgeschlagen")
+                    return
 
                 if is_cloud_only:
                     self._log("Cloud-Modus: nur die Web-Oberfläche wird gestartet (kein Roboter).")
@@ -5439,7 +5447,7 @@ class EduBoticsApp:
                 self._set_status("Stoppen fehlgeschlagen — siehe Protokoll")
                 return False
             # The keep-alive stays until the window closes, as before the first start: without it
-            # WSL sleeps after about a minute, and the next start would find no Docker and no arm.
+            # WSL puts the idle distro to sleep, and the next start would find no Docker and no arm.
 
             self._log("Alle Container gestoppt.")
             self._set_status("Gestoppt")

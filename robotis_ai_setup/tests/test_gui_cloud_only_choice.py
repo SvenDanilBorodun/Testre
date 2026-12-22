@@ -16,6 +16,7 @@ import pathlib
 import secrets
 import textwrap
 import time
+import threading
 import types
 import unittest
 from unittest import mock
@@ -86,9 +87,14 @@ class _Docker:
 
     awake = True                                # the launch check started the keep-alive
 
+    boots = True                                # does Docker come up in time?
+
     def start_keepalive(self):
         self.awake = True
         return True
+
+    def wait_for_docker(self, callback=None):
+        return self.boots
 
     def stop_keepalive(self):
         self.awake = False
@@ -342,10 +348,9 @@ class ACloudOnlyStartRunsNoArm(unittest.TestCase):
 
 class WslStaysAwakeFromTheLaunchToTheClose(unittest.TestCase):
     def test_docker_stays_reachable_until_the_window_closes(self):
-        """Without the keep-alive WSL puts the distro to sleep after about a minute, and
-        Docker, every container and the attached arms go with it. Only the launch check
-        started it and „Stoppen“ ended it, so every later session of the same program ran
-        without it."""
+        """Without the keep-alive WSL puts an idle distro to sleep, and Docker, every container
+        and the attached arms go with it. Only the launch check started it and „Stoppen“ ended
+        it, so every start after a „Stoppen“ ran without it."""
         for cloud_only in (False, True):
             with self.subTest(cloud_only=cloud_only):
                 window = _Window(ticked=cloud_only).start()
@@ -376,6 +381,48 @@ class WslStaysAwakeFromTheLaunchToTheClose(unittest.TestCase):
                 window.start()
                 self.assertTrue(seen)
                 self.assertEqual(set(seen), {True})
+
+    def test_a_start_touches_no_container_while_docker_still_boots(self):
+        for cloud_only in (False, True):
+            with self.subTest(cloud_only=cloud_only):
+                window = _Window(ticked=cloud_only)
+                window.docker.boots = False
+                window.docker.start_containers = window.docker.start_cloud_only = \
+                    window.docker.stop_containers = lambda *a, **k: self.fail("Docker is not there yet")
+                window.start()
+                self.assertEqual(window.status[-1], "Start fehlgeschlagen")
+                self.assertIn("[FEHLER] EduBotics-Umgebung konnte nicht gestartet werden.", window.log)
+                self.assertEqual((window.buttons["start"], window.owner.running, window.owner._stack_busy),
+                                 ("normal", False, False))
+
+    def _started(self, registration, callers=1):
+        """The children `start_keepalive` starts when `callers` ask at the same moment."""
+        started, all_asked = [], threading.Barrier(callers)
+
+        def registered():
+            all_asked.wait(10)
+            return registration
+
+        def popen(cmd, **_kwargs):
+            started.append(cmd)
+            return types.SimpleNamespace(poll=lambda: None)
+        with mock.patch.object(docker_manager, "_keepalive_proc", None), \
+                mock.patch.object(docker_manager, "distro_registration", registered), \
+                mock.patch.object(docker_manager.subprocess, "Popen", popen):
+            askers = [threading.Thread(target=docker_manager.start_keepalive) for _ in range(callers)]
+            for asker in askers:
+                asker.start()
+            for asker in askers:
+                asker.join(10)
+        return len(started)
+
+    def test_two_callers_at_once_start_one_child(self):
+        self.assertEqual({self._started("registered", callers=8) for _ in range(20)}, {1})
+
+    def test_only_a_distro_proven_absent_gets_no_child(self):
+        """The child needs no thread and no answer; a refused thread reads as „unresponsive"."""
+        self.assertEqual({r: self._started(r) for r in ("registered", "unresponsive", "absent")},
+                         {"registered": 1, "unresponsive": 1, "absent": 0})
 
 
 class AStopThatFailsIsNeverReportedAsDone(unittest.TestCase):

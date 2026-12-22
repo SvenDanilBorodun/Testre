@@ -541,7 +541,7 @@ class TheCloseIsAuthoritativeAboutTheStack(unittest.TestCase):
         self.assertIn('if stack_up:', self.code)
 
     def test_the_keepalive_always_stops(self):
-        # WSL2's ~60 s vmIdleTimeout is only held off while this runs; leaking
+        # WSL puts an idle distro to sleep unless this runs; leaking
         # it past the GUI keeps a process alive for nothing.
         self.assertIn('docker_manager.stop_keepalive()', self.code)
 

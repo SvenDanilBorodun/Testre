@@ -84,8 +84,14 @@ class _Docker:
         self.reads += 1
         return "back" if ARM in self.up else docker_manager.TOWER_FALL_NONE
 
+    awake = True                                # the launch check started the keep-alive
+
+    def start_keepalive(self):
+        self.awake = True
+        return True
+
     def stop_keepalive(self):
-        pass
+        self.awake = False
 
 
 class _Window:
@@ -334,6 +340,44 @@ class ACloudOnlyStartRunsNoArm(unittest.TestCase):
         self.assertEqual((window.asked, window.docker.up), (["the tower question"], set()))
 
 
+class WslStaysAwakeFromTheLaunchToTheClose(unittest.TestCase):
+    def test_docker_stays_reachable_until_the_window_closes(self):
+        """Without the keep-alive WSL puts the distro to sleep after about a minute, and
+        Docker, every container and the attached arms go with it. Only the launch check
+        started it and „Stoppen“ ended it, so every later session of the same program ran
+        without it."""
+        for cloud_only in (False, True):
+            with self.subTest(cloud_only=cloud_only):
+                window = _Window(ticked=cloud_only).start()
+                window.docker.stop_works = False
+                window.press("Stoppen")
+                self.assertIs(window.docker.awake, True)
+                window.docker.stop_works = True
+                window.press("Stoppen")
+                self.assertEqual((window.docker.up, window.docker.awake), (set(), True))
+                window.start()
+                self.assertTrue(window.docker.up)
+                self.assertIs(window.docker.awake, True)
+                window.press("closing the window")
+                self.assertIs(window.docker.awake, False)
+
+    def test_a_start_asks_for_the_keep_alive_before_it_touches_docker(self):
+        """The launch check's own attempt can fail (Windows refuses it a thread), and the
+        process can end later."""
+        for cloud_only in (False, True):
+            with self.subTest(cloud_only=cloud_only):
+                window, seen = _Window(ticked=cloud_only), []
+                window.docker.awake = False
+                for name in ("start_containers", "start_cloud_only", "stop_containers"):
+                    def noted(*a, _was=getattr(window.docker, name), **k):
+                        seen.append(window.docker.awake)
+                        return _was(*a, **k)
+                    setattr(window.docker, name, noted)
+                window.start()
+                self.assertTrue(seen)
+                self.assertEqual(set(seen), {True})
+
+
 class AStopThatFailsIsNeverReportedAsDone(unittest.TestCase):
     """`compose down` failed or ran out of its time: the arm may still hold its torque."""
 
@@ -359,16 +403,6 @@ class AStopThatFailsIsNeverReportedAsDone(unittest.TestCase):
                 self.assertEqual((window.docker.up, window.log[-1]), (set(), "Alle Container gestoppt."))
                 self.assertEqual((window.buttons["stop"], window.buttons["reset"], window.checkbox),
                                  ("disabled", "normal", "normal"))
-
-    def test_docker_stays_reachable_for_the_next_press(self):
-        released = []
-        window = _Window().start()
-        window.docker.stop_keepalive = lambda: released.append(window.docker.stop_works)
-        window.docker.stop_works = False
-        window.press("Stoppen")
-        window.docker.stop_works = True
-        window.press("Stoppen")
-        self.assertEqual(released, [True])
 
     def test_a_stop_that_raises_leaves_the_button_live_too(self):
         window = _Window().start()

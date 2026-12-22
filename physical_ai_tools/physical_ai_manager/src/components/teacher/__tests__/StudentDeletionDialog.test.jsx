@@ -81,6 +81,30 @@ describe('StudentDeletionDialog', () => {
     expect(onDone).toHaveBeenCalledWith(LISTED);
   });
 
+  it('is true too when only models of the EduBotics organisation are left', async () => {
+    // The same 503 comes for an organisation model (teacher.py::_erase_student_account). The answer to going on
+    // then lists no dataset (`hf_repos` empty): its German `detail` counts the models, in a toast.
+    render(<StudentDeletionDialog />);
+    const err = Object.assign(new Error('Hugging Face hat beim Löschen der Modelle … nicht rechtzeitig geantwortet.'),
+      { status: 503, code: HUB_UNREACHABLE_CODE });
+    const res = {
+      ok: true, hf_erasure_complete: false, hf_repos: [],
+      hf_failures: [{ repo_id: 'EduBotics-Solutions/act-1', repo_type: 'model', reason: '503' }],
+      detail: 'Das Konto wurde gelöscht. Modelle der EduBotics-Organisation: 2 gelöscht, 1 NICHT gelöscht.',
+    };
+    const api = toastApi();
+    const call = (opts) => (opts.withoutHub ? Promise.resolve(res) : Promise.reject(err));
+    await act(() => runStudentDeletion(call, { onDone: vi.fn(), onError: vi.fn(), toastApi: api }));
+    const dialog = await screen.findByTestId('student-deletion-dialog');
+    expect(within(dialog).getByText(err.message)).toBeTruthy();
+    expect(dialog.textContent).toContain('Modelle in der EduBotics-Organisation');
+    expect(dialog.textContent).toContain('Datensätze im Hugging-Face-Konto der Schülerin bzw. des Schülers');
+    expect(dialog.textContent).not.toMatch(/Liste/);      // no list follows when no dataset is left
+    await userEvent.click(screen.getByRole('button', { name: /Ohne Hugging Face fortfahren/ }));
+    await waitFor(() => expect(api.error).toHaveBeenCalledWith(res.detail, expect.anything()));
+    expect(screen.queryByTestId('student-deletion-dialog')).toBeNull();
+  });
+
   it('a failure on the way on closes the question and goes to the caller', async () => {
     render(<StudentDeletionDialog />);
     const stuck = Object.assign(new Error('…'), { status: 503, code: HUB_UNREACHABLE_CODE });

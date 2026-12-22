@@ -10,11 +10,11 @@
 #ifndef BP_ARM_SPEC_H
 #define BP_ARM_SPEC_H
 
-/* The arm spec of native/protocol/arm_spec.py: the V1 follower and the interim leader, as the
+/* The arm spec of native/protocol/arm_spec.py: the V1 follower and its leader, as the
  * firmware's integer constants (spec B, B07a). Arrays are initialisers (..._INIT) in joint order. */
 
 #define BP_ARM_PROFILE "v1_studio"
-#define BP_ARM_SPEC_HASH_INIT {0x35u, 0x21u, 0xdbu, 0x19u, 0x61u, 0x72u, 0x3bu, 0x66u} /* every constant of this arm spec (D6): sent in ARM_SPEC after every HELLO_ACK */
+#define BP_ARM_SPEC_HASH_INIT {0xabu, 0x61u, 0x6du, 0xf6u, 0x07u, 0x96u, 0xd7u, 0x98u} /* every constant of this arm spec (D6): sent in ARM_SPEC after every HELLO_ACK */
 #define BP_ARM_N_SERVOS 6
 #define BP_ARM_SERVO_IDS_INIT {1, 2, 3, 4, 5, 6}
 #define BP_ARM_JOINT_SIGNS_INIT {1, 1, 1, 1, 1, 1}
@@ -54,11 +54,11 @@
 #define BP_ANGULAR_RESOLUTION_SINGLE_TURN 1
 #define BP_FP_MAX_TORQUE_INIT {800, 800, 800, 800, 800, 150} /* Max_Torque_Limit per joint */
 
-/* the interim leader (structurally limp, owner Q-B2) */
+/* the leader (structurally limp, owner Q-B2) */
 #define BP_LEADER_N_SERVOS 6
 #define BP_LEADER_SERVO_IDS_INIT {11, 12, 13, 14, 15, 16}
-#define BP_LEADER_N_ACCEPTED_MODELS 2
-#define BP_LEADER_ACCEPTED_MODELS_INIT {777, 2825}
+#define BP_LEADER_N_ACCEPTED_MODELS 1
+#define BP_LEADER_ACCEPTED_MODELS_INIT {777}
 #define BP_LEADER_WINDOW_LO_INIT {1024, 2048, 2048, 796, 1024, 2048}
 #define BP_LEADER_WINDOW_HI_INIT {3072, 4095, 4095, 3300, 3072, 3072}
 #define BP_LEADER_MAX_TORQUE 0

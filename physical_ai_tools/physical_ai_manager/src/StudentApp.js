@@ -48,8 +48,9 @@ import { setRosHost } from './features/ros/rosSlice';
 import { moveToPage } from './features/ui/uiSlice';
 import PageType from './constants/pageType';
 import { supabase } from './lib/supabaseClient';
-import { setSession, setIsLoading } from './features/auth/authSlice';
+import { setIsLoading } from './features/auth/authSlice';
 import { useMeProfile } from './hooks/useMeProfile';
+import useTakeSession from './hooks/useTakeSession';
 import { isCloudOnlyMode } from './utils/cloudMode';
 import {
   signOutStudent,
@@ -235,6 +236,8 @@ function StudentApp() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [taskStatus.running]);
 
+  const takeSession = useTakeSession();
+
   useEffect(() => {
     let subscription = null;
     try {
@@ -242,7 +245,7 @@ function StudentApp() {
         .getSession()
         // setSession stays in .then, NOT in .finally — it must not run on the
         // error path, where there is no session object to speak of.
-        .then(({ data: { session } }) => dispatch(setSession(session)))
+        .then(({ data: { session } }) => takeSession(session))
         .catch((err) => {
           // eslint-disable-next-line no-console
           console.error('supabase.getSession failed', err);
@@ -253,13 +256,13 @@ function StudentApp() {
         .finally(() => dispatch(setIsLoading(false)));
 
       subscription = supabase.auth.onAuthStateChange((_event, session) => {
-        dispatch(setSession(session));
+        takeSession(session);
       }).data.subscription;
     } catch (err) {
       // An image built with no Supabase build args gets lib/supabaseClient's
       // stub proxy, whose every property THROWS synchronously. Without this the
-      // effect's throw is uncaught (there is no ErrorBoundary) and the app
-      // white-screens instead of showing the gate + BuildConfigBanner.
+      // effect's throw reaches the root ErrorBoundary, which replaces the whole
+      // app instead of showing the gate + BuildConfigBanner.
       // eslint-disable-next-line no-console
       console.error('supabase auth bootstrap failed', err);
       dispatch(setIsLoading(false));
@@ -268,7 +271,7 @@ function StudentApp() {
     return () => {
       if (subscription) subscription.unsubscribe();
     };
-  }, [dispatch]);
+  }, [dispatch, takeSession]);
 
   // Robust /me load (retry/backoff + 401/403 sign-out + 404/5xx error state)
   // lives in useMeProfile. The only student-app-specific piece is the

@@ -24,7 +24,9 @@ An HF transport error or a read-back mismatch keeps the row publishing:
 ``publish_tries += 1``, the lease lapses, the sweep retries with back-off
 (1, 2, 5, 10, then every 15 min) until ``PUBLISH_RETRY_S`` (6 h), then S8.
 A renewal that answers ``false`` stops the task at once, before any further
-R2, HF or database write (TR-8 n9).
+R2, HF or database write (TR-8 n9), except the last step of every run that
+wrote to the Hub, whichever way it ends: when the student's account was deleted
+meanwhile, the repository goes too (``_erase_if_orphaned``).
 """
 
 from __future__ import annotations
@@ -173,6 +175,22 @@ def _hf():
     from huggingface_hub import CommitOperationAdd, HfApi
 
     return HfApi(token=D.SETTINGS.hf_token or None), CommitOperationAdd
+
+
+def _erase_if_orphaned(api, row) -> None:
+    """The last step of a run that wrote to ``row``'s repository. Changes nothing about how the run ended."""
+    try:
+        from app.routes import teacher  # noqa: PLC0415 - the erasure's rule and its delete live there
+
+        answer = teacher.erase_orphaned_model(D._sb(), api, row)
+    except Exception as exc:  # noqa: BLE001 - a check that fails deletes nothing
+        logger.warning("training %s: could not check whether its student was deleted (%s)", row.get("id"),
+                       type(exc).__name__)
+        return
+    if answer in ("gone", "kept"):
+        logger.info("training %s is gone; its model on the Hub: %s", row["id"], answer)
+    elif answer != "present":
+        logger.error("training %s and its student are deleted, its model could NOT be (%s)", row["id"], answer)
 
 
 def git_blob_sha1(data: bytes) -> str:
@@ -391,6 +409,7 @@ def publish_sync(tid: int, attempt_no: int) -> str:
     if not lease.acquire():
         return "not_claimed"
     lease.start()
+    wrote = None  # (the Hub client, the row) once this run has touched the Hub
     tmp = tempfile.mkdtemp(prefix=f"publish-t{int(tid)}-")
     try:
         row = D.read_row(tid)
@@ -467,6 +486,7 @@ def publish_sync(tid: int, attempt_no: int) -> str:
             why = _COMMIT_WHY.get(end_reason, "time cap")
             commit_message = f"EduBotics: model at step {step} of {total} (training {int(tid)}, {why})"
         lease.check()
+        wrote = (api, row)
         try:
             api.create_repo(repo_id=repo, repo_type="model", exist_ok=True)
             lease.check()
@@ -511,6 +531,8 @@ def publish_sync(tid: int, attempt_no: int) -> str:
     finally:
         lease.stop()
         shutil.rmtree(tmp, ignore_errors=True)
+        if wrote:
+            _erase_if_orphaned(*wrote)
 
 
 # The commit message's reason per cap-like end (§9.3).
@@ -600,6 +622,7 @@ def mirror_sync(tid: int, attempt_no: int, step: int) -> str:
     if not lease.acquire():
         return "not_claimed"
     lease.start()
+    wrote = None  # as in publish_sync
     tmp = tempfile.mkdtemp(prefix=f"mirror-t{int(tid)}-")
     try:
         row = D.read_row(tid)
@@ -621,6 +644,7 @@ def mirror_sync(tid: int, attempt_no: int, step: int) -> str:
         sid = AV.step_id(int(step), D.total_steps_of(row))
         api, CommitOperationAdd = _hf()
         lease.check()
+        wrote = (api, row)
         try:
             api.create_repo(repo_id=row["model_name"], repo_type="model", exist_ok=True)
             lease.check()
@@ -658,6 +682,8 @@ def mirror_sync(tid: int, attempt_no: int, step: int) -> str:
     finally:
         lease.stop()
         shutil.rmtree(tmp, ignore_errors=True)
+        if wrote:
+            _erase_if_orphaned(*wrote)
 
 
 def schedule_mirror(tid: int, attempt_no: int, step: int) -> bool:
@@ -709,16 +735,19 @@ def upload_failed_log_sync(row) -> str:
         return "too_big"
     api, CommitOperationAdd = _hf()
     repo = row["model_name"]
-    api.create_repo(repo_id=repo, repo_type="model", exist_ok=True)
-    api.create_commit(repo_id=repo, repo_type="model",
-                      operations=[CommitOperationAdd(path_in_repo=AV.LOG_RELPATH, path_or_fileobj=data)],
-                      commit_message=f"EduBotics: training log (training {tid})")
-    (
-        D._sb().table("trainings").update({"log_url": log_url_for(repo)})
-        .eq("id", tid).eq("managed", True).in_("status", list(D.TERMINAL_STATUSES)).is_("log_url", "null")
-        .execute()
-    )
-    return "uploaded"
+    try:
+        api.create_repo(repo_id=repo, repo_type="model", exist_ok=True)
+        api.create_commit(repo_id=repo, repo_type="model",
+                          operations=[CommitOperationAdd(path_in_repo=AV.LOG_RELPATH, path_or_fileobj=data)],
+                          commit_message=f"EduBotics: training log (training {tid})")
+        (
+            D._sb().table("trainings").update({"log_url": log_url_for(repo)})
+            .eq("id", tid).eq("managed", True).in_("status", list(D.TERMINAL_STATUSES)).is_("log_url", "null")
+            .execute()
+        )
+        return "uploaded"
+    finally:
+        _erase_if_orphaned(api, row)
 
 
 def schedule_failed_log(row) -> bool:

@@ -2027,7 +2027,7 @@ def render_arm_spec_h(a):
     pass_lo = sum(1 << r for r in a.PASSTHROUGH_WRITE_REGISTERS if r < 32)
     pass_hi = sum(1 << (r - 32) for r in a.PASSTHROUGH_WRITE_REGISTERS if r >= 32)
     out = [_for_arm_spec(_c_header()), "#ifndef BP_ARM_SPEC_H\n#define BP_ARM_SPEC_H\n\n",
-           "/* The arm spec of native/protocol/arm_spec.py: the V1 follower and the interim leader, as the\n"
+           "/* The arm spec of native/protocol/arm_spec.py: the V1 follower and its leader, as the\n"
            " * firmware's integer constants (spec B, B07a). Arrays are initialisers (..._INIT) in joint order. */\n\n"]
 
     def define(name, value, comment=None):
@@ -2061,7 +2061,7 @@ def render_arm_spec_h(a):
                  "RESPONSE_STATUS_LEVEL", "ANGULAR_RESOLUTION_SINGLE_TURN"):
         define(f"BP_{name}", getattr(a, name))
     define("BP_FP_MAX_TORQUE_INIT", _c_init(a.MAX_TORQUE_EXPECTED), "Max_Torque_Limit per joint")
-    out.append("\n/* the interim leader (structurally limp, owner Q-B2) */\n")
+    out.append("\n/* the leader (structurally limp, owner Q-B2) */\n")
     define("BP_LEADER_N_SERVOS", len(a.LEADER_SERVO_IDS))
     define("BP_LEADER_SERVO_IDS_INIT", _c_init(a.LEADER_SERVO_IDS))
     define("BP_LEADER_N_ACCEPTED_MODELS", len(a.LEADER_ACCEPTED_MODELS))
@@ -2217,7 +2217,7 @@ def render_arm_spec_py(a):
     validate_arm_spec(a)
     out = [_for_arm_spec(_py_header()),
            '"""The arm spec for the app (generated from native/protocol/arm_spec.py; stdlib only).\n\n'
-           "The V1 follower and the interim leader: ids, names, limits, signs, the EEPROM windows, the\n"
+           "The V1 follower and its leader: ids, names, limits, signs, the EEPROM windows, the\n"
            "models, the provisioned safety EEPROM, the guard constants and the boot-fingerprint slots.\n"
            '"""\n\n']
     for name, value in arm_spec_constants(a).items():

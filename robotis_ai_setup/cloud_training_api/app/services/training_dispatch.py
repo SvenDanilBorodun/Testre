@@ -185,7 +185,8 @@ ACTIVE_STATES = ("placing", "starting", "running")
 TERMINAL_STATUSES = ("succeeded", "failed", "canceled")
 
 TRAINING_COLUMNS = (
-    "id, user_id, status, managed, current_attempt, train_seconds_used, status_note, step_advanced_at, "
+    "id, user_id, workgroup_id, status, managed, current_attempt, train_seconds_used, status_note, "
+    "step_advanced_at, "
     "dataset_fps, unplaced_since, requested_at, last_progress_at, total_steps, training_params, "
     "model_name, dataset_name, terminated_at, log_url, cancel_attempts, current_step, "
     "capped_step, continuable_until, continued_from, "
@@ -1765,7 +1766,8 @@ async def janitor_tick(now: float) -> None:
 
     def _terminal():
         return (
-            _sb().table("trainings").select("id, status, log_url, terminated_at, current_attempt, model_name")
+            _sb().table("trainings")
+            .select("id, user_id, workgroup_id, status, log_url, terminated_at, current_attempt, model_name")
             .eq("managed", True).in_("status", list(TERMINAL_STATUSES)).gte("terminated_at", since)
             .execute()
         ).data or []

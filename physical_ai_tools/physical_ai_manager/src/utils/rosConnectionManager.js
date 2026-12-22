@@ -54,7 +54,10 @@ export function reconnectDelayMs(url, attempt) {
  */
 class RosConnectionManager {
   constructor() {
+    // The OPEN connection, and the one Ros this manager answers to: the same
+    // one once it is open, the one still opening before that.
     this.ros = null;
+    this.held = null;
     this.connecting = false;
     this.url = '';
     this.connectionPromise = null;
@@ -119,6 +122,8 @@ class RosConnectionManager {
     if (this.url !== rosbridgeUrl) {
       this.disconnect();
       this.url = rosbridgeUrl;
+      // Wanted from here on: a first attempt that fails is retried like any other.
+      this.intentionalDisconnect = false;
     }
 
     // If already connected, return existing connection
@@ -145,16 +150,15 @@ class RosConnectionManager {
         try {
           await gate();
         } catch (error) {
-          this.connecting = false;
-          this.connectionPromise = null;
           // Keep the loop alive: no socket was opened, so no 'close' will
-          // schedule the next attempt, and the first attempt after a URL change
-          // still carries disconnect()'s intentional flag — without this the
-          // page would never connect once the student logs in. Unless the page
-          // itself disconnected meanwhile (a newer generation), and never
-          // stacking a second timer on a pending one.
+          // schedule the next attempt — without this the page would never
+          // connect once the student logs in. Unless the page itself
+          // disconnected meanwhile (a newer generation, whose attempt this
+          // state now belongs to), and never stacking a second timer on a
+          // pending one.
           if (generation === this.disconnectGeneration) {
-            this.intentionalDisconnect = false;
+            this.connecting = false;
+            this.connectionPromise = null;
             if (!this.reconnectTimer) this._scheduleReconnect();
           }
           throw new Error(`ROS connection waits for the robot login: ${error.message || error}`);
@@ -171,18 +175,38 @@ class RosConnectionManager {
     return this.connectionPromise;
   }
 
+  /** Forget the socket: whatever it still reports is no longer this manager's. */
+  _releaseSocket() {
+    this.held = null;
+    this.ros = null;
+    this.connecting = false;
+    this.connectionPromise = null;
+  }
+
   /** Open the websocket (after any connect gate). */
   _openSocket(rosbridgeUrl) {
     return new Promise((resolve, reject) => {
       const ros = new ROSLIB.Ros({ url: rosbridgeUrl });
+      // A websocket's last events come long after the page gave it up (a connect
+      // that timed out, disconnect(), a newer attempt). They settle its own
+      // promise; the manager's state belongs to `this.held` alone, or a late
+      // 'close' would drop a healthy connection.
+      this.held = ros;
 
       const connectionTimeout = setTimeout(() => {
-        this.connecting = false;
-        this.connectionPromise = null;
         reject(new Error('ROS connection timeout - rosbridge server is not running'));
+        if (this.held !== ros) return;
+        this._releaseSocket();
+        ros.close();
+        // Its 'close' schedules nothing any more, so the retry starts here.
+        if (!this.reconnectTimer) this._scheduleReconnect();
       }, 10000);
 
       ros.on('connection', () => {
+        if (this.held !== ros) {
+          ros.close();
+          return;
+        }
         clearTimeout(connectionTimeout);
         console.log('Global ROS connection established');
         this.ros = ros;
@@ -207,20 +231,25 @@ class RosConnectionManager {
 
       ros.on('error', (error) => {
         clearTimeout(connectionTimeout);
+        reject(new Error(`ROS connection failed: ${error.message || error}`));
+        if (this.held !== ros) return;
         console.error('Global ROS connection error:', error);
         this.connecting = false;
         this.connectionPromise = null;
         this.ros = null;
+        // Still this manager's socket: its 'close' schedules the reconnect.
         try { ros.close(); } catch {}
-        reject(new Error(`ROS connection failed: ${error.message || error}`));
       });
 
       ros.on('close', () => {
+        clearTimeout(connectionTimeout);
+        reject(new Error('ROS connection closed before it opened'));
+        if (this.held !== ros) return;
         console.log('Global ROS connection closed');
-        this.ros = null;
-        this.connecting = false;
-        this.connectionPromise = null;
-        this._scheduleReconnect();
+        this._releaseSocket();
+        // One loop: a page that keeps asking while the link is down would
+        // otherwise start another one with each refused call.
+        if (!this.reconnectTimer) this._scheduleReconnect();
       });
     });
   }
@@ -263,13 +292,12 @@ class RosConnectionManager {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    if (this.ros) {
+    const { held } = this;
+    this._releaseSocket();
+    if (held) {
       console.log('Disconnecting global ROS connection');
-      this.ros.close();
-      this.ros = null;
+      held.close();
     }
-    this.connecting = false;
-    this.connectionPromise = null;
     this.url = '';
     this.reconnectAttempts = 0;
   }

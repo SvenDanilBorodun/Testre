@@ -197,7 +197,8 @@ class BusModule(unittest.TestCase):
 
     def test_models_register_40_status_bits_and_resolution(self):
         self.assertEqual(set(arm_spec.STS_ACCEPTED_MODELS), set(self.fb.STS_ACCEPTED_MODELS))
-        self.assertEqual(set(arm_spec.LEADER_ACCEPTED_MODELS), set(self.fb.STS_ACCEPTED_MODELS))
+        # The O4 leader is one variant on every joint (ST3215-C001, LEADER-DESIGN-O4 §9.2).
+        self.assertEqual(arm_spec.LEADER_ACCEPTED_MODELS, (self.fb.STS3215_MODEL_NUMBER,))
         self.assertEqual(arm_spec.STS3215_MODEL_NUMBER, self.fb.STS3215_MODEL_NUMBER)
         self.assertEqual(arm_spec.STS3250_MODEL_NUMBER, self.fb.STS3250_MODEL_NUMBER)
         self.assertEqual(set(arm_spec.SAFE_TORQUE_ENABLE_VALUES), set(self.fb.SAFE_TORQUE_ENABLE_VALUES))

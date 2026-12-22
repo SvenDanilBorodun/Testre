@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import toast from 'react-hot-toast';
-import { useDispatch, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
+import usePersonDispatch from '../../hooks/usePersonDispatch';
 import {
   deleteTeacher,
   eraseReason,
@@ -45,7 +46,7 @@ const hasReason = (e) => !e?.reason_erased && typeof e?.reason === 'string' && e
   && e?.reason_id !== null && e?.reason_id !== undefined;
 
 export default function TeacherRow({ teacher, onChanged }) {
-  const dispatch = useDispatch();
+  const dispatch = usePersonDispatch();
   const token = useSelector((s) => s.auth.session?.access_token);
   const [showPwModal, setShowPwModal] = useState(false);
   const [creditsMode, setCreditsMode] = useState(null); // 'grant' | 'revoke' | null

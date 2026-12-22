@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { useDispatch, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
 import {
   createStudent,
   deleteClassroom as apiDeleteClassroom,
@@ -16,6 +16,7 @@ import {
 } from '../../features/teacher/teacherSlice';
 import { updateTeacherPool } from '../../features/auth/authSlice';
 import useRefetchOnFocus from '../../hooks/useRefetchOnFocus';
+import usePersonDispatch from '../../hooks/usePersonDispatch';
 import CreateStudentModal from './CreateStudentModal';
 import StudentRow from './StudentRow';
 import StudentTrainingHistoryDrawer from './StudentTrainingHistoryDrawer';
@@ -26,7 +27,7 @@ import { Btn, Card } from '../EbUI';
 import Icon from '../icons/Icon';
 
 export default function ClassroomDetail({ classroomId, onClassroomsChanged }) {
-  const dispatch = useDispatch();
+  const dispatch = usePersonDispatch();
   const token = useSelector((s) => s.auth.session?.access_token);
   const poolAvailable = useSelector((s) => s.auth.poolAvailable);
   const selected = useSelector((s) => s.teacher.selectedClassroom);

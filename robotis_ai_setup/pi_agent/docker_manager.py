@@ -868,7 +868,8 @@ def images_exist() -> dict:
 
 
 def get_container_status() -> dict:
-    """Status of all project containers → {name: "running"|"exited"|"not found"}."""
+    """Status of all project containers → {name: "running"|"exited"|"not found"},
+    or "error" when Docker gave no answer about it."""
     status = {}
     for name in _ALL_SERVICES:
         try:
@@ -876,8 +877,11 @@ def get_container_status() -> dict:
                 _docker("inspect", "-f", "{{.State.Status}}", name),
                 capture_output=True, text=True, timeout=10, env=_scrubbed_env(),
             )
-            status[name] = result.stdout.strip() if result.returncode == 0 else "not found"
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+            if result.returncode == 0:
+                status[name] = result.stdout.strip()
+            else:           # a daemon that refuses the connection fails too, and says nothing about the container
+                status[name] = "not found" if "no such object" in (result.stderr or "").lower() else "error"
+        except (OSError, subprocess.TimeoutExpired):
             status[name] = "error"
     return status
 
@@ -1078,9 +1082,10 @@ def start_robot_tier(log=None) -> bool:
 # How long the graceful `compose stop` of the robot tier may take. Compose stops
 # physical_ai_server before open_manipulator, each within its stop_grace_period;
 # physical_ai_server's is 50 s since launch plan step 8 (2026-11-10), because it
-# finalizes a running recording before it exits. A timed-out `stop` is followed
-# by `rm -f`, which SIGKILLs whatever still runs — so this must never be the
-# shorter bound. tests/test_recording_stop_budget.py holds it above the graces.
+# finalizes a running recording before it exits. A timed-out `stop` counts as
+# failed (the `rm -f` after it leaves a running container alone), so this must
+# never be the shorter bound. tests/test_recording_stop_budget.py holds it above
+# the graces.
 ROBOT_TIER_STOP_TIMEOUT_S = 120
 
 
@@ -1090,20 +1095,29 @@ def stop_robot_tier(log=None) -> bool:
     ros_net and severs the agent's gateway listener). The graceful ``stop``
     (SIGTERM) lets open_manipulator's entrypoint run its torque-disable trap
     before exit (Rule §2) and physical_ai_server finalize a running recording
-    (launch plan step 8). Idempotent — a no-op when nothing is present."""
+    (launch plan step 8). Idempotent — a no-op when nothing is present. False
+    when either command failed: `rm -f` leaves a running container alone and
+    still answers 0, so only the `stop` before it says whether the arm let go."""
     log = log or (lambda _m: None)
     ok = True
     for action, timeout in ((["stop", *_ROBOT_TIER], ROBOT_TIER_STOP_TIMEOUT_S),
                             (["rm", "-f", *_ROBOT_TIER], 60)):
         try:
-            subprocess.run(
+            result = subprocess.run(
                 _compose(*action),
                 capture_output=True, text=True, timeout=timeout, env=_scrubbed_env(),
             )
-        except (FileNotFoundError, subprocess.TimeoutExpired) as e:
+            if result.returncode != 0:
+                log(f"Docker Compose Fehler: {result.stderr.strip()}")
+                ok = False
+        except (OSError, subprocess.TimeoutExpired) as e:
             log(f"Docker Compose Fehler: {e}")
             ok = False
     return ok
+
+
+class StackStillUpError(DockerError):
+    """A teardown failed or ran out of time: the arm's container may still run."""
 
 
 def ensure_environment_stopped(log=None) -> bool:
@@ -1120,7 +1134,7 @@ def ensure_environment_stopped(log=None) -> bool:
     mandatory pre-scan stop (a live controller could keep the bus). The probe is
     retried once; a persistent "error" triggers the idempotent stop anyway.
     Returns True iff the stop path ran (a container was present or its status
-    could not be determined)."""
+    could not be determined). Raises StackStillUpError when that stop failed."""
     log = log or (lambda _m: None)
     status = get_container_status()
     if any(status.get(name) == "error" for name in _ROBOT_TIER):
@@ -1138,7 +1152,8 @@ def ensure_environment_stopped(log=None) -> bool:
             "werden vorsorglich gestoppt …")
     else:
         log(f"Vorherige Roboter-Container gefunden ({', '.join(present)}) — werden gestoppt …")
-    stop_robot_tier(log=log)
+    if not stop_robot_tier(log=log):
+        raise StackStillUpError("compose stop failed")
     return True
 
 

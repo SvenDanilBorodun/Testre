@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-22",
+ "reason": "The keep-alive runs from the launch check to the close: Stoppen leaves it up and every start asks for it again",
+ "changes": [
+  ".claude/rules/windows-gui-installer.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

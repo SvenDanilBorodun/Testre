@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-22",
+ "reason": "B11: the leader tools refuse and judge by the position window and by both torque states",
+ "changes": [
+  ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

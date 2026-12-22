@@ -26,6 +26,9 @@ Two sockets, two roles (§3.2):
   carries an ``ev`` discriminator and rides the same ``read_frame`` /
   ``write_frame`` helpers under ``CONTROL_MAX_FRAME_BYTES``.
 
+On Windows both are named pipes (:mod:`code_transport`), the data pipe one per
+run: the ``start`` frame tells the broker its name (``rpc_pipe``).
+
 **Stop travels out-of-band (A7.2).** ``request_stop`` — called by
 ``WorkflowManager.stop()`` BEFORE its joins, and by ``execute`` itself when
 ``ctx.should_stop()`` flips or ``CODE_RUN_MAX_S`` passes — opens a NEW control
@@ -45,6 +48,7 @@ import time
 from typing import Any, Callable
 
 from physical_ai_server.workflow import code_errors_de
+from physical_ai_server.workflow import code_transport
 from physical_ai_server.workflow import robot_api
 from physical_ai_server.workflow.code_rpc import (
     CODE_RPC_RECV_TIMEOUT_S,
@@ -309,6 +313,9 @@ class CodeProgram:
     # ── internals ───────────────────────────────────────────────────────────
     @staticmethod
     def _derive_control_path(code_rpc: Any) -> str | None:
+        control = getattr(code_rpc, 'control_path', None)
+        if isinstance(control, str):
+            return control
         path = getattr(code_rpc, 'socket_path', None)
         if not isinstance(path, str):
             return None
@@ -327,10 +334,7 @@ class CodeProgram:
         if not self._control_path:
             return None
         try:
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            sock.settimeout(CODE_CONTROL_TIMEOUT_S)
-            sock.connect(self._control_path)
-            return sock
+            return code_transport.connect(self._control_path, CODE_CONTROL_TIMEOUT_S)
         except OSError:
             return None
 
@@ -357,15 +361,18 @@ class CodeProgram:
         control = self._connect_control()
         if control is None:
             raise WorkflowError(code_errors_de.sentence('runner_down'))
+        start = {
+            'ev': 'start',
+            'run_id': self.run_id,
+            'token': session.token,
+            'language': self.language,
+            'files': self.files,
+            'breakpoints': self.breakpoints,
+        }
+        if session.rpc_address is not None:
+            start['rpc_pipe'] = session.rpc_address
         try:
-            write_frame(control, {
-                'ev': 'start',
-                'run_id': self.run_id,
-                'token': session.token,
-                'language': self.language,
-                'files': self.files,
-                'breakpoints': self.breakpoints,
-            }, CONTROL_MAX_FRAME_BYTES, timeout_s=CODE_RPC_SEND_TIMEOUT_S)
+            write_frame(control, start, CONTROL_MAX_FRAME_BYTES, timeout_s=CODE_RPC_SEND_TIMEOUT_S)
             started = self._await_event(control, {'started', 'busy'},
                                         CODE_CONTROL_TIMEOUT_S)
             if started is None:
@@ -423,18 +430,22 @@ class CodeProgram:
         """Handle control events until ``exited`` / ``compile_error`` / stop /
         deadline / ``eof`` (the connection ended or went malformed with no
         ``exited``). Returns ``(outcome, exited_frame, compile_error_frame)``.
-        Every read is bounded; ``ctx.should_stop()`` and the deadline are polled
-        between recv timeouts through ``should_continue``."""
+        Every read is bounded; ``ctx.should_stop()`` and the deadline are asked
+        before every frame and between recv timeouts: a program that prints
+        without a pause leaves no timeout to ask in."""
         deadline = time.monotonic() + CODE_RUN_MAX_S
+
+        def go_on() -> bool:
+            return not ctx.should_stop() and time.monotonic() < deadline
         exited = None
         compile_err = None
         while True:
             try:
+                if not go_on():
+                    raise ReadAbandoned('stopped, or past the run limit')
                 frame = read_frame(
                     control, CONTROL_MAX_FRAME_BYTES,
-                    timeout_s=CODE_RPC_RECV_TIMEOUT_S,
-                    should_continue=lambda: (not ctx.should_stop()
-                                             and time.monotonic() < deadline))
+                    timeout_s=CODE_RPC_RECV_TIMEOUT_S, should_continue=go_on)
             except ReadAbandoned:
                 return ('stopped' if ctx.should_stop() else 'deadline'), exited, compile_err
             except (FrameError, socket.timeout, OSError):

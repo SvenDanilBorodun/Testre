@@ -41,22 +41,29 @@ position-reporting semantics the runtime will use):
    ``Overload_Torque``, **``Operating_Mode = 0``** (position — a wheel-mode
    servo would turn boot-home into a continuous-rotation runaway that
    position limits cannot stop, audit H2), ``Return_Delay_Time = 0``.
-7. Re-lock (Lock = 1), read EVERY register back and VERIFY.
+7. Re-lock (Lock = 1). Every write was read back right after it. Lock found at
+   1 again means the supply was gone since the unlock and the later writes may
+   live only in RAM, where no read can tell: the run stops and asks for a power
+   cycle.
 8. FINAL jig re-verify across EVERY servo (the arm stays jigged for the
    whole run): every servo must still read designed ±4 ticks — closes any
    post-offset semantic shift a per-servo gate can miss.
-9. Emit the per-arm record (``profile_id`` + one entry per servo: {id,
-   homing_offset, range_min, range_max, model, firmware} + arm serial + sha256
-   checksum) — **the record is the commit point**: all servos written → read
-   back → THEN persisted. A half-written arm has no valid record and fails
+9. Read every provisioned register of every servo once more (a lost or garbled
+   reply is asked again); a value that did not hold stops the run (the record's
+   ``safety_readback``). Either way the arm stays in the jig for the next run.
+10. Emit the per-arm record (``profile_id``, ``role`` and one entry per servo:
+   {id, homing_offset, range_min, range_max, model, firmware} + arm serial +
+   sha256 checksum) — **the record is the commit point**: all servos written →
+   read back → THEN persisted. A half-written arm has no valid record and fails
    loudly.
    Stored locally (``<arm>_records/<serial>.json``) and, when SUPABASE_URL +
    SUPABASE_SERVICE_ROLE_KEY are exported, upserted into the
    ``edu6_arm_records`` table (migration 036) keyed by the arm serial
-   (the vendor STICKER serial). That table is SHARED by every Feetech arm —
-   it was named before the V1 existed, and renaming a fielded table is worse
-   than a name that reads narrow — so ``profile_id`` is the ONLY thing in the
-   artifact that says which arm a record describes.
+   (the vendor STICKER serial); a leader's file and row are ``<serial>-leader``.
+   That table is SHARED by every Feetech arm — it was named before the V1
+   existed, and renaming a fielded table is worse than a name that reads narrow
+   — so ``profile_id`` and ``role`` are the only things in the artifact that say
+   which arm a record describes.
 
 NEVER write EEPROM unconditionally: every write path is read-compare-write.
 EEPROM endurance is unverified — treat it as a five-figure budget.
@@ -65,11 +72,23 @@ The claw servo (the LAST id, 6) is jigged CLOSED (blades touching) = its
 designed zero. Servo direction signs are the ``--signs`` option (rig gate VR3
 fixes the convention; the same values ship as the driver's joint-signs env
 knob).
+
+``--role leader`` provisions the leader arm (ids 11–16, alone on its own
+adapter and supply, jigged like the follower): the same steps with one value
+changed, ``Max_Torque_Limit`` 0 — a sensor only. Refused before any write when
+the follower is on the bus, a supply lies outside 5.0–8.4 V or a model is not
+the leader's. Two subcommands work on ONE loose servo alone on the adapter:
+``assign-id`` gives it its id (before assembly; a servo with
+``Max_Torque_Limit`` 0 never a follower's), ``limp-loose`` makes a new sample
+torque-free. "Alone" is checked by id: two new servos with one id at the same
+position answer alike and cannot be told apart (a servo has no serial number to
+read), so connect one only.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -80,7 +99,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]
                        / 'robotis_ai_setup' / 'docker' / 'open_manipulator'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'native' / 'protocol'))
 
+import arm_spec  # noqa: E402 — the leader's ids, models and supply range
 import feetech_bus as fb  # noqa: E402
 
 
@@ -115,11 +136,12 @@ _ARM_SPECS = {
         'joint_limits_rad': JOINT_LIMITS_RAD,
         'records_dir': 'v1_records',
         'serial_example': 'V1-0001',
-        # THE machine-readable family tag on the emitted record, and the only
-        # one: `persist` upserts the whole record as a single jsonb blob into a
-        # table whose schema is (arm_serial, record, timestamps), so nothing
-        # else in the artifact says which arm it describes. It is deliberately
-        # NOT in `record_checksum` (which hashes serial+signs+servos).
+        # THE machine-readable family tag on the emitted record (with `role`,
+        # which of the kit's two arms, the only tags): `persist` upserts the
+        # whole record as a single jsonb blob into a table whose schema is
+        # (arm_serial, record, timestamps), so nothing else in the artifact says
+        # which arm it describes. It is deliberately NOT in `record_checksum`
+        # (which hashes serial+signs+servos).
         'profile_id': 'v1_studio',
         # Product name for the German identity-gate refusal. Naming the wrong
         # product at the moment a foreign servo is found is worse than saying
@@ -149,20 +171,60 @@ def apply_arm_spec(arm: str) -> dict:
 # Change the value here and re-run the bench provisioning to move the floor.
 ARM_MAX_TORQUE = 800        # arm joints must hold their own weight
 GRIPPER_MAX_TORQUE = 150    # the claw's pinch floor (rig gate VR5)
+LEADER_MAX_TORQUE = 0       # the leader is only a sensor: no output, ever
 # Overcurrent trip (addr 28, ×6.5 mA). Bench decision 2026-07-24: keep the
 # factory ~2 A (310) rather than the plan's 975 mA — the STS3250 shoulder/
 # elbow (joints 2/3) draw more than 975 mA holding the arm's weight, so a
 # lower trip nuisance-fires (servo cuts torque → arm sags). The real force
-# safety is Max_Torque + the factory sustained-overload protection (addr
-# 34/35/36, untouched). Finalize from live Present_Current on the rig.
+# safety is Max_Torque + the sustained-overload protection (addr 34/35
+# untouched; Overload_Torque, addr 36, is written below). Finalize from live
+# Present_Current on the rig.
 PROTECTION_CURRENT = 310    # ×6.5 mA ≈ 2015 mA (rig-tune)
 OVERLOAD_TORQUE = 80
 RETURN_DELAY = 0
+# The leader build a record names (LEADER-DESIGN-O4.md).
+LEADER_DESIGN = 'a'
 
 # The jigged arm must READ its designed tick after the Homing_Offset write.
 # A few ticks of encoder noise is fine; anything larger means the offset (or its
 # sign) is wrong and the whole kinematic model would run skewed.
 JIG_POSE_TOLERANCE_TICKS = 4
+
+# Every provisioned register, read once more after the re-lock: (record key,
+# register, bytes, the value every servo holds; None: the servo's own).
+_READBACK = (
+    ('response_status_level', fb.REG_RESPONSE_STATUS_LEVEL, 1, 1),
+    ('return_delay', fb.REG_RETURN_DELAY, 1, RETURN_DELAY),
+    ('min_position_limit', fb.REG_MIN_POSITION_LIMIT, 2, None),
+    ('max_position_limit', fb.REG_MAX_POSITION_LIMIT, 2, None),
+    ('max_torque_limit', fb.REG_MAX_TORQUE_LIMIT, 2, None),
+    ('phase', fb.REG_PHASE, 1, None),       # judged on bit 4 alone
+    ('protection_current', fb.REG_PROTECTION_CURRENT, 2, PROTECTION_CURRENT),
+    ('angular_resolution', fb.REG_ANGULAR_RESOLUTION, 1,
+     fb.ANGULAR_RESOLUTION_SINGLE_TURN),
+    ('homing_offset', fb.REG_HOMING_OFFSET, 2, None),
+    ('operating_mode', fb.REG_OPERATING_MODE, 1, 0),
+    ('overload_torque', fb.REG_OVERLOAD_TORQUE, 1, OVERLOAD_TORQUE),
+    ('torque_enable', fb.REG_TORQUE_ENABLE, 1, 0),
+    ('lock', fb.REG_LOCK, 1, 1),
+)
+
+# The ids a loose servo is looked for at: the factory's 1, the follower's 1–6
+# and the leader's 11–16. Each silent one costs the port's 0.2 s: about 4 s.
+LOOSE_SCAN_IDS = range(1, 21)
+
+# A lost or garbled reply is one dropped USB frame: the READ is sent again.
+READ_ATTEMPTS = 3
+# An EEPROM commit can outlast the reply budget (the ID write): the new id is
+# read this often, at 0.2 s each, before it counts as not taken.
+ID_SETTLE_ATTEMPTS = 10
+FACTORY_WINDOW = [0, TICKS_PER_REV - 1]    # Min/Max_Position_Limit of a new servo
+# A 12 V supply reads 10 V or more, under load too.
+SUPPLY_12V_DV = 100
+
+_STAY_IN_JIG = ('Den Arm im Jig belassen und die Provisionierung erneut '
+                'ausführen (außerhalb des Jigs würde ein falscher Offset '
+                'gespeichert).')
 
 
 def designed_zero_tick(_joint_index: int) -> int:
@@ -216,9 +278,89 @@ def _write_verify_u16(bus, sid, addr, value, label):
     return True
 
 
+def _volts(decivolts):
+    """Tenths of a volt as German text, ``12,0``."""
+    return f'{decivolts / 10:.1f}'.replace('.', ',')
+
+
+def _check_leader_voltage(bus, sid):
+    """Refuses a supply outside the leader's (register 62): its servos are
+    7.4 V parts, and a follower on the plain adapter takes 12 V on the same
+    barrel plug."""
+    supply = bus.read(sid, fb.REG_PRESENT_VOLTAGE, 1)[1][0]
+    lo, hi = arm_spec.LEADER_VOLTAGE_RANGE_DV
+    if lo <= supply <= hi:
+        return
+    if supply >= SUPPLY_12V_DV:
+        cause = ('Wahrscheinlich steckt das 12-V-Netzteil des Follower-Arms am '
+                 'Leader-Arm — bitte nur das Netzteil des Leader-Arms '
+                 'anschließen.')
+    elif supply > hi:
+        cause = 'Bitte nur das Netzteil des Leader-Arms anschließen.'
+    else:
+        cause = 'Bitte das Netzteil des Leader-Arms prüfen.'
+    raise SystemExit(
+        f'[FEHLER] Servo {sid}: Versorgung {_volts(supply)} V, der Leader-Arm '
+        f'braucht {_volts(lo)} bis {_volts(hi)} V. {cause}')
+
+
+def _retry(read):
+    """``read()``, asked again on a lost or garbled reply, READ_ATTEMPTS times
+    in all."""
+    for attempt in range(1, READ_ATTEMPTS + 1):
+        try:
+            return read()
+        except fb.FeetechBusError:
+            if attempt == READ_ATTEMPTS:
+                raise
+
+
+def _position_window(bus, sid):
+    return [bus.read_u16(sid, fb.REG_MIN_POSITION_LIMIT),
+            bus.read_u16(sid, fb.REG_MAX_POSITION_LIMIT)]
+
+
+def _supply_was_gone(sid):
+    """Lock back at 1 by itself: a supply dip that lost no packet."""
+    return (f'[FEHLER] Servo {sid}: Lock stand schon wieder auf 1 — die '
+            'Versorgung war kurz weg, Werte stehen vielleicht nur im '
+            'Arbeitsspeicher. Bitte das Netzteil aus- und wieder einschalten: '
+            'sonst meldet der nächste Lauf [OK], obwohl Werte fehlen.')
+
+
+def _read_back(bus, sid, own):
+    """One servo's provisioned registers as they read now; SystemExit at the
+    first that does not hold. ``own`` are its per-servo values."""
+    row = {'id': sid}
+    for key, addr, size, value in _READBACK:
+        try:
+            got = (_retry(lambda: bus.read_u16(sid, addr)) if size == 2
+                   else _retry(lambda: bus.read(sid, addr, 1))[1][0])
+        except fb.FeetechBusError as exc:
+            raise SystemExit(
+                f'[FEHLER] Abschluss-Kontrolle: Servo {sid} antwortet nicht '
+                f'({exc}). Stecker und Netzteil prüfen. {_STAY_IN_JIG}') from exc
+        if key == 'homing_offset':
+            got = fb.decode_sign_magnitude(got, 11)
+        row[key] = got
+        if key == 'phase':
+            holds, value = not got & (1 << 4), 'Bit 4 = 0'
+        else:
+            value = own.get(key, value)
+            holds = got == value
+        if not holds:
+            raise SystemExit(
+                f'[FEHLER] Abschluss-Kontrolle: Servo {sid}, {key} liest {got} '
+                f'statt {value} — der Wert wurde nicht gehalten. {_STAY_IN_JIG}')
+    return row
+
+
 def provision(bus, serial: str, signs, spec: dict,
-              dry_run: bool = False) -> dict:
+              dry_run: bool = False, role: str = 'follower') -> dict:
     """Provision one jigged arm and return its record.
+
+    ``role`` 'leader' provisions the leader arm (ids 11–16) limp, and refuses
+    it before any write; 'follower' (the default) is the follower (ids 1–6).
 
     ``spec`` is REQUIRED and is the arm's row from :data:`_ARM_SPECS`. It is
     threaded in rather than read off the module globals for one reason: the
@@ -252,37 +394,58 @@ def provision(bus, serial: str, signs, spec: dict,
             'Gelenkgrenzen passen nicht zusammen — apply_arm_spec() wurde '
             'nicht für denselben Arm aufgerufen.')
     display = spec['display_de']
+    leader = role == 'leader'
+    ids = arm_spec.LEADER_SERVO_IDS if leader else SERVO_IDS
+    accepted = (arm_spec.LEADER_ACCEPTED_MODELS if leader
+                else fb.STS_ACCEPTED_MODELS)
+    if leader:
+        # Register 16 = 0 must never reach the follower: it would fall.
+        answering = [sid for sid in SERVO_IDS if bus.ping(sid)]
+        if answering:
+            raise SystemExit(
+                f'[FEHLER] Auf dem Bus antworten die IDs {answering} des '
+                'Follower-Arms. Der Leader-Arm wird allein an seinem eigenen '
+                'Adapter provisioniert — bitte den Follower-Arm abziehen. Hat '
+                'ein neuer Leader-Servo noch keine ID von 11 bis 16 (ab Werk: '
+                '1), zuerst assign-id ausführen.')
     # 0. identity gate. The arm MIXES STS3215 with STS3250 on the high-load
     # shoulder + elbow BY DESIGN — accept the STS-series set and record each
-    # servo's ACTUAL model (never hardcode 777).
+    # servo's ACTUAL model (never hardcode 777). The leader is one variant on
+    # every joint, on a 6 V supply: anything else is refused here, before any
+    # write.
     models: dict[int, int] = {}
-    for sid in SERVO_IDS:
+    for sid in ids:
         if not bus.ping(sid):
-            raise SystemExit(f'[FEHLER] Servo {sid} antwortet nicht — 12-V-'
-                             'Netzteil / Verkabelung prüfen.')
+            supply = 'Netzteil des Leader-Arms' if leader else '12-V-Netzteil'
+            raise SystemExit(f'[FEHLER] Servo {sid} antwortet nicht — {supply}'
+                             ' / Verkabelung prüfen.')
         model = bus.read_u16(sid, fb.REG_MODEL_NUMBER)
-        if model not in fb.STS_ACCEPTED_MODELS:
-            accepted = ', '.join(
-                f'{fb.STS_MODEL_NAMES[m]} ({m})'
-                for m in sorted(fb.STS_ACCEPTED_MODELS))
+        if model not in accepted:
+            names = ', '.join(
+                f'{fb.STS_MODEL_NAMES[m]} ({m})' for m in sorted(accepted))
+            wrong = ('dieser Servo gehört nicht in den Leader-Arm' if leader
+                     else f'dieser Arm ist kein {display}')
             raise SystemExit(f'[FEHLER] Servo {sid}: Modell {model}, erwartet '
-                             f'{accepted} — dieser Arm ist kein '
-                             f'{display}.')
+                             f'{names} — {wrong}.')
         models[sid] = model
+        if leader:
+            _check_leader_voltage(bus, sid)
     summary = ', '.join(f'{sid}:{fb.STS_MODEL_NAMES[models[sid]]}'
-                        for sid in SERVO_IDS)
-    print(f'[OK] Alle {len(SERVO_IDS)} Servos gefunden ({summary}).')
+                        for sid in ids)
+    print(f'[OK] Alle {len(ids)} Servos gefunden ({summary}).')
     if dry_run:
         print('[DRY-RUN] Keine EEPROM-Schreibzugriffe.')
 
     entries = []
-    for i, sid in enumerate(SERVO_IDS):
+    own_values = {}
+    for i, sid in enumerate(ids):
         # 1. Response_Status_Level normalize — MUST precede the first awaited
         # write: a level-0 servo never acks a WRITE, so the verified torque-off
         # below would time out before we could repair the level. The repair
         # pair (unlock + level) therefore runs un-awaited, then read-verifies.
         level = bus.read(sid, fb.REG_RESPONSE_STATUS_LEVEL, 1)[1][0]
-        if level != 1 and not dry_run:
+        repaired = level != 1 and not dry_run
+        if repaired:
             bus.write(sid, fb.REG_LOCK, b'\x00', await_status=False)
             bus.write(sid, fb.REG_RESPONSE_STATUS_LEVEL, b'\x01',
                       await_status=False)
@@ -296,7 +459,9 @@ def provision(bus, serial: str, signs, spec: dict,
         # 2. torque off (verified — audit L5) + EXPLICIT unlock
         if not dry_run:
             _write_verify_u8(bus, sid, fb.REG_TORQUE_ENABLE, 0, 'Torque=0')
-            _write_verify_u8(bus, sid, fb.REG_LOCK, 0, 'Lock=0')
+            if _write_verify_u8(bus, sid, fb.REG_LOCK, 0, 'Lock=0') and repaired:
+                # The repair's own unlock did not hold: its level may be RAM only.
+                raise SystemExit(f'{_supply_was_gone(sid)} {_STAY_IN_JIG}')
 
             # 3. Phase bit 4 BEFORE the offset step (audit M1): the jig read
             # that bakes the offset must happen under the SAME position-
@@ -375,7 +540,14 @@ def provision(bus, serial: str, signs, spec: dict,
             _write_verify_u16(bus, sid, fb.REG_MAX_POSITION_LIMIT, hi, 'Max_Position')
 
         # 6. safety EEPROM
-        max_torque = GRIPPER_MAX_TORQUE if sid == SERVO_IDS[-1] else ARM_MAX_TORQUE
+        if leader:
+            max_torque = LEADER_MAX_TORQUE
+        else:
+            max_torque = (GRIPPER_MAX_TORQUE if sid == ids[-1]
+                          else ARM_MAX_TORQUE)
+        own_values[sid] = {
+            'homing_offset': new_off, 'min_position_limit': lo,
+            'max_position_limit': hi, 'max_torque_limit': max_torque}
         if not dry_run:
             _write_verify_u16(bus, sid, fb.REG_MAX_TORQUE_LIMIT, max_torque,
                               'Max_Torque')
@@ -390,8 +562,10 @@ def provision(bus, serial: str, signs, spec: dict,
                              'Mode=Position')
             _write_verify_u8(bus, sid, fb.REG_RETURN_DELAY, RETURN_DELAY,
                              'Return_Delay')
-            # 7. re-lock
-            _write_verify_u8(bus, sid, fb.REG_LOCK, 1, 'Lock=1')
+            # 7. re-lock; found locked already, the writes since the unlock
+            # may be RAM only, where the read-back cannot tell.
+            if not _write_verify_u8(bus, sid, fb.REG_LOCK, 1, 'Lock=1'):
+                raise SystemExit(f'{_supply_was_gone(sid)} {_STAY_IN_JIG}')
 
         firmware = bus.read(sid, fb.REG_FIRMWARE_MAJOR, 2)[1]
         entries.append({
@@ -420,7 +594,7 @@ def provision(bus, serial: str, signs, spec: dict,
     # shift caused by a later write; this one can. The arm must stay jigged
     # until the tool prints its closing [OK].
     if not dry_run:
-        for i, sid in enumerate(SERVO_IDS):
+        for i, sid in enumerate(ids):
             present = fb.decode_sign_magnitude(
                 bus.read_u16(sid, fb.REG_PRESENT_POSITION), 15)
             designed = designed_zero_tick(i)
@@ -430,26 +604,208 @@ def provision(bus, serial: str, signs, spec: dict,
                     f'statt {designed} (Abweichung {present - designed} '
                     'Ticks) — den Arm im Jig belassen und die '
                     'Provisionierung erneut ausführen.')
-        print(f'[OK] Jig-Endkontrolle: alle {len(SERVO_IDS)} Servos lesen '
+        print(f'[OK] Jig-Endkontrolle: alle {len(ids)} Servos lesen '
               'die Soll-Position.')
+
+    # 9. every provisioned register once more, after the re-lock
+    readback = None
+    if not dry_run:
+        readback = [_read_back(bus, sid, own_values[sid]) for sid in ids]
+        print(f'[OK] Abschluss-Kontrolle: alle {len(ids)} Servos halten die '
+              'geschriebenen Werte.')
 
     record = {
         'arm_serial': serial,
-        # From the SPEC, never a literal: this is the only field in the whole
-        # artifact — local json and the shared `edu6_arm_records` table alike —
-        # that says which arm the record describes.
+        # From the SPEC, never a literal: with `role`, the only fields in the
+        # whole artifact — local json and the shared `edu6_arm_records` table
+        # alike — that say which arm the record describes. Neither is in the
+        # checksum.
         'profile_id': spec['profile_id'],
+        'role': role,
         'signs': list(signs),
         'servos': entries,
         'checksum': record_checksum(entries, serial, signs),
         'provisioned_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
     }
+    if leader:
+        record['leader_design'] = LEADER_DESIGN
+    if readback is not None:
+        record['safety_readback'] = readback
     return record
+
+
+@contextlib.contextmanager
+def _servo_keeps_answering(sid):
+    """A servo that stops answering ends the command in German, not in a
+    traceback."""
+    try:
+        yield
+    except fb.FeetechBusError as exc:
+        raise SystemExit(
+            f'[FEHLER] Servo {sid} antwortet nicht mehr ({exc}). Bitte das '
+            'Netzteil aus- und wieder einschalten, den Stecker prüfen und den '
+            'Befehl erneut ausführen (antwortet dann eine andere ID, ist sie '
+            'schon gespeichert).') from exc
+
+
+def _one_loose_servo(bus, sid):
+    """Refuses unless the servo at ``sid`` is alone on the adapter. Two servos
+    with one id answer a PING alike; their positions differ, so the READ
+    garbles."""
+    answering = [i for i in LOOSE_SCAN_IDS if bus.ping(i)]
+    if answering != [sid]:
+        found = (f'Geantwortet haben die IDs {answering}.' if answering else
+                 'Kein Servo antwortet: Versorgung und Kabel prüfen (zwei Servos '
+                 'mit derselben ID stören sich auch).')
+        raise SystemExit(
+            f'[FEHLER] Am Adapter darf nur EIN Servo hängen, mit der ID {sid}. '
+            f'{found}')
+    try:
+        bus.read(sid, fb.REG_PRESENT_POSITION, 8)
+    except fb.FeetechBusError as exc:
+        raise SystemExit(
+            f'[FEHLER] Die Antwort der ID {sid} ist gestört ({exc}). Stecker '
+            'prüfen und erneut versuchen; bleibt es so, hängen wohl zwei Servos '
+            'mit derselben ID am Adapter.') from exc
+
+
+def _describe(bus, sid):
+    """Prints a loose servo's facts (the sample comparison); returns its
+    model."""
+    model = bus.read_u16(sid, fb.REG_MODEL_NUMBER)
+    firmware = bus.read(sid, fb.REG_FIRMWARE_MAJOR, 2)[1]
+    supply = bus.read(sid, fb.REG_PRESENT_VOLTAGE, 1)[1][0]
+    most, least = bus.read(sid, fb.REG_MAX_VOLTAGE, 2)[1]   # 14 max, 15 min
+    print(f'[INFO] Servo {sid}: '
+          f'{fb.STS_MODEL_NAMES.get(model, "unbekanntes Modell")} ({model}), '
+          f'Firmware {fb.format_firmware(*firmware)}, Versorgung '
+          f'{_volts(supply)} V, Spannungsgrenzen {_volts(least)}–'
+          f'{_volts(most)} V.')
+    print('[INFO] Nur ein Servo am Adapter: das Werkzeug kann zwei neue Servos '
+          'mit derselben ID nicht unterscheiden.')
+    return model
+
+
+def _acknowledge_writes(bus, sid):
+    """``provision``'s step 1 for one servo: a level-0 servo acknowledges no
+    WRITE. True when the level had to be repaired."""
+    if _retry(lambda: bus.read(sid, fb.REG_RESPONSE_STATUS_LEVEL, 1))[1][0] == 1:
+        return False
+    bus.write(sid, fb.REG_LOCK, b'\x00', await_status=False)
+    bus.write(sid, fb.REG_RESPONSE_STATUS_LEVEL, b'\x01', await_status=False)
+    if _retry(lambda: bus.read(sid, fb.REG_RESPONSE_STATUS_LEVEL, 1))[1][0] != 1:
+        raise SystemExit(
+            f'[FEHLER] Servo {sid}: Response-Status-Level lässt sich nicht auf '
+            '1 setzen — Servo prüfen.')
+    return True
+
+
+def _unlock(bus, sid, repaired):
+    """Lock = 0 before an EEPROM write; a level repair's unlock must have
+    held."""
+    if _write_verify_u8(bus, sid, fb.REG_LOCK, 0, 'Lock=0') and repaired:
+        raise SystemExit(f'{_supply_was_gone(sid)} Danach den Befehl erneut '
+                         'ausführen.')
+
+
+def _reads_as(bus, sid):
+    """Whether a servo reads ``sid`` as its id, asked while a slow commit may
+    still answer late."""
+    for _ in range(ID_SETTLE_ATTEMPTS):
+        try:
+            if bus.read(sid, fb.REG_ID, 1)[1][0] == sid:
+                return True
+        except fb.FeetechBusError:
+            pass
+    return False
+
+
+def _quiet_line(bus):
+    """Waits out one reply timeout with nothing arriving, so a late
+    acknowledgement is not read as the next servo's reply (the driver's bus has
+    no drain of its own)."""
+    for _ in range(ID_SETTLE_ATTEMPTS):
+        if not bus._ser.read(64):
+            return
+
+
+def assign_id(bus, old: int, new: int) -> None:
+    """Give the one loose servo at ``old`` the id ``new`` (before assembly)."""
+    with _servo_keeps_answering(old):
+        _one_loose_servo(bus, old)
+        model = _describe(bus, old)
+        leader = new in arm_spec.LEADER_SERVO_IDS    # it becomes a leader servo
+        if model not in (arm_spec.LEADER_ACCEPTED_MODELS if leader
+                         else fb.STS_ACCEPTED_MODELS):
+            raise SystemExit(f'[FEHLER] Servo {old}: Modell {model} passt nicht '
+                             f'zur ID {new} — es wird nichts geschrieben.')
+        # A leader's windows are the follower's, so the boot probe would pass
+        # it, and that joint would have no torque. With the factory window
+        # (limp-loose on a follower spare) the probe refuses the arm until
+        # provision has written the follower's limit.
+        if (new in SERVO_IDS and bus.read_u16(old, fb.REG_MAX_TORQUE_LIMIT) == 0
+                and _position_window(bus, old) != FACTORY_WINDOW):
+            raise SystemExit(
+                f'[FEHLER] Servo {old}: Max_Torque_Limit (Register 16) ist 0, er '
+                'ist ein Leader-Servo. Im Follower-Arm hätte sein Gelenk kein '
+                'Drehmoment — es wird nichts geschrieben.')
+        if leader:
+            _check_leader_voltage(bus, old)
+        _unlock(bus, old, _acknowledge_writes(bus, old))
+        try:
+            bus.write(old, fb.REG_ID, bytes([new]))
+        except fb.FeetechBusError:
+            pass    # which id the acknowledgement carries is unverified
+        taken = _reads_as(bus, new)
+        _quiet_line(bus)
+        # The old id still answering: a second servo shared it and kept it.
+        if not (taken and not bus.ping(old)):
+            raise SystemExit(
+                f'[FEHLER] Der Servo hat die ID {new} nicht angenommen — bitte '
+                'das Netzteil aus- und wieder einschalten und erneut versuchen.')
+        if not _write_verify_u8(bus, new, fb.REG_LOCK, 1, 'Lock=1'):
+            raise SystemExit(
+                f'{_supply_was_gone(new)} Danach den Befehl erneut ausführen; '
+                f'antwortet dann die ID {new}, ist sie gespeichert.')
+    print(f'[OK] Der Servo mit der ID {old} hat jetzt die ID {new}.')
+
+
+def limp_loose(bus, sid: int) -> None:
+    """A new, loose sample servo as the leader's sensor: ``Max_Torque_Limit`` 0
+    and nothing else — no window, no offset, no record."""
+    with _servo_keeps_answering(sid):
+        _one_loose_servo(bus, sid)
+        model = _describe(bus, sid)
+        if model not in arm_spec.LEADER_ACCEPTED_MODELS:
+            raise SystemExit(f'[FEHLER] Servo {sid}: Modell {model} ist kein '
+                             'Leader-Servo.')
+        _check_leader_voltage(bus, sid)
+        window = _position_window(bus, sid)
+        if window != FACTORY_WINDOW:
+            # A provisioned follower spare with 0 here would be limp in the arm.
+            raise SystemExit(
+                f'[FEHLER] Servo {sid}: Positionsgrenzen {window} — er ist schon '
+                'provisioniert. limp-loose ist nur für einen neuen, losen Servo.')
+        repaired = _acknowledge_writes(bus, sid)
+        _write_verify_u8(bus, sid, fb.REG_TORQUE_ENABLE, 0, 'Torque=0')
+        _unlock(bus, sid, repaired)
+        _write_verify_u16(bus, sid, fb.REG_MAX_TORQUE_LIMIT, LEADER_MAX_TORQUE,
+                          'Max_Torque')
+        if not _write_verify_u8(bus, sid, fb.REG_LOCK, 1, 'Lock=1'):
+            raise SystemExit(f'{_supply_was_gone(sid)} Danach den Befehl erneut '
+                             'ausführen.')
+    print(f'[OK] Servo {sid} ist drehmomentlos (Max_Torque 0). Das ist kein '
+          'Leader-Arm, es wurde kein Datensatz angelegt. Bitte das Netzteil '
+          'einmal aus- und wieder einschalten.')
 
 
 def persist(record: dict, out_dir: Path) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"{record['arm_serial']}.json"
+    # The leader is a second arm of the kit: its own local file and database
+    # row, so it never overwrites the follower's record under that serial.
+    name = record['arm_serial'] + ('-leader' if record.get('role') == 'leader'
+                                   else '')
+    path = out_dir / f'{name}.json'
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + '\n',
                     encoding='utf-8')
     print(f'[OK] Lokale Kalibrierdatei: {path}')
@@ -460,7 +816,7 @@ def persist(record: dict, out_dir: Path) -> Path:
             from supabase import create_client
             sb = create_client(url, key)
             sb.table('edu6_arm_records').upsert({
-                'arm_serial': record['arm_serial'],
+                'arm_serial': name,
                 'record': record,
             }).execute()
             # The TABLE is shared by every Feetech arm (migration 036 named
@@ -478,10 +834,56 @@ def persist(record: dict, out_dir: Path) -> Path:
     return path
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+def _loose_id(text: str) -> int:
+    value = int(text)
+    if value not in LOOSE_SCAN_IDS:
+        raise argparse.ArgumentTypeError(
+            f'{LOOSE_SCAN_IDS[0]} … {LOOSE_SCAN_IDS[-1]}')
+    return value
+
+
+def _loose_main(command: str, argv) -> int:
+    """``assign-id`` and ``limp-loose``: one loose servo, their own options."""
+    ap = argparse.ArgumentParser(
+        prog=f'feetech_provision.py {command}',
+        description='ONE loose servo alone on the adapter.')
+    ap.add_argument('--port', required=True)
+    if command == 'assign-id':
+        ap.add_argument('--from', dest='old', type=_loose_id, required=True,
+                        help='the id the servo has now (a new one: 1)')
+        ap.add_argument('--to', dest='new', type=_loose_id, required=True,
+                        help='its new id (the leader: 11-16)')
+    else:
+        ap.add_argument('--id', type=_loose_id, required=True,
+                        help='the id the servo has now (a new one: 1)')
+    args = ap.parse_args(argv)
+    if command == 'assign-id' and args.old == args.new:
+        ap.error('--from und --to sind gleich')
+    bus = fb.FeetechBus(args.port, timeout_s=0.2)
+    try:
+        if command == 'assign-id':
+            assign_id(bus, args.old, args.new)
+        else:
+            limp_loose(bus, args.id)
+    finally:
+        bus.close()
+    return 0
+
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] in (['assign-id'], ['limp-loose']):
+        return _loose_main(argv[0], argv[1:])
+    ap = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0],
+        epilog='One loose servo: "assign-id --port P --from N --to M" and '
+               '"limp-loose --port P --id N" (each takes --help).')
     ap.add_argument('--arm', default='v1', choices=sorted(_ARM_SPECS),
                     help='which Feetech arm is on the bench (default: v1)')
+    ap.add_argument('--role', default='follower',
+                    choices=('follower', 'leader'),
+                    help='follower (ids 1-6, default) or the leader arm (ids '
+                         '11-16, torque-free, on its own adapter)')
     ap.add_argument('--port', required=True)
     ap.add_argument('--serial', required=True,
                     help='vendor sticker serial, e.g. V1-0001')
@@ -493,7 +895,7 @@ def main() -> int:
                          'script)')
     ap.add_argument('--dry-run', action='store_true',
                     help='read + report only; no EEPROM writes')
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     spec = apply_arm_spec(args.arm)
     n_servos = len(SERVO_IDS)
@@ -517,14 +919,21 @@ def main() -> int:
     bus = fb.FeetechBus(args.port, timeout_s=0.2)
     try:
         record = provision(bus, args.serial.strip(), signs, spec,
-                           dry_run=args.dry_run)
+                           dry_run=args.dry_run, role=args.role)
     finally:
         bus.close()
     if args.dry_run:
         print(json.dumps(record, indent=2, sort_keys=True))
         return 0
     persist(record, Path(out_dir))
-    print('[OK] Provisionierung abgeschlossen — Arm ist dauerhaft kalibriert.')
+    if args.role == 'leader':
+        # Torque_Limit (register 48) copies register 16 only at power-on.
+        print('[OK] Leader-Arm provisioniert. Bitte das Netzteil des Leader-'
+              'Arms einmal aus- und wieder einschalten, damit die '
+              'Drehmomentgrenze 0 auch im Arbeitsspeicher gilt.')
+    else:
+        print('[OK] Provisionierung abgeschlossen — Arm ist dauerhaft '
+              'kalibriert.')
     return 0
 
 

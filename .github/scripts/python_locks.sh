@@ -13,7 +13,7 @@
 #   .github/workflows/ci.yml::python-locks                (uv itself)
 #   native/packaging/stage_base.ps1                       (the native app's site directories,
 #                                                          C7-01's build and the proof's Windows leg)
-#   .github/workflows/native-proof.yml                    (the proof's Linux leg)
+#   .github/workflows/native-proof.yml                    (the proof's Linux leg and its fence)
 #
 #   .github/scripts/python_locks.sh write   regenerate the locks after an input changed
 #   .github/scripts/python_locks.sh check   ci.yml::python-locks: fail when a lock differs
@@ -104,7 +104,9 @@ lock .github/scripts/uv-requirements.lock 3.12 x86_64-manylinux_2_28 "" \
 # A test lock is resolved with its platform's engine lock as constraints, so the packages both
 # need share one version; it is written after the engine lock it reads.
 excludes="$(mktemp)"
-trap 'rm -f "$excludes"' EXIT
+fence_excludes="$(mktemp)"
+fence_constraints="$(mktemp)"
+trap 'rm -f "$excludes" "$fence_excludes" "$fence_constraints"' EXIT
 sed -n 's/^#! exclude \([A-Za-z0-9][A-Za-z0-9._-]*\):.*$/\1/p' native/packaging/requirements-engine.in > "$excludes"
 if [ ! -s "$excludes" ]; then
   echo "python_locks.sh: no '#! exclude <name>:' line in native/packaging/requirements-engine.in" >&2
@@ -125,5 +127,21 @@ lock native/packaging/requirements-test.win.lock 3.13 x86_64-pc-windows-msvc \
 lock native/packaging/requirements-test.linux.lock 3.13 x86_64-manylinux_2_28 \
   "--only-binary :all: --constraints native/packaging/requirements-engine.linux.lock" \
   native/packaging/requirements-test.in
+
+# The cross-version fence's environment (spec C, C5-00; Rule §5): the cloud trainer's packages on the
+# CPU, CPython 3.12 like the trainer. Every version is the training lock's (its constraints; PyTorch's
+# `+cu126` label dropped, since the CPU index serves `+cpu`), so a new training lock moves this one too.
+# `--no-annotate`: an annotation would name the constraints' temporary file, another one every run.
+sed -n 's/^#! exclude \([A-Za-z0-9][A-Za-z0-9._-]*\):.*$/\1/p' \
+  native/packaging/requirements-reference-lerobot051.in > "$fence_excludes"
+sed -n 's/^\([A-Za-z0-9][A-Za-z0-9._-]*==[^+]*\).*$/\1/p' \
+  robotis_ai_setup/modal_training/training-lock.txt > "$fence_constraints"
+if [ ! -s "$fence_excludes" ] || [ ! -s "$fence_constraints" ]; then
+  echo "python_locks.sh: no exclusion or no training-lock version read for the fence's environment" >&2
+  exit 1
+fi
+lock native/packaging/requirements-reference-lerobot051.linux.lock 3.12 x86_64-manylinux_2_28 \
+  "--only-binary :all: --excludes $fence_excludes --constraints $fence_constraints --torch-backend cpu --no-annotate" \
+  native/packaging/requirements-reference-lerobot051.in
 
 exit "$failed"

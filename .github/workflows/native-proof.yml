@@ -222,6 +222,19 @@ jobs:
           (cd physical_ai_tools/physical_ai_manager && npm ci --ignore-scripts --no-audit --no-fund)
           "$RUNNER_TEMP/native-stack/bin/python" -m pytest native/tests -q -rfEs -p no:cacheprovider --junitxml="$RUNNER_TEMP/native-proof/native.xml"
 
+      # Rule §5 (spec C, C5-00): the native engine records on a newer LeRobot than the cloud trains on, only while
+      # the trainer's own packages train what it records. They get an environment of their own on the trainer's
+      # CPython minor, which the runner image keeps in its tool cache.
+      - name: Train the native recorder's dataset with the trainer's LeRobot (the cross-version fence)
+        if: ${{ !cancelled() }}
+        env:
+          EDUBOTICS_REFERENCE_STACK: "1"
+        run: |
+          python312=("$RUNNER_TOOL_CACHE"/Python/3.12.*/x64/bin/python3.12)
+          "${python312[0]}" -m venv "$RUNNER_TEMP/trainer-stack"
+          "$RUNNER_TEMP/trainer-stack/bin/python" -m pip --isolated install --no-input --disable-pip-version-check --no-cache-dir --require-hashes --only-binary :all: --no-deps -r native/packaging/requirements-reference-lerobot051.linux.lock --extra-index-url https://download.pytorch.org/whl/cpu
+          "$RUNNER_TEMP/trainer-stack/bin/python" -m pytest native/tests/fence -q -rfEs -p no:cacheprovider --junitxml="$RUNNER_TEMP/native-proof/fence.xml"
+
       - name: Write the run summary
         if: ${{ always() }}
         env:

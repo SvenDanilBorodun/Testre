@@ -24,6 +24,8 @@ What is fenced:
   * the exit report: the keys ``student_main.classify_exception`` returns
     are exactly ``code_rpc._EXIT_INFO_KEYS``, and every ``kind`` it assigns
     is in ``code_errors_de.ERROR_KINDS`` (plus ``'ok'``);
+  * the student process's environment: the names the stub reads are the
+    names the runner sets;
   * the control vocabulary: every ``ev`` ``code_program.py`` sends is one the
     supervisor dispatches, and every ``ev`` it awaits is one the supervisor
     emits.
@@ -311,6 +313,15 @@ class ControlVocabulary(unittest.TestCase):
                     and ast.unparse(n.func) == 'finish_run']
         self.assertEqual(len(handoffs), 1)
         self.assertEqual(ast.unparse(handoffs[0].args[3]), 'info')
+
+
+class StudentEnvironmentLockstep(unittest.TestCase):
+    def test_the_stub_reads_the_names_the_runner_sets(self):
+        limits, stub = _module_constants(_tree(_LIMITS)), _module_constants(_tree(_STUB))
+        self.assertEqual(limits['STUDENT_ENV_NAMES'], (stub['_SOCKET_ENV'], stub['_TOKEN_ENV']))
+        java = (_RUNNER / 'java' / 'edubotics' / 'RpcClient.java').read_text(encoding='utf-8')
+        for constant, name in zip(('SOCKET_ENV', 'TOKEN_ENV'), limits['STUDENT_ENV_NAMES']):
+            self.assertIn(f'static final String {constant} = "{name}";', java)
 
 
 if __name__ == '__main__':

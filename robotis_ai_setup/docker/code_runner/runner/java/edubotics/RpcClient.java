@@ -1,9 +1,12 @@
 package edubotics;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
+import java.nio.channels.ByteChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -28,6 +31,9 @@ public final class RpcClient {
 
     static final String SOCKET_ENV = "CODE_RPC_SOCKET";
     static final String TOKEN_ENV = "CODE_RUN_TOKEN";
+    // On Windows the address in CODE_RPC_SOCKET is the run's named pipe.
+    static final String PIPE_PREFIX = "\\\\.\\pipe\\";
+    static final double PIPE_WAIT_S = 2.0;
 
     static final String NO_CONNECTION_DE =
         "Keine Verbindung zum Roboter — das Programm muss über Roboter Studio gestartet werden.";
@@ -83,7 +89,7 @@ public final class RpcClient {
     private static final Object LOCK = new Object();
     private static final Bucket CALLS = new Bucket(MAX_CALLS_PER_S, BURST);
     private static final Bucket PERCEPTION = new Bucket(PERCEPTION_MAX_PER_S, PERCEPTION_BURST);
-    private static SocketChannel channel;
+    private static ByteChannel channel;
     private static String socketPath;
     private static String token;
     private static long nextId;
@@ -110,15 +116,38 @@ public final class RpcClient {
         if (socketPath == null || token == null) {
             throw new RobotError(NO_CONNECTION_DE);
         }
-        SocketChannel ch;
         try {
-            ch = SocketChannel.open(StandardProtocolFamily.UNIX);
-            ch.connect(UnixDomainSocketAddress.of(socketPath));
+            channel = open(socketPath);
         } catch (IOException | UnsupportedOperationException e) {
             throw new RobotError(NO_CONNECTION_DE);
         }
-        channel = ch;
         call("__hello", new Object[] {token}, "call");
+    }
+
+    private static ByteChannel open(String address) throws IOException {
+        if (!address.startsWith(PIPE_PREFIX)) {
+            SocketChannel ch = SocketChannel.open(StandardProtocolFamily.UNIX);
+            ch.connect(UnixDomainSocketAddress.of(address));
+            return ch;
+        }
+        long start = System.nanoTime();
+        while (true) {
+            try {
+                return new RandomAccessFile(address, "rw").getChannel();
+            } catch (FileNotFoundException e) {
+                // The one exception for every reason, a pipe whose instances
+                // are all taken for a moment among them.
+                if ((System.nanoTime() - start) / 1e9 >= PIPE_WAIT_S) {
+                    throw e;
+                }
+            }
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException(e);
+            }
+        }
     }
 
     private static void rateFloor(String kind) {
@@ -219,7 +248,7 @@ public final class RpcClient {
     }
 
     static void close() {
-        SocketChannel ch;
+        ByteChannel ch;
         synchronized (LOCK) {
             ch = channel;
             channel = null;

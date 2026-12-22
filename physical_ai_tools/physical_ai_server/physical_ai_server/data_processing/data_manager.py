@@ -42,7 +42,10 @@ from huggingface_hub import (
     snapshot_download,
 )
 from huggingface_hub.errors import LocalTokenNotFoundError
-from lerobot.datasets.utils import DEFAULT_FEATURES
+try:                                    # LeRobot >= 0.6
+    from lerobot.utils.constants import DEFAULT_FEATURES
+except ImportError:                     # LeRobot 0.5.1
+    from lerobot.datasets.utils import DEFAULT_FEATURES
 from nav_msgs.msg import Odometry
 import numpy as np
 from physical_ai_interfaces.msg import TaskStatus
@@ -76,6 +79,7 @@ def _sibling(name):
 
 
 record_texts_de = _sibling('record_texts_de')
+record_profiles = _sibling('record_profiles')
 hf_errors = _sibling('hf_errors')
 dataset_card = _sibling('dataset_card')
 # Daten 2.0: the sync record and the ONE decision (stdlib only). hub_sync (the
@@ -186,12 +190,15 @@ _UNSET = object()
 
 
 def _resume_compatibility_check(dataset, robot_type, fps, features):
-    """D4: LeRobot's OWN resume check (lerobot.utils.control_utils.
+    """D4: LeRobot's OWN resume check (its control_utils'
     sanity_check_dataset_robot_compatibility) — raises ValueError naming the
     first mismatching field: robot_type, fps or features. Imported lazily: it
     is only needed when an existing dataset is opened."""
     from types import SimpleNamespace
-    from lerobot.utils.control_utils import sanity_check_dataset_robot_compatibility
+    try:                                # LeRobot >= 0.6
+        from lerobot.common.control_utils import sanity_check_dataset_robot_compatibility
+    except ImportError:                 # LeRobot 0.5.1
+        from lerobot.utils.control_utils import sanity_check_dataset_robot_compatibility
     sanity_check_dataset_robot_compatibility(
         dataset, SimpleNamespace(robot_type=robot_type), int(fps), features)
 
@@ -2275,10 +2282,20 @@ class DataManager:
                         print(f'Record rule of {self._save_repo_name} not judged (dataset: {rule_then}, '
                               f'robot: {rule_now}); resuming', file=sys.stderr, flush=True)
                     try:
+                        # The dataset's own encoder settings (C5-00), after the
+                        # record rule and BEFORE LeRobot opens anything.
+                        encoder = record_profiles.dataset_encoder(self._save_path)
+                        # Read only, but whole: resume() below reads the metadata
+                        # alone and would append to a dataset whose data is broken.
                         dataset = LeRobotDatasetWrapper(
                             self._save_repo_name,
                             self._save_path
                         )
+                    except record_profiles.ResumeCodecRefused as e:
+                        print(f'Resume refused for {self._save_repo_name}: video format: {e}',
+                              file=sys.stderr, flush=True)
+                        self._last_warning_message = record_texts_de.resume_codec_de(name)
+                        return False
                     except Exception:
                         # D-2 (F1): the generic „Prüfe die Internetverbindung …“
                         # was wrong for a dataset LeRobot cannot open.
@@ -2291,6 +2308,12 @@ class DataManager:
                     # (another fps silently stretched/compressed the timeline).
                     if not self._resume_is_compatible(dataset, images, joint_list):
                         return False
+                    try:
+                        dataset = LeRobotDatasetWrapper.resume(
+                            self._save_repo_name, root=self._save_path, **encoder)
+                    except Exception:
+                        self._last_warning_message = record_texts_de.dataset_unreadable_de(name)
+                        raise
                 else:
                     dataset = self._create_dataset(
                         self._save_repo_name,

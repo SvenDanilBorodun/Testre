@@ -18,10 +18,13 @@
 # mirrors the v0.5.1 API surface we depend on.
 
 import importlib.util
+import json
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # v2.5.3: physical-ai-server is now COPY-wholesale — the single source of truth
@@ -85,9 +88,10 @@ class _FakeLeRobotDataset:
 
     @classmethod
     def resume(cls, repo_id, root=None, **kwargs):
-        # Upstream v0.5.1 (public): builds the object with cls.__new__ and runs
-        # NO __init__; its vcodec default is libsvtav1, never the recorder's.
-        kwargs.setdefault('vcodec', 'libsvtav1')
+        # Upstream (public): builds the object with cls.__new__ and runs NO
+        # __init__; its encoder default is AV1, never the recorder's.
+        if 'vcodec' not in kwargs and 'rgb_encoder' not in kwargs:
+            kwargs['vcodec'] = 'libsvtav1'
         obj = cls.__new__(cls)
         obj.resume_args = (repo_id,)
         obj.resume_kwargs = dict(kwargs, root=root)
@@ -132,10 +136,12 @@ class LeRobotDatasetWrapperBridgeTest(unittest.TestCase):
 
     # ---- EduBotics recording defaults ----
 
-    def test_init_applies_streaming_and_vcodec_defaults(self):
-        ds = self.Wrapper(repo_id='u/x', fps=30, features={})
-        self.assertTrue(ds.init_kwargs.get('streaming_encoding'))
-        self.assertIn('vcodec', ds.init_kwargs)
+    def test_the_constructor_only_opens(self):
+        # LeRobot's split: create() and resume() write, the constructor reads. With
+        # write settings injected it once opened every dataset for appending.
+        ds = self.Wrapper('u/x', root='/data/u/x')
+        self.assertEqual(ds.init_kwargs, {'root': '/data/u/x'})
+        self.assertEqual(ds._robot_type, 'default')
 
     def test_create_applies_streaming_and_vcodec_defaults(self):
         ds = self.Wrapper.create(repo_id='u/x', fps=30, features={})
@@ -260,13 +266,18 @@ class LeRobotDatasetWrapperBridgeTest(unittest.TestCase):
         # and the next checkpoint again
         self.assertEqual(again.reopen().resume_kwargs, again.resume_kwargs)
 
-    def test_reopen_of_a_dataset_opened_by_the_start(self):
-        # The Start opens an existing dataset through __init__.
-        ds = self.Wrapper('u/x', '/data/u/x')
-        ds.repo_id, ds.root = 'u/x', '/data/u/x'
+    def test_reopen_of_a_dataset_resumed_by_the_start(self):
+        ds = self.Wrapper.resume('u/x', root='/data/u/x')
         again = ds.reopen()
         self.assertEqual(again.resume_kwargs, {
             'root': '/data/u/x', 'vcodec': self.mod.EDUBOTICS_VCODEC, 'streaming_encoding': True})
+
+    def test_set_robot_type_writes_a_dict_and_lerobot_06s_dataclass(self):
+        w = self._bare_wrapper()
+        for info in ({'robot_type': None}, types.SimpleNamespace(robot_type=None)):
+            w.meta = types.SimpleNamespace(info=info)
+            w.set_robot_type('omx_f')
+            self.assertEqual(info['robot_type'] if isinstance(info, dict) else info.robot_type, 'omx_f')
 
     # ---- no-op shims used by the data_manager state machine ----
 
@@ -278,6 +289,72 @@ class LeRobotDatasetWrapperBridgeTest(unittest.TestCase):
         self.assertIsNone(w.reset_buffer_accounting())
 
 
+class _Encoder:
+    """LeRobot 0.6.1's RGBEncoderConfig: the settings it was built with."""
+
+    def __init__(self, **settings):
+        self.vcodec, self.pix_fmt = settings['vcodec'], settings.get('pix_fmt', 'yuv420p')
+        self.settings = settings
+
+
+class TheEncoderOnLeRobot06(unittest.TestCase):
+    """create(), resume() and reopen() hand LeRobot >= 0.6 an ``rgb_encoder`` and
+    never ``vcodec``, which it no longer takes; a resume hands over the dataset's own."""
+
+    def setUp(self):
+        self.mod = _load_wrapper_module()
+        configs = types.ModuleType('lerobot.configs')
+        configs.RGBEncoderConfig = _Encoder
+        configs.encoder_config_from_video_info = lambda info: _Encoder(
+            vcodec=info['video.codec'], crf=info.get('video.crf', 30))
+        patched = mock.patch.dict(sys.modules, {'lerobot.configs': configs})
+        patched.start()
+        self.addCleanup(patched.stop)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def _info(self, **video):
+        (self.root / 'meta').mkdir()
+        (self.root / 'meta' / 'info.json').write_text(json.dumps(
+            {'features': {'observation.images.scene': {'dtype': 'video', 'info': video}}}), encoding='utf-8')
+
+    def test_a_new_dataset_gets_the_default_profile(self):
+        ds = self.mod.LeRobotDatasetWrapper.create(repo_id='u/x', fps=30, features={})
+        self.assertNotIn('vcodec', ds.create_kwargs)
+        self.assertEqual(ds.create_kwargs['rgb_encoder'].settings,
+                         self.mod.record_profiles.RECORD_PROFILES['h264'])
+        self.assertTrue(ds.create_kwargs['streaming_encoding'])
+
+    def test_the_environment_names_another_profile_or_codec(self):
+        for value, crf in (('h264-crf30', 30), ('hevc', None)):
+            with mock.patch.object(self.mod, 'EDUBOTICS_VCODEC', value):
+                encoder = self.mod.LeRobotDatasetWrapper.create(repo_id='u/x').create_kwargs['rgb_encoder']
+            self.assertEqual((encoder.vcodec, encoder.settings.get('crf')), (value.split('-')[0], crf))
+
+    def test_a_resume_records_in_the_datasets_own_settings(self):
+        self._info(**{'video.codec': 'h264'})
+        ds = self.mod.LeRobotDatasetWrapper.resume('u/x', root=self.root)
+        self.assertEqual(ds.resume_kwargs['rgb_encoder'].settings, {'vcodec': 'h264', 'crf': 30})
+        self.assertNotIn('vcodec', ds.resume_kwargs)
+        # ... and every checkpoint of the session with the same ones, without reading them again.
+        (self.root / 'meta' / 'info.json').unlink()
+        self.assertIs(ds.reopen().reopen().resume_kwargs['rgb_encoder'], ds.resume_kwargs['rgb_encoder'])
+
+    def test_a_checkpoint_of_a_new_dataset_keeps_the_sessions_encoder(self):
+        ds = self.mod.LeRobotDatasetWrapper.create(repo_id='u/x', root=self.root, encoder_queue_maxsize=1)
+        again = ds.reopen()
+        self.assertEqual(again.resume_kwargs, {
+            'root': self.root, 'rgb_encoder': ds.create_kwargs['rgb_encoder'], 'streaming_encoding': True,
+            'encoder_queue_maxsize': 1})
+
+    def test_an_encoder_the_caller_names_is_used(self):
+        mine = _Encoder(vcodec='hevc')
+        self.assertIs(self.mod.LeRobotDatasetWrapper.create(
+            repo_id='u/x', rgb_encoder=mine).create_kwargs['rgb_encoder'], mine)
+        self.assertIs(self.mod.LeRobotDatasetWrapper.resume(
+            'u/x', root=self.root, rgb_encoder=mine).resume_kwargs['rgb_encoder'], mine)
+
 
 THIN_DOCKERFILE = REPO_ROOT / 'robotis_ai_setup' / 'docker' / 'physical_ai_server' / 'Dockerfile'
 
@@ -288,7 +365,10 @@ class TheBuildAssertsTheCheckpointSurface(unittest.TestCase):
     renames a resume() parameter would build green and stop every recording
     after its first episode (the reopen raises), so the thin Dockerfile's seam
     step must assert exactly that surface — the names taken from the wrapper,
-    so a write setting added there without the assertion fails here."""
+    so a write setting added there without the assertion fails here. The image
+    installs LeRobot 0.5.1, whose resume() has no ``rgb_encoder``: its half of
+    the surface is the one the image must hold, and LeRobot 0.6.1's is held
+    where that LeRobot is (test_record_profiles.py on the native stack)."""
 
     @classmethod
     def setUpClass(cls):
@@ -301,7 +381,7 @@ class TheBuildAssertsTheCheckpointSurface(unittest.TestCase):
         line = next((ln for ln in self.seam.splitlines()
                      if 'inspect.signature(LeRobotDataset.resume).parameters' in ln), None)
         self.assertIsNotNone(line, 'the seam step does not assert LeRobotDataset.resume\'s parameters')
-        for name in ('root',) + self.mod._WRITE_SETTINGS:
+        for name in {'root', *self.mod._WRITE_SETTINGS} - {'rgb_encoder'}:
             self.assertIn(f"'{name}'", line, f'the seam step does not assert resume({name}=...)')
 
     def test_finalize_is_asserted(self):

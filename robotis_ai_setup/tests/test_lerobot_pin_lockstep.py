@@ -33,13 +33,15 @@ scipy — which every one of these files also pins explicitly, so the mistake is
 invisible until someone "tidies up" the redundant-looking scipy pin and
 pi0_fast inference starts raising TypeError on idct=None.
 
-The native app's engine (spec C, C4-01) is one more site, read by
-``NativeEngineSite``: ``native/packaging/requirements-engine.in`` pins plain
-``lerobot==<version>`` (the recorder needs no extra) and its two generated hash
-locks must hold that version, Rule §5's torch / torchvision on the CPU build,
+The native app's engine (spec C, C5-00) is the ONE place that names another
+LeRobot, ``NATIVE_RECORDER_LEROBOT``, for the recorder and Daten.
+``NativeEngineSite`` holds ``native/packaging/requirements-engine.in`` and its two
+generated hash locks to it, with Rule §5's torch / torchvision on the CPU build,
 a numpy 2.x inside LeRobot's range (no cv_bridge, so no 1.26.4 floor) and no
-torchcodec. Spec C's C5-00 moves this site to LeRobot 0.6.1 with its own fence;
-until then it moves with the other five.
+torchcodec. Rule §5 allows it only while the cross-version fence stands, so the
+fence's two test files must exist, and the environment its training half runs in
+(``requirements-reference-lerobot051``) is the training lock's LeRobot, torch and
+torchvision, on the CPU.
 
 Comment lines are stripped before scraping. That is not cosmetic: these files
 carry comments that mention `lerobot[pi]`, `scipy>=1.14.0,<2.0.0` and
@@ -87,9 +89,19 @@ EXPECTED_ACCELERATE = "accelerate>=1.10.0,<2.0.0"
 EXPECTED_SCIPY = "scipy>=1.14.0,<1.18"
 EXPECTED_NUMPY = "numpy==1.26.4"
 
+# The native engine's recorder (Rule §5's one exception); a dataset it writes is trained by
+# EXPECTED_LEROBOT_VERSION, which FENCE proves.
+NATIVE_RECORDER_LEROBOT = "0.6.1"
+TRAINING_LOCK = _REPO_ROOT / "robotis_ai_setup" / "modal_training" / "training-lock.txt"
+FENCE = (
+    _REPO_ROOT / "native" / "tests" / "fence" / "test_lerobot051_trains_native_dataset.py",
+    _REPO_ROOT / "robotis_ai_setup" / "cloud_training_api" / "app" / "tests" / "test_native_recorder_dataset.py",
+)
+
 NATIVE = _REPO_ROOT / "native" / "packaging"
 NATIVE_SITE = NATIVE / "requirements-engine.in"
 NATIVE_LOCKS = (NATIVE / "requirements-engine.win.lock", NATIVE / "requirements-engine.linux.lock")
+REFERENCE_LOCK = NATIVE / "requirements-reference-lerobot051.linux.lock"
 
 _RULE5 = (
     "CLAUDE.md Rule §5: the LeRobot pin must agree across all five sites and "
@@ -300,26 +312,67 @@ def _lock_versions(path: Path) -> dict:
     return found
 
 
+def _native_drift(rule5: dict, engine: dict, reference: dict, training: dict, missing: list) -> list:
+    """What breaks Rule §5's exception, from the pins as read ({} = nothing): ``rule5``, ``engine`` name ->
+    LeRobot version, ``reference`` and ``training`` the two locks' pins, ``missing`` the absent fence files."""
+    found = [f"{name} names LeRobot {version}, not {EXPECTED_LEROBOT_VERSION}"
+             for name, version in rule5.items() if version != EXPECTED_LEROBOT_VERSION]
+    found += [f"{name} names LeRobot {version}, not {NATIVE_RECORDER_LEROBOT}"
+              for name, version in engine.items() if version != NATIVE_RECORDER_LEROBOT]
+    found += [f"the reference lock's {name} is {reference.get(name)}, the training lock's {training.get(name)}"
+              for name in ("lerobot", "torch", "torchvision")
+              if (reference.get(name) or "?").split("+")[0] != (training.get(name) or "").split("+")[0]]
+    return found + [f"the fence file {path} is missing" for path in missing]
+
+
 class NativeEngineSite(unittest.TestCase):
-    """The native engine's input and its two locks (spec C, C4-01) at Rule §5's LeRobot."""
+    """The native engine's input and its two locks (spec C, C5-00), and the fence they stand on."""
 
-    def test_the_input_pins_plain_lerobot_at_the_rule5_version(self):
+    def _read(self):
+        rule5 = {}
+        for name, path in SITES.items():
+            code = _code_text(path)
+            const = _MODAL_VERSION_CONST_RE.search(code)
+            pin = _LEROBOT_RE.search(code) or _LEROBOT_PLAIN_RE.search(code)
+            rule5[name] = const.group(1) if const else pin.group(pin.lastindex)
+        training = dict(line.split("==", 1) for line in TRAINING_LOCK.read_text(encoding="utf-8").splitlines()
+                        if "==" in line and not line.startswith("#"))
+        rule5[TRAINING_LOCK.name] = training["lerobot"]
+        engine = {path.name: _lock_versions(path)["lerobot"] for path in NATIVE_LOCKS}
+        return {"rule5": rule5, "engine": engine, "reference": _lock_versions(REFERENCE_LOCK),
+                "training": training, "missing": [p.name for p in FENCE if not p.is_file()]}
+
+    def test_only_the_native_engine_names_another_lerobot_and_the_fence_stands(self):
+        self.assertEqual(_native_drift(**self._read()), [], _RULE5)
+
+    def test_every_way_out_of_the_exception_is_seen(self):
+        real = self._read()
+        self.assertEqual(len(real["rule5"]), len(SITES) + 1)
+        broken = [dict(real, rule5=dict(real["rule5"], **{name: NATIVE_RECORDER_LEROBOT})) for name in real["rule5"]]
+        broken += [dict(real, engine=dict(real["engine"], **{name: EXPECTED_LEROBOT_VERSION}))
+                   for name in real["engine"]]
+        broken += [dict(real, reference=dict(real["reference"], **{name: "9.9.9"}))
+                   for name in ("lerobot", "torch", "torchvision")]
+        broken += [dict(real, missing=[path.name]) for path in FENCE]
+        for case in broken:
+            self.assertEqual(len(_native_drift(**case)), 1, case)
+
+    def test_the_input_pins_lerobot_with_the_dataset_extra(self):
+        # Without it 0.6.1 has no datasets, pandas or av: `import lerobot.datasets.lerobot_dataset` raises.
         code = _code_text(NATIVE_SITE)
-        self.assertIsNone(_LEROBOT_RE.search(code), "the native engine pins lerobot without extras")
-        plain = _LEROBOT_PLAIN_RE.findall(code)
-        self.assertEqual(plain, [EXPECTED_LEROBOT_VERSION], f"{NATIVE_SITE.name}. {_RULE5}")
+        self.assertEqual(_LEROBOT_RE.findall(code), [("dataset", NATIVE_RECORDER_LEROBOT)], _RULE5)
+        self.assertEqual(_LEROBOT_PLAIN_RE.findall(code), [])
 
-    def test_both_locks_hold_rule5s_lerobot_and_pytorch_on_the_cpu(self):
-        for path in NATIVE_LOCKS:
+    def test_the_native_locks_hold_rule5s_pytorch_on_the_cpu(self):
+        for path in NATIVE_LOCKS + (REFERENCE_LOCK,):
             pins = _lock_versions(path)
             with self.subTest(lock=path.name):
-                self.assertEqual(pins["lerobot"], EXPECTED_LEROBOT_VERSION, _RULE5)
                 self.assertEqual(pins["torch"].split("+")[0], "2.7.0", _RULE5)
                 self.assertEqual(pins["torchvision"].split("+")[0], "0.22.0", _RULE5)
                 self.assertIn(pins["torch"].partition("+")[2], ("", "cpu"), "the CPU build, never CUDA")
                 major, minor = (int(p) for p in pins["numpy"].split(".")[:2])
                 self.assertTrue((2, 0) <= (major, minor) < (2, 3),
-                                f"numpy {pins['numpy']}: LeRobot 0.5.1 requires >=2.0,<2.3; the 1.26.4 "
+                                f"numpy {pins['numpy']}: LeRobot requires >=2.0,<2.3; the 1.26.4 "
                                 f"floor is the WSL images' cv_bridge's, which the native stack has not")
                 self.assertNotIn("torchcodec", pins, "Rule §5: no torchcodec on a robot stack")
                 if "scipy" in pins:

@@ -228,7 +228,8 @@ class D14Case(BoundedTestCase):
         self.addCleanup(self._restore, saved)
         MOD.HfApi = self.hub
         self.opened = []
-        MOD.LeRobotDatasetWrapper = lambda repo, root: self.opened.append(repo) or F._OpenedDataset()
+        MOD.LeRobotDatasetWrapper = F.wrapper_stub(
+            lambda repo, root: self.opened.append(repo) or F._OpenedDataset())
         MOD._resume_compatibility_check = lambda *a, **k: None
         self.root = pathlib.Path(tempfile.mkdtemp(prefix='dm_d14_'))
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)

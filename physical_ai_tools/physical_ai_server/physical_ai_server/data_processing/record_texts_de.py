@@ -294,6 +294,9 @@ RESUME_FEATURES_DE = ('Der Datensatz „{name}“ wurde mit anderen Kameras oder
 RESUME_ROBOT_DE = ('Der Datensatz „{name}“ gehört zu einem anderen Roboter. Wähle einen '
                    'neuen Aufgabennamen.')
 
+RESUME_CODEC_DE = ('Der Datensatz „{name}“ wurde in einem Videoformat aufgenommen, das dieser '
+                   'Roboter nicht aufnimmt. Wähle einen neuen Aufgabennamen.')
+
 
 def resume_fps_de(name, dataset_fps) -> str:
     return RESUME_FPS_DE.format(name=name, d=int(dataset_fps))
@@ -305,6 +308,10 @@ def resume_features_de(name) -> str:
 
 def resume_robot_de(name) -> str:
     return RESUME_ROBOT_DE.format(name=name)
+
+
+def resume_codec_de(name) -> str:
+    return RESUME_CODEC_DE.format(name=name)
 
 
 # D58: a dataset is never continued with another scene-camera arrangement

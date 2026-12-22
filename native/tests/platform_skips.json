@@ -5,10 +5,19 @@
     "cv_bridge": "ROS's image bridge; the native stack decodes with OpenCV, and the decode goldens hold that decode to cv_bridge's",
     "sensor_msgs": "ROS's message package; the native stack generates its messages from the IDL text (C4-03), not from ROS"
   },
-  "must_run": {
-    "test/test_chunk_engine_parity.py": "acceptance (3), decision 19: the cloud's whole-chunk postprocessing equals local inference, and since C4-00 nothing else runs it for main"
-  },
+  "must_run": {},
   "entries": [
+    {
+      "module": "test/test_chunk_engine_parity.py",
+      "platforms": [
+        "linux",
+        "win32"
+      ],
+      "kind": "raises",
+      "raises": "ModuleNotFoundError: No module named 'lerobot.utils.control_utils'",
+      "reason": "it holds the cloud's whole-chunk postprocessing to the LeRobot the Modal inference app runs, 0.5.1, which the native engine no longer has; native/tests/fence/test_server_on_lerobot051.py runs it on that LeRobot in the fence's environment",
+      "closes_by": "owner"
+    },
     {
       "module": "test/test_recording_shutdown.py",
       "platforms": [
@@ -78,6 +87,19 @@
         "test_without_the_factory_a_listing_hangs_past_three_bounds"
       ],
       "reason": "imports the Daten library at run time, in the test or in its probe child, which imports data_processing/hub_sync.py and its POSIX-only fcntl",
+      "closes_by": "C5-05"
+    },
+    {
+      "module": "test/test_merge_across_profiles.py",
+      "platforms": [
+        "win32"
+      ],
+      "kind": "xfail",
+      "tests": [
+        "test_an_edit_keeps_the_quality_for_the_next_resume",
+        "test_daten_merges_the_two_qualities"
+      ],
+      "reason": "the edit engine copies the dataset's stamps through _write_into_meta, whose directory fsync opens meta/ with os.open, which Windows refuses for a directory, and loads data_processing/hub_sync.py and its POSIX-only fcntl",
       "closes_by": "C5-05"
     },
     {
@@ -249,184 +271,37 @@
       "closes_by": "C6-01"
     },
     {
-      "module": "test/test_code_program_stop.py",
+      "module": "test/test_code_transport.py",
       "platforms": [
-        "win32"
+        "linux"
       ],
-      "kind": "xfail",
+      "kind": "skips_itself",
       "tests": [
-        "test_a_breakpoint_change_with_no_runner_listening_never_raises",
-        "test_a_breakpoint_set_mid_run_reaches_the_runner_on_its_own_connection",
-        "test_a_clean_exit_still_reports_finished[False]",
-        "test_a_clean_exit_still_reports_finished[True]",
-        "test_a_project_at_MAX_CODE_PROJECT_BYTES_starts",
-        "test_a_project_over_the_cap_never_opens_a_run",
-        "test_a_runner_that_dies_mid_program_is_reported_as_an_error_never_as_finished",
-        "test_a_timeout_still_reports_its_german_error",
-        "test_a_waiting_call_ends_when_the_program_has_ended[deadline]",
-        "test_a_waiting_call_ends_when_the_program_has_ended[eof]",
-        "test_a_waiting_grasp_ends_when_the_program_has_ended[deadline]",
-        "test_a_waiting_grasp_ends_when_the_program_has_ended[eof]",
-        "test_kill_travels_on_a_second_connection",
-        "test_should_stop_is_restored_after_close",
-        "test_stop_returns_within_the_derived_deadline_and_releases_the_manager_when_the_runner_never_answers",
-        "test_the_wedge_reproduces_with_an_unbounded_program"
+        "test_a_remote_client_is_rejected",
+        "test_a_taken_pipe_reaches_open_as_an_error_the_stub_waits_out",
+        "test_the_container_calls_the_robot_over_its_runs_pipe_and_reaches_no_other",
+        "test_the_descriptors_read_back_from_the_pipes"
       ],
-      "reason": "the code RPC serves a unix-domain socket (socket.AF_UNIX), which CPython on Windows does not offer; C6-02 carries it over named pipes",
-      "closes_by": "C6-02"
+      "reason": "needs Windows' own named pipes, access tokens and containers: the pipe model of test/fake_win_pipes.py stands in for the rest there (C6-02)",
+      "closes_by": "owner"
     },
     {
-      "module": "test/test_code_rpc.py",
+      "module": "test/test_code_transport.py",
       "platforms": [
         "win32"
       ],
-      "kind": "xfail",
+      "kind": "skips_itself",
       "tests": [
-        "test_a_call_with_a_position_emits_running_from_the_worker",
-        "test_a_deeply_nested_frame_is_a_bad_frame",
-        "test_a_draining_client_is_served_at_the_policy_rate",
-        "test_a_huge_int_is_a_range_refusal_not_a_dropped_connection",
-        "test_a_java_run_names_the_java_method_and_parameter",
-        "test_a_malformed_request_is_a_protocol_refusal_not_a_crash",
-        "test_a_queued_call_is_refused_once_the_run_was_stopped",
-        "test_a_step_from_a_breakpoint_releases_the_pause_so_the_lines_robot_call_runs",
-        "test_a_toast_level_outside_the_four_names_them",
-        "test_a_token_of_an_ended_run_is_closed",
-        "test_a_workflow_error_from_a_handler_is_relayed_verbatim",
-        "test_an_unexpected_exception_is_an_internal_error_without_the_traceback",
-        "test_an_unexpected_handler_side_exception_keeps_the_connection",
-        "test_arity_and_kind_are_validated",
-        "test_close_run_closes_connections_and_joins_the_worker",
-        "test_close_run_releases_a_reader_waiting_on_a_slow_handler",
-        "test_control_framing_round_trips_a_start_envelope_at_MAX_CODE_PROJECT_BYTES",
-        "test_data_frame_over_64kib_closes_the_connection",
-        "test_exit_info_is_recorded_on_the_session",
-        "test_fifth_connection_of_a_run_is_closed",
-        "test_find_returning_none_is_null_not_a_handle",
-        "test_find_returns_a_handle_the_run_owns_and_object_position_resolves_it",
-        "test_fire_and_forget_flood_is_decoded_at_the_policy_rate",
-        "test_handles_are_per_run_and_the_table_is_capped",
-        "test_hello_must_be_the_first_frame",
-        "test_line_status_is_throttled_and_carries_the_position",
-        "test_log_takes_a_list_none_and_a_greifziel",
-        "test_obj_refusal_suggests_the_type_for_a_label",
-        "test_one_dispatch_worker_per_run_serializes_handlers",
-        "test_paused_answers_stop_when_the_run_was_stopped",
-        "test_paused_blocks_until_resume_and_emits_vars_and_status",
-        "test_perception_calls_have_their_own_bucket",
-        "test_read_frame_polls_should_continue_between_timeouts",
-        "test_read_frame_returns_none_on_clean_eof_and_raises_on_garbage",
-        "test_real_counter_handlers_round_trip_through_the_wire",
-        "test_register_object_is_validated_and_registers",
-        "test_the_hello_read_is_bounded_as_a_whole_not_per_byte",
-        "test_the_socket_file_is_world_connectable_and_unlinked_on_close",
-        "test_the_worker_calls_wait_if_paused_before_every_handler",
-        "test_ungreeted_connections_are_capped_and_the_rest_closed_at_accept",
-        "test_unknown_method_is_refused_in_german",
-        "test_unowned_handle_is_refused",
-        "test_write_frame_encodes_umlauts_raw_and_compact",
-        "test_wrong_token_is_closed_before_dispatch"
+        "test_a_control_pipe_of_another_account_is_never_spoken_to",
+        "test_a_name_a_stranger_took_meanwhile_is_never_joined",
+        "test_a_read_and_a_write_that_end_in_the_moment_of_their_cancel_count",
+        "test_a_unix_socket_run_sends_todays_envelope",
+        "test_the_pipes_are_created_with_their_descriptor_and_their_flags",
+        "test_the_session_prefix_is_added_only_where_it_is_missing",
+        "test_the_unedited_code_rpc_tests_pass_over_pipes"
       ],
-      "reason": "the code RPC serves a unix-domain socket (socket.AF_UNIX), which CPython on Windows does not offer; C6-02 carries it over named pipes",
-      "closes_by": "C6-02"
-    },
-    {
-      "module": "test/test_code_rpc_register_object.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
-      "tests": [
-        "test_a_registered_type_is_graspable_through_the_split_blocks",
-        "test_a_tag_id_reserved_for_the_calibration_is_refused_by_the_validator",
-        "test_band_is_per_family",
-        "test_collision_with_the_built_in_tag_is_a_german_refusal",
-        "test_identical_redefinition_is_a_no_op_and_a_differing_one_is_refused",
-        "test_missing_close_defaults_to_the_profile_wuerfel_close",
-        "test_ninth_type_is_refused",
-        "test_sentences_name_student_attributes",
-        "test_the_band_top_is_refused_with_an_exclusive_sentence",
-        "test_the_merged_catalog_keeps_the_builtin_and_adds_the_student_type",
-        "test_wrong_depth_ends_as_a_table_floor_refusal_not_a_crash"
-      ],
-      "reason": "the code RPC serves a unix-domain socket (socket.AF_UNIX), which CPython on Windows does not offer; C6-02 carries it over named pipes",
-      "closes_by": "C6-02"
-    },
-    {
-      "module": "test/test_code_rpc_stub_client.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
-      "tests": [
-        "test_a_bad_reply_closes_the_socket_too",
-        "test_a_greifziel_as_a_target_is_refused_in_german",
-        "test_an_eof_closes_the_socket_and_the_next_call_reconnects",
-        "test_an_unsendable_argument_is_refused_in_german"
-      ],
-      "reason": "the code RPC serves a unix-domain socket (socket.AF_UNIX), which CPython on Windows does not offer; C6-02 carries it over named pipes",
-      "closes_by": "C6-02"
-    },
-    {
-      "module": "test/test_code_rpc_zeige_vars.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
-      "tests": [
-        "test_a_breakpoint_shows_every_variable_again",
-        "test_a_coalesced_zeige_is_flushed_on_the_next_tick",
-        "test_a_full_live_frame_the_runner_renders_is_never_trimmed",
-        "test_a_long_value_is_cut_to_the_interpreters_payload_cap",
-        "test_a_name_zeige_shows_is_zeiges_for_the_rest_of_the_run",
-        "test_a_nine_deep_value_is_never_shown",
-        "test_a_vars_frame_over_the_total_cap_shows_every_name",
-        "test_a_zeige_after_stop_is_refused_like_any_statement",
-        "test_a_zeige_and_a_pause_feed_the_same_change_map",
-        "test_a_zeige_waits_while_the_run_is_paused",
-        "test_every_vars_frame_takes_a_token_before_anything_else",
-        "test_the_change_map_is_bounded",
-        "test_vars_emits_only_the_names_whose_value_changed",
-        "test_vars_frames_past_the_floor_are_charged_then_dropped",
-        "test_vars_is_charged_against_the_call_budget",
-        "test_vars_is_validated_from_its_row_and_skips_unshowable_entries",
-        "test_zeige_carries_its_position_into_the_running_status",
-        "test_zeige_emits_every_call_even_an_unchanged_value",
-        "test_zeige_emits_the_var_sentinel_and_touches_nothing_else",
-        "test_zeige_is_charged_against_the_call_budget_before_validation",
-        "test_zeige_is_coalesced_per_name_and_emitted_at_a_bounded_rate",
-        "test_zeige_names_are_validated_from_the_row",
-        "test_zeige_says_once_when_too_many_names_wait_and_keeps_the_bound"
-      ],
-      "reason": "the code RPC serves a unix-domain socket (socket.AF_UNIX), which CPython on Windows does not offer; C6-02 carries it over named pipes",
-      "closes_by": "C6-02"
-    },
-    {
-      "module": "test/test_workflow_manager_code_route.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
-      "tests": [
-        "test_a_java_payload_also_routes_to_code_program",
-        "test_a_payload_with_an_unknown_language_takes_the_blockly_path",
-        "test_blockly_payload_path_is_byte_identical",
-        "test_code_payload_routes_to_code_program_not_the_interpreter"
-      ],
-      "reason": "the code RPC serves a unix-domain socket (socket.AF_UNIX), which CPython on Windows does not offer; C6-02 carries it over named pipes",
-      "closes_by": "C6-02"
-    },
-    {
-      "module": "test/test_robot_api_generated.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
-      "tests": [
-        "test_stub_connects_to_a_missing_socket_path_with_a_german_error"
-      ],
-      "reason": "the code runner's Python stub connects over a unix-domain socket (socket.AF_UNIX), which CPython on Windows does not offer; C6-02 carries it over named pipes",
-      "closes_by": "C6-02"
+      "reason": "proves something of the pipe model or of a unix socket; the unedited code-RPC tests it runs in a child run here by themselves, on Windows' own pipes (conftest_code_transport.py)",
+      "closes_by": "owner"
     },
     {
       "module": "test/test_ik_solver.py",

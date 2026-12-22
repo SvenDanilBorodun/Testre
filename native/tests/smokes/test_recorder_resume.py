@@ -1,0 +1,132 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""A dataset of the fleet on the native recorder (spec C, C5-00 acceptance 4), through the product's own Start.
+
+The server suite's ``fixtures/lerobot_051_dataset`` (written by a 2.41 robot, LeRobot 0.5.1) is recorded into by the
+real DataManager on LeRobot 0.6.1, driven by the recorder smoke's ``Session``, each step in a process of its own:
+
+* a session whose process dies between a checkpoint's ``finalize()`` and its ``resume()``, the one moment the dataset
+  is closed and the session is not over;
+* the next Start, which finds the crash marker, judges the dataset intact and records two more episodes;
+* a dataset in a codec the recorder cannot write: refused in German with no call into LeRobot at all;
+* a dataset whose data file no longer loads: refused in German, though LeRobot's own ``resume()``, which reads the
+  metadata alone, would record into it.
+
+What x264 wrote into every MP4 is read afterwards. ``stack``; skipped on Windows until C5-08, like the smoke it uses.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_recorder_and_daten_smokes import (  # noqa: E402
+    RECORD_SMOKE_SCRIPT, SERVER_PARENT, WINDOWS_UNTIL_C5_08, _run, _tails, _x264_options, spawn)
+
+FLEET = Path(SERVER_PARENT) / "test" / "fixtures" / "lerobot_051_dataset" / "lena" / "omx_f_alt"
+BOUND_S = 180      # measured 7 s for the longest child on a workstation (Apple M5 Pro)
+# The dataset of task 'alt' of user 'smoke' on an omx_f: where Session's DataManager looks for it.
+NAME = "omx_f_alt"
+
+CHILD = r"""
+import importlib.util, json, os, sys
+script, mode = sys.argv[1:]
+spec = importlib.util.spec_from_file_location('record_fsm_smoke', script)
+smoke = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(smoke)
+import numpy as np
+from lerobot.datasets.dataset_metadata import LeRobotDatasetMetadata
+from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+def frame(i):
+    image = np.full((48, 64, 3), (i * 37) % 200, dtype=np.uint8)
+    return {'gripper': image, 'scene': image}
+
+if mode in ('refused', 'unreadable'):
+    calls = []
+    for owner, name in ((LeRobotDataset, '__init__'), (LeRobotDataset, 'resume'), (LeRobotDatasetMetadata, '__init__')):
+        if mode == 'refused':
+            setattr(owner, name, lambda *a, _n=f'{owner.__name__}.{name}', **k: calls.append(_n))
+    dm = smoke.DataManager(smoke.ROOT, 'omx_f', smoke.task('alt', warmup=0, episode=1, reset=0, n=1), upload_callback=None)
+    dm._record_rule = 'grid'
+    started = dm.check_lerobot_dataset(frame(0), smoke.JOINTS)
+    print(json.dumps({'started': started, 'sentence': dm._last_warning_message, 'calls': calls}))
+    sys.exit(0)
+
+if mode == 'dies':
+    smoke.LeRobotDatasetWrapper.reopen = lambda self: os._exit(9)
+session = smoke.Session(smoke.ROOT, 'alt', warmup=0, episode=1, reset=0, n=2, frame_fn=frame, record_rule='grid')
+session.run_for(30)
+loaded = LeRobotDataset('smoke/omx_f_alt', root=session.dm._save_path, video_backend='pyav')
+loaded[0], loaded[loaded.num_frames - 1]
+print(json.dumps({'completed': session.completed, 'saved': session.dm._record_episode_count, 'warnings': session.warnings,
+                  'episodes': loaded.num_episodes, 'frames': loaded.num_frames}))
+"""
+
+
+@pytest.fixture
+def dataset(tmp_path):
+    return Path(shutil.copytree(FLEET, tmp_path / "datasets" / "smoke" / NAME))
+
+
+def _child(mode, tmp_path):
+    result, _ = _run(spawn.python_argv("-c", CHILD, RECORD_SMOKE_SCRIPT, mode), tmp_path, BOUND_S,
+                     EDUBOTICS_SMOKE_RUNTIME="native", EDUBOTICS_SMOKE_ROOT=str(tmp_path / "datasets"))
+    return result
+
+
+@pytest.mark.stack
+@WINDOWS_UNTIL_C5_08
+def test_a_fleet_dataset_survives_a_death_inside_the_checkpoint_and_keeps_its_quality(dataset, tmp_path):
+    marker = dataset.with_name(f"{NAME}.session.json")
+    died = _child("dies", tmp_path)
+    assert died.returncode == 9 and marker.is_file(), _tails(died.stdout, died.stderr)
+    # The episode the dead session had saved is there and whole.
+    assert json.loads((dataset / "meta" / "info.json").read_text(encoding="utf-8"))["total_episodes"] == 3
+
+    after = _child("records", tmp_path)
+    assert after.returncode == 0, _tails(after.stdout, after.stderr)
+    report = json.loads(after.stdout.splitlines()[-1])
+    assert report == {"completed": True, "saved": 2, "warnings": [], "episodes": 5, "frames": 25 + 3 * 30}, report
+    assert not marker.exists()
+    x264 = _x264_options()
+    videos = x264.of_every_video(dataset)
+    assert len(videos) == 2 * 4 and all(v == x264.LEROBOT_051 for v in videos.values()), videos
+
+
+def _refusal(mode, dataset, tmp_path) -> dict:
+    """The child's report of a Start that must refuse ``dataset``, no byte of which it may change."""
+    before = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in dataset.rglob("*") if p.is_file()}
+    result = _child(mode, tmp_path)
+    assert result.returncode == 0, _tails(result.stdout, result.stderr)
+    assert {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in dataset.rglob("*") if p.is_file()} == before
+    return json.loads(result.stdout.splitlines()[-1])
+
+
+@pytest.mark.stack
+@WINDOWS_UNTIL_C5_08
+def test_a_codec_the_recorder_cannot_write_is_refused_without_a_call_into_lerobot(dataset, tmp_path):
+    info = dataset / "meta" / "info.json"
+    info.write_text(info.read_text(encoding="utf-8").replace('"h264"', '"vp9"'), encoding="utf-8")
+    assert _refusal("refused", dataset, tmp_path) == {
+        "started": False, "calls": [],
+        "sentence": "Der Datensatz „alt“ wurde in einem Videoformat aufgenommen, das dieser Roboter nicht aufnimmt. "
+                    "Wähle einen neuen Aufgabennamen."}
+
+
+@pytest.mark.stack
+@WINDOWS_UNTIL_C5_08
+def test_a_dataset_whose_data_no_longer_loads_is_never_recorded_into(dataset, tmp_path):
+    data = dataset / "data" / "chunk-000" / "file-000.parquet"
+    data.write_bytes(data.read_bytes()[:-200])          # its footer is gone; the metadata is whole
+    report = _refusal("unreadable", dataset, tmp_path)
+    assert report["started"] is False and report["sentence"].startswith("Der Datensatz „alt“ auf dem Roboter lässt "
+                                                                        "sich nicht öffnen"), report

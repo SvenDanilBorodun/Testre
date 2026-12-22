@@ -4,10 +4,10 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 #
-# The spike locks of S7 and S16 (spec B, B04): CPython 3.13, Windows x86-64, hashed, binary wheels
-# only, compiled with the ONE uv the repository pins (.github/scripts/uv-requirements.txt, installed
-# from .github/scripts/uv-requirements.lock with --require-hashes). Spike-only: the product locks are
-# spec C's C4-01.
+# The spike locks of S7 (two: LeRobot 0.5.1, and 0.6.1 for gate B-S7-061) and S16 (spec B, B04):
+# CPython 3.13, Windows x86-64, hashed, binary wheels only, compiled with the ONE uv the repository
+# pins (.github/scripts/uv-requirements.txt, installed from .github/scripts/uv-requirements.lock with
+# --require-hashes). Spike-only: the product locks are spec C's C4-01.
 #
 #   native/spikes/windows/stack/compile_lock.sh write   regenerate after an input changed
 #   native/spikes/windows/stack/compile_lock.sh check   fail when a lock differs from its input
@@ -64,5 +64,16 @@ lock "$here/spike-lock-cp313-win.txt" "$here/spike-requirements-cp313-win.in" \
   "--no-emit-package rerun-sdk --no-emit-package wandb --no-emit-package cmake --no-emit-package imageio-ffmpeg --no-emit-package pynput"
 
 lock "$here/capture-lock-cp313-win.txt" "$here/capture-requirements-cp313-win.in" ""
+
+# S7's 0.6.1 lock leaves out what the product's engine lock leaves out (python_locks.sh's rule: the
+# `#! exclude <name>:` lines, with every dependency only those pull in).
+excludes="$(mktemp)"
+trap 'rm -f "$excludes"' EXIT
+sed -n 's/^#! exclude \([A-Za-z0-9][A-Za-z0-9._-]*\):.*$/\1/p' native/packaging/requirements-engine.in > "$excludes"
+if [ ! -s "$excludes" ]; then
+  echo "compile_lock.sh: no '#! exclude <name>:' line in native/packaging/requirements-engine.in" >&2
+  exit 1
+fi
+lock "$here/spike-lock-061-cp313-win.txt" "$here/spike-requirements-061-cp313-win.in" "--excludes $excludes"
 
 exit "$failed"

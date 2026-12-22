@@ -83,7 +83,9 @@ JAVA_HOME = '/opt/java/openjdk'
 JAVA_BIN = JAVA_HOME + '/bin/java'
 JAVAC_BIN = JAVA_HOME + '/bin/javac'
 
-# The only two names in a student process's environment.
+# The only two names in a student process's environment. CODE_RPC_SOCKET holds
+# the address of the data socket: a path here, on Windows the name of the run's
+# pipe (``rpc_pipe`` of the start frame).
 STUDENT_ENV_NAMES = ('CODE_RPC_SOCKET', 'CODE_RUN_TOKEN')
 
 # JVM bounds. ``-Xmx256m`` is the heap; the three reservation caps are what

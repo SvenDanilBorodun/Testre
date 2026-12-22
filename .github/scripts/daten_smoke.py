@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Daten 2.0 — the edit engine's smoke test against the REAL LeRobot 0.5.1 writer.
+"""Daten 2.0 — the edit engine's smoke test against the REAL LeRobot writer.
 
 Runs INSIDE the built physical-ai-server image (docker-publish.yml::smoke-test,
 amd64 + opi, with /opt/ros/jazzy and /root/ros2_ws sourced, HF_HUB_OFFLINE=1),
@@ -52,7 +52,10 @@ import torch  # noqa: E402
 
 from lerobot.datasets.compute_stats import aggregate_stats  # noqa: E402
 from lerobot.datasets.lerobot_dataset import LeRobotDataset  # noqa: E402
-from lerobot.datasets.utils import DEFAULT_FEATURES  # noqa: E402
+try:  # LeRobot >= 0.6
+    from lerobot.utils.constants import DEFAULT_FEATURES  # noqa: E402
+except ImportError:  # LeRobot 0.5.1
+    from lerobot.datasets.utils import DEFAULT_FEATURES  # noqa: E402
 from lerobot.datasets.video_utils import decode_video_frames  # noqa: E402
 from physical_ai_server.data_processing import data_editor_v3 as E  # noqa: E402
 from physical_ai_server.data_processing import dataset_hints as HINTS  # noqa: E402
@@ -115,7 +118,7 @@ def write(root, sessions, *, offset=0, seed=0, faults=None, video_mb=None):
             if video_mb:
                 ds.meta.update_chunk_settings(video_files_size_in_mb=video_mb)
         else:
-            ds = LeRobotDatasetWrapper(repo, str(root))
+            ds = LeRobotDatasetWrapper.resume(repo, root=str(root))
         ds.set_robot_type('omx_f')
         for n in lengths:
             kind = (faults or {}).get(ep, '')

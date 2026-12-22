@@ -3555,7 +3555,10 @@ class EduBoticsApp:
             self._scan_confirm_open = False
             self._scan_arms(fall_warned, arm_up=up)
 
-        threading.Thread(target=_probe, daemon=True).start()
+        try:
+            threading.Thread(target=_probe, daemon=True).start()
+        except RuntimeError:        # see `_stop_environment`
+            _probe()
 
     # ── Guided arm repair ────────────────────────────────────────────────
 
@@ -5357,7 +5360,10 @@ class EduBoticsApp:
                 fall = docker_manager.TOWER_FALL_UNKNOWN
             self.root.after(0, lambda: _decide(fall))
 
-        threading.Thread(target=_check, daemon=True).start()
+        try:
+            threading.Thread(target=_check, daemon=True).start()
+        except RuntimeError:        # see `_stop_environment`
+            _check()
 
     def _stack_stays_up(self, what_to_do_de):
         """The launch or a scan could not stop the environment: say so, and leave „Stoppen" live over it."""

@@ -184,6 +184,18 @@ def test_a_listener_that_cannot_accept_any_more_ends(loops, what):
     assert not alive and reported == ["Accept failed on a socket"]
 
 
+def test_a_closed_listener_is_no_lost_connection(loops):
+    """Whoever closes the listener aborts the accept that waits on it (Windows: 995). No connection was lost, so nothing is
+    reported: seen on the proof's Windows leg as an error with a traceback in the log of a tier that ended itself."""
+    loop, listener = loops[1](), net.listen_exclusive()
+    with _bare_server(loop, listener) as (port, reported):
+        assert _answers(port)
+        asyncio.run_coroutine_threadsafe(asyncio.sleep(0.1), loop).result(ANSWER_S)      # the next accept is pending
+        loop.call_soon_threadsafe(listener.close)
+        asyncio.run_coroutine_threadsafe(asyncio.sleep(0.3), loop).result(ANSWER_S)
+        assert not _answers(port) and [context["message"] for context in reported] == []
+
+
 def test_accepts_that_fail_at_once_do_not_spin(loops):
     """A network stack that refuses every accept at once: tried again after 10 ms, then twice as long each time up to
     50 ms, and the first one that works starts anew."""

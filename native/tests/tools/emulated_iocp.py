@@ -32,7 +32,7 @@ import types
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
 from edubotics_proc import listening_loop  # noqa: E402
 
-NETNAME_DELETED, OPERATION_ABORTED = 64, 995
+NETNAME_DELETED, OPERATION_ABORTED, NOT_A_SOCKET = 64, 995, 10038
 _addresses = itertools.count(0x1000)
 
 
@@ -61,6 +61,8 @@ class _Overlapped:
 
     def _start(self, fd: int, events: int, attempt) -> None:
         self.fd, self.events, self._attempt, self.pending = fd, events, attempt, True
+        if fd not in _port_of:                                # closed before the operation starts
+            raise _failed(NOT_A_SOCKET)
         self._port = _port_of[fd]
         self._port.pending.append(self)
 

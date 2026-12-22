@@ -30,7 +30,7 @@ Before you start:
    powershell -ExecutionPolicy Bypass -File native\spikes\windows\schoolpc\run_all.ps1 -Network online -Seq 1
    ```
    It downloads the pinned Python (about 22 MB, its sha256 is checked), the spike packages (about
-   0.5 GB) and, for S2, the pinned Java JDK (about 200 MB, sha256 checked) into
+   0.7 GB, S7's two stacks) and, for S2, the pinned Java JDK (about 200 MB, sha256 checked) into
    `%LOCALAPPDATA%\EduBoticsSpikes\`, then runs, one after another: S7 (builds the stack), S10, S16,
    S11, S12, S13a, then the sandbox spikes S1, S5, S3, S2. Expect 60–100 minutes. During S11 a small
    window appears and minimises itself on purpose: leave it minimised, do not close it. During S5

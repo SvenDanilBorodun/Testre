@@ -54,6 +54,8 @@ if sys.platform == "win32":
                     return conn, conn.getpeername()
                 except OSError as error:
                     conn.close()
+                    if listener.fileno() == -1:                    # closed under its accept: asyncio ends it quietly
+                        raise
                     if _client_left(error):
                         wait = 0.0
                     elif not started:

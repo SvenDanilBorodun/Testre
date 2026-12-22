@@ -40,16 +40,55 @@ CLOSURE = (
     "lerobot.datasets.compute_stats",
     "lerobot.datasets.lerobot_dataset",
 )
+# The same closure on the LeRobot 0.6.1 stack (gate B-S7-061, spec C C5-00). "module:name" also
+# requires the name: what C5-00's recorder and Daten import from LeRobot, under 0.6.1's paths. The
+# packages 0.5.1 brought in by itself (psutil, serial) and the extras 0.6.1 moved out of its core
+# (pandas, deepdiff) are listed, since no requirement declares all of them any more.
+CLOSURE_061 = (
+    "numpy",
+    "torch",
+    "torchvision",
+    "av",
+    "pyarrow",
+    "pyarrow.parquet",
+    "pyarrow.compute",
+    "pandas",
+    "cv2",
+    "pupil_apriltags",
+    "psutil",
+    "serial",
+    "serial.tools.list_ports",
+    "tqdm",
+    "deepdiff",
+    "huggingface_hub",
+    "huggingface_hub.utils._http:default_client_factory",
+    "httpx",
+    "aiohttp",
+    "cryptography.hazmat.primitives.ciphers.aead",
+    "cryptography.hazmat.primitives.asymmetric.ec",
+    "cryptography.hazmat.primitives.kdf.hkdf",
+    "lerobot.configs:RGBEncoderConfig",
+    "lerobot.utils.constants:DEFAULT_FEATURES",
+    "lerobot.common.control_utils:sanity_check_dataset_robot_compatibility",
+    "lerobot.datasets.utils:create_lerobot_dataset_card",
+    "lerobot.datasets.dataset_metadata:LeRobotDatasetMetadata",
+    "lerobot.datasets.video_utils:decode_video_frames",
+    "lerobot.datasets.compute_stats:aggregate_stats",
+    "lerobot.datasets.lerobot_dataset:LeRobotDataset",
+)
 # What C4-01 leaves out of the lock; none may be imported on the closure's path.
-EXCLUDED = ("rerun", "wandb", "pynput", "imageio_ffmpeg", "cmake")
+EXCLUDED = ("rerun", "wandb", "pynput", "imageio_ffmpeg", "cmake", "torchcodec")
 
 
 def probe(modules):
     rows, failed = [], []
     for name in modules:
+        module, _, attr = name.partition(":")
         t = time.perf_counter()
         try:
-            importlib.import_module(name)
+            found = importlib.import_module(module)
+            if attr:
+                getattr(found, attr)
             rows.append({"module": name, "ok": True, "seconds": round(time.perf_counter() - t, 3)})
         except BaseException as exc:  # noqa: BLE001 - an import failure is the result
             missing = getattr(exc, "name", None) if isinstance(exc, ImportError) else None

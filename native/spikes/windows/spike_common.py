@@ -853,8 +853,11 @@ def audit(results_dir=RESULTS_DIR, decisions_path=DECISIONS_PATH, require_comple
                 errors.append(f"{kind}/{name}: {err}")
             if not isinstance(rec, dict) or "spike" not in rec:
                 continue
-            if name != f"{rec['spike']}.json" or (rec.get("context") or {}).get("kind") != kind:
-                errors.append(f"{kind}/{name}: a {kind} record is results/{kind}/<spike>.json")
+            # A later run's record keeps the first one's file: its own name ends in its run's date.
+            names = {f"{rec['spike']}.json", f"{rec['spike']}-{str(rec.get('record_id')).split('-')[-2:][0]}.json"}
+            if name not in names or (rec.get("context") or {}).get("kind") != kind:
+                errors.append(f"{kind}/{name}: a {kind} record is results/{kind}/<spike>.json or <spike>-<its run's "
+                              f"date>.json")
             found.setdefault(rec["spike"], set()).add(kind)
             for cid in rec.get("failed_checks") or []:
                 fix = rows.get(cid, "")

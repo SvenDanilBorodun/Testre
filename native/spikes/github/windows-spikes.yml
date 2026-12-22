@@ -93,7 +93,7 @@ jobs:
     name: Python-stack spikes as a standard user (S7, S8, S9, S10, S16)
     if: startsWith(github.ref_name, 'spike/stack') || startsWith(github.ref_name, 'spike/all')
     runs-on: windows-2025
-    # The lock install downloads about 0.5 GB of wheels; S8 copies the stack once; S10 runs the Daten
+    # S7's two lock installs download about 0.7 GB of wheels; S8 copies the stack once; S10 runs the Daten
     # smoke and 2 x 200 swaps. The bound outlasts the spikes' own bounds (180 min, groups.json) and
     # the setup (review CI-18).
     timeout-minutes: 210

@@ -102,6 +102,7 @@ def test_a_file_another_program_holds_is_tried_again(monkeypatch, tmp_path, code
     ids=lambda e: str(getattr(e, 'winerror', None) or e.args[0]))
 def test_nothing_else_is(monkeypatch, error):
     clock = Clock(monkeypatch)
+    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', False)               # on Windows a bare 13 is a refused open
     monkeypatch.setattr(os, 'replace', lambda *a: (_ for _ in ()).throw(error))
     with pytest.raises(OSError) as raised:
         PC.replace_with_retry('a', 'b')
@@ -115,6 +116,90 @@ def test_the_retry_ends_after_its_bound_with_the_programs_error(monkeypatch):
         PC.replace_with_retry('a', 'b')
     assert PC.is_busy(raised.value) and PC.REPLACE_RETRY_S == 5.0
     assert 5.0 <= clock.now - 100.0 <= 5.06
+
+
+@pytest.fixture()
+def windows_like(monkeypatch):
+    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', True)
+
+
+@pytest.mark.parametrize('number', [errno.EMFILE, errno.EIO, errno.EINVAL])
+def test_only_a_file_that_is_not_there_is_missing(monkeypatch, windows_like, tmp_path, number):
+    """No file handle left, a damaged sector, a placeholder whose content is in the cloud (EINVAL): the pointer is
+    there and says something. „Missing“ would let the recovery choose another content."""
+    path = tmp_path / 'current'
+    path.write_text('text', encoding='utf-8')
+
+    def refused(self, *a, **k):
+        raise OSError(number, os.strerror(number), str(self))
+    monkeypatch.setattr(Path, 'read_text', refused)
+    with pytest.raises(OSError) as unreadable:
+        PC.read_small(path)
+    assert unreadable.value.errno == number
+    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', False)               # POSIX reads it tolerantly, as before
+    assert PC.read_small(path) is None
+
+
+def test_a_refused_open_carries_no_windows_code_and_is_tried_again(monkeypatch, windows_like, tmp_path):
+    """CPython reports a refused ``open`` as errno 13 alone, so for the pointer, a record or a fresh mp4 the wait
+    never happened: an edit failed after one try, and an unreadable pointer read as a missing one."""
+    (tmp_path / 'current').write_text('text', encoding='utf-8')
+    with NtfsLike(shut=[tmp_path / 'current'], for_s=0.12) as program:
+        assert PC.read_small(tmp_path / 'current') == 'text'
+    assert program.refused and all(code is None for code, _ in program.refused)
+    with NtfsLike([tmp_path / 'current'], for_s=0.12):                  # shared for reading: only the flush is refused
+        assert PC.read_small(tmp_path / 'current') == 'text'
+        PC.fsync_tree(tmp_path)
+    assert PC.read_small(tmp_path / 'missing') is None
+    monkeypatch.setattr(PC, 'REPLACE_RETRY_S', 0.1)
+    with NtfsLike(shut=[tmp_path / 'current']), pytest.raises(PermissionError):
+        PC.read_small(tmp_path / 'current')
+    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', False)               # POSIX: 13 is the account's right, as ever
+    with NtfsLike(shut=[tmp_path / 'current']):
+        assert PC.read_small(tmp_path / 'current') is None
+
+
+def test_a_fresh_file_waits_as_long_as_a_scan_may_take(monkeypatch, windows_like, tmp_path):
+    """Defender holds a file 10 s for its cloud, and an administrator may add 50."""
+    (tmp_path / 'new.mp4').write_bytes(b'x')
+    clock = Clock(monkeypatch)
+    monkeypatch.setattr(PC, '_fsync_file', lambda p: (_ for _ in ()).throw(PermissionError(errno.EACCES, 'x', p)))
+    with pytest.raises(PermissionError):
+        PC.fsync_tree(tmp_path)
+    assert PC.SCAN_WAIT_S == 60.0 and 60.0 <= clock.now - 100.0 <= 60.06
+
+
+def test_a_folder_is_not_waited_for(monkeypatch, windows_like, tmp_path):
+    clock = Clock(monkeypatch)
+    with NtfsLike(), pytest.raises(PermissionError):
+        PC.retry_busy(open, tmp_path)
+    assert clock.slept == 0
+
+
+def test_all_waits_of_an_action_together_have_a_bound(monkeypatch, windows_like):
+    """A file the account may never read answers like a held one: 30 datasets of them would stop a start for 150 s."""
+    clock = Clock(monkeypatch)
+
+    def refused():
+        raise refusal(32, 'x')
+
+    def tries(n):
+        began = clock.now
+        for _ in range(n):
+            with pytest.raises(PermissionError):
+                PC.retry_busy(refused)
+        return clock.now - began
+    with PC.patience(12.0):
+        assert 12.0 <= tries(30) <= 12.2
+        with PC.patience(5.0):                                          # an inner action never gets more
+            assert tries(1) == 0
+    assert 5.0 <= tries(1) <= 5.06, 'the next action waits again'
+    with PC.patience(12.0):
+        with PC.patience(3.0):
+            assert 3.0 <= tries(2) <= 3.1
+        assert 8.9 <= tries(9) <= 9.2, 'what the inner one used is gone'
+    assert PC.ACTION_WAIT_S == 90.0
+    assert PC.ACTION_WAIT_S > PC.SCAN_WAIT_S
 
 
 def test_the_student_reads_which_program_to_think_of():
@@ -169,13 +254,40 @@ def test_a_file_is_flushed_through_a_handle_that_may_write(tmp_path, monkeypatch
 def test_no_retry_can_hold_up_a_frame():
     """A retry waits up to 5 s. The recorder's own files name none, and what it calls of the others while a take runs
     (its crash marker, ``os.replace`` and one try) neither."""
-    callers = _callers({'retry_busy', 'replace_with_retry', 'unlink_with_retry', 'fsync_tree'})
+    callers = _callers({'retry_busy', 'replace_with_retry', 'unlink_with_retry', 'fsync_tree', 'read_small'})
+    # Before a session's first frame: a START resolves the dataset and writes its stamps.
+    assert callers.pop('data_processing/data_manager.py', set()) <= {'check_lerobot_dataset', '_check_dataset_exists'}
     assert set(callers) == {'utils/platform_compat.py', 'data_processing/dataset_paths.py',
                             'data_processing/dataset_sync.py', 'data_processing/hub_sync.py',
                             'data_processing/data_editor_v3.py'}, callers
     recorder = ast.parse((PKG / 'data_processing' / 'data_manager.py').read_text(encoding='utf-8'))
     marker = next(n for n in ast.walk(recorder) if isinstance(n, ast.FunctionDef) and n.name == '_write_session_marker')
     assert 'os.replace' in ast.unparse(marker) and 'write_json_atomic' not in ast.unparse(marker)
+
+
+def _without_an_encoding(path):
+    """Text read or written in the platform's own encoding: cp1252 on a German Windows PC."""
+    for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+        if isinstance(node, ast.Call) and not any(k.arg in ('encoding', None) for k in node.keywords):
+            name = ast.unparse(node.func).split('.')[-1]
+            if name in ('read_text', 'write_text') and len(node.args) < (1 if name == 'read_text' else 2):
+                yield node.lineno
+            elif isinstance(node.func, ast.Name) and name == 'open':
+                mode = next((k.value for k in node.keywords if k.arg == 'mode'), (node.args[1:2] or [None])[0])
+                if mode is None or (isinstance(mode, ast.Constant) and 'b' not in mode.value):
+                    yield node.lineno
+
+
+def test_every_text_file_of_a_dataset_and_of_its_tests_names_its_encoding():
+    """29 tests of the workers never ran on Windows: the fake hub's text was written without one. (The v2.1 editor is
+    ROBOTIS' own file; Daten refuses such a dataset, and the native app runs in UTF-8 mode.)"""
+    files = [p for folder in ('daten', 'data_processing', 'utils') for p in (PKG / folder).rglob('*.py')]
+    files += [PKG / 'scene_provenance.py', PKG / 'record_rule.py']
+    files += [p for pattern in ('test_da*.py', 'test_v3_*.py', 'test_platform_compat.py', 'swap_steps.py', 'ntfs_like.py')
+              for p in Path(__file__).parent.glob(pattern)]
+    assert len(files) > 40
+    assert {p.name: lines for p in files if (lines := list(_without_an_encoding(p)))} == {
+        'data_editor.py': list(_without_an_encoding(PKG / 'data_processing' / 'data_editor.py'))}
 
 
 def test_no_process_is_probed_with_a_signal():
@@ -194,7 +306,7 @@ def test_windows_starts_no_cleaner(monkeypatch, tmp_path):
     monkeypatch.setitem(W._held, 'tmp', None)
     monkeypatch.setattr(W.subprocess, 'Popen', lambda *a, **k: pytest.fail('a cleaner was started'))
     with monkeypatch.context() as windows:
-        windows.setattr(os, 'name', 'nt')
+        windows.setattr(PC, 'DATASET_GENERATIONS', True)
         windows.delattr(os, 'O_DIRECTORY', raising=False)
         W._claim_tmp(str(tmp_path))
     W._remove_after_exit(tmp_path)
@@ -255,16 +367,19 @@ def test_the_secret_is_written_as_bytes(monkeypatch, tmp_path):
 
 @pytest.fixture()
 def msvcrt(monkeypatch):
-    """``msvcrt.locking`` of one byte, exclusive per open file."""
+    """``msvcrt.locking`` of one byte, exclusive per open file; closing alone frees nothing here."""
     held = {}
 
     def locking(fd, mode, count):
         st = os.fstat(fd)
-        assert (mode, count) == (2, 1)
+        assert mode in (0, 2) and count == 1
         if held.get((st.st_dev, st.st_ino), fd) != fd:
             raise PermissionError(errno.EACCES, 'Permission denied')
-        held[(st.st_dev, st.st_ino)] = fd
-    module = types.SimpleNamespace(locking=locking, LK_NBLCK=2)
+        if mode == 0:
+            del held[(st.st_dev, st.st_ino)]
+        else:
+            held[(st.st_dev, st.st_ino)] = fd
+    module = types.SimpleNamespace(locking=locking, LK_NBLCK=2, LK_UNLCK=0)
     monkeypatch.setitem(sys.modules, 'msvcrt', module)
     return held
 
@@ -277,7 +392,7 @@ def test_the_stage_lock_without_flock(monkeypatch, msvcrt, tmp_path):
     with pytest.raises(BlockingIOError):
         H.stage_lock(tmp_path / 'ns' / 'ds', wait_s=0)
     H.release_lock(fd)
-    msvcrt.clear()                                                      # Windows' own, with the descriptor
+    assert msvcrt == {}, 'unlocked before it is closed: Windows names no time for what a close releases'
     H.release_lock(H.stage_lock(tmp_path / 'ns' / 'ds', wait_s=0))
 
 

@@ -23,7 +23,6 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [p for p in (os.path.dirname(HERE), HERE) if p not in sys.path]
 from physical_ai_server.data_processing import data_editor_v3 as E  # noqa: E402
-from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
 from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
 from physical_ai_server.data_processing import hub_sync as H  # noqa: E402
 from physical_ai_server.utils import platform_compat as PC  # noqa: E402
@@ -42,8 +41,8 @@ def fill(folder, content):
         path.write_text(f'{content}\n', encoding='utf-8')
 
 
-def record(root, content):
-    return {'v': 1, 'repo_id': S.folder_id(root), 'display_name': content,
+def record(dataset, content):
+    return {'v': 1, 'repo_id': S.folder_id(dataset), 'display_name': content,
             'files': dict.fromkeys(FILES, content)}
 
 
@@ -54,8 +53,20 @@ def build(dataset, content):
     return folder
 
 
+def swap(dataset, content, **k):
+    H.swap_in(build(dataset, content), dataset, record(dataset, content), '.tmp_sync', '.bak_sync', **k)
+
+
+def split(dataset, new, rest='rest', part='part'):
+    """As ``split_episodes_v3``: both outputs built, then promoted."""
+    built = build(new, part)
+    E._promote_split(build(dataset, rest), built, {'path': record(dataset, rest), 'new': record(new, part)},
+                     E._default_logger())
+
+
 def main():
     PC.DATASET_GENERATIONS = sys.argv[1] == '1'
+    PC.REPLACE_RETRY_S = PC.SCAN_WAIT_S = 0.2
     ns, what, die_at, held = Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), sys.argv[5:]
     ds = ns / 'ds'
 
@@ -69,12 +80,9 @@ def main():
     sys.addaudithook(hook)
     with NtfsLike(held):
         if what in ('swap', 'new'):
-            target = ds if what == 'swap' else ns / 'fresh'
-            H.swap_in(build(target, 'new'), P.live_dir(target), record(target, 'new'), '.tmp_sync', '.bak_sync')
+            swap(ds if what == 'swap' else ns / 'fresh', 'new')
         elif what == 'split':
-            rest, new = build(ds, 'rest'), build(ns / 'part', 'part')
-            E._promote_split(rest, new, {'path': record(ds, 'rest'), 'new': record(ns / 'part', 'part')},
-                             E._default_logger())
+            split(ds, ns / 'part')
         elif what == 'delete':
             H.delete_dataset(ds)
         else:

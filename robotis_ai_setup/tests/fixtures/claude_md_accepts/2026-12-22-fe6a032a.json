@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-22",
+ "reason": "C5-05 fix round: the generations, the pointer and the marks lie inside the dataset's folder, and a file another program holds is no verdict about a dataset; the rule file says so",
+ "changes": [
+  ".claude/rules/dataset-generations.md: paths added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/v3_surgery.py']",
+  ".claude/rules/dataset-generations.md: 16 line(s) removed or changed, 24 added or changed (see git diff)"
+ ]
+}

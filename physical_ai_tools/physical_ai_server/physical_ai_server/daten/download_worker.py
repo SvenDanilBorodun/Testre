@@ -40,7 +40,7 @@ On Windows there is no cleaner: it has no ``dir_fd`` and no ``pass_fds``, and no
 needed. The supervisor, which waits for this process under the dataset's lease, runs
 ``hub_sync.recover`` after every end without a result ``ok``: under the stage lock it
 removes the marked generation this worker built, whose number no later stage is given
-while it is there, and never one the pointer names. A supervisor that dies takes this
+while it is there, and never the dataset's own. A supervisor that dies takes this
 process along (its Job Object), and the next start recovers.
 """
 
@@ -249,7 +249,7 @@ def _claim_tmp(tmp):
     is ever removed for this worker (VA-06). A claim that cannot be made leaves the
     tmp to the next download of the dataset and boot recovery; on Windows none is made
     (the supervisor recovers, the module docstring)."""
-    if os.name == 'nt':
+    if _sibling('data_processing', 'dataset_paths').generations_on():
         return
     try:
         _held['tmp'] = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
@@ -358,7 +358,9 @@ def main():
     except ValueError:
         _finish({'ok': False, 'code': 'invalid'})
         return 2
-    result = run(req)
+    PC = _sibling('data_processing', 'dataset_paths').platform_compat
+    with PC.patience(PC.ACTION_WAIT_S):
+        result = run(req)
     return 0 if result.get('ok') else 1
 
 

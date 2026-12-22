@@ -7,19 +7,26 @@
 """NTFS's refusals on any platform (spec C, C5-05). Not a test module.
 
 ``NtfsLike(held)`` makes ``os`` refuse what NTFS refuses while another program has the files
-``held`` open without delete sharing (CPython's own ``open()``, PyAV, pyarrow): the rename of a
-folder with an open file anywhere below it and a replace onto an open file (error 5), the removal
-of an open file (32), a folder opened as a file (5). ``winerror`` is set as on Windows, so the
-product's retry sees it. Folders are removed by path, as Windows' ``shutil.rmtree`` does. The rules
-are Windows' documented ones (MS-FSA „FileRenameInformation", ``CreateFileW``'s share modes) and
-spike S10's measurement (200 of 200 folder renames refused with error 5); Windows itself is proven
-on Windows.
+``held`` open and shares only reading them (CPython's own ``open()``, PyAV, pyarrow): the rename of
+a folder with an open file anywhere below it and a replace onto an open file (error 5), the removal
+of an open file (32), opening it for writing. The files ``shut`` it shares with nobody: they cannot
+be read either. After ``for_s`` seconds from the first refusal it lets go of everything.
+
+A refused rename or removal carries ``winerror`` as on Windows. A refused ``open`` does not: CPython
+opens a file through ``_wopen`` and reports the C runtime's EACCES alone (``Modules/_io/fileio.c``,
+``PyErr_SetFromErrnoWithFilenameObject``). A folder opened as a file fails the same way. Folders are
+removed by path, as Windows' ``shutil.rmtree`` does. The rules are Windows' documented ones (MS-FSA
+„FileRenameInformation", ``CreateFileW``'s share modes) and spike S10's measurement (200 of 200
+folder renames refused with error 5); Windows itself is proven on Windows.
 """
 
+import builtins
 import errno
+import io
 import os
 import shutil
 import stat
+import time
 
 
 def refusal(winerror, path):
@@ -45,24 +52,42 @@ class WindowsOpen:
         return self.real(path, flags & ~os.O_BINARY, *a, **k)
 
 
+def open_refusal(path):
+    """What CPython raises for an ``open`` that Windows refused: errno, and no ``winerror``."""
+    error = PermissionError(errno.EACCES, 'Permission denied', str(path))
+    error.winerror = None
+    return error
+
+
 class NtfsLike:
 
-    def __init__(self, held=()):
-        self.held = {os.path.realpath(p) for p in held}
+    def __init__(self, held=(), shut=(), for_s=None):
+        self.shut = {os.path.realpath(p) for p in shut}
+        self.held = {os.path.realpath(p) for p in held} | self.shut
+        self.for_s = for_s
         self.refused = []
         self._real = {}
+        self._began = None
 
-    def _refuse(self, winerror, path):
-        self.refused.append((winerror, str(path)))
-        raise refusal(winerror, path)
+    def _gone(self):
+        return self.for_s is not None and self._began is not None and \
+            time.monotonic() - self._began >= self.for_s
+
+    def _refuse(self, error, path):
+        self._began = time.monotonic() if self._began is None else self._began
+        self.refused.append((error.winerror, str(path)))
+        raise error
+
+    def _is_held(self, path, held=None):
+        return not self._gone() and os.path.realpath(path) in (self.held if held is None else held)
 
     def _holds_below(self, path):
         top = os.path.realpath(path)
-        return any(p == top or p.startswith(top + os.sep) for p in self.held)
+        return not self._gone() and any(p == top or p.startswith(top + os.sep) for p in self.held)
 
     def _rename(self, name, src, dst, **k):
-        if self._holds_below(src) or os.path.realpath(dst) in self.held:
-            self._refuse(5, src)
+        if self._holds_below(src) or self._is_held(dst):
+            self._refuse(refusal(5, src), src)
         if name == 'rename' and os.path.lexists(dst):
             error = FileExistsError(errno.EEXIST, 'refused like NTFS', str(dst))
             error.winerror = 183
@@ -70,16 +95,27 @@ class NtfsLike:
         return self._real[name](src, dst, **k)
 
     def _unlink(self, name, path, **k):
-        if os.path.realpath(path) in self.held:
-            self._refuse(32, path)
+        if self._is_held(path):
+            self._refuse(refusal(32, path), path)
         return self._real[name](path, **k)
 
+    def _may_open(self, path, writes):
+        if isinstance(path, (str, bytes, os.PathLike)) and (
+                os.path.isdir(path) or self._is_held(path, self.held if writes else self.shut)):
+            self._refuse(open_refusal(path), path)
+
     def _open(self, path, flags, *a, **k):
-        if k.get('dir_fd') is None and os.path.isdir(path):
-            self._refuse(5, path)
+        if k.get('dir_fd') is None:
+            self._may_open(path, flags & (os.O_WRONLY | os.O_RDWR))
         return self._real['open'](path, flags, *a, **k)
 
+    def _open_file(self, file, mode='r', *a, **k):
+        self._may_open(file, any(c in mode for c in 'wax+'))
+        return self._real_open(file, mode, *a, **k)
+
     def __enter__(self):
+        self._real_open = io.open
+        io.open = builtins.open = self._open_file
         for name in ('rename', 'replace', 'unlink', 'remove', 'open'):
             self._real[name] = getattr(os, name)
         os.rename = lambda s, d, **k: self._rename('rename', s, d, **k)
@@ -92,6 +128,7 @@ class NtfsLike:
         return self
 
     def __exit__(self, *exc):
+        io.open = builtins.open = self._real_open
         for name, real in self._real.items():
             setattr(os, name, real)
         shutil.rmtree = self._real_rmtree

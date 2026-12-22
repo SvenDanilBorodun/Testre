@@ -105,6 +105,23 @@ def _record_rule():
 record_rule = _record_rule()
 
 
+def _platform_compat():
+    """``utils/platform_compat`` (stdlib only): by package name, by file path when
+    this module was loaded without its package."""
+    try:
+        return importlib.import_module('physical_ai_server.utils.platform_compat')
+    except ImportError:
+        spec = importlib.util.spec_from_file_location(
+            '_edubotics_v3_platform_compat',
+            str(Path(__file__).resolve().parent.parent / 'utils' / 'platform_compat.py'))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+platform_compat = _platform_compat()
+
+
 class SurgeryError(RuntimeError):
     """A refusal of the engine. ``code`` is one of ``unsupported``, ``layout``,
     ``unaligned``, ``incompatible``, ``exists``, ``verify_failed``, ``broken``
@@ -168,6 +185,8 @@ def read_info(root) -> dict:
     except SurgeryError:
         raise
     except Exception as e:  # noqa: BLE001 — every read error is a layout error (G-15)
+        if platform_compat.is_busy(e):
+            raise
         raise SurgeryError('layout', type(e).__name__) from e
     if not isinstance(info, dict):
         raise SurgeryError('layout', 'info.json is not an object')
@@ -195,7 +214,9 @@ class Source:
     ``SurgeryError``: ``unsupported`` for a layout we refuse to open, ``layout``
     for anything unreadable (a footer-less parquet, a missing key — never a raw
     exception, G-15). ``salvage=True`` (see :func:`salvage`) skips an episode
-    file that does not read and names it in ``skipped``."""
+    file that does not read and names it in ``skipped``. A file another program holds
+    (Windows only) says nothing about the dataset: that OSError goes through, here and
+    in :func:`integrity`."""
 
     def __init__(self, root, *, salvage=False):
         try:
@@ -203,6 +224,8 @@ class Source:
         except SurgeryError:
             raise
         except Exception as e:  # noqa: BLE001 — G-15: production never lets a raw error out
+            if platform_compat.is_busy(e):
+                raise
             raise SurgeryError('layout', type(e).__name__) from e
 
     def _open(self, root, salvage=False):
@@ -220,8 +243,8 @@ class Source:
             path = confine(self.root, rel)            # a symlink out of the dataset refuses, never skips
             try:
                 table = pq.read_table(path)
-            except Exception:  # noqa: BLE001 — a footer-less file: skipped only when salvaging
-                if not salvage:
+            except Exception as e:  # noqa: BLE001 — a footer-less file: skipped only when salvaging
+                if not salvage or platform_compat.is_busy(e):      # held is not damaged: its episodes would be lost
                     raise
                 self.skipped.append(rel.as_posix())
                 continue
@@ -267,6 +290,8 @@ class Source:
             except SurgeryError:
                 raise
             except Exception as e:  # noqa: BLE001 — G-15: a footer-less / unreadable data file
+                if platform_compat.is_busy(e):
+                    raise
                 raise SurgeryError('layout', type(e).__name__) from e
             self._data_cache[key] = t
         try:
@@ -809,4 +834,6 @@ def integrity(root, *, known_good=frozenset()) -> 'Source':
             raise
         raise SurgeryError('broken', f'{e.code}: {e.detail}') from e
     except Exception as e:  # noqa: BLE001
+        if platform_compat.is_busy(e):
+            raise
         raise SurgeryError('broken', type(e).__name__) from e

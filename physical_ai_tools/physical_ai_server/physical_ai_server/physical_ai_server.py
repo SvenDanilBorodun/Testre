@@ -3693,8 +3693,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             # that broke „Modellpfad auswählen" twice on this branch.
             if mode == 'upload':
                 try:
-                    local_dir = str(dataset_paths.live_dir(dataset_paths.confine_any(
-                        local_dir, dataset_paths.browsable_roots())))
+                    local_dir = str(dataset_paths.confine_any(
+                        local_dir, dataset_paths.browsable_roots()))
                 except dataset_paths.DatasetPathError as e:
                     self.get_logger().error(f'Refused HF local_dir: {e}')
                     response.success = False

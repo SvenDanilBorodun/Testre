@@ -126,10 +126,10 @@ def _crash(root, *, footer=True, episodes_file=True, totals=True):
         (root / 'meta' / 'episodes' / 'chunk-000' / 'file-001.parquet').write_bytes(b'PAR1')
     if totals:
         p = root / 'meta' / 'info.json'
-        info = json.loads(p.read_text())
+        info = json.loads(p.read_text(encoding='utf-8'))
         info['total_episodes'] += 2
         info['total_frames'] += 40
-        p.write_text(json.dumps(info))
+        p.write_text(json.dumps(info), encoding='utf-8')
 
 
 @pytest.mark.parametrize('leftover', ['footer', 'episodes_file', 'totals', 'all'])
@@ -266,9 +266,9 @@ def test_integrity_refuses_a_hole_in_the_global_index(tmp_path, lerobot_calls):
 def test_integrity_refuses_totals_that_disagree_with_the_episodes(tmp_path, lerobot_calls, field):
     root = build_dataset(tmp_path / 'lena' / f'omx_f_{field}')
     p = root / 'meta' / 'info.json'
-    info = json.loads(p.read_text())
+    info = json.loads(p.read_text(encoding='utf-8'))
     info[field] += 1
-    p.write_text(json.dumps(info))
+    p.write_text(json.dumps(info), encoding='utf-8')
     with pytest.raises(V.SurgeryError) as e:
         V.integrity(root)
     assert (e.value.code, e.value.detail) == ('broken', field)
@@ -369,11 +369,11 @@ def test_the_data_file_roll_over(tmp_path, real, mb, chunks):
     src_root = tmp_path / 'lena' / 'omx_f_roll'
     shutil.copytree(real, src_root)
     p = src_root / 'meta' / 'info.json'
-    info = json.loads(p.read_text())
+    info = json.loads(p.read_text(encoding='utf-8'))
     info['data_files_size_in_mb'] = mb
     if chunks:
         info['chunks_size'] = chunks
-    p.write_text(json.dumps(info))
+    p.write_text(json.dumps(info), encoding='utf-8')
     src = V.Source(src_root)
     parts = [(src, e) for e in range(len(src.episodes))]
     out = tmp_path / 'lena' / 'omx_f_rolled'
@@ -405,9 +405,9 @@ def test_integrity_with_the_real_loader(tmp_path, real):
 
 def _v21(root):
     p = root / 'meta' / 'info.json'
-    info = json.loads(p.read_text())
+    info = json.loads(p.read_text(encoding='utf-8'))
     info['codebase_version'] = 'v2.1'                        # only LeRobot's own loader refuses this
-    p.write_text(json.dumps(info, indent=4))
+    p.write_text(json.dumps(info, indent=4), encoding='utf-8')
 
 
 @needs_lerobot

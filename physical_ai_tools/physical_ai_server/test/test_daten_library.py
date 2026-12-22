@@ -49,9 +49,9 @@ def still_first(ep, n, joints):
 
 def _mutate_info(root, fn):
     p = root / 'meta' / 'info.json'
-    info = json.loads(p.read_text())
+    info = json.loads(p.read_text(encoding='utf-8'))
     fn(info)
-    p.write_text(json.dumps(info))
+    p.write_text(json.dumps(info), encoding='utf-8')
 
 
 @pytest.fixture(scope='module')
@@ -66,13 +66,13 @@ def root(tmp_path_factory):
     _mutate_info(empty, lambda i: i.__setitem__('total_episodes', 0))
     (ns / 'omx_f_noinfo' / 'meta').mkdir(parents=True)
     build_dataset(ns / 'omx_f_session', lengths=(20,))
-    S.session_marker_path(ns / 'omx_f_session').write_text('{}')
+    S.session_marker_path(ns / 'omx_f_session').write_text('{}', encoding='utf-8')
     _unaligned(build_dataset(ns / 'omx_f_unaligned', lengths=LENGTHS))
     # never listed
     build_dataset(ns / 'omx_f_ok.tmp_edit', lengths=(20,))
     (ns / 'omx_f_ok.bak_sync').mkdir()
     (ns / '.hidden').mkdir()
-    (ns / '.omx_f_ok.lock').write_text('')
+    (ns / '.omx_f_ok.lock').write_text('', encoding='utf-8')
     S.write_record(ns / 'omx_f_ok', {'v': 1, 'repo_id': f'{NS}/omx_f_ok', 'display_name': 'Würfel legen',
                                      'hub_sha': None, 'private': True})
     (ns / 'omx_f_link').symlink_to(ns / 'omx_f_ok', target_is_directory=True)
@@ -100,7 +100,7 @@ def test_scan_states_in_their_order(lib):
 
 def test_a_marker_wins_over_every_other_state(root, lib):
     marker = S.session_marker_path(root / NS / 'omx_f_noinfo')
-    marker.write_text('{}')
+    marker.write_text('{}', encoding='utf-8')
     try:
         assert by_id(lib.scan([NS]))[f'{NS}/omx_f_noinfo']['state'] == 'in_session'
     finally:
@@ -221,7 +221,7 @@ def test_the_clip_is_the_episode_and_is_served_from_the_cache(lib, tmp_path, mon
     monkeypatch.setattr(V, 'write_clip', lambda *a, **k: (calls.append(a), real(*a, **k))[1])
     data, etag = lib.clip(f'{NS}/omx_f_ok', 1, 1)
     assert data[4:8] == b'ftyp' and _frames(data, tmp_path) == 21
-    assert etag == f'"{lib.meta_digest(lib.path_of(f"{NS}/omx_f_ok"))[:16]}-1-1"'
+    assert etag == f'"{lib.meta_digest(P.live_dir(lib.path_of(f"{NS}/omx_f_ok")))[:16]}-1-1"'
     again, _ = lib.clip(f'{NS}/omx_f_ok', 1, 1)
     assert again == data and len(calls) == 1
     assert list((tmp_path / 'clips').iterdir()) == []          # the temp file is gone
@@ -279,7 +279,7 @@ def test_a_marker_after_caching_refuses_the_cached_media_too(root, lib):
     lib.clip(dataset, 0, 0)
     lib.thumb(dataset)
     marker = S.session_marker_path(root / NS / 'omx_f_ok')
-    marker.write_text('{}')
+    marker.write_text('{}', encoding='utf-8')
     try:
         for call in (lambda: lib.summary(dataset), lambda: lib.clip(dataset, 0, 0), lambda: lib.thumb(dataset)):
             with pytest.raises(L.LibraryError) as e:
@@ -298,7 +298,7 @@ def test_the_meta_digest_is_memoised_and_follows_an_edit(tmp_path, monkeypatch):
     d1 = lib.meta_digest(ds)
     assert lib.meta_digest(ds) == d1 and len(calls) == 1
     info = ds / 'meta' / 'info.json'
-    info.write_text(info.read_text().replace('"fps": 30', '"fps": 30 '))
+    info.write_text(info.read_text(encoding='utf-8').replace('"fps": 30', '"fps": 30 '), encoding='utf-8')
     os.utime(info, ns=(time.time_ns(), time.time_ns() + 10**9))
     d2 = lib.meta_digest(ds)
     assert len(calls) == 2 and d2 != d1
@@ -387,8 +387,8 @@ def test_a_synced_dataset_whose_record_holds_the_head_needs_no_tree_call(tmp_pat
     lib = L.Library(root=tmp_path, robot_type='omx_f', clip_tmp_dir=tmp_path / 'c')
     api = FakeApi(account=NS)
     repo = api.add(f'{NS}/omx_f_a', head='h7')
-    S.write_record(a, {'v': 1, 'repo_id': f'{NS}/omx_f_a', 'hub_sha': 'h7', 'hub_trees': dict(repo['trees']),
-                       'local_digest': S.meta_digest(a), 'tag_ok': True})
+    S.write_record(tmp_path / NS / 'omx_f_a', {
+        'v': 1, 'repo_id': f'{NS}/omx_f_a', 'hub_sha': 'h7', 'hub_trees': dict(repo['trees']), 'local_digest': S.meta_digest(a), 'tag_ok': True})
     local = lib.scan([NS])
     hub, _ = make_hub(api)
     _, views, listed = hub.library_hub([NS], local, records=lib.records(local))
@@ -416,7 +416,7 @@ def _hub_view_of(lib, api, hub, local):
 
 def test_a_record_less_identical_dataset_is_remembered_after_the_reply(tmp_path):
     a = build_dataset(tmp_path / NS / 'omx_f_a', lengths=(20, 21))
-    S.write_record(a, {'v': 1, 'repo_id': f'{NS}/omx_f_a', 'display_name': 'Würfel legen'})
+    S.write_record(tmp_path / NS / 'omx_f_a', {'v': 1, 'repo_id': f'{NS}/omx_f_a', 'display_name': 'Würfel legen'})
     lib = L.Library(root=tmp_path, robot_type='omx_f', clip_tmp_dir=tmp_path / 'c')
     api = FakeApi(account=NS)
     repo = _mirror(api, f'{NS}/omx_f_a', a)
@@ -424,11 +424,12 @@ def test_a_record_less_identical_dataset_is_remembered_after_the_reply(tmp_path)
     local = lib.scan([NS])
     out = _hub_view_of(lib, api, hub, local)
     assert out[f'{NS}/omx_f_a']['state'] == 'current'
-    assert S.read_record(a).get('hub_sha') is None, 'never inside the reply: the step runs in the background'
+    assert S.read_record(tmp_path / NS / 'omx_f_a').get('hub_sha') is None, \
+        'never inside the reply: the step runs in the background'
     assert lib.remember_pending() == 1
     lib.start_remember_worker()
-    assert _wait_until(lambda: (S.read_record(a) or {}).get('hub_sha') == 'h1')
-    rec = S.read_record(a)
+    assert _wait_until(lambda: (S.read_record(tmp_path / NS / 'omx_f_a') or {}).get('hub_sha') == 'h1')
+    rec = S.read_record(tmp_path / NS / 'omx_f_a')
     assert rec['hub_trees'] == dict(repo['trees'])
     assert rec['local_digest'] == S.meta_digest(a)
     assert rec['files'] == S.files_manifest(a)
@@ -452,8 +453,8 @@ def test_only_a_current_record_less_dataset_with_the_hub_asked_is_queued(tmp_pat
     video = next(r for r in S.local_files(a) if r.startswith('videos/'))
     _mirror(api, f'{NS}/omx_f_a', a, drop=(video,))
     repo_c = _mirror(api, f'{NS}/omx_f_c', c)
-    S.write_record(c, {'v': 1, 'repo_id': f'{NS}/omx_f_c', 'hub_sha': 'h1', 'hub_trees': dict(repo_c['trees']),
-                       'local_digest': S.meta_digest(c)})
+    S.write_record(tmp_path / NS / 'omx_f_c', {
+        'v': 1, 'repo_id': f'{NS}/omx_f_c', 'hub_sha': 'h1', 'hub_trees': dict(repo_c['trees']), 'local_digest': S.meta_digest(c)})
     hub, _ = make_hub(api)
     local = lib.scan([NS])
     out = _hub_view_of(lib, api, hub, local)
@@ -461,7 +462,7 @@ def test_only_a_current_record_less_dataset_with_the_hub_asked_is_queued(tmp_pat
                                                        f'{NS}/omx_f_c': 'current'}
     assert L.sync_map(lib, local, {}, {})                          # the hub not asked: unknown
     assert lib.remember_pending() == 0
-    assert S.read_record(b) is None and S.read_record(a) is None
+    assert S.read_record(tmp_path / NS / 'omx_f_b') is None and S.read_record(tmp_path / NS / 'omx_f_a') is None
 
 
 def test_hubstate_remembers_too_and_a_differing_video_is_never_remembered(tmp_path):
@@ -478,13 +479,13 @@ def test_hubstate_remembers_too_and_a_differing_video_is_never_remembered(tmp_pa
     assert lib.remember_pending() == 1
     lib.start_remember_worker()
     assert _wait_until(lambda: lib.remember_pending() == 0)
-    assert S.read_record(a) is None, 'not provably identical: nothing written'
+    assert S.read_record(tmp_path / NS / 'omx_f_a') is None, 'not provably identical: nothing written'
     assert hub.hubstate(lib, f'{NS}/omx_f_a')['sync']['state'] == 'current'
     assert lib.remember_pending() == 0, 'a refusal is remembered for this state: not hashed again'
     data[len(data) // 2] ^= 0xFF                                   # the byte back: a file changed,
     video.write_bytes(bytes(data))                                 # so it is looked at again
     assert hub.hubstate(lib, f'{NS}/omx_f_a')['sync']['state'] == 'current'
-    assert _wait_until(lambda: (S.read_record(a) or {}).get('hub_sha') == 'h1')
+    assert _wait_until(lambda: (S.read_record(tmp_path / NS / 'omx_f_a') or {}).get('hub_sha') == 'h1')
 
 
 def test_the_sidecars_main_starts_the_remember_worker():

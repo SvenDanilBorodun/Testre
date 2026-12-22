@@ -32,7 +32,7 @@ meta_digest stability.
 C5-05: ``dataset_paths``' generation folders behind a pointer file). A second
 process keeps one mp4 and one parquet of the datasets that the delete, the split
 and keep_both replace, and of one the merge reads, open for the whole run; then it
-reads them once more, lets go, and the recovery leaves one folder per dataset.
+reads them once more, lets go, and the recovery leaves one generation per dataset.
 Prints ONE JSON line of numbers; exit 0 only when every check holds.
 """
 import io
@@ -73,6 +73,8 @@ from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
 from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
 from physical_ai_server.data_processing import hub_sync as HS  # noqa: E402
 from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
+
+live = P.live_dir                                                       # the folder with a dataset's files
 from physical_ai_server.data_processing.lerobot_dataset_wrapper import LeRobotDatasetWrapper  # noqa: E402
 
 FPS = 30
@@ -112,10 +114,9 @@ def image(cam, ep, f, seed=0):
     return img
 
 
-def write(root, sessions, *, offset=0, seed=0, faults=None, video_mb=None):
+def write(dataset, sessions, *, offset=0, seed=0, faults=None, video_mb=None):
     """The recorder's writer: each session a resumed LeRobotDatasetWrapper."""
-    repo = S.folder_id(root)
-    root = P.live_dir(root)
+    repo, root = S.folder_id(dataset), live(dataset)
     features = DEFAULT_FEATURES.copy()
     for cam in CAMS:
         features[f'observation.images.{cam}'] = {'dtype': 'video', 'names': ['height', 'width', 'channels'],
@@ -144,14 +145,13 @@ def write(root, sessions, *, offset=0, seed=0, faults=None, video_mb=None):
             ds.save_episode()
             ep += 1
         ds.finalize()
-    return root
+    return dataset
 
 
 def copy(src, dst):
-    dst = P.live_dir(dst)
-    shutil.rmtree(dst, ignore_errors=True)
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src, dst)
+    shutil.rmtree(live(dst), ignore_errors=True)
+    live(dst).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(live(src), live(dst))
     return dst
 
 
@@ -159,7 +159,7 @@ def full_check(out_root, parts):
     """The P1 full check (spec §0): every frame decodes pixel-equal, data rows,
     spans, totals, __getitem__, and every statistic = aggregate_stats(kept)."""
     probs = []
-    out_root = P.live_dir(out_root)
+    out_root = live(out_root)
     out = V.Source(out_root)
     ds = LeRobotDataset('smoke/check', root=out_root)
     fps = out.info['fps']
@@ -218,33 +218,31 @@ print(' '.join(hashlib.sha256(f.read()).hexdigest() for f in held), flush=True)
 HELD = []
 
 
-def hold(root):
-    """``--generations``: another process keeps one mp4 and one parquet of ``root`` open until ``held``."""
+def hold(dataset):
+    """``--generations``: another process keeps one mp4 and one parquet of it open until ``held``."""
     if GENERATIONS:
-        root = P.live_dir(root)
+        root = live(dataset)
         files = [next((root / top).rglob(what)) for top, what in (('videos', '*.mp4'), ('data', '*.parquet'))]
         p = subprocess.Popen([sys.executable, '-c', READER, *map(str, files)], stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, text=True)
         p.stdout.readline()
-        HELD.append((P.logical_path(root), P.generation_of(root), [S.sha256_file(f) for f in files], p))
-    return root
+        HELD.append((dataset, root, [S.sha256_file(f) for f in files], p))
+    return dataset
 
 
 def held():
-    for logical, n, want, p in HELD:
-        now = P.live_generation(logical)
-        replaced = logical.name != 'omx_f_merge_b'              # a merge only reads its sources
-        if replaced:
-            check(f'held_{logical.name}_pointer', now > n and P.read_pointer(logical) == now, f'{n} -> {now}')
+    for dataset, root, want, p in HELD:
+        name = dataset.name
+        if name != 'omx_f_merge_b':                                     # a merge only reads its sources
+            check(f'held_{name}_replaced', live(dataset) != root and P.read_layout(dataset).pointed, str(root))
         got = p.communicate(timeout=60)[0].split()
-        check(f'held_{logical.name}_reader', got == want)
-        HS.recover(logical)
-        left = sorted(x for x in os.listdir(logical.parent) if x.strip('.').startswith(f'{logical.name}.'))
-        check(f'held_{logical.name}_one_folder', left == sorted([f'{logical.name}.gen-{now}', f'{logical.name}.current',
-                                                                 *[f'{logical.name}.sync.json'][:replaced]]), str(left))
-    named = [name for _, folders, files in os.walk(ROOT) for name in folders + files if '.gen-' in name]
+        check(f'held_{name}_reader', got == want)
+        HS.recover(dataset)
+        left = sorted(os.listdir(dataset))
+        check(f'held_{name}_one_generation', left == ['current', live(dataset).name], str(left))
+    names = [name for _, folders, files in os.walk(ROOT) for name in folders + files]
     check('siblings_carry_the_datasets_name',
-          not [name for name in named if name.endswith(('.sync.json', '.session.json', '.lock', '.journal.json'))])
+          not [name for name in names if name.lstrip('.').startswith('gen-') and name.count('.')])
     NUMBERS['held_datasets'] = len(HELD)
 
 
@@ -260,21 +258,21 @@ def run(name, fn):
 
 # ── the fixture ──────────────────────────────────────────────────────────────
 
-BASE = P.dataset_dir(ROOT / 'ds' / 'lena-schmidt' / 'omx_f_smoke')
+BASE = ROOT / 'ds' / 'lena-schmidt' / 'omx_f_smoke'
 
 
 def fixture():
     write(BASE, [(30, 31, 32, 30, 33, 31), (30, 34, 30, 31)])
-    src = V.Source(BASE)
+    src = V.Source(live(BASE))
     NUMBERS['fixture_episodes'] = len(src.episodes)
     check('fixture_two_sessions', len(src.episodes) == 10
-          and len(list((BASE / 'videos' / 'observation.images.scene').rglob('*.mp4'))) == 2
-          and len(list((BASE / 'meta' / 'episodes').rglob('*.parquet'))) == 2)
+          and len(list((live(BASE) / 'videos' / 'observation.images.scene').rglob('*.mp4'))) == 2
+          and len(list((live(BASE) / 'meta' / 'episodes').rglob('*.parquet'))) == 2)
 
 
 def digest():
-    d1, d2 = S.meta_digest(BASE), S.meta_digest(BASE)
-    other = copy(BASE, ROOT / 'ds' / 'x' / 'omx_f_digest')
+    d1, d2 = S.meta_digest(live(BASE)), S.meta_digest(live(BASE))
+    other = live(copy(BASE, ROOT / 'ds' / 'x' / 'omx_f_digest'))
     d3 = S.meta_digest(other)
     f = next((other / 'data').rglob('*.parquet'))
     f.write_bytes(f.read_bytes())          # rewrite data: not part of the version id
@@ -285,20 +283,20 @@ def digest():
 
 def delete():
     target = hold(copy(BASE, ROOT / 'ds' / 'lena-schmidt' / 'omx_f_del'))
-    src = V.Source(BASE)
+    src = V.Source(live(BASE))
     left = E.delete_episodes_v3(str(target), [0, 5, 9])
     keep = [e for e in range(10) if e not in (0, 5, 9)]
     probs, frames, n_stats = full_check(target, [(src, e) for e in keep])
     NUMBERS['delete_frames_checked'] = frames
     NUMBERS['delete_stats_checked'] = n_stats
     check('delete_full_check', left == 7 and probs == [], str(probs[:3]))
-    check('delete_record_files', S.read_record(target)['files'] == S.files_manifest(P.live_dir(target)))
+    check('delete_record_files', S.read_record(target)['files'] == S.files_manifest(live(target)))
 
 
 def split():
     target = hold(copy(BASE, ROOT / 'ds' / 'lena-schmidt' / 'omx_f_split'))
     new = ROOT / 'ds' / 'lena-schmidt' / 'omx_f_split_neu'
-    src = V.Source(BASE)
+    src = V.Source(live(BASE))
     kept, moved = E.split_episodes_v3(str(target), [1, 2, 7], str(new), display_name='Neu')
     p1, _, _ = full_check(new, [(src, e) for e in (1, 2, 7)])
     p2, _, _ = full_check(target, [(src, e) for e in range(10) if e not in (1, 2, 7)])
@@ -310,20 +308,20 @@ def merge():
     other = hold(write(ROOT / 'ds' / 'max-weber' / 'omx_f_merge_b', [(32, 30, 31)], offset=40, seed=3))
     out = ROOT / 'ds' / 'lena-schmidt' / 'omx_f_merged'
     n = E.merge_datasets_v3([str(BASE), str(other)], str(out), display_name='Zusammen')
-    a, b = V.Source(BASE), V.Source(other)
+    a, b = V.Source(live(BASE)), V.Source(live(other))
     probs, _, _ = full_check(out, [(a, e) for e in range(10)] + [(b, e) for e in range(3)])
     check('merge_full_check', n == 13 and probs == [], str(probs[:3]))
 
 
 def verify_mutations():
-    src = V.Source(BASE)
+    src = V.Source(live(BASE))
     parts = [(src, e) for e in (2, 0, 4, 1)]
     out = ROOT / 'ds' / 'v' / 'omx_f_ok'
     V.assemble(out, parts, 'v/omx_f_ok')
     check('verify_clean', V.verify(out, parts) == [])
 
     def mutated(name, fn, want):
-        o = copy(out, ROOT / 'ds' / 'v' / f'omx_f_{name}')
+        o = live(copy(out, ROOT / 'ds' / 'v' / f'omx_f_{name}'))
         fn(o)
         problems = V.verify(o, parts)
         NUMBERS[f'verify_{name}_problems'] = len(problems)
@@ -369,7 +367,7 @@ def verify_mutations():
 
 
 def clips():
-    src = V.Source(BASE)
+    src = V.Source(live(BASE))
     r = src.episodes[3]
     for k in src.video_keys:
         out = ROOT / f'clip_{k}.mp4'
@@ -386,7 +384,7 @@ def clips():
 def r2_refusals():
     for name, path in (('absolute_video_path', '/tmp/x/{video_key}.mp4'),
                        ('custom_video_path', 'vids/{video_key}/{chunk_index}/{file_index}.mp4')):
-        d = copy(BASE, ROOT / 'ds' / 'r2' / f'omx_f_{name}')
+        d = live(copy(BASE, ROOT / 'ds' / 'r2' / f'omx_f_{name}'))
         info = json.loads((d / 'meta' / 'info.json').read_text())
         info['video_path'] = path
         (d / 'meta' / 'info.json').write_text(json.dumps(info))
@@ -399,7 +397,7 @@ def r2_refusals():
 
 def unaligned():
     d = copy(BASE, ROOT / 'ds' / 'u' / 'omx_f_unaligned')
-    for f in sorted(d.glob('videos/*/*/*.mp4')):
+    for f in sorted(live(d).glob('videos/*/*/*.mp4')):
         cin = av.open(str(f))
         s = cin.streams.video[0]
         tmp = f.with_suffix('.re.mp4')
@@ -425,13 +423,13 @@ def unaligned():
 
 def stats_refusal():
     d = copy(BASE, ROOT / 'ds' / 'lena-schmidt' / 'omx_f_noq')
-    for f in (d / 'meta' / 'episodes').rglob('*.parquet'):
+    for f in (live(d) / 'meta' / 'episodes').rglob('*.parquet'):
         t = pq.read_table(f)
         pq.write_table(t.drop([c for c in t.column_names if c.startswith('stats/') and c.rsplit('/', 1)[1][0] == 'q']), f)
-    st = json.loads((d / 'meta' / 'stats.json').read_text())
-    (d / 'meta' / 'stats.json').write_text(json.dumps({f: {k: v for k, v in x.items() if not k.startswith('q')}
+    st = json.loads((live(d) / 'meta' / 'stats.json').read_text())
+    (live(d) / 'meta' / 'stats.json').write_text(json.dumps({f: {k: v for k, v in x.items() if not k.startswith('q')}
                                                         for f, x in st.items()}))
-    checks = dict((c, ok) for ok, c in V.check_compatible([V.Source(BASE), V.Source(d)]))
+    checks = dict((c, ok) for ok, c in V.check_compatible([V.Source(live(BASE)), V.Source(live(d))]))
     check('stats_check_false', checks['stats'] is False and all(v for c, v in checks.items() if c != 'stats'))
     try:
         E.merge_datasets_v3([str(BASE), str(d)], str(ROOT / 'ds' / 'lena-schmidt' / 'omx_f_noq_merged'))
@@ -442,14 +440,14 @@ def stats_refusal():
 
 def roll_over():
     d = copy(BASE, ROOT / 'ds' / 'lena-schmidt' / 'omx_f_roll')
-    info = json.loads((d / 'meta' / 'info.json').read_text())
+    info = json.loads((live(d) / 'meta' / 'info.json').read_text())
     info['data_files_size_in_mb'] = 0.001
-    (d / 'meta' / 'info.json').write_text(json.dumps(info))
+    (live(d) / 'meta' / 'info.json').write_text(json.dumps(info))
     ref = copy(d, ROOT / 'ds' / 'lena-schmidt' / 'omx_f_roll_ref')
     E.delete_episodes_v3(str(d), [4])
-    files = len(list((P.live_dir(d) / 'data').rglob('*.parquet')))
+    files = len(list((live(d) / 'data').rglob('*.parquet')))
     NUMBERS['rollover_data_files'] = files
-    probs, _, _ = full_check(d, [(V.Source(ref), e) for e in range(10) if e != 4])
+    probs, _, _ = full_check(d, [(V.Source(live(ref)), e) for e in range(10) if e != 4])
     check('rollover', files > 1 and probs == [], f'{files} {probs[:3]}')
 
 
@@ -457,18 +455,17 @@ def keep_both():
     base = write(ROOT / 'ds' / 'kb' / 'omx_f_base', [(30, 31, 32, 30)], offset=60)
     local = copy(base, ROOT / 'ds' / 'lena-schmidt' / 'omx_f_kb')
     E.delete_episodes_v3(str(local), [1])                          # deleted HERE since the sync
-    local = hold(local)
+    hold(local)
     hub = copy(base, ROOT / 'ds' / 'kb' / 'omx_f_hubcopy')
     write(hub, [(31, 30, 32)], offset=70)                          # a session THERE (resumed)
     write(local, [(30, 33)], offset=80)                            # and one HERE (resumed on the engine output)
     tmp_keep, tmp_base = HS.tmp_path_of(local, 'keep'), HS.tmp_path_of(local, 'base')
-    shutil.copytree(hub, tmp_keep)
-    shutil.copytree(base, tmp_base)
-    ids = lambda root: [V.episode_identity(s, e) for s in [V.Source(root)] for e in range(len(s.episodes))]  # noqa: E731
+    shutil.copytree(live(hub), tmp_keep)
+    shutil.copytree(live(base), tmp_base)
+    ids = lambda root: [V.episode_identity(s, e) for s in [V.Source(live(root))] for e in range(len(s.episodes))]  # noqa: E731
     want = ids(base)
     want = [want[0], want[2], want[3]] + ids(hub)[4:] + ids(local)[3:]
     res = E.union_episodes_v3(str(local), str(tmp_keep), str(tmp_base), hub_sha='a' * 40, hub_trees={'data': 'x'})
-    local = P.live_dir(local)
     got = ids(local)
     NUMBERS['keep_both_episodes'] = len(got)
     check('keep_both_three_way', sorted(got) == sorted(want) and len(got) == len(set(got)) == 8
@@ -476,13 +473,13 @@ def keep_both():
     check('keep_both_deleted_stays_deleted', ids(base)[1] not in got)
     check('keep_both_tmps_gone', not tmp_keep.exists() and not tmp_base.exists())
     rec = S.read_record(local)
-    check('keep_both_record_is_the_hub_copys', rec['hub_sha'] == 'a' * 40 and rec['files'] == S.files_manifest(local))
+    check('keep_both_record_is_the_hub_copys', rec['hub_sha'] == 'a' * 40 and rec['files'] == S.files_manifest(live(local)))
 
 
 def still_takes():
     a = write(ROOT / 'ds' / 'st' / 'omx_f_a', [(30,)], offset=90, seed=1, faults={90: 'still'})
     b = write(ROOT / 'ds' / 'st' / 'omx_f_b', [(30,)], offset=90, seed=2, faults={90: 'still'})
-    sa, sb = V.Source(a), V.Source(b)
+    sa, sb = V.Source(live(a)), V.Source(live(b))
     rows_equal = sa.data_rows(0).select(V.payload_columns(sa.data_rows(0))).equals(
         sb.data_rows(0).select(V.payload_columns(sb.data_rows(0))))
     check('still_takes_apart', rows_equal and V.episode_identity(sa, 0) != V.episode_identity(sb, 0))
@@ -491,9 +488,9 @@ def still_takes():
 
 
 def integrity():
-    ok = copy(BASE, ROOT / 'ds' / 'i' / 'omx_f_ok')
+    ok = live(copy(BASE, ROOT / 'ds' / 'i' / 'omx_f_ok'))
     check('integrity_intact', len(V.integrity(ok).episodes) == 10)
-    crashed = copy(BASE, ROOT / 'ds' / 'i' / 'omx_f_crashed')
+    crashed = live(copy(BASE, ROOT / 'ds' / 'i' / 'omx_f_crashed'))
     f = sorted((crashed / 'data').rglob('*.parquet'))[-1]
     f.write_bytes(f.read_bytes()[:-200])                                # no parquet footer
     sorted((crashed / 'meta' / 'episodes').rglob('*.parquet'))[-1].unlink()   # the buffered metadata never written
@@ -509,40 +506,39 @@ def repair():
     # second session's data file and its episode file (LeRobot flushes 10 rows,
     # a kill inside a checkpoint one) without their footers, info.json still
     # counting its episodes, the crash marker and an encoder temp folder.
-    src = V.Source(BASE)
+    src = V.Source(live(BASE))
     crashed = copy(BASE, ROOT / 'ds' / 'r' / 'omx_f_crashed')
     for top in ('data', 'meta/episodes'):
-        f = sorted((crashed / top).rglob('*.parquet'))[-1]
+        f = sorted((live(crashed) / top).rglob('*.parquet'))[-1]
         f.write_bytes(f.read_bytes()[:-200])
     S.session_marker_path(crashed).write_text('{}', encoding='utf-8')
-    stray = crashed / 'tmpab12cd_9'
+    stray = live(crashed) / 'tmpab12cd_9'
     stray.mkdir()
     (stray / 'observation.images.scene_streaming.mp4').write_bytes(b'\x00' * 64)
     result = E.repair_dataset_v3(str(crashed))
-    crashed = P.live_dir(crashed)
     check('repair_result', result == {'intact': False, 'rebuilt': True, 'kept': 6, 'lost': 4}, str(result))
     probs, frames, _ = full_check(crashed, [(src, e) for e in range(6)])
     NUMBERS['repair_frames'] = frames
     check('repair_full_check', probs == [], str(probs[:3]))
     check('repair_marker_and_stray_gone', not S.session_marker_path(crashed).exists() and not stray.exists())
-    check('repair_integrity', len(V.integrity(crashed).episodes) == 6)
+    check('repair_integrity', len(V.integrity(live(crashed)).episodes) == 6)
     write(crashed, [(30,)], offset=6)                                  # and it records on
-    check('repair_records_on', len(V.integrity(crashed).episodes) == 7)
+    check('repair_records_on', len(V.integrity(live(crashed)).episodes) == 7)
     # an intact copy whose session never finished: only the marker and the folder go
     intact = copy(BASE, ROOT / 'ds' / 'r' / 'omx_f_intact')
     S.session_marker_path(intact).write_text('{}', encoding='utf-8')
-    (intact / 'tmpab12cd_9').mkdir()
-    before = S.files_manifest(intact)
+    (live(intact) / 'tmpab12cd_9').mkdir()
+    before = S.files_manifest(live(intact))
     result = E.repair_dataset_v3(str(intact))
     check('repair_intact', result == {'intact': True, 'rebuilt': False, 'kept': 10, 'lost': 0}
-          and S.files_manifest(intact) == before and not S.session_marker_path(intact).exists()
-          and not (intact / 'tmpab12cd_9').exists(), str(result))
+          and S.files_manifest(live(intact)) == before and not S.session_marker_path(intact).exists()
+          and not (live(intact) / 'tmpab12cd_9').exists(), str(result))
 
 
 def hints():
     d = write(ROOT / 'ds' / 'h' / 'omx_f_hints', [(150, 150, 150, 150, 150)], offset=100,
               faults={102: 'no_grasp'})
-    src = V.Source(d)
+    src = V.Source(live(d))
     eps = []
     for e in range(len(src.episodes)):
         t = src.data_rows(e)

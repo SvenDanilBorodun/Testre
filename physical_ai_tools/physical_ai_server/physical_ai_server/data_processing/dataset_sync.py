@@ -29,9 +29,8 @@ Face's official fields (an LFS entry by ``lfs.sha256`` — its ``blob_id`` is th
 POINTER's id —, any other by its git blob sha1), videos by size; the upload
 verifies every file this decision assumed equal exactly (``assumed_equal``).
 
-The sibling files of a dataset ``<root>/<ns>/<name>`` (never inside its folder,
-so never uploaded and never part of a swap; named after the LOGICAL path, whatever
-folder of the dataset a helper is given, ``dataset_paths.logical_path``):
+The sibling files of a dataset folder ``<root>/<ns>/<name>`` (never inside it,
+so never uploaded and never part of a swap):
 ``<name>.sync.json`` (the record), ``.<name>.sync.next.json`` (a swap's next
 record, H-8), ``<name>.session.json`` (the recorder's crash marker),
 ``.<name>.lock`` (the per-stage lock file, R-19), ``.<name>.journal.json`` (a
@@ -95,12 +94,12 @@ _CHUNK = 1 << 20
 
 def folder_id(root) -> str:
     """The dataset id a folder stands for: ``<ns>/<name>`` of ``<root>/<ns>/<name>``."""
-    root = P.logical_path(root)
+    root = Path(root)
     return f'{root.parent.name}/{root.name}'
 
 
 def record_path(root) -> Path:
-    root = P.logical_path(root)
+    root = Path(root)
     return root.parent / (root.name + RECORD_SUFFIX)
 
 
@@ -108,26 +107,26 @@ def record_next_path(root) -> Path:
     """The record a swap is about to make true, written BEFORE its first rename
     and promoted right after its second one (H-8); recovery promotes or drops it
     from the rename state alone (``hub_sync.recover``)."""
-    root = P.logical_path(root)
+    root = Path(root)
     return root.parent / f'.{root.name}.sync.next.json'
 
 
 def session_marker_path(root) -> Path:
     """The recorder's crash marker (``DataManager._session_marker_path``):
     present while a session runs and after one that never finalized."""
-    root = P.logical_path(root)
+    root = Path(root)
     return root.parent / (root.name + SESSION_MARKER_SUFFIX)
 
 
 def lock_path(root) -> Path:
     """``<ns>/.<name>.lock``: the per-stage lock file (R-19, G-3)."""
-    root = P.logical_path(root)
+    root = Path(root)
     return root.parent / f'.{root.name}.lock'
 
 
 def journal_path(root) -> Path:
     """``<ns>/.<name>.journal.json``: a split's two promotions as one transaction."""
-    root = P.logical_path(root)
+    root = Path(root)
     return root.parent / f'.{root.name}.journal.json'
 
 
@@ -182,16 +181,14 @@ def listed_names(base) -> list:
     """R-28: the folder names under ``base`` a list may show, in directory
     order — a valid dataset/namespace name only: no hidden sibling (a lock, a
     journal, a next record), no record or marker file, no tmp/bak/trash
-    directory of a running or broken transaction, no symlink. A dataset stored
-    in generations is listed once, under its own name."""
+    directory of a running or broken transaction, no symlink; with generations no
+    folder that only holds what a delete or a first download left."""
     base = Path(base)
     out = []
     for name in os.listdir(base):
         p = base / name
-        name = P.logical_path(p).name
         if (DATASET_PART_RE.fullmatch(name) and not name.endswith(RESERVED_SUFFIXES)
-                and p.is_dir() and not p.is_symlink() and name not in out
-                and (not P.generations_on() or P.live_generation(base / name) is not None)):
+                and p.is_dir() and not p.is_symlink() and P.is_listed(p)):
             out.append(name)
     return out
 
@@ -202,21 +199,30 @@ def now_iso() -> str:
 
 # ── the record ─────────────────────────────────────────────────────────────────
 
+def read_json(path):
+    """The object in a dataset's small file, None when it is missing or damaged. With
+    generations one that another program holds raises OSError."""
+    try:
+        j = json.loads(P.platform_compat.read_small(path) or '')
+    except ValueError:
+        return None
+    return j if isinstance(j, dict) else None
+
+
 def read_record(root):
     """The record, read tolerantly: absent, unreadable, not an object, another
-    schema version → None."""
-    try:
-        rec = json.loads(P.platform_compat.retry_busy(record_path(root).read_text, 'utf-8'))
-    except (OSError, ValueError):
-        return None
+    schema version → None. With generations the record of a finished swap counts from
+    the moment its content is the dataset, promoted or not, and a held one raises."""
+    pending = pending_record(root)
+    rec = pending['record'] if pending and pending.get('record') else read_json(record_path(root))
     if not isinstance(rec, dict) or rec.get('v') != RECORD_VERSION:
         return None
     return rec
 
 
 def write_json_atomic(path, obj) -> None:
-    """temp in the same dir + fsync + ``os.replace`` (tried again on Windows while
-    another program holds the old file)."""
+    """temp in the same dir + fsync + ``os.replace`` (with generations tried again while
+    another program holds the old file, and no temp left behind)."""
     path = Path(path)
     tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
     try:
@@ -226,32 +232,63 @@ def write_json_atomic(path, obj) -> None:
             os.fsync(f.fileno())
         P.platform_compat.replace_with_retry(tmp, path)
     except OSError:
-        tmp.unlink(missing_ok=True)
+        if P.generations_on():
+            tmp.unlink(missing_ok=True)
         raise
 
 
 def write_record(root, rec, path=None) -> None:
+    promote_record(root)
     write_json_atomic(path or record_path(root), rec)
+
+
+def marker_stamp(root):
+    """The crash marker there is now, as a fact a swap can note; None without one."""
+    try:
+        return session_marker_path(root).stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
+
+
+def pending_record(root):
+    """With generations: what a swap noted (``{'record', 'generation', 'marker'}``) when
+    its content is the dataset and the note is still there, else None."""
+    note = read_json(record_next_path(root)) if P.generations_on() else None
+    return note if note and note.get('generation') == P.read_layout(root).live else None
+
+
+def promote_record(root) -> None:
+    """Make the record of a finished swap THE record. The crash marker it noted warned
+    of the content that is gone; one of a later session stays. Every step may be
+    repeated."""
+    note = pending_record(root)
+    if note is None:
+        return
+    if note.get('marker') is not None and marker_stamp(root) == note['marker']:
+        P.platform_compat.unlink_with_retry(session_marker_path(root))
+    if note.get('record'):
+        write_json_atomic(record_path(root), note['record'])
+    P.platform_compat.unlink_with_retry(record_next_path(root))
 
 
 def own_record(root, repo_id) -> dict:
     """The record only when ``repo_id`` is the folder's own id ``<ns>/<name>`` AND
     the record names it (G-11, H-7: an old page can upload folder X as repo Y;
     nothing about Y is ever read from or written into X's record). ``{}`` else."""
-    if repo_id != folder_id(root):
+    if not P.same_id(repo_id, folder_id(root)):
         return {}
     rec = read_record(root)
-    return rec if rec and rec.get('repo_id') == repo_id else {}
+    return rec if rec and P.same_id(rec.get('repo_id'), repo_id) else {}
 
 
 def update_record(root, repo_id, **changes):
     """Read-modify-write; a value of None removes the key. Only for the folder's
     own id (H-7): any other repo id writes nothing (returns None); a record that
     names another repo is invalid and is replaced."""
-    if repo_id != folder_id(root):
+    if not P.same_id(repo_id, folder_id(root)):
         return None
     rec = read_record(root)
-    if not rec or rec.get('repo_id') != repo_id:
+    if not rec or not P.same_id(rec.get('repo_id'), repo_id):
         rec = {'v': RECORD_VERSION, 'repo_id': repo_id}
     for k, v in changes.items():
         if v is None:

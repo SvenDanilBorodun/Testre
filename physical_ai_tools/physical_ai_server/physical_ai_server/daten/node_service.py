@@ -92,6 +92,8 @@ DL_RESULT = 'DL_RESULT::'             # = download_worker.RESULT_PREFIX / PROGRE
 DL_PROGRESS = 'DL_PROGRESS::'
 UPLOAD_STATUS_GRACE_S = 3.0          # the HF worker idle with no status for this long: the upload is lost
 ACCOUNT_RETRY_S = 30.0               # a failed account lookup is asked again after this long
+COMMAND_WAIT_S = 1.0                 # a command's answer waits this long for files another program holds
+LOCK_AFTER_KILL_S = 5.0              # Windows names no time in which a killed process's lock is free
 
 # (code, message) of each busy kind
 _BUSY = {'record': ('busy_record', T.BUSY_RECORD_DE), 'upload': ('busy_upload', T.BUSY_UPLOAD_DE),
@@ -143,7 +145,7 @@ def parse_marked(line, marker):
 
 def _tree_bytes(path):
     n = 0
-    for dp, _, files in os.walk(path):
+    for dp, files in DP.walk(path):
         for f in files:
             try:
                 n += os.path.getsize(os.path.join(dp, f))
@@ -244,7 +246,8 @@ class DownloadProcess:
         except (BlockingIOError, OSError):
             return                                           # another stage owns it: boot recovery later
         try:
-            HS.recover(self.req['target_dir'])
+            with PC.patience(PC.ACTION_WAIT_S):
+                HS.recover(self.req['target_dir'])
         except Exception as e:  # noqa: BLE001
             self.svc._log(f'recover after a killed download failed: {e!r}')
         finally:
@@ -443,7 +446,7 @@ class DatenService:
     # ── paths and ids ───────────────────────────────────────────────────────
 
     def _key(self, path):
-        return os.path.abspath(os.path.normpath(str(DP.logical_path(path))))
+        return DP.lease_key(path)
 
     def _id_of(self, key):
         p = Path(key)
@@ -452,7 +455,7 @@ class DatenService:
         return None
 
     def path_of(self, dataset_id):
-        """The confined folder of a dataset id, the one with its files (Refusal
+        """The confined path of a dataset id, spelled as on the disk (Refusal
         invalid / outside)."""
         if not valid_id(dataset_id):
             raise _invalid()
@@ -460,13 +463,25 @@ class DatenService:
         if (self.root / ns).is_symlink() or (self.root / ns / name).is_symlink():
             raise Refusal('outside', DP.OUTSIDE_ROOT_DE)
         try:
-            return Path(DP.dataset_dir(DP.safe_child(DP.safe_child(self.root, ns), name)))
+            return DP.on_disk(DP.safe_child(DP.safe_child(self.root, ns), name))
+        except DP.DatasetPathError:
+            raise Refusal('outside', DP.OUTSIDE_ROOT_DE)
+
+    def _folder(self, path):
+        """The folder with the dataset's files (Refusal for a new one Windows could
+        not open the files of)."""
+        try:
+            return DP.live_dir(path)
         except DP.DatasetPathError as e:
-            raise Refusal('outside', str(e))
+            raise Refusal('invalid', str(e))
+        except OSError as e:
+            if PC.is_busy(e):
+                raise Refusal('internal', T.DATASET_FILE_BUSY_DE)
+            raise
 
     def _existing(self, dataset_id):
         path = self.path_of(dataset_id)
-        if not path.is_dir():
+        if not self._folder(path).is_dir():
             raise Refusal('not_found', T.NOT_FOUND_DE)
         return path
 
@@ -627,7 +642,7 @@ class DatenService:
             seq = self._seq
         out_busy = []
         for key, kind in busy:
-            entry = {'id': self._id_of(key), 'kind': kind}
+            entry = {'id': self._id_of(DP.on_disk(key)), 'kind': kind}
             if entry['id'] and entry not in out_busy:
                 out_busy.append(entry)
         return {'v': C.SCHEMA_VERSION, 'seq': seq, 'busy': out_busy, 'jobs': jobs, 'transfer': transfer}
@@ -660,12 +675,14 @@ class DatenService:
                        'repair': self._repair}.get(action)
             if handler is None:
                 raise _invalid()
-            return {'success': True, 'code': '', 'message': '', 'result': handler(args)}
+            with PC.patience(COMMAND_WAIT_S):
+                return {'success': True, 'code': '', 'message': '', 'result': handler(args)}
         except Refusal as r:
             return {'success': False, 'code': r.code, 'message': r.message, 'result': {}}
         except Exception as e:  # noqa: BLE001
             self._log(f'command {action!r} failed: {e!r}')
-            message = T.DOWNLOAD_FAILED_DE if action in ('download', 'keep_both') else T.RUN_EDIT_FAILED_DE
+            message = T.DATASET_FILE_BUSY_DE if PC.is_busy(e) else \
+                T.DOWNLOAD_FAILED_DE if action in ('download', 'keep_both') else T.RUN_EDIT_FAILED_DE
             return {'success': False, 'code': 'internal', 'message': message, 'result': {}}
 
     # link
@@ -678,10 +695,12 @@ class DatenService:
         tokens, missing = {}, []
         for dataset_id in dict.fromkeys(ids):
             try:
-                if self._existing(dataset_id):
-                    tokens[dataset_id] = LT.mint(self.secret, LT.dataset_scope(dataset_id))
-            except Refusal:
-                missing.append(dataset_id)
+                self._existing(dataset_id)
+            except Refusal as r:
+                if r.message != T.DATASET_FILE_BUSY_DE:      # that one is there, only held just now
+                    missing.append(dataset_id)
+                    continue
+            tokens[dataset_id] = LT.mint(self.secret, LT.dataset_scope(dataset_id))
         return {'ttl_s': C.TOKEN_TTL_S, 'library_token': LT.mint(self.secret, LT.LIB_SCOPE) if library else None,
                 'tokens': tokens, 'missing': missing}
 
@@ -689,7 +708,7 @@ class DatenService:
     def _digest_ok(self, path, digest, message=T.STALE_DE):
         if not isinstance(digest, str) or not digest:
             raise _invalid()
-        if S.meta_digest(path) != digest:
+        if S.meta_digest(self._folder(path)) != digest:
             raise Refusal('stale', message)
 
     def _state_ok(self, path):
@@ -699,8 +718,8 @@ class DatenService:
                           _STATE_REFUSAL.get(state, T.UNSUPPORTED_DE))
 
     def _total_episodes(self, path):
+        info = S.read_json(self._folder(path) / 'meta' / 'info.json')
         try:
-            info = json.loads((Path(path) / 'meta' / 'info.json').read_text(encoding='utf-8'))
             return int(info['total_episodes'])
         except Exception:  # noqa: BLE001
             raise Refusal('incomplete', T.INCOMPLETE_DE)
@@ -727,12 +746,12 @@ class DatenService:
         if not valid_id(target_id):
             raise _invalid()
         path = self.path_of(target_id)
-        if path.exists() or any(self._key(path) == self._key(s) for s in sources):
+        if self._folder(path).exists() or any(self._key(path) == self._key(s) for s in sources):
             raise Refusal('exists', T.EXISTS_DE)
         return target_id, path, new_name.strip()
 
     def _disk_for(self, sources, factor=1):
-        need = factor * sum(_tree_bytes(p) for p in sources)
+        need = factor * sum(_tree_bytes(self._folder(p)) for p in sources)
         free = self._disk_free(self.root)
         if free is not None and free - need < SIG.DISK_CRITICAL_FLOOR_BYTES:
             return free, need
@@ -854,8 +873,16 @@ class DatenService:
         finally:
             timer.cancel()
         if timed_out.is_set():
-            return {'success': False, 'code': 'timeout', 'message': T.RUN_EDIT_FAILED_DE}
-        return result or {'success': False, 'code': 'internal', 'message': T.RUN_EDIT_FAILED_DE}
+            result = {'success': False, 'code': 'timeout', 'message': T.RUN_EDIT_FAILED_DE}
+        result = result or {'success': False, 'code': 'internal', 'message': T.RUN_EDIT_FAILED_DE}
+        if not result.get('success') and DP.generations_on():
+            # It may have ended anywhere. Its datasets are brought in line while the job still
+            # holds them, never at the next start, when newer recordings may lie on them.
+            for name in ('dataset_path', 'delete_dataset_path', 'new_path', 'output_path'):
+                if payload.get(name):
+                    new = payload.get('new_path') if name == 'dataset_path' else None
+                    self._recover_held(Path(payload[name]), Path(new) if new else None)
+        return result
 
     def run_edit_blocking(self, payload):
         """The old ``/dataset/edit``: the same single flight, the same leases,
@@ -935,16 +962,17 @@ class DatenService:
             except BlockingIOError:
                 self._job_finish(job_id, False, 'internal', T.BUSY_EDIT_DE)
                 return
-            path = DP.live_dir(path)
-            if not path.exists():
+            folder = DP.live_dir(path)
+            if not folder.exists():
                 self._job_finish(job_id, False, 'not_found', T.NOT_FOUND_DE)
                 return
-            if S.meta_digest(path) != digest:                              # U-4, under the lock
+            if S.meta_digest(folder) != digest:                            # U-4, under the lock
                 self._job_finish(job_id, False, 'stale', T.STALE_ACTION_DE)
                 return
             self._job_update(job_id, stage='swap')
             if DP.generations_on():
-                HS.delete_dataset(DP.logical_path(path))
+                with PC.patience(PC.ACTION_WAIT_S):
+                    HS.delete_dataset(path)
             else:
                 trash = Path(f'{path}{HS.TRASH_SUFFIX}')
                 shutil.rmtree(trash, ignore_errors=True)
@@ -1062,10 +1090,11 @@ class DatenService:
         if mode == 'replace' and (not isinstance(digest, str) or not digest):
             raise _invalid()
         path = self.path_of(target_id)
-        if mode in ('new', 'copy') and path.exists():
+        folder = self._folder(path)
+        if mode in ('new', 'copy') and folder.exists():
             raise Refusal('exists', T.DOWNLOAD_EXISTS_DE if mode == 'new' else T.EXISTS_DE)
         if mode == 'replace':
-            if not path.is_dir():
+            if not folder.is_dir():
                 raise Refusal('not_found', T.NOT_FOUND_DE)
             self._digest_ok(path, digest, T.STALE_ACTION_DE)                # T-1 c; the worker re-checks
         token_fp = self._slot_fp()
@@ -1253,8 +1282,7 @@ class DatenService:
             with self._lock:
                 self._upload_waiters[dataset_id] = waiter
             record = S.own_record(path, dataset_id)
-            request = {'mode': 'upload', 'repo_id': dataset_id, 'local_dir': str(DP.live_dir(path)),
-                       'repo_type': 'dataset',
+            request = {'mode': 'upload', 'repo_id': dataset_id, 'local_dir': str(path), 'repo_type': 'dataset',
                        'author': '', 'private': bool(record.get('private', False)), 'expected_hub_sha': head}
             try:
                 self._enqueue_upload(key, request, release_after=key)
@@ -1356,6 +1384,10 @@ class DatenService:
         ``.tmp_edit`` to its own recovery before the journal decided the split."""
         if not self.root.is_dir():
             return []
+        with PC.patience(PC.ACTION_WAIT_S):
+            return self._recover_all()
+
+    def _recover_all(self):
         found = []
         for ns in sorted(self.root.iterdir()):
             if ns.is_dir() and not ns.is_symlink() and _PART.fullmatch(ns.name):
@@ -1386,8 +1418,8 @@ class DatenService:
                 name = entry[:-len(S.SESSION_MARKER_SUFFIX)]
                 if not valid_id(f'{ns.name}/{name}'):
                     continue
-                path = DP.live_dir(ns / name)
-                if path.is_dir() and not path.is_symlink():
+                path = DP.on_disk(ns / name)
+                if self._folder(path).is_dir() and not path.is_symlink():
                     out.append(path)
         return out
 
@@ -1430,35 +1462,46 @@ class DatenService:
             if entry.startswith('.') and entry.endswith('.sync.next.json'):
                 names.add(entry[1:-len('.sync.next.json')])
         if DP.generations_on():
-            names |= HS.leftover_datasets(ns)
+            names = {DP.on_disk(ns / n).name for n in names | HS.leftover_datasets(ns)}
         return {n for n in names if _PART.fullmatch(n)}
 
     def _recover_one(self, path):
-        partner = None
         try:
-            journal = json.loads(S.journal_path(path).read_text(encoding='utf-8'))
-            if isinstance(journal, dict) and journal.get('new'):
-                partner = Path(journal['new'])
-        except (OSError, ValueError):
-            pass
-        paths = [path] + ([partner] if partner is not None else [])
-        keys = [self._key(p) for p in paths]
+            journal = S.read_json(S.journal_path(path))
+        except OSError as e:                                       # held (Windows): it names a dataset to hold too
+            self._log(f'recovery of {path.name} waits for the next start: {e!r}')
+            return None
+        partner = Path(journal['new']) if journal and journal.get('new') else None
+        keys = [self._key(p) for p in [path] + ([partner] if partner is not None else [])]
         with self._lock:
             if any(self._busy_locked(k) or k in self._leases for k in keys):
                 return None
             for k in keys:
                 self._leases[k] = 'edit'
+        try:
+            return self._recover_held(path, partner)
+        finally:
+            with self._lock:
+                for k in keys:
+                    if self._leases.get(k) == 'edit':
+                        self._leases.pop(k, None)
+
+    def _recover_held(self, path, partner):
+        """``_recover_one`` of a dataset, and the one a split made of it, whose leases the
+        caller holds."""
+        paths = [path] + ([partner] if partner is not None else [])
         fds = []
         try:
             try:
                 for p in paths:
-                    fds.append(HS.stage_lock(p))
+                    fds.append(HS.stage_lock(p, LOCK_AFTER_KILL_S if DP.generations_on() else None))
             except BlockingIOError:
                 return None                                        # a surviving worker owns it
             outcome = 'recovered'
-            if partner is not None or S.journal_path(path).exists():
-                outcome = _mod('data_processing', 'data_editor_v3').recover_split(path) or outcome
-            HS.recover(path)
+            with PC.patience(PC.ACTION_WAIT_S):
+                if partner is not None or S.journal_path(path).exists():
+                    outcome = _mod('data_processing', 'data_editor_v3').recover_split(path) or outcome
+                HS.recover(path)
             trash = Path(f'{path}{HS.TRASH_SUFFIX}')
             if trash.exists():
                 shutil.rmtree(trash, ignore_errors=True)
@@ -1473,7 +1516,3 @@ class DatenService:
         finally:
             for fd in fds:
                 HS.release_lock(fd)
-            with self._lock:
-                for k in keys:
-                    if self._leases.get(k) == 'edit':
-                        self._leases.pop(k, None)

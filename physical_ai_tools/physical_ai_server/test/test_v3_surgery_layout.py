@@ -280,9 +280,9 @@ def honest(tmp_path):
 
 def _mutate_info(root, fn):
     p = root / 'meta' / 'info.json'
-    info = json.loads(p.read_text())
+    info = json.loads(p.read_text(encoding='utf-8'))
     fn(info)
-    p.write_text(json.dumps(info))
+    p.write_text(json.dumps(info), encoding='utf-8')
 
 
 def _mutate_row(root, col, value):
@@ -343,7 +343,7 @@ def test_an_unsafe_feature_key_is_refused_by_its_own_rule(tmp_path, honest, key)
     one, which no path template resolves (so the path confinement cannot stand
     in for the key rule): it names parquet columns and the per-episode
     statistics' ``stats/<key>/<stat>`` columns."""
-    info = json.loads((honest / 'meta' / 'info.json').read_text())
+    info = json.loads((honest / 'meta' / 'info.json').read_text(encoding='utf-8'))
     info['features'][key] = info['features'].pop('observation.state')
     with pytest.raises(V.SurgeryError) as e:
         V.check_layout(info, [])
@@ -386,7 +386,7 @@ def test_every_unreadable_layout_is_a_layout_error_never_a_raw_exception(tmp_pat
     if breakage == 'no_info':
         (d / 'meta' / 'info.json').unlink()
     elif breakage == 'bad_json':
-        (d / 'meta' / 'info.json').write_text('{"codebase_version": "v3.0", "fps"')
+        (d / 'meta' / 'info.json').write_text('{"codebase_version": "v3.0", "fps"', encoding='utf-8')
     elif breakage == 'no_episodes':
         shutil.rmtree(d / 'meta' / 'episodes')
     elif breakage == 'no_tasks':
@@ -431,7 +431,7 @@ def test_outputs_use_the_default_templates(tmp_path):
     src = V.Source(src_root)
     out = tmp_path / 'ds' / 'lena-schmidt' / 'omx_f_out'
     V.assemble(out, [(src, 2), (src, 0)], 'lena-schmidt/omx_f_out')
-    info = json.loads((out / 'meta' / 'info.json').read_text())
+    info = json.loads((out / 'meta' / 'info.json').read_text(encoding='utf-8'))
     assert info['data_path'] == V.DEFAULT_DATA_PATH
     assert info['video_path'] == V.DEFAULT_VIDEO_PATH
     assert V.verify(out, [(src, 2), (src, 0)]) == []

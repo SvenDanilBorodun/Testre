@@ -60,7 +60,7 @@ def _save_model(path, mode=NormalizationMode.MEAN_STD, seed=0):
     policy.save_pretrained(path)
     pre.save_pretrained(path)
     post.save_pretrained(path)
-    with open(os.path.join(path, 'edubotics_model_meta.json'), 'w') as f:
+    with open(os.path.join(path, 'edubotics_model_meta.json'), 'w', encoding='utf-8') as f:
         json.dump({'dataset_fps': 30, 'policy_type': 'act'}, f)
     return path
 
@@ -176,18 +176,18 @@ def test_cpu_device_override(tmp_path):
     """A pipeline saved for cuda (every trained EduBotics model) loads and runs on CPU."""
     path = _save_model(tmp_path / 'cuda_saved')
     reference = _save_model(tmp_path / 'cpu_saved')
-    with open(os.path.join(path, 'config.json')) as f:
+    with open(os.path.join(path, 'config.json'), encoding='utf-8') as f:
         cfg = json.load(f)
     cfg['device'] = 'cuda'
-    with open(os.path.join(path, 'config.json'), 'w') as f:
+    with open(os.path.join(path, 'config.json'), 'w', encoding='utf-8') as f:
         json.dump(cfg, f)
-    with open(os.path.join(path, 'policy_preprocessor.json')) as f:
+    with open(os.path.join(path, 'policy_preprocessor.json'), encoding='utf-8') as f:
         pre = json.load(f)
     devices = [s for s in pre['steps'] if s.get('registry_name') == 'device_processor']
     assert devices, 'the saved preprocessor has a device step'
     for step in devices:
         step['config']['device'] = 'cuda'
-    with open(os.path.join(path, 'policy_preprocessor.json'), 'w') as f:
+    with open(os.path.join(path, 'policy_preprocessor.json'), 'w', encoding='utf-8') as f:
         json.dump(pre, f)
 
     engine = CE.ChunkEngine.load(path, 'cpu')

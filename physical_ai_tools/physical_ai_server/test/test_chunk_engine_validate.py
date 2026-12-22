@@ -85,7 +85,8 @@ def _model(tmp_path, config=None, pre=None, post=None, meta=REAL_META, drop=()):
     for name, content in files.items():
         if name in drop:
             continue
-        (tmp_path / name).write_text(json.dumps(content) if not isinstance(content, str) else content)
+        (tmp_path / name).write_text(json.dumps(content) if not isinstance(content, str) else content,
+                                     encoding='utf-8')
     return str(tmp_path)
 
 
@@ -186,7 +187,7 @@ def test_summary_shape_and_trained_fps_rule(tmp_path):
         assert CE.validate_model_dir(_model(tmp_path, meta=meta))['trained_fps'] == want, value
     (tmp_path / 'edubotics_model_meta.json').unlink()
     assert CE.validate_model_dir(_model(tmp_path, meta=None))['trained_fps'] is None
-    (tmp_path / 'edubotics_model_meta.json').write_text('{broken')
+    (tmp_path / 'edubotics_model_meta.json').write_text('{broken', encoding='utf-8')
     assert CE.validate_model_dir(str(tmp_path))['trained_fps'] is None
     # A value the robot's parser could not take (outside 1..255) is not sent: None, never a broken ready.
     for value in (0.5, 300, 1e9):

@@ -3145,6 +3145,17 @@ as data; the three German sentences of §6.6. No calibration step for students.
   current generation and is re-pointed on a swap. It is not the default because nothing here proves
   that a junction can be re-pointed while files of its old target are open, and because the code's
   posture towards reparse points inside the data root is refusal; S10 records what Windows does.
+- **As built (2026-12-22; where it differs from the text above, this holds).** The generations, the pointer and the
+  marks lie INSIDE the dataset's folder, not beside it: `<root>/<ns>/<name>/gen-<n>/`, `<name>/current`,
+  `<name>/gen-<n>.incomplete`, `<name>/gen-<n>.deleted`, as LevelDB and Delta Lake keep theirs. The reason: a copy by
+  hand or a backup carries the whole dataset; the names `x.gen-3` and `x.current` no longer clash with a student's or
+  the Hub's; the file system folds upper and lower case itself; and nothing had shipped, while a later change would
+  need a migration. So the dataset's path is the same on every platform and is what every function is handed;
+  `dataset_paths.live_dir` answers the folder with its files, and there is no `logical_path` back. The mark (not in the
+  text above) says that a content is not whole; it goes before the pointer moves, so a lost pointer never makes a
+  half-built content the dataset. The pointer also names what it replaced, and nothing else is ever removed. A split is
+  never rolled forward. The retry also counts CPython's bare EACCES of a refused `open`, and a file just written is
+  waited for up to 60 s. The recorder's three lines wait for C5-00. The rules: `.claude/rules/dataset-generations.md`.
 - **Failing test** `SRV/test/test_platform_compat.py::test_hub_sync_imports_without_fcntl` — CONFIRMED
   red today: with `fcntl` unimportable, `hub_sync`, `daten.hub_reads`, `daten.library` and
   `daten.node_service` fail to import (my simulation); and

@@ -91,7 +91,7 @@ ON_DISK = "731429c3dfe65363e717445b6c7b9a5ba3a1680e2b0baa737b20255fe56b636b"
 # with (C5-05: re-pinned for `--generations`; the script of 5dc691c3 passed on the same engine that day).
 WHOLE_SCRIPT = "b61016550dd188169a020f75ecacd9c306a78554f326ad29e8cebab9d424b716"
 ROS_VIEW = "17a3c3981139521fba62a4b2675d5005c9ef41dceb525cc3a4e87905b5a7a4c6"
-DATEN_UNCHANGED = "cccd441347a2f5de11483b1e22a72c1615515e9b7d1c9c69432ec43895ccbb67"
+DATEN_UNCHANGED = "91bc550a74a371328158bf71851718ed762c5b9af4a8f1964da11e425518ad39"
 # The recorder smoke's top-level statements that exist for the native mode alone, by ``_label``.
 NATIVE_ONLY = ("SMOKE_RUNTIME", "if SMOKE_RUNTIME not in ('', 'native')", "NATIVE", "CONTROL_FLAG",
                "_start_like_the_robot_tier")

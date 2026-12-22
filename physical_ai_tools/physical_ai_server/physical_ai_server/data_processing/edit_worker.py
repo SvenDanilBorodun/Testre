@@ -150,8 +150,9 @@ def run_edit(
             output_path = str(dataset_paths.confine(output_path, root))
             # Classify by POSITIVE detection on BOTH sides, so an unreadable /
             # corrupt info.json can never fall through to the legacy merge.
-            v3_flags = [data_editor_v3.is_v3_dataset(p) for p in merge_dataset_list]
-            v21_flags = [data_editor_v3.is_v21_dataset(p) for p in merge_dataset_list]
+            folders = [str(dataset_paths.live_dir(p)) for p in merge_dataset_list]
+            v3_flags = [data_editor_v3.is_v3_dataset(p) for p in folders]
+            v21_flags = [data_editor_v3.is_v21_dataset(p) for p in folders]
             if v3_flags and all(v3_flags):
                 with _stage_locks(merge_dataset_list, [output_path]):
                     n = data_editor_v3.merge_datasets_v3(
@@ -161,7 +162,7 @@ def run_edit(
                         'episodes': n if isinstance(n, int) else None}
             if v21_flags and all(v21_flags):
                 from physical_ai_server.data_processing.data_editor import DataEditor
-                DataEditor().merge_datasets(merge_dataset_list, output_path)
+                DataEditor().merge_datasets(folders, str(dataset_paths.live_dir(output_path)))
                 return {'success': True, 'message': 'Bearbeitung abgeschlossen.', 'code': ''}
             return {
                 'success': False, 'code': 'incompatible',
@@ -183,12 +184,13 @@ def run_edit(
             # POSITIVELY declares a v2.x codebase_version; a v3.0, missing or
             # unreadable one routes to the v3 module (German refusals).
             with _stage_locks([delete_dataset_path], []):
-                if data_editor_v3.is_v21_dataset(delete_dataset_path):
+                folder = str(dataset_paths.live_dir(delete_dataset_path))
+                if data_editor_v3.is_v21_dataset(folder):
                     from physical_ai_server.data_processing.data_editor import DataEditor
                     if len(delete_episode_num) > 1:
-                        DataEditor().delete_episodes_batch(delete_dataset_path, delete_episode_num)
+                        DataEditor().delete_episodes_batch(folder, delete_episode_num)
                     else:
-                        DataEditor().delete_episode(delete_dataset_path, delete_episode_num[0])
+                        DataEditor().delete_episode(folder, delete_episode_num[0])
                     remaining = None
                 else:
                     remaining = data_editor_v3.delete_episodes_v3(
@@ -254,7 +256,9 @@ def run_edit(
 
     except Exception as e:  # noqa: BLE001 — boundary to the engine / the legacy editor
         logger.error(f'Error in dataset edit: {e!r}')
-        return {'success': False, 'message': t.RUN_EDIT_FAILED_DE, 'code': 'internal'}
+        busy = dataset_paths.platform_compat.is_busy(e)
+        return {'success': False, 'message': t.DATASET_FILE_BUSY_DE if busy else t.RUN_EDIT_FAILED_DE,
+                'code': 'internal'}
 
 
 def build_command(python_exe: str, nice_level: str = '19') -> List[str]:
@@ -305,7 +309,8 @@ def main() -> int:
             {'success': False, 'message': _texts().RUN_EDIT_FAILED_DE, 'code': 'internal'}))
         return 2
 
-    result = run_edit(payload, logger=logger, progress=_emit_progress)
+    with dataset_paths.platform_compat.patience(dataset_paths.platform_compat.ACTION_WAIT_S):
+        result = run_edit(payload, logger=logger, progress=_emit_progress)
     # The single machine-readable line the parent greps for, flushed so it is
     # the clean final line even after buffered library noise.
     _say(RESULT_MARKER + json.dumps(result))

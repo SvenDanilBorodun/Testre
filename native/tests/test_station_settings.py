@@ -143,6 +143,30 @@ def test_every_other_setting_survives_a_write(stored, port):
 
 
 @pytest.mark.depsfree
+def test_a_store_is_whole_or_not_at_all(stored, monkeypatch):
+    """The new file is on the disk before it takes the old one's name: a power cut leaves one of the two, never zeros.
+    And a scanner that holds the old one for a moment is waited for here too."""
+    said, left = [], [2]
+    fsync, replace = settings.os.fsync, settings.os.replace
+
+    def written(number):
+        said.append(("on the disk", settings.os.fstat(number).st_size > 0))
+        fsync(number)
+
+    def refused(new, path):
+        said.append("replaced")
+        if left[0]:
+            left[0] -= 1
+            raise PermissionError(13, "Permission denied", str(path))
+        replace(new, path)
+    monkeypatch.setattr(settings.os, "fsync", written)
+    monkeypatch.setattr(settings.os, "replace", refused)
+    moved = _bound(ports.open_listener(SID, stored, new_port=True))
+    assert said == [("on the disk", True)] + ["replaced"] * 3
+    assert json.loads(stored.read_bytes())["port"] == moved and _others(stored.parent) == {}
+
+
+@pytest.mark.depsfree
 def test_two_first_starts_at_once_store_the_port_that_is_served(tmp_path, quiet_ports, monkeypatch):  # noqa: F811
     """One of them binds the account's port and stores it; the other waits, finds it stored and taken, and says so. It
     must never take the next port and store that one over the first: the first one's page lives there."""

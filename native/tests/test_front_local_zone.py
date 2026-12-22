@@ -267,6 +267,7 @@ def test_every_path_needs_the_host_cookie(front, cookie):
             answer = front.ask(path, method=method, cookie=named, origin="ours")
             assert (answer.status, answer.body) == (401, b""), (path, method)
         assert upgrade(front, path, cookie=named, origin="ours").status == 401, path
+        assert front.ask(path, method="POST", cookie=named, origin="http://evil.example").status == 401, path
         assert front.ask(path).status != 401, path
 
 
@@ -342,6 +343,8 @@ def test_a_websocket_needs_our_own_origin_before_the_relay_opens(tmp_path):
             assert front.ask("/rosbridge", origin=origin).status == 403, origin       # the path is the control plane
             for path in ("/", "/daten-api/x", "/api/system/x"):                       # and a handshake anywhere is one
                 assert upgrade(front, path, origin=origin).status == 403, (path, origin)
+                other = front.ask(path, headers=("Upgrade: h2c",), origin=origin)         # and any other upgrade
+                assert other.status == 403, (path, origin)
         assert hop.heads == []
         assert upgrade(front, origin="ours").status == 101
         assert len(hop.heads) == 1
@@ -439,11 +442,24 @@ def test_a_path_the_manifest_does_not_name_is_the_page_and_never_read(front, pat
     from edubotics_station import static
 
     opened = []
-    real = static.web.FileResponse
-    monkeypatch.setattr(static.web, "FileResponse", lambda path, **kw: opened.append(Path(path)) or real(path, **kw))
+    real = static._ListedFile
+    monkeypatch.setattr(static, "_ListedFile", lambda path, **kw: opened.append(Path(path)) or real(path, **kw))
     answer = front.ask(path)
     assert (answer.status, answer.body) == (200, INDEX)
     assert opened == [front.web / "index.html"]
+
+
+def test_a_compressed_copy_nobody_listed_is_never_served(tmp_path):
+    """aiohttp serves ``index.html.gz`` for ``index.html`` to a browser that takes gzip. The manifest names every file
+    of the build, so such a copy is a leftover of another one."""
+    with RunningFront(tmp_path) as front:
+        for suffix in (".gz", ".br"):
+            for name in ("index.html", "static/js/app-1a2b.js"):
+                (front.web / (name + suffix)).write_bytes(b"another build")
+        for path in ("/", "/static/js/app-1a2b.js", "/nowhere"):
+            answer = front.ask(path, headers=["Accept-Encoding: gzip, deflate, br"])
+            assert answer.status == 200 and answer.body == WEB_FILES.get(path[1:], INDEX), path
+            assert answer.one("Content-Encoding") is None and answer.one("Vary") is None
 
 
 def test_each_listed_file_with_its_own_type(front):
@@ -488,15 +504,21 @@ def test_a_manifest_that_is_none_refuses_the_start(tmp_path, listed):
         static.StaticFiles(web)
 
 
-def test_a_listed_file_that_is_missing_is_the_page_and_the_rest_is_served(tmp_path):
-    """One lost picture never stops the app; the lost page itself does."""
+def test_a_listed_file_that_is_missing_is_the_page_and_the_rest_is_served(tmp_path, monkeypatch):
+    """One lost picture never stops the app, and the log names it; the lost page itself does."""
+    from edubotics_runtime.logger import SINK
     from edubotics_station import static
+    from edubotics_station.front import Front
 
     web = write_web(tmp_path)
     (web / "robots" / "v1.webp").unlink()
     files = static.StaticFiles(web)
     assert files.missing == ["robots/v1.webp"] and "/fonts/a.woff2" in files.files
     assert "/robots/v1.webp" not in files.files
+    lines: list[str] = []
+    monkeypatch.setattr(SINK, "emit", lines.append)
+    Front(web, "k" * 43)
+    assert len(lines) == 1 and lines[0].startswith("[ERROR]") and "robots/v1.webp" in lines[0]
     (web / "index.html").unlink()
     with pytest.raises(static.BadManifest):
         static.StaticFiles(web)

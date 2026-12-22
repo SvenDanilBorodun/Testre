@@ -41,16 +41,21 @@ CONNECT_S = 10.0          # on loopback in 1 ms; Windows needs about 2 s to be t
 DATEN_READ_S = 120.0      # nginx's proxy_read_timeout of the same location
 CLOSE_S = 5.0             # a WebSocket's wait for the other side's close frame (rosbridge.CLOSE_S)
 REQUEST_HEADERS = ("Range", "If-Range", "If-None-Match", "If-Modified-Since")
-RESPONSE_HEADERS = ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Cache-Control",
-                    "Pragma", "Retry-After")
+RESPONSE_HEADERS = ("Content-Type", "Content-Encoding", "Content-Length", "Content-Range", "Accept-Ranges", "ETag",
+                    "Cache-Control", "Pragma", "Retry-After")
 _LOGGER = Logger("edubotics_station")
 
 
 class _OwnListeners(aiohttp.TCPConnector):
     async def _create_connection(self, req, traces, timeout):
         connection = await super()._create_connection(req, traces, timeout)
-        if ports.listener_account(req.url.port) != ports.user_sid():
-            connection.close()
+        ours = False
+        try:
+            ours = ports.listener_account(req.url.port) == ports.user_sid()
+        finally:
+            if not ours:
+                connection.close()
+        if not ours:
             raise aiohttp.ClientConnectionError("the port is not this account's any more")
         return connection
 
@@ -82,7 +87,7 @@ class Hops:
     async def start(self) -> None:
         self._client = aiohttp.ClientSession(
             connector=_OwnListeners(force_close=True, limit=0),
-            timeout=aiohttp.ClientTimeout(total=None, sock_connect=CONNECT_S),
+            timeout=aiohttp.ClientTimeout(total=None, sock_connect=CONNECT_S), auto_decompress=False,
             skip_auto_headers=("Accept", "Accept-Encoding", "User-Agent"))
 
     async def stop(self) -> None:

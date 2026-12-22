@@ -12,6 +12,7 @@ the one-time key on its stdin, and read its control events.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import io
 import json
@@ -324,10 +325,8 @@ def test_the_station_reports_the_port_it_is_bound_to_first(product_python, tmp_p
 
 
 @pytest.mark.stack
-@pytest.mark.parametrize("end", ["closed", "no event"])
-def test_the_hosts_end_is_the_stations_end_also_with_clients(product_python, tmp_path, end):  # noqa: F811
-    """The end of the channel is a stop, and so is a message that is no event; neither a kept-alive connection nor a
-    head that never ends delays it."""
+def test_the_hosts_end_is_the_stations_end_also_with_clients(product_python, tmp_path):  # noqa: F811
+    """The end of the channel is a stop; neither a kept-alive connection nor a head that never ends delays it."""
     with Station(product_python, tmp_path) as station:
         port = station.event()["port"]
         station.event()
@@ -337,17 +336,66 @@ def test_the_hosts_end_is_the_stations_end_also_with_clients(product_python, tmp
             kept.sendall(f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode())
             assert kept.recv(1024).startswith(b"HTTP/1.1 401")
             stopping = time.monotonic()
-            station.channel.close() if end == "closed" else station.channel._connection.send_bytes(b"{")
+            station.channel.close()
             assert station.ended() == 0
             assert time.monotonic() - stopping < EXIT_S
-            said = [line for line in station.output if "without the window's session" not in line]
-            assert len(said) == (0 if end == "closed" else 1), said
+            assert not [line for line in station.output if "without the window's session" not in line]
+
+
+@pytest.mark.stack
+def test_a_message_that_is_no_event_changes_nothing(product_python, tmp_path):  # noqa: F811
+    """As in the robot tier (``ControlChannel``): it is skipped, and the log says so without quoting it. A station that
+    ended there would take the running robot with it. An event of a later release is skipped as well, and only its name is
+    logged: C4-12's ``new_session`` carries a key."""
+    key = secrets.token_urlsafe(32)
+    with Station(product_python, tmp_path) as station:
+        port = station.event()["port"]
+        station.event()
+        for message in (b"{", b"\xff", b"[]", b"1", b'"shutdown"', b"null", b"{}", b'{"event": null}',
+                        b'{"event": ["shutdown"]}', json.dumps({"new_port": True, "key": key}).encode()):
+            station.channel._connection.send_bytes(message)
+        station.channel.send("new_session", key=key)
+        station.channel.send("rebind")                                       # it serves: also nothing
+        with pytest.raises(OSError):
+            net.listen_exclusive(port=port).close()
+        assert station.channel.receive(0.5) is None and station.process.poll() is None
+        station.channel.send("shutdown", reason="window_closed")
+        assert station.ended() == 0
+        assert len(station.output) == 12 and not [line for line in station.output if key in line], station.output
+        assert sum("no event" in line for line in station.output) == 10
+        assert sum("'new_session'" in line for line in station.output) == 1
+
+
+@pytest.mark.stack
+def test_the_hosts_shutdown_stops_the_front(tmp_path, monkeypatch):
+    """The process could simply end: then a page would hear of it as a broken line, and what the front holds would end
+    in the middle of its work. ``shutdown`` waits for ``Front.stop``."""
+    from edubotics_station import __main__ as station
+    from edubotics_station import front
+
+    stopped = []
+
+    async def stop(self):
+        await asyncio.sleep(0.2)
+        stopped.append(True)
+        await real(self)
+    real = front.Front.stop
+    monkeypatch.setattr(front.Front, "stop", stop)
+    host, end = channel.pair()
+    host.send("shutdown", reason="window_closed")
+    running = front.Front(write_web(tmp_path), "k" * 43)
+    asyncio.run(asyncio.wait_for(station._run(channel.Channel(end._connection), running, SID,
+                                              tmp_path / "settings.json"), ANSWER_S))
+    assert stopped == [True] and [host.receive(1.0)["event"], host.receive(1.0)["event"]] == ["port", "ready"]
+    host.close()
 
 
 @pytest.mark.windows
 def test_a_killed_station_leaves_its_port_to_the_next(product_python, tmp_path, record_property):  # noqa: F811
-    """The host starts a station again when it died (C4-12), with the window's connections still open: the same port,
-    no question to the user. Windows only: Linux keeps such a port for a minute, and the app runs on Windows."""
+    """The host starts a station again when it died (C4-12), here while a connection of the window is still open and
+    nobody has read its end. Windows may refuse the port for such a connection (``ports.PORT_RELEASE_S``); measured as
+    ``held_open``. Either way the station never moves to another port by itself, and once the window has let go, the next
+    try has the account's port: no question to the user. Windows only: Linux keeps such a port for a minute."""
     with Station(product_python, tmp_path) as station:
         port = station.event()["port"]
         station.event()
@@ -356,9 +404,16 @@ def test_a_killed_station_leaves_its_port_to_the_next(product_python, tmp_path, 
             assert window.recv(1024)
             station.process.kill()
             station.process.wait(EXIT_S)
-        with Station(product_python, tmp_path, web=tmp_path / "web") as following:
-            assert following.event() == {"event": "port", "port": port}
-            record_property("back_s", round(time.monotonic() - following.started, 3))
+            with Station(product_python, tmp_path, web=tmp_path / "web") as following:
+                first = following.event()
+                record_property("held_open", first["event"])
+                record_property("answered_s", round(time.monotonic() - following.started, 3))
+                if first["event"] == "bind_failed":
+                    window.close()
+                    following.channel.send("rebind", new_port=False)
+                    first = following.event()
+                    record_property("back_s", round(time.monotonic() - following.started, 3))
+                assert first == {"event": "port", "port": port} and following.event() == {"event": "ready"}
 
 
 @pytest.mark.stack

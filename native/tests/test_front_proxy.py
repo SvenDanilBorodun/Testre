@@ -18,6 +18,7 @@ import asyncio
 import base64
 import contextlib
 import gc
+import gzip
 import json
 import os
 import socket
@@ -34,7 +35,7 @@ from test_front_no_token_in_logs import station_log  # noqa: F401  (a fixture)
 from test_mjpeg_source import FRAMES, JS, NODE_TIMEOUT_S, RATE, _node, _react_urls, transcript
 from test_robot_tier_boot import Tier, is_daten_port, product_python  # noqa: F401  (a fixture)
 from edubotics_proc.internal_zone import HEADER
-from edubotics_station import ports
+from edubotics_station import ports, proxy
 from edubotics_station.front import STOP_S
 
 sys.path.insert(0, str(REPO / "physical_ai_tools" / "physical_ai_server"))
@@ -46,6 +47,7 @@ SECRET = "aB3_" + "x" * 39 + "-Z9"
 PART_WITHIN_S = 0.1      # acceptance 13; measured 1-2 ms on a workstation
 CLOSED_WITHIN_S = 1.0    # acceptance 13; measured 1-3 ms on a workstation
 STREAM = "/video/stream?quality=70&type=ros_compressed&default_transport=compressed&topic=/scene/image_raw&t=1-1"
+NOBODY = 1               # a port nothing listens on: the system never hands it out, as it does every port it has freed
 RECONNECT_S = 30.0       # rosConnectionManager retries after 1 s, then every 2 s
 
 
@@ -272,6 +274,62 @@ def test_what_a_hop_says_about_its_body_reaches_the_page_and_nothing_else(front)
     front.run(hop.stop())
 
 
+def test_an_answer_a_hop_compressed_arrives_as_it_was_sent(front):
+    """The front never asks for it and never undoes it: the length a hop states is that of the bytes it sends."""
+    plain = b'{"summary": "' + b"W" * 5000 + b'"}'
+    packed = gzip.compress(plain)
+
+    async def answer(reader, writer, head):
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\n"
+                     b"Content-Length: %d\r\n\r\n" % len(packed) + packed)
+    hop = StandInHop(answer)
+    front.hops.open(SECRET)
+    daten_at(front, front.run(hop.start()))
+    got = front.ask("/daten-api/v1/health", headers=["Accept-Encoding: gzip"])
+    assert (got.one("Content-Length"), got.one("Content-Encoding")) == (str(len(packed)), "gzip")
+    assert gzip.decompress(got.body) == plain and "accept-encoding" not in hop.heads[0].lower()
+    front.run(hop.stop())
+
+
+@pytest.mark.parametrize("said", [b"", b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nab"], ids=["nothing", "a part"])
+def test_a_daten_answer_that_stops_coming_is_given_up(front, monkeypatch, said):
+    """nginx's ``proxy_read_timeout``: a sidecar that hangs gives the page an answer it can retry, or an end it can see,
+    and frees the hop. (A picture has no such limit: ``test_video_stream_relay`` pauses it for 3 s.)"""
+    monkeypatch.setattr(proxy, "DATEN_READ_S", 0.3)
+    given_up = threading.Event()
+
+    async def hangs(reader, writer, head):
+        writer.write(said)
+        await reader.read()
+        given_up.set()
+    hop = StandInHop(hangs)
+    front.hops.open(SECRET)
+    daten_at(front, front.run(hop.start()))
+    if said:
+        assert exchange(front.port, front.head("/daten-api/v1/health")).endswith(b"\r\n\r\nab")
+    else:
+        answer = front.ask("/daten-api/v1/health")
+        assert (answer.status, json.loads(answer.body)) == (502, {"error": "sidecar_down"})
+    assert given_up.wait(ANSWER_S)
+    front.run(hop.stop())
+
+
+def test_a_connection_that_never_comes_about_is_given_up(tmp_path, monkeypatch):
+    """A listener whose process hangs takes no connection once its queue is full. Every hop gives up after
+    ``CONNECT_S``, the bridge's handshake too."""
+    monkeypatch.setattr(proxy, "CONNECT_S", 0.3)
+
+    async def never(sock, address):
+        await asyncio.sleep(3600)
+    with RunningFront(tmp_path) as front:
+        monkeypatch.setattr(front.loop, "sock_connect", never)
+        tier_up(front, NOBODY)
+        daten_at(front, NOBODY)
+        assert front.ask("/daten-api/v1/health").status == 502
+        assert front.ask(STREAM).status == 502
+        assert upgrade(front, origin="ours").status == 502
+
+
 def test_a_redirect_of_a_hop_is_not_followed(front):
     """The secret goes to the hop's own port and nowhere a hop's answer points to."""
     async def nothing(reader, writer, head):
@@ -394,6 +452,31 @@ def test_the_bridge_relays_both_ways_whole(front, host):
     asyncio.run(scenario())
 
 
+def test_the_bridge_changes_no_message(front):
+    """A binary message stays binary both ways, and neither side is offered compression: the two are one PC apart, and
+    the tier's own backlog limit counts the bytes it was given."""
+    async def answer(reader, writer, head):
+        answer_handshake(writer, head)
+        writer.write(b"\x82\x03a\x00\xff")
+        opcode, length = await reader.readexactly(2)
+        await reader.readexactly(4 + (length & 0x7F))
+        writer.write(b"\x81\x04" + f"{opcode:02x}{length & 0x7F:02x}".encode())
+        await reader.read()
+    hop = StandInHop(answer)
+    tier_up(front, front.run(hop.start()))
+    with socket.create_connection(("127.0.0.1", front.port), timeout=ANSWER_S) as page:
+        page.sendall(front.head("/rosbridge", origin="ours", headers=(
+            *UPGRADE, "Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits")))
+        head, _, rest = read_until(page, b"\r\n\r\n").partition(b"\r\n\r\n")
+        assert b"extensions" not in head.lower() and "extensions" not in hop.heads[0].lower()
+        while len(rest) < 5:
+            rest += page.recv(100)
+        assert rest == b"\x82\x03a\x00\xff"
+        page.sendall(b"\x82\x82" + bytes(4) + b"\xff\x00")
+        assert read_until(page, b"8202") == b"\x81\x048202"
+    front.run(hop.stop())
+
+
 @pytest.mark.parametrize("ending", ["closed", "killed"])
 def test_a_tier_that_goes_closes_the_page_with_1012(tmp_path, ending, record_property):
     """Acceptance 7: open for as long as the tier's socket is, then closed with 1012 (Service Restart)."""
@@ -448,8 +531,7 @@ def test_a_handshake_that_is_none_never_reaches_the_tier(front):
 def test_no_tier_refuses_the_handshake(front):
     """Before „Umgebung starten" and after a tier's end: 502 and never a 101, which the page would take for a
     connected robot."""
-    free = exchange_port()
-    for prepare in (lambda: None, lambda: tier_up(front, free), front.hops.close, lambda: front.hops.open(SECRET)):
+    for prepare in (lambda: None, lambda: tier_up(front, NOBODY), front.hops.close, lambda: front.hops.open(SECRET)):
         prepare()
         assert upgrade(front, origin="ours").status == 502
         assert front.ask(STREAM).status == 502
@@ -468,13 +550,6 @@ def test_a_new_tier_is_never_sought_at_the_old_ones_port(front):
     assert front.ask(STREAM).status == 502 and front.ask("/daten-api/v1/health").status == 502
     assert len(old.heads) == 2
     front.run(old.stop())
-
-
-def exchange_port() -> int:
-    """A port of 127.0.0.1 nothing listens on."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
 
 
 def _roslib_or_skip() -> None:
@@ -632,7 +707,10 @@ def test_daten_reaches_the_reported_port(front, sidecar):
     down()
     front.hops.open(SECRET)
     down()
+    front.hops.tier_event({"event": "port", "name": "ingest", "port": port, "code": None})
+    down()
     daten_at(front, port)
+    front.hops.tier_event({"event": "port", "name": "ingest", "port": None, "code": None})
     assert json.loads(front.ask("/daten-api/v1/health").body) == {"v": 1}
     whole = front.ask(clip)
     assert (whole.status, whole.body, whole.one("Content-Type"), whole.one("ETag")) \
@@ -650,8 +728,8 @@ def test_daten_reaches_the_reported_port(front, sidecar):
         assert front.ask(clip, method=method, origin="ours").status == 405
     daten_at(front, None)
     down()
-    daten_at(front, exchange_port())
-    down()                                                  # a port nobody listens on
+    daten_at(front, NOBODY)
+    down()
     daten_at(front, None, "sidecar_unavailable")
     down()
     daten_at(front, port)
@@ -679,6 +757,32 @@ def test_the_page_reads_daten_through_the_front(front, sidecar):
     down = {"code": "sidecar_down", "status": 502}
     assert page() == {"healthy": False, "summary": down, "refused": down, "clip": down, "noClip": down,
                       "statuses": [502] * 5}
+
+
+def test_a_port_whose_owner_nobody_can_name_is_left_again(front, monkeypatch):
+    """Windows may refuse to say who listens: no byte is sent, the page gets its 502, and no connection stays open."""
+    ended = []
+
+    async def listening(reader, writer):
+        ended.append(await reader.read())
+        writer.close()
+    hop = front.run(asyncio.start_server(listening, "127.0.0.1", 0))
+    port = hop.sockets[0].getsockname()[1]
+    tier_up(front, port)
+    daten_at(front, port)
+
+    def refused(port):
+        raise OSError(5, "Access is denied")
+    monkeypatch.setattr(ports, "listener_account", refused)
+    for _ in range(5):
+        assert front.ask("/daten-api/v1/health").status == 502
+        assert front.ask(STREAM).status == 502
+    assert upgrade(front, origin="ours").status == 502
+    end = time.monotonic() + ANSWER_S
+    while len(ended) < 11 and time.monotonic() < end:
+        time.sleep(0.01)
+    assert ended == [b""] * 11
+    front.loop.call_soon_threadsafe(hop.close)
 
 
 def test_a_port_another_account_took_over_hears_no_secret(front, monkeypatch):

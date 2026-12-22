@@ -41,6 +41,12 @@ class BadManifest(ValueError):
     """The build under ``--web`` cannot be served."""
 
 
+class _ListedFile(web.FileResponse):
+    def _get_file_path_stat_encoding(self, accept_encoding: str):
+        """aiohttp's own, without its look for a compressed sibling: a file nobody listed."""
+        return super()._get_file_path_stat_encoding("")
+
+
 class StaticFiles:
     """The files of the build in ``root``; ``missing`` names the listed ones that are not there."""
 
@@ -59,7 +65,7 @@ class StaticFiles:
     def response(self, path: str) -> web.FileResponse:
         """The file of the decoded URL path ``path``, else the page."""
         file, headers = self.files.get(path) or self.files["/" + PAGE]
-        return web.FileResponse(file, headers=headers)
+        return _ListedFile(file, headers=headers)
 
 
 def _headers(name: str) -> dict:

@@ -51,13 +51,19 @@ def _say(control: Channel, event: str, **fields) -> None:
 
 
 def _read(control: Channel, loop, events: asyncio.Queue) -> None:
-    """The channel's one reader: every event into ``events``, then ``None`` at its end (or at what is no event)."""
+    """The channel's one reader: every event into ``events``, then ``None`` at its end."""
     with contextlib.suppress(RuntimeError):                  # the loop is closed: the station is ending
         try:
             for line in control.lines():
-                loop.call_soon_threadsafe(events.put_nowait, json.loads(line))
-        except ValueError:
-            _LOGGER.error("control channel: the host sent something that is no event")
+                try:
+                    event = json.loads(line)
+                    is_one = isinstance(event["event"], str)
+                except (ValueError, TypeError, KeyError):
+                    is_one = False
+                if is_one:
+                    loop.call_soon_threadsafe(events.put_nowait, event)
+                else:                                        # never quoted: an event of the host may carry a key
+                    _LOGGER.error("control channel: a line that is no event was skipped")
         finally:
             loop.call_soon_threadsafe(events.put_nowait, None)
 

@@ -9,13 +9,16 @@ The page's calls leave through WebView2, which follows Windows' proxy settings. 
 libraries know ``HTTPS_PROXY`` and ``NO_PROXY`` and no script (PAC, WPAD). So the station asks Windows for each address
 the engine calls, in Microsoft's order - detection, the script, the fixed proxy, directly - and writes the answer into
 its own environment, which every child it starts inherits. One variable names one proxy: the first address that needs one
-decides, those that go directly are named in ``NO_PROXY``. A variable somebody set is left alone.
+decides, those that go directly are named in ``NO_PROXY``. Where neither variable is set the libraries take the fixed
+proxy from the registry themselves, whatever the script said: „all directly" beside a fixed proxy is ``NO_PROXY=*``. A
+variable somebody set is left alone.
 
 A child keeps what it was started with. Whoever starts one (C4-08a, „Umgebung starten") calls ``look_up`` before it, so a
 laptop that went home is right again with the next start of the robot's environment.
 
-The proxy is then asked for each address. One that wants a sign-in, refuses or does not answer is said in German, with
-what the IT has to do: every later call would only fail. The engine signs in nowhere.
+The proxy is then asked for each address. A silent one gives way to the next one Windows names that answers, and the next
+look-up begins with that one. One that wants a sign-in, refuses, fails or does not answer is said in German, with what is
+to be done: every later call would only fail. The engine signs in nowhere.
 """
 
 from __future__ import annotations
@@ -33,21 +36,28 @@ import urllib.request
 from edubotics_runtime.logger import Logger
 
 API = "scintillating-empathy-production-1068.up.railway.app"
-HUB, HUB_STORAGE = "huggingface.co", "cas-bridge.xethub.hf.co"
+HUB = "huggingface.co"
 CLOUD = "svendanilborodun--edubotics-inference-cloudinference.eu-west.modal.direct"       # cloud_protocol.CLOUD_BASE_URL
-HOSTS = (API, HUB, HUB_STORAGE, CLOUD)
+# What a school's IT frees (docs/ORANGE_PI_IT_NETZWERK.md), and the addresses of it that are asked about: the Hub's
+# storage moves with the region and the year, so its two of today speak for the whole name.
+ADDRESSES = {API: (API,), HUB: (HUB,), "*.hf.co": ("cas-server.xethub.hf.co", "us.aws.cdn.hf.co"), CLOUD: (CLOUD,)}
+HOSTS = tuple(host for hosts in ADDRESSES.values() for host in hosts)
 LOOPBACK = ("localhost", "127.0.0.1", "::1")
-LOOK_UP_S = 20.0         # how long a child's start waits for the answer; detection takes seconds, a script up to 60 s
 CHECK_S = 10.0           # the proxy's answer to one CONNECT
 PROXY_USED_DE = "Proxy der Schule wird verwendet: {proxy}"
+_UNTIL_THEN_DE = " Bis dahin funktionieren Hugging Face und die Cloud-Inferenz auf diesem PC nicht."
 PROXY_SIGN_IN_DE = ("Der Proxy der Schule ({proxy}) verlangt eine Anmeldung, die EduBotics nicht leisten kann. Bitte die IT "
-                    "bitten, diese Adressen ohne Anmeldung freizugeben: {hosts}. Bis dahin erreicht EduBotics sie von diesem "
-                    "PC aus nicht.")
-PROXY_REFUSES_DE = ("Der Proxy der Schule ({proxy}) lässt diese Adressen nicht durch: {hosts}. Bitte die IT bitten, sie "
-                    "freizugeben. Bis dahin erreicht EduBotics sie von diesem PC aus nicht.")
-PROXY_SILENT_DE = ("Der Proxy der Schule ({proxy}) antwortet nicht. Bis dahin erreicht EduBotics Hugging Face und die Cloud "
-                   "von diesem PC aus nicht. Bitte die IT ansprechen; nach einem Wechsel des Netzwerks zuerst die Umgebung "
-                   "neu starten.")
+                    "bitten, diese Adressen (HTTPS, Port 443) ohne Anmeldung freizugeben: {hosts}." + _UNTIL_THEN_DE)
+PROXY_PAGE_DE = ("Der Proxy der Schule ({proxy}) antwortet für diese Adressen (HTTPS, Port 443) mit einer Webseite, meist einer "
+                 "Anmeldung: {hosts}. Bitte zuerst im Browser auf diesem PC anmelden. Hilft das nicht, die IT bitten, die "
+                 "Adressen ohne Anmeldung freizugeben." + _UNTIL_THEN_DE)
+PROXY_REFUSES_DE = ("Der Proxy der Schule ({proxy}) lässt diese Adressen (HTTPS, Port 443) nicht durch: {hosts}. Bitte die IT "
+                    "bitten, sie freizugeben." + _UNTIL_THEN_DE)
+PROXY_ERROR_DE = ("Der Proxy der Schule ({proxy}) meldet einen Fehler und erreicht diese Adressen (HTTPS, Port 443) nicht: "
+                  "{hosts}. Bitte die IT bitten, den Proxy und seine Verbindung ins Internet zu prüfen." + _UNTIL_THEN_DE)
+PROXY_SILENT_DE = ("Der Proxy der Schule ({proxy}) antwortet nicht. Hugging Face und die Cloud-Inferenz sind deshalb von "
+                   "diesem PC aus nicht erreichbar. Nach einem Wechsel des Netzwerks bitte zuerst die Umgebung neu starten, "
+                   "sonst die IT ansprechen.")
 _LOGGER = Logger("edubotics_station")
 
 
@@ -66,73 +76,125 @@ class SchoolProxy:
 
     def __init__(self) -> None:
         given = urllib.request.getproxies_environment()
-        self._somebody_set_one = bool({"https", "all"} & set(given))
+        self._somebody_set_one = bool({"https", "all"} & set(given)) or given.get("no") == "*"
         self._no_proxy = given.get("no", "")
         self._one_at_a_time = threading.Lock()
+        self._latest: list = []                                   # the proxies of the last look-up, the one in use first
+        self._answered = None                                     # the proxy that last did
 
-    def look_up(self) -> threading.Thread:
-        """Ask Windows, beside whatever else runs; ``join`` the thread for at most ``LOOK_UP_S`` before a child's start."""
-        thread = threading.Thread(target=self._look_up, daemon=True, name="school-proxy")
-        thread.start()
-        return thread
+    def look_up(self) -> threading.Event:
+        """Ask Windows, beside whatever else runs. The event is set once the two variables are what a child is to
+        inherit; the proxy itself is asked after that."""
+        known = threading.Event()
+        threading.Thread(target=self._look_up, args=(known,), daemon=True, name="school-proxy").start()
+        return known
 
-    def _look_up(self) -> None:
-        with self._one_at_a_time:
-            try:
-                if self._somebody_set_one:
-                    _LOGGER.info("a proxy variable is already set: Windows' proxy settings are not asked")
-                else:
-                    with contextlib.closing(_windows()) as windows:
-                        answers = windows_answers(HOSTS, windows)
-                    self._follow(answers)
-            except Exception as error:   # noqa: BLE001 - the engine's calls go on as they are, and the log says why
-                _LOGGER.error(f"the school's proxy could not be looked up ({type(error).__name__}: {error})")
+    def _look_up(self, known: threading.Event) -> None:
+        try:
+            with self._one_at_a_time:
+                hosts, proxies = self._follow_windows()
+                self._latest = proxies
+            known.set()
+            if proxies:
+                self._check(hosts, proxies)
+        except Exception as error:   # noqa: BLE001 - the engine's calls go on as they are, and the log says why
+            _LOGGER.error(f"the school's proxy could not be looked up ({type(error).__name__}: {error})")
+        finally:
+            known.set()
 
-    def _follow(self, answers: dict) -> None:
-        proxies = list(dict.fromkeys(proxy for proxy in answers.values() if proxy))
+    def _follow_windows(self) -> tuple:
+        """Set the two variables; the addresses that take a proxy, and the proxies, the one in use first."""
+        if self._somebody_set_one:
+            _LOGGER.info("a proxy variable is already set: Windows' proxy settings are not asked")
+            return [], []
+        windows = _windows()
+        if windows is None:                                       # development: the environment is all there is
+            return [], []
+        with contextlib.closing(windows):
+            answers, fixed = windows_answers(HOSTS, windows), windows.settings.proxy
+        proxies = list(dict.fromkeys(proxy for answer in answers.values() for proxy in answer))
         if not proxies:
             os.environ.pop("HTTPS_PROXY", None)
             os.environ.pop("NO_PROXY", None)
-            if self._no_proxy:
-                os.environ["NO_PROXY"] = self._no_proxy
-            return
-        proxy = proxies[0]
-        direct = [host for host, answer in answers.items() if answer is None]
+            if fixed or self._no_proxy:
+                os.environ["NO_PROXY"] = "*" if fixed else self._no_proxy
+            return [], []
+        proxies.sort(key=lambda proxy: proxy != self._answered)
+        direct: list = []
+        for name, hosts in ADDRESSES.items():
+            spared = [host for host in hosts if not answers[host]]
+            direct += [name.removeprefix("*.")] if len(spared) == len(hosts) else spared
         os.environ["NO_PROXY"] = ",".join([*filter(None, [self._no_proxy]), *LOOPBACK, *direct])      # before the proxy
-        os.environ["HTTPS_PROXY"] = f"http://{proxy}"
-        if len(proxies) > 1:
-            _LOGGER.warning(f"Windows names several proxies, only the first one is used: {', '.join(proxies)}")
-        _LOGGER.info("[INFO] " + PROXY_USED_DE.format(proxy=proxy))
-        _say_what_it_refuses(proxy, [host for host, answer in answers.items() if answer])
+        os.environ["HTTPS_PROXY"] = f"http://{proxies[0]}"
+        first = dict.fromkeys(answer[0] for answer in answers.values() if answer)
+        if len(first) > 1:
+            _LOGGER.warning(f"Windows names several proxies, only {proxies[0]} is used: {', '.join(first)}")
+        _LOGGER.info("[INFO] " + PROXY_USED_DE.format(proxy=proxies[0]))
+        return [host for host in HOSTS if answers[host]], proxies
+
+    def _check(self, hosts: list, proxies: list) -> None:
+        """Ask the proxy for each address, the next one where it is silent, and say what is not let through."""
+        for proxy in proxies:
+            said = _what_it_says(proxy, hosts)
+            if said:
+                break
+        with self._one_at_a_time:
+            if self._latest is not proxies:                       # a later look-up says its own
+                return
+            if not said:
+                _LOGGER.warning("[WARNUNG] " + PROXY_SILENT_DE.format(proxy=proxies[0]))
+                return
+            self._answered = proxy
+            if proxy != proxies[0]:
+                os.environ["HTTPS_PROXY"] = f"http://{proxy}"
+                _LOGGER.warning(f"the proxy {proxies[0]} gave no answer and {proxy} does: it is used from now on")
+                _LOGGER.info("[INFO] " + PROXY_USED_DE.format(proxy=proxy))
+            for line, names in _german_lines(said).items():
+                _LOGGER.warning("[WARNUNG] " + line.format(proxy=proxy, hosts=", ".join(names)))
 
 
-def _say_what_it_refuses(proxy: str, hosts: list) -> None:
-    sign_in, refused, wanted = [], [], ""
+def _what_it_says(proxy: str, hosts: list) -> dict:
+    """The proxy's status per host, ``None`` for no answer; nothing at all when it is silent from the first one on."""
+    said: dict = {}
     for host in hosts:
         try:
-            status, wants = _answer_to_connect(proxy, host)
+            status, sign_ins = _answer_to_connect(proxy, host)
         except (OSError, http.client.HTTPException) as error:
-            _LOGGER.warning(f"the proxy {proxy} gave no answer ({type(error).__name__})")
-            _LOGGER.warning("[WARNUNG] " + PROXY_SILENT_DE.format(proxy=proxy))
-            return
-        if status == 407:
-            sign_in.append(host)
-            wanted = wants
-        elif status != 200:
-            refused.append(host)
-            _LOGGER.warning(f"the proxy {proxy} answered {status} for {host}")
-    if sign_in:
-        _LOGGER.warning(f"the proxy {proxy} wants a sign-in: {wanted}")
-        _LOGGER.warning("[WARNUNG] " + PROXY_SIGN_IN_DE.format(proxy=proxy, hosts=", ".join(sign_in)))
-    if refused:
-        _LOGGER.warning("[WARNUNG] " + PROXY_REFUSES_DE.format(proxy=proxy, hosts=", ".join(refused)))
+            _LOGGER.warning(f"the proxy {proxy} gave no answer for {host} ({type(error).__name__})")
+            if not said:
+                return {}
+            status, sign_ins = None, ""
+        else:
+            if status != 200:
+                _LOGGER.warning(f"the proxy {proxy} answered {status} for {host}" + (sign_ins and f", it wants {sign_ins}"))
+        said[host] = status
+    return said
+
+
+def _german_lines(said: dict) -> dict:
+    """``{the German line: the names it is about}``, for what a proxy did not let through."""
+    lines: dict = {}
+    for name, hosts in ADDRESSES.items():
+        for status in dict.fromkeys(said[host] for host in hosts if host in said):
+            if status == 200:
+                continue
+            if status == 407:
+                line = PROXY_SIGN_IN_DE
+            elif status is None or (status >= 500 and status != 511):
+                line = PROXY_ERROR_DE
+            elif status == 511 or status < 400:                   # a page, or the way to one: a sign-in portal's answer
+                line = PROXY_PAGE_DE
+            else:
+                line = PROXY_REFUSES_DE
+            lines.setdefault(line, {})[name] = None
+    return lines
 
 
 def _answer_to_connect(proxy: str, host: str) -> tuple:
     """The status a ``CONNECT`` for ``host`` gets from the proxy, and the sign-ins it offers."""
     connection = http.client.HTTPConnection(proxy, timeout=CHECK_S)
     try:
-        connection.request("CONNECT", f"{host}:443", headers={"Host": f"{host}:443"})
+        connection.request("CONNECT", f"{host}:443", headers={"Host": f"{host}:443", "User-Agent": "EduBotics"})
         answer = connection.getresponse()
         kinds = [value.split(" ")[0] for value in answer.headers.get_all("Proxy-Authenticate", [])]
         return answer.status, ", ".join(kinds)
@@ -143,7 +205,7 @@ def _answer_to_connect(proxy: str, host: str) -> tuple:
 # ── Windows' answer ──────────────────────────────────────────────────────────────────────────────────────────
 
 def windows_answers(hosts, windows) -> dict:
-    """``{host: "<proxy>:<port>", or None for a direct call}``, as Windows' own programs would go."""
+    """``{host: ["<proxy>:<port>", …], nothing for a direct call}``, as Windows' own programs would go."""
     answers, settings, unanswered = {}, windows.settings, None
     for host in hosts:
         found = None
@@ -152,43 +214,35 @@ def windows_answers(hosts, windows) -> dict:
                 found = windows.ask(f"https://{host}/", settings)
             except OSError as error:
                 unanswered = error
-        if found is None:
-            found = "" if bypassed(host, settings.bypass) else settings.proxy
-        answers[host] = first_proxy(found)
+        proxies, bypass = found or (settings.proxy, settings.bypass)
+        answers[host] = [] if bypassed(host, bypass) else https_proxies(proxies)
     if unanswered is not None and settings.script:                # detection alone finds nothing in most networks
         _LOGGER.warning(f"the school's proxy script gave no answer ({unanswered})")
     return answers
 
 
-def first_proxy(proxies: str):
-    """The first proxy for HTTPS of a WinHTTP list, ``([<scheme>=][<scheme>"://"]<server>[":"<port>])`` by semicolons or
-    blanks, as ``<server>:<port>``: WinHTTP takes the first one too. A password in it is left out."""
+def https_proxies(proxies: str) -> list:
+    """The proxies for HTTPS of a WinHTTP list, ``([<scheme>=][<scheme>"://"]<server>[":"<port>])`` by semicolons or
+    blanks, each as ``<server>:<port>``, in its order. A password in it is left out."""
+    found = []
     for entry in re.split(r"[;\s]+", proxies):
         kind, _, rest = entry.rpartition("=")
-        server = rest.rpartition("://")[2].rpartition("@")[2].rstrip("/")
-        if server and kind.lower() in ("", "https"):
-            return server if re.search(r":\d+$", server) else f"{server}:80"
-    return None
+        scheme, _, address = rest.rpartition("://")
+        server = address.rpartition("@")[2].rstrip("/")
+        if server and kind.lower() in ("", "https") and not scheme.lower().startswith("socks"):
+            found.append(server if re.search(r":\d+$", server) else f"{server}:80")
+    return found
 
 
 def bypassed(host: str, bypass: str) -> bool:
-    """Whether the fixed proxy's exceptions name ``host`` (``<local>`` means names without a dot: none of ours)."""
+    """Whether a proxy's exceptions name ``host`` (``<local>`` means names without a dot: none of ours)."""
     patterns = (re.sub(r":\d+$", "", entry.rpartition("://")[2]) for entry in re.split(r"[;,\s]+", bypass.lower()))
     return any(fnmatch.fnmatchcase(host, pattern) for pattern in patterns if pattern)
 
 
-class _NoWindows:
-    """Development: the environment is all there is."""
-
-    settings = Settings(False, "", "", "")
-
-    def close(self) -> None:
-        pass
-
-
 def _windows():
     if sys.platform != "win32":
-        return _NoWindows()
+        return None
     import ctypes
     from ctypes import wintypes
 
@@ -238,8 +292,9 @@ def _windows():
             if not self._session:
                 raise ctypes.WinError(ctypes.get_last_error())
 
-        def ask(self, url: str, settings: Settings):
-            """What detection or the script says for ``url``: a list, ``""`` for a direct call; ``OSError`` for nothing."""
+        def ask(self, url: str, settings: Settings) -> tuple:
+            """What detection or the script says for ``url``: a list, ``""`` for a direct call, and its exceptions, which
+            WinHTTP applies to a request as well (WINHTTP_OPTION_PROXY); ``OSError`` for nothing."""
             options = AutoProxyOptions(
                 flags=(1 if settings.detect else 0) | (2 if settings.script else 0),         # AUTO_DETECT, CONFIG_URL
                 detect_flags=3 if settings.detect else 0,                                    # by DHCP, then by DNS
@@ -247,9 +302,11 @@ def _windows():
             info = ProxyInfo()
             if not winhttp.WinHttpGetProxyForUrl(self._session, url, ctypes.byref(options), ctypes.byref(info)):
                 raise ctypes.WinError(ctypes.get_last_error())
-            text(info.bypass)
-            return text(info.proxy)
+            return text(info.proxy), text(info.bypass)
 
         def close(self) -> None:
             winhttp.WinHttpCloseHandle(self._session)
     return Windows()
+
+
+SCHOOL_PROXY = SchoolProxy()         # this process's: the station's start asks it, and whoever starts a child (C4-08a)

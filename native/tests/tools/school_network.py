@@ -125,13 +125,17 @@ def _authority_and_certificate(folder: Path, names=HOSTS, authority="Die Schule"
 
 
 class SchoolNetwork:
-    """The proxy, ``address`` ``127.0.0.1:<port>``: each CONNECT is ``connected`` and then served here, behind the
-    school's own certificate, as a filter that inspects TLS does; each request read is in ``requests``."""
+    """The proxy, ``address`` ``127.0.0.1:<port>``: each CONNECT is ``connected`` (whole in ``heads``) and then served
+    here, behind the school's own certificate, as a filter that inspects TLS does; each request read is in ``requests``,
+    and what each connection agreed to speak in ``protocols``."""
 
     def __init__(self, folder: Path) -> None:
         self.authority, certificate = _authority_and_certificate(folder)
         self._tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self._tls.load_cert_chain(certificate)
+        self._tls.set_alpn_protocols(["h2", "http/1.1"])
+        self.heads: list[str] = []
+        self.protocols: list = []
         self.connected: list[str] = []
         self.requests: list[str] = []
 
@@ -146,9 +150,11 @@ class SchoolNetwork:
     def _serve(self, client: socket.socket) -> None:
         try:
             with client:
-                self.connected.append(self._head(client).split()[1])
+                self.heads.append(self._head(client))
+                self.connected.append(self.heads[-1].split()[1])
                 client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
                 with self._tls.wrap_socket(client, server_side=True) as inside:
+                    self.protocols.append(inside.selected_alpn_protocol())
                     while head := self._head(inside):
                         self.requests.append(head.splitlines()[0])
                         body = json.dumps({"id": "lena/omx", "sha": "a" * 40, "siblings": []}).encode()

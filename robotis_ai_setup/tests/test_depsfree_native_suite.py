@@ -43,7 +43,17 @@ def _declared_depsfree() -> int:
     return count
 
 
+def _summary(result: subprocess.CompletedProcess) -> str:
+    """pytest's last line, from stdout alone: a daemon thread of a test may still write to stderr after it."""
+    return result.stdout.strip().splitlines()[-1]
+
+
 class TheDepsfreeNativeTestsPassHere(unittest.TestCase):
+    def test_a_line_on_stderr_is_never_the_summary(self):
+        late = "[WARN] [edubotics_station]: the school's proxy script gave no answer"
+        result = subprocess.CompletedProcess([], 0, stdout="....\n4 passed in 0.10s\n", stderr=late + "\n")
+        self.assertEqual(_summary(result), "4 passed in 0.10s")
+
     def test_python_m_pytest_native_tests_m_depsfree(self):
         if importlib.util.find_spec("pytest") is None:
             self.fail("pytest is not installed: ci.yml's python-tests installs it, and this bridge needs it")
@@ -52,9 +62,8 @@ class TheDepsfreeNativeTestsPassHere(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, "-m", "pytest", "native/tests", "-m", "depsfree", "-q", "-rs", "-p", "no:cacheprovider"],
             cwd=REPO, capture_output=True, text=True, timeout=600)
-        output = result.stdout + result.stderr
-        self.assertEqual(result.returncode, 0, output[-6000:])
-        summary = output.strip().splitlines()[-1]
+        self.assertEqual(result.returncode, 0, (result.stdout + result.stderr)[-6000:])
+        summary = _summary(result)
         passed = re.search(r"(\d+) passed", summary)
         self.assertIsNotNone(passed, summary)
         self.assertGreaterEqual(int(passed.group(1)), declared, summary)

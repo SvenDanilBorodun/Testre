@@ -45,6 +45,8 @@ import statistics
 import threading
 import time
 from typing import NamedTuple, Optional
+import urllib.parse
+import urllib.request
 
 import aiohttp
 import certifi
@@ -82,6 +84,13 @@ class _Answer(NamedTuple):
     error: Optional[tuple] = None    # parse_error's (code, retry, seq, reason, server_v)
     status: Optional[int] = None
     rtt_ms: Optional[float] = None
+
+
+def proxy_for(url):
+    """The proxy ``HTTPS_PROXY`` and ``NO_PROXY`` name for this address, else None. Never aiohttp's own ``trust_env``:
+    it reads the account's netrc as well and sends the password in it along, to the proxy too."""
+    address = urllib.parse.urlsplit(url)
+    return None if urllib.request.proxy_bypass(address.hostname) else urllib.request.getproxies().get(address.scheme)
 
 
 class CloudClient:
@@ -261,7 +270,7 @@ class CloudClient:
         session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=None, connect=self.CONNECT_TIMEOUT_S),
             connector=self._make_connector(), headers={'User-Agent': 'edubotics-robot/1'},
-            trust_env=True)                 # HTTPS_PROXY / NO_PROXY: the school's proxy
+            proxy=proxy_for(self._base_url))
         try:
             hello = asyncio.ensure_future(self._hello(session))
             self._tasks.add(hello)

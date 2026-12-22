@@ -1192,7 +1192,8 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   PAC included, through WinHTTP, once per address the engine calls (the cloud API, the Hub and its storage, the Modal
   edge; Supabase is the page's alone), beside the station's start. The answer is the station's own
   `HTTPS_PROXY`/`NO_PROXY` (loopback always in `NO_PROXY`), which its children inherit; every aiohttp session that
-  leaves the PC has `trust_env=True`, and the station's hops never have it. The school-PC record's network row
+  leaves the PC is handed its proxy (`cloud_client.proxy_for`), the station's hops never are, and none uses
+  `trust_env`, which reads the account's netrc as well. The school-PC record's network row
   (session B) proves it on a real school network.
 - **dependsOn** C4-06, C4-05c · **externalGates** `B-S12` (a second Windows account gets nothing —
   extended in the main file's §3.1 by "another account binds `0.0.0.0:P` and `[::]:P`, before and
@@ -1244,10 +1245,12 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   `EDUBOTICS_WRIST_CAMERA` from the kit state), `protokoll.py` (the ring, `MARKERS`, the pumps of
   every child's `stdout` / `stderr` into ring and rotating log), `netcheck.py`, `texts_de.py`; record
   the contract fixture from the Pi agent (Appendix 4 B4).
-  **The school's proxy (P17):** the supervisor calls the station's one `SchoolProxy.look_up()` before every start of
-  the robot tier, waits for its thread at most `school_proxy.LOOK_UP_S` in a worker thread, and hands the tier the
-  station's `HTTPS_PROXY` and `NO_PROXY` as they are then; the System page's status shows the last of its lines
-  („Proxy der Schule wird verwendet: …", or what the IT has to do) for as long as it holds.
+  **The school's proxy (P17):** the supervisor calls `school_proxy.SCHOOL_PROXY.look_up()` before every start of the
+  robot tier, waits in a worker thread for the event it answers with, at most 20 s (detection takes seconds, a script up
+  to a minute; after that the tier starts with what is there), and only then copies the environment it hands the tier:
+  a copy made while the variables change can fail. The event does not wait for the proxy's own answers. The System
+  page's status shows the German lines of the last look-up („Proxy der Schule wird verwendet: …", what is to be done)
+  until the next one.
   **The supervisor owns every child** (Appendix 4 B1): the capture process for the whole app session;
   the arm link and the robot tier as a PAIR per „Umgebung starten" (one fresh pre-connected pipe, the
   arm link first, the station's own copies closed — seam §1); the start order arm link → robot tier →

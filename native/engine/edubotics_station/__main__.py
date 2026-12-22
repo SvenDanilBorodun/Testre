@@ -125,7 +125,7 @@ def main(argv=None) -> int:
     from edubotics_station.front import Front
 
     logging_redact.install()
-    school_proxy.SchoolProxy().look_up()
+    school_proxy.SCHOOL_PROXY.look_up()
     try:
         front = Front(args.web, key)
     except static.BadManifest as error:

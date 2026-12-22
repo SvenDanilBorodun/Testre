@@ -615,8 +615,8 @@ middle, move it again with the torque on, and say whether it resisted (y/n). If 
 says so before that move: the joint may hold, do not force it. It ends with the torque off, and records what was
 measured also when it ends early.
 
-Proposed bar: register 48 reads 0; `Torque_Enable` reads 1 throughout the move (otherwise nothing was tested);
-the move covers ≥ 80 % of the window; `Present_Load` with the torque on at most 2 % above the floor with it off;
+Proposed bar: register 48 reads 0; `Torque_Enable` reads 0 throughout the first move and 1 throughout the second
+(otherwise nothing was tested); the second move covers ≥ 80 % of the window; `Present_Load` with the torque on at most 2 % above the floor with it off;
 no felt resistance. If it fails, tell the build session which way:
 
 - a joint resists although register 48 reads 0: the servo does not take a zero limit as "no output";

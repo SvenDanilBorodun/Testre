@@ -218,6 +218,7 @@ READ_ATTEMPTS = 3
 # An EEPROM commit can outlast the reply budget (the ID write): the new id is
 # read this often, at 0.2 s each, before it counts as not taken.
 ID_SETTLE_ATTEMPTS = 10
+FACTORY_WINDOW = [0, TICKS_PER_REV - 1]    # Min/Max_Position_Limit of a new servo
 # A 12 V supply reads 10 V or more, under load too.
 SUPPLY_12V_DV = 100
 
@@ -314,11 +315,17 @@ def _retry(read):
                 raise
 
 
+def _position_window(bus, sid):
+    return [bus.read_u16(sid, fb.REG_MIN_POSITION_LIMIT),
+            bus.read_u16(sid, fb.REG_MAX_POSITION_LIMIT)]
+
+
 def _supply_was_gone(sid):
     """Lock back at 1 by itself: a supply dip that lost no packet."""
     return (f'[FEHLER] Servo {sid}: Lock stand schon wieder auf 1 — die '
             'Versorgung war kurz weg, Werte stehen vielleicht nur im '
-            'Arbeitsspeicher. Bitte das Netzteil aus- und wieder einschalten.')
+            'Arbeitsspeicher. Bitte das Netzteil aus- und wieder einschalten: '
+            'sonst meldet der nächste Lauf [OK], obwohl Werte fehlen.')
 
 
 def _read_back(bus, sid, own):
@@ -733,8 +740,11 @@ def assign_id(bus, old: int, new: int) -> None:
             raise SystemExit(f'[FEHLER] Servo {old}: Modell {model} passt nicht '
                              f'zur ID {new} — es wird nichts geschrieben.')
         # A leader's windows are the follower's, so the boot probe would pass
-        # it, and that joint would have no torque.
-        if new in SERVO_IDS and bus.read_u16(old, fb.REG_MAX_TORQUE_LIMIT) == 0:
+        # it, and that joint would have no torque. With the factory window
+        # (limp-loose on a follower spare) the probe refuses the arm until
+        # provision has written the follower's limit.
+        if (new in SERVO_IDS and bus.read_u16(old, fb.REG_MAX_TORQUE_LIMIT) == 0
+                and _position_window(bus, old) != FACTORY_WINDOW):
             raise SystemExit(
                 f'[FEHLER] Servo {old}: Max_Torque_Limit (Register 16) ist 0, er '
                 'ist ein Leader-Servo. Im Follower-Arm hätte sein Gelenk kein '
@@ -770,9 +780,8 @@ def limp_loose(bus, sid: int) -> None:
             raise SystemExit(f'[FEHLER] Servo {sid}: Modell {model} ist kein '
                              'Leader-Servo.')
         _check_leader_voltage(bus, sid)
-        window = [bus.read_u16(sid, fb.REG_MIN_POSITION_LIMIT),
-                  bus.read_u16(sid, fb.REG_MAX_POSITION_LIMIT)]
-        if window != [0, TICKS_PER_REV - 1]:
+        window = _position_window(bus, sid)
+        if window != FACTORY_WINDOW:
             # A provisioned follower spare with 0 here would be limp in the arm.
             raise SystemExit(
                 f'[FEHLER] Servo {sid}: Positionsgrenzen {window} — er ist schon '

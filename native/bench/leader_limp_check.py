@@ -18,13 +18,14 @@ position, so nothing moves by itself. Then, one servo at a time:
 2. The driver's seed (Goal = Present), Torque_Enable 1, and the same move again.
 3. Torque_Enable 0, read back; the operator says whether the joint resisted.
 
-A move in which Torque_Enable did not read 1 throughout proves nothing and fails. A servo that stops answering
-fails alone, and what was measured is recorded also when the run ends early (Ctrl+C included).
+A move in which Torque_Enable did not read what the step set, throughout, proves nothing and fails. A servo that stops
+answering fails alone, and what was measured is recorded also when the run ends early (Ctrl+C included; the readings
+of a servo that was not finished are in the raw samples).
 
 The product's arm link never writes a leader: this bench is the one place that does, with the torque limit at 0.
 
-Bar (a proposal): register 48 reads 0; Torque_Enable reads 1 in every reading of the move; that move covers at least
-80 % of the window; |Present_Load| with the torque on at most 20 per mille (2 %) above the floor with it off; no felt
+Bar (a proposal): register 48 reads 0; Torque_Enable reads 0 in every reading of the first move and 1 in every reading
+of the second; that one covers at least 80 % of the window; |Present_Load| with the torque on at most 20 per mille (2 %) above the floor with it off; no felt
 resistance.
 
     python native/bench/leader_limp_check.py --bench --port COM7 --arm-serial V1L-0001
@@ -162,6 +163,7 @@ def one_servo(bus, driver, sid, facts, seconds, ask, sleep, clock, rows):
     low, high = facts["window"]
     travel = travel_ticks([r.position_raw for r in on]) / max(1, high - low)
     row = dict(facts, travel_of_window=round(travel, 3), load_floor=_load(quiet), load_on=_load(on),
+               torque_on_readings=sum(r.torque_enable != 0 for r in quiet),
                torque_off_readings=sum(r.torque_enable != 1 for r in on),
                resisted=_yes(ask, f"Servo {sid}: did the joint resist you with the torque on? (y/n) "))
     row["failures"] = judge(row, off)
@@ -170,6 +172,9 @@ def one_servo(bus, driver, sid, facts, seconds, ask, sleep, clock, rows):
 
 def judge(row, torque_off):
     failures = []
+    if row["torque_on_readings"]:
+        failures.append(f"Torque_Enable read other than 0 in {row['torque_on_readings']} readings of the move with "
+                        "the torque off: the load floor is not one, so nothing is proven")
     if row["torque_off_readings"]:
         failures.append(f"Torque_Enable read other than 1 in {row['torque_off_readings']} readings of the move with "
                         "the torque on: the servo was not switched on throughout, so nothing is proven")
@@ -204,14 +209,15 @@ def run(bus, args, started_at, ask=input, sleep=None, clock=None, script=__file_
             print(f"servo {sid}: {'; '.join(servos[str(sid)]['failures']) or 'limp'}", flush=True)
         complete = True
     finally:
-        if servos:                          # what was measured is kept, however the run ends
+        if servos or rows:                  # what was measured is kept, however the run ends
             passed = complete and not any(row["failures"] for row in servos.values())
             verdict = "pass" if passed else "fail"
             folder = record.write_record(
                 GATE, script, started_at=started_at, rig=rig, firmware=None, parameters=parameters,
                 summary={"servos": servos, "complete": complete},
-                proposed_bar={"torque_limit_ram": 0, "torque_off_readings": 0, "min_travel_of_window": MIN_TRAVEL,
-                              "max_load_above_floor_permille": LOAD_ABOVE_FLOOR, "resisted": False},
+                proposed_bar={"torque_limit_ram": 0, "torque_on_readings": 0, "torque_off_readings": 0,
+                              "min_travel_of_window": MIN_TRAVEL, "max_load_above_floor_permille": LOAD_ABOVE_FLOOR,
+                              "resisted": False},
                 verdict=verdict,
                 raw_tables={"samples": (["sid", "phase", "position", "load_permille", "torque_enable"], rows)},
                 notes=args.notes, records_dir=args.records_dir)

@@ -8,9 +8,11 @@ a limp servo follows it and reads no load, a servo whose RAM Torque_Limit is not
 from __future__ import annotations
 
 import contextlib
+import gzip
 import io
 import json
 import os
+from pathlib import Path
 import re
 import sys
 import tempfile
@@ -230,9 +232,47 @@ class LeaderLimp(_Bench):
         self.assertEqual(sorted(doc["summary"]["servos"]), ["11", "12"])
         self.assertEqual((doc["summary"]["complete"], doc["verdict_by_script"]), (False, "fail"))
 
+    def test_ctrl_c_on_the_first_servo_keeps_its_readings(self):
+        # A loose sample is the only servo of its run.
+        sim = self.leader()
+        operator = Operator(sim)
+        move = operator.sleep
+
+        def sleep(seconds):
+            if sim.torque(11) == 1:
+                raise KeyboardInterrupt
+            move(seconds)
+
+        operator.sleep = sleep
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_bench(sim, operator, ids=(11,))
+        doc = self.record()
+        self.assertEqual((doc["summary"]["servos"], doc["summary"]["complete"], doc["verdict_by_script"]),
+                         ({}, False, "fail"))
+        with gzip.open(next(Path(self.folder).rglob("samples.csv.gz")), "rt", encoding="utf-8") as fh:
+            phases = {line.split(",")[1] for line in fh.readlines()[1:]}
+        self.assertEqual(phases, {"off", "on"})      # the first reading with the torque on is in it too
+
+    def test_a_torque_that_is_on_in_the_move_without_it_hides_the_load(self):
+        sim = self.leader()
+        operator = Operator(sim)
+        ask = operator.ask
+
+        def switching(prompt):
+            if "the torque is off" in prompt:
+                sim.servo(11).poke(40, 1)
+            elif "hold its joint" in prompt:
+                sim.servo(11).poke(40, 0)
+            return ask(prompt)
+
+        operator.ask = switching
+        summary = self.run_bench(sim, operator, ids=(11,))
+        self.assertEqual(summary["verdict"], "fail")
+        self.assertIn("floor is not one", " ".join(summary["servos"]["11"]["failures"]))
+
     def test_the_bars(self):
-        row = {"torque_limit_ram": 0, "torque_off_readings": 0, "travel_of_window": 0.8, "load_floor": 5,
-               "load_on": 25, "resisted": False}
+        row = {"torque_limit_ram": 0, "torque_on_readings": 0, "torque_off_readings": 0, "travel_of_window": 0.8,
+               "load_floor": 5, "load_on": 25, "resisted": False}
         self.assertEqual(limp.judge(row, True), [])
         self.assertIn("window", " ".join(limp.judge(dict(row, travel_of_window=0.799), True)))
         self.assertIn("load", " ".join(limp.judge(dict(row, load_on=26), True)))
@@ -358,11 +398,19 @@ class TheSamplesGetARecord(_Bench):
 
     def test_the_manual_gate_writes_a_valid_record(self):
         answers = iter(["pass", "C001 0.9 N, C044 0.6 N, C046 0.5 N at 100 mm"])
+        prompts = []
+
+        def ask(prompt):
+            prompts.append(prompt)
+            return next(answers)
         ns = types.SimpleNamespace(**dict(vars(args(self.folder)), manual="LEADER-SAMPLES", gate=[]))
         with contextlib.redirect_stdout(io.StringIO()):
-            verdicts = vr_checks.run(None, ns, "2026-12-22T10:00:00Z", ask=lambda _p: next(answers))
+            verdicts = vr_checks.run(None, ns, "2026-12-22T10:00:00Z", ask=ask)
         self.assertEqual(verdicts, {"LEADER-SAMPLES": "no_bar"})
+        self.assertNotIn("today's product", " ".join(prompts))
+        self.assertIn("100 mm", prompts[1])
         doc = self.record()
+        self.assertEqual(doc["rig"]["arm_role"], "leader")
         self.assertEqual(doc["gate"], "LEADER-SAMPLES")
         self.assertIn("0.9 N", doc["summary"]["values"])
         with mock.patch.object(bench_bus, "open_bus", side_effect=AssertionError("opened")), \

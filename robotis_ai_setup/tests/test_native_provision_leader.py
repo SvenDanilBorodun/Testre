@@ -639,6 +639,18 @@ class AssignId(unittest.TestCase):
         self.assign(sim, 11, 12)        # a leader spare keeps a leader id
         self.assertEqual([s.id for s in sim.servos], [12])
 
+    def test_a_follower_spare_made_limp_by_mistake_has_a_way_back(self):
+        # limp-loose on a new spare: its factory window stops the driver's boot probe, and provisioning the follower
+        # writes its Max_Torque_Limit.
+        servo = fs.factory_servo(1, STS3215, raw=2000)
+        servo.voltage_dv = LEADER_DV
+        servo.poke(16, 0, 2)
+        servo.power_on()
+        sim = fs.SimBus(fs.SimClock())
+        sim.add_servo(servo)
+        self.assign(sim, 1, 3)
+        self.assertEqual([s.id for s in sim.servos], [3])
+
     def test_a_slow_commit_or_one_lost_reply_is_not_taken_for_a_refusal(self):
         for commit_ms in (410, 900):
             with self.subTest(commit_ms=commit_ms):

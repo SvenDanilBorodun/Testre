@@ -44,7 +44,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import bench_bus, driver_ast, record  # noqa: E402
 
 BENCH_GATES = ("VR1", "VR3", "VR4", "VR9", "VR11", "VR16")
-MANUAL_GATES = ("VR5", "VR6", "VR7", "VR8", "VR10", "VR12", "VR13", "VR14", "VR15", "LEADER-SAMPLES")
+LEADER_SAMPLES = "LEADER-SAMPLES"
+MANUAL_GATES = ("VR5", "VR6", "VR7", "VR8", "VR10", "VR12", "VR13", "VR14", "VR15", LEADER_SAMPLES)
 ARM_IDS = (1, 2, 3, 4, 5, 6)
 SILENT_IDS = (7, 8)
 MOVE_MIN_TICKS = 40                  # a hand turn of ~20° moves ~230 ticks; 40 (3.5°) is the least that counts
@@ -196,16 +197,21 @@ def bench_gates(bus, args, ask):
 
 
 def manual_gate(gate, ask):
-    outcome = ask(f"{gate} under today's product (docs/v1-hardware-bringup.md): the outcome (pass/fail): ").strip()
-    values = ask("The measured values (free text, e.g. joint3_ticks=131; …): ").strip()
-    return {"outcome": outcome.lower(), "values": values}
+    if gate == LEADER_SAMPLES:
+        about = f"{gate}: could the sample be turned and the force read (pass/fail): "
+        values = "The force that turns it, per sample (free text, e.g. C001 0.9 N at 100 mm): "
+    else:
+        about = f"{gate} under today's product (docs/v1-hardware-bringup.md): the outcome (pass/fail): "
+        values = "The measured values (free text, e.g. joint3_ticks=131; …): "
+    return {"outcome": ask(about).strip().lower(), "values": ask(values).strip()}
 
 
 def write(gate, args, started_at, summary, failures, bar, tables, script):
     verdict = "no_bar" if failures is None else ("fail" if failures else "pass")
     if failures:
         summary = dict(summary, failures=failures)
-    folder = record.write_record(gate, script, started_at=started_at, rig=record.rig(args), firmware=None,
+    rig = record.rig(args, arm_role="leader" if gate == LEADER_SAMPLES else "follower")
+    folder = record.write_record(gate, script, started_at=started_at, rig=rig, firmware=None,
                                  parameters={"gate": gate, "port": getattr(args, "port", None)}, summary=summary,
                                  proposed_bar=bar, verdict=verdict, raw_tables=tables, notes=args.notes,
                                  records_dir=args.records_dir)

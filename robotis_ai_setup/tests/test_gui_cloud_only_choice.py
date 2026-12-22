@@ -559,6 +559,18 @@ class WhatIsKnownToBeUpNeedsNoProbe(unittest.TestCase):
             self.assertEqual(set(docker_manager.get_container_status().values()), {"error"})
         self.assertEqual([cmd[-1] for cmd in ran], ["down"])
 
+    def test_the_launch_reaches_its_clean_up_when_an_answer_could_not_be_read(self):
+        """Everything asked before the clean-up: an arm an earlier session left up would stay powered."""
+        clock = iter(range(0, 100, 8))
+        with mock.patch.object(docker_manager.subprocess, "run", side_effect=RuntimeError("can't start new thread")), \
+                mock.patch.object(docker_manager, "time",
+                                  types.SimpleNamespace(time=lambda: next(clock), sleep=lambda _s: None)), \
+                mock.patch.object(docker_manager.wsl_bridge, "_lxss_distro_names", lambda: (True, ["EduBotics"])):
+            self.assertEqual(docker_manager.distro_registration(), "unresponsive")      # so the launch asks again
+            self.assertIs(docker_manager.is_docker_running(), False)
+            self.assertEqual(docker_manager.probe_distro_start(), (False, ""))
+            self.assertIs(docker_manager.wait_for_docker(timeout=40), False)
+
 
 class OneAtATimeWorksOnTheContainers(unittest.TestCase):
     """Start, „Stoppen", „Arme scannen" and „Daten zurücksetzen" each end by saying what is up. A scan

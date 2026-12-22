@@ -38,7 +38,7 @@ _WORKERS = (
     ("_scan_arms", "_do_scan_guarded", "_do_scan", "self._scanning"),
     ("_scan_cameras", "_do_scan_guarded", "_do_scan", "self._scanning"),
     ("_stop_environment", "_do_stop_guarded", "_do_stop", "self.running"),
-    ("_factory_reset", "_do_reset_guarded", "_do_reset", None),
+    ("_factory_reset", "_do_reset_guarded", "_do_reset", "self._stack_busy"),
 )
 
 
@@ -205,6 +205,7 @@ class ARaisingScanDoesNotStrandTheButton(unittest.TestCase):
         owner = types.SimpleNamespace(
             _scanning=False,
             _scan_confirm_open=False,
+            _stack_left_up=False, _stack_busy=False,
             _scan_blocked_reason=lambda: None,
             _confirm_arm_scan_closes_window=lambda *_a: True,
             btn_scan_leader=types.SimpleNamespace(

@@ -1,5 +1,6 @@
 """Health checking for containers and web UI."""
 
+import http.client
 import time
 import urllib.request
 import urllib.error
@@ -7,15 +8,49 @@ import urllib.error
 from .constants import PORT_WEB_UI, WEB_UI_POLL_INTERVAL, WEB_UI_POLL_TIMEOUT
 
 
-def check_web_ui(host: str = "localhost", port: int = PORT_WEB_UI) -> bool:
-    """Check if the web UI is responding."""
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+# Every probe asks this PC itself. urllib's default opener would hand even
+# localhost to the school's proxy (Windows' proxy setting covers it unless an
+# exception names it; a browser never does that) and would follow a redirect to
+# somebody else's page.
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+# In the index.html of every release from 2.41.0 on (and long before), so an
+# older image is recognised too. nginx serves it uncompressed to a client that
+# asks for no encoding, and it is about 1 kB long.
+_OWN_PAGE_MARKS = (b"<title>EduBotics</title>", b'<div id="root">')
+_PAGE_READ_MAX = 64 * 1024
+
+
+def _own_page(host: str, port: int) -> bool | None:
+    """Whose page answers on the web UI's port: ``True`` EduBotics' own,
+    ``False`` another program's (XAMPP serves port 80 too), ``None`` nobody's yet
+    (nothing listens, or Docker's port forwarder hangs up while nginx starts)."""
     try:
-        url = f"http://{host}:{port}/"
-        req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=3) as resp:
-            return resp.status == 200
-    except (urllib.error.URLError, OSError, TimeoutError):
+        with _DIRECT.open(f"http://{host}:{port}/", timeout=3) as resp:
+            page = resp.read(_PAGE_READ_MAX)
+            return resp.status == 200 and all(mark in page for mark in _OWN_PAGE_MARKS)
+    except urllib.error.HTTPError as exc:   # a redirect or an error page: ours is a plain 200
+        exc.close()
         return False
+    except OSError:                         # URLError, a timeout and a dropped connection are OSErrors
+        return None
+    except http.client.HTTPException:       # something that speaks no HTTP
+        return False
+
+
+def check_web_ui(host: str = "localhost", port: int = PORT_WEB_UI) -> bool:
+    """Check if EduBotics' own web UI is responding."""
+    return _own_page(host, port) is True
+
+
+def foreign_web_ui(host: str = "localhost", port: int = PORT_WEB_UI) -> bool:
+    """Check if another program's page answers where the web UI should be."""
+    return _own_page(host, port) is False
 
 
 # Both robot transports are probed THROUGH the physical_ai_manager nginx
@@ -62,7 +97,7 @@ def _upstream_alive(path: str, host: str, port: int, timeout: int = 3) -> bool:
     url = f"http://{host}:{port}{path}"
     req = urllib.request.Request(url, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _DIRECT.open(req, timeout=timeout) as resp:
             return resp.status not in _UPSTREAM_DOWN_STATUSES
     except urllib.error.HTTPError as exc:
         # urllib raises on >=400, so the rosbridge 400 lands here — that is

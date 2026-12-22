@@ -1,0 +1,10 @@
+{
+ "date": "2026-12-22",
+ "reason": "review repairs 2026-12-22, second round: a Hub down for the moment keeps the account for organisation models too; a foreign page on port 80 is never EduBotics' own; the teacher web shares the handover hook",
+ "changes": [
+  ".claude/rules/cloud-api.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/react-session-pi.md: paths added ['physical_ai_tools/physical_ai_manager/src/hooks/useTakeSession.js']",
+  ".claude/rules/react-session-pi.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/windows-gui-installer.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

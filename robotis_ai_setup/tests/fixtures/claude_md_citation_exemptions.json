@@ -227,13 +227,6 @@
   },
   {
    "file": ".claude/rules/react-app-core.md",
-   "citation": "INITIAL_SESSION",
-   "count": 1,
-   "kind": "external",
-   "reason": "supabase-js's auth event."
-  },
-  {
-   "file": ".claude/rules/react-app-core.md",
    "citation": "String.fromCodePoint",
    "count": 1,
    "kind": "external",
@@ -511,13 +504,6 @@
    "count": 1,
    "kind": "external",
    "reason": "Blockly's Field method, which blocks/fieldLoad.js wraps."
-  },
-  {
-   "file": ".claude/rules/studio-editor-state.md",
-   "citation": "TOKEN_REFRESHED",
-   "count": 1,
-   "kind": "external",
-   "reason": "supabase-js's auth event."
   },
   {
    "file": ".claude/rules/studio-editor-state.md",

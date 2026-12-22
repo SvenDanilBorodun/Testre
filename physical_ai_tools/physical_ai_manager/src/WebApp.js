@@ -6,11 +6,11 @@ import toast from 'react-hot-toast';
 import { useDispatch, useSelector } from 'react-redux';
 import { supabase } from './lib/supabaseClient';
 import {
-  setSession,
   setIsLoading,
   requestProfileRefetch,
 } from './features/auth/authSlice';
 import { useMeProfile } from './hooks/useMeProfile';
+import useTakeSession from './hooks/useTakeSession';
 import LoginForm from './components/LoginForm';
 import TeacherDashboard from './pages/teacher/TeacherDashboard';
 import AdminDashboard from './pages/admin/AdminDashboard';
@@ -45,11 +45,13 @@ function WebApp() {
     addWebFontsOnce();
   }, []);
 
+  const takeSession = useTakeSession();
+
   useEffect(() => {
     supabase.auth
       .getSession()
       .then(({ data: { session } }) => {
-        dispatch(setSession(session));
+        takeSession(session);
       })
       .catch((err) => {
         console.error('supabase.getSession failed', err);
@@ -61,10 +63,10 @@ function WebApp() {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
-      dispatch(setSession(session));
+      takeSession(session);
     });
     return () => subscription.unsubscribe();
-  }, [dispatch]);
+  }, [dispatch, takeSession]);
 
   // Shared robust /me loader: retry/backoff, 401/403 → sign-out, 404/5xx →
   // profileError (no sign-out). The only web-specific piece is bouncing a

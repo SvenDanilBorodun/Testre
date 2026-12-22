@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import clsx from 'clsx';
 import toast from 'react-hot-toast';
-import { useDispatch, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
 import {
   confirmDeletionRequest,
   createClassroom,
@@ -26,6 +26,7 @@ import Modal from '../../components/teacher/Modal';
 import { hoursDe, numberDe } from '../../utils/hoursDe';
 import { DELETION_DE, runStudentDeletion } from '../../utils/deletionRequest';
 import useRefetchOnFocus from '../../hooks/useRefetchOnFocus';
+import usePersonDispatch from '../../hooks/usePersonDispatch';
 import {
   Btn,
   Divider,
@@ -37,7 +38,7 @@ import Icon from '../../components/icons/Icon';
 import LegalLinks from '../../components/LegalLinks';
 
 export default function TeacherDashboard({ onLogout }) {
-  const dispatch = useDispatch();
+  const dispatch = usePersonDispatch();
   const token = useSelector((s) => s.auth.session?.access_token);
   const fullName = useSelector((s) => s.auth.fullName);
   const username = useSelector((s) => s.auth.username);

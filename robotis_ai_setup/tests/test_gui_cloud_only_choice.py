@@ -422,18 +422,22 @@ class WslStaysAwakeFromTheLaunchToTheClose(unittest.TestCase):
                 window.press("Stoppen")
                 self.assertEqual((len(window.asked), window.docker.up), (1, set()))
 
-    def test_an_up_that_failed_over_a_web_page_left_up_counts_as_the_new_arm(self):
-        """It can have run out of time after it started the V1."""
-        window = _Window()
-        window.docker.up, window.owner._stack_left_up, window.owner._rs_cloud_only = {WEB}, True, True
+    def test_an_up_that_failed_counts_as_the_new_arm_unless_the_old_one_stands_under_the_tower(self):
+        """It can have run out of time after it started the V1 under the tower."""
+        for before in ({"_rs_cloud_only": True}, {"_rs_scene_profile": "legacy"}):
+            with self.subTest(before):
+                window = _Window()
+                window.docker.up, window.owner._stack_left_up = {WEB}, True
+                for name, value in before.items():
+                    setattr(window.owner, name, value)
 
-        def runs_out_of_time(gpu=False, log=None):
-            window.docker.up = set(ROBOT)
-            return False
-        window.docker.start_containers = runs_out_of_time
-        window.start()
-        window.press("Stoppen")
-        self.assertEqual((len(window.asked), window.docker.up), (1, set()))
+                def runs_out_of_time(gpu=False, log=None):
+                    window.docker.up = set(ROBOT)
+                    return False
+                window.docker.start_containers = runs_out_of_time
+                window.start()
+                window.press("Stoppen")
+                self.assertEqual((len(window.asked), window.docker.up), (1, set()))
 
     def test_closing_while_the_child_starts_ends_it(self):
         starting, go_on, ended = threading.Event(), threading.Event(), []

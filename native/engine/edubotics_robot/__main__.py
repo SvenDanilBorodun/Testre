@@ -12,8 +12,8 @@ whose port the ``ready`` event carries as ``internal_port``; it answers 503 unti
 ``bootstrap.boot``, which hands the same secret to the Daten sidecar (C4-05c; the stdin is read once, here):
 today's node runs unchanged on the compatibility runtime until its control channel says ``shutdown`` or ends; the
 server stops after it (every client is closed). The runtime's log sink writes from a thread of its own, so before
-the exit the tier waits until it has written every line (``LOG_DRAIN_S`` at most: longer only when nobody reads
-its stderr) - the node's last lines, its ``finally`` block's, reach the parent.
+the exit the tier waits until it has written every line (``edubotics_proc.log_drain``) - the node's last lines, its
+``finally`` block's, reach the parent.
 Exit 0 when the node's ``main()`` returned, and when the station's stop landed while the node was being built:
 the exception left ``main()`` before the ``try`` whose ``finally`` tears the node down, the statement after
 ``executor.add_node(node)`` (``_stopped_while_building``; ``main()`` judges a stop during ``spin()`` itself); then
@@ -37,9 +37,8 @@ import multiprocessing
 import os
 import sys
 import textwrap
-import time
 
-from edubotics_proc import win_timing
+from edubotics_proc import log_drain, win_timing
 from edubotics_proc.channel import ChannelError
 from edubotics_robot import bootstrap, internal_http
 from edubotics_robot.control import Control
@@ -47,8 +46,6 @@ from edubotics_runtime.logger import SINK, Logger
 
 EXIT_REFUSED = 2
 EXIT_BAD_CONTROL = 3
-LOG_DRAIN_S = 2.0
-LOG_DRAIN_POLL_S = 0.01
 CHILD_END_S = 2.0          # a terminated spawn child ended within 0.05 s, starting or running (macOS, 20 each)
 _LOGGER = Logger("edubotics_robot")
 
@@ -59,9 +56,7 @@ def _refuse(code: int, text: str) -> int:
 
 
 def _drain_log() -> None:
-    end = time.monotonic() + LOG_DRAIN_S
-    while SINK.pending() and time.monotonic() < end:
-        time.sleep(LOG_DRAIN_POLL_S)
+    log_drain.drain(SINK.pending)
 
 
 def _left_main_before_its_teardown(error: BaseException) -> bool:

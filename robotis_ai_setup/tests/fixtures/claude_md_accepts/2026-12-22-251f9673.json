@@ -1,0 +1,11 @@
+{
+ "date": "2026-12-22",
+ "reason": "spec C, C4-07: the station's front (a rule file of its own); the internal header, paths and secret rule moved to edubotics_proc/internal_zone.py",
+ "changes": [
+  ".claude/rules/native-engine.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/native-rosbridge-mjpeg.md: mentions added ['native/engine/edubotics_proc/internal_zone.py']",
+  ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-station-front.md: new file",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

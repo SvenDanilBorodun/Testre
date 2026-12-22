@@ -16,8 +16,8 @@ anything else runs; one without it is closed without an answer (no ``101``, no `
 logged without its path. A head the parser refuses (malformed, overlong) is answered 400 by aiohttp before any
 check can run, and logged as one line naming the refusal's kind: aiohttp's own log line would quote up to 100
 bytes of the head - the secret, a session cookie (``_ServerLog``). The secret is the first line of the tier's stdin
-(``read_secret``; the station mints 256 bits per start and ``spawn_child`` writes it): 43 to 128 characters of
-base64url, so it fits a header.
+(``read_secret``; the station mints 256 bits per start and ``spawn_child`` writes it). The header, the two paths and
+the secret's shape are ``edubotics_proc.internal_zone``'s, which the station's front reads too.
 
 A handler whose connection is lost is cancelled (``handler_cancellation``): a stream that waits for a frame and a
 pending ``call_service`` end with their client. ``stop`` ends every client (WebSocket close 1001, the end of each
@@ -31,7 +31,6 @@ import asyncio
 import hmac
 import logging
 from pathlib import Path
-import re
 import threading
 import traceback
 
@@ -39,15 +38,11 @@ from aiohttp import web
 from aiohttp.http_exceptions import HttpProcessingError
 
 from edubotics_proc import net
+from edubotics_proc.internal_zone import HEADER, ROSBRIDGE_PATH, SECRET_PATTERN, STREAM_PATH, read_secret  # noqa: F401
 from edubotics_robot.mjpeg import MjpegSource
 from edubotics_robot.rosbridge import RosbridgeSubset
 from edubotics_runtime.logger import Logger
 
-HEADER = "X-EduBotics-Internal"
-ROSBRIDGE_PATH = "/rosbridge"
-STREAM_PATH = "/video/stream"
-SECRET_PATTERN = re.compile(r"[A-Za-z0-9_-]{43,128}")
-SECRET_LINE_BYTES = 256
 START_S = 30.0       # the server was up within 0.5 ms on a workstation; the Windows leg is unmeasured
 STOP_S = 10.0        # a WebSocket closed, a stream ended and the loop closed within 1 ms on a workstation
 _LOGGER = Logger("internal_http")
@@ -72,18 +67,6 @@ _SERVER_LOG = logging.getLogger("edubotics_robot.internal_http")
 _SERVER_LOG.propagate = False
 _SERVER_LOG.setLevel(logging.DEBUG)       # aiohttp logs a first request's bad method at DEBUG: it is a refusal too
 _SERVER_LOG.addHandler(_ServerLog())
-
-
-def read_secret(stream) -> str:
-    """The internal secret: the first line of ``stream`` (binary), without its end (``\\n`` or ``\\r\\n``);
-    ``ValueError`` when there is none or it is not exactly one line of ``SECRET_PATTERN`` (a ``\\r`` inside it is
-    no line end: the part before it is no secret the station sent). The tier's one read of its stdin (``__main__``,
-    before the boot, which hands the secret to the Daten sidecar)."""
-    lines = stream.readline(SECRET_LINE_BYTES).splitlines()
-    secret = lines[0].decode("ascii", "replace") if len(lines) == 1 else ""
-    if not SECRET_PATTERN.fullmatch(secret):
-        raise ValueError("no internal secret (43 to 128 characters of base64url) as the first line of stdin")
-    return secret
 
 
 def live_bus():

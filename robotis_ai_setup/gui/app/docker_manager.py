@@ -1403,29 +1403,6 @@ def restart_open_manipulator(gpu: bool = False, log=None) -> bool:
         return False
 
 
-def stop_cloud_only(log=None) -> bool:
-    """Stop the physical_ai_manager container (cloud-only mode counterpart).
-
-    Uses 'stop' + 'rm' instead of 'down' so it doesn't tear down the network
-    or volumes that the full-stack mode might rely on.
-    """
-    try:
-        for action in (
-            ["stop", "physical_ai_manager"],
-            ["rm", "-f", "physical_ai_manager"],
-        ):
-            subprocess.run(
-                _docker_cmd(*_compose_args(gpu=False), *action, cwd_wsl=DOCKER_DIR_WSL),
-                capture_output=True, text=True, timeout=60,
-                **_SUBPROCESS_KWARGS,
-            )
-        return True
-    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
-        if log:
-            log(f"Docker Compose Fehler: {e}")
-        return False
-
-
 def manager_container_running() -> bool:
     """Return True iff only the physical_ai_manager container is up.
 
@@ -1489,7 +1466,8 @@ STACK_STOP_TIMEOUT_S = 120
 
 
 def stop_containers(gpu: bool = False) -> bool:
-    """Stop all containers via docker compose down."""
+    """Stop all containers via docker compose down, those of a cloud-only session too. Without `-v` every
+    volume stays."""
     cmd = _docker_cmd(
         *_compose_args(gpu), "down",
         cwd_wsl=DOCKER_DIR_WSL,

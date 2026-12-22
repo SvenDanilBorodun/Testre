@@ -806,6 +806,12 @@ class EduBoticsApp:
         self.tower_camera_enabled = tk.BooleanVar(
             value=_saved_scene_profile == PROFILE_TOWER)
         self._rs_scene_profile = _saved_scene_profile
+        # What the last start started. The checkbox `cloud_only` is only the
+        # choice for the NEXT one: whoever asks whether a robot runs reads this
+        # or asks Docker, never the checkbox.
+        self._rs_cloud_only = False
+        # A failed start left containers up: „Stoppen" is live over them.
+        self._stack_left_up = False
         # True while ticking the box probes the scene camera.
         self._tower_probe_running = False
         # True while THIS GUI is mid-leader-toggle (rewriting the .env +
@@ -1587,8 +1593,11 @@ class EduBoticsApp:
                 self.btn_factory_reset.config(state=tk.DISABLED)
                 return
             # Factory Reset needs only a ready distro, no hardware scan —
-            # it must work in cloud-only mode and on a half-configured rig.
-            self.btn_factory_reset.config(state=tk.NORMAL)
+            # it must work in cloud-only mode and on a half-configured rig. But
+            # it stops the containers first: over those a failed start left up
+            # the arm would fall without the question „Stoppen" asks.
+            self.btn_factory_reset.config(
+                state=tk.DISABLED if self._stack_left_up else tk.NORMAL)
             if self._tower_probe_running:
                 # The probe holds the scene camera the start would open.
                 self.btn_start.config(state=tk.DISABLED)
@@ -1605,11 +1614,15 @@ class EduBoticsApp:
         environment RUNS (the type is hardset/snapshotted at "Umgebung starten")
         and in CLOUD-ONLY mode (no robot, so the type is irrelevant). Restores
         the readonly (dropdown) state otherwise. Main-thread only; tolerant of a
-        not-yet-built widget so early prereq ticks can't raise."""
+        not-yet-built widget so early prereq ticks can't raise.
+        „Nur Cloud-Training" beside it is frozen until nothing runs any more,
+        the containers a failed start left up included."""
         disabled = self.running or self.cloud_only.get() or self._tower_probe_running
         try:
             self.robot_type_combo.config(
                 state="disabled" if disabled else "readonly")
+            self.cloud_only_check.state(
+                ["disabled"] if self.running or self._stack_left_up else ["!disabled"])
         except (tk.TclError, AttributeError):
             pass
         self._update_tower_camera_check()
@@ -3084,7 +3097,7 @@ class EduBoticsApp:
         case where there is nothing to warn about.
 
         ONLY ASKS WHEN THERE IS SOMETHING TO LOSE, and says what. A running
-        environment with the arm (not cloud-only; ``self.running``, or — as
+        environment with the arm (not started cloud-only; ``self.running``, or — as
         `_on_close` asks, since the flag reads False over a stack a failed
         start left up — ``arm_up``, `docker_manager.any_container_running`'s
         answer, which `_scan_arms` asks on a worker): the scan
@@ -3132,7 +3145,7 @@ class EduBoticsApp:
         nothing at all. Both outcomes are already correct, so there is nothing
         to synchronise.
         """
-        arm = (not fall_warned and not self.cloud_only.get()
+        arm = (not fall_warned and not self._rs_cloud_only
                and (self.running or arm_up))
         window = webview_window.has_live_window()
         if not (arm or window):
@@ -3219,7 +3232,7 @@ class EduBoticsApp:
             return
         # Docker is asked on a worker, never here on the Tk thread
         # (`_scan_arms_after_stack_probe`), and only when nothing else decides.
-        if arm_up is None and not (fall_warned or self.running or self.cloud_only.get()):
+        if arm_up is None and not (fall_warned or self.running or self._rs_cloud_only):
             self._scan_arms_after_stack_probe(fall_warned)
             return
         # BEFORE any state changes: a declined scan must leave the GUI exactly
@@ -3288,6 +3301,7 @@ class EduBoticsApp:
                 self._stop_camera_bridge()
                 self._stop_rs_control_server()
                 self.running = False
+                self._stack_left_up = False
                 self.root.after(0, lambda: self.btn_stop.config(state=tk.DISABLED))
                 self.root.after(0, lambda: self.btn_open_browser.config(state=tk.DISABLED))
                 self.root.after(0, self._update_start_button)
@@ -4460,19 +4474,22 @@ class EduBoticsApp:
         # Robot type is HARDSET at start (MANAGED .env key EDUBOTICS_ROBOT_TYPE).
         # Read it on the main thread; the worker below, the .env regen, the
         # webview URL, and the RS leader-toggle all reuse self._rs_robot_type.
-        self._rs_robot_type = self._selected_robot_profile()
+        robot_type = self._selected_robot_profile()
 
-        if not is_cloud_only and not self._hardware_ready(self._rs_robot_type):
+        if not is_cloud_only and not self._hardware_ready(robot_type):
             # „Fehlende Hardware" is the wrong title for a wrong-FAMILY scan:
             # the hardware is not missing, it belongs to the other robot type.
-            if self._arms_conflict_with_family(self._rs_robot_type):
+            if self._arms_conflict_with_family(robot_type):
                 messagebox.showwarning("Falscher Robotertyp", ARM_FAMILY_MISMATCH_DE)
-            elif ROBOT_PROFILES.get(self._rs_robot_type, {}).get("scan_requires_leader", True):
+            elif ROBOT_PROFILES.get(robot_type, {}).get("scan_requires_leader", True):
                 messagebox.showwarning("Fehlende Hardware", "Bitte beide Arme scannen und identifizieren, bevor du startest.")
             else:
                 messagebox.showwarning("Fehlende Hardware", "Bitte den Follower-Arm scannen und identifizieren, bevor du startest.")
             return
 
+        # Only now: a refused start leaves what an earlier one left up running.
+        self._rs_robot_type = robot_type
+        self._rs_cloud_only = is_cloud_only
         # The scene camera's profile is fixed here too, like the robot type: the
         # .env below and the camera bridge take it. A robot type without a scene
         # camera has no tower camera, whatever the (hidden) box says.
@@ -4503,6 +4520,17 @@ class EduBoticsApp:
 
                 if is_cloud_only:
                     self._log("Cloud-Modus: nur die Web-Oberfläche wird gestartet (kein Roboter).")
+                    # `start_cloud_only` leaves every other container as it is: a robot
+                    # environment whose stop failed (at launch, or by „Stoppen") would keep
+                    # its arm energised behind a session that counts as one without a robot.
+                    # Not asked first: a probe that fails says that nothing runs.
+                    if (not docker_manager.stop_containers(gpu=self.gpu_available)
+                            and docker_manager.any_container_running()):
+                        self._rs_cloud_only = False
+                        self._log("[FEHLER] Die vorherige Umgebung läuft noch und konnte nicht gestoppt "
+                                  "werden. Bitte zuerst „Stoppen“ klicken.")
+                        self._set_status("Start fehlgeschlagen")
+                        return
                 else:
                     # 0. Serielle Ports validieren — bei Bedarf USB neu verbinden
                     self._set_status("Hardware-Verbindungen werden geprüft...")
@@ -4629,10 +4657,11 @@ class EduBoticsApp:
                     # raising) would otherwise leave the :8769 socket + daemon
                     # thread running with no environment behind it. Tear it down.
                     self._stop_rs_control_server()
+                    # Whatever failed, containers of this start or the one before can be up.
+                    self._stack_left_up = containers_up or docker_manager.any_container_running()
                     self.running = False
                     self._update_start_button()
-                    # Whatever failed, containers of this start or the one before can be up.
-                    if containers_up or docker_manager.any_container_running():
+                    if self._stack_left_up:
                         self.root.after(0, lambda: self.btn_stop.config(state=tk.NORMAL))
 
         threading.Thread(target=_do_start, daemon=True).start()
@@ -4882,7 +4911,7 @@ class EduBoticsApp:
     def _open_webview(self):
         """Open the web UI in an embedded WebView2 window.
 
-        In cloud-only mode, pass ?cloud=1 so the React app skips the ROS
+        For a cloud-only session, pass ?cloud=1 so the React app skips the ROS
         startup gate (no rosbridge is running). Falls back to the system
         browser with a German warning if WebView2 is unavailable.
         """
@@ -4903,7 +4932,7 @@ class EduBoticsApp:
         # changes whenever the pinned IMAGE_TAG changes (i.e. on every GUI
         # update / image bump), forcing a fresh fetch of the shell.
         params = [f"_v={IMAGE_TAG}"]
-        if self.cloud_only.get():
+        if self._rs_cloud_only:
             params.insert(0, "cloud=1")
         # Instant robot identity/badge for the React app (authoritative
         # capabilities still arrive from the server via TaskStatus). Uses the
@@ -5124,15 +5153,15 @@ class EduBoticsApp:
 
         Spec 40 WP-GUISTOP, 52 §5.3 (c) and §6.3, D56 (c). Stopping
         de-energises the arm, and a V1 whose limp arm falls BACK falls toward
-        the camera tower. On ``v1_studio`` + ``tower_v1`` (not in cloud-only
-        mode, where no robot runs) ``_ask_tower_fall_first`` reads the
+        the camera tower. On ``v1_studio`` + ``tower_v1`` (not in a session
+        started cloud-only, where no robot runs) ``_ask_tower_fall_first`` reads the
         driver's verdict once and asks on "back" or "unknown"; the two buttons
         stay disabled meanwhile and come back on „Abbrechen". Every other rig
         calls ``_stop_environment`` straight away and never reaches WSL. The
         check ends before ``_stop_environment`` starts, and that method is
         untouched: the stop's order (VA-07) and its budget stay as they are.
         """
-        if self.cloud_only.get() or not tower_stop_dialog.applies(
+        if self._rs_cloud_only or not tower_stop_dialog.applies(
                 self._rs_robot_type, self._rs_scene_profile):
             self._stop_environment()
             return
@@ -5158,13 +5187,13 @@ class EduBoticsApp:
 
         X-C4 (verifier C-4). ``_on_close`` stops the containers when the stack
         is up, which takes the V1's torque off exactly like „Stoppen". So on
-        ``v1_studio`` + ``tower_v1`` (not cloud-only) the same check runs
+        ``v1_studio`` + ``tower_v1`` (not started cloud-only) the same check runs
         first, after a probe that the stack is up (a stack that is down
         closes at once, WSL never asked); „Abbrechen" closes nothing and
         stops nothing. ``_on_close`` itself, with its own question, its VA-07
         order and its fail-closed probe, is untouched.
         """
-        if self.cloud_only.get() or not tower_stop_dialog.applies(
+        if self._rs_cloud_only or not tower_stop_dialog.applies(
                 self._rs_robot_type, self._rs_scene_profile):
             self._on_close()
             return
@@ -5177,14 +5206,14 @@ class EduBoticsApp:
         X-C4 (verifier C-4). The scan stops a running environment to free the
         servo bus (``_scan_arms._do_scan`` → ``ensure_environment_stopped``),
         which takes the V1's torque off exactly like „Stoppen". So on
-        ``v1_studio`` + ``tower_v1`` (not cloud-only) the same check runs
+        ``v1_studio`` + ``tower_v1`` (not started cloud-only) the same check runs
         first, after a probe that the stack is up; „Abbrechen" scans nothing
         and stops nothing. A scan that would not run anyway (one already
         running or being confirmed, setup unfinished) goes straight to
         ``_scan_arms``, which refuses it as before. ``_scan_arms`` itself, its
         confirmation and its teardown, is untouched.
         """
-        if (self.cloud_only.get() or self._scanning or self._scan_confirm_open
+        if (self._rs_cloud_only or self._scanning or self._scan_confirm_open
                 or self._scan_blocked_reason()
                 or not tower_stop_dialog.applies(self._rs_robot_type, self._rs_scene_profile)):
             self._scan_arms()
@@ -5310,10 +5339,7 @@ class EduBoticsApp:
             # this path either. Closing the child here is what makes the next
             # „Umgebung starten" spawn a real new window.
             webview_window.destroy_all()
-            if self.cloud_only.get():
-                docker_manager.stop_cloud_only(log=self._log)
-            else:
-                docker_manager.stop_containers(gpu=self.gpu_available)
+            docker_manager.stop_containers(gpu=self.gpu_available)
             self._stop_camera_bridge()
             self._stop_phone_server()
             docker_manager.stop_keepalive()
@@ -5338,6 +5364,7 @@ class EduBoticsApp:
                 self._set_status("Stoppen fehlgeschlagen — siehe Protokoll")
             finally:
                 self.running = False
+                self._stack_left_up = False
                 self._update_start_button()
                 self.root.after(0, lambda: self.progress.stop())
 
@@ -5449,10 +5476,7 @@ class EduBoticsApp:
         self._stop_camera_health_poll()
 
         if stack_up:
-            if self.cloud_only.get():
-                docker_manager.stop_cloud_only()
-            else:
-                docker_manager.stop_containers(gpu=self.gpu_available)
+            docker_manager.stop_containers(gpu=self.gpu_available)
 
         self._stop_camera_bridge()
         self._stop_phone_server()

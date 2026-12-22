@@ -535,11 +535,9 @@ class TheCloseIsAuthoritativeAboutTheStack(unittest.TestCase):
             'the window is destroyed before the decline can cancel it')
 
     def test_the_containers_are_only_stopped_when_one_is_actually_up(self):
-        # Stopping a stack that is not there is harmless but slow, and it would
-        # also fire stop_cloud_only on a machine that never started anything.
+        # Stopping a stack that is not there is harmless but slow.
         self.assertIn('docker_manager.stop_containers(gpu=self.gpu_available)',
                       self.code)
-        self.assertIn('docker_manager.stop_cloud_only()', self.code)
         self.assertIn('if stack_up:', self.code)
 
     def test_the_keepalive_always_stops(self):
@@ -601,10 +599,7 @@ class StoppingTheEnvironmentAlsoClosesTheBrowserWindow(unittest.TestCase):
         exists to deliver.
         """
         close = self.code.index('webview_window.destroy_all()')
-        stop = min(
-            self.code.index('docker_manager.stop_containers'),
-            self.code.index('docker_manager.stop_cloud_only'),
-        )
+        stop = self.code.index('docker_manager.stop_containers')
         self.assertLess(close, stop)
 
     def test_every_path_that_ends_a_session_closes_the_child(self):
@@ -682,7 +677,7 @@ class TheRecordingSourcesOutliveTheContainers(unittest.TestCase):
 
     Executed, not grepped: the shipped methods run against recording doubles."""
 
-    def _owner(self, rec, *, cloud_only=False, running=True):
+    def _owner(self, rec, *, running=True):
         def note(name):
             return lambda *a, **k: rec.append(name)
 
@@ -699,7 +694,6 @@ class TheRecordingSourcesOutliveTheContainers(unittest.TestCase):
             _stop_phone_server=note('phone_server'),
             _stop_rs_control_server=note('rs_control'),
             _update_start_button=lambda: None,
-            cloud_only=types.SimpleNamespace(get=lambda: cloud_only),
             gpu_available=False,
             running=running,
         )
@@ -721,7 +715,6 @@ class TheRecordingSourcesOutliveTheContainers(unittest.TestCase):
             'webview_window': types.SimpleNamespace(destroy_all=note('webview')),
             'docker_manager': types.SimpleNamespace(
                 stop_containers=note('containers'),
-                stop_cloud_only=note('containers'),
                 stop_keepalive=note('keepalive'),
                 any_container_running=lambda: True),
             'messagebox': types.SimpleNamespace(askyesno=lambda *a, **k: True),
@@ -754,22 +747,18 @@ class TheRecordingSourcesOutliveTheContainers(unittest.TestCase):
         self.assertEqual(order.count('phone_server'), 1, order)
 
     def test_stopping_the_environment(self):
-        for cloud_only in (False, True):
-            with self.subTest(cloud_only=cloud_only):
-                rec = []
-                method = self._load('_stop_environment', self._ns(rec))
-                method(self._owner(rec, cloud_only=cloud_only))
-                self._check(rec)
-                self.assertEqual(rec[-1], 'keepalive', rec)
+        rec = []
+        method = self._load('_stop_environment', self._ns(rec))
+        method(self._owner(rec))
+        self._check(rec)
+        self.assertEqual(rec[-1], 'keepalive', rec)
 
     def test_closing_the_gui(self):
-        for cloud_only in (False, True):
-            with self.subTest(cloud_only=cloud_only):
-                rec = []
-                method = self._load('_on_close', self._ns(rec))
-                method(self._owner(rec, cloud_only=cloud_only))
-                self._check(rec)
-                self.assertEqual(rec[-1], 'root.destroy', rec)
+        rec = []
+        method = self._load('_on_close', self._ns(rec))
+        method(self._owner(rec))
+        self._check(rec)
+        self.assertEqual(rec[-1], 'root.destroy', rec)
 
     def test_closing_the_gui_with_no_stack_still_stops_the_bridge(self):
         rec = []
@@ -1199,7 +1188,7 @@ class TheScanAsksFirstWhenThereIsASessionToLose(unittest.TestCase):
             _update_start_button=lambda: None,
             _show_arm_repair=lambda *a: None,
             running=False,
-            cloud_only=types.SimpleNamespace(get=lambda: False),
+            _rs_cloud_only=False,
         )
         owner._confirm_arm_scan_closes_window = (
             lambda fall_warned=False, arm_up=False: confirm(owner, fall_warned, arm_up))

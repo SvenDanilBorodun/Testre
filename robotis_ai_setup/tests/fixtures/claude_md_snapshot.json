@@ -376,6 +376,7 @@
     ".gitleaksignore"
    ],
    "mentions": [
+    "native/engine/edubotics_robot/bootstrap.py",
     "native/firmware/hat_a/build.sh",
     "native/firmware/host/hostbuild.py",
     "physical_ai_tools/physical_ai_manager/nginx.conf",
@@ -440,7 +441,7 @@
     "898d433f5eecc7ea",
     "cbc53515e7a3b50b",
     "c8725c3bb71ca5b3",
-    "4320d315989bf685",
+    "1f599e286adf3a50",
     "a86ae7783f77cda0",
     "bb8b8b36a0f3b7ce",
     "ba0d0362a1e778eb",

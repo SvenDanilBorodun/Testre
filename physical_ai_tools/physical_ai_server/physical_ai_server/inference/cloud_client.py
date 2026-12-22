@@ -40,12 +40,14 @@ import asyncio
 import collections
 import json
 import logging
+import ssl
 import statistics
 import threading
 import time
 from typing import NamedTuple, Optional
 
 import aiohttp
+import certifi
 
 from physical_ai_server.inference import cloud_protocol
 
@@ -208,7 +210,12 @@ class CloudClient:
         return self._timeout(self.BYE_TIMEOUT_S)
 
     def _make_connector(self):
-        return aiohttp.TCPConnector(limit=2)
+        """TLS by aiohttp's own rules (the store; the operating system's in the native app, whose processes
+        start with ``edubotics_proc.net_trust``), and an authority only certifi knows is good enough too."""
+        context = ssl.create_default_context()
+        context.load_verify_locations(certifi.where())
+        context.set_alpn_protocols(('http/1.1',))
+        return aiohttp.TCPConnector(limit=2, ssl=context)
 
     def _set_end(self, end):
         with self._lock:
@@ -253,7 +260,8 @@ class CloudClient:
         self._loop = loop
         session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=None, connect=self.CONNECT_TIMEOUT_S),
-            connector=self._make_connector(), headers={'User-Agent': 'edubotics-robot/1'})
+            connector=self._make_connector(), headers={'User-Agent': 'edubotics-robot/1'},
+            trust_env=True)                 # HTTPS_PROXY / NO_PROXY: the school's proxy
         try:
             hello = asyncio.ensure_future(self._hello(session))
             self._tasks.add(hello)

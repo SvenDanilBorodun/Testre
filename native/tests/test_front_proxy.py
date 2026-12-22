@@ -349,8 +349,8 @@ def test_a_redirect_of_a_hop_is_not_followed(front):
 
 
 def test_the_hop_never_goes_through_a_proxy(tmp_path, monkeypatch):
-    """A school's proxy settings (P17 hands them to the engine) are for the internet: the internal secret never goes
-    to a proxy."""
+    """A school's proxy, which ``school_proxy.py`` puts into this very process's environment, is for the internet: no hop
+    takes it, and it never hears the internal secret."""
     proxied = []
 
     async def proxy(reader, writer, head):
@@ -362,12 +362,16 @@ def test_the_hop_never_goes_through_a_proxy(tmp_path, monkeypatch):
     hop = StandInHop(answer)
     with RunningFront(tmp_path) as front:
         where = f"http://127.0.0.1:{front.run(trap.start())}"
-        for name in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "ALL_PROXY", "all_proxy"):
+        for name in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
             monkeypatch.setenv(name, where)
+        for name in ("NO_PROXY", "no_proxy"):                 # which would spare loopback by itself
+            monkeypatch.delenv(name, raising=False)
         daten_port = front.run(hop.start())
         tier_up(front, daten_port)
         daten_at(front, daten_port)
-        assert front.ask("/daten-api/v1/health").body == b"ok"
+        assert front.ask("/daten-api/v1/health").body == b"ok" and front.ask(STREAM).body == b"ok"
+        assert upgrade(front, origin="ours").status == 502       # it asked the hop, which speaks no rosbridge
+        assert len(hop.heads) == 3
         front.run(trap.stop())
         front.run(hop.stop())
     assert proxied == []

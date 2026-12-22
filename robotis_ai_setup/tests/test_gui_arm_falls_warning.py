@@ -71,7 +71,7 @@ class TheScanSaysTheArmFalls(unittest.TestCase):
         }
         confirm = _load_method("_confirm_arm_scan_closes_window", ns)
         owner = types.SimpleNamespace(running=running, _scan_confirm_open=False, root="root",
-                                      _rs_cloud_only=cloud_only, _stack_left_up=False)
+                                      _rs_cloud_only=cloud_only, _stack_left_up=False, _stack_busy=False)
         return confirm(owner, fall_warned, docker_running), asked, owner
 
     def test_a_running_environment_asks_with_the_arm_sentence_before_anything_stops(self):
@@ -179,9 +179,10 @@ class DockerIsAskedOnAWorker(unittest.TestCase):
         button = types.SimpleNamespace(config=lambda **kw: rec.button.append(kw.get("state")))
         owner = types.SimpleNamespace(
             _scanning=False, _scan_confirm_open=False, _scan_blocked_reason=lambda: None,
-            running=running, _rs_cloud_only=cloud_only, _stack_left_up=False,
+            running=running, _rs_cloud_only=cloud_only, _stack_left_up=False, _stack_busy=False,
             root=types.SimpleNamespace(after=lambda delay, fn=None, *a: rec.callbacks.append(fn)),
-            btn_scan_leader=button, btn_scan_arm=button, _selected_robot_profile=lambda: "omx_full")
+            btn_scan_leader=button, btn_scan_arm=button, _selected_robot_profile=lambda: "omx_full",
+            btn_stop=types.SimpleNamespace(config=lambda **kw: None), _update_start_button=lambda: None)
         owner._confirm_arm_scan_closes_window = lambda *a: confirm(owner, *a)
         owner._scan_arms = lambda *a, **kw: scan(owner, *a, **kw)
         owner._scan_arms_after_stack_probe = lambda *a: probe_then_scan(owner, *a)

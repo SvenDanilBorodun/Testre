@@ -110,7 +110,7 @@ class Hops:
                 request.method, _url(port, request.raw_path), headers={**headers, HEADER: self._secret},
                 allow_redirects=False, timeout=aiohttp.ClientTimeout(total=None, sock_connect=CONNECT_S,
                                                                      sock_read=read_s))
-        except (aiohttp.ClientError, TimeoutError) as error:
+        except aiohttp.ClientError as error:
             _LOGGER.warning(f"a hop gave no answer ({type(error).__name__})")
             return down
         async with answer:
@@ -122,7 +122,7 @@ class Hops:
             try:
                 async for chunk in answer.content.iter_any():
                     await response.write(chunk)
-            except (aiohttp.ClientError, TimeoutError):
+            except aiohttp.ClientError:
                 if request.transport is not None:   # cut short: never ended as if it were whole
                     request.transport.close()
         return response
@@ -137,7 +137,7 @@ class Hops:
             tier = await self._client.ws_connect(
                 _url(self._tier, ROSBRIDGE_PATH), headers={HEADER: self._secret}, max_msg_size=0, decode_text=False,
                 timeout=aiohttp.ClientWSTimeout(ws_close=CLOSE_S))
-        except (aiohttp.ClientError, TimeoutError) as error:
+        except aiohttp.ClientError as error:
             _LOGGER.warning(f"the robot tier accepted no rosbridge connection ({type(error).__name__})")
             return web.Response(status=502)
         async with tier:

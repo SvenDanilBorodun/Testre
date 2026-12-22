@@ -4579,6 +4579,8 @@ class EduBoticsApp:
             startup_ok = containers_up = up_issued = False
             try:
                 self.root.after(0, lambda: self.progress.start(10))
+                # The launch check's own attempt can have failed, and the process can have ended.
+                docker_manager.start_keepalive()
 
                 if is_cloud_only:
                     self._log("Cloud-Modus: nur die Web-Oberfläche wird gestartet (kein Roboter).")
@@ -5431,12 +5433,13 @@ class EduBoticsApp:
             self._stop_phone_server()
             if not stopped:
                 # `down` failed or ran out of time: never „gestoppt" over an arm that may still hold its
-                # torque. The keep-alive stays, so that the next press reaches Docker.
+                # torque.
                 self._log(f"[FEHLER] {tower_stop_dialog.stop_failed_de(self._rs_cloud_only)} "
                           "Bitte noch einmal „Stoppen“ klicken.")
                 self._set_status("Stoppen fehlgeschlagen — siehe Protokoll")
                 return False
-            docker_manager.stop_keepalive()
+            # The keep-alive stays until the window closes, as before the first start: without it
+            # WSL sleeps after about a minute, and the next start would find no Docker and no arm.
 
             self._log("Alle Container gestoppt.")
             self._set_status("Gestoppt")

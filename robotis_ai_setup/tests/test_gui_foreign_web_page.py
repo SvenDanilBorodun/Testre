@@ -177,7 +177,7 @@ class TheProgramOpensOnlyItsOwnPage(unittest.TestCase):
                 start_containers=self._containers_come_up(containers),
                 start_cloud_only=self._containers_come_up(containers),
                 stop_containers=self._containers_go_down,
-                stop_keepalive=lambda: None, any_container_running=probe or (lambda unanswered=False: self.up),
+                start_keepalive=lambda: True, any_container_running=probe or (lambda unanswered=False: self.up),
                 port_taken_de=docker_manager.port_taken_de),
             "tower_stop_dialog": types.SimpleNamespace(
                 applies=lambda *a: self.tower, CANCELLED_DE="abgebrochen"),

@@ -361,6 +361,7 @@ def safe_child(
 # A generation's NAME is its identity: drawn at random, never made from what is there and
 # never used again. So whatever a hand copies over the folder (another PC's dataset of
 # that name, a backup) lies beside what was there, and no mark counts for another content.
+# (Two states of ONE generation are the limit: ``docs/KNOWN-ISSUES.md``.)
 # An edit or a download builds the next generation in place under its mark, and that mark,
 # renamed to ``current``, is its pointer: ONE step makes it whole and the dataset.
 #

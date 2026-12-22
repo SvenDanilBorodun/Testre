@@ -14,7 +14,9 @@ A thread waits for a held file only inside ``platform_compat.patience``
 (``test_platform_compat.py::test_nobody_waits_who_was_not_given_the_time``), and for a lock where the dataset code
 sleeps by itself (``hub_sync.stage_lock``). Here every callback of the group is walked through the package's code: none
 reaches either. The walk follows a name to every function it may mean, called or kept in a table of handlers (a method
-to every class that has one, a module's function through the module's name in that file), so it can only find too much.
+to every class that has one, a module's function through the module's name in that file), so it finds too much rather
+than too little. It does not see a function that reaches its call through a variable, a dict built on the spot or
+another function's argument.
 Which callbacks the group has is read off every registration without a group of its own;
 ``native/tests/test_no_command_waits.py`` boots the node and holds that list to the real group.
 """

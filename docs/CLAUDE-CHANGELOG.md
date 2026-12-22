@@ -6,6 +6,17 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-22, after release 2.41.13 (maintenance, `release/2.41`): six repairs from the architect review (port of `main`'s)
+
+- **D1, the update dialog locked itself.** `os.startfile` raises when the student declines the administrator prompt (WinError 1223) or Windows forbids it. Both buttons of the non-closable dialog were disabled for the attempt and nothing gave them back, so the PC was locked out until the program was killed. The start now returns its German reason and ends like a failed download; a retry checks the SHA-256 of the file already downloaded and starts it again. A retry that finished after „Ohne Update fortfahren“ still started the installer in the middle of the lesson; a closed dialog now starts nothing.
+- **D7, a dead socket could close a healthy one.** The handlers of `rosConnectionManager._openSocket` changed the manager's state without asking whether their socket was still the current one, and the 10 s connect timeout left its socket open. The fix names one socket (`held`). It uncovered two older faults the test double had hidden, because `fakeRoslib` let a closed socket open: a refused FIRST attempt was never retried, and each refused call of a page started a reconnect loop of its own.
+- **D10.** A session that ended without „Abmelden“ left the task name, the Benutzer-ID and the program for the next student. StudentApp now compares the person: another user id drops what a sign-out drops, the same student coming back finds everything.
+- **D11.** An occupied port at „Umgebung starten“ was logged in Docker's English; it is one German sentence with the port and the way out now.
+- **D12.** No error boundary stood around the app, so one render error gave a white page; one stands in `index.js` now.
+- **D14.** `EbUI.Pill` dropped the `title` it was given; the workgroup chip's hint never showed.
+- **Port.** The changed files of D1, D7, D11 and D12 equal `main`'s. D6 (the erasure order) and D15 (the legacy client contract) concern only `main`: this branch deploys no cloud and holds no contract.
+- **Not run on a real Windows PC**: the administrator prompt, `os.startfile`, the dialog's layout at Windows' scaling.
+
 ### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): tagged; the W5 split proven on GitHub
 
 - **What.** The owner's conditional go (2026-12-21, answer 4a) held: the final verification passed and the three installer proof runs were green (W5 on `main`'s P19b branch, run 50720533306; the canary, run 50725776555; W5 on the 2.41.13 branch with `version_tag=v2.41.12`, run 50720539096, the channel's v2.41.12 release identical before and after). PR #169 merged as 4dbafc47; the merge commit's tree equalled the verified head, it is no ancestor of `main`, VERSION read 2.41.13, and `release.yml`'s preflight steps run locally printed „OK: tag v2.41.13 …“ and „maintenance=true“. The annotated tag `v2.41.13` was pushed alone; `release.yml` run 50736681569 built the eight images, the installer and the Pi tarball, and the release asset `EduBotics_Setup.exe` carries exactly `publish`'s logged digest (d4cb9331…).

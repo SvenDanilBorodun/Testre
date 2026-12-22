@@ -234,7 +234,8 @@ class StartFixesTheProfileForTheSession(unittest.TestCase):
             'wsl_bridge': types.SimpleNamespace(
                 list_serial_devices=lambda: ['/dev/l', '/dev/f']),
             'docker_manager': types.SimpleNamespace(
-                start_containers=lambda **kw: True, start_cloud_only=lambda **kw: True),
+                start_containers=lambda **kw: True, start_cloud_only=lambda **kw: True,
+                stop_containers=lambda **kw: True),
             'health_checker': types.SimpleNamespace(
                 wait_for_web_ui=lambda callback=None: True, full_health_check=lambda: {}),
             'tk': types.SimpleNamespace(NORMAL='normal', DISABLED='disabled'),

@@ -530,7 +530,7 @@ class TheStopAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
             _stop_phone_server=note("phone_server"),
             _stop_rs_control_server=note("rs_control"),
             _update_start_button=lambda: None,
-            cloud_only=types.SimpleNamespace(get=lambda: cloud_only),
+            _rs_cloud_only=cloud_only,
             gpu_available=False,
             running=True,
             _rs_robot_type=robot_type,
@@ -544,7 +544,6 @@ class TheStopAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
             read_tower_fall=read,
             TOWER_FALL_UNKNOWN=docker_manager.TOWER_FALL_UNKNOWN,
             stop_containers=note("containers"),
-            stop_cloud_only=note("containers"),
             stop_keepalive=note("keepalive"),
         )
         quietly = read_raises_once is not None
@@ -838,7 +837,7 @@ class _CloseScanRig:
             _scanning=scanning,
             _scan_confirm_open=False,
             _tower_check_running=False,
-            cloud_only=types.SimpleNamespace(get=lambda: cloud_only),
+            _rs_cloud_only=cloud_only,
             gpu_available=False,
             running=running,
             _rs_robot_type=robot_type,
@@ -850,7 +849,6 @@ class _CloseScanRig:
             TOWER_FALL_NONE=docker_manager.TOWER_FALL_NONE,
             any_container_running=probe,
             stop_containers=note("containers"),
-            stop_cloud_only=note("containers"),
             stop_keepalive=note("keepalive"),
         )
         quietly = probe_raises_once is not None

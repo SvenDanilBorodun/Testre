@@ -161,6 +161,7 @@ class TheProgramOpensOnlyItsOwnPage(unittest.TestCase):
         self.while_stopping = dict(self.buttons)
         self.stopped.append("containers")
         self.up = False
+        return True
 
     def _owner(self, ready, foreign, cloud_only=False, containers=True, probe=None):
         def button(name):
@@ -175,7 +176,7 @@ class TheProgramOpensOnlyItsOwnPage(unittest.TestCase):
             "docker_manager": types.SimpleNamespace(
                 start_containers=self._containers_come_up(containers),
                 start_cloud_only=self._containers_come_up(containers),
-                stop_containers=self._containers_go_down, stop_cloud_only=self._containers_go_down,
+                stop_containers=self._containers_go_down,
                 stop_keepalive=lambda: None, any_container_running=probe or (lambda: self.up),
                 port_taken_de=docker_manager.port_taken_de),
             "tower_stop_dialog": types.SimpleNamespace(
@@ -189,7 +190,7 @@ class TheProgramOpensOnlyItsOwnPage(unittest.TestCase):
             "_redact_secret_env_line": lambda line: line,
         }
         owner = types.SimpleNamespace(
-            running=False, _prerequisites_done=True, _tower_probe_running=False, btn_factory_reset=button("reset"),
+            running=False, _stack_left_up=False, _prerequisites_done=True, _tower_probe_running=False, btn_factory_reset=button("reset"),
             _stop_camera_health_poll=lambda: None, _stop_camera_bridge=lambda: None, _stop_phone_server=lambda: None,
             cloud_only=flag, phone_camera_enabled=types.SimpleNamespace(get=lambda: False),
             tower_camera_enabled=types.SimpleNamespace(get=lambda: False), gpu_available=False,
@@ -247,6 +248,7 @@ class TheProgramOpensOnlyItsOwnPage(unittest.TestCase):
             with self.subTest(cloud_only=cloud_only):
                 self.setUp()
                 owner = self._start(ready=False, foreign=True, cloud_only=cloud_only)
+                self.stopped.clear()        # a cloud-only start stops what may still run
                 owner._stop_environment_after_tower_check()
                 self.assertEqual((self.stopped, self.up, self.status[-1]), (["containers"], False, "Gestoppt"))
                 locked = {"start": "disabled", "stop": "disabled", "open": "disabled", "reset": "disabled"}

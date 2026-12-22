@@ -1,0 +1,294 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""„Nur Cloud-Training" is a choice for the NEXT start, never an answer to „what is running".
+
+Ticked while a robot environment was up, it made „Stoppen" and the window's close button stop the web
+container alone: the arm's container kept running with its torque on, behind „Alle Container gestoppt."
+and without the V1's fall warning. The shipped methods of ``gui_app`` (which imports tkinter) run here
+from their own source against a small model of the containers.
+"""
+
+import ast
+import os
+import pathlib
+import secrets
+import textwrap
+import time
+import types
+import unittest
+from unittest import mock
+
+from gui.app import docker_manager, tower_stop_dialog
+from gui.app.constants import ROBOT_PROFILES
+
+_GUI_APP = pathlib.Path(__file__).resolve().parents[1] / "gui" / "app" / "gui_app.py"
+_SOURCE = _GUI_APP.read_text(encoding="utf-8")
+_APP = next(n for n in ast.parse(_SOURCE).body if isinstance(n, ast.ClassDef) and n.name == "EduBoticsApp")
+ARM, WEB = "open_manipulator", "physical_ai_manager"
+ROBOT = set(docker_manager.PROJECT_CONTAINERS)
+
+SHIPPED = (
+    "_start_environment", "_update_start_button", "_update_robot_type_combo_state", "_open_webview",
+    "_stop_environment", "_stop_environment_after_tower_check", "_on_close", "_on_close_after_tower_check",
+    "_ask_tower_fall_first", "_scan_arms", "_scan_arms_after_tower_check", "_scan_arms_after_stack_probe",
+    "_confirm_arm_scan_closes_window",
+)
+WAYS_OUT = {"Stoppen": "_stop_environment_after_tower_check", "closing the window": "_on_close_after_tower_check",
+            "Arme scannen": "_scan_arms_after_tower_check"}
+
+
+class _Thread:
+    def __init__(self, target=None, daemon=None):
+        self.start = target
+
+
+class _Docker:
+    """The containers that are up, and what the program does to them."""
+
+    def __init__(self):
+        self.up, self.at_web_start, self.reads, self.stop_works, self.start_works = set(), None, 0, True, True
+        self.TOWER_FALL_NONE, self.TOWER_FALL_UNKNOWN = docker_manager.TOWER_FALL_NONE, "unknown"
+        self.port_taken_de = docker_manager.port_taken_de
+
+    def start_containers(self, gpu=False, log=None):
+        self.up |= ROBOT if self.start_works else set()
+        return self.start_works
+
+    def start_cloud_only(self, log=None):       # `up --no-deps physical_ai_manager`: the others stay as they are
+        self.at_web_start = set(self.up)
+        self.up |= {WEB} if self.start_works else set()
+        return self.start_works
+
+    def stop_containers(self, gpu=False):       # `down`
+        if self.stop_works:
+            self.up.clear()
+        return self.stop_works
+
+    def ensure_environment_stopped(self, log=None):
+        return bool(self.up) and (self.stop_containers() or True)
+
+    def any_container_running(self):
+        return bool(self.up)
+
+    def read_tower_fall(self):
+        self.reads += 1
+        return "back" if ARM in self.up else docker_manager.TOWER_FALL_NONE
+
+    def stop_keepalive(self):
+        pass
+
+
+class _Window:
+    """The program on a V1 under the camera tower, whose limp arm would fall towards the tower."""
+
+    def __init__(self, ticked=False):
+        self.ticked, self.profile, self.hardware_fits = ticked, "v1_studio", True
+        self.foreign = False                    # another program's page on port 80: the start fails
+        self.docker, self.log, self.status, self.urls, self.asked, self.closed = _Docker(), [], [], [], [], False
+        self.buttons, self.checkbox = {"start": "normal", "stop": "disabled", "reset": "normal"}, "normal"
+
+        def button(name):
+            return types.SimpleNamespace(
+                config=lambda state=None, **_k: state and self.buttons.__setitem__(name, state))
+        nothing = lambda *a, **k: None          # noqa: E731
+        self.owner = owner = types.SimpleNamespace(
+            running=False, _stack_left_up=False, _prerequisites_done=True, _tower_probe_running=False,
+            _tower_check_running=False, _scanning=False, _scan_confirm_open=False,
+            _rs_robot_type="v1_studio", _rs_scene_profile="tower_v1", _rs_cloud_only=False,
+            cloud_only=types.SimpleNamespace(get=lambda: self.ticked),
+            cloud_only_check=types.SimpleNamespace(state=self._checkbox_state),
+            tower_camera_enabled=types.SimpleNamespace(get=lambda: True),
+            phone_camera_enabled=types.SimpleNamespace(get=lambda: False), gpu_available=False,
+            hardware=types.SimpleNamespace(leader=None, follower=types.SimpleNamespace(
+                serial_path="/dev/f", description="V1")),
+            root=types.SimpleNamespace(after=lambda _d, fn=None, *a: fn(*a) if fn else None,
+                                       destroy=lambda: setattr(self, "closed", True)),
+            progress=types.SimpleNamespace(start=nothing, stop=nothing),
+            status_var=types.SimpleNamespace(get=lambda: self.status[-1] if self.status else ""),
+            btn_start=button("start"), btn_stop=button("stop"), btn_factory_reset=button("reset"),
+            btn_open_browser=button("open"), btn_scan_leader=button("scan"), btn_scan_arm=button("scan"),
+            robot_type_combo=types.SimpleNamespace(config=nothing), _update_tower_camera_check=nothing,
+            leader_status_var=types.SimpleNamespace(set=nothing), follower_status_var=types.SimpleNamespace(set=nothing),
+            _selected_robot_profile=lambda: self.profile, _hardware_ready=lambda *a: self.hardware_fits,
+            _arms_conflict_with_family=lambda *a: True, _scan_blocked_reason=lambda: None,
+            _set_status=self.status.append, _log=self.log.append, _clear_arm_repair=nothing,
+            _stop_camera_previews=nothing, _start_camera_bridge=nothing, _stop_camera_bridge=nothing,
+            _stop_camera_health_poll=nothing, _stop_phone_server=nothing, _start_rs_control_server=nothing,
+            _stop_rs_control_server=nothing, _check_webview_fallback=nothing)
+
+        def opened(url, *a, **k):
+            self.urls.append(url)
+            return True
+        self.ns = {
+            "os": os, "secrets": secrets, "time": time, "__file__": str(_GUI_APP), "tk": types.SimpleNamespace(
+                NORMAL="normal", DISABLED="disabled", TclError=RuntimeError),
+            "threading": types.SimpleNamespace(Thread=_Thread), "ROBOT_PROFILES": ROBOT_PROFILES,
+            "PROFILE_TOWER": "tower_v1", "PROFILE_LEGACY": "legacy", "ENV_FILE": "/fake/.env", "PORT_WEB_UI": 80,
+            "IMAGE_TAG": "9.9.9", "IMAGE_OPEN_MANIPULATOR": "arm", "ARM_FAMILY_MISMATCH_DE": "Falscher Robotertyp",
+            "docker_manager": self.docker, "tower_stop_dialog": tower_stop_dialog,
+            "config_generator": types.SimpleNamespace(
+                generate_env_file=lambda *a, **k: "", generate_cloud_only_env=lambda *a, **k: ""),
+            "wsl_bridge": types.SimpleNamespace(list_serial_devices=lambda: ["/dev/f"]),
+            "device_manager": types.SimpleNamespace(
+                scan_and_identify_arms=lambda *a, **k: (None, owner.hardware.follower)),
+            "webview_window": types.SimpleNamespace(
+                destroy_all=nothing, has_live_window=lambda: False, open_student_window=opened),
+            "health_checker": types.SimpleNamespace(
+                wait_for_web_ui=lambda callback=None: not self.foreign, foreign_web_ui=lambda: self.foreign,
+                full_health_check=lambda: {}),
+            "messagebox": types.SimpleNamespace(showwarning=nothing, askyesno=lambda *a, **k: True),
+            "_redact_secret_env_line": str,
+        }
+        lines = _SOURCE.splitlines()
+        for node in _APP.body:
+            if isinstance(node, ast.FunctionDef) and node.name in SHIPPED:
+                code = textwrap.dedent("\n".join(lines[node.lineno - 1:node.end_lineno]))
+                exec(compile(code, str(_GUI_APP), "exec"), self.ns)  # noqa: S102
+                setattr(owner, node.name, types.MethodType(self.ns[node.name], owner))
+
+    def _checkbox_state(self, flags):
+        self.checkbox = "disabled" if flags == ["disabled"] else "normal"
+
+    def start(self, foreign=False):
+        self.foreign = foreign
+        self.owner._start_environment()
+        return self
+
+    def press(self, way, answer=True):
+        def ask(_parent, title=None, text=None, **_k):
+            self.asked.append(text or "the tower question")
+            return answer
+        with mock.patch.object(tower_stop_dialog, "ask", ask):
+            getattr(self.owner, WAYS_OUT[way])()
+        return self
+
+
+class WhatRunsIsNotReadFromTheCheckbox(unittest.TestCase):
+    def test_every_way_out_warns_and_stops_the_arm_whatever_is_ticked_since(self):
+        for foreign in (False, True):           # a good start, and one that failed and left the containers up
+            for way in WAYS_OUT:
+                with self.subTest(way, failed_start=foreign):
+                    window = _Window().start(foreign)
+                    self.assertEqual(window.docker.up, ROBOT)
+                    window.ticked = True
+                    window.press(way, answer=False)
+                    self.assertEqual((window.docker.up, window.asked), (ROBOT, ["the tower question"]))
+                    window.press(way)
+                    self.assertEqual((window.docker.up, len(window.asked)), (set(), 2))
+                    self.assertIs(window.closed, way == "closing the window")
+
+    def test_the_scans_own_question_still_says_that_the_arm_falls(self):
+        """An arm without the tower question (every OMX): the scan's confirmation is the only warning."""
+        for foreign in (False, True):
+            with self.subTest(failed_start=foreign):
+                window = _Window()
+                window.profile = "omx_full"
+                window.start(foreign).ticked = True
+                window.press("Arme scannen", answer=False)
+                self.assertEqual(window.asked, [tower_stop_dialog.SCAN_FALLS_DE])
+                self.assertEqual(window.docker.up, ROBOT)
+
+    def test_a_cloud_only_session_ends_whole_and_asks_nothing_about_an_arm(self):
+        for foreign in (False, True):
+            for ticked in (True, False):
+                for way in WAYS_OUT:
+                    with self.subTest(way, failed_start=foreign, still_ticked=ticked):
+                        window = _Window(ticked=True).start(foreign)
+                        self.assertEqual(window.docker.up, {WEB})
+                        window.ticked = ticked
+                        window.press(way)
+                        self.assertEqual((window.docker.up, window.asked, window.docker.reads), (set(), [], 0))
+                        self.assertIs(window.closed, way == "closing the window")
+
+    def test_the_window_is_told_what_was_started(self):
+        for started_cloud_only in (True, False):
+            with self.subTest(started_cloud_only=started_cloud_only):
+                window = _Window(ticked=started_cloud_only).start()
+                window.ticked = not started_cloud_only
+                window.owner._last_webview_click_ms = 0
+                window.owner._open_webview()
+                self.assertEqual(["cloud=1" in url for url in window.urls], [started_cloud_only] * 2)
+
+    def test_a_refused_start_changes_nothing_about_what_runs(self):
+        """Another robot type is picked over a V1 that a failed start left up; its arms are not there."""
+        window = _Window().start(foreign=True)
+        window.profile, window.hardware_fits = "omx_full", False
+        window.start()
+        window.press("Stoppen")
+        self.assertEqual((window.asked, window.docker.up), (["the tower question"], set()))
+
+    def test_only_a_choice_for_the_next_start_reads_the_checkbox(self):
+        """A new reader is named here when it asks what the NEXT start shall be; what runs is
+        ``_rs_cloud_only`` (or Docker's answer)."""
+        readers = {n.name for n in _APP.body if isinstance(n, ast.FunctionDef)
+                   and "self.cloud_only.get()" in ast.unparse(n)}
+        self.assertEqual(readers, {
+            "_start_environment",               # takes the snapshot
+            "_update_start_button",             # may the next start go without arms?
+            "_update_robot_type_combo_state", "_update_tower_camera_check",     # their choice plays no part in it
+            "_on_mode_changed", "_finish_tower_probe",                          # grey the hardware sections
+            "_on_robot_type_changed",           # which hint the status line gives
+            "_try_rehydrate_arms",              # no arms wanted: do not look for the last ones
+        })
+
+
+class TheCheckboxIsFrozenWhileSomethingRuns(unittest.TestCase):
+    def test_from_the_start_until_nothing_is_left_up(self):
+        for ticked in (False, True):
+            for foreign in (False, True):
+                for way in ("Stoppen", "Arme scannen"):
+                    with self.subTest(way, ticked=ticked, failed_start=foreign):
+                        window = _Window(ticked).start(foreign)
+                        self.assertEqual(window.checkbox, "disabled")
+                        window.press(way)
+                        self.assertEqual((window.docker.up, window.checkbox), (set(), "normal"))
+
+    def test_a_start_that_left_nothing_up_frees_it(self):
+        window = _Window()
+        window.docker.start_works = False
+        window.start()
+        self.assertEqual((window.status[-1], window.checkbox), ("Start fehlgeschlagen", "normal"))
+
+    def test_no_reset_beside_containers_a_failed_start_left_up(self):
+        """It stops them first, so the arm would fall without the question „Stoppen" asks."""
+        window = _Window().start(foreign=True)
+        self.assertEqual((window.buttons["start"], window.buttons["stop"], window.buttons["reset"]),
+                         ("normal", "normal", "disabled"))
+        window.press("Stoppen")
+        self.assertEqual((window.buttons["stop"], window.buttons["reset"]), ("disabled", "normal"))
+
+
+class ACloudOnlyStartRunsNoArm(unittest.TestCase):
+    """A robot environment this program did not stop (its stop at launch failed) is still up."""
+
+    def _window(self):
+        window = _Window(ticked=True)
+        window.docker.up = set(ROBOT)
+        return window
+
+    def test_what_is_still_up_is_stopped_first(self):
+        for probe_fails in (False, True):       # it then answers that nothing runs
+            with self.subTest(probe_fails=probe_fails):
+                window = self._window()
+                if probe_fails:
+                    window.docker.any_container_running = lambda: False
+                window.start()
+                self.assertEqual((window.docker.at_web_start, window.docker.up), (set(), {WEB}))
+                self.assertEqual(window.status[-1], "Aktiv — Umgebung läuft")
+
+    def test_when_that_fails_nothing_starts_and_the_arm_still_counts(self):
+        window = self._window()
+        window.docker.stop_works = False
+        window.start()
+        self.assertEqual((window.docker.at_web_start, window.status[-1]), (None, "Start fehlgeschlagen"))
+        self.assertIn("konnte nicht gestoppt werden", "\n".join(window.log))
+        self.assertEqual((window.buttons["stop"], window.checkbox), ("normal", "disabled"))
+        window.docker.stop_works = True
+        window.press("Stoppen")
+        self.assertEqual((window.asked, window.docker.up), (["the tower question"], set()))
+
+
+if __name__ == "__main__":
+    unittest.main()

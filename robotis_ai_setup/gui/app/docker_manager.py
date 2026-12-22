@@ -1975,7 +1975,7 @@ def any_container_running(unanswered: bool = False) -> bool:
             return unanswered
         names = {line.strip() for line in result.stdout.splitlines() if line.strip()}
         return bool(names & set(PROJECT_CONTAINERS))
-    except (subprocess.TimeoutExpired, OSError):
+    except (subprocess.TimeoutExpired, OSError, RuntimeError):      # the last: no thread left to read the answer
         return unanswered
 
 

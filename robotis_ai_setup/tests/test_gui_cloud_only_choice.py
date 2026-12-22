@@ -540,7 +540,8 @@ class WhatIsKnownToBeUpNeedsNoProbe(unittest.TestCase):
                 self.assertIs(docker_manager.any_container_running(unanswered=unanswered), False)
             with mock.patch.object(docker_manager.subprocess, "run", lambda *a, **k: silent):
                 self.assertIs(docker_manager.any_container_running(unanswered=unanswered), unanswered)
-            for error in (docker_manager.subprocess.TimeoutExpired("docker", 10), OSError()):
+            for error in (docker_manager.subprocess.TimeoutExpired("docker", 10), OSError(),
+                          RuntimeError("can't start new thread")):
                 with mock.patch.object(docker_manager.subprocess, "run", side_effect=error):
                     self.assertIs(docker_manager.any_container_running(unanswered=unanswered), unanswered)
 
@@ -618,6 +619,25 @@ class OneAtATimeWorksOnTheContainers(unittest.TestCase):
                     getattr(window.owner, handler)()
                 self.assertEqual((window.docker.up, window.owner._stack_busy, window.buttons["stop"]),
                                  (up, False, "normal" if up else "disabled"))
+
+    def test_without_a_thread_the_questions_before_it_are_asked_all_the_same(self):
+        """The tower question and the scan's question to Docker have threads of their own."""
+        def refused_once(target=None, daemon=None):
+            def start():
+                self._threads(window)["Thread"] = _Thread
+                raise RuntimeError("can't start new thread")
+            return types.SimpleNamespace(start=start)
+        for way in WAYS_OUT:
+            for profile in ("v1_studio", "omx_full"):
+                with self.subTest(way, profile=profile):
+                    window = _Window()
+                    window.profile = window.owner._rs_robot_type = profile
+                    window.start()
+                    window.owner.running, window.owner._stack_left_up = way != "Arme scannen", False
+                    self._threads(window)["Thread"] = refused_once
+                    window.press(way)
+                    self.assertEqual((window.docker.up, window.owner._tower_check_running,
+                                      window.owner._scan_confirm_open), (set(), False, False))
 
     def _threads(self, window):
         return vars(window.ns["threading"])

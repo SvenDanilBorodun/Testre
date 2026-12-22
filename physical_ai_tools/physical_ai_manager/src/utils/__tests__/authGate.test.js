@@ -294,7 +294,7 @@ describe('StudentApp asks the gate the right question', () => {
     const gs = appSrc.indexOf('.getSession()');
     expect(gs).toBeGreaterThan(-1);
     const effectStart = appSrc.lastIndexOf('useEffect(() => {', gs);
-    const effectEnd = appSrc.indexOf('}, [dispatch]);', gs);
+    const effectEnd = appSrc.indexOf('}, [dispatch, takeSession]);', gs);
     expect(effectStart).toBeGreaterThan(-1);
     expect(effectEnd).toBeGreaterThan(gs);
     const effect = appSrc.slice(effectStart, effectEnd);

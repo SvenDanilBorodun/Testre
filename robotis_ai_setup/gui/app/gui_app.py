@@ -4483,6 +4483,7 @@ class EduBoticsApp:
             else PROFILE_LEGACY)
 
         self.btn_start.config(state=tk.DISABLED)
+        self.btn_stop.config(state=tk.DISABLED)   # live after a failed start that left containers up
         self.running = True
         # Freeze the Robotertyp selector for the life of the session — the type
         # is hardset here (the successful-start path never routes through
@@ -4496,7 +4497,7 @@ class EduBoticsApp:
             # the body takes. Previously, the exception-handler at the
             # bottom was the only place that ran on error paths and the
             # early `return` branches above left the UI locked.
-            startup_ok = False
+            startup_ok = containers_up = False
             try:
                 self.root.after(0, lambda: self.progress.start(10))
 
@@ -4572,6 +4573,7 @@ class EduBoticsApp:
                     self._set_status("Start fehlgeschlagen")
                     return
 
+                containers_up = True
                 self._log("Container gestartet. Warte auf Dienste...")
 
                 # 3. Auf Web-Oberfläche warten
@@ -4581,7 +4583,7 @@ class EduBoticsApp:
                 ):
                     if health_checker.foreign_web_ui():
                         # Docker reports nothing when the port is held on the Windows side. The
-                        # containers stay up, as after every later failure (`_on_close` asks Docker).
+                        # containers stay up, as after every later failure; „Stoppen" stops them.
                         self._log("[FEHLER] " + docker_manager.port_taken_de(PORT_WEB_UI))
                         self._set_status("Start fehlgeschlagen")
                         return
@@ -4629,6 +4631,9 @@ class EduBoticsApp:
                     self._stop_rs_control_server()
                     self.running = False
                     self._update_start_button()
+                    # Whatever failed, containers of this start or the one before can be up.
+                    if containers_up or docker_manager.any_container_running():
+                        self.root.after(0, lambda: self.btn_stop.config(state=tk.NORMAL))
 
         threading.Thread(target=_do_start, daemon=True).start()
 
@@ -5132,13 +5137,17 @@ class EduBoticsApp:
             self._stop_environment()
             return
 
+        # After a failed start `running` is False over containers that are up:
+        # „Umgebung starten" is live then and „Web-Oberfläche öffnen" is not.
         def _hold_buttons():
+            self.btn_start.config(state=tk.DISABLED)
             self.btn_stop.config(state=tk.DISABLED)
             self.btn_open_browser.config(state=tk.DISABLED)
 
         def _give_buttons_back():
+            self._update_start_button()
             self.btn_stop.config(state=tk.NORMAL)
-            self.btn_open_browser.config(state=tk.NORMAL)
+            self.btn_open_browser.config(state=tk.NORMAL if self.running else tk.DISABLED)
 
         self._ask_tower_fall_first(
             self._stop_environment, tower_stop_dialog.CANCELLED_DE,
@@ -5256,6 +5265,10 @@ class EduBoticsApp:
         """Alle Container in der EduBotics-Umgebung stoppen."""
         self.btn_stop.config(state=tk.DISABLED)
         self.btn_open_browser.config(state=tk.DISABLED)
+        # False after a failed start that left containers up: no start (and no
+        # „Daten zurücksetzen") until the stop has ended, as after a good one.
+        self.running = True
+        self._update_start_button()
 
         def _do_stop():
             self._set_status("Container werden gestoppt...")

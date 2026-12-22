@@ -517,6 +517,7 @@ class TheStopAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
                 config=lambda **kw: rec.calls.append((name, kw.get("state"))))
 
         owner = types.SimpleNamespace(
+            btn_start=button("btn_start"),
             btn_stop=button("btn_stop"),
             btn_open_browser=button("btn_open_browser"),
             root=types.SimpleNamespace(after=after),
@@ -591,7 +592,7 @@ class TheStopAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
         rec = self._rig(sentinel="back", answer=False)
         self._assert_stopped_nothing(rec)
         buttons = [c for c in rec.calls if isinstance(c, tuple) and c[0].startswith("btn_")]
-        self.assertEqual(buttons, [("btn_stop", "disabled"), ("btn_open_browser", "disabled"),
+        self.assertEqual(buttons, [("btn_start", "disabled"), ("btn_stop", "disabled"), ("btn_open_browser", "disabled"),
                                    ("btn_stop", "normal"), ("btn_open_browser", "normal")])
         self.assertIn(("status", tower_stop_dialog.CHECKING_DE), rec.calls)
         statuses = [c for c in rec.calls if isinstance(c, tuple) and c[0] == "status"]

@@ -151,10 +151,18 @@ class _SyncThread:
 
 class TheProgramOpensOnlyItsOwnPage(unittest.TestCase):
     def setUp(self):
-        self.log, self.status, self.opened, self.shown, self.buttons = [], [], [], [], {}
-        self.bridge = []
+        self.log, self.status, self.opened, self.shown = [], [], [], []
+        self.bridge, self.stopped = [], []
+        self.buttons = {"start": "normal", "stop": "disabled", "open": "disabled"}   # as the window builds them
+        self.up = False                                                             # the containers
+        self.while_stopping = None
 
-    def _owner(self, ready, foreign, cloud_only):
+    def _containers_go_down(self, **_k):
+        self.while_stopping = dict(self.buttons)
+        self.stopped.append("containers")
+        self.up = False
+
+    def _owner(self, ready, foreign, cloud_only=False, containers=True, probe=None):
         def button(name):
             return types.SimpleNamespace(config=lambda state=None, **_k: self.buttons.__setitem__(name, state))
         flag = types.SimpleNamespace(get=lambda: cloud_only)
@@ -165,8 +173,14 @@ class TheProgramOpensOnlyItsOwnPage(unittest.TestCase):
                 generate_env_file=lambda *a, **k: "", generate_cloud_only_env=lambda *a, **k: ""),
             "wsl_bridge": types.SimpleNamespace(list_serial_devices=lambda: ["/dev/l", "/dev/f"]),
             "docker_manager": types.SimpleNamespace(
-                start_containers=lambda **k: True, start_cloud_only=lambda **k: True,
+                start_containers=self._containers_come_up(containers),
+                start_cloud_only=self._containers_come_up(containers),
+                stop_containers=self._containers_go_down, stop_cloud_only=self._containers_go_down,
+                stop_keepalive=lambda: None, any_container_running=probe or (lambda: self.up),
                 port_taken_de=docker_manager.port_taken_de),
+            "tower_stop_dialog": types.SimpleNamespace(
+                applies=lambda *a: self.tower, CANCELLED_DE="abgebrochen"),
+            "webview_window": types.SimpleNamespace(destroy_all=lambda: None),
             "health_checker": types.SimpleNamespace(
                 wait_for_web_ui=lambda callback=None: ready, foreign_web_ui=lambda: foreign,
                 full_health_check=lambda: {"web_ui": ready}),
@@ -174,7 +188,9 @@ class TheProgramOpensOnlyItsOwnPage(unittest.TestCase):
             "messagebox": types.SimpleNamespace(showwarning=lambda title, text: self.shown.append(text)),
             "_redact_secret_env_line": lambda line: line,
         }
-        return types.SimpleNamespace(
+        owner = types.SimpleNamespace(
+            running=False, _prerequisites_done=True, _tower_probe_running=False, btn_factory_reset=button("reset"),
+            _stop_camera_health_poll=lambda: None, _stop_camera_bridge=lambda: None, _stop_phone_server=lambda: None,
             cloud_only=flag, phone_camera_enabled=types.SimpleNamespace(get=lambda: False),
             tower_camera_enabled=types.SimpleNamespace(get=lambda: False), gpu_available=False,
             hardware=types.SimpleNamespace(leader=types.SimpleNamespace(serial_path="/dev/l"),
@@ -184,14 +200,27 @@ class TheProgramOpensOnlyItsOwnPage(unittest.TestCase):
             btn_start=button("start"), btn_stop=button("stop"), btn_open_browser=button("open"),
             _stop_camera_previews=lambda: None, _selected_robot_profile=lambda: "omx_full",
             _hardware_ready=lambda *a: True, _update_robot_type_combo_state=lambda: None,
-            _update_start_button=lambda: None, _set_status=self.status.append, _log=self.log.append,
+            _set_status=self.status.append, _log=self.log.append,
             _start_camera_bridge=lambda phone_enabled=False: self.bridge.append("camera"),
             _start_rs_control_server=lambda *a: self.bridge.append("control"),
             _stop_rs_control_server=lambda: None, _open_webview=lambda: self.opened.append("window"))
+        for name in ("_start_environment", "_update_start_button", "_stop_environment",
+                     "_stop_environment_after_tower_check"):
+            setattr(owner, name, types.MethodType(_method(name, self.ns), owner))
+        return owner
 
-    def _start(self, ready, foreign, cloud_only=False):
-        owner = self._owner(ready, foreign, cloud_only)
-        _method("_start_environment", self.ns)(owner)
+    tower = False   # a V1 under the camera tower
+
+    def _containers_come_up(self, ok):
+        def start(**_k):
+            self.up = True     # compose leaves what it started behind, also when it fails
+            self.while_starting = dict(self.buttons)
+            return ok
+        return start
+
+    def _start(self, ready, foreign, cloud_only=False, **kwargs):
+        owner = self._owner(ready, foreign, cloud_only, **kwargs)
+        owner._start_environment()
         return owner
 
     def _assert_told(self, text, button):
@@ -206,10 +235,67 @@ class TheProgramOpensOnlyItsOwnPage(unittest.TestCase):
                 owner = self._start(ready=False, foreign=True, cloud_only=cloud_only)
                 self.assertEqual((self.opened, self.bridge), ([], []))
                 self.assertIs(owner.running, False)
-                self.assertNotIn("open", self.buttons)
+                self.assertEqual({b: self.buttons[b] for b in ("start", "stop", "open")},
+                                 {"start": "normal", "stop": "normal", "open": "disabled"})
                 self.assertEqual(self.status[-1], "Start fehlgeschlagen")
                 self._assert_told("\n".join(line for line in self.log if line.startswith("[FEHLER]")),
                                   "Umgebung starten")
+
+    def test_the_stop_button_stops_what_a_failed_start_left_running(self):
+        """„Stoppen" was never usable with ``running`` False before: while it stops, no second start may run."""
+        for cloud_only in (False, True):
+            with self.subTest(cloud_only=cloud_only):
+                self.setUp()
+                owner = self._start(ready=False, foreign=True, cloud_only=cloud_only)
+                owner._stop_environment_after_tower_check()
+                self.assertEqual((self.stopped, self.up, self.status[-1]), (["containers"], False, "Gestoppt"))
+                locked = {"start": "disabled", "stop": "disabled", "open": "disabled", "reset": "disabled"}
+                self.assertEqual(self.while_stopping, locked)
+                self.assertEqual(self.buttons, {**locked, "start": "normal", "reset": "normal"})
+                self.assertIs(owner.running, False)
+
+    def test_the_stop_button_follows_the_containers_after_every_failed_start(self):
+        """Compose failed with a part running, and a start that failed early over the last one's containers."""
+        self._start(ready=False, foreign=False, containers=False)
+        self.assertEqual((self.status[-1], self.buttons["stop"]), ("Start fehlgeschlagen", "normal"))
+        self.setUp()
+        owner = self._start(ready=False, foreign=True)
+        self.ns["config_generator"].generate_env_file = mock.Mock(side_effect=OSError("voll"))
+        owner._start_environment()
+        self.assertEqual(self.buttons["stop"], "normal")
+        self.setUp()
+        owner = self._owner(ready=False, foreign=False)
+        self.ns["config_generator"].generate_env_file = mock.Mock(side_effect=OSError("voll"))
+        owner._start_environment()
+        self.assertEqual(self.buttons["stop"], "disabled", "nothing runs: nothing to stop")
+
+    def test_a_foreign_page_needs_no_second_question_to_docker(self):
+        """The containers were just started: a probe that fails must not lock „Stoppen"."""
+        self._start(ready=False, foreign=True, probe=lambda: False)
+        self.assertEqual(self.buttons["stop"], "normal")
+
+    def test_a_new_start_locks_the_stop_button(self):
+        owner = self._start(ready=False, foreign=True)
+        self.assertEqual(self.buttons["stop"], "normal")
+        owner._start_environment()
+        self.assertEqual((self.while_starting["start"], self.while_starting["stop"]), ("disabled", "disabled"))
+
+    def test_the_tower_question_after_a_failed_start(self):
+        """On a V1 under the tower „Stoppen" asks first; meanwhile nothing starts, and „Abbrechen" gives back
+        exactly the buttons that were there."""
+        self.tower = True
+        owner = self._start(ready=False, foreign=True)
+        before = dict(self.buttons)
+        during = []
+
+        def ask(proceed, cancelled_de, *, on_start, on_cancel):
+            on_start()
+            during.append(dict(self.buttons))
+            on_cancel()
+        owner._ask_tower_fall_first = ask
+        owner._stop_environment_after_tower_check()
+        self.assertEqual({during[0][b] for b in ("start", "stop", "open")}, {"disabled"})
+        self.assertEqual((self.buttons, self.stopped), (before, []))
 
     def test_a_page_that_is_only_late_is_opened_as_before(self):
         for ready in (True, False):
@@ -218,6 +304,8 @@ class TheProgramOpensOnlyItsOwnPage(unittest.TestCase):
                 owner = self._start(ready=ready, foreign=False)
                 self.assertEqual((self.opened, self.bridge), (["window"], ["camera", "control"]))
                 self.assertIs(owner.running, True)
+                self.assertEqual((self.buttons["start"], self.buttons["stop"], self.buttons["open"]),
+                                 ("disabled", "normal", "normal"))
                 self.assertEqual(self.status[-1], "Aktiv — Umgebung läuft")
 
     def test_the_button_opens_no_foreign_page_either(self):
@@ -228,7 +316,7 @@ class TheProgramOpensOnlyItsOwnPage(unittest.TestCase):
         for foreign in (True, False):
             with self.subTest(foreign=foreign):
                 self.setUp()
-                owner = self._owner(ready=True, foreign=foreign, cloud_only=False)
+                owner = self._owner(ready=True, foreign=foreign)
                 _method("_open_webview_by_hand", self.ns)(owner)
                 self.assertEqual(self.opened, [] if foreign else ["window"])
                 self.assertEqual(len(self.shown), 1 if foreign else 0)

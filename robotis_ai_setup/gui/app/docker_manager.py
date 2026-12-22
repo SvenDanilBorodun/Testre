@@ -1289,6 +1289,24 @@ def _compose_pull(gpu: bool = False, service: Optional[str] = None, log=None) ->
     return ok
 
 
+# The daemon's words for a published port somebody else holds: another process
+# („address already in use") or another container („port is already allocated").
+_PORT_TAKEN_RE = re.compile(
+    r"\b(?:\d+\.){3}\d+:(\d+)\b.*(?:address already in use|port is already allocated)")
+
+
+def _compose_failure_de(stderr: str) -> str:
+    """The log line for a failed ``docker compose up``. An occupied port is
+    something the reader can solve, so it gets a German sentence that says how;
+    every other failure keeps Docker's own text."""
+    taken = _PORT_TAKEN_RE.search(stderr)
+    if taken:
+        return (f"[FEHLER] Port {taken.group(1)} ist schon belegt: Ein anderes Programm auf diesem PC, "
+                "zum Beispiel ein Webserver, benutzt ihn. Beende dieses Programm oder starte den PC neu "
+                "und klicke dann wieder auf „Umgebung starten“.")
+    return f"Docker Compose Fehler: {stderr.strip()}"
+
+
 def start_containers(gpu: bool = False, log=None) -> bool:
     """Start all containers via docker compose up -d.
 
@@ -1308,7 +1326,7 @@ def start_containers(gpu: bool = False, log=None) -> bool:
             **_SUBPROCESS_KWARGS,
         )
         if result.returncode != 0 and log:
-            log(f"Docker Compose Fehler: {result.stderr.strip()}")
+            log(_compose_failure_de(result.stderr))
         return result.returncode == 0
     except (FileNotFoundError, subprocess.TimeoutExpired) as e:
         if log:
@@ -1338,7 +1356,7 @@ def start_cloud_only(log=None) -> bool:
             **_SUBPROCESS_KWARGS,
         )
         if result.returncode != 0 and log:
-            log(f"Docker Compose Fehler: {result.stderr.strip()}")
+            log(_compose_failure_de(result.stderr))
         return result.returncode == 0
     except (FileNotFoundError, subprocess.TimeoutExpired) as e:
         if log:

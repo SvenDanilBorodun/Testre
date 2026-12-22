@@ -1186,7 +1186,10 @@
     "native/packaging/requirements-engine.in",
     "physical_ai_tools/physical_ai_server/physical_ai_server/inference/cloud_client.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/inference/cloud_protocol.py",
-    "docs/ORANGE_PI_IT_NETZWERK.md"
+    "docs/ORANGE_PI_IT_NETZWERK.md",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/hf_api_worker.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/daten/download_worker.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/utils/platform_compat.py"
    ],
    "lines": [
     "e3b0c44298fc1c14",
@@ -1197,7 +1200,7 @@
     "1116d30e2f1bc25f",
     "e3b0c44298fc1c14",
     "7fa438b7acacd81c",
-    "6c435e2c08f645eb",
+    "4990a2dfb5a2110a",
     "f7af6896b858cd2b",
     "e3b0c44298fc1c14",
     "f86d71d470fd9f7a",

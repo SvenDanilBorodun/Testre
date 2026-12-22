@@ -351,6 +351,8 @@ def _finish(result):
 
 
 def main():
+    # Before the first TLS context: a school's inspection certificate is in Windows' store alone.
+    _sibling('utils', 'system_trust').trust_the_system_store()
     try:
         req = json.loads(sys.stdin.readline() or '{}')
         if not isinstance(req, dict):

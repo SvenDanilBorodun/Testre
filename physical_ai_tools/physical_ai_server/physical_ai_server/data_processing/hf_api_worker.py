@@ -546,6 +546,8 @@ class HfApiWorker:
         logger = logging.getLogger('hf_api_worker')
 
         try:
+            # Before the first TLS context: a school's inspection certificate is in Windows' store alone.
+            importlib.import_module('physical_ai_server.utils.system_trust').trust_the_system_store()
             logger.info(f'HF API worker process started with PID: {os.getpid()}')
             logger.info('Worker is ready and waiting for requests')
 

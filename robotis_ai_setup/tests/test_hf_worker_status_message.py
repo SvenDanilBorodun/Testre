@@ -74,6 +74,9 @@ def _load_worker_module():
     dm = types.ModuleType('physical_ai_server.data_processing.data_manager')
     dm.DataManager = _FakeDataManager
     sys.modules['physical_ai_server.data_processing.data_manager'] = dm
+    trust = types.ModuleType('physical_ai_server.utils.system_trust')
+    trust.trust_the_system_store = lambda: None
+    sys.modules.setdefault(trust.__name__, trust)
     spec = importlib.util.spec_from_file_location('hf_api_worker_under_test', WORKER_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

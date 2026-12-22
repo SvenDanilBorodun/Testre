@@ -261,7 +261,7 @@ def test_the_number_the_pointer_names_is_taken_even_when_its_folder_is_gone(ns):
     dataset = ns / 'ds'
     dataset.mkdir()
     H.point_to(dataset, 2)
-    assert P.live_dir(dataset).name == H.build_dir(dataset, '').name == 'gen-3'
+    assert P.live_dir(dataset) == H.build_dir(dataset, '') == dataset / 'gen-3'
 
 
 def test_a_replaced_content_keeps_its_name_whatever_happens_to_the_pointer(tmp_path):

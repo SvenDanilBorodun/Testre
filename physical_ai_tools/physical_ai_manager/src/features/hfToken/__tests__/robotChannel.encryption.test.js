@@ -27,6 +27,7 @@ import {
 import { CONTEXT, WIRE_PREFIX } from '../hfTokenCrypto';
 import { hfCopy } from '../hfTokenCopy';
 import fixture from './fixtures/hf-token-crypto-cases.json';
+import { tracesIn } from './tokenTraces';
 
 if (!globalThis.crypto || !globalThis.crypto.subtle) globalThis.crypto = webcrypto;
 
@@ -150,8 +151,7 @@ describe('setRobotToken', () => {
     expect(mockCalls).toHaveLength(1);
     const sent = mockCalls[0].request.token;
     expect(sent.startsWith(`enc1:${KEY.kid}.`)).toBe(true);
-    expect(sent).not.toContain(TOKEN);
-    expect(sent).not.toContain('hf_');
+    expect(tracesIn(sent, TOKEN)).toEqual([]);
   });
 
   it('on a Pi sends nothing to a robot without a key and says why', async () => {
@@ -200,7 +200,7 @@ describe('setRobotToken', () => {
       const result = await setRobotToken(TOKEN);
       expect(result.success).toBe(true);
       expect(mockCalls[0].request.token.startsWith(`enc1:${KEY.kid}.`)).toBe(true);
-      expect(mockCalls[0].request.token).not.toContain('hf_');
+      expect(tracesIn(mockCalls[0].request.token, TOKEN)).toEqual([]);
     } finally {
       Object.defineProperty(globalThis, 'crypto', { value: saved, configurable: true });
     }

@@ -33,6 +33,19 @@ _FIXTURE = (_REPO / 'physical_ai_tools' / 'physical_ai_manager' / 'src' / 'featu
 TOK = 'hf_' + 'b' * 20 + '0123'
 
 
+def traces(token):
+    """What of ``token`` a text that merely encodes it still shows: the token, its tail, and the tail as base64url
+    writes it at each of its three places in a group. Each is 12 characters or more, so that no random envelope meets
+    one by chance; „hf_“ is met about once in 1 600."""
+    tail = token[-12:]
+    shows = [token, tail]
+    for before in range(3):
+        encoded = crypto.b64url(b'\0' * before + tail.encode('ascii') + b'\0' * 3)
+        shows.append(encoded[-(-before * 8 // 6):(before + len(tail)) * 8 // 6])     # what its neighbours do not touch
+    assert min(map(len, shows)) >= 12
+    return shows
+
+
 def _b64url(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + '=' * (-len(text) % 4))
 
@@ -110,8 +123,16 @@ class TestTheWire(unittest.TestCase):
         a, b = self.wire(), self.wire()
         self.assertNotEqual(a, b)
         self.assertEqual(self.key.decrypt(a), TOK)
-        self.assertNotIn('hf_', a)
+        self.assertEqual([t for t in traces(TOK) if t in a], [])
         self.assertTrue(crypto.is_wire(a))
+
+    def test_an_envelope_that_only_encodes_the_token_would_be_seen(self):
+        kid, point, iv, _ = self.wire()[len(crypto.WIRE_PREFIX):].split('.')
+        for before in range(3):
+            for body in (TOK, crypto.b64url(b'x' * before + TOK.encode('ascii')),
+                         crypto.b64url(b'x' * before + TOK.encode('ascii') + b'yz')):
+                wire = f'{crypto.WIRE_PREFIX}{kid}.{point}.{iv}.{body}'
+                self.assertTrue([t for t in traces(TOK) if t in wire], (before, body))
 
     def test_the_advertisement(self):
         ad = self.key.advertisement()

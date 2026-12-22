@@ -637,7 +637,7 @@ def test_the_token_is_the_third_line_and_every_change_the_next(monkeypatch):
         supervisor.stop()
         store.take("")
     assert all(child.stdin.closed for child in children)
-    assert not [t for t in log.texts() if "hf_" in t]
+    assert not [t for t in log.texts() for token in (lena, maximilian, rosa) if token[-12:] in t]
 
 
 SEQUENCE_CHILD = """

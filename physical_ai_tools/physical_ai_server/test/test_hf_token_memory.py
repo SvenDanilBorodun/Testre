@@ -333,7 +333,8 @@ def test_a_token_that_changes_ends_the_running_download(app, tmp_path, to):
     svc = service(app)
     app.hub.held.set()
     job_id = download(svc, head)
-    assert app.hub.holding.wait(STARTS_S), job_of(svc, job_id)
+    while not app.hub.holding.wait(0.05):
+        assert job_of(svc, job_id)['state'] == 'running', job_of(svc, job_id)
     changed = time.monotonic()
     store.write(to) if to else store.clear()
     job = ends(svc, job_id)

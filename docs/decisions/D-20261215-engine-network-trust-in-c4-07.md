@@ -4,6 +4,7 @@ date: 2026-12-15
 status: accepted
 decided-by: conductor
 title: The engine trusts the Windows certificate store and the school's proxy (C4-07's scope, built as P17)
+amended-by: D-20261222-no-session-reads-the-netrc
 ---
 
 # The engine trusts the Windows certificate store and the school's proxy (C4-07's scope, built as P17)

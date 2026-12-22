@@ -39,9 +39,9 @@ import os
 import sys
 import textwrap
 
-from edubotics_proc import log_drain, win_timing
+from edubotics_proc import log_drain, net_trust, win_timing
 from edubotics_proc.channel import ChannelError
-from edubotics_robot import bootstrap, internal_http
+from edubotics_robot import bootstrap
 from edubotics_robot.control import Control
 from edubotics_runtime.logger import SINK, Logger
 
@@ -132,6 +132,9 @@ def main(argv=None) -> int:
         control = Control.from_handle(args.control)
     except ChannelError as error:
         return _refuse(EXIT_BAD_CONTROL, f"--control {args.control}: {error}")
+    net_trust.trust_the_system_store()
+    from edubotics_robot import internal_http             # aiohttp makes its TLS contexts when it is imported
+
     try:
         secret = internal_http.read_secret(sys.stdin.buffer)
     except (AttributeError, ValueError) as error:          # AttributeError: no stdin at all

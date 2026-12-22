@@ -476,8 +476,10 @@ def test_the_last_lines_are_written_before_the_exit(tmp_path, monkeypatch, code)
     """The log's writer is a daemon thread, slow here: ``main()`` returns when it has nothing left to write, and with
     what the run ended with (5: its listener ended)."""
     from edubotics_runtime.logger import SINK
-    from edubotics_station import __main__ as station
+    from edubotics_station import __main__ as station, school_proxy
 
+    monkeypatch.setattr(station.net_trust, "trust_the_system_store", lambda: None)        # this process keeps its own
+    monkeypatch.setattr(school_proxy.SchoolProxy, "look_up", lambda self: None)
     written: list[str] = []
 
     def slowly(line):

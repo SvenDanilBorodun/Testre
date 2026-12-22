@@ -294,6 +294,7 @@
     "0e61d0592e2c4989",
     "88acc4b3f2eb69f5",
     "cea421ee618653c2",
+    "df3931a2e6bd8028",
     "e3b0c44298fc1c14"
    ]
   },
@@ -614,7 +615,7 @@
     "ea9fb7047f779265",
     "9670ec04030a04fa",
     "1f54e476fa04b77c",
-    "16a6afaaa8fca3e3",
+    "adbb258760cc92ad",
     "b91baeea800db086",
     "6e84bbfea10267c8",
     "5cb89d117bbbf390",
@@ -1078,6 +1079,50 @@
     "e3b0c44298fc1c14"
    ]
   },
+  ".claude/rules/native-network-trust.md": {
+   "paths": [
+    "native/engine/edubotics_proc/net_trust.py",
+    "native/engine/edubotics_station/school_proxy.py",
+    "native/tests/test_network_trust.py",
+    "native/tests/test_school_proxy.py",
+    "native/tests/tools/school_network.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/utils/system_trust.py"
+   ],
+   "mentions": [
+    "native/engine/edubotics_station/__main__.py",
+    "native/engine/edubotics_station/proxy.py",
+    "native/engine/edubotics_robot/__main__.py",
+    "native/engine/edubotics_robot/sidecar.py",
+    "native/packaging/requirements-engine.in",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/inference/cloud_client.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/inference/cloud_protocol.py",
+    "docs/ORANGE_PI_IT_NETZWERK.md"
+   ],
+   "lines": [
+    "e3b0c44298fc1c14",
+    "68464f398532e6c1",
+    "e3b0c44298fc1c14",
+    "32a5830e381a15d6",
+    "e3b0c44298fc1c14",
+    "1116d30e2f1bc25f",
+    "e3b0c44298fc1c14",
+    "7fa438b7acacd81c",
+    "6c435e2c08f645eb",
+    "f7af6896b858cd2b",
+    "e3b0c44298fc1c14",
+    "f86d71d470fd9f7a",
+    "e3b0c44298fc1c14",
+    "511bb06983fab44f",
+    "b2a8d4870e038557",
+    "93fdd3b091785d98",
+    "915173fc8b431631",
+    "c9994751c715b16b",
+    "f670a3ae5a10efab",
+    "4df9d821a920753c",
+    "e457c3819f10bd13",
+    "e3b0c44298fc1c14"
+   ]
+  },
   ".claude/rules/native-rosbridge-mjpeg.md": {
    "paths": [
     "native/engine/edubotics_robot/rosbridge.py",
@@ -1189,7 +1234,7 @@
     "e3b0c44298fc1c14",
     "1cc29a2cf2e9df58",
     "2889eff9dee2ef01",
-    "939612f69b87e446",
+    "d5c9ba8f7e90b5cc",
     "49656082d197bcee",
     "77c49627eabad398",
     "e3b0c44298fc1c14",

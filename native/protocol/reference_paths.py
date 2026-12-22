@@ -46,6 +46,8 @@ DATA_CONVERTER = SERVER_PACKAGE + "/data_processing/data_converter.py"
 V1_SERVER_CONFIG = SERVER_PACKAGE_PARENT + "/config/v1_studio_config.yaml"
 DATASET_PATHS = SERVER_PACKAGE + "/data_processing/dataset_paths.py"
 HUB_SYNC = SERVER_PACKAGE + "/data_processing/hub_sync.py"
+CLOUD_CLIENT = SERVER_PACKAGE + "/inference/cloud_client.py"
+CLOUD_PROTOCOL = SERVER_PACKAGE + "/inference/cloud_protocol.py"
 DATEN_SMOKE = ".github/scripts/daten_smoke.py"
 RECORD_FSM_SMOKE = ".github/scripts/record_fsm_smoke.py"
 WIN_CAMERA = "robotis_ai_setup/gui/app/win_camera.py"
@@ -61,6 +63,8 @@ PRODUCT_PATHS = {
     "V1_SERVER_CONFIG": V1_SERVER_CONFIG,
     "DATASET_PATHS": DATASET_PATHS,
     "HUB_SYNC": HUB_SYNC,
+    "CLOUD_CLIENT": CLOUD_CLIENT,
+    "CLOUD_PROTOCOL": CLOUD_PROTOCOL,
     "DATEN_SMOKE": DATEN_SMOKE,
     "RECORD_FSM_SMOKE": RECORD_FSM_SMOKE,
     "WIN_CAMERA": WIN_CAMERA,

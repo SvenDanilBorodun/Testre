@@ -117,6 +117,7 @@ export const fakeRoslib = {
   open() {
     const ros = current();
     if (!ros) throw new Error('fakeRoslib.open: no socket was made');
+    if (ros.closed) throw new Error('fakeRoslib.open: a closed websocket never opens; no new one was made');
     ros.isConnected = true;
     ros.emit('connection');
     return ros;

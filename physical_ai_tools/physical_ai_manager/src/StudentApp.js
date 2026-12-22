@@ -16,6 +16,7 @@
 // Author: Kiwoong Park
 
 import React, { useCallback, useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import clsx from 'clsx';
 import toast from 'react-hot-toast';
 import './App.css';
@@ -52,6 +53,7 @@ import { setSession, setIsLoading } from './features/auth/authSlice';
 import { useMeProfile } from './hooks/useMeProfile';
 import { isCloudOnlyMode } from './utils/cloudMode';
 import {
+  dropPreviousStudent,
   signOutStudent,
   logoutBlockReason,
   LOGOUT_BLOCK_TITLES_DE,
@@ -235,6 +237,26 @@ function StudentApp() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [taskStatus.running]);
 
+  // Every session this page gets goes through here. A session can end without
+  // „Abmelden" (a revoked refresh token, a sign-out in another tab), and then
+  // the form and the program stay for the same student coming back. When the
+  // NEXT session is another person's, everything of the previous student goes
+  // first. A token refresh is the same person and clears nothing.
+  const lastSessionRef = useRef(null);
+  const takeSession = useCallback(
+    (next) => {
+      const last = lastSessionRef.current;
+      if (next) lastSessionRef.current = next;
+      if (last && next && last.user?.id !== next.user?.id) {
+        // flushSync: the login gate closes for one commit, so a page still open
+        // (the session was swapped in place) is unmounted with what it holds.
+        flushSync(() => dispatch(dropPreviousStudent(last.access_token)));
+      }
+      dispatch(setSession(next));
+    },
+    [dispatch]
+  );
+
   useEffect(() => {
     let subscription = null;
     try {
@@ -242,7 +264,7 @@ function StudentApp() {
         .getSession()
         // setSession stays in .then, NOT in .finally — it must not run on the
         // error path, where there is no session object to speak of.
-        .then(({ data: { session } }) => dispatch(setSession(session)))
+        .then(({ data: { session } }) => takeSession(session))
         .catch((err) => {
           // eslint-disable-next-line no-console
           console.error('supabase.getSession failed', err);
@@ -253,13 +275,13 @@ function StudentApp() {
         .finally(() => dispatch(setIsLoading(false)));
 
       subscription = supabase.auth.onAuthStateChange((_event, session) => {
-        dispatch(setSession(session));
+        takeSession(session);
       }).data.subscription;
     } catch (err) {
       // An image built with no Supabase build args gets lib/supabaseClient's
       // stub proxy, whose every property THROWS synchronously. Without this the
-      // effect's throw is uncaught (there is no ErrorBoundary) and the app
-      // white-screens instead of showing the gate + BuildConfigBanner.
+      // effect's throw reaches the root ErrorBoundary, which replaces the whole
+      // app instead of showing the gate + BuildConfigBanner.
       // eslint-disable-next-line no-console
       console.error('supabase auth bootstrap failed', err);
       dispatch(setIsLoading(false));
@@ -268,7 +290,7 @@ function StudentApp() {
     return () => {
       if (subscription) subscription.unsubscribe();
     };
-  }, [dispatch]);
+  }, [dispatch, takeSession]);
 
   // Robust /me load (retry/backoff + 401/403 sign-out + 404/5xx error state)
   // lives in useMeProfile. The only student-app-specific piece is the

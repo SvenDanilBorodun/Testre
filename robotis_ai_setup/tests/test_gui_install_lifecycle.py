@@ -1021,6 +1021,7 @@ class PrerequisiteLifecycleTeardownTest(unittest.TestCase):
         ns = {
             "os": os,
             "sys": types.SimpleNamespace(frozen=False),
+            "tk": types.SimpleNamespace(DISABLED="disabled", NORMAL="normal"),
             "device_manager": fake_devm,
             "docker_manager": fake_dm,
             "IMAGE_TAG": "2.13.0",
@@ -1036,6 +1037,8 @@ class PrerequisiteLifecycleTeardownTest(unittest.TestCase):
                 f"finalize({reason})"),
             _rootfs_rebuild_required=_rootfs_gate,
             _prerequisites_done=False,
+            running=False, _stack_left_up=False, _stack_busy=False,
+            btn_stop=types.SimpleNamespace(config=lambda **_k: None),
             _update_start_button=lambda: None,
             _try_rehydrate_arms=lambda: None,
             progress=types.SimpleNamespace(start=lambda *_a: None,
@@ -1068,6 +1071,66 @@ class PrerequisiteLifecycleTeardownTest(unittest.TestCase):
                 method, owner, events = self._make(rootfs_mismatch=mismatch)
                 method(owner)
                 self.assertEqual(events.count("teardown"), 1, events)
+
+    def test_a_repeated_check_leaves_a_session_or_a_start_at_work_alone(self):
+        """After a repair (usbipd) the check runs again: it dropped the arm of a running session unasked."""
+        for at_work in (False, True):           # a start that ends in a session while the check waits
+            with self.subTest(start_at_work=at_work):
+                method, owner, events = self._make(rootfs_mismatch=False)
+                owner.running, owner._stack_busy, status = True, at_work, []
+                method.__globals__["time"] = types.SimpleNamespace(
+                    sleep=lambda _s: setattr(owner, "_stack_busy", False))
+                owner._set_status = status.append
+                method(owner)
+                self.assertNotIn("teardown", events)
+                self.assertIn("schon in Gebrauch", status[-1])
+                self.assertTrue(owner.running)
+
+    def test_a_repeated_check_waits_for_a_stop_and_finishes_the_setup(self):
+        method, owner, events = self._make(rootfs_mismatch=False)
+        owner.running = owner._stack_busy = True        # „Stoppen" at work
+
+        def stopped(_s):
+            self.assertNotIn("teardown", events)
+            owner.running = owner._stack_busy = False
+        method.__globals__["time"] = types.SimpleNamespace(sleep=stopped)
+        method(owner)
+        self.assertEqual(events[0], "teardown")
+        self.assertTrue(owner._prerequisites_done)
+
+    def test_a_teardown_that_failed_is_said_and_stoppen_goes_live(self):
+        """The arm of the last session may still hold its torque: no „Umgebung gestoppt", and the
+        button that lets it go works before anything was started."""
+        from gui.app import docker_manager, tower_stop_dialog
+
+        method, owner, events = self._make(rootfs_mismatch=False)
+        log, status, button = [], [], {"stop": "disabled", "open": "disabled"}
+
+        def failed(log=None):
+            raise docker_manager.StackStillUpError
+        method.__globals__["docker_manager"].ensure_environment_stopped = failed
+        method.__globals__["docker_manager"].StackStillUpError = docker_manager.StackStillUpError
+        method.__globals__.update(
+            tower_stop_dialog=tower_stop_dialog, tk=types.SimpleNamespace(NORMAL="normal", DISABLED="disabled"))
+        owner._rs_cloud_only, owner.running, owner._log, owner._set_status = False, False, log.append, status.append
+        for name in button:
+            setattr(owner, {"stop": "btn_stop", "open": "btn_open_browser"}[name], types.SimpleNamespace(
+                config=lambda state, name=name: button.__setitem__(name, state)))
+        owner._stack_stays_up = types.MethodType(_load_method("_stack_stays_up", method.__globals__), owner)
+        method(owner)
+        self.assertEqual((owner._stack_left_up, button["stop"], status[-1]),
+                         (True, "normal", "Die vorherige Umgebung läuft vielleicht noch — bitte „Stoppen“ klicken."))
+        self.assertTrue(any(tower_stop_dialog.ARM_STILL_ON_DE in line for line in log), log)
+        self.assertFalse([line for line in log if "Umgebung gestoppt" in line])
+        self.assertTrue(owner._prerequisites_done)      # the checks go on
+
+        for stopped in (True, False):       # a later check stops it after all, or finds nothing any more
+            with self.subTest(stopped=stopped):
+                owner._stack_left_up, button["stop"] = True, "normal"
+                method.__globals__["docker_manager"].ensure_environment_stopped = lambda log=None, s=stopped: s
+                method(owner)
+                self.assertEqual((owner._stack_left_up, button["stop"], status[-1]),
+                                 (False, "disabled", "Bereit — Hardware scannen, um zu beginnen"))
 
     def test_teardown_follows_the_docker_ready_gate(self):
         # It has to run at the EARLIEST point dockerd is known reachable —
@@ -1109,6 +1172,7 @@ class PrerequisiteRegistrationRoutingTest(unittest.TestCase):
         )
         ns = {
             "os": os, "sys": types.SimpleNamespace(frozen=False),
+            "tk": types.SimpleNamespace(DISABLED="disabled", NORMAL="normal"),
             "device_manager": types.SimpleNamespace(usbipd_reachable=lambda: True,
                                                     usbipd_path=lambda: r"C:\usbipd.exe"),
             "docker_manager": fake_dm, "IMAGE_TAG": "2.21.0", "__package__": "gui.app",
@@ -1120,6 +1184,8 @@ class PrerequisiteRegistrationRoutingTest(unittest.TestCase):
             _reboot_required_pending=lambda: reboot_pending, _finalize_completed=False,
             _prompt_finalize_install=lambda reason=None: events.append("finalize"),
             _rootfs_rebuild_required=lambda: False, _prerequisites_done=False,
+            running=False, _stack_left_up=False, _stack_busy=False,
+            btn_stop=types.SimpleNamespace(config=lambda **_k: None),
             _last_setup_outcome=None, _update_start_button=lambda: None,
             _try_rehydrate_arms=lambda: None,
             progress=types.SimpleNamespace(start=lambda *_a: None, stop=lambda *_a: None),
@@ -1204,6 +1270,7 @@ class DistroStartProbeTest(unittest.TestCase):
         )
         ns = {
             "os": os, "sys": types.SimpleNamespace(frozen=False),
+            "tk": types.SimpleNamespace(DISABLED="disabled", NORMAL="normal"),
             "device_manager": types.SimpleNamespace(usbipd_reachable=lambda: True,
                                                     usbipd_path=lambda: r"C:\usbipd.exe"),
             "docker_manager": fake_dm, "wsl_bridge": wsl_bridge, "IMAGE_TAG": "2.21.0",
@@ -1229,6 +1296,8 @@ class DistroStartProbeTest(unittest.TestCase):
             _reboot_required_pending=lambda: False, _finalize_completed=False,
             _prompt_finalize_install=lambda reason=None: events.append("finalize"),
             _rootfs_rebuild_required=lambda: False, _prerequisites_done=False,
+            running=False, _stack_left_up=False, _stack_busy=False,
+            btn_stop=types.SimpleNamespace(config=lambda **_k: None),
             _last_setup_outcome=None, _last_setup_detail=None,
             _update_start_button=lambda: None, _try_rehydrate_arms=lambda: None,
             progress=types.SimpleNamespace(start=lambda *_a: None, stop=lambda *_a: None),
@@ -1365,7 +1434,7 @@ class ScanRefusalAndSetupContextTest(unittest.TestCase):
         }
         scan = _load_method("_scan_arms", ns)
         for name, value in dict(
-                _scanning=False, _scan_confirm_open=False,
+                _scanning=False, _scan_confirm_open=False, _stack_left_up=False, _stack_busy=False,
                 _confirm_arm_scan_closes_window=lambda *_a: True,
                 btn_scan_leader=types.SimpleNamespace(config=lambda **kw: rec.buttons.append(kw)),
                 btn_scan_arm=types.SimpleNamespace(config=lambda **kw: rec.buttons.append(kw)),

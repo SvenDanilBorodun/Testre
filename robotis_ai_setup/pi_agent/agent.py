@@ -128,6 +128,12 @@ from .lan_ip import detect_lan_ip, list_interface_ips
 
 logger = logging.getLogger("edubotics-pi-agent")
 
+# „Stoppen" or a scan could not stop the robot tier: the arm may still hold its torque.
+ROBOT_TIER_STILL_UP_DE = (
+    "Die Roboter-Umgebung konnte nicht vollständig gestoppt werden. Der Arm kann noch "
+    "unter Strom stehen: Halte ihn fest und schalte sein Netzteil aus."
+)
+
 # Bind host for the management API. Loopback is always available; the gateway
 # listener (the browser-facing side, via nginx /api/system) is bound after the
 # manager is up. The API is NEVER bound to the LAN NIC — the browser reaches it
@@ -1565,7 +1571,11 @@ class AgentApp:
             return self._busy_lifecycle()
         try:
             self.stop_active_previews()
-            docker_manager.ensure_environment_stopped(log=self._log)
+            try:
+                docker_manager.ensure_environment_stopped(log=self._log)
+            except docker_manager.StackStillUpError:
+                self._log(f"[FEHLER] {ROBOT_TIER_STILL_UP_DE}")
+                return 500, {"ok": False, "message": ROBOT_TIER_STILL_UP_DE}
 
             robot_type = self._current_robot_type()
             requires_leader = ROBOT_PROFILES[robot_type]["scan_requires_leader"]
@@ -2147,12 +2157,13 @@ class AgentApp:
             self.stop_active_previews()
             self._log("Roboter-Umgebung wird gestoppt …")
             ok = docker_manager.stop_robot_tier(log=self._log)
+            if not ok:
+                self._log(f"[FEHLER] {ROBOT_TIER_STILL_UP_DE}")
         finally:
             self._lifecycle_lock.release()
         return (200 if ok else 500), {
             "ok": bool(ok),
-            "message": ("Roboter-Umgebung gestoppt." if ok else
-                        "Die Roboter-Umgebung konnte nicht sauber gestoppt werden."),
+            "message": "Roboter-Umgebung gestoppt." if ok else ROBOT_TIER_STILL_UP_DE,
         }
 
     # ── POST: /update (ACK early) + GET: /update/status/{id} ─────────────────

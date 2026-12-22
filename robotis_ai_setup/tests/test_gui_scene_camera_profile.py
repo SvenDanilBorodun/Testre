@@ -235,7 +235,8 @@ class StartFixesTheProfileForTheSession(unittest.TestCase):
                 list_serial_devices=lambda: ['/dev/l', '/dev/f']),
             'docker_manager': types.SimpleNamespace(
                 start_containers=lambda **kw: True, start_cloud_only=lambda **kw: True,
-                stop_containers=lambda **kw: True),
+                stop_containers=lambda **kw: True, start_keepalive=lambda: True,
+                wait_for_docker=lambda callback=None: True),
             'health_checker': types.SimpleNamespace(
                 wait_for_web_ui=lambda callback=None: True, full_health_check=lambda: {}),
             'tk': types.SimpleNamespace(NORMAL='normal', DISABLED='disabled'),
@@ -252,7 +253,7 @@ class StartFixesTheProfileForTheSession(unittest.TestCase):
             btn_start=types.SimpleNamespace(config=lambda **kw: None),
             btn_stop=types.SimpleNamespace(config=lambda **kw: None),
             btn_factory_reset=types.SimpleNamespace(config=lambda **kw: None), _stack_left_up=False, _stack_busy=False, _tower_check_running=False,
-            _rs_cloud_only=False,
+            _rs_robot_type='omx_full', _rs_scene_profile='legacy', _rs_cloud_only=False,
             btn_open_browser=types.SimpleNamespace(config=lambda **kw: None),
             _update_robot_type_combo_state=lambda: None,
             root=types.SimpleNamespace(after=lambda _d, fn=None, *a: None),

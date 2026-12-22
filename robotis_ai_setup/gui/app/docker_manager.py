@@ -117,7 +117,7 @@ def is_docker_running() -> bool:
             **_SUBPROCESS_KWARGS,
         )
         return result.returncode == 0
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    except (FileNotFoundError, subprocess.TimeoutExpired, RuntimeError):   # the last: no thread left to read the answer
         return False
 
 
@@ -236,7 +236,7 @@ def wait_for_docker(timeout: int = DOCKER_STARTUP_TIMEOUT, callback=None) -> boo
                     capture_output=True, text=True, timeout=10,
                     **_SUBPROCESS_KWARGS,
                 )
-            except (FileNotFoundError, subprocess.TimeoutExpired):
+            except (FileNotFoundError, subprocess.TimeoutExpired, RuntimeError):
                 pass
             nudged_service = True
         time.sleep(2)

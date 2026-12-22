@@ -71,30 +71,6 @@
       "closes_by": "C5-08"
     },
     {
-      "module": "test/test_hf_token_crypto.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
-      "tests": [
-        "TestKeyFile::test_it_holds_exactly_the_advertisement_and_its_schema"
-      ],
-      "reason": "asserts the robot key file's POSIX mode 0o644, which Windows does not keep (a writable file reads 0o666); the file holds the PUBLIC key only, and C5-06 moves it under the user root",
-      "closes_by": "C5-06"
-    },
-    {
-      "module": "test/test_hf_token_crypto.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
-      "tests": [
-        "TestScrubber::test_the_state_payload_advertises_only_with_a_slot"
-      ],
-      "reason": "hands the state payload the POSIX slot path /nonexistent/token: Python 3.13's os.path.isabs on Windows calls a path that starts with one slash relative (gh-44626), so it is no slot there and accepts() answers False; in the native app the token lives in memory only and no file holds it",
-      "closes_by": "C5-06"
-    },
-    {
       "module": "test/test_hf_token_node_wiring.py",
       "platforms": [
         "win32"
@@ -103,34 +79,8 @@
       "tests": [
         "TestEncryptedToken::test_the_init_writes_the_key_file_before_any_publish"
       ],
-      "reason": "asserts the robot key file's POSIX mode 0o644, which Windows does not keep (a writable file reads 0o666); the file holds the PUBLIC key only, and C5-06 moves it under the user root",
-      "closes_by": "C5-06"
-    },
-    {
-      "module": "test/test_hf_token_store.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
-      "tests": [
-        "TestStagingFile::test_a_write_never_reuses_a_stale_staging_file",
-        "TestWriteReadClear::test_write_then_read_with_the_documented_modes"
-      ],
-      "reason": "asserts the POSIX mode of the token slot's files (0o600, 0o700); Windows' os.chmod sets only the read-only flag, so a written file reads 0o666. In the native app the token lives in memory only and no file holds it",
-      "closes_by": "C5-06"
-    },
-    {
-      "module": "test/test_hf_token_store.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
-      "tests": [
-        "TestAcceptsAndPath::test_default_reads_the_process_environment",
-        "TestAcceptsAndPath::test_matrix"
-      ],
-      "reason": "asserts that the robot image's slot path /run/edubotics-hf/token is accepted: Python 3.13's os.path.isabs on Windows calls a path that starts with one slash relative (gh-44626), so it is no slot there and accepts() answers False; in the native app the token lives in memory only and no file holds it",
-      "closes_by": "C5-06"
+      "reason": "asserts the robot key file's POSIX mode 0o644, which Windows does not keep (a writable file reads 0o666); the file holds the PUBLIC key only, and this module stays word for word as the images are held by it (C5-06 acceptance 7)",
+      "closes_by": "owner"
     },
     {
       "module": "test/test_hat_lifecycle.py",

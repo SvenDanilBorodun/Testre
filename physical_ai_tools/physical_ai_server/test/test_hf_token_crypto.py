@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import os
 import unittest
 from pathlib import Path
 
@@ -184,14 +185,13 @@ class TestScrubber(unittest.TestCase):
 
     def test_the_state_payload_advertises_only_with_a_slot(self):
         key = crypto.RobotKey.generate()
-        with_slot = store.state_payload(1, False, path='/nonexistent/token',
-                                        environ={store.PATH_ENV: '/nonexistent/token'}, key=key)
+        nowhere = os.path.abspath(os.path.join('nonexistent', 'token'))
+        with_slot = store.state_payload(1, False, path=nowhere, environ={store.PATH_ENV: nowhere}, key=key)
         self.assertEqual(list(with_slot), ['v', 'seq', 'accepts', 'present', 'fp', 'busy',
                                            'enc', 'kid', 'pub'])
         without = store.state_payload(1, False, environ={}, key=key)
         self.assertNotIn('pub', without)
-        plain = store.state_payload(1, False, path='/nonexistent/token',
-                                    environ={store.PATH_ENV: '/nonexistent/token'})
+        plain = store.state_payload(1, False, path=nowhere, environ={store.PATH_ENV: nowhere})
         self.assertEqual(list(plain), ['v', 'seq', 'accepts', 'present', 'fp', 'busy'])
 
 
@@ -212,7 +212,8 @@ class TestKeyFile(unittest.TestCase):
         self.assertTrue(crypto.write_key_file(key, self.dir))
         self.assertEqual(json.loads(self.path.read_text(encoding='ascii')),
                          {'v': crypto.KEY_FILE_SCHEMA, **key.advertisement()})
-        self.assertEqual(self.path.stat().st_mode & 0o777, 0o644)
+        if os.name == 'posix':                       # Windows keeps no such mode; it is the public half
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o644)
         # The kid is the public point's hash, as the agent and the SPA check.
         self.assertEqual(key.kid, crypto.kid_of(_b64url(key.public_b64)))
 

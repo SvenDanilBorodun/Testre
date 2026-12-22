@@ -19,7 +19,7 @@ code and the scenarios it reports:
   into each MP4 and from ``info.json``, and has the columns of the dataset the cross-version fence trains: the
   product's ``DataManager`` decides them here, a list written by hand there;
 * the Daten smoke (``reference_paths.DATEN_SMOKE``): its one JSON line says ``ok`` with no failure and times each of
-  its 16 scenarios. Its second run, ``--generations``, also has a second process hold one mp4 and one parquet of four
+  its 17 scenarios. Its second run, ``--generations``, also has a second process hold one mp4 and one parquet of four
   datasets open. That script puts nothing on ``sys.path``: its child gets the server package's directory in its own
   code (a ``-c`` launcher that runs the script with ``runpy`` as ``python <script>`` does), never through
   PYTHONPATH, which the staged Windows interpreter ignores.
@@ -68,7 +68,7 @@ _MODES.loader.exec_module(smoke_modes)
 RECORDER_SCENARIOS = [smoke_modes.SWAPS.get(name, name) for name in smoke_modes.TODAY]
 # The Daten smoke's scenarios, in its order; its JSON line times each as ``<name>_s``.
 DATEN_SCENARIOS = ["fixture", "digest", "delete", "split", "merge", "verify", "clips", "r2", "unaligned", "stats",
-                   "rollover", "keep_both", "still", "integrity", "repair", "hints"]
+                   "rollover", "keep_both", "still", "integrity", "repair", "hints", "private_sync"]
 
 # The slowest runs measured (native/ci/README.md, C4-05b): 388 s and 26 s in Docker with the Linux locks, amd64
 # emulated under a 2-CPU quota (a workstation: 125 s and 15.5 s). Twice that is 776 s and 52 s; the bounds leave a

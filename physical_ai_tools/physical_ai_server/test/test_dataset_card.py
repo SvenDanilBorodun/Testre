@@ -75,6 +75,17 @@ def test_tags_are_cleaned(fake_lerobot):
     assert dc.card_tags(None) == []
 
 
+def test_lerobot_06_gets_its_dataset_info(fake_lerobot):
+    class DatasetInfo:
+        @classmethod
+        def from_dict(cls, info):
+            return 'the DatasetInfo of', info
+
+    sys.modules['lerobot.datasets.utils'].DatasetInfo = DatasetInfo
+    dc.build_dataset_card('a/b', _INFO, [], public=False)
+    assert fake_lerobot[0]['dataset_info'] == ('the DatasetInfo of', _INFO)
+
+
 def test_module_imports_lerobot_lazily():
     tree = ast.parse(open(dc.__file__, encoding='utf-8').read())
     top = set()

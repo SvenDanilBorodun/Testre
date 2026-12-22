@@ -849,6 +849,54 @@ def test_a_timeout_still_reports_its_german_error(monkeypatch):
     assert out['errors'][-1] == 'Zeile 2 in main.py: Arm kaputt.'
 
 
+@pytest.mark.parametrize('why', ['limit', 'stop'])
+def test_a_program_that_never_falls_silent_still_ends(why, monkeypatch):
+    """The run limit and the stop flag are Rule §2's bounds. Both were read only
+    after CODE_RPC_RECV_TIMEOUT_S (0.25 s) without a frame, so a program that
+    prints four times a second or more met neither. The flag here is the
+    ctx's alone: no manager sends the kill for it."""
+    monkeypatch.setattr(code_program, 'CODE_RUN_MAX_S', 1.0 if why == 'limit' else 600.0)
+    stop, over, out = threading.Event(), threading.Event(), []
+
+    def print_on(conn, _frame):
+        while not over.is_set():               # an OSError ends it: the run hung up
+            write_frame(conn, {'ev': 'stdout', 'lines': ['x']},
+                        CONTROL_MAX_FRAME_BYTES, timeout_s=1.0)
+            time.sleep(0.05)
+    from physical_ai_server.workflow.workflow_manager import WorkflowContext
+    ctx = WorkflowContext(publisher=lambda pts: None, log=lambda m: None,
+                          var_lock=threading.RLock(), claim_lock=threading.RLock(),
+                          should_stop=stop.is_set)
+
+    def run(program):
+        try:
+            out.append(program.execute(ctx, lambda *a: None))
+        except Exception as exc:  # noqa: BLE001 — judged below
+            out.append(str(exc))
+    with tempfile.TemporaryDirectory(prefix='loud-') as d:
+        sup = FakeSupervisor(os.path.join(d, 'runner.sock'), after_start=print_on)
+        server = CodeRpcServer(os.path.join(d, 'rpc.sock'))
+        try:
+            program = code_program.CodeProgram.from_payload(_code_payload(), 'lautwf', server)
+            thread = threading.Thread(target=run, args=(program,), daemon=True)
+            t0 = time.monotonic()
+            thread.start()
+            if why == 'stop':
+                time.sleep(0.5)
+                stop.set()
+                t0 = time.monotonic()
+            thread.join(6.0)
+            assert not thread.is_alive(), 'the program ran on past its bound'
+            killed_after = sup.kill_ack_at - t0
+        finally:
+            over.set()
+            sup.close()
+            server.close()
+    assert out == [code_errors_de.sentence('timeout') if why == 'limit' else None]
+    bound = (1.0 if why == 'limit' else 0.0) + code_program.CODE_RPC_RECV_TIMEOUT_S
+    assert killed_after <= bound + 1.0, killed_after
+
+
 def test_should_stop_is_restored_after_close():
     """The wrap is installed by the session and removed by close() — AFTER the
     worker join: a handler still finishing its wait when the run closes keeps

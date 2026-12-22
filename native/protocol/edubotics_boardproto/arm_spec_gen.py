@@ -7,7 +7,7 @@
 # change the arm spec and run render.py (render.py --check fails on any drift).
 """The arm spec for the app (generated from native/protocol/arm_spec.py; stdlib only).
 
-The V1 follower and the interim leader: ids, names, limits, signs, the EEPROM windows, the
+The V1 follower and its leader: ids, names, limits, signs, the EEPROM windows, the
 models, the provisioned safety EEPROM, the guard constants and the boot-fingerprint slots.
 """
 
@@ -46,9 +46,10 @@ RETURN_DELAY = 0
 RESPONSE_STATUS_LEVEL = 1
 ANGULAR_RESOLUTION_SINGLE_TURN = 1
 LEADER_SERVO_IDS = (11, 12, 13, 14, 15, 16)
-LEADER_ACCEPTED_MODELS = (777, 2825)
+LEADER_ACCEPTED_MODELS = (777,)
 LEADER_JOINT_LIMITS_RAD = ((-1.5708, 1.5708), (0.0, 3.1416), (0.0, 3.1416), (-1.9198, 1.9198), (-1.5708, 1.5708), (0.0, 1.5708))
 LEADER_MAX_TORQUE = 0
+LEADER_VOLTAGE_RANGE_DV = (50, 84)
 STS_REGISTERS = {"FIRMWARE_MAJOR": (0, 2), "MODEL_NUMBER": (3, 2), "ID": (5, 1), "BAUD_RATE": (6, 1), "RETURN_DELAY": (7, 1), "RESPONSE_STATUS_LEVEL": (8, 1), "MIN_POSITION_LIMIT": (9, 2), "MAX_POSITION_LIMIT": (11, 2), "MAX_TORQUE_LIMIT": (16, 2), "PHASE": (18, 1), "PROTECTION_CURRENT": (28, 2), "ANGULAR_RESOLUTION": (30, 1), "HOMING_OFFSET": (31, 2), "OPERATING_MODE": (33, 1), "OVERLOAD_TORQUE": (36, 1), "TORQUE_ENABLE": (40, 1), "ACCELERATION": (41, 1), "GOAL_POSITION": (42, 2), "GOAL_TIME": (44, 2), "GOAL_SPEED": (46, 2), "TORQUE_LIMIT": (48, 2), "LOCK": (55, 1), "PRESENT_POSITION": (56, 2), "PRESENT_SPEED": (58, 2), "PRESENT_LOAD": (60, 2), "PRESENT_VOLTAGE": (62, 1), "PRESENT_TEMPERATURE": (63, 1), "STATUS": (65, 1), "PRESENT_CURRENT": (69, 2)}
 SIGN_BIT_POSITION = 15
 SIGN_BIT_HOMING_OFFSET = 11
@@ -104,7 +105,7 @@ SETPOINT_WINDOWS = ((1024, 3072), (2048, 3967), (2048, 3967), (796, 3300), (1024
 
 # The hash of every constant above (owner decision D6): the board sends its own in ARM_SPEC after
 # every HELLO_ACK of an arm-link session; the arm link refuses a board whose value differs.
-ARM_SPEC_HASH = bytes.fromhex("b72e8c4423901dcb")
+ARM_SPEC_HASH = bytes.fromhex("6134d0c4fc116edf")
 
 
 def arm_spec_matches(arm_spec_hash) -> bool:

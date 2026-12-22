@@ -10,7 +10,7 @@ edit). The file is written ONCE and keeps its three jobs: later packages add tes
 | Job | Runs | What |
 |---|---|---|
 | `changes` | always | `git diff --name-only` against the merge base: `windows` (R13's two paths `native/**` and `physical_ai_tools/physical_ai_server/**`), `packaging` (`native/packaging/**`, `python_locks.sh`, the uv pins), `differential` (C4-04's reference re-check: the runtime, the shim, the rosbridge subset, `native/tests/differential/`, the fixtures `native/tests/fixtures/rclpy_reference/`, `test_differential.py`, `test_reference_drift.py`, `native/engine/edubotics_idl/`). An unknown base turns all three on; a dispatch too. |
-| `native-linux` | always | CPython `python.pin`'s version from actions/setup-python, a fresh venv with `requirements-engine.linux.lock` and `requirements-test.linux.lock` (`--require-hashes --only-binary :all: --no-deps`, pip `--isolated`, PyTorch's CPU index as an extra index), then `physical_ai_tools/physical_ai_server/test` (in parallel, the tower guard's runtime budget alone after it) and `native/tests`. |
+| `native-linux` | always | CPython `python.pin`'s version from actions/setup-python, a fresh venv with `requirements-engine.linux.lock` and `requirements-test.linux.lock` (`--require-hashes --only-binary :all: --no-deps`, pip `--isolated`, PyTorch's CPU index as an extra index), then `physical_ai_tools/physical_ai_server/test` (in parallel, the tower guard's runtime budget alone after it) and `native/tests`; last the cross-version fence (`native/tests/fence/`) in a venv of its own: `requirements-reference-lerobot051.linux.lock` on the runner image's CPython 3.12. |
 | `native-windows` | `windows == 'true'`, every dispatch, every `spike/c-**` push | `prepare_windows_leg.ps1` (the one administrator step), `native/packaging/stage_base.ps1` (python.pin's base, verified, with the engine and test sites, exactly as the product stages it), then the same two roots on THAT interpreter as a freshly created local standard user through `run_proof_as_standard_user.ps1`; the tower guard's budget runs report-only. |
 
 Both legs set `EDUBOTICS_REQUIRE_PUPIL=1` (a lost detector fails) and `EDUBOTICS_NATIVE_STACK=1`,
@@ -18,7 +18,8 @@ the one switch under which `physical_ai_tools/physical_ai_server/test/conftest.p
 `native/tests/platform_skips.json` (anywhere else, python-tests and the WSL images included, it
 changes nothing): every skip of the server suite is then an entry, or an import its `import_skips`
 names (ROS: `cv_bridge`, `sensor_msgs`), and every `must_run` module a run covers runs at least one
-test (`test_chunk_engine_parity.py`, acceptance 3). A predicted failure is a strict `xfail` entry:
+test (none today: `test_chunk_engine_parity.py`, acceptance 3, moved with C5-00 into the Linux leg's
+fence step, `native/tests/fence/`, which has the LeRobot the cloud runs). A predicted failure is a strict `xfail` entry:
 it runs, and one that passes fails the run; only a test that would hang the leg or kill its worker
 is a `skip` entry, which runs nothing (the conftest's docstring defines the four kinds). Each leg
 calls pytest with exactly the options `test_native_proof_workflow.py` pins: no `-m`, `-k` or
@@ -107,3 +108,9 @@ smokes add about 3–7 minutes to the Linux leg, which took 24.9–34.6 minutes 
 49287394891, 49324538120, 49367904649: the server suite 20–28 minutes, `native/tests` 2.0–5.7). The first proof run
 measures them on a runner and replaces this estimate; a leg past 45 minutes is the owner's finding (R13). The
 Windows leg skips the test until C5-08.
+
+C5-00, the cross-version fence step (2026-12-22), run as the workflow has it in the trainer's base image, linux/amd64
+emulated on the workstation with 4 CPUs: 7 min 35 s, of which the training 103 s, the server package's LeRobot tests on
+0.5.1 80 s and the install most of the rest. On a runner (run 51042365273) the step took 3 min 20 s and the Linux leg
+44 min 26 s, 34 s below the line at which it is the owner's finding (R13); the server suite alone was 7.5 minutes slower
+than in the last run on `main`. The step is the leg's last one: a leg that runs into its 60 minutes is red without it.

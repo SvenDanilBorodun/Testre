@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-22",
+ "reason": "B11 leader half, fix round: no follower id for a servo with no torque limit, the re-lock stops after a supply dip, the read-back retries and keeps the arm in the jig, the limp bench needs the torque on in every reading",
+ "changes": [
+  ".claude/rules/v1-studio-feetech.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

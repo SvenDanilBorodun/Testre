@@ -36,12 +36,13 @@ the same 2 s (``utils/signalStatus.js::STALLED_AFTER_S``, lockstep-tested):
 ``SOURCE_STOPPED_S`` (a required source silent this long ends the session like
 „Beenden“) and ``SOURCE_GAP_S`` (a gap this long inside a take re-records it).
 
-Disk floors (measured, see the Aufnahme 2.0 spec §2.5): two cameras record at
-about 1 MB/s (worst case 3.6 MB/s), and a save re-muxes a 200 MB video chunk
-through /tmp (~0.45 GB transient). The CRITICAL floor covers that transient
-plus a whole 120 s episode at the worst rate; the START floor adds about half an
-hour of recording on top. In WSL2 the container sees the free space of the
-distro's virtual disk, not of C: (a known limitation).
+Disk floors: two 640x480 cameras record about 0.4 MB/s with the default encoder
+profile (record_profiles.py), 1.4 MB/s with strong sensor noise and at most
+11.3 MB/s, pure noise. The CRITICAL stop acts within its 1 Hz tick and a save is
+a rename, so its floor is over a minute of the worst case; the START floor adds
+about half an hour of recording at a planning rate of 1 MB/s. In WSL2 the
+container sees the free space of the distro's virtual disk, not of C: (a known
+limitation).
 
 Stdlib only, so the schema, the rate maths and the German sentences are
 testable without ROS.

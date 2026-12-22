@@ -1,0 +1,14 @@
+{
+ "date": "2026-12-22",
+ "reason": "merge of main (C5-00, C6-02, B11) into C5-05: both sides' rule changes, the smokes' entry joined",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: mentions added ['native/engine/edubotics_robot/bootstrap.py']",
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/dataset-generations.md: new file",
+  ".claude/rules/daten-datasets.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-engine.md: 3 line(s) removed or changed, 3 added or changed (see git diff)",
+  ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

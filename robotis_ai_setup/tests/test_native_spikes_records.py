@@ -464,6 +464,20 @@ class SummarizeAndAudit(unittest.TestCase):
         self._write(os.path.join(results, "schoolpc"), "S12")          # a github record under schoolpc/
         self.assertTrue(any("results/schoolpc" in e for e in sc.audit(results, os.path.join(self.dir, "none.md"))))
 
+    def test_a_later_runs_record_stands_beside_the_first_under_its_own_date(self):
+        folder, none = os.path.join(self.dir, "results", "github"), os.path.join(self.dir, "none.md")
+        cid = self._write(folder, "S12", ok=False)                     # the record of 2026-12-08
+        first, dated = os.path.join(folder, "S12.json"), os.path.join(folder, "S12-20261208.json")
+        os.rename(first, dated)
+        errors = sc.audit(os.path.dirname(folder), none)
+        self.assertEqual(len(errors), 1)
+        self.assertIn(cid, errors[0])                                  # the name passes, the failure is still judged
+        for other in ("S12-20261209.json", "S12-061.json", "S11-20261208.json"):
+            with self.subTest(name=other):
+                os.rename(dated, os.path.join(folder, other))
+                self.assertTrue(any(f"{other}: a github record is" in e for e in sc.audit(os.path.dirname(folder), none)))
+                os.rename(os.path.join(folder, other), dated)
+
     def test_the_committed_results_and_decisions_pass_the_audit(self):
         self.assertEqual(sc.audit(), [])
 

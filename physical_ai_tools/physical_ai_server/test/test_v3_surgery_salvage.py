@@ -140,7 +140,7 @@ _HARD_KILLED_SESSION = textwrap.dedent('''
         out['action'] = np.full(6, f + 0.5, np.float32)
         out['task'] = 'Lege den gelben Würfel in die blaue Schale.'
         return out
-    ds = LeRobotDatasetWrapper({repo!r}, {root!r})
+    ds = LeRobotDatasetWrapper.resume({repo!r}, root={root!r})
     for ep in range({episodes}):
         for f in range({n}):
             ds.add_frame(frame(ep, f))

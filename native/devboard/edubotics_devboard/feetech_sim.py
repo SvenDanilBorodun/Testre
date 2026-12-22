@@ -1174,16 +1174,19 @@ def v1_arm(*, state: str = "provisioned", present=None, raw=None, torque: bool =
 
 def leader_arm(*, state: str = "factory", raw=None, present=None, clock=None, firmware=DEFAULT_FIRMWARE,
                **bus_kw) -> SimBus:
-    """The interim leader (ids 11–16) on a bus of its own; no gravity load (it is never torqued)."""
+    """The O4 leader (ids 11–16, C001 = model 777 on every joint) on a bus of its own on its 6 V supply; no
+    gravity load (it is never torqued)."""
     bus = SimBus(clock, arm_ids=spec.LEADER_SERVO_IDS, **bus_kw)
+    model = spec.LEADER_ACCEPTED_MODELS[0]
     for index, sid in enumerate(spec.LEADER_SERVO_IDS):
         if state == "factory":
-            s = factory_servo(sid, V1_MODELS[index], raw=2048.0 if raw is None else raw[index], firmware=firmware)
+            s = factory_servo(sid, model, raw=2048.0 if raw is None else raw[index], firmware=firmware)
         elif state == "provisioned":
-            s = provisioned_servo(sid, index, present=2048 if present is None else present[index], leader=True,
-                                  firmware=firmware)
+            s = provisioned_servo(sid, index, present=2048 if present is None else present[index], model=model,
+                                  leader=True, firmware=firmware)
         else:
             raise ValueError(f"state {state!r}: 'factory' or 'provisioned'")
+        s.voltage_dv = 60
         bus.add_servo(s)
     return bus
 

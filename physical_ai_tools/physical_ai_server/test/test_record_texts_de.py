@@ -55,6 +55,7 @@ def _all_texts():
     out['resume_fps_de'] = t.resume_fps_de('Würfel', 25)
     out['resume_features_de'] = t.resume_features_de('Würfel')
     out['resume_robot_de'] = t.resume_robot_de('Würfel')
+    out['resume_codec_de'] = t.resume_codec_de('Würfel')
     for then, now in (('legacy', 'tower_v1'), ('tower_v1', 'legacy')):
         out[f'resume_scene_camera_de({then},{now})'] = t.resume_scene_camera_de('Würfel', then, now)
     for profile, words in t.SCENE_CAMERA_NAMES_DE.items():

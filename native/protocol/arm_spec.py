@@ -2,7 +2,7 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""The arm spec of the native kit: the V1 follower and the interim leader, as data.
+"""The arm spec of the native kit: the V1 follower and its leader, as data.
 
 ``render.py`` turns this module into ``native/firmware/core/generated/bp_arm_spec.h`` (the
 firmware's integer constants) and ``edubotics_boardproto/arm_spec_gen.py`` (the app's copy;
@@ -84,11 +84,15 @@ RETURN_DELAY = 0
 RESPONSE_STATUS_LEVEL = 1
 ANGULAR_RESOLUTION_SINGLE_TURN = 1
 
-# ── the interim leader (owner Q-B2 = (a): structurally limp) ────────────────
+# ── the O4 leader (owner Q-B2 = (a): structurally limp; LEADER-DESIGN-O4) ───
 LEADER_SERVO_IDS = (11, 12, 13, 14, 15, 16)
-LEADER_ACCEPTED_MODELS = STS_ACCEPTED_MODELS          # interim (appendix protocol §6.5)
-LEADER_JOINT_LIMITS_RAD = JOINT_LIMITS_RAD            # interim: the follower's windows
+# ST3215-C001 on every joint (owner, 2026-12-12); its model number 777 is PLAUSIBLE until the sample ping.
+LEADER_ACCEPTED_MODELS = (STS3215_MODEL_NUMBER,)
+LEADER_JOINT_LIMITS_RAD = JOINT_LIMITS_RAD            # zeroed on the follower's jig pose: the follower's windows
 LEADER_MAX_TORQUE = 0                                 # a compile-time literal, never an option (D-B20)
+# Present_Voltage (0.1 V) a leader servo may read: its own 6 V supply, never the follower's 12 V (design §9.2; a
+# proposal, C001 is rated 6–7.4 V).
+LEADER_VOLTAGE_RANGE_DV = (50, 84)
 
 # ── the servo register map the firmware reads or writes (STS, little-endian) ─
 # name: (address, size in bytes); the addresses are held equal to the bus module's REG_*.

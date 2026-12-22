@@ -44,7 +44,7 @@ On the native stack the run FAILS when a listed test its module no longer holds 
 test of its own), a ``raises`` module imports, or an entry's module is gone; when any other test
 skips, unless it is ``pytest.importorskip`` of a module the registry's ``import_skips`` names (ROS,
 which the native stack does not have); and when a ``must_run`` module the run was asked to cover ran
-no test (``test_chunk_engine_parity.py``, acceptance 3): a proof that skipped proves nothing. The
+no test (none today; ``test_chunk_engine_parity.py`` until C5-00): a proof that skipped proves nothing. The
 header names the detector's version.
 
 The diagnostics (spec C, C4-01) are on only on the native stack AND where the leg names a directory in
@@ -106,6 +106,10 @@ def _install_safe_detector_destructor() -> None:
 
 
 _install_safe_detector_destructor()
+
+# Windows has no socket.AF_UNIX: the code-RPC tests' sockets are the product's pipes there (spec C, C6-02).
+if sys.platform == 'win32' and Path(__file__).with_name('conftest_code_transport.py').is_file():
+    from conftest_code_transport import af_unix_over_pipes  # noqa: F401
 
 
 # ---------------------------------------------------------------------------------------------

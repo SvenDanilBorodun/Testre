@@ -4,6 +4,7 @@ date: 2026-12-22
 status: accepted
 decided-by: owner
 title: 2.41.13 is offered once the owner's bench results are in
+amended-by: D-20261222-2-41-14-replaces-2-41-13
 ---
 
 # 2.41.13 is offered once the owner's bench results are in

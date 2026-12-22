@@ -66,6 +66,13 @@ SCAN_FALLS_DE = (
     "abgeschaltet und der Arm fällt. Halte ihn fest oder lege ihn vorher ab, "
     "keine Hand darunter."
 )
+# A stop that failed or ran out of time (gui_app._stop_environment, _on_close):
+# the containers, and with them the arm's torque, can still be on.
+STOP_FAILED_DE = "Die Umgebung konnte nicht vollständig gestoppt werden."
+ARM_STILL_ON_DE = (
+    "Der Arm kann noch unter Strom stehen: Halte ihn fest und schalte sein "
+    "Netzteil aus."
+)
 DIALOG_FAILED_DE = (
     "[WARNUNG] Die Rückfrage vor dem Stoppen konnte nicht angezeigt werden — "
     "die Umgebung wird trotzdem gestoppt."

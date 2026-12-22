@@ -5339,33 +5339,44 @@ class EduBoticsApp:
             # this path either. Closing the child here is what makes the next
             # „Umgebung starten" spawn a real new window.
             webview_window.destroy_all()
-            docker_manager.stop_containers(gpu=self.gpu_available)
+            stopped = docker_manager.stop_containers(gpu=self.gpu_available)
             self._stop_camera_bridge()
             self._stop_phone_server()
+            if not stopped:
+                # `down` failed or ran out of time: never „gestoppt" over an arm that may still hold its
+                # torque. The keep-alive stays, so that the next press reaches Docker.
+                self._log(f"[FEHLER] {tower_stop_dialog.STOP_FAILED_DE} Bitte noch einmal „Stoppen“ klicken."
+                          + ("" if self._rs_cloud_only else f" {tower_stop_dialog.ARM_STILL_ON_DE}"))
+                self._set_status("Stoppen fehlgeschlagen — siehe Protokoll")
+                return False
             docker_manager.stop_keepalive()
 
             self._log("Alle Container gestoppt.")
             self._set_status("Gestoppt")
+            return True
             # `self.running`, the spinner and the button refresh are reset in
             # `_do_stop_guarded`'s `finally`.
 
         def _do_stop_guarded():
-            # `_do_stop`'s BODY is deliberately untouched: test_shutdown_
-            # teardown pins `webview_window.destroy_all()` inside it, ordered
-            # before the container stop, under the qualified name
-            # `_stop_environment._do_stop`. A raise in any of the six teardown
-            # calls used to leave `self.running` True with „Stoppen" and
-            # „Umgebung starten" both dead for the rest of the session.
+            # test_shutdown_teardown pins `webview_window.destroy_all()` inside
+            # `_stop_environment._do_stop`, ordered before the container stop. A
+            # raise in any of its teardown calls used to leave `self.running`
+            # True with „Stoppen" and „Umgebung starten" both dead for the rest
+            # of the session.
+            stopped = False
             try:
-                _do_stop()
+                stopped = _do_stop()
             except Exception as exc:  # noqa: BLE001 — a worker must never strand the UI
                 self._log(f"[FEHLER] Das Stoppen der Umgebung wurde "
                           f"abgebrochen: {exc}")
                 self._set_status("Stoppen fehlgeschlagen — siehe Protokoll")
             finally:
+                # Only a `down` that worked says that nothing is up any more.
+                self._stack_left_up = not stopped
                 self.running = False
-                self._stack_left_up = False
                 self._update_start_button()
+                if not stopped:
+                    self.root.after(0, lambda: self.btn_stop.config(state=tk.NORMAL))
                 self.root.after(0, lambda: self.progress.stop())
 
         threading.Thread(target=_do_stop_guarded, daemon=True).start()
@@ -5475,11 +5486,17 @@ class EduBoticsApp:
         webview_window.destroy_all()
         self._stop_camera_health_poll()
 
-        if stack_up:
-            docker_manager.stop_containers(gpu=self.gpu_available)
+        stopped = not stack_up or docker_manager.stop_containers(gpu=self.gpu_available)
 
         self._stop_camera_bridge()
         self._stop_phone_server()
+        if not stopped:
+            # Said, never a reason to stay open: a window that cannot be closed
+            # is worse, and the next launch stops what is left.
+            messagebox.showwarning(
+                "EduBotics beenden",
+                tower_stop_dialog.STOP_FAILED_DE
+                + ("" if self._rs_cloud_only else f" {tower_stop_dialog.ARM_STILL_ON_DE}"))
         docker_manager.stop_keepalive()
         self.root.destroy()
 

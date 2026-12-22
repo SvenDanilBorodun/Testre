@@ -290,5 +290,70 @@ class ACloudOnlyStartRunsNoArm(unittest.TestCase):
         self.assertEqual((window.asked, window.docker.up), (["the tower question"], set()))
 
 
+class AStopThatFailsIsNeverReportedAsDone(unittest.TestCase):
+    """`compose down` failed or ran out of its time: the arm may still hold its torque."""
+
+    def _failed(self, way, cloud_only=False):
+        window = _Window(ticked=cloud_only).start()
+        window.docker.stop_works, warned = False, []
+        window.ns["messagebox"].showwarning = lambda title, text: warned.append(text)
+        window.press(way)
+        return window, warned
+
+    def test_the_button_says_so_and_can_be_pressed_again(self):
+        for cloud_only in (False, True):
+            with self.subTest(cloud_only=cloud_only):
+                window, _ = self._failed("Stoppen", cloud_only)
+                self.assertNotIn("Alle Container gestoppt.", window.log)
+                self.assertEqual(window.status[-1], "Stoppen fehlgeschlagen — siehe Protokoll")
+                self.assertIn(tower_stop_dialog.STOP_FAILED_DE, window.log[-1])
+                self.assertEqual(tower_stop_dialog.ARM_STILL_ON_DE in window.log[-1], not cloud_only)
+                self.assertEqual((window.buttons["stop"], window.buttons["reset"], window.checkbox),
+                                 ("normal", "disabled", "disabled"))
+                window.docker.stop_works = True
+                window.press("Stoppen")
+                self.assertEqual((window.docker.up, window.log[-1]), (set(), "Alle Container gestoppt."))
+                self.assertEqual((window.buttons["stop"], window.buttons["reset"], window.checkbox),
+                                 ("disabled", "normal", "normal"))
+
+    def test_docker_stays_reachable_for_the_next_press(self):
+        released = []
+        window = _Window().start()
+        window.docker.stop_keepalive = lambda: released.append(window.docker.stop_works)
+        window.docker.stop_works = False
+        window.press("Stoppen")
+        window.docker.stop_works = True
+        window.press("Stoppen")
+        self.assertEqual(released, [True])
+
+    def test_a_stop_that_raises_leaves_the_button_live_too(self):
+        window = _Window().start()
+        works = window.docker.stop_containers
+
+        def broken(gpu=False):
+            raise RuntimeError("wsl")
+        window.docker.stop_containers = broken
+        window.press("Stoppen")
+        self.assertEqual((window.buttons["stop"], window.owner.running), ("normal", False))
+        window.docker.stop_containers = works
+        window.press("Stoppen")
+        self.assertEqual((window.docker.up, window.buttons["stop"]), (set(), "disabled"))
+
+    def test_the_window_says_so_and_closes_all_the_same(self):
+        for cloud_only in (False, True):
+            with self.subTest(cloud_only=cloud_only):
+                window, warned = self._failed("closing the window", cloud_only)
+                self.assertIs(window.closed, True)
+                self.assertEqual(len(warned), 1)
+                self.assertIn(tower_stop_dialog.STOP_FAILED_DE, warned[0])
+                self.assertEqual(tower_stop_dialog.ARM_STILL_ON_DE in warned[0], not cloud_only)
+
+    def test_a_stop_that_works_warns_about_nothing(self):
+        window, warned = _Window().start(), []
+        window.ns["messagebox"].showwarning = lambda title, text: warned.append(text)
+        window.press("closing the window")
+        self.assertEqual((window.closed, warned, window.docker.up), (True, [], set()))
+
+
 if __name__ == "__main__":
     unittest.main()

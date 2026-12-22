@@ -714,7 +714,7 @@ class TheRecordingSourcesOutliveTheContainers(unittest.TestCase):
             'tk': types.SimpleNamespace(DISABLED='disabled', NORMAL='normal'),
             'webview_window': types.SimpleNamespace(destroy_all=note('webview')),
             'docker_manager': types.SimpleNamespace(
-                stop_containers=note('containers'),
+                stop_containers=lambda **k: note('containers')() or True,
                 stop_keepalive=note('keepalive'),
                 any_container_running=lambda: True),
             'messagebox': types.SimpleNamespace(askyesno=lambda *a, **k: True),

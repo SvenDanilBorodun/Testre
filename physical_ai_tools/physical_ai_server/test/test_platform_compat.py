@@ -18,6 +18,7 @@ import errno
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -121,6 +122,22 @@ def test_the_retry_ends_after_its_bound_with_the_programs_error(monkeypatch):
 @pytest.fixture()
 def windows_like(monkeypatch):
     monkeypatch.setattr(PC, 'DATASET_GENERATIONS', True)
+
+
+def test_the_stand_in_knows_a_held_file_by_its_extended_path(tmp_path):
+    """``remove_tree`` names a folder ``\\\\?\\C:\\…`` on Windows. The stand-in did not know the file by that name,
+    so every „held“ file was removed there, and four tests of it proved nothing until they ran on Windows."""
+    folder = tmp_path / 'gen-1'
+    folder.mkdir()
+    (folder / 'held').write_text('x', encoding='utf-8')
+    (folder / 'free').write_text('x', encoding='utf-8')
+    with NtfsLike([folder / 'held']) as disk:
+        shutil.rmtree('\\\\?\\' + str(folder), ignore_errors=True)
+        with pytest.raises(PermissionError):
+            os.unlink('\\\\?\\' + str(folder / 'held'))
+        with pytest.raises(PermissionError):
+            os.rename('\\\\?\\' + str(folder), tmp_path / 'other')
+    assert [p.name for p in folder.iterdir()] == ['held'] and len(disk.refused) >= 3
 
 
 @pytest.mark.parametrize('number', [errno.EMFILE, errno.EIO, errno.EINVAL])
@@ -450,11 +467,28 @@ def test_on_windows_a_worker_starts_low_in_a_job_of_its_own(jobs, nice, priority
     argv = PC.worker_argv('a.b', nice)
     assert argv[:5] == ['py.exe', '-X', 'utf8', '-I', '-c'] and argv[-2:] == [str(PARENT), 'a.b']
     p = PC.start_worker(_Popen, argv, nice, text=True)
-    assert p.options == {'creationflags': 0x08000000 | 4 | priority, 'text': True}
+    assert p.options == {'creationflags': 0x08000000 | 4 | priority, 'text': True, 'encoding': 'utf-8',
+                         'errors': 'replace'}
     assert jobs.log == [('new',), ('adopt', 0xABC, 4711, 0x50)]
     PC.kill_tree(p)
     del p
     assert jobs.log[2:] == [('terminate', 0x50), ('close', 0x50)]
+
+
+def test_a_workers_output_is_read_as_utf8_whatever_the_pcs_code_page_is(jobs, monkeypatch):
+    """The hub client's progress bar holds a byte (0x8F) the German code page has no letter for: the reader stopped
+    there, and a result right behind it was lost. And a letter cut in two by a crash stops nobody either."""
+    monkeypatch.setattr(PC, 'sys', sys)
+
+    def windows_popen(argv, creationflags, **options):
+        process = subprocess.Popen(argv, **{'encoding': 'cp1252', **options})
+        process._handle = 0xABC
+        return process
+    child = ("import sys; sys.stdout.buffer.write('\\r22%|\u2588\u2588\u258f'.encode() + b'RESULT ' "
+             "+ 'Würfel'.encode() + b'\\n' + b'cut \\xe2\\x96')")
+    process = PC.start_worker(windows_popen, [sys.executable, '-c', child], 10, stdout=subprocess.PIPE, text=True)
+    lines = process.communicate(timeout=60)[0].splitlines()
+    assert any(line.endswith('RESULT Würfel') for line in lines) and lines[-1].startswith('cut '), lines
 
 
 def test_a_worker_the_job_cannot_take_never_runs(jobs):

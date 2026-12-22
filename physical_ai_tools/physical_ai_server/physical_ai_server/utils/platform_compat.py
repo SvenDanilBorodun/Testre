@@ -219,6 +219,8 @@ def start_worker(popen, argv, nice_level, **options):
         return popen(argv, start_new_session=True, **options)
     from edubotics_proc import jobs, spawn
     priority = IDLE_PRIORITY_CLASS if nice_level >= 19 else BELOW_NORMAL_PRIORITY_CLASS
+    if options.get('text'):                     # the worker writes UTF-8, whatever the PC's code page is
+        options.update(encoding='utf-8', errors='replace')
     process = popen(argv, creationflags=spawn.CREATE_NO_WINDOW | spawn.CREATE_SUSPENDED | priority, **options)
     try:
         process.edubotics_job = job = jobs.new_job()

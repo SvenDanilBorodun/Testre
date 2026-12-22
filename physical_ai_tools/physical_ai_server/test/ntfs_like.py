@@ -59,6 +59,12 @@ def open_refusal(path):
     return error
 
 
+def _plain(path):
+    """The name without Windows' extended prefix (``platform_compat.remove_tree``): the same file."""
+    text = os.fspath(path) if isinstance(path, os.PathLike) else path
+    return text.removeprefix('\\\\?\\') if isinstance(text, str) else path
+
+
 class NtfsLike:
 
     def __init__(self, held=(), shut=(), for_s=None):
@@ -86,6 +92,7 @@ class NtfsLike:
         return not self._gone() and any(p == top or p.startswith(top + os.sep) for p in self.held)
 
     def _rename(self, name, src, dst, **k):
+        src, dst = _plain(src), _plain(dst)
         if self._holds_below(src) or self._is_held(dst):
             self._refuse(refusal(5, src), src)
         if name == 'rename' and os.path.lexists(dst):
@@ -95,6 +102,7 @@ class NtfsLike:
         return self._real[name](src, dst, **k)
 
     def _unlink(self, name, path, **k):
+        path = _plain(path)
         if self._is_held(path):
             self._refuse(refusal(32, path), path)
         return self._real[name](path, **k)
@@ -105,11 +113,13 @@ class NtfsLike:
             self._refuse(open_refusal(path), path)
 
     def _open(self, path, flags, *a, **k):
+        path = _plain(path)
         if k.get('dir_fd') is None:
             self._may_open(path, flags & (os.O_WRONLY | os.O_RDWR))
         return self._real['open'](path, flags, *a, **k)
 
     def _open_file(self, file, mode='r', *a, **k):
+        file = _plain(file)
         self._may_open(file, any(c in mode for c in 'wax+'))
         return self._real_open(file, mode, *a, **k)
 
@@ -135,7 +145,7 @@ class NtfsLike:
 
     def _rmtree(self, path, ignore_errors=False, **_):
         """Every file that can go goes; the first refusal is raised at the end."""
-        first = None
+        path, first = _plain(path), None
         if not os.path.lexists(path) or stat.S_ISLNK(os.lstat(path).st_mode):
             first = FileNotFoundError(errno.ENOENT, 'no folder', str(path))
         for folder, dirs, files in os.walk(path, topdown=False) if first is None else ():

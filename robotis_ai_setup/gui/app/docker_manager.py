@@ -1295,15 +1295,21 @@ _PORT_TAKEN_RE = re.compile(
     r"\b(?:\d+\.){3}\d+:(\d+)\b.*(?:address already in use|port is already allocated)")
 
 
+def port_taken_de(port: int | str, button: str = "Umgebung starten") -> str:
+    """What to do about another program on ``port``; ``button`` is the one to
+    press again afterwards."""
+    return (f"Port {port} ist schon belegt: Ein anderes Programm auf diesem PC, "
+            "zum Beispiel ein Webserver, benutzt ihn. Beende dieses Programm oder starte den PC neu "
+            f"und klicke dann wieder auf „{button}“.")
+
+
 def _compose_failure_de(stderr: str) -> str:
     """The log line for a failed ``docker compose up``. An occupied port is
     something the reader can solve, so it gets a German sentence that says how;
     every other failure keeps Docker's own text."""
     taken = _PORT_TAKEN_RE.search(stderr)
     if taken:
-        return (f"[FEHLER] Port {taken.group(1)} ist schon belegt: Ein anderes Programm auf diesem PC, "
-                "zum Beispiel ein Webserver, benutzt ihn. Beende dieses Programm oder starte den PC neu "
-                "und klicke dann wieder auf „Umgebung starten“.")
+        return "[FEHLER] " + port_taken_de(taken.group(1))
     return f"Docker Compose Fehler: {stderr.strip()}"
 
 

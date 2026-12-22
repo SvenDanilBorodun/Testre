@@ -117,19 +117,18 @@ if options.get("stop_at") == "timer":        # the sensor snapshot timer, after 
         return real_create_timer(self, period, callback, *args, **kwargs)
     node_file.PhysicalAIServer.create_timer = held_create_timer
 
-def lose_the_listener(when):                 # closed under the server, as asyncio does it on Windows
+def close(loop, listener):                    # closed under the server, as asyncio does it on Windows
+    if sys.platform != "win32":
+        loop.remove_reader(listener.fileno())
+    listener.close()
+
+def lose_the_listener_once_ready():
     from edubotics_runtime.context import get_default_context
-    while when == "ready" and not (get_default_context().ok() and (
+    while not (get_default_context().ok() and (
             node := get_default_context().find_node("physical_ai_server")) is not None and node.executor is not None):
         time.sleep(0.01)
-    while not servers:
-        time.sleep(0.001)
     loop, listener = servers[0]
-    def close():
-        if sys.platform != "win32":
-            loop.remove_reader(listener.fileno())
-        listener.close()
-    loop.call_soon_threadsafe(close)
+    loop.call_soon_threadsafe(close, loop, listener)
 
 if options.get("lose_the_listener"):
     from edubotics_robot import internal_http
@@ -138,8 +137,11 @@ if options.get("lose_the_listener"):
     async def setup(self, listener):
         await real_setup(self, listener)
         servers.append((self.loop, listener))
+        if options["lose_the_listener"] == "at once":        # before start() has answered the port
+            close(self.loop, listener)
     internal_http.InternalServer._setup = setup
-    threading.Thread(target=lose_the_listener, args=(options["lose_the_listener"],), daemon=True).start()
+    if options["lose_the_listener"] == "ready":
+        threading.Thread(target=lose_the_listener_once_ready, daemon=True).start()
 
 def observe():
     import rclpy

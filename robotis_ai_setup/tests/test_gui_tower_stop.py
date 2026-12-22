@@ -543,7 +543,7 @@ class TheStopAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
         docker = types.SimpleNamespace(
             read_tower_fall=read,
             TOWER_FALL_UNKNOWN=docker_manager.TOWER_FALL_UNKNOWN,
-            stop_containers=note("containers"),
+            stop_containers=lambda **k: note("containers")() or True,
             stop_keepalive=note("keepalive"),
         )
         quietly = read_raises_once is not None
@@ -848,7 +848,7 @@ class _CloseScanRig:
             TOWER_FALL_UNKNOWN=docker_manager.TOWER_FALL_UNKNOWN,
             TOWER_FALL_NONE=docker_manager.TOWER_FALL_NONE,
             any_container_running=probe,
-            stop_containers=note("containers"),
+            stop_containers=lambda **k: note("containers")() or True,
             stop_keepalive=note("keepalive"),
         )
         quietly = probe_raises_once is not None

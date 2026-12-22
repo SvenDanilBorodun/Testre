@@ -16,6 +16,7 @@ import pathlib
 import secrets
 import textwrap
 import time
+import threading
 import types
 import unittest
 from unittest import mock
@@ -84,15 +85,29 @@ class _Docker:
         self.reads += 1
         return "back" if ARM in self.up else docker_manager.TOWER_FALL_NONE
 
+    awake = True                                # the launch check started the keep-alive
+
+    boots = True                                # does Docker come up in time?
+
+    registered = True
+
+    def start_keepalive(self):
+        self.awake = self.registered
+        return self.registered
+
+    def wait_for_docker(self, callback=None):
+        assert self.registered, "two minutes for a distro that is not there"
+        return self.boots
+
     def stop_keepalive(self):
-        pass
+        self.awake = False
 
 
 class _Window:
     """The program on a V1 under the camera tower, whose limp arm would fall towards the tower."""
 
     def __init__(self, ticked=False):
-        self.ticked, self.profile, self.hardware_fits = ticked, "v1_studio", True
+        self.ticked, self.profile, self.tower, self.hardware_fits = ticked, "v1_studio", True, True
         self.foreign = False                    # another program's page on port 80: the start fails
         self.docker, self.log, self.status, self.urls, self.asked, self.closed = _Docker(), [], [], [], [], False
         self.buttons, self.checkbox = {"start": "normal", "stop": "disabled", "reset": "normal",
@@ -110,7 +125,7 @@ class _Window:
             _rs_robot_type="v1_studio", _rs_scene_profile="tower_v1", _rs_cloud_only=False,
             cloud_only=types.SimpleNamespace(get=lambda: self.ticked),
             cloud_only_check=types.SimpleNamespace(state=self._checkbox_state),
-            tower_camera_enabled=types.SimpleNamespace(get=lambda: True),
+            tower_camera_enabled=types.SimpleNamespace(get=lambda: self.tower),
             phone_camera_enabled=types.SimpleNamespace(get=lambda: False), gpu_available=False,
             hardware=types.SimpleNamespace(leader=None, follower=types.SimpleNamespace(
                 serial_path="/dev/f", description="V1")),
@@ -334,6 +349,147 @@ class ACloudOnlyStartRunsNoArm(unittest.TestCase):
         self.assertEqual((window.asked, window.docker.up), (["the tower question"], set()))
 
 
+class WslStaysAwakeFromTheLaunchToTheClose(unittest.TestCase):
+    def test_docker_stays_reachable_until_the_window_closes(self):
+        """Without the keep-alive WSL puts an idle distro to sleep, and Docker, every container
+        and the attached arms go with it. Only the launch check started it and „Stoppen“ ended
+        it, so every start after a „Stoppen“ ran without it."""
+        for cloud_only in (False, True):
+            with self.subTest(cloud_only=cloud_only):
+                window = _Window(ticked=cloud_only).start()
+                window.docker.stop_works = False
+                window.press("Stoppen")
+                self.assertIs(window.docker.awake, True)
+                window.docker.stop_works = True
+                window.press("Stoppen")
+                self.assertEqual((window.docker.up, window.docker.awake), (set(), True))
+                window.start()
+                self.assertTrue(window.docker.up)
+                self.assertIs(window.docker.awake, True)
+                window.press("closing the window")
+                self.assertIs(window.docker.awake, False)
+
+    def test_a_start_asks_for_the_keep_alive_before_it_touches_docker(self):
+        """The launch check's own attempt can fail (Windows refuses it a thread), and the
+        process can end later."""
+        for cloud_only in (False, True):
+            with self.subTest(cloud_only=cloud_only):
+                window, seen = _Window(ticked=cloud_only), []
+                window.docker.awake = False
+                for name in ("start_containers", "start_cloud_only", "stop_containers"):
+                    def noted(*a, _was=getattr(window.docker, name), **k):
+                        seen.append(window.docker.awake)
+                        return _was(*a, **k)
+                    setattr(window.docker, name, noted)
+                window.start()
+                self.assertTrue(seen)
+                self.assertEqual(set(seen), {True})
+
+    def test_a_start_touches_no_container_while_docker_still_boots(self):
+        for cloud_only in (False, True):
+            with self.subTest(cloud_only=cloud_only):
+                window = _Window(ticked=cloud_only)
+                window.docker.boots = False
+                window.docker.start_containers = window.docker.start_cloud_only = \
+                    window.docker.stop_containers = lambda *a, **k: self.fail("Docker is not there yet")
+                window.start()
+                self.assertEqual(window.status[-1], "Start fehlgeschlagen")
+                self.assertIn("[FEHLER] EduBotics-Umgebung konnte nicht gestartet werden.", window.log)
+                self.assertEqual((window.buttons["start"], window.owner.running, window.owner._stack_busy),
+                                 ("normal", False, False))
+
+    def test_a_start_that_never_reached_docker_forgets_nothing_about_the_arm_left_up(self):
+        """The launch could not stop a V1 under the tower, and the next start is chosen differently."""
+        def raises(**_kwargs):
+            raise RuntimeError("wsl")
+        for reason, broken in (("Docker does not come up", {"boots": False}), ("no distro", {"registered": False}),
+                               ("the wait raises", {"wait_for_docker": raises}), ("the stop raises", {"stop_containers": raises}),
+                               ("another robot type", {"boots": False, "ticked": False, "profile": "omx_full"}),
+                               ("the tower box unticked", {"boots": False, "ticked": False, "tower": False}),
+                               ("an `up` that replaced nothing", {"start_works": False, "ticked": False, "tower": False})):
+            with self.subTest(reason):
+                window = _Window(ticked=True)
+                window.docker.up, window.owner._stack_left_up = set(ROBOT), True
+                stop = window.docker.stop_containers
+                for name, value in broken.items():
+                    setattr(window if hasattr(window, name) else window.docker, name, value)
+                window.start()
+                self.assertEqual((window.owner._rs_cloud_only, window.buttons["stop"]), (False, "normal"))
+                if not ("raises" in reason or "`up`" in reason):
+                    self.assertEqual(window.status[-1], "Start fehlgeschlagen")
+                    self.assertIn("Bitte zuerst „Stoppen“ klicken.", window.log[-1])
+                window.docker.stop_containers = stop
+                window.press("Stoppen")
+                self.assertEqual((len(window.asked), window.docker.up), (1, set()))
+
+    def test_an_up_that_failed_counts_as_the_new_arm_unless_the_old_one_stands_under_the_tower(self):
+        """It can have run out of time after it started the V1 under the tower."""
+        for before in ({"_rs_cloud_only": True}, {"_rs_scene_profile": "legacy"}):
+            with self.subTest(before):
+                window = _Window()
+                window.docker.up, window.owner._stack_left_up = {WEB}, True
+                for name, value in before.items():
+                    setattr(window.owner, name, value)
+
+                def runs_out_of_time(gpu=False, log=None):
+                    window.docker.up = set(ROBOT)
+                    return False
+                window.docker.start_containers = runs_out_of_time
+                window.start()
+                window.press("Stoppen")
+                self.assertEqual((len(window.asked), window.docker.up), (1, set()))
+
+    def test_closing_while_the_child_starts_ends_it(self):
+        starting, go_on, ended = threading.Event(), threading.Event(), []
+
+        def popen(_cmd, **_kwargs):
+            starting.set()
+            go_on.wait(10)
+            return types.SimpleNamespace(poll=lambda: None, terminate=lambda: ended.append(True), wait=lambda timeout: 0)
+        with mock.patch.object(docker_manager, "_keepalive_proc", None), \
+                mock.patch.object(docker_manager, "distro_registration", lambda: "registered"), \
+                mock.patch.object(docker_manager.subprocess, "Popen", popen):
+            start = threading.Thread(target=docker_manager.start_keepalive)
+            start.start()
+            self.assertTrue(starting.wait(10))
+            close = threading.Thread(target=docker_manager.stop_keepalive)
+            close.start()
+            close.join(0.2)
+            go_on.set()
+            start.join(10)
+            close.join(10)
+        self.assertEqual(ended, [True])
+
+    def _started(self, registration, callers=1):
+        """The children `start_keepalive` starts when `callers` ask at the same moment."""
+        started, all_asked = [], threading.Barrier(callers)
+
+        def registered():
+            all_asked.wait(10)
+            return registration
+
+        def popen(cmd, **_kwargs):
+            started.append(cmd)
+            return types.SimpleNamespace(poll=lambda: None)
+        with mock.patch.object(docker_manager, "_keepalive_proc", None), \
+                mock.patch.object(docker_manager, "distro_registration", registered), \
+                mock.patch.object(docker_manager.subprocess, "Popen", popen):
+            askers = [threading.Thread(target=docker_manager.start_keepalive) for _ in range(callers)]
+            for asker in askers:
+                asker.start()
+            for asker in askers:
+                asker.join(10)
+        return len(started)
+
+    def test_two_callers_at_once_start_one_child(self):
+        self.assertEqual({self._started("registered", callers=8) for _ in range(20)}, {1})
+
+    def test_only_a_distro_proven_absent_gets_no_child(self):
+        """The child needs no thread and no answer; a refused thread reads as „unresponsive"."""
+        self.assertEqual({r: self._started(r) for r in ("registered", "unresponsive", "absent")},
+                         {"registered": 1, "unresponsive": 1, "absent": 0})
+
+
 class AStopThatFailsIsNeverReportedAsDone(unittest.TestCase):
     """`compose down` failed or ran out of its time: the arm may still hold its torque."""
 
@@ -359,16 +515,6 @@ class AStopThatFailsIsNeverReportedAsDone(unittest.TestCase):
                 self.assertEqual((window.docker.up, window.log[-1]), (set(), "Alle Container gestoppt."))
                 self.assertEqual((window.buttons["stop"], window.buttons["reset"], window.checkbox),
                                  ("disabled", "normal", "normal"))
-
-    def test_docker_stays_reachable_for_the_next_press(self):
-        released = []
-        window = _Window().start()
-        window.docker.stop_keepalive = lambda: released.append(window.docker.stop_works)
-        window.docker.stop_works = False
-        window.press("Stoppen")
-        window.docker.stop_works = True
-        window.press("Stoppen")
-        self.assertEqual(released, [True])
 
     def test_a_stop_that_raises_leaves_the_button_live_too(self):
         window = _Window().start()
@@ -544,6 +690,32 @@ class WhatIsKnownToBeUpNeedsNoProbe(unittest.TestCase):
                           RuntimeError("can't start new thread")):
                 with mock.patch.object(docker_manager.subprocess, "run", side_effect=error):
                     self.assertIs(docker_manager.any_container_running(unanswered=unanswered), unanswered)
+
+    def test_a_stop_needs_no_thread_and_a_status_without_one_is_no_answer(self):
+        """On Windows `subprocess.run` starts one thread per pipe, and Windows may refuse it."""
+        ran = []
+
+        def run(cmd, capture_output=False, stdout=None, stderr=None, **_kwargs):
+            if capture_output or docker_manager.subprocess.PIPE in (stdout, stderr):
+                raise RuntimeError("can't start new thread")
+            ran.append(cmd)
+            return types.SimpleNamespace(returncode=0)
+        with mock.patch.object(docker_manager.subprocess, "run", run):
+            self.assertIs(docker_manager.stop_containers(), True)
+            self.assertEqual(set(docker_manager.get_container_status().values()), {"error"})
+        self.assertEqual([cmd[-1] for cmd in ran], ["down"])
+
+    def test_the_launch_reaches_its_clean_up_when_an_answer_could_not_be_read(self):
+        """Everything asked before the clean-up: an arm an earlier session left up would stay powered."""
+        clock = iter(range(0, 100, 8))
+        with mock.patch.object(docker_manager.subprocess, "run", side_effect=RuntimeError("can't start new thread")), \
+                mock.patch.object(docker_manager, "time",
+                                  types.SimpleNamespace(time=lambda: next(clock), sleep=lambda _s: None)), \
+                mock.patch.object(docker_manager.wsl_bridge, "_lxss_distro_names", lambda: (True, ["EduBotics"])):
+            self.assertEqual(docker_manager.distro_registration(), "unresponsive")      # so the launch asks again
+            self.assertIs(docker_manager.is_docker_running(), False)
+            self.assertEqual(docker_manager.probe_distro_start(), (False, ""))
+            self.assertIs(docker_manager.wait_for_docker(timeout=40), False)
 
 
 class OneAtATimeWorksOnTheContainers(unittest.TestCase):

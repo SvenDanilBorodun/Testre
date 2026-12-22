@@ -191,7 +191,7 @@ class TheProgramOpensOnlyItsOwnPage(unittest.TestCase):
         }
         owner = types.SimpleNamespace(
             running=False, _stack_left_up=False, _stack_busy=False, _tower_check_running=False,
-            _rs_cloud_only=False, _prerequisites_done=True, _tower_probe_running=False, btn_factory_reset=button("reset"),
+            _rs_robot_type="omx_full", _rs_scene_profile="legacy", _rs_cloud_only=False, _prerequisites_done=True, _tower_probe_running=False, btn_factory_reset=button("reset"),
             _stop_camera_health_poll=lambda: None, _stop_camera_bridge=lambda: None, _stop_phone_server=lambda: None,
             cloud_only=flag, phone_camera_enabled=types.SimpleNamespace(get=lambda: False),
             tower_camera_enabled=types.SimpleNamespace(get=lambda: False), gpu_available=False,

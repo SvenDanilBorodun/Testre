@@ -4548,8 +4548,9 @@ class EduBoticsApp:
 
         # Only now: a refused start leaves what an earlier one left up running.
         self._stack_busy = True
+        ran_before = self._rs_robot_type, self._rs_scene_profile, self._rs_cloud_only
         self._rs_robot_type = robot_type
-        ran_cloud_only, self._rs_cloud_only = self._rs_cloud_only, is_cloud_only
+        self._rs_cloud_only = is_cloud_only
         # The scene camera's profile is fixed here too, like the robot type: the
         # .env below and the camera bridge take it. A robot type without a scene
         # camera has no tower camera, whatever the (hidden) box says.
@@ -4580,13 +4581,13 @@ class EduBoticsApp:
             try:
                 self.root.after(0, lambda: self.progress.start(10))
                 # The launch check's own attempt can have failed, and the process can have ended.
-                docker_manager.start_keepalive()
-                # At once when Docker answers. A distro that slept is still booting it: `up` would
-                # fail, and the image pull would take the silence for a stalled network.
-                if not docker_manager.wait_for_docker(
+                # Docker answers at once, unless the distro slept and is still booting it: `up` would
+                # fail then, and the image pull would take the silence for a stalled network.
+                if not docker_manager.start_keepalive() or not docker_manager.wait_for_docker(
                     callback=lambda e, t: self._set_status(f"Warte auf EduBotics-Umgebung... {e}s/{t}s")
                 ):
-                    self._log("[FEHLER] EduBotics-Umgebung konnte nicht gestartet werden.")
+                    self._log("[FEHLER] EduBotics-Umgebung konnte nicht gestartet werden." + (
+                        " Bitte zuerst „Stoppen“ klicken." if self._stack_left_up else ""))
                     self._set_status("Start fehlgeschlagen")
                     return
 
@@ -4599,7 +4600,6 @@ class EduBoticsApp:
                     if docker_manager.stop_containers(gpu=self.gpu_available):
                         self._stack_left_up = False
                     elif self._stack_left_up or docker_manager.any_container_running():
-                        self._rs_cloud_only = ran_cloud_only
                         self._log("[FEHLER] Die vorherige Umgebung konnte nicht gestoppt werden. "
                                   "Bitte zuerst „Stoppen“ klicken.")
                         self._set_status("Start fehlgeschlagen")
@@ -4725,6 +4725,8 @@ class EduBoticsApp:
                 import traceback
                 self._log(traceback.format_exc())
             finally:
+                if not up_issued:       # what can still be up is what ran before
+                    self._rs_robot_type, self._rs_scene_profile, self._rs_cloud_only = ran_before
                 self._stack_busy = False
                 self.root.after(0, lambda: self.progress.stop())
                 if not startup_ok:

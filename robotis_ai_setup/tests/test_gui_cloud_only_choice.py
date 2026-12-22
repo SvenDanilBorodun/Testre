@@ -89,11 +89,14 @@ class _Docker:
 
     boots = True                                # does Docker come up in time?
 
+    registered = True
+
     def start_keepalive(self):
-        self.awake = True
-        return True
+        self.awake = self.registered
+        return self.registered
 
     def wait_for_docker(self, callback=None):
+        assert self.registered, "two minutes for a distro that is not there"
         return self.boots
 
     def stop_keepalive(self):
@@ -394,6 +397,49 @@ class WslStaysAwakeFromTheLaunchToTheClose(unittest.TestCase):
                 self.assertIn("[FEHLER] EduBotics-Umgebung konnte nicht gestartet werden.", window.log)
                 self.assertEqual((window.buttons["start"], window.owner.running, window.owner._stack_busy),
                                  ("normal", False, False))
+
+    def test_a_start_that_never_reached_docker_forgets_nothing_about_the_arm_left_up(self):
+        """The launch could not stop a V1 under the tower, and the next start is chosen differently."""
+        def raises(**_kwargs):
+            raise RuntimeError("wsl")
+        for reason, broken in (("Docker does not come up", {"boots": False}), ("no distro", {"registered": False}),
+                               ("the wait raises", {"wait_for_docker": raises}), ("the stop raises", {"stop_containers": raises}),
+                               ("another robot type", {"boots": False, "ticked": False, "profile": "omx_full"})):
+            with self.subTest(reason):
+                window = _Window(ticked=True)
+                window.docker.up, window.owner._stack_left_up = set(ROBOT), True
+                stop = window.docker.stop_containers
+                for name, value in broken.items():
+                    setattr(window if hasattr(window, name) else window.docker, name, value)
+                window.start()
+                self.assertEqual((window.owner._rs_cloud_only, window.buttons["stop"]), (False, "normal"))
+                if "raises" not in reason:
+                    self.assertEqual(window.status[-1], "Start fehlgeschlagen")
+                    self.assertIn("Bitte zuerst „Stoppen“ klicken.", window.log[-1])
+                window.docker.stop_containers = stop
+                window.press("Stoppen")
+                self.assertEqual((len(window.asked), window.docker.up), (1, set()))
+
+    def test_closing_while_the_child_starts_ends_it(self):
+        starting, go_on, ended = threading.Event(), threading.Event(), []
+
+        def popen(_cmd, **_kwargs):
+            starting.set()
+            go_on.wait(10)
+            return types.SimpleNamespace(poll=lambda: None, terminate=lambda: ended.append(True), wait=lambda timeout: 0)
+        with mock.patch.object(docker_manager, "_keepalive_proc", None), \
+                mock.patch.object(docker_manager, "distro_registration", lambda: "registered"), \
+                mock.patch.object(docker_manager.subprocess, "Popen", popen):
+            start = threading.Thread(target=docker_manager.start_keepalive)
+            start.start()
+            self.assertTrue(starting.wait(10))
+            close = threading.Thread(target=docker_manager.stop_keepalive)
+            close.start()
+            close.join(0.2)
+            go_on.set()
+            start.join(10)
+            close.join(10)
+        self.assertEqual(ended, [True])
 
     def _started(self, registration, callers=1):
         """The children `start_keepalive` starts when `callers` ask at the same moment."""

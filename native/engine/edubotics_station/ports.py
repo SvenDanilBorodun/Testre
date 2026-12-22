@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import functools
 import hashlib
-import json
 import os
 from pathlib import Path
 import socket
@@ -24,6 +23,7 @@ import time
 
 from edubotics_proc import net
 from edubotics_runtime.logger import Logger
+from edubotics_station import settings
 
 # IANA's register names no TCP service on 29169-29998, the longest unassigned run above 10239 (read 2026-12-22); it is
 # below the dynamic ranges of Windows (49152) and Linux (32768). Two accounts of a PC share a port once in 768.
@@ -52,58 +52,41 @@ def stable_port(account: str) -> int:
     return PORT_BASE + int.from_bytes(hashlib.sha256(account.encode("utf-8")).digest()[:2], "big") % PORT_SPAN
 
 
-def open_listener(account: str, settings: Path, new_port: bool = False):
-    """The account's listening socket. Nothing stored: upwards from its derived port, the first free one, stored. A
-    stored port: exactly that one, waited for ``PORT_RELEASE_S`` (it blocks so long), else ``PortTaken`` - or, with
-    ``new_port``, the next free one, stored."""
-    stored = read_port(settings)
-    if stored is not None and not new_port:
-        end = time.monotonic() + PORT_RELEASE_S
-        while True:
-            try:
-                return net.listen_exclusive(port=stored)
-            except OSError:
-                if time.monotonic() >= end:
-                    raise PortTaken(stored) from None
-            time.sleep(RELEASE_POLL_S)
-    first = stable_port(account) if stored is None else stored + 1
-    for step in range(PORT_SPAN):
-        port = PORT_BASE + (first - PORT_BASE + step) % PORT_SPAN
+def open_listener(account: str, path: Path, new_port: bool = False):
+    """The account's listening socket; ``path`` is its ``settings.json``. Nothing stored: upwards from its derived port,
+    the first free one, stored. A stored port: exactly that one, waited for ``PORT_RELEASE_S`` (it blocks so long), else
+    ``PortTaken`` - or, with ``new_port``, the next free one, stored. ``settings.Unreadable``: nobody knows which."""
+    with settings.locked(path):
+        content = settings.read(path)
+        stored = _port_in(content)
+        if stored is None or new_port:
+            first = stable_port(account) if stored is None else stored + 1
+            for step in range(PORT_SPAN):
+                port = PORT_BASE + (first - PORT_BASE + step) % PORT_SPAN
+                try:
+                    listener = net.listen_exclusive(port=port)
+                except OSError:
+                    continue
+                try:
+                    settings.store(path, {**content, "port": port})
+                except OSError as error:              # the next start derives the same port again
+                    _LOGGER.error(f"the port {port} could not be stored in settings.json ({type(error).__name__})")
+                return listener
+            raise PortTaken(first if stored is None else stored)
+    end = time.monotonic() + PORT_RELEASE_S
+    while True:
         try:
-            listener = net.listen_exclusive(port=port)
+            return net.listen_exclusive(port=stored)
         except OSError:
-            continue
-        _store_port(settings, port)
-        return listener
-    raise PortTaken(first if stored is None else stored)
+            if time.monotonic() >= end:
+                raise PortTaken(stored) from None
+        time.sleep(RELEASE_POLL_S)
 
 
-def _read(settings: Path) -> dict:
-    try:
-        content = json.loads(settings.read_bytes())
-    except (OSError, ValueError):
-        return {}
-    return content if isinstance(content, dict) else {}
-
-
-def read_port(settings: Path):
-    """The stored port, or ``None``: no file, one that is no settings, or a number the station never stores."""
-    port = _read(settings).get("port")
+def _port_in(content: dict):
+    """The port the settings name, or ``None``: none, or a number the station never stores."""
+    port = content.get("port")
     return port if isinstance(port, int) and 1024 <= port < 49152 else None
-
-
-def _store_port(settings: Path, port: int) -> None:
-    """Replace the file with its other settings and ``port``. A failure is logged and the station serves: the next
-    start derives the same port again."""
-    new = settings.with_name(settings.name + ".new")
-    try:
-        settings.parent.mkdir(parents=True, exist_ok=True)
-        new.write_text(json.dumps({"schema": 1, **_read(settings), "port": port}, ensure_ascii=False, indent=1),
-                       encoding="utf-8")
-        os.replace(new, settings)
-    except OSError as error:
-        new.unlink(missing_ok=True)
-        _LOGGER.error(f"the port {port} could not be stored in settings.json ({type(error).__name__})")
 
 
 @functools.cache

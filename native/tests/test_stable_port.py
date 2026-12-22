@@ -32,7 +32,7 @@ import pytest
 from test_front_local_zone import ANSWER_S, Answer, exchange, write_web
 from test_robot_tier_boot import product_python  # noqa: F401  (a fixture)
 from edubotics_proc import channel, net, spawn
-from edubotics_station import ports
+from edubotics_station import ports, settings
 
 SID = "S-1-5-21-1004336348-1177238915-682003330-1001"
 START_S = 60.0           # ``ready`` came 0.4 s after the start on a workstation
@@ -52,8 +52,9 @@ def held(*taken):
 
 @pytest.fixture
 def impatient(monkeypatch):
-    """The wait for a port that is being released, cut short where the port stays taken."""
+    """The waits for a port that is being released and for a file that is held, cut short where they stay so."""
     monkeypatch.setattr(ports, "PORT_RELEASE_S", 0.1)
+    monkeypatch.setattr(settings, "PATIENCE_S", 0.2)
 
 
 @pytest.fixture
@@ -108,13 +109,13 @@ def test_an_account_has_one_port_and_accounts_spread():
 
 @pytest.mark.depsfree
 def test_the_first_start_skips_a_taken_port_upwards_and_stores_the_result(tmp_path, quiet_ports):
-    settings = tmp_path / "EduBoticsStation" / "settings.json"
+    path = tmp_path / "EduBoticsStation" / "settings.json"
     derived = ports.stable_port(SID)
     after = [quiet_ports[(derived - quiet_ports[0] + step) % len(quiet_ports)] for step in range(3)]
     with held(*after[:2]):
-        assert _bound(ports.open_listener(SID, settings)) == after[2]
-    assert json.loads(settings.read_text(encoding="utf-8"))["port"] == after[2]
-    assert _bound(ports.open_listener(SID, settings)) == after[2], "the derived port is free again"
+        assert _bound(ports.open_listener(SID, path)) == after[2]
+    assert json.loads(path.read_text(encoding="utf-8"))["port"] == after[2]
+    assert _bound(ports.open_listener(SID, path)) == after[2], "the derived port is free again"
 
 
 @pytest.mark.depsfree
@@ -131,75 +132,74 @@ def test_the_search_stays_inside_the_range(tmp_path, quiet_ports, monkeypatch):
 @pytest.mark.depsfree
 def test_a_stored_port_is_never_left_silently(tmp_path, quiet_ports, impatient):
     """A foreign socket holds it: refused, nothing stored, nothing bound; only the asked-for new port moves on."""
-    settings = tmp_path / "settings.json"
-    stored = _bound(ports.open_listener(SID, settings))
-    before = settings.read_bytes()
+    path = tmp_path / "settings.json"
+    stored = _bound(ports.open_listener(SID, path))
+    before = path.read_bytes()
     with held(stored):
         for _ in range(2):
             with pytest.raises(ports.PortTaken) as taken:
-                ports.open_listener(SID, settings)
-            assert taken.value.port == stored and settings.read_bytes() == before
-        moved = _bound(ports.open_listener(SID, settings, new_port=True))
+                ports.open_listener(SID, path)
+            assert taken.value.port == stored and path.read_bytes() == before
+        moved = _bound(ports.open_listener(SID, path, new_port=True))
     after = [quiet_ports[(stored - quiet_ports[0] + step) % len(quiet_ports)] for step in (1, 2)]
-    assert moved == after[0] and _bound(ports.open_listener(SID, settings)) == moved
-    assert _bound(ports.open_listener(SID, settings, new_port=True)) == after[1], "asked for, also from a free one"
+    assert moved == after[0] and _bound(ports.open_listener(SID, path)) == moved
+    assert _bound(ports.open_listener(SID, path, new_port=True)) == after[1], "asked for, also from a free one"
 
 
 @pytest.mark.depsfree
 def test_a_port_that_is_being_released_is_waited_for(tmp_path, quiet_ports, monkeypatch):
     """A station that was killed leaves its connections closing, and Windows refuses an exclusive listener until they
     are (Microsoft, "Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE"): its successor waits, it does not say „belegt“."""
-    settings = tmp_path / "settings.json"
-    stored = _bound(ports.open_listener(SID, settings))
+    path = tmp_path / "settings.json"
+    stored = _bound(ports.open_listener(SID, path))
     old = net.listen_exclusive(port=stored)
     monkeypatch.setattr(ports, "PORT_RELEASE_S", ANSWER_S)
     threading.Timer(0.5, old.close).start()
     started = time.monotonic()
-    assert _bound(ports.open_listener(SID, settings)) == stored
+    assert _bound(ports.open_listener(SID, path)) == stored
     assert 0.4 < time.monotonic() - started < ANSWER_S
 
 
 @pytest.mark.depsfree
 def test_the_other_settings_stay(tmp_path, quiet_ports):
-    settings = tmp_path / "settings.json"
-    settings.write_text(json.dumps({"schema": 1, "arm_trim": {"x": 1.5}, "legacy_notice_ack": "Ü"}), "utf-8")
-    port = _bound(ports.open_listener(SID, settings))
-    assert json.loads(settings.read_text("utf-8")) == {"schema": 1, "arm_trim": {"x": 1.5}, "legacy_notice_ack": "Ü",
-                                                       "port": port}
-    assert [path.name for path in tmp_path.iterdir()] == ["settings.json"]
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"schema": 1, "arm_trim": {"x": 1.5}, "legacy_notice_ack": "Ü"}), "utf-8")
+    port = _bound(ports.open_listener(SID, path))
+    assert json.loads(path.read_text("utf-8")) == {"schema": 1, "arm_trim": {"x": 1.5}, "legacy_notice_ack": "Ü",
+                                                   "port": port}
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["settings.json", "settings.json.lock"]
 
 
 @pytest.mark.depsfree
 @pytest.mark.parametrize("text", ["", "{", "[]", "null", '{"port": "29200"}', '{"port": true}', '{"port": 80}',
                                   '{"port": 49152}', '{"port": 29200.0}', '{"port": null}', "\udcff"])
 def test_settings_that_name_no_port_are_a_first_start(tmp_path, quiet_ports, text):
-    """The derived port, which is what an unreadable file held unless it was taken then; never a port outside
+    """The derived port, which is what a damaged file held unless it was taken then; never a port outside
     [1024, 49152)."""
-    settings = tmp_path / "settings.json"
-    settings.write_bytes(text.encode("utf-8", "surrogateescape"))
-    assert _bound(ports.open_listener(SID, settings)) == ports.stable_port(SID)
-    assert ports.read_port(settings) == ports.stable_port(SID)
+    path = tmp_path / "settings.json"
+    path.write_bytes(text.encode("utf-8", "surrogateescape"))
+    assert _bound(ports.open_listener(SID, path)) == ports.stable_port(SID)
+    assert json.loads(path.read_bytes())["port"] == ports.stable_port(SID)
 
 
 @pytest.mark.depsfree
 def test_a_port_stored_by_another_range_is_kept(tmp_path, quiet_ports):
     """A later release may choose another range: the account's origin, and what the page stored under it, stays."""
-    settings = tmp_path / "settings.json"
+    path = tmp_path / "settings.json"
     other = _bound(net.listen_exclusive(port=quiet_ports[-1] + 1))
-    settings.write_text(json.dumps({"port": other}), "utf-8")
-    assert _bound(ports.open_listener(SID, settings)) == other
+    path.write_text(json.dumps({"port": other}), "utf-8")
+    assert _bound(ports.open_listener(SID, path)) == other
     with held(other):
-        assert _bound(ports.open_listener(SID, settings, new_port=True)) in quiet_ports
+        assert _bound(ports.open_listener(SID, path, new_port=True)) in quiet_ports
 
 
 @pytest.mark.depsfree
-def test_settings_that_cannot_be_written_do_not_stop_the_start(tmp_path, quiet_ports, monkeypatch):
+def test_settings_that_cannot_be_written_do_not_stop_the_start(tmp_path, quiet_ports, impatient, monkeypatch):
     def refused(*args):
         raise PermissionError("held by a scanner")
-    monkeypatch.setattr(ports.os, "replace", refused)
-    settings = tmp_path / "settings.json"
-    assert _bound(ports.open_listener(SID, settings)) == ports.stable_port(SID)
-    assert list(tmp_path.iterdir()) == []
+    monkeypatch.setattr(settings.os, "replace", refused)
+    assert _bound(ports.open_listener(SID, tmp_path / "settings.json")) == ports.stable_port(SID)
+    assert [path.name for path in tmp_path.iterdir()] == ["settings.json.lock"]
 
 
 @pytest.mark.depsfree
@@ -367,20 +367,20 @@ def test_a_taken_stored_port_is_the_hosts_question(product_python, tmp_path):  #
     same one again; ``rebind {new_port: true}`` takes the next free one, stores it and writes one German line."""
     foreign = next(_free_listeners())
     port = foreign.getsockname()[1]
-    settings = tmp_path / "local" / "EduBoticsStation" / "settings.json"
-    settings.parent.mkdir(parents=True)
-    settings.write_text(json.dumps({"schema": 1, "port": port}), "utf-8")
-    before = settings.read_bytes()
+    path = tmp_path / "local" / "EduBoticsStation" / "settings.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"schema": 1, "port": port}), "utf-8")
+    before = path.read_bytes()
     with foreign, Station(product_python, tmp_path) as station:
         assert station.event() == {"event": "bind_failed", "port": port}
         station.channel.send("rebind", new_port=False)
         assert station.event() == {"event": "bind_failed", "port": port}
         station.channel.send("something_else")
-        assert station.channel.receive(0.5) is None and settings.read_bytes() == before
+        assert station.channel.receive(0.5) is None and path.read_bytes() == before
         station.channel.send("rebind", new_port=True)
         moved = station.event()
         assert moved["event"] == "port" and moved["port"] != port and station.event() == {"event": "ready"}
-        assert json.loads(settings.read_text("utf-8")) == {"schema": 1, "port": moved["port"]}
+        assert json.loads(path.read_text("utf-8")) == {"schema": 1, "port": moved["port"]}
         station.channel.send("rebind", new_port=True)      # it serves: nothing moves it any more
         assert station.channel.receive(0.5) is None
         station.channel.send("shutdown", reason="window_closed")
@@ -395,9 +395,9 @@ def test_a_taken_stored_port_is_the_hosts_question(product_python, tmp_path):  #
 def test_the_retry_takes_the_stored_port_once_it_is_free(product_python, tmp_path):  # noqa: F811
     foreign = next(_free_listeners())
     port = foreign.getsockname()[1]
-    settings = tmp_path / "local" / "EduBoticsStation" / "settings.json"
-    settings.parent.mkdir(parents=True)
-    settings.write_text(json.dumps({"port": port}), "utf-8")
+    path = tmp_path / "local" / "EduBoticsStation" / "settings.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"port": port}), "utf-8")
     with foreign, Station(product_python, tmp_path) as station:
         assert station.event() == {"event": "bind_failed", "port": port}
         foreign.close()
@@ -427,7 +427,7 @@ def test_the_last_lines_are_written_before_the_exit(tmp_path, monkeypatch):
         time.sleep(0.005)
         written.append(line)
 
-    def forty_lines(coroutine):
+    def forty_lines(coroutine, **how):
         coroutine.close()
         for number in range(40):
             station._LOGGER.info(number)

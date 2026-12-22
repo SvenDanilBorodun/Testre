@@ -9,7 +9,8 @@ directory of the student build. It binds the account's port and says ``port {por
 exactly that port. A stored port that is taken is ``bind_failed {port}`` and nothing else: the station waits for
 ``rebind {new_port}``, tries the same port again, or with ``new_port`` moves to the next free one and says so in German.
 ``shutdown`` and the channel's end stop it, exit 0. It refuses to start in one English line: exit 2 without a key, the
-account's ``LOCALAPPDATA`` or a build it can serve, exit 3 when ``--control`` names no channel.
+account's ``LOCALAPPDATA`` or a build it can serve, exit 3 when ``--control`` names no channel. Exit 4 is the user's:
+the account's settings cannot be read, and the last line of stderr is the German sentence the host shows.
 
 ``main`` imports the front itself, because aiohttp makes its TLS contexts when it is imported: what must come before
 them (Windows' certificate store, P17) goes in front of that import.
@@ -33,6 +34,7 @@ from edubotics_runtime.logger import SINK, Logger
 
 EXIT_REFUSED = 2
 EXIT_BAD_CONTROL = 3
+EXIT_UNREADABLE_SETTINGS = 4
 _LOGGER = Logger("edubotics_station")
 
 
@@ -60,7 +62,7 @@ def _read(control: Channel, loop, events: asyncio.Queue) -> None:
             loop.call_soon_threadsafe(events.put_nowait, None)
 
 
-async def _run(control: Channel, front, account: str, settings: Path) -> None:
+async def _run(control: Channel, front, account: str, settings_file: Path) -> None:
     from edubotics_station import ports
 
     events: asyncio.Queue = asyncio.Queue()
@@ -72,7 +74,7 @@ async def _run(control: Channel, front, account: str, settings: Path) -> None:
         if event["event"] == "rebind" and not serving:
             new_port = event.get("new_port") is True
             try:
-                listener = await asyncio.to_thread(ports.open_listener, account, settings, new_port)
+                listener = await asyncio.to_thread(ports.open_listener, account, settings_file, new_port)
             except ports.PortTaken as taken:
                 _say(control, "bind_failed", port=taken.port)
             else:
@@ -105,7 +107,7 @@ def main(argv=None) -> int:
         key = read_secret(sys.stdin.buffer)
     except (AttributeError, ValueError):                     # AttributeError: no stdin at all
         return _refuse(EXIT_REFUSED, "the first line of stdin is not the one-time key")
-    from edubotics_station import logging_redact, ports, static
+    from edubotics_station import logging_redact, ports, settings, static
     from edubotics_station.front import Front
 
     logging_redact.install()
@@ -113,12 +115,18 @@ def main(argv=None) -> int:
         front = Front(args.web, key)
     except static.BadManifest as error:
         return _refuse(EXIT_REFUSED, str(error))
-    settings = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation", "settings.json")
+    settings_file = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation", "settings.json")
+    unreadable = None
     try:
-        asyncio.run(_run(control, front, ports.user_sid(), settings), loop_factory=listening_loop.new_event_loop)
+        asyncio.run(_run(control, front, ports.user_sid(), settings_file), loop_factory=listening_loop.new_event_loop)
+    except settings.Unreadable as error:
+        unreadable = error
     finally:
         log_drain.drain(SINK.pending)
-    return 0
+    if unreadable is None:
+        return 0
+    print(unreadable, file=sys.stderr, flush=True)
+    return EXIT_UNREADABLE_SETTINGS
 
 
 if __name__ == "__main__":

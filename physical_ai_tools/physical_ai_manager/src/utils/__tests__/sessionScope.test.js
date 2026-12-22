@@ -613,6 +613,7 @@ describe('sign-out lives in exactly one place', () => {
     const MARKERS = [
       [/endCloudInferenceOnLogout\(accessToken/g, 'cloud'],
       [/dispatch\(signedOut\(\)\)/g, 'broadcast'],
+      [/^ {2}dropLocalStudent\(dispatch\);\n\n {2}let revokeFailed/gm, 'local half'],
       [/clearStudentScopedStorage\(\)/g, 'scrub'],
       [/await supabase\s*\.\s*auth\s*\.\s*signOut\s*\(/g, 'revoke'],
       [/clearSupabaseSessionKeys\(\)/g, 'sweep'],
@@ -624,9 +625,13 @@ describe('sign-out lives in exactly one place', () => {
     }
     seen.sort((a, b) => a[0] - b[0]);
     expect(seen.map(([, name]) => name)).toEqual([
-      'cloud',
+      // dropLocalStudent, shared with dropPreviousStudent (the next student in
+      // a page whose session ended by itself), declared above the sign-out:
       'broadcast',
       'scrub',
+      // signOutStudent:
+      'cloud',
+      'local half',
       'revoke',
       'sweep',
       'scrub',

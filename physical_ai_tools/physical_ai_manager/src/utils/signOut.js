@@ -102,6 +102,32 @@ function startRobotTokenClear() {
   }
 }
 
+// What this browser itself holds of the student: the slices, the one piece of
+// student content kept in module memory instead of a slice (the lines Vormachen
+// last put on the clipboard, review round 5, nd4: the next student's paste of
+// the same text must be ordinary text), and storage.
+function dropLocalStudent(dispatch) {
+  dispatch(signedOut());
+  forgetVormachenCopy();
+  clearStudentScopedStorage();
+}
+
+/**
+ * A DIFFERENT student signed in although nobody pressed „Abmelden": the previous
+ * session ended by itself, or another tab replaced it. Drops what a sign-out
+ * drops of the previous student, and only that: the revoke would end the NEW
+ * login, and the robot's token slot is moved to the new student by
+ * useHfTokenSync, which waits while the robot records (a clear sent from here
+ * could overtake that push and empty the new student's slot).
+ *
+ * @param {?string} previousAccessToken the previous student's JWT, which ends
+ *                                      their own cloud session if one is open.
+ */
+export const dropPreviousStudent = (previousAccessToken) => (dispatch) => {
+  endCloudInferenceOnLogout(previousAccessToken);
+  dropLocalStudent(dispatch);
+};
+
 /**
  * Drop every scrap of the signed-in student and end the session.
  *
@@ -134,12 +160,7 @@ export const signOutStudent = ({ reload = true } = {}) => async (dispatch, getSt
   endCloudInferenceOnLogout(accessToken);
   // Started now, awaited after the revoke (see „THE ROBOT'S TOKEN SLOT").
   const hfClear = startRobotTokenClear();
-  dispatch(signedOut());
-  // The one piece of student content held in module memory instead of a
-  // slice: the lines Vormachen last put on the clipboard (review round 5,
-  // nd4) — the next student's paste of the same text must be ordinary text.
-  forgetVormachenCopy();
-  clearStudentScopedStorage();
+  dropLocalStudent(dispatch);
 
   let revokeFailed = false;
   try {

@@ -234,7 +234,8 @@ class StartFixesTheProfileForTheSession(unittest.TestCase):
             'wsl_bridge': types.SimpleNamespace(
                 list_serial_devices=lambda: ['/dev/l', '/dev/f']),
             'docker_manager': types.SimpleNamespace(
-                start_containers=lambda **kw: True, start_cloud_only=lambda **kw: True),
+                start_containers=lambda **kw: True, start_cloud_only=lambda **kw: True,
+                stop_containers=lambda **kw: True),
             'health_checker': types.SimpleNamespace(
                 wait_for_web_ui=lambda callback=None: True, full_health_check=lambda: {}),
             'tk': types.SimpleNamespace(NORMAL='normal', DISABLED='disabled'),
@@ -250,6 +251,8 @@ class StartFixesTheProfileForTheSession(unittest.TestCase):
             _hardware_ready=lambda *a: True,
             btn_start=types.SimpleNamespace(config=lambda **kw: None),
             btn_stop=types.SimpleNamespace(config=lambda **kw: None),
+            btn_factory_reset=types.SimpleNamespace(config=lambda **kw: None), _stack_left_up=False, _stack_busy=False, _tower_check_running=False,
+            _rs_cloud_only=False,
             btn_open_browser=types.SimpleNamespace(config=lambda **kw: None),
             _update_robot_type_combo_state=lambda: None,
             root=types.SimpleNamespace(after=lambda _d, fn=None, *a: None),
@@ -493,13 +496,13 @@ class _Check:
 
 class TheBoxBelongsToARobotTypeWithASceneCamera(unittest.TestCase):
 
-    def _update(self, profile, *, running=False, cloud_only=False, probing=False):
+    def _update(self, profile, *, running=False, left_up=False, cloud_only=False, probing=False):
         ns = {'ROBOT_PROFILES': ROBOT_PROFILES,
               'tk': types.SimpleNamespace(W='w', TclError=RuntimeError)}
         method = _method('_update_tower_camera_check', ns)
         owner = types.SimpleNamespace(
             tower_camera_check=_Check(), phone_cam_check=object(),
-            _selected_robot_profile=lambda: profile, running=running,
+            _selected_robot_profile=lambda: profile, running=running, _stack_left_up=left_up,
             cloud_only=_Var(cloud_only), _tower_probe_running=probing)
         method(owner)
         return owner.tower_camera_check
@@ -518,7 +521,7 @@ class TheBoxBelongsToARobotTypeWithASceneCamera(unittest.TestCase):
         self.assertEqual(self._update('_no_scene_type').manager, '')
 
     def test_it_is_frozen_while_its_value_is_in_use(self):
-        for kwargs in ({'running': True}, {'cloud_only': True}, {'probing': True}):
+        for kwargs in ({'running': True}, {'left_up': True}, {'cloud_only': True}, {'probing': True}):
             with self.subTest(**kwargs):
                 self.assertEqual(self._update('omx_full', **kwargs).states[-1], ['disabled'])
 

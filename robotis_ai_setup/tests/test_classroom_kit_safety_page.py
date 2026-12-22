@@ -184,7 +184,6 @@ CONTAINER_FUNCTIONS = {
         'stop_containers': ARM,
         'ensure_environment_stopped': ARM,
         'factory_reset': ARM,
-        'stop_cloud_only': MANAGER,
         # A stuck pull restarts dockerd (`_pull_one_image` → `_reset_dockerd`), and both starts refresh
         # their images first (`_compose_pull`).
         'start_containers': EVERY,

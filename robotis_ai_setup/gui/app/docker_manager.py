@@ -1289,6 +1289,30 @@ def _compose_pull(gpu: bool = False, service: Optional[str] = None, log=None) ->
     return ok
 
 
+# The daemon's words for a published port somebody else holds: another process
+# („address already in use") or another container („port is already allocated").
+_PORT_TAKEN_RE = re.compile(
+    r"\b(?:\d+\.){3}\d+:(\d+)\b.*(?:address already in use|port is already allocated)")
+
+
+def port_taken_de(port: int | str, button: str = "Umgebung starten") -> str:
+    """What to do about another program on ``port``; ``button`` is the one to
+    press again afterwards."""
+    return (f"Port {port} ist schon belegt: Ein anderes Programm auf diesem PC, "
+            "zum Beispiel ein Webserver, benutzt ihn. Beende dieses Programm oder starte den PC neu "
+            f"und klicke dann wieder auf „{button}“.")
+
+
+def _compose_failure_de(stderr: str) -> str:
+    """The log line for a failed ``docker compose up``. An occupied port is
+    something the reader can solve, so it gets a German sentence that says how;
+    every other failure keeps Docker's own text."""
+    taken = _PORT_TAKEN_RE.search(stderr)
+    if taken:
+        return "[FEHLER] " + port_taken_de(taken.group(1))
+    return f"Docker Compose Fehler: {stderr.strip()}"
+
+
 def start_containers(gpu: bool = False, log=None) -> bool:
     """Start all containers via docker compose up -d.
 
@@ -1308,7 +1332,7 @@ def start_containers(gpu: bool = False, log=None) -> bool:
             **_SUBPROCESS_KWARGS,
         )
         if result.returncode != 0 and log:
-            log(f"Docker Compose Fehler: {result.stderr.strip()}")
+            log(_compose_failure_de(result.stderr))
         return result.returncode == 0
     except (FileNotFoundError, subprocess.TimeoutExpired) as e:
         if log:
@@ -1338,7 +1362,7 @@ def start_cloud_only(log=None) -> bool:
             **_SUBPROCESS_KWARGS,
         )
         if result.returncode != 0 and log:
-            log(f"Docker Compose Fehler: {result.stderr.strip()}")
+            log(_compose_failure_de(result.stderr))
         return result.returncode == 0
     except (FileNotFoundError, subprocess.TimeoutExpired) as e:
         if log:
@@ -1379,29 +1403,6 @@ def restart_open_manipulator(gpu: bool = False, log=None) -> bool:
         return False
 
 
-def stop_cloud_only(log=None) -> bool:
-    """Stop the physical_ai_manager container (cloud-only mode counterpart).
-
-    Uses 'stop' + 'rm' instead of 'down' so it doesn't tear down the network
-    or volumes that the full-stack mode might rely on.
-    """
-    try:
-        for action in (
-            ["stop", "physical_ai_manager"],
-            ["rm", "-f", "physical_ai_manager"],
-        ):
-            subprocess.run(
-                _docker_cmd(*_compose_args(gpu=False), *action, cwd_wsl=DOCKER_DIR_WSL),
-                capture_output=True, text=True, timeout=60,
-                **_SUBPROCESS_KWARGS,
-            )
-        return True
-    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
-        if log:
-            log(f"Docker Compose Fehler: {e}")
-        return False
-
-
 def manager_container_running() -> bool:
     """Return True iff only the physical_ai_manager container is up.
 
@@ -1416,6 +1417,10 @@ def manager_container_running() -> bool:
         return result.returncode == 0 and result.stdout.strip() == "running"
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return False
+
+
+class StackStillUpError(DockerError):
+    """A teardown failed or ran out of time: the arm's container may still run."""
 
 
 def ensure_environment_stopped(log=None) -> bool:
@@ -1442,16 +1447,19 @@ def ensure_environment_stopped(log=None) -> bool:
     gpu override file is not needed for `down`. Idempotent: a fast no-op
     (exit 0) when nothing is present.
 
-    Returns True iff at least one project container was present and a
-    teardown was issued.
+    Returns True iff at least one project container was present, or Docker gave
+    no answer about one, and all are down now. Raises StackStillUpError when the teardown failed: an answer the
+    caller could overlook was once reported as „gestoppt" over a live arm.
     """
     status = get_container_status()
     present = [name for name, s in status.items() if s not in ("not found", "error")]
-    if not present:
+    if all(s == "not found" for s in status.values()):
         return False
     if log:
-        log(f"Vorherige Container gefunden ({', '.join(present)}) — werden gestoppt...")
-    stop_containers(gpu=False)
+        log(f"Vorherige Container gefunden ({', '.join(present)}) — werden gestoppt..." if present else
+            "Container-Status konnte nicht ermittelt werden — Container werden vorsorglich gestoppt...")
+    if not stop_containers(gpu=False):
+        raise StackStillUpError("compose down failed")
     return True
 
 
@@ -1465,7 +1473,8 @@ STACK_STOP_TIMEOUT_S = 120
 
 
 def stop_containers(gpu: bool = False) -> bool:
-    """Stop all containers via docker compose down."""
+    """Stop all containers via docker compose down, those of a cloud-only session too. Without `-v` every
+    volume stays."""
     cmd = _docker_cmd(
         *_compose_args(gpu), "down",
         cwd_wsl=DOCKER_DIR_WSL,
@@ -1477,7 +1486,7 @@ def stop_containers(gpu: bool = False) -> bool:
             **_SUBPROCESS_KWARGS,
         )
         return result.returncode == 0
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired):    # wsl.exe missing, or Windows cannot start it
         return False
 
 
@@ -1908,7 +1917,8 @@ def read_tower_fall(timeout: int = TOWER_STATE_EXEC_TIMEOUT_S) -> str:
 def get_container_status() -> dict[str, str]:
     """Get status of all project containers.
 
-    Returns dict of container_name -> status (e.g. "running", "exited", "not found").
+    Returns dict of container_name -> status (e.g. "running", "exited", "not found",
+    or "error" when Docker gave no answer about it).
     """
     status = {}
     for name in PROJECT_CONTAINERS:
@@ -1918,8 +1928,11 @@ def get_container_status() -> dict[str, str]:
                 capture_output=True, text=True, timeout=10,
                 **_SUBPROCESS_KWARGS,
             )
-            status[name] = result.stdout.strip() if result.returncode == 0 else "not found"
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+            if result.returncode == 0:
+                status[name] = result.stdout.strip()
+            else:           # a daemon that refuses the connection fails too, and says nothing about the container
+                status[name] = "not found" if "no such object" in (result.stderr or "").lower() else "error"
+        except (OSError, subprocess.TimeoutExpired):
             status[name] = "error"
     return status
 
@@ -1930,7 +1943,7 @@ def all_containers_running() -> bool:
     return all(s == "running" for s in status.values())
 
 
-def any_container_running() -> bool:
+def any_container_running(unanswered: bool = False) -> bool:
     """True if ANY project container is up — the „is a stack live?" question.
 
     `all_containers_running()` answers a different one and is the wrong tool
@@ -1945,9 +1958,10 @@ def any_container_running() -> bool:
     most of a minute. Names are re-checked against PROJECT_CONTAINERS because
     docker's `--filter name=` is a SUBSTRING match.
 
-    Fails CLOSED for the caller's purposes — anything unexpected returns False,
-    so a broken probe can never turn closing the GUI into a modal the student
-    cannot get past. A leaked container is recoverable (the next launch's
+    Without an answer from Docker it returns ``unanswered``. That is True where
+    the caller knows that something was started: no answer is not „nothing runs".
+    It is False otherwise, so a broken probe can never turn closing the GUI into
+    a modal the student cannot get past. A leaked container is recoverable (the next launch's
     `ensure_environment_stopped` tears it down); an unclosable window is not.
     """
     try:
@@ -1958,11 +1972,11 @@ def any_container_running() -> bool:
             **_SUBPROCESS_KWARGS,
         )
         if result.returncode != 0:
-            return False
+            return unanswered
         names = {line.strip() for line in result.stdout.splitlines() if line.strip()}
         return bool(names & set(PROJECT_CONTAINERS))
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-        return False
+    except (subprocess.TimeoutExpired, OSError, RuntimeError):      # the last: no thread left to read the answer
+        return unanswered
 
 
 def get_container_logs(container_name: str, lines: int = 50) -> str:

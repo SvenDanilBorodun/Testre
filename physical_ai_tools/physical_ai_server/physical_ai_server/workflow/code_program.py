@@ -423,18 +423,22 @@ class CodeProgram:
         """Handle control events until ``exited`` / ``compile_error`` / stop /
         deadline / ``eof`` (the connection ended or went malformed with no
         ``exited``). Returns ``(outcome, exited_frame, compile_error_frame)``.
-        Every read is bounded; ``ctx.should_stop()`` and the deadline are polled
-        between recv timeouts through ``should_continue``."""
+        Every read is bounded; ``ctx.should_stop()`` and the deadline are asked
+        before every frame and between recv timeouts: a program that prints
+        without a pause leaves no timeout to ask in."""
         deadline = time.monotonic() + CODE_RUN_MAX_S
+
+        def go_on() -> bool:
+            return not ctx.should_stop() and time.monotonic() < deadline
         exited = None
         compile_err = None
         while True:
             try:
+                if not go_on():
+                    raise ReadAbandoned('stopped, or past the run limit')
                 frame = read_frame(
                     control, CONTROL_MAX_FRAME_BYTES,
-                    timeout_s=CODE_RPC_RECV_TIMEOUT_S,
-                    should_continue=lambda: (not ctx.should_stop()
-                                             and time.monotonic() < deadline))
+                    timeout_s=CODE_RPC_RECV_TIMEOUT_S, should_continue=go_on)
             except ReadAbandoned:
                 return ('stopped' if ctx.should_stop() else 'deadline'), exited, compile_err
             except (FrameError, socket.timeout, OSError):

@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-22",
+ "reason": "P17's fix round: an overtaken check still writes its English log lines, so the rule says it has no German line instead of saying nothing",
+ "changes": [
+  ".claude/rules/native-network-trust.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

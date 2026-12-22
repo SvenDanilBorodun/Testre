@@ -40,12 +40,16 @@ import asyncio
 import collections
 import json
 import logging
+import ssl
 import statistics
 import threading
 import time
 from typing import NamedTuple, Optional
+import urllib.parse
+import urllib.request
 
 import aiohttp
+import certifi
 
 from physical_ai_server.inference import cloud_protocol
 
@@ -80,6 +84,14 @@ class _Answer(NamedTuple):
     error: Optional[tuple] = None    # parse_error's (code, retry, seq, reason, server_v)
     status: Optional[int] = None
     rtt_ms: Optional[float] = None
+
+
+def proxy_for(url):
+    """The proxy ``HTTPS_PROXY`` and ``NO_PROXY`` name for this address, else None. Never aiohttp's own ``trust_env``:
+    it reads the account's netrc as well and sends the password in it along, to the proxy too."""
+    address = urllib.parse.urlsplit(url)
+    proxy = None if urllib.request.proxy_bypass(address.hostname) else urllib.request.getproxies().get(address.scheme)
+    return f'http://{proxy}' if proxy and '://' not in proxy else proxy        # ``host:port`` is an HTTP proxy
 
 
 class CloudClient:
@@ -208,7 +220,12 @@ class CloudClient:
         return self._timeout(self.BYE_TIMEOUT_S)
 
     def _make_connector(self):
-        return aiohttp.TCPConnector(limit=2)
+        """TLS by aiohttp's own rules (the store; the operating system's in the native app, whose processes
+        start with ``edubotics_proc.net_trust``), and an authority only certifi knows is good enough too."""
+        context = ssl.create_default_context()
+        context.load_verify_locations(certifi.where())
+        context.set_alpn_protocols(('http/1.1',))
+        return aiohttp.TCPConnector(limit=2, ssl=context)
 
     def _set_end(self, end):
         with self._lock:
@@ -253,7 +270,8 @@ class CloudClient:
         self._loop = loop
         session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=None, connect=self.CONNECT_TIMEOUT_S),
-            connector=self._make_connector(), headers={'User-Agent': 'edubotics-robot/1'})
+            connector=self._make_connector(), headers={'User-Agent': 'edubotics-robot/1'},
+            proxy=proxy_for(self._base_url))
         try:
             hello = asyncio.ensure_future(self._hello(session))
             self._tasks.add(hello)

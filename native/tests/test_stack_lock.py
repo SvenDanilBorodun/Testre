@@ -93,7 +93,7 @@ CLOSURE = (
     "physical_ai_server.data_processing.lerobot_dataset_wrapper",
     "physical_ai_server.data_processing.dataset_sync", "physical_ai_server.data_processing.v3_surgery",
     "physical_ai_server.data_processing.hf_token_crypto", "physical_ai_server.inference.chunk_engine",
-    "physical_ai_server.inference.cloud_client",
+    "physical_ai_server.inference.cloud_client", "truststore",
 )
 
 _ENTRY = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)==([0-9][0-9A-Za-z.+!-]*) \\$")

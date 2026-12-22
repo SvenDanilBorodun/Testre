@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-22",
+ "reason": "P17's fix round: all directly beside a fixed proxy is NO_PROXY=*, the one list of addresses held to the network sheet, no session uses trust_env (it reads the account's netrc), a silent proxy gives way to the next one, and the look-up's event no longer waits for the proxy's own answers",
+ "changes": [
+  ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-network-trust.md: mentions added ['docs/ORANGE_PI_IT_NETZWERK.md']",
+  ".claude/rules/native-network-trust.md: 6 line(s) removed or changed, 7 added or changed (see git diff)"
+ ]
+}

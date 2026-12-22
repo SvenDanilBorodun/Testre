@@ -923,8 +923,10 @@ def test_the_child_watches_the_tier_it_was_given(monkeypatch):
     parent only once it ran would take the re-parented one for its tier, had the tier died in the meantime) and hands
     the rest to ``http_server.main``; on Windows it starts no watch (the Job ends the child there). On POSIX it
     restores Python's own SIGINT handler first: a SIGINT the tier ignored (a job a non-interactive shell put in the
-    background) is ignored in the child too, and the watch's interrupt would then do nothing."""
+    background) is ignored in the child too, and the watch's interrupt would then do nothing. Before all of it, the
+    certificate store of its calls to the Hub."""
     watched, served = [], []
+    monkeypatch.setattr(sidecar.net_trust, "trust_the_system_store", lambda: served.append("the store"))
     monkeypatch.setattr(sidecar, "_watch_parent", watched.append)
     monkeypatch.setattr(bootstrap, "install", lambda with_shim=True: None)
     monkeypatch.setattr(http_server, "main", lambda argv: served.append(argv) or 0)
@@ -934,7 +936,7 @@ def test_the_child_watches_the_tier_it_was_given(monkeypatch):
         handler = signal.getsignal(signal.SIGINT)
     finally:
         signal.signal(signal.SIGINT, inherited)
-    assert served == [list(sidecar.CHILD_ARGS)]
+    assert served == ["the store", list(sidecar.CHILD_ARGS)]
     if os.name == "posix":
         assert _wait(lambda: watched == [424242], EVENT_BOUND_S), watched
         assert handler is signal.default_int_handler

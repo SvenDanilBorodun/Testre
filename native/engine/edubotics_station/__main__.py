@@ -13,8 +13,8 @@ account's ``LOCALAPPDATA`` or a build it can serve, exit 3 when ``--control`` na
 the account's settings cannot be read, and the last line of stderr is the German sentence the host shows. Exit 5: its
 listener ended, so nobody can reach it any more; the host starts the next one.
 
-``main`` imports the front itself, because aiohttp makes its TLS contexts when it is imported: what must come before
-them (Windows' certificate store, P17) goes in front of that import.
+``main`` imports the front itself, because aiohttp makes its TLS contexts when it is imported: Windows' certificate
+store (``net_trust``) goes in front of that import. The school's proxy is looked up beside the start, never in its way.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from pathlib import Path
 import sys
 import threading
 
-from edubotics_proc import listening_loop, log_drain
+from edubotics_proc import listening_loop, log_drain, net_trust
 from edubotics_proc.channel import Channel, ChannelError
 from edubotics_proc.internal_zone import read_secret
 from edubotics_runtime.logger import SINK, Logger
@@ -120,10 +120,12 @@ def main(argv=None) -> int:
         key = read_secret(sys.stdin.buffer)
     except (AttributeError, ValueError):                     # AttributeError: no stdin at all
         return _refuse(EXIT_REFUSED, "the first line of stdin is not the one-time key")
-    from edubotics_station import logging_redact, ports, settings, static
+    net_trust.trust_the_system_store()
+    from edubotics_station import logging_redact, ports, school_proxy, settings, static
     from edubotics_station.front import Front
 
     logging_redact.install()
+    school_proxy.SCHOOL_PROXY.look_up()
     try:
         front = Front(args.web, key)
     except static.BadManifest as error:

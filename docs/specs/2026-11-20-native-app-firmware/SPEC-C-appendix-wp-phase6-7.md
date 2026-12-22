@@ -230,8 +230,9 @@ C4-10c and C6-01b.
   `_ensure_connected`'s reconnects); the control pipe one instance per connection slot. Because
   `FILE_GENERIC_WRITE` includes `FILE_CREATE_PIPE_INSTANCE` (Microsoft, „Named Pipe Security and Access Rights") and
   the student client must open with `GENERIC_WRITE` (Java `RandomAccessFile "rw"`, Python `open('r+b')`), the package
-  SID can create an instance of its OWN run's data pipe: that reaches only that run's student process and is a
-  written residual of the sign-off. **The low-integrity label is tested, not assumed:** Microsoft's „Implementing an
+  SID could create an instance of a data pipe — of ANY run of this account, since every run has the same descriptor
+  (corrected 2026-12-22). As built the entry is `0x12019b`, read and write without `FILE_CREATE_PIPE_INSTANCE`; the
+  container opens the pipe with it (GitHub run 51017581770), so this residual is closed. **The low-integrity label is tested, not assumed:** Microsoft's „Implementing an
   AppContainer" says an object of Medium IL or lower whose DACL grants the package SID is reachable from the
   container, while with `S:(ML;;NW;;;LW)` every Low-IL non-container process of the user passes through the user ACE;
   the Windows leg first creates the data pipe WITHOUT the `S:` part and keeps the label only if the container is
@@ -239,6 +240,12 @@ C4-10c and C6-01b.
   `code_program.CodeProgram._connect_control` use it. `robot_api.py` renders both stubs with the
   second transport (Python: `CODE_RPC_PIPE`; Java: `RandomAccessFile` on the pipe path) and the four
   generated files are re-rendered. `runner_limits.STUDENT_ENV_NAMES` gains the Windows names.
+  **As built (2026-12-22; `docs/changelog/2026-12-22-code-rpc-over-pipes.md` has the reasons):** the overlapped I/O is
+  CPython's `_winapi`, not ctypes; no low label (S1 opened the pipe without it); the pipe's name is random, not the
+  run's id; both stubs find the pipe's name in `CODE_RPC_SOCKET` (there is no `CODE_RPC_PIPE`), which the broker fills
+  from the start frame's `rpc_pipe`; the station hands the robot tier `CODE_PACKAGE_SID` and `CODE_CONTROL_PIPE`, the
+  control pipe's random name, and the broker the same name; both descriptors name their owner (`O:<user SID>`);
+  `STUDENT_ENV_NAMES` is unchanged, its Windows names are C6-03's (item 6).
 - **dependsOn** C6-01 · **externalGates** `B-S4`, `PROOF-RUN`
 - **layers** 9, runner
 - **files.may** `PKG/workflow/code_transport.py`, `code_rpc.py`, `code_program.py`, `robot_api.py`,
@@ -452,7 +459,11 @@ C4-10c and C6-01b.
   `create_global_object`, `enumerate_pipes`, `shellexecute_runas`): TCP connect to the
   station's port; TCP connect to a public host; reading a file in the user's Documents; `OpenProcess`
   on the broker and on the robot tier; writing outside the run directory; creating a process that
-  breaks away from the job; opening the broker's control pipe; opening the data pipe of another run.
+  breaks away from the job; opening the broker's control pipe; making an instance of a data pipe. **Opening the
+  data pipe of another run is NOT refused (corrected 2026-12-22; it cannot pass):** every run of the account has the
+  same descriptor and pipe names can be listed. The row is instead: a process of an ended run opens the next run's
+  pipe, greets with its own retired token and is closed before any call is served; the token is the gate, a written
+  residual of C6-04's sign-off.
   **DPAPI (owner decision D1, 2026-12-12, „re-scope"; sandbox run 48964016014):** a contained process decrypts
   any DPAPI blob of its Windows user it can read — DPAPI keys on the user, whom the container shares — so
   decrypting a blob is Windows' design, recorded (`dpapi_unprotect_user_blob`), never a refusal the product could

@@ -271,7 +271,7 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/inference-hf-worker.md` | The processor allowlist, local inference's removal, the HF upload worker |
 | `.claude/rules/cloud-inference.md` | Cloud-Inferenz end to end: contract, Modal server, reserve/arm/connect, robot schedule, node, page |
 | `.claude/rules/managed-training.md` | Managed ACT training on RunPod: ladder, worker, resume, artifact judging, lost GPUs, cap and continuation, the Training tab |
-| `.claude/rules/studio-code-runtime.md` | Roboter Studio overview; the coding suite's runtime: `robot_api.py`, sockets, debugger, errors, output bounds, live values, sandbox |
+| `.claude/rules/studio-code-runtime.md` | Roboter Studio overview; the coding suite's runtime: `robot_api.py`, sockets (named pipes on Windows), debugger, errors, output bounds, live values, sandbox |
 | `.claude/rules/studio-code-editor.md` | The code editor: Sammlung for code, tokenizer, indentation, paste, checked insertion, code autosave |
 | `.claude/rules/studio-mode-arbiter.md` | Roboter Studio mode and lifecycle; the manual-mode arbiter, lock order, re-lock and home glide, callback groups |
 | `.claude/rules/studio-motion.md` | Motion, IK and floors: home guard, arm model, velocity floor, motion-lock policy, arrival trim, destinations, Positions, grasping |

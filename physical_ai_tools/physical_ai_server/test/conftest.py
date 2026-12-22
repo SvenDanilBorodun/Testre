@@ -107,6 +107,10 @@ def _install_safe_detector_destructor() -> None:
 
 _install_safe_detector_destructor()
 
+# Windows has no socket.AF_UNIX: the code-RPC tests' sockets are the product's pipes there (spec C, C6-02).
+if sys.platform == 'win32' and Path(__file__).with_name('conftest_code_transport.py').is_file():
+    from conftest_code_transport import af_unix_over_pipes  # noqa: F401
+
 
 # ---------------------------------------------------------------------------------------------
 # The platform-skip registry (see the module docstring): only on the native stack.

@@ -17,16 +17,21 @@ of these markers:
 * ``windows`` / ``linux`` — the native stack on that leg only. Elsewhere the test is DESELECTED,
   never skipped: a leg never reports a skip it did not earn, and the other leg runs it.
 
+* ``reference`` — the cross-version fence (``fence/``, spec C, C5-00): needs the trainer's packages
+  on Python 3.12 (``requirements-reference-lerobot051.linux.lock``), so it is deselected everywhere
+  but where ``EDUBOTICS_REFERENCE_STACK=1`` says they are there: the Linux leg's fence step.
+
 A test without one of these markers, or with two, stops the run before any test runs.
 """
 
 from __future__ import annotations
 
+import os
 import sys
 
 import pytest
 
-PLACEMENT_MARKERS = ("depsfree", "stack", "windows", "linux")
+PLACEMENT_MARKERS = ("depsfree", "stack", "windows", "linux", "reference")
 _PLATFORM_OF_MARKER = {"windows": "win32", "linux": "linux"}
 
 
@@ -35,6 +40,7 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "stack: needs the native stack (Python 3.13 with the native locks)")
     config.addinivalue_line("markers", "windows: the native stack on the Windows leg only")
     config.addinivalue_line("markers", "linux: the native stack on the Linux leg only")
+    config.addinivalue_line("markers", "reference: the trainer's packages (EDUBOTICS_REFERENCE_STACK=1)")
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -45,7 +51,9 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             wrong.append(f"{item.nodeid}: {placed or 'no placement marker'}")
             continue
         platform = _PLATFORM_OF_MARKER.get(placed[0])
-        (drop if platform is not None and sys.platform != platform else keep).append(item)
+        elsewhere = (os.environ.get("EDUBOTICS_REFERENCE_STACK") != "1" if placed[0] == "reference"
+                     else platform is not None and sys.platform != platform)
+        (drop if elsewhere else keep).append(item)
     if wrong:
         raise pytest.UsageError(
             "every test in native/tests carries exactly one of " + ", ".join(PLACEMENT_MARKERS) + ":\n  "

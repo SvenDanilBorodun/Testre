@@ -1,0 +1,143 @@
+{
+    "codebase_version": "v3.0",
+    "fps": 30,
+    "features": {
+        "timestamp": {
+            "dtype": "float32",
+            "shape": [
+                1
+            ],
+            "names": null
+        },
+        "frame_index": {
+            "dtype": "int64",
+            "shape": [
+                1
+            ],
+            "names": null
+        },
+        "episode_index": {
+            "dtype": "int64",
+            "shape": [
+                1
+            ],
+            "names": null
+        },
+        "index": {
+            "dtype": "int64",
+            "shape": [
+                1
+            ],
+            "names": null
+        },
+        "task_index": {
+            "dtype": "int64",
+            "shape": [
+                1
+            ],
+            "names": null
+        },
+        "observation.images.gripper": {
+            "dtype": "video",
+            "names": [
+                "height",
+                "width",
+                "channels"
+            ],
+            "shape": [
+                480,
+                640,
+                3
+            ],
+            "info": {
+                "video.height": 480,
+                "video.width": 640,
+                "video.codec": "h264",
+                "video.pix_fmt": "yuv420p",
+                "video.fps": 30,
+                "video.channels": 3,
+                "has_audio": false,
+                "video.g": 2,
+                "video.crf": 21,
+                "video.preset": "veryfast",
+                "video.fast_decode": 0,
+                "video.video_backend": "pyav",
+                "video.extra_options": {
+                    "tune": "psnr"
+                },
+                "is_depth_map": false
+            }
+        },
+        "observation.images.scene": {
+            "dtype": "video",
+            "names": [
+                "height",
+                "width",
+                "channels"
+            ],
+            "shape": [
+                480,
+                640,
+                3
+            ],
+            "info": {
+                "video.height": 480,
+                "video.width": 640,
+                "video.codec": "h264",
+                "video.pix_fmt": "yuv420p",
+                "video.fps": 30,
+                "video.channels": 3,
+                "has_audio": false,
+                "video.g": 2,
+                "video.crf": 21,
+                "video.preset": "veryfast",
+                "video.fast_decode": 0,
+                "video.video_backend": "pyav",
+                "video.extra_options": {
+                    "tune": "psnr"
+                },
+                "is_depth_map": false
+            }
+        },
+        "observation.state": {
+            "dtype": "float32",
+            "names": [
+                "joint1",
+                "joint2",
+                "joint3",
+                "joint4",
+                "joint5",
+                "RL_joint"
+            ],
+            "shape": [
+                6
+            ]
+        },
+        "action": {
+            "dtype": "float32",
+            "names": [
+                "joint1",
+                "joint2",
+                "joint3",
+                "joint4",
+                "joint5",
+                "RL_joint"
+            ],
+            "shape": [
+                6
+            ]
+        }
+    },
+    "total_episodes": 2,
+    "total_frames": 25,
+    "total_tasks": 1,
+    "chunks_size": 1000,
+    "data_files_size_in_mb": 100,
+    "video_files_size_in_mb": 200,
+    "data_path": "data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet",
+    "video_path": "videos/{video_key}/chunk-{chunk_index:03d}/file-{file_index:03d}.mp4",
+    "robot_type": "v1_studio",
+    "splits": {
+        "train": "0:2"
+    }
+}

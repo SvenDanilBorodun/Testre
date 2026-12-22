@@ -2486,7 +2486,9 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   `_regenerate_train_config` reproduces the 29-key contract on it, and the API's preflight and feature rules accept it.
   No V1 dataset exists yet (`v1_studio` is not `recordable`), so the profile costs no migration if it lands before
   C5-01's first recording.
-- **Summary.** Only the NATIVE ENGINE LOCK moves to `lerobot==0.6.1` (no extras); the training lock, the Modal inference
+- **Summary.** Only the NATIVE ENGINE LOCK moves to `lerobot[dataset]==0.6.1` (corrected 2026-12-22 by gate
+  `B-S7-061`: without that extra 0.6.1 has no `datasets`, `pandas` or `av` and cannot record; `deepdiff`, `psutil` and
+  `pyserial`, which 0.5.1 brought in by itself, are named beside it); the training lock, the Modal inference
   app and `release/2.41`'s images stay on 0.5.1. The code is the paused port's (`docs/plans/2026-11-15-lerobot-061-av1/`,
   paused by the owner on 2026-11-16 during WP1): **WP1** (the server package runs on both 0.5.1 and 0.6.1: the wrapper's
   `encoder_kwargs` and `resume` classmethod, `data_manager.py`'s two import fallbacks and its resume through the wrapper,
@@ -2580,7 +2582,7 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   reference environment, T-CLOUD (`-p "test_native_recorder_dataset.py"`), T-DEPSFREE (`-p "test_lerobot_pin_lockstep.py"`,
   `-p "test_python_hash_locks.py"`), `bash .github/scripts/python_locks.sh check`, C4-05b's recorder and Daten smokes on
   the engine lock
-- **acceptance** (1) The engine lock pins `lerobot==0.6.1` without extras and no `torchcodec`; the recorder closure
+- **acceptance** (1) The engine lock pins `lerobot==0.6.1`, asked for with its `dataset` extra, and no `torchcodec`; the recorder closure
   imports none of C4-01's excluded packages (`test_stack_lock.py`). (2) The server suite on the engine lock has 0
   failures, every skip in the registry or an existing `importorskip`; the port's tier-H tests pass there, and the same
   files pass on 0.5.1 in the reference environment (WP1's both-versions promise, the port's tier I). (3) A dataset the

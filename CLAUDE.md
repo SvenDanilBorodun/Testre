@@ -65,7 +65,7 @@ The licensing principle (EduBotics' own code proprietary, ROBOTIS-derived code A
 2. **Windows tkinter GUI (`EduBotics.exe`)**: `robotis_ai_setup/gui/` (PyInstaller); wraps every Docker call as `wsl -d EduBotics -- docker …`
 3. **Robot-arm bringup (ROS 2 Jazzy + Dynamixel / Feetech)**: `open_manipulator/`, overlay + plain-COPY scripts in `robotis_ai_setup/docker/open_manipulator/`
 4. **Docker Compose (3 containers on `ros_net`, plus the network-less `code_runner`)**: `robotis_ai_setup/docker/`
-5. **Dataset recording (LeRobot 0.5.1, dataset codebase v3.0)**: `physical_ai_tools/physical_ai_server/`
+5. **Dataset recording (LeRobot 0.5.1, in the native engine 0.6.1; dataset codebase v3.0)**: `physical_ai_tools/physical_ai_server/`
 6. **React 19 SPA (student + web dashboard)**: `physical_ai_manager/`; `Dockerfile` (student), `Dockerfile.web` (Railway), `Dockerfile.opi` (Orange Pi)
 7. **Cloud training (Railway + RunPod + Modal + Cloudflare R2 + Supabase)**: `cloud_training_api/`, `modal_training/`, `runpod_training/`, `supabase/` (see „Managed ACT training")
 8. **Inference**: Cloud-Inferenz only (`main` has no local inference since spec C's C4-02; `release/2.41` keeps its GPU-gated one) = `physical_ai_server/inference/cloud_*.py` + `chunk_engine.py`, `robotis_ai_setup/modal_inference/`, `cloud_training_api/app/routes/inference.py` + migration 048 (see „Cloud-Inferenz")
@@ -117,7 +117,7 @@ Every cloud-API query runs as service-role, so every endpoint touching another u
 
 ### 5. Don't introduce drift between the LeRobot pinning sites
 
-`lerobot[pi,smolvla,peft]==0.5.1` agrees across its pin sites (the inference app's plain `lerobot==0.5.1` is one of them) and the generated training lock; a bump is one PR across every site; `numpy==1.26.4` and `scipy>=1.14.0,<1.18` cap every server image; no server image carries torchcodec. Full rule: `.claude/rules/rule-5-lerobot-pins.md`.
+`lerobot[pi,smolvla,peft]==0.5.1` agrees across its pin sites (the inference app's plain `lerobot==0.5.1` is one of them) and the generated training lock; a bump is one PR across every site. Only the native engine's lock names another (0.6.1, the recorder and Daten), while the cross-version fence proves that the 0.5.1 trainer trains what it records; `numpy==1.26.4` and `scipy>=1.14.0,<1.18` cap every server image; no server image carries torchcodec. Full rule: `.claude/rules/rule-5-lerobot-pins.md`.
 
 ### 6. CI/CD deploys
 

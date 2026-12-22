@@ -227,7 +227,7 @@ class TheResumeRule(ProvenanceCase):
     def assert_resumed(self, provider):
         dm = self.dm(provider)
         self.assertTrue(self.check(dm))
-        self.assertEqual(Calls.wrapper_init, 1, 'resumed as today')
+        self.assertEqual((Calls.wrapper_init, Calls.wrapper_resume), (1, 1), 'opened, then resumed')
         self.assertEqual(Calls.metadata_init, 1)
         self.assertIsInstance(dm._lerobot_dataset, CountingWrapper)
         self.assertEqual(dm._last_warning_message, '')

@@ -335,7 +335,7 @@ class _StartCase(BoundedTestCase):
                 raise self.open_raises
             self.opened.append(repo)
             return F._OpenedDataset()
-        START.LeRobotDatasetWrapper = opener
+        START.LeRobotDatasetWrapper = F.wrapper_stub(opener)
         START._resume_compatibility_check = lambda *a, **k: None
         self.root = pathlib.Path(tempfile.mkdtemp(prefix='dm_hard_end_'))
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)

@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-22",
+ "reason": "C5-00: the recorder smoke holds the fence's columns to the product's recorder",
+ "changes": [
+  ".claude/rules/rule-5-lerobot-pins.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_manager.py', 'native/tests/smokes/test_recorder_and_daten_smokes.py']",
+  ".claude/rules/rule-5-lerobot-pins.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

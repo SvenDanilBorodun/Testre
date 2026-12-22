@@ -225,7 +225,10 @@ def build_real_dataset(root, *, sessions=((20, 21, 22),), cameras=('gripper', 's
     streaming encoding). Each session is a resumed writer (a new video file and
     a new meta/episodes file, P4/P15). Requires LeRobot."""
     pytest.importorskip('lerobot')
-    from lerobot.datasets.utils import DEFAULT_FEATURES
+    try:                                    # LeRobot >= 0.6
+        from lerobot.utils.constants import DEFAULT_FEATURES
+    except ImportError:                     # LeRobot 0.5.1
+        from lerobot.datasets.utils import DEFAULT_FEATURES
     from physical_ai_server.data_processing.lerobot_dataset_wrapper import LeRobotDatasetWrapper
     root = Path(root)
     shutil.rmtree(root, ignore_errors=True)
@@ -245,7 +248,7 @@ def build_real_dataset(root, *, sessions=((20, 21, 22),), cameras=('gripper', 's
             if video_mb:
                 ds.meta.update_chunk_settings(video_files_size_in_mb=video_mb)
         else:
-            ds = LeRobotDatasetWrapper(repo, str(root))
+            ds = LeRobotDatasetWrapper.resume(repo, root=str(root))
         ds.set_robot_type('omx_f')
         for n in lengths:
             st, ac = motion(ep_global, n, 6)

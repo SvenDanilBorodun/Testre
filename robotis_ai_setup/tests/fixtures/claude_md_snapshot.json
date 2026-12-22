@@ -517,7 +517,7 @@
     "09c3c96125ad4884",
     "b8b30b5125d17545",
     "e3b0c44298fc1c14",
-    "30a2530265c51bf3",
+    "29b5669e21ec0d6e",
     "e3b0c44298fc1c14",
     "accf8d82931720d3",
     "e3b0c44298fc1c14",
@@ -1269,7 +1269,8 @@
     "5f35322353eff81a",
     "74349a86023b92a0",
     "199c9fb00e4d2b2d",
-    "2a94e32352801e9a",
+    "b9e1a0aa13093382",
+    "d321a03d55ce0b48",
     "55f85dd0aa14bf89",
     "eaca53fc1f479b15",
     "ae11a6513cd47b64",
@@ -1423,6 +1424,7 @@
    ],
    "mentions": [
     "physical_ai_tools/physical_ai_manager/src/components/TowerHint/TowerHint.jsx",
+    "physical_ai_tools/physical_ai_manager/src/hooks/useHfTokenSync.js",
     "robotis_ai_setup/gui/app/tower_stop_dialog.py"
    ],
    "lines": [
@@ -1442,6 +1444,7 @@
     "10410d8f2adbbdf4",
     "e9e80c5e5df44383",
     "c74eff45c6bb7517",
+    "9b5ec9060b12ad96",
     "e3dac3ee38eb156e",
     "88004f197dd0a6db",
     "e3b0c44298fc1c14"
@@ -3074,7 +3077,8 @@
     "e3b0c44298fc1c14",
     "4ba440bb8f325355",
     "e3b0c44298fc1c14",
-    "759c3088b4a8eecf",
+    "724ba8d38d2817d9",
+    "3682e05479bb30a5",
     "e3b0c44298fc1c14",
     "a037db19f7b61379",
     "e3b0c44298fc1c14",

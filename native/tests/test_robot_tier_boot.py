@@ -117,6 +117,30 @@ if options.get("stop_at") == "timer":        # the sensor snapshot timer, after 
         return real_create_timer(self, period, callback, *args, **kwargs)
     node_file.PhysicalAIServer.create_timer = held_create_timer
 
+def lose_the_listener(when):                 # closed under the server, as asyncio does it on Windows
+    from edubotics_runtime.context import get_default_context
+    while when == "ready" and not (get_default_context().ok() and (
+            node := get_default_context().find_node("physical_ai_server")) is not None and node.executor is not None):
+        time.sleep(0.01)
+    while not servers:
+        time.sleep(0.001)
+    loop, listener = servers[0]
+    def close():
+        if sys.platform != "win32":
+            loop.remove_reader(listener.fileno())
+        listener.close()
+    loop.call_soon_threadsafe(close)
+
+if options.get("lose_the_listener"):
+    from edubotics_robot import internal_http
+    servers = []
+    real_setup = internal_http.InternalServer._setup
+    async def setup(self, listener):
+        await real_setup(self, listener)
+        servers.append((self.loop, listener))
+    internal_http.InternalServer._setup = setup
+    threading.Thread(target=lose_the_listener, args=(options["lose_the_listener"],), daemon=True).start()
+
 def observe():
     import rclpy
     from rclpy.executors import SingleThreadedExecutor
@@ -422,6 +446,29 @@ def test_a_stop_while_the_node_is_built_ends_the_tier_with_exit_0(tmp_path, poin
             f"({raised})") in tier.stderr, tier.tail()
     assert not any("Traceback" in line for line in tier.stderr), tier.tail()
     assert stop_s <= STOP_BUDGET_S, stop_s
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("when, at, finalized", [("ready", None, 1), ("at once", "node", 0)])
+def test_a_tier_nobody_can_reach_ends_by_itself(tmp_path, when, at, finalized, record_property):
+    """Its internal HTTP server's listener is gone, so no page sees or drives the robot any more, and the station would
+    believe the tier healthy: it ends the way ``shutdown`` ends it - the node's ``finally`` once - with exit code 5 and
+    one line that says why. Lost before ``rclpy.init()``, the tier ends as soon as there is a context to shut down,
+    here while the node is being built, as at the station's stop."""
+    tier = Tier(tmp_path, driver_options={"lose_the_listener": when, "stop_at": at})
+    if when == "ready":
+        tier.wait_ready()
+    since = time.monotonic()
+    try:
+        assert tier.process.wait(START_BUDGET_S) == 5, tier.tail()
+    finally:
+        tier.kill()
+    record_property("ended_s", round(time.monotonic() - since, 3))
+    report = tier.marked("exit")
+    assert report["exit"] == 5 and report["deaths"] == [] and report["children"] == 0
+    assert report["finalize_calls"] == finalized
+    assert sum("the internal HTTP server's listener ended" in line for line in tier.stderr) == 1, tier.tail()
+    assert not [line for line in tier.stderr if "Traceback" in line], tier.tail()
 
 
 @pytest.mark.stack

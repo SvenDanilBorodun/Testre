@@ -1,0 +1,11 @@
+{
+ "date": "2026-12-22",
+ "reason": "C4-07 fix round: every process that listens runs listening_loop's event loop (CPython gh-93821), settings.json is never lost, a line that is no event is skipped, no compressed copy is served",
+ "changes": [
+  ".claude/rules/native-rosbridge-mjpeg.md: paths added ['native/engine/edubotics_proc/listening_loop.py', 'native/tests/test_listening_loop.py', 'native/tests/tools/emulated_iocp.py']",
+  ".claude/rules/native-rosbridge-mjpeg.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-station-front.md: paths added ['native/tests/test_station_settings.py']",
+  ".claude/rules/native-station-front.md: mentions added ['native/engine/edubotics_proc/listening_loop.py', 'native/engine/edubotics_runtime/shutdown.py']",
+  ".claude/rules/native-station-front.md: 4 line(s) removed or changed, 6 added or changed (see git diff)"
+ ]
+}

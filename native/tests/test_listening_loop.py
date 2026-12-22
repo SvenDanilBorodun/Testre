@@ -1,0 +1,372 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""A listener outlives whatever happens to one connection, and its process its listener's end by seconds only (spec C,
+C4-07; CPython gh-93821).
+
+On Windows, asyncio closes the LISTENING socket when one accept fails: in the pinned Python for a client that resets its
+connection while it waits in the listen queue, which any account of the PC can do, and in every Python for each other
+error of one connection. The reset is upstream's ``test_accept_connection_reset``, against both real servers; the other
+errors are put into the accept where Windows may answer them (``_fail_once``). On Windows the tests run on the real
+completion port; elsewhere CPython's own Windows loop runs unchanged over an emulated one (``tools/emulated_iocp.py``).
+``test_asyncios_own_loop_still_loses_its_listener`` holds the condition under which ``listening_loop.py`` goes again.
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import contextlib
+import errno
+import gc
+from pathlib import Path
+import secrets
+import socket
+import sys
+import threading
+import time
+import types
+import warnings
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+ENGINE = HERE.parent / "engine"
+sys.path.insert(0, str(ENGINE))
+sys.path.insert(0, str(HERE / "tools"))
+from edubotics_proc import listening_loop, net  # noqa: E402
+import emulated_iocp  # noqa: E402
+from test_front_local_zone import ANSWER_S, INDEX, Answer, RunningFront, exchange, write_web  # noqa: E402
+from test_front_no_token_in_logs import station_log  # noqa: E402,F401  (a fixture)
+
+pytestmark = pytest.mark.stack
+
+BURST = 60               # connections reset in one listen queue (asyncio's backlog is 100)
+
+
+@pytest.fixture(scope="module")
+def loops():
+    """CPython's Windows loop and the engine's, real on Windows, over an emulated completion port elsewhere."""
+    return emulated_iocp.loop_types()
+
+
+def _answers(port: int) -> bool:
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=ANSWER_S).close()
+    except OSError:
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def _bare_server(loop, listener):
+    """An asyncio server on ``loop`` in a thread of its own: its port, and the errors the loop reported."""
+    reported: list = []
+    loop.set_exception_handler(lambda loop, context: reported.append(context))
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+
+    async def serve():
+        return await asyncio.start_server(lambda reader, writer: writer.close(), sock=listener)
+    server = asyncio.run_coroutine_threadsafe(serve(), loop).result(ANSWER_S)
+    try:
+        yield listener.getsockname()[1], reported
+    finally:
+        loop.call_soon_threadsafe(server.close)
+        asyncio.run_coroutine_threadsafe(asyncio.sleep(0.05), loop).result(ANSWER_S)
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(ANSWER_S)
+        loop.close()
+
+
+def _windows_error(code: int) -> OSError:
+    error = OSError(errno.EINVAL, f"error {code}", None, code)
+    if sys.platform != "win32":
+        error.winerror = code
+    return error
+
+
+# What may happen to ONE connection: where in the accept, and what Windows answers there.
+OF_ONE_CONNECTION = {
+    "reset in the queue": ("completion", _windows_error(64)), "aborted by this PC": ("completion", _windows_error(1236)),
+    "timed out": ("completion", _windows_error(121)), "no buffers": ("completion", _windows_error(10055)),
+    "refused by the accept context": ("setsockopt", _windows_error(10057)),
+    "without a peer": ("getpeername", _windows_error(10057)),
+    "reset as the accept starts": ("start", ConnectionResetError(errno.ECONNRESET, "reset"))}
+OF_THE_LISTENER = {"no socket for the next one": ("socket", _windows_error(10024)),
+                   "no accept can start": ("start", _windows_error(10055))}
+
+
+def _fail_once(loop, where: str, error: OSError) -> threading.Event:
+    """The accept that ``loop`` starts next fails ``where`` it says with ``error``, once; the event says that it did.
+    The one that is pending already takes one more connection."""
+    done, proactor, listeners = threading.Event(), loop._proactor, list(loop._accept_futures)
+
+    def fail(*args):
+        done.set()
+        raise error.with_traceback(None)
+    if where == "completion":
+        register = proactor._register
+
+        def registered(ov, obj, callback):
+            if getattr(obj, "fileno", int)() not in listeners:
+                return register(ov, obj, callback)
+            proactor._register = register
+            failed = types.SimpleNamespace(getresult=fail)
+            return register(ov, obj, lambda transferred, key, ov: callback(transferred, key, failed))
+        proactor._register = registered
+    elif where == "start":
+        overlapped = type(proactor).accept.__globals__["_overlapped"]
+        real = overlapped.Overlapped
+
+        class CannotStart:
+            def __init__(self, event) -> None:
+                self._real = real(event)
+
+            def __getattr__(self, name):
+                return getattr(self._real, name)
+
+            def AcceptEx(self, *args) -> None:  # noqa: N802
+                overlapped.Overlapped = real
+                fail()
+        overlapped.Overlapped = CannotStart
+    else:
+        made = proactor._get_accept_socket
+
+        def accept_socket(family):
+            proactor._get_accept_socket = made
+            if where == "socket":
+                fail()
+            with made(family) as plain:
+                kind = type(plain)
+            sock = type("Failing", (kind,), {where: fail})(family)
+            sock.settimeout(0)
+            return sock
+        proactor._get_accept_socket = accept_socket
+    return done
+
+
+def _outlives(loop, where: str, error: OSError) -> tuple:
+    """Whether a bare server on ``loop`` still answers after one such accept, and what the loop reported."""
+    with _bare_server(loop, net.listen_exclusive()) as (port, reported):
+        assert _answers(port)
+        done = _fail_once(loop, where, error)
+        while not done.is_set():
+            _answers(port)
+            asyncio.run_coroutine_threadsafe(asyncio.sleep(0.02), loop).result(ANSWER_S)
+        return _answers(port), [context["message"] for context in reported]
+
+
+def test_asyncios_own_loop_still_loses_its_listener(loops):
+    """The condition for ``listening_loop.py`` to go again: a pinned Python whose own loop outlives EVERY error of one
+    connection. The reset in the queue alone is not enough: gh-93821 (merged 2026-11-04 into 3.16, 3.15 and 3.14, never
+    into 3.13) cures that one, and CPython keeps the end of the listener for the others. When this fails, delete the
+    module, its uses and what this file tests of it."""
+    cpythons, _ = loops
+    loses = [what for what, (where, error) in OF_ONE_CONNECTION.items() if not _outlives(cpythons(), where, error)[0]]
+    assert loses, "asyncio's own loop keeps its listener by itself: listening_loop.py is not needed any more"
+
+
+@pytest.mark.parametrize("what", OF_ONE_CONNECTION)
+def test_an_error_of_one_connection_costs_that_connection(loops, what):
+    """As libuv does it: whatever the system says about one connection, the next one is accepted. A client that left is
+    nobody's error; everything else is reported."""
+    alive, reported = _outlives(loops[1](), *OF_ONE_CONNECTION[what])
+    assert alive
+    assert reported == ([] if "reset" in what else ["A connection was lost while it was accepted"])
+
+
+@pytest.mark.parametrize("what", OF_THE_LISTENER)
+def test_a_listener_that_cannot_accept_any_more_ends(loops, what):
+    """Where no socket can be made or no accept can start, no next connection will come either: it ends, and says so."""
+    alive, reported = _outlives(loops[1](), *OF_THE_LISTENER[what])
+    assert not alive and reported == ["Accept failed on a socket"]
+
+
+def test_a_closed_listener_is_no_lost_connection(loops):
+    """Whoever closes the listener aborts the accept that waits on it (Windows: 995). No connection was lost, so nothing is
+    reported: seen on the proof's Windows leg as an error with a traceback in the log of a tier that ended itself."""
+    loop, listener = loops[1](), net.listen_exclusive()
+    with _bare_server(loop, listener) as (port, reported):
+        assert _answers(port)
+        asyncio.run_coroutine_threadsafe(asyncio.sleep(0.1), loop).result(ANSWER_S)      # the next accept is pending
+        loop.call_soon_threadsafe(listener.close)
+        asyncio.run_coroutine_threadsafe(asyncio.sleep(0.3), loop).result(ANSWER_S)
+        assert not _answers(port) and [context["message"] for context in reported] == []
+
+
+def test_accepts_that_fail_at_once_do_not_spin(loops):
+    """A network stack that refuses every accept at once: tried again after 10 ms, then twice as long each time up to
+    50 ms, and the first one that works starts anew."""
+    loop, listener, tried = loops[1](), net.listen_exclusive(), []
+    register = loop._proactor._register
+
+    def refused(ov, obj, callback):
+        future = register(ov, obj, callback)
+        if obj is listener:
+            tried.append(time.monotonic())
+            future.cancel()
+            future = loop.create_future()
+            future.set_exception(_windows_error(10050))
+        return future
+    loop._proactor._register = refused
+    with _bare_server(loop, listener) as (port, reported):
+        time.sleep(1.0)
+        loop._proactor._register = register
+        assert 8 <= len(tried) <= 24, len(tried)       # 21 on time; fewer where a timer is late (Windows: 16 ms)
+        assert _answers(port) and len(reported) == len(tried)
+
+
+@pytest.mark.parametrize("first_too", [False, True])
+def test_our_loop_keeps_accepting_quietly_and_leaks_nothing(loops, first_too):
+    """The queue's reset connections cost nothing: the next one is accepted, no error is reported, and the socket made
+    for a failed accept is closed there, not when the garbage collector finds it."""
+    _, ours = loops
+    loop = ours()
+    gc.collect()
+    with warnings.catch_warnings(record=True) as warned, \
+            _bare_server(loop, net.listen_exclusive()) as (port, reported):
+        warnings.simplefilter("always")
+        for resets in (1, 1, BURST):
+            with emulated_iocp.reset_in_the_queue(loop.call_soon_threadsafe, port, resets, first_too):
+                assert _answers(port)
+        gc.collect()
+        said = [context["message"] for context in reported]   # a transport may stumble over its own connection's reset
+        assert [message for message in said if not message.startswith("Exception in callback")] == []
+        assert [str(warning.message) for warning in warned if warning.category is ResourceWarning] == []
+
+
+@pytest.mark.parametrize("first_too", [False, True])
+def test_the_station_outlives_a_reset_in_its_queue(tmp_path, loops, monkeypatch, station_log, first_too):  # noqa: F811
+    """Two bare connects without a cookie, one of them reset or both: the page is still served, the account's port is
+    still held and no failed accept is logged."""
+    monkeypatch.setattr(listening_loop, "new_event_loop", loops[1])
+    lines, _ = station_log
+    with RunningFront(tmp_path) as front:
+        assert front.ask("/").body == INDEX
+        for resets in (1, BURST):
+            with emulated_iocp.reset_in_the_queue(front.loop.call_soon_threadsafe, front.port, resets, first_too):
+                assert front.ask("/").body == INDEX
+        with pytest.raises(OSError):
+            net.listen_exclusive(port=front.port)
+    assert not [line for line in lines if "windows_events.py" in line], lines
+
+
+@pytest.mark.parametrize("what", OF_ONE_CONNECTION)
+def test_the_station_outlives_every_error_of_one_connection(tmp_path, loops, monkeypatch, station_log, what):  # noqa: F811
+    """The checker's attack: one such error, once, and the page was refused for good."""
+    monkeypatch.setattr(listening_loop, "new_event_loop", loops[1])
+    lines, _ = station_log
+    with RunningFront(tmp_path) as front:
+        done = _fail_once(front.loop, *OF_ONE_CONNECTION[what])
+        while not done.is_set():
+            _answers(front.port)
+        assert front.ask("/").body == INDEX
+    lost = [line for line in lines if "listening_loop.py" in line or "test_listening_loop.py" in line]
+    assert len(lost) == (0 if "reset" in what else 1), lines
+    number = getattr(OF_ONE_CONNECTION[what][1], "winerror", None)
+    assert all(line.startswith("[ERROR] [edubotics_station]: asyncio: ") and f"OSError {number} at" in line
+               for line in lost), lost
+
+
+@pytest.mark.parametrize("first_too", [False, True])
+def test_the_robot_tier_outlives_a_reset_in_its_queue(loops, monkeypatch, first_too):
+    """The internal HTTP server's own loop, the same connects from any account of the PC."""
+    from edubotics_robot import internal_http
+
+    monkeypatch.setattr(listening_loop, "new_event_loop", loops[1])
+    secret = secrets.token_urlsafe(32)
+    server = internal_http.InternalServer(secret, bus_of=lambda: None)
+    port = server.start()
+    asked = f"GET /rosbridge HTTP/1.1\r\nHost: x\r\nConnection: close\r\n{internal_http.HEADER}: {secret}\r\n\r\n"
+    try:
+        assert Answer(exchange(port, asked.encode())).status == 503
+        with emulated_iocp.reset_in_the_queue(server.loop.call_soon_threadsafe, port, 1, first_too):
+            assert Answer(exchange(port, asked.encode())).status == 503
+    finally:
+        server.stop()
+
+
+def test_a_station_whose_listener_ended_ends_itself(tmp_path, loops, station_log):  # noqa: F811
+    """It said ``ready`` and nobody can reach it: exit code 5 and one line, so that the host starts it again. A listener
+    that only lost a connection is none of this."""
+    from edubotics_proc import channel
+    from edubotics_station import __main__ as station
+    from edubotics_station.front import Front
+
+    made, codes = [], []
+
+    def factory():
+        made.append(loops[1]())
+        return made[-1]
+    host, end = channel.pair()
+    front = Front(write_web(tmp_path), "k" * 43)
+    running = threading.Thread(daemon=True, target=lambda: codes.append(asyncio.run(station._run(
+        channel.Channel(end._connection), front, "S-1", tmp_path / "settings.json"), loop_factory=factory)))
+    running.start()
+    port = host.receive(ANSWER_S)["port"]
+    assert host.receive(ANSWER_S) == {"event": "ready"}
+    lost = _fail_once(made[0], *OF_ONE_CONNECTION["timed out"])
+    while not lost.is_set():
+        _answers(port)
+    time.sleep(1.5)
+    assert running.is_alive() and _answers(port)
+    _fail_once(made[0], *OF_THE_LISTENER["no socket for the next one"])
+    assert _answers(port)
+    running.join(ANSWER_S)
+    assert not running.is_alive(), "it still says ready"
+    assert codes == [station.EXIT_NOT_REACHABLE] == [5]
+    said = [line for line in station_log[0] if line.startswith("[ERROR] [edubotics_station]: the listener")]
+    assert len(said) == 1, station_log[0]
+    host.close()
+
+
+def test_a_robot_tier_nobody_can_reach_is_told_so(loops, monkeypatch):
+    """The internal server's half: once its listener ended it says so and asks for the tier's end, again until there is
+    a tier to end; its own stop is no such end."""
+    from edubotics_robot import internal_http
+
+    monkeypatch.setattr(listening_loop, "new_event_loop", loops[1])
+    asked: list = []
+
+    def end_tier() -> bool:
+        asked.append(time.monotonic())
+        return len(asked) > 1
+    stopped = internal_http.InternalServer("a" * 43, bus_of=lambda: None, end_tier=end_tier)
+    with monkeypatch.context() as watching:
+        watching.setattr(listening_loop, "WATCH_S", 0)        # its stop closes the listener too, and may take a while
+        stopped.start()
+        stopped.stop()
+    assert not asked
+    server = internal_http.InternalServer("a" * 43, bus_of=lambda: None, end_tier=end_tier)
+    port = server.start()
+    try:
+        assert not server.not_reachable
+        _fail_once(server.loop, *OF_THE_LISTENER["no accept can start"])
+        assert _answers(port)
+        end = time.monotonic() + ANSWER_S
+        while len(asked) < 2 and time.monotonic() < end:
+            time.sleep(0.02)
+        time.sleep(1.2)
+        assert len(asked) == 2 and server.not_reachable and not stopped.not_reachable
+    finally:
+        server.stop()
+
+
+def test_every_listening_loop_of_the_engine_is_this_one():
+    """Every module of ``native/engine`` that makes an event loop makes it with ``listening_loop.new_event_loop``."""
+    others = []
+    for path in sorted(ENGINE.rglob("*.py")):
+        if path == ENGINE / "edubotics_proc" / "listening_loop.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call):
+                called = ast.unparse(node.func)
+                given = {keyword.arg: ast.unparse(keyword.value) for keyword in node.keywords}
+                if called in ("asyncio.run", "asyncio.Runner"):
+                    if given.get("loop_factory") != "listening_loop.new_event_loop":
+                        others.append(f"{path.relative_to(ENGINE)}:{node.lineno} {called}")
+                elif called.startswith("asyncio.") and called.endswith("EventLoop") or called == "asyncio.new_event_loop":
+                    others.append(f"{path.relative_to(ENGINE)}:{node.lineno} {called}")
+    assert not others, others

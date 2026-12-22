@@ -4725,7 +4725,10 @@ class EduBoticsApp:
                 import traceback
                 self._log(traceback.format_exc())
             finally:
-                if not up_issued:       # what can still be up is what ran before
+                # What can still be up is what ran before: always without an `up`, and for a V1 under
+                # the tower also after one that failed, which may have replaced nothing.
+                if not up_issued or (not containers_up and self._stack_left_up and not ran_before[2]
+                                     and tower_stop_dialog.applies(*ran_before[:2])):
                     self._rs_robot_type, self._rs_scene_profile, self._rs_cloud_only = ran_before
                 self._stack_busy = False
                 self.root.after(0, lambda: self.progress.stop())

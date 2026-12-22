@@ -1427,7 +1427,7 @@ def test_detect_tags_judges_the_frame_border_not_the_regions():
 
 
 def test_detect_tags_with_the_real_detector_finds_a_tag_at_the_same_pixels_in_a_region():
-    """The production detector (``Perception``: pupil_apriltags + cornerSubPix) reads a printed tag36h11 tag
+    """The production detector (``Perception`` over pupil_apriltags) reads a printed tag36h11 tag
     on a full-resolution frame; looked at through a region around it, the corners land on the same full-frame
     pixels."""
     import cv2

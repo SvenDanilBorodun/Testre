@@ -1,6 +1,6 @@
 # Turm-Kit — Aufbau und Inbetriebnahme
 
-> **Für Lehrkräfte.** Diese Anleitung gilt ab **EduBotics 2.41.0** für den
+> **Für Lehrkräfte.** Diese Anleitung gilt ab **EduBotics 2.41.14** für den
 > Windows-PC und den Orange Pi. Das Turm-Kit bringt die neue **Turm-Kamera**
 > auf einem Kameraturm hinter dem Roboter, eine gedruckte **Szenen-Matte** und
 > ein **Kalibrier-Ziel** zum Aufklipsen. Damit kalibriert sich Roboter Studio
@@ -16,7 +16,7 @@
 | Teil | Hinweis |
 |---|---|
 | Grundplatte mit Kameraturm, fertig montiert (gedruckte Grundplatte mit Turm-Fuß, Aluminium-Profil, Kopf mit Turm-Kamera) | Die Grundplatte trägt den Turm und den Roboter. In zwei Mulden (35 × 35 mm) neben dem Turm liegen die Marker 480 und 481 – nicht abziehen, nicht überkleben. In die Platte sind vier Stifte gedruckt und vier M5-Muttern eingedruckt. Am Turm nichts lösen. |
-| Sockel B (gedruckt), der eigene Sockel des V1 | Der Arm wird vor der Auslieferung auf Sockel B aufgebaut; Roboter und Sockel bleiben ein Teil – nie voneinander trennen. Die vier runden Löcher des Sockels passen auf die vier Stifte der Grundplatte. Die Befestigung des OMX folgt später. |
+| Roboter-Sockel (gedruckt): beim V1 der Sockel B (sein eigener Sockel), beim OMX der neue OMX-Sockel | Die vier runden Löcher des Sockels passen auf die vier Stifte der Grundplatte. Der V1 wird vor der Auslieferung auf Sockel B aufgebaut; V1 und Sockel bleiben ein Teil – nie voneinander trennen. |
 | Vier Zylinderschrauben M5 × 16 (ISO 4762, Innensechskant 4 mm) mit vier Unterlegscheiben | Halten den Sockel auf der Grundplatte. Nur handfest anziehen (siehe „Umbau“, Schritt 3). |
 | Innensechskantschlüssel 4 mm | Für die vier Schrauben. |
 | Turm-Kamera (Innomaker U20CAM-1080P-S1) mit USB-Verlängerung | Die Verlängerung gehört nur an die Turm-Kamera. |
@@ -30,19 +30,22 @@ Druckgröße) für den Schritt „Kamera mit der Tafel vermessen" – siehe unte
 
 ## Wann das Kit montiert wird — die Reihenfolge ist wichtig
 
-1. **Das Kit kommt vor dem Update.** Bitte zunächst **nichts umbauen**: Bis der
-   Roboter die neue Version zeigt, bleibt die **alte Szenen-Kamera montiert und
-   nimmt wie bisher auf**.
-2. **Zuerst das Update.** Den Turm erst montieren, wenn der Roboter **2.41.0
-   oder neuer** hat. Woran man das erkennt: am Windows-PC steht im
-   EduBotics-Fenster „Version 2.41.0" (oder höher), und in der Einrichtung gibt
-   es das Kästchen „Turm-Kamera (Turm-Kit)"; am Orange Pi zeigt das
-   System-Fenster (mit einem Lehrkräfte-Konto) bei der Kamera das Kästchen
-   „Turm-Kamera (Turm-Kit)" – ältere Versionen haben es nicht. Zwischen Update und
-   Umbau läuft Roboter Studio am echten Roboter nicht („Roboter Studio am
-   echten Roboter braucht die Turm-Kamera (Turm-Kit) …"); der Simulator,
-   Aufnahme, Training und Inferenz funktionieren wie gewohnt.
-3. **Dann umbauen** (nächster Abschnitt) und einmal den **Arm-Check** fahren.
+1. **Noch nichts umbauen.** Bis der Roboter die Version **2.41.14** oder eine
+   neuere hat, bleibt die **alte Szenen-Kamera montiert** (beim OMX nimmt sie
+   wie bisher auf).
+2. **Zuerst das Update.** Den Turm erst montieren, wenn der Roboter **2.41.14
+   oder neuer** hat: Eine ältere Version passt nicht zu dieser Grundplatte und
+   lehnt ihre versetzten Marker ab. Woran man das erkennt: am Windows-PC steht im
+   EduBotics-Fenster „Version 2.41.14“ (oder höher). Am Orange Pi nennt die
+   Web-Oberfläche die laufende Version nur, solange ein Update angeboten wird
+   („Neue Version: … (aktuell: …)“): dann „Jetzt aktualisieren“ drücken und
+   warten, bis es fertig ist. Ist unklar, ob der Pi 2.41.14 hat, bei EduBotics
+   nachfragen. Zwischen Update und Umbau läuft Roboter Studio am echten Roboter
+   nicht („Roboter Studio am echten Roboter braucht die Turm-Kamera (Turm-Kit)
+   …“); der Simulator funktioniert, beim OMX auch Aufnahme, Training und
+   Inferenz wie gewohnt.
+3. **Dann umbauen** (nächster Abschnitt) und den **Arm-Check** fahren (einen je
+   Robotertyp).
 
 ## Umbau
 
@@ -53,8 +56,9 @@ Druckgröße) für den Schritt „Kamera mit der Tafel vermessen" – siehe unte
    Turm fertig montiert. Am Turm und an seinen Schrauben nichts lösen und
    **das Objektiv der Kamera nicht verdrehen** – es ist scharf gestellt und mit
    einer Markierung gesichert. Der V1 sitzt fest auf seinem Sockel B (Roboter
-   und Sockel nie trennen). Den V1 mit dem Sockel **gerade** über die
-   vier Stifte der Grundplatte halten und **gerade** aufsetzen, bis der Sockel
+   und Sockel nie trennen); **der OMX braucht den neuen OMX-Sockel – wie der Arm
+   darauf kommt, sagt EduBotics.** Den Roboter mit seinem Sockel **gerade** über
+   die vier Stifte der Grundplatte halten und **gerade** aufsetzen, bis der Sockel
    flach aufliegt – nicht mit einem Ende zuerst. Verkantet er (ab etwa 5°
    Neigung, bei engen Kits schon ab etwa 2°), den Sockel gerade ausrichten, bis
    er von selbst rutscht – **nie mit Kraft** drücken: Das verbiegt einen Stift.
@@ -73,8 +77,7 @@ Druckgröße) für den Schritt „Kamera mit der Tafel vermessen" – siehe unte
    Lage bestimmen allein die Stifte; die Schrauben halten nur. Die Grundplatte
    liegt flach auf dem Tisch und wackelt nicht; den Turm danach nicht mehr
    verschieben. Zum Abnehmen den
-   Sockel ebenso **gerade** abheben. (Die Befestigung des OMX folgt später;
-   dieser Schritt gilt für den V1.)
+   Sockel ebenso **gerade** abheben.
 4. **Die Turm-Kamera an einen eigenen USB-Anschluss stecken** (siehe
    „USB-Anschlüsse" unten), mit der mitgelieferten Verlängerung. Eine
    Ersatz-Kamera gibt es nur von EduBotics, vermessen wie jede Kit-Kamera –
@@ -94,14 +97,34 @@ Druckgröße) für den Schritt „Kamera mit der Tafel vermessen" – siehe unte
      Turm-Format nicht liefern, lehnt „Umgebung starten" mit einer Meldung ab,
      die die Turm-Kamera nennt.
    - Die Einstellung gilt ab dem nächsten **„Umgebung starten"**.
-7. **Umgebung starten**, die Web-Oberfläche öffnen, **Roboter Studio** wählen.
-8. **Den Arm-Check fahren** (nächster Abschnitt).
+7. **Nur OMX – vor „Umgebung starten“ den Arm nach vorne über die Matte legen**
+   (mit Leader-Arm beide Arme). „Roboter aktivieren“ und „Grundstellung erneut
+   anfahren“ auf der Startseite **prüfen den Kameraturm nicht**: Diese beiden
+   Knöpfe nur drücken, wenn der Arm nach vorne über die Matte zeigt. Den
+   Leader-Arm auch beim Führen nie nach hinten zur Kamera drehen –
+   Teleoperation und „In der Cloud“ prüfen den Turm ebenfalls nicht. (Beim V1
+   prüft der Roboter den Turm beim Aktivieren selbst, siehe „Nur V1“.)
+8. **Umgebung starten**, die Web-Oberfläche öffnen, **Roboter Studio** wählen.
+   **Nur „OMX – Voll“:** dort oben **„Leader abschalten (Roboter Studio)“**
+   drücken, den Follower-Arm festhalten und **„Trotzdem abschalten“** wählen –
+   solange der Leader-Arm verbunden ist, startet kein Arm-Check. Der
+   Follower-Arm wird dabei kurz weich: Ihn so halten, dass er nach vorne über
+   die Matte zeigt, bis er wieder fest ist.
+9. **Den Arm-Check fahren** (nächster Abschnitt).
 
-## Der Arm-Check (einmal pro Kit)
+## Der Arm-Check (einmal je Robotertyp)
 
 Beim Öffnen von Roboter Studio prüft der Roboter die Kalibrierung von selbst
 (die **Matten-Prüfung**, ohne Bewegung, bei jedem Start). Beim ersten Mal meldet
 er „Dieser Roboter ist noch nicht eingemessen. Bitte den Arm-Check starten."
+
+**Jeder Robotertyp braucht seinen eigenen Arm-Check, und gespeichert ist immer
+nur der zuletzt gefahrene.** „OMX – Voll“ und „OMX – Roboter Studio (nur
+Follower)“ sind zwei Robotertypen: Nach dem Wechsel meldet der Roboter „Die
+gespeicherte Kalibrierung passt nicht mehr zu dieser Version. Bitte den
+Arm-Check starten.“ Wer dann neu einmisst und zurückwechselt, muss den
+Arm-Check noch einmal fahren. Am besten bei einem Robotertyp bleiben – „Leader
+abschalten (Roboter Studio)“ ändert ihn nicht.
 
 Vor dem Arm-Check:
 
@@ -249,10 +272,10 @@ Tipps:
 
 ## Nur V1: den Arm nach vorne legen
 
-Die Grundstellung des V1 ist ab dieser Version **nach vorne geneigt** (wie beim
+Die Grundstellung des V1 ist seit Version 2.41.0 **nach vorne geneigt** (wie beim
 OMX). Liegt der Arm beim Start nach hinten zum Turm, würde ihn die Fahrt in die
-Grundstellung zu nah an den Turm bringen. Dann zeigt die Startseite statt
-„Roboter aktivieren" eine kurze Animation und den Hinweis:
+Grundstellung zu nah an den Turm bringen. Dann ist „Roboter aktivieren“ auf der
+Startseite gesperrt, und darüber steht eine kurze Animation mit dem Hinweis:
 „Der Arm liegt so, dass er beim Aktivieren dem Kameraturm zu nahe käme.
 Lockere ihn, lege ihn nach vorne und setze ihn wieder fest – dann geht's los."
 
@@ -263,10 +286,10 @@ aufrichten.
 
 **Beim Stoppen** wird der Arm weich. Würde der V1 dabei nach hinten zum Turm
 fallen, fragt „Stoppen" vorher nach (am Windows-PC und im System-Fenster des
-Pi): den Arm zuerst in die Grundstellung fahren (Roboter Studio → Steuern →
-Grundstellung) oder ihn beim Stoppen festhalten, dann „Trotzdem stoppen". Am
-Windows-PC fragen ebenso das Schließen des EduBotics-Fensters und
-„Arme scannen" vorher nach, denn beide stoppen die Umgebung.
+Pi): den Arm zuerst auf der Startseite mit „Grundstellung erneut anfahren“ in
+die Grundstellung fahren oder ihn beim Stoppen festhalten, dann „Trotzdem
+stoppen“. Am Windows-PC fragen ebenso das Schließen des EduBotics-Fensters und
+„Arm scannen“ vorher nach, denn beide stoppen die Umgebung.
 
 ## Nur OMX mit Leader-Arm: wo der Leader steht
 
@@ -300,6 +323,9 @@ kein direktes Sonnen- oder Spotlicht auf Matte und Markern.
 
 ## Aufnahmen und Training nach dem Umbau
 
+Gilt für „OMX – Voll“: Der V1 und „OMX – Roboter Studio (nur Follower)“ nehmen
+nicht auf und trainieren nicht.
+
 - **Nach dem Umbau neue Datensätze aufnehmen und neu trainieren.** Die
   Turm-Kamera filmt den Tisch aus einem anderen Blickwinkel; ein Modell, das
   mit Aufnahmen der alten Szenen-Kamera trainiert wurde, sieht bei der Inferenz
@@ -329,6 +355,13 @@ macht die Schutzabstände zum Turm ungültig.
 
 **Grundplatte und Roboter-Sockel drucken**
 
+- **Zwei Sockel:** Sockel B für den V1 und der neue **OMX-Sockel**. Der
+  OMX-Sockel übernimmt die Schnittstelle von Sockel B – dieselben vier
+  Stiftlöcher und vier M5-Schraubenlöcher an denselben Stellen, das erste Gelenk
+  an derselben Stelle – und ist so hoch wie der Standard-Sockel des OMX: Die
+  **Achse von Gelenk 2 (Schulter) liegt 97,5 mm über der Unterseite des
+  Sockels** (mit dem Arm auf der Grundplatte also 104,7 mm über dem Tisch).
+  Alles Folgende gilt für beide Sockel.
 - **Nur PLA.** Das Druckbett muss mindestens **279 mm** lang sein (die
   Grundplatte ist 278,67 mm lang).
 - **Grundplatte und Sockel eines Kits kommen vom selben Drucker**, mit
@@ -398,6 +431,7 @@ macht die Schutzabstände zum Turm ungültig.
 | „Am Greifer steckt noch das Kalibrier-Ziel. Bitte abnehmen." | Ziel abnehmen, dann „Erneut prüfen" (vor dem Arm-Check: erneut „Arm in die Grundstellung fahren"). |
 | „Der Arm-Check startet nur aus der Grundstellung. …" | Ein schon aufgeklipstes Ziel abnehmen, „Arm in die Grundstellung fahren" drücken, dann das Ziel aufklipsen und „Arm-Check starten". |
 | „Die Kamera wurde verdreht. Bitte den Arm-Check starten." | Kamera und Turm in Ruhe lassen und den Arm-Check neu fahren. |
+| „Die gespeicherte Kalibrierung passt nicht mehr zu dieser Version. Bitte den Arm-Check starten.“ | Kommt nach einem Wechsel des Robotertyps (siehe „Der Arm-Check“) und kann nach einem Update kommen: den Arm-Check neu fahren. |
 | „Die Kamera sitzt nicht mehr an ihrem Platz am Turm oder ihr Objektiv wurde verdreht …" | Turm und Kopf prüfen und zurechtrücken; hilft das nicht, den Arm-Check fahren. |
 | „Die beiden Marker neben dem Kameraturm liegen nicht wie vorgesehen …" | Prüfen, ob die Marker 480 und 481 flach und bis zum Grund in ihren beiden Mulden auf der Grundplatte neben dem Turm liegen und nichts sie verdeckt. |
 | „Am Greifer steckt das Kalibrier-Ziel des anderen Roboters." | Das Ziel des richtigen Arms (V1 oder OMX) verwenden. |

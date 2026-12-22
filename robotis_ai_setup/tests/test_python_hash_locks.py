@@ -51,6 +51,8 @@ LOCKS = {
     NATIVE / "requirements-capture.win.lock": [NATIVE / "requirements-capture.in"],
     NATIVE / "requirements-test.win.lock": [NATIVE / "requirements-test.in"],
     NATIVE / "requirements-test.linux.lock": [NATIVE / "requirements-test.in"],
+    # The cross-version fence's environment (spec C, C5-00).
+    NATIVE / "requirements-reference-lerobot051.linux.lock": [NATIVE / "requirements-reference-lerobot051.in"],
 }
 NATIVE_LOCKS = {path for path in LOCKS if path.parent == NATIVE}
 
@@ -218,11 +220,14 @@ class EveryInputIsInItsLock(unittest.TestCase):
         # range is modal's `>=1.6,<2` (app/tests/test_modal_pin_1_6.py), which
         # the lock pins exactly like every other package.
         # The native test tools take PyYAML at their engine lock's version (the test locks are
-        # resolved with the engine lock as constraints).
-        ranged = {API / "requirements.txt": {"modal"}, NATIVE / "requirements-test.in": {"pyyaml"}}
+        # resolved with the engine lock as constraints), the fence's environment everything but Rule
+        # §5's three at the training lock's (its constraints), and pytest at its own lock's.
+        ranged = {API / "requirements.txt": {"modal"}, NATIVE / "requirements-test.in": {"pyyaml"},
+                  NATIVE / "requirements-reference-lerobot051.in": {"huggingface-hub", "supabase", "pytest"}}
         for path in (API / "requirements.txt", GUI / "requirements-build.txt",
                      GUI / "requirements-build-backend.txt", NATIVE / "requirements-engine.in",
-                     NATIVE / "requirements-capture.in", NATIVE / "requirements-test.in"):
+                     NATIVE / "requirements-capture.in", NATIVE / "requirements-test.in",
+                     NATIVE / "requirements-reference-lerobot051.in"):
             with self.subTest(input=path.relative_to(REPO)):
                 for name, (op, _version) in _requirements(path).items():
                     if name not in ranged.get(path, set()):
@@ -289,35 +294,37 @@ def _native_installs(text: str) -> list[list[str]]:
 
 
 class EveryNativeInstallSiteUsesItsLocks(unittest.TestCase):
-    """The proof's Linux leg and the stage (the Windows leg and C7-01's build) install the native
-    locks and nothing else: hash-checked wheels without dependencies, pip ignoring its environment."""
+    """The proof's Linux leg (the native stack, then the fence's trainer environment) and the stage
+    (the Windows leg and C7-01's build) install the native locks and nothing else: hash-checked
+    wheels without dependencies, pip ignoring its environment."""
 
     SITES = {
         "native-proof.yml": (_workflow_runs(WF / "native-proof.yml"),
-                             ["native/packaging/requirements-engine.linux.lock",
-                              "native/packaging/requirements-test.linux.lock"]),
-        "stage_base.ps1": ((NATIVE / "stage_base.ps1").read_text(encoding="utf-8-sig"), ["$Lock"]),
+                             [["native/packaging/requirements-engine.linux.lock",
+                               "native/packaging/requirements-test.linux.lock"],
+                              ["native/packaging/requirements-reference-lerobot051.linux.lock"]]),
+        "stage_base.ps1": ((NATIVE / "stage_base.ps1").read_text(encoding="utf-8-sig"), [["$Lock"]]),
     }
 
     def test_hashes_wheels_no_deps_and_only_the_written_locks(self):
         written = {str(p.relative_to(REPO)) for p in NATIVE_LOCKS}
-        for site, (text, locks) in self.SITES.items():
+        for site, (text, expected) in self.SITES.items():
             installs = _native_installs(text)
-            with self.subTest(site=site):
-                self.assertEqual(len(installs), 1, "one install command")
-                (args,) = installs
-                for flag in ("--require-hashes", "--no-deps", "--no-input", "--disable-pip-version-check"):
-                    self.assertIn(flag, args)
-                self.assertIn(args[args.index("--only-binary") + 1], (":all:", "':all:'"))
-                self.assertEqual([args[i + 1] for i, a in enumerate(args) if a == "-r"], locks)
-                rest = list(args)
-                for valued in ("--target", "--extra-index-url"):   # options whose value is the next argument
-                    if valued in rest:
-                        del rest[rest.index(valued):rest.index(valued) + 2]
-                self.assertEqual(_positional(rest), [], "nothing beside the locks")
-                for lock in locks:
-                    if not lock.startswith("$"):
-                        self.assertIn(lock, written)
+            self.assertEqual(len(installs), len(expected), site)
+            for args, locks in zip(installs, expected):
+                with self.subTest(site=site, locks=locks):
+                    for flag in ("--require-hashes", "--no-deps", "--no-input", "--disable-pip-version-check"):
+                        self.assertIn(flag, args)
+                    self.assertIn(args[args.index("--only-binary") + 1], (":all:", "':all:'"))
+                    self.assertEqual([args[i + 1] for i, a in enumerate(args) if a == "-r"], locks)
+                    rest = list(args)
+                    for valued in ("--target", "--extra-index-url"):   # options whose value is the next argument
+                        if valued in rest:
+                            del rest[rest.index(valued):rest.index(valued) + 2]
+                    self.assertEqual(_positional(rest), [], "nothing beside the locks")
+                    for lock in locks:
+                        if not lock.startswith("$"):
+                            self.assertIn(lock, written)
         # The stage's $Lock is the engine's Windows lock by default (the proof names the test lock
         # with -TestLock, test_native_proof_workflow.py), and it refuses a path that is no file.
         stage = self.SITES["stage_base.ps1"][0]
@@ -325,9 +332,9 @@ class EveryNativeInstallSiteUsesItsLocks(unittest.TestCase):
         self.assertIn("if (-not (Test-Path -LiteralPath $Lock -PathType Leaf)) { throw", stage)
 
     def test_the_linux_leg_reaches_pytorchs_cpu_index_only_as_an_extra_index(self):
-        (args,) = _native_installs(self.SITES["native-proof.yml"][0])
-        self.assertNotIn("--index-url", args)
-        self.assertEqual(args[args.index("--extra-index-url") + 1], "https://download.pytorch.org/whl/cpu")
+        for args in _native_installs(self.SITES["native-proof.yml"][0]):
+            self.assertNotIn("--index-url", args)
+            self.assertEqual(args[args.index("--extra-index-url") + 1], "https://download.pytorch.org/whl/cpu")
         self.assertIn("--torch-backend cpu", SCRIPT.read_text(encoding="utf-8"))
 
     def test_no_index_option_and_no_marker_in_a_native_lock(self):

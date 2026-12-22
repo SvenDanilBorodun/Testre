@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Aufnahme 2.0 — record-FSM smoke test against the REAL LeRobot 0.5.1 writer.
+"""Aufnahme 2.0 — record-FSM smoke test against the REAL LeRobot writer.
 
 Runs INSIDE the built physical-ai-server image (docker-publish.yml::smoke-test,
 with /opt/ros/jazzy and /root/ros2_ws sourced), so everything below is the
@@ -96,7 +96,7 @@ from physical_ai_interfaces.msg import TaskInfo  # noqa: E402
 from physical_ai_server.communication import capture_timeline  # noqa: E402
 from physical_ai_server.data_processing import data_manager as dm_module  # noqa: E402
 from physical_ai_server.data_processing import dataset_sync  # noqa: E402
-from physical_ai_server.data_processing import record_texts_de  # noqa: E402
+from physical_ai_server.data_processing import record_profiles, record_texts_de  # noqa: E402
 from physical_ai_server.data_processing.data_manager import DataManager  # noqa: E402
 from physical_ai_server.data_processing.lerobot_dataset_wrapper import (  # noqa: E402
     LeRobotDatasetWrapper,
@@ -779,7 +779,7 @@ def frame_drop_rerecord(attempt):
     # the same episode ends the session like „Beenden“ (C7): nothing saved,
     # the dataset finalized.
     s = Session(ROOT, f'smoke frame drop {attempt}', warmup=0, episode=3, reset=0, n=1,
-                dataset_kwargs={'vcodec': 'hevc', 'encoder_queue_maxsize': 1},
+                dataset_kwargs={**record_profiles.new_encoder('hevc'), 'encoder_queue_maxsize': 1},
                 frame_fn=_drop_pool())
     end = time.monotonic() + 240.0
     while not s.completed and time.monotonic() < end:

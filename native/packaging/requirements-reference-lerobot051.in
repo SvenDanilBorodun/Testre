@@ -1,0 +1,30 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+#
+# The cross-version fence's environment (spec C, C5-00; Rule §5): the cloud trainer's packages on
+# the CPU, where native/tests/fence/ trains a dataset the native recorder wrote with LeRobot 0.6.1.
+# Never shipped. .github/scripts/python_locks.sh writes one hash lock from it, for the proof
+# workflow's Linux leg:
+#
+#   requirements-reference-lerobot051.linux.lock  cp312 (the trainer's python:3.12.14-slim)
+#                                                 x86_64-manylinux_2_28, torch from PyTorch's CPU index
+#
+# Every package takes the version robotis_ai_setup/modal_training/training-lock.txt trains with (the
+# script hands that lock over as constraints, without PyTorch's `+cu126` label), so only Rule §5's
+# three are pinned here: another pin would draw version proposals the constraints refuse.
+
+# The trainer's LeRobot, without extras: ACT needs none (robotis_ai_setup/modal_inference/ neither).
+lerobot==0.5.1
+torch==2.7.0
+torchvision==0.22.0
+# What the worker's module imports beside them (robotis_ai_setup/modal_training/training_handler.py).
+huggingface_hub
+supabase
+# The fence's test runner.
+pytest
+
+# Left out of the resolution, so every install is `--no-deps`:
+#! exclude evdev: pynput's Linux build dependency, an sdist that --only-binary :all: refuses; the trainer never imports pynput.
+#! exclude torchcodec: Rule §5; the training lock has none either (its recipe uninstalls it).

@@ -1,0 +1,872 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S7",
+ "record_id": "S7-github-20261222-11",
+ "context": {
+  "kind": "github",
+  "runner_image": "windows-2025-vs2026 20261213.340.1",
+  "os_build": "10.0.26100.34034",
+  "edition": "ServerDatacenter",
+  "user": "ebspike1",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "883a6922525e2d7d451214b628bbfe7dc82cce5b",
+  "defender_realtime": false
+ },
+ "checks": [
+  {
+   "id": "S7.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user ebspike1; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S7.lock_install",
+   "expected": "pip install --require-hashes --only-binary :all: --no-deps of the spike lock",
+   "observed": "installed",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S7.closure_imports",
+   "expected": "every closure module imports; none of rerun/wandb/pynput/imageio_ffmpeg/cmake/torchcodec loaded",
+   "observed": "all imported",
+   "ok": true,
+   "detail": "[]"
+  },
+  {
+   "id": "S7.libx264",
+   "expected": "av.codec.Codec('libx264', 'w') exists",
+   "observed": "libx264",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S7.writer_smoke",
+   "expected": "LeRobot 0.5.1 writes, finalizes, loads and decodes a 2-camera dataset",
+   "observed": "ok",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S7.fsm_smoke_attempt",
+   "expected": "recorded: the modules that block the recorder's smoke on Windows",
+   "observed": "blocking imports ['physical_ai_interfaces', 'geometry_msgs', 'nav_msgs', 'builtin_interfaces', 'sensor_msgs', 'trajectory_msgs']; final {'outcome': 'raised AssertionError', 'blocking_import': None, 'error': 'AssertionError: dataset init failed'}",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S7.lock061_install",
+   "expected": "pip install --require-hashes --only-binary :all: --no-deps of the 0.6.1 lock",
+   "observed": "installed",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S7.closure061_imports",
+   "expected": "every module and name the recorder and Daten import under LeRobot 0.6.1; no excluded package loaded",
+   "observed": "all imported",
+   "ok": true,
+   "detail": "[]"
+  },
+  {
+   "id": "S7.requirements061",
+   "expected": "every requirement of the 0.6.1 venv (LeRobot's dataset extra) met but the engine's exclusions",
+   "observed": "unmet ['cmake', 'torchcodec'], wrong {}",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S7.recorder061",
+   "expected": "LeRobot 0.6.1 records, discards, checkpoints, loads and decodes; no dropped frame, no temp file left",
+   "observed": "ok",
+   "ok": true,
+   "detail": "[{\"frame\": 0, \"camera\": \"observation.images.gripper\", \"shape\": [3, 480, 640], \"mean_abs_err\": 0.0019, \"closest_is_self\": true, \"state\": 0.0}, {\"frame\": 0, \"camera\": \"observation.images.scene\", \"shape\": [3, 480, 640], \"mean_abs_err\": 0.0017, \"closest_is_self\": true, \"state\": 0.0}, {\"frame\": 99, \"camera\": \"observation.images.gripper\", \"shape\": [3, 480, 640], \"mean_abs_err\": 0.0027, \"closest_is_self\": true, \"state\": 99.0}, {\"frame\": 99, \"camera\": \"observation.images.scene\", \"shape\": [3, 480, 640], \"mean_abs_err\": 0.0028, \"closest_is_self\": true, \"state\": 99.0}, {\"frame\": 100, \"camera\": \"observation.images.gripper\", \"shape\": [3, 480, 640], \"mean_abs_err\": 0.0042, \"closest_is_self\": true, \"state\": 100.0}, {\"frame\": 100, \"camera\": \"observation.images.scene\", \"shape\": [3, 480, 640], \"mean_abs_err\": 0.0007, \"closest_is_self\": true, \"state\": 100.0}, {\"frame\": 150, \"camera\": \"observation.images.gripper\", \"shape\": [3, 480, 640], \"mean_abs_err\": 0.0014, \"closest_is_self\": true, \"state\": 150.0}, {\"frame\": 150, \"camera\": \"observation.images.scene\", \"shape\": [3, 480, 640], \"mean_abs_err\": 0.0027, \"closest_is_self\": true, \"state\": 150.0}, {\"frame\": 200, \"camera\": \"observation.images.gripper\", \"shape\": [3, 480, 640], \"mean_abs_err\": 0.0023, \"closest_is_self\": true, \"state\": 200.0}, {\"frame\": 200, \"camera\": \"observation.images.scene\", \"shape\": [3, 480, 640], \"mean_abs_err\": 0.0015, \"closest_is_self\": true, \"state\": 200.0}, {\"frame\": 299, \"camera\": \"observation.images.gripper\", \"shape\": [3, 480, 640], \"mean_abs_err\": 0.0027, \"closest_is_self\": true, \"state\": 299.0}, {\"frame\": 299, \"camera\": \"observation.images.scene\", \"shape\": [3, 480, 640], \"mean_abs_err\": 0.0018, \"closest_is_self\": true, \"state\": 299.0}]"
+  },
+  {
+   "id": "S7.profile061",
+   "expected": "every MP4 by x264 with h264 yuv420p g 2 CRF 21 tune=psnr preset veryfast (its SEI and info.json)",
+   "observed": "6 files, x264 ['core 165'], profile as named",
+   "ok": true,
+   "detail": "{\"observation.images.gripper\": {\"video.codec\": \"h264\", \"video.pix_fmt\": \"yuv420p\", \"video.g\": 2, \"video.crf\": 21, \"video.preset\": \"veryfast\", \"video.extra_options\": {\"tune\": \"psnr\"}}, \"observation.images.scene\": {\"video.codec\": \"h264\", \"video.pix_fmt\": \"yuv420p\", \"video.g\": 2, \"video.crf\": 21, \"video.preset\": \"veryfast\", \"video.extra_options\": {\"tune\": \"psnr\"}}}"
+  },
+  {
+   "id": "S7.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "lock_packages": 87,
+  "runtime": {
+   "executable": "C:\\ebspike\\runtime\\python\\python.exe",
+   "version": "3.13.18 (main, Dec  1 2026, 16:01:25) [MSC v.1944 64 bit (AMD64)]"
+  },
+  "lock_install_seconds": 92.2,
+  "closure": {
+   "modules": [
+    {
+     "module": "numpy",
+     "ok": true,
+     "seconds": 0.263
+    },
+    {
+     "module": "torch",
+     "ok": true,
+     "seconds": 2.135
+    },
+    {
+     "module": "torchvision",
+     "ok": true,
+     "seconds": 1.955
+    },
+    {
+     "module": "av",
+     "ok": true,
+     "seconds": 0.0
+    },
+    {
+     "module": "pyarrow",
+     "ok": true,
+     "seconds": 0.029
+    },
+    {
+     "module": "pyarrow.parquet",
+     "ok": true,
+     "seconds": 0.012
+    },
+    {
+     "module": "pyarrow.compute",
+     "ok": true,
+     "seconds": 0.087
+    },
+    {
+     "module": "cv2",
+     "ok": true,
+     "seconds": 0.025
+    },
+    {
+     "module": "pupil_apriltags",
+     "ok": true,
+     "seconds": 0.005
+    },
+    {
+     "module": "huggingface_hub",
+     "ok": true,
+     "seconds": 0.001
+    },
+    {
+     "module": "aiohttp",
+     "ok": true,
+     "seconds": 0.302
+    },
+    {
+     "module": "cryptography.hazmat.primitives.ciphers.aead",
+     "ok": true,
+     "seconds": 0.079
+    },
+    {
+     "module": "cryptography.hazmat.primitives.asymmetric.ec",
+     "ok": true,
+     "seconds": 0.003
+    },
+    {
+     "module": "lerobot.datasets.utils",
+     "ok": true,
+     "seconds": 0.93
+    },
+    {
+     "module": "lerobot.datasets.video_utils",
+     "ok": true,
+     "seconds": 0.0
+    },
+    {
+     "module": "lerobot.datasets.compute_stats",
+     "ok": true,
+     "seconds": 0.0
+    },
+    {
+     "module": "lerobot.datasets.lerobot_dataset",
+     "ok": true,
+     "seconds": 0.0
+    }
+   ],
+   "excluded_loaded": [],
+   "av_versions": {
+    "libavutil": [
+     59,
+     39,
+     100
+    ],
+    "libavcodec": [
+     61,
+     19,
+     101
+    ],
+    "libavformat": [
+     61,
+     7,
+     100
+    ],
+    "libavdevice": [
+     61,
+     3,
+     100
+    ],
+    "libavfilter": [
+     10,
+     4,
+     100
+    ],
+    "libswscale": [
+     8,
+     3,
+     100
+    ],
+    "libswresample": [
+     5,
+     3,
+     100
+    ]
+   }
+  },
+  "importtime": {
+   "ok": true,
+   "total_top_level_ms": 4055.7,
+   "cumulative_ms": {
+    "numpy": 98.3,
+    "torch": 1641.3,
+    "av": 46.0,
+    "torchvision": 1287.3,
+    "pyarrow": 18.7,
+    "pyarrow.parquet": 8.4,
+    "pyarrow.compute": 48.2,
+    "cv2": 25.8,
+    "pupil_apriltags": 3.2,
+    "huggingface_hub": 0.9,
+    "aiohttp": 151.5,
+    "cryptography.hazmat.primitives.ciphers.aead": 11.3,
+    "cryptography.hazmat.primitives.asymmetric.ec": 3.0,
+    "lerobot.datasets.utils": 743.7,
+    "lerobot.datasets.compute_stats": 197.7,
+    "lerobot.datasets.video_utils": 1.4,
+    "lerobot.datasets.lerobot_dataset": 1.7
+   },
+   "seconds": 4.84
+  },
+  "writer_smoke": {
+   "steps": {
+    "import_s": 3.908,
+    "add_s": 2.588,
+    "save_s": 0.478,
+    "finalize_s": 0.016,
+    "load_decode_s": 0.309
+   },
+   "loaded": {
+    "frames": 300,
+    "episodes": 1
+   },
+   "decoded": [
+    {
+     "frame": 0,
+     "camera": "observation.images.gripper",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0026,
+     "closest_is_self": true,
+     "state": 0.0
+    },
+    {
+     "frame": 0,
+     "camera": "observation.images.scene",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0014,
+     "closest_is_self": true,
+     "state": 0.0
+    },
+    {
+     "frame": 150,
+     "camera": "observation.images.gripper",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0015,
+     "closest_is_self": true,
+     "state": 150.0
+    },
+    {
+     "frame": 150,
+     "camera": "observation.images.scene",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0027,
+     "closest_is_self": true,
+     "state": 150.0
+    },
+    {
+     "frame": 299,
+     "camera": "observation.images.gripper",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0014,
+     "closest_is_self": true,
+     "state": 299.0
+    },
+    {
+     "frame": 299,
+     "camera": "observation.images.scene",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0016,
+     "closest_is_self": true,
+     "state": 299.0
+    }
+   ],
+   "default_video_backend": "pyav"
+  },
+  "fsm_smoke_attempt": {
+   "blocking_imports": [
+    "physical_ai_interfaces",
+    "geometry_msgs",
+    "nav_msgs",
+    "builtin_interfaces",
+    "sensor_msgs",
+    "trajectory_msgs"
+   ],
+   "final": {
+    "outcome": "raised AssertionError",
+    "blocking_import": null,
+    "error": "AssertionError: dataset init failed"
+   },
+   "runs": 7
+  },
+  "lock061_packages": 69,
+  "lock061_install_seconds": 72.4,
+  "closure061": {
+   "modules": [
+    {
+     "module": "numpy",
+     "ok": true,
+     "seconds": 0.243
+    },
+    {
+     "module": "torch",
+     "ok": true,
+     "seconds": 1.559
+    },
+    {
+     "module": "torchvision",
+     "ok": true,
+     "seconds": 1.999
+    },
+    {
+     "module": "av",
+     "ok": true,
+     "seconds": 0.0
+    },
+    {
+     "module": "pyarrow",
+     "ok": true,
+     "seconds": 0.023
+    },
+    {
+     "module": "pyarrow.parquet",
+     "ok": true,
+     "seconds": 0.011
+    },
+    {
+     "module": "pyarrow.compute",
+     "ok": true,
+     "seconds": 0.041
+    },
+    {
+     "module": "pandas",
+     "ok": true,
+     "seconds": 0.256
+    },
+    {
+     "module": "cv2",
+     "ok": true,
+     "seconds": 0.082
+    },
+    {
+     "module": "pupil_apriltags",
+     "ok": true,
+     "seconds": 0.003
+    },
+    {
+     "module": "psutil",
+     "ok": true,
+     "seconds": 0.01
+    },
+    {
+     "module": "serial",
+     "ok": true,
+     "seconds": 0.003
+    },
+    {
+     "module": "serial.tools.list_ports",
+     "ok": true,
+     "seconds": 0.002
+    },
+    {
+     "module": "tqdm",
+     "ok": true,
+     "seconds": 0.0
+    },
+    {
+     "module": "deepdiff",
+     "ok": true,
+     "seconds": 0.019
+    },
+    {
+     "module": "huggingface_hub",
+     "ok": true,
+     "seconds": 0.001
+    },
+    {
+     "module": "huggingface_hub.utils._http:default_client_factory",
+     "ok": true,
+     "seconds": 0.194
+    },
+    {
+     "module": "httpx",
+     "ok": true,
+     "seconds": 0.0
+    },
+    {
+     "module": "aiohttp",
+     "ok": true,
+     "seconds": 0.172
+    },
+    {
+     "module": "cryptography.hazmat.primitives.ciphers.aead",
+     "ok": true,
+     "seconds": 0.085
+    },
+    {
+     "module": "cryptography.hazmat.primitives.asymmetric.ec",
+     "ok": true,
+     "seconds": 0.003
+    },
+    {
+     "module": "cryptography.hazmat.primitives.kdf.hkdf",
+     "ok": true,
+     "seconds": 0.001
+    },
+    {
+     "module": "lerobot.configs:RGBEncoderConfig",
+     "ok": true,
+     "seconds": 0.147
+    },
+    {
+     "module": "lerobot.utils.constants:DEFAULT_FEATURES",
+     "ok": true,
+     "seconds": 0.0
+    },
+    {
+     "module": "lerobot.common.control_utils:sanity_check_dataset_robot_compatibility",
+     "ok": true,
+     "seconds": 0.481
+    },
+    {
+     "module": "lerobot.datasets.utils:create_lerobot_dataset_card",
+     "ok": true,
+     "seconds": 0.0
+    },
+    {
+     "module": "lerobot.datasets.dataset_metadata:LeRobotDatasetMetadata",
+     "ok": true,
+     "seconds": 0.0
+    },
+    {
+     "module": "lerobot.datasets.video_utils:decode_video_frames",
+     "ok": true,
+     "seconds": 0.0
+    },
+    {
+     "module": "lerobot.datasets.compute_stats:aggregate_stats",
+     "ok": true,
+     "seconds": 0.0
+    },
+    {
+     "module": "lerobot.datasets.lerobot_dataset:LeRobotDataset",
+     "ok": true,
+     "seconds": 0.0
+    }
+   ],
+   "excluded_loaded": [],
+   "av_versions": {
+    "libavutil": [
+     59,
+     39,
+     100
+    ],
+    "libavcodec": [
+     61,
+     19,
+     101
+    ],
+    "libavformat": [
+     61,
+     7,
+     100
+    ],
+    "libavdevice": [
+     61,
+     3,
+     100
+    ],
+    "libavfilter": [
+     10,
+     4,
+     100
+    ],
+    "libswscale": [
+     8,
+     3,
+     100
+    ],
+    "libswresample": [
+     5,
+     3,
+     100
+    ]
+   }
+  },
+  "recorder061": {
+   "lerobot": "0.6.1",
+   "default_video_backend": "pyav",
+   "steps": {
+    "record_s": 17.229,
+    "load_decode_s": 0.526
+   },
+   "unmet": [
+    "cmake",
+    "torchcodec"
+   ],
+   "wrong_versions": {},
+   "loaded": {
+    "frames": 300,
+    "episodes": 3
+   },
+   "decoded": [
+    {
+     "frame": 0,
+     "camera": "observation.images.gripper",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0019,
+     "closest_is_self": true,
+     "state": 0.0
+    },
+    {
+     "frame": 0,
+     "camera": "observation.images.scene",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0017,
+     "closest_is_self": true,
+     "state": 0.0
+    },
+    {
+     "frame": 99,
+     "camera": "observation.images.gripper",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0027,
+     "closest_is_self": true,
+     "state": 99.0
+    },
+    {
+     "frame": 99,
+     "camera": "observation.images.scene",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0028,
+     "closest_is_self": true,
+     "state": 99.0
+    },
+    {
+     "frame": 100,
+     "camera": "observation.images.gripper",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0042,
+     "closest_is_self": true,
+     "state": 100.0
+    },
+    {
+     "frame": 100,
+     "camera": "observation.images.scene",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0007,
+     "closest_is_self": true,
+     "state": 100.0
+    },
+    {
+     "frame": 150,
+     "camera": "observation.images.gripper",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0014,
+     "closest_is_self": true,
+     "state": 150.0
+    },
+    {
+     "frame": 150,
+     "camera": "observation.images.scene",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0027,
+     "closest_is_self": true,
+     "state": 150.0
+    },
+    {
+     "frame": 200,
+     "camera": "observation.images.gripper",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0023,
+     "closest_is_self": true,
+     "state": 200.0
+    },
+    {
+     "frame": 200,
+     "camera": "observation.images.scene",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0015,
+     "closest_is_self": true,
+     "state": 200.0
+    },
+    {
+     "frame": 299,
+     "camera": "observation.images.gripper",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0027,
+     "closest_is_self": true,
+     "state": 299.0
+    },
+    {
+     "frame": 299,
+     "camera": "observation.images.scene",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0018,
+     "closest_is_self": true,
+     "state": 299.0
+    }
+   ],
+   "files": [
+    {
+     "file": "videos/observation.images.gripper/chunk-000/file-000.mp4",
+     "frames": 100,
+     "codec": "h264",
+     "pix_fmt": "yuv420p",
+     "x264": "core 165",
+     "options": {
+      "rc": "crf",
+      "crf": "21.0",
+      "keyint": "2",
+      "me": "hex",
+      "subme": "2",
+      "ref": "1",
+      "trellis": "0",
+      "weightp": "1",
+      "psy": "0",
+      "aq": "1:0.00"
+     },
+     "ok": true
+    },
+    {
+     "file": "videos/observation.images.gripper/chunk-000/file-001.mp4",
+     "frames": 100,
+     "codec": "h264",
+     "pix_fmt": "yuv420p",
+     "x264": "core 165",
+     "options": {
+      "rc": "crf",
+      "crf": "21.0",
+      "keyint": "2",
+      "me": "hex",
+      "subme": "2",
+      "ref": "1",
+      "trellis": "0",
+      "weightp": "1",
+      "psy": "0",
+      "aq": "1:0.00"
+     },
+     "ok": true
+    },
+    {
+     "file": "videos/observation.images.gripper/chunk-000/file-002.mp4",
+     "frames": 100,
+     "codec": "h264",
+     "pix_fmt": "yuv420p",
+     "x264": "core 165",
+     "options": {
+      "rc": "crf",
+      "crf": "21.0",
+      "keyint": "2",
+      "me": "hex",
+      "subme": "2",
+      "ref": "1",
+      "trellis": "0",
+      "weightp": "1",
+      "psy": "0",
+      "aq": "1:0.00"
+     },
+     "ok": true
+    },
+    {
+     "file": "videos/observation.images.scene/chunk-000/file-000.mp4",
+     "frames": 100,
+     "codec": "h264",
+     "pix_fmt": "yuv420p",
+     "x264": "core 165",
+     "options": {
+      "rc": "crf",
+      "crf": "21.0",
+      "keyint": "2",
+      "me": "hex",
+      "subme": "2",
+      "ref": "1",
+      "trellis": "0",
+      "weightp": "1",
+      "psy": "0",
+      "aq": "1:0.00"
+     },
+     "ok": true
+    },
+    {
+     "file": "videos/observation.images.scene/chunk-000/file-001.mp4",
+     "frames": 100,
+     "codec": "h264",
+     "pix_fmt": "yuv420p",
+     "x264": "core 165",
+     "options": {
+      "rc": "crf",
+      "crf": "21.0",
+      "keyint": "2",
+      "me": "hex",
+      "subme": "2",
+      "ref": "1",
+      "trellis": "0",
+      "weightp": "1",
+      "psy": "0",
+      "aq": "1:0.00"
+     },
+     "ok": true
+    },
+    {
+     "file": "videos/observation.images.scene/chunk-000/file-002.mp4",
+     "frames": 100,
+     "codec": "h264",
+     "pix_fmt": "yuv420p",
+     "x264": "core 165",
+     "options": {
+      "rc": "crf",
+      "crf": "21.0",
+      "keyint": "2",
+      "me": "hex",
+      "subme": "2",
+      "ref": "1",
+      "trellis": "0",
+      "weightp": "1",
+      "psy": "0",
+      "aq": "1:0.00"
+     },
+     "ok": true
+    }
+   ],
+   "info": {
+    "observation.images.gripper": {
+     "video.codec": "h264",
+     "video.pix_fmt": "yuv420p",
+     "video.g": 2,
+     "video.crf": 21,
+     "video.preset": "veryfast",
+     "video.extra_options": {
+      "tune": "psnr"
+     }
+    },
+    "observation.images.scene": {
+     "video.codec": "h264",
+     "video.pix_fmt": "yuv420p",
+     "video.g": 2,
+     "video.crf": 21,
+     "video.preset": "veryfast",
+     "video.extra_options": {
+      "tune": "psnr"
+     }
+    }
+   },
+   "dropped": [],
+   "strays": []
+  },
+  "spike_seconds": 271.189
+ },
+ "verdict": "pass",
+ "failed_checks": []
+}

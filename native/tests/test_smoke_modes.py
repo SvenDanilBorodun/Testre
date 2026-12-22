@@ -16,14 +16,17 @@ on every interpreter (``depsfree``):
   scenarios replaced, in place, by the two control scenarios, every kept scenario run by the same expression;
 * no kept scenario changed, and the shutdown scenarios keep today's child and today's on-disk assertions: each is
   held to its ``ast.unparse`` text at ``5dc691c3`` (the same text on Python 3.12, 3.13 and 3.14), the shutdown
-  scenario with its native branches folded away; a deliberate change re-pins it here, with its reason;
+  scenario with its native branches folded away; a deliberate change re-pins it here, with its reason: C5-00
+  re-pinned ``frame_drop_rerecord``, whose hevc encoder is ``record_profiles.new_encoder('hevc')``, because LeRobot
+  0.6.1 takes an ``rgb_encoder`` where 0.5.1 takes ``vcodec`` (there it is still ``{'vcodec': 'hevc'}``);
 * the shim is installed before the first ROS or server import, an unknown value of the variable is refused, and the
   mode reaches nothing but its preamble, ``main()``, the shutdown scenario and the script's entry;
 * the run tests take each smoke's own verdicts, so a smoke whose verdict code is weakened (a ``check`` that never
   fails) would pass them with a broken stop: every statement of both smokes is pinned. The recorder smoke whole, as
   its native run was proven with, and without the variable, every ``NATIVE`` branch folded to its ROS arm and the
-  native-only statements dropped, equal to the script at ``5dc691c3``; the Daten smoke, which runs unchanged, equal
-  to its text at ``5dc691c3``.
+  native-only statements dropped, equal to the script at ``5dc691c3`` but for that encoder and its import; the Daten
+  smoke, which runs unchanged, equal to its text at ``5dc691c3`` but for C5-00's two lines (``DEFAULT_FEATURES``'
+  import on both LeRobots, the second session's ``resume()``).
 """
 
 from __future__ import annotations
@@ -79,18 +82,18 @@ PINNED = {
     "source_gap_redo": "97edf3d4bab7e9ae6438c823ae81d297755f0b21b2fd6d8cd6e98b4a76f46ed7",
     "official_discard_timing": "75732a2eb0f27336cb1d7dde0033de37ecc95a31c9c71f06bd28fe2878fe841d",
     "queued_finish_during_discard": "e82121864df1eff2cfc7ae73c2153e708a10bbd12ea9a98d83cf729f9e5fe999",
-    "frame_drop_rerecord": "09bf0ed9596b579818faf10fb2bb448a90fd68eb3f2d85cf46be6b83920c3d0b",
+    "frame_drop_rerecord": "3097cc93e4c8854eedbde0d4fbb1f1b9f34d124c03af73d2515e1e511561d68c",
     "hard_kill_after_resume": "14cdca9823b80011b3aa7e54051cce060164cd8f9dd04ca813930c003d11ae04",
     "shutdown_child": "a03dba6c065a2c9fec366e76072416ad58ee2547d33c49bb976bfd1ddb7c8047",
     "_shutdown_scenario": "c4b1bb02bb17c3e7cee7431ac2798270730e8a8d831b1274e09283633f356a85",
 }
 # The shutdown scenarios' on-disk assertions at 5dc691c3, which the control scenarios share (acceptance 3).
 ON_DISK = "731429c3dfe65363e717445b6c7b9a5ba3a1680e2b0baa737b20255fe56b636b"
-# sha256 of ast.unparse of whole modules: the recorder smoke as its native run was proven with (667eccc2), the same
-# script without the variable and without its docstring at 5dc691c3, and the Daten smoke at 5dc691c3.
-WHOLE_SCRIPT = "b61016550dd188169a020f75ecacd9c306a78554f326ad29e8cebab9d424b716"
-ROS_VIEW = "17a3c3981139521fba62a4b2675d5005c9ef41dceb525cc3a4e87905b5a7a4c6"
-DATEN_UNCHANGED = "421fb4ce63000c8e7c04b9d1c987910a6bdd196a88a48a0b7b6966e524262f6d"
+# sha256 of ast.unparse of whole modules: the recorder smoke as its native run was proven with, the same script
+# without the variable and without its docstring, and the Daten smoke, each as C5-00 changed them (LeRobot 0.6.1).
+WHOLE_SCRIPT = "0e321e52fb60447f2f5d2dec63f39a9803ccd3a4139e391770f737e1c0aa593d"
+ROS_VIEW = "5fe163edf111131c965043856bd6037ae0363411b9cd2ce0c5f7b3b447d66942"
+DATEN_UNCHANGED = "366682dbf31d287c546c5ab3ec905174b919bcc30e87b8e9af850c9ddeae0ef2"
 # The recorder smoke's top-level statements that exist for the native mode alone, by ``_label``.
 NATIVE_ONLY = ("SMOKE_RUNTIME", "if SMOKE_RUNTIME not in ('', 'native')", "NATIVE", "CONTROL_FLAG",
                "_start_like_the_robot_tier")

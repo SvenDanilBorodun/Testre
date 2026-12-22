@@ -66,12 +66,14 @@ PROOF_CALL = "./.github/workflows/native-proof.yml"
 JOBS = ["changes", "native-linux", "native-windows"]
 TIMEOUTS = {"changes": 5, "native-linux": 60, "native-windows": 120}
 CHECKOUT, SETUP_PYTHON, UPLOAD = "uses actions/checkout", "uses actions/setup-python", "Upload the run summary"
+# Rule §5's cross-version fence (spec C, C5-00; gate OWNER-CI-EDIT, approved for exactly this step).
+FENCE = "Train the native recorder's dataset with the trainer's LeRobot (the cross-version fence)"
 STEPS = {
     "changes": [CHECKOUT, "Start the clock", "Decide which legs run", "Write the run summary", UPLOAD],
     "native-linux": [
         CHECKOUT, "Start the clock", "Read the CPython version python.pin names", SETUP_PYTHON,
         "Install the engine and test locks into a fresh venv (hash-checked wheels, no deps, nothing else)",
-        "Run the server suite on the native stack", "Run the native tests on the native stack",
+        "Run the server suite on the native stack", "Run the native tests on the native stack", FENCE,
         "Write the run summary", UPLOAD,
     ],
     "native-windows": [
@@ -476,6 +478,21 @@ class BothLegsRunTheLocksAndTheTwoRoots(unittest.TestCase):
         self.assertEqual(lines[0], "(cd physical_ai_tools/physical_ai_manager && npm ci --ignore-scripts --no-audit --no-fund)")
         self.assertEqual(len(lines), 2)
         self.assertTrue((REPO / "physical_ai_tools" / "physical_ai_manager" / "package-lock.json").is_file())
+
+    def test_the_fence_runs_in_the_trainers_environment_and_nothing_else(self):
+        """An environment of its own, on the trainer's CPython minor from the runner's tool cache; the marker that
+        chooses the fence's tests is set for this step alone, so the native stack's run leaves them out."""
+        step = self.linux[FENCE]
+        self.assertEqual(step["env"], {"EDUBOTICS_REFERENCE_STACK": "1"})
+        self.assertEqual(PROOF.read_text(encoding="utf-8").count("EDUBOTICS_REFERENCE_STACK"), 1)
+        lines = [line.strip() for line in step["run"].strip().splitlines()]
+        self.assertEqual(lines[:2], ['python312=("$RUNNER_TOOL_CACHE"/Python/3.12.*/x64/bin/python3.12)',
+                                     '"${python312[0]}" -m venv "$RUNNER_TEMP/trainer-stack"'])
+        self.assertIn("-r native/packaging/requirements-reference-lerobot051.linux.lock ", lines[2])
+        self.assertEqual(_pytest_calls(step["run"]),
+                         [["native/tests/fence", *NATIVE_OPTIONS, "--junitxml=$RUNNER_TEMP/native-proof/fence.xml"]])
+        self.assertEqual(len(lines), 4)
+        self.assertTrue(all(line.startswith('"$RUNNER_TEMP/trainer-stack/bin/python" -m p') for line in lines[2:]))
 
     def test_the_windows_leg_runs_exactly_the_same_selection(self):
         """The same tests as the Linux leg, nothing chosen away: no -m, -k or other --deselect."""

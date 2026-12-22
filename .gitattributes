@@ -63,3 +63,6 @@ physical_ai_tools/physical_ai_manager/public/blockly-media/** binary
 
 # Sourced by nginx:alpine's entrypoint (a POSIX shell refuses a CR).
 *.envsh               text eol=lf
+# LeRobot datasets checked in as fixtures: parquet and MP4 files beside JSON, the bytes a recorder wrote.
+physical_ai_tools/physical_ai_server/test/fixtures/lerobot_051_dataset/** -text
+native/tests/fixtures/v1_dataset_061/**                                   -text

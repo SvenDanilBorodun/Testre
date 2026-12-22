@@ -2223,6 +2223,15 @@ class _Img:
     shape = (480, 640, 3)
 
 
+def wrapper_stub(opened):
+    """LeRobotDatasetWrapper as the Start uses it: ``opened(repo, root)`` is its
+    constructor (a read-only open), resume() a dataset it may append to."""
+    def opener(repo, root):
+        return opened(repo, root)
+    opener.resume = lambda repo, root=None, **encoder: _OpenedDataset()
+    return opener
+
+
 class ResumeCompatibilityTest(_FsmTestCase):
     """D4: resuming an existing dataset goes through LeRobot's OWN
     compatibility check; a mismatch is refused in German by its first field,
@@ -2230,7 +2239,7 @@ class ResumeCompatibilityTest(_FsmTestCase):
 
     def setUp(self):
         self._saved = (MOD._resume_compatibility_check, MOD.LeRobotDatasetWrapper)
-        MOD.LeRobotDatasetWrapper = lambda repo, root: _OpenedDataset(fps=25)
+        MOD.LeRobotDatasetWrapper = wrapper_stub(lambda repo, root: _OpenedDataset(fps=25))
         self.checks = []
 
     def tearDown(self):
@@ -2327,7 +2336,7 @@ class HubExistenceCheckTest(_FsmTestCase):
 
     def setUp(self):
         self._saved = (MOD.HfApi, MOD.LeRobotDatasetWrapper)
-        MOD.LeRobotDatasetWrapper = lambda repo, root: _OpenedDataset()
+        MOD.LeRobotDatasetWrapper = wrapper_stub(lambda repo, root: _OpenedDataset())
         MOD._resume_compatibility_check, self._saved_check = (
             lambda *a, **k: None, MOD._resume_compatibility_check)
 

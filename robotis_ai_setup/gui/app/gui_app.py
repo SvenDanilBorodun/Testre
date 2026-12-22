@@ -2927,7 +2927,8 @@ class EduBoticsApp:
         progress_bar.pack(pady=(0, 5))
 
         status_var = tk.StringVar(value="")
-        status_label = ttk.Label(frame, textvariable=status_var, font=(theme_mod.FONT_FAMILY, 8))
+        status_label = ttk.Label(frame, textvariable=status_var, font=(theme_mod.FONT_FAMILY, 8),
+                                 wraplength=440, justify=tk.CENTER)
         status_label.pack(pady=(0, 10))
 
         btn_frame = ttk.Frame(frame)
@@ -2939,7 +2940,45 @@ class EduBoticsApp:
         btn_skip = ttk.Button(btn_frame, text="Ohne Update fortfahren", state=tk.DISABLED)
         btn_skip.pack(side=tk.LEFT, padx=5)
 
-        def _do_download():
+        # The verified installer of this dialog's last download. It is still here
+        # on a retry only when Windows refused to start it.
+        installer = None
+
+        def _attempt_failed(reason):
+            """Leave the dialog usable after a failed download or launch."""
+            self._update_fail_count += 1
+            self.root.after(0, lambda r=reason: status_var.set(r))
+            self.root.after(0, lambda: btn_update.config(
+                state=tk.NORMAL, text="Erneut versuchen"
+            ))
+            # Enable "skip" after the FIRST failed attempt (was 3) so a
+            # student on a flaky link, behind a blocked asset URL or without
+            # an administrator at hand is never hard-locked behind the
+            # non-closable modal. The asset HEAD pre-check in update_checker
+            # already prevents a 404 asset from ever opening this modal; this
+            # covers a mid-download failure and a refused launch.
+            if self._update_fail_count >= 1:
+                self.root.after(0, lambda: btn_skip.config(state=tk.NORMAL))
+
+        def _launch():
+            # „Ohne Update fortfahren" works during a retry: the student is
+            # then past this dialog, and the installer would close the window.
+            if not dialog.winfo_exists():
+                return
+            reason = self._launch_installer_and_exit(installer)
+            if reason:
+                _attempt_failed(reason)
+
+        def _do_update():
+            nonlocal installer
+            # About 245 MB: an installer Windows refused to start (no
+            # administrator approved it) is started again, not downloaded again.
+            if installer and update_checker.installer_is_intact(
+                    installer, update_info.get("sha256")):
+                self.root.after(0, lambda: status_var.set("Installer wird gestartet..."))
+                self.root.after(500, _launch)
+                return
+
             def _progress(downloaded, total):
                 if total > 0:
                     pct = (downloaded / total) * 100
@@ -2956,39 +2995,28 @@ class EduBoticsApp:
             # Internetverbindung prüfen" for every one of them, including the
             # two cases where the connection is fine and the release is broken.
             reasons = []
-            path = update_checker.download_installer(
+            self.root.after(0, lambda: status_var.set("Download läuft..."))
+            self.root.after(0, lambda: progress_var.set(0))
+            installer = update_checker.download_installer(
                 update_info["download_url"],
                 progress_callback=_progress,
                 expected_sha256=update_info.get("sha256"),
                 reason_callback=reasons.append,
             )
 
-            if path:
+            if installer:
                 self.root.after(0, lambda: status_var.set("Download abgeschlossen. Installer wird gestartet..."))
-                self.root.after(500, lambda: self._launch_installer_and_exit(path))
+                self.root.after(500, _launch)
             else:
-                self._update_fail_count += 1
                 reason = reasons[0] if reasons else (
                     "Download fehlgeschlagen. Bitte Internetverbindung prüfen.")
                 self._log(f"[FEHLER] Update-Download fehlgeschlagen: {reason}")
                 self.root.after(0, lambda: progress_var.set(0))
-                self.root.after(0, lambda r=reason: status_var.set(r))
-                self.root.after(0, lambda: btn_update.config(
-                    state=tk.NORMAL, text="Erneut versuchen"
-                ))
-                # Enable "skip" after the FIRST failed download (was 3) so a
-                # student on a flaky link / behind a blocked asset URL is never
-                # hard-locked behind the non-closable modal. The asset HEAD
-                # pre-check in update_checker already prevents a 404 asset from
-                # ever opening this modal; this covers a mid-download failure.
-                if self._update_fail_count >= 1:
-                    self.root.after(0, lambda: btn_skip.config(state=tk.NORMAL))
+                _attempt_failed(reason)
 
         def _on_update_click():
             btn_update.config(state=tk.DISABLED)
-            status_var.set("Download läuft...")
-            progress_var.set(0)
-            threading.Thread(target=_do_download, daemon=True).start()
+            threading.Thread(target=_do_update, daemon=True).start()
 
         def _on_skip_click():
             dialog.destroy()
@@ -2999,8 +3027,11 @@ class EduBoticsApp:
         btn_update.config(command=_on_update_click)
         btn_skip.config(command=_on_skip_click)
 
-    def _launch_installer_and_exit(self, installer_path: str):
+    def _launch_installer_and_exit(self, installer_path: str) -> str:
         """Launch the downloaded installer and exit the GUI deterministically.
+
+        Returns only when Windows did not start the installer: the German
+        reason, for the non-closable dialog that must stay usable then.
 
         Tear down everything holding a handle on {app}\\gui\\EduBotics.exe or a
         live wsl.exe BEFORE exiting, then os._exit(0). The interactive installer
@@ -3016,7 +3047,13 @@ class EduBoticsApp:
             os.startfile(installer_path)
         except Exception as e:
             self._log(f"[FEHLER] Installer konnte nicht gestartet werden: {e}")
-            return
+            code = getattr(e, "winerror", None)
+            if code == 1223:  # ERROR_CANCELLED: the administrator prompt was declined
+                return ("Das Update wurde nicht gestartet: Die Windows-Abfrage wurde "
+                        "abgebrochen. Ein Administrator muss sie bestätigen.")
+            return ("Das Update konnte nicht gestartet werden"
+                    + (f" (Fehler {code})" if code else "")
+                    + ". Ein Administrator muss es erlauben.")
         # Release every handle on gui/ + the distro before the installer deletes
         # us. Each teardown is best-effort — a raise here must not stop the exit.
         for teardown in (

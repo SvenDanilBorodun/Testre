@@ -146,10 +146,12 @@ def windows_answers(hosts, windows) -> dict:
     """``{host: "<proxy>:<port>", or None for a direct call}``, as Windows' own programs would go."""
     answers, settings, unanswered = {}, windows.settings, None
     for host in hosts:
-        try:
-            found = windows.ask(f"https://{host}/", settings) if settings.detect or settings.script else None
-        except OSError as error:
-            found, unanswered = None, error
+        found = None
+        if (settings.detect or settings.script) and unanswered is None:      # seconds each time where nothing answers
+            try:
+                found = windows.ask(f"https://{host}/", settings)
+            except OSError as error:
+                unanswered = error
         if found is None:
             found = "" if bypassed(host, settings.bypass) else settings.proxy
         answers[host] = first_proxy(found)

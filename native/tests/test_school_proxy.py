@@ -281,6 +281,7 @@ def test_a_script_that_cannot_be_asked_is_logged(clean, lines):
     _look_up(clean, windows)
     assert not [name for name in NAMES if name in os.environ]
     assert len(lines) == 1 and lines[0].startswith("[WARN] ") and "script" in lines[0]
+    assert len(windows.asked) == 1                 # seconds each time, and the next address would fare no better
 
 
 def test_a_windows_that_fails_is_logged_and_changes_nothing(clean, lines):

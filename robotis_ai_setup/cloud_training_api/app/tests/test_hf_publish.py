@@ -49,6 +49,8 @@ class FakeHub:
         self.repos, self.commits, self.files = [], [], {}
         self.fail_commit = 0
         self.tamper = None
+        self.deleted, self.fail_delete = [], []
+        self.during_commit = self.during_read_back = lambda: None
 
     def make(self):
         hub = self
@@ -57,7 +59,14 @@ class FakeHub:
             def create_repo(self, repo_id, repo_type=None, exist_ok=False):
                 hub.repos.append((repo_id, repo_type, exist_ok))
 
+            def delete_repo(self, repo_id, repo_type=None, missing_ok=False):
+                hub.deleted.append((repo_id, repo_type))
+                if hub.fail_delete:
+                    raise hub.fail_delete.pop(0)
+                hub.files = {k: v for k, v in hub.files.items() if k[0] != repo_id}
+
             def create_commit(self, repo_id, operations, commit_message, repo_type=None):
+                hub.during_commit()
                 if hub.fail_commit:
                     hub.fail_commit -= 1
                     raise RuntimeError("hub 503")
@@ -72,6 +81,7 @@ class FakeHub:
                 hub.commits.append((repo_id, paths, commit_message))
 
             def get_paths_info(self, repo_id, paths, expand=False, repo_type=None):
+                hub.during_read_back()
                 out = []
                 for p in paths:
                     data = hub.files.get((repo_id, p))
@@ -390,6 +400,207 @@ class FailedLog(PublishBase):
         for _ in range(5):
             P.schedule_failed_log(self.db.row(self.tid))
         self.assertEqual(P._LOG_TRIES[self.tid], 3)
+
+
+REPO = "EduBotics-Solutions/m-act-ds-abc"
+
+
+class TheStudentIsDeletedMeanwhile(PublishBase):
+    """The erasure (``routes/teacher.py``) deletes a student's organisation models and then the account, whose
+    cascade takes the training row. A run that commits after that delete wrote a model nobody deletes any more:
+    it deletes the repository itself."""
+
+    def setUp(self):
+        super().setUp()
+        self.student = self.row["user_id"] = "stu-1"
+        self.db.tables.update(users=[{"id": self.student}], datasets=[])
+        self.mfiles = checkpoint_files(self.row, 10000)
+        self.r2.put_checkpoint(self.tid, 1, 10000, self.mfiles)
+        self.db.add_checkpoint(self.tid, 1, 10000, state="ready", manifest=manifest_of(self.mfiles))
+        self.hub.during_commit = self.delete_account
+        from app.routes import teacher
+        self.teacher = teacher
+        for cm in (patch.object(teacher.time, "sleep", lambda s: self.on_sleep(s)),
+                   patch.object(P, "janitor_row", lambda t: None)):
+            cm.start()
+            self.addCleanup(cm.stop)
+        self.sleeps = []
+
+    def on_sleep(self, seconds):
+        self.sleeps.append(seconds)
+
+    def delete_account(self):
+        self.db.tables["users"].clear()
+        self.delete_training()
+
+    def delete_training(self):
+        for name, key in (("trainings", "id"), ("training_attempts", "training_id"),
+                          ("training_checkpoints", "training_id")):
+            self.db.tables[name][:] = [r for r in self.db.tables[name] if r[key] != self.tid]
+
+    def lose_the_lease(self):
+        self.delete_account()
+        self.leases[-1]._lost.set()
+
+    def run_both(self, check, before=lambda: None):
+        """``check(run)`` for the publish and the mirror, each on a fresh rig."""
+        for name, run in (("publish", lambda: P.publish_sync(self.tid, 1)),
+                          ("mirror", lambda: P.mirror_sync(self.tid, 1, 10000))):
+            with self.subTest(name):
+                self.doCleanups()
+                self.tearDown()
+                self.setUp()
+                before()
+                check(name, run)
+
+    def test_every_way_out_deletes_the_model_this_run_wrote(self):
+        leases = self.leases = []
+
+        class Recording(P._Lease):
+            def __init__(self, claim):
+                super().__init__(claim)
+                leases.append(self)
+        ways = {
+            "finished": lambda: None,
+            "lease lost": lambda: setattr(self.hub, "during_commit", self.lose_the_lease),
+            "transient error": lambda: setattr(self.hub, "fail_commit", 1),
+            "read-back mismatch": lambda: setattr(self.hub, "tamper", "config.json"),
+        }
+        outcomes = {("publish", "finished"): "gone", ("mirror", "finished"): "mirrored",
+                    ("mirror", "read-back mismatch"): "mirrored"}       # a mirror reads nothing back
+        for way, arrange in ways.items():
+            def check(name, run, way=way):
+                with patch.object(P, "_Lease", Recording):
+                    result = run()
+                self.assertEqual(result, outcomes.get((name, way), "lost" if way == "lease lost" else "retry"))
+                self.assertEqual(self.hub.deleted, [(REPO, "model")])
+                self.assertEqual(self.hub.files, {})
+            with self.subTest(way):
+                self.run_both(check, arrange)
+
+    def test_a_failed_trainings_log_goes_too(self):
+        self.db.row(self.tid).update(status="failed", terminated_at=self.clock.iso(), log_url=None)
+        asyncio.run(D.janitor_tick(self.clock.t))       # with the row the janitor reads
+        self.assertEqual((self.hub.commits[0][1], self.hub.deleted), (["training_log.txt"], [(REPO, "model")]))
+
+    def test_a_run_that_ends_while_the_account_is_being_erased_waits_for_the_erasure(self):
+        """The model's delete is over and the account still there: the row exists, but not for long."""
+        def check(_name, run):
+            release, done = threading.Event(), threading.Event()
+
+            def erasure(*_a):
+                release.wait(20)
+                self.delete_account()
+                return {}
+
+            def erase():
+                self.teacher.erase_student_account(self.student)
+                done.set()
+
+            def start():
+                threading.Thread(target=erase, daemon=True).start()
+                while self.student not in self.teacher._ERASING:
+                    pass
+
+            def wait(_seconds):
+                self.assertEqual(self.hub.deleted, [])
+                release.set()
+                self.assertTrue(done.wait(20))
+            self.hub.during_commit = start
+            with patch.object(self.teacher, "_erase_student_account", erasure), \
+                    patch.object(self, "on_sleep", wait):
+                self.assertIn(run(), ("succeeded", "mirrored"))
+                release.set()
+                self.assertTrue(done.wait(20))
+            self.assertEqual(self.hub.deleted, [(REPO, "model")])
+        self.run_both(check)
+
+    def test_an_erasure_that_is_refused_leaves_the_model(self):
+        self.hub.during_commit = lambda: self.teacher._ERASING.add(self.student)
+        self.addCleanup(self.teacher._ERASING.discard, self.student)
+        with patch.object(self, "on_sleep", lambda _s: self.teacher._ERASING.discard(self.student)):
+            self.assertEqual(P.publish_sync(self.tid, 1), "succeeded")
+        self.assertEqual(self.hub.deleted, [])
+
+    def test_what_the_erasure_keeps_this_check_keeps(self):
+        def another_training():
+            self.db.add_training(user_id="stu-2", model_name=REPO, dataset_name="u/ds")
+
+        def another_dataset():
+            self.db.tables["datasets"].append({"hf_repo_id": REPO})
+
+        def a_groups_training():
+            self.row["workgroup_id"] = "wg-1"
+
+        def a_row_deleted_by_hand():
+            self.hub.during_commit = self.delete_training
+
+        def another_namespace():
+            self.row["model_name"] = "somebody/m-act-ds-abc"
+            for step in (10000, 50000):     # the files name their model
+                files = checkpoint_files(self.row, step, final=step == 50000)
+                self.r2.put_checkpoint(self.tid, 1, step, files)
+                self.db.checkpoint(self.tid, 1, step)["manifest"] = manifest_of(files)
+        for arrange in (another_training, another_dataset, a_groups_training, a_row_deleted_by_hand, another_namespace):
+            def check(_name, run):
+                self.assertIn(run(), ("gone", "mirrored"))
+                self.assertEqual(len(self.hub.commits), 1)
+                self.assertEqual(self.hub.deleted, [])
+            with self.subTest(arrange.__name__):
+                self.run_both(check, arrange)
+
+    def test_a_read_that_fails_deletes_nothing(self):
+        for table in ("trainings", "users", "datasets"):
+            def check(_name, run, table=table):
+                def commit():
+                    self.delete_account()
+                    self.db.failures[f"select:{table}"] = 1
+                self.hub.during_commit = commit
+                with self.assertLogs("app.services.hf_publish", level="WARNING") as logs:
+                    self.assertIn(run(), ("gone", "mirrored"))
+                self.assertEqual(self.hub.deleted, [])
+                self.assertIn(f"training {self.tid}", logs.output[-1])
+            with self.subTest(table):
+                self.run_both(check)
+
+    def test_a_hub_that_is_down_is_asked_again_and_a_model_left_is_logged_without_its_name(self):
+        from app.tests.test_gdpr_erasure_honesty import _use_the_real_hub
+        for failures, level in ((2, "INFO"), (3, "ERROR")):
+            def check(_name, run, failures=failures, level=level):
+                _use_the_real_hub(self)
+                self.hub.fail_delete = [ConnectionError(f"no route to {REPO}") for _ in range(failures)]
+                with self.assertLogs("app.services.hf_publish", level="INFO") as logs:
+                    self.assertIn(run(), ("gone", "mirrored"))
+                self.assertEqual(self.sleeps, [2.0, 4.0])
+                self.assertEqual(self.hub.deleted, [(REPO, "model")] * 3)
+                last = logs.records[-1]
+                self.assertEqual((last.levelname, REPO in logs.output[-1]), (level, False))
+                self.assertIn(f"training {self.tid}", logs.output[-1])
+            with self.subTest(failures=failures):
+                self.run_both(check)
+
+    def test_an_ordinary_run_costs_one_read_and_nothing_in_the_check_changes_its_outcome(self):
+        def check(name, run):
+            def ran():
+                self.assertEqual(run(), "succeeded" if name == "publish" else "mirrored")
+                self.assertEqual((self.hub.deleted, self.sleeps), ([], []))
+                return [op[:2] for op in self.db.ops]
+            self.hub.during_commit = lambda: None
+            ops = ran()
+            self.assertEqual(ops[-1], ("select", "trainings"))
+            self.doCleanups()
+            self.tearDown()
+            self.setUp()
+            self.hub.during_commit = lambda: None
+            with patch.object(self.teacher, "erase_orphaned_model", side_effect=RuntimeError("kaputt"), create=True):
+                self.assertEqual(ran(), ops[:-1])
+        self.run_both(check)
+
+    def test_a_run_that_never_reached_the_hub_does_not_ask(self):
+        self.r2.objects.pop(r2_client.ckpt_key(self.tid, 1, 50000, "pretrained_model/config.json"))
+        with patch.object(self.teacher, "erase_orphaned_model", side_effect=AssertionError, create=True) as asked:
+            self.assertEqual(P.publish_sync(self.tid, 1), "refused")
+        asked.assert_not_called()
 
 
 class CappedPublish(PublishBase):

@@ -908,6 +908,25 @@ _KEEP_SHARED_MODEL_DE = (
 )
 
 
+def _models_named_elsewhere(supabase, org_models: list[str], student_id: str | None = None) -> set[str]:
+    """Those of ``org_models`` that a training of anybody but ``student_id`` or a ``datasets`` row names too: an
+    erasure never deletes them. A read that fails propagates."""
+    others = (
+        supabase.table("trainings")
+        .select("user_id, model_name")
+        .in_("model_name", org_models)
+        .execute()
+    ).data or []
+    named = (
+        supabase.table("datasets")
+        .select("hf_repo_id")
+        .in_("hf_repo_id", org_models)
+        .execute()
+    ).data or []
+    return ({o.get("model_name") for o in others if str(o.get("user_id")) != str(student_id)}
+            | {n.get("hf_repo_id") for n in named})
+
+
 def _enumerate_student_hf_artifacts(
     student_id: str,
 ) -> tuple[list[tuple[str, str, str | None]], bool]:
@@ -994,21 +1013,7 @@ def _enumerate_student_hf_artifacts(
     shared_models: set[str] = set()
     if org_models:
         try:
-            others = (
-                supabase.table("trainings")
-                .select("user_id, model_name")
-                .in_("model_name", org_models)
-                .execute()
-            ).data or []
-            shared_models |= {o.get("model_name") for o in others
-                              if str(o.get("user_id")) != str(student_id)}
-            named = (
-                supabase.table("datasets")
-                .select("hf_repo_id")
-                .in_("hf_repo_id", org_models)
-                .execute()
-            ).data or []
-            shared_models |= {n.get("hf_repo_id") for n in named}
+            shared_models = _models_named_elsewhere(supabase, org_models, student_id)
         except Exception as e:
             registry_readable = False
             logger.warning("Model cross-reference query failed during HF cleanup: %s", type(e).__name__)
@@ -1274,6 +1279,33 @@ _OWN_DELETE_RETRY_S = (2.0, 4.0)
 _ERASING: set[str] = set()
 _ERASING_LOCK = threading.Lock()
 ERASURE_RUNNING_DE = "Die Löschung dieses Kontos läuft bereits. Bitte das Ergebnis abwarten."
+# At least twice what an erasure may take on the Hub.
+_ORPHAN_WAIT_S = 2 * (_OWN_ERASURE_DEADLINE_S + _ORG_ERASURE_DEADLINE_S)
+
+
+def erase_orphaned_model(supabase, api, training: dict) -> str:
+    """BLOCKING, for ``services/hf_publish.py`` after every run that wrote to ``training``'s repository with ``api``:
+    a model must not outlive its deleted student.
+
+    The erasure deletes the organisation's models BEFORE the account, so a commit that lands after that delete would
+    stay for ever. While this student is being erased only the end of it tells, so that is waited for. Then the
+    repository goes when the training's row is gone AND its student's account is (the cascade; a row removed by hand
+    keeps its model), under the erasure's own rule: never a group's, never one that another training (a continuation
+    publishes into the same repository) or a dataset names.
+
+    Returns ``"present"`` (the row is there: the ordinary run, one read), ``"kept"``, ``"gone"`` or
+    ``_delete_org_repo``'s failure class. A read that fails propagates, and nothing is deleted."""
+    student_id, repo_id = str(training["user_id"]), training["model_name"]
+    end = time.monotonic() + _ORPHAN_WAIT_S
+    while student_id in _ERASING and time.monotonic() < end:
+        time.sleep(1.0)
+    for table, row_id in (("trainings", training["id"]), ("users", student_id)):
+        if supabase.table(table).select("id").eq("id", row_id).execute().data != []:
+            return "present" if table == "trainings" else "kept"
+    if (training["workgroup_id"] or not is_org_repo(repo_id)
+            or _models_named_elsewhere(supabase, [repo_id])):
+        return "kept"
+    return _delete_org_repo(api, repo_id, "model", time.monotonic() + _ORG_ERASURE_DEADLINE_S)[0]
 
 
 def _is_recorded_name(repo_id: str) -> bool:

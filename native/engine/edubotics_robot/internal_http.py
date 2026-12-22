@@ -110,6 +110,7 @@ class InternalServer:
     def start(self) -> int:
         """Bind, serve on the server's own thread, answer the port."""
         listener = net.listen_exclusive()
+        port = listener.getsockname()[1]        # now: once it is served, the listener can be gone at any moment
         self.loop = listening_loop.new_event_loop()
         started = threading.Event()
         failure: list = []
@@ -119,7 +120,7 @@ class InternalServer:
         if not started.wait(START_S) or failure:
             listener.close()
             raise RuntimeError(f"the internal HTTP server did not start: {failure or 'no answer'}")
-        return listener.getsockname()[1]
+        return port
 
     def _serve(self, listener, started: threading.Event, failure: list) -> None:
         asyncio.set_event_loop(self.loop)

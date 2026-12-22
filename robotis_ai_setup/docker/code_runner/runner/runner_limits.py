@@ -83,8 +83,14 @@ JAVA_HOME = '/opt/java/openjdk'
 JAVA_BIN = JAVA_HOME + '/bin/java'
 JAVAC_BIN = JAVA_HOME + '/bin/javac'
 
-# The only two names in a student process's environment.
+# The only two names in a student process's environment. CODE_RPC_SOCKET holds
+# the address of the data socket: a path here, on Windows the name of the run's
+# pipe (``rpc_pipe`` of the start frame).
 STUDENT_ENV_NAMES = ('CODE_RPC_SOCKET', 'CODE_RUN_TOKEN')
+# Windows adds the four a process in the sandbox's container needs: SYSTEMROOT
+# (every Windows program's), LOCALAPPDATA (CreateProcessW refuses to start the
+# process without it, error 203), and TEMP and TMP, the run directory.
+STUDENT_ENV_NAMES_WINDOWS = STUDENT_ENV_NAMES + ('SYSTEMROOT', 'TEMP', 'TMP', 'LOCALAPPDATA')
 
 # JVM bounds. ``-Xmx256m`` is the heap; the three reservation caps are what
 # make a bounded RLIMIT_AS possible at all — a stock JVM reserves 1 GiB of

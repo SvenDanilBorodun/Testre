@@ -108,9 +108,15 @@ with a German ``e``. A ``WorkflowError`` from a handler is relayed verbatim
 "internal"`` with :data:`INTERNAL_ERROR_DE` and the traceback logged
 server-side only. Nothing raises out of the worker or a reader.
 
+**On Windows** (spec C, C6-02) the same sessions run over named pipes
+(:mod:`code_transport`): :meth:`CodeRpcServer.over_pipes` listens on no
+shared socket, every run has a data pipe of its own from ``open_run`` to its
+close, and the broker is told its name in the ``start`` envelope.
+
 Nothing here reads the environment (no ``EDU…_`` knob: the server package is
-scanned for such names and each must be forwarded by a compose). The
-constants below are plain module constants.
+scanned for such names and each must be forwarded by a compose), but
+``over_pipes`` the container's SID the station hands down. The constants
+below are plain module constants.
 """
 
 from __future__ import annotations
@@ -131,7 +137,7 @@ import traceback
 from collections import OrderedDict
 from typing import Any, Callable
 
-from physical_ai_server.workflow import robot_api
+from physical_ai_server.workflow import code_errors_de, code_transport, robot_api
 from physical_ai_server.workflow.handlers import STATEMENT_HANDLERS, VALUE_EVALUATORS
 from physical_ai_server.workflow.handlers.motion import WorkflowError
 from physical_ai_server.workflow.interpreter import (
@@ -806,6 +812,10 @@ class RunSession:
         self.exit_info: dict | None = None
         self._lock = threading.Lock()
         self._conns: list[socket.socket] = []
+        # Windows: the run's own data pipe and the name the student process
+        # opens it by (listen); a unix-socket run shares the server's socket.
+        self.listener: code_transport.PipeListener | None = None
+        self.rpc_address: str | None = None
         self._queue: queue.Queue = queue.Queue()
         self._calls = _SleepingBucket(RPC_LIMITS.MAX_CALLS_PER_S, RPC_LIMITS.BURST)
         self._perception = _SleepingBucket(RPC_LIMITS.PERCEPTION_MAX_PER_S,
@@ -841,6 +851,17 @@ class RunSession:
         self._worker.start()
 
     # ── connections ──────────────────────────────────────────────────────
+    def listen(self, package_sid: str) -> None:
+        """Open the run's data pipe for the sandbox container ``package_sid``
+        and accept on it until the run closes; ``OSError`` when it cannot be
+        made. One instance more than the run may have connections, so a
+        reconnect finds one while the old connection still ends."""
+        self.listener, self.rpc_address = code_transport.listen_for_run(
+            package_sid, CODE_RPC_MAX_CONNECTIONS_PER_RUN + 1)
+        self.listener.settimeout(_ACCEPT_POLL_S)
+        threading.Thread(target=self._server._accept_loop, args=(self.listener, self.closed),
+                         daemon=True, name='code-rpc-accept').start()
+
     def attach(self, conn: socket.socket) -> bool:
         with self._lock:
             if self.closed.is_set() or len(self._conns) >= CODE_RPC_MAX_CONNECTIONS_PER_RUN:
@@ -921,6 +942,8 @@ class RunSession:
         self.over.set()
         self.closed.set()
         self._server._forget(self)
+        if self.listener is not None:
+            self.listener.close()
         with self._lock:
             conns, self._conns = list(self._conns), []
         for conn in conns:
@@ -1382,10 +1405,13 @@ class RunSession:
 class CodeRpcServer:
     """Binds ``rpc.sock``, accepts data connections, routes each to the run
     whose token it greets with. Constructed once per node lifetime; a run is
-    opened with :meth:`open_run` and closed with :meth:`close_run`."""
+    opened with :meth:`open_run` and closed with :meth:`close_run`. With a
+    ``package_sid`` (:meth:`over_pipes`) there is no shared socket: every run
+    listens on a pipe of its own."""
 
-    def __init__(self, socket_path: str, *,
-                 handlers: dict[str, Callable] | None = None) -> None:
+    def __init__(self, socket_path: str | None, *,
+                 handlers: dict[str, Callable] | None = None,
+                 package_sid: str | None = None) -> None:
         self.socket_path = socket_path
         self.handlers: dict[str, Callable] = handlers if handlers is not None else default_handlers()
         self._sessions: dict[str, RunSession] = {}
@@ -1393,6 +1419,10 @@ class CodeRpcServer:
         self._closed = threading.Event()
         # Connections accepted but not yet greeted (under _lock).
         self._pending = 0
+        self._package_sid = package_sid
+        if package_sid is not None:
+            self.control_path = code_transport.control_pipe_address()
+            return
         try:
             if stat.S_ISSOCK(os.lstat(socket_path).st_mode) or os.path.isfile(socket_path):
                 os.unlink(socket_path)
@@ -1403,14 +1433,31 @@ class CodeRpcServer:
         os.chmod(socket_path, _DATA_SOCKET_MODE)
         self._sock.listen(_LISTEN_BACKLOG)
         self._sock.settimeout(_ACCEPT_POLL_S)
-        self._accept_thread = threading.Thread(target=self._accept_loop, daemon=True,
+        self._accept_thread = threading.Thread(target=self._accept_loop,
+                                               args=(self._sock, self._closed), daemon=True,
                                                name='code-rpc-accept')
         self._accept_thread.start()
+
+    @classmethod
+    def over_pipes(cls) -> 'CodeRpcServer':
+        """The server on Windows, for the sandbox container whose package SID
+        the station named; ``OSError`` without it."""
+        package_sid = os.environ.get(code_transport.PACKAGE_SID_ENV)
+        if not package_sid:
+            raise OSError(f'{code_transport.PACKAGE_SID_ENV} is not set')
+        return cls(None, package_sid=package_sid)
 
     # ── runs ─────────────────────────────────────────────────────────────
     def open_run(self, ctx: Any,
                  on_block_change: Callable[[str, str, float], None] | None = None) -> RunSession:
         session = RunSession(self, ctx, on_block_change)
+        if self._package_sid is not None:
+            try:
+                session.listen(self._package_sid)
+            except OSError as exc:
+                _log.warning('code RPC: no data pipe for the run: %s', exc)
+                session.close()
+                raise WorkflowError(code_errors_de.sentence('runner_down')) from None
         with self._lock:
             self._sessions[session.token] = session
         return session
@@ -1437,6 +1484,8 @@ class CodeRpcServer:
             sessions = list(self._sessions.values())
         for session in sessions:
             session.close()
+        if self._package_sid is not None:
+            return
         try:
             self._sock.close()
         except OSError:
@@ -1448,14 +1497,14 @@ class CodeRpcServer:
         self._accept_thread.join(2 * _ACCEPT_POLL_S + 0.5)
 
     # ── connections ──────────────────────────────────────────────────────
-    def _accept_loop(self) -> None:
-        while not self._closed.is_set():
+    def _accept_loop(self, sock: socket.socket, closed: threading.Event) -> None:
+        while not closed.is_set():
             try:
-                conn, _addr = self._sock.accept()
+                conn, _addr = sock.accept()
             except socket.timeout:
                 continue
             except OSError:
-                if self._closed.is_set():
+                if closed.is_set():
                     return
                 time.sleep(_ACCEPT_POLL_S)
                 continue

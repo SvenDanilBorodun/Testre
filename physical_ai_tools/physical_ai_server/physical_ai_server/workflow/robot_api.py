@@ -867,6 +867,13 @@ def _comment_safe(text: str) -> str:
 
 # ── Python stub ───────────────────────────────────────────────────────────
 
+# Both stubs, on Windows (code_transport.PIPE_PREFIX): an address that begins
+# like this is the run's named pipe. A client that finds all its instances
+# taken tries this long; the server offers the next one within
+# code_rpc._ACCEPT_POLL_S (0.25 s) of a connection's end.
+_PIPE_PREFIX = '\\\\.\\pipe\\'
+_PIPE_WAIT_S = 2.0
+
 # The zeige() rendering budget, in characters of text spent across the whole
 # value (two SHOWN_VALUE_MAX_CHARS: the robot cuts at one, so the student sees
 # the cut the robot makes, not the stub's). Every string/key/scalar costs at
@@ -971,6 +978,9 @@ MAX_FRAME_BYTES = {MAX_FRAME_BYTES!r}
 
 _SOCKET_ENV = 'CODE_RPC_SOCKET'
 _TOKEN_ENV = 'CODE_RUN_TOKEN'
+# On Windows the address in CODE_RPC_SOCKET is the run's named pipe.
+_PIPE_PREFIX = {PIPE_PREFIX!r}
+_PIPE_WAIT_S = {PIPE_WAIT_S!r}
 
 # The public calls — the functions below. Right before each one the
 # launcher's live-values hook may report the program's variables (_Rpc.
@@ -1037,6 +1047,36 @@ class _Bucket:
             time.sleep(wait)
 
 
+class _Pipe:
+    """The run's named pipe, opened as a file, with the calls _Rpc makes on a
+    socket."""
+
+    def __init__(self, path):
+        give_up = time.monotonic() + _PIPE_WAIT_S
+        while True:
+            try:
+                self._file = open(path, 'r+b', buffering=0)
+                return
+            except (FileNotFoundError, PermissionError):
+                raise
+            except OSError:
+                # Every instance of the pipe is taken for a moment.
+                if time.monotonic() >= give_up:
+                    raise
+            time.sleep(0.01)
+
+    def sendall(self, data):
+        view = memoryview(data)
+        while len(view):
+            view = view[self._file.write(view):]
+
+    def recv_into(self, view, n):
+        return self._file.readinto(view[:n])
+
+    def close(self):
+        self._file.close()
+
+
 class _Rpc:
     """The one client: framing, token, the rate floor, the reply unwrapping.
 
@@ -1066,16 +1106,25 @@ class _Rpc:
         with self._lock:
             if self._sock is not None:
                 return
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             try:
-                sock.connect(path)
+                self._sock = self._open(path)
             except OSError:
-                sock.close()
                 raise RobotError(_NO_CONNECTION_DE) from None
-            self._sock = sock
             if project_root is not None:
                 self.project_root = project_root
             self.call('__hello', [token], 'call')
+
+    @staticmethod
+    def _open(path):
+        if path.startswith(_PIPE_PREFIX):
+            return _Pipe(path)
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.connect(path)
+        except OSError:
+            sock.close()
+            raise
+        return sock
 
     def _ensure_connected(self):
         if self._sock is not None:
@@ -1103,7 +1152,7 @@ class _Rpc:
             # would run that subclass's own methods here.
             return None, None
         if self.project_root and path.startswith(self.project_root):
-            path = os.path.relpath(path, self.project_root)
+            path = os.path.relpath(path, self.project_root).replace(os.sep, '/')
         else:
             path = os.path.basename(path)
         return path, int(frame.f_lineno)
@@ -1350,6 +1399,8 @@ def render_python_stub() -> str:
         PERCEPTION_MAX_PER_S=limits['PERCEPTION_MAX_PER_S'],
         PERCEPTION_BURST=limits['PERCEPTION_BURST'],
         MAX_FRAME_BYTES=limits['MAX_FRAME_BYTES'],
+        PIPE_PREFIX=_PIPE_PREFIX,
+        PIPE_WAIT_S=_PIPE_WAIT_S,
         SHOWN_VALUE_MAX_CHARS=SHOWN_VALUE_MAX_CHARS,
         SHOWN_BUDGET_CHARS=_SHOWN_BUDGET_CHARS,
         SHOWN_MAX_DEPTH=_SHOWN_MAX_DEPTH,
@@ -1660,10 +1711,13 @@ def render_java_greifobjekt() -> str:
 
 _JAVA_RPC_CLIENT = '''package edubotics;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
+import java.nio.channels.ByteChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -1686,6 +1740,9 @@ public final class RpcClient {{
 
     static final String SOCKET_ENV = "CODE_RPC_SOCKET";
     static final String TOKEN_ENV = "CODE_RUN_TOKEN";
+    // On Windows the address in CODE_RPC_SOCKET is the run's named pipe.
+    static final String PIPE_PREFIX = {PIPE_PREFIX};
+    static final double PIPE_WAIT_S = {PIPE_WAIT_S};
 
     static final String NO_CONNECTION_DE =
         "Keine Verbindung zum Roboter — das Programm muss über Roboter Studio gestartet werden.";
@@ -1741,7 +1798,7 @@ public final class RpcClient {{
     private static final Object LOCK = new Object();
     private static final Bucket CALLS = new Bucket(MAX_CALLS_PER_S, BURST);
     private static final Bucket PERCEPTION = new Bucket(PERCEPTION_MAX_PER_S, PERCEPTION_BURST);
-    private static SocketChannel channel;
+    private static ByteChannel channel;
     private static String socketPath;
     private static String token;
     private static long nextId;
@@ -1768,15 +1825,38 @@ public final class RpcClient {{
         if (socketPath == null || token == null) {{
             throw new RobotError(NO_CONNECTION_DE);
         }}
-        SocketChannel ch;
         try {{
-            ch = SocketChannel.open(StandardProtocolFamily.UNIX);
-            ch.connect(UnixDomainSocketAddress.of(socketPath));
+            channel = open(socketPath);
         }} catch (IOException | UnsupportedOperationException e) {{
             throw new RobotError(NO_CONNECTION_DE);
         }}
-        channel = ch;
         call("__hello", new Object[] {{token}}, "call");
+    }}
+
+    private static ByteChannel open(String address) throws IOException {{
+        if (!address.startsWith(PIPE_PREFIX)) {{
+            SocketChannel ch = SocketChannel.open(StandardProtocolFamily.UNIX);
+            ch.connect(UnixDomainSocketAddress.of(address));
+            return ch;
+        }}
+        long start = System.nanoTime();
+        while (true) {{
+            try {{
+                return new RandomAccessFile(address, "rw").getChannel();
+            }} catch (FileNotFoundException e) {{
+                // The one exception for every reason, a pipe whose instances
+                // are all taken for a moment among them.
+                if ((System.nanoTime() - start) / 1e9 >= PIPE_WAIT_S) {{
+                    throw e;
+                }}
+            }}
+            try {{
+                Thread.sleep(10);
+            }} catch (InterruptedException e) {{
+                Thread.currentThread().interrupt();
+                throw new IOException(e);
+            }}
+        }}
     }}
 
     private static void rateFloor(String kind) {{
@@ -1877,7 +1957,7 @@ public final class RpcClient {{
     }}
 
     static void close() {{
-        SocketChannel ch;
+        ByteChannel ch;
         synchronized (LOCK) {{
             ch = channel;
             channel = null;
@@ -2141,6 +2221,8 @@ def render_java_rpc_client() -> str:
         PERCEPTION_MAX_PER_S=_java_literal(limits['PERCEPTION_MAX_PER_S']),
         PERCEPTION_BURST=_java_literal(limits['PERCEPTION_BURST']),
         MAX_FRAME_BYTES=_java_literal(limits['MAX_FRAME_BYTES']),
+        PIPE_PREFIX=_java_literal(_PIPE_PREFIX),
+        PIPE_WAIT_S=_java_literal(_PIPE_WAIT_S),
         SHOWN_TEXT_MAX_CHARS=_java_literal(1000),
         SHOWN_BUDGET_CHARS=_java_literal(_SHOWN_BUDGET_CHARS),
         SHOWN_MAX_DEPTH=_java_literal(_SHOWN_MAX_DEPTH),

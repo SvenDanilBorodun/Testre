@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { useDispatch, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
+import usePersonDispatch from '../../hooks/usePersonDispatch';
 import { Btn, Card, Pill, Progress } from '../EbUI';
 import {
   createWorkgroup,
@@ -46,7 +47,7 @@ export default function WorkgroupsPanel({
   classroomStudents = [],
   onShowGroupProgress,
 }) {
-  const dispatch = useDispatch();
+  const dispatch = usePersonDispatch();
   const token = useSelector((s) => s.auth.session?.access_token);
   const poolAvailable = useSelector((s) => s.auth.poolAvailable);
   const selectedClassroom = useSelector((s) => s.teacher.selectedClassroom);

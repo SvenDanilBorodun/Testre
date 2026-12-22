@@ -1927,8 +1927,10 @@ class EduBoticsApp:
         # follower torqued up and running its boot quintic while the GUI showed
         # a destructive-rebuild consent dialog over a live arm, and a consent
         # would then run `wsl --unregister` against a live VM.
-        if self.running or self._stack_busy:
-            # Never at launch: a check repeated after a repair, over a session or a start or scan at work.
+        while self._stack_busy:
+            time.sleep(0.2)     # a check repeated after a repair waits for a stop, a scan or a start at work
+        if self.running:
+            # Never at launch: a repeated check over a session.
             self._log("Systemprüfung beendet — die Umgebung ist schon in Gebrauch.")
             self._set_status("Systemprüfung beendet — die Umgebung ist schon in Gebrauch.")
             self.root.after(0, lambda: self.progress.stop())
@@ -3271,6 +3273,8 @@ class EduBoticsApp:
         # confirmed (or never needed to confirm).
         if not self._confirm_arm_scan_closes_window(fall_warned, arm_up):
             return
+        if self._stack_busy:
+            return      # a repeated system check began behind the question
         self._scanning = True
         self._stack_busy = True
         self._update_start_button()
@@ -3520,7 +3524,10 @@ class EduBoticsApp:
                 self.root.after(
                     0, lambda: self.btn_scan_arm.config(state=tk.NORMAL))
 
-        threading.Thread(target=_do_scan_guarded, daemon=True).start()
+        try:
+            threading.Thread(target=_do_scan_guarded, daemon=True).start()
+        except RuntimeError:        # see `_stop_environment`
+            _do_scan_guarded()
 
     def _scan_arms_after_stack_probe(self, fall_warned):
         """Ask docker on a worker whether a project container runs, then scan with the answer.
@@ -4721,7 +4728,10 @@ class EduBoticsApp:
                     if self._stack_left_up:
                         self.root.after(0, lambda: self.btn_stop.config(state=tk.NORMAL))
 
-        threading.Thread(target=_do_start, daemon=True).start()
+        try:
+            threading.Thread(target=_do_start, daemon=True).start()
+        except RuntimeError:        # see `_stop_environment`
+            _do_start()
 
     # ── Native camera bridge ─────────────────────────────────────────
 
@@ -5451,7 +5461,10 @@ class EduBoticsApp:
                     self.root.after(0, lambda: self.btn_stop.config(state=tk.NORMAL))
                 self.root.after(0, lambda: self.progress.stop())
 
-        threading.Thread(target=_do_stop_guarded, daemon=True).start()
+        try:
+            threading.Thread(target=_do_stop_guarded, daemon=True).start()
+        except RuntimeError:        # no thread left: the window freezes, but the arm is let go
+            _do_stop_guarded()
 
     def _factory_reset(self):
         """Daten-Volumes löschen (Datensätze, Modelle, Kalibrierung).
@@ -5511,7 +5524,10 @@ class EduBoticsApp:
                 self.root.after(0, lambda: self.progress.stop())
                 self._update_start_button()
 
-        threading.Thread(target=_do_reset_guarded, daemon=True).start()
+        try:
+            threading.Thread(target=_do_reset_guarded, daemon=True).start()
+        except RuntimeError:        # see `_stop_environment`
+            _do_reset_guarded()
 
     def _on_close(self):
         """Fenster-Schließen abfangen — Container stoppen, wenn nötig.

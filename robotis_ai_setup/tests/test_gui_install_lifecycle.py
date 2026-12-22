@@ -1074,16 +1074,29 @@ class PrerequisiteLifecycleTeardownTest(unittest.TestCase):
 
     def test_a_repeated_check_leaves_a_session_or_a_start_at_work_alone(self):
         """After a repair (usbipd) the check runs again: it dropped the arm of a running session unasked."""
-        for in_use in ("running", "_stack_busy"):
-            with self.subTest(in_use):
+        for at_work in (False, True):           # a start that ends in a session while the check waits
+            with self.subTest(start_at_work=at_work):
                 method, owner, events = self._make(rootfs_mismatch=False)
-                setattr(owner, in_use, True)
-                status = []
+                owner.running, owner._stack_busy, status = True, at_work, []
+                method.__globals__["time"] = types.SimpleNamespace(
+                    sleep=lambda _s: setattr(owner, "_stack_busy", False))
                 owner._set_status = status.append
                 method(owner)
                 self.assertNotIn("teardown", events)
                 self.assertIn("schon in Gebrauch", status[-1])
-                self.assertTrue(getattr(owner, in_use))
+                self.assertTrue(owner.running)
+
+    def test_a_repeated_check_waits_for_a_stop_and_finishes_the_setup(self):
+        method, owner, events = self._make(rootfs_mismatch=False)
+        owner.running = owner._stack_busy = True        # „Stoppen" at work
+
+        def stopped(_s):
+            self.assertNotIn("teardown", events)
+            owner.running = owner._stack_busy = False
+        method.__globals__["time"] = types.SimpleNamespace(sleep=stopped)
+        method(owner)
+        self.assertEqual(events[0], "teardown")
+        self.assertTrue(owner._prerequisites_done)
 
     def test_a_teardown_that_failed_is_said_and_stoppen_goes_live(self):
         """The arm of the last session may still hold its torque: no „Umgebung gestoppt", and the

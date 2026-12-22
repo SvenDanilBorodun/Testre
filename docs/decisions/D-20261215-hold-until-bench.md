@@ -4,7 +4,7 @@ date: 2026-12-15
 status: accepted
 decided-by: owner
 title: No agent work until the bench results are in
-amended-by: D-20261215-review-fixes-released
+amended-by: D-20261215-review-fixes-released, D-20261222-native-parts-without-bench-start
 ---
 
 # No agent work until the bench results are in

@@ -574,7 +574,8 @@ class TheStopAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
             self.assertLess(order.index(first), containers, order)
         for source in ("camera_bridge", "phone_server"):
             self.assertGreater(order.index(source), containers, order)
-        self.assertEqual(order[-1], "keepalive", order)
+        # The next start needs the distro awake; only closing the window lets it sleep.
+        self.assertNotIn("keepalive", order)
 
     def _assert_stopped_nothing(self, rec):
         for name in ("containers", "webview", "camera_bridge", "phone_server", "rs_control",

@@ -576,13 +576,6 @@
    "reason": "The line says there is no such GUI mirror."
   },
   {
-   "file": ".claude/rules/windows-gui-installer.md",
-   "citation": "vmIdleTimeout",
-   "count": 1,
-   "kind": "external",
-   "reason": "WSL's setting."
-  },
-  {
    "file": "CLAUDE.md",
    "citation": "--no-verify",
    "count": 2,

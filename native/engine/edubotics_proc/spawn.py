@@ -96,7 +96,8 @@ def spawn_child(argv, *, inherit_handles=(), stdin_lines=(), env=None, kill_on_c
     if lines:                    # a child that ended before it read them: its exit code says why
         try:
             child.stdin.write(b"".join(lines))
-            child.stdin.flush()
+            if keep_stdin:
+                child.stdin.flush()
         except OSError:
             pass
         if keep_stdin:

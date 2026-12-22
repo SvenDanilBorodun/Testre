@@ -2,8 +2,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""t01, t02 and t05 against the real robot tier, held to the reference image's node (spec C, C4-06 acceptance 8,
-C5-05; Appendix 1 A7).
+"""t01, t02, t03 and t05 against the real robot tier, held to the reference image's node (spec C, C4-06 acceptance 8,
+C5-05, C5-06; Appendix 1 A7).
 
 The robot tier boots as the station starts it (``transcripts.RobotTier``); every property of each case equals the
 recorded reference's (``fixtures/``), but a difference ``INTENTIONAL_CASES`` names for a whole case or

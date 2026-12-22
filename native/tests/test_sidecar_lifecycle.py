@@ -476,7 +476,8 @@ def test_the_child_is_the_sidecar_on_loopback_in_the_tiers_environment_and_job()
     starts = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
               and ast.unparse(node.func) == "spawn.spawn_child"]
     assert len(starts) == 1
-    assert [(k.arg, ast.unparse(k.value)) for k in starts[0].keywords][1:] == [("low_priority", "True")]
+    assert [(k.arg, ast.unparse(k.value)) for k in starts[0].keywords][1:] == [("low_priority", "True"),
+                                                                                 ("keep_stdin", "True")]
     assert starts[0].keywords[0].arg == "stdin_lines"
 
 
@@ -978,6 +979,7 @@ from physical_ai_server.daten import link_tokens
 link_tokens.load_or_create_secret.__defaults__ = (secret_dir,)
 import huggingface_hub.constants as constants
 report = {"telemetry_off": constants.HF_HUB_DISABLE_TELEMETRY, "hf_home": constants.HF_HOME,
+          "no_implicit_token": constants.HF_HUB_DISABLE_IMPLICIT_TOKEN,
           "rclpy": importlib.util.find_spec("rclpy") is not None, "nice": os.nice(0) if hasattr(os, "nice") else None}
 print("@@sidecar@@ " + json.dumps(report), file=sys.stderr, flush=True)
 sys.exit(sidecar.child_main(sys.argv[1:]))
@@ -1200,10 +1202,10 @@ def test_the_tiers_shutdown_leaves_no_sidecar_process(respawned):
 @pytest.mark.stack
 def test_the_sidecar_inherits_the_hf_variables(respawned):
     """Acceptance (6): the sidecar runs in the environment the station handed the tier, so huggingface_hub reads
-    ``HF_HUB_DISABLE_TELEMETRY`` and ``HF_HOME`` from it (it reads them once, at its import); no ROS name is
+    its three variables from it (it reads them once, at its import); no ROS name is
     importable there."""
     report = respawned["report"]
-    assert report["telemetry_off"] is True
+    assert report["telemetry_off"] is True and report["no_implicit_token"] is True
     assert report["hf_home"] == respawned["hf_home"]
     assert report["rclpy"] is False
     assert report["nice"] == (None if sys.platform == "win32" else min(19, os.nice(0) + 10))   # behind nice -n 10

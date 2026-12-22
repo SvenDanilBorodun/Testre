@@ -59,6 +59,18 @@ crashed; its log names the line) is fixed in the spike and re-run, and a missing
 | `S7.writer_smoke` | LeRobot writes, finalizes, loads and decodes two cameras | blocker for spec C's recorder (owner informed) | pass (`S7-github-20261211-4`) | — |
 | `S7.spike_completed` | the spike ran to its end | read the spike's log; a crash in the spike is fixed in the spike and re-run | pass (`S7-github-20261211-4`) | — |
 
+Gate B-S7-061 (spec C, C5-00: the native recorder on LeRobot 0.6.1) runs in S7 after the checks
+above, on its own venv from `spike-lock-061-cp313-win.txt`. Appendix proofs §3.3 names no fix for
+these rows; each row names one or the decider. C5-00 is built only if all of them pass on GitHub.
+
+| Check | Pass | Fix if it fails | GitHub | School PC |
+|---|---|---|---|---|
+| `S7.lock061_install` | the 0.6.1 lock installs with `--require-hashes --only-binary :all: --no-deps` | a missing wheel → another version inside LeRobot 0.6.1's ranges, re-compiled with `stack/compile_lock.sh write`; none → C5-00 is not built (the recorder stays on 0.5.1) | pending: no run yet | pending: no run yet |
+| `S7.closure061_imports` | every module and name the recorder and Daten import under LeRobot 0.6.1; no excluded package, torchcodec included | a missing package → name it in `spike-requirements-061-cp313-win.in` (C5-00's engine input must name it too); a package that cannot import on Windows → blocker for C5-00 (owner informed) | pending: no run yet | pending: no run yet |
+| `S7.requirements061` | every requirement of the 0.6.1 venv, LeRobot's `dataset` extra included, met but the engine lock's exclusions | name what is unmet; a new exclusion only with its reason in `requirements-engine.in` (C5-00) | pending: no run yet | pending: no run yet |
+| `S7.recorder061` | LeRobot 0.6.1 records two cameras, discards a take, checkpoints by `finalize` + `resume`, loads and decodes; no dropped frame, no temp file left | blocker for C5-00 (owner informed): the recorder stays on 0.5.1 until the cause is fixed | pending: no run yet | pending: no run yet |
+| `S7.profile061` | every MP4 written by x264 with h264 yuv420p g 2 CRF 21 `tune=psnr` `preset=veryfast`, read from its options SEI and `info.json` | blocker for C5-00: another encoder resolved for `h264`, or a setting LeRobot did not pass through; decided before C5-00 | pending: no run yet | pending: no run yet |
+
 ### S8 — installed size
 
 | Check | Pass | Fix if it fails (§3.3) | GitHub |

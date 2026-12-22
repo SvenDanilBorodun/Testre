@@ -1,0 +1,41 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+#
+# Spike S7's second input (gate B-S7-061, spec C C5-00): does LeRobot 0.6.1 install and record on
+# Windows with CPython 3.13? It is the product's engine set as C5-00 would lock it: every pin of
+# native/packaging/requirements-engine.in, with LeRobot moved and what 0.5.1 brought in by itself
+# named. SPIKE-ONLY, like spike-requirements-cp313-win.in, and it stands BESIDE that file: S8, S9,
+# S10 and S16 run on the 0.5.1 stack (S10 runs today's daten_smoke.py, which does not import on
+# 0.6.1), and the 0.5.1 records are what decided C4-01.
+#
+# compile_lock.sh leaves out the engine's own `#! exclude` list (read from requirements-engine.in;
+# torchcodec is on it, Rule §5). The first lock was written over a copy of
+# native/packaging/requirements-engine.win.lock, so uv kept the product's version of every package
+# both need; deleting the lock re-resolves it from scratch.
+
+# `[dataset]` is not optional: 0.6.1 moved datasets, pandas, pyarrow, av and jsonlines out of its
+# core, and without them `import lerobot.datasets.lerobot_dataset` raises. The extra, not three
+# names by hand, so the resolver holds LeRobot's own ranges (`pandas<3`).
+lerobot[dataset]==0.6.1
+# LeRobot 0.5.1 required each of these (itself or through accelerate and imageio); 0.6.1's core
+# does not, and our code imports them:
+# sanity_check_dataset_robot_compatibility, the recorder's resume check.
+deepdiff==8.6.2
+# The recorder's CPU and RAM checkers (device_manager/, imported by data_manager.py).
+psutil==7.2.2
+# The arm link's serial port (native/armlink).
+pyserial==3.5
+
+# requirements-engine.in's pins, unchanged.
+torch==2.7.0
+torchvision==0.22.0
+numpy==2.2.6
+opencv-python-headless==4.13.0.92
+av==15.1.0
+pyarrow==25.0.0
+huggingface_hub==1.23.0
+aiohttp==3.14.1
+cryptography==49.0.0
+pupil-apriltags==1.0.4.post11

@@ -17,6 +17,7 @@ refuses a drift and documents how to regenerate.
 
 from __future__ import annotations
 
+import errno
 import itertools
 import json
 import os
@@ -38,6 +39,9 @@ MAX_FRAME_BYTES = 65536
 
 _SOCKET_ENV = 'CODE_RPC_SOCKET'
 _TOKEN_ENV = 'CODE_RUN_TOKEN'
+# On Windows the address in CODE_RPC_SOCKET is the run's named pipe.
+_PIPE_PREFIX = '\\\\.\\pipe\\'
+_PIPE_WAIT_S = 2.0
 
 # The public calls — the functions below. Right before each one the
 # launcher's live-values hook may report the program's variables (_Rpc.
@@ -109,6 +113,37 @@ class _Bucket:
             time.sleep(wait)
 
 
+class _Pipe:
+    """The run's named pipe, opened as a file, with the calls _Rpc makes on a
+    socket."""
+
+    def __init__(self, path):
+        give_up = time.monotonic() + _PIPE_WAIT_S
+        while True:
+            try:
+                self._file = open(path, 'r+b', buffering=0)
+                return
+            except OSError as exc:
+                if exc.errno == errno.EMFILE:
+                    raise
+                # Else every instance of the pipe is taken for a moment, or all
+                # of them just ended and the next is being made.
+                if isinstance(exc, PermissionError) or time.monotonic() >= give_up:
+                    raise RobotError(_NO_CONNECTION_DE) from None
+            time.sleep(0.01)
+
+    def sendall(self, data):
+        view = memoryview(data)
+        while len(view):
+            view = view[self._file.write(view):]
+
+    def recv_into(self, view, n):
+        return self._file.readinto(view[:n])
+
+    def close(self):
+        self._file.close()
+
+
 class _Rpc:
     """The one client: framing, token, the rate floor, the reply unwrapping.
 
@@ -138,16 +173,22 @@ class _Rpc:
         with self._lock:
             if self._sock is not None:
                 return
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            try:
-                sock.connect(path)
-            except OSError:
-                sock.close()
-                raise RobotError(_NO_CONNECTION_DE) from None
-            self._sock = sock
+            self._sock = self._open(path)
             if project_root is not None:
                 self.project_root = project_root
             self.call('__hello', [token], 'call')
+
+    @staticmethod
+    def _open(path):
+        if path.startswith(_PIPE_PREFIX):
+            return _Pipe(path)
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.connect(path)
+        except OSError:
+            sock.close()
+            raise RobotError(_NO_CONNECTION_DE) from None
+        return sock
 
     def _ensure_connected(self):
         if self._sock is not None:
@@ -175,7 +216,7 @@ class _Rpc:
             # would run that subclass's own methods here.
             return None, None
         if self.project_root and path.startswith(self.project_root):
-            path = os.path.relpath(path, self.project_root)
+            path = os.path.relpath(path, self.project_root).replace(os.sep, '/')
         else:
             path = os.path.basename(path)
         return path, int(frame.f_lineno)

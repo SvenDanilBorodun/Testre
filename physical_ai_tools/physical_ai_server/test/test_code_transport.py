@@ -655,8 +655,8 @@ def test_a_wait_that_ended_with_its_thread_is_no_client(kernel):
 
 @only_the_model
 def test_a_control_pipe_of_another_account_is_never_spoken_to(kernel):
-    """The control pipe's name can be guessed, so another account of the PC could hold it first and be
-    handed the student's program: the client reads who owns the pipe before it says a word."""
+    """Whoever holds the control pipe is handed the student's program: the client reads who owns the
+    pipe before it says a word."""
     name = _name()
     listener = code_transport.PipeListener(
         name, f'O:{STRANGER}D:P(A;;GA;;;{STRANGER})(A;;GA;;;{code_transport.current_user_sid()})', 2)

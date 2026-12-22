@@ -190,7 +190,7 @@ class TheProgramOpensOnlyItsOwnPage(unittest.TestCase):
             "_redact_secret_env_line": lambda line: line,
         }
         owner = types.SimpleNamespace(
-            running=False, _stack_left_up=False, _prerequisites_done=True, _tower_probe_running=False, btn_factory_reset=button("reset"),
+            running=False, _stack_left_up=False, _rs_cloud_only=False, _prerequisites_done=True, _tower_probe_running=False, btn_factory_reset=button("reset"),
             _stop_camera_health_poll=lambda: None, _stop_camera_bridge=lambda: None, _stop_phone_server=lambda: None,
             cloud_only=flag, phone_camera_enabled=types.SimpleNamespace(get=lambda: False),
             tower_camera_enabled=types.SimpleNamespace(get=lambda: False), gpu_available=False,

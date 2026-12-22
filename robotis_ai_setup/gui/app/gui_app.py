@@ -1944,9 +1944,11 @@ class EduBoticsApp:
         except Exception:
             pass
         try:
-            if docker_manager.ensure_environment_stopped(log=self._log):
+            stopped = docker_manager.ensure_environment_stopped(log=self._log)
+            if self._stack_left_up:         # from an earlier check; nothing is up any more
                 self._stack_left_up = False
                 self.root.after(0, lambda: self.btn_stop.config(state=tk.DISABLED))
+            if stopped:
                 self._log("[INFO] Umgebung gestoppt — sie startet erst, wenn du auf "
                       "„Umgebung starten“ klickst.")
         except docker_manager.StackStillUpError:
@@ -2064,7 +2066,7 @@ class EduBoticsApp:
         self._prerequisites_done = True
         self._update_start_button()
         # The checks have scrolled the line about a stop that failed away; the status keeps it in view.
-        self._set_status("Die vorherige Umgebung läuft noch — bitte „Stoppen“ klicken."
+        self._set_status("Die vorherige Umgebung läuft vielleicht noch — bitte „Stoppen“ klicken."
                          if self._stack_left_up else "Bereit — Hardware scannen, um zu beginnen")
         self.root.after(0, lambda: self.progress.stop())
         self._log("Systemprüfung abgeschlossen. Arme und Kamera anschließen, dann auf Scannen klicken.")
@@ -3317,6 +3319,7 @@ class EduBoticsApp:
                 return
             if stopped:
                 self._log("Laufende Umgebung wurde für den Scan gestoppt.")
+            if stopped or self.running or self._stack_left_up:      # nothing is up any more
                 self._stop_camera_bridge()
                 self._stop_rs_control_server()
                 self.running = False
@@ -4508,7 +4511,7 @@ class EduBoticsApp:
 
         # Only now: a refused start leaves what an earlier one left up running.
         self._rs_robot_type = robot_type
-        self._rs_cloud_only = is_cloud_only
+        ran_cloud_only, self._rs_cloud_only = self._rs_cloud_only, is_cloud_only
         # The scene camera's profile is fixed here too, like the robot type: the
         # .env below and the camera bridge take it. A robot type without a scene
         # camera has no tower camera, whatever the (hidden) box says.
@@ -4548,9 +4551,9 @@ class EduBoticsApp:
                     if docker_manager.stop_containers(gpu=self.gpu_available):
                         self._stack_left_up = False
                     elif self._stack_left_up or docker_manager.any_container_running():
-                        self._rs_cloud_only = False
-                        self._log("[FEHLER] Die vorherige Umgebung läuft noch und konnte nicht gestoppt "
-                                  "werden. Bitte zuerst „Stoppen“ klicken.")
+                        self._rs_cloud_only = ran_cloud_only
+                        self._log("[FEHLER] Die vorherige Umgebung konnte nicht gestoppt werden. "
+                                  "Bitte zuerst „Stoppen“ klicken.")
                         self._set_status("Start fehlgeschlagen")
                         return
                 else:

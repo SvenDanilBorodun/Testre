@@ -1091,15 +1091,18 @@ class PrerequisiteLifecycleTeardownTest(unittest.TestCase):
         owner._stack_stays_up = types.MethodType(_load_method("_stack_stays_up", method.__globals__), owner)
         method(owner)
         self.assertEqual((owner._stack_left_up, button["stop"], status[-1]),
-                         (True, "normal", "Die vorherige Umgebung läuft noch — bitte „Stoppen“ klicken."))
+                         (True, "normal", "Die vorherige Umgebung läuft vielleicht noch — bitte „Stoppen“ klicken."))
         self.assertTrue(any(tower_stop_dialog.ARM_STILL_ON_DE in line for line in log), log)
         self.assertFalse([line for line in log if "Umgebung gestoppt" in line])
         self.assertTrue(owner._prerequisites_done)      # the checks go on
 
-        method.__globals__["docker_manager"].ensure_environment_stopped = lambda log=None: True
-        method(owner)                                   # a later check stops it after all
-        self.assertEqual((owner._stack_left_up, button["stop"], status[-1]),
-                         (False, "disabled", "Bereit — Hardware scannen, um zu beginnen"))
+        for stopped in (True, False):       # a later check stops it after all, or finds nothing any more
+            with self.subTest(stopped=stopped):
+                owner._stack_left_up, button["stop"] = True, "normal"
+                method.__globals__["docker_manager"].ensure_environment_stopped = lambda log=None, s=stopped: s
+                method(owner)
+                self.assertEqual((owner._stack_left_up, button["stop"], status[-1]),
+                                 (False, "disabled", "Bereit — Hardware scannen, um zu beginnen"))
 
     def test_teardown_follows_the_docker_ready_gate(self):
         # It has to run at the EARLIEST point dockerd is known reachable —
@@ -1397,7 +1400,7 @@ class ScanRefusalAndSetupContextTest(unittest.TestCase):
         }
         scan = _load_method("_scan_arms", ns)
         for name, value in dict(
-                _scanning=False, _scan_confirm_open=False,
+                _scanning=False, _scan_confirm_open=False, _stack_left_up=False,
                 _confirm_arm_scan_closes_window=lambda *_a: True,
                 btn_scan_leader=types.SimpleNamespace(config=lambda **kw: rec.buttons.append(kw)),
                 btn_scan_arm=types.SimpleNamespace(config=lambda **kw: rec.buttons.append(kw)),

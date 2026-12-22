@@ -169,6 +169,7 @@ class ScanArmsTypeAwareTest(unittest.TestCase):
             # coverage (asks only with a live window, a decline does nothing)
             # lives in test_shutdown_teardown.py.
             _scan_confirm_open=False,
+            _stack_left_up=False,
             _scan_blocked_reason=lambda: None,
             _confirm_arm_scan_closes_window=lambda *_a: True,
             btn_scan_leader=types.SimpleNamespace(config=lambda **kw: None),

@@ -179,7 +179,9 @@ class Perception:
             # them, which turns and shifts the grasp
             # (test_perception_corner_accuracy.py). Past about 10 px per cell
             # the lens bends an edge visibly and the straight fit is the worse
-            # one: measure again before the camera or its height changes.
+            # one: measure again before the camera or its height changes. Only
+            # a Kamera-Tafel printed larger than A4 gets there (A3: 13.8), and
+            # it still measures the lens better than an A4 sheet.
             corners_f = np.asarray(r.corners, dtype=np.float64) + DETECTOR_TO_OPENCV_PX
             # Sub-pixel float centre — NOT int(). See Detection.centroid_px for the
             # measurement: the int cast truncated (never rounded), biasing every

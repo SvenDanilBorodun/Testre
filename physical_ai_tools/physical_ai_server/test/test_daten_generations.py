@@ -15,6 +15,7 @@ the generation that became the dataset.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -809,7 +810,26 @@ def test_a_restored_older_copy_never_takes_the_newer_episodes_off_the_hub(servic
     assert P.live_dir(ds).name == G2
 
 
-@pytest.mark.skipif(os.name == 'nt' or not hasattr(os, 'geteuid') or os.geteuid() == 0, reason='chmod keeps nobody out')
+@contextlib.contextmanager
+def _nobody_may_list(folder):
+    """Its files open by their paths, its names stay unknown: Windows' own right to list a folder, denied to everyone
+    (the SID, whatever the language), and what POSIX has for it."""
+    if os.name != 'nt':
+        folder.chmod(0o100)
+        try:
+            yield
+        finally:
+            folder.chmod(0o755)
+        return
+    everyone = '*S-1-1-0'
+    subprocess.run(['icacls', str(folder), '/deny', f'{everyone}:(RD)', '/Q'], check=True, capture_output=True, timeout=60)
+    try:
+        yield
+    finally:
+        subprocess.run(['icacls', str(folder), '/remove:d', everyone, '/Q'], check=True, capture_output=True, timeout=60)
+
+
+@pytest.mark.skipif(hasattr(os, 'geteuid') and os.geteuid() == 0, reason='root may list every folder')
 @pytest.mark.parametrize('synced', [True, False])
 def test_an_upload_of_a_folder_nobody_may_list_takes_nothing(service, hub, synced):  # noqa: F811
     pytest.importorskip('lerobot')
@@ -819,12 +839,12 @@ def test_an_upload_of_a_folder_nobody_may_list_takes_nothing(service, hub, synce
     head = hub.FS.put_tree(repo, live, private=False, title='seed')
     S.write_record(ds, {'v': 1, 'repo_id': repo, **({'hub_sha': head, 'files': S.files_manifest(live)} if synced else {})})
     camera = next((live / 'videos').iterdir())
-    camera.chmod(0)
-    try:
+    with _nobody_may_list(camera):
+        with pytest.raises(PermissionError):
+            os.listdir(camera)
         said, gone = _uploaded(hub, ds)
-    finally:
-        camera.chmod(0o755)
     assert (said, gone) == ('PermissionError', [])
+    assert len(os.listdir(camera)) > 0
 
 
 UPLOAD_WITH_A_HELD_RECORD = '''

@@ -567,8 +567,9 @@ class OneAtATimeWorksOnTheContainers(unittest.TestCase):
         return (window.docker.up, owner.running, owner._stack_left_up, owner._stack_busy, window.scans, window.checkbox,
                 window.tower_box, {k: v for k, v in window.buttons.items() if k != "open"})
 
-    def _run(self, work, moment, meanwhile, session):
+    def _run(self, work, moment, meanwhile, session, profile="v1_studio"):
         window = _Window()
+        window.profile = window.owner._rs_robot_type = profile
         if session:
             window.start()
         place, name = ((window.ns["device_manager"], "scan_and_identify_arms") if moment == "identify" else
@@ -590,14 +591,46 @@ class OneAtATimeWorksOnTheContainers(unittest.TestCase):
         for work, moments in self.AT_WORK.items():
             for moment in moments:
                 for session in ((True,) if work == "Stoppen" else (True, False) if work == "Arme scannen" else (False,)):
-                    with self.subTest(work, moment=moment, over_a_session=session):
-                        alone, _ = self._run(work, moment, (), session)
-                        window, met = self._run(work, moment, tuple(self.BUTTON), session)
-                        self.assertEqual(met, [(action, True) for action in self.BUTTON])
-                        self.assertEqual(self._seen(window), self._seen(alone))
-                        up = work == "start"
-                        self.assertEqual((window.docker.up, window.owner.running, window.buttons["stop"]),
-                                         (ROBOT, True, "normal") if up else (set(), False, "disabled"))
+                    for profile in ("v1_studio", "omx_full"):       # with the tower question, and without
+                        with self.subTest(work, moment=moment, over_a_session=session, profile=profile):
+                            alone, _ = self._run(work, moment, (), session, profile)
+                            window, met = self._run(work, moment, tuple(self.BUTTON), session, profile)
+                            self.assertEqual(met, [(action, True) for action in self.BUTTON])
+                            self.assertEqual(self._seen(window), self._seen(alone))
+                            up = work == "start"
+                            self.assertEqual((window.docker.up, window.owner.running, window.buttons["stop"]),
+                                             (ROBOT, True, "normal") if up else (set(), False, "disabled"))
+
+    def test_without_a_thread_the_work_is_done_all_the_same(self):
+        """Windows can refuse a new thread: a lock nobody clears would have killed „Stoppen" over an arm."""
+        def refused(target=None, daemon=None):
+            def start():
+                raise RuntimeError("can't start new thread")
+            return types.SimpleNamespace(start=start)
+        for work, handler, up in (("start", "_start_environment", ROBOT), ("Stoppen", "_stop_environment", set()),
+                                  ("Arme scannen", "_scan_arms", set()), ("reset", "_factory_reset", set())):
+            with self.subTest(work):
+                window = _Window()
+                if work in WAYS_OUT:
+                    window.start()
+                with mock.patch.object(tower_stop_dialog, "ask", lambda *a, **k: True), \
+                        mock.patch.dict(self._threads(window), Thread=refused):
+                    getattr(window.owner, handler)()
+                self.assertEqual((window.docker.up, window.owner._stack_busy, window.buttons["stop"]),
+                                 (up, False, "normal" if up else "disabled"))
+
+    def _threads(self, window):
+        return vars(window.ns["threading"])
+
+    def test_a_scan_whose_question_outlasted_the_lock_does_not_begin(self):
+        window = _Window().start()
+
+        def answered(*_a, **_k):
+            window.owner._stack_busy = True     # a repeated system check cleans up
+            return True
+        with mock.patch.object(tower_stop_dialog, "ask", answered):
+            window.owner._scan_arms()
+        self.assertEqual((window.docker.up, window.scans, window.buttons["scan"]), (ROBOT, 0, "normal"))
 
     def test_a_click_before_its_button_was_grey_does_nothing(self):
         """Tk greys a button after the clicks that wait already; the closing window asks what falls meanwhile."""

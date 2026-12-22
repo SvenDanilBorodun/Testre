@@ -51,7 +51,7 @@ import { hubLink, keepBothTip, trainingBlock } from '../../features/editDataset/
 const EMPTY = Object.freeze([]);
 
 /** The card kinds the player cannot show its dataset in (T2-2). */
-export const PLAYER_BLOCKED_KINDS = Object.freeze(['live', 'crashed', 'broken']);
+export const PLAYER_BLOCKED_KINDS = Object.freeze(['live', 'crashed', 'broken', 'unreadable']);
 const isBlocked = (kind) => PLAYER_BLOCKED_KINDS.includes(kind);
 const REFRESHING = Object.freeze({ kind: 'refreshing' });
 
@@ -68,12 +68,14 @@ export function nextPlayerShown(shown, kind) {
     return isBlocked(shown.kind) && !shown.reread ? { kind: shown.kind, reread: true } : shown;
   }
   if (isBlocked(kind)) return shown.kind === kind && !shown.reread ? shown : { kind, reread: false };
-  if (isBlocked(shown.kind) && !shown.reread) return shown;
+  // (An unreadable dataset's next answer IS the re-read.)
+  if (isBlocked(shown.kind) && shown.kind !== 'unreadable' && !shown.reread) return shown;
   return shown.kind === kind && !shown.reread ? shown : { kind, reread: false };
 }
 
 const BLOCKED_LOOK = Object.freeze({
   live: { tone: 'dat-sky', icon: 'info', text: () => COPY.player.live },
+  unreadable: { tone: 'dat-sky', icon: 'info', text: () => COPY.card.unreadable },
   refreshing: { tone: 'dat-sky', icon: 'loading', spin: true, text: () => COPY.card.refreshing },
 });
 

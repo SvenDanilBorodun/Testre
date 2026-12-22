@@ -95,7 +95,8 @@ def _stamp_bytes(root):
         raise ValueError('the stamp is not a regular file')
     if st.st_size > STAMP_MAX_BYTES:
         raise ValueError('the stamp is too large')
-    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+    flags = (os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
+             | getattr(os, 'O_NONBLOCK', 0))
     fd = os.open(path, flags)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -128,14 +129,20 @@ def _read_rule(root):
     return rule
 
 
-def dataset_rule(root):
+def dataset_rule(root, unreadable=None):
     """``'phase'`` (no stamp), ``'grid'``, or None (a file that is not a valid
     stamp: not a regular file, a symlink, too large, not JSON, nested too deep,
     other keys, an unknown ``v`` or rule, or a ``meta/`` outside the dataset).
-    Never raises."""
+    Never raises, but for an OSError that ``unreadable`` (``platform_compat``'s, true
+    only on Windows) says kept a stamp from being read that is there: „unknown“ would
+    let a session of the other rule into the dataset."""
     try:
         return _read_rule(root)
-    except (OSError, ValueError, UnicodeDecodeError):
+    except OSError as e:
+        if unreadable is not None and unreadable(e):
+            raise
+        return None
+    except (ValueError, UnicodeDecodeError):
         return None
     except Exception:  # noqa: BLE001 — a reader never raises
         return None
@@ -146,7 +153,8 @@ def _write_into_meta(root, data: bytes) -> None:
     root, fsynced, renamed into meta/, the directory fsynced."""
     meta = _meta_dir(root)
     tmp = os.path.join(os.fspath(root), _TMP_NAME)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0)
+    flags = (os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_BINARY', 0)   # Windows: no text mode
+             | getattr(os, 'O_NOFOLLOW', 0))
     fd = os.open(tmp, flags, 0o644)
     try:
         try:
@@ -163,7 +171,10 @@ def _write_into_meta(root, data: bytes) -> None:
         except OSError:
             pass
         raise
-    dir_fd = os.open(meta, os.O_RDONLY)
+    try:
+        dir_fd = os.open(meta, os.O_RDONLY)
+    except PermissionError:                  # Windows opens no folder; NTFS journals names itself
+        return
     try:
         os.fsync(dir_fd)
     finally:
@@ -198,7 +209,7 @@ def copy_stamp(src_roots, dst_root) -> bool:
     roots = list(src_roots)
     if len(roots) == 1:
         return copy_stamp_bytes(roots[0], dst_root)
-    rules = {dataset_rule(r) for r in roots}
+    rules = {dataset_rule(r, unreadable=lambda error: True) for r in roots}
     if len(rules) != 1 or None in rules:
         raise ValueError('the sources were recorded under different record rules')
     if rules == {'phase'}:

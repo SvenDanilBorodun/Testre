@@ -46,8 +46,8 @@ EPISODES = (12, 13)
 CAMERAS = ("gripper", "scene")
 # config/v1_studio_config.yaml's joint_order.
 JOINTS = ["joint1", "joint2", "joint3", "joint4", "joint5", "RL_joint"]
-# The files scene_provenance.write_stamp and record_rule.write_stamp write, as bytes: both fsync the directory, which
-# Windows refuses until C5-05. write() has each module read its own.
+# The files scene_provenance.write_stamp and record_rule.write_stamp write, as bytes; write() has each module read its
+# own.
 STAMPS = {
     "meta/edubotics_scene_camera.json":
         b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"8b7f72cb250c","platform":"windows"}',

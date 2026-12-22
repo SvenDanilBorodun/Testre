@@ -213,10 +213,9 @@ def test_the_transcript_differs_from_the_reference_only_by_intentional_entries(o
 
 @pytest.mark.depsfree
 def test_every_intentional_entry_is_used_and_every_case_names_one_that_exists():
-    """``INTENTIONAL.py`` holds exactly the entries the two transcripts' cases name (rosbridge's and t01/t02)."""
+    """``INTENTIONAL.py`` holds exactly the entries the two transcripts' cases name (rosbridge's and t01, t02, t05)."""
     used = (set(transcript.INTENTIONAL_CASES.values()) | set(characterisation.INTENTIONAL_CASES.values())
-            | {entry for _, entry in characterisation.INTENTIONAL_PROPERTIES.values()}
-            | {entry for _, entry in characterisation.DATEN_GAP.values()})       # applied on Windows only (E2E-14)
+            | {entry for _, entry in characterisation.INTENTIONAL_PROPERTIES.values()})
     assert used <= set(INTENTIONAL), sorted(used - set(INTENTIONAL))
     assert set(INTENTIONAL) - used == set(), f"unused INTENTIONAL entries: {sorted(set(INTENTIONAL) - used)}"
 

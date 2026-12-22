@@ -178,7 +178,8 @@ def _stamp_bytes(root):
         raise ValueError('the stamp is not a regular file')
     if st.st_size > STAMP_MAX_BYTES:
         raise ValueError('the stamp is too large')
-    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+    flags = (os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
+             | getattr(os, 'O_NONBLOCK', 0))
     fd = os.open(path, flags)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -214,22 +215,32 @@ def read_stamp(root):
     return stamp
 
 
-def dataset_profile(root):
+def dataset_profile(root, unreadable=None):
     """``'legacy'`` (no stamp), ``'tower_v1'``, or None (a stamp that cannot be
-    read: malformed, too large, a symlink, an unknown ``v`` or value)."""
+    read: malformed, too large, a symlink, an unknown ``v`` or value). An OSError that
+    ``unreadable`` (``platform_compat``'s, true only on Windows) says kept a stamp from
+    being read that is there is raised: it says something."""
     try:
         stamp = read_stamp(root)
-    except (OSError, ValueError):
+    except OSError as e:
+        if unreadable is not None and unreadable(e):
+            raise
+        return None
+    except ValueError:
         return None
     return 'legacy' if stamp is None else stamp['scene_camera_profile']
 
 
-def dataset_profile_id(root):
+def dataset_profile_id(root, unreadable=None):
     """The stamp's ``profile_id`` (12 hex), read by :func:`dataset_profile`'s
     rules, or None: no stamp, a stamp that cannot be read, or a null id."""
     try:
         stamp = read_stamp(root)
-    except (OSError, ValueError):
+    except OSError as e:
+        if unreadable is not None and unreadable(e):
+            raise
+        return None
+    except ValueError:
         return None
     return None if stamp is None else stamp['profile_id']
 
@@ -239,7 +250,8 @@ def _write_into_meta(root, data: bytes) -> None:
     root, fsynced, renamed into meta/, the directory fsynced."""
     meta = _meta_dir(root)
     tmp = os.path.join(os.fspath(root), _TMP_NAME)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0)
+    flags = (os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_BINARY', 0)   # Windows: no text mode
+             | getattr(os, 'O_NOFOLLOW', 0))
     fd = os.open(tmp, flags, 0o644)
     try:
         try:
@@ -256,7 +268,10 @@ def _write_into_meta(root, data: bytes) -> None:
         except OSError:
             pass
         raise
-    dir_fd = os.open(meta, os.O_RDONLY)
+    try:
+        dir_fd = os.open(meta, os.O_RDONLY)
+    except PermissionError:                  # Windows opens no folder; NTFS journals names itself
+        return
     try:
         os.fsync(dir_fd)
     finally:

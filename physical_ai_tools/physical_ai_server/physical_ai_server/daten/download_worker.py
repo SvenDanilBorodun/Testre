@@ -35,6 +35,13 @@ stage made, taken under that stage's lock (VA-06: the next download of the same
 dataset writes into the same path). The watch never cuts a swap in half: the
 swap holds the exit guard, and a watch that fires then waits for it and exits
 without a result of its own once the swap's result is out.
+
+On Windows there is no cleaner: it has no ``dir_fd`` and no ``pass_fds``, and none is
+needed. The supervisor, which waits for this process under the dataset's lease, runs
+``hub_sync.recover`` after every end without a result ``ok``: under the stage lock it
+removes the marked generation this worker built, whose number no later stage is given
+while it is there, and never the dataset's own. A supervisor that dies takes this
+process along (its Job Object), and the next start recovers.
 """
 
 from __future__ import annotations
@@ -191,8 +198,11 @@ def _slot_fp(store):
 def classify(error):
     """A library error's result code: ``not_found`` FIRST (any status, R-12),
     then ``auth`` (401/403), else ``unreachable``; ``internal`` when the hub
-    library is not the cause."""
+    library is not the cause. ``file_busy``: another program holds the dataset's
+    pointer file (Windows)."""
     hub_sync = _sibling('data_processing', 'hub_sync')
+    if hub_sync.PC.is_busy(error):
+        return 'file_busy'
     if hub_sync.is_not_found(error):
         return 'not_found'
     kind = _sibling('data_processing', 'hf_errors').classify_hf_error(error)
@@ -237,7 +247,12 @@ def _claim_tmp(tmp):
     """``hub_sync.download``'s ``on_tmp``: this worker's stage made its tmp, under
     the dataset's lock. Keep a handle on that directory; only the directory it names
     is ever removed for this worker (VA-06). A claim that cannot be made leaves the
-    tmp to the next download of the dataset and boot recovery."""
+    tmp to the next download of the dataset and boot recovery; on Windows none is made
+    (the supervisor recovers, the module docstring), but the supervisor is told where
+    the bytes arrive: the folder's name is drawn here."""
+    if _sibling('data_processing', 'dataset_paths').generations_on():
+        _say(PROGRESS_PREFIX, {'stage': 'download', 'tmp': str(tmp)})
+        return
     try:
         _held['tmp'] = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
     except OSError:
@@ -338,6 +353,8 @@ def _finish(result):
 
 
 def main():
+    # Before the first TLS context: a school's inspection certificate is in Windows' store alone.
+    _sibling('utils', 'system_trust').trust_the_system_store()
     try:
         req = json.loads(sys.stdin.readline() or '{}')
         if not isinstance(req, dict):
@@ -345,7 +362,9 @@ def main():
     except ValueError:
         _finish({'ok': False, 'code': 'invalid'})
         return 2
-    result = run(req)
+    PC = _sibling('data_processing', 'dataset_paths').platform_compat
+    with PC.patience(PC.ACTION_WAIT_S):
+        result = run(req)
     return 0 if result.get('ok') else 1
 
 

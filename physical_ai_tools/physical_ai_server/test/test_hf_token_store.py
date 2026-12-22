@@ -157,7 +157,7 @@ class TestStagingFile(_Slot):
     def _leave_stale_staging(self, content=OTHER):
         os.makedirs(self.dir, mode=0o700)
         stale = os.path.join(self.dir, store.TMP_NAME)
-        with open(stale, 'w') as fh:
+        with open(stale, 'w', encoding='utf-8') as fh:
             fh.write(content)
         os.chmod(stale, 0o644)
         return stale
@@ -169,7 +169,7 @@ class TestStagingFile(_Slot):
 
     def test_clear_removes_both_and_answers_true_when_the_slot_existed(self):
         stale = self._leave_stale_staging()
-        with open(self.path, 'w') as fh:
+        with open(self.path, 'w', encoding='utf-8') as fh:
             fh.write(TOK)
         self.assertTrue(store.clear(self.path))
         self.assertFalse(os.path.exists(stale))
@@ -226,7 +226,7 @@ class TestStatePayload(_Slot):
 
     def test_a_garbage_file_is_not_present(self):
         os.makedirs(self.dir)
-        with open(self.path, 'w') as fh:
+        with open(self.path, 'w', encoding='utf-8') as fh:
             fh.write('garbage')
         self.assertFalse(store.state_payload(1, False, environ=self.env)['present'])
 
@@ -244,7 +244,7 @@ class TestPurgeLegacy(_Slot):
         os.makedirs(os.path.join(self.home, 'lerobot'))
         os.makedirs(os.path.join(self.home, 'stored_tokens_keep'))
         for name in ('token', 'stored_tokens', 'keepme.txt'):
-            with open(os.path.join(self.home, name), 'w') as fh:
+            with open(os.path.join(self.home, name), 'w', encoding='utf-8') as fh:
                 fh.write('x')
 
     def test_no_op_on_an_image_without_a_slot(self):
@@ -263,7 +263,7 @@ class TestPurgeLegacy(_Slot):
     def test_the_default_base_is_the_home_cache(self):
         base = os.path.join(self._tmp.name, 'fakehome', '.cache', 'huggingface')
         os.makedirs(base)
-        with open(os.path.join(base, 'token'), 'w') as fh:
+        with open(os.path.join(base, 'token'), 'w', encoding='utf-8') as fh:
             fh.write('x')
         removed = store.purge_legacy(environ=self.env, home=os.path.join(self._tmp.name, 'fakehome'))
         self.assertEqual(removed, [os.path.join(base, 'token')])

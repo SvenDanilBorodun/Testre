@@ -13,8 +13,7 @@ Two halves. The supervisor's rules run against stand-in children (``FAKE_CHILD``
 everywhere). The lifecycle runs on the REAL robot tier, started as the station starts it - its control channel, the
 environment ``tier_environment`` hands it, the internal secret on its stdin - with the real sidecar (``child_main``,
 today's ``http_server.main``), which takes the tier's link-token secret as its second stdin line (E2E-14: in memory,
-never ``/run/edubotics-daten``, which is root's on Linux and absent on macOS). On Windows the sidecar cannot import until C5-05 (``hub_sync`` needs
-``fcntl``): there the lifecycle tests assert that gap as it is - ``code: "sidecar_unavailable"`` and no quick retry.
+never ``/run/edubotics-daten``, which is root's on Linux and absent on macOS).
 """
 
 from __future__ import annotations
@@ -55,8 +54,7 @@ STOP_BUDGET_S = 5.0                         # C4-05 acceptance (4): the tier exi
 FAKE_START_BOUND_S = 10.0                   # a stand-in child started within 0.1 s on a workstation
 EVENT_BOUND_S = 10.0                        # an exit reached the station within 0.05 s on a workstation
 # The real sidecar's own start, its spawn to its READY: 0.20-0.24 s on a workstation, 0.38-0.55 s with its CPUs
-# oversubscribed twice. PROVISIONAL until the Linux leg has measured it (each run records ``start_s``); Windows cannot
-# start it before C5-05.
+# oversubscribed twice. PROVISIONAL until both legs have measured it (each run records ``start_s``).
 SIDECAR_START_BOUND_S = 10.0
 SPAWN_SLACK_S = 2.0                         # an exit to the next spawn, beyond the delay: measured below 0.05 s
 # A tier's hard end to its sidecar's: 0.24-0.70 s measured (the watch's 0.5 s and the server's own stop). The stand-in
@@ -246,9 +244,9 @@ def test_ready_is_reported_and_an_exit_respawns_after_the_delay(monkeypatch):
 
 @pytest.mark.depsfree
 def test_a_child_that_ends_before_ready_is_unavailable_and_retried_slowly(monkeypatch):
-    """Windows until C5-05, simulated: the sidecar cannot import (``ModuleNotFoundError: No module named 'fcntl'``)
-    and exits before ``READY``. The station hears ``port {daten, null, code: "sidecar_unavailable"}`` for each try,
-    and the tries are ``UNAVAILABLE_RETRY_S`` apart, not ``RESPAWN_DELAY_S``; the child's traceback reaches the
+    """A sidecar that cannot import exits before ``READY`` (as every one did on Windows before C5-05). The station
+    hears ``port {daten, null, code: "sidecar_unavailable"}`` for each try, and the tries are
+    ``UNAVAILABLE_RETRY_S`` apart, not ``RESPAWN_DELAY_S``; the child's traceback reaches the
     log; no German line is written."""
     with supervised(monkeypatch, "import_error", UNAVAILABLE_RETRY_S=1.5, RESPAWN_DELAY_S=0.05) \
             as (_, station, log, child_log):
@@ -318,10 +316,16 @@ def test_a_ready_line_naming_no_port_is_no_ready(monkeypatch, first):
 @pytest.mark.depsfree
 def test_the_sidecar_runs_at_low_priority(monkeypatch):
     """On POSIX the child starts behind the launch's ``nice -n 10``, so it runs 10 below the tier (at most 19) from
-    its first instruction, every thread of it; on Windows the priority class comes with C5-05 (the sidecar cannot
-    run there before it), so the command line has no prefix there."""
+    its first instruction, every thread of it; on Windows ``spawn_child`` creates it in the class below normal and
+    the command line has no prefix."""
     if sys.platform == "win32":
+        import psutil
+
         assert sidecar.child_argv()[0] == spawn.python_argv()[0]
+        with supervised(monkeypatch, "serve") as (_, station, _log, child_log):
+            station.wait_ports(1, FAKE_START_BOUND_S)
+            assert _wait(lambda: _fake_reports(child_log), EVENT_BOUND_S)
+            assert psutil.Process(_fake_reports(child_log)[0]["pid"]).nice() == psutil.BELOW_NORMAL_PRIORITY_CLASS
         return
     assert sidecar.child_argv()[:3] == list(sidecar.LOW_PRIORITY) == ["nice", "-n", "10"]
     with supervised(monkeypatch, "serve", prefix=sidecar.LOW_PRIORITY) as (_, station, _log, child_log):
@@ -463,7 +467,7 @@ def test_the_child_is_the_sidecar_on_loopback_in_the_tiers_environment_and_job()
     """The command line is this module as the child, the tier's own pid (``--parent-pid``, its parent watch) and
     ``--host 127.0.0.1 --port 0 --native``; the start passes no ``env`` (the child inherits the tier's: the ``HF_*``
     names the station handed down, F-20) and keeps ``spawn_child``'s ``kill_on_close`` (the tier's kill-on-close
-    Job ends it with the tier on Windows)."""
+    Job ends it with the tier on Windows) and asks for the low priority."""
     prefix = [] if sys.platform == "win32" else ["nice", "-n", "10"]
     assert sidecar.child_argv() == prefix + spawn.python_argv(
         "-m", "edubotics_robot.sidecar", "--parent-pid", str(os.getpid()), "--host", "127.0.0.1", "--port", "0",
@@ -472,7 +476,8 @@ def test_the_child_is_the_sidecar_on_loopback_in_the_tiers_environment_and_job()
     starts = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
               and ast.unparse(node.func) == "spawn.spawn_child"]
     assert len(starts) == 1
-    assert [k.arg for k in starts[0].keywords] == ["stdin_lines"]
+    assert [(k.arg, ast.unparse(k.value)) for k in starts[0].keywords][1:] == [("low_priority", "True")]
+    assert starts[0].keywords[0].arg == "stdin_lines"
 
 
 # ── the C4-05c review: the secret, the race guards, one [FEHLER] per crash loop, the parent watch ────────────
@@ -668,13 +673,12 @@ MISSING_MODULE_CHILD = """
 import importlib.abc, sys
 for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
     _stream.reconfigure(newline="\\r\\n")
-class NoFcntl(importlib.abc.MetaPathFinder):  # Windows before C5-05: no ``fcntl``
+class NoPyAV(importlib.abc.MetaPathFinder):
     def find_spec(self, name, path=None, target=None):
-        if name == "fcntl":
-            raise ModuleNotFoundError("No module named 'fcntl'", name="fcntl")
+        if name == "av":
+            raise ModuleNotFoundError("No module named 'av'", name="av")
         return None
-sys.modules.pop("fcntl", None)
-sys.meta_path.insert(0, NoFcntl())
+sys.meta_path.insert(0, NoPyAV())
 sys.path.insert(0, sys.argv.pop(1))
 from edubotics_robot import sidecar
 sys.exit(sidecar.child_main(sys.argv[1:]))
@@ -683,17 +687,17 @@ sys.exit(sidecar.child_main(sys.argv[1:]))
 
 @pytest.mark.stack
 def test_a_sidecar_that_cannot_load_its_modules_says_so_in_one_line():
-    """The conductor's decision (2026-12-15): a sidecar whose modules cannot be loaded (Windows until C5-05:
-    ``hub_sync`` imports ``fcntl``) writes ONE plain English line and exits ``EXIT_UNLOADABLE``, no traceback - its
-    supervisor retries every 30 s, and each try's traceback went into the tier's log. Simulated by a finder that
-    refuses ``fcntl`` (stack: the server package's own imports run first)."""
+    """The conductor's decision (2026-12-15): a sidecar whose modules cannot be loaded writes ONE plain English line
+    and exits ``EXIT_UNLOADABLE``, no traceback - its supervisor retries every 30 s, and each try's traceback went
+    into the tier's log. Simulated by a finder that refuses PyAV (stack: the server package's own imports run
+    first)."""
     result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", MISSING_MODULE_CHILD, str(ENGINE),
                              *sidecar.CHILD_ARGS], input=INTERNAL + "\n" + LINK_LINE + "\n", capture_output=True,
                             text=True, timeout=CHILD_TIMEOUT_S)
     assert (result.returncode, result.stdout) == (sidecar.EXIT_UNLOADABLE, ""), result.stderr
     assert result.stderr.splitlines() == [
         "[daten-sidecar] refusing to start: a module it needs cannot be loaded (ModuleNotFoundError: No module "
-        "named 'fcntl')"]
+        "named 'av')"]
 
 
 class _StopInTheDelay(threading.Event):
@@ -945,7 +949,7 @@ def test_the_child_watches_the_tier_it_was_given(monkeypatch):
 def test_the_product_command_line_reaches_the_sidecars_main(product_python):
     """``python -X utf8 -I -m edubotics_robot.sidecar …`` on an interpreter whose path the product made resolves
     the module, puts the server package on the path and runs ``http_server.main``: given no usable secret it
-    refuses in English with exit 2, before any heavy import (so also on Windows before C5-05)."""
+    refuses in English with exit 2, before any heavy import."""
     argv = sidecar.child_argv()
     argv[argv.index(spawn.python_argv()[0])] = str(product_python)
     result = subprocess.run(argv, input="no secret\n", capture_output=True, text=True, timeout=CHILD_TIMEOUT_S)
@@ -1106,8 +1110,8 @@ def _health(port: int, header: bool) -> int:
 
 @pytest.fixture(scope="module")
 def respawned(tmp_path_factory):
-    """POSIX: a boot (``ready`` and ``port {daten, n}``), the listeners, one kill and its respawn, then ``shutdown``
-    with a sidecar running. Windows (until C5-05): the boot, the unavailable sidecar, ``shutdown``."""
+    """A boot (``ready`` and ``port {daten, n}``), the listeners, one kill and its respawn, then ``shutdown`` with a
+    sidecar running."""
     import psutil
 
     tier = LiveTier(tmp_path_factory.mktemp("respawned"))
@@ -1116,49 +1120,44 @@ def respawned(tmp_path_factory):
             tier.tail()
         record = {"first": tier.ports()[0][1], "hf_home": tier.env["HF_HOME"],
                   "internal_port": [e for _, e in tier.events if e["event"] == "ready"][0]["internal_port"]}
-        if sys.platform == "win32":
-            tier.wait(lambda: False, 10.0)                                # the next try is 30 s away, never 2 s
-            record["spawned_in_10_s"] = len(tier.spawned())
-        else:
-            port = record["first"]["port"]
-            record["health"] = (_health(port, True), _health(port, False))
-            pids = [tier.process.pid, tier.spawned()[-1]]
-            record["listening"] = sorted({f"{c.laddr.ip}:{c.laddr.port}" for pid in pids
-                                          for c in psutil.Process(pid).net_connections(kind="inet")
-                                          if c.status == psutil.CONN_LISTEN})
-            record["lan"] = []
-            for name, addresses in psutil.net_if_addrs().items():
-                for address in addresses:
-                    if address.family in (socket.AF_INET, socket.AF_INET6) and address.address.split("%")[0] \
-                            not in ("127.0.0.1", "::1") and not address.address.startswith("fe80"):
-                        for listener in (port, record["internal_port"]):
-                            try:
-                                socket.create_connection((address.address.split("%")[0], listener), timeout=5).close()
-                                record["lan"].append((address.address, listener, "connected"))
-                            except OSError:
-                                record["lan"].append((address.address, listener, "refused"))
-            assert tier.wait(lambda: len(tier.spawned()) == 1, CHILD_TIMEOUT_S), tier.tail()
-            killed_pid = tier.spawned()[-1]
-            killed = time.monotonic()
-            psutil.Process(killed_pid).kill()
-            assert tier.wait(lambda: len(tier.spawned()) == 2, CHILD_TIMEOUT_S), tier.tail()
-            record["spawn_s"] = time.monotonic() - killed
-            ports = tier.wait_ports(3, CHILD_TIMEOUT_S)
-            record.update(null=ports[1][1], null_s=ports[1][0] - killed, back=ports[2][1], back_s=ports[2][0] - killed,
-                          killed_alive=psutil.pid_exists(killed_pid) and
-                          psutil.Process(killed_pid).status() != psutil.STATUS_ZOMBIE)
-            record["health_back"] = _health(ports[2][1]["port"], True)
+        port = record["first"]["port"]
+        record["health"] = (_health(port, True), _health(port, False))
+        pids = [tier.process.pid, tier.spawned()[-1]]
+        record["listening"] = sorted({f"{c.laddr.ip}:{c.laddr.port}" for pid in pids
+                                      for c in psutil.Process(pid).net_connections(kind="inet")
+                                      if c.status == psutil.CONN_LISTEN})
+        record["lan"] = []
+        for name, addresses in psutil.net_if_addrs().items():
+            for address in addresses:
+                if address.family in (socket.AF_INET, socket.AF_INET6) and address.address.split("%")[0] \
+                        not in ("127.0.0.1", "::1") and not address.address.startswith("fe80"):
+                    for listener in (port, record["internal_port"]):
+                        try:
+                            socket.create_connection((address.address.split("%")[0], listener), timeout=5).close()
+                            record["lan"].append((address.address, listener, "connected"))
+                        except OSError:
+                            record["lan"].append((address.address, listener, "refused"))
+        assert tier.wait(lambda: len(tier.spawned()) == 1, CHILD_TIMEOUT_S), tier.tail()
+        killed_pid = tier.spawned()[-1]
+        killed = time.monotonic()
+        psutil.Process(killed_pid).kill()
+        assert tier.wait(lambda: len(tier.spawned()) == 2, CHILD_TIMEOUT_S), tier.tail()
+        record["spawn_s"] = time.monotonic() - killed
+        ports = tier.wait_ports(3, CHILD_TIMEOUT_S)
+        record.update(null=ports[1][1], null_s=ports[1][0] - killed, back=ports[2][1], back_s=ports[2][0] - killed,
+                      killed_alive=psutil.pid_exists(killed_pid) and
+                      psutil.Process(killed_pid).status() != psutil.STATUS_ZOMBIE)
+        record["health_back"] = _health(ports[2][1]["port"], True)
         record["running_at_stop"] = [pid for pid in tier.spawned() if psutil.pid_exists(pid)]
         record["stop_s"] = tier.stop()
         record["returncode"] = tier.process.returncode
         record["alive_after"] = [pid for pid in tier.spawned() if psutil.pid_exists(pid)
                                  and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE]
-        if sys.platform != "win32":
-            try:
-                socket.create_connection(("127.0.0.1", record["back"]["port"]), timeout=5).close()
-                record["port_after"] = "connected"
-            except OSError:
-                record["port_after"] = "refused"
+        try:
+            socket.create_connection(("127.0.0.1", record["back"]["port"]), timeout=5).close()
+            record["port_after"] = "connected"
+        except OSError:
+            record["port_after"] = "refused"
         record["report"] = _sidecar_report(tier)
         record["stderr"] = list(tier.stderr)
         return record
@@ -1172,13 +1171,8 @@ def test_a_killed_sidecar_is_back_after_the_respawn_delay(respawned, record_prop
     ``port {daten, null}`` at once, the next sidecar starts ``RESPAWN_DELAY_S`` after the exit, never earlier, and
     its new port follows its own start and serves ``/health`` behind the header. The spec's „within 3 s" is that
     delay plus the start (2.23-2.29 s here); a start runs longer on a slower machine, so the two are held apart, each to
-    its own bound. Windows until C5-05: ``port {daten, null, code: "sidecar_unavailable"}`` and no second try
-    within 10 s (``UNAVAILABLE_RETRY_S``, not ``RESPAWN_DELAY_S``)."""
+    its own bound."""
     first = respawned["first"]
-    if sys.platform == "win32":
-        assert first == {"event": "port", "name": "daten", "port": None, "code": "sidecar_unavailable"}
-        assert respawned["spawned_in_10_s"] == 1
-        return
     record_property("null_s", round(respawned["null_s"], 3))
     record_property("back_s", round(respawned["back_s"], 3))
     record_property("start_s", round(respawned["back_s"] - respawned["spawn_s"], 3))
@@ -1198,9 +1192,8 @@ def test_the_tiers_shutdown_leaves_no_sidecar_process(respawned):
     port is refused; the tier exits 0 within its stop budget."""
     assert respawned["returncode"] == 0, "\n".join(respawned["stderr"][-60:])
     assert respawned["stop_s"] <= STOP_BUDGET_S
-    if sys.platform != "win32":
-        assert len(respawned["running_at_stop"]) == 1
-        assert respawned["port_after"] == "refused"
+    assert len(respawned["running_at_stop"]) == 1
+    assert respawned["port_after"] == "refused"
     assert respawned["alive_after"] == []
 
 
@@ -1220,9 +1213,6 @@ def test_the_sidecar_inherits_the_hf_variables(respawned):
 def test_no_listener_is_bound_beyond_loopback(respawned):
     """Acceptance (7): the tier listens exactly on its internal HTTP server's port (C4-06) and the sidecar on its
     own, both on 127.0.0.1, and both ports are refused at every other address of this machine."""
-    if sys.platform == "win32":
-        assert respawned["first"]["port"] is None
-        return
     ports = {respawned["first"]["port"], respawned["internal_port"]}
     assert len(ports) == 2 and None not in ports
     assert respawned["listening"] == sorted(f"127.0.0.1:{port}" for port in ports)
@@ -1231,9 +1221,8 @@ def test_no_listener_is_bound_beyond_loopback(respawned):
 
 @pytest.fixture(scope="module")
 def paused(tmp_path_factory):
-    """POSIX: three kills inside a minute, the pause, ``shutdown`` during it. Windows (until C5-05): the tier's
-    ``ready`` and its sidecar's first ``port`` (unavailable), then ``shutdown`` during the supervisor's 30 s wait -
-    a stop sent before ``ready`` lands only at the node's ``rclpy.init()`` and so measured the boot (5.5 s there)."""
+    """Three kills inside a minute, the pause, ``shutdown`` during it. The kills wait for the tier's ``ready``: a stop
+    sent before it lands only at the node's ``rclpy.init()`` and so measured the boot (5.5 s on Windows)."""
     import psutil
 
     tier = LiveTier(tmp_path_factory.mktemp("paused"))
@@ -1241,18 +1230,17 @@ def paused(tmp_path_factory):
         record = {"spawned": [], "ports": []}
         assert tier.wait(lambda: any(e["event"] == "ready" for _, e in tier.events) and tier.ports(), START_BUDGET_S), \
             tier.tail()
-        if sys.platform != "win32":
-            for kill in range(3):
-                ports = tier.wait_ports(1 + 2 * kill, CHILD_TIMEOUT_S)
-                assert ports[-1][1]["port"] is not None, tier.tail()
-                assert tier.wait(lambda: len(tier.spawned()) == kill + 1, CHILD_TIMEOUT_S), tier.tail()
-                psutil.Process(tier.spawned()[-1]).kill()
-                tier.wait_ports(2 + 2 * kill, CHILD_TIMEOUT_S)
-            third_exit = time.monotonic()
-            tier.wait(lambda: False, 3 * 2.6)                             # three respawns' worth (2.6 s each)
-            record["ports"] = [e for _, e in tier.ports()]
-            record["observed_s"] = time.monotonic() - third_exit
-            record["spawned"] = tier.spawned()
+        for kill in range(3):
+            ports = tier.wait_ports(1 + 2 * kill, CHILD_TIMEOUT_S)
+            assert ports[-1][1]["port"] is not None, tier.tail()
+            assert tier.wait(lambda: len(tier.spawned()) == kill + 1, CHILD_TIMEOUT_S), tier.tail()
+            psutil.Process(tier.spawned()[-1]).kill()
+            tier.wait_ports(2 + 2 * kill, CHILD_TIMEOUT_S)
+        third_exit = time.monotonic()
+        tier.wait(lambda: False, 3 * 2.6)                                 # three respawns' worth (2.6 s each)
+        record["ports"] = [e for _, e in tier.ports()]
+        record["observed_s"] = time.monotonic() - third_exit
+        record["spawned"] = tier.spawned()
         record["stop_s"] = tier.stop()
         record["returncode"] = tier.process.returncode
         record["alive_after"] = [pid for pid in tier.spawned() if psutil.pid_exists(pid)
@@ -1267,15 +1255,11 @@ def paused(tmp_path_factory):
 def test_three_kills_inside_a_minute_pause_with_one_fehler_line(paused):
     """Acceptance (5): three kills inside 60 s give the pause - no new port while it lasts (watched for three
     respawns' worth of time) - and exactly one ``[FEHLER]`` line, the German sentence; ``shutdown`` during the pause
-    ends the tier at once and leaves no sidecar. Windows until C5-05: the sidecar never ran, so this is the
-    shutdown during the wait for its next try."""
+    ends the tier at once and leaves no sidecar."""
     assert paused["returncode"] == 0, "\n".join(paused["stderr"][-60:])
     assert paused["stop_s"] <= STOP_BUDGET_S
     assert paused["alive_after"] == []
     fehler = [line for line in paused["stderr"] if "[FEHLER]" in line]
-    if sys.platform == "win32":
-        assert fehler == []
-        return
     assert [e["port"] is None for e in paused["ports"]] == [False, True, False, True, False, True]
     assert len(paused["spawned"]) == 3
     assert fehler == [f"[ERROR] [edubotics_robot]: [FEHLER] {texts_de.SIDECAR_PAUSED_DE}"]
@@ -1285,9 +1269,9 @@ def test_three_kills_inside_a_minute_pause_with_one_fehler_line(paused):
 def orphaned(tmp_path_factory):
     """The tier killed hard (SIGKILL; ``TerminateProcess`` on Windows) while its sidecar serves: how long the
     sidecar outlives it. The tier ignores SIGINT, as a job a non-interactive shell put in the background does, and
-    its sidecar inherits that: the harder case for the watch. The tier's other children - the node's HF worker (and
-    on POSIX its resource tracker), outside ``spawn_child`` and its Job until C5-05 - outlive it and hold its output
-    pipes open: they are ended by pid afterwards, and how many outlived it is recorded."""
+    its sidecar inherits that: the harder case for the watch. The tier's other children - the node's HF worker and
+    its resource tracker - outlive it on POSIX and hold its output pipes open: they are ended by pid afterwards, and
+    how many outlived it is recorded. On Windows the HF worker is in the tier's Job and ends with it."""
     import psutil
 
     def running(pid):
@@ -1326,8 +1310,9 @@ def test_a_tier_killed_hard_takes_its_sidecar_along(orphaned, record_property):
     record_property("gone_s", round(orphaned["gone_s"], 3))
     record_property("others_alive", orphaned["others_alive"])
     assert orphaned["gone_s"] <= ORPHAN_BOUND_S
-    if sys.platform != "win32":
-        assert orphaned["first"]["port"] is not None                     # it really served when the tier died
+    assert orphaned["first"]["port"] is not None                         # it really served when the tier died
+    if sys.platform == "win32":
+        assert orphaned["others_alive"] == 0
 
 
 @pytest.mark.stack

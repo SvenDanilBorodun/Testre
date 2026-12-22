@@ -6,7 +6,8 @@
 
 ``spawn_child`` is the ONE start site of the host, the station, the robot tier and the sandbox broker
 (``test_spawn_child.py``'s AST fence finds no other process start in ``native/engine``, ``native/capture``,
-``native/host`` or ``native/sandbox``; the server package's own three workers are wrapped where they start, C5-05).
+``native/host`` or ``native/sandbox``; the server package starts its own three workers through its
+``utils/platform_compat.py``, in Job Objects of ``jobs.py`` too).
 Every child gets:
 
 * no console window: ``CREATE_NO_WINDOW`` on Windows, so the child of a ``pythonw`` host opens none;
@@ -43,6 +44,7 @@ from edubotics_proc import jobs
 
 CREATE_SUSPENDED = 0x00000004
 CREATE_NO_WINDOW = 0x08000000
+BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 STDIN_MAX_BYTES = 512
 ABANDON_WAIT_S = 10.0      # a killed child that never ran: unmeasured until the Windows leg runs this path
 
@@ -55,10 +57,12 @@ def python_argv(*args: str) -> list[str]:
     return [interpreter, "-X", "utf8", "-I", *args]
 
 
-def spawn_child(argv, *, inherit_handles=(), stdin_lines=(), env=None,
-                kill_on_close: bool = True) -> subprocess.Popen:
+def spawn_child(argv, *, inherit_handles=(), stdin_lines=(), env=None, kill_on_close: bool = True,
+                low_priority: bool = False) -> subprocess.Popen:
     """Start ``argv`` as described in the module docstring; answer its ``Popen`` (``stdout`` and ``stderr`` are
-    pipes the caller must read). ``env`` is the child's whole environment (``None``: this process's)."""
+    pipes the caller must read). ``env`` is the child's whole environment (``None``: this process's).
+    ``low_priority``: Windows' class below normal, every thread of the child in it from its first instruction; on
+    POSIX the caller's ``argv`` starts with ``nice`` instead."""
     lines = [line.encode("utf-8") + b"\n" for line in stdin_lines]
     if any(line.count(b"\n") != 1 for line in lines):
         raise ValueError("a stdin line must not contain a newline")
@@ -69,7 +73,8 @@ def spawn_child(argv, *, inherit_handles=(), stdin_lines=(), env=None,
                "stderr": subprocess.PIPE, "close_fds": True, "env": env}
     inherit = [int(number) for number in inherit_handles]
     if sys.platform == "win32":
-        options["creationflags"] = CREATE_NO_WINDOW | (CREATE_SUSPENDED if kill_on_close else 0)
+        options["creationflags"] = (CREATE_NO_WINDOW | (CREATE_SUSPENDED if kill_on_close else 0)
+                                    | (BELOW_NORMAL_PRIORITY_CLASS if low_priority else 0))
         if inherit:
             options["startupinfo"] = subprocess.STARTUPINFO(lpAttributeList={"handle_list": list(inherit)})
         for handle in inherit:
@@ -83,7 +88,7 @@ def spawn_child(argv, *, inherit_handles=(), stdin_lines=(), env=None,
             try:
                 jobs.adopt_suspended(child._handle, child.pid)
             except BaseException:
-                _abandon(child)
+                abandon(child)
                 raise
     else:
         child = subprocess.Popen(list(argv), pass_fds=tuple(inherit), **options)
@@ -100,7 +105,7 @@ def spawn_child(argv, *, inherit_handles=(), stdin_lines=(), env=None,
     return child
 
 
-def _abandon(child: subprocess.Popen) -> None:
+def abandon(child: subprocess.Popen) -> None:
     """End a child the job did not take, which never ran (it is suspended): kill it through its own handle
     (``TerminateProcess`` ends a suspended process too), wait for it, bounded, and close its three pipes."""
     try:

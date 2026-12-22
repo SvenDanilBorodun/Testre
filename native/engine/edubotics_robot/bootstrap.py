@@ -42,6 +42,7 @@ NODE_NAME = "physical_ai_server"
 REQUIRED_ENVIRONMENT = {
     "EDUBOTICS_ROBOT_TYPE": "without it the node resolves the OMX default profile",
     "EDUBOTICS_CALIB_DIR": "without it the calibration is read from the container path /root/.cache/edubotics",
+    "EDUBOTICS_DATA_ROOT": "without it the datasets lie in the user profile's cache, not under the user root",
     "HF_HOME": "the Hugging Face cache of this account (without it the cache is the user profile's)",
     "HF_HUB_DISABLE_TELEMETRY": "must be 1, set before any import (huggingface_hub reads it once, at its import)",
 }

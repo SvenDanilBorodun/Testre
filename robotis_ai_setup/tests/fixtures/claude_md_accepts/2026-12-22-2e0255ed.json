@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-22",
+ "reason": "C5-05: env-forwarding-guard knows the native app's own variable, EDUBOTICS_DATA_ROOT, which no container may carry",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: mentions added ['native/engine/edubotics_robot/bootstrap.py']",
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

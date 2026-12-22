@@ -660,13 +660,10 @@ class NoServerTestHandsAChildItsPathThroughPythonpath(unittest.TestCase):
     """The Windows leg's interpreter has a ``._pth`` file, and with one "all registry and environment
     variables are ignored, isolated mode is enabled" (docs.python.org/3.13/library/sys_path_init.html,
     "._pth files"): run 49104414649's tower budget child found no ``test_fixture_guard``. A child gets
-    its path in the code it runs (``test/child_path.py``). The one exception: the Daten download
-    worker's ``-m`` children, which the product's own launcher starts as well; that module cannot run
-    on Windows yet (``platform_skips.json``: fcntl)."""
+    its path in the code it runs (``test/child_path.py``), the product's own workers too
+    (``platform_compat.worker_argv``)."""
 
-    ALLOWED = {("test_daten_download_worker.py", "child_env"), ("test_daten_download_worker.py", "_stub_process")}
-
-    def test_only_the_download_workers_module_children_read_pythonpath(self):
+    def test_no_child_reads_pythonpath(self):
         found = set()
 
         def visit(node, file, where):
@@ -682,7 +679,7 @@ class NoServerTestHandsAChildItsPathThroughPythonpath(unittest.TestCase):
         self.assertGreater(len(files), 100)
         for path in files:
             visit(ast.parse(path.read_text(encoding="utf-8")), path.name, "<module>")
-        self.assertEqual(found, self.ALLOWED)
+        self.assertEqual(found, set())
 
 
 class EveryFileTheServerSuiteComparesByItsBytesChecksOutLf(unittest.TestCase):

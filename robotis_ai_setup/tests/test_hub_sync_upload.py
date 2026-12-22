@@ -75,8 +75,8 @@ def write_fakehub(directory):
     ``sitecustomize`` patches every Python process started with FAKEHUB_ROOT)."""
     directory = pathlib.Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / 'fakehub_store.py').write_text(FAKEHUB_STORE_SRC)
-    (directory / 'sitecustomize.py').write_text(FAKEHUB_SITE_SRC)
+    (directory / 'fakehub_store.py').write_text(FAKEHUB_STORE_SRC, encoding='utf-8')
+    (directory / 'sitecustomize.py').write_text(FAKEHUB_SITE_SRC, encoding='utf-8')
     return directory
 
 
@@ -190,7 +190,7 @@ class HubCase(BoundedTestCase):
         os.environ['HF_TOKEN_PATH'] = str(cls.base / 'token')
         os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
         os.environ.pop('HF_TOKEN', None)
-        (cls.base / 'token').write_text(LENA_TOKEN)
+        (cls.base / 'token').write_text(LENA_TOKEN, encoding='utf-8')
         cls.FS = install_fakehub(write_fakehub(cls.base / 'fakehub'), cls.hub_root)
         sys.modules['_edubotics_dp_v3_surgery'] = _stub_engine()
         sys.modules['physical_ai_server.data_processing.v3_surgery'] = sys.modules['_edubotics_dp_v3_surgery']
@@ -219,8 +219,8 @@ class HubCase(BoundedTestCase):
             shutil.rmtree(self.hub_root / d, ignore_errors=True)
         for f in ('audit.log', 'faults.json'):
             (self.hub_root / f).unlink(missing_ok=True)
-        (self.hub_root / 'tokens.json').write_text(json.dumps(TOKENS))
-        (self.base / 'token').write_text(LENA_TOKEN)
+        (self.hub_root / 'tokens.json').write_text(json.dumps(TOKENS), encoding='utf-8')
+        (self.base / 'token').write_text(LENA_TOKEN, encoding='utf-8')
         self.ds_root = self.base / 'ds'
         shutil.rmtree(self.ds_root, ignore_errors=True)
         self.root = self.ds_root / 'lena-schmidt' / 'omx_f_wuerfel'
@@ -232,7 +232,7 @@ class HubCase(BoundedTestCase):
 
     def audit(self, op=None):
         p = self.hub_root / 'audit.log'
-        lines = [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+        lines = [json.loads(x) for x in p.read_text(encoding='utf-8').splitlines()] if p.exists() else []
         return [x for x in lines if op is None or x['op'] == op]
 
     def main(self, repo=REPO):
@@ -256,7 +256,7 @@ class HubCase(BoundedTestCase):
         return self.H.upload(self.root, REPO, expected=None, private=False, api=self.api)
 
     def faults(self, *faults):
-        (self.hub_root / 'faults.json').write_text(json.dumps(list(faults)))
+        (self.hub_root / 'faults.json').write_text(json.dumps(list(faults)), encoding='utf-8')
 
 
 class OneGuardedCommit(HubCase):
@@ -306,7 +306,7 @@ class OneGuardedCommit(HubCase):
 
         def card(root, repo, private):
             cards.append(private)
-            (pathlib.Path(root) / 'README.md').write_text(f'card private={private}')
+            (pathlib.Path(root) / 'README.md').write_text(f'card private={private}', encoding='utf-8')
         self.H.upload(self.root, REPO, expected=None, private=True, api=self.api, write_card=card)
         self.assertEqual(cards, [True])
         self.assertIn('README.md', self.hub_tree())
@@ -403,7 +403,7 @@ class NeverTrustTheNoOpReturn(HubCase):
         before = self.main()
 
         def card(root, repo, private):
-            (pathlib.Path(root) / 'README.md').write_text('---\nlicense: apache-2.0\n---\n# card by EduBotics\n')
+            (pathlib.Path(root) / 'README.md').write_text('---\nlicense: apache-2.0\n---\n# card by EduBotics\n', encoding='utf-8')
         r = self.H.upload(self.root, REPO, api=self.api, write_card=card)
         self.assertNotEqual(self.main(), before, 'the card commit landed')
         self.assertEqual(r['commit'], self.main())
@@ -679,7 +679,7 @@ class TheLocalGate(HubCase):
 
     def test_a_crash_marker_refuses_before_any_network_call(self):
         write_tree(self.root, BASE)
-        self.S.session_marker_path(self.root).write_text('{}')
+        self.S.session_marker_path(self.root).write_text('{}', encoding='utf-8')
         for name, expected in self._paths():
             with self.subTest(path=name):
                 with self.assertRaises(self.H.Refused) as e:
@@ -768,7 +768,7 @@ class SwapAndRecover(HubCase):
     def _swap_setup(self):
         target = write_tree(self.root, BASE, {'OLD': b'old'})
         self.S.write_record(target, {'v': 1, 'repo_id': REPO, 'hub_sha': 'a' * 40})
-        self.S.session_marker_path(target).write_text('{}')
+        self.S.session_marker_path(target).write_text('{}', encoding='utf-8')
         tmp = write_tree(pathlib.Path(f'{target}.tmp_sync'), BASE, {'NEW': b'new'})
         new_rec = {'v': 1, 'repo_id': REPO, 'hub_sha': 'b' * 40}
         nxt = self.S.record_next_path(target)
@@ -777,7 +777,7 @@ class SwapAndRecover(HubCase):
 
     def test_a_complete_swap_removes_the_crash_marker(self):
         target = write_tree(self.root, BASE, {'OLD': b'old'})
-        self.S.session_marker_path(target).write_text('{}')
+        self.S.session_marker_path(target).write_text('{}', encoding='utf-8')
         tmp = write_tree(pathlib.Path(f'{target}.tmp_sync'), BASE, {'NEW': b'new'})
         self.H.swap_in(tmp, target, {'v': 1, 'repo_id': REPO, 'hub_sha': 'b' * 40}, '.tmp_sync', '.bak_sync')
         self.assertTrue((target / 'NEW').exists())
@@ -838,7 +838,7 @@ class TheOneDownload(HubCase):
     def test_a_replace_swaps_in_with_the_record_and_files(self):
         head = self._hub_dataset()
         write_tree(self.root, {'meta/info.json': INFO.encode(), 'OLD': b'1'})
-        self.S.session_marker_path(self.root).write_text('{}')
+        self.S.session_marker_path(self.root).write_text('{}', encoding='utf-8')
         digest = self.S.meta_digest(self.root)
         r = self.H.download(self.api, REPO, head, self.root, mode='replace', meta_digest=digest,
                             token=LENA_TOKEN, robot_type='omx_f', disk_floor=0)
@@ -905,7 +905,7 @@ class TheOneDownload(HubCase):
     def test_keep_runs_the_local_gate_first(self):
         head = self._hub_dataset()
         write_tree(self.root, BASE)
-        self.S.session_marker_path(self.root).write_text('{}')
+        self.S.session_marker_path(self.root).write_text('{}', encoding='utf-8')
         with mock.patch.object(self.hf, 'snapshot_download', side_effect=AssertionError('fetched')):
             with self.assertRaises(self.H.Refused) as e:
                 self.H.download(self.api, REPO, head, self.root, mode='keep', token=LENA_TOKEN, disk_floor=0)

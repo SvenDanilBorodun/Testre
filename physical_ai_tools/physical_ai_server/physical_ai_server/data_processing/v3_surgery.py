@@ -105,6 +105,29 @@ def _record_rule():
 record_rule = _record_rule()
 
 
+def _platform_compat():
+    """``utils/platform_compat`` (stdlib only): by package name, by file path when
+    this module was loaded without its package."""
+    try:
+        return importlib.import_module('physical_ai_server.utils.platform_compat')
+    except ImportError:
+        spec = importlib.util.spec_from_file_location(
+            '_edubotics_v3_platform_compat',
+            str(Path(__file__).resolve().parent.parent / 'utils' / 'platform_compat.py'))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+platform_compat = _platform_compat()
+
+
+def _patiently(operation, *args, **kwargs):
+    """Every file of a dataset is opened through this: one that another program holds is
+    waited for (``platform_compat.retry_busy``; on POSIX a plain call)."""
+    return platform_compat.retry_busy(lambda: operation(*args, **kwargs))
+
+
 class SurgeryError(RuntimeError):
     """A refusal of the engine. ``code`` is one of ``unsupported``, ``layout``,
     ``unaligned``, ``incompatible``, ``exists``, ``verify_failed``, ``broken``
@@ -114,6 +137,18 @@ class SurgeryError(RuntimeError):
         super().__init__(f'{code}: {detail}' if detail else code)
         self.code = code
         self.detail = detail
+
+
+def _parquet_below(folder) -> list:
+    return sorted(f for f in platform_compat.files_below(folder) if f.suffix == '.parquet')
+
+
+def _verdict(error) -> str:
+    """What an error of a read says about the dataset. One that kept the file from being
+    read says nothing and is raised."""
+    if platform_compat.unreadable(error):
+        raise error
+    return type(error).__name__
 
 
 def _noop_progress(stage, done, total):
@@ -164,11 +199,11 @@ def check_layout(info, episodes):
 def read_info(root) -> dict:
     """``meta/info.json`` (confined); raises ``SurgeryError('layout')``."""
     try:
-        info = json.loads(confine(root, INFO_PATH).read_text(encoding='utf-8'))
+        info = json.loads(_patiently(confine(root, INFO_PATH).read_text, encoding='utf-8'))
     except SurgeryError:
         raise
     except Exception as e:  # noqa: BLE001 — every read error is a layout error (G-15)
-        raise SurgeryError('layout', type(e).__name__) from e
+        raise SurgeryError('layout', _verdict(e)) from e
     if not isinstance(info, dict):
         raise SurgeryError('layout', 'info.json is not an object')
     return info
@@ -178,7 +213,7 @@ def _read_task_table(path) -> dict:
     """``meta/tasks.parquet`` → {task_index: task string}. LeRobot writes it from
     a pandas frame indexed by the task string, which pyarrow returns as the
     column ``task`` (older writers: ``__index_level_0__``); no pandas needed."""
-    rows = pq.read_table(path).to_pylist()
+    rows = _patiently(pq.read_table, path).to_pylist()
     out = {}
     for r in rows:
         task = r.get('task', r.get('__index_level_0__'))
@@ -195,7 +230,9 @@ class Source:
     ``SurgeryError``: ``unsupported`` for a layout we refuse to open, ``layout``
     for anything unreadable (a footer-less parquet, a missing key — never a raw
     exception, G-15). ``salvage=True`` (see :func:`salvage`) skips an episode
-    file that does not read and names it in ``skipped``."""
+    file that does not read and names it in ``skipped``. A file that is there and cannot
+    be read (Windows only, ``platform_compat.unreadable``) says nothing about the dataset:
+    that OSError goes through, here and in :func:`integrity`."""
 
     def __init__(self, root, *, salvage=False):
         try:
@@ -203,14 +240,14 @@ class Source:
         except SurgeryError:
             raise
         except Exception as e:  # noqa: BLE001 — G-15: production never lets a raw error out
-            raise SurgeryError('layout', type(e).__name__) from e
+            raise SurgeryError('layout', _verdict(e)) from e
 
     def _open(self, root, salvage=False):
         self.root = Path(root)
         self.info = read_info(self.root)
         base = self.root.resolve()
         ep_dir = confine(self.root, EPISODES_DIR)
-        files = sorted(ep_dir.rglob('*.parquet')) if ep_dir.is_dir() else []
+        files = _parquet_below(ep_dir)
         if not files:
             raise SurgeryError('layout', 'no meta/episodes')
         rows = []
@@ -219,9 +256,9 @@ class Source:
             rel = f.relative_to(base)
             path = confine(self.root, rel)            # a symlink out of the dataset refuses, never skips
             try:
-                table = pq.read_table(path)
-            except Exception:  # noqa: BLE001 — a footer-less file: skipped only when salvaging
-                if not salvage:
+                table = _patiently(pq.read_table, path)
+            except Exception as e:  # noqa: BLE001 — a footer-less file: skipped only when salvaging
+                if not salvage or platform_compat.unreadable(e):  # its episodes would be lost
                     raise
                 self.skipped.append(rel.as_posix())
                 continue
@@ -263,11 +300,11 @@ class Source:
         t = self._data_cache.get(key)
         if t is None:
             try:
-                t = pq.read_table(self.data_file(ep))
+                t = _patiently(pq.read_table, self.data_file(ep))
             except SurgeryError:
                 raise
             except Exception as e:  # noqa: BLE001 — G-15: a footer-less / unreadable data file
-                raise SurgeryError('layout', type(e).__name__) from e
+                raise SurgeryError('layout', _verdict(e)) from e
             self._data_cache[key] = t
         try:
             return t.filter(pc.equal(t['episode_index'], ep))
@@ -336,10 +373,11 @@ def check_compatible(sources) -> list:
         return {k: v for k, v in f.items() if 'video' not in v}
 
     fs = [_comparable_features(s.info) for s in sources]
-    scenes = [scene_provenance.dataset_profile(s.root) for s in sources] if len(sources) > 1 else []
-    framings = ({scene_provenance.framing_of(scene_provenance.dataset_profile_id(s.root)) for s in sources} - {None}
-                if len(sources) > 1 else set())
-    rules = [record_rule.dataset_rule(s.root) for s in sources] if len(sources) > 1 else []
+    several = sources if len(sources) > 1 else []
+    scenes = [_patiently(scene_provenance.dataset_profile, s.root, platform_compat.unreadable) for s in several]
+    framings = {scene_provenance.framing_of(_patiently(
+        scene_provenance.dataset_profile_id, s.root, platform_compat.unreadable)) for s in several} - {None}
+    rules = [_patiently(record_rule.dataset_rule, s.root, platform_compat.unreadable) for s in several]
     return [
         (all(str(s.info.get('codebase_version', '')).startswith('v3') for s in sources), 'version'),
         (all(s.info.get('robot_type') == a.info.get('robot_type') for s in sources), 'robot'),
@@ -396,7 +434,7 @@ def cut_episode(container, stream, from_ts, to_ts, length):
 def cut_episode_file(path, from_ts, to_ts, length):
     """:func:`cut_episode` on a file: ``(payload bytes per packet, relative pts,
     stream template info)``. The container is always closed."""
-    c = av.open(str(path))
+    c = _patiently(av.open, str(path))
     try:
         s = c.streams.video[0]
         pkts, a, _ = cut_episode(c, s, from_ts, to_ts, length)
@@ -409,7 +447,7 @@ def write_clip(src_path, from_ts, to_ts, length, out_path):
     """One episode's clip by stream copy into a faststart MP4 at ``out_path``
     (the sidecar's player clips: a clip starts at 0 and ENDS at the episode
     end). Raises ``SurgeryError('unaligned')`` exactly when the engine would."""
-    cin = av.open(str(src_path))
+    cin = _patiently(av.open, str(src_path))
     try:
         s = cin.streams.video[0]
         pkts, a, _ = cut_episode(cin, s, from_ts, to_ts, length)
@@ -464,7 +502,7 @@ class _VideoOut:
         self.bytes = 0
 
     def append_episode(self, src_path, from_ts, to_ts, length):
-        cin = av.open(str(src_path))
+        cin = _patiently(av.open, str(src_path))
         try:
             s = cin.streams.video[0]
             tb = s.time_base
@@ -655,14 +693,15 @@ def _stats_equal(a, b):
 def _physical_index(root) -> list:
     """The ``index`` column of every data file in (chunk, file) order."""
     phys = []
-    for f in sorted((Path(root) / 'data').rglob('*.parquet')):
-        phys += pq.read_table(f, columns=['index'])['index'].to_pylist()
+    for f in _parquet_below(Path(root) / 'data'):
+        phys += _patiently(pq.read_table, f, columns=['index'])['index'].to_pylist()
     return phys
 
 
 def verify(out_root, parts) -> list:
     """Production verify of an assembled output against its ``parts`` (P3,
-    R-22, G-15). NEVER raises: every failure — a ``SurgeryError`` raised inside
+    R-22, G-15). NEVER raises but for a file that is there and cannot be read
+    (Windows, :func:`_verdict`): every failure — a ``SurgeryError`` raised inside
     (never surfaced as ``unaligned``), a decode error, any exception — is a
     problem. Returns the list of problems (empty = verified):
     LeRobot's own loader loads the output; the physical row order (every data
@@ -680,20 +719,20 @@ def verify(out_root, parts) -> list:
     except SurgeryError as e:
         return [('source', e.code)]
     except Exception as e:  # noqa: BLE001
-        return [('load', type(e).__name__)]
+        return [('load', _verdict(e))]
     try:
         phys = _physical_index(out_root)
     except Exception as e:  # noqa: BLE001
-        return [('data', type(e).__name__)]
+        return [('data', _verdict(e))]
     if phys != list(range(int(out.info.get('total_frames') or 0))):
         return [('data', 'row_order')]
     try:
         # LeRobot's own loader, LAST (our checks above already proved every file
         # it reads, so its hub fallback is never reached); a fake repo id, so a
         # fallback download could only fail, never fetch into the folder.
-        LeRobotDataset('verify/check', root=out_root)
+        _patiently(LeRobotDataset, 'verify/check', root=out_root)
     except Exception as e:  # noqa: BLE001
-        return [('load', type(e).__name__)]
+        return [('load', _verdict(e))]
     fps = out.info['fps']
     problems = []
     for new_ep, (s, ep) in enumerate(parts):
@@ -711,8 +750,8 @@ def verify(out_root, parts) -> list:
                         rs[f'videos/{k}/to_timestamp'], length):
                     problems.append((new_ep, k, 'packets'))
                 for ts in (fo, fo + (length - 1) / fps):    # two calls (one decodes the whole episode)
-                    decode_video_frames(out.video_file(new_ep, k), [ts],
-                                        tolerance_s=DECODE_TOLERANCE_S, backend='pyav')
+                    _patiently(decode_video_frames, out.video_file(new_ep, k), [ts],
+                               tolerance_s=DECODE_TOLERANCE_S, backend='pyav')
             to_, ts_ = out.data_rows(new_ep), s.data_rows(ep)
             if to_.num_rows != length:
                 problems.append((new_ep, 'rows'))
@@ -733,7 +772,7 @@ def verify(out_root, parts) -> list:
         except SurgeryError as e:
             problems.append((new_ep, 'verify:' + e.code))
         except Exception as e:  # noqa: BLE001 — a decode error is a problem, not a crash
-            problems.append((new_ep, 'error:' + type(e).__name__))
+            problems.append((new_ep, 'error:' + _verdict(e)))
     if out.info.get('total_episodes') != len(parts):
         problems.append('total_episodes')
     if out.info.get('total_frames') != sum(int(s.episodes[e]['length']) for s, e in parts):
@@ -799,7 +838,7 @@ def integrity(root, *, known_good=frozenset()) -> 'Source':
         for path, frames in need.items():
             if path.relative_to(root_r).as_posix() in known_good:
                 continue
-            c = av.open(str(path))
+            c = _patiently(av.open, str(path))
             try:
                 n = sum(1 for p in c.demux(c.streams.video[0]) if p.size)
             finally:
@@ -807,11 +846,11 @@ def integrity(root, *, known_good=frozenset()) -> 'Source':
             if n < frames:
                 raise SurgeryError('broken', f'{path.name}: {n} < {frames} frames')
         from lerobot.datasets.lerobot_dataset import LeRobotDataset
-        LeRobotDataset('integrity/check', root=root)
+        _patiently(LeRobotDataset, 'integrity/check', root=root)
         return src
     except SurgeryError as e:
         if e.code == 'broken':
             raise
         raise SurgeryError('broken', f'{e.code}: {e.detail}') from e
     except Exception as e:  # noqa: BLE001
-        raise SurgeryError('broken', type(e).__name__) from e
+        raise SurgeryError('broken', _verdict(e)) from e

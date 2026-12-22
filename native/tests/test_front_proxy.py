@@ -844,8 +844,8 @@ def test_a_hop_that_breaks_never_looks_complete(front, answer, seen):
 
 def test_the_real_tier_behind_the_front(front, product_python, tmp_path):  # noqa: F811
     """The robot tier as the station starts it, its control events handed to the front as they come: the page gets
-    today's node over ``/rosbridge`` and the real sidecar over ``/daten-api/`` (on Windows, until C5-05, its
-    ``sidecar_down``); after ``shutdown`` the socket is closed with 1012 and both hops are down."""
+    today's node over ``/rosbridge`` and the real sidecar over ``/daten-api/``; after ``shutdown`` the socket is
+    closed with 1012 and both hops are down."""
     import aiohttp
 
     from test_robot_tier_boot import SECRET as TIER_SECRET
@@ -860,10 +860,7 @@ def test_the_real_tier_behind_the_front(front, product_python, tmp_path):  # noq
         for event in tier.events:
             front.hops.tier_event(event)
         health = front.ask("/daten-api/v1/health")
-        if sys.platform == "win32":
-            assert (health.status, json.loads(health.body)) == (502, {"error": "sidecar_down"})
-        else:
-            assert (health.status, json.loads(health.body)) == (200, {"v": 1})
+        assert (health.status, json.loads(health.body)) == (200, {"v": 1})
 
         async def page():
             async with aiohttp.ClientSession() as session:

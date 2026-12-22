@@ -18,7 +18,8 @@ with scopes ``lib`` and ``ds:<ns>/<name>``. The MAC is HMAC-SHA256 over the
 payload segment (its ASCII bytes) with a 32-byte secret both processes share.
 In the container that is ``/run/edubotics-daten/secret`` (dir 0700, file 0600,
 a tmpfs: it lives as long as the container), published atomically by
-``load_or_create_secret``. The native app's robot tier has no such directory:
+``load_or_create_secret`` (with ``EDUBOTICS_DATA_ROOT`` under the user root,
+``platform_compat.runtime_dir``). The native app's robot tier uses no file:
 it makes the secret in memory at its boot and hands it to the node through
 ``use_process_secret`` and to its sidecar as a stdin line (``secret_line``),
 so it lives as long as the tier and never reaches a disk. Verification is
@@ -100,7 +101,9 @@ def load_or_create_secret(d=None):
     the same bytes."""
     if _process_secret is not None:
         return _process_secret
-    d = SECRET_DIR if d is None else d
+    if d is None:
+        from physical_ai_server.utils import platform_compat
+        d = platform_compat.runtime_dir('daten', SECRET_DIR)
     os.makedirs(d, mode=0o700, exist_ok=True)
     path = os.path.join(d, 'secret')
     for _ in range(5):
@@ -113,7 +116,7 @@ def load_or_create_secret(d=None):
         except FileNotFoundError:
             pass
         tmp = os.path.join(d, f'.secret.{os.getpid()}.{secrets.token_hex(4)}')
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0), 0o600)
         try:
             os.write(fd, secrets.token_bytes(SECRET_BYTES))
             os.fsync(fd)

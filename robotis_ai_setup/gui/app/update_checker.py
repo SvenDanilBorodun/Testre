@@ -287,6 +287,19 @@ def download_installer(url: str, dest_dir: str = None,
         return None
 
 
+def installer_is_intact(path: str, expected_sha256: str | None) -> bool:
+    """Whether an installer downloaded earlier can be started again: the file
+    is still there and, when /version advertised a hash, still has it."""
+    expected = (expected_sha256 or "").strip().lower()
+    if not expected:
+        return os.path.isfile(path)
+    try:
+        with open(path, "rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest() == expected
+    except OSError:
+        return False
+
+
 def _download_failure_reason_de(exc: BaseException) -> str:
     """A German sentence for a failed installer download.
 

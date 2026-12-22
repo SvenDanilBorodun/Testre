@@ -362,7 +362,7 @@ def test_the_german_lines_name_the_port_and_what_does_not_work():
     for line in (school_proxy.PROXY_SIGN_IN_DE, school_proxy.PROXY_PAGE_DE, school_proxy.PROXY_REFUSES_DE,
                  school_proxy.PROXY_ERROR_DE):
         assert "(HTTPS, Port 443)" in line and "{proxy}" in line and "{hosts}" in line
-        assert line.endswith(" Bis dahin funktionieren Hugging Face und die Cloud-Inferenz auf diesem PC nicht.")
+        assert line.endswith(" Bis dahin funktioniert auf diesem PC nicht, was EduBotics dort braucht.")
 
 
 def test_only_the_refused_addresses_are_named(clean, lines):
@@ -387,8 +387,47 @@ def test_a_proxy_that_answered_once_is_not_silent(clean, lines):
         school_proxy.PROXY_ERROR_DE.format(proxy=PROXY, hosts=school_proxy.CLOUD)]
 
 
+@pytest.mark.parametrize("hangs", [[school_proxy.API], [school_proxy.API, school_proxy.HUB]], ids=["first", "first two"])
+def test_an_address_without_an_answer_does_not_make_the_proxy_silent(clean, lines, hangs):
+    """The filter drops what it blocks: the first address asked says nothing about the others, and no second proxy takes
+    the place of one that lets them through."""
+    def answer(proxy, host):
+        if host in hangs:
+            raise TimeoutError
+        return 200, ""
+    clean.setattr(school_proxy, "_answer_to_connect", answer)
+    _look_up(clean, FakeWindows(lambda url: f"{PROXY};b.example:2"))
+    assert os.environ["HTTPS_PROXY"] == f"http://{PROXY}"
+    assert [line.partition("[WARNUNG] ")[2] for line in lines if "[WARNUNG]" in line] == [
+        school_proxy.PROXY_ERROR_DE.format(proxy=PROXY, hosts=", ".join(hangs))]
+
+
+@pytest.mark.parametrize("status, said", [(502, None), (None, None), (403, "PROXY_REFUSES_DE"), (511, "PROXY_PAGE_DE")])
+def test_a_storage_host_the_hub_gave_up_is_no_errand_for_the_it(clean, lines, status, said):
+    """The Hub's storage moves. An error for one of its hosts, while another one passes, is written for us in English only;
+    a refusal is the filter's, whatever passes beside it."""
+    def answer(proxy, host):
+        if host == CDN and status is None:
+            raise TimeoutError
+        return (status if host == CDN else 200), ""
+    clean.setattr(school_proxy, "_answer_to_connect", answer)
+    _look_up(clean, FakeWindows(lambda url: PROXY))
+    assert any(CDN in line and line.startswith("[WARN]") and "[WARNUNG]" not in line for line in lines)
+    assert [line.partition("[WARNUNG] ")[2] for line in lines if "[WARNUNG]" in line] == (
+        [getattr(school_proxy, said).format(proxy=PROXY, hosts="*.hf.co")] if said else [])
+
+
+def test_the_station_keeps_one_school_proxy():
+    """A second one would take our own two variables for somebody else's and never ask Windows again (C4-08a calls the
+    same one before each child's start)."""
+    made = [path.name for path in sorted((Path(__file__).resolve().parents[1] / "engine").rglob("*.py"))
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] == "SchoolProxy"]
+    assert made == ["school_proxy.py"]
+
+
 def test_a_proxy_nobody_answers_at_is_said_once(clean, lines):
-    asked = _reaches(clean, status=ConnectionRefusedError(61, "refused"))
+    asked = _reaches(clean, status=school_proxy.NobodyThere("refused"))
     _look_up(clean, FakeWindows(lambda url: PROXY))
     assert len(asked) == 1
     assert [line.partition("[WARNUNG] ")[2] for line in lines if "[WARNUNG]" in line] == [
@@ -406,7 +445,8 @@ def test_the_proxy_that_answers_takes_the_place_of_a_silent_one(clean, lines):
     assert os.environ["HTTPS_PROXY"] == f"http://{alive}" and len(heads) == len(HOSTS)
     assert os.environ["NO_PROXY"].split(",") == ["localhost", "127.0.0.1", "::1"]
     used = [line.partition("]: [INFO] ")[2] for line in lines if "]: [INFO] " in line]
-    assert used == [school_proxy.PROXY_USED_DE.format(proxy=dead), school_proxy.PROXY_USED_DE.format(proxy=alive)]
+    assert used == [school_proxy.PROXY_USED_DE.format(proxy=dead), school_proxy.PROXY_CHANGED_DE.format(proxy=alive)]
+    assert "neu starten" in school_proxy.PROXY_CHANGED_DE           # what runs already keeps the dead one
     assert any(dead in line and alive in line and line.startswith("[WARN] ") for line in lines)
     assert not [line for line in lines if "[WARNUNG]" in line]
     asked = _reaches(clean)
@@ -417,7 +457,7 @@ def test_the_proxy_that_answers_takes_the_place_of_a_silent_one(clean, lines):
 
 
 def test_a_second_proxy_that_is_silent_too_changes_nothing(clean, lines):
-    asked = _reaches(clean, status=ConnectionRefusedError(61, "refused"))
+    asked = _reaches(clean, status=school_proxy.NobodyThere("refused"))
     _look_up(clean, FakeWindows(lambda url: "a.example:1;b.example:2"))
     assert asked == [("a.example:1", school_proxy.API), ("b.example:2", school_proxy.API)]
     assert os.environ["HTTPS_PROXY"] == "http://a.example:1"

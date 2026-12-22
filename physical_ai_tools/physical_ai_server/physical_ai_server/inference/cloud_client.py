@@ -90,7 +90,8 @@ def proxy_for(url):
     """The proxy ``HTTPS_PROXY`` and ``NO_PROXY`` name for this address, else None. Never aiohttp's own ``trust_env``:
     it reads the account's netrc as well and sends the password in it along, to the proxy too."""
     address = urllib.parse.urlsplit(url)
-    return None if urllib.request.proxy_bypass(address.hostname) else urllib.request.getproxies().get(address.scheme)
+    proxy = None if urllib.request.proxy_bypass(address.hostname) else urllib.request.getproxies().get(address.scheme)
+    return f'http://{proxy}' if proxy and '://' not in proxy else proxy        # ``host:port`` is an HTTP proxy
 
 
 class CloudClient:

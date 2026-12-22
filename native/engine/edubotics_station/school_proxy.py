@@ -16,8 +16,8 @@ variable somebody set is left alone.
 A child keeps what it was started with. Whoever starts one (C4-08a, „Umgebung starten") calls ``look_up`` before it, so a
 laptop that went home is right again with the next start of the robot's environment.
 
-The proxy is then asked for each address. A silent one gives way to the next one Windows names that answers, and the next
-look-up begins with that one. One that wants a sign-in, refuses, fails or does not answer is said in German, with what is
+The proxy is then asked for each address. One that is not there, or answers for none, gives way to the next one Windows
+names that answers, and the next look-up begins with that one. One that wants a sign-in, refuses, fails or does not answer is said in German, with what is
 to be done: every later call would only fail. The engine signs in nowhere.
 """
 
@@ -45,7 +45,9 @@ HOSTS = tuple(host for hosts in ADDRESSES.values() for host in hosts)
 LOOPBACK = ("localhost", "127.0.0.1", "::1")
 CHECK_S = 10.0           # the proxy's answer to one CONNECT
 PROXY_USED_DE = "Proxy der Schule wird verwendet: {proxy}"
-_UNTIL_THEN_DE = " Bis dahin funktionieren Hugging Face und die Cloud-Inferenz auf diesem PC nicht."
+PROXY_CHANGED_DE = ("Der erste Proxy der Schule antwortet nicht, deshalb wird jetzt {proxy} verwendet. Läuft die Umgebung "
+                    "schon, bitte neu starten.")
+_UNTIL_THEN_DE = " Bis dahin funktioniert auf diesem PC nicht, was EduBotics dort braucht."
 PROXY_SIGN_IN_DE = ("Der Proxy der Schule ({proxy}) verlangt eine Anmeldung, die EduBotics nicht leisten kann. Bitte die IT "
                     "bitten, diese Adressen (HTTPS, Port 443) ohne Anmeldung freizugeben: {hosts}." + _UNTIL_THEN_DE)
 PROXY_PAGE_DE = ("Der Proxy der Schule ({proxy}) antwortet für diese Adressen (HTTPS, Port 443) mit einer Webseite, meist "
@@ -53,8 +55,8 @@ PROXY_PAGE_DE = ("Der Proxy der Schule ({proxy}) antwortet für diese Adressen (
                  "bitten, die Adressen ohne Anmeldung freizugeben." + _UNTIL_THEN_DE)
 PROXY_REFUSES_DE = ("Der Proxy der Schule ({proxy}) lässt diese Adressen (HTTPS, Port 443) nicht durch: {hosts}. Bitte die "
                     "IT bitten, sie freizugeben." + _UNTIL_THEN_DE)
-PROXY_ERROR_DE = ("Der Proxy der Schule ({proxy}) meldet einen Fehler und erreicht diese Adressen (HTTPS, Port 443) nicht: "
-                  "{hosts}. Bitte die IT bitten, den Proxy und seine Verbindung ins Internet zu prüfen." + _UNTIL_THEN_DE)
+PROXY_ERROR_DE = ("Der Proxy der Schule ({proxy}) erreicht diese Adressen (HTTPS, Port 443) nicht: {hosts}. Bitte die IT "
+                  "bitten, den Proxy und seine Verbindung ins Internet zu prüfen." + _UNTIL_THEN_DE)
 PROXY_SILENT_DE = ("Der Proxy der Schule ({proxy}) antwortet nicht. Hugging Face und die Cloud-Inferenz sind deshalb von "
                    "diesem PC aus nicht erreichbar. Nach einem Wechsel des Netzwerks bitte zuerst die Umgebung neu starten, "
                    "sonst die IT ansprechen.")
@@ -148,39 +150,46 @@ class SchoolProxy:
             if proxy != proxies[0]:
                 os.environ["HTTPS_PROXY"] = f"http://{proxy}"
                 _LOGGER.warning(f"the proxy {proxies[0]} gave no answer and {proxy} does: it is used from now on")
-                _LOGGER.info("[INFO] " + PROXY_USED_DE.format(proxy=proxy))
+                _LOGGER.info("[INFO] " + PROXY_CHANGED_DE.format(proxy=proxy))
             for line, names in _german_lines(said).items():
                 _LOGGER.warning("[WARNUNG] " + line.format(proxy=proxy, hosts=", ".join(names)))
 
 
+class NobodyThere(OSError):
+    """No connection to the proxy itself."""
+
+
 def _what_it_says(proxy: str, hosts: list) -> dict:
-    """The proxy's status per host, ``None`` for no answer; nothing at all when it is silent from the first one on."""
+    """The proxy's status per host, ``None`` for no answer; nothing at all when nobody is there or it answers for none."""
     said: dict = {}
     for host in hosts:
         try:
             status, sign_ins = _answer_to_connect(proxy, host)
         except (OSError, http.client.HTTPException) as error:
             _LOGGER.warning(f"the proxy {proxy} gave no answer for {host} ({type(error).__name__})")
-            if not said:
+            if isinstance(error, NobodyThere) and not any(said.values()):
                 return {}
             status, sign_ins = None, ""
         else:
             if status != 200:
                 _LOGGER.warning(f"the proxy {proxy} answered {status} for {host}" + (sign_ins and f", it wants {sign_ins}"))
         said[host] = status
-    return said
+    return said if any(said.values()) else {}
 
 
 def _german_lines(said: dict) -> dict:
-    """``{the German line: the names it is about}``, for what a proxy did not let through."""
+    """``{the German line: the names it is about}``, for what a proxy did not let through. An error for one host of a name
+    of which another one passes is the host's, not the proxy's: the Hub gives storage hosts up."""
     lines: dict = {}
     for name, hosts in ADDRESSES.items():
-        for status in dict.fromkeys(said[host] for host in hosts if host in said):
-            if status == 200:
+        statuses = dict.fromkeys(said[host] for host in hosts if host in said)
+        for status in statuses:
+            failed = status is None or (status >= 500 and status != 511)
+            if status == 200 or (failed and 200 in statuses):
                 continue
             if status == 407:
                 line = PROXY_SIGN_IN_DE
-            elif status is None or (status >= 500 and status != 511):
+            elif failed:
                 line = PROXY_ERROR_DE
             elif status == 511 or status < 400:                   # a page, or the way to one: a sign-in portal's answer
                 line = PROXY_PAGE_DE
@@ -194,6 +203,10 @@ def _answer_to_connect(proxy: str, host: str) -> tuple:
     """The status a ``CONNECT`` for ``host`` gets from the proxy, and the sign-ins it offers."""
     connection = http.client.HTTPConnection(proxy, timeout=CHECK_S)
     try:
+        try:
+            connection.connect()
+        except OSError as error:
+            raise NobodyThere(type(error).__name__) from error
         connection.request("CONNECT", f"{host}:443", headers={"Host": f"{host}:443", "User-Agent": "EduBotics"})
         answer = connection.getresponse()
         kinds = [value.split(" ")[0] for value in answer.headers.get_all("Proxy-Authenticate", [])]

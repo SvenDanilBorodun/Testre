@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-22",
+ "reason": "P17: what a proxy's silence and a storage host's error mean",
+ "changes": [
+  ".claude/rules/native-network-trust.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

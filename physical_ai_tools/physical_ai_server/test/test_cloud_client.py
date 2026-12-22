@@ -251,6 +251,14 @@ def test_a_netrc_of_the_account_changes_nothing(fake, clients, monkeypatch, tmp_
     assert fake.requests[0]['headers']['Authorization'] == 'Bearer ' + TOK
 
 
+@pytest.mark.parametrize('given', ['proxy.schule.example:8080', 'http://proxy.schule.example:8080'])
+def test_a_proxy_is_named_with_or_without_its_scheme(monkeypatch, given):
+    """httpx and urllib take ``host:port`` for an HTTP proxy; aiohttp ends every call over it."""
+    monkeypatch.setattr(cc.urllib.request, 'getproxies', lambda: {'https': given})
+    monkeypatch.setattr(cc.urllib.request, 'proxy_bypass', lambda host: False)
+    assert cc.proxy_for('https://cloud.example/x') == 'http://proxy.schule.example:8080'
+
+
 # ── frameless answers (D38, F-11) ───────────────────────────────────────────
 
 def test_no_redirect_followed_and_3xx_counts_cloud_down(fake, clients):

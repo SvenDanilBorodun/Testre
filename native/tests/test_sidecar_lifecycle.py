@@ -571,6 +571,75 @@ def test_no_log_line_ever_holds_the_secret(monkeypatch):
     assert not [t for t in log.texts() + child_log.texts() if INTERNAL in t or LINK_LINE in t]
 
 
+# A child that says the hash of every line after the two secrets: the tokens it was handed.
+TOKEN_CHILD = """
+import hashlib, sys
+sys.stdin.readline(), sys.stdin.readline()
+print("READY 4242", flush=True)
+for line in sys.stdin:
+    print("token " + hashlib.sha256(line.strip().encode()).hexdigest()[:12], flush=True)
+"""
+
+
+def _said(token) -> str:
+    return "token " + hashlib.sha256((token or "").encode()).hexdigest()[:12]
+
+
+@pytest.mark.depsfree
+def test_the_token_is_the_third_line_and_every_change_the_next(monkeypatch):
+    """C5-06, acceptance 8: the child hears the student's token at its start and after every change, within a second.
+    One changed while no child lives, or in the very moment one starts, is the one the next child holds; the change
+    itself never fails on a dead child. No line of the tier's log holds one."""
+    from physical_ai_server.data_processing import hf_token_store as store
+
+    monkeypatch.setenv(store.MEMORY_ENV, "1")
+    monkeypatch.setattr(store, "_followers", [])
+    lena, maximilian, rosa = ("hf_" + letter * 34 for letter in "abc")
+    monkeypatch.setattr(sidecar, "RESPAWN_DELAY_S", 0.3)
+    log, child_log, station = _Log(), _Log(), _Station()
+    monkeypatch.setattr(sidecar, "_LOGGER", log)
+    monkeypatch.setattr(sidecar, "_CHILD_LOGGER", child_log)
+    children, meanwhile = [], []
+    real = spawn.spawn_child
+
+    def spawn_child(*args, **options):
+        child = real(*args, **options)
+        children.append(child)
+        for change in meanwhile:                          # the student's page, while the tier starts the child
+            thread = threading.Thread(target=store.write, args=(change,), daemon=True)
+            thread.start()
+            thread.join(0.2)
+        meanwhile.clear()
+        return child
+    monkeypatch.setattr(spawn, "spawn_child", spawn_child)
+    supervisor = sidecar.SidecarSupervisor(station, INTERNAL, argv=spawn.python_argv("-c", TOKEN_CHILD),
+                                           link_secret=LINK)
+
+    def heard(count) -> list:
+        assert _wait(lambda: len(child_log.texts("INFO")) >= count, FAKE_START_BOUND_S), child_log.texts()
+        return child_log.texts("INFO")
+    try:
+        supervisor.start()
+        assert heard(1) == [_said(None)]
+        changed = time.monotonic()
+        store.write(lena)
+        assert heard(2)[1:] == [_said(lena)] and time.monotonic() - changed < 1.0
+        store.clear()
+        assert heard(3)[2:] == [_said(None)]
+        children[0].kill()
+        station.wait_ports(2, EVENT_BOUND_S)
+        store.write(maximilian)                           # nobody listens
+        assert heard(4)[3:] == [_said(maximilian)]
+        meanwhile.append(rosa)
+        children[1].kill()
+        assert heard(6)[4:] == [_said(maximilian), _said(rosa)]
+    finally:
+        supervisor.stop()
+        store.take("")
+    assert all(child.stdin.closed for child in children)
+    assert not [t for t in log.texts() if "hf_" in t]
+
+
 SEQUENCE_CHILD = """
 import os, sys, time
 for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)

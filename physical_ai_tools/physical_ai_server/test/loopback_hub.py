@@ -9,7 +9,7 @@ unchanged ``huggingface_hub`` through ``HF_ENDPOINT``, so what a request really 
 
 The store and its rules are the fake hub's (``robotis_ai_setup/tests/test_hub_sync_upload.py``): a private repository
 is 401 without a token and 404 with somebody else's. ``requests`` keeps every request's method, path and token.
-``held`` stops every file's bytes while it is set, so a download can be caught in the middle.
+``held`` stops every file's bytes, down and up, while it is set, so a transfer can be caught in the middle.
 
 ``server`` in a ``with`` serves on a thread of this process. Not used in an image.
 """
@@ -26,6 +26,7 @@ from pathlib import Path
 import re
 import sys
 import threading
+import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 HARNESS = Path(__file__).resolve().parents[3] / 'robotis_ai_setup' / 'tests' / 'test_hub_sync_upload.py'
@@ -69,6 +70,13 @@ class Hub:
         self.xet_cas = None                        # what hf_xet is told to upload to: 'local://<folder>' is its own
         self.xet_files = None                      # and where a commit then finds the files it names
         self.endpoint = None
+
+    def bytes_pass(self):
+        if self.held.is_set():
+            self.holding.set()
+            end = time.monotonic() + HOLD_LIMIT_S
+            while self.held.is_set() and time.monotonic() < end:
+                time.sleep(0.02)
 
     def asked(self, repo):
         """Every request about ``repo``: (method, path, token)."""
@@ -160,9 +168,11 @@ class _Handler(BaseHTTPRequestHandler):
                  'actions': {'upload': {'href': f'{hub.endpoint}/blob/{o["oid"]}'}}}
                 for o in json.loads(body)['objects']]})
         if m := match(r'/blob/(?P<oid>[0-9a-f]{64})'):
+            hub.bytes_pass()
             return _Answer(200 if FS.put_blob(body) == m['oid'] else 400, {})
         if m := match(rf'/api/datasets/{_REPO}/xet-(?:write|read)-token/(?P<rev>[^/]+)'):
             FS.check_access(m['repo'], token, write=True)
+            hub.bytes_pass()
             info = {'casUrl': hub.xet_cas, 'exp': 4102444800, 'accessToken': 'xet-' + 'c' * 20}
             return _Answer(200, info, {'X-Xet-Cas-Url': info['casUrl'], 'X-Xet-Access-Token': info['accessToken'],
                                        'X-Xet-Token-Expiration': str(info['exp'])})
@@ -278,13 +288,7 @@ class _Handler(BaseHTTPRequestHandler):
         headers = {'ETag': f'"{entry["sha256"] if entry["lfs"] else FS.blob_id(entry)}"', 'X-Repo-Commit': sha}
         if self.command == 'HEAD':
             return _Answer(200, b'', {**headers, 'X-Linked-Size': str(entry['size'])})
-        if hub.held.is_set():
-            hub.holding.set()
-            end = threading.Event()
-            for _ in range(int(HOLD_LIMIT_S / 0.05)):
-                if not hub.held.is_set():
-                    break
-                end.wait(0.05)
+        hub.bytes_pass()
         return _Answer(200, FS.blob_path(entry['sha256']).read_bytes(), headers)
 
 

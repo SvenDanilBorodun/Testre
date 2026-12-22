@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-22",
+ "reason": "B11 leader half: the V1 rule states the leader role, the final read-back and the two one-servo subcommands, and its paths cover the bench script and the provisioning tests",
+ "changes": [
+  ".claude/rules/v1-studio-feetech.md: paths added ['robotis_ai_setup/tests/test_native_provision_*.py', 'native/bench/leader_limp_check.py']",
+  ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

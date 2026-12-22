@@ -36,6 +36,7 @@ HARDWARE_SCRIPTS = {
     "vr_checks": ["--port", "COM99", "--gate", "VR1"],
     "pull_in_check": ["--port", "COM99"],
     "pf1_pinch_force": ["--port", "COM99", "--point", "claw"],
+    "leader_limp_check": ["--port", "COM99"],
 }
 
 

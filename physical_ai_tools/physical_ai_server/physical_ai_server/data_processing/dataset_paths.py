@@ -473,6 +473,8 @@ def read_layout(dataset) -> Layout:
     now = _read_pointer(pointer_path(dataset))
     there = _look(dataset)
     gone = there.marked | there.deleted
+    if now in there.folders & gone and _has_every_part(generation_dir(dataset, now)):
+        gone = gone - {now}             # no step of ours points at it: a backup was copied over the folder
     whole = there.folders - gone
     pointed = now in whole
     live = now if pointed else max(whole, key=lambda n: (_written_at(dataset, n), n), default=None)
@@ -481,6 +483,12 @@ def read_layout(dataset) -> Layout:
     return Layout(live, pointed, frozenset(there.folders), frozenset(there.folders & gone - {live}),
                   frozenset(there.marked), frozenset(there.deleted), max(there.highest, now or 0),
                   tuple(there.litter), there.empty)
+
+
+def _has_every_part(folder) -> bool:
+    """A content that was half removed has not: what stayed is what another program held."""
+    return (folder / 'meta' / 'info.json').is_file() and all(
+        platform_compat.files_below(folder / part) for part in PLAIN_FOLDERS)
 
 
 def _written_at(dataset, n):

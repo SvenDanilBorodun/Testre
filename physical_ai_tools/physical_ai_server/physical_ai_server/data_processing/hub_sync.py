@@ -382,8 +382,9 @@ def settle(dataset):
     when the pointer or the record cannot be written yet."""
     dataset = Path(dataset)
     now = _undo_unfinished(dataset)
-    if now.live in now.marked:
-        PC.unlink_with_retry(P.mark_path(dataset, now.live))
+    for sign, named in ((P.mark_path, now.marked), (P.tombstone_path, now.deleted)):
+        if now.live in named:                             # it is not what that was said of (``read_layout``)
+            PC.unlink_with_retry(sign(dataset, now.live))
     if now.live is None:                                  # nothing here any more: neither are its files
         for sibling in (S.record_path(dataset), S.session_marker_path(dataset)):
             _forget(sibling)
@@ -405,12 +406,16 @@ def _replaced(dataset, now):
 
 def _undo_unfinished(dataset):
     """A swap that ended between its new content's mark and the pointer: that content is
-    whole, and never was the dataset. Answers the layout after it."""
+    whole, and never was the dataset. (One whose replaced content is no longer there as it
+    was did reach its pointer: a backup was copied over the folder since.) Answers the
+    layout after it."""
     now = P.read_layout(dataset)
     note = S.read_json(S.record_next_path(dataset))
     n = (note or {}).get('generation')
     if note is None or n != now.live:
-        if n in now.folders - now.marked:
+        was, folder = (note or {}).get('replaced') or (None, None)
+        untouched = was is None or was not in now.marked and _folder_number(dataset, was) == folder
+        if n in now.folders - now.marked and untouched:
             _sign(P.mark_path(dataset, n), P.generation_dir(dataset, n))
         PC.unlink_with_retry(S.record_next_path(dataset))
     return P.read_layout(dataset)

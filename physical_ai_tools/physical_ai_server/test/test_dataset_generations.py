@@ -190,6 +190,7 @@ def test_a_damaged_pointer_hides_no_recording(ns, damage):
     dataset = make(ns, n=2)
     P.mark_path(dataset, 3).touch()
     fill(dataset / 'gen-3', 'half')
+    shutil.rmtree(dataset / 'gen-3' / 'videos')
     P.pointer_path(dataset).unlink()
     if damage is not None:
         P.pointer_path(dataset).write_text(damage, encoding='utf-8')
@@ -207,8 +208,10 @@ def test_the_last_content_there_is_is_never_removed_for_its_mark(ns):
     H.recover(dataset)
     assert settled(dataset, 'old')
     fill(dataset / 'gen-3', 'newer')
-    P.mark_path(dataset, 2).touch()                                     # a backup's pointer, back over a later edit
-    assert content(dataset) == 'newer', 'a whole one beside it goes first'
+    P.mark_path(dataset, 2).touch()                                     # a backup, back over a later edit
+    H.recover(dataset)
+    assert content(dataset) == 'old', 'whoever put the pointer there meant it'
+    assert inside(dataset) == ['current', 'gen-2', 'gen-3'], 'and the other one stays as well'
 
 
 def test_a_full_disk_is_swept_before_the_pointer_needs_room(ns, monkeypatch):
@@ -312,6 +315,43 @@ def test_a_build_in_the_place_of_a_deleted_dataset_brings_nothing_back(ns):
         assert S.listed_names(ns) == [] and content(dataset) is None
         H.swap_in(new, dataset, swap_steps.record(dataset, 'half'), '', '')
         assert S.listed_names(ns) == ['ds'] and content(dataset) == 'half'
+
+
+@pytest.mark.parametrize('what, held', [
+    ('edited', ['the old']), ('edited', ['the old', 'the record']), ('edited', ['the record']), ('deleted', ['the old'])])
+def test_a_backup_laid_over_the_dataset_is_the_dataset(ns, tmp_path, what, held):
+    """A scanner held the old content, so its removal waits, with its mark or its tombstone beside it. The student
+    copies the backup of the folder back: the content under that number was taken for the old one, and went."""
+    dataset = make(ns)
+    shutil.copytree(dataset, tmp_path / 'backup')
+    files = {'the old': dataset / 'gen-1' / FILES[2], 'the record': S.record_path(dataset)}
+    with NtfsLike([files[one] for one in held]):
+        if what == 'deleted':
+            H.delete_dataset(dataset)
+        else:
+            swap(dataset, 'edited')
+    assert content(dataset) == (None if what == 'deleted' else 'edited')
+    assert S.record_next_path(dataset).exists() == ('the record' in held)
+    left = P.read_layout(dataset)
+    assert (1 in left.folders & (left.marked | left.deleted)) == ('the old' in held)
+    shutil.copytree(tmp_path / 'backup', dataset, dirs_exist_ok=True)
+    assert content(dataset) == 'old' and S.listed_names(ns) == ['ds']
+    H.recover(dataset)
+    assert content(dataset) == 'old' and pointer_of(dataset) == {'generation': 1}
+    assert inside(dataset) == ['current', 'gen-1', *([] if what == 'deleted' else ['gen-2'])], 'and nothing of today goes'
+
+
+@pytest.mark.parametrize('sign', [P.mark_path, P.tombstone_path])
+def test_a_pointer_alone_brings_no_half_removed_content_back(ns, sign):
+    """Only its file came back, by a sync program: the whole content beside it stays the dataset."""
+    dataset = make(ns, n=2, content='edited')
+    fill(P.generation_dir(dataset, 1), 'old')
+    shutil.rmtree(P.generation_dir(dataset, 1) / 'data')
+    sign(dataset, 1).touch()
+    H.point_to(dataset, 1)
+    assert content(dataset) == 'edited'
+    H.recover(dataset)
+    assert (content(dataset), inside(dataset)) == ('edited', ['current', 'gen-2'])
 
 
 def test_a_whole_copy_beside_an_incomplete_content_is_the_dataset(ns):

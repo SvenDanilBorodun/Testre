@@ -661,16 +661,20 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         ``None`` and every code run is refused in German (``runner_down``). The
         socket directory only exists when the ``code_runner`` compose volume is
         mounted; absent it, this skips silently (a rig without the coding
-        suite). Never raises out of __init__ (its caller also guards)."""
+        suite). On Windows (spec C, C6-02) every run has a named pipe instead,
+        and what the station did not name is refused the same way. Never raises
+        out of __init__ (its caller also guards)."""
         self._code_rpc = None
-        socket_dir = str(dataset_paths.platform_compat.runtime_dir('code', '/run/edubotics/code'))
-        if not os.path.isdir(socket_dir):
+        over_pipes = dataset_paths.platform_compat.WINDOWS
+        socket_dir = '/run/edubotics/code'
+        if not over_pipes and not os.path.isdir(socket_dir):
             self.get_logger().info(
                 f'code RPC socket dir {socket_dir} absent — text programs disabled')
             return
         try:
             from physical_ai_server.workflow.code_rpc import CodeRpcServer
-            self._code_rpc = CodeRpcServer(os.path.join(socket_dir, 'rpc.sock'))
+            self._code_rpc = CodeRpcServer.over_pipes() if over_pipes else \
+                CodeRpcServer(os.path.join(socket_dir, 'rpc.sock'))
         except Exception as e:  # noqa: BLE001 — degrade to "no coding suite"
             self._code_rpc = None
             self.get_logger().warning(f'code RPC bind failed: {e}')

@@ -59,19 +59,6 @@
       "closes_by": "C5-08"
     },
     {
-      "module": "test/test_merge_across_profiles.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
-      "tests": [
-        "test_an_edit_keeps_the_quality_for_the_next_resume",
-        "test_daten_merges_the_two_qualities"
-      ],
-      "reason": "the edit engine copies the dataset's stamps through _write_into_meta, whose directory fsync opens meta/ with os.open, which Windows refuses for a directory, and loads data_processing/hub_sync.py and its POSIX-only fcntl",
-      "closes_by": "C5-05"
-    },
-    {
       "module": "test/test_daten_timeout.py",
       "platforms": [
         "win32"

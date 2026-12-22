@@ -19,7 +19,12 @@ paths:
   - "physical_ai_tools/physical_ai_server/test/test_daten_generations.py"
   - "physical_ai_tools/physical_ai_server/test/test_platform_compat.py"
   - ".github/scripts/daten_smoke.py"
+  - ".github/scripts/record_fsm_smoke.py"
+  - "robotis_ai_setup/tests/test_data_manager_generations.py"
+  - "native/tests/smokes/test_recorder_resume.py"
 mentions:
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/lerobot_dataset_wrapper.py"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/record_profiles.py"
   - "native/engine/edubotics_proc/jobs.py"
   - "native/engine/edubotics_robot/bootstrap.py"
 ---
@@ -45,11 +50,13 @@ _Spec C, C5-05: how a dataset is stored on Windows (generations behind a pointer
 - **One spelling per dataset: the disk's** (`dataset_paths.on_disk` at every entry; `lease_key` and `same_id` compare without case). On POSIX all three are the identity.
 - **On POSIX nothing of this runs**: the two renames, the `tmp`/`bak` names, the cleaner process and `recover`'s rename states stay as they are.
 
+- **The recorder's `_save_path` is the dataset, never the folder LeRobot opens.** A Start asks for that folder once nobody else holds the dataset (`DataManager._folder_at_start`, which first settles what an earlier edit left), and again after a sync download: the stamps, `record_profiles.dataset_encoder`, the read-only opening and `LeRobotDatasetWrapper.resume` all take the same answer, a new dataset is made in it. An incomplete copy loses its own content only (`hub_sync.delete_dataset`), never the folder: before, the Start of an edited dataset removed every recording of it. The first session's dataset has no pointer; its next edit or start writes one.
+
 ## Waiting for other programs
 
-- **A refused `open` carries no Windows code**: CPython opens through `_wopen` and reports EACCES alone, so `is_busy` counts that too while generations are on. A small file is waited for `REPLACE_RETRY_S` (5 s), the flush of a freshly written file `SCAN_WAIT_S` (60 s: the longest an administrator can let Defender hold one). A real permission error looks the same, so `patience` bounds all waits of one action together (`ACTION_WAIT_S`, a command's answer 1 s, a sidecar request 5 s). No wait is ever on the record tick's path.
+- **A refused `open` carries no Windows code**: CPython opens through `_wopen` and reports EACCES alone, so `is_busy` counts that too while generations are on. A small file is waited for `REPLACE_RETRY_S` (5 s), the flush of a freshly written file `SCAN_WAIT_S` (60 s: the longest an administrator can let Defender hold one). A real permission error looks the same, so `patience` bounds all waits of one action together (`ACTION_WAIT_S`, a command's answer 1 s, a sidecar request 5 s). The recorder waits only while a Start opens its dataset, never in a tick after it (`test_no_retry_can_hold_up_a_frame`).
 - **A held file is no verdict about a dataset.** `v3_surgery` lets that OSError through (`Source`, `integrity`, `salvage`), and an `info.json` that cannot be read is an error, never „unvollständig“: „Reparieren“ rebuilds from every episode file it can read, so one held at that moment would count as damaged and its episodes would be gone; and a whole dataset called incomplete is offered for deletion.
-- **What is said**: `texts_de.DATASET_FILE_BUSY_DE` for an action, the dataset unchanged; 503 `overloaded` from the sidecar, so the page asks again instead of showing a list without the dataset.
+- **What is said**: `texts_de.DATASET_FILE_BUSY_DE` for an action or a Start, the dataset unchanged; 503 `overloaded` from the sidecar, so the page asks again instead of showing a list without the dataset.
 - **Windows' lock is released before the descriptor closes** (`unlock_file`): Microsoft names no time for what a close releases.
 
 ## Windows: roots, workers, files
@@ -62,4 +69,4 @@ _Spec C, C5-05: how a dataset is stored on Windows (generations behind a pointer
 
 ## How it is held
 
-- `test_dataset_generations.py` kills a real child before each of its disk changes (`swap_steps.py`) for a swap, a delete, a split and a recovery, also with files held as NTFS holds them (`ntfs_like.py`, which refuses an `open` as CPython reports it), and runs the Daten suites a second time with every dataset in generations (`generation_mode.py`); `test_daten_generations.py` drives the real service and workers. `daten_smoke.py --generations` runs the whole engine while a second process holds an mp4 and a parquet of four datasets.
+- `test_dataset_generations.py` kills a real child before each of its disk changes (`swap_steps.py`) for a swap, a delete, a split and a recovery, also with files held as NTFS holds them (`ntfs_like.py`, which refuses an `open` as CPython reports it), and runs the Daten suites a second time with every dataset in generations (`generation_mode.py`); `test_daten_generations.py` drives the real service and workers. `daten_smoke.py --generations` runs the whole engine while a second process holds an mp4 and a parquet of four datasets; the recorder's Start is held by `test_data_manager_generations.py`, its sessions by `record_fsm_smoke.py --generations` and `test_recorder_resume.py`.

@@ -717,6 +717,20 @@ def test_a_stamp_another_program_holds_is_written_again(ns, monkeypatch, stamp):
     assert len(tries) == 3
 
 
+def test_a_held_record_never_keeps_the_replaced_content_whole(ns):
+    """The clean-up stopped at the record, so the content an edit had replaced stayed whole beside the new one. With the
+    pointer damaged after it nobody knew that any more, and a delete of the dataset showed the old content."""
+    dataset = make(ns)
+    with NtfsLike([S.record_path(dataset)]):
+        swap(dataset, 'edited')
+        assert inside(dataset) == ['current', 'gen-2'], 'what was replaced is gone'
+        with pytest.raises(PermissionError):
+            H.settle(dataset)                                           # and the record is still owed
+    P.pointer_path(dataset).write_text('', encoding='utf-8')
+    H.delete_dataset(dataset)
+    assert content(dataset) is None
+
+
 def test_nobody_waits_for_what_can_wait(ns, monkeypatch):
     """Three old marks another program holds cost an edit 30 s."""
     dataset = make(ns)
@@ -1045,10 +1059,10 @@ def test_only_the_entry_points_turn_a_name_into_a_path():
     assert found == ENTRY_POINTS, 'a new place joins the root and a name: its files are in dataset_paths.live_dir'
 
 
-SUITES = ('test_daten_*.py', 'test_v3_surgery_*.py')
+SUITES = ('test_daten_*.py', 'test_v3_surgery_*.py', 'test_merge_across_profiles.py')
 OWN_LAYOUT = STEPS.with_name('test_daten_generations.py')               # it is in generations by itself
 # What an interpreter without the package skips: importorskip's text and `needs_lerobot`'s (CI's python-tests).
-NOT_INSTALLED = ('could not import', 'LeRobot only in the server image')
+NOT_INSTALLED = ('could not import', 'LeRobot only in the server image', 'needs LeRobot >= 0.6')
 
 
 def test_the_daten_suites_pass_with_every_dataset_in_generations(tmp_path):

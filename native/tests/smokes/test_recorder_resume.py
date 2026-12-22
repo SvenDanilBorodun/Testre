@@ -12,7 +12,9 @@ real DataManager on LeRobot 0.6.1, driven by the recorder smoke's ``Session``, e
 * the next Start, which finds the crash marker, judges the dataset intact and records two more episodes;
 * a dataset in a codec the recorder cannot write: refused in German with no call into LeRobot at all;
 * a dataset whose data file no longer loads: refused in German, though LeRobot's own ``resume()``, which reads the
-  metadata alone, would record into it.
+  metadata alone, would record into it;
+* the dataset stored as on Windows (``--generations``, C5-05): edited by Daten's real engine, recorded on, edited
+  again and recorded on once more, with every episode of the sessions and of the edits there at the end.
 
 What x264 wrote into every MP4 is read afterwards. ``stack``; skipped on Windows until C5-08, like the smoke it uses.
 """
@@ -38,7 +40,7 @@ NAME = "omx_f_alt"
 
 CHILD = r"""
 import importlib.util, json, os, sys
-script, mode = sys.argv[1:]
+script, mode = sys.argv[1:3]
 spec = importlib.util.spec_from_file_location('record_fsm_smoke', script)
 smoke = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(smoke)
@@ -61,6 +63,29 @@ if mode in ('refused', 'unreadable'):
     print(json.dumps({'started': started, 'sentence': dm._last_warning_message, 'calls': calls}))
     sys.exit(0)
 
+if mode == 'edited':
+    from physical_ai_server.data_processing import data_editor_v3 as editor, dataset_paths, v3_surgery
+    dataset = smoke.ROOT / 'smoke' / 'omx_f_alt'
+
+    def episodes():
+        source = v3_surgery.Source(dataset_paths.live_dir(dataset))
+        return [v3_surgery.episode_identity(source, e) for e in range(len(source.episodes))]
+
+    steps = []
+    for _ in range(2):
+        before = episodes()
+        editor.delete_episodes_v3(str(dataset), [0])
+        edited = episodes()
+        session = smoke.Session(smoke.ROOT, 'alt', warmup=0, episode=1, reset=0, n=2, frame_fn=frame, record_rule='grid')
+        session.run_for(30)
+        after = episodes()
+        steps.append({'edited': edited == before[1:], 'kept': after[:len(edited)] == edited, 'new': len(after) - len(edited),
+                      'warnings': session.warnings, 'in': dataset_paths.live_dir(dataset).name,
+                      'folder': sorted(os.listdir(dataset))})
+    v3_surgery.integrity(dataset_paths.live_dir(dataset))
+    print(json.dumps({'steps': steps, 'episodes': len(after)}))
+    sys.exit(0)
+
 if mode == 'dies':
     smoke.LeRobotDatasetWrapper.reopen = lambda self: os._exit(9)
 session = smoke.Session(smoke.ROOT, 'alt', warmup=0, episode=1, reset=0, n=2, frame_fn=frame, record_rule='grid')
@@ -77,8 +102,8 @@ def dataset(tmp_path):
     return Path(shutil.copytree(FLEET, tmp_path / "datasets" / "smoke" / NAME))
 
 
-def _child(mode, tmp_path):
-    result, _ = _run(spawn.python_argv("-c", CHILD, RECORD_SMOKE_SCRIPT, mode), tmp_path, BOUND_S,
+def _child(mode, tmp_path, *flags):
+    result, _ = _run(spawn.python_argv("-c", CHILD, RECORD_SMOKE_SCRIPT, mode, *flags), tmp_path, BOUND_S,
                      EDUBOTICS_SMOKE_RUNTIME="native", EDUBOTICS_SMOKE_ROOT=str(tmp_path / "datasets"))
     return result
 
@@ -130,3 +155,18 @@ def test_a_dataset_whose_data_no_longer_loads_is_never_recorded_into(dataset, tm
     report = _refusal("unreadable", dataset, tmp_path)
     assert report["started"] is False and report["sentence"].startswith("Der Datensatz „alt“ auf dem Roboter lässt "
                                                                         "sich nicht öffnen"), report
+
+
+@pytest.mark.stack
+@WINDOWS_UNTIL_C5_08
+def test_a_dataset_in_generations_is_edited_and_recorded_on_and_loses_nothing(dataset, tmp_path):
+    """The Start of an edited dataset once found no ``meta/`` in its folder and removed every recording of it."""
+    (dataset / "meta" / "edubotics_record_rule.json").write_text('{"v":1,"record_rule":"grid"}', encoding="utf-8")
+    result = _child("edited", tmp_path, "--generations")
+    assert result.returncode == 0, _tails(result.stdout, result.stderr)
+    report = json.loads(result.stdout.splitlines()[-1])
+    whole = {"edited": True, "kept": True, "new": 2, "warnings": []}
+    assert report == {"episodes": 4, "steps": [
+        {**whole, "in": "gen-1", "folder": ["current", "gen-1"]},
+        {**whole, "in": "gen-2", "folder": ["current", "gen-2"]}]}, report
+    assert (dataset.with_name(f"{NAME}.sync.json")).is_file() and not dataset.with_name(f"{NAME}.session.json").exists()

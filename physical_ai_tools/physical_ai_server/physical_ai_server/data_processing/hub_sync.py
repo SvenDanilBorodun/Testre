@@ -364,20 +364,22 @@ def settle(dataset):
     step may be repeated. The record of a finished swap is promoted; a swap that never
     reached its pointer is undone; what is marked, deleted or was replaced is removed, as
     far as no other program holds it; then a missing or damaged pointer is written, for
-    which a full disk may need that room. Raises OSError, with nothing removed, when one of
-    the small files cannot be read."""
+    which a full disk may need that room. Raises OSError when one of the small files cannot
+    be read, with nothing removed, or when the record cannot be promoted yet."""
     dataset = Path(dataset)
     now = _undo_unfinished(dataset)
     if now.live in now.marked:
         PC.unlink_with_retry(P.mark_path(dataset, now.live))
-    S.promote_record(dataset)
-    if now.live is None:                                  # nothing here any more: neither are its files
-        for sibling in (S.record_path(dataset), S.session_marker_path(dataset)):
-            _forget(sibling)
-    _sweep(dataset)
-    now = P.read_layout(dataset)
-    if now.live is not None and not now.pointed and now.folders != {0}:     # alone, a plain dataset needs none
-        point_to(dataset, now.live)
+    try:
+        S.promote_record(dataset)
+    finally:                                              # one another program holds keeps nothing else waiting
+        if now.live is None:                              # nothing here any more: neither are its files
+            for sibling in (S.record_path(dataset), S.session_marker_path(dataset)):
+                _forget(sibling)
+        _sweep(dataset)
+        now = P.read_layout(dataset)
+        if now.live is not None and not now.pointed and now.folders != {0}:     # alone, a plain dataset needs none
+            point_to(dataset, now.live)
 
 
 def _undo_unfinished(dataset):

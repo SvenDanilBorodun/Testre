@@ -693,9 +693,14 @@
     "physical_ai_tools/physical_ai_server/test/test_dataset_generations.py",
     "physical_ai_tools/physical_ai_server/test/test_daten_generations.py",
     "physical_ai_tools/physical_ai_server/test/test_platform_compat.py",
-    ".github/scripts/daten_smoke.py"
+    ".github/scripts/daten_smoke.py",
+    ".github/scripts/record_fsm_smoke.py",
+    "robotis_ai_setup/tests/test_data_manager_generations.py",
+    "native/tests/smokes/test_recorder_resume.py"
    ],
    "mentions": [
+    "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/lerobot_dataset_wrapper.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/record_profiles.py",
     "native/engine/edubotics_proc/jobs.py",
     "native/engine/edubotics_robot/bootstrap.py"
    ],
@@ -722,11 +727,13 @@
     "e3e4e51c50f432a9",
     "4918329d70809aab",
     "e3b0c44298fc1c14",
+    "c9ce5778b79fe51f",
+    "e3b0c44298fc1c14",
     "95f1f72f507a27b5",
     "e3b0c44298fc1c14",
-    "4472d735a67c4ca3",
+    "515970f6d5c1e914",
     "8c9f3957f28ab352",
-    "57ff9fe50bcf87a6",
+    "cb4919325f557f51",
     "db55cc5cff584124",
     "e3b0c44298fc1c14",
     "c380220c2616c3a7",
@@ -739,7 +746,7 @@
     "e3b0c44298fc1c14",
     "6cb66d09e5c3d6c0",
     "e3b0c44298fc1c14",
-    "8af27024252bc3c3",
+    "2530d70e1c95888d",
     "e3b0c44298fc1c14"
    ]
   },
@@ -2188,7 +2195,7 @@
     "ad06748bc5fb5db5",
     "dd5cf16d4fe09c4d",
     "48aa124e08efef75",
-    "a57ac9b0eddb91cf",
+    "f9d8afe5cc646830",
     "f7d9d6814ee0e2c0",
     "443e2d474d27e514",
     "6dd2619882b385e0",

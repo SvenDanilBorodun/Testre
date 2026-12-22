@@ -255,12 +255,22 @@ def test_no_retry_can_hold_up_a_frame():
     """A retry waits up to 5 s. The recorder's own files name none, and what it calls of the others while a take runs
     (its crash marker, ``os.replace`` and one try) neither."""
     callers = _callers({'retry_busy', 'replace_with_retry', 'unlink_with_retry', 'fsync_tree', 'read_small'})
-    # Before a session's first frame: a START resolves the dataset and writes its stamps.
-    assert callers.pop('data_processing/data_manager.py', set()) <= {'check_lerobot_dataset', '_check_dataset_exists'}
+    # Before a session's first frame: a START writes the stamps of the dataset it made.
+    assert callers.pop('data_processing/data_manager.py') == {'check_lerobot_dataset'}
     assert set(callers) == {'utils/platform_compat.py', 'data_processing/dataset_paths.py',
                             'data_processing/dataset_sync.py', 'data_processing/hub_sync.py',
                             'data_processing/data_editor_v3.py'}, callers
     recorder = ast.parse((PKG / 'data_processing' / 'data_manager.py').read_text(encoding='utf-8'))
+    # Both read the pointer, or hold the dataset's lock: at a START, and where an upload answers in its own process.
+    waiting = _callers({'live_dir', '_with_stage_lock'})['data_processing/data_manager.py']
+    assert waiting == {'_folder_at_start', '_check_dataset_exists', '_settle_interrupted_session', '_ask',
+                       'check_lerobot_dataset', '_create_dataset', '_write_create_record', '_upload_info_json'}
+    opening = next(n for n in ast.walk(recorder) if isinstance(n, ast.FunctionDef) and n.name == 'check_lerobot_dataset')
+    once = next(n for n in ast.walk(opening) if isinstance(n, ast.If) and ast.unparse(n.test) == 'dataset is None')
+    inside = set(ast.walk(once))
+    assert not [n.lineno for n in ast.walk(opening) if isinstance(n, ast.Attribute)
+                and n.attr in ('live_dir', 'retry_busy') and n not in inside], \
+        'every tick calls it: only the first one, which opens the dataset, may wait'
     marker = next(n for n in ast.walk(recorder) if isinstance(n, ast.FunctionDef) and n.name == '_write_session_marker')
     assert 'os.replace' in ast.unparse(marker) and 'write_json_atomic' not in ast.unparse(marker)
 

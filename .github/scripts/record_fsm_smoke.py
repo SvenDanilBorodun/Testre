@@ -92,9 +92,19 @@ if NATIVE:
 
 import numpy as np  # noqa: E402
 
+from physical_ai_server.utils import platform_compat  # noqa: E402
+
+# `--generations`: every dataset stored as on Windows (spec C, C5-05), in this
+# process and the children it starts.
+GENERATIONS = [flag for flag in sys.argv[1:] if flag == '--generations']
+if GENERATIONS:
+    sys.argv.remove('--generations')
+    platform_compat.DATASET_GENERATIONS = True
+
 from physical_ai_interfaces.msg import TaskInfo  # noqa: E402
 from physical_ai_server.communication import capture_timeline  # noqa: E402
 from physical_ai_server.data_processing import data_manager as dm_module  # noqa: E402
+from physical_ai_server.data_processing import dataset_paths  # noqa: E402
 from physical_ai_server.data_processing import dataset_sync  # noqa: E402
 from physical_ai_server.data_processing import record_profiles, record_texts_de  # noqa: E402
 from physical_ai_server.data_processing.data_manager import DataManager  # noqa: E402
@@ -131,6 +141,11 @@ def task(name, *, warmup, episode, reset, n, instructions=('Smoke test',)):
     return t
 
 
+def folder_of(dm):
+    """The folder with the files of the dataset `dm` records."""
+    return dataset_paths.live_dir(dm._save_path)
+
+
 def frame(i):
     rng = np.random.default_rng(i)
     img = rng.integers(0, 255, (H, W, 3), dtype=np.uint8)
@@ -155,7 +170,7 @@ class Session:
             dataset = LeRobotDatasetWrapper.create(
                 repo_id=self.dm._save_repo_name, fps=FPS,
                 features=self.dm._dataset_features(self.frame_fn(0), JOINTS),
-                root=self.dm._save_path, use_videos=True, **dataset_kwargs)
+                root=folder_of(self.dm), use_videos=True, **dataset_kwargs)
             dataset.set_robot_type('omx_f')
             self.dm._lerobot_dataset = dataset
         # DataManager builds its LeRobot dataset lazily, exactly like the node's
@@ -732,7 +747,7 @@ def record_rule_resume_refused(attempt):
     end = time.monotonic() + 20
     while not s.completed and time.monotonic() < end:
         s.tick()
-    root = Path(s.dm._save_path)
+    root = folder_of(s.dm)
     loaded = {}
     try:
         from lerobot.datasets.lerobot_dataset import LeRobotDataset
@@ -992,7 +1007,7 @@ def _start_like_the_robot_tier(name, env):
     control, child_end = channel.pair()
     proc = spawn.spawn_child(
         spawn.python_argv(os.path.abspath(__file__), SHUTDOWN_CHILD_FLAG, name,
-                          CONTROL_FLAG, str(child_end.number)),
+                          CONTROL_FLAG, str(child_end.number), *GENERATIONS),
         inherit_handles=[child_end.number], env=env)
     child_end.close()
     proc.stdout = io.TextIOWrapper(proc.stdout, encoding='utf-8')
@@ -1019,7 +1034,7 @@ def _shutdown_scenario(sig_name):
             proc, control = _start_like_the_robot_tier(name, env)
         else:
             proc = subprocess.Popen(
-                [sys.executable, os.path.abspath(__file__), SHUTDOWN_CHILD_FLAG, name],
+                [sys.executable, os.path.abspath(__file__), SHUTDOWN_CHILD_FLAG, name, *GENERATIONS],
                 stdout=subprocess.PIPE, text=True, env=env)
         lines = queue.Queue()
 
@@ -1071,7 +1086,7 @@ def _shutdown_scenario(sig_name):
         # The parent's own view of the same dataset (no frames recorded here).
         dm = DataManager(ROOT, 'omx_f', task(name, warmup=0, episode=SHUTDOWN_EPISODE_S,
                                              reset=0, n=1), upload_callback=None)
-        root = Path(dm._save_path)
+        root = folder_of(dm)
         marker_gone = not dm._session_marker_path().exists()
         strays = [str(p.relative_to(root)) for p in root.rglob('*_streaming.mp4')]
         loaded = {}
@@ -1161,10 +1176,10 @@ def hard_kill_after_resume(attempt):
         first.tick()
     if not first.completed or first.on_disk()['episodes'] != 2:
         return False, False, f'session 1 did not save 2 episodes: {first.on_disk()}'
-    root = Path(first.dm._save_path)
+    root = folder_of(first.dm)
 
     env = dict(os.environ, EDUBOTICS_SMOKE_ROOT=str(ROOT))
-    proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), HARD_KILL_CHILD_FLAG, name],
+    proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), HARD_KILL_CHILD_FLAG, name, *GENERATIONS],
                             stdout=subprocess.PIPE, text=True, env=env)
     ready = False
     for line in proc.stdout:
@@ -1176,7 +1191,7 @@ def hard_kill_after_resume(attempt):
     if not ready:
         return False, False, f'the child never reached its third take (exit {proc.returncode})'
 
-    marker_left = Path(f'{root}.session.json').exists()
+    marker_left = Path(f'{first.dm._save_path}.session.json').exists()
     strays_left = _encoder_strays(root)
     loaded = {}
     try:
@@ -1204,7 +1219,7 @@ def hard_kill_after_resume(attempt):
         resumed_ok, resumed_fed, after = third.completed, third.fed, third.on_disk()
     except Exception as e:  # noqa: BLE001 — an AssertionError too: reported as a failure
         after = {'error': f'{type(e).__name__}: {e}'}
-    marker_after = Path(f'{root}.session.json').exists()
+    marker_after = Path(f'{first.dm._save_path}.session.json').exists()
 
     passed = (marker_left and bool(strays_left)
               and loaded.get('episodes') == 4 and loaded.get('frames') == 4 * per_episode

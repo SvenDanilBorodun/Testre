@@ -58,6 +58,7 @@ TEST_TIMEOUT_S = 240.0
 
 from physical_ai_server.daten import node_service as NS  # noqa: E402
 from physical_ai_server.daten import download_worker as W  # noqa: E402
+from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
 from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
 from physical_ai_server.data_processing import hf_token_store  # noqa: E402
 from physical_ai_server.data_processing import hub_sync as HS  # noqa: E402
@@ -65,6 +66,10 @@ from test_v3_surgery_layout import build_dataset  # noqa: E402
 
 PKG_PARENT = Path(__file__).resolve().parents[1]
 HUB_TESTS = PKG_PARENT.parents[1] / 'robotis_ai_setup' / 'tests' / 'test_hub_sync_upload.py'
+# C5-05: today's swap, its fixed tmp names, and the cleaner process with the POSIX signals its tests use. With
+# generations (Windows; a run with ``-p generation_mode``) nothing is renamed and the supervisor removes what a
+# worker leaves: ``test_daten_generations.py`` and ``test_dataset_generations.py`` hold the same rules there.
+renames_only = pytest.mark.skipif(P.generations_on(), reason='the swap by two renames and its cleaner')
 LENA = 'hf_harnesslenaAAAAAAAAAAAAAAAAAA'
 TOKENS = {LENA: {'name': 'lena-schmidt', 'orgs': []},
           'hf_harnessotherAAAAAAAAAAAAAAAAA': {'name': 'someone-else', 'orgs': []}}
@@ -131,7 +136,7 @@ def env(tmp_path_factory):
     hub_root = base / 'hub'
     hub_root.mkdir()
     (base / 'wrap').mkdir()
-    (base / 'wrap' / 'd2_dl_wrapper.py').write_text(WRAPPER)
+    (base / 'wrap' / 'd2_dl_wrapper.py').write_text(WRAPPER, encoding='utf-8')
     saved = os.environ.get('FAKEHUB_ROOT')
     os.environ['FAKEHUB_ROOT'] = str(hub_root)
     sys.path.insert(0, str(fakehub))
@@ -153,13 +158,13 @@ def hub(env, tmp_path):
         shutil.rmtree(env.hub_root / d, ignore_errors=True)
     for f in ('audit.log', 'faults.json'):
         (env.hub_root / f).unlink(missing_ok=True)
-    (env.hub_root / 'tokens.json').write_text(json.dumps(TOKENS))
+    (env.hub_root / 'tokens.json').write_text(json.dumps(TOKENS), encoding='utf-8')
     token_file = tmp_path / 'token'
-    token_file.write_text(LENA)
+    token_file.write_text(LENA, encoding='utf-8')
     root = tmp_path / 'datasets'
     (root / 'lena-schmidt').mkdir(parents=True)
     return types.SimpleNamespace(env=env, FS=env.FS, token_file=token_file, root=root, tmp=tmp_path,
-                                 audit=lambda: [json.loads(x) for x in (env.hub_root / 'audit.log').read_text()
+                                 audit=lambda: [json.loads(x) for x in (env.hub_root / 'audit.log').read_text(encoding='utf-8')
                                                 .splitlines()] if (env.hub_root / 'audit.log').exists() else [])
 
 
@@ -167,11 +172,18 @@ def child_env(hub, **extra):
     e = dict(os.environ)
     for k in ('HF_TOKEN', 'HF_HUB_OFFLINE', 'HF_ENDPOINT'):
         e.pop(k, None)
-    e.update({'PYTHONPATH': os.pathsep.join([str(hub.env.fakehub), str(PKG_PARENT), str(hub.env.wrap)]),
-              'FAKEHUB_ROOT': str(hub.env.hub_root), 'HF_TOKEN_PATH': str(hub.token_file),
+    e.update({'FAKEHUB_ROOT': str(hub.env.hub_root), 'HF_TOKEN_PATH': str(hub.token_file),
               'HF_HUB_DISABLE_TELEMETRY': '1', 'HF_HOME': str(hub.tmp / 'hf_home'), 'HF_HUB_DISABLE_XET': '1'})
     e.update({k: str(v) for k, v in extra.items()})
     return e
+
+
+def child(hub, module='d2_dl_wrapper'):
+    """``python -m <module>`` with the fake hub (its ``sitecustomize`` patches the client), the package and the
+    test's own modules on the path in the child's own code: the native interpreter ignores PYTHONPATH."""
+    return [sys.executable, '-X', 'utf8', '-I', '-c', with_path(
+        f"import sitecustomize, runpy\nrunpy.run_module({module!r}, run_name='__main__')", hub.env.fakehub,
+        PKG_PARENT, hub.env.wrap)]
 
 
 def request(hub, repo, target, mode, revision=None, **kw):
@@ -184,8 +196,8 @@ def request(hub, repo, target, mode, revision=None, **kw):
 
 
 def run_worker(hub, req, timeout=120, **extra):
-    r = subprocess.run([sys.executable, '-m', 'd2_dl_wrapper'], input=json.dumps(req) + '\n', text=True,
-                       capture_output=True, env=child_env(hub, **extra), timeout=timeout)
+    r = subprocess.run(child(hub), input=json.dumps(req) + '\n', text=True, capture_output=True,
+                       env=child_env(hub, **extra), timeout=timeout)
     lines = [ln for ln in r.stdout.splitlines() if ln.startswith('DL_RESULT::')]
     assert len(lines) == 1, (r.stdout[-2000:], r.stderr[-3000:])
     return json.loads(lines[0][len('DL_RESULT::'):])
@@ -199,7 +211,8 @@ def seed(hub, name, tmp_dir, lengths=(20, 21), repo=None, private=False, **build
 def no_request_answers(hub):
     """Every hub call from now on fails with a 500: a refusal whose code is not
     a network class was decided before any request."""
-    (hub.env.hub_root / 'faults.json').write_text(json.dumps([{'op': '*', 'kind': '500', 'times': None}]))
+    (hub.env.hub_root / 'faults.json').write_text(json.dumps([{'op': '*', 'kind': '500', 'times': None}]),
+                                                  encoding='utf-8')
 
 
 def tree_digest(path):
@@ -241,8 +254,8 @@ def test_new_writes_the_record_with_head_trees_and_files(hub, tmp_path):
     rec = S.read_record(target)
     assert rec['hub_sha'] == head and rec['display_name'] == 'Würfel'
     assert rec['hub_trees'] == r['trees'] and all(rec['hub_trees'][d] for d in S.SYNC_DIRS)
-    assert set(rec['files']) == {p for p in tree_digest(target) if p.startswith(S.EPISODE_TOP)}
-    assert rec['local_digest'] == S.meta_digest(target)
+    assert set(rec['files']) == {p for p in tree_digest(P.live_dir(target)) if p.startswith(S.EPISODE_TOP)}
+    assert rec['local_digest'] == S.meta_digest(P.live_dir(target))
     assert not HS.tmp_path_of(target, 'new').exists()
     r = run_worker(hub, request(hub, 'lena-schmidt/omx_f_a', target, 'new', head))
     assert r['code'] == 'exists'
@@ -258,12 +271,12 @@ def test_sync_resolves_mains_head_and_replace_over_a_crash_removes_the_marker(hu
     assert r['ok'] and r['revision'] == head2
     rec = S.read_record(target)
     assert (rec['hub_sha'], rec['display_name'], rec['private']) == (head2, 'Mein Name', True)
-    S.session_marker_path(target).write_text('{}')                  # a stop/crash left it behind
+    S.session_marker_path(target).write_text('{}', encoding='utf-8')                  # a stop/crash left it behind
     r = run_worker(hub, request(hub, 'lena-schmidt/omx_f_a', target, 'replace', head1,
-                                meta_digest=S.meta_digest(target)))
+                                meta_digest=S.meta_digest(P.live_dir(target))))
     assert r['ok']
     assert not S.session_marker_path(target).exists()
-    assert json.loads((target / 'meta/info.json').read_text())['total_episodes'] == 2
+    assert json.loads((P.live_dir(target) / 'meta/info.json').read_text(encoding='utf-8'))['total_episodes'] == 2
 
 
 def test_a_copy_remembers_its_source_and_its_visibility(hub, tmp_path):
@@ -282,12 +295,12 @@ def test_each_refusal_removes_the_tmp_and_leaves_the_target(hub, tmp_path, case)
     build = {'old_format': {'codebase_version': 'v2.1'}, 'other_robot': {'robot_type': 'koch'}}.get(case, {})
     head, src = seed(hub, 'omx_f_a', tmp_path, **build)
     if case in ('unsupported', 'noload'):
-        info = json.loads((src / 'meta/info.json').read_text())
+        info = json.loads((src / 'meta/info.json').read_text(encoding='utf-8'))
         if case == 'unsupported':
             info['video_path'] = 'videos/{video_key}/{episode_index}.mp4'
-        (src / 'meta/info.json').write_text(json.dumps(info))
+        (src / 'meta/info.json').write_text(json.dumps(info), encoding='utf-8')
         if case == 'noload':
-            (src / 'meta/NOLOAD').write_text('x')
+            (src / 'meta/NOLOAD').write_text('x', encoding='utf-8')
         head = hub.FS.put_tree('lena-schmidt/omx_f_a', src, private=False, title='odd')
     target = hub.root / 'lena-schmidt/omx_f_a'
     shutil.copytree(src, target)
@@ -298,6 +311,7 @@ def test_each_refusal_removes_the_tmp_and_leaves_the_target(hub, tmp_path, case)
                                 meta_digest=S.meta_digest(target)), **extra)
     assert r['code'] == {'old_format': 'old_format', 'other_robot': 'other_robot', 'unsupported': 'unsupported',
                          'noload': 'broken', 'flip': 'broken'}[case]
+    P.pointer_path(target).unlink(missing_ok=True)                      # with generations a dataset without one gets it
     assert tree_digest(target) == before
     assert not HS.tmp_path_of(target, 'replace').exists()
     assert not Path(f'{target}.bak_sync').exists()
@@ -314,7 +328,7 @@ def test_keep_runs_the_local_gate_first_and_swaps_nothing(hub, tmp_path):
     head, src = seed(hub, 'omx_f_a', tmp_path)
     target = hub.root / 'lena-schmidt/omx_f_a'
     shutil.copytree(src, target)
-    S.session_marker_path(target).write_text('{}')
+    S.session_marker_path(target).write_text('{}', encoding='utf-8')
     no_request_answers(hub)
     r = run_worker(hub, request(hub, 'lena-schmidt/omx_f_a', target, 'keep', head))
     assert r['code'] == 'in_session'
@@ -354,10 +368,11 @@ def test_base_links_the_videos_it_already_has_and_fetches_the_rest(hub, tmp_path
 SLOW = {'FAKEHUB_DELAY_S': 3}          # dataset_info 3 s, then 0.3 s per file: the tmp exists mid-download
 
 
+@renames_only
 def test_a_changed_slot_ends_the_worker_with_nobody_polling(hub, tmp_path):
     head, _ = seed(hub, 'omx_f_a', tmp_path)
     target = hub.root / 'lena-schmidt/omx_f_a'
-    p = subprocess.Popen([sys.executable, '-m', 'd2_dl_wrapper'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    p = subprocess.Popen(child(hub), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, env=child_env(hub, **SLOW), start_new_session=True)
     p.stdin.write(json.dumps(request(hub, 'lena-schmidt/omx_f_a', target, 'new', head)) + '\n')
     p.stdin.close()
@@ -366,7 +381,7 @@ def test_a_changed_slot_ends_the_worker_with_nobody_polling(hub, tmp_path):
     while not tmp.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert tmp.exists()
-    hub.token_file.write_text('hf_harnessotherAAAAAAAAAAAAAAAAA')
+    hub.token_file.write_text('hf_harnessotherAAAAAAAAAAAAAAAAA', encoding='utf-8')
     t0 = time.monotonic()
     p.wait(timeout=10)
     # The worker ended, and its cleaner removes the tmp right after (_remove_after_exit).
@@ -388,7 +403,7 @@ def _running(pid):
     (dead) for such a process; without /proc (macOS) only the signal probe is
     left, and launchd reaps at once."""
     try:
-        stat = Path(f'/proc/{pid}/stat').read_text()
+        stat = Path(f'/proc/{pid}/stat').read_text(encoding='utf-8')
     except FileNotFoundError:
         if Path('/proc/self/stat').exists():
             return False                   # Linux: gone, reaped
@@ -403,12 +418,13 @@ def _running(pid):
     return True
 
 
+@renames_only
 def test_a_dead_parent_ends_the_worker(hub, tmp_path):
     head, _ = seed(hub, 'omx_f_a', tmp_path)
     target = hub.root / 'lena-schmidt/omx_f_a'
     parent = textwrap.dedent(f'''
         import json, subprocess, sys, time
-        p = subprocess.Popen([sys.executable, '-m', 'd2_dl_wrapper'], stdin=subprocess.PIPE,
+        p = subprocess.Popen({child(hub)!r}, stdin=subprocess.PIPE,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, text=True)
         p.stdin.write({json.dumps(json.dumps(request(hub, 'lena-schmidt/omx_f_a', target, 'new', head)))} + '\\n')
         p.stdin.close()
@@ -472,6 +488,7 @@ RACE = textwrap.dedent('''
 ''')
 
 
+@renames_only
 def test_the_tmp_goes_although_the_writers_run_until_the_exit(tmp_path):
     """The watch's exit path against writers that never stop: the tmp must be gone
     soon after the process ended. An rmtree from inside the process lost this race
@@ -486,7 +503,7 @@ def test_the_tmp_goes_although_the_writers_run_until_the_exit(tmp_path):
         while tmp.exists() and time.monotonic() - t0 < 5:
             time.sleep(0.02)
         # The cleaner creates the stage lock's file only once it judged the process ended.
-        lock = S.lock_path(Path(str(tmp)[:-len('.tmp_sync')]))
+        lock = W._lock_path_of_tmp(tmp)
         assert not tmp.exists(), (f'trial {n}: the tmp survived the writers with '
                                   f'{sum(len(f) for _d, _s, f in os.walk(tmp))} files; the cleaner '
                                   f'{"took" if lock.exists() else "never reached"} the stage lock')
@@ -562,7 +579,7 @@ def _counted_lock_opens(count):
 def _cleaner(pid, tmp, own, lock_wait_s=W.CLEANUP_LOCK_WAIT_S, before=''):
     """The cleaner as ``_remove_after_exit`` starts it, handed ``own`` (``_claim``); the
     test's copy of the handle is closed once it runs, as the worker's goes with its exit."""
-    lock = S.lock_path(Path(str(tmp)[:-len('.tmp_sync')]))
+    lock = W._lock_path_of_tmp(tmp)
     try:
         return subprocess.Popen([sys.executable, '-I', '-S', '-c', before + W._CLEANER, str(pid), str(tmp), '30',
                                  str(lock), str(lock_wait_s), str(own)], pass_fds=(own,))
@@ -580,6 +597,7 @@ def _soon(done, bound=CLEANER_BOUND_S):
     return True
 
 
+@renames_only
 def test_the_cleaner_waits_for_the_stage_lock_and_leaves_a_download_that_holds_it(tmp_path):
     target = tmp_path / 'lena-schmidt' / 'omx_f_a'
     target.parent.mkdir(parents=True)
@@ -596,6 +614,7 @@ def test_the_cleaner_waits_for_the_stage_lock_and_leaves_a_download_that_holds_i
     assert (tmp / 'data' / 'a-left-this').exists()          # B's stage removes it itself
 
 
+@renames_only
 def test_the_cleaner_leaves_a_tmp_that_was_made_anew_while_it_waited(tmp_path):
     """A „Beide behalten" copy outlives its download stage WITHOUT the lock: a B
     that re-created the tmp and released the lock inside the cleaner's wait must
@@ -617,6 +636,7 @@ def test_the_cleaner_leaves_a_tmp_that_was_made_anew_while_it_waited(tmp_path):
     assert (tmp / 'data' / 'b-made-this').exists()
 
 
+@renames_only
 def test_the_cleaner_removes_the_leftover_when_the_lock_is_free(tmp_path):
     target = tmp_path / 'lena-schmidt' / 'omx_f_a'
     target.parent.mkdir(parents=True)
@@ -626,6 +646,7 @@ def test_the_cleaner_removes_the_leftover_when_the_lock_is_free(tmp_path):
     assert not tmp.exists()
 
 
+@renames_only
 def test_the_cleaner_removes_only_through_its_handle(tmp_path):
     """The worker's directory goes through the handle the cleaner inherited, never by
     the tmp's name: a directory made at the path at the cleaner's first removal step
@@ -634,13 +655,14 @@ def test_the_cleaner_removes_only_through_its_handle(tmp_path):
     target.parent.mkdir(parents=True)
     tmp = HS.tmp_path_of(target, 'sync')
     _fill(tmp, 'a-left-this')
-    (tmp / 'info.json').write_text('a')
+    (tmp / 'info.json').write_text('a', encoding='utf-8')
     proc = _cleaner(_dead_pid(), tmp, _claim(tmp), before=_moved_aside_at_the_first_removal())
     assert proc.wait(timeout=CLEANER_BOUND_S) == 0
     assert (tmp / 'made-at-that-moment').exists()
     assert list(Path(f'{tmp}.moved').iterdir()) == []
 
 
+@renames_only
 def test_the_cleaner_leaves_its_directory_once_it_is_the_dataset(tmp_path):
     """The emptying happens only while the handle's directory is still at the tmp's
     path: a directory renamed onto the dataset while the cleaner waited for the lock,
@@ -662,6 +684,7 @@ def test_the_cleaner_leaves_its_directory_once_it_is_the_dataset(tmp_path):
     assert (target / 'data' / 'the-dataset').exists()
 
 
+@renames_only
 def test_the_cleaner_waits_for_the_lock_exactly_as_long_as_it_is_told(tmp_path):
     """The lock wait is the cleaner's argument (``CLEANUP_LOCK_WAIT_S``, pinned below),
     never a number in its text: told 0 s while the lock is held, it tries once and leaves."""
@@ -677,7 +700,7 @@ def test_the_cleaner_waits_for_the_lock_exactly_as_long_as_it_is_told(tmp_path):
         assert proc.wait(timeout=CLEANER_BOUND_S) == 0
     finally:
         HS.release_lock(fd)
-    assert count.read_text() == 'x'
+    assert count.read_text(encoding='utf-8') == 'x'
     assert (tmp / 'data' / 'a-left-this').exists()
 
 
@@ -705,17 +728,17 @@ def _a_ends_by_its_watch(hub, req):
     cleaner, which the wrapper starts STOPPED: the scheduler may stall it that long.
     Returns its pid and argv. The stage claims its tmp before it writes into it, so a
     tmp with entries is a claimed one; a bare tmp may not be yet."""
-    p = subprocess.Popen([sys.executable, '-m', 'd2_dl_wrapper'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    p = subprocess.Popen(child(hub), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True,
                          env=child_env(hub, D2_HOLD_CHECK=1, D2_STOP_CLEANER=1), start_new_session=True)
     p.stdin.write(json.dumps(req) + '\n')
     p.stdin.close()
     tmp = HS.tmp_path_of(req['target_dir'], req['mode'])
     assert _soon(lambda: _holds_entries(tmp), WORKER_BOUND_S)
-    hub.token_file.write_text('hf_harnessotherAAAAAAAAAAAAAAAAA')
+    hub.token_file.write_text('hf_harnessotherAAAAAAAAAAAAAAAAA', encoding='utf-8')
     out = p.stdout.read()
     p.wait(timeout=WORKER_BOUND_S)
-    hub.token_file.write_text(LENA)
+    hub.token_file.write_text(LENA, encoding='utf-8')
     assert 'DL_RESULT::{"ok": false, "code": "token_changed"}' in out, out[-2000:]
     spawned = [json.loads(ln[len('SPAWNED::'):]) for ln in out.splitlines() if ln.startswith('SPAWNED::')]
     assert len(spawned) == 1, out[-2000:]
@@ -743,6 +766,7 @@ def _remake(tmp, number):
     (tmp / 'data' / 'b-made-this').write_bytes(b'x' * 1024)
 
 
+@renames_only
 def test_a_stalled_cleaner_never_removes_the_next_downloads_keep_copy(hub, tmp_path):
     """Download A's cleaner, stalled from its start until the next download B of the
     dataset has made and finished its „Beide behalten" copy, leaves that copy. Before
@@ -791,6 +815,7 @@ A_THEN_EXIT = textwrap.dedent('''
 ''')
 
 
+@renames_only
 def test_a_cleaner_from_download_a_never_removes_download_bs_tmp(tmp_path):
     """End to end through _remove_after_exit: download B holds the dataset's stage lock
     and writes into the same deterministic tmp while download A ends by its watch before
@@ -818,6 +843,7 @@ def test_a_cleaner_from_download_a_never_removes_download_bs_tmp(tmp_path):
         assert spawned == [], mode                          # no tmp of its own, no cleaner
 
 
+@renames_only
 def test_a_stage_never_takes_over_a_tmp_it_could_not_clear(hub, tmp_path):
     """A stage claims only a directory it made itself. An old tmp its cleanup could not
     remove (a parent it may not write; on Windows a handle open without
@@ -835,6 +861,7 @@ def test_a_stage_never_takes_over_a_tmp_it_could_not_clear(hub, tmp_path):
     assert not target.exists()
 
 
+@renames_only
 def test_the_cleaners_lock_is_the_stage_lock():
     assert W.CLEANUP_LOCK_WAIT_S == 1.0
     assert HS.STAGE_LOCK_WAIT_S == 1.0
@@ -852,6 +879,7 @@ def _service(hub, token=LENA):
     svc = NS.DatenService(node, root=hub.root, ros=False, start_threads=False, token_reader=lambda: token,
                           secret=b's' * 32)
     svc.download_poll_s = 0.05
+    svc._popen = lambda cmd, **k: subprocess.Popen([*cmd[:cmd.index(sys.executable)], *child(hub, cmd[-1])], **k)
     return svc
 
 
@@ -887,10 +915,10 @@ STUB = textwrap.dedent('''
     if mode == 'heartbeat':
         for i in range(12):
             print('DL_PROGRESS::' + json.dumps({'stage': 'verify', 'done': (i + 1) * 1000}), flush=True)
-            time.sleep(0.05)
+            time.sleep(0.25)
         print('DL_RESULT::' + json.dumps({'ok': True, 'revision': 'r'}), flush=True)
     elif mode == 'silent':
-        time.sleep(0.6)
+        time.sleep(30)
         print('DL_RESULT::' + json.dumps({'ok': True, 'revision': 'r'}), flush=True)
     elif mode in ('bar_then_old_result', 'bar_then_worker_result'):
         # snapshot_download's bar on stderr (merged into the same pipe): '\\r' + text, no newline
@@ -929,24 +957,24 @@ STUB = textwrap.dedent('''
 
 
 def _stub_process(hub, monkeypatch, mode, target, stall_s=60.0, nice=True):
-    (hub.env.wrap / 'd2_stub_worker.py').write_text(STUB)
+    (hub.env.wrap / 'd2_stub_worker.py').write_text(STUB, encoding='utf-8')
     monkeypatch.setattr(NS, 'DOWNLOAD_WORKER_MODULE', 'd2_stub_worker')
-    monkeypatch.setenv('PYTHONPATH', str(hub.env.wrap))
+    monkeypatch.setenv('FAKEHUB_ROOT', str(hub.env.hub_root))
     monkeypatch.setenv('D2_STUB', mode)
     monkeypatch.setenv('D2_PKG', str(PKG_PARENT))
     svc = _service(hub)
     svc.download_stall_s = stall_s
     if not nice:                                    # the supervisor's command without its `nice -n 10`
-        svc._popen = lambda cmd, **kwargs: subprocess.Popen(cmd[cmd.index(sys.executable):], **kwargs)
+        svc._popen = lambda cmd, **kwargs: subprocess.Popen(child(hub, cmd[-1]), **kwargs)
     req = request(hub, 'x/y', target, 'sync', 'r')
     return svc, NS.DownloadProcess(svc, req)
 
 
 def test_a_check_slower_than_the_stall_survives_on_its_heartbeats(hub, tmp_path, monkeypatch):
     target = hub.root / 'lena-schmidt/omx_f_a'
-    svc, proc = _stub_process(hub, monkeypatch, 'heartbeat', target, stall_s=0.25)
+    svc, proc = _stub_process(hub, monkeypatch, 'heartbeat', target, stall_s=2.0)      # a slow start is silence too
     assert proc.run(threading.Event()) == {'ok': True, 'revision': 'r'}
-    svc, proc = _stub_process(hub, monkeypatch, 'silent', target, stall_s=0.25)
+    svc, proc = _stub_process(hub, monkeypatch, 'silent', target, stall_s=2.0)
     assert proc.run(threading.Event()) == {'ok': False, 'code': 'stalled'}
 
 
@@ -964,9 +992,9 @@ def test_a_result_printed_into_an_unfinished_progress_bar_is_the_result(hub, tmp
 
 def _old_copy(target):
     (target / 'meta').mkdir(parents=True)
-    (target / 'meta' / 'info.json').write_text('old')
+    (target / 'meta' / 'info.json').write_text('old', encoding='utf-8')
     S.write_record(target, {'v': 1, 'repo_id': 'lena-schmidt/omx_f_a', 'hub_sha': 'old'})
-    S.session_marker_path(target).write_text('{}')
+    S.session_marker_path(target).write_text('{}', encoding='utf-8')
 
 
 def _kill_when(proc, pred):
@@ -981,25 +1009,27 @@ def _kill_when(proc, pred):
     return proc.run(cancel)
 
 
+@renames_only
 def test_a_kill_between_the_renames_is_recovered_at_once(hub, tmp_path, monkeypatch):
     target = hub.root / 'lena-schmidt/omx_f_a'
     _old_copy(target)
     svc, proc = _stub_process(hub, monkeypatch, 'between_renames', target)
     r = _kill_when(proc, lambda: Path(f'{target}.bak_sync').exists() and not target.exists())
     assert r == {'ok': False, 'code': 'cancelled'}
-    assert (target / 'meta/info.json').read_text() == 'old'
+    assert (target / 'meta/info.json').read_text(encoding='utf-8') == 'old'
     assert S.read_record(target)['hub_sha'] == 'old'
     assert not Path(f'{target}.bak_sync').exists() and not S.record_next_path(target).exists()
     assert not Path(f'{target}.tmp_sync').exists()
 
 
+@renames_only
 def test_a_kill_before_the_first_rename_keeps_the_old_copy_its_record_and_its_marker(hub, tmp_path, monkeypatch):
     target = hub.root / 'lena-schmidt/omx_f_a'
     _old_copy(target)
     svc, proc = _stub_process(hub, monkeypatch, 'before_first_rename', target)
     r = _kill_when(proc, lambda: S.record_next_path(target).exists())
     assert r == {'ok': False, 'code': 'cancelled'}
-    assert (target / 'meta/info.json').read_text() == 'old'
+    assert (target / 'meta/info.json').read_text(encoding='utf-8') == 'old'
     assert S.read_record(target)['hub_sha'] == 'old'
     assert S.session_marker_path(target).exists()
     assert not S.record_next_path(target).exists()
@@ -1007,6 +1037,7 @@ def test_a_kill_before_the_first_rename_keeps_the_old_copy_its_record_and_its_ma
         ['omx_f_a', 'omx_f_a.sync.json', 'omx_f_a.session.json', '.omx_f_a.lock'])
 
 
+@renames_only
 def test_a_stalled_cleaner_never_spoils_the_recovery_of_a_killed_download(hub, tmp_path, monkeypatch):
     """U-1 with download A's cleaner stalled until the next sync download B of the
     dataset has made its tmp and written its next record, and B killed before its first
@@ -1031,7 +1062,7 @@ def test_a_stalled_cleaner_never_spoils_the_recovery_of_a_killed_download(hub, t
         monkeypatch.setattr(HS, 'stage_lock', after_the_cleaner)
         os.kill(cleaner, signal.SIGCONT)
         assert _kill_when(proc, lambda: True) == {'ok': False, 'code': 'cancelled'}
-        assert (target / 'meta/info.json').read_text() == 'old'
+        assert (target / 'meta/info.json').read_text(encoding='utf-8') == 'old'
         assert S.read_record(target)['hub_sha'] == 'old'
         assert S.session_marker_path(target).exists()
         assert not S.record_next_path(target).exists()

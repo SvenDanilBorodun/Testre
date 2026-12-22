@@ -13,6 +13,8 @@
 //               the robot rebuilds its last consistent state), „Online-Version
 //               laden" (only with a proven hub copy) and „Ganzen Datensatz löschen";
 //               while the robot works on it (an edit lease) its progress instead
+//   unreadable  another program holds its files (C5-05): its line, no action; the
+//               robot sent its name and nothing else, and the page asks again
 //   broken      incomplete / old format / unsupported: its line, delete only
 //   online      only on Hugging Face: „Laden und ansehen"
 //   ok          the seven sync states, with the busy overlays of daten_state
@@ -241,6 +243,19 @@ export function cardModel(card, ctx) {
       actions,
       menu: link ? [{ id: 'hub_link', icon: 'externalLink', label: COPY.menu.hubLink, href: link.href, title: link.title }] : null,
       mergePick: mergePick(COPY.card.crashed),
+    };
+  }
+
+  // ---- a dataset the robot cannot read just now: nothing is known of it, so
+  // nothing is offered, and it never looks like a broken one
+  if (local && local.state === 'unreadable') {
+    return {
+      ...base,
+      kind: 'unreadable',
+      badge: null,
+      thumb: 'none',
+      hint: { kind: 'state', text: COPY.card.unreadable, icon: 'info' },
+      mergePick: ctx.mergeMode ? { selected: false, disabled: true, title: COPY.card.unreadable } : null,
     };
   }
 

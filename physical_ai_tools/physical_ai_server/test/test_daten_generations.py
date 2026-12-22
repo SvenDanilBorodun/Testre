@@ -1,0 +1,954 @@
+#!/usr/bin/env python3
+#
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""Daten on datasets stored in generations, as on Windows (spec C, C5-05), through the real service.
+
+``DatenService`` runs its real edit and download workers as processes against the fake hub, the sidecar's
+``Library`` reads the results: every action leaves exactly one generation per dataset, sibling files under the
+dataset's own name, and what the page is told is what is on the disk. Then what an ended worker leaves: Windows
+has no cleaner process, the supervisor brings the dataset in line while its job still holds it, and never removes
+the generation that became the dataset.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import textwrap
+import threading
+import time
+import types
+
+import pytest
+
+pytest.importorskip('huggingface_hub')
+pytest.importorskip('httpx')
+pytest.importorskip('av')
+pq = pytest.importorskip('pyarrow.parquet')
+
+from daten_timeout import per_test_time_limit  # noqa: E402,F401
+import generation_mode  # noqa: E402
+from ntfs_like import NtfsLike  # noqa: E402
+import test_daten_download_worker as D  # noqa: E402
+from test_daten_download_worker import env, hub  # noqa: E402,F401 — fixtures
+from physical_ai_server import record_rule, scene_provenance  # noqa: E402
+from physical_ai_server.daten import library as L  # noqa: E402
+from physical_ai_server.daten import node_service as NS  # noqa: E402
+from physical_ai_server.data_processing import data_editor_v3 as E  # noqa: E402
+from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
+from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
+from physical_ai_server.data_processing import edit_worker  # noqa: E402
+from physical_ai_server.data_processing import hub_sync as HS  # noqa: E402
+from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
+from test_v3_surgery_layout import build_dataset, build_real_dataset  # noqa: E402
+
+TEST_TIMEOUT_S = 240.0
+JOB_BOUND_S = 120.0
+NS_NAME = 'lena-schmidt'
+
+
+@pytest.fixture(autouse=True)
+def generations(monkeypatch):
+    off = generation_mode.on()
+    monkeypatch.setattr(D, 'with_path', __import__('child_path').with_path)
+    yield
+    off()
+
+
+@pytest.fixture()
+def service(hub, monkeypatch):  # noqa: F811
+    """The node's service on ``hub.root``, its workers real processes with the root the station hands them."""
+    for k, v in D.child_env(hub, EDUBOTICS_DATA_ROOT=hub.root).items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(NS, 'DOWNLOAD_WORKER_MODULE', 'd2_dl_wrapper')
+    svc = D._service(hub)
+    svc._account_resolver = lambda: {NS_NAME}
+    svc._namespace_reader = lambda: {NS_NAME}
+    svc._name_rule = lambda name: name
+    yield svc
+
+
+def do(svc, action, **args):
+    out = svc.command(action, json.dumps(args))
+    assert out['success'], out
+    job_id = out['result']['job_id']
+    deadline = time.monotonic() + JOB_BOUND_S
+    while time.monotonic() < deadline:
+        job = next(j for j in svc.state_payload()['jobs'] if j['job_id'] == job_id)
+        if job['state'] != 'running':
+            return job
+        time.sleep(0.05)
+    raise AssertionError(f'{action} did not end')
+
+
+def library(hub, tmp_path):  # noqa: F811
+    return {e['name']: e for e in L.Library(root=hub.root, clip_tmp_dir=tmp_path / 'clips').scan([NS_NAME])}
+
+
+def dataset(hub, name='omx_f_a'):  # noqa: F811
+    return hub.root / NS_NAME / name
+
+
+G1, G2 = 'gen-00000001', 'gen-00000002'
+
+
+def building(ds):
+    """Is the build of a worker under way: its folder, marked, with something in it?"""
+    return any(D._holds_entries(P.generation_dir(ds, name)) for name in P.read_layout(ds).marked)
+
+
+def layout(hub):  # noqa: F811
+    """The namespace folder judged: ``{dataset: its one generation}``; no other file or folder than a dataset may
+    have, each under the dataset's own name."""
+    ns, out = hub.root / NS_NAME, {}
+    for name in sorted(os.listdir(ns)):
+        if (ns / name).is_dir():
+            inside = sorted(os.listdir(ns / name))
+            assert inside == ['current', P.read_layout(ns / name).live], f'{name}: {inside}'
+            out[name] = P.read_layout(ns / name).live
+    for name in os.listdir(ns):
+        base = re.sub(r'(\.sync\.json|\.lock)$', '', name).lstrip('.')
+        assert base in out or name.endswith('.lock'), f'{name}: {os.listdir(ns)}'
+    return out
+
+
+def test_every_edit_leaves_one_generation_and_the_page_sees_it(service, hub, tmp_path):  # noqa: F811
+    pytest.importorskip('lerobot')
+    build_real_dataset(P.live_dir(dataset(hub)), sessions=((12, 13, 12),))
+    a = f'{NS_NAME}/omx_f_a'
+    before = library(hub, tmp_path)['omx_f_a']
+    assert (before['state'], before['total_episodes']) == ('ok', 3)
+    first = P.read_layout(dataset(hub)).live
+
+    assert do(service, 'edit', op='delete', dataset=a, meta_digest=before['meta_digest'],
+              episodes=[1])['state'] == 'done'
+    now = library(hub, tmp_path)
+    assert now['omx_f_a']['total_episodes'] == 2 and now['omx_f_a']['meta_digest'] != before['meta_digest']
+    second = layout(hub)['omx_f_a']
+    assert layout(hub) == {'omx_f_a': second} and second != first
+
+    split = do(service, 'edit', op='split', dataset=a, meta_digest=now['omx_f_a']['meta_digest'], episodes=[0],
+               new_name='teil', owner_ns=NS_NAME)
+    assert (split['state'], split['kept'], split['moved']) == ('done', 1, 1), split
+    now = library(hub, tmp_path)
+    assert {n: e['total_episodes'] for n, e in now.items()} == {'omx_f_a': 1, 'omx_f_teil': 1}
+    assert now['omx_f_teil']['display_name'] == 'teil' and set(layout(hub)) == {'omx_f_a', 'omx_f_teil'}
+    halves = layout(hub)
+    assert halves['omx_f_a'] not in (first, second)
+
+    merge = do(service, 'edit', op='merge', new_name='alles', owner_ns=NS_NAME, datasets=[
+        {'id': f'{NS_NAME}/{n}', 'meta_digest': now[n]['meta_digest']} for n in ('omx_f_a', 'omx_f_teil')])
+    assert (merge['state'], merge['episodes']) == ('done', 2), merge
+    assert layout(hub) == {**halves, 'omx_f_alles': P.live_dir(dataset(hub, 'omx_f_alles')).name}
+    exists = service.command('edit', json.dumps({
+        'op': 'split', 'dataset': f'{NS_NAME}/omx_f_alles', 'episodes': [0], 'new_name': 'teil', 'owner_ns': NS_NAME,
+        'meta_digest': library(hub, tmp_path)['omx_f_alles']['meta_digest']}))
+    assert exists['code'] == 'exists'
+
+    gone = do(service, 'delete_dataset', dataset=f'{NS_NAME}/omx_f_teil',
+              meta_digest=now['omx_f_teil']['meta_digest'])
+    assert gone['state'] == 'done' and set(layout(hub)) == {'omx_f_a', 'omx_f_alles'}
+    assert set(library(hub, tmp_path)) == {'omx_f_a', 'omx_f_alles'}
+
+
+def test_keep_both_uploads_the_generation_it_made(service, hub, tmp_path):  # noqa: F811
+    pytest.importorskip('lerobot')
+    base = build_real_dataset(tmp_path / 'src' / 'omx_f_a', sessions=((12, 13),))
+    head = hub.FS.put_tree(f'{NS_NAME}/omx_f_a', base, private=False, title='seed')
+    build_real_dataset(P.live_dir(dataset(hub)), sessions=((12,),), seed=7)
+    sent = []
+    worker = types.SimpleNamespace(is_alive=lambda: True, is_busy=lambda: False, is_processing=False)
+
+    def send(request):
+        sent.append(dict(request, episodes=S.meta_digest(P.live_dir(request['local_dir']))))
+        threading.Timer(0.1, service.on_hf_status, [{'status': 'Success', 'operation': 'upload',
+                                                     'repo_id': request['repo_id']}]).start()
+        return True
+    worker.send_request = send
+    service.node.hf_api_worker = worker
+    entry, own = library(hub, tmp_path)['omx_f_a'], P.live_dir(dataset(hub)).name
+    job = do(service, 'keep_both', dataset=f'{NS_NAME}/omx_f_a', expected_hub_sha=head,
+             meta_digest=entry['meta_digest'])
+    assert (job['state'], job['episodes']) == ('done', 3), job
+    assert layout(hub)['omx_f_a'] != own
+    assert [r['local_dir'] for r in sent] == [str(dataset(hub).resolve())]
+    assert sent[0]['episodes'] == library(hub, tmp_path)['omx_f_a']['meta_digest']
+
+
+def test_an_interrupted_recording_is_judged_and_a_start_writes_the_missing_pointers(service, hub):  # noqa: F811
+    pytest.importorskip('lerobot')
+    build_real_dataset(P.generation_dir(dataset(hub), G1), sessions=((12, 13),))
+    S.session_marker_path(dataset(hub)).write_text('{}', encoding='utf-8')
+    assert service.recover_all() == [(f'{NS_NAME}/omx_f_a', 'recovered'), (f'{NS_NAME}/omx_f_a', 'intact')]
+    assert not S.session_marker_path(dataset(hub)).exists() and layout(hub) == {'omx_f_a': G1}
+
+
+def test_a_start_clears_a_split_that_only_left_its_journal(service, hub):  # noqa: F811
+    """The last step of a split is its journal's removal: both datasets stand, and nothing else tells of it."""
+    ds = _local(hub)
+    S.write_json_atomic(S.journal_path(ds), {'op': 'split', 'path': str(ds), 'new': str(dataset(hub, 'omx_f_b')),
+                                             'was': 'of the old content', 'part': 'of the new one'})
+    assert HS.leftover_datasets(ds.parent) == set()
+    service.recover_all()
+    assert not S.journal_path(ds).exists() and layout(hub) == {'omx_f_a': G1}
+
+
+def _is_case_blind(folder):
+    (folder / 'Case').mkdir()
+    return (folder / 'case').exists()
+
+
+def test_a_recording_in_another_spelling_holds_the_dataset(service, hub, tmp_path):  # noqa: F811
+    """On Windows „Wuerfel" and „wuerfel" are one folder: the recorder was in it while an edit removed it."""
+    ds = build_dataset(P.live_dir(dataset(hub, 'omx_f_Wuerfel')), lengths=(20,)).parent
+    typed = dataset(hub, 'omx_f_wuerfel')
+    service.node.on_recording = True
+    service.node.data_manager = types.SimpleNamespace(_save_path=typed)
+    assert service.busy_kind(ds) == service.busy_kind(typed) == 'record'
+    if _is_case_blind(tmp_path):
+        assert service.state_payload()['busy'] == [{'id': f'{NS_NAME}/omx_f_Wuerfel', 'kind': 'record'}]
+        assert service.path_of(f'{NS_NAME}/OMX_f_wuerfel') == ds.resolve()
+        digest = S.meta_digest(P.live_dir(ds))
+        for name in ('omx_f_Wuerfel', 'omx_f_wuerfel'):
+            refused = service.command('delete_dataset', json.dumps({'dataset': f'{NS_NAME}/{name}',
+                                                                    'meta_digest': digest}))
+            assert refused['code'] == 'busy_record', refused
+        assert [e['id'] for e in L.Library(root=hub.root, clip_tmp_dir=tmp_path / 'c').scan([NS_NAME])] == [
+            f'{NS_NAME}/omx_f_Wuerfel']
+
+
+def test_a_pointer_that_cannot_be_read_is_never_a_missing_dataset(service, hub, tmp_path, monkeypatch):  # noqa: F811
+    ds = _local(hub)
+    assert NS.COMMAND_WAIT_S == 1.0
+    monkeypatch.setattr(NS, 'COMMAND_WAIT_S', 0.1)
+    monkeypatch.setattr(HS.PC, 'REPLACE_RETRY_S', 0.1)
+    sidecar = L.Library(root=hub.root, clip_tmp_dir=tmp_path / 'clips')
+    with NtfsLike(shut=[P.pointer_path(ds)]):
+        refused = service.command('delete_dataset', json.dumps({'dataset': f'{NS_NAME}/omx_f_a', 'meta_digest': 'x'}))
+        assert (refused['code'], refused['message']) == ('internal', NS.T.DATASET_FILE_BUSY_DE)
+        links = service.command('link', json.dumps({'datasets': [f'{NS_NAME}/omx_f_a', f'{NS_NAME}/omx_f_no']}))
+        assert list(links['result']['tokens']) == [f'{NS_NAME}/omx_f_a'] and links['result']['missing'] == [
+            f'{NS_NAME}/omx_f_no']
+        assert sidecar.scan([NS_NAME]) == [UNREADABLE]
+        with pytest.raises(L.LibraryError) as overloaded:               # one dataset asked for: 503 with Retry-After
+            sidecar.summary(f'{NS_NAME}/omx_f_a')
+        assert overloaded.value.code == 'overloaded'
+    with NtfsLike(shut=[S.record_path(ds)]):
+        assert sidecar.scan([NS_NAME]) == [UNREADABLE]
+    assert [(e['id'], e['state']) for e in sidecar.scan([NS_NAME])] == [(f'{NS_NAME}/omx_f_a', 'ok')]
+
+
+UNREADABLE = {'id': f'{NS_NAME}/omx_f_a', 'ns': NS_NAME, 'name': 'omx_f_a', 'state': 'unreadable'}
+
+
+def test_a_dataset_nobody_can_read_takes_no_other_one_away(service, hub, tmp_path, monkeypatch):  # noqa: F811
+    """One pointer the account may never read, and the page showed no dataset at all; at the start no interrupted
+    recording was judged any more, the healthy ones included."""
+    _local(hub)
+    for name in ('omx_f_b', 'omx_f_c'):
+        build_dataset(P.live_dir(dataset(hub, name)), lengths=(20,))
+    for name in ('omx_f_a', 'omx_f_c'):
+        S.session_marker_path(dataset(hub, name)).write_text('{}', encoding='utf-8')
+    monkeypatch.setattr(L, 'LIST_WAIT_S', 0.05)
+    monkeypatch.setattr(HS.PC, 'REPLACE_RETRY_S', 0.05)
+    judged = []
+    monkeypatch.setattr(service, '_judge_interrupted', lambda path: judged.append(path.name))
+    sidecar = L.Library(root=hub.root, clip_tmp_dir=tmp_path / 'clips')
+    with NtfsLike(shut=[P.pointer_path(dataset(hub))]):
+        local = sidecar.scan([NS_NAME])
+        assert [(e['name'], e['state']) for e in local] == [
+            ('omx_f_a', 'unreadable'), ('omx_f_b', 'ok'), ('omx_f_c', 'in_session')] and local[0] == UNREADABLE
+        listed = {e['id']: {'id': e['id'], 'head': 'h'} for e in local}
+        sync = L.sync_map(sidecar, local, {}, listed)
+        assert sidecar.records(local).keys() == {f'{NS_NAME}/omx_f_b', f'{NS_NAME}/omx_f_c'}
+        service.recover_all()
+        assert judged == ['omx_f_c']
+        # What an older page would offer for a state it does not know: the robot refuses it by itself.
+        for request, code in (({}, 'invalid'), ({'meta_digest': ''}, 'invalid'), ({'meta_digest': 'x'}, 'internal')):
+            out = service.command('delete_dataset', json.dumps({'dataset': f'{NS_NAME}/omx_f_a', **request}))
+            assert (out['success'], out['code']) == (False, code), out
+        assert out['message'] == NS.T.DATASET_FILE_BUSY_DE and dataset(hub).is_dir()
+    assert sync[f'{NS_NAME}/omx_f_a'] == {'state': 'unknown', 'reason': 'not_asked', 'head': None}, \
+        'never „only online“: that card offers a download over it'
+    assert [e['state'] for e in sidecar.scan([NS_NAME])] == ['in_session', 'ok', 'in_session']
+
+
+@pytest.mark.parametrize('stamp, key, value', [
+    ('edubotics_record_rule.json', 'record_rule', 'grid'),
+    ('edubotics_scene_camera.json', 'scene_camera_profile', 'tower_v1')])
+def test_a_card_never_keeps_a_guess_about_a_held_stamp(hub, tmp_path, monkeypatch, stamp, key, value):  # noqa: F811
+    """It read „unbekannt“, and the library remembered that until the dataset changed: no merge took it any more."""
+    ds = _local(hub)
+    record_rule.write_stamp(P.live_dir(ds), 'grid')
+    scene_provenance.write_stamp(P.live_dir(ds), '3efca10f3a05', 'windows')
+    monkeypatch.setattr(L, 'LIST_WAIT_S', 0.05)
+    sidecar = L.Library(root=hub.root, clip_tmp_dir=tmp_path / 'clips')
+    sidecar.meta_digest(P.live_dir(ds))                 # which reads the stamp too: the scanner comes right after it
+    with NtfsLike(shut=[P.live_dir(ds) / 'meta' / stamp]):
+        assert sidecar.scan([NS_NAME]) == [UNREADABLE]
+    assert [(e['state'], e[key]) for e in sidecar.scan([NS_NAME])] == [('ok', value)]
+
+
+def test_a_damaged_data_file_costs_the_summary_only_its_size(tmp_path):
+    """Held is asked again; damaged is an answer, and the episodes are still shown."""
+    ds = tmp_path / NS_NAME / 'omx_f_a'
+    build_dataset(ds, lengths=(20, 21))
+    sidecar = L.Library(root=tmp_path, clip_tmp_dir=tmp_path / 'clips')
+    sidecar.hints(f'{NS_NAME}/omx_f_a', S.meta_digest(P.live_dir(ds)))         # the list has them by now
+    next((ds / 'data').rglob('*.parquet')).write_bytes(b'no footer')
+    told = sidecar.summary(f'{NS_NAME}/omx_f_a')
+    assert [(e['i'], e['length'], e['bytes']['data_estimate']) for e in told['episodes']] == [(0, 20, 0), (1, 21, 0)]
+
+
+def test_a_decision_over_a_held_file_is_asked_again(hub, tmp_path, monkeypatch):  # noqa: F811
+    """The page's „Hochladen“ dialog: 503, which it asks again for, and never 500 or a state somebody guessed."""
+    ds = _local(hub)
+    sidecar = L.Library(root=hub.root, clip_tmp_dir=tmp_path / 'clips')
+    monkeypatch.setattr(HS.PC, 'REPLACE_RETRY_S', 0.05)
+    view = {'state': 'present', 'head': 'h' * 40, 'complete': True, 'trees': {}, 'files': dict}
+    with NtfsLike(shut=[P.live_dir(ds) / 'meta' / 'info.json']), pytest.raises(L.LibraryError) as held:
+        sidecar.decide(P.live_dir(ds), {'hub_sha': 'old', 'local_digest': 'other'}, view)
+    assert held.value.code == 'overloaded'
+
+    def no_net(*a):
+        raise ConnectionResetError(104, 'reset')
+    monkeypatch.setattr(S, 'decide', no_net)
+    with pytest.raises(ConnectionResetError):
+        sidecar.decide(P.live_dir(ds), {}, view)
+
+
+def test_a_list_waits_a_moment_for_each_dataset_and_never_for_all(hub, tmp_path, monkeypatch):  # noqa: F811
+    for name in ('omx_f_a', 'omx_f_b', 'omx_f_c'):
+        build_dataset(P.live_dir(dataset(hub, name)), lengths=(20,))
+        HS.recover(dataset(hub, name))
+    sidecar = L.Library(root=hub.root, clip_tmp_dir=tmp_path / 'clips')
+    assert L.LIST_WAIT_S == 0.5
+    with NtfsLike(shut=[P.pointer_path(dataset(hub, 'omx_f_b'))], for_s=0.2):
+        assert [e['state'] for e in sidecar.scan([NS_NAME])] == ['ok'] * 3, 'a scanner is gone in a moment'
+    began = time.monotonic()
+    with NtfsLike(shut=[P.pointer_path(dataset(hub, n)) for n in ('omx_f_a', 'omx_f_b', 'omx_f_c')]):
+        assert [e['state'] for e in sidecar.scan([NS_NAME])] == ['unreadable'] * 3
+    assert 1.4 < time.monotonic() - began < 5.0
+
+
+# ── a file another program holds is no verdict about a dataset ────────────────
+
+def _second_session(ds):
+    """Its last episode's row in a file of its own, as a resumed session leaves it; answers that file."""
+    first = next((P.live_dir(ds) / 'meta' / 'episodes').rglob('*.parquet'))
+    rows = pq.read_table(first)
+    newest = first.with_name('file-001.parquet')
+    pq.write_table(rows.slice(rows.num_rows - 1), newest)
+    pq.write_table(rows.slice(0, rows.num_rows - 1), first)
+    return newest
+
+
+@pytest.fixture()
+def hold(monkeypatch):
+    """The files another program has open and shares with nobody, for pyarrow and PyAV, which open files themselves
+    (``NtfsLike`` holds Python's own ``open``); with ``for_s`` until that long after the first refusal."""
+    class Held(list):
+        for_s = began = None
+
+        def refuses(self, path):
+            if self.for_s is not None and self.began is not None and time.monotonic() - self.began >= self.for_s:
+                return False
+            if not any(os.path.exists(one) and os.path.samefile(path, one) for one in self):
+                return False
+            self.began = self.began or time.monotonic()
+            return True
+    held = Held()
+
+    def refusing(real):
+        def read(path, *a, **k):
+            if isinstance(path, (str, os.PathLike)) and os.path.exists(path) and held.refuses(path):
+                raise PermissionError(13, 'Permission denied', str(path))
+            return real(path, *a, **k)
+        return read
+    monkeypatch.setattr(pq, 'read_table', refusing(pq.read_table))
+    monkeypatch.setattr(V.av, 'open', refusing(V.av.open))
+    monkeypatch.setattr(HS.PC, 'REPLACE_RETRY_S', 0.1)
+    return held
+
+
+def test_a_repair_never_drops_the_episodes_of_a_file_another_program_holds(tmp_path, hold):
+    """„Reparieren“ rebuilds a dataset from every episode file it can read. The one the virus scanner held just then
+    counted as damaged: its episodes went with the old content, and the job said „done“."""
+    ds = tmp_path / NS_NAME / 'omx_f_a'
+    build_dataset(ds, lengths=(20, 21, 22))
+    newest = _second_session(ds)
+    S.session_marker_path(ds).write_text('{}', encoding='utf-8')
+    before = D.tree_digest(ds)
+    hold.append(newest)
+    refused = edit_worker.run_edit({'mode': 'repair', 'dataset_path': str(ds)}, root=str(tmp_path))
+    assert not refused['success'] and refused['message'] == NS.T.DATASET_FILE_BUSY_DE, refused
+    assert D.tree_digest(ds) == before and S.session_marker_path(ds).exists()
+    hold.clear()
+    newest.write_bytes(newest.read_bytes()[:-200])                      # really damaged: the hard end's file
+    assert [V.Source(ds, salvage=True).skipped, len(V.salvage(ds).episodes)] == [
+        ['meta/episodes/chunk-000/file-001.parquet'], 2]
+
+
+@pytest.mark.parametrize('what', ['meta/info.json', 'meta/tasks.parquet', 'meta/episodes/**/*.parquet',
+                                  'data/**/*.parquet', 'videos/**/*.mp4'])
+def test_the_engine_never_judges_a_dataset_by_a_file_that_is_held(tmp_path, hold, what):
+    """The gate of every upload, Start and repair, and the salvage, each held to every file it opens."""
+    ds = tmp_path / NS_NAME / 'omx_f_a'
+    build_dataset(ds, lengths=(20, 21))
+    hold.append(next(ds.glob(what)))
+    with NtfsLike(shut=hold):
+        with pytest.raises(PermissionError):
+            V.integrity(ds)
+        if what.startswith('meta'):                                     # what a salvage decides by
+            with pytest.raises(PermissionError):
+                V.salvage(ds)
+        if what.startswith('data'):                                     # what an edit copies from
+            with pytest.raises(PermissionError):
+                V.Source(ds).data_rows(0)
+
+
+@pytest.mark.parametrize('what', ['info.json', 'the episodes', 'meta'])
+def test_a_dataset_whose_files_are_held_is_never_called_incomplete(service, hub, tmp_path, hold, what):  # noqa: F811
+    """„Dieser Datensatz ist unvollständig … Du kannst ihn ganz löschen“ would be said of a whole one, and the
+    sidecar remembered it until its next start."""
+    ds = _local(hub)
+    root = P.live_dir(ds)
+    held = {'info.json': root / 'meta' / 'info.json', 'meta': root / 'meta' / 'tasks.parquet',
+            'the episodes': next((root / 'meta' / 'episodes').rglob('*.parquet'))}[what]
+    sidecar = L.Library(root=hub.root, clip_tmp_dir=tmp_path / 'clips')
+    digest = sidecar.meta_digest(root)
+    hold.append(held)
+    with NtfsLike(shut=[held]):
+        if what != 'meta':
+            sidecar.meta_digest = lambda folder: digest                 # it was read just before the program came
+        assert sidecar.scan([NS_NAME]) == [UNREADABLE]
+        for action, args in (('delete_dataset', {}), ('edit', {'op': 'delete', 'episodes': [0]})):
+            out = service.command(action, json.dumps({'dataset': f'{NS_NAME}/omx_f_a', 'meta_digest': digest, **args}))
+            assert (out['code'], out['message']) == ('internal', NS.T.DATASET_FILE_BUSY_DE), (action, out)
+    hold.clear()
+    assert [e['state'] for e in sidecar.scan([NS_NAME])] == ['ok']
+
+
+EDITS = {'delete': {'mode': 'delete', 'delete_episode_num': [0]},
+         'split': {'mode': 'split', 'episodes': [0], 'new_name': 'teil'},
+         'merge': {'mode': 'merge'}}
+FILES_OF_A_DATASET = (
+    'meta/info.json', 'meta/tasks.parquet', 'meta/stats.json', 'meta/edubotics_record_rule.json',
+    'meta/edubotics_scene_camera.json', 'meta/episodes/**/*.parquet', 'data/**/*.parquet', 'videos/**/*.mp4',
+    '../current', '../../omx_f_a.sync.json')
+
+
+@pytest.mark.parametrize('op', EDITS)
+@pytest.mark.parametrize('name', FILES_OF_A_DATASET)
+def test_a_file_held_for_a_moment_costs_an_edit_only_the_moment(tmp_path, monkeypatch, hold, op, name):
+    """Every file of a real dataset, one by one, through the real engine: held for a moment the edit is done; held for
+    good it is refused in the words that name the cause, and no byte of the dataset has changed."""
+    pytest.importorskip('lerobot')
+    ns = tmp_path / NS_NAME
+    ds, other = ns / 'omx_f_a', ns / 'omx_f_b'
+    for one in (ds, other)[:2 if op == 'merge' else 1]:
+        build_real_dataset(P.generation_dir(one, G1), sessions=((5, 6),))
+        record_rule.write_stamp(P.generation_dir(one, G1), 'grid')
+        scene_provenance.write_stamp(P.generation_dir(one, G1), '3efca10f3a05', 'windows')
+        HS.point_to(one, G1)
+        S.write_record(one, {'v': 1, 'repo_id': S.folder_id(one)})
+    paths = {'delete': {'delete_dataset_path': str(ds)},
+             'split': {'dataset_path': str(ds), 'new_path': str(ns / 'omx_f_teil')},
+             'merge': {'merge_dataset_list': [str(ds), str(other)], 'output_path': str(ns / 'omx_f_gesamt')}}[op]
+    file = next((ds / G1).glob(name)) if '..' not in name else (ds / G1 / name).resolve()
+
+    def run(for_s):
+        hold[:], hold.for_s, hold.began = [file], for_s, None
+        with NtfsLike(shut=[file], for_s=for_s) as disk, HS.PC.patience(HS.PC.ACTION_WAIT_S):
+            result = edit_worker.run_edit({**EDITS[op], **paths}, root=str(tmp_path))
+        hold.clear()
+        return result, bool(disk.refused) or hold.began is not None
+    before = D.tree_digest(ns)
+    monkeypatch.setattr(HS.PC, 'REPLACE_RETRY_S', 0.3)
+    result, met = run(None)
+    needs_it = met and not result['success']
+    if needs_it:
+        assert result['message'] == NS.T.DATASET_FILE_BUSY_DE, (name, result)
+        assert {k: v for k, v in D.tree_digest(ns).items() if not k.endswith('.lock')} == {
+            k: v for k, v in before.items() if not k.endswith('.lock')}, f'{name}: changed by a refused {op}'
+    else:
+        # Nobody reads it: an edit counts its own from the episodes, and a held one goes later.
+        assert name == 'meta/stats.json' and op != 'split', f'{op} never read {name}'
+        return
+    monkeypatch.setattr(HS.PC, 'REPLACE_RETRY_S', 5.0)
+    result, met = run(0.25)
+    assert result['success'] and met, (name, result)
+
+
+@pytest.fixture()
+def unlistable(monkeypatch):
+    """The folders nobody may list now. ``Path.rglob`` passes over one in silence."""
+    shut, scandir, listdir = [], os.scandir, os.listdir
+
+    def refusing(real):
+        def lists(path='.'):
+            if any(str(path) == str(one) for one in shut):
+                raise PermissionError(13, 'Permission denied', str(path))
+            return real(path)
+        return lists
+    monkeypatch.setattr(os, 'scandir', refusing(scandir))
+    monkeypatch.setattr(os, 'listdir', refusing(listdir))
+    return shut
+
+
+def test_a_folder_nobody_can_list_is_never_taken_for_an_empty_one(tmp_path, unlistable):
+    """Its files were „gone“: an upload deleted them on Hugging Face, a digest and a manifest left them out, and the
+    page called the dataset incomplete."""
+    ds = tmp_path / NS_NAME / 'omx_f_a'
+    build_dataset(ds, lengths=(20, 21))
+    hub_files = {p.relative_to(ds).as_posix(): {} for p in ds.rglob('*') if p.is_file()}
+    assert HS._local_ops(ds, hub_files)[1] == []
+    readers = {
+        'the upload': lambda: HS._local_ops(ds, hub_files), 'the manifest': lambda: S.files_manifest(ds),
+        'the content decision': lambda: S.local_files(ds), 'the snapshot': lambda: HS.sync_snapshot(ds)}
+    for folder, more in ((next((ds / 'videos').glob('*/*')), {}),
+                         (next((ds / 'data').glob('*')), {'the gate': lambda: V.integrity(ds)}),
+                         (next((ds / 'meta' / 'episodes').glob('*')), {
+                             'the version': lambda: S.meta_digest(ds), 'the state': lambda: L.dataset_state(ds),
+                             'the engine': lambda: V.Source(ds), 'a repair': lambda: V.salvage(ds)})):
+        unlistable[:] = [folder]
+        for what, read in {**readers, **more}.items():
+            with pytest.raises(PermissionError):
+                read()
+                pytest.fail(f'{what} did not see that {folder.relative_to(ds)} cannot be listed')
+    unlistable.clear()
+    assert L.dataset_state(ds) == 'ok' and HS._local_ops(ds, hub_files)[1] == []
+
+
+def test_a_download_whose_files_are_held_is_not_called_damaged(service, hub, tmp_path, monkeypatch):  # noqa: F811
+    """„Der Datensatz auf Hugging Face ist beschädigt“ was said of a whole one."""
+    head, _ = D.seed(hub, 'omx_f_a', tmp_path)
+    monkeypatch.setitem(WRAPS, 'held_check', '''
+        import runpy
+        import pyarrow.parquet as pq
+        from physical_ai_server.utils import platform_compat as PC
+        PC.REPLACE_RETRY_S = 0.1
+        def held(path, *a, **k):
+            raise PermissionError(13, 'Permission denied', str(path))
+        pq.read_table = held
+        runpy.run_module('d2_dl_wrapper', run_name='__main__')
+    ''')
+    assert download(service, hub, monkeypatch, 'held_check', 'new', head) == {'ok': False, 'code': 'file_busy'}
+
+
+# ── an edit worker that ends without a result ─────────────────────────────────
+
+STANDS_STILL = '''
+import os, sys, time
+from physical_ai_server.data_processing import hub_sync as H
+replace = H.PC.replace_with_retry
+def stop(src, dst):
+    if dst.name == 'current' and dst.parent.name == os.environ['BEFORE'] and src.suffix == '.incomplete':
+        print('standing', flush=True)
+        time.sleep(3600)
+    replace(src, dst)
+H.PC.replace_with_retry = stop
+from physical_ai_server.data_processing import edit_worker
+sys.exit(edit_worker.main())
+'''
+
+
+def test_a_split_whose_worker_was_killed_is_taken_back_at_once(service, hub, tmp_path, monkeypatch):  # noqa: F811
+    """It stood between the split's two swaps. The next start finished the split over 20 episodes recorded since; now
+    the job itself brings both datasets in line while it still holds them."""
+    pytest.importorskip('lerobot')
+    build_real_dataset(P.generation_dir(dataset(hub), G1), sessions=((12, 13, 12),))
+    HS.recover(dataset(hub))
+    before = library(hub, tmp_path)['omx_f_a']
+    monkeypatch.setenv('BEFORE', 'omx_f_a')
+    started, killed = [], []
+
+    def popen(cmd, **k):
+        argv = [sys.executable, '-X', 'utf8', '-I', '-c', D.with_path(STANDS_STILL, D.PKG_PARENT)]
+        started.append(subprocess.Popen(argv, **k))
+        return started[-1]
+    service._popen = popen
+
+    def kill_when_between():
+        part = dataset(hub, 'omx_f_teil')
+        while not (part.is_dir() and P.read_layout(part).pointed):
+            time.sleep(0.02)
+        time.sleep(0.3)
+        killed.append(service.busy_kind(dataset(hub)))
+        service._kill(started[0])
+    threading.Thread(target=kill_when_between, daemon=True).start()
+    job = do(service, 'edit', op='split', dataset=f'{NS_NAME}/omx_f_a', meta_digest=before['meta_digest'], episodes=[0],
+             new_name='teil', owner_ns=NS_NAME)
+    assert job['state'] == 'failed' and killed == ['edit'], job
+    assert layout(hub) == {'omx_f_a': G1}, 'before the lease went: nothing is left for the next start'
+    assert library(hub, tmp_path)['omx_f_a']['meta_digest'] == before['meta_digest']
+
+
+def test_a_recovery_that_cannot_read_the_journal_touches_neither_dataset(service, hub, monkeypatch):  # noqa: F811
+    """It names the split's new dataset. Unread, nobody holds that one's lease: a recording into it was running when
+    the journal could be read again, and the recovery removed the folder below it."""
+    ds, part = _local(hub), dataset(hub, 'omx_f_teil')
+    build_dataset(P.live_dir(part), lengths=(20,))
+    journal = S.journal_path(ds)
+    S.write_json_atomic(journal, {'op': 'split', 'path': str(ds), 'new': str(part),
+                                  'was': S.meta_digest(P.live_dir(ds)), 'part': S.meta_digest(P.live_dir(part))})
+    read, refusals = S.read_json, [PermissionError(13, 'Permission denied', str(journal))]
+
+    def held_at_first(path):
+        if Path(path) == journal and refusals:
+            raise refusals.pop()
+        return read(path)
+    monkeypatch.setattr(S, 'read_json', held_at_first)
+    service.node.on_recording, service.node.data_manager = True, types.SimpleNamespace(_save_path=part)
+    service.recover_all()
+    assert not refusals and P.live_dir(part).is_dir() and journal.exists()
+    service.node.on_recording = False
+    service.recover_all()
+    assert not part.exists() and P.live_dir(ds).is_dir(), 'taken back once both are held'
+
+
+def test_a_recovery_holds_both_locks_of_a_split_or_touches_nothing(service, hub, monkeypatch):  # noqa: F811
+    """The new dataset's own worker may outlive the job (POSIX kills its group, Windows its Job, neither at once)."""
+    assert NS.LOCK_AFTER_KILL_S == 5.0
+    ds, part = _local(hub), dataset(hub, 'omx_f_teil')
+    build_dataset(P.live_dir(part), lengths=(20,))
+    S.write_json_atomic(S.journal_path(ds), {
+        'op': 'split', 'path': str(ds), 'new': str(part), 'was': S.meta_digest(P.live_dir(ds)),
+        'part': S.meta_digest(P.live_dir(part))})
+    monkeypatch.setattr(HS, 'STAGE_LOCK_WAIT_S', 0.05)
+    monkeypatch.setattr(NS, 'LOCK_AFTER_KILL_S', 0.05)
+    for one in (part, ds):
+        lock = HS.stage_lock(one)
+        try:
+            service.recover_all()
+            assert P.live_dir(part).is_dir() and S.journal_path(ds).exists(), f'{one.name} was held'
+        finally:
+            HS.release_lock(lock)
+    service.recover_all()
+    assert not part.exists() and not S.journal_path(ds).exists() and P.live_dir(ds).is_dir()
+
+
+# ── the download, and what an ended worker leaves ─────────────────────────────
+
+WRAPS = {
+    # Another program has the files named in HELD open, as NTFS sees it.
+    'held': '''
+        import json, os, runpy
+        from ntfs_like import NtfsLike
+        NtfsLike(json.loads(os.environ['HELD'])).__enter__()
+        runpy.run_module('d2_dl_wrapper', run_name='__main__')
+    ''',
+    # Windows: no claim on the tmp, so no cleaner process (download_worker._claim_tmp).
+    'no_cleaner': '''
+        import runpy
+        from physical_ai_server.daten import download_worker as W
+        W._claim_tmp = lambda tmp: None
+        W.subprocess.Popen = None
+        runpy.run_module('d2_dl_wrapper', run_name='__main__')
+    ''',
+    # The process stands still right after the pointer's replacement.
+    'at_the_pointer': '''
+        import runpy, time
+        from physical_ai_server.data_processing import hub_sync as H
+        replace = H.PC.replace_with_retry
+        def stop(src, dst):
+            replace(src, dst)
+            if dst.name == 'current' and src.suffix == '.incomplete':
+                time.sleep(3600)
+        H.PC.replace_with_retry = stop
+        runpy.run_module('d2_dl_wrapper', run_name='__main__')
+    ''',
+}
+
+
+def download(service, hub, monkeypatch, wrap, mode, head, cancel_when=None):  # noqa: F811
+    (hub.env.wrap / f'dl_{wrap}.py').write_text(textwrap.dedent(WRAPS[wrap]), encoding='utf-8')
+    monkeypatch.setattr(NS, 'DOWNLOAD_WORKER_MODULE', f'dl_{wrap}')
+    ds = dataset(hub)
+    digest = S.meta_digest(P.live_dir(ds)) if mode == 'replace' else None
+    process = NS.DownloadProcess(service, D.request(hub, f'{NS_NAME}/omx_f_a', ds, mode, head, meta_digest=digest))
+    return D._kill_when(process, cancel_when) if cancel_when else process.run(threading.Event())
+
+
+def _local(hub):  # noqa: F811
+    ds = dataset(hub)
+    build_dataset(P.generation_dir(ds, G1), lengths=(20,))
+    HS.point_to(ds, G1)
+    S.write_record(ds, {'v': 1, 'repo_id': f'{NS_NAME}/omx_f_a', 'hub_sha': 'old'})
+    return ds
+
+
+def test_a_download_replaces_a_dataset_whose_files_another_program_holds(service, hub, tmp_path, monkeypatch):  # noqa: F811
+    """This process is the other program (``open`` shares no deletion on Windows); elsewhere the worker is refused
+    what NTFS would refuse it."""
+    head, src = D.seed(hub, 'omx_f_a', tmp_path)
+    ds = _local(hub)
+    root = P.live_dir(ds)
+    held = [str(next((root / 'data').rglob('*.parquet'))), str(next((root / 'videos').rglob('*.mp4')))]
+    before = [Path(f).read_bytes() for f in held]
+    monkeypatch.setenv('HELD', json.dumps(held))
+    with open(held[0], 'rb') as parquet, open(held[1], 'rb') as video:
+        r = download(service, hub, monkeypatch, 'held', 'replace', head)
+        assert [parquet.read(), video.read()] == before
+    assert r['ok'], r
+    live = P.live_dir(ds)
+    assert live.name != G1 and S.meta_digest(live) == S.meta_digest(src)
+    assert S.read_record(ds)['hub_sha'] == head and all(Path(f).is_file() for f in held)
+    service.recover_all()                                               # the program is gone at the next start
+    assert layout(hub) == {'omx_f_a': live.name}
+
+
+def test_a_pointer_another_program_holds_is_said_in_german(service, hub, tmp_path, monkeypatch):  # noqa: F811
+    head, _ = D.seed(hub, 'omx_f_a', tmp_path)
+    ds = _local(hub)
+    monkeypatch.setenv('HELD', json.dumps([str(P.pointer_path(ds))]))
+    r = download(service, hub, monkeypatch, 'held', 'replace', head)
+    assert r == {'ok': False, 'code': 'file_busy'}
+    assert service._download_failure(r) == ('internal', NS.T.DATASET_FILE_BUSY_DE)
+    assert S.read_record(ds)['hub_sha'] == 'old' and layout(hub) == {'omx_f_a': G1}
+
+
+def test_a_worker_its_own_watch_ended_leaves_nothing_without_a_cleaner(service, hub, tmp_path, monkeypatch):  # noqa: F811
+    """The student signed out: the half of a private dataset goes at once, removed by the supervisor."""
+    head, _ = D.seed(hub, 'omx_f_a', tmp_path)
+    monkeypatch.setenv('D2_HOLD_CHECK', '1')
+    ns = hub.root / NS_NAME
+
+    def sign_out():
+        assert D._soon(lambda: building(dataset(hub)), D.WORKER_BOUND_S), 'its mark is there before its folder'
+        hub.token_file.write_text(next(token for token in D.TOKENS if token != D.LENA), encoding='utf-8')
+    threading.Thread(target=sign_out, daemon=True).start()
+    r = download(service, hub, monkeypatch, 'no_cleaner', 'new', head)
+    assert r == {'ok': False, 'code': 'token_changed'}
+    assert sorted(os.listdir(ns)) == ['.omx_f_a.lock']
+
+
+def _second_generation(hub):  # noqa: F811
+    """The dataset after an edit whose old folder another program still holds: ``(dataset, the old digest)``."""
+    ds = _local(hub)
+    digest = S.meta_digest(P.live_dir(ds))
+    build_dataset(P.generation_dir(ds, G2), lengths=(20, 21))
+    HS.point_to(ds, G2)
+    P.mark_path(ds, G1).touch()
+    return ds, digest
+
+
+def test_a_stage_never_acts_on_yesterdays_folder(service, hub, tmp_path):  # noqa: F811
+    """The page's action was checked against the folder an edit replaced the moment before."""
+    ds, old = _second_generation(hub)
+    head, _ = D.seed(hub, 'omx_f_a', tmp_path)
+    r = D.run_worker(hub, D.request(hub, f'{NS_NAME}/omx_f_a', ds, 'replace', head, meta_digest=old))
+    assert r == {'ok': False, 'code': 'stale'}
+    job_id = service._new_job('delete_dataset', [f'{NS_NAME}/omx_f_a'], [])
+    service._delete_job(job_id, ds, old, service._key(ds))
+    assert next(j for j in service.state_payload()['jobs'] if j['job_id'] == job_id)['code'] == 'stale'
+    assert P.read_layout(ds).live == G2 and len(S.local_files(P.live_dir(ds))) > 0
+
+
+WHAT_AN_UPLOAD_TAKES = '''
+import json, sitecustomize, sys
+from huggingface_hub import HfApi
+from physical_ai_server.data_processing import hub_sync as H
+def files():
+    return set(H.hub_view(HfApi(), sys.argv[2])["files"]())
+before = files()
+try:
+    with H.PC.patience(0.3):
+        H.upload(sys.argv[1], sys.argv[2], private=False)
+    said = "uploaded"
+except H.Refused as e:
+    said = f"{e.code} {e.detail}"
+except OSError as e:
+    said = type(e).__name__
+print(json.dumps([said, sorted(before - files())]))
+'''
+
+
+def _uploaded(hub, ds):  # noqa: F811
+    """``[what it says, the files main no longer has]`` of an upload that decides by itself: nobody was shown the hub's
+    state and said „Hier hochladen"."""
+    code = D.with_path(WHAT_AN_UPLOAD_TAKES, hub.env.fakehub, D.PKG_PARENT)
+    out = subprocess.run([sys.executable, '-X', 'utf8', '-I', '-c', code, str(ds), f'{NS_NAME}/omx_f_a'],
+                         env=D.child_env(hub), capture_output=True, text=True, encoding='utf-8', timeout=120)
+    assert out.returncode == 0, out.stderr[-2500:]
+    return json.loads(out.stdout.splitlines()[-1])
+
+
+def test_a_restored_older_copy_never_takes_the_newer_episodes_off_the_hub(service, hub, tmp_path):  # noqa: F811
+    """The record told of the content before it: the healthy copy was refused as damaged („Lösche ihn"), and once it was
+    edited its upload, sure of being the newest, deleted the three later episodes on Hugging Face."""
+    pytest.importorskip('lerobot')
+    ds, repo = dataset(hub), f'{NS_NAME}/omx_f_a'
+    build_real_dataset(P.generation_dir(ds, G1), sessions=((12, 13),))
+    HS.point_to(ds, G1)
+    shutil.copytree(ds, tmp_path / 'backup')
+    newer = P.generation_dir(ds, G2)
+    build_real_dataset(newer, sessions=((12, 13), (12, 12, 12)))
+    HS.point_to(ds, G2)
+    shutil.rmtree(ds / G1)
+    head = hub.FS.put_tree(repo, newer, private=False, title='seed')
+    S.write_record(ds, {'v': 1, 'repo_id': repo, 'hub_sha': head, 'files': S.files_manifest(newer), 'display_name': 'a',
+                        'local_digest': S.meta_digest(newer), 'hub_trees': {'data': 'x'}, 'private': True})
+    assert S.read_record(ds)['hub_sha'] == head
+    shutil.copytree(tmp_path / 'backup', ds, dirs_exist_ok=True)
+    assert P.live_dir(ds).name == G1
+    assert S.read_record(ds) == {'v': 1, 'repo_id': repo, 'display_name': 'a', 'private': True}, 'what the student chose'
+    assert _uploaded(hub, ds) == ['hub_differs newer', []], 'and not „damaged"'
+    E.delete_episodes_v3(str(ds), [0])
+    assert 'hub_sha' not in S.read_record(ds) and S.read_record(ds)['display_name'] == 'a'
+    assert _uploaded(hub, ds) == ['hub_differs conflict', []], 'the page asks which one is to stay'
+    HS.point_to(ds, G2)                                                 # and back again: the newer one is still there
+    assert P.live_dir(ds).name == G2
+
+
+@contextlib.contextmanager
+def _nobody_may_list(folder):
+    """Its files open by their paths, its names stay unknown: Windows' own right to list a folder, denied to everyone
+    (the SID, whatever the language), and what POSIX has for it."""
+    if os.name != 'nt':
+        folder.chmod(0o100)
+        try:
+            yield
+        finally:
+            folder.chmod(0o755)
+        return
+    everyone = '*S-1-1-0'
+    subprocess.run(['icacls', str(folder), '/deny', f'{everyone}:(RD)', '/Q'], check=True, capture_output=True, timeout=60)
+    try:
+        yield
+    finally:
+        subprocess.run(['icacls', str(folder), '/remove:d', everyone, '/Q'], check=True, capture_output=True, timeout=60)
+
+
+@pytest.mark.skipif(hasattr(os, 'geteuid') and os.geteuid() == 0, reason='root may list every folder')
+@pytest.mark.parametrize('synced', [True, False])
+def test_an_upload_of_a_folder_nobody_may_list_takes_nothing(service, hub, synced):  # noqa: F811
+    pytest.importorskip('lerobot')
+    ds, repo = _local(hub), f'{NS_NAME}/omx_f_a'
+    live = P.live_dir(ds)
+    build_real_dataset(live, sessions=((12, 13),))
+    head = hub.FS.put_tree(repo, live, private=False, title='seed')
+    S.write_record(ds, {'v': 1, 'repo_id': repo, **({'hub_sha': head, 'files': S.files_manifest(live)} if synced else {})})
+    camera = next((live / 'videos').iterdir())
+    with _nobody_may_list(camera):
+        with pytest.raises(PermissionError):
+            os.listdir(camera)
+        said, gone = _uploaded(hub, ds)
+    assert (said, gone) == ('PermissionError', [])
+    assert len(os.listdir(camera)) > 0
+
+
+UPLOAD_WITH_A_HELD_RECORD = '''
+import json, sitecustomize, sys
+from huggingface_hub import HfApi
+from ntfs_like import NtfsLike
+from physical_ai_server.data_processing import dataset_sync as S, hub_sync as H
+create = HfApi.create_commit
+def commit(self, *a, **k):
+    out = create(self, *a, **k)
+    NtfsLike(shut=[S.record_path(sys.argv[1])]).__enter__()             # a scanner opens it right then, for good
+    return out
+HfApi.create_commit = commit
+print(json.dumps(H.upload(sys.argv[1], sys.argv[2], private=False)["commit"]))
+'''
+
+
+def test_an_upload_that_landed_is_never_called_failed_for_a_held_record(service, hub):  # noqa: F811
+    """The data is on Hugging Face. The record is written by the next decision, which knows the commit by its title."""
+    pytest.importorskip('lerobot')
+    ds = _local(hub)
+    build_real_dataset(P.live_dir(ds), sessions=((12, 13),))
+    S.record_path(ds).unlink()
+    S.write_record(ds, {'v': 1, 'repo_id': f'{NS_NAME}/omx_f_a'})
+    code = D.with_path(UPLOAD_WITH_A_HELD_RECORD, hub.env.fakehub, D.PKG_PARENT, Path(__file__).parent)
+    out = subprocess.run([sys.executable, '-X', 'utf8', '-I', '-c', code, str(ds), f'{NS_NAME}/omx_f_a'],
+                         env=D.child_env(hub), capture_output=True, text=True, encoding='utf-8', timeout=120)
+    assert out.returncode == 0 and len(json.loads(out.stdout.splitlines()[-1])) == 40, out.stderr[-1500:]
+    assert 'hub_sha' not in S.read_record(ds)
+
+
+UPLOAD = '''
+import json, sitecustomize, sys
+from huggingface_hub import HfApi
+from physical_ai_server.data_processing import hub_sync as H
+H.upload(sys.argv[1], sys.argv[2], private=False)
+print(json.dumps(H.hub_view(HfApi(), sys.argv[2])['last']['meta']['title']))
+'''
+
+
+def test_an_upload_sends_todays_folder_under_the_datasets_own_name(service, hub):  # noqa: F811
+    pytest.importorskip('lerobot')
+    ds = _local(hub)
+    new = P.generation_dir(ds, G2)
+    build_real_dataset(new, sessions=((12, 13),))
+    HS.point_to(ds, G2)
+    P.mark_path(ds, G1).touch()
+    S.record_path(ds).unlink()
+    out = subprocess.run([sys.executable, '-X', 'utf8', '-I', '-c', D.with_path(UPLOAD, hub.env.fakehub, D.PKG_PARENT),
+                          str(ds), f'{NS_NAME}/omx_f_a'], env=D.child_env(hub), capture_output=True, text=True,
+                         encoding='utf-8', timeout=120)
+    assert out.returncode == 0, out.stderr[-3000:]
+    assert json.loads(out.stdout.splitlines()[-1]) == f'{S.marker(S.meta_digest(new))} EduBotics: omx_f_a'
+
+
+def test_a_kill_right_after_the_pointer_keeps_the_new_dataset(service, hub, tmp_path, monkeypatch):  # noqa: F811
+    """The build's folder IS the dataset by then: the supervisor's clean-up of „its tmp" must not take it."""
+    head, src = D.seed(hub, 'omx_f_a', tmp_path)
+    ds = _local(hub)
+    r = download(service, hub, monkeypatch, 'at_the_pointer', 'replace', head,
+                 cancel_when=lambda: P.read_layout(ds).live != G1)
+    assert r == {'ok': False, 'code': 'cancelled'}
+    assert S.meta_digest(P.live_dir(ds)) == S.meta_digest(src) and S.read_record(ds)['hub_sha'] == head
+    assert layout(hub) == {'omx_f_a': P.live_dir(ds).name}
+
+
+def test_the_page_sees_the_bytes_of_a_download_arrive(service, hub, tmp_path, monkeypatch):  # noqa: F811
+    """The worker draws its folder's name, so it says where it is: measured anywhere else a large dataset stood at 0 %
+    and was ended as stalled."""
+    head, src = D.seed(hub, 'omx_f_a', tmp_path)
+    monkeypatch.setattr(NS, 'DOWNLOAD_WORKER_MODULE', 'd2_dl_wrapper')
+    monkeypatch.setenv('D2_HOLD_CHECK', '1')
+    done = []
+    process = NS.DownloadProcess(service, D.request(hub, f'{NS_NAME}/omx_f_a', dataset(hub), 'new', head),
+                                 on_progress=lambda now, total: done.append(now))
+    whole = sum(p.stat().st_size for p in src.rglob('*') if p.is_file())
+    D._kill_when(process, lambda: bool(done) and max(done) >= whole)
+    assert max(done) >= whole > 0
+
+
+def test_a_kill_in_the_middle_keeps_the_old_dataset_and_its_crash_marker(service, hub, tmp_path, monkeypatch):  # noqa: F811
+    head, _ = D.seed(hub, 'omx_f_a', tmp_path)
+    ds = _local(hub)
+    S.session_marker_path(ds).write_text('{}', encoding='utf-8')
+    monkeypatch.setenv('D2_HOLD_CHECK', '1')
+    r = download(service, hub, monkeypatch, 'no_cleaner', 'replace', head, cancel_when=lambda: building(ds))
+    assert r == {'ok': False, 'code': 'cancelled'}
+    assert S.read_record(ds)['hub_sha'] == 'old' and S.session_marker_path(ds).exists()
+    S.session_marker_path(ds).unlink()
+    assert layout(hub) == {'omx_f_a': G1}
+
+
+def test_the_workers_start_in_an_isolated_interpreter(tmp_path):
+    """The native app's interpreter reads no PYTHONPATH (-I): ``python -m physical_ai_server…`` found no package
+    there, so no edit and no download ever started. The child runs the service's own start of the edit worker."""
+    code = textwrap.dedent('''
+        import json, sys
+        from physical_ai_server.daten import node_service as NS
+        import types
+        node = types.SimpleNamespace(get_logger=lambda: types.SimpleNamespace(info=print))
+        svc = NS.DatenService(node, root=sys.argv[1], ros=False, start_threads=False, secret=b"s" * 32)
+        print(json.dumps(svc.run_edit_process({"mode": "nichts"})))
+    ''')
+    out = subprocess.run([sys.executable, '-X', 'utf8', '-I', '-c', D.with_path(code, D.PKG_PARENT), str(tmp_path)],
+                         cwd=tmp_path, capture_output=True, text=True, encoding='utf-8', timeout=120)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout.splitlines()[-1])['message'] == NS.T.UNKNOWN_MODE_DE, out.stdout

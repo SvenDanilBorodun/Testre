@@ -21,7 +21,9 @@ from pathlib import Path
 
 import pytest
 
+from ntfs_like import NtfsLike, WindowsOpen
 from physical_ai_server import record_rule as R
+from physical_ai_server.utils import platform_compat as PC
 
 STAMP = 'meta/edubotics_record_rule.json'
 GRID = b'{"v":1,"record_rule":"grid"}'
@@ -160,6 +162,31 @@ def test_a_meta_folder_outside_the_dataset_is_unreadable_and_never_written(tmp_p
         R.write_stamp(root, 'grid')
     with pytest.raises(ValueError):
         R.copy_stamp_bytes(outside, root)
+
+
+def test_write_stamp_on_a_platform_without_directory_fsync(tmp_path, monkeypatch):
+    """C5-05: on Windows every Start of a new dataset failed here, after the stamp was written."""
+    root, copy = _dataset(tmp_path / 'ds'), _dataset(tmp_path / 'copy')
+    opened = WindowsOpen(monkeypatch)
+    R.write_stamp(root, 'grid')
+    assert R.dataset_rule(root) == 'grid' and R.copy_stamp([root], copy) and R.dataset_rule(copy) == 'grid'
+    assert opened.text == [], 'opened without O_BINARY'
+
+
+def test_on_windows_a_held_stamp_is_an_error_and_never_unknown(tmp_path, monkeypatch):
+    """„Unknown“ refuses nothing: a ``phase`` session was recorded into a ``grid`` dataset, for good."""
+    root = _dataset(tmp_path / 'ds')
+    R.write_stamp(root, 'grid')
+    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', True)
+    with NtfsLike(shut=[root / R.STAMP_RELPATH]), pytest.raises(PermissionError):
+        R.dataset_rule(root, PC.unreadable)
+    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', False)
+    with NtfsLike(shut=[root / R.STAMP_RELPATH]):
+        assert R.dataset_rule(root, PC.unreadable) is None, 'POSIX reads tolerantly, as before'
+    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', True)
+    assert R.dataset_rule(root) == 'grid' and R.dataset_rule(_dataset(tmp_path / 'other')) == 'phase'
+    (root / R.STAMP_RELPATH).write_text('{', encoding='utf-8')
+    assert R.dataset_rule(root) is None, 'a damaged one is still unknown'
 
 
 # ── the resume rule ───────────────────────────────────────────────────────────

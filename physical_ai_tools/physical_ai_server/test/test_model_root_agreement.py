@@ -69,9 +69,12 @@ class TheServerHasOneModelRootAndEveryReaderUsesIt(unittest.TestCase):
 
     def test_model_root_is_derived_from_the_shared_constant(self):
         import pathlib as _pl
-        self.assertEqual(
-            self.dataset_paths.model_root(),
-            _pl.Path.home() / self.dataset_paths.MODEL_ROOT_RELATIVE)
+        from unittest import mock
+        # the image's: the native app's lies beside its data root (test_platform_compat.py)
+        with mock.patch.object(self.dataset_paths.platform_compat, 'data_root', return_value=None):
+            self.assertEqual(
+                self.dataset_paths.model_root(),
+                _pl.Path.home() / self.dataset_paths.MODEL_ROOT_RELATIVE)
 
     def test_model_root_needs_no_lerobot(self):
         # It used to import TrainingManager (hence lerobot) function-locally and

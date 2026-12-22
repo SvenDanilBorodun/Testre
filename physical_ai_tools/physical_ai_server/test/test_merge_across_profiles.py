@@ -114,11 +114,13 @@ def test_a_new_dataset_is_continued_in_the_new_quality(tmp_path, monkeypatch):
 @needs_new_lerobot
 @pytest.mark.parametrize('new_first', [False, True])
 def test_daten_merges_the_two_qualities(fleet_dataset, tmp_path, monkeypatch, new_first):
-    from physical_ai_server.data_processing import data_editor_v3, v3_surgery
-    new = _recorded(tmp_path / 'lena' / 'omx_f_neu', 'h264', monkeypatch)
+    from physical_ai_server.data_processing import data_editor_v3, dataset_paths, v3_surgery
+    new = tmp_path / 'lena' / 'omx_f_neu'
+    _recorded(new, 'h264', monkeypatch)
     sources = [new, fleet_dataset] if new_first else [fleet_dataset, new]
     out = tmp_path / 'lena' / 'omx_f_gesamt'
     assert data_editor_v3.merge_datasets_v3([str(s) for s in sources], str(out)) == 3     # runs the engine's verify
+    out = dataset_paths.live_dir(out)
     v3_surgery.integrity(out)
     assert _loads(out) == (3, 37)
     videos = list(X.of_every_video(out).values())
@@ -132,9 +134,11 @@ def test_daten_merges_the_two_qualities(fleet_dataset, tmp_path, monkeypatch, ne
 
 @needs_new_lerobot
 def test_an_edit_keeps_the_quality_for_the_next_resume(tmp_path, monkeypatch):
-    from physical_ai_server.data_processing import data_editor_v3
-    root = _recorded(tmp_path / 'lena' / 'omx_f_neu', 'h264', monkeypatch, sessions=((12, 13),))
-    assert data_editor_v3.delete_episodes_v3(str(root), [0]) == 1
+    from physical_ai_server.data_processing import data_editor_v3, dataset_paths
+    dataset = tmp_path / 'lena' / 'omx_f_neu'
+    _recorded(dataset, 'h264', monkeypatch, sessions=((12, 13),))
+    assert data_editor_v3.delete_episodes_v3(str(dataset), [0]) == 1
+    root = dataset_paths.live_dir(dataset)
     _resume(root, episodes=1)
     assert set(map(str, X.of_every_video(root).values())) == {str(X.PSNR_VERYFAST_CRF21)}
     assert _loads(root) == (2, 24)
@@ -143,7 +147,8 @@ def test_an_edit_keeps_the_quality_for_the_next_resume(tmp_path, monkeypatch):
 @needs_new_lerobot
 def test_two_codecs_do_not_merge(fleet_dataset, tmp_path, monkeypatch):
     from physical_ai_server.data_processing import data_editor_v3
-    other = _recorded(tmp_path / 'lena' / 'omx_f_hevc', 'hevc', monkeypatch)
+    other = tmp_path / 'lena' / 'omx_f_hevc'
+    _recorded(other, 'hevc', monkeypatch)
     out = tmp_path / 'lena' / 'omx_f_gesamt'
     with pytest.raises(data_editor_v3.DataEditError) as refusal:
         data_editor_v3.merge_datasets_v3([str(fleet_dataset), str(other)], str(out))

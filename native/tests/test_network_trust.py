@@ -28,6 +28,7 @@ sys.path.insert(0, str(HERE / "tools"))
 sys.path.insert(0, str(REPO / "native" / "protocol"))
 import reference_paths  # noqa: E402
 from school_network import SchoolNetwork, engine_child  # noqa: E402
+from test_robot_tier_boot import product_python  # noqa: E402,F401 - a fixture
 
 SERVER = Path(reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT))
 
@@ -63,24 +64,11 @@ client.close("user")
 """)}
 
 
-class NoFcntl(AssertionError):
-    """The child could not load ``hub_sync``, which locks a dataset's stage with POSIX's ``fcntl``."""
-
-
-# On Windows the sidecar's client loads from C5-05 on: until then its cases must fail there, and for this reason alone.
-WINDOWS_UNTIL_C5_05 = pytest.mark.xfail(sys.platform == "win32", raises=NoFcntl, strict=True,
-                                        reason="hub_sync imports POSIX's fcntl until C5-05 (platform_skips.json)")
-EACH_CALL = pytest.mark.parametrize("call", [
-    pytest.param(call, marks=WINDOWS_UNTIL_C5_05 if call == "the sidecar's client" else ()) for call in CALLS])
+EACH_CALL = pytest.mark.parametrize("call", CALLS)
 
 
 def _child(code: str, **how) -> dict:
-    try:
-        return engine_child(sys.executable, [ENGINE, SERVER], code, **how)
-    except AssertionError as error:
-        if str(error).rstrip().endswith("\nModuleNotFoundError: No module named 'fcntl'"):
-            raise NoFcntl(str(error)) from None
-        raise
+    return engine_child(sys.executable, [ENGINE, SERVER], code, **how)
 
 
 @pytest.fixture
@@ -449,3 +437,56 @@ _api._verify_peercerts_impl = judge
     record_property("codes", str(said["codes"]))
     assert not said["ok"] and school.requests == []
     assert set(said["codes"]) == {0x800B0109}                 # CERT_E_UNTRUSTEDROOT
+
+
+# ── the processes the server package starts itself ───────────────────────────────────────────────────────────
+
+WORKERS = {
+    "the Hub's worker": """
+from edubotics_robot import bootstrap
+bootstrap.install()
+from physical_ai_server.data_processing import hf_api_worker
+hf_api_worker.DataManager.set_progress_queue = lambda queue: (report(), sys.exit(0))
+hf_api_worker.HfApiWorker._worker_process_loop(None, None, None)
+""",
+    "the download worker": """
+import io
+from physical_ai_server.daten import download_worker
+sys.stdin = io.StringIO("{}\\n")
+download_worker.run = lambda request: report() or {}
+download_worker.main()
+"""}
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("worker", WORKERS)
+def test_a_worker_asks_the_store_for_the_hub(worker):
+    """The server package's own processes: the context httpx makes for the Hub's client is truststore's there too."""
+    assert _child("""
+import sys
+def report():
+    import httpx, truststore
+    say(hub=type(httpx.create_ssl_context()) is truststore.SSLContext)
+""" + WORKERS[worker], store=False) == {"hub": True}
+
+
+@pytest.mark.stack
+def test_a_worker_of_its_own_command_line_finds_the_hook(tmp_path, monkeypatch, product_python):  # noqa: F811
+    """The download worker starts isolated and is handed the server package's folder alone. ``system_trust.py`` is
+    silent where it finds no engine, so one it cannot find would cost a school every download without a word. The
+    engine reaches such a child only by the interpreter's own path files, so it is the product's interpreter."""
+    import subprocess
+    import types
+
+    monkeypatch.syspath_prepend(str(SERVER))
+    from physical_ai_server.utils import platform_compat
+
+    (tmp_path / "probe.py").write_text(
+        "import ssl, truststore\nfrom edubotics_proc import net_trust\nnet_trust.trust_the_system_store()\n"
+        "print(ssl.SSLContext is truststore.SSLContext)\n", encoding="utf-8")
+    monkeypatch.setattr(platform_compat.sys, "flags", types.SimpleNamespace(isolated=1))
+    argv = platform_compat.worker_argv("probe", 10, python=str(product_python))
+    assert "-I" in argv and argv[-2] == str(SERVER)
+    done = subprocess.run([*argv[:-2], str(tmp_path), "probe"], capture_output=True, text=True, encoding="utf-8",
+                          timeout=60, stdin=subprocess.DEVNULL)
+    assert done.stdout.strip() == "True", done.stderr

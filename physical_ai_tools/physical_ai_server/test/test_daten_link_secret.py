@@ -27,6 +27,7 @@ import pytest
 
 from physical_ai_server.daten import http_server as HS
 from physical_ai_server.daten import link_tokens as LT
+from physical_ai_server.utils import platform_compat
 
 INTERNAL = secrets.token_urlsafe(32)
 
@@ -81,7 +82,8 @@ def test_only_32_bytes_are_a_secret(bad):
 
 def test_without_one_the_directory_is_read_when_the_call_is_made(tmp_path, monkeypatch):
     """``SECRET_DIR`` is read at the call, not bound when the function was defined (E2E-14: a later change of the
-    module's directory changed nothing)."""
+    module's directory changed nothing). The image's case: it has no data root, as every Windows has."""
+    monkeypatch.setattr(platform_compat, 'data_root', lambda: None)
     monkeypatch.setattr(LT, 'SECRET_DIR', str(tmp_path / 'daten'))
     secret = LT.load_or_create_secret()
     assert len(secret) == LT.SECRET_BYTES

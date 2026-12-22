@@ -38,7 +38,7 @@ import collections
 import contextlib
 import datetime
 from fractions import Fraction
-import json
+import functools
 import os
 from pathlib import Path
 import queue
@@ -60,6 +60,7 @@ from physical_ai_server.data_processing import dataset_sync as S
 from physical_ai_server.data_processing import hub_sync as HS
 from physical_ai_server.data_processing import v3_surgery as V
 
+PC = dataset_paths.platform_compat
 _PART = re.compile(C.DATASET_PART_RE)
 _UNREAD = object()
 THUMB_WIDTH = 320
@@ -69,6 +70,8 @@ CAMERA_PREFIX = 'observation.images.'
 # again at the next look.
 REMEMBER_FINAL = ('written', 'differs', 'foreign', 'synced', 'no_hub')
 REMEMBER_MEMO_MAX = 4096
+# A list's wait for the held files of ONE dataset (``REPLACE_RETRY_S`` for all of them).
+LIST_WAIT_S = 0.5
 
 
 class LibraryError(Exception):
@@ -94,6 +97,22 @@ def split_id(dataset_id):
     return ns, name
 
 
+def _of_one_dataset(read):
+    """A read of one dataset waits for a file another program holds. One that stays
+    unreadable is ``overloaded``, so the page asks again: never a verdict about the
+    dataset, and nothing of it is cached."""
+    @functools.wraps(read)
+    def asked(*args, **kwargs):
+        with PC.patience(PC.REPLACE_RETRY_S):
+            try:
+                return read(*args, **kwargs)
+            except OSError as e:
+                if PC.unreadable(e):
+                    raise LibraryError('overloaded') from e
+                raise
+    return asked
+
+
 def is_valid_id(dataset_id) -> bool:
     try:
         split_id(dataset_id)
@@ -107,9 +126,9 @@ def dataset_state(path, info=_UNREAD) -> str:
     first session has no meta/episodes yet), then ``old_format``,
     ``unsupported``, ``incomplete``, ``ok``. The library and the DatenService's
     refusals ask this one function."""
-    path = Path(path)
     if S.session_marker_path(path).exists():
         return 'in_session'
+    path = dataset_paths.live_dir(path)
     if info is _UNREAD:
         info = _read_info(path)
     if info is None:
@@ -123,7 +142,7 @@ def dataset_state(path, info=_UNREAD) -> str:
     if not isinstance(info.get('total_episodes'), int) or info.get('total_episodes') < 1:
         return 'incomplete'
     episodes = path / 'meta' / 'episodes'
-    if not episodes.is_dir() or not any(episodes.rglob('*.parquet')):
+    if not any(f.suffix == '.parquet' for f in PC.files_below(episodes)):
         return 'incomplete'
     try:
         V.Source(path)
@@ -137,11 +156,7 @@ def _iso(ts) -> str:
 
 
 def _read_info(path: Path):
-    try:
-        info = json.loads((path / 'meta' / 'info.json').read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return None
-    return info if isinstance(info, dict) else None
+    return S.read_json(path / 'meta' / 'info.json')
 
 
 def camera_list(info) -> list:
@@ -167,11 +182,11 @@ def joint_names(info) -> dict:
 class Library:
     """The local half of the sidecar."""
 
-    def __init__(self, root=None, robot_type='omx_f', clip_tmp_dir=C.CLIP_TMP_DIR,
+    def __init__(self, root=None, robot_type='omx_f', clip_tmp_dir=None,
                  clip_cache_max=C.CLIP_CACHE_MAX_BYTES):
         self.root = Path(root) if root is not None else dataset_paths.dataset_root()
         self.robot_type = robot_type
-        self.clip_tmp_dir = Path(clip_tmp_dir)
+        self.clip_tmp_dir = Path(clip_tmp_dir or PC.runtime_dir('daten-clips', C.CLIP_TMP_DIR))
         self.clip_cache_max = int(clip_cache_max)
         self._lock = threading.Lock()
         self._digests = {}                       # path -> (meta signature, digest)
@@ -194,6 +209,7 @@ class Library:
 
     # ── paths ─────────────────────────────────────────────────────────────
 
+    @_of_one_dataset
     def path_of(self, dataset_id) -> Path:
         """The confined folder of an EXISTING dataset; LibraryError('invalid'
         | 'not_found')."""
@@ -201,12 +217,41 @@ class Library:
         if (self.root / ns).is_symlink() or (self.root / ns / name).is_symlink():
             raise LibraryError('invalid')        # the library never lists one; never read through one
         try:
-            path = dataset_paths.safe_child(dataset_paths.safe_child(self.root, ns), name)
+            path = dataset_paths.on_disk(
+                dataset_paths.safe_child(dataset_paths.safe_child(self.root, ns), name))
         except dataset_paths.DatasetPathError:
             raise LibraryError('invalid')
-        if not path.is_dir():
-            raise LibraryError('not_found')
+        self.folder_of(path)
         return path
+
+    @staticmethod
+    @_of_one_dataset
+    def folder_of(path) -> Path:
+        """The folder with the files of the dataset at ``path``, one per request."""
+        try:
+            folder = dataset_paths.live_dir(path)
+        except dataset_paths.DatasetPathError:
+            raise LibraryError('not_found')
+        if not folder.is_dir():
+            raise LibraryError('not_found')
+        return folder
+
+    @staticmethod
+    @_of_one_dataset
+    def record_of(path, dataset_id) -> dict:
+        return S.own_record(path, dataset_id)
+
+    @staticmethod
+    def decide(folder, record, view):
+        """``dataset_sync.decide``, which may ask the hub in between: only a held file of
+        the dataset is ``overloaded``."""
+        with PC.patience(PC.REPLACE_RETRY_S):
+            try:
+                return S.decide(folder, record, view)
+            except OSError as e:
+                if PC.is_busy(e):
+                    raise LibraryError('overloaded') from e
+                raise
 
     @staticmethod
     def _refuse_in_session(path):
@@ -249,8 +294,10 @@ class Library:
         ``record`` does not carry)."""
         out = {}
         for e in local_entries:
+            if e.get('state') == 'unreadable':
+                continue
             try:
-                out[e['id']] = S.own_record(self.path_of(e['id']), e['id'])
+                out[e['id']] = self.record_of(self.path_of(e['id']), e['id'])
             except LibraryError:
                 continue
         return out
@@ -271,29 +318,25 @@ class Library:
             return []
         if not base.is_dir():
             return []
-        out = []
-        for child in sorted(base.iterdir()):
-            if valid_part(child.name) and child.is_dir() and not child.is_symlink():
-                out.append(child.name)
-        return out
+        return sorted(S.listed_names(base))
 
     # ── the meta digest, memoised ─────────────────────────────────────────
 
-    def meta_digest(self, path: Path) -> str:
-        meta = path / 'meta'
+    @_of_one_dataset
+    def meta_digest(self, folder: Path) -> str:
+        meta = folder / 'meta'
         sig = []
         if meta.is_dir():
-            for p in sorted(meta.rglob('*')):
-                if p.is_file():
-                    st = p.stat()
-                    sig.append((p.relative_to(path).as_posix(), st.st_mtime_ns, st.st_size))
+            for p in sorted(PC.files_below(meta)):
+                st = p.stat()
+                sig.append((p.relative_to(folder).as_posix(), st.st_mtime_ns, st.st_size))
         sig = tuple(sig)
-        key = str(path)
+        key = str(folder)
         with self._lock:
             hit = self._digests.get(key)
             if hit and hit[0] == sig:
                 return hit[1]
-        digest = S.meta_digest(path)
+        digest = S.meta_digest(folder)
         with self._lock:
             self._digests[key] = (sig, digest)
         return digest
@@ -303,14 +346,14 @@ class Library:
     def state_of(self, path: Path, info) -> str:
         return dataset_state(path, info)
 
-    def _static_entry(self, dataset_id, path, digest):
+    def _static_entry(self, dataset_id, dataset, path, digest):
         key = (dataset_id, digest)
         with self._lock:
             hit = self._static.get(key)
         if hit is not None:
             return hit
         info = _read_info(path)
-        state = self.state_of(path, info)
+        state = self.state_of(dataset, info)
         fps = (info or {}).get('fps')
         total_frames = (info or {}).get('total_frames')
         entry = {
@@ -322,9 +365,9 @@ class Library:
             'cameras': camera_list(info) if info else [], 'joints': joint_names(info) if info else
             {'state': [], 'action': []}, 'stat_names': {}, 'tasks': [],
             # D58: 'legacy' | 'tower_v1' | None (a stamp that cannot be read)
-            'scene_camera_profile': scene_provenance.dataset_profile(path),
+            'scene_camera_profile': PC.retry_busy(scene_provenance.dataset_profile, path, PC.unreadable),
             # 2.41.6: 'phase' (no stamp) | 'grid' | None (a stamp that cannot be read)
-            'record_rule': record_rule.dataset_rule(path),
+            'record_rule': PC.retry_busy(record_rule.dataset_rule, path, PC.unreadable),
         }
         if state == 'ok':
             try:
@@ -341,19 +384,20 @@ class Library:
         """One library entry (§J.4.1 ``local[]``)."""
         path = self.path_of(dataset_id)
         ns, name = dataset_id.split('/')
-        digest = self.meta_digest(path)
-        static = self._static_entry(dataset_id, path, digest)
+        folder = self.folder_of(path)
+        digest = self.meta_digest(folder)
+        static = self._static_entry(dataset_id, path, folder, digest)
         size, newest = 0, 0.0
-        for dirpath, _, files in os.walk(path):
+        for dirpath, files in dataset_paths.walk(folder):
             for f in files:
                 try:
                     st = os.stat(os.path.join(dirpath, f))
                 except OSError:
                     continue
                 size += st.st_size
-                if os.path.join(dirpath, f).startswith(str(path / 'meta')):
+                if os.path.join(dirpath, f).startswith(str(folder / 'meta')):
                     newest = max(newest, st.st_mtime)
-        rec = S.own_record(path, dataset_id)
+        rec = self.record_of(path, dataset_id)
         out = {'id': dataset_id, 'ns': ns, 'name': name,
                'display_name': rec.get('display_name') if rec else None,
                'meta_digest': digest, **static, 'size_bytes': size,
@@ -368,6 +412,10 @@ class Library:
     def scan(self, namespaces, ids=None) -> list:
         """The local datasets of ``namespaces`` (or exactly ``ids``); hints are
         queued for computation after the entries are built (R-6)."""
+        with PC.patience(PC.REPLACE_RETRY_S):
+            return self._scan(namespaces, ids)
+
+    def _scan(self, namespaces, ids):
         wanted = []
         if ids is not None:
             for dataset_id in ids:
@@ -381,14 +429,34 @@ class Library:
                 wanted += [f'{ns}/{name}' for name in self.dataset_names(ns)]
         out = []
         for dataset_id in wanted:
-            try:
-                out.append(self.entry(dataset_id))
-            except LibraryError:
-                continue
+            entry = self._entry_or_unreadable(dataset_id)
+            if entry is not None:
+                out.append(entry)
         for e in out:
             if e['state'] == 'ok' and e['hint_episodes'] is None:
                 self.queue_hints(e['id'], e['meta_digest'])
         return out
+
+    def _entry_or_unreadable(self, dataset_id):
+        """The entry; None for a dataset that is not there. One whose files cannot be read
+        now, or were swapped while they were read, is ``unreadable``: its name and nothing
+        else, so that it takes no other dataset out of the list, and nobody can take it for
+        a damaged one."""
+        for _ in range(2):
+            try:
+                with PC.patience(LIST_WAIT_S):
+                    return self.entry(dataset_id)
+            except LibraryError as error:
+                if error.code != 'overloaded':
+                    return None
+                break
+            except OSError as e:
+                if not dataset_paths.generations_on():
+                    raise
+                if PC.unreadable(e):
+                    break
+        ns, name = dataset_id.split('/')
+        return {'id': dataset_id, 'ns': ns, 'name': name, 'state': 'unreadable'}
 
     # ── hints (R-6) ────────────────────────────────────────────────────────
 
@@ -414,7 +482,8 @@ class Library:
         while True:
             dataset_id, digest = self._hint_queue.get()
             try:
-                self.hints(dataset_id, digest)
+                with PC.patience(PC.REPLACE_RETRY_S):
+                    self.hints(dataset_id, digest)
             except Exception:  # noqa: BLE001 — a dataset whose hints fail keeps None
                 pass
             finally:
@@ -424,12 +493,13 @@ class Library:
     def hints(self, dataset_id, digest=None) -> list:
         """Per episode the §F6 hint list, cached by ``(id, digest)``."""
         path = self.path_of(dataset_id)
-        digest = digest or self.meta_digest(path)
+        folder = self.folder_of(path)
+        digest = digest or self.meta_digest(folder)
         with self._lock:
             hit = self._hints.get((dataset_id, digest))
         if hit is not None:
             return hit
-        src = self._source(path)
+        src = self._source(path, folder)
         names = joint_names(src.info)['action']
         episodes = []
         for e in range(len(src.episodes)):
@@ -463,9 +533,10 @@ class Library:
         here: the request answers first. Once per state: the key holds the
         meta digest, the head and a stat signature of every file (a refused
         dataset is not hashed again until one of its files changes)."""
-        snap = HS.sync_snapshot(Path(path))
+        folder = self.folder_of(path)
+        snap = HS.sync_snapshot(folder)
         signature = hash(tuple(sorted((k, v[0], v[1]) for k, v in snap.items() if k)))
-        key = (dataset_id, self.meta_digest(Path(path)), view.get('head'), signature)
+        key = (dataset_id, self.meta_digest(folder), view.get('head'), signature)
         with self._lock:
             if key in self._remembered or key in self._remember_pending:
                 return False
@@ -494,7 +565,8 @@ class Library:
     def remember_one(self, key, path, hub, files):
         outcome = 'error'
         try:
-            outcome = HS.remember_identical(path, key[0], hub, files)
+            with PC.patience(PC.REPLACE_RETRY_S):
+                outcome = HS.remember_identical(path, key[0], hub, files)
             if outcome == HS.REMEMBER_WRITTEN:
                 print(f'[daten-sidecar] remembered the Hugging Face state of {key[0]} ({key[2][:12]})',
                       file=sys.stderr, flush=True)
@@ -511,20 +583,21 @@ class Library:
 
     # ── one dataset ──────────────────────────────────────────────────────
 
-    def _source(self, path):
+    def _source(self, path, folder):
         if S.session_marker_path(path).exists():
             raise LibraryError('in_session')
-        info = _read_info(path)
+        info = _read_info(folder)
         state = self.state_of(path, info)
         if state in ('in_session', 'unsupported', 'incomplete'):
             raise LibraryError(state)
         if state == 'old_format':
             raise LibraryError('unsupported')
         try:
-            return V.Source(path)
+            return V.Source(folder)
         except V.SurgeryError as e:
             raise LibraryError('unsupported' if e.code == 'unsupported' else 'incomplete')
 
+    @_of_one_dataset
     def summary(self, dataset_id, gate=None) -> dict:
         """§J.4.3: per episode its length, task, per-camera packet counts,
         ``playable`` (every camera passes the cutter's rules), bytes and hints.
@@ -532,16 +605,17 @@ class Library:
         build."""
         path = self.path_of(dataset_id)
         self._refuse_in_session(path)
-        digest = self.meta_digest(path)
+        folder = self.folder_of(path)
+        digest = self.meta_digest(folder)
         with self._lock:
             hit = self._summaries.get((dataset_id, digest))
         if hit is not None:
             return hit
         return self._build_once(('summary', dataset_id, digest), gate or contextlib.nullcontext(),
-                                lambda: self._build_summary(dataset_id, path, digest))
+                                lambda: self._build_summary(dataset_id, path, folder, digest))
 
-    def _build_summary(self, dataset_id, path, digest):
-        src = self._source(path)
+    def _build_summary(self, dataset_id, path, folder, digest):
+        src = self._source(path, folder)
         fps = src.info['fps']
         hints = self.hints(dataset_id, digest)
         rows_in_file = {}
@@ -561,7 +635,9 @@ class Library:
                     import pyarrow.parquet as pq
                     rows_in_file[data_file] = (data_file.stat().st_size,
                                                pq.ParquetFile(str(data_file)).metadata.num_rows)
-                except Exception:  # noqa: BLE001
+                except Exception as error:  # noqa: BLE001
+                    if PC.unreadable(error):
+                        raise
                     rows_in_file[data_file] = (0, 0)
             fbytes, frows = rows_in_file[data_file]
             episodes.append({
@@ -582,7 +658,7 @@ class Library:
     @staticmethod
     def _count_packets(path, from_ts, to_ts, length):
         """``(packets, bytes, playable)`` of one episode slice of one camera."""
-        c = av.open(str(path))
+        c = PC.retry_busy(av.open, str(path))
         try:
             s = c.streams.video[0]
             try:
@@ -601,11 +677,12 @@ class Library:
         finally:
             c.close()
 
+    @_of_one_dataset
     def episode_data(self, dataset_id, i) -> dict:
         """§J.4.5: the episode's timestamps, follower state and leader action
         (radians), floats rounded to 6 decimals."""
         path = self.path_of(dataset_id)
-        src = self._source(path)
+        src = self._source(path, self.folder_of(path))
         if type(i) is not int or not 0 <= i < len(src.episodes):
             raise LibraryError('not_found')
         t = src.data_rows(i)
@@ -617,6 +694,7 @@ class Library:
                 'timestamp': [round(float(x), 6) for x in t['timestamp'].to_pylist()],
                 'state': rows('observation.state'), 'action': rows('action')}
 
+    @_of_one_dataset
     def clip(self, dataset_id, i, c, gate=None):
         """``(bytes, etag)`` of episode ``i``'s clip of camera index ``c``: the
         engine's ONE cutter, stream copy, faststart; LibraryError('unplayable')
@@ -624,7 +702,8 @@ class Library:
         cache without ``gate``; ``gate`` (the media pool) is taken only to build."""
         path = self.path_of(dataset_id)
         self._refuse_in_session(path)
-        digest = self.meta_digest(path)
+        folder = self.folder_of(path)
+        digest = self.meta_digest(folder)
         key = (dataset_id, digest, i, c)
         etag = f'"{digest[:16]}-{i}-{c}"'
         with self._lock:
@@ -635,11 +714,11 @@ class Library:
                 self._clips.move_to_end(key)
                 return data, etag
         data = self._build_once(('clip',) + key, gate or contextlib.nullcontext(),
-                                lambda: self._build_clip(key, path, i, c))
+                                lambda: self._build_clip(key, path, folder, i, c))
         return data, etag
 
-    def _build_clip(self, key, path, i, c):
-        src = self._source(path)
+    def _build_clip(self, key, path, folder, i, c):
+        src = self._source(path, folder)
         if type(i) is not int or not 0 <= i < len(src.episodes) or type(c) is not int \
                 or not 0 <= c < len(src.video_keys):
             raise LibraryError('not_found')
@@ -674,24 +753,26 @@ class Library:
         with self._lock:
             return self._clip_bytes
 
+    @_of_one_dataset
     def thumb(self, dataset_id, gate=None):
         """``(jpeg bytes, etag)``: the first frame of episode 0 of the scene camera
         (else the first camera), ``THUMB_WIDTH`` wide. Cached by ``(id,
         digest)``; ``gate`` (the media pool) is taken only to build."""
         path = self.path_of(dataset_id)
         self._refuse_in_session(path)
-        digest = self.meta_digest(path)
+        folder = self.folder_of(path)
+        digest = self.meta_digest(folder)
         etag = f'"{digest[:16]}-thumb"'
         with self._lock:
             hit = self._thumbs.get((dataset_id, digest))
         if hit is not None:
             return hit, etag
         data = self._build_once(('thumb', dataset_id, digest), gate or contextlib.nullcontext(),
-                                lambda: self._build_thumb(dataset_id, path, digest))
+                                lambda: self._build_thumb(dataset_id, path, folder, digest))
         return data, etag
 
-    def _build_thumb(self, dataset_id, path, digest):
-        src = self._source(path)
+    def _build_thumb(self, dataset_id, path, folder, digest):
+        src = self._source(path, folder)
         if not src.episodes or not src.video_keys:
             raise LibraryError('not_found')
         keys = src.video_keys
@@ -713,7 +794,7 @@ class Library:
 
     @staticmethod
     def _first_frame(path, from_ts):
-        c = av.open(str(path))
+        c = PC.retry_busy(av.open, str(path))
         try:
             s = c.streams.video[0]
             target = round(from_ts / s.time_base)
@@ -725,21 +806,21 @@ class Library:
         finally:
             c.close()
 
+    @_of_one_dataset
     def local_for_hubstate(self, dataset_id) -> Optional[dict]:
         """§J.4.4 ``local``: from ``meta/info.json`` ALONE (never the episodes
         table), for EVERY state incl. ``in_session`` (U-6); None without a
         readable ``info.json``."""
-        path = self.path_of(dataset_id)
-        info = _read_info(path)
+        folder = self.folder_of(self.path_of(dataset_id))
+        info = _read_info(folder)
         if info is None:
             return None
         fps, frames = info.get('fps'), info.get('total_frames')
         newest = 0.0
-        meta = path / 'meta'
+        meta = folder / 'meta'
         if meta.is_dir():
-            for p in meta.rglob('*'):
-                if p.is_file():
-                    newest = max(newest, p.stat().st_mtime)
+            for p in PC.files_below(meta):
+                newest = max(newest, p.stat().st_mtime)
         return {'total_episodes': info.get('total_episodes'),
                 'duration_s': round(frames / fps, 3) if isinstance(frames, int) and fps else None,
                 'modified_at': _iso(newest) if newest else None}
@@ -761,17 +842,25 @@ def sync_map(library, local_entries, views, listed, default_view=None):
     for e in local_entries:
         dataset_id = e['id']
         view = views.get(dataset_id, default_view)
+        # Nothing is known of one that cannot be read: never „only online“, whose card
+        # offers a download over it.
+        unread = {'state': 'unknown', 'reason': 'not_asked', 'head': None}
+        if e.get('state') == 'unreadable':
+            out[dataset_id] = unread
+            continue
         try:
             path = library.path_of(dataset_id)
-            record = S.own_record(path, dataset_id)
-        except LibraryError:
-            continue                                         # vanished meanwhile
-        try:
-            state, reason, _ = S.decide(path, record, view)
+            folder = library.folder_of(path)
+            record = library.record_of(path, dataset_id)
+            state, reason, _ = library.decide(folder, record, view)
+        except LibraryError as error:
+            if error.code == 'overloaded':
+                out[dataset_id] = unread
+            continue                                         # (or it vanished meanwhile)
         except Exception:  # noqa: BLE001 — the hub listing of a content decision failed
             view = {'state': 'unreachable'}
             try:
-                state, reason, _ = S.decide(path, record, view)
+                state, reason, _ = library.decide(folder, record, view)
             except Exception:  # noqa: BLE001 — the folder vanished meanwhile
                 continue
         library.remember_if_current(dataset_id, path, record, view, state)     # T2-1

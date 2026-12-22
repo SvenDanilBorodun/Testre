@@ -213,6 +213,8 @@ class HfApiWorker:
             )
 
             self.process.start()
+            from physical_ai_server.utils import platform_compat
+            platform_compat.end_with_this_process(self.process)
             self.logger.info(f'HF API worker process started with PID: {self.process.pid}')
             return True
 
@@ -544,6 +546,9 @@ class HfApiWorker:
         logger = logging.getLogger('hf_api_worker')
 
         try:
+            # Before the Hub's client makes its TLS context: a school's inspection certificate is in Windows' store
+            # alone. (aiohttp, which LeRobot imports, has made two by now; nothing here calls out through it.)
+            importlib.import_module('physical_ai_server.utils.system_trust').trust_the_system_store()
             logger.info(f'HF API worker process started with PID: {os.getpid()}')
             logger.info('Worker is ready and waiting for requests')
 

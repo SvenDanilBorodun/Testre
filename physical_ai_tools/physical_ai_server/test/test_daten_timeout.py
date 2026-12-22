@@ -51,7 +51,7 @@ HANGS = textwrap.dedent('''
 @pytest.mark.skipif(not hasattr(signal, 'SIGALRM'), reason='SIGALRM is POSIX-only')
 def test_a_wait_that_never_ends_fails_within_the_limit(tmp_path):
     shutil.copy(HERE / 'daten_timeout.py', tmp_path / 'daten_timeout.py')
-    (tmp_path / 'test_hangs.py').write_text(HANGS)
+    (tmp_path / 'test_hangs.py').write_text(HANGS, encoding='utf-8')
     p = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-rA', str(tmp_path)],
                        cwd=str(tmp_path), capture_output=True, text=True, timeout=60)
     out = p.stdout

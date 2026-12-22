@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-22",
+ "reason": "C5-05: a content's name is its identity (drawn, never counted); one rename makes the mark the pointer; a sync record speaks for its own content alone; the group of /task/command is held to the booted node",
+ "changes": [
+  ".claude/rules/dataset-generations.md: paths added ['physical_ai_tools/physical_ai_server/test/test_copies_laid_over.py', 'native/tests/test_no_command_waits.py']",
+  ".claude/rules/dataset-generations.md: 9 line(s) removed or changed, 12 added or changed (see git diff)"
+ ]
+}

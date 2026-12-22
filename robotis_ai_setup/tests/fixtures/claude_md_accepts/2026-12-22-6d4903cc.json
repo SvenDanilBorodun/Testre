@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-22",
+ "reason": "C5-05 closes P17's item (3): the Hub's worker and the download worker ask Windows' store with their first statement; which of the package's workers call out, and why nothing in the Hub's worker may use aiohttp",
+ "changes": [
+  ".claude/rules/native-network-trust.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/hf_api_worker.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/download_worker.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/utils/platform_compat.py']",
+  ".claude/rules/native-network-trust.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

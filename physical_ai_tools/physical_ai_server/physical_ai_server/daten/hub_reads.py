@@ -405,8 +405,9 @@ class HubReads:
 
     def hubstate(self, library, dataset_id):
         path = library.path_of(dataset_id)
-        rec = S.own_record(path, dataset_id)
-        out = {'v': C.SCHEMA_VERSION, 'id': dataset_id, 'meta_digest': library.meta_digest(path),
+        folder = library.folder_of(path)
+        rec = library.record_of(path, dataset_id)
+        out = {'v': C.SCHEMA_VERSION, 'id': dataset_id, 'meta_digest': library.meta_digest(folder),
                'sync': {'state': 'unknown', 'reason': 'not_asked'}, 'hub': None,
                'local': library.local_for_hubstate(dataset_id),
                'new_repo_private': bool(rec.get('private')) if rec else False}
@@ -442,7 +443,7 @@ class HubReads:
                 out['hub'] = hub
         except Exception:  # noqa: BLE001
             view = {'state': 'unreachable'}
-        state, reason, _ = S.decide(path, rec, view)
+        state, reason, _ = library.decide(folder, rec, view)
         out['sync'] = {'state': state, 'reason': reason}
         library.remember_if_current(dataset_id, path, rec, view, state)        # T2-1
         return out

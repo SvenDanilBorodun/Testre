@@ -10,22 +10,20 @@ exit and stopped it; the native app has no launch file, so the robot tier owns i
 node's ``main()``:
 
 * start: ``child_argv()`` - this module as the child, the tier's pid (``--parent-pid``) and ``--host 127.0.0.1
-  --port 0 --native``, at low priority (on POSIX the launch's own ``nice -n 10`` prefix; the Windows priority class
-  comes with C5-05, before which the sidecar cannot run there) - through ``spawn_child``, the internal secret its
-  first stdin line and the tier's link-token secret its second (``link_tokens.secret_line``, the same for every
-  child, so a link the node minted verifies across a respawn), in the tier's own environment (the ``HF_*`` names the station handed down, F-20) and in the tier's
+  --port 0 --native``, at low priority (on POSIX the launch's own ``nice -n 10`` prefix, on Windows the class below
+  normal) - through ``spawn_child``, the internal secret its first stdin line and the tier's link-token secret its
+  second (``link_tokens.secret_line``, the same for every child, so a link the node minted verifies across a
+  respawn), in the tier's own environment (the ``HF_*`` names the station handed down, F-20) and in the tier's
   kill-on-close Job. ``child_main`` is that process: on POSIX a parent watch (``_watch_parent``), then
   ``bootstrap.install(with_shim=False)`` puts the server package on its import path and no ROS name (the product
-  interpreter's own path names only the engine), then today's ``http_server.main`` runs; a module it cannot load
-  (on Windows until C5-05 ``hub_sync``'s ``fcntl``) is one English line on stderr and ``EXIT_UNLOADABLE``, never a
-  traceback.
+  interpreter's own path names only the engine), then today's ``http_server.main`` runs; a module it cannot load is
+  one English line on stderr and ``EXIT_UNLOADABLE``, never a traceback.
 * ready: its first stdout line is ``READY <port>``, and the station hears ``port {name: "daten", port, code: null}``.
   A child whose first line is anything else, or that says nothing within ``READY_TIMEOUT_S``, is ended.
 * respawn: after an exit the station hears ``port {name: "daten", port: null, code}``, and the next child starts
   ``RESPAWN_DELAY_S`` (the launch's ``respawn_delay``) after it - ``UNAVAILABLE_RETRY_S`` after a child that never
-  said ``READY`` (``code: "sidecar_unavailable"``; on Windows the sidecar cannot import until C5-05, ``hub_sync`` needs
-  ``fcntl``), each delay waited out by the monotonic clock (``_wait_for_stop``). The ``BURST_EXITS``-th exit inside
-  ``BURST_WINDOW_S`` (a failed start is an exit too) waits ``PAUSE_S`` instead, and the count starts again after the
+  said ``READY`` (``code: "sidecar_unavailable"``), each delay waited out by the monotonic clock
+  (``_wait_for_stop``). The ``BURST_EXITS``-th exit inside ``BURST_WINDOW_S`` (a failed start is an exit too) waits ``PAUSE_S`` instead, and the count starts again after the
   pause. One German ``[FEHLER]`` line (``texts_de.SIDECAR_PAUSED_DE``) per crash loop: written at its first pause,
   again only after a child that said ``READY`` stayed up ``STABLE_S``; every exit has its English line.
 * stop: terminate, ``STOP_GRACE_S`` (the launch's ``sigterm_timeout``), then kill; nothing starts afterwards and the
@@ -69,8 +67,7 @@ PAUSE_S = 30.0                 # ... wait this long
 STABLE_S = 60.0                # a child up this long after its READY ends a crash loop: the next one has its [FEHLER]
 STOP_GRACE_S = 3.0             # the launch's sigterm_timeout: terminate, then kill
 # READY came 0.20-0.24 s after the start on a workstation, 0.38-0.55 s with its CPUs oversubscribed twice. The slowest
-# runner is unmeasured (Windows cannot import the sidecar before C5-05): the bound is the one the robot tier's own
-# start has in its tests.
+# runner is unmeasured (Windows): the bound is the one the robot tier's own start has in its tests.
 READY_TIMEOUT_S = 120.0
 KILL_WAIT_S = 10.0             # a killed child's exit was seen 3 ms later; bounded, so no stop holds the tier's exit
 PUMP_JOIN_S = 10.0             # a pump reaches the end of its pipe when the child exits
@@ -78,7 +75,7 @@ LINE_MAX = 64 * 1024           # a longer line arrives in pieces
 PARENT_POLL_S = 0.5            # how often the child looks for its tier (download_worker's POLL_S)
 ORPHAN_EXIT_S = 10.0           # the interrupted server's own stop: within its 0.5 s poll; then the child ends itself
 EXIT_ORPHANED = 3              # download_worker's exit for the same reason
-EXIT_UNLOADABLE = 4            # a module the sidecar needs cannot be loaded (Windows until C5-05: fcntl)
+EXIT_UNLOADABLE = 4            # a module the sidecar needs cannot be loaded
 _READY = re.compile(r"READY ([1-9][0-9]{0,4})")
 _LOGGER = Logger("edubotics_robot")
 _CHILD_LOGGER = Logger("daten_sidecar")
@@ -86,7 +83,7 @@ _CHILD_LOGGER = Logger("daten_sidecar")
 
 def child_argv() -> list[str]:
     """The sidecar's command line: this module as the child, this tier's pid, on loopback, a port the system
-    chooses, native mode, at low priority (POSIX)."""
+    chooses, native mode, on POSIX at low priority (on Windows ``spawn_child`` sets it)."""
     prefix = [] if sys.platform == "win32" else list(LOW_PRIORITY)
     return prefix + spawn.python_argv("-m", CHILD_MODULE, "--parent-pid", str(os.getpid()), *CHILD_ARGS)
 
@@ -115,7 +112,7 @@ def child_main(argv) -> int:
         return http_server.main(argv)
     except ImportError as error:
         # One line, no traceback: the supervisor tries again every UNAVAILABLE_RETRY_S, and each try's traceback
-        # went into the tier's log (on Windows until C5-05 every 30 s).
+        # went into the tier's log.
         print(f"[daten-sidecar] refusing to start: a module it needs cannot be loaded ({type(error).__name__}: "
               f"{error})", file=sys.stderr, flush=True)
         return EXIT_UNLOADABLE
@@ -193,7 +190,8 @@ class SidecarSupervisor:
             if self._stopping.is_set():
                 return None
             try:
-                process = spawn.spawn_child(self._argv, stdin_lines=[self._secret, self._link_line])
+                process = spawn.spawn_child(self._argv, stdin_lines=[self._secret, self._link_line],
+                                            low_priority=True)
             except Exception as error:  # noqa: BLE001 - however a start fails, Daten never takes the tier down
                 # the type alone: a message may quote the secret (a UnicodeEncodeError holds the whole line)
                 _LOGGER.error(f"the Daten sidecar could not be started: {type(error).__name__}")

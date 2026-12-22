@@ -272,5 +272,19 @@ class CreateFrameInstructionTest(_LimitsTestCase):
                     self.assertEqual(named, expected)
 
 
+class CreateFrameColourTest(_LimitsTestCase):
+    """Red stays red: the converter hands the recorder RGB, LeRobot's order, and a policy trained on swapped colours
+    fails on the arm although every test of the dataset's shape passes."""
+
+    def test_one_red_pixel_is_red_in_the_frame(self):
+        dm, _, _ = self.make(['eins'])
+        dm._current_task = 0
+        for pixel in ([200, 30, 10], [10, 30, 200]):
+            image = [[list(pixel)]]
+            frame = F.DataManager.create_frame(dm, {'gripper': image, 'scene': image}, [], [])
+            for camera in ('gripper', 'scene'):
+                self.assertEqual(frame[f'observation.images.{camera}'], [[pixel]], camera)
+
+
 if __name__ == '__main__':
     unittest.main()

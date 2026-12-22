@@ -545,6 +545,20 @@ class WhatIsKnownToBeUpNeedsNoProbe(unittest.TestCase):
                 with mock.patch.object(docker_manager.subprocess, "run", side_effect=error):
                     self.assertIs(docker_manager.any_container_running(unanswered=unanswered), unanswered)
 
+    def test_a_stop_needs_no_thread_and_a_status_without_one_is_no_answer(self):
+        """On Windows `subprocess.run` starts one thread per pipe, and Windows may refuse it."""
+        ran = []
+
+        def run(cmd, capture_output=False, stdout=None, stderr=None, **_kwargs):
+            if capture_output or docker_manager.subprocess.PIPE in (stdout, stderr):
+                raise RuntimeError("can't start new thread")
+            ran.append(cmd)
+            return types.SimpleNamespace(returncode=0)
+        with mock.patch.object(docker_manager.subprocess, "run", run):
+            self.assertIs(docker_manager.stop_containers(), True)
+            self.assertEqual(set(docker_manager.get_container_status().values()), {"error"})
+        self.assertEqual([cmd[-1] for cmd in ran], ["down"])
+
 
 class OneAtATimeWorksOnTheContainers(unittest.TestCase):
     """Start, „Stoppen", „Arme scannen" and „Daten zurücksetzen" each end by saying what is up. A scan

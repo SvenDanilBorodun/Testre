@@ -1474,7 +1474,10 @@ STACK_STOP_TIMEOUT_S = 120
 
 def stop_containers(gpu: bool = False) -> bool:
     """Stop all containers via docker compose down, those of a cloud-only session too. Without `-v` every
-    volume stays."""
+    volume stays.
+
+    Its output goes nowhere, never into pipes: nothing reads it, on Windows each pipe takes a thread that
+    Windows may refuse, and after the timeout `subprocess.run` waits on the pipes without a limit."""
     cmd = _docker_cmd(
         *_compose_args(gpu), "down",
         cwd_wsl=DOCKER_DIR_WSL,
@@ -1482,7 +1485,7 @@ def stop_containers(gpu: bool = False) -> bool:
     try:
         result = subprocess.run(
             cmd,
-            capture_output=True, text=True, timeout=STACK_STOP_TIMEOUT_S,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=STACK_STOP_TIMEOUT_S,
             **_SUBPROCESS_KWARGS,
         )
         return result.returncode == 0
@@ -1932,7 +1935,7 @@ def get_container_status() -> dict[str, str]:
                 status[name] = result.stdout.strip()
             else:           # a daemon that refuses the connection fails too, and says nothing about the container
                 status[name] = "not found" if "no such object" in (result.stderr or "").lower() else "error"
-        except (OSError, subprocess.TimeoutExpired):
+        except (OSError, subprocess.TimeoutExpired, RuntimeError):      # the last: no thread left to read the answer
             status[name] = "error"
     return status
 

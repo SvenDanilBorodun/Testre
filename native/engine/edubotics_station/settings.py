@@ -26,8 +26,8 @@ PATIENCE_S = 5.0         # for what another program holds open; also the longest
 POLL_S = 0.1
 UNREADABLE_DE = ("EduBotics kann nicht starten: Die Einstellungen dieses Windows-Kontos lassen sich gerade nicht lesen "
                  "({path}). Bitte EduBotics gleich noch einmal starten. Wenn das nicht hilft, bitte die IT ansprechen.")
-DAMAGED_DE = ("Die Einstellungen von EduBotics waren beschädigt und beginnen neu. Die alte Datei liegt daneben und "
-              "heißt „{name}“.")
+DAMAGED_DE = ("Die Einstellungen von EduBotics waren beschädigt und wurden zurückgesetzt. Die alte Datei liegt daneben "
+              "und heißt „{name}“.")
 _LOGGER = Logger("edubotics_station")
 
 

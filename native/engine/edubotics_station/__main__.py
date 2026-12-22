@@ -26,7 +26,7 @@ from pathlib import Path
 import sys
 import threading
 
-from edubotics_proc import log_drain
+from edubotics_proc import listening_loop, log_drain
 from edubotics_proc.channel import Channel, ChannelError
 from edubotics_proc.internal_zone import read_secret
 from edubotics_runtime.logger import SINK, Logger
@@ -115,7 +115,7 @@ def main(argv=None) -> int:
         return _refuse(EXIT_REFUSED, str(error))
     settings = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation", "settings.json")
     try:
-        asyncio.run(_run(control, front, ports.user_sid(), settings))
+        asyncio.run(_run(control, front, ports.user_sid(), settings), loop_factory=listening_loop.new_event_loop)
     finally:
         log_drain.drain(SINK.pending)
     return 0

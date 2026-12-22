@@ -34,7 +34,7 @@ REPO = Path(__file__).resolve().parents[2]
 ENGINE = REPO / "native" / "engine"
 MANAGER = REPO / "physical_ai_tools" / "physical_ai_manager"
 sys.path.insert(0, str(ENGINE))
-from edubotics_proc import net  # noqa: E402
+from edubotics_proc import listening_loop, net  # noqa: E402
 
 pytestmark = pytest.mark.stack
 
@@ -89,7 +89,7 @@ class RunningFront:
         self.key = secrets.token_urlsafe(32)
         self.cookie = None
         self._session = session
-        self.loop = asyncio.new_event_loop()
+        self.loop = listening_loop.new_event_loop()
         self._thread = threading.Thread(target=self.loop.run_forever, daemon=True, name="test-front")
 
     def run(self, coroutine):

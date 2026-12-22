@@ -37,7 +37,7 @@ import traceback
 from aiohttp import web
 from aiohttp.http_exceptions import HttpProcessingError
 
-from edubotics_proc import net
+from edubotics_proc import listening_loop, net
 from edubotics_proc.internal_zone import HEADER, ROSBRIDGE_PATH, SECRET_PATTERN, STREAM_PATH, read_secret  # noqa: F401
 from edubotics_robot.mjpeg import MjpegSource
 from edubotics_robot.rosbridge import RosbridgeSubset
@@ -107,7 +107,7 @@ class InternalServer:
     def start(self) -> int:
         """Bind, serve on the server's own thread, answer the port."""
         listener = net.listen_exclusive()
-        self.loop = asyncio.new_event_loop()
+        self.loop = listening_loop.new_event_loop()
         started = threading.Event()
         failure: list = []
         self._thread = threading.Thread(target=self._serve, args=(listener, started, failure), daemon=True,

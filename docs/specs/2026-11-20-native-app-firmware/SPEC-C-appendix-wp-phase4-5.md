@@ -3294,6 +3294,12 @@ as data; the three German sentences of §6.6. No calibration step for students.
   behaviour is unchanged (`test_hf_token_node_wiring.py` passes unedited). (8) After the robot tier
   exits the token is gone (a new tier reports `stored: false`); a token change reaches a running HF
   worker and sidecar within 1 s and ends a running download with `token_changed`, as today.
+- **As built (2026-12-22).** The slot is chosen by `HF_HUB_DISABLE_IMPLICIT_TOKEN=1` itself, not by a second
+  variable. Every hub call goes through one client (`hf_token_store.hub_api()`), so there is no `hub_call`;
+  `upload_large_folder` takes no `token=`, so acceptance (3) is held for the client that makes the call. The Hugging
+  Face worker gets the token with each request and holds none between two; the download worker gets it once and is
+  ended by its supervisor when it changes. Reasons: `docs/changelog/2026-12-22-token-in-memory.md`; the rules:
+  `.claude/rules/hf-token.md`; what C4-08a must hand over: `docs/KNOWN-ISSUES.md`.
 - **Failing tests** `SRV/test/test_hf_token_memory.py::test_no_file_holds_the_token` and
   `SRV/test/test_hub_calls_carry_a_token.py::test_every_hub_entry_point_passes_a_token` (CONFIRMED red
   today: the sites above pass none).

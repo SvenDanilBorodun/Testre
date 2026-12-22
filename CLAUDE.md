@@ -256,7 +256,7 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/licensing.md` | The licence files, manifests, generated licence lists, fonts |
 | `.claude/rules/windows-gui-installer.md` | Windows host/WSL2/container lifecycle, the GUI, the installer: disk and unregister safety, finalize exit codes, the virtualization verdict |
 | `.claude/rules/config-env-registries.md` | The GUI-managed `.env`, image/compose coupling, registries, `versions.env`, `ROS_DOMAIN_ID`, `EDUBOTICS_*` env forwarding |
-| `.claude/rules/hf-token.md` | The student's Hugging Face token: storage, the encrypted relay to the robot, the node's token slot |
+| `.claude/rules/hf-token.md` | The student's Hugging Face token: storage, the encrypted relay to the robot, the node's token slot (a file in the images, memory in the native app) |
 | `.claude/rules/orange-pi-agent.md` | The Orange Pi agent: self-repair, robot login and claiming, maintenance roles, firewall, version skew, the lifecycle lock |
 | `.claude/rules/robot-activation-collision.md` | The activation gate, the command rail, the teleop collision e-stop and its recovery |
 | `.claude/rules/cameras.md` | The native camera bridge, the scene-camera profile, the tower camera's capture split, usb_cam |

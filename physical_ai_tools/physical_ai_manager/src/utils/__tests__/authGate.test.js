@@ -286,8 +286,8 @@ describe('StudentApp asks the gate the right question', () => {
     // A manager image built with no Supabase build args gets lib/supabaseClient's
     // buildStub() Proxy, whose EVERY property is a function that throws — so
     // `supabase.auth.getSession` throws before any promise exists and there is
-    // no .catch to reach it. A throw inside useEffect is uncaught (this app has
-    // no ErrorBoundary), so the whole SPA white-screens instead of rendering the
+    // no .catch to reach it. A throw inside useEffect reaches the root
+    // ErrorBoundary, which replaces the whole SPA instead of rendering the
     // gate beside the red BuildConfigBanner. The synchronous try/catch is the
     // only thing that covers it, and its handler MUST clear isLoading too or
     // the gate hangs on „Laden…" for exactly that build.

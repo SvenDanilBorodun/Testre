@@ -29,7 +29,10 @@ import types
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-RUNNER = REPO / "robotis_ai_setup" / "docker" / "code_runner" / "runner"
+sys.path.insert(0, str(REPO / "native" / "engine"))
+import edubotics_sources  # noqa: E402
+
+RUNNER = Path(edubotics_sources.abspath(edubotics_sources.CODE_RUNNER))
 CHILD_TIMEOUT_S = 120
 # Where the runner uses something Windows has no word for: (file, function) -> the names. Every function here is one the
 # broker replaces or never calls; selftest.py is the image's own.

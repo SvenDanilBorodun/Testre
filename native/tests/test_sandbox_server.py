@@ -17,13 +17,14 @@ import time
 
 import pytest
 
-REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
-sys.path.insert(0, str(REPO / "physical_ai_tools" / "physical_ai_server"))
-import sandbox_rig  # noqa: E402
+import sandbox_rig  # noqa: E402  (it puts native/engine on the path)
+import edubotics_sources  # noqa: E402
+
+sys.path.insert(0, edubotics_sources.abspath(edubotics_sources.SERVER_PACKAGE_PARENT))
 from sandbox_rig import WINDOWS, fake_sandbox, product  # noqa: E402
 
-from edubotics_sandbox import texts_de, win_limits, win_spawn  # noqa: E402
+from edubotics_sandbox import win_limits, win_spawn  # noqa: E402
 
 pytestmark = pytest.mark.stack
 needs_java = pytest.mark.skipif(not WINDOWS and sandbox_rig.java_home() is None, reason="no JDK 21 on this machine")

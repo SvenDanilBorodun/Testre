@@ -9,7 +9,6 @@ start that fails at any of them leaves nothing open. Windows itself is a record 
 from __future__ import annotations
 
 import ctypes
-import os
 from pathlib import Path
 import sys
 import types

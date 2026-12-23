@@ -27,7 +27,6 @@ import argparse
 import compileall
 import hashlib
 import json
-import os
 from pathlib import Path, PurePosixPath
 import py_compile
 import shutil

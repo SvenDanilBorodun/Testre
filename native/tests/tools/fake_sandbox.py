@@ -26,8 +26,11 @@ import sys
 import tempfile
 
 REPO = Path(__file__).resolve().parents[3]
-RUNNER = REPO / "robotis_ai_setup" / "docker" / "code_runner" / "runner"
-SERVER_TESTS = REPO / "physical_ai_tools" / "physical_ai_server" / "test"
+sys.path.insert(0, str(REPO / "native" / "engine"))
+import edubotics_sources  # noqa: E402
+
+RUNNER = Path(edubotics_sources.abspath(edubotics_sources.CODE_RUNNER))
+SERVER_TESTS = Path(edubotics_sources.abspath(edubotics_sources.SERVER_PACKAGE_PARENT)) / "test"
 LOCAL = "\\\\.\\pipe\\LOCAL\\"
 
 # What the student's interpreter lacks here: Windows' C runtime, for as long as student_start.py needs it (its presence tells

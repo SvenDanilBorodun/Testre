@@ -49,6 +49,7 @@ CORE_SOURCES = [
     os.path.join(CORE, "busio.c"),
     os.path.join(CORE, "probe.c"),
     os.path.join(CORE, "diag.c"),
+    os.path.join(CORE, "monitor.c"),
     os.path.join(CORE, "board.c"),
     os.path.join(HERE, "core_harness.c"),
 ]
@@ -186,6 +187,16 @@ def build_replay(variant=1, tracker=False, extra_flags=()):
     return _compile(key, "trace_replay_", "trace_replay",
                     [*CFLAGS, *extra_flags, *_kernel_defines(variant, tracker, ()), "-I", CORE, "-I", HERE,
                      *KERNEL_CORE_SOURCES, *GLUE_SOURCES, os.path.join(HERE, "trace_replay.c")])
+
+
+def build_two_tasks(sanitize="thread", core=CORE, defines=()):
+    """``two_tasks``: the core with its kernel on two real threads (``two_tasks.c``), under ThreadSanitizer. ``core``
+    may be a changed copy of ``core/`` (the tests' planted faults)."""
+    sources = [os.path.join(core, os.path.relpath(path, CORE)) for path in KERNEL_CORE_SOURCES]
+    flags = [flag for flag in CFLAGS if not flag.startswith("-fsanitize")] + ["-O2", f"-fsanitize={sanitize}", "-pthread"]
+    return _compile(("two_tasks", sanitize, core, tuple(defines)), "two_tasks_", "two_tasks",
+                    [*flags, *_kernel_defines(1, False, defines), "-I", core, "-I", HERE, *sources,
+                     os.path.join(HERE, "two_tasks.c")])
 
 
 def build_kernel_vectors(tracker=False, extra_flags=(), defines=()):

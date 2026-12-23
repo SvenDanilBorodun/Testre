@@ -68,7 +68,6 @@ class KernelCase(unittest.TestCase):
                 rc, out, err = r.replay()
                 self.assertEqual(rc, 0, f"the sanitised replay of the trace differs: {out}{err}")
                 self.assertIn(" ok", out)
-            self.assertEqual(r.sb.lock_errors(), 0, "the core's lock discipline")
             r.close()
 
     def energised(self, bus=None, **kw):
@@ -897,7 +896,7 @@ class FlashRule(KernelCase):
         lib = S.load_library()
         m = lib.bp_sb_monitor_new()
         try:
-            return [i for i, (p, e, t, st) in enumerate(samples) if lib.bp_sb_monitor_sample(m, p, e, t, st)]
+            return [i for i, (p, e, t, st) in enumerate(samples) if lib.bp_sb_monitor_sample(m, p, e, t, t, st)]
         finally:
             lib.bp_sb_monitor_free(m)
 

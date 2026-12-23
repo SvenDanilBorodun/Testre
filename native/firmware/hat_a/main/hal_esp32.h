@@ -4,14 +4,29 @@
  * Proprietary and confidential. Licensed under the EduBotics End-User
  * Licence Agreement; see LICENSE at the repository root.
  */
-/* The ESP32 side of bp_hal.h on the Waveshare Bus Servo Driver HAT (A); see hal_esp32.c. */
+/* The ESP32 side of bp_hal.h on the Waveshare Bus Servo Driver HAT (A): hal_bus.c is the bus task's half,
+ * hal_link.c the link task's, hal_esp32.c what runs before either. */
 #ifndef BP_HAL_ESP32_H
 #define BP_HAL_ESP32_H
 
 #include "board.h"
 
-/* Reads the boot identity, sets up both UARTs and the BOOT key, and starts the bus task, the link
- * task and the 100 Hz timer around the board. Returns once everything runs. */
-void hal_esp32_start(bp_board_t *board);
+/* Reads the boot identity, sets the link and the board up (prod and bench: with the kernel) and starts the
+ * bus task and the link task. Returns once both run. */
+void hal_esp32_start(void);
+
+/* ── the bus task's half ── */
+/* Starts the bus task on core 1 and the 100 Hz tick that wakes it. */
+void hal_bus_start(bp_board_t *board);
+void hal_bus_send(void *ctx, const uint8_t *data, size_t n);
+size_t hal_bus_recv(void *ctx, uint8_t *buf, size_t n, int64_t deadline_us, int64_t *first_byte_us);
+/* 1 while the BOOT key's pin reads low (R4). */
+int hal_bus_io0_low(void *ctx);
+
+/* ── the link task's half ── */
+/* The host link's UART, for hal_link_write; then the link task on core 0. */
+void hal_link_setup(void);
+void hal_link_start(bp_board_t *board);
+int hal_link_write(void *ctx, const uint8_t *data, size_t n);
 
 #endif /* BP_HAL_ESP32_H */

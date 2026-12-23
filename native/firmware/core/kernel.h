@@ -11,9 +11,14 @@
  * <stdint.h> fixed-width types only, no allocation, no ESP-IDF include; the platform comes in
  * through bp_hal.h and bp_kernel_io_t.
  *
- * It attaches to the board (board.h's hooks): the link task hands it its commands (queued, with
- * their arrival time and session) and SETPOINTs (checked by R0–R4 at once and stamped), the
- * HEARTBEATs (the watchdogs' only food) and the sessions; the bus task runs its cycle every tick.
+ * It attaches to the board (board.h's hooks) and, like it, has two sides that never wait for each
+ * other (core/xcore.h). The link side takes the host's commands (each into the command ring with its
+ * session, a duplicate cmd_id answered from the memory), checks a SETPOINT by R0–R4 at once and stamps
+ * it, and passes the HEARTBEATs (the watchdogs' only food) on. The bus side runs the cycle every tick.
+ * Between them: `commands`, a ring; `down`, the newest heartbeat, setpoint frame and refusals; and two
+ * words the bus side publishes BEFORE the answer that rests on them, so a host that has read an ACK
+ * finds its next frame judged by the state that ACK announced: `summary` (state, torque mask, latches)
+ * and `accepts` (the mode SETPOINTs are taken in, and its episode: a frame of an earlier one never runs).
  * Every command with a cmd_id is ACKed in the cycle that applies or refuses it; a duplicate cmd_id
  * of the session is answered with the stored result and never re-applied; a command queued in a
  * session a HELLO has since ended is dropped (FX-C14).
@@ -31,13 +36,12 @@
 #include "executor.h"
 #include "generator.h"
 #include "health.h"
-#include "monitor.h"
 #include "watchdog.h"
 
-#define BP_KCMD_QUEUE 16
-/* The duplicate memory outlasts a full queue (FW-1): a still-queued command keeps its slot until its
- * ACK, a busy refusal takes none, so at most BP_KCMD_QUEUE slots are ever queued and a new id always
- * finds a free or an answered slot (the oldest answered one is reused). */
+#define BP_KCMD_QUEUE 16 /* commands under way at most: handed to the bus side, not yet answered */
+/* The duplicate memory outlasts the commands under way (FW-1): one keeps its slot until its ACK, a busy
+ * refusal takes none, so at most BP_KCMD_QUEUE slots are ever waiting and a new id always finds a free
+ * or an answered slot (the oldest answered one is reused). */
 #define BP_KCMD_MEMORY 32
 
 typedef struct {
@@ -48,15 +52,26 @@ typedef struct {
 
 typedef struct {
     bp_msg_t msg;
-    int64_t rx_us;
     uint32_t session;
 } bp_kcmd_t;
 
+/* What the link side knows and the bus side needs only the newest of. */
+typedef struct {
+    int64_t heartbeat_us;       /* the arrival of the newest HEARTBEAT */
+    uint32_t heartbeat_session; /* its session (0: none yet) */
+    uint32_t frame_episode;     /* the episode `frame` was accepted in (0: none yet) */
+    bp_setpoint_t frame;        /* the newest accepted SETPOINT */
+    int64_t frame_us;           /* its arrival */
+    uint32_t refused;           /* SETPOINTs refused so far */
+    uint16_t refused_code;      /* rule 5: latched or bad_mode */
+    uint8_t refused_rule, refused_mask;
+} bp_down_t;
+
 typedef struct {
     uint32_t cmd_id;
-    uint32_t stamp; /* when it was taken (bp_kernel_t.mem_stamp): the oldest answered slot is reused */
+    uint32_t stamp; /* when it was taken: the oldest answered slot is reused */
     uint16_t result, detail;
-    uint8_t state; /* 0 free, 1 queued (no ACK yet), 2 answered */
+    uint8_t state; /* 0 free, 1 waiting for its answer, 2 answered */
 } bp_kmem_t;
 
 typedef struct bp_kernel {
@@ -65,21 +80,21 @@ typedef struct bp_kernel {
     bp_kernel_io_t io;
     bp_board_hooks_t hooks;
 
-    /* ── shared with the link task: under the board's lock ── */
-    bp_kcmd_t queue[BP_KCMD_QUEUE];
-    uint8_t q_head, q_count;
-    bp_kmem_t mem[BP_KCMD_MEMORY];
+    /* ── shared: each word and ring has one writer ── */
+    bp_spsc_t command_pos;       /* link → bus */
+    bp_kcmd_t commands[BP_KCMD_QUEUE];
+    bp_latest_t down_pos;        /* link → bus */
+    bp_down_t down[BP_LATEST_SLOTS];
+    bp_word_t summary;           /* bus → link: state, torque mask, latches (kernel.c SUMMARY_*) */
+    bp_word_t accepts;           /* bus → link: episode << 8 | the mode SETPOINTs are taken in */
+
+    /* ── the link task's own ── */
+    uint8_t waiting;             /* commands handed down whose answer has not come up */
     uint32_t mem_stamp;
-    uint32_t session;            /* counts HELLOs */
-    bp_watch_t watch;            /* the HEARTBEAT clocks and the CONFIG'd timeouts */
-    bp_gen_inbox_t inbox;        /* the newest accepted SETPOINT frame */
-    uint32_t sp_refused;         /* SETPOINTs refused since the last setpoint_refused event */
-    uint8_t sp_rule, sp_mask;
-    uint16_t sp_code;            /* rule 5: latched or bad_mode */
-    int64_t last_setpoint_us;    /* the arrival of the last accepted frame */
-    uint8_t pub_ready, pub_state, pub_mask, pub_latch_restart; /* what HELLO_ACK and the diag gate read */
-    uint16_t pub_latch;
-    bp_flash_t flash;
+    bp_kmem_t mem[BP_KCMD_MEMORY];
+    bp_down_t facts;             /* what `down` was last filled from */
+    bp_gen_inbox_t offered;      /* the newest accepted frame of `offered_episode` */
+    uint32_t offered_episode;
     bp_msg_t link_msg;           /* the link side's outgoing message (re-ACKs, boot events) */
 
     /* ── the bus task's own ── */
@@ -95,6 +110,11 @@ typedef struct bp_kernel {
     uint8_t one_shot;            /* HOLD_MEASURED: write `held` once, exempt from the command clamp */
     bp_exec_t exec;
     bp_gen_t gen;
+    bp_gen_inbox_t inbox;        /* the frame the generator runs on */
+    uint32_t episode;            /* counts MODE entries into TELEOP and SETPOINT (24 bits, never 0) */
+    bp_watch_t watch;            /* the watchdogs' clocks and the CONFIG'd timeouts */
+    uint32_t session;            /* the newest session seen */
+    uint32_t refused_told;       /* down.refused at the last setpoint_refused event */
     bp_read_fail_t rf;
     bp_health_book_t health;
     uint8_t key_low, key_high, key_down;
@@ -116,7 +136,7 @@ typedef struct bp_kernel {
 /* Set the kernel up and attach it to an initialised board (before its first tick). */
 void bp_kernel_attach(bp_kernel_t *k, bp_board_t *b, const bp_kernel_io_t *io);
 
-/* What the kernel is doing (tests and the host's diagnostics; takes the lock). */
+/* What the kernel is doing (the host's tests, with neither task running). */
 typedef struct {
     uint8_t initialised, state, mode, torque_mask, torque_read_mask, key_down;
     uint16_t latch;
@@ -125,12 +145,5 @@ typedef struct {
 } bp_kernel_view_t;
 
 void bp_kernel_view(bp_kernel_t *k, bp_kernel_view_t *v);
-
-/* The flash rule (link task): 1 = write now, bracketed by bp_kernel_flash_begin/end; 0 = deferred,
- * then bp_kernel_flash_poll says when it may run. Never in MOVING, STOPPING, TELEOP or SETPOINT. */
-int bp_kernel_flash_request(bp_kernel_t *k);
-int bp_kernel_flash_poll(bp_kernel_t *k);
-void bp_kernel_flash_begin(bp_kernel_t *k);
-void bp_kernel_flash_end(bp_kernel_t *k);
 
 #endif /* BP_KERNEL_H */

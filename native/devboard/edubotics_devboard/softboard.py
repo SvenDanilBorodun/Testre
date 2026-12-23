@@ -15,7 +15,8 @@ no test waits on the wall clock (FX-E3).
 
 Injected (appendix protocol §9.3): the IO0 level (the BOOT key, R4), flash operations of
 ``flash_erase_ms`` per 4 KB sector that stall both cores (the bus ticks and the link task's monitor
-samples stop meanwhile, FX-A3, FX-B5), a hung bus task (``hang``), and a reset with a chosen reason and a
+samples stop meanwhile, FX-A3, FX-B5), a hung bus task (``hang``), a link task held up (``hold_link``), a
+link with no room for a frame (``link_full``), and a reset with a chosen reason and a
 fresh random ``boot_id``. The link task's bus-cycle monitor (``core/monitor.c``) is sampled every 50 ms
 of board time when ``monitor=True``; a restart it orders is recorded in ``monitor_restarts`` (and done,
 with ``monitor_resets=True``).
@@ -36,7 +37,8 @@ another protocol range. None of these is in the trace: they change what reaches 
 Every scenario can record a trace (``trace=True``; ``save_trace``): each top-level call (a reset, link
 bytes, a bus tick) and each HAL call with its inputs and outputs, one record per line —
 ``I <boot_id> <boot_count> <reset_reason> <attach>``, ``R <hex>``, ``K``, ``N <t>``, ``S <hex>``,
-``V <n> <deadline> <hex> <first>``, ``O <level>``, ``W <hex>``. ``native/firmware/host/trace_replay.c``,
+``V <n> <deadline> <hex> <first>``, ``O <level>``, ``W <hex>``, ``F <hex>`` (no room on the link), ``H <0|1>``
+(the link task held up), ``M`` and ``E <0|1>`` (a sample of the bus monitor and its verdict). ``native/firmware/host/trace_replay.c``,
 built with the sanitizers, replays it and must produce the identical outputs (B08 acceptance 9).
 """
 
@@ -76,6 +78,7 @@ CODES = {c.name: c.value for c in _codes.CODES}
 
 _NOW = ctypes.CFUNCTYPE(ctypes.c_int64)
 _WRITE = ctypes.CFUNCTYPE(None, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
+_LINK = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
 _RECV = ctypes.CFUNCTYPE(ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.c_int64,
                          ctypes.POINTER(ctypes.c_int64))
 _IO0 = ctypes.CFUNCTYPE(ctypes.c_int)
@@ -90,18 +93,19 @@ def load_library(variant=PROD, tracker=False, defines=()):
         lib = ctypes.CDLL(hostbuild.build_kernel_lib(variant, tracker, defines))
         lib.bp_sb_new.restype = ctypes.c_void_p
         lib.bp_sb_free.argtypes = [ctypes.c_void_p]
-        lib.bp_sb_init.argtypes = [ctypes.c_void_p, _NOW, _WRITE, _WRITE, _RECV, _IO0, ctypes.c_uint32,
+        lib.bp_sb_init.argtypes = [ctypes.c_void_p, _NOW, _LINK, _WRITE, _RECV, _IO0, ctypes.c_uint32,
                                    ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
         lib.bp_sb_link_rx.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
         lib.bp_sb_bus_tick.argtypes = [ctypes.c_void_p]
-        lib.bp_sb_lock_errors.argtypes = [ctypes.c_void_p]
+        lib.bp_sb_link_hold.argtypes = [ctypes.c_void_p, ctypes.c_int]
         lib.bp_sb_view.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int32)]
         for name in ("bp_sb_flash_request", "bp_sb_flash_poll", "bp_sb_flash_begin", "bp_sb_flash_end"):
             getattr(lib, name).argtypes = [ctypes.c_void_p]
         lib.bp_sb_monitor_new.restype = ctypes.c_void_p
         lib.bp_sb_monitor_free.argtypes = [ctypes.c_void_p]
+        lib.bp_sb_monitor.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         lib.bp_sb_monitor_sample.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int64,
-                                             ctypes.c_uint32]
+                                             ctypes.c_int64, ctypes.c_uint32]
         lib.bp_sb_exec_jump.argtypes = [ctypes.POINTER(ctypes.c_int32), ctypes.POINTER(ctypes.c_int64), ctypes.c_int,
                                         ctypes.POINTER(ctypes.c_int64), ctypes.c_int, ctypes.POINTER(ctypes.c_int32)]
         _LIBS[key] = lib
@@ -163,6 +167,7 @@ class SoftBoard:
         self.lib = load_library(variant, tracker, defines)
         self.flash_erase_ms = flash_erase_ms
         self.io0_low = False
+        self.link_full = False           # the UART's buffer has no room for a frame
         self.monitor, self.monitor_resets = monitor, monitor_resets
         self.monitor_restarts = []       # board times the monitor ordered a restart
         self.boot_count = 0
@@ -185,7 +190,7 @@ class SoftBoard:
         self.flash_log = []              # (board µs, kernel state, sectors) of every flash write run
         self._sb = ctypes.c_void_p(self.lib.bp_sb_new())
         self._monitor = ctypes.c_void_p(self.lib.bp_sb_monitor_new())
-        self._callbacks = (_NOW(self._hal_now), _WRITE(self._hal_link_write), _WRITE(self._hal_bus_send),
+        self._callbacks = (_NOW(self._hal_now), _LINK(self._hal_link_write), _WRITE(self._hal_bus_send),
                            _RECV(self._hal_bus_recv), _IO0(self._hal_io0))
         self._epoch = 0
         self._next_tick = 0
@@ -204,6 +209,9 @@ class SoftBoard:
 
     def _hal_link_write(self, data, n):
         raw = ctypes.string_at(data, n)
+        if self.link_full:
+            self._rec("F", raw.hex())
+            return 0
         self._rec("W", raw.hex())
         self._chunks.append((self.clock.now_us - self._epoch, raw, self.clock.now_us))
         delay = self._late_ack_delay(raw)
@@ -211,6 +219,7 @@ class SoftBoard:
             self._unread += raw
         elif delay is not None:
             self._held.append((self.clock.now_us + delay, raw))
+        return 1
 
     def _late_ack_delay(self, raw):
         """False: deliver now; else the delay (µs, None = never) of an ACK of a command answered late.
@@ -329,20 +338,26 @@ class SoftBoard:
         while self.monitor and self._next_sample <= board_us:
             t = self._next_sample
             self._next_sample += MONITOR_SAMPLE_US
-            view = self.view()
-            # the core's own counter (core/busio.c, FW-3): what the HAT's link task samples
-            if self.lib.bp_sb_monitor_sample(self._monitor, view["bus_progress"] & 0xFFFFFFFF,
-                                             view["flash_epoch"] & 0xFFFFFFFF, t, view["state"]):
+            self.clock.advance_to(max(t, self.now_us) + self._epoch)
+            self._rec("M")
+            restart = self.lib.bp_sb_monitor(self._sb, self._monitor)  # what the HAT's link task calls
+            self._rec("E", restart)
+            if restart:
                 self.monitor_restarts.append(t)
                 if self.monitor_resets:
                     self.clock.advance_to(t + self._epoch)
-                    self.reset(reason=4)  # ESP_RST_SW: the monitor's esp_restart
+                    self.reset(reason=3)  # ESP_RST_SW: the monitor's esp_restart
                     return
 
     # ── injections ─────────────────────────────────────────────────────────
     def hang(self, duration_us: int):
         """The bus task stops for ``duration_us`` (no tick); the link task's monitor keeps sampling."""
         self._hung_until = self.now_us + int(duration_us)
+
+    def hold_link(self, held: bool = True):
+        """The link task held up (or released): what the bus task makes stays on the board."""
+        self._rec("H", int(held))
+        self.lib.bp_sb_link_hold(self._sb, int(held))
 
     def flash_write(self, sectors: int = 1) -> bool:
         """A flash write of ``sectors`` 4 KB sectors from the link task, under the flash rule: run now
@@ -369,9 +384,6 @@ class SoftBoard:
         return {"initialised": v[0], "state": v[1], "state_name": STATE_NAMES.get(v[1]), "mode": v[2],
                 "torque_mask": v[3], "torque_read_mask": v[4], "latch": v[5], "key_down": v[6], "cycle": v[7],
                 "bus_progress": v[8], "flash_epoch": v[9], "queued": v[10], "goal": v[11:17]}
-
-    def lock_errors(self) -> int:
-        return self.lib.bp_sb_lock_errors(self._sb)
 
     # ── the link ───────────────────────────────────────────────────────────
     def link_rx(self, data: bytes):

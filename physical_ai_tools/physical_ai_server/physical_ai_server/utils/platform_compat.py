@@ -60,24 +60,38 @@ DATA_ROOT_ENV = 'EDUBOTICS_DATA_ROOT'
 
 # ── files ──────────────────────────────────────────────────────────────────────
 
-def _os_error(error):
-    """The OSError in or behind ``error``: LeRobot reads through libraries that raise
-    their own from it."""
+def _chain(error):
+    """``error`` and what lies behind it: LeRobot reads through libraries that raise their own."""
     for _ in range(10):
-        if error is None or isinstance(error, OSError):
-            return error
+        if error is None:
+            return
+        yield error
         error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
-    return None
+
+
+def _os_error(error):
+    return next((e for e in _chain(error) if isinstance(e, OSError)), None)
+
+
+# What this PC cannot do just now, whatever the file holds: no handle or memory left, a disk
+# that answers with an error, is full or read-only, an account without the right, a path it
+# has no room for. (No EDQUOT on Windows.)
+_THE_PCS = frozenset(getattr(errno, name) for name in (
+    'EMFILE', 'ENFILE', 'ENOMEM', 'EIO', 'EACCES', 'EPERM', 'ENOSPC', 'EDQUOT', 'EROFS', 'ENAMETOOLONG')
+    if hasattr(errno, name))
 
 
 def unreadable(error) -> bool:
-    """With generations: a file that is THERE could not be read, for whatever reason (held
-    by another program, no file handle left, its content not on this PC). That says
-    nothing about its content, so nobody may conclude anything from it: not that it is
-    missing, not that it is damaged, not that it says „no“."""
-    error = _os_error(error)
-    return (DATASET_GENERATIONS and error is not None and error.errno is not None
-            and not isinstance(error, (FileNotFoundError, NotADirectoryError)))
+    """A file that is THERE could not be read, and not for what it holds. That says nothing
+    about its content, so nobody may conclude anything from it: not that it is missing, not
+    that it is damaged, not that it says „no“. With generations every reason but „not there“
+    is one (held by another program, its content not on this PC)."""
+    if any(isinstance(e, MemoryError) for e in _chain(error)):
+        return True
+    number = getattr(_os_error(error), 'errno', None)
+    if DATASET_GENERATIONS:
+        return number is not None and number not in (errno.ENOENT, errno.ENOTDIR)
+    return number in _THE_PCS
 
 
 def is_busy(error) -> bool:
@@ -148,10 +162,8 @@ def free_to_write(path):
 
 
 def read_small(path):
-    """The text of one of a dataset's small files, None when there is none. With
-    generations one that is there and cannot be read RAISES, whatever the reason (held
-    past the wait, no file handle left, its content not on this PC): unreadable is not
-    missing."""
+    """The text of one of a dataset's small files, None when there is none. One that is
+    there and cannot be read RAISES (``unreadable``): that is not missing."""
     try:
         return retry_busy(Path(path).read_text, 'utf-8')
     except OSError as e:
@@ -175,12 +187,9 @@ def unlink_with_retry(path):
 
 
 def files_below(path) -> list:
-    """Every file below ``path``; none when it is not there. With generations a folder that
-    IS there and cannot be listed raises: ``Path.rglob`` passes over it in silence, and a
-    file nobody saw is one the upload deletes on the hub."""
-    if not DATASET_GENERATIONS:
-        return [p for p in Path(path).rglob('*') if p.is_file()]
-
+    """Every file below ``path``; none when it is not there. A folder that IS there and
+    cannot be listed raises: ``Path.rglob`` passes over it in silence, and a file nobody saw
+    is one the upload deletes on the hub."""
     def refused(error):
         if unreadable(error):
             raise error

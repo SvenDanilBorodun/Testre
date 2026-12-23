@@ -34,7 +34,6 @@ equal to ``lerobot.datasets.utils``'s (the thin Dockerfile's Daten gate).
 
 from __future__ import annotations
 
-import errno
 import hashlib
 import importlib
 import importlib.util
@@ -149,15 +148,10 @@ def _parquet_below(folder) -> list:
     return sorted(f for f in platform_compat.files_below(folder) if f.suffix == '.parquet')
 
 
-# What the PC lacks and not the file: open files, memory.
-_THE_PCS = (errno.EMFILE, errno.ENFILE, errno.ENOMEM)
-
-
 def _verdict(error) -> str:
     """What an error of a read says about the dataset. One that kept the file from being
     read says nothing and is raised."""
-    if (isinstance(error, MemoryError) or getattr(error, 'errno', None) in _THE_PCS
-            or platform_compat.unreadable(error)):
+    if platform_compat.unreadable(error):
         raise error
     return type(error).__name__
 
@@ -269,7 +263,8 @@ class Source:
             try:
                 table = _patiently(pq.read_table, path)
             except Exception as e:  # noqa: BLE001 — a footer-less file: skipped only when salvaging
-                if not salvage or platform_compat.unreadable(e):  # its episodes would be lost
+                _verdict(e)                           # the PC's trouble: its episodes would be lost
+                if not salvage:
                     raise
                 self.skipped.append(rel.as_posix())
                 continue

@@ -14,6 +14,7 @@ then read on the fast path; nothing else is ever remembered.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import time
@@ -105,6 +106,29 @@ def test_a_marker_wins_over_every_other_state(root, lib):
         assert by_id(lib.scan([NS]))[f'{NS}/omx_f_noinfo']['state'] == 'in_session'
     finally:
         marker.unlink()
+
+
+@pytest.mark.parametrize('trouble', [errno.EMFILE, errno.EIO, errno.EACCES])
+def test_what_the_pc_cannot_read_just_now_is_never_called_incomplete(root, lib, monkeypatch, trouble):
+    """„Unvollständig“ offers the deletion. One file after the other: the pointer, info.json, the tables, the stamps."""
+    def refused(real, turn, seen):
+        def read(path, *a, **k):
+            if 'omx_f_ok' in str(path):
+                seen.append(str(path))
+                if len(seen) == turn:
+                    raise OSError(trouble, os.strerror(trouble), str(path))
+            return real(path, *a, **k)
+        return read
+    for turn in range(1, 20):
+        seen = []
+        with monkeypatch.context() as pc:
+            pc.setattr(L.Path, 'read_text', refused(L.Path.read_text, turn, seen))
+            pc.setattr(V.pq, 'read_table', refused(V.pq.read_table, turn, seen))
+            entry = by_id(L.Library(root=root, robot_type='omx_f').scan([], ids=[f'{NS}/omx_f_ok']))[f'{NS}/omx_f_ok']
+        if len(seen) < turn:
+            break
+        assert entry['state'] == 'unreadable', seen[-1]
+    assert turn > 3 and entry['state'] == 'ok'
 
 
 def test_reserved_suffixes_hidden_files_records_and_symlinks_are_never_listed(lib):

@@ -172,7 +172,7 @@ describe('a dataset the robot cannot read just now (C5-05)', () => {
     [card(), card({ hub: { id, head: 'h', private: false }, sync: { state: 'online', reason: null, head: 'h' } })].forEach((c) => {
       const m = cardModel(c, ctx());
       expect(m.kind).toBe('unreadable');
-      expect(m.hint.text).toBe('Gerade nicht lesbar – ein anderes Programm benutzt diesen Datensatz.');
+      expect(m.hint.text).toBe('Gerade nicht lesbar. Die Seite versucht es gleich noch einmal.');
       expect(m.hint.kind).not.toBe('bad');
       expect([m.actions, m.actions2, m.menu, m.badge, m.progress, m.note]).toEqual([[], [], null, null, null, null]);
       expect(m.stats).toEqual({ episodes: '–', duration: '–', size: '–', fps: '–' });

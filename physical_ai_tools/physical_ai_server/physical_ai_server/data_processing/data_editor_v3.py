@@ -321,9 +321,8 @@ def _build(out: Path, parts, repo_id, progress: ProgressFn, logger):
     except Exception as e:  # noqa: BLE001 — the boundary to LeRobot/PyAV
         H.discard(out)
         logger.error(f'dataset edit build failed: {e!r}')
-        busy = _paths().platform_compat.is_busy(e)
-        raise DataEditError(_texts().DATASET_FILE_BUSY_DE if busy else _texts().RUN_EDIT_FAILED_DE,
-                            code='internal') from e
+        t = _texts()
+        raise DataEditError(t.failure_de(e, _paths().platform_compat, t.RUN_EDIT_FAILED_DE), code='internal') from e
 
 
 @contextmanager

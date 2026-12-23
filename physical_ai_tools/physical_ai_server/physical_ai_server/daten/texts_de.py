@@ -68,6 +68,18 @@ RUN_EDIT_FAILED_DE = ('Beim Bearbeiten des Datensatzes ist ein unerwarteter Fehl
 # (platform_compat.REPLACE_RETRY_S); nothing was changed.
 DATASET_FILE_BUSY_DE = ('Eine Datei des Datensatzes wird gerade von einem anderen Programm benutzt, zum '
                         'Beispiel vom Virenscanner. Bitte in ein paar Sekunden erneut versuchen.')
+# Something this PC cannot do just now (platform_compat.unreadable): no memory, no file handle, a full disk.
+DATASET_NOT_NOW_DE = ('Das ging gerade nicht. Der Datensatz ist unverändert. Sieh im Tab Daten nach, ob noch genug '
+                      'Speicher frei ist, und versuche es dann noch einmal.')
+
+
+def failure_de(error, platform, otherwise):
+    """What the student reads about ``error`` when it may be the PC's (``platform``: ``utils.platform_compat``)."""
+    if platform.is_busy(error):
+        return DATASET_FILE_BUSY_DE
+    return DATASET_NOT_NOW_DE if platform.unreadable(error) else otherwise
+
+
 # F1 (2026-12-11): „Reparieren“ found nothing it can prove whole (the salvage).
 REPAIR_IMPOSSIBLE_DE = ('Dieser Datensatz lässt sich nicht sicher reparieren – zu viel davon ist '
                         'nicht mehr lesbar. Es wurde nichts verändert. Du kannst ihn ganz löschen '

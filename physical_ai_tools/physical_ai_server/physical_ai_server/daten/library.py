@@ -451,10 +451,10 @@ class Library:
                     return None
                 break
             except OSError as e:
-                if not dataset_paths.generations_on():
-                    raise
                 if PC.unreadable(e):
                     break
+                if not dataset_paths.generations_on():
+                    raise
         ns, name = dataset_id.split('/')
         return {'id': dataset_id, 'ns': ns, 'name': name, 'state': 'unreadable'}
 

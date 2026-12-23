@@ -29,14 +29,39 @@ pa = pytest.importorskip('pyarrow')
 pq = pytest.importorskip('pyarrow.parquet')
 np = pytest.importorskip('numpy')
 
+from physical_ai_server.daten import texts_de  # noqa: E402
 from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
 from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
+from physical_ai_server.data_processing import edit_worker  # noqa: E402
 from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
 from test_v3_surgery_layout import build_dataset, build_real_dataset, tree_digest  # noqa: E402
 
 HAS_LEROBOT = importlib.util.find_spec('lerobot') is not None
 needs_lerobot = pytest.mark.skipif(not HAS_LEROBOT, reason='LeRobot only in the server image')
 EPISODES = Path('meta') / 'episodes' / 'chunk-000'
+
+
+@pytest.mark.parametrize('trouble', [OSError(24, 'Too many open files'), OSError(5, 'Input/output error'),
+                                     PermissionError(13, 'Permission denied'), OSError(12, 'Cannot allocate memory'), MemoryError()],
+                         ids=lambda e: type(e).__name__ + str(getattr(e, 'errno', '') or ''))
+def test_what_the_pc_cannot_do_costs_no_episode(tmp_path, monkeypatch, trouble):
+    """„Reparieren“ took a table file it could not read for once for a damaged one, and its episodes were gone."""
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_a', lengths=(20, 21))
+    _split_episode_file(root, 1)
+    real = pq.read_table
+
+    def read(path, *a, **k):
+        if Path(path).name == 'file-001.parquet':
+            raise trouble
+        return real(path, *a, **k)
+    monkeypatch.setattr(pq, 'read_table', read)
+    with pytest.raises(type(trouble)):
+        V.salvage(root)
+    S.session_marker_path(root).write_text('{}', encoding='utf-8')
+    said = edit_worker.run_edit({'mode': 'repair', 'dataset_path': str(root)}, root=tmp_path)
+    assert (said['success'], said['message']) == (False, texts_de.DATASET_NOT_NOW_DE)
+    monkeypatch.undo()
+    assert len(V.salvage(root).episodes) == 2
 
 
 def _crashed_second_session(root, *, extra_episodes=2, extra_frames=40):

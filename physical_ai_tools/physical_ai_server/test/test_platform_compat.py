@@ -172,7 +172,7 @@ def test_a_held_file_is_known_behind_the_error_that_wraps_it(windows_like):
     assert PC.is_busy(loads(PermissionError(errno.EACCES, 'x'))) and PC.unreadable(loads(OSError(errno.EMFILE, 'x')))
     for verdict in (FileNotFoundError(errno.ENOENT, 'x'), OSError("Couldn't deserialize thrift: No more data")):
         assert not PC.is_busy(loads(verdict)) and not PC.unreadable(loads(verdict)), verdict
-    assert not PC.unreadable(ValueError('no parquet'))
+    assert not PC.unreadable(ValueError('no parquet')) and PC.unreadable(MemoryError())
 
 
 def test_the_retry_ends_after_its_bound_with_the_programs_error(monkeypatch, given_time):
@@ -212,10 +212,14 @@ def test_the_stand_in_knows_a_held_file_by_its_extended_path(tmp_path):
     assert [p.name for p in folder.iterdir()] == ['held'] and len(disk.refused) >= 3
 
 
-@pytest.mark.parametrize('number', [errno.EMFILE, errno.EIO, errno.EINVAL])
-def test_only_a_file_that_is_not_there_is_missing(monkeypatch, windows_like, tmp_path, number):
-    """No file handle left, a damaged sector, a placeholder whose content is in the cloud (EINVAL): the pointer is
-    there and says something. „Missing“ would let the recovery choose another content."""
+@pytest.mark.parametrize('number, generations', [
+    (errno.EMFILE, True), (errno.EIO, True), (errno.EINVAL, True), (errno.EMFILE, False), (errno.ENFILE, False),
+    (errno.ENOMEM, False), (errno.EIO, False), (errno.EACCES, False)])
+def test_only_a_file_that_is_not_there_is_missing(monkeypatch, tmp_path, number, generations):
+    """No file handle left, a damaged sector, a placeholder whose content is in the cloud (EINVAL, Windows): the file is
+    there and says something. „Missing“ would let the recovery choose another content, and an info.json that could not
+    be read for once made its dataset „Unvollständig“, the state that offers the deletion."""
+    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', generations)
     path = tmp_path / 'current'
     path.write_text('text', encoding='utf-8')
 
@@ -225,8 +229,6 @@ def test_only_a_file_that_is_not_there_is_missing(monkeypatch, windows_like, tmp
     with pytest.raises(OSError) as unreadable:
         PC.read_small(path)
     assert unreadable.value.errno == number
-    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', False)               # POSIX reads it tolerantly, as before
-    assert PC.read_small(path) is None
 
 
 def test_a_refused_open_carries_no_windows_code_and_is_tried_again(monkeypatch, windows_like, given_time, tmp_path):
@@ -243,9 +245,6 @@ def test_a_refused_open_carries_no_windows_code_and_is_tried_again(monkeypatch, 
     monkeypatch.setattr(PC, 'REPLACE_RETRY_S', 0.1)
     with NtfsLike(shut=[tmp_path / 'current']), pytest.raises(PermissionError):
         PC.read_small(tmp_path / 'current')
-    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', False)               # POSIX: 13 is the account's right, as ever
-    with NtfsLike(shut=[tmp_path / 'current']):
-        assert PC.read_small(tmp_path / 'current') is None
 
 
 def test_a_fresh_file_waits_as_long_as_a_scan_may_take(monkeypatch, windows_like, given_time, tmp_path):

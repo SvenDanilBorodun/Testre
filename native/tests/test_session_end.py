@@ -282,6 +282,17 @@ def test_the_mark_is_there_before_the_port_and_names_this_process(tmp_path, monk
     assert os.listdir(tmp_path / "run") == []
 
 
+def test_a_mark_that_cannot_be_written_costs_the_mark_alone(tmp_path):
+    """A full disk, or something else in the folder's place: a lesson does not need it, only the host after a crash."""
+    root = tmp_path / "local" / "EduBoticsStation"
+    root.mkdir(parents=True)
+    (root / "run").write_text("no folder")
+    with StationProcess(tmp_path) as station:
+        station.channel.send("shutdown")
+        assert station.ended() == 0
+    assert [line for line in station.output if "station.lock could not be written" in line]
+
+
 class OneProcess(fake_dll.FakeDll):
     def __init__(self) -> None:
         self.closed: list = []

@@ -16,6 +16,9 @@ import os
 from pathlib import Path
 import sys
 
+# The events of ``sys.audit`` that carry a path; others carry code or data as bytes (an import's own).
+OPENS = {"open", "os.mkdir", "os.rename", "os.remove", "os.rmdir", "os.listdir", "os.scandir", "os.link", "shutil.move"}
+
 
 def main() -> int:
     server, root, cache = (Path(path).resolve() for path in sys.argv[1:])
@@ -23,9 +26,9 @@ def main() -> int:
     seen: set = set()
 
     def watch(event, given) -> None:
-        for path in given:
+        for path in given if event in OPENS else ():
             if isinstance(path, (str, bytes, os.PathLike)):
-                seen.add(os.path.abspath(os.fsdecode(path)) if os.fsdecode(path) else "")
+                seen.add(os.path.abspath(os.fsdecode(path)))
 
     def look() -> None:
         for top in (root, cache):

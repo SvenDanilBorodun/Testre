@@ -75,7 +75,8 @@ class Rig:
         self.stage = station_children.Stage(folder / "stage")
         self.stage.order(**orders)
         self.place = place or Place()
-        self.protokoll = protokoll.Protokoll(folder / "logs")
+        self.logs = folder / "logs"
+        self.protokoll = protokoll.Protokoll(self.logs)
         self.supervisor = supervisor.Supervisor(
             hops or Hops(self.stage), self.place, self.protokoll,
             arm_link=station_children.ArmLink(self.stage.folder) if has_arm_link else None,
@@ -137,6 +138,10 @@ class Rig:
 
     def alive(self) -> int:
         return sum(process.poll() is None for process in self.processes.values())
+
+    def files(self) -> dict:
+        """The end of each log file there is, for a failure's message."""
+        return {path.name: path.read_text("utf-8")[-3000:] for path in self.logs.glob("*.log")}
 
     def log(self) -> list:
         """The ring, once the station's own last lines are in it."""

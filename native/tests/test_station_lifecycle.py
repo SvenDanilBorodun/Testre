@@ -318,7 +318,7 @@ def test_the_real_tier_starts_and_stops(tmp_path, product_python, record_propert
         started = time.monotonic()
         answer = rig.ask("start", within_s=supervisor.READY_S)
         ready_s = time.monotonic() - started
-        assert answer.outcome == supervisor.STARTED, (tmp_path / "logs" / "robot-tier.log").read_text("utf-8")[-3000:]
+        assert answer.outcome == supervisor.STARTED, (answer, rig.files())
         assert 2 * ready_s < supervisor.READY_S
         record_property("ready_s", round(ready_s, 2))
         ready = rig.stage.wait_for("hops", "ready")[-1]["event"]

@@ -1405,6 +1405,7 @@
     "native/tests/test_kit_acl_two_accounts.py",
     "native/tests/test_policy.py",
     "native/tests/test_netcheck.py",
+    "native/tests/test_recorded_paths.py",
     "native/tests/test_protokoll.py",
     "native/tests/test_texts_de.py",
     "native/tests/tools/supervisor_walk.py",
@@ -1412,7 +1413,8 @@
     "native/tests/tools/station_rig.py",
     "native/tests/tools/fake_ntfs.py",
     "native/tests/tools/kit_acl_probe.py",
-    "native/tests/tools/record_system_contract.py"
+    "native/tests/tools/record_system_contract.py",
+    "native/tests/tools/recorded_paths.py"
    ],
    "mentions": [
     "native/engine/edubotics_sources.py",
@@ -1458,7 +1460,8 @@
     "6664ae8a5a4a6d46",
     "b2d8bf927d2e5b85",
     "a659a988094f5a4c",
-    "71272a201c120d1f",
+    "e86967164d97af0d",
+    "267f135b18aa8c51",
     "3aadb89f56469d30",
     "e3b0c44298fc1c14",
     "51cfb13fccf6a7d4",

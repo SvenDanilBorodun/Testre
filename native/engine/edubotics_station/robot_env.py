@@ -24,13 +24,20 @@ import shutil
 import struct
 
 from edubotics_runtime.logger import Logger
-from edubotics_station import kit_state, settings, texts_de
+from edubotics_station import kit_state, policy, settings, texts_de
 from edubotics_station.school_proxy import SCHOOL_PROXY
 from edubotics_station.supervisor import Prepared, Refused
 
 ROBOT_TYPE = "v1_studio"                     # the native app's one robot
 SANDBOX_CONTAINER = "EduBotics.Station.Sandbox"      # the AppContainer of a student's program: C6-03's broker makes it
 KEY_FILE = "hf_token_key.json"               # hf_token_crypto.KEY_FILE_NAME, the robot's public key
+# Where the installed ``datasets`` keeps what it reads. It names a lock after the WHOLE path of this folder, inside this
+# folder, so on Windows the folder counts twice: one letter, directly in the account's folder. ``test_recorded_paths.py``
+# holds the two numbers to what a recording really opens below it.
+READ_CACHE = "c"
+_LOCK, _TABLE = 108, 156                     # beside twice the folder's length; beside it once
+PATH_MAX = 259                               # Windows' MAX_PATH counts the end of the text as well
+ROOT_MAX = (PATH_MAX - _LOCK) // 2 - 1 - len(READ_CACHE)       # the longest account's folder a recording fits below
 COMPUTED = frozenset({
     "EDUBOTICS_ROBOT_TYPE", "EDUBOTICS_CALIB_DIR", "EDUBOTICS_DATA_ROOT", "EDUBOTICS_SCENE_CAMERA_PROFILE",
     "EDUBOTICS_WRIST_CAMERA"})
@@ -74,6 +81,12 @@ def package_sid(container: str) -> str:
     return "-".join(map(str, ("S-1-15-2", *struct.unpack("<7I", digest[:28]))))
 
 
+def longest_path(root) -> int:
+    """How long the longest path gets that a recording below the account's folder ``root`` opens."""
+    folder = len(f"{root}\\{READ_CACHE}".encode("utf-16-le")) // 2                       # Windows counts in UTF-16
+    return max(2 * folder + _LOCK, folder + _TABLE)
+
+
 class Place:
     """This PC and this account, as ``supervisor.Supervisor`` needs them for a start."""
 
@@ -88,6 +101,8 @@ class Place:
     def prepare(self) -> Prepared:
         """The folders and the environment of one start. After Windows was asked for the school's proxy, whose answer is
         in this process's own environment."""
+        if longest_path(self.root) > PATH_MAX and not policy.long_paths():
+            raise Refused(texts_de.ROOT_TOO_LONG_DE.format(path=self.root, most=ROOT_MAX))
         try:
             self._calibration = self.kit.own_folder()
         except kit_state.Untrusted as refusal:
@@ -95,7 +110,7 @@ class Place:
         for name in ("datasets", "hf", "run/robot-key"):
             (self.root / name).mkdir(parents=True, exist_ok=True)
         self.tier_gone()
-        shutil.rmtree(self.root / "run" / "hf-datasets", ignore_errors=True)
+        shutil.rmtree(self.root / READ_CACHE, ignore_errors=True)
         try:
             kit, trim = self.kit.read(), settings.read(self.settings_file).get("arm_trim")
         except settings.Unreadable:
@@ -129,6 +144,6 @@ class Place:
             "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",
             # LeRobot reads a dataset's episode table through a cache that keeps a copy per version and never reuses one:
             # it goes with the tier, as it goes with the container in the images.
-            "HF_DATASETS_CACHE": str(self.root / "run" / "hf-datasets"),
+            "HF_DATASETS_CACHE": str(self.root / READ_CACHE),
             "CODE_PACKAGE_SID": package_sid(SANDBOX_CONTAINER),
             "CODE_CONTROL_PIPE": rf"\\.\pipe\edubotics-code-{secrets.token_urlsafe(16)}"}

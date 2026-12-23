@@ -81,6 +81,10 @@ NET_CLOCK_DE = "Die Uhr dieses PCs geht richtig"
 NET_CLOCK_OFF_DE = ("Die Uhr dieses PCs geht um etwa {minutes} Minuten falsch; Anmeldung und Zertifikate schlagen dann fehl. "
                     "Bitte in den Windows-Einstellungen „Uhrzeit automatisch festlegen“ einschalten.")
 
+ROOT_TOO_LONG_DE = ("Der Name des Ordners für die Daten dieses Windows-Kontos ist zu lang: „{path}“. Windows könnte darin keine "
+                    "Aufnahme speichern. Bitte die IT bitten, in Windows lange Pfade einzuschalten („LongPathsEnabled“) oder mit "
+                    "der Richtlinie „DataRoot“ einen Ordner mit höchstens {most} Zeichen festzulegen.")
+
 # The System page's other answers.
 NOT_FOUND_DE = "Nicht gefunden."
 NO_SUCH_JOB_DE = "Auftrag nicht gefunden."

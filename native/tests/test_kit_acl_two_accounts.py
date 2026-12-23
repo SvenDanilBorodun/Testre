@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 import pytest
 
@@ -204,3 +205,19 @@ def test_the_disk_and_the_container_by_windows_own_words(tmp_path):
     assert userenv.DeriveAppContainerSidFromAppContainerName(robot_env.SANDBOX_CONTAINER, ctypes.byref(sid)) == 0
     assert advapi32.ConvertSidToStringSidW(sid, ctypes.byref(text))
     assert text.value == robot_env.package_sid(robot_env.SANDBOX_CONTAINER)
+
+
+@pytest.mark.windows
+def test_the_longest_path_windows_opens():
+    """``robot_env.PATH_MAX``, and ``policy.long_paths`` against what this very Windows does."""
+    with tempfile.TemporaryDirectory(prefix="p") as folder:
+        below = os.path.join(folder, "d" * 100)
+        os.mkdir(below)
+        for length, opens in ((robot_env.PATH_MAX, True), (robot_env.PATH_MAX + 1, policy.long_paths())):
+            path = os.path.join(below, "x" * (length - len(below) - 1))
+            try:
+                with open(path, "w"):
+                    opened = True
+            except OSError:
+                opened = False
+            assert len(path) == length and opened is opens, (length, opens)

@@ -156,7 +156,8 @@ engine, tools, folder, values = sys.argv[1:5]
 sys.argv[1:] = sys.argv[5:]
 sys.path[:0] = [engine, tools]
 import station_children
-from edubotics_station import __main__ as station, netcheck, supervisor, system_api
+from edubotics_station import __main__ as station, netcheck, policy, supervisor, system_api
+policy.long_paths = lambda: True                     # a test's own folder has a long name
 values = json.loads(values)
 if values.pop("HANGS", False):                       # what reads the network or empties a disk, for a minute
     netcheck.run = lambda: (print("it checks", file=sys.stderr, flush=True), time.sleep(60))

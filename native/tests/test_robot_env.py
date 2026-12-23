@@ -73,6 +73,7 @@ def place(tmp_path, monkeypatch):
     for name in list(os.environ):
         if name.startswith(("EDUBOTICS_", "HF_", "HUGGING_FACE_", "CODE_")):
             monkeypatch.delenv(name)
+    monkeypatch.setattr(policy, "long_paths", lambda: True)             # this test's own folder has a long name
     kit = kit_state.KitState(tmp_path / "kit", False, MAX)
     return robot_env.Place(tmp_path / "root", tmp_path / "root" / "settings.json", kit)
 
@@ -216,11 +217,39 @@ def test_the_reader_s_copies_of_a_dataset_go_with_the_tier(place, tmp_path):
     whole episode table, and none is ever read again. Under ``HF_HOME`` they would stay for good."""
     given = place.prepare().environment
     cache = Path(given["HF_DATASETS_CACHE"])
-    assert cache == tmp_path / "root" / "run" / "hf-datasets"
+    assert cache == tmp_path / "root" / "c"
     cache.mkdir(exist_ok=True)
     (cache / "episodes.arrow").write_bytes(b"x")
     place.prepare()
     assert not (cache / "episodes.arrow").exists()
+
+
+def of_profile(length: int) -> str:
+    return "C:\\Users\\" + "p" * length + r"\AppData\Local\EduBoticsStation"
+
+
+# The shapes a school has: a local account (20 characters at most), „vorname.nachname.SCHULE“, the longest name that still
+# fits, one more, a domain account whose folder exists already (20 + 1 + 15 + „.000“), and the longest a folder may be asked
+# to have by the recorder's builder.
+FITS = {19: True, 20: True, 24: True, 33: True, 34: False, 40: False, 64: False}
+
+
+@pytest.mark.parametrize("length, fits", FITS.items())
+def test_a_profile_whose_name_is_too_long_gets_no_start(length, fits):
+    assert (robot_env.longest_path(of_profile(length)) <= robot_env.PATH_MAX) is fits
+    assert (len(of_profile(length)) <= robot_env.ROOT_MAX) is fits, "what the sentence tells the IT"
+
+
+def test_a_start_that_could_not_record_is_refused_and_says_what_the_it_can_do(place, tmp_path, monkeypatch):
+    """Without it the recording stops after its first episode, in the middle of a lesson."""
+    root = tmp_path / ("x" * robot_env.ROOT_MAX)
+    long_one = robot_env.Place(root, root / "settings.json", place.kit)
+    monkeypatch.setattr(policy, "long_paths", lambda: False)
+    with pytest.raises(supervisor.Refused) as refusal:
+        long_one.prepare()
+    assert str(refusal.value) == texts_de.ROOT_TOO_LONG_DE.format(path=root, most=robot_env.ROOT_MAX) and not root.exists()
+    monkeypatch.setattr(policy, "long_paths", lambda: True)
+    assert long_one.prepare().environment["HF_DATASETS_CACHE"] == str(root / "c"), "the administrator's switch is the way out"
 
 
 def test_the_sandbox_s_names(place):

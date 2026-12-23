@@ -306,9 +306,10 @@ def test_a_frozen_child_is_killed_when_its_time_is_over(tmp_path, monkeypatch, w
         assert rig.alive() == 1
 
 
-def test_the_real_tier_starts_and_stops(tmp_path, product_python, record_property):  # noqa: F811
+def test_the_real_tier_starts_and_stops(tmp_path, product_python, record_property, monkeypatch):  # noqa: F811
     """Today's node on the runtime with its Daten sidecar, started by the product's supervisor in the environment the
     station makes on this very PC: the measured start is what ``READY_S`` is held to."""
+    monkeypatch.setattr(policy, "long_paths", lambda: True)             # a test's own folder has a long name
     root = tmp_path / "root"
     place = robot_env.Place(root, root / "settings.json", kit_state.KitState(
         tmp_path / "kit", False, policy.Account(ports.user_sid(), ports.account_name())))

@@ -125,6 +125,45 @@ def test_a_data_root_others_can_write_in_is_refused(monkeypatch):
     assert str(refusal.value) == texts_de.DATA_ROOT_NOT_PRIVATE_DE.format(path=r"D:\EduBotics\schüler.max")
 
 
+def test_a_data_root_is_the_way_out_of_a_long_profile_name():
+    """A domain's account whose folder name lets no recording fit under ``%LOCALAPPDATA%`` (``robot_env.ROOT_MAX``)."""
+    from edubotics_station import robot_env
+
+    profile = "vorname.nachname1234.OSTSCHULZENTRUM.000"
+    environ = {**ENVIRON, "LOCALAPPDATA": rf"C:\Users\{profile}\AppData\Local"}
+    account = policy.Account(fake_ntfs.A, "vorname.nachname1234")
+
+    def root(**keys) -> str:
+        return str(policy.read(USER_APP, environ, account, registry=lambda: keys, volume=lambda path: NTFS,
+                               paths=PureWindowsPath).user_root)
+    assert len(root()) > robot_env.ROOT_MAX
+    for template in (r"D:\EduBotics\%USERNAME%", r"D:\EduBotics\%USERSID%"):
+        assert len(root(DataRoot=template)) <= robot_env.ROOT_MAX
+
+
+@pytest.mark.parametrize("value, on", [(1, True), (0, False), (None, False), ("closed", False)])
+def test_whether_an_administrator_switched_long_paths_on(monkeypatch, value, on):
+    """The switch Windows documents (LongPathsEnabled); ``python.exe`` asks for it in its own manifest."""
+    import contextlib
+    import types
+
+    def open_key(root, path):
+        assert (root, path) == ("HKLM", r"SYSTEM\CurrentControlSet\Control\FileSystem")
+        if value == "closed":
+            raise PermissionError(5, "no")
+        return contextlib.nullcontext("key")
+
+    def query(key, name):
+        assert (key, name) == ("key", "LongPathsEnabled")
+        if value is None:
+            raise FileNotFoundError(2, "no value")
+        return value, 4
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(
+        HKEY_LOCAL_MACHINE="HKLM", OpenKey=open_key, QueryValueEx=query))
+    assert policy.long_paths() is on
+
+
 def test_the_registry_is_asked_for_exactly_the_policy(monkeypatch):
     """Windows' own module in Python: the 64-bit view, read access, a value that is not there."""
     import types

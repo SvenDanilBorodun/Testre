@@ -123,6 +123,20 @@ def registry_values() -> dict:
     return values
 
 
+def long_paths() -> bool:
+    """Whether this PC opens a path of more than 259 characters: an administrator's switch, which ``python.exe`` asks for in
+    its own manifest. A child sees it as it is at its start."""
+    if sys.platform != "win32":
+        return True
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem") as key:
+            return winreg.QueryValueEx(key, "LongPathsEnabled")[0] == 1
+    except OSError:
+        return False
+
+
 def volume_of(path) -> Volume:
     """The disk a path lies on, or would lie on once it is made."""
     if sys.platform != "win32":

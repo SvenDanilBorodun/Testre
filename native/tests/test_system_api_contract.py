@@ -94,6 +94,7 @@ def disk(monkeypatch):
     monkeypatch.setattr(kit_calib, "SYSTEM", security)
     monkeypatch.setattr(kit_state, "HELD_PATIENCE_S", 0.2)
     monkeypatch.setattr(system_api, "BUSY_WAIT_S", 0.3)
+    monkeypatch.setattr(policy, "long_paths", lambda: True)             # a test's own folder has a long name
     return security
 
 
@@ -552,7 +553,7 @@ def test_a_factory_reset_takes_what_is_this_account_s_and_nothing_else(tmp_path,
     with Station(tmp_path) as station:
         station.ask("POST", "/environment/start", {})
         root = station.root
-        for name in ("datasets/max/omx/videos/a.mp4", "hf/hub/model.bin", "run/clips/x.mp4", "run/station.lock",
+        for name in ("datasets/max/omx/videos/a.mp4", "hf/hub/model.bin", "c/x.lock", "run/clips/x.mp4", "run/station.lock",
                      "run/host.lock", "logs/robot.log"):
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text("x")
@@ -570,7 +571,7 @@ def test_a_factory_reset_takes_what_is_this_account_s_and_nothing_else(tmp_path,
         assert status == 200 and answer["kit_arm_check_remains"] is False and "setup_code" not in answer
         assert station.stage.journal("robot", "finalized"), "the environment was stopped first, in its order"
         assert sorted(os.listdir(root / "run")) == ["host.lock", "station.lock"], "the running app's own"
-        assert not {"datasets", "hf", "settings.json"} & set(os.listdir(root)) and (root / "logs" / "robot.log").exists()
+        assert not {"datasets", "hf", "c", "settings.json"} & set(os.listdir(root)) and (root / "logs" / "robot.log").exists()
         assert not calibration.exists() and station.kit.read().wrist_camera is False and (outside / "keep").exists()
         assert station.ask("POST", "/environment/start", {})[0] == 200
 

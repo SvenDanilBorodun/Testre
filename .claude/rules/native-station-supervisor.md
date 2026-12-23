@@ -26,6 +26,7 @@ paths:
   - "native/tests/test_kit_acl_two_accounts.py"
   - "native/tests/test_policy.py"
   - "native/tests/test_netcheck.py"
+  - "native/tests/test_recorded_paths.py"
   - "native/tests/test_protokoll.py"
   - "native/tests/test_texts_de.py"
   - "native/tests/tools/supervisor_walk.py"
@@ -34,6 +35,7 @@ paths:
   - "native/tests/tools/fake_ntfs.py"
   - "native/tests/tools/kit_acl_probe.py"
   - "native/tests/tools/record_system_contract.py"
+  - "native/tests/tools/recorded_paths.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
   - "native/engine/edubotics_sources.py"
@@ -78,7 +80,8 @@ _Spec C, C4-08a: the station's owner of every child process, `/api/system`, the 
 - **`kit_state.py`: what belongs to the robot lies in the kit root**, one per PC in an install for the machine: `kit.json` (any account may write it, so whatever is no value of its kind is the default), `owner.lock` (open while the app runs, shared for reading: a second account is told whose robot it is), a calibration folder per account. A root that is not Administrators' is refused and never made here.
 - **`kit_calib.py` (owner R17): a folder under `calib` counts only when its owner is the account its name says and nobody else may write in it**, judged at every use through ONE handle on the folder itself. The owner stands in the descriptor of the CREATION; a taken name means the next one (`.2` to `.9`); a loosened list of our own is put back. The installer runs `--apply-installer-acl`, which moves a folder a user made first aside instead of repairing it: its maker may hold a handle with every right. The descriptors are the module's constants; what they mean on real NTFS is `kit_acl_probe.py`'s, two local users on the Windows leg, judged by `test_kit_acl_two_accounts.py`.
 - **`policy.py`** reads `HKLM\SOFTWARE\Policies\EduBotics` in the 64-bit view and nothing opens it for writing. `DataRoot` must name the account and lie on a fixed NTFS disk in no synced folder; else exit 4 with the German reason. An app under Program Files is `managed`, whatever a key says. The WebView's profile never follows `DataRoot`.
-- **`robot_env.py` decides every variable of a child**: `robot_env.COMPUTED`, `robot_env.FORWARDED`, `robot_env.RETIRED` with the reason. A new `EDUBOTICS_*` read of the server package joins one (`test_robot_env.py` scans for it). No token variable of the PC reaches a child. `HF_DATASETS_CACHE` lies under `run/` and goes with the tier.
+- **`robot_env.py` decides every variable of a child**: `robot_env.COMPUTED`, `robot_env.FORWARDED`, `robot_env.RETIRED` with the reason. A new `EDUBOTICS_*` read of the server package joins one (`test_robot_env.py` scans for it). No token variable of the PC reaches a child. `HF_DATASETS_CACHE` is `<user root>\c` and goes with the tier.
+- **Never a longer name, never deeper**: `datasets` writes the whole path of that folder into a lock's name inside it, so it counts twice against Windows' 259 characters. `robot_env.ROOT_MAX` (73, a profile name of 33) is the longest account's folder a recording fits below; past it „Umgebung starten“ is refused in German, unless an administrator switched long paths on (`policy.long_paths`). `test_recorded_paths.py` holds the rule to the paths the recorder's own writer and the installed `datasets` really open.
 - `identity.py`: `run/station.lock` names this process by pid, creation time and program, written before the port is bound. Only the next HOST may end what it names (C4-12); a station ends nobody but its own children.
 
 ## Protokoll, texts, network check

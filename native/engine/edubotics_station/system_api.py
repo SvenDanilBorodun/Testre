@@ -441,7 +441,7 @@ class SystemApi:
             if not isinstance(error, FileNotFoundError):
                 left.append(f"{Path(path).name} ({type(error).__name__})")
         run = root / "run"
-        parts = [root / "datasets", root / "hf"]
+        parts = [root / "datasets", root / "hf", root / robot_env.READ_CACHE]
         if _is_link(run):
             parts.append(run)
         elif run.is_dir():

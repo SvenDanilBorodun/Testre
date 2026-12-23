@@ -45,6 +45,7 @@ class Net:
         monkeypatch.setattr(netcheck.SCHOOL_PROXY, "look_up", self.look_up)
         monkeypatch.setattr(netcheck.SCHOOL_PROXY, "lines", [])
         monkeypatch.setattr(netcheck.SCHOOL_PROXY, "checked", self.look_up())
+        self.asked.clear()                                       # that one was the test's own
 
     def look_up(self):
         known = threading.Event()
@@ -100,6 +101,31 @@ def test_a_refusal_of_the_server_itself_is_a_way_that_works(monkeypatch, status)
     net = Net(monkeypatch)
     net.answers = dict.fromkeys((school_proxy.API, netcheck.SUPABASE, school_proxy.HUB, school_proxy.CLOUD), status)
     assert netcheck.run()["ok"] is True
+
+
+def test_an_answer_that_points_elsewhere_is_the_answer(monkeypatch):
+    """The storage is asked by itself: followed here, a storage that is blocked would look like a Hub that is."""
+    import http.server
+
+    class Hub(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            seen.append((self.path, self.headers["Range"]))
+            self.send_response(302)
+            self.send_header("Location", "/storage")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+    seen: list = []
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    with http.server.HTTPServer(("127.0.0.1", 0), Hub) as hub:
+        threading.Thread(target=hub.serve_forever, daemon=True).start()
+        try:
+            status, headers = netcheck._ask(f"http://127.0.0.1:{hub.server_address[1]}/file")
+        finally:
+            hub.shutdown()
+    assert (status, headers["Location"]) == (302, "/storage") and seen == [("/file", "bytes=0-1023")]
 
 
 def test_a_blocked_storage_is_the_hub_s_errand(monkeypatch):

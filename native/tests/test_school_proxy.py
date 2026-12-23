@@ -542,6 +542,7 @@ def test_the_lines_of_the_last_look_up_stay_until_the_next(clean, lines):
     assert proxy.lines == []
     _reaches(clean, status=lambda host: 200 if host == school_proxy.API else 403)
     _look_up(clean, FakeWindows(lambda url: PROXY), proxy)
+    assert proxy.checked.wait(10), "„Netzwerk prüfen“ waits for the proxy's own answers, not only for Windows'"
     used, refused = proxy.lines
     assert used == school_proxy.PROXY_USED_DE.format(proxy=PROXY)
     assert refused.startswith(f"Der Proxy der Schule ({PROXY}) lässt diese Adressen") and "*.hf.co" in refused

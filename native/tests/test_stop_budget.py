@@ -19,7 +19,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "native" / "engine"))
-from edubotics_station import supervisor, system_api  # noqa: E402
+from edubotics_station import __main__ as station, supervisor, system_api  # noqa: E402
 
 pytestmark = pytest.mark.stack
 NODE = REPO / "physical_ai_tools" / "physical_ai_server" / "physical_ai_server"
@@ -62,7 +62,7 @@ def test_the_bounds_of_a_single_child():
 def test_a_logoff_has_its_own():
     """Windows gives an app that says why it holds a logoff five seconds and more (the host's C4-12 half); the station has
     to be gone in six."""
-    assert supervisor.SESSION_END_BUDGET_S + 2.0 <= 6.0
+    assert supervisor.SESSION_END_BUDGET_S + station.LAST_LINES_S + 1.0 <= 6.0, "a second for the ends of the processes"
 
 
 def test_a_question_of_the_page_outlasts_what_it_asks_for():

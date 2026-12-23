@@ -77,8 +77,8 @@ class Aside:
         return getattr(self._stream, name)
 
 
-def drain(pending) -> None:
+def drain(pending, within_s: float = WITHIN_S) -> None:
     """Wait until ``pending()`` is 0 (``SINK.pending``)."""
-    end = time.monotonic() + WITHIN_S
+    end = time.monotonic() + within_s
     while pending() and time.monotonic() < end:
         time.sleep(POLL_S)

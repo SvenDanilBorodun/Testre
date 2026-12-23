@@ -231,6 +231,26 @@ def test_a_child_whose_queue_is_full_is_hung_and_replaced(tmp_path):
         assert rig.supervisor.ask_capture("scan", "scan_result").result(10) is not None, "and the new one works"
 
 
+@pytest.mark.parametrize("fault", ["what cannot be written", "a pipe that fails while the child lives"])
+def test_an_order_that_cannot_be_given_ends_the_child(tmp_path, monkeypatch, fault):
+    """Its writer was gone and the child lived on, mute: 64 orders later somebody noticed. Nobody lives on with half of what
+    it was told, and the log says why."""
+    with Rig(tmp_path) as rig:
+        first = rig.stage.wait_for("capture", "starts")[0]["pid"]
+        child = rig.supervisor._children[supervisor.CAPTURE]
+        if fault == "what cannot be written":
+            child.tell("bridge_stop", number=float("nan"))
+        else:
+            monkeypatch.setattr(child.control, "send", lambda event, **fields: os.write(-1, b""))
+            child.tell("bridge_stop")
+        second = rig.stage.wait_for("capture", "starts", 2)[1]["pid"]
+        assert second != first and not station_rig.is_alive(first)
+        assert rig.supervisor.ask_capture("scan", "scan_result").result(10) is not None
+        rig.log()
+        kind = "ValueError" if fault == "what cannot be written" else "OSError"
+        assert f"could not be told 'bridge_stop' ({kind}" in rig.files()["station.log"]
+
+
 def test_what_a_child_is_told_arrives_whole_and_in_order(tmp_path):
     with Rig(tmp_path) as rig:
         rig.stage.wait_for("capture", "starts")

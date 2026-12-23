@@ -46,6 +46,7 @@ EXIT_UNREADABLE_SETTINGS = 4
 EXIT_NOT_REACHABLE = 5
 EXIT_OVERDUE = 6
 LAST_WORDS_S = 1.0
+LAST_LINES_S = 1.0       # at every end, for a disk and a reader that hang: a logoff's four seconds and this are within its six
 _LISTENER_ENDED = {"event": "the listener ended"}      # ours, never the host's: compared by identity
 _LOGGER = Logger("edubotics_station")
 
@@ -247,7 +248,7 @@ def entry(argv=None) -> None:
         code = ended.code if isinstance(ended.code, int) else 1
     except BaseException:   # noqa: BLE001 - said, and the process still ends
         traceback.print_exc()
-    log_drain.drain(lambda: SINK.pending() + said.pending())
+    log_drain.drain(lambda: SINK.pending() + said.pending(), LAST_LINES_S)
     log_drain.end_now(code)
 
 

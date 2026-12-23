@@ -494,9 +494,14 @@ class _Child:
             self._untold.put_nowait(None)
 
     def _write(self) -> None:
-        with contextlib.suppress(OSError):       # it is gone: its exit says so
-            while (order := self._untold.get()) is not None:
+        while (order := self._untold.get()) is not None:
+            try:
                 self.control.send(order[0], **order[1])
+            except Exception as error:   # noqa: BLE001 - whatever it is, this child does not hear it, and must not live on without
+                _LOGGER.error(f"the {self.name} (process {self.process.pid}) could not be told {order[0]!r} "
+                              f"({type(error).__name__}): it is ended")
+                self.kill()
+                return
 
     def kill(self) -> None:
         with contextlib.suppress(OSError):       # it is gone, or Windows refuses it for one that is ending

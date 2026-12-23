@@ -44,9 +44,21 @@ def test_a_logoff_gives_the_recorder_four_seconds_and_leaves_the_arm_alone(tmp_p
         assert [entry["message"] for entry in station.stage.journal("arm-link", "asked")] == ["look", "hello"]
 
 
-def test_a_recorder_that_takes_longer_does_not_hold_the_logoff(tmp_path, record_property):
-    with StationProcess(tmp_path, robot={"finalizes_s": 60}) as station:
+def fill_the_pipe(station) -> None:
+    """More lines than the pipe to the host and what stands before it hold."""
+    for _ in range(2500):                                                # each writes a line into the log
+        with socket.create_connection(("127.0.0.1", station.port), timeout=10) as client:
+            client.sendall(f"GET /x HTTP/1.1\r\nHost: 127.0.0.1:{station.port}\r\nConnection: close\r\n\r\n".encode())
+            client.recv(100)
+
+
+@pytest.mark.parametrize("reads", [True, False], ids=["the host reads", "the host reads nothing"])
+def test_a_recorder_that_takes_longer_does_not_hold_the_logoff(tmp_path, record_property, reads):
+    """Nor does a host that hangs in Windows' own logoff: the lines it does not take are in ``station.log``."""
+    with StationProcess(tmp_path, reads=reads, robot={"finalizes_s": 60}) as station:
         station.start_the_environment()
+        if not reads:
+            fill_the_pipe(station)
         asked = time.monotonic()
         station.channel.send("shutdown", reason="session_end")
         assert station.ended() == 0
@@ -113,10 +125,7 @@ def test_a_host_that_reads_nothing_holds_no_station(tmp_path, overdue):
     values = {"ROBOT_TIER_STOP_BUDGET_S": 60.0, "STATION_PARENT_GONE_BUDGET_S": 2.0} if overdue else {}
     with StationProcess(tmp_path, values, reads=False, robot={"ignores_shutdown": True} if overdue else {}) as station:
         station.start_the_environment()
-        for _ in range(1500):                                            # each writes a line into the log
-            with socket.create_connection(("127.0.0.1", station.port), timeout=10) as client:
-                client.sendall(f"GET /x HTTP/1.1\r\nHost: 127.0.0.1:{station.port}\r\nConnection: close\r\n\r\n".encode())
-                client.recv(100)
+        fill_the_pipe(station)
         asked = time.monotonic()
         station.channel.close()
         assert station.process.wait(15) == (6 if overdue else 0)

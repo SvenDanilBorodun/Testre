@@ -81,12 +81,12 @@ def test_a_program_that_catches_it_and_does_without_goes_on(rig):
 def test_a_java_program_that_takes_too_much_ends_in_its_own_error_and_leaves_no_crash_report(rig, monkeypatch,
                                                                                             record_property):
     left = []
-    empty = run_folder.empty
+    renew = run_folder.renew
 
-    def look_first(folder, *tries):
+    def look_first(folder, *how):
         left.extend(name for _, _, names in os.walk(folder) for name in names)
-        return empty(folder, *tries)
-    monkeypatch.setattr(run_folder, "empty", look_first)
+        return renew(folder, *how)
+    monkeypatch.setattr(run_folder, "renew", look_first)
     program = rig.run("import java.util.*;\npublic class Main {\n  public static void main(String[] a) {\n"
                       "    List<byte[]> held = new ArrayList<>();\n"
                       "    while (true) { held.add(new byte[10_000_000]); }\n  }\n}\n", "java")
@@ -231,22 +231,6 @@ def test_measure_what_a_class_archive_saves(rig, record_property):
     finally:
         for path in archives:
             path.unlink()
-
-
-def test_measure_a_profile_whose_folder_somebody_deleted(rig, record_property):
-    """A cleaning tool takes the folder and leaves the registration, which „exists already" answers for."""
-    folder = Path(rig.container.folder)
-    shutil.rmtree(folder.parent)
-    try:
-        win_spawn.open_container()
-        answer = f"folder there: {folder.is_dir()}"
-    except OSError as error:
-        answer = repr(error)
-    record_property("open_container_without_the_folder", answer)
-    if not folder.is_dir():
-        import ctypes
-        record_property("delete_profile", ctypes.WinDLL("userenv").DeleteAppContainerProfile(edubotics_sandbox.CONTAINER_NAME))
-        assert win_spawn.open_container() == rig.container and folder.is_dir(), "the tests after this one need it"
 
 
 def test_measure_what_nobody_knows_yet(rig, tmp_path, record_property):

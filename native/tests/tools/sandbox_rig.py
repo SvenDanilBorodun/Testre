@@ -256,8 +256,11 @@ class Rig:
         return self.start(files, language, **more).wait()
 
     def folder(self) -> list:
-        """What the container's folder holds, without the temp folder Windows keeps there."""
-        return sorted(name for name in os.listdir(self.container.folder) if name != "Temp")
+        """What a program left in the container's folder, and what was moved away and is still there."""
+        parent, name = os.path.split(os.path.dirname(self.container.folder))
+        return sorted([entry for entry in os.listdir(self.container.folder)
+                       if entry not in ("Temp", "INetCache", "INetCookies", "INetHistory")]     # what Windows puts there
+                      + [entry for entry in os.listdir(parent) if entry.startswith(name + "-")])
 
     def close(self) -> None:
         self.broker.shutdown()
@@ -274,11 +277,9 @@ def rig(monkeypatch, folder: Path):
         granted_window_station()
         container, runtime = win_spawn.open_container(), granted_runtime()
     else:
-        kernel = fake_sandbox.install(monkeypatch, product)
-        container = win_spawn.Container(edubotics_sandbox.package_sid(),
-                                        str(folder / "Local" / "Packages" / edubotics_sandbox.CONTAINER_NAME.lower() / "AC"))
-        os.makedirs(container.folder)
-        runtime = posix_runtime()
+        kernel = fake_sandbox.install(monkeypatch, product, str(
+            folder / "Local" / "Packages" / edubotics_sandbox.CONTAINER_NAME.lower() / "AC"))
+        container, runtime = win_spawn.open_container(), posix_runtime()
     made = Rig(container, runtime)
     made.kernel = kernel
     try:

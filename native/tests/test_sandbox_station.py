@@ -245,7 +245,7 @@ def test_the_installers_entry_is_enough_for_every_account(station, installed_for
     broker.control.send("shutdown")
     assert broker.end() == 0, broker.log
     record_property("seconds_until_ended", round(time.monotonic() - asked, 2))
-    assert _all_gone(pids) and [name for name in os.listdir(win_spawn.open_container().folder) if name != "Temp"] == []
+    assert _all_gone(pids) and not [name for name in os.listdir(win_spawn.open_container().folder) if len(name) == 8]
     conn.close()
 
 

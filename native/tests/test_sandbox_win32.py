@@ -324,16 +324,60 @@ def test_the_container_is_made_once_and_then_found(monkeypatch, raises_its_numbe
     """0x800700B7: the account has it already."""
     fake = ContainerWindows(created)
     monkeypatch.setattr(win_spawn, "api", lambda: fake)
+    monkeypatch.setattr(win_spawn.win_acl, "take_its_registry", lambda name: fake.calls.append(("registry", name)))
     sid = win_spawn.package_sid()
     assert win_spawn.open_container() == win_spawn.Container(sid, "C:\\P\\AC")
-    assert fake.calls == [("create", "EduBotics.Station.Sandbox", None, 0), *frees, ("folder", sid), ("free folder", True)]
+    assert fake.calls == [("create", "EduBotics.Station.Sandbox", None, 0), *frees, ("registry", "EduBotics.Station.Sandbox"),
+                          ("folder", sid), ("free folder", True)]
 
 
 @pytest.mark.parametrize("created, folder", [(-2147024891, 0), (0, -2147024894)])
 def test_a_pc_that_gives_no_container_is_an_error(monkeypatch, raises_its_number, created, folder):
     monkeypatch.setattr(win_spawn, "api", lambda: ContainerWindows(created, folder))
+    monkeypatch.setattr(win_spawn.win_acl, "take_its_registry", lambda name: None)
     with pytest.raises(OSError):
         win_spawn.open_container()
+
+
+@pytest.mark.parametrize("answer, raises", [(0, False), (5, True), ("no key", False)])
+def test_the_containers_registry_key_becomes_the_users_alone(monkeypatch, raises_its_number, answer, raises):
+    calls = []
+
+    class Key:
+        def __init__(self, *where) -> None:
+            if answer == "no key":
+                raise FileNotFoundError(2, "no such key")
+            calls.append(("open", *where))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc) -> None:
+            calls.append("closed")
+
+        def __int__(self) -> int:
+            return 0x70
+
+    def convert(sddl, revision, out, _size):
+        calls.append(("list", sddl, revision))
+        out._obj.value = 0x71
+        return 1
+    fake = types.SimpleNamespace(
+        ConvertStringSecurityDescriptorToSecurityDescriptorW=convert,
+        RegSetKeySecurity=lambda key, what, descriptor: calls.append(("set", key, what, descriptor.value)) or answer,
+        LocalFree=lambda descriptor: calls.append(("free", descriptor.value)))
+    monkeypatch.setattr(win_acl, "api", lambda: fake)
+    monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(OpenKey=Key, HKEY_CURRENT_USER="HKCU"))
+    if raises:
+        with pytest.raises(OSError):
+            win_acl.take_its_registry("EduBotics.Station.Sandbox")
+    else:
+        win_acl.take_its_registry("EduBotics.Station.Sandbox")
+    store = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage"
+    whole = [("list", "D:P(A;OICI;KA;;;OW)(A;OICI;KA;;;SY)(A;OICI;KA;;;BA)", 1),
+             ("open", "HKCU", store + r"\edubotics.station.sandbox", 0, 0x40000), ("set", 0x70, 4, 0x71), "closed",
+             ("free", 0x71)]
+    assert calls == (whole if answer != "no key" else [whole[0], whole[-1]])
 
 
 class AclWindows:

@@ -30,6 +30,7 @@ and the student's files, and nothing that needs no administrator would stop it.
 from __future__ import annotations
 
 import argparse
+import errno
 import importlib.util
 import json
 import logging
@@ -67,7 +68,7 @@ RETRY_S = 0.1                                # a control pipe that has no free p
 WATCH_EVERY_S = 0.25                         # the folder is measured this often; a fast disk takes 500 MB in it
 MEMORY_GRACE_S = 1.0                         # a program that met its MemoryError has this long to end by itself
 FULL = 31 / 32                               # of its memory: as good as refused, whether anybody said so or not
-STAGE_TRIES = 3                              # to empty the folder: the robot tier waits two seconds for „started"
+STAGE_TRIES = 5                              # for a new folder: the robot tier waits two seconds for „started"
 SELF_TEST_S = 60.0                           # for each of the two programs
 CLEAN_UP_S = 10.0                            # the last run's folder, when the broker ends
 _DATA_PIPE = re.compile(re.escape(code_transport.LOCAL_PREFIX) + r"edubotics-rpc-[0-9a-f]{32}")
@@ -194,10 +195,11 @@ class Run(supervisor.Run):
     # ── the platform ────────────────────────────────────────────────────────
 
     def _stage(self) -> tuple[int, str]:
+        """Always answers that it went well: whatever did not is said to the student in its own words (``_refusal``)."""
         try:
-            left = run_folder.empty(self._container.folder, STAGE_TRIES)
-            if left:
-                _log.warning("the container's folder still holds %s", left)
+            if not run_folder.renew(self._container.folder, win_spawn.open_container, STAGE_TRIES):
+                _log.error("%s does not start: somebody holds a file of the last program open", self.run_id)
+                self._refusal = self._refusal or texts_de.NOT_CLEAN_DE
             if self._refusal is None:
                 for name, text in self.files.items():
                     path = os.path.join(self.run_dir, *name.split("/"))
@@ -207,7 +209,10 @@ class Run(supervisor.Run):
             self._allowed += run_folder.bytes_below(self._container.folder, win_limits.FOLDER_BYTES)
             self._job = win_spawn.Job(win_limits.limits(self.language, os.cpu_count() or 1))
         except OSError as error:
-            return 1, f"{type(error).__name__}: {error}"
+            _log.error("%s could not be laid down (%s: %s)", self.run_id, type(error).__name__, error)
+            full = error.errno == errno.ENOSPC or getattr(error, "winerror", None) in (39, 112)      # …_DISK_FULL
+            self._refusal = texts_de.DRIVE_FULL_DE if full else texts_de.NOT_PREPARED_DE
+            return 0, ""
         self._watcher = threading.Thread(target=self._watch, daemon=True, name="run-watch")
         self._watcher.start()
         return 0, ""
@@ -215,7 +220,7 @@ class Run(supervisor.Run):
     def _spawn(self, argv: list[str], *, env: dict, cwd: str, stdout, stderr, inherit=()) -> win_spawn.Contained:
         if self._refusal is not None:
             super().send({"ev": "stdout", "lines": [self._refusal]})
-            raise OSError("Windows cannot hold the project's file names")
+            raise OSError(self._refusal)
         program = win_spawn.spawn(argv, container=self._container, job=self._job, cwd=cwd,
                                   env={**self._windows_names(), **env}, inherit=inherit,
                                   stderr_to_stdout=stderr == subprocess.STDOUT)
@@ -289,10 +294,12 @@ class Run(supervisor.Run):
         if self._job is not None:
             self._job.close()
         try:
-            left = run_folder.empty(self._container.folder)
+            if not run_folder.renew(self._container.folder, win_spawn.open_container):
+                return 1, "somebody holds a file of it open"
+            left = run_folder.throw_away(self._container.folder)
         except OSError as error:
             return 1, f"{type(error).__name__}: {error}"
-        return (1, f"still there: {left}") if left else (0, "")
+        return (1, f"out of reach, but still on the disk: {left}") if left else (0, "")
 
     # ── the limits a Job only reports, and the ones it does not have ────────
 

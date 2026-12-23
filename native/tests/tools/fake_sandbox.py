@@ -103,6 +103,12 @@ def spawn(argv: list, *, container, job: Job, cwd: str, env: dict, inherit=(), s
     return program
 
 
+def open_container(folder: str):
+    """Windows makes the container's folder with a temp folder in it, whether there is one already or not."""
+    os.makedirs(os.path.join(folder, "Temp"), exist_ok=True)
+    return win_spawn.Container(win_spawn.package_sid(), folder)
+
+
 def pipe_to_child():
     theirs, ours = os.pipe()
     return theirs, open(ours, "wb", buffering=0)
@@ -146,8 +152,9 @@ def runtime(folder: Path, java_home=None) -> Path:
     return folder
 
 
-def install(monkeypatch, broker):
-    """Put all of it where ``broker`` finds Windows, and answer the model of the pipe driver."""
+def install(monkeypatch, broker, folder: str):
+    """Put all of it where ``broker`` finds Windows, the container's folder at ``folder``, and answer the model of the pipe
+    driver."""
     sys.path.insert(0, str(SERVER_TESTS))
     try:
         import fake_win_pipes
@@ -160,6 +167,7 @@ def install(monkeypatch, broker):
     monkeypatch.setenv("SYSTEMROOT", "C:\\Windows")
     for name in ("Job", "spawn", "pipe_to_child", "close_handle"):
         monkeypatch.setattr(broker.win_spawn, name, globals()[name])
+    monkeypatch.setattr(broker.win_spawn, "open_container", lambda: open_container(folder))
     monkeypatch.setattr(broker.code_transport, "_winapi", kernel.winapi)
     monkeypatch.setattr(broker.code_transport, "listen_for_run", listen_for_run)
     monkeypatch.setattr(ctypes, "WinDLL", kernel.dll, raising=False)

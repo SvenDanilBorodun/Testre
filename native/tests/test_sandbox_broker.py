@@ -327,13 +327,13 @@ def test_the_end_of_the_connection_that_started_it_ends_the_program(rig):
 @pytest.mark.depsfree
 def test_a_kill_while_the_files_are_written_starts_nothing(rig, monkeypatch):
     holds, goes_on = threading.Event(), threading.Event()
-    empty = run_folder.empty
+    renew = run_folder.renew
 
-    def slowly(folder, *tries):
+    def slowly(*how):
         holds.set()
         goes_on.wait(30.0)
-        return empty(folder, *tries)
-    monkeypatch.setattr(run_folder, "empty", slowly)
+        return renew(*how)
+    monkeypatch.setattr(run_folder, "renew", slowly)
     program = rig.start("print('nie')\n")
     assert holds.wait(30.0)
     assert rig.ask({"ev": "kill", "run_id": program.run_id})["ev"] == "killed"
@@ -450,30 +450,6 @@ def test_a_program_that_makes_files_without_end_is_ended(rig):
 def test_a_program_may_write_almost_as_much_as_it_may(rig):
     assert rig.run("with open('viel.bin', 'wb') as file:\n    file.write(b'x' * 60 * 2 ** 20)\nprint('geht')\n"
                    "import time\ntime.sleep(1)\n").end == {"ev": "exited", "code": 0}
-
-
-@pytest.mark.depsfree
-def test_what_does_not_go_away_does_not_keep_the_next_program_waiting(rig, monkeypatch):
-    """The robot tier hears „started" within two seconds of its start frame or calls the runner dead."""
-    os.makedirs(os.path.join(rig.container.folder, "bleibt"))
-    remove = run_folder.shutil.rmtree
-    monkeypatch.setattr(run_folder.shutil, "rmtree",
-                        lambda path, **options: None if path.endswith("bleibt") else remove(path, **options))
-    program = rig.run("print('da')\n")
-    assert program.said == ["da"] and program.events[0][0] - program.started_at < 1.5
-
-
-@pytest.mark.depsfree
-def test_what_nobody_could_remove_is_not_the_next_programs_fault(rig, monkeypatch):
-    """A scanner can hold the last program's file for longer than the broker tries."""
-    held = Path(rig.container.folder, "gehalten.bin")
-    with open(held, "wb") as file:
-        file.truncate(win_limits.FOLDER_BYTES + 2 ** 20)
-    empty = run_folder.empty
-    monkeypatch.setattr(run_folder, "empty", lambda folder, *tries: [held.name])
-    assert rig.run("import time\ntime.sleep(1)\nprint('geht')\n").said == ["geht"]
-    monkeypatch.setattr(run_folder, "empty", empty)
-    assert rig.run("print('auch')\n").said == ["auch"] and rig.folder() == []
 
 
 # ── what Windows cannot hold ───────────────────────────────────────────────

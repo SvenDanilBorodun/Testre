@@ -14,6 +14,7 @@ installer does, elevated, for every account at once, because the container's nam
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import os
 import sys
@@ -27,7 +28,10 @@ _DACL_SECURITY_INFORMATION = 0x4
 _GRANT_ACCESS = 1
 _TO_EVERYTHING_BELOW = 0x3                   # OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
 _TRUSTEE_IS_SID = 0
+_WRITE_DAC = 0x40000
 _EVERYBODY = "D:(A;;FA;;;WD)"
+_USERS_ALONE = "D:P(A;OICI;KA;;;OW)(A;OICI;KA;;;SY)(A;OICI;KA;;;BA)"       # its owner, Windows, the administrators
+_STORE = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage"
 _SDDL_REVISION_1 = 1
 
 
@@ -52,17 +56,33 @@ def grant_runtime(sid_text: str, folder) -> None:
         api().LocalFree(descriptor)
 
 
+@contextlib.contextmanager
+def _descriptor(sddl: str):
+    made = win_api.POINTER()
+    check(api().ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, _SDDL_REVISION_1, ctypes.byref(made), None),
+          "the security descriptor")
+    try:
+        yield made
+    finally:
+        api().LocalFree(made)
+
+
 def let_everybody_in(path: str) -> None:
     """Replace the access list of ONE file or folder that is about to be removed: a program may have shut the broker out of
     what it made. ``SetFileSecurityW`` hands nothing down, so nothing a link below it leads to is touched."""
-    descriptor = win_api.POINTER()
-    check(api().ConvertStringSecurityDescriptorToSecurityDescriptorW(_EVERYBODY, _SDDL_REVISION_1,
-                                                                     ctypes.byref(descriptor), None),
-          "the security descriptor")
-    try:
+    with _descriptor(_EVERYBODY) as descriptor:
         check(api().SetFileSecurityW(path, _DACL_SECURITY_INFORMATION, descriptor), "SetFileSecurityW")
-    finally:
-        api().LocalFree(descriptor)
+
+
+def take_its_registry(container_name: str) -> None:
+    """Windows gives a container one key of the user's registry to write, which outlives every program and which nobody would
+    count or empty. No program needs it, so it becomes the user's alone. Before anything runs, whenever Windows may have
+    made it again."""
+    import winreg
+
+    with _descriptor(_USERS_ALONE) as descriptor, contextlib.suppress(FileNotFoundError):
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, f"{_STORE}\\{container_name.lower()}", 0, _WRITE_DAC) as key:
+            check_code(api().RegSetKeySecurity(int(key), _DACL_SECURITY_INFORMATION, descriptor), "RegSetKeySecurity")
 
 
 def main(argv: list[str]) -> int:

@@ -100,6 +100,7 @@ _WIN32_CALLS = {
         "FreeSid": (POINTER, (SID,)),
         "ConvertStringSecurityDescriptorToSecurityDescriptorW": (BOOL, (TEXT, DWORD, OUT(POINTER), OUT(DWORD))),
         "SetFileSecurityW": (BOOL, (TEXT, DWORD, POINTER)),
+        "RegSetKeySecurity": (ctypes.c_long, (HANDLE, DWORD, POINTER)),
         "GetNamedSecurityInfoW": (DWORD, (TEXT, ctypes.c_int, DWORD, OUT(POINTER), OUT(POINTER), OUT(POINTER),
                                           OUT(POINTER), OUT(POINTER))),
         "SetNamedSecurityInfoW": (DWORD, (TEXT, ctypes.c_int, DWORD, SID, SID, POINTER, POINTER)),

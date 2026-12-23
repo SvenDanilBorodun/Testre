@@ -35,7 +35,7 @@ from typing import NamedTuple, Optional
 import weakref
 
 from edubotics_proc import jobs
-from edubotics_sandbox import CONTAINER_NAME, package_sid, win_api, win_limits
+from edubotics_sandbox import CONTAINER_NAME, package_sid, win_acl, win_api, win_limits
 from edubotics_sandbox.win_api import api, check, check_hresult
 
 if sys.platform == "win32":
@@ -69,7 +69,8 @@ def step_back() -> None:
 
 
 def open_container() -> Container:
-    """The account's container, made at its first use. ``OSError`` where the PC allows none."""
+    """The account's container, made at its first use; its folder is made anew whenever it is not there (measured: run
+    51416650373). ``OSError`` where the PC allows none."""
     made = win_api.SID()
     try:
         check_hresult(api().CreateAppContainerProfile(CONTAINER_NAME, CONTAINER_NAME, CONTAINER_NAME, None, 0,
@@ -78,6 +79,7 @@ def open_container() -> Container:
     except OSError as error:
         if error.winerror != _ALREADY_EXISTS:
             raise
+    win_acl.take_its_registry(CONTAINER_NAME)
     sid, folder = package_sid(), win_api.POINTER()
     check_hresult(api().GetAppContainerFolderPath(sid, ctypes.byref(folder)), "GetAppContainerFolderPath")
     try:

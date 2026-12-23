@@ -34,6 +34,7 @@ import hostbuild  # noqa: E402
 TICKS = 20_000           # 200 s of board time, about 1 s of a core under ThreadSanitizer
 TIMEOUT_S = 120          # a run takes 1–3 s here, 12 of them side by side included
 RUNS = [(seed, stall) for seed in range(1, 5) for stall in (0, 1)]
+FAULT_RUNS = [(seed, stall) for seed in range(1, 13) for stall in (1, 0)]  # until one shows it: the rarest does in 1 of 2
 COUNTS = re.compile(r"(\w+)=(\d+)")
 
 
@@ -135,7 +136,7 @@ class Fences(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(text)
         binary = hostbuild.build_two_tasks(core=core)
-        for seed, stall in RUNS:
+        for seed, stall in FAULT_RUNS:
             try:
                 result = run(binary, seed, stall)
             except subprocess.TimeoutExpired:

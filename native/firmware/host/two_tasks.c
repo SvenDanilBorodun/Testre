@@ -446,7 +446,13 @@ int main(int argc, char **argv)
     while (!atomic_load_explicit(&g_over, memory_order_acquire)) {
         now = atomic_load_explicit(&g_time, memory_order_relaxed);
         atomic_store_explicit(&g_seen, now, memory_order_relaxed);
-        h_stalled = stall && now / 1000000 % 3 == 2; /* every third second the link has no room */
+        if (stall && now / 1000000 % 3 == 2) { /* every third second the link has no room, */
+            if (!h_stalled && h_next < COMMANDS - 64u)
+                for (k = 0; k < (int)BP_KCMD_QUEUE; k++) simple(BP_TYPE_CONFIG); /* and many answers to keep */
+            h_stalled = 1;
+        } else {
+            h_stalled = 0;
+        }
         acks = h_acks;
         bp_board_link_pump(&g_board);
         if (now - last_hb >= 50000) {

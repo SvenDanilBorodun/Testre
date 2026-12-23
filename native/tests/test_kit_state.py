@@ -340,10 +340,12 @@ def test_a_camera_is_offered_as_it_can_be_kept():
 def test_a_kit_that_is_gone_is_said_once_in_german(machine, lines):
     """The cameras are to be assigned again, and nobody else says why. A file the installer just made is no damage."""
     of(MAX, machine).read()
+    of(EVA, machine).change(wrist_camera=True)
     assert not lines
     (machine / "kit.json").write_bytes(b"\0" * 2 * kit_state.SLOT)
     for account in (MAX, EVA, MAX):
         of(account, machine).read()
+        of(account, machine).change(wrist_camera=True)
     assert [line for line in lines if texts_de.KIT_DAMAGED_DE in line and "[WARNUNG]" in line] == lines and len(lines) == 1
 
 

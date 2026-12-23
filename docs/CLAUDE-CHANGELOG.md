@@ -6,6 +6,11 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-23, `release/2.41` on top of 2.41.14: an upload asked for while the idle worker ends is no longer lost (port of `main`'s)
+
+- **What was wrong.** The node stops its upload process 2.5 s after the last task. It asked the process to stop, waited for its end (0.29 s measured, at most two seconds) and let go of it only then; in between it looked alive and idle, so an upload the student started in that moment went into the queue behind the shutdown signal. The page said „wird hochgeladen“ and then nothing. The recording stayed on the PC. The fault is as old as the idle shutdown; 6 of 6 uploads placed into the moment were lost in `main`'s robot tier, and the worker of this branch loses them the same way.
+- **Now** the node takes the worker and its timer out of itself first (`_take_hf_api_worker`) and stops them afterwards, and `HfApiWorker.send_request` and `HfApiWorker.retire` share one lock: whoever asks during a stop starts a new worker, a worker that ends or works refuses with the message the page already has. The same closes three neighbours: a cancel's late clean-up threw away the worker a new upload had started, two callers at once could start two workers, and a dead worker's timer ran on. `test_hf_worker_loses_no_task.py` holds the stop open; all seven cases fail on the old code.
+
 ### 2026-12-22, `release/2.41` on top of 2.41.14: a program that prints without a pause meets its 10 minute limit (port of `main`'s)
 
 - **What was wrong.** `CodeProgram._event_loop` asked for the 10 minute limit (`CODE_RUN_MAX_S`) and for the stop flag only after 0.25 s without a frame, so a student's program that prints four times a second or more met neither. „Stoppen“ worked all the same, because the manager also sends the kill on a connection of its own; the limit had no second way.

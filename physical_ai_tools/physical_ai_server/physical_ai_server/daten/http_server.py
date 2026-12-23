@@ -67,6 +67,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 
+def _token_store():
+    """The Hugging Face token's slot (``--native`` alone asks here; ``hub_reads`` imports it too)."""
+    return importlib.import_module('physical_ai_server.data_processing.hf_token_store')
+
+
 def _daten(name):
     try:
         return importlib.import_module(f'physical_ai_server.daten.{name}')
@@ -496,6 +501,14 @@ def make_server(host='0.0.0.0', port=C.HTTP_PORT, *, library=None, hub=None, sec
     return Server((host, port), sidecar, max_connections=max_connections)
 
 
+def _follow_the_token(stdin):
+    """Every later line of stdin is the robot tier's token now; at its end the tier is gone, and the token with it."""
+    line = 'unread'
+    while line:
+        line = stdin.readline()
+        _token_store().take(line)
+
+
 def _rig_robot_type():
     """The dataset robot type this rig records (``data_robot_type``)."""
     try:
@@ -509,7 +522,9 @@ def main(argv=()):
     """Without arguments today's sidecar (``0.0.0.0:8095``, today's line); ``python -m`` hands it ``sys.argv[1:]``,
     and nothing else reads the command line. ``--native`` (the native app's robot tier, C4-05c): the internal secret
     is the first line of stdin, the link-token secret the second (``link_tokens.secret_line``; the tier made it in
-    memory, so no ``/run`` file is read or written, E2E-14), and ``READY <port>`` the first line of stdout."""
+    memory, so no ``/run`` file is read or written, E2E-14), and ``READY <port>`` the first line of stdout. With the
+    Hugging Face token in memory every later line is that token, or empty: the student's, first and after each change
+    (C5-06)."""
     parser = argparse.ArgumentParser(prog='physical_ai_server.daten.http_server', description='The Daten sidecar.')
     parser.add_argument('--host', default='0.0.0.0')
     parser.add_argument('--port', type=int, default=C.HTTP_PORT)
@@ -518,13 +533,15 @@ def main(argv=()):
     args = parser.parse_args(list(argv))
     internal_secret = None
     if args.native:
-        line = (sys.stdin.readline() if sys.stdin is not None else '').rstrip('\r\n')
+        from physical_ai_server.utils import platform_compat
+        stdin = platform_compat.own_stdin()                 # a thread waits on it for as long as this runs
+        line = (stdin.readline() if stdin is not None else '').rstrip('\r\n')
         if not INTERNAL_SECRET_RE.fullmatch(line):
             print('[daten-sidecar] refusing to start: --native needs the internal secret as the first line of stdin '
                   '(43 to 128 characters of A-Z, a-z, 0-9, - and _)', file=sys.stderr, flush=True)
             return 2
         internal_secret = line.encode('ascii')
-        line = (sys.stdin.readline() if sys.stdin is not None else '').rstrip('\r\n')
+        line = (stdin.readline() if stdin is not None else '').rstrip('\r\n')
         try:
             link_secret = LT.secret_from_line(line)
         except ValueError:
@@ -532,12 +549,16 @@ def main(argv=()):
                   'stdin (43 characters of A-Z, a-z, 0-9, - and _)', file=sys.stderr, flush=True)
             return 2
         LT.use_process_secret(link_secret)
+        if _token_store().in_memory():
+            _token_store().take(stdin.readline())               # before anything asks the Hub
     _, hub_mod = load_modules()
     hub_mod.install_client_factory(C.HUB_CALL_TIMEOUT_S)          # G-6: every hub request bounded
     server = make_server(args.host, args.port, internal_secret=internal_secret)
     server.sidecar.library.start_hint_worker()
     server.sidecar.library.start_remember_worker()          # T2-1
     if args.native:
+        if _token_store().in_memory():
+            threading.Thread(target=_follow_the_token, args=(stdin,), daemon=True, name='daten-token').start()
         print(f'READY {server.server_address[1]}', flush=True)      # the robot tier reads this line first
     else:
         print(f'[daten-sidecar] listening on {args.host}:{args.port}', flush=True)

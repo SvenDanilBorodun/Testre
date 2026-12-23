@@ -22,19 +22,19 @@
  },
  "observation": {
   "beats": [
-   0.973,
-   1.972,
-   2.972,
-   3.972,
-   4.972,
-   5.971,
-   6.974,
-   7.971,
-   8.975
+   0.978,
+   1.976,
+   2.975,
+   3.967,
+   4.976,
+   5.976,
+   6.976,
+   7.976,
+   8.976
   ],
   "ticks": [
    {
-    "t": 3.975,
+    "t": 2.982,
     "robot_type": "v1_studio",
     "robot_profile": "v1_studio",
     "phase": 0,
@@ -63,7 +63,7 @@
     ]
    },
    {
-    "t": 7.973,
+    "t": 6.978,
     "robot_type": "v1_studio",
     "robot_profile": "v1_studio",
     "phase": 0,
@@ -94,7 +94,7 @@
   ],
   "latched": {
    "/edubotics/signal_status": {
-    "after": 0.017,
+    "after": 0.019,
     "keys": [
      "disk",
      "ingest",
@@ -106,12 +106,15 @@
     ]
    },
    "/edubotics/hf_token_state": {
-    "after": 0.017,
+    "after": 0.014,
     "keys": [
      "accepts",
      "busy",
+     "enc",
      "fp",
+     "kid",
      "present",
+     "pub",
      "seq",
      "v"
     ]
@@ -151,7 +154,7 @@
     ]
    },
    "/edubotics/daten_state": {
-    "after": 0.027,
+    "after": 0.015,
     "keys": [
      "busy",
      "jobs",

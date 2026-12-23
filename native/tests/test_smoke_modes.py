@@ -26,7 +26,7 @@ on every interpreter (``depsfree``):
   its native run was proven with, and without the variable, every ``NATIVE`` branch folded to its ROS arm and the
   native-only statements dropped, equal to the script at ``5dc691c3`` but for that encoder and its import; the Daten
   smoke, which runs unchanged, equal to its text at ``5dc691c3`` but for C5-00's two lines (``DEFAULT_FEATURES``'
-  import on both LeRobots, the second session's ``resume()``).
+  import on both LeRobots, the second session's ``resume()``), C5-05's layout and C5-06's one scenario.
 """
 
 from __future__ import annotations
@@ -93,10 +93,11 @@ PINNED = {
 ON_DISK = "731429c3dfe65363e717445b6c7b9a5ba3a1680e2b0baa737b20255fe56b636b"
 # sha256 of ast.unparse of whole modules: the recorder smoke as its native run was proven with, the same script
 # without the variable and without its docstring, and the Daten smoke, each as C5-00 (LeRobot 0.6.1) and C5-05
-# (`--generations`) changed them and as both its runs were proven with.
+# (`--generations`) changed them and as both its runs were proven with; the Daten smoke also with C5-06's scenario
+# (`private_sync`, the token in memory), every other statement as it was.
 WHOLE_SCRIPT = "6eabfb27949471895a5129226cc443e16dcad1bb63aa2f7a870abd5075849650"
 ROS_VIEW = "8c8c4601981506f9124bb8e835f5ef6025fae5c64b42f8e5fe4b64242fd6990b"
-DATEN_UNCHANGED = "b8e4dbd16c3cb78fd32c548b2905097a228780c3b6cc52b7f757b6b621ced4e5"
+DATEN_UNCHANGED = "24f1c643df38bb193fcabd6a07747ea960581d014205105d2185eec8750eb553"
 # The recorder smoke's top-level statements that exist for the native mode alone, by ``_label``.
 NATIVE_ONLY = ("SMOKE_RUNTIME", "if SMOKE_RUNTIME not in ('', 'native')", "NATIVE", "CONTROL_FLAG",
                "_start_like_the_robot_tier")

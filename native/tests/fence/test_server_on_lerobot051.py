@@ -23,7 +23,7 @@ import pytest
 SERVER = Path(__file__).resolve().parents[3] / "physical_ai_tools" / "physical_ai_server"
 FILES = ["test_v3_surgery_compat_verify.py", "test_v3_surgery_layout.py", "test_v3_surgery_salvage.py",
          "test_dataset_card.py", "test_chunk_engine_parity.py", "test_merge_across_profiles.py",
-         "test_record_profiles.py"]
+         "test_record_profiles.py", "test_lerobot_never_asks_the_hub.py"]
 # What 0.5.1 cannot do is the one reason to skip here; those tests run on the native stack.
 SKIPS = "needs LeRobot >= 0.6 (0.5.1 takes the codec alone)"
 # Measured: 38 s on a workstation (Apple M5 Pro), 80 s in the trainer's base image, amd64 emulated there on 4 CPUs.

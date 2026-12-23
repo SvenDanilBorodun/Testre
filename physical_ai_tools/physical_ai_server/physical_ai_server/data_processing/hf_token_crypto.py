@@ -286,13 +286,17 @@ def write_key_file(key: Optional[RobotKey], directory: Optional[str] = None) -> 
     """Publish ``key``'s PUBLIC half for the pi-agent (VB-03). True when the
     file was written.
 
-    Nothing happens where ``directory`` does not exist (every compose but the
+    ``directory`` is ``KEY_FILE_DIR``, in the native app ``<user root>/run/robot-key``.
+    Nothing happens where it does not exist (every compose but the
     Orange Pi's: Windows keeps the topic's key). With no key (no
     `cryptography`), a file a previous node left behind is removed, so the
     agent serves no key rather than a stale one. The write is atomic (temp,
     fsync, 0644, rename); an OSError is the caller's to log, never a token.
     """
-    directory = KEY_FILE_DIR if directory is None else directory  # read at call time
+    if directory is None:                       # both read at call time
+        from physical_ai_server.utils import platform_compat
+        directory = (platform_compat.runtime_dir('robot-key', KEY_FILE_DIR)
+                     if os.environ.get(platform_compat.DATA_ROOT_ENV) else KEY_FILE_DIR)
     if not os.path.isdir(directory):
         return False
     path = os.path.join(directory, KEY_FILE_NAME)

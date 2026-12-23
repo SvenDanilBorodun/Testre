@@ -2,18 +2,19 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""The characterisation transcripts t01, t02 and t05: today's node through its rosbridge (spec C, C4-06, C5-05;
-Appendix 1 A7).
+"""The characterisation transcripts t01, t02, t03 and t05: today's node through its rosbridge (spec C, C4-06, C5-05,
+C5-06; Appendix 1 A7).
 
     python native/tests/characterisation/transcripts.py --record [--out DIR]
 
 The REFERENCE is the A6 image's real node under the bringup launch (``physical_ai_server_bringup.launch.py``:
 the node, rosbridge 2.4.2, web_video_server, the Daten sidecar), started without s6 and without hardware with
-``EDUBOTICS_ROBOT_TYPE=v1_studio``; rosbridge's port is published on ``127.0.0.1``. The ROBOT TIER is the real
+``EDUBOTICS_ROBOT_TYPE=v1_studio`` and the compose file's ``HF_TOKEN_PATH``; rosbridge's port is published on ``127.0.0.1``. The ROBOT TIER is the real
 ``edubotics_robot.__main__.main`` started as the station starts it (``spawn_child``, a control channel, the
 environment, the internal secret on stdin); the client connects to the ``internal_port`` of its ``ready``. Neither
 side has an arm or a camera: t01 sees an idle node, t02 runs a program in the simulator (``sim`` sibling), which
-drives no arm on either side, t05 asks the Daten service, which has no dataset on either side. The client is ``rosbridge_transcript``'s (one aiohttp client for both).
+drives no arm on either side, t03 hands over a Hugging Face token that is nobody's (the image keeps it in its file,
+the tier in memory), t05 asks the Daten service, which has no dataset on either side. The client is ``rosbridge_transcript``'s (one aiohttp client for both).
 
 A case's observation is reduced by ``properties`` to what may be compared: identities, JSON keys, phase
 sequences, monotonic stamps and timing CLASSES, never values that differ per run (Appendix 1 A4). A property that
@@ -51,7 +52,8 @@ LATCHED = ("/edubotics/signal_status", "/edubotics/hf_token_state", "/edubotics/
            "/edubotics/calibration_state", "/edubotics/daten_state")
 REFERENCE_COMMAND = (
     "source /opt/ros/jazzy/setup.bash && source \"$COLCON_WS/install/setup.bash\" && mkdir -p /tmp/calib /tmp/hf && "
-    f"export EDUBOTICS_ROBOT_TYPE={V1} EDUBOTICS_CALIB_DIR=/tmp/calib HF_HOME=/tmp/hf HF_HUB_DISABLE_TELEMETRY=1 && "
+    f"export EDUBOTICS_ROBOT_TYPE={V1} EDUBOTICS_CALIB_DIR=/tmp/calib HF_HOME=/tmp/hf HF_HUB_DISABLE_TELEMETRY=1 "
+    "HF_HUB_OFFLINE=1 HF_TOKEN_PATH=/run/edubotics-hf/token && "
     "dpkg-query -W -f '${Package} ${Version}\\n' " + " ".join(transcript.ROS_PACKAGES) + " | sed 's/^/PACKAGE /' && "
     "cd /tmp && exec ros2 launch physical_ai_server physical_ai_server_bringup.launch.py")
 TIER_DRIVER = """
@@ -109,7 +111,8 @@ class RobotTier:
         self.secret = secrets.token_urlsafe(32)
         env = dict(os.environ, EDUBOTICS_ROBOT_TYPE=V1, EDUBOTICS_CALIB_DIR=str(self.workdir / "calib"),
                    EDUBOTICS_DATA_ROOT=str(self.workdir / "datasets"), HF_HOME=str(self.workdir / "hf"),
-                   HF_HUB_DISABLE_TELEMETRY="1", HOME=str(self.workdir), USERPROFILE=str(self.workdir))
+                   HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_DISABLE_IMPLICIT_TOKEN="1", HF_HUB_OFFLINE="1",
+                   HOME=str(self.workdir), USERPROFILE=str(self.workdir))
         (self.workdir / "calib").mkdir(parents=True, exist_ok=True)
         self.parent, end = channel.pair()
         self.process = spawn.spawn_child(spawn.python_argv("-c", TIER_DRIVER, str(ENGINE), "--control",
@@ -223,6 +226,30 @@ async def t02_sim_program(case: transcript.Case) -> dict:
             "joint_names": [list(n) for n in names]}
 
 
+NOBODYS_TOKEN = "hf_" + "a" * 34
+
+
+async def t03_hf_token(case: transcript.Case) -> dict:
+    """``/register_hf_user``: a token set, set again, a malformed one, cleared, cleared again, then sealed for the key
+    of ``/edubotics/hf_token_state`` as the page does it, and that same envelope once more. After each: the state."""
+    sys.path.insert(0, str(REPO / "physical_ai_tools" / "physical_ai_server"))
+    from physical_ai_server.data_processing import hf_token_crypto
+    link = await case.link()
+    await link.send({"op": "subscribe", "topic": "/edubotics/hf_token_state", "type": "std_msgs/msg/String", "id": "t"})
+    await link.quiet(2.5)
+    states = [_payload(link.publishes(topic="/edubotics/hf_token_state")[-1])]
+    sealed = hf_token_crypto.encrypt_for_tests(states[0]["pub"], states[0]["kid"], NOBODYS_TOKEN)
+    answers = []
+    for token in (NOBODYS_TOKEN, NOBODYS_TOKEN, "hf_short", "", "", sealed, sealed, ""):
+        reply = await link.call("/register_hf_user", {"token": token})
+        answers.append(None if reply is None else reply["frame"])
+        await link.quiet(1.5)
+        states.append(_payload(link.publishes(topic="/edubotics/hf_token_state")[-1]))
+    for state in states:                                           # the key is new at every start
+        state["key"] = [len(state.pop("kid")), len(state.pop("pub"))]
+    return {"answers": answers, "states": states}
+
+
 DATEN_COMMANDS = (("state", {}), ("link", {"library": True, "datasets": ["lena-schmidt/omx_f_none"]}),
                   ("link", {"library": True, "datasets": ["../omx_f_none"]}),
                   ("delete_dataset", {"dataset": "lena-schmidt/omx_f_none", "meta_digest": "0"}), ("format_disk", {}))
@@ -245,7 +272,7 @@ async def t05_daten_commands(case: transcript.Case) -> dict:
 
 
 CASES = {"t01_idle_connect": t01_idle_connect, "t02_sim_program": t02_sim_program,
-         "t05_daten_commands": t05_daten_commands}
+         "t03_hf_token": t03_hf_token, "t05_daten_commands": t05_daten_commands}
 # A case whose properties differ from the reference names its INTENTIONAL.py entry here.
 INTENTIONAL_CASES: dict = {}
 # One property of a case that differs on purpose: (case, property, key) -> (the robot tier's value, its INTENTIONAL.py
@@ -291,6 +318,15 @@ def properties(case: str, o: dict) -> dict:
             "joint_names": o["joint_names"],
             "stop": None if o["stop"] is None else {"result": o["stop"]["frame"]["result"],
                                                     "keys": sorted(o["stop"]["frame"]["values"])},
+        }
+    if case == "t03_hf_token":
+        seqs = [state["seq"] for state in o["states"]]
+        return {
+            "answers": [None if frame is None else {"result": frame["result"], **frame["values"]}
+                        for frame in o["answers"]],
+            "states": [{k: v for k, v in state.items() if k != "seq"} for state in o["states"]],
+            "state_every_second": all(b > a for a, b in zip(seqs, seqs[1:])),
+            "says_no_token": NOBODYS_TOKEN not in json.dumps(o),
         }
     if case == "t05_daten_commands":
         answers = []

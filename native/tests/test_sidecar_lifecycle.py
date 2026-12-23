@@ -476,7 +476,8 @@ def test_the_child_is_the_sidecar_on_loopback_in_the_tiers_environment_and_job()
     starts = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
               and ast.unparse(node.func) == "spawn.spawn_child"]
     assert len(starts) == 1
-    assert [(k.arg, ast.unparse(k.value)) for k in starts[0].keywords][1:] == [("low_priority", "True")]
+    assert [(k.arg, ast.unparse(k.value)) for k in starts[0].keywords][1:] == [("low_priority", "True"),
+                                                                                 ("keep_stdin", "True")]
     assert starts[0].keywords[0].arg == "stdin_lines"
 
 
@@ -568,6 +569,77 @@ def test_no_log_line_ever_holds_the_secret(monkeypatch):
         _kill(_fake_reports(child_log)[0]["pid"])
         station.wait_ports(3, FAKE_START_BOUND_S)
     assert not [t for t in log.texts() + child_log.texts() if INTERNAL in t or LINK_LINE in t]
+
+
+# A child that says the hash of every line after the two secrets: the tokens it was handed.
+TOKEN_CHILD = """
+import hashlib, sys
+for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
+    _stream.reconfigure(newline="\\r\\n")
+sys.stdin.readline(), sys.stdin.readline()
+print("READY 4242", flush=True)
+for line in sys.stdin:
+    print("token " + hashlib.sha256(line.strip().encode()).hexdigest()[:12], flush=True)
+"""
+
+
+def _said(token) -> str:
+    return "token " + hashlib.sha256((token or "").encode()).hexdigest()[:12]
+
+
+@pytest.mark.depsfree
+def test_the_token_is_the_third_line_and_every_change_the_next(monkeypatch):
+    """C5-06, acceptance 8: the child hears the student's token at its start and after every change, within a second.
+    One changed while no child lives, or in the very moment one starts, is the one the next child holds; the change
+    itself never fails on a dead child. No line of the tier's log holds one."""
+    from physical_ai_server.data_processing import hf_token_store as store
+
+    monkeypatch.setenv(store.MEMORY_ENV, "1")
+    monkeypatch.setattr(store, "_followers", [])
+    lena, maximilian, rosa = ("hf_" + letter * 34 for letter in "abc")
+    monkeypatch.setattr(sidecar, "RESPAWN_DELAY_S", 0.3)
+    log, child_log, station = _Log(), _Log(), _Station()
+    monkeypatch.setattr(sidecar, "_LOGGER", log)
+    monkeypatch.setattr(sidecar, "_CHILD_LOGGER", child_log)
+    children, meanwhile = [], []
+    real = spawn.spawn_child
+
+    def spawn_child(*args, **options):
+        child = real(*args, **options)
+        children.append(child)
+        for change in meanwhile:                          # the student's page, while the tier starts the child
+            thread = threading.Thread(target=store.write, args=(change,), daemon=True)
+            thread.start()
+            thread.join(0.2)
+        meanwhile.clear()
+        return child
+    monkeypatch.setattr(spawn, "spawn_child", spawn_child)
+    supervisor = sidecar.SidecarSupervisor(station, INTERNAL, argv=spawn.python_argv("-c", TOKEN_CHILD),
+                                           link_secret=LINK)
+
+    def heard(count) -> list:
+        assert _wait(lambda: len(child_log.texts("INFO")) >= count, FAKE_START_BOUND_S), child_log.texts()
+        return child_log.texts("INFO")
+    try:
+        supervisor.start()
+        assert heard(1) == [_said(None)]
+        changed = time.monotonic()
+        store.write(lena)
+        assert heard(2)[1:] == [_said(lena)] and time.monotonic() - changed < 1.0
+        store.clear()
+        assert heard(3)[2:] == [_said(None)]
+        children[0].kill()
+        station.wait_ports(2, EVENT_BOUND_S)
+        store.write(maximilian)                           # nobody listens
+        assert heard(4)[3:] == [_said(maximilian)]
+        meanwhile.append(rosa)
+        children[1].kill()
+        assert heard(6)[4:] == [_said(maximilian), _said(rosa)]
+    finally:
+        supervisor.stop()
+        store.take("")
+    assert all(child.stdin.closed for child in children)
+    assert not [t for t in log.texts() for token in (lena, maximilian, rosa) if token[-12:] in t]
 
 
 SEQUENCE_CHILD = """
@@ -978,6 +1050,7 @@ from physical_ai_server.daten import link_tokens
 link_tokens.load_or_create_secret.__defaults__ = (secret_dir,)
 import huggingface_hub.constants as constants
 report = {"telemetry_off": constants.HF_HUB_DISABLE_TELEMETRY, "hf_home": constants.HF_HOME,
+          "no_implicit_token": constants.HF_HUB_DISABLE_IMPLICIT_TOKEN,
           "rclpy": importlib.util.find_spec("rclpy") is not None, "nice": os.nice(0) if hasattr(os, "nice") else None}
 print("@@sidecar@@ " + json.dumps(report), file=sys.stderr, flush=True)
 sys.exit(sidecar.child_main(sys.argv[1:]))
@@ -1200,10 +1273,10 @@ def test_the_tiers_shutdown_leaves_no_sidecar_process(respawned):
 @pytest.mark.stack
 def test_the_sidecar_inherits_the_hf_variables(respawned):
     """Acceptance (6): the sidecar runs in the environment the station handed the tier, so huggingface_hub reads
-    ``HF_HUB_DISABLE_TELEMETRY`` and ``HF_HOME`` from it (it reads them once, at its import); no ROS name is
+    its three variables from it (it reads them once, at its import); no ROS name is
     importable there."""
     report = respawned["report"]
-    assert report["telemetry_off"] is True
+    assert report["telemetry_off"] is True and report["no_implicit_token"] is True
     assert report["hf_home"] == respawned["hf_home"]
     assert report["rclpy"] is False
     assert report["nice"] == (None if sys.platform == "win32" else min(19, os.nice(0) + 10))   # behind nice -n 10

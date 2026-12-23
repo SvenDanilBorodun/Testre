@@ -2,8 +2,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""t01, t02 and t05 against the real robot tier, held to the reference image's node (spec C, C4-06 acceptance 8,
-C5-05; Appendix 1 A7).
+"""t01, t02, t03 and t05 against the real robot tier, held to the reference image's node (spec C, C4-06 acceptance 8,
+C5-05, C5-06; Appendix 1 A7).
 
 The robot tier boots as the station starts it (``transcripts.RobotTier``); every property of each case equals the
 recorded reference's (``fixtures/``), but a difference ``INTENTIONAL_CASES`` names for a whole case or
@@ -18,17 +18,16 @@ import asyncio
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 
 import pytest
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "tools"))
 sys.path.insert(0, str(HERE))
+import reference_pull  # noqa: E402
 import transcripts  # noqa: E402
 from INTENTIONAL import INTENTIONAL  # noqa: E402
-
-PULL_TIMEOUT_S = 1800       # the 7.2 GB image, as test_reference_drift.py
 
 
 def _reference(directory: Path = transcripts.FIXTURES) -> dict:
@@ -112,8 +111,7 @@ def test_the_fixtures_come_from_the_pinned_image():
                     reason="the reference re-check runs only with EDUBOTICS_REFERENCE_CHECK=1 (Appendix 1 A6)")
 def test_the_reference_still_answers_t01_and_t02(tmp_path):
     image = transcripts.transcript.reference_image()
-    if subprocess.run(["docker", "image", "inspect", image], capture_output=True, check=False).returncode != 0:
-        subprocess.run(["docker", "pull", "--platform", "linux/amd64", image], check=True, timeout=PULL_TIMEOUT_S)
+    reference_pull.have(image)
     transcripts.record(tmp_path, require_clean=False)
     fresh, recorded = _reference(tmp_path), _reference()
     drift = [case for case in transcripts.CASES

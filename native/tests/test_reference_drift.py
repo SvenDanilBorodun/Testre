@@ -30,12 +30,11 @@ FIXTURES = HERE / "fixtures" / "rclpy_reference"
 SHIM = HERE.parent / "engine" / "compat_ros" / "rclpy"
 sys.path.insert(0, str(HERE / "differential"))
 sys.path.insert(0, str(HERE / "differential" / "scenarios"))
+sys.path.insert(0, str(HERE / "tools"))
 import properties  # noqa: E402
 import recorder  # noqa: E402
+import reference_pull  # noqa: E402
 
-# The image is 7.2 GB. Not measured on a runner yet (the first PROOF-RUN measures it); spec C's estimate for the
-# whole re-check is about 10 minutes, most of it the pull: three times that.
-PULL_TIMEOUT_S = 1800
 R20 = "r20_message_field_types"
 
 
@@ -103,13 +102,28 @@ def test_the_comparison_sees_every_kind_of_drift():
     assert drift(fresh, recorded)[0].startswith("fixtures: ")
 
 
+@pytest.mark.depsfree
+def test_a_pull_the_registry_drops_is_tried_again(monkeypatch):
+    """One dropped connection turned a proof run red (2026-12-23)."""
+    monkeypatch.setattr(reference_pull.time, "sleep", lambda _s: None)
+    for answers, ends in (([0], None), ([1, 1, 0], None), ([1, 1, 1, 0], None), ([1, 1, 1, 1], RuntimeError)):
+        left = list(answers)                             # the look whether it is here, then each pull
+        monkeypatch.setattr(reference_pull.subprocess, "run",
+                            lambda argv, **_: subprocess.CompletedProcess(argv, left.pop(0)))
+        if ends:
+            with pytest.raises(ends):
+                reference_pull.have("image@sha256:0")
+        else:
+            reference_pull.have("image@sha256:0")
+        assert left == []
+
+
 def recheck(out: Path) -> list[str]:
     """Re-record everything from the reference image into ``out`` and answer the drift. Never asks git: the
     Windows leg's standard user cannot read the checkout's repository, and a re-check judges recordings, not
     the tree (``test_the_recheck_never_calls_git``)."""
     image = recorder.reference_image()
-    if subprocess.run(["docker", "image", "inspect", image], capture_output=True, check=False).returncode != 0:
-        subprocess.run(["docker", "pull", "--platform", "linux/amd64", image], check=True, timeout=PULL_TIMEOUT_S)
+    reference_pull.have(image)
     digests = json.loads(subprocess.run(["docker", "image", "inspect", image], capture_output=True, text=True,
                                         check=True).stdout)[0]["RepoDigests"]
     assert image in digests

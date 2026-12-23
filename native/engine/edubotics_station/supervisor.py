@@ -479,6 +479,11 @@ def tier_argv(control: int, arm_link: int) -> list[str]:
     return spawn.python_argv("-m", "edubotics_robot", "--control", str(control), "--arm-link", str(arm_link))
 
 
+def children() -> dict:
+    """The children other packages bring, as ``Supervisor`` takes them: ``arm_link`` (C4-09) and ``capture`` (C4-10)."""
+    return {}
+
+
 class Supervisor:
     """The station's children, on one thread (``start``, ``leave``). ``arm_link`` and ``capture`` are the two children
     other packages bring (C4-09, C4-10), ``None`` while there is none:

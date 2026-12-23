@@ -20,6 +20,7 @@ import logging
 import os
 from pathlib import Path
 import random
+import re
 import secrets
 import socket
 import struct
@@ -324,6 +325,11 @@ def test_the_station_reports_the_port_it_is_bound_to_first(product_python, tmp_p
         assert not [line for line in station.output if station.key in line]
 
 
+def without_the_supervisor(output: list) -> list:
+    """The lines but the ones that say which phase the robot's environment is in (C4-08a)."""
+    return [line for line in output if not re.match(r"\[INFO\] \[edubotics_station\]: the robot's environment: ", line)]
+
+
 @pytest.mark.stack
 def test_the_hosts_end_is_the_stations_end_also_with_clients(product_python, tmp_path):  # noqa: F811
     """The end of the channel is a stop; neither a kept-alive connection nor a head that never ends delays it."""
@@ -339,7 +345,7 @@ def test_the_hosts_end_is_the_stations_end_also_with_clients(product_python, tmp
             station.channel.close()
             assert station.ended() == 0
             assert time.monotonic() - stopping < EXIT_S
-            assert not [line for line in station.output if "without the window's session" not in line]
+            assert not [line for line in without_the_supervisor(station.output) if "without the window's session" not in line]
 
 
 @pytest.mark.stack
@@ -361,7 +367,8 @@ def test_a_message_that_is_no_event_changes_nothing(product_python, tmp_path):  
         assert station.channel.receive(0.5) is None and station.process.poll() is None
         station.channel.send("shutdown", reason="window_closed")
         assert station.ended() == 0
-        assert len(station.output) == 12 and not [line for line in station.output if key in line], station.output
+        assert len(without_the_supervisor(station.output)) == 12, station.output
+        assert not [line for line in station.output if key in line]
         assert sum("no event" in line for line in station.output) == 10
         assert sum("'new_session'" in line for line in station.output) == 1
 

@@ -148,3 +148,132 @@ def order_of(journal: list, *wanted) -> list:
     """The ``(who, what)`` of a journal that are in ``wanted``, by the clock."""
     return [(entry["who"], entry["what"]) for entry in sorted(journal, key=lambda entry: entry["at"])
             if (entry["who"], entry["what"]) in wanted]
+
+
+STATION = """
+import json, sys
+engine, tools, folder, values = sys.argv[1:5]
+sys.argv[1:] = sys.argv[5:]
+sys.path[:0] = [engine, tools]
+import station_children
+from edubotics_station import __main__ as station, supervisor
+for name, value in json.loads(values).items():
+    setattr(supervisor, name, value)
+supervisor.children = lambda: {"arm_link": station_children.ArmLink(folder), "capture": station_children.Capture(folder),
+                               "tier": station_children.tier_argv(folder)}
+sys.exit(station.main(sys.argv[1:]))
+"""
+
+
+class StationProcess:
+    """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
+    is stopped, killed or left alone. ``values`` replace constants of ``supervisor``."""
+
+    def __init__(self, folder: Path, values=None, **orders) -> None:
+        import json
+        import secrets
+        import threading
+
+        from edubotics_proc import channel, spawn
+        from test_front_local_zone import write_web
+
+        self.stage = station_children.Stage(folder / "stage")
+        self.stage.order(**orders)
+        self.root = folder / "local" / "EduBoticsStation"
+        self.channel, end = channel.pair()
+        argv = spawn.python_argv("-c", STATION, str(Path(spawn.__file__).resolve().parents[1]),
+                                 str(Path(__file__).resolve().parent), str(self.stage.folder), json.dumps(values or {}),
+                                 "--control", str(end.number), "--web", str(write_web(folder)))
+        environment = {name: value for name, value in os.environ.items() if not name.startswith(("EDUBOTICS_", "HF_"))}
+        self.key = secrets.token_urlsafe(32)
+        self.process = spawn.spawn_child(argv, inherit_handles=[end.number], stdin_lines=(self.key,), kill_on_close=False,
+                                         env={**environment, "LOCALAPPDATA": str(folder / "local")})
+        end.close()
+        self.output: list = []
+        self._pumps = [threading.Thread(target=self._pump, args=(stream,), daemon=True)
+                       for stream in (self.process.stdout, self.process.stderr)]
+        for pump in self._pumps:
+            pump.start()
+
+    def _pump(self, stream) -> None:
+        for line in stream:
+            self.output.append(line.decode("utf-8", "replace").rstrip("\r\n"))
+
+    def __enter__(self) -> "StationProcess":
+        try:
+            self.port = self._event("port")["port"]
+            self._event("ready")
+            self.stage.wait_for("arm-link", "exits")
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *exc) -> None:
+        import signal
+
+        self.process.kill()
+        self.process.wait(WITHIN_S)
+        for entry in self.stage.journal(None, "starts"):          # on Windows the station's job ended them with it
+            if os.name == "posix":
+                try:
+                    os.kill(entry["pid"], signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        self.channel.close()
+
+    def _event(self, name: str) -> dict:
+        end = time.monotonic() + WITHIN_S
+        while time.monotonic() < end:
+            event = self.channel.receive(1.0)
+            if event is not None:
+                assert event["event"] == name, (event, self.output)
+                return event
+        raise AssertionError(f"no {name}: {self.output}")
+
+    def start_the_environment(self) -> None:
+        """As the window does: a session for its key, then the click."""
+        import http.client
+        import json
+
+        page = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        page.request("GET", f"/__session?k={self.key}&next=%2F")
+        cookie = page.getresponse().getheader("Set-Cookie").split(";")[0]
+        page.close()
+        page.request("POST", "/api/system/environment/start", b"{}", {"Cookie": cookie, "Origin": f"http://127.0.0.1:{self.port}"})
+        answer = page.getresponse()
+        said = json.loads(answer.read())
+        page.close()
+        assert answer.status == 200, (said, self.output)
+        self.stage.wait_for("capture", "bridge_start")
+
+    def ended(self, within_s: float = WITHIN_S) -> int:
+        code = self.process.wait(within_s)
+        for pump in self._pumps:
+            pump.join(WITHIN_S)
+        return code
+
+    def pids(self) -> list:
+        return [entry["pid"] for entry in self.stage.journal(None, "starts")]
+
+
+def is_alive(pid: int) -> bool:
+    if os.name == "posix":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+    kernel32.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+    handle = kernel32.OpenProcess(0x00100000, False, pid)              # SYNCHRONIZE
+    if not handle:
+        return False
+    try:
+        return kernel32.WaitForSingleObject(handle, 0) == 0x102        # WAIT_TIMEOUT: it runs
+    finally:
+        kernel32.CloseHandle(handle)

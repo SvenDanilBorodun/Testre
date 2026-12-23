@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rule-§1 lint: student/teacher-facing Cloud-API + Pi-agent strings must be German.
 
-Two scan scopes (see SCAN_SCOPES), same AST mechanics for both:
+Three scan scopes (see SCAN_SCOPES), same AST mechanics for all:
 
   1. robotis_ai_setup/cloud_training_api/app/**/*.py — strings bound to
      ``detail`` (HTTPException payloads -> React toasts) or ``error_message``
@@ -12,6 +12,11 @@ Two scan scopes (see SCAN_SCOPES), same AST mechanics for both:
      JSON that the React System tab renders RAW to students — a surface the
      ci.yml grep ([FEHLER]/[WARNUNG]/[STOPP] lines) never covered. tests/ is
      excluded (fixture strings are maintainer surface, not student-facing).
+  3. native/engine/edubotics_station/**/*.py — strings bound to ``message``:
+     the native station answers the same ``/api/system`` page. Its sentences
+     are constants of ``texts_de.py``, passed by name; those are held to this
+     script's rules by ``native/tests/test_texts_de.py``. What this scope
+     catches is a sentence typed at its answer instead.
 
 Each scope checks its keywords in any of the three shapes the codebase uses:
 call keywords (``detail=...``), dict literals (``{"message": ...}``)
@@ -59,6 +64,11 @@ SCAN_SCOPES: tuple[tuple[Path, frozenset[str], frozenset[str]], ...] = (
         Path("robotis_ai_setup/pi_agent"),
         frozenset({"message"}),
         frozenset({"tests"}),
+    ),
+    (
+        Path("native/engine/edubotics_station"),
+        frozenset({"message"}),
+        frozenset(),
     ),
 )
 
@@ -213,7 +223,7 @@ def main() -> int:
             "students read these (Rule §1: German with literal ä/ö/ü/ß)."
         )
         return 1
-    print("cloud-api + pi-agent German strings clean (detail/error_message/message).")
+    print("cloud-api + pi-agent + native station German strings clean (detail/error_message/message).")
     return 0
 
 

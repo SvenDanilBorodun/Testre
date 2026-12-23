@@ -22,8 +22,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import station_children  # noqa: E402
 import station_rig  # noqa: E402
 from station_rig import Rig, order_of  # noqa: E402
+from test_robot_tier_boot import product_python  # noqa: E402,F401
 from edubotics_proc import internal_zone  # noqa: E402
-from edubotics_station import school_proxy, supervisor, texts_de  # noqa: E402
+from edubotics_station import kit_state, policy, ports, robot_env, school_proxy, supervisor, texts_de  # noqa: E402
 
 pytestmark = pytest.mark.stack
 
@@ -279,3 +280,33 @@ def test_a_frozen_child_is_killed_when_its_time_is_over(tmp_path, monkeypatch, w
         rig.freeze(who)
         assert rig.ask("stop").outcome == supervisor.STOPPED
         assert rig.alive() == 1
+
+
+def test_the_real_tier_starts_and_stops(tmp_path, product_python, record_property):  # noqa: F811
+    """Today's node on the runtime with its Daten sidecar, started by the product's supervisor in the environment the
+    station makes on this very PC: the measured start is what ``READY_S`` is held to."""
+    root = tmp_path / "root"
+    place = robot_env.Place(root, root / "settings.json", kit_state.KitState(
+        tmp_path / "kit", False, policy.Account(ports.user_sid(), ports.account_name())))
+
+    def tier(control, arm_link):
+        return [str(product_python), *supervisor.tier_argv(control, arm_link)[1:]]
+    with Rig(tmp_path, place=place, tier=tier, capture={}) as rig:
+        rig.stage.wait_for("arm-link", "exits")
+        started = time.monotonic()
+        answer = rig.ask("start", within_s=supervisor.READY_S)
+        ready_s = time.monotonic() - started
+        assert answer.outcome == supervisor.STARTED, (tmp_path / "logs" / "robot-tier.log").read_text("utf-8")[-3000:]
+        assert 2 * ready_s < supervisor.READY_S
+        record_property("ready_s", round(ready_s, 2))
+        ready = rig.stage.wait_for("hops", "ready")[-1]["event"]
+        assert isinstance(ready["internal_port"], int) and rig.stage.wait_for("hops", "port")[0]["event"]["name"] == "daten"
+        assert (root / "run" / "robot-key" / robot_env.KEY_FILE).is_file() and (root / "datasets").is_dir()
+        assert not rig.stage.journal("capture", "bridge_start"), "it takes no pictures yet (C4-10)"
+        stopping = time.monotonic()
+        assert rig.ask("stop").outcome == supervisor.STOPPED
+        record_property("stop_s", round(time.monotonic() - stopping, 2))
+        assert not (root / "run" / "robot-key" / robot_env.KEY_FILE).exists()
+        log = (tmp_path / "logs" / "robot-tier.log").read_text("utf-8")
+        assert "refusing to start" not in log and "Traceback" not in log, log[-3000:]
+        assert [line for line in rig.log() if line == texts_de.PHASES_DE["starting", "up"]]

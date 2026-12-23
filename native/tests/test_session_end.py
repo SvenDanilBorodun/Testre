@@ -1,0 +1,158 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""How a station ends: a logoff, a host that is gone, a station that is killed (spec C, C4-08a acceptance 2, 9, 10;
+Appendix 4 B1.3, B1.4). The whole station is a process of its own here, with stand-in children."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+from station_rig import StationProcess, is_alive, order_of  # noqa: E402
+from edubotics_proc import identity, net  # noqa: E402
+from edubotics_station import supervisor  # noqa: E402
+
+pytestmark = pytest.mark.stack
+
+
+def test_a_logoff_gives_the_recorder_four_seconds_and_leaves_the_arm_alone(tmp_path, record_property):
+    """Acceptance 10: ``session_end {budget_s: 4}``, nothing to the arm link, gone within 6 s. The tier of today knows no
+    ``session_end``, so ``shutdown`` follows it at once: that is what makes it finalize."""
+    with StationProcess(tmp_path, robot={"finalizes_s": 1.0}) as station:
+        station.start_the_environment()
+        asked = time.monotonic()
+        station.channel.send("shutdown", reason="session_end")
+        assert station.ended() == 0
+        record_property("gone_s", round(time.monotonic() - asked, 3))
+        assert time.monotonic() - asked < 6.0
+        assert station.stage.journal("robot", "finalized"), "what fits is finalized"
+        assert [entry["message"] for entry in station.stage.journal("arm-link", "asked")] == ["look", "hello"]
+
+
+def test_a_recorder_that_takes_longer_does_not_hold_the_logoff(tmp_path, record_property):
+    with StationProcess(tmp_path, robot={"finalizes_s": 60}) as station:
+        station.start_the_environment()
+        asked = time.monotonic()
+        station.channel.send("shutdown", reason="session_end")
+        assert station.ended() == 0
+        record_property("gone_s", round(time.monotonic() - asked, 3))
+        assert supervisor.SESSION_END_BUDGET_S <= time.monotonic() - asked < 6.0
+        assert not station.stage.journal("robot", "finalized")
+
+
+def test_the_tier_is_told_how_little_time_there_is_and_that_it_ends(tmp_path):
+    """What the tier hears, read from the wire: in a rig, whose stand-in goes on listening after ``session_end``."""
+    from station_rig import Rig
+
+    with Rig(tmp_path) as rig:
+        rig.up()
+        rig.supervisor.leave(session_end=True)
+        rig.supervisor.done.result(10)
+        assert [entry["event"] for entry in rig.stage.wait_for("robot", "told", 2)] == [
+            {"event": "session_end", "budget_s": supervisor.SESSION_END_BUDGET_S}, {"event": "shutdown"}]
+
+
+def test_a_logoff_in_the_middle_of_a_stop(tmp_path):
+    """The window was closed, the recorder still writes, and then the student logs off."""
+    with StationProcess(tmp_path, robot={"finalizes_s": 60}) as station:
+        station.start_the_environment()
+        station.channel.send("shutdown", reason="window_closed")
+        station.stage.wait_for("robot", "told")
+        time.sleep(0.5)
+        asked = time.monotonic()
+        station.channel.send("shutdown", reason="session_end")
+        assert station.ended() == 0 and time.monotonic() - asked < 6.0
+
+
+def test_a_host_that_is_gone_is_an_orderly_end_in_its_order(tmp_path, record_property):
+    """Acceptance 9: a recording is finalized although nobody asked for it; and afterwards nothing is left of the app:
+    no process, no port, no lock."""
+    with StationProcess(tmp_path, robot={"finalizes_s": 3.0}) as station:
+        station.start_the_environment()
+        lock = station.root / "run" / "station.lock"
+        assert json.loads(lock.read_text())["pid"] == station.process.pid
+        gone = time.monotonic()
+        station.channel.close()
+        assert station.ended() == 0
+        record_property("gone_s", round(time.monotonic() - gone, 3))
+        assert 3.0 <= time.monotonic() - gone < supervisor.STATION_PARENT_GONE_BUDGET_S
+        ends = [("robot", "told"), ("robot", "finalized"), ("capture", "bridge_stop"), ("capture", "shutdown")]
+        assert order_of(station.stage.journal(), *ends) == ends
+        assert not [pid for pid in station.pids() if is_alive(pid)] and not lock.exists()
+        net.listen_exclusive(port=station.port).close()
+
+
+def test_a_tier_that_never_ends_costs_its_budget_and_no_more(tmp_path, record_property):
+    values = {"ROBOT_TIER_STOP_BUDGET_S": 2.0}
+    with StationProcess(tmp_path, values, robot={"ignores_shutdown": True}, capture={"ignores_shutdown": True}) as station:
+        station.start_the_environment()
+        gone = time.monotonic()
+        station.channel.close()
+        assert station.ended() == 0
+        record_property("gone_s", round(time.monotonic() - gone, 3))
+        assert not [pid for pid in station.pids() if is_alive(pid)]
+
+
+def test_a_station_that_cannot_end_ends_itself(tmp_path):
+    """Its supervisor hangs in a call Windows never answers: the host that comes next finds the port free all the same."""
+    values = {"STATION_PARENT_GONE_BUDGET_S": 1.0, "ROBOT_TIER_STOP_BUDGET_S": 60.0}
+    with StationProcess(tmp_path, values, robot={"ignores_shutdown": True}) as station:
+        station.start_the_environment()
+        station.channel.close()
+        assert station.ended() == 6
+        assert [line for line in station.output if "not gone 1 s after its stop" in line]
+        net.listen_exclusive(port=station.port).close()
+
+
+def test_a_killed_station_leaves_nothing_running(tmp_path, record_property):
+    """Acceptance 9, „Task beenden“: on Windows its job ends every child within 2 s. Elsewhere, where the app is only
+    developed, each child sees the end of its channel and ends by itself: here too nothing drives the arm any longer."""
+    with StationProcess(tmp_path) as station:
+        station.start_the_environment()
+        killed = time.monotonic()
+        station.process.kill()
+        station.process.wait(30)
+        while alive := [pid for pid in station.pids() if is_alive(pid)]:
+            assert time.monotonic() - killed < 2.0, f"{alive} live on"
+            time.sleep(0.01)
+        record_property("gone_s", round(time.monotonic() - killed, 3))
+        assert (station.root / "run" / "station.lock").exists(), "the next host reads whose it was"
+
+
+def test_the_mark_is_there_before_the_port_and_names_this_process(tmp_path, monkeypatch):
+    """Acceptance 2: a host that finds a taken port has to find out whose it is."""
+    from edubotics_station import __main__ as station
+
+    source = Path(station.__file__).read_text("utf-8")
+    assert source.index("mark.write()") < source.index("asyncio.run(_run(")
+    mark = identity.OwnMark(tmp_path / "run" / "station.lock")
+    mark.write()
+    said = json.loads((tmp_path / "run" / "station.lock").read_text())
+    assert said == identity.of(os.getpid()) and said["pid"] == os.getpid() and set(said) == {"pid", "created", "image"}
+    assert os.path.samefile(said["image"], sys.executable) or sys.platform == "win32"
+    (tmp_path / "run" / "station.lock").write_text('{"pid": 1}')
+    mark.remove()
+    assert (tmp_path / "run" / "station.lock").exists(), "somebody else's since"
+    mark.write()
+    mark.remove()
+    assert os.listdir(tmp_path / "run") == []
+
+
+def test_a_station_never_ends_another_process():
+    """Acceptance 2: the only processes it ends are the ones it started, through their own handles."""
+    import ast
+
+    package = Path(supervisor.__file__).parent
+    killers = {"kill", "terminate", "TerminateProcess", "killpg", "taskkill", "NtTerminateProcess"}
+    found = [(path.name, ast.unparse(node)) for path in sorted(package.glob("*.py"))
+             for node in ast.walk(ast.parse(path.read_text("utf-8")))
+             if isinstance(node, ast.Attribute) and node.attr in killers]
+    assert sorted(set(found)) == [("supervisor.py", "child.kill"), ("supervisor.py", "self.process.kill")]

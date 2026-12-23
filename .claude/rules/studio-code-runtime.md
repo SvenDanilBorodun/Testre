@@ -46,6 +46,10 @@ paths:
   - "robotis_ai_setup/tests/test_code_runner_sandbox.py"
   - "robotis_ai_setup/tests/test_robot_api_examples_java.py"
   - "robotis_ai_setup/tests/test_rosbridge_origin_gate.py"
+# Named in this rule but governed by another one: no load from these.
+mentions:
+  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/code/codeMessagesDe.js"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/workflow_manager.py"
 ---
 
 # studio-code-runtime

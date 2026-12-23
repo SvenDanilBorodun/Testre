@@ -247,7 +247,7 @@ def _named_files(body, indexes):
                 cands = {f for f in stem.get(m.group(1), set()) if _mentions_symbol(f, m.group(2))}
         if 1 <= len(cands) <= 2:
             found |= cands
-        for name in re.findall(r'(?<![\w.])([A-Za-z_]\w*)', re.sub(r'^[\w./\-]+\.[A-Za-z0-9]+(::)?', '', raw)):
+        for name in re.findall(r'(?<![\w.])([A-Za-z_]\w*)', re.sub(r'^[\w./\-]+\.[A-Za-z0-9]+(?!\w)(::)?', '', raw)):
             d = defs.get(name, ())
             if 1 <= len(d) <= 2:
                 found |= set(d)
@@ -348,6 +348,13 @@ class TheMemorySet(unittest.TestCase):
                 named = _named_files(token, self.indexes)
                 self.assertFalse({f for f in named if f.rsplit('/', 1)[-1].startswith(('build.', 'robot.'))},
                                  named)
+
+    def test_a_symbol_with_an_underscore_is_read_whole(self):
+        """`dataset_sync.SYNC_STATE` was cut at its underscore, and the rest named a file that has a `_STATE`."""
+        suffix, stem, defs = self.indexes
+        rest = {**defs, '_STATE': {'another/file.py'}}
+        self.assertNotIn('another/file.py', _named_files('`dataset_sync.SYNC_STATE`', (suffix, stem, rest)))
+        self.assertIn('another/file.py', _named_files('`_STATE`', (suffix, stem, rest)))
 
     def test_a_rule_reaches_every_repository_file_it_names(self):
         for name, (_, keys, body) in self.rules.items():

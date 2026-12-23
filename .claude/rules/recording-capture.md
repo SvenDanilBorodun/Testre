@@ -23,6 +23,7 @@ paths:
 mentions:
   - "physical_ai_tools/physical_ai_server/test/test_record_command_dispatch.py"
   - "native/engine/compat_ros/rclpy/callback_groups.py"
+  - "robotis_ai_setup/tests/test_native_armlink_stamps.py"
 ---
 
 # recording-capture

@@ -177,11 +177,11 @@ def test_a_kit_file_without_end_is_not_read_into_memory(machine, monkeypatch):
 def test_a_slot_somebody_forged_costs_nobody_the_kit(machine):
     """A number no other one can follow, and a kit larger than its slot."""
     path, kit = machine / "kit.json", of(MAX, machine)
-    for number, more in ((10 ** 4300 - 1, {}), (1 << 62, {}), (5, {"wrist_camera": "x" * 16_000}), (5, {"later": "x" * 16_000})):
+    for number, more in ((10 ** 4300 - 1, {}), (1 << 62, {}), (5, {"wrist_camera": "x" * 16_000}), (5, {"later": "x" * 16_200})):
         text = f"{number} {json.dumps({'camera_roles': [], **more})}".encode()
         path.write_bytes((hashlib.sha256(text).hexdigest().encode() + b" " + text)[:kit_state.SLOT].ljust(2 * kit_state.SLOT))
         kit.change(scene_camera_profile="tower_v1")
-        assert kit.read()[1:3] == ("tower_v1", False)
+        assert kit.read()[1:3] == ("tower_v1", False), "a later version's key goes when there is no room for it"
 
 
 def test_a_later_version_s_key_stays(machine):

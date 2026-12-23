@@ -143,12 +143,17 @@ def test_the_environment_of_the_capture_process_costs_no_file(place, monkeypatch
 
 
 def test_a_start_whose_files_cannot_be_read_is_refused(place, monkeypatch):
-    def held(path):
-        raise settings.Unreadable(path)
-    monkeypatch.setattr(settings, "read", held)
-    with pytest.raises(supervisor.Refused) as refusal:
-        place.prepare(1)
-    assert str(refusal.value) == texts_de.FILE_FAILED_DE
+    """The settings held by a scanner; the kit's file held, and shut to everybody: each with its own sentence."""
+    shut = texts_de.KIT_FILE_BLOCKED_DE.format(path="kit.json")
+    for owner, name, error, said in ((settings, "read", settings.Unreadable("x"), texts_de.FILE_FAILED_DE),
+                                     (place.kit, "read", settings.Unreadable("x"), texts_de.FILE_FAILED_DE),
+                                     (place.kit, "read", kit_state.Untrusted(shut), shut)):
+        def refused(*given, error=error):
+            raise error
+        with monkeypatch.context() as broken, pytest.raises(supervisor.Refused) as refusal:
+            broken.setattr(owner, name, refused)
+            place.prepare(1)
+        assert str(refusal.value) == said
 
 
 # What an IT, an Anaconda that is gone or a classmate's script leaves in a PC's environment, and where it would send a

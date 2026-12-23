@@ -148,30 +148,57 @@ def test_the_sentences_a_limit_ends_in_are_todays(tier):
     assert tier.sentence("killed") == "Programm wurde gestoppt."
 
 
-@pytest.mark.skipif(not WINDOWS, reason="needs a second process in the container and the runs' real pipes")
-def test_a_program_that_outlived_its_run_gets_nothing_from_the_next(tier, rig):
+# What is left of an ended run: it opens the pipe it is given, greets with the token it had, and asks for something.
+LEFT_OVER = """import json, os, struct, sys
+def frame(number, method, *arguments):
+    body = json.dumps({'id': number, 'm': method, 'a': arguments}).encode()
+    return struct.pack('>I', len(body)) + body
+address = os.environ['CODE_RPC_SOCKET']
+if sys.platform == 'win32':
+    pipe = open(address, 'r+b', buffering=0)
+    write, read = pipe.write, pipe.read
+else:
+    import socket
+    pipe = socket.socket(socket.AF_UNIX)
+    pipe.connect(address)
+    write, read = pipe.sendall, pipe.recv
+print('opened')
+try:
+    write(frame(1, '__hello', sys.argv[1]))
+    answer = read(4)
+    if answer:
+        print('greeted', read(struct.unpack('>I', answer)[0]).decode())
+        write(frame(2, 'log', 'von gestern'))
+        print('served', read(4) != b'')
+    else:
+        print('closed')
+except OSError:
+    print('closed')
+"""
+
+
+@pytest.mark.parametrize("whose", ["the ended run's", "its own"])
+def test_a_program_that_outlived_its_run_gets_nothing_from_the_next(tier, rig, whose):
     """Every run of an account has the same descriptor, and a pipe's name can be listed: the token is the gate. What is
-    left of an ended run opens the next run's pipe, greets with its own token, and is let go before any call is served."""
-    old, new = tier.server.open_run(tier.context([])), tier.server.open_run(tier.context([]))
+    left of an ended run is let go before any call is served; with the run's own token, the control, the same program is."""
+    log: list = []
+    old, new = tier.server.open_run(tier.context([])), tier.server.open_run(tier.context(log))
     tier.server.close_run(old)
     job = win_spawn.Job(win_limits.limits("python", os.cpu_count()))
-    probe = ("import json, struct, sys\n"
-             "body = json.dumps({'id': 1, 'm': '__hello', 'a': [sys.argv[2]]}).encode()\n"
-             "with open(sys.argv[1], 'r+b', buffering=0) as pipe:\n"
-             "    pipe.write(struct.pack('>I', len(body)) + body)\n"
-             "    print('opened')\n"
-             "    try:\n        print(repr(pipe.read(4)))\n"
-             "    except OSError as error:\n        print('closed', error.errno)\n")
     folder = os.path.join(rig.container.folder, "Temp")
-    names = {"SYSTEMROOT": os.environ["SYSTEMROOT"], "TEMP": folder, "TMP": folder, "LOCALAPPDATA": os.environ["LOCALAPPDATA"]}
+    Path(folder, "rest.py").write_text(LEFT_OVER, encoding="utf-8")
+    names = {"SYSTEMROOT": os.environ["SYSTEMROOT"], "TEMP": folder, "TMP": folder, "CODE_RPC_SOCKET": new.rpc_address,
+             "LOCALAPPDATA": os.environ.get("LOCALAPPDATA", folder)}
     try:
-        program = win_spawn.spawn([product.Runtime(str(rig.runtime)).python, "-I", "-X", "utf8", "-c", probe, new.rpc_address,
-                                   old.token], container=rig.container, job=job, cwd=folder, env=names, stderr_to_stdout=True)
-        said = program.communicate(60.0)[0].decode().split()
+        program = win_spawn.spawn(
+            [product.Runtime(str(rig.runtime)).python, "-I", "-X", "utf8", "-u", os.path.join(folder, "rest.py"),
+             (old if whose == "the ended run's" else new).token], container=rig.container, job=job, cwd=folder, env=names)
+        out, err = program.communicate(60.0)
     finally:
         job.close()
         tier.server.close_run(new)
-    assert said[0] == "opened" and new.frames_decoded == 0, said
-    assert said[1:] == ["b''"] or said[1] == "closed", said
-
-
+    said = out.decode().splitlines()
+    if whose == "its own":
+        assert said[0] == "opened" and said[-1] == "served True" and any("von gestern" in line for line in log), (said, err)
+    else:
+        assert said == ["opened", "closed"] and new.frames_decoded == 0 and log == [], (said, err)

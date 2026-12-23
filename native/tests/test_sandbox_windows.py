@@ -131,29 +131,73 @@ def test_a_file_deleted_while_it_is_open_does_not_fill_the_drive(rig, record_pro
 
 # ── the processors, and the robot's clock ──────────────────────────────────
 
-BUSY = ("import multiprocessing.connection, os, subprocess, sys, time\n"
-        "code = ('import sys, time\\nend = time.time() + float(sys.argv[1])\\n'\n"
-        "        'while time.time() < end: pass\\nprint(time.process_time())')\n"
+BUSY = ("import os, subprocess, sys\n"
+        "code = ('import ctypes, sys, time\\n'\n"
+        "        'k = ctypes.WinDLL(\"kernel32\")\\nk.GetCurrentThread.restype = ctypes.c_void_p\\n'\n"
+        "        'k.SetThreadPriority(ctypes.c_void_p(k.GetCurrentThread()), {place})\\n'\n"
+        "        'end = time.time() + {seconds}\\nwhile time.time() < end: pass\\nprint(time.process_time())')\n"
         "print('da')\n"
-        "children = [subprocess.Popen([sys.executable, '-I', '-c', code, '{seconds}'], stdout=subprocess.PIPE, text=True)\n"
+        "children = [subprocess.Popen([sys.executable, '-I', '-c', code], stdout=subprocess.PIPE, text=True)\n"
         "            for _ in range(os.cpu_count())]\n"
         "print(sum(float(child.communicate()[0]) for child in children))\n")
+BUSY_JAVA = """import java.util.stream.IntStream;
+public class Main {
+  public static void main(String[] args) throws Exception {
+    System.out.println("da");
+    long end = System.nanoTime() + SECONDS * 1_000_000_000L;
+    Thread[] all = IntStream.range(0, 4 * Runtime.getRuntime().availableProcessors() + 4).mapToObj(n -> new Thread(() -> {
+      while (System.nanoTime() < end) { }
+    })).toArray(Thread[]::new);
+    for (Thread one : all) { one.setPriority(Thread.MAX_PRIORITY); one.start(); }
+    for (Thread one : all) { one.join(); }
+  }
+}
+"""
+
+
+def _clock_beside(program, seconds: float) -> str:
+    program.line("da")
+    time.sleep(1.0)                          # everything it starts is up
+    late = sandbox_rig.lateness_ms(seconds - 2.0)
+    _clock_beside.p99 = late[int(len(late) * 0.99)]
+    return f"p99 {_clock_beside.p99:.2f}, max {late[-1]:.2f}, {len(late)} beats"
 
 
 def test_a_program_that_uses_every_processor_gets_one_and_the_robots_clock_stays(rig, record_property):
     """As many busy processes as the PC has processors, in the student's job; beside it a clock of the engine's kind."""
-    seconds = 10.0
-    program = rig.start(BUSY.format(seconds=seconds))
-    program.line("da")
-    time.sleep(1.0)                          # the children are up
-    late = sandbox_rig.lateness_ms(seconds - 2.0)
-    program.wait()
-    used = float(program.said[-1]) / seconds
-    p99, worst = late[int(len(late) * 0.99)], late[-1]
+    program = rig.start(BUSY.format(seconds=10.0, place=0))
+    record_property("clock_late_ms", _clock_beside(program, 10.0))
+    used = float(program.wait().said[-1]) / 10.0
     record_property("processors_used", round(used, 2))
-    record_property("clock_late_ms", f"p99 {p99:.2f}, max {worst:.2f}, {len(late)} beats")
     assert used < 1.25 * win_limits.CPUS, "of all the processors there are"
-    assert p99 < sandbox_rig.CLOCK_BAR_MS
+    assert _clock_beside.p99 < sandbox_rig.CLOCK_BAR_MS
+
+
+def test_a_java_lesson_that_asks_for_the_highest_priority_does_not_get_it(rig, record_property):
+    """``Thread.setPriority`` does nothing in today's container. On Windows it would, up to a normal thread of the engine's
+    (``win_limits.JAVA_FLAGS``)."""
+    program = rig.start(BUSY_JAVA.replace("SECONDS", "10"), "java")
+    record_property("clock_late_ms", _clock_beside(program, 10.0))
+    assert program.wait().end == {"ev": "exited", "code": 0}, program.story()
+    assert _clock_beside.p99 < sandbox_rig.CLOCK_BAR_MS
+
+
+@pytest.mark.parametrize("engine", [0, 2, 15])
+def test_measure_the_robots_clock_beside_threads_that_raised_themselves(rig, record_property, engine):
+    """A job fixes the class of a process, not a thread's place in it: a program may take TIME_CRITICAL, 15, which stands above
+    a normal thread of the engine's. Measured against the engine's clock at normal, at HIGHEST and at TIME_CRITICAL: what the
+    engine's side would need (report.md); the program's share of the processors stays what it is."""
+    import ctypes
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetCurrentThread.restype = ctypes.c_void_p
+    me = ctypes.c_void_p(kernel32.GetCurrentThread())
+    program = rig.start(BUSY.format(seconds=10.0, place=15))
+    try:
+        assert kernel32.SetThreadPriority(me, engine)
+        record_property(f"clock_late_ms_engine_at_{engine}", _clock_beside(program, 10.0))
+    finally:
+        kernel32.SetThreadPriority(me, 0)
+    record_property("processors_used", round(float(program.wait().said[-1]) / 10.0, 2))
 
 
 # ── a user's name ──────────────────────────────────────────────────────────
@@ -208,11 +252,16 @@ def test_a_folder_the_container_was_not_let_into_runs_nothing_until_it_is(rig, m
         shutil.rmtree(copy, ignore_errors=True)
 
 
+def _access(path) -> str:
+    """What icacls says, whose letters are the console's."""
+    return subprocess.run(["icacls", str(path)], capture_output=True, text=True, errors="replace", check=True, timeout=60).stdout
+
+
 def test_the_folder_names_the_container_once_and_everything_in_it_inherits(rig):
     win_acl.grant_runtime(rig.container.sid, rig.runtime)
     names = (rig.container.sid.lower(), edubotics_sandbox.CONTAINER_NAME.lower())
     for path in (rig.runtime, rig.runtime / "python" / "Lib" / "os.py", rig.runtime / "jdk" / "bin" / "java.exe"):
-        said = subprocess.run(["icacls", str(path)], capture_output=True, text=True, check=True, timeout=60).stdout
+        said = _access(path)
         entries = [line for line in said.lower().splitlines() if any(name in line for name in names)]
         assert len(entries) == 1 and entries[0].rstrip().endswith("(rx)"), said
 
@@ -233,7 +282,7 @@ def test_the_runners_own_java_works_in_the_container(rig):
     assert program.returncode == 0 and "JAVA SMOKE OK" in said, said
 
 
-# ── measured, not judged (run 1) ───────────────────────────────────────────
+# ── measured, not judged ───────────────────────────────────────────
 
 def _seconds(program) -> dict:
     assert program.said, program.story()
@@ -266,6 +315,7 @@ def test_measure_what_a_class_archive_saves(rig, record_property):
         record_property("java_with_archive", json.dumps([_seconds(rig.run(STARTS["java"], "java")) for _ in range(3)]))
     finally:
         for path in archives:
+            path.chmod(0o600)                # the JVM writes it read-only, and Windows then deletes it for nobody
             path.unlink()
 
 
@@ -273,8 +323,7 @@ def test_measure_what_nobody_knows_yet(rig, tmp_path, record_property):
     """Facts for this package's next decisions, each named in windows.md."""
     folder = Path(rig.container.folder)
     for path in (folder.parent, folder, folder / "Temp"):
-        said = subprocess.run(["icacls", str(path)], capture_output=True, text=True, timeout=60).stdout
-        record_property(f"acl_{path.name}", said)
+        record_property(f"acl_{path.name}", _access(path))
     record_property("in_the_containers_folder", str([(entry.name, entry.is_dir()) for entry in os.scandir(folder)]))
     record_property("runtime_path", str(rig.runtime))
     for number in range(4000):               # near the most a program may have
@@ -283,21 +332,21 @@ def test_measure_what_nobody_knows_yet(rig, tmp_path, record_property):
     counted = run_folder.bytes_below(str(folder), win_limits.FOLDER_BYTES * 2)
     record_property("seconds_to_count_4000_files", f"{time.perf_counter() - began:.3f} ({counted} bytes)")
     began = time.perf_counter()
-    assert run_folder.empty(str(folder)) == []
-    record_property("seconds_to_remove_4000_files", f"{time.perf_counter() - began:.3f}")
+    assert run_folder.renew(str(folder), win_spawn.open_container)
+    moved = time.perf_counter()
+    left = run_folder.throw_away(str(folder))
+    record_property("seconds_to_put_4000_files_away", f"{moved - began:.3f}, and to delete them {time.perf_counter() - moved:.3f}")
+    assert left == []
     program = rig.run(
-        "import json, os, sys, winreg\n"
+        "import getpass, json, locale, os, sys, time\n"
         "def attempt(action):\n    try:\n        return repr(action())\n"
         "    except OSError as error:\n        return repr(error)\n"
-        "base = (r'Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion'\n"
-        "        r'\\AppContainer\\Storage\\edubotics.station.sandbox')\n"
         "print(json.dumps({'environment': dict(os.environ)}))\n"
-        "print(json.dumps({'registry_own': attempt(lambda: winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + r'\\versuch')),\n"
-        "    'registry_user': attempt(lambda: winreg.CreateKey(winreg.HKEY_CURRENT_USER, r'Software\\versuch')),\n"
-        "    'null_read': attempt(lambda: open('NUL', 'rb').read(1)),\n"
+        "print(json.dumps({'null_read': attempt(lambda: open('NUL', 'rb').read(1)),\n"
         "    'null_write': attempt(lambda: open('NUL', 'wb').write(b'x')),\n"
         "    'null_both': attempt(lambda: os.open('NUL', os.O_RDWR)), 'home': os.path.expanduser('~'),\n"
-        "    'cpus': [os.cpu_count(), os.process_cpu_count()],\n"
+        "    'cpus': [os.cpu_count(), os.process_cpu_count()], 'user': attempt(getpass.getuser), 'zone': time.tzname,\n"
+        "    'locale': locale.getlocale(), 'german': attempt(lambda: locale.setlocale(locale.LC_ALL, 'de_DE.UTF-8')),\n"
         "    'junction': attempt(lambda: __import__('_winapi').CreateJunction(\n"
         "        os.environ['SYSTEMROOT'], os.path.join(os.getcwd(), 'weg')))}))\n")
     record_property("inside", json.dumps(program.said))
@@ -312,3 +361,48 @@ def test_measure_what_nobody_knows_yet(rig, tmp_path, record_property):
                         "except OSError as error:\n    print('Server', repr(error))\nthread.join()\n")
     record_property("loopback_to_itself", str(listening.said or listening.report))
     record_property("threads_that_wait", str([thread.name for thread in threading.enumerate()]))
+
+
+JAVA_SURVEY = """import java.util.concurrent.Callable;
+public class Main {
+  static void ask(String what, Callable<Object> how) {
+    try { System.out.println(what + " = " + how.call()); } catch (Throwable e) { System.out.println(what + " ! " + e); }
+  }
+  public static void main(String[] args) {
+    for (String name : "user.home user.name user.dir java.io.tmpdir native.encoding sun.jnu.encoding file.encoding".split(" "))
+      ask(name, () -> System.getProperty(name));
+    ask("time zone", () -> java.time.ZoneId.systemDefault());
+    ask("File.createTempFile", () -> java.io.File.createTempFile("abc", null).exists());
+    ask("Files.createTempFile", () -> java.nio.file.Files.exists(java.nio.file.Files.createTempFile("abc", null)));
+    ask("toRealPath", () -> java.nio.file.Path.of(".").toRealPath());
+    ask("free space", () -> new java.io.File(".").getUsableSpace() > 0);
+    ask("text in a picture", () -> { new java.awt.image.BufferedImage(40, 20, 2).createGraphics().drawString("Hi", 2, 12); return 1; });
+    ask("fonts", () -> java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames().length);
+    ask("ImageIO", () -> javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(4, 4, 1), "png", new java.io.File("b.png")));
+    ask("message box", () -> { javax.swing.JOptionPane.showMessageDialog(null, "x"); return 1; });
+    ask("beep", () -> { java.awt.Toolkit.getDefaultToolkit().beep(); return 1; });
+    ask("sound", () -> javax.sound.sampled.AudioSystem.getClip());
+    ask("awt.Robot", () -> new java.awt.Robot());
+    ask("preferences", () -> { var p = java.util.prefs.Preferences.userRoot().node("x"); p.put("a", "b"); p.flush(); return 1; });
+    ask("DISCARD", () -> new ProcessBuilder(ProcessHandle.current().info().command().get(), "-version")
+        .redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor());
+    ask("a process", () -> new ProcessBuilder(ProcessHandle.current().info().command().get(), "-version")
+        .inheritIO().start().waitFor());
+    ask("modules", () -> ModuleLayer.boot().modules().size());
+  }
+}
+"""
+
+
+def test_measure_what_java_offers_here(rig, record_property):
+    """The questions today's container was asked on 2026-12-23 (report.md has its answers beside these)."""
+    program = rig.run(JAVA_SURVEY, "java")
+    record_property("java", json.dumps(program.said, ensure_ascii=False))
+    record_property("java_end", json.dumps([program.end, program.errors[-5:]], ensure_ascii=False))
+
+
+def test_measure_memory_that_is_nobodys(rig, record_property):
+    """Shared memory is Windows' to count, not the process's: 700 MB of it beside a job of 512."""
+    program = rig.run("import mmap, time\nheld = []\nfor number in range(7):\n    held.append(mmap.mmap(-1, 10 ** 8))\n"
+                      "    for at in range(0, 10 ** 8, 4096):\n        held[-1][at] = 1\n    print((number + 1) * 100)\ntime.sleep(2)\n")
+    record_property("shared_memory", json.dumps([program.said, program.end, program.report]))

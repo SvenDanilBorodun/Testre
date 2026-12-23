@@ -123,6 +123,8 @@ def granted_window_station() -> None:
     import eb_spike_sandbox
 
     winsta = eb_spike_sandbox.load("winsta")
+    # Every right on both, so that what is refused all the same (clipboard, hook, atoms) is refused by the job.
+    winsta.GRANT_RIGHTS = {"station": 0x2037F, "desktop": 0x201FF}
     facts = winsta.facts()
     if not facts["interactive"]:
         grant = winsta.Grant(facts)

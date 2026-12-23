@@ -7,7 +7,8 @@ side's sentence (``code_errors_de.py``); these say what it cannot know."""
 
 from __future__ import annotations
 
-PROCESSES_DE = "Das Programm hat zu viele weitere Programme gestartet (höchstens {count} gleichzeitig) und wurde beendet."
+PROCESSES_DE = ("Das Programm hat zu viele weitere Programme gestartet (höchstens {count} gleichzeitig, es selbst mitgezählt) "
+                "und wurde beendet.")
 FOLDER_DE = "Das Programm hat zu viele oder zu große Dateien geschrieben (höchstens {megabytes} MB) und wurde beendet."
 NOT_CLEAN_DE = ("Vom letzten Programm liegt noch etwas da, das gerade ein anderes Programm dieses PCs offen hält. Deshalb "
                 "startet jetzt keines. Bitte in einer Minute noch einmal versuchen.")

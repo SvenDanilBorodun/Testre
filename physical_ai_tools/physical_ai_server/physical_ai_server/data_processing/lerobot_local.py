@@ -18,8 +18,9 @@ from here (``test_lerobot_never_asks_the_hub.py``).
 import errno
 import sys
 
-from lerobot.datasets import dataset_metadata, dataset_reader, lerobot_dataset
+from lerobot.datasets import dataset_metadata, lerobot_dataset
 from lerobot.datasets.dataset_metadata import LeRobotDatasetMetadata  # noqa: F401 — for those who open a dataset
+from lerobot.datasets.dataset_reader import DatasetReader
 from lerobot.datasets.lerobot_dataset import LeRobotDataset  # noqa: F401
 
 
@@ -32,7 +33,7 @@ for _module in (dataset_metadata, lerobot_dataset):
         getattr(_module, _name)                 # another LeRobot may ask by another name: then this must not pass
         setattr(_module, _name, _stays_here)
 
-_try_load = dataset_reader.DatasetReader.try_load
+_try_load = DatasetReader.try_load
 
 
 def _load_or_say_why(reader):
@@ -43,4 +44,4 @@ def _load_or_say_why(reader):
     raise FileNotFoundError(errno.ENOENT, 'an episode has no rows or no video', str(reader.root))
 
 
-dataset_reader.DatasetReader.try_load = _load_or_say_why
+DatasetReader.try_load = _load_or_say_why

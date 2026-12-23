@@ -228,7 +228,7 @@ def test_the_dataset_is_not_blamed_for_what_the_pc_cannot_do(tmp_path, monkeypat
         if cache == 'full':
             pc.setattr(datasets.builder, 'has_sufficient_disk_space', lambda *_, **__: False)
         else:
-            pc.setattr(datasets.config, 'HF_DATASETS_CACHE', tmp_path.joinpath(*['long' * 50] * 6))
+            pc.setattr(datasets.config, 'HF_DATASETS_CACHE', tmp_path.joinpath(*['long' * 50] * 25))    # Linux takes 4096
         with pytest.raises(v3_surgery.NotChecked):
             v3_surgery.integrity(root)
     v3_surgery.integrity(root)

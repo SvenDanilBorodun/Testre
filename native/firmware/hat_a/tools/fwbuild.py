@@ -196,13 +196,14 @@ def parse_vector_run(text: str) -> dict:
     }
 
 
-def compare_vector_runs(board: dict, host: dict, files: dict) -> list:
+def compare_vector_runs(board: dict, host: dict, files: dict, families: list = ()) -> list:
     """Problems of a QEMU run against the host runner and the vector files ({family: file json}).
 
     Every family must report 0 mismatches on the board; a family with a file must equal the file's
     hash (the driver's outputs) and count; every family must equal the host runner's hash; the unit
-    checks must report 0 failures; every family must return 0."""
-    problems = []
+    checks (guard_vectors.c's) must report 0 failures; every family must return 0, and each of
+    ``families`` must have run."""
+    problems = [f"{name}: not run on the board" for name in families if name not in board["rcs"]]
     if not board["families"]:
         problems.append("the board printed no family")
     for name, doc in files.items():
@@ -226,7 +227,7 @@ def compare_vector_runs(board: dict, host: dict, files: dict) -> list:
             problems.append(f"{name}: the host runner did not run it")
         elif theirs[2] != digest or theirs[0] != cases:
             problems.append(f"{name}: board hash {digest} ({cases}) != host {theirs[2]} ({theirs[0]})")
-    if not board["units"] or any(board["units"]):
+    if (not board["units"] and "unit" in families) or any(board["units"]):
         problems.append(f"unit checks on the board: {board['units']}")
     for name, rc in board["rcs"].items():
         if rc != 0:
@@ -364,67 +365,99 @@ def copy_outputs(art):
         fh.write("\n".join(lines) + "\n")
 
 
-def qemu_vectors():
-    root = "/work_qemu"
+def runner_families(source: str) -> list:
+    """The families a vector runner's dispatch function knows, in its order (``strcmp(family, …)``)."""
+    seen = []
+    for name in re.findall(r'strcmp\(family, "(\w+)"\) == 0\) return', source):
+        if name not in seen:
+            seen.append(name)
+    return seen
+
+
+# A family's vector file is <family>.json; these read another one, or none.
+FILE_OF = {"sync_read_live": "fbus.json", "sm_decode": None, "unit": None, "info": None}
+# What one build of the kernel's runner has and the other has not (kernel_vectors.c, KV_TRACKER).
+ONLY_WITH_TRACKER = {"tracker": 1, "generator": 0}
+
+
+def qemu_families(native: str, tracker: int) -> list:
+    """[(1 = kernel_vectors.c, family, path of its vector file or None)] of the ESP32 run built with
+    BP_TRACKER = ``tracker``: everything the two host runners can run. A family without its file is an error."""
+    out = []
+    for kernel, runner in enumerate(("guard_vectors.c", "kernel_vectors.c")):
+        with open(os.path.join(native, "firmware", "host", runner), encoding="utf-8") as fh:
+            names = runner_families(fh.read())
+        for name in names:
+            if ONLY_WITH_TRACKER.get(name, tracker) != tracker or (tracker and not kernel):
+                continue  # the guards do not know the tracker: once is enough
+            file = FILE_OF.get(name, f"{name}.json")
+            if file is None:
+                out.append((kernel, name, None))
+                continue
+            found = [path for folder in ("guards", "executor")
+                     for path in [os.path.join(native, "protocol", "vectors", folder, file)] if os.path.exists(path)]
+            if len(found) != 1:
+                raise ValueError(f"family {name}: {len(found)} files named {file}")
+            out.append((kernel, name, found[0]))
+    return out
+
+
+def qemu_vectors(tracker: int):
+    """One run of the vector runners on the ESP32 under QEMU: (problems, the board's parsed run)."""
+    root = f"/work_qemu_{tracker}"
     if os.path.exists(root):
         shutil.rmtree(root)
     proj = os.path.join(root, "proj")
     shutil.copytree(os.path.join(SRC, "firmware", "hat_a", "qemu_vectors"), proj)
     main = os.path.join(proj, "main")
-    os.makedirs(os.path.join(main, "generated"))
-    for name in ("fbus.c", "fbus.h", "guards.c", "guards.h"):
-        shutil.copyfile(os.path.join(SRC, "firmware", "core", name), os.path.join(main, name))
-    for name in ("bp_arm_spec.h", "bp_codes.h"):
-        shutil.copyfile(os.path.join(SRC, "firmware", "core", "generated", name), os.path.join(main, "generated", name))
-    shutil.copyfile(os.path.join(SRC, "firmware", "host", "guard_vectors.c"), os.path.join(main, "guard_vectors.c"))
-    files = {}
-    chunks = ["/* the vector files, embedded by tools/fwbuild.py */\n#include <stddef.h>\n"]
-    table = []
-    for path in sorted(glob.glob(os.path.join(SRC, "protocol", "vectors", "guards", "*.json"))):
-        family = os.path.splitext(os.path.basename(path))[0]
-        with open(path, "rb") as fh:
-            data = fh.read()
-        files[family] = json.loads(data)
-        ident = re.sub(r"\W", "_", family)
-        body = ",".join(str(b) for b in data + b"\0")
-        chunks.append(f"static const char qv_{ident}[] = {{{body}}};\n")
-        table.append(f'    {{"{family}", qv_{ident}}},\n')
-    chunks.append("typedef struct { const char *family; const char *text; } qv_file_t;\n")
-    chunks.append("const qv_file_t qv_files[] = {\n" + "".join(table) + "};\n")
-    chunks.append("const size_t qv_files_count = sizeof qv_files / sizeof qv_files[0];\n")
+    core = os.path.join(SRC, "firmware", "core")
+    host_dir = os.path.join(SRC, "firmware", "host")
+    shutil.copytree(core, os.path.join(main, "core"), ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("guard_vectors.c", "kernel_vectors.c"):
+        shutil.copyfile(os.path.join(host_dir, name), os.path.join(main, name))
+    families = qemu_families(SRC, tracker)
+    files, idents, table = {}, {}, []
+    chunks = ["/* the families and their vector files, embedded by tools/fwbuild.py */\n#include <stddef.h>\n"]
+    for kernel, family, path in families:
+        if path is not None and path not in idents:
+            with open(path, "rb") as fh:
+                data = fh.read()
+            idents[path] = f"qv_{len(idents)}"
+            chunks.append(f"static const char {idents[path]}[] = {{{','.join(str(b) for b in data + bytes(1))}}};\n")
+        if path is not None and family not in FILE_OF:
+            with open(path, "rb") as fh:
+                files[family] = json.load(fh)
+        table.append(f'    {{{kernel}, "{family}", {idents[path] if path else "NULL"}}},\n')
+    chunks.append("typedef struct { int kernel; const char *family; const char *text; } qv_family_t;\n")
+    chunks.append("const qv_family_t qv_families[] = {\n" + "".join(table) + "};\n")
+    chunks.append("const size_t qv_families_count = sizeof qv_families / sizeof qv_families[0];\n")
     with open(os.path.join(main, "qv_files.c"), "w", encoding="ascii") as fh:
         fh.write("".join(chunks))
     build = os.path.join(root, "build")
-    run(["idf.py", "-C", proj, "-B", build, "build"], "qemu_build.log")
+    run(["idf.py", "-C", proj, "-B", build, f"-DBP_TRACKER={tracker}", "build"], f"qemu_build_{tracker}.log")
     run(["esptool", "--chip", "esp32", "merge-bin", "-o", os.path.join(root, "flash.bin"), "--fill-flash-size", "4MB",
-         "@flash_args"], "qemu_merge.log", cwd=build)
-    qemu = qemu_path()
-    qlog = os.path.join(OUT, "logs", "qemu.log")
+         "@flash_args"], f"qemu_merge_{tracker}.log", cwd=build)
+    qlog = os.path.join(OUT, "logs", f"qemu_{tracker}.log")
     with open(qlog, "w", encoding="utf-8") as fh:
-        subprocess.run(["timeout", "900", qemu, "-nographic", "-no-reboot", "-machine", "esp32", "-drive",
+        subprocess.run(["timeout", "900", qemu_path(), "-nographic", "-no-reboot", "-machine", "esp32", "-drive",
                         f"file={os.path.join(root, 'flash.bin')},if=mtd,format=raw"],
                        stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     with open(qlog, encoding="utf-8", errors="replace") as fh:
-        board_text = fh.read().replace("\r", "")
-    # The host runner, the same source with the image's gcc: the reference for families without a file.
-    gv = os.path.join(root, "guard_vectors_host")
-    core = os.path.join(SRC, "firmware", "core")
-    run(["gcc", "-std=c11", "-O1", "-DBP_HOST_BUILD", "-I", core, os.path.join(core, "fbus.c"),
-         os.path.join(core, "guards.c"), os.path.join(SRC, "firmware", "host", "guard_vectors.c"), "-o", gv],
-        "host_runner_build.log")
+        board = parse_vector_run(fh.read().replace("\r", ""))
+    # The host runners, the same sources with the image's gcc: every family's hash is held to theirs.
     host_text = []
-    board = parse_vector_run(board_text)
-    for family in board["families"]:
-        base = family[:-len("_servo")] if family.endswith("_servo") and family[:-len("_servo")] in files else family
-        if base != family:
-            continue  # reported by its parent family's run
-        args = [gv, family] + ([os.path.join(SRC, "protocol", "vectors", "guards", f"{family}.json")]
-                               if family in files else [])
-        proc = subprocess.run(args, capture_output=True, text=True)
+    units = [os.path.join(core, name) for name in ("fbus.c", "guards.c", "busio.c", "executor.c", "generator.c",
+                                                   "tracker.c", "watchdog.c", "generated/bp_msgs.c")]
+    runners = []
+    for name in ("guard_vectors", "kernel_vectors"):
+        runners.append(os.path.join(root, name))
+        run(["gcc", "-std=c11", "-O1", "-DBP_HOST_BUILD", f"-DBP_TRACKER={tracker}", "-I", core, *units,
+             os.path.join(host_dir, f"{name}.c"), "-o", runners[-1]], f"host_{name}_{tracker}.log")
+    for kernel, family, path in families:
+        proc = subprocess.run([runners[kernel], family, *([path] if path else [])], capture_output=True, text=True)
         host_text.append(proc.stdout)
     host = parse_vector_run("".join(host_text))
-    problems = compare_vector_runs(board, host, files)
-    return problems, board
+    return compare_vector_runs(board, host, files, [family for _k, family, _p in families]), board
 
 
 def main(argv=None):
@@ -514,14 +547,20 @@ def main(argv=None):
             failures.append(f"key locations {where}")
 
     if args.qemu_vectors:
-        log("guard vectors under QEMU")
-        problems, board = qemu_vectors()
+        log("every integer family under QEMU, without and with the tracker")
+        problems, families, info = [], {}, []
+        for tracker in (0, 1):
+            found, board = qemu_vectors(tracker)
+            problems += [f"BP_TRACKER={tracker}: {p}" for p in found]
+            info.append(board["info"])
+            suffix = " (BP_TRACKER)" if tracker else ""
+            families.update({name + suffix: h for name, (_, _, h) in board["families"].items()})
+            for name, (cases, mismatches, digest) in sorted(board["families"].items()):
+                print(f"qemu family={name}{suffix} cases={cases} mismatches={mismatches} hash={digest}", flush=True)
         manifest["qemu_vectors"] = "fail" if problems else "pass"
-        manifest["qemu_families"] = {name: h for name, (_, _, h) in sorted(board["families"].items())}
-        manifest["qemu_info"] = board["info"]
-        for name, (cases, mismatches, digest) in sorted(board["families"].items()):
-            print(f"qemu family={name} cases={cases} mismatches={mismatches} hash={digest}", flush=True)
-        print(f"qemu info: {board['info']}", flush=True)
+        manifest["qemu_families"] = dict(sorted(families.items()))
+        manifest["qemu_info"] = info[0]
+        print(f"qemu info: {info[0]}", flush=True)
         failures += problems
         for p in problems:
             log(f"QEMU: {p}")

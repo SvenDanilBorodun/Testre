@@ -232,8 +232,8 @@ def own_stdin():
     standard handle are empty from now on. Call it before anything is read.
 
     For a process that waits for its parent's next line on one thread and works on the others. While a read waits on a
-    pipe, Windows holds back every other question about that pipe, and libraries ask what stdin is while they load:
-    the Daten sidecar stood still in its imports for good (GitHub's Windows leg, 2026-12-23). A child started without a
+    pipe, Windows holds back every other question about that pipe, and numpy's C library asks what stdin is while it
+    loads: the Daten sidecar stood still there for good (GitHub's Windows leg, 2026-12-23). A child started without a
     stdin of its own would inherit the same. ``sys.stdin`` without a descriptor (none, a test's) is answered as it is."""
     try:
         number = sys.stdin.fileno()

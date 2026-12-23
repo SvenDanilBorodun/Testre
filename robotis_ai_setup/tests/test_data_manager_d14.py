@@ -775,6 +775,7 @@ class TheHfWorker(BoundedTestCase):
         # the parent side: the status gets repo_type + info_json, even when the
         # extras item arrives after the result tuple
         worker = self.W.HfApiWorker.__new__(self.W.HfApiWorker)
+        worker._looking = threading.Lock()
         worker.logger = self.W.logging.getLogger('d14')
         worker.logger.disabled = True
         worker.is_processing = True

@@ -20,6 +20,7 @@ import importlib.util
 import pathlib
 import queue
 import sys
+import threading
 import types
 import unittest
 
@@ -88,6 +89,7 @@ MODULE = _load_worker_module()
 
 def _worker_with_result(task_result, mode='upload'):
     worker = MODULE.HfApiWorker.__new__(MODULE.HfApiWorker)
+    worker._looking = threading.Lock()
     worker.logger = MODULE.logging.getLogger('HfApiWorkerUnderTest')
     worker.logger.disabled = True
     worker.is_processing = True

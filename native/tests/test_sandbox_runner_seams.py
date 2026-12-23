@@ -143,7 +143,18 @@ def test_a_killed_program_reads_as_before():
 ])
 def test_a_compile_error_names_the_file_as_the_project_does(text, file):
     report = _load("supervisor_under_test", "supervisor.py").parse_javac_output(text)
-    assert (report["file"], report["line"], report["text"].strip()) == (file, 7, "';' expected")
+    assert report == {"file": file, "line": 7, "text": "';' expected"}
+
+
+@pytest.mark.depsfree
+def test_a_compile_error_has_no_rest_of_windows_line_ends():
+    """The report of a JDK for Windows (run 51416650373): every line ends in CR LF, and the student read both."""
+    supervisor = _load("supervisor_under_test", "supervisor.py")
+    report = ("Main.java:3: error: cannot find symbol\n    fehlt();\n    ^\n  symbol:   method fehlt()\n"
+              "  location: class Main\n1 error\n")
+    for text in (report, report.replace("\n", "\r\n")):
+        assert supervisor.parse_javac_output(text) == {
+            "file": "Main.java", "line": 3, "text": "cannot find symbol — symbol: method fehlt()"}
 
 
 WINDOWS_ROOT = "C:\\Users\\Jörg Müller\\AppData\\Local\\Packages\\x\\AC\\1f2e"

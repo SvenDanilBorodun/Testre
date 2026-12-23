@@ -97,7 +97,7 @@ def parse_javac_output(text: str) -> dict:
     if not match:
         first = next((line for line in text.splitlines() if line.strip()), '')
         return {'file': '', 'line': 0, 'text': first[:L.STDOUT_MAX_LINE_BYTES]}
-    reported = match.group('text')
+    reported = match.group('text').rstrip('\r')    # a JDK for Windows ends a line with both
     following = _JAVAC_ERROR_RE.search(text, match.end())
     end = following.start() if following else len(text)
     symbol = _JAVAC_SYMBOL_RE.search(text, match.end(), end)

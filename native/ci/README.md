@@ -107,7 +107,7 @@ Linux locks installed as the Linux leg installs them, linux/amd64 emulated on th
 smokes add about 3–7 minutes to the Linux leg, which took 24.9–34.6 minutes on `main` before them (runs
 49287394891, 49324538120, 49367904649: the server suite 20–28 minutes, `native/tests` 2.0–5.7). The first proof run
 measures them on a runner and replaces this estimate; a leg past 45 minutes is the owner's finding (R13). The
-Windows leg skips the test until C5-08.
+Windows leg runs them since C5-08; its first run measures the minutes.
 
 C5-00, the cross-version fence step (2026-12-22), run as the workflow has it in the trainer's base image, linux/amd64
 emulated on the workstation with 4 CPUs: 7 min 35 s, of which the training 103 s, the server package's LeRobot tests on

@@ -155,7 +155,7 @@ def test_a_keyboardinterrupt_in_the_waiting_thread_never_cuts_the_finalize(monke
         interrupted.append(threading.current_thread() is threading.main_thread())
         raise KeyboardInterrupt
     previous = signal.signal(signal.SIGINT, interrupt)
-    ctrl_c = signal.raise_signal if os.name == 'nt' else functools.partial(os.kill, os.getpid())
+    ctrl_c = signal.raise_signal if sys.platform == 'win32' else functools.partial(os.kill, os.getpid())
     try:
         dm = _DataManager(sleep_s=0.9)
         threading.Timer(0.15, ctrl_c, [signal.SIGINT]).start()

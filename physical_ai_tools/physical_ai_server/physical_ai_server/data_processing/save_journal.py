@@ -142,15 +142,23 @@ class SaveJournal:
         """What the save wrote, on the disk and no longer in the system's memory alone, which a power cut takes: on ext4 the
         last half minute of it. Every file that is not the noted one, for an old fault may have left its name there before,
         and the folders the new ones stand in. Raises what the disk says; asked again it would say „yes“ (PostgreSQL's
-        fsync story). A file another program holds is an error too: the next note would call it safe."""
-        folders = set()
+        fsync story). A file another program holds is an error too, once everything else is there: the next note would
+        call it safe."""
+        platform, folders, held = dataset_paths.platform_compat, set(), []
         for path, facts in self._look().items():
             if path in self._small or facts != self._there.get(path, ()):
                 folders.add(path.parent)
                 if facts is not None or path in self._small:
-                    dataset_paths.platform_compat.fsync_file(path)
+                    try:
+                        platform.fsync_file(path)
+                    except OSError as e:
+                        if not platform.is_busy(e):
+                            raise
+                        held[:] = [e]
         for folder in folders:
-            dataset_paths.platform_compat.fsync_folder(folder)
+            platform.fsync_folder(folder)
+        if held:
+            raise held.pop()                    # and no name for it here: _may_be_free_soon says why
 
     def still_holds(self) -> bool:
         """Is the dataset what was noted? Raises what the PC cannot read."""

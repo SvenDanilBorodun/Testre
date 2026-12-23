@@ -502,6 +502,23 @@ class ASaveIsOnTheDiskBeforeItCounts(_Case):
         self.assertTrue(H.run_to_end(dm))
         self.assertEqual((dm.saved_episode_count(), len(uploads)), (2, 1))
 
+    def test_only_the_file_that_is_held_stays_behind(self):
+        """At the end of a session nothing waits: the others are on the disk."""
+        dm, uploads, root, _ = self.before_the_save_of(1, n=1)
+        order, patches = self.disk(dm, root)
+        flush = patches[0].new
+
+        def fsync(fd):
+            flush(fd)
+            if order[-1] == 'file-000.parquet' and order.count(order[-1]) == 1:      # the rows, the first of all
+                raise PermissionError(13, 'held by another program')
+        with mock.patch('os.fsync', fsync), patches[1], patches[2], mock.patch.object(
+                FSM.save_journal.dataset_paths.platform_compat, 'is_busy', lambda e: isinstance(e, PermissionError)):
+            self.assertTrue(H.run_to_end(dm))
+        self.assertEqual(sorted(x for x in order if x[:5] == 'file-'), ['file-000.mp4'] * 2 + ['file-000.parquet'] * 2)
+        self.assertIn('info.json', order)
+        self.assertEqual((order[-1], len(uploads)), ('marker gone', 1))
+
     def test_a_file_held_for_good_and_a_marker_nobody_can_write_stop_no_lesson(self):
         """The safety net never ends a lesson that would have gone on. The marker keeps the note it has, and that one costs
         no finished take (``save_journal.settle``, ``test_failed_save_lerobot.py``)."""

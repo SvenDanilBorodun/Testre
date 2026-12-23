@@ -64,7 +64,7 @@ PROBE = REPO / "native" / "ci" / "probe_stage.py"
 PROOF_CALL = "./.github/workflows/native-proof.yml"
 
 JOBS = ["changes", "native-linux", "native-windows"]
-TIMEOUTS = {"changes": 5, "native-linux": 60, "native-windows": 120}
+TIMEOUTS = {"changes": 5, "native-linux": 60, "native-windows": 150}
 CHECKOUT, SETUP_PYTHON, UPLOAD = "uses actions/checkout", "uses actions/setup-python", "Upload the run summary"
 # Rule §5's cross-version fence (spec C, C5-00; gate OWNER-CI-EDIT, approved for exactly this step).
 FENCE = "Train the native recorder's dataset with the trainer's LeRobot (the cross-version fence)"

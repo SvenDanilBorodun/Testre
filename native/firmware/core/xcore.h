@@ -12,10 +12,11 @@
  *   bp_latest_t  three slots of which each side owns one: the reader gets the newest whole value.
  *
  * Portable C11: the barrier is the memory order of the one atomic word each hand-over turns on, never
- * `volatile`. On the ESP32's LX6 an acquire or release access compiles to the access and a MEMW, the
- * exchange to an S32C1I loop between MEMWs (build.sh checks the image for library calls instead). A
- * double buffer would not do for the newest value: a reader slower than two publications reads the
- * buffer being written.
+ * `volatile`. On the ESP32's LX6 cores GCC makes an acquire or release access the access and a MEMW, and
+ * the exchange a MEMW and an S32C1I loop, the instruction ESP-IDF's own cross-core spinlock turns on; a
+ * build whose atomics became library calls is refused (tools/fwbuild.py::atomics_problems). A double
+ * buffer would not do for the newest value: a reader slower than two publications reads the buffer being
+ * written.
  */
 #ifndef BP_XCORE_H
 #define BP_XCORE_H

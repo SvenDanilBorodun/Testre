@@ -146,6 +146,14 @@ CONFIG_ESP32_REV_MIN_FULL=0
                 self.assertTrue(fwbuild.resolved_config_problems(fwbuild.parse_sdkconfig(text), "diag"))
 
 
+class Atomics(unittest.TestCase):
+    def test_an_atomics_library_call_of_the_core_is_a_problem(self):
+        clean = "board.c.obj:\n00000000 T bp_board_init\n         U memcpy\n"
+        self.assertEqual(fwbuild.atomics_problems(clean), [])
+        self.assertEqual(fwbuild.atomics_problems(clean + "         U __atomic_exchange_4\n         U __sync_synchronize\n"),
+                         ["the core calls __atomic_exchange_4", "the core calls __sync_synchronize"])
+
+
 class VectorComparison(unittest.TestCase):
     BOARD = """QEMU-VECTORS begin
 family=fbus cases=636 mismatches=0 hash=32c49ee0

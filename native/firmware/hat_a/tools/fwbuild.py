@@ -186,6 +186,12 @@ def resolved_config_problems(cfg: dict, variant: str) -> list:
     return problems
 
 
+def atomics_problems(nm_text: str) -> list:
+    """The core's atomics (core/xcore.h) must be instructions: what ``nm`` of its library still wants from an
+    atomics library (which on this chip locks interrupts out) is a problem."""
+    return [f"the core calls {name}" for name in sorted(set(re.findall(r"\bU (__(?:atomic|sync)_\w+)", nm_text)))]
+
+
 def parse_vector_run(text: str) -> dict:
     """{families: {name: (cases, mismatches, hash)}, units: [failures], rcs: {name: rc}, info: str|None}."""
     return {
@@ -283,6 +289,7 @@ def idf_build(root, variant, build_number, git_sha, logname):
     return {
         "app": os.path.join(build, f"{PROJECT}.bin"),
         "elf": os.path.join(build, f"{PROJECT}.elf"),
+        "core_lib": os.path.join(build, "esp-idf", "bp_core", "libbp_core.a"),
         "bootloader": os.path.join(build, "bootloader", "bootloader.bin"),
         "partition_table": os.path.join(build, "partition_table", "partition-table.bin"),
         "ota_data": os.path.join(build, "ota_data_initial.bin"),
@@ -538,6 +545,8 @@ def main(argv=None):
     with open(art["bootloader"], "rb") as fh:
         bootloader = fh.read()
     problems += description_problems(image_description(app), args.variant, args.build_number)
+    nm = subprocess.run(["xtensa-esp32-elf-nm", art["core_lib"]], capture_output=True, text=True, check=True).stdout
+    problems += atomics_problems(nm)
     manifest["config_check"] = "fail" if problems else "pass"
     failures += problems
     for p in problems:

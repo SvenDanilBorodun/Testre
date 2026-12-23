@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from xml.etree import ElementTree
 import zipfile
 
 import pytest
@@ -91,6 +92,56 @@ def test_the_linked_java_compiles_and_runs_the_runners_own(tmp_path):
     assert _files(tmp_path / "runner") == {"edubotics.jar"}
     with zipfile.ZipFile(tmp_path / "runner" / "edubotics.jar") as library:
         assert {"edubotics/Launcher.class", "edubotics/Robot.class"} <= set(library.namelist())
+
+
+MANIFEST = (b'<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><asmv3:application>'
+            b'<asmv3:windowsSettings xmlns:dpi1="x"><dpi1:dpiAware>true/PM</dpi1:dpiAware></asmv3:windowsSettings>'
+            b'</asmv3:application><compatibility><application>'
+            b'<supportedOS Id="{e2011457-1546-43c5-a5fe-008deee3d3f0}"></supportedOS>'
+            b'<supportedOS Id="{35138b9a-5d96-4fbd-8e2d-a2440225f93a}"></supportedOS>'
+            b'<supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"></supportedOS>'
+            b'</application></compatibility></assembly>')
+
+
+def _launcher(path: Path, manifest: bytes = MANIFEST, signature: bytes = b"signed" * 10) -> bytes:
+    """What the change reads of an .exe: the place of the PE header, the directory's entry of the signature, the manifest."""
+    head = bytearray(0x200)
+    head[:2], head[0x3C:0x40] = b"MZ", (0x80).to_bytes(4, "little")
+    head[0x80:0x84], head[0x98:0x9A] = b"PE\0\0", (0x20B).to_bytes(2, "little")
+    body = b"code" * 8 + manifest + b"PADDINGXX"
+    if signature:
+        head[0x98 + 144:0x98 + 152] = (len(head) + len(body)).to_bytes(4, "little") + len(signature).to_bytes(4, "little")
+    path.write_bytes(bytes(head) + body + signature)
+    return bytes(head) + body
+
+
+@pytest.mark.depsfree
+def test_javas_launchers_speak_utf8_on_every_pc(tmp_path):
+    """They ask Windows for their own path and their command line in the PC's code page, and a name outside it, „Łukasz“ on a
+    German PC, is a path nobody finds (run 51416650373). The manifest names the page; nothing of the file moves."""
+    before = _launcher(tmp_path / "java.exe")
+    stage_sandbox.speak_utf8(tmp_path / "java.exe")
+    after = (tmp_path / "java.exe").read_bytes()
+    assert len(after) == len(before), "the signature, which the change breaks, is off, and nothing else"
+    assert after[0x98 + 144:0x98 + 152] == bytes(8)
+    start, end = after.index(b"<assembly"), after.index(b"</assembly>")
+    root = ElementTree.fromstring(after[start:end + 11].replace(b"asmv3:", b"").replace(b"dpi1:", b""))
+    page = "{http://schemas.microsoft.com/SMI/2019/WindowsSettings}activeCodePage"
+    assert [found.text for found in root.iter(page)] == ["UTF-8"] and root.find(".//{*}windowsSettings/" + page) is not None
+    assert after.replace(after[start:end], b"").replace(bytes(8), b"") == before.replace(
+        before[start:end], b"").replace(before[0x98 + 144:0x98 + 152], b"").replace(bytes(8), b"")
+    assert after.count(b"supportedOS Id") == 1, "Vista's and 7's entries made room"
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("manifest, says", [
+    (MANIFEST.replace(b"</asmv3:windowsSettings>", b""), "no place"), (b"none", "no manifest"),
+    (MANIFEST.replace(b"supportedOS", b"supportedXX"), "no room")])
+def test_a_launcher_that_is_built_another_way_ends_the_stage(tmp_path, manifest, says):
+    """A later JDK's, say: nobody finds out from a student whose name has a ş in it."""
+    _launcher(tmp_path / "java.exe", manifest)
+    with pytest.raises(stage_sandbox.Refused, match=says):
+        stage_sandbox.speak_utf8(tmp_path / "java.exe")
 
 
 @pytest.mark.depsfree

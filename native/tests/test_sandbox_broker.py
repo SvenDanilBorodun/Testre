@@ -24,7 +24,7 @@ import fake_sandbox  # noqa: E402
 import sandbox_rig  # noqa: E402
 from sandbox_rig import WINDOWS, product  # noqa: E402
 
-from edubotics_sandbox import run_folder, texts_de, win_limits, win_spawn  # noqa: E402
+from edubotics_sandbox import run, run_folder, texts_de, win_limits, win_spawn  # noqa: E402
 
 
 PROCESSES = texts_de.PROCESSES_DE.format(count=win_limits.MAX_PROCESSES)
@@ -190,7 +190,7 @@ def test_a_compile_error_is_english_on_a_german_pc(rig, monkeypatch):
     monkeypatch.setattr(product.L, "JAVA_FLAGS", german)
     assert rig.run(broken, "java").end == {"ev": "compile_error", "file": "Main.java", "line": 3,
                                            "text": "cannot find symbol — symbol: method fehlt()"}
-    monkeypatch.setattr(product.win_limits, "JAVAC_LANGUAGE", ())
+    monkeypatch.setattr(win_limits, "JAVAC_LANGUAGE", ())
     assert rig.run(broken, "java").end["file"] == "", "the control: without them the report is not found"
 
 
@@ -273,7 +273,7 @@ def test_a_line_the_pipe_takes_in_parts_arrives_whole():
         def close(self) -> None:
             self.closed.set()
     stream = Sip()
-    writer = product._BreakpointWriter(stream)
+    writer = run._BreakpointWriter(stream)
     assert writer.give(b"0123456789\n") is True
     end = time.monotonic() + 30.0
     while len(stream.got) < 11 and time.monotonic() < end:
@@ -318,9 +318,9 @@ def test_a_kill_ends_a_program_that_wants_to_stay(rig):
 def test_the_end_of_the_connection_that_started_it_ends_the_program(rig):
     program = rig.start(STUBBORN)
     program.line("steht")
-    run = rig.broker._run
+    its_run = rig.broker._run
     program.conn.close()
-    assert run.finished.wait(30.0) and rig.folder() == []
+    assert its_run.finished.wait(30.0) and rig.folder() == []
     program.close()
 
 
@@ -415,9 +415,9 @@ def test_the_first_reason_a_program_ends_for_is_the_one_told(rig):
     """A limit met while „Stopp" ends the program is no news, and neither is a second limit."""
     stopped = rig.start(STUBBORN)
     stopped.line("steht")
-    run = rig.broker._run
+    its_run = rig.broker._run
     rig.ask({"ev": "kill", "run_id": stopped.run_id})
-    run._end("memory", None)
+    its_run._end("memory", None)
     stopped.wait()
     assert stopped.end == {"ev": "exited", "code": -9}
     limited = rig.start(STUBBORN)

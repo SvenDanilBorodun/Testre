@@ -14,7 +14,8 @@
     <dir>\\runner\\   today's launcher, its library and its limits (edubotics_sources.CODE_RUNNER), the sandbox's own
                     student_start.py, and edubotics.jar: the runner's Java, compiled HERE, outside the sandbox, with the
                     container image's -Xlint:all -Werror, and its SmokeMain run once
-    <dir>\\jdk\\      a Java runtime of three modules, linked by the jlink of the JDK jdk.pin names
+    <dir>\\jdk\\      a Java runtime of three modules, linked by the jlink of the JDK jdk.pin names; its two launchers are changed
+                    (speak_utf8) and lose the publisher's signature: C7-01 signs them with the app's own
 
 C7-01's build calls it after stage_base.ps1, with the interpreter that script staged; so do the Windows tests, on theirs. It
 runs on any platform, with that platform's interpreter and JDK. The standard library only. Exit codes: 0 staged; 1 refused
@@ -30,6 +31,7 @@ import json
 from pathlib import Path, PurePosixPath
 import py_compile
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -52,6 +54,13 @@ PTH = ("Lib", "DLLs")
 NOT_LIB = ("site-packages", "ensurepip", "venv", "idlelib", "tkinter", "turtledemo", "turtle.py", "test")
 NOT_DLLS = ("_tkinter.pyd", "tcl86t.dll", "tk86t.dll", "zlib1.dll", "_test*.pyd", "_ctypes_test.pyd")
 RUNNER_FILES = ("student_main.py", "runner_limits.py", "lib/robot.py", "lib/edubotics_debug.py")
+
+
+CHANGES = """EduBotics changed two files of this Java runtime, bin/java.exe and bin/javac.exe: their manifest names UTF-8 as the
+code page of the process, in the place of the entries for Windows Vista and Windows 7, and the publisher's signature, which
+such a change breaks, is taken off. The change is made by native/packaging/stage_sandbox.py (speak_utf8). Everything else is
+Eclipse Temurin's, as released.
+"""
 
 
 class Refused(Exception):
@@ -97,6 +106,10 @@ def stage_java(jdk: Path, target: Path, library: Path) -> None:
     ending = ".exe" if sys.platform == "win32" else ""
     _run(jdk / "bin" / f"jlink{ending}", "--add-modules", MODULES, "--strip-debug", "--no-man-pages", "--no-header-files",
          "--output", target)
+    if ending:
+        for name in ("java.exe", "javac.exe"):
+            speak_utf8(target / "bin" / name)
+        (target / "legal" / "EDUBOTICS-CHANGES.txt").write_text(CHANGES, encoding="utf-8")
     library.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as classes:
         _run(jdk / "bin" / f"javac{ending}", "-Xlint:all", "-Werror", "-encoding", "UTF-8", "-d", classes,
@@ -105,6 +118,40 @@ def stage_java(jdk: Path, target: Path, library: Path) -> None:
     said = _run(target / "bin" / f"java{ending}", "-cp", library, "edubotics.SmokeMain")
     if "JAVA SMOKE OK" not in said:
         raise Refused(f"the runner's Java does not work on the linked runtime: {said.strip()}")
+
+
+_UTF8 = b'<activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>'
+_SETTINGS_END = b"</asmv3:windowsSettings>"
+_VISTA_AND_7 = (b'<supportedOS Id="{e2011457-1546-43c5-a5fe-008deee3d3f0}"></supportedOS>',
+                b'<supportedOS Id="{35138b9a-5d96-4fbd-8e2d-a2440225f93a}"></supportedOS>')
+
+
+def speak_utf8(program: Path) -> None:
+    """Let a launcher of the JDK's run in UTF-8, whatever the PC's code page is. It asks Windows for its own path and for its
+    command line in that page (jdk21u ``java_md.c``, ``main.c``), and the user's name is part of both: beside „Łukasz" a German
+    PC's Java finds nothing. Windows takes a process's page from its manifest (10, 1903 and later), and OpenJDK names UTF-8
+    as the way out itself (JDK-8337510). The manifest keeps its length, so nothing else in the file moves."""
+    data = bytearray(program.read_bytes())
+    start, end = data.find(b"<assembly "), data.find(b"</assembly>")
+    if not 0 < start < end:
+        raise Refused(f"{program.name} has no manifest")
+    manifest = bytes(data[start:end])
+    if manifest.count(_SETTINGS_END) != 1:
+        raise Refused(f"{program.name}'s manifest has no place for the code page")
+    for entry in _VISTA_AND_7:
+        manifest = manifest.replace(entry, b"")
+    manifest = manifest.replace(_SETTINGS_END, _UTF8 + _SETTINGS_END)
+    if len(manifest) > end - start:
+        raise Refused(f"{program.name}'s manifest has no room for the code page")
+    data[start:end] = manifest.ljust(end - start)
+    signature = int.from_bytes(data[0x3C:0x40], "little") + 24 + 112 + 4 * 8      # IMAGE_DIRECTORY_ENTRY_SECURITY of a PE32+
+    where, size = struct.unpack_from("<II", data, signature)
+    if where:
+        if where + size != len(data):
+            raise Refused(f"{program.name}'s signature is not at its end")
+        struct.pack_into("<II", data, signature, 0, 0)
+        del data[where:]
+    program.write_bytes(data)
 
 
 def fetch_jdk(folder: Path) -> Path:

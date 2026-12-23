@@ -22,13 +22,11 @@ for _p in (_TESTS, os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from edubotics_boardproto import _generated as G  # noqa: E402
-from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import frame, pack  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard.rig import HOME, NAME_OF_CODE  # noqa: E402
-from test_native_kernel_scenarios import LATCH, TICK, KernelCase, tick_path  # noqa: E402
+from test_native_kernel_scenarios import TICK, KernelCase, tick_path  # noqa: E402
 
 COMMANDS_UNDER_WAY = 16   # kernel.h BP_KCMD_QUEUE
 REQUESTS_UNDER_WAY = 4    # board.h BP_REQ_SLOTS
@@ -352,6 +350,22 @@ class TheMonitorsClock(KernelCase):
     def test_a_sampler_held_up_never_takes_the_wait_for_a_quiet_bus(self):
         self.assertEqual(self.verdicts([(7, 0, 300_000), (7, 300_000, 300_010)]), [0, 0], "held up after its first look")
         self.assertEqual(self.verdicts([(7, 0, 10), (7, 50_000, 400_000)]), [0, 0], "held up after its second look")
+
+    def test_a_flash_write_is_no_hang_and_the_same_silence_without_one_is(self):
+        """The look right after a 400 ms erase, before the bus task has run again: both cores stood still."""
+        for erased in (True, False):
+            with self.subTest(erased=erased):
+                r = self.energised(fs.v1_arm(present=HOME), trace=False)
+                sb, lib = r.sb, r.sb.lib
+                monitor = lib.bp_sb_monitor_new()
+                self.addCleanup(lib.bp_sb_monitor_free, monitor)
+                self.assertEqual(lib.bp_sb_monitor(sb._sb, monitor), 0)
+                if erased:
+                    lib.bp_sb_flash_begin(sb._sb)
+                sb.clock.advance(400_000)
+                if erased:
+                    lib.bp_sb_flash_end(sb._sb)
+                self.assertEqual(lib.bp_sb_monitor(sb._sb, monitor), 0 if erased else 1)
 
     def test_200_ms_between_two_looks_are_a_hang(self):
         self.assertEqual(self.verdicts([(7, 0, 10), (7, 200_009, 200_020), (7, 200_010, 200_020)]), [0, 0, 1])

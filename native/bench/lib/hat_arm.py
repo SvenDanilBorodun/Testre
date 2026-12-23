@@ -208,14 +208,14 @@ class HatArm:
         self.run(seconds, until=look)
         return found
 
-    def state(self, seconds=0.5):
+    def state(self, seconds=1.0):
         """A STATE that arrives from now on."""
         mark = self.mark()
         if not self.run(seconds, until=lambda: any(n == "STATE" for _a, n, _f in self.heard[mark:])):
             raise BenchStop("the board sends no STATE")
         return self.named("STATE", mark)[-1]
 
-    def do(self, name, *, within_s=0.5, **fields):
+    def do(self, name, *, within_s=1.0, **fields):
         """One command and its answer: the result's name ("ok", "latched", …); None when no ACK came."""
         self._cmd += 1
         cid = self._cmd

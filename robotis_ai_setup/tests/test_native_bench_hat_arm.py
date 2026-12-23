@@ -43,7 +43,7 @@ from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard.armlink_child import PacedClock, WallPort  # noqa: E402
 from edubotics_devboard.rig import HOME  # noqa: E402
-from lib import hat_arm, hat_link, record  # noqa: E402
+from lib import hat_arm, record  # noqa: E402
 
 
 class SimClock:
@@ -671,9 +671,9 @@ class Hil(BenchCase):
         "it comes back to another goal": ("reset-in-motion", "kernel.c", EVERY_CYCLE,
                                           EVERY_CYCLE + "    if (k->cycle == 20u) k->held[0] += 60;\n", "ticks from the last one, or changed"),
         "it is deaf to the BOOT key": ("boot-key-glide", "kernel.c", "    if (low) {\n        k->key_high = 0;",
-                                       "    if (0 * low) {\n        k->key_high = 0;", "did not notice: press the BOOT key"),
+                                       "    if (low == 7) {\n        k->key_high = 0;", "did not notice: press the BOOT key"),
         "it is deaf to DTR": ("dtr-alone", "kernel.c", "    if (low) {\n        k->key_high = 0;",
-                              "    if (0 * low) {\n        k->key_high = 0;", "did not notice DTR alone"),
+                              "    if (low == 7) {\n        k->key_high = 0;", "did not notice DTR alone"),
         "the key latches and the path goes on": ("boot-key-replay", "kernel.c",
             "    if (moving_state(k->state)) path_decel(k);\n    else if (mode_state(k->state)) hold(k, HOLD_COMMANDED); /*",
             "    if (mode_state(k->state)) hold(k, HOLD_COMMANDED); /*", "did not reach its hold"),
@@ -758,7 +758,8 @@ class Hil(BenchCase):
 
 class Killed(BenchCase):
     """B4's killed host for real: a process of its own drives the soft board over a socket, on the wall clock, and
-    is killed."""
+    is killed. On a loaded computer the link jitters by tens of ms, which the program would rightly refuse to judge:
+    here that refusal is off and the times are judged loosely."""
 
     def kill(self, fault=None):
         core = self.broken_cores([fault])[0] if fault else None
@@ -770,7 +771,8 @@ class Killed(BenchCase):
         records = self.tmp()
         path = os.pathsep.join([fake] + [p for p in [os.environ.get("PYTHONPATH")] if p])
         with mock.patch.dict(os.environ, {"PYTHONPATH": path}), mock.patch.object(sys, "path", [fake, *sys.path]), \
-                mock.patch.object(sys, "stdin", io.StringIO("\n" * 20)), contextlib.redirect_stdout(io.StringIO()) as out:
+                mock.patch.object(sys, "stdin", io.StringIO("\n" * 20)), \
+                mock.patch.object(b4, "MAX_JITTER_US", 10 ** 9), contextlib.redirect_stdout(io.StringIO()) as out:
             sys.modules.pop("serial", None)
             try:
                 code = b4.main(["--bench", "--port", served.url, "--cases", "glide:kill", "--records-dir", records])

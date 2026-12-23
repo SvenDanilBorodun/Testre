@@ -344,7 +344,8 @@ static void on_setpoint(bp_kernel_t *k, const bp_setpoint_t *f, int64_t rx_us)
         k->facts.refused++;
         k->facts.refused_rule = verdict;
         k->facts.refused_mask = mask;
-        k->facts.refused_code = verdict != BP_SETPOINT_RULE_OUTSIDE_MODE ? 0u : (latches ? BP_CODE_LATCHED : BP_CODE_BAD_MODE);
+        k->facts.refused_code = verdict != BP_SETPOINT_RULE_OUTSIDE_MODE ? 0u
+                                : latches ? BP_CODE_LATCHED : BP_CODE_BAD_MODE;
     }
     hand_down(k);
 }

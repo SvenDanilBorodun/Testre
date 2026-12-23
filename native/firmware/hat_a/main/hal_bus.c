@@ -137,7 +137,8 @@ void hal_bus_start(bp_board_t *board)
         .name = "bp_tick",
         .skip_unhandled_events = true,
     };
-    s_bus_task = xTaskCreateStaticPinnedToCore(bus_task, "bp_bus", BUS_STACK, board, BUS_PRIORITY, s_bus_stack, &s_bus_tcb, 1);
+    s_bus_task = xTaskCreateStaticPinnedToCore(bus_task, "bp_bus", BUS_STACK, board, BUS_PRIORITY, s_bus_stack,
+                                               &s_bus_tcb, 1);
     ESP_ERROR_CHECK(esp_timer_create(&tick, &timer));
     ESP_ERROR_CHECK(esp_timer_start_periodic(timer, BP_TICK_US));
 }

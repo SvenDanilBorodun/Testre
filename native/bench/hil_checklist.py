@@ -22,7 +22,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b4_link_loss as b4  # noqa: E402
 from lib import hat_arm, hat_link  # noqa: E402
-from lib.hat_arm import ALL_SERVOS, G, LATCH, STATE_NAME, TICK_US, BenchStop, NotDone, code_name, convert, spec  # noqa: E402
+from lib.hat_arm import ALL_SERVOS, G, LATCH, STATE_NAME, TICK_US, BenchStop, NotDone  # noqa: E402
+from lib.hat_arm import code_name, convert, spec  # noqa: E402
 
 BOOTS = 20
 BOOT_ANSWERS_S = 2.0
@@ -241,7 +242,8 @@ class Items:
         if ack["boot_id"] == boot_id:
             failures.append("the same boot_id: this was no restart")
         if ack["torque_mask"] != ALL_SERVOS or STATE_NAME.get(ack["kernel_state"]) != "hold":
-            failures.append(f"after the restart: state {STATE_NAME.get(ack['kernel_state'])}, torque {ack['torque_mask']:#x}")
+            failures.append(f"after the restart: state {STATE_NAME.get(ack['kernel_state'])}, torque "
+                            f"{ack['torque_mask']:#x}")
         arm.run(2.0)
         states = arm.named("STATE", mark)
         jump = b4.max_step(last["goal"], states[0]["goal"])

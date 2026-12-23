@@ -372,7 +372,8 @@ def shipped_adopts(board, p):
     if second is None:
         return
     p.expect(first["boot_id"] != second["boot_id"], "the reset kept the boot_id")
-    p.expect(board.event("restart_hold", since=mark) and board.event("boot", since=mark), "no boot, restart_hold after the reset")
+    p.expect(board.event("restart_hold", since=mark) and board.event("boot", since=mark),
+             "no boot, restart_hold after the reset")
     p.equal(board.writes, [], "register writes of a board that only adopted")
     p.equal([board.bus.torque(sid) for sid in range(1, 7)], [1] * 6, "the arm still holds")
 
@@ -415,7 +416,8 @@ def shipped_flood(board, p):
     if not p.expect(ack is not None, "no HELLO_ACK after the flood"):
         return
     boot_id = ack["boot_id"]
-    p.expect(ack["uptime_ms"] > 3000 and ack["reset_reason"] == POWERON, f"the flood reset the board: {ack['reset_reason']}")
+    p.expect(ack["uptime_ms"] > 3000 and ack["reset_reason"] == POWERON,
+             f"the flood reset the board: {ack['reset_reason']}")
     health = board.named("HEALTH", mark)
     p.equal(sum(h["cycle_overruns"] for h in health), 0, "cycle overruns under the flood")
     p.expect(sum(h["rx_bad_frames"] for h in health) > 100, "the flood reached the decoder")

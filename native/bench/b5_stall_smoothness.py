@@ -141,7 +141,8 @@ def one_run(arm, motion, stall_ms):
     if motion == "stream":
         arm.do("MODE", mode=G.MODE_HOLD, reserved=0)
     ring = hat_arm.newest_motion(ring)
-    end = next((i for i, f in enumerate(ring) if STATE_NAME.get(f["kernel_state"]) not in ("moving", "setpoint")), len(ring))
+    end = next((i for i, f in enumerate(ring) if STATE_NAME.get(f["kernel_state"]) not in ("moving", "setpoint")),
+               len(ring))
     items = ring[:end]
     latched = 0
     for f in ring:

@@ -12,11 +12,12 @@
  *   trace_replay <file.bptrace>
  *
  * The trace holds every top-level call the soft board made into libbpkernel — I (a reset: boot_id,
- * boot_count, reset_reason, attach), R (link bytes), K (a bus tick), H (the link task held up or released), M (a sample of the bus monitor; E after it: its verdict) — and every HAL call the core made
+ * boot_count, reset_reason, attach), R (link bytes), K (a bus tick), H (the link task held up or
+ * released), M (a sample of the bus monitor; E after it: its verdict) — and every HAL call the core made
  * during it, with its inputs and outputs: N (the time it was given), O (the IO0 level), V (a bus read:
  * the bytes asked for, the deadline, the bytes and the first byte's time it got), S (bytes it sent on the
- * bus), W (bytes it wrote on the link), F (bytes the link had no room for). The replay makes the same top-level calls, answers every input
- * from the trace, and requires every output (the order and kind of every HAL call, each S and W byte
+ * bus), W (bytes it wrote on the link), F (bytes the link had no room for). The replay makes the same
+ * top-level calls, answers every input from the trace, and requires every output (the order and kind of every HAL call, each S and W byte
  * for byte, each V's request) to be the recorded one. Prints "replay records=<n> calls=<n> ok" (exit 0)
  * or the first difference (exit 1).
  */

@@ -313,7 +313,8 @@ HOOK_EDITS = (
     ("main/CMakeLists.txt", "app_update bootloader_support", "app_update bootloader_support esp_partition spi_flash"),
     ("main/hal_bus.c", '#include "hal_esp32.h"\n', '#include "hal_esp32.h"\n#include "qemu_hooks.h"\n'),
     ("main/hal_bus.c", "return gpio_get_level(GPIO_NUM_0) == 0;", "return qemu_io0_low();"),
-    ("main/hal_bus.c", "        bp_board_bus_tick(board);\n", "        qemu_bus_hook();\n        bp_board_bus_tick(board);\n"),
+    ("main/hal_bus.c", "        bp_board_bus_tick(board);\n",
+     "        qemu_bus_hook();\n        bp_board_bus_tick(board);\n"),
     ("main/hal_link.c", '#include "hal_esp32.h"\n', '#include "hal_esp32.h"\n#include "qemu_hooks.h"\n'),
     ("main/hal_link.c", "            bp_board_link_pump(board);\n",
      "            bp_board_link_pump(board);\n            qemu_link_hook(board);\n"),
@@ -364,7 +365,8 @@ def qemu_board(variant, build_number, git_sha, key_path, motion):
 
 def copy_outputs(art):
     names = {"app": f"{PROJECT}.bin", "elf": f"{PROJECT}.elf", "bootloader": "bootloader.bin",
-             "partition_table": "partition-table.bin", "ota_data": "ota_data_initial.bin", "map": f"{PROJECT}.map", "sdkconfig": "sdkconfig.resolved"}
+             "partition_table": "partition-table.bin", "ota_data": "ota_data_initial.bin",
+             "map": f"{PROJECT}.map", "sdkconfig": "sdkconfig.resolved"}
     for key, name in names.items():
         shutil.copyfile(art[key], os.path.join(OUT, name))
     # flash_args for the flat output folder: the build's offsets, the files' own names.

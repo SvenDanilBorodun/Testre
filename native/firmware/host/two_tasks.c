@@ -206,13 +206,16 @@ static void on_frame(const bp_packet_t *p)
             h_cmd[id].busy = 1;
             return;
         }
-        if (h_cmd[id].acked >= h_cmd[id].sent) die("command %u ACKed %u times, sent %u times", id, h_cmd[id].acked + 1u, h_cmd[id].sent);
+        if (h_cmd[id].acked >= h_cmd[id].sent)
+            die("command %u ACKed %u times, sent %u times", id, h_cmd[id].acked + 1u, h_cmd[id].sent);
         if (h_cmd[id].acked > 0) {
-            if (h_cmd[id].result != m.u.ack.result) die("command %u answered %u, then %u", id, h_cmd[id].result, m.u.ack.result);
+            if (h_cmd[id].result != m.u.ack.result)
+                die("command %u answered %u, then %u", id, h_cmd[id].result, m.u.ack.result);
         } else if (h_cmd[id].type != BP_TYPE_DIAG_STATE_RING) {
             uint32_t k;
             for (k = h_last_acked + 1u; k < id; k++)
-                if (h_cmd[k].type != BP_TYPE_DIAG_STATE_RING && !h_cmd[k].busy) die("command %u ACKed, command %u never", id, k);
+                if (h_cmd[k].type != BP_TYPE_DIAG_STATE_RING && !h_cmd[k].busy)
+                    die("command %u ACKed, command %u never", id, k);
             if (id < h_last_acked) die("command %u ACKed after command %u", id, h_last_acked);
             h_last_acked = id;
         }
@@ -492,7 +495,8 @@ int main(int argc, char **argv)
     }
     if (g_kernel.waiting != 0 || g_board.req_waiting != 0)
         die("%u commands and %u requests were never answered", g_kernel.waiting, g_board.req_waiting);
-    if (h_drops != atomic_load(&g_board.out_lost)) die("the wire shows %u lost frames, the board dropped %u", h_drops, atomic_load(&g_board.out_lost));
+    if (h_drops != atomic_load(&g_board.out_lost))
+        die("the wire shows %u lost frames, the board dropped %u", h_drops, atomic_load(&g_board.out_lost));
     for (k = 0; k <= 5; k++) { /* the bus task has stopped: the monitor says so within 250 ms */
         atomic_fetch_add(&g_time, BP_MONITOR_SAMPLE_US);
         fired |= bp_board_link_monitor(&g_board, &monitor);

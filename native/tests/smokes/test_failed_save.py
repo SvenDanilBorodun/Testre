@@ -17,12 +17,14 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 import pytest
 
-from edubotics_proc import spawn
-
 REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / "native" / "engine"))
+from edubotics_proc import spawn  # noqa: E402
+
 BOUND_S = 300      # measured 10 s for the longer child on a workstation (Apple M5 Pro)
 
 CHILD = r"""

@@ -1010,7 +1010,10 @@ class DataManager:
     def _take_the_save_back(self, dataset) -> bool:
         """The dataset as the last checkpoint left it, or False: not proven."""
         journal = getattr(self, '_save_journal', None)
-        if journal is None or not journal.take_back(dataset):
+        if journal is None:
+            save_journal.let_go(dataset)        # Python frees it in the next session
+            return False
+        if not journal.take_back(dataset):
             return False
         self._in_doubt = False
         self._record_episode_count = self._episodes_in_journal

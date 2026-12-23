@@ -12,20 +12,25 @@ there). What the recorder does with it: ``robotis_ai_setup/tests/test_data_manag
 LeRobot itself: ``native/tests/smokes/test_failed_save.py``.
 """
 
+import contextlib
 import gc
 import json
 import os
 from pathlib import Path
 import shutil
+import sys
+from unittest import mock
 
 import pytest
 
 pytest.importorskip('lerobot')
 
 from lerobot.datasets import dataset_metadata, dataset_writer, video_utils  # noqa: E402
+from ntfs_like import OwnFiles  # noqa: E402
 from physical_ai_server.data_processing import data_editor_v3, dataset_sync, save_journal, v3_surgery  # noqa: E402
 from physical_ai_server.data_processing.lerobot_dataset_wrapper import LeRobotDatasetWrapper  # noqa: E402
 from physical_ai_server.data_processing.save_journal import SaveJournal  # noqa: E402
+from pyarrow.parquet import core  # noqa: E402
 import test_v3_surgery_layout as layout  # noqa: E402
 
 REPO = 'lena-schmidt/omx_f_a'
@@ -74,18 +79,31 @@ def fails(monkeypatch):
 
 
 @pytest.fixture()
-def no_room_for_the_row(monkeypatch):
-    """pyarrow begins the episode table's file and cannot write it, as on a disk with a few KB left."""
-    writer = dataset_metadata.pq.ParquetWriter
+def no_room(monkeypatch):
+    """``no_room(part, begun)``: pyarrow makes a file below ``part`` and cannot write it, not even its first bytes or not its
+    rows, as on a disk that is full or has a few KB left. Either way pyarrow never closes that file."""
+    def arm(part, begun=True):
+        class Full(core.ParquetWriter):
+            def __init__(self, where, *args, **kwargs):
+                refused = {} if begun or part not in Path(where).parts else {
+                    'side_effect': OSError(28, 'No space left on device')}
+                with mock.patch.object(core._parquet, 'ParquetWriter', wraps=core._parquet.ParquetWriter, **refused):
+                    super().__init__(where, *args, **kwargs)
 
-    class Full(writer):
-        def write_table(self, table, *args, **kwargs):
-            if 'episodes' not in Path(self.where).parts:
-                return super().write_table(table, *args, **kwargs)
-            self.writer.close()                         # what Arrow does itself after the disk's error
-            self.writer.write_table(table)
+            def write_table(self, table, *args, **kwargs):
+                if part in Path(self.where).parts:
+                    self.writer.close()                 # what Arrow does itself after the disk's error
+                self.writer.write_table(table)
+        monkeypatch.setattr(core, 'ParquetWriter', Full)
+        monkeypatch.setattr(dataset_metadata.pq, 'ParquetWriter', Full)
+    return arm
 
-    monkeypatch.setattr(dataset_metadata.pq, 'ParquetWriter', Full)
+
+@pytest.fixture(autouse=True)
+def windows(tmp_path):
+    """No file of a dataset this process has open is removed, renamed or replaced, on any platform."""
+    with contextlib.nullcontext() if sys.platform == 'win32' else OwnFiles(tmp_path):
+        yield
 
 
 def _open(root):
@@ -197,8 +215,9 @@ def test_a_note_that_is_not_of_this_dataset_changes_nothing(tmp_path):
         assert _content(root) == before
 
 
-def test_a_close_that_never_comes_through_leaves_nothing_behind(tmp_path, no_room_for_the_row):
+def test_a_close_that_never_comes_through_leaves_nothing_behind(tmp_path, no_room):
     """„Operation on closed file“, at every later ``finalize()`` and when Python frees the object."""
+    no_room('episodes')
     root = Path(tmp_path, 'datasets', REPO)
     dataset = _open(root)
     journal, before = SaveJournal(dataset.root), _content(root)
@@ -210,6 +229,30 @@ def test_a_close_that_never_comes_through_leaves_nothing_behind(tmp_path, no_roo
     assert journal.take_back(dataset) is True
     del dataset, journal
     gc.collect()
+    assert _content(root) == before
+
+
+@pytest.mark.parametrize('begun', [False, True], ids=['its first bytes', 'its rows'])
+@pytest.mark.parametrize('part', ['tasks.parquet', 'data', 'episodes'])
+def test_a_file_pyarrow_never_closed_is_let_go(tmp_path, no_room, part, begun):
+    """Where the file was refused, only the error still knows it, and the node ends the session while it handles that error.
+    Windows removes and replaces no file that is open (run 51438598490)."""
+    root = Path(tmp_path, 'datasets', REPO)
+    earlier = _open(root)
+    _record(earlier)
+    earlier.save_episode()
+    earlier.finalize()
+    dataset = _open(root)
+    journal, before = SaveJournal(dataset.root), _content(root)
+    _record(dataset, seed=1, task='Eine Aufgabe, die der Datensatz noch nicht hat.')
+    no_room(part, begun)
+    try:
+        dataset.save_episode()
+        dataset.finalize()
+    except Exception:  # noqa: BLE001 — whichever of pyarrow's it is
+        assert journal.take_back(dataset) is True
+    else:
+        pytest.fail('there was room')
     assert _content(root) == before
 
 

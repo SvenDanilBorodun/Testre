@@ -350,6 +350,10 @@ class WhatIsNotProvenKeepsItsMarker(_Case):
         dm._save_journal = None
         self.assertIs(dm.end_after_error(), False)
         self.it_says_so(dm, uploads)
+        left = files(root)
+        with contextlib.suppress(Exception):
+            dm._lerobot_dataset.finalize()              # Python frees it in the next session, the dataset repaired meanwhile
+        self.assertEqual(files(root), left, 'the dataset object of the session before wrote again')
 
     def test_a_folder_that_cannot_be_listed_is_not_noted_as_empty(self):
         """Its files would be „new“, and the episodes in it removed with the save."""

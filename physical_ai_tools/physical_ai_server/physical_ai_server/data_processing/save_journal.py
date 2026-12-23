@@ -25,11 +25,13 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import gc
 import importlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import sys
 
 
 def _sibling(name):
@@ -49,6 +51,26 @@ dataset_sync = _sibling('dataset_sync')
 WRITTEN_BY_LEROBOT = ('data', 'meta', 'videos')
 # Below a file nobody can make a folder: whatever is written there never is.
 NOWHERE = Path(__file__)
+
+
+def let_go(dataset) -> None:
+    """From now on LeRobot's ``dataset`` changes no file, and none of its files is open in this process. Never raises.
+
+    What it could still make is the episode table's file, from the row it holds in memory: in the next ``finalize()``, or
+    when Python frees it, in the middle of the next session and into a dataset that was repaired meanwhile. And pyarrow
+    closes a file only when its writer closes without an error. One that never does, or that failed while it was made
+    and is known to nobody but the error's traceback, keeps it open; Windows removes and replaces no open file."""
+    with contextlib.suppress(Exception):
+        folder = Path(dataset.root)
+        dataset.meta.root = NOWHERE
+        for _ in range(2):                      # the second closes what the first could not finish
+            with contextlib.suppress(Exception):
+                dataset.finalize()
+        writers = getattr(sys.modules.get('pyarrow.parquet'), 'ParquetWriter', ())
+        for writer in [o for o in gc.get_objects() if issubclass(type(o), writers)]:
+            with contextlib.suppress(Exception):    # one that writes to no path at all
+                if folder in Path(writer.where).parents:
+                    writer.file_handle.close()
 
 
 def mend(dataset) -> bool:
@@ -119,13 +141,8 @@ class SaveJournal:
 
     def take_back(self, dataset) -> bool:
         """Put the files back. True: they are what they were, and ``dataset`` can change them no more. Never raises, never
-        waits for a held file."""
-        # The one thing it could still make is the episode table's file, from the row it holds in memory: in the next
-        # finalize(), or when Python frees it.
-        dataset.meta.root = NOWHERE
-        for _ in range(2):                      # the second lets go of a file the first could not finish (Windows)
-            with contextlib.suppress(Exception):
-                dataset.finalize()
+        waits for a file another program holds."""
+        let_go(dataset)
         return self._put_all_back()
 
     def _put_all_back(self) -> bool:

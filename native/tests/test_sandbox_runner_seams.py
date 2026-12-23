@@ -86,7 +86,8 @@ def test_what_windows_lacks_is_in_the_functions_the_broker_replaces():
 
 @pytest.mark.windows
 def test_the_list_of_missing_names_is_windows_own():
-    """Asked of an interpreter of its own: in this one another test may have put a module there that Windows has not."""
+    """Asked of an interpreter of its own: in this one another test may have put a module there that Windows has not. A folder
+    of the server package is called ``resource``, and Python takes any folder on its path for a package; it is none."""
     uses = sorted({(module, attribute or "") for _rel, _function, module, attribute in _runner_uses()})
     code = """
 import importlib, json, sys
@@ -94,6 +95,8 @@ lacking = set()
 for module, attribute in json.loads(sys.argv[1]):
     try:
         loaded = importlib.import_module(module)
+        if loaded.__spec__.origin is None:
+            raise ImportError("a folder")
     except ImportError:
         lacking.add(module)
     else:

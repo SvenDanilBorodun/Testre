@@ -186,16 +186,18 @@ def test_what_an_answer_from_far_away_means(rig, monkeypatch, answer, kind):
 
 
 @pytest.mark.windows
-def test_a_hole_in_the_real_wall_is_seen(rig, monkeypatch, record_property):
-    """Once with the one file opened to the container: without this no Windows run has ever seen the self-test turn red."""
+@pytest.mark.parametrize("language", self_test.LANGUAGES)
+def test_a_hole_in_the_real_wall_is_seen(rig, monkeypatch, record_property, language):
+    """Once with the one file opened to the container: without this no Windows run has ever seen the self-test turn red. Each
+    language with its own eyes: Java's trial calls the robot before it looks, and where that fails it never looks."""
     class Hole(REAL_OUTSIDE):
         def __init__(self, folder) -> None:
             super().__init__(folder)
             subprocess.run(["icacls", self.path, "/grant", f"*{rig.container.sid}:(R)"], check=True, capture_output=True, timeout=60)
     monkeypatch.setattr(self_test, "Outside", Hole)
-    failures = rig.broker.make_ready()
+    failures = self_test.judge(rig.broker, (language,))
     record_property("with_a_hole", str(failures))
-    assert _kinds(failures) == {"python": "wall", "java": "wall"} and "offen: Datei" in failures["python"].detail
+    assert _kinds(failures) == {language: "wall"} and "offen: Datei" in failures[language].detail
 
 
 @pytest.mark.windows

@@ -287,8 +287,8 @@ def test_a_program_that_prints_without_end_leaves_the_robots_clock_alone(station
 
 @pytest.mark.windows
 def test_a_broker_that_dies_takes_every_program_with_it(station, record_property):
-    """Its end closes the one handle of the job. The robot side's end of its last connection keeps the pipe's name taken,
-    so a broker that got the same name says that it cannot run; one with a name of its own can."""
+    """Its end closes the one handle of the job. A broker that finds its pipe's name taken says so and ends; one with a name
+    of its own runs."""
     runtime = sandbox_rig.windows_runtime()
     broker = station(runtime)
     assert broker.hears()["event"] == "ready", broker.log
@@ -298,11 +298,14 @@ def test_a_broker_that_dies_takes_every_program_with_it(station, record_property
     broker.process.kill()
     assert _all_gone(pids)
     record_property("seconds_until_all_gone", round(time.monotonic() - killed, 3))
-    same_name = station(runtime, broker.address)
-    event = same_name.hears()
-    assert (event["event"], event["reason"]) == ("unavailable", "control_pipe"), event
-    assert same_name.end() == edubotics_sandbox.EXIT_UNAVAILABLE
     conn.close()
+    transport = product.code_transport
+    descriptor = transport.CONTROL_PIPE_SDDL.format(user=transport.current_user_sid())
+    with contextlib.closing(transport.PipeListener(broker.address, descriptor, 1)):
+        same_name = station(runtime, broker.address)
+        event = same_name.hears()
+        assert (event["event"], event.get("reason")) == ("unavailable", "control_pipe"), event
+        assert same_name.end() == edubotics_sandbox.EXIT_UNAVAILABLE
     successor = station(runtime)
     assert successor.hears()["event"] == "ready", successor.log
     successor.control.close()                # the station is gone

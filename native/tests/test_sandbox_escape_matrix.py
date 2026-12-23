@@ -515,8 +515,16 @@ OPEN_TO_EVERY_CONTAINER = tuple(part.lower() for part in (
     "K HKEY_LOCAL_MACHINE|SYSTEM\\Software\\Microsoft\\TIP", "D C:\\ProgramData\\Microsoft\\Windows\\WER\\"))
 
 
+LINES_AT_ONCE = 100_000                      # the list lies in the program's own folder, which may hold 64 MB
+
+
 def _search(rig, lines: list) -> list:
-    """Which of these places a program can put something into, its own folder as the control."""
+    """Which of these places a program can put something into, a few programs after each other."""
+    return [place for at in range(0, len(lines), LINES_AT_ONCE) for place in _search_these(rig, lines[at:at + LINES_AT_ONCE])]
+
+
+def _search_these(rig, lines: list) -> list:
+    """With its own folder as the control."""
     program = rig.start({
         "main.py": "import os, time, probes\nprint('bereit')\nwhile not os.path.exists('../fertig'):\n    time.sleep(0.1)\n"
                    "for line in probes.writable(open('../liste', encoding='utf-8').read().split('\\n')):\n    print(line)\n"

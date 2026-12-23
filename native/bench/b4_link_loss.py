@@ -355,7 +355,8 @@ def run(arm, args, started_at, ask=input, script=__file__):
     hat_arm.write_record(
         "B4", script, arm, args, started_at, parameters=parameters(args), summary=summary,
         bar={"stop_starts_us": T_LINK_US, "early_us": BAR_EARLY_US, "late_us": BAR_LATE_US,
-             "a_stop_ticks_s2": spec.A_STOP_TICKS_S2, "after_hold_ticks": BAR_HOLD_TICKS, "gap_ticks": BAR_GAP_TICKS, "undisturbed_goal_error_ticks": 0},
+             "a_stop_ticks_s2": spec.A_STOP_TICKS_S2, "after_hold_ticks": BAR_HOLD_TICKS, "gap_ticks": BAR_GAP_TICKS,
+             "undisturbed_goal_error_ticks": 0},
         verdict=verdict, tables={"ring": (hat_arm.STATE_HEADER, rows)})
     arm.finish_session(ask)
     return verdict

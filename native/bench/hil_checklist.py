@@ -9,10 +9,10 @@ the first items and stands at HOME for the rest. ``--items`` runs some of them; 
 every item ran and passed, and three items wait for the firmware's update package (spec B, B10), so until then the
 best verdict is „no_bar“ with those three named.
 
-Nothing here rests on the board's word alone. Two items have another witness for what the board reads and writes:
+No item takes the board's word alone. Two have another witness for what the board reads and writes:
 ``servos-asked-directly`` switches the servo bus over to this computer for a moment and reads the servos' own registers,
-and in ``one-joint-at-a-time`` you say which joint moved and which way. The rest is timed by this computer's clock and
-judged by where the arm stands (``lib/hat_bars.py``).
+and in ``one-joint-at-a-time`` you say which joint moved and which way. Elsewhere the board's clock is held against this
+computer's, and the arm must stand where the program sent it (``lib/hat_bars.py``).
 
     python native/bench/hil_checklist.py --bench --port COM5 --servo-port COM6 --arm-serial V1-0001 \\
         --image-sha256 <app sha256>
@@ -40,7 +40,8 @@ IDLE_US = spec.T_IDLE_TORQUE_OFF_US
 BAR_IDLE_US = 1_000_000
 REBOOT_AT = 2 / 3                    # of the idle time
 BAR_RESTART_S = 3.0                  # the restart, which the board does not count: 0.4 s under QEMU, unmeasured on the chip
-BAR_CYCLE_US = 3_000                 # X9 with fast servos; the wire alone takes 2.0 to 2.6 ms (D-20261223-bench-bars-cycle-and-stream)
+# X9 with fast servos; the wire alone takes 2.0 to 2.6 ms (owner, D-20261223-bench-bars-cycle-and-stream).
+BAR_CYCLE_US = 3_000
 GLIDE = b4.GLIDE_TARGET
 KEY_MOTIONS = ("glide", "replay", "teleop", "setpoint")
 ON_A_PATH = ("glide", "replay", "dtr")  # these brake along their path; a stream keeps its last goal
@@ -126,7 +127,8 @@ class Items:
         """The stop of a motion by ``latch``: ``beats`` the board's µs it is counted from, if it is a silence."""
         self.arm.run(1.5)
         items = hat_arm.newest_motion(self.arm.ring())
-        numbers, failures = b4.judge_stop(items, beats, self.arm.jitter_us, b4.speeds_of("glide" if part == "dtr" else part), latch,
+        speeds = b4.speeds_of("glide" if part == "dtr" else part)
+        numbers, failures = b4.judge_stop(items, beats, self.arm.jitter_us, speeds, latch,
                                           "brake" if part in ON_A_PATH else "hold")
         return numbers, failures, hat_arm.state_rows(part, items, self.arm)
 
@@ -373,13 +375,15 @@ class Items:
         mark = arm.mark()
         arm.energise()
         arm.run(2.0)
-        states, moved = arm.named("STATE", mark), []
+        states, moved, held = arm.named("STATE", mark), [], []
         for j, (lo, hi) in enumerate(spec.WINDOWS):
             # a joint that lay outside its window is pulled in to it, by the servo itself: that way is not judged
-            reach = min(lay[j], max(lo, min(hi, lay[j]))), max(lay[j], max(lo, min(hi, lay[j])))
+            held.append(max(lo, min(hi, lay[j])))
+            reach = min(lay[j], held[j]), max(lay[j], held[j])
             moved.append(max(max(reach[0] - f["pos"][j], f["pos"][j] - reach[1], 0) for f in states))
-        failures = [f"joint {j + 1} moved {ticks} ticks at the torque-on" for j, ticks in enumerate(moved)
-                    if ticks > hat_bars.REST_TICKS]
+        # friction held the limp joint where it lay; torqued, it sags as every held joint does
+        failures = [f"joint {j + 1} moved {ticks} ticks at the torque-on"
+                    for j, (ticks, bar) in enumerate(zip(moved, hat_bars.rest_bar(held))) if ticks > bar]
         return {"turned_by_ticks": lay[0] - before, "moved_ticks": moved}, failures, []
 
     def limp_claw(self):
@@ -642,14 +646,15 @@ class Items:
 
 
     def idle_across_restart(self):
-        """The 300 s without a host go on across a restart: the arm holds, the board restarts itself after 200 s, the arm still
-        holds and falls limp after 300 s in all. By this computer's clock: never sooner, and later only by the restart, which
-        the board does not count. REBOOT is a software restart; the RESET key would be a power-on, which begins again."""
+        """The 300 s without a host go on across a restart: the arm holds, the board restarts itself after 200 s, the arm
+        still holds and falls limp after 300 s in all. By this computer's clock: never sooner, and later only by the
+        restart, which the board does not count. REBOOT is a software restart; the RESET key would be a power-on, which
+        begins again."""
         self.standing()
         arm = self.arm
-        self.ask(f"The arm holds for {IDLE_US / 6e7:.0f} minutes without this computer. After {REBOOT_AT * IDLE_US / 6e7:.1f} the "
-                 "board restarts and must go on holding; at the end the arm falls limp by itself: clear its way and keep a hand "
-                 "near the forearm. Press Enter ")
+        self.ask(f"The arm holds for {IDLE_US / 6e7:.0f} minutes without this computer. After "
+                 f"{REBOOT_AT * IDLE_US / 6e7:.1f} the board restarts and must go on holding; at the end the arm falls "
+                 "limp by itself: clear its way and keep a hand near the forearm. Press Enter ")
         arm.run(0.2)
         arm.beating = False
         quiet = arm.last_heartbeat
@@ -668,7 +673,8 @@ class Items:
             return {}, failures + [f"after the restart the arm no longer held: torque {ack['torque_mask']:#x}"], []
         event = arm.event("idle_torque_off", (1 - REBOOT_AT) * IDLE_US / 1e6 + 5 * BAR_RESTART_S)
         if event is None:
-            return {}, failures + [f"the torque did not go off within {arm.clock.now() - quiet:.0f} s: the count began again"], []
+            return {}, failures + [f"the torque did not go off within {arm.clock.now() - quiet:.0f} s: the count began "
+                                   "again"], []
         after = next(at for at, name, f in reversed(arm.heard) if f is event) - quiet
         if after < IDLE_US / 1e6 - 0.1:
             failures.append(f"the arm fell EARLY, after {after:.2f} s")
@@ -715,8 +721,8 @@ def run(arm, args, started_at, ask=input, script=__file__, servo_bus=None):
     hat_arm.write_record(
         "HIL", script, arm, args, started_at, parameters={"items": list(args.items)}, summary=summary,
         bar={"read_fail_us": READ_FAIL_US, "idle_us": IDLE_US, "idle_tolerance_us": BAR_IDLE_US,
-             "after_hold_ticks": b4.BAR_HOLD_TICKS, "a_stop_ticks_s2": spec.A_STOP_TICKS_S2, "cycle_overruns": 0, "cycle_us": BAR_CYCLE_US,
-             "command_us": COMMAND_BAR_US, "dtr_us": DTR_BAR_US, "one_joint_within_ticks": MOVED_WITHIN_TICKS,
+             "after_hold_ticks": b4.BAR_HOLD_TICKS, "a_stop_ticks_s2": spec.A_STOP_TICKS_S2, "cycle_overruns": 0,
+             "cycle_us": BAR_CYCLE_US, "command_us": COMMAND_BAR_US, "dtr_us": DTR_BAR_US, "one_joint_within_ticks": MOVED_WITHIN_TICKS,
              "same_reading": {"ticks": SAME_TICKS, "temperature_c": SAME_TEMP_C, "voltage_dv": SAME_VOLTAGE_DV},
              "rest_ticks": hat_bars.REST_TICKS},
         verdict=verdict, tables={"ring": (hat_arm.STATE_HEADER, rows)})

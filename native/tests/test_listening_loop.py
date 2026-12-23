@@ -319,7 +319,8 @@ def test_a_station_whose_listener_ended_ends_itself(tmp_path, loops, station_log
     running.join(ANSWER_S)
     assert not running.is_alive(), "it still says ready"
     assert codes == [station.EXIT_NOT_REACHABLE] == [5]
-    assert children.told == ["start", ("leave", False)], "nobody can stop the robot from the page any more: the station does"
+    assert children.told == ["start", "arm", ("leave", False)], (
+        "nobody can stop the robot from the page any more: the station does, and is gone in time however that hangs")
     said = [line for line in station_log[0] if line.startswith("[ERROR] [edubotics_station]: the listener")]
     assert len(said) == 1, station_log[0]
     host.close()

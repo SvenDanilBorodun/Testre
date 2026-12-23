@@ -171,12 +171,13 @@ def test_a_tier_that_never_ends_costs_its_budget_and_no_more(tmp_path, record_pr
         assert not [pid for pid in station.pids() if is_alive(pid)]
 
 
-def test_a_station_that_cannot_end_ends_itself(tmp_path):
+@pytest.mark.parametrize("host", ["is gone", "says shutdown and stays"])
+def test_a_station_that_cannot_end_ends_itself(tmp_path, host):
     """Its supervisor hangs in a call Windows never answers: the host that comes next finds the port free all the same."""
     values = {"STATION_PARENT_GONE_BUDGET_S": 1.0, "ROBOT_TIER_STOP_BUDGET_S": 60.0}
     with StationProcess(tmp_path, values, robot={"ignores_shutdown": True}) as station:
         station.start_the_environment()
-        station.channel.close()
+        station.channel.close() if host == "is gone" else station.channel.send("shutdown")
         assert station.ended() == 6
         assert [line for line in station.output if "not gone long after its stop" in line]
         net.listen_exclusive(port=station.port).close()

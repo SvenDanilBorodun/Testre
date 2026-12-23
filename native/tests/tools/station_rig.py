@@ -198,7 +198,7 @@ class NoChildren:
         self.told.append("start")
 
     def arm(self) -> None:
-        pass
+        self.told.append("arm")
 
     def leave(self, session_end: bool) -> None:
         self.told.append(("leave", session_end))

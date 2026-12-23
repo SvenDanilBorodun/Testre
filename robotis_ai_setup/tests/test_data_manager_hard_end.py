@@ -333,13 +333,14 @@ class _StartCase(BoundedTestCase):
         self.hub = D.FakeHub()
         START.hf_token_store.hub_api = self.hub
         self.opened = []
+        self.opened_dataset = F._OpenedDataset()
         self.open_raises = None
 
         def opener(repo, root):
             if self.open_raises is not None:
                 raise self.open_raises
             self.opened.append(repo)
-            return F._OpenedDataset()
+            return self.opened_dataset
         START.LeRobotDatasetWrapper = F.wrapper_stub(opener)
         START._resume_compatibility_check = lambda *a, **k: None
         self.root = pathlib.Path(tempfile.mkdtemp(prefix='dm_hard_end_'))
@@ -403,18 +404,24 @@ class TheStartJudgesACrashMarker(_StartCase):
 
     def test_a_dataset_nobody_could_check_is_not_called_interrupted(self):
         # LeRobot's own cache has no room or no path here: „Reparieren“ would
-        # not get further either (2026-12-23).
-        self.crash_marker()
-        not_checked = type('NotChecked', (Exception,), {})('no room')
-        self.dm._dataset_intact = lambda root: (_ for _ in ()).throw(not_checked)
-        self.assertFalse(self.check())
-        self.assertEqual(self.dm._last_warning_message, self.texts().dataset_unreadable_de(self.name))
-        self.assertEqual(self.opened, [])
-        self.assertTrue(self.marker.exists())
+        # not get further either (2026-12-23). When nobody knows what it is, it is
+        # offered: it proves every episode before it replaces anything.
+        for pcs, sentence in ((True, self.texts().dataset_not_now_de), (False, self.texts().dataset_damaged_de)):
+            self.crash_marker()
+            not_checked = type('NotChecked', (Exception,), {'pcs': pcs})('no room')
+
+            def judge(root, error=not_checked):
+                raise error
+            self.dm._dataset_intact = judge
+            self.assertFalse(self.check())
+            self.assertEqual(self.dm._last_warning_message, sentence(self.name))
+            self.assertEqual('„Reparieren“' in self.dm._last_warning_message, not pcs)
+            self.assertEqual(self.opened, [])
+            self.assertTrue(self.marker.exists())
 
     def test_only_a_verdict_makes_a_dataset_broken(self):
         engine = START._sibling('v3_surgery')
-        for error, broken in ((engine.SurgeryError('broken'), True), (engine.NotChecked('no room'), False),
+        for error, broken in ((engine.SurgeryError('broken'), True), (engine.NotChecked(OSError(28, 'no room')), False),
                               (MemoryError(), False), (PermissionError(13, 'held'), False)):
             with mock.patch.object(START, '_sibling', lambda name: types.SimpleNamespace(
                     SurgeryError=engine.SurgeryError, integrity=lambda root: (_ for _ in ()).throw(error))):
@@ -438,12 +445,35 @@ class TheStartJudgesACrashMarker(_StartCase):
         self.assertEqual(self.opened, [self.dm._save_repo_name])
 
     def test_a_resume_that_raises_names_the_dataset_that_cannot_be_opened(self):
-        self.open_raises = RuntimeError('An error occurred while generating the dataset')
-        self.assertFalse(self.check())
-        sentence = self.texts().dataset_unreadable_de(self.name)
-        self.assertEqual(self.dm._last_warning_message, sentence)
-        self.assertIn('Tab Daten', sentence)
-        self.assertNotIn('Internetverbindung', sentence)
+        """And what the student can do: „Reparieren“ is offered for it, unless it is known to be this PC."""
+        engine, sibling = START._sibling('v3_surgery'), START._sibling
+        for error, loads_here, sentence in (
+                (RuntimeError('An error occurred while generating the dataset'), True, self.texts().dataset_damaged_de),
+                (RuntimeError('An error occurred while generating the dataset'), False, self.texts().dataset_not_now_de),
+                (OSError(28, 'No space left on device'), True, self.texts().dataset_not_now_de)):
+            self.open_raises = error
+            with mock.patch.object(engine, '_loads_here', lambda: loads_here), \
+                    mock.patch.object(START, '_sibling', lambda name: engine if name == 'v3_surgery' else sibling(name)):
+                self.assertFalse(self.check())
+            said = self.dm._last_warning_message
+            self.assertEqual(said, sentence(self.name))
+            self.assertIn('Tab Daten', said)
+            self.assertNotIn('Internetverbindung', said)
+            record = START.dataset_sync.read_record(self.path) or {}
+            self.assertEqual(START.dataset_sync.is_damaged(record, START.dataset_sync.meta_digest(self.path)),
+                             '„Reparieren“' in said)
+            START.dataset_sync.update_record(self.path, START.dataset_sync.folder_id(self.path), damaged=None)
+            self.assertFalse(self.marker.exists(), 'no session died here')
+
+    def test_a_dataset_that_does_not_hold_what_it_counts_is_not_recorded_on(self):
+        """An old fault's: LeRobot opens it and records on, and then nothing repairs it, both lessons are gone."""
+        for episodes, counted in ((2, 1), (1, 2)):
+            self.opened_dataset = F._OpenedDataset(episodes=episodes, counted=counted)
+            self.assertFalse(self.check())
+            self.assertEqual(self.dm._last_warning_message, self.texts().dataset_damaged_de(self.name))
+            self.assertIsNone(self.dm._lerobot_dataset)
+            self.assertTrue(START.dataset_sync.is_damaged(
+                START.dataset_sync.read_record(self.path), START.dataset_sync.meta_digest(self.path)))
 
 
 class TheStartRemovesTheEncodersTempFolders(_StartCase):

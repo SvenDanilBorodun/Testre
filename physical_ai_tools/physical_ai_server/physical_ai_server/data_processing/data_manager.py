@@ -2507,11 +2507,17 @@ class DataManager:
                               file=sys.stderr, flush=True)
                         self._last_warning_message = record_texts_de.resume_codec_de(name)
                         return False
-                    except Exception:
+                    except Exception as e:
                         # D-2 (F1): the generic „Prüfe die Internetverbindung …“
                         # was wrong for a dataset LeRobot cannot open.
-                        self._last_warning_message = record_texts_de.dataset_unreadable_de(name)
+                        self._last_warning_message = self._why_it_does_not_open_de(name, e)
                         raise
+                    if not self._episodes_fit(dataset):
+                        print(f'Resume refused for {self._save_repo_name}: its episodes do not fit its counts',
+                              file=sys.stderr, flush=True)
+                        dataset_sync.note_damage(self._save_path)
+                        self._last_warning_message = record_texts_de.dataset_damaged_de(name)
+                        return False
                     # D4 (round 5): resuming an existing dataset is checked by
                     # LeRobot's own compatibility check BEFORE the robot type is
                     # stamped — another fps, another camera/joint set or another
@@ -2522,8 +2528,8 @@ class DataManager:
                     try:
                         dataset = patiently(functools.partial(
                             LeRobotDatasetWrapper.resume, self._save_repo_name, root=folder, **encoder))
-                    except Exception:
-                        self._last_warning_message = record_texts_de.dataset_unreadable_de(name)
+                    except Exception as e:
+                        self._last_warning_message = self._why_it_does_not_open_de(name, e)
                         raise
                 else:
                     dataset = self._create_dataset(

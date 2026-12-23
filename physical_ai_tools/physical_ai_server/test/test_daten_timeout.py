@@ -20,18 +20,27 @@ import textwrap
 
 import pytest
 
+from physical_ai_server.utils import platform_compat as PC
+
 HERE = Path(__file__).resolve().parent
 CHILD_BOUND_S = 60
 
 
 def _pytest(tmp_path, text, *options):
-    """The child pytest's exit code and everything it and its watchdog wrote."""
+    """The child pytest's exit code and everything it, its workers and its watchdog wrote."""
     shutil.copy(HERE / 'daten_timeout.py', tmp_path / 'daten_timeout.py')
     (tmp_path / 'test_hangs.py').write_text(textwrap.dedent(text), encoding='utf-8')
-    p = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-rA', *options, str(tmp_path)],
-                       cwd=str(tmp_path), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                       encoding='utf-8', errors='replace', timeout=CHILD_BOUND_S)
-    return p.returncode, p.stdout
+    output = tmp_path / 'output.txt'
+    with open(output, 'wb') as out:                      # no pipe: a worker that hangs would hold it open
+        p = PC.start_worker(subprocess.Popen, [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-rA',
+                                               *options, str(tmp_path)], 10, cwd=str(tmp_path), stdout=out, stderr=out)
+    try:
+        code = p.wait(CHILD_BOUND_S)
+    except subprocess.TimeoutExpired:
+        code = f'still there after {CHILD_BOUND_S} s'
+    finally:
+        PC.kill_tree(p)
+    return code, output.read_text(encoding='utf-8', errors='replace')
 
 
 if hasattr(signal, 'SIGALRM'):                          # Windows' guard is WATCHDOG, below
@@ -67,7 +76,7 @@ if hasattr(signal, 'SIGALRM'):                          # Windows' guard is WATC
             def test_the_next_test_runs():
                 assert True
         ''')
-        assert code == 1, out[-3000:]
+        assert code == 1, f'{code}: {out[-3000:]}'
         assert '3 failed, 1 passed' in out, out[-3000:]
         assert out.count('TestTimedOut') >= 3, out[-3000:]
 
@@ -109,7 +118,7 @@ if sys.platform == 'win32':
 @pytest.mark.parametrize('hangs', HANGS.values(), ids=HANGS)
 def test_the_watchdog_ends_what_never_returns_names_it_and_shows_every_thread(tmp_path, hangs):
     code, out = _pytest(tmp_path, WATCHED.format(hangs=hangs), '-k', 'not next')
-    assert code == (9 if sys.platform == 'win32' else -9), out[-3000:]
+    assert code == (9 if sys.platform == 'win32' else -9), f'{code}: {out[-3000:]}'
     assert 'test_hangs.py::test_hangs ran longer than 1.5 s' in out, out[-3000:]
     stacks = out[out.index('Timeout (0:00:01.5'):]
     assert ' in test_hangs' in stacks and ' in the_other_thread' in stacks, out[-3000:]
@@ -122,7 +131,7 @@ def test_under_xdist_a_hang_costs_its_own_test_alone(tmp_path):
     pytest.importorskip('xdist')
     code, out = _pytest(tmp_path, WATCHED.format(hangs=HANGS['a call that keeps the interpreter']).replace(
         'time.sleep(2 * TEST_TIMEOUT_S)', 'time.sleep(TEST_TIMEOUT_S / 2)'), '-n', '1', '--dist', 'loadfile')
-    assert code == 1 and '1 failed, 2 passed, 1 error' in out, out[-3000:]
+    assert code == 1 and '1 failed, 2 passed, 1 error' in out, f'{code}: {out[-3000:]}'
     assert "crashed while running 'test_hangs.py::test_hangs'" in out, out[-3000:]
     assert 'test_hangs.py::test_hangs ended a worker of this run' in out, out[-3000:]
 
@@ -154,7 +163,7 @@ def test_a_test_within_its_limit_is_left_alone(tmp_path):
             def test_four(self):
                 assert daten_timeout._watchdog.poll() is None
     ''')
-    assert code == 0 and '4 passed' in out and 'Timeout' not in out, out[-3000:]
+    assert code == 0 and '4 passed' in out and 'Timeout' not in out, f'{code}: {out[-3000:]}'
 
 
 def test_the_default_limit_is_generous():

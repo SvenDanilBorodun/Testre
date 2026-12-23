@@ -13,11 +13,13 @@ real DataManager on LeRobot 0.6.1, driven by the recorder smoke's ``Session``, e
 * a dataset in a codec the recorder cannot write: refused in German with no call into LeRobot at all;
 * a dataset whose data file no longer loads: refused in German, though LeRobot's own ``resume()``, which reads the
   metadata alone, would record into it;
+* a session killed in the middle of a take, whose leftovers another program holds open at the next Start (C5-08), which
+  goes on beside them; the Start after it removes them;
 * the dataset stored as on Windows (``--generations``, C5-05): edited by Daten's real engine, recorded on, edited
   again and recorded on once more, with every episode of the sessions and of the edits there at the end.
 
 In both that record on, LeRobot's own way to the Hub, which carries no token, is never taken (C5-06 acceptance 6).
-What x264 wrote into every MP4 is read afterwards. ``stack``; skipped on Windows until C5-08, like the smoke it uses.
+What x264 wrote into every MP4 is read afterwards. The first three run in both layouts, on Windows in its own (``stack``).
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_recorder_and_daten_smokes import (  # noqa: E402
-    RECORD_SMOKE_SCRIPT, SERVER_PARENT, WINDOWS_UNTIL_C5_08, _run, _tails, _x264_options, spawn)
+    IN_BOTH_LAYOUTS, RECORD_SMOKE_SCRIPT, SERVER_PARENT, _run, _tails, _x264_options, spawn)
 
 FLEET = Path(SERVER_PARENT) / "test" / "fixtures" / "lerobot_051_dataset" / "lena" / "omx_f_alt"
 BOUND_S = 180      # measured 7 s for the longest child on a workstation (Apple M5 Pro)
@@ -90,6 +92,10 @@ if mode == 'edited':
     print(json.dumps({'steps': steps, 'episodes': len(after), 'asked': spy.ASKED}))
     sys.exit(0)
 
+if mode == 'killed':
+    session = smoke.Session(smoke.ROOT, 'alt', warmup=0, episode=1, reset=0, n=5, frame_fn=frame)
+    session.run_while(lambda: session.dm._record_episode_count < 1 or session.dm._buffer_size() < 10)
+    os.kill(os.getpid(), 9)                                  # Windows' TerminateProcess
 if mode == 'dies':
     smoke.LeRobotDatasetWrapper.reopen = lambda self: os._exit(9)
 session = smoke.Session(smoke.ROOT, 'alt', warmup=0, episode=1, reset=0, n=2, frame_fn=frame, record_rule='grid')
@@ -102,27 +108,28 @@ print(json.dumps({'completed': session.completed, 'saved': session.dm._record_ep
 
 
 @pytest.fixture
-def dataset(tmp_path):
-    return Path(shutil.copytree(FLEET, tmp_path / "datasets" / "smoke" / NAME))
+def dataset(user_root):
+    return Path(shutil.copytree(FLEET, user_root / "datasets" / "smoke" / NAME))
 
 
-def _child(mode, tmp_path, *flags):
-    result, _ = _run(spawn.python_argv("-c", CHILD, RECORD_SMOKE_SCRIPT, mode, SERVER_PARENT, *flags), tmp_path, BOUND_S,
-                     EDUBOTICS_SMOKE_RUNTIME="native", EDUBOTICS_SMOKE_ROOT=str(tmp_path / "datasets"))
+def _child(mode, user_root, layout):
+    result, _ = _run(spawn.python_argv("-c", CHILD, RECORD_SMOKE_SCRIPT, mode, SERVER_PARENT, *filter(None, [layout])),
+                     user_root, BOUND_S,
+                     EDUBOTICS_SMOKE_RUNTIME="native", EDUBOTICS_SMOKE_ROOT=str(user_root / "datasets"))
     return result
 
 
 @pytest.mark.stack
-@WINDOWS_UNTIL_C5_08
-def test_a_fleet_dataset_survives_a_death_inside_the_checkpoint_and_keeps_its_quality(dataset, tmp_path):
+@IN_BOTH_LAYOUTS
+def test_a_fleet_dataset_survives_a_death_inside_the_checkpoint_and_keeps_its_quality(dataset, user_root, layout):
     marker = dataset.with_name(f"{NAME}.session.json")
-    died = _child("dies", tmp_path)
-    assert died.returncode == 9 and marker.is_file(), _tails(died.stdout, died.stderr)
+    died = _child("dies", user_root, layout)
+    assert died.returncode == 9 and marker.is_file(), _tails(died.stdout, died.stderr, user_root)
     # The episode the dead session had saved is there and whole.
     assert json.loads((dataset / "meta" / "info.json").read_text(encoding="utf-8"))["total_episodes"] == 3
 
-    after = _child("records", tmp_path)
-    assert after.returncode == 0, _tails(after.stdout, after.stderr)
+    after = _child("records", user_root, layout)
+    assert after.returncode == 0, _tails(after.stdout, after.stderr, user_root)
     report = json.loads(after.stdout.splitlines()[-1])
     assert report == {"completed": True, "saved": 2, "warnings": [], "episodes": 5, "frames": 25 + 3 * 30, "asked": []}, report
     assert not marker.exists()
@@ -131,43 +138,64 @@ def test_a_fleet_dataset_survives_a_death_inside_the_checkpoint_and_keeps_its_qu
     assert len(videos) == 2 * 4 and all(v == x264.LEROBOT_051 for v in videos.values()), videos
 
 
-def _refusal(mode, dataset, tmp_path) -> dict:
+@pytest.mark.stack
+def test_a_start_goes_on_beside_leftovers_another_program_holds(dataset, user_root):
+    """On Windows nobody removes a file that a scanner or a player has open without sharing its deletion, as Python's
+    own ``open`` does not. Elsewhere the first Start clears them."""
+    killed = _child("killed", user_root, "--generations")
+    left = sorted(dataset.glob("tmp*/*_streaming.mp4"))
+    assert abs(killed.returncode) == 9 and len(left) == 2, _tails(killed.stdout, killed.stderr, user_root)
+    holds = [open(path, "rb") for path in left]
+    for episodes, held in ((5, sys.platform == "win32"), (7, False)):
+        after = _child("records", user_root, "--generations")
+        assert after.returncode == 0, _tails(after.stdout, after.stderr, user_root)
+        report = json.loads(after.stdout.splitlines()[-1])
+        assert (report["completed"], report["warnings"], report["episodes"]) == (True, [], episodes), report
+        assert [path.exists() for path in left] == [held] * 2
+        for program in holds:
+            program.close()
+    assert not dataset.with_name(f"{NAME}.session.json").exists()
+
+
+def _refusal(mode, dataset, user_root, layout) -> dict:
     """The child's report of a Start that must refuse ``dataset``, no byte of which it may change."""
     before = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in dataset.rglob("*") if p.is_file()}
-    result = _child(mode, tmp_path)
-    assert result.returncode == 0, _tails(result.stdout, result.stderr)
-    assert {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in dataset.rglob("*") if p.is_file()} == before
+    result = _child(mode, user_root, layout)
+    assert result.returncode == 0, _tails(result.stdout, result.stderr, user_root)
+    after = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in dataset.rglob("*") if p.is_file()}
+    if layout:
+        after.pop(dataset / "current")                  # a dataset that came without its pointer has one now
+    assert after == before
     return json.loads(result.stdout.splitlines()[-1])
 
 
 @pytest.mark.stack
-@WINDOWS_UNTIL_C5_08
-def test_a_codec_the_recorder_cannot_write_is_refused_without_a_call_into_lerobot(dataset, tmp_path):
+@IN_BOTH_LAYOUTS
+def test_a_codec_the_recorder_cannot_write_is_refused_without_a_call_into_lerobot(dataset, user_root, layout):
     info = dataset / "meta" / "info.json"
     info.write_text(info.read_text(encoding="utf-8").replace('"h264"', '"vp9"'), encoding="utf-8")
-    assert _refusal("refused", dataset, tmp_path) == {
+    assert _refusal("refused", dataset, user_root, layout) == {
         "started": False, "calls": [],
         "sentence": "Der Datensatz „alt“ wurde in einem Videoformat aufgenommen, das dieser Roboter nicht aufnimmt. "
                     "Wähle einen neuen Aufgabennamen."}
 
 
 @pytest.mark.stack
-@WINDOWS_UNTIL_C5_08
-def test_a_dataset_whose_data_no_longer_loads_is_never_recorded_into(dataset, tmp_path):
+@IN_BOTH_LAYOUTS
+def test_a_dataset_whose_data_no_longer_loads_is_never_recorded_into(dataset, user_root, layout):
     data = dataset / "data" / "chunk-000" / "file-000.parquet"
     data.write_bytes(data.read_bytes()[:-200])          # its footer is gone; the metadata is whole
-    report = _refusal("unreadable", dataset, tmp_path)
+    report = _refusal("unreadable", dataset, user_root, layout)
     assert report["started"] is False and report["sentence"].startswith("Der Datensatz „alt“ auf dem Roboter lässt "
                                                                         "sich nicht öffnen"), report
 
 
 @pytest.mark.stack
-@WINDOWS_UNTIL_C5_08
-def test_a_dataset_in_generations_is_edited_and_recorded_on_and_loses_nothing(dataset, tmp_path):
+def test_a_dataset_in_generations_is_edited_and_recorded_on_and_loses_nothing(dataset, user_root):
     """The Start of an edited dataset once found no ``meta/`` in its folder and removed every recording of it."""
     (dataset / "meta" / "edubotics_record_rule.json").write_text('{"v":1,"record_rule":"grid"}', encoding="utf-8")
-    result = _child("edited", tmp_path, "--generations")
-    assert result.returncode == 0, _tails(result.stdout, result.stderr)
+    result = _child("edited", user_root, "--generations")
+    assert result.returncode == 0, _tails(result.stdout, result.stderr, user_root)
     report = json.loads(result.stdout.splitlines()[-1])
     whole = {"edited": True, "kept": True, "new": 2, "warnings": []}
     names = [step["in"] for step in report["steps"]]

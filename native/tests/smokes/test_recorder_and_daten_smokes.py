@@ -5,9 +5,10 @@
 """The recorder and Daten smokes on the native stack (spec C, C4-05b; main spec K13).
 
 C4-00 took the smokes that ran inside the ROS images away from ``main``; here they run on the native stack, so the
-proof's Linux leg runs them on every pull request. Each script runs in a child interpreter of the stack (``python
--X utf8 -I``, ``HF_HUB_OFFLINE=1``, a dataset root and a Hugging Face home of its own), and the test holds its exit
-code and the scenarios it reports:
+proof runs them on every pull request that touches them, on its Linux leg and (C5-08) as a standard user on Windows.
+Each script runs in a child interpreter of the stack (``python -X utf8 -I``, ``HF_HUB_OFFLINE=1``) in the folder of a
+student called Jörg Müller, with the native app's names below it (``user_root``), and the test holds its exit code and
+the scenarios it reports:
 
 * the recorder smoke (``reference_paths.RECORD_FSM_SMOKE``) with ``EDUBOTICS_SMOKE_RUNTIME=native``: one verdict
   line per scenario, in exactly the order ``test_smoke_modes.py`` holds its ``main()`` to (today's list with the
@@ -28,8 +29,9 @@ Both take a smoke's own verdicts, which are only as good as its verdict code: ``
 statement of both scripts.
 
 ``stack``: without the native stack (LeRobot 0.6.1, PyAV, pyarrow) the scripts fail and so does the test; it never
-skips for a missing package. The recorder smoke is skipped on Windows until C5-08. Each run gets its own session, so
-a bound that fires ends the smoke's own children with it.
+skips for a missing package. Each run is a process tree of its own (a session; on Windows the product's Job Object), so
+a bound that fires ends the smoke's own children with it; before that the smoke writes every thread's stack. No file it
+makes may have a longer path than a school PC takes, which GitHub's machines would let pass.
 """
 
 from __future__ import annotations
@@ -48,7 +50,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "native" / "engine"))
-from edubotics_proc import spawn  # noqa: E402
+from edubotics_proc import jobs, spawn  # noqa: E402
 
 sys.path.insert(0, str(REPO / "native" / "protocol"))
 import reference_paths  # noqa: E402
@@ -76,43 +78,100 @@ DATEN_SCENARIOS = ["fixture", "digest", "delete", "split", "merge", "verify", "c
 # far (34.6 minutes, run 49367904649).
 RECORDER_BOUND_S = 900
 DATEN_BOUND_S = 300
+END_S = 60                 # for the output of a run that was ended
+DUMP_S = 20                # before its bound a run writes where each of its threads stands
 VERDICT = re.compile(r"^\[(OK|FAIL)\] (\w+): ")
-# The Daten smoke run as ``python <script>`` runs it: its directory is not on the path, the server package's is.
-LAUNCHER = ("import runpy, sys\n"
-            "sys.path.insert(0, sys.argv[1])\n"
-            "sys.argv = sys.argv[2:]\n"
+# A smoke run as ``python <script>`` runs it: its directory is not on the path, the folders of the second argument are.
+LAUNCHER = ("import faulthandler, os, runpy, sys\n"
+            "faulthandler.dump_traceback_later(float(sys.argv[1]))\n"
+            "sys.path[:0] = filter(None, sys.argv[2].split(os.pathsep))\n"
+            "sys.argv = sys.argv[3:]\n"
             "runpy.run_path(sys.argv[0], run_name='__main__')\n")
-WINDOWS_UNTIL_C5_08 = pytest.mark.skipif(sys.platform == "win32", reason=(
-    "C5-08 runs the recorder smoke on the Windows leg, once the token lives in memory (C5-06) too"))
+# What every encoded video writes to stderr (a dozen lines each): a failure's own words would drown in it.
+CODEC_CHATTER = re.compile(r"^(\[(libx26[45]|swscaler|mp4|hevc) @ |x265 \[)")
+# A PC takes paths of 259 characters unless its administrator lifts that (GitHub's machines have). The longest name of
+# a local Windows account has 20.
+MAX_PATH = 260
+LONGEST_USER_ROOT = "C:\\Users\\" + "x" * 20 + "\\AppData\\Local\\EduBoticsStation"
 # Each smoke runs with its datasets as the image stores them and as Windows does (C5-05); on Windows only so.
 LAYOUTS = ["--generations"] if sys.platform == "win32" else ["", "--generations"]
 IN_BOTH_LAYOUTS = pytest.mark.parametrize("layout", LAYOUTS, ids=[flag.strip("-") or "today" for flag in LAYOUTS])
 
 
-def _run(argv: list[str], tmp_path: Path, bound_s: float, **environment) -> tuple[subprocess.CompletedProcess, float]:
-    """``argv`` in a session of its own with a Hugging Face home under ``tmp_path``; its output as text (``\\r\\n``
-    read as a line end). A run past ``bound_s`` is killed with every process of its session and fails the test."""
-    env = dict(os.environ, HF_HUB_OFFLINE="1", HF_HOME=str(tmp_path / "hf"), **environment)
+def _start(argv: list[str], **options) -> subprocess.Popen:
+    """``argv`` as a process tree of its own that ``_end`` ends. (``platform_compat.start_worker`` lowers the priority,
+    and ``spawn_child``'s Job is the one of all of a parent's children.)"""
+    if sys.platform != "win32":
+        return subprocess.Popen(argv, start_new_session=True, **options)
+    process = subprocess.Popen(argv, creationflags=spawn.CREATE_NO_WINDOW | spawn.CREATE_SUSPENDED, **options)
+    try:
+        process.job = jobs.new_job()
+        jobs.adopt_suspended(process._handle, process.pid, process.job)
+    except BaseException:
+        spawn.abandon(process)
+        raise
+    return process
+
+
+def _end(process: subprocess.Popen) -> None:
+    os.killpg(process.pid, signal.SIGKILL) if sys.platform != "win32" else jobs.terminate(process.job)
+
+
+def _run(argv: list[str], user_root: Path, bound_s: float, **environment) -> tuple[subprocess.CompletedProcess, float]:
+    """``argv`` as a process tree of its own with a Hugging Face home in ``user_root``; its output as text (``\\r\\n``
+    read as a line end). A run past ``bound_s`` is killed with every process it started and fails the test."""
+    temp = user_root / "temp"
+    temp.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, HF_HUB_OFFLINE="1", HF_HOME=str(user_root / "hf"), TMPDIR=str(temp), TEMP=str(temp),
+               TMP=str(temp), **environment)
     started = time.monotonic()
-    process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               text=True, encoding="utf-8", errors="replace", env=env, start_new_session=True)
+    process = _start(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                     encoding="utf-8", errors="replace", env=env)
     try:
         stdout, stderr = process.communicate(timeout=bound_s)
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL) if os.name == "posix" else process.kill()
-        stdout, stderr = process.communicate()
-        pytest.fail(f"{Path(argv[-1]).name} ran past {bound_s} s\n" + _tails(stdout, stderr))
+        _end(process)
+        stdout, stderr = process.communicate(timeout=END_S)
+        pytest.fail(f"it ran past {bound_s} s: {argv[-3:]}\n" + _tails(stdout, stderr, user_root))
     result = subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
     return result, time.monotonic() - started
 
 
-def _tails(stdout: str, stderr: str) -> str:
+def _script(path: str, *arguments: str, bound_s: float, folders=()) -> list[str]:
+    return spawn.python_argv("-c", LAUNCHER, str(bound_s - DUMP_S), os.pathsep.join(folders), path, *arguments)
+
+
+def _tails(stdout: str, stderr: str, user_root: Path) -> str:
+    said = [line for line in stderr.splitlines() if not CODEC_CHATTER.match(line)]
+    left = [f"{p.stat().st_size:>9} {p.relative_to(user_root)}" for p in sorted((user_root / "datasets").rglob("*"))
+            if p.is_file()]
     return ("--- stdout (tail) ---\n" + "\n".join(stdout.splitlines()[-80:])
-            + "\n--- stderr (tail) ---\n" + "\n".join(stderr.splitlines()[-60:]))
+            + "\n--- stderr (tail, without the codecs' lines) ---\n" + "\n".join(said[-150:])
+            + "\n--- the files it left ---\n" + "\n".join(left))
+
+
+def _on_a_school_pc(path: Path, user_root: Path) -> str:
+    """``path`` as it reads below the longest user root. Hugging Face's cache names a lock after its folder's path."""
+    as_a_name = os.path.splitdrive(user_root)[1].replace(os.sep, "_")
+    return (str(path).replace(str(user_root), LONGEST_USER_ROOT)
+            .replace(as_a_name, LONGEST_USER_ROOT[2:].replace("\\", "_")))
+
+
+def _too_long(user_root: Path) -> list[str]:
+    return [p for p in (_on_a_school_pc(path, user_root) for path in user_root.rglob("*")) if len(p) >= MAX_PATH]
 
 
 @pytest.mark.depsfree
-@WINDOWS_UNTIL_C5_08
+def test_no_smoke_runs_as_an_administrator_of_windows(request, monkeypatch):
+    import ctypes
+    from types import SimpleNamespace
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(shell32=SimpleNamespace(IsUserAnAdmin=lambda: 1)), raising=False)
+    with pytest.raises(AssertionError, match="as a standard user"):
+        request.getfixturevalue("user_root")
+
+
+@pytest.mark.depsfree
 def test_a_smoke_past_its_bound_is_ended_with_every_process_it_started(tmp_path):
     """A smoke's own children hold its output pipes (the shutdown and hard-kill children do), so killing the smoke
     alone would leave ``communicate()`` waiting for them (bpo-31935) and the leg would run into its own limit. Here a
@@ -125,6 +184,29 @@ def test_a_smoke_past_its_bound_is_ended_with_every_process_it_started(tmp_path)
     with pytest.raises(pytest.fail.Exception, match="ran past 1 s"):
         _run([sys.executable, "-c", holds_its_pipes], tmp_path, 1)
     assert time.monotonic() - started < hold_s / 3
+
+
+@pytest.mark.depsfree
+def test_an_overdue_smoke_says_where_it_stands_and_what_it_left(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "DUMP_S", 2)
+    (tmp_path / "datasets").mkdir()
+    (tmp_path / "datasets" / "half.mp4").write_bytes(b"x" * 7)
+    script = tmp_path / "stands.py"
+    script.write_text("import sys, time\nprint('[libx264 @ 0x1] kb/s:1', file=sys.stderr)\n"
+                      "def stands_still():\n    time.sleep(60)\nstands_still()\n", encoding="utf-8")
+    with pytest.raises(pytest.fail.Exception) as said:
+        _run(_script(str(script), bound_s=4), tmp_path, 4)
+    said = str(said.value)
+    assert " in stands_still" in said and "7 half.mp4" in said.replace(f"datasets{os.sep}", "") and "libx264" not in said
+
+
+@pytest.mark.depsfree
+def test_a_path_is_judged_as_long_as_it_gets_on_a_school_pc(tmp_path):
+    folder = Path(*tmp_path.parts, "hf")
+    named_after_it = os.path.splitdrive(folder)[1].replace(os.sep, "_")
+    longest = len(LONGEST_USER_ROOT)
+    assert longest == 60 and len(_on_a_school_pc(folder, tmp_path)) == longest + 3
+    assert len(_on_a_school_pc(folder / f"{named_after_it}.lock", tmp_path)) == 2 * (longest + 3) - 2 + 6
 
 
 def _x264_options():
@@ -172,21 +254,21 @@ def _written(datasets: Path) -> dict:
 
 
 @pytest.mark.stack
-@WINDOWS_UNTIL_C5_08
 @IN_BOTH_LAYOUTS
-def test_the_recorder_smoke_passes_on_the_native_runtime(tmp_path, record_property, layout):
-    result, seconds = _run(spawn.python_argv(RECORD_SMOKE_SCRIPT, *filter(None, [layout])), tmp_path, RECORDER_BOUND_S,
-                           EDUBOTICS_SMOKE_RUNTIME="native", EDUBOTICS_SMOKE_ROOT=str(tmp_path / "datasets"))
+def test_the_recorder_smoke_passes_on_the_native_runtime(user_root, record_property, layout):
+    result, seconds = _run(_script(RECORD_SMOKE_SCRIPT, *filter(None, [layout]), bound_s=RECORDER_BOUND_S), user_root,
+                           RECORDER_BOUND_S, EDUBOTICS_SMOKE_RUNTIME="native",
+                           EDUBOTICS_SMOKE_ROOT=str(user_root / "datasets"))
     record_property("seconds", round(seconds, 1))
     lines = result.stdout.splitlines()
     verdicts = [match.groups() for match in map(VERDICT.match, lines) if match]
     failed = [line for line in lines if line.startswith("[FAIL]")]
-    detail = "\n".join(failed + [_tails(result.stdout, result.stderr)])
+    detail = "\n".join(failed + [_tails(result.stdout, result.stderr, user_root)])
     assert result.returncode == 0, detail
     assert [name for _, name in verdicts] == RECORDER_SCENARIOS, detail
     assert all(verdict == "OK" for verdict, _ in verdicts), detail
     assert lines[-1] == "SMOKE RESULT: PASS", detail
-    written = _written(tmp_path / "datasets")
+    written = _written(user_root / "datasets")
     assert len(written) >= 12, sorted(written)       # every scenario that keeps an episode, each in its own dataset
     trained = _columns(json.loads((FENCE_DATASET / "meta" / "info.json").read_text(encoding="utf-8")))
     for name, (version, cameras, videos, columns, root) in written.items():
@@ -194,16 +276,16 @@ def test_the_recorder_smoke_passes_on_the_native_runtime(tmp_path, record_proper
         assert version == "v3.0" and cameras == [RECORDER_PROFILE] * 2, (name, version, cameras)
         assert videos and all(v == _x264_options().PSNR_VERYFAST_CRF21 for v in videos), (name, videos)
         assert columns == trained, f"{name}: the fence trains other columns than the recorder writes"
+    assert _too_long(user_root) == []
 
 
 @pytest.mark.stack
 @IN_BOTH_LAYOUTS
-def test_the_daten_smoke_passes_on_the_native_stack(tmp_path, record_property, layout):
-    result, seconds = _run(
-        spawn.python_argv("-c", LAUNCHER, SERVER_PARENT, DATEN_SMOKE_SCRIPT, *filter(None, [layout])), tmp_path,
-        DATEN_BOUND_S)
+def test_the_daten_smoke_passes_on_the_native_stack(user_root, record_property, layout):
+    result, seconds = _run(_script(DATEN_SMOKE_SCRIPT, *filter(None, [layout]), bound_s=DATEN_BOUND_S,
+                                   folders=[SERVER_PARENT]), user_root, DATEN_BOUND_S)
     record_property("seconds", round(seconds, 1))
-    detail = _tails(result.stdout, result.stderr)
+    detail = _tails(result.stdout, result.stderr, user_root)
     assert result.returncode == 0, detail
     report = json.loads(result.stdout.splitlines()[-1])
     assert report["ok"] is True and report["failed"] == [], detail

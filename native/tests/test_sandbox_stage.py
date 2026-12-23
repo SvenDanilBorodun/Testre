@@ -79,10 +79,12 @@ def test_every_python_in_the_container_names_its_pipes_where_it_may(monkeypatch)
     runpy.run_path(str(stage_sandbox.SITECUSTOMIZE))
     assert fake.CreateNamedPipe("\\\\.\\pipe\\pyc-1", 3) == "CreateNamedPipe"
     fake.WaitNamedPipe("\\\\.\\pipe\\pyc-1", 1000)
+    fake.CreateFile("\\\\.\\pipe\\pyc-1", 0)
     fake.CreateFile("\\\\.\\pipe\\LOCAL\\edubotics-rpc-1", 0)
     fake.CreateFile("notiz.txt", 0)
     assert asked == [("CreateNamedPipe", "\\\\.\\pipe\\LOCAL\\pyc-1", 3),
                      ("WaitNamedPipe", "\\\\.\\pipe\\LOCAL\\pyc-1", 1000),
+                     ("CreateFile", "\\\\.\\pipe\\LOCAL\\pyc-1", 0),
                      ("CreateFile", "\\\\.\\pipe\\LOCAL\\edubotics-rpc-1", 0), ("CreateFile", "notiz.txt", 0)]
 
 

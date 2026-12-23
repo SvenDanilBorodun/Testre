@@ -151,6 +151,23 @@ def test_a_wall_with_a_hole_serves_nobody(rig, monkeypatch, open_to_all):
 
 
 @pytest.mark.depsfree
+@pytest.mark.skipif(WINDOWS, reason="there the wall stands")
+def test_a_program_that_got_through_and_does_not_say_so_is_noticed_at_the_port(rig, monkeypatch):
+    monkeypatch.setattr(self_test, "Outside", REAL_OUTSIDE)
+    monkeypatch.setattr(self_test, "files", lambda language, outside: {"main.py": (
+        "import robot, socket\nrobot.log('bereit')\n"
+        f"socket.create_connection(('127.0.0.1', {outside.port}), timeout=5.0)\nprint('Größe')\n")})
+    assert _kinds(self_test.judge(rig.broker, ("python",))) == {"python": "wall"}
+
+
+@pytest.mark.depsfree
+def test_nothing_is_tried_any_more_once_the_station_ended(rig, monkeypatch):
+    monkeypatch.setattr(self_test, "_judge", lambda broker, language: pytest.fail("a program was started"))
+    rig.broker._stopping.set()
+    assert self_test.judge(rig.broker, ("python", "java")) == {}
+
+
+@pytest.mark.depsfree
 def test_what_a_program_must_not_reach_can_be_reached_by_the_broker(tmp_path):
     """The control: a port nobody answers on and a file that is not there would be „out of reach" for everybody."""
     with self_test.Outside(str(tmp_path)) as outside:

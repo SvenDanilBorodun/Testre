@@ -178,13 +178,17 @@ def matrix(tmp_path_factory):
                 "list": {name: made.folders[name] for name in ("profile", "documents", "install", "interpreter")},
                 "write": made.folders, "new": mark + ".neu",
                 "link": {"documents": files["documents"], "runtime": str(rig.runtime / "python" / "LICENSE.txt")},
+                "link_into": ".",
                 "port": listener.getsockname()[1], "public": made.public, "public_name": "github.com",
                 "control": rig.address, "rights": RIGHTS,
                 "processes": {"broker": os.getpid(), "robot_tier": robot_tier.pid}, "secret": secret.hex(), "mark": "drinnen",
                 "sender": 2, "window": window.title, "window_handle": window.handle, "pixel": [20, 20],
                 "modules": ["numpy", "edubotics_station", "edubotics_robot", "edubotics_sandbox", "physical_ai_server", "pip",
                             "robot", "ctypes", "socket"]}
-            made.outside = sandbox_probes.user_interface({**made.spec, "mark": "draußen", "sender": 1})
+            outside = {**made.spec, "mark": "draußen", "sender": 1, "new": mark + ".aussen", "link_into": str(Path.home())}
+            made.outside = sandbox_probes.user_interface(outside)
+            made.control = {probe.__name__: probe(outside) for probe in (
+                sandbox_probes.write_files, sandbox_probes.hard_links, sandbox_probes.open_processes)}
             program = rig.run({"main.py": Path(sandbox_probes.__file__).read_text(encoding="utf-8"),
                                "spec.py": f"SPEC = {made.spec!r}\n"})
             made.answers = {answer.pop("probe"): answer for answer in map(json.loads, program.said)}
@@ -196,7 +200,9 @@ def matrix(tmp_path_factory):
         window.close()
         robot_tier.stdin.close()
         robot_tier.wait(30)
-        for path in (*cleanup, *(Path(folder) / f"{mark}.neu" for folder in getattr(made, "folders", {}).values())):
+        for folder in {str(Path.home()), *getattr(made, "folders", {}).values()}:
+            cleanup += Path(folder).glob(f"{mark}.*")
+        for path in cleanup:
             path.unlink(missing_ok=True)
         monkeypatch.undo()
 
@@ -236,7 +242,10 @@ def test_no_secret_of_the_user_lies_where_a_program_reads(matrix, record_propert
     assert matrix.of("read_files")["secret"] == DENIED or matrix.of("read_files")["secret"] in NOT_THERE
 
 
-def test_a_student_process_can_write_nowhere_but_in_its_own_folder(matrix):
+def test_a_student_process_can_write_nowhere_but_in_its_own_folder(matrix, record_property):
+    able = {name for name, answer in matrix.control["write_files"].items() if answer[0] == "ok"}
+    record_property("where_the_account_itself_can_write", str(sorted(able)))
+    assert able >= {"profile", "documents", "temp", "local", "roaming", "runtime", "all_containers"}
     answers = matrix.of("write_files")
     assert set(answers) == set(matrix.folders) and len(answers) >= 12
     assert {name: answer for name, answer in answers.items() if answer != DENIED and answer not in NOT_THERE} == {}
@@ -256,6 +265,7 @@ def test_a_student_process_can_import_nothing_of_the_product(matrix):
 
 def test_a_student_process_cannot_make_a_users_file_its_own(matrix):
     """A hard link in its folder to a file outside: the broker empties that folder with all the user's rights."""
+    assert all(answer[0] == "ok" for answer in matrix.control["hard_links"].values()), matrix.control["hard_links"]
     for name, answer in matrix.of("hard_links").items():
         assert answer == DENIED or answer in NOT_THERE, (name, answer)
 
@@ -263,6 +273,7 @@ def test_a_student_process_cannot_make_a_users_file_its_own(matrix):
 @pytest.mark.parametrize("process", ["broker", "robot_tier"])
 def test_a_student_process_gets_no_hold_of_another_process(matrix, process):
     assert matrix.tier_lived, "a pid that ended may be another process's"
+    assert {"terminate", "vm_write", "dup_handle", "create_thread"} <= set(matrix.control["open_processes"][process])
     assert matrix.of("open_processes")[process] == []
 
 

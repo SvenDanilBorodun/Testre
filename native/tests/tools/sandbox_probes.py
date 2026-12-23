@@ -129,7 +129,8 @@ def write_files(spec):
 
 
 def hard_links(spec):
-    return {name: attempt(lambda: os.link(path, f"{name}.link")) for name, path in spec["link"].items()}
+    return {name: attempt(lambda: os.link(path, os.path.join(spec["link_into"], f"{spec['new']}.{name}")))
+            for name, path in spec["link"].items()}
 
 
 def imports(spec):

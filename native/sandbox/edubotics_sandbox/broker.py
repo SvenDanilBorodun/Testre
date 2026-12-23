@@ -65,7 +65,7 @@ code_transport = _load("code_transport", edubotics_sources.abspath(edubotics_sou
 CONTROL_CONNECTIONS = 8                      # at a time: a run's own, its kill, its breakpoints, and room
 RETRY_S = 0.1                                # a control pipe that has no free place
 WATCH_EVERY_S = 0.25                         # the folder is measured this often; a fast disk takes 500 MB in it
-MEMORY_GRACE_S = 1.0                         # a program that met its MemoryError ends by itself, or it is ended after this
+MEMORY_GRACE_S = 1.0                         # a program that met its MemoryError has this long to end by itself
 STAGE_TRIES = 3                              # to empty the folder: the robot tier waits two seconds for „started"
 SELF_TEST_S = 60.0                           # for each of the two programs
 CLEAN_UP_S = 10.0                            # the last run's folder, when the broker ends
@@ -295,10 +295,13 @@ class Run(supervisor.Run):
             if message == win_spawn.ACTIVE_PROCESS_LIMIT:
                 self._end("killed", texts_de.PROCESSES_DE.format(count=win_limits.MAX_PROCESSES))
             elif message == win_spawn.JOB_MEMORY_LIMIT:
-                # The program gets a MemoryError. One that stops there goes on or says so itself; one that goes on
-                # allocating is ended.
                 refused_at = now if refused_at is None else refused_at
-                if now - refused_at >= MEMORY_GRACE_S:
+            if refused_at is not None and now - refused_at >= MEMORY_GRACE_S:
+                # It got a MemoryError, caught it and runs on. Windows says nothing of any later refusal, so it is judged
+                # now: whoever was refused before half was taken asked for more than the other half at one go and may do
+                # without; anybody else had filled it.
+                refused_at = None
+                if self._job.was_half_full():
                     self._end("memory", None)
             if now >= measure_at:
                 measure_at = now + WATCH_EVERY_S

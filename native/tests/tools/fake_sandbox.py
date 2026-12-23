@@ -50,6 +50,7 @@ class Job:
 
     def __init__(self, limits) -> None:
         self.limits, self.messages, self.programs, self.closed = limits, queue.Queue(), [], False
+        self.half_full = False               # what ``was_half_full`` answers
         Job.made.append(self)
 
     def next_message(self, timeout_s: float):
@@ -57,6 +58,10 @@ class Job:
         with contextlib.suppress(queue.Empty):
             return self.messages.get(timeout=timeout_s)
         return None
+
+    def was_half_full(self) -> bool:
+        assert not self.closed, "a closed job was asked"
+        return self.half_full
 
     def terminate(self) -> None:
         assert not self.closed, "a closed job was ended"

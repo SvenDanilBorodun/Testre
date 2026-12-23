@@ -562,32 +562,41 @@ def test_the_fake_wall_has_the_real_ones_shape():
     for name in ("spawn", "pipe_to_child", "close_handle"):
         fake = inspect.signature(getattr(fake_sandbox, name))
         assert list(fake.parameters) == list(inspect.signature(getattr(real, name)).parameters), name
-    for name in ("__init__", "next_message", "terminate", "close"):
+    for name in ("__init__", "next_message", "was_half_full", "terminate", "close"):
         assert list(inspect.signature(getattr(fake_sandbox.Job, name)).parameters) == list(
             inspect.signature(getattr(real.Job, name)).parameters), name
 
 
 @pytest.mark.depsfree
 @pytest.mark.skipif(WINDOWS, reason="Windows sends its own; test_sandbox_windows.py makes it")
-@pytest.mark.parametrize("messages, kind, said", [
-    ([win_spawn.ACTIVE_PROCESS_LIMIT], "killed", [texts_de.PROCESSES_DE.format(count=win_limits.MAX_PROCESSES)]),
-    ([win_spawn.JOB_MEMORY_LIMIT, 1.2, win_spawn.JOB_MEMORY_LIMIT], "memory", []),
+@pytest.mark.parametrize("message, kind, said", [
+    (win_spawn.ACTIVE_PROCESS_LIMIT, "killed", [texts_de.PROCESSES_DE.format(count=win_limits.MAX_PROCESSES)]),
+    (win_spawn.JOB_MEMORY_LIMIT, "memory", []),
 ])
-def test_what_windows_says_about_the_job_ends_the_program(rig, messages, kind, said):
+def test_what_windows_says_about_the_job_ends_the_program(rig, message, kind, said):
+    """Said once: Windows reports a program's first refusal and none after it (run 51416650373)."""
     program = rig.start("import time\nprint('da')\ntime.sleep(600)\n")
     program.line("da")
-    for message in messages:
-        time.sleep(message) if isinstance(message, float) else fake_sandbox.Job.made[-1].messages.put(message)
+    job = fake_sandbox.Job.made[-1]
+    job.half_full = True
+    said_at = time.monotonic()
+    job.messages.put(message)
     program.wait()
     assert program.end == {"ev": "exited", "code": -9, "kind": kind} and program.said == ["da", *said]
+    assert program.events[-1][0] - said_at < 2.0, "the package's bound"
 
 
 @pytest.mark.depsfree
 @pytest.mark.skipif(WINDOWS, reason="Windows sends its own; test_sandbox_windows.py makes it")
-def test_a_memory_error_that_was_caught_and_left_alone_ends_nothing(rig):
-    program = rig.start("import time\nprint('da')\ntime.sleep(2)\nprint('weiter')\n")
+def test_a_program_that_asked_for_too_much_at_one_go_may_do_without(rig):
+    """And is judged anew when it is refused a second time, by then half full."""
+    program = rig.start("import time\nprint('da')\ntime.sleep(2)\nprint('weiter')\ntime.sleep(600)\n")
     program.line("da")
-    for message in (win_spawn.JOB_MEMORY_LIMIT, 6, 7, 4, win_spawn.JOB_MEMORY_LIMIT):
-        fake_sandbox.Job.made[-1].messages.put(message)
+    job = fake_sandbox.Job.made[-1]
+    for message in (win_spawn.JOB_MEMORY_LIMIT, 6, 7, 4):
+        job.messages.put(message)
+    program.line("weiter")
+    job.half_full = True
+    job.messages.put(win_spawn.JOB_MEMORY_LIMIT)
     program.wait()
-    assert program.said == ["da", "weiter"] and program.end == {"ev": "exited", "code": 0}
+    assert program.end == {"ev": "exited", "code": -9, "kind": "memory"}

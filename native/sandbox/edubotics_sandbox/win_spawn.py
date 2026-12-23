@@ -121,6 +121,13 @@ class Job:
             return message.value
         return None
 
+    def was_half_full(self) -> bool:
+        """Whether it ever held more than half of the memory it may."""
+        found = jobs._types()[0]()
+        check(api().QueryInformationJobObject(self.handle, _EXTENDED_LIMITS, ctypes.byref(found), ctypes.sizeof(found), None),
+              "QueryInformationJobObject")
+        return found.PeakJobMemoryUsed > found.JobMemoryLimit // 2
+
     def terminate(self) -> None:
         """End every process in it."""
         jobs.terminate(self.handle)

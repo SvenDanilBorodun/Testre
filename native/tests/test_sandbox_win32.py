@@ -248,6 +248,19 @@ def test_a_job_that_misses_one_limit_is_no_job(job_windows, fail):
     assert fake.closed == ([0x50, 0x60] if fail == 7 else [0x50])
 
 
+@pytest.mark.parametrize("peak, half_full", [(0, False), (256, False), (257, True), (512, True)])
+def test_a_job_knows_whether_it_ever_was_half_full(job_windows, peak, half_full):
+    """Windows' own two numbers: the most the job ever held, and what it may."""
+    fake = job_windows()
+
+    def query(job, kind, value, size, returned):
+        assert (job, kind, size, returned) == (0x50, 9, ctypes.sizeof(value._obj), None)
+        value._obj.JobMemoryLimit, value._obj.PeakJobMemoryUsed = 512, peak
+        return 1
+    fake.QueryInformationJobObject = query
+    assert win_spawn.Job(win_limits.Limits(memory=512, processes=32, cpu_rate=1250)).was_half_full() is half_full
+
+
 def test_the_broker_steps_behind_the_engine(monkeypatch):
     calls = []
     fake = types.SimpleNamespace(GetCurrentProcess=lambda: 0x99,

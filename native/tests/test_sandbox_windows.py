@@ -447,6 +447,37 @@ def test_measure_what_java_offers_here(rig, record_property):
     record_property("java_end", json.dumps([program.end, program.errors[-5:]], ensure_ascii=False))
 
 
+# The robot's pipe, opened as ``RpcClient`` does and as ``robot.py`` does, each three times: what Windows says to it.
+AT_THE_PIPE = {"java": """public class Main { public static void main(String[] args) throws Exception {
+    for (int i = 0; i < 3; i++) {
+        try (var pipe = new java.io.RandomAccessFile(System.getenv("CODE_RPC_SOCKET"), "rw")) { System.out.println("offen"); }
+        catch (java.io.IOException e) { System.out.println(e.getMessage()); }
+        Thread.sleep(300);
+    } } }
+""", "python": """import _winapi, os, time
+for how, share, disposition, flags in ("wie Python", 0, 3, 0x40100000), ("wie Java", 3, 4, 0x80):
+    for _ in range(3):
+        try:
+            _winapi.CloseHandle(_winapi.CreateFile(os.environ["CODE_RPC_SOCKET"], 0xC0000000, share, 0, disposition, flags, 0))
+            print(how, "offen")
+        except OSError as error:
+            print(how, error.winerror)
+        time.sleep(0.3)
+"""}
+
+
+def test_measure_what_a_program_meets_at_the_robots_pipe(rig, monkeypatch, record_property):
+    """Run 51463300540: the self-test's Java found no pipe for four seconds when a Python had run just before it, in the same
+    stage where it found it alone. As students' programs, and as the self-test's own, in the order the product has."""
+    for number, language in enumerate(("java", "python", "java", "java", "python", "java"), 1):
+        program = rig.run(AT_THE_PIPE[language], language)
+        record_property(f"program_{number}_{language}", json.dumps([program.said, program.end, program.errors[-2:]]))
+    monkeypatch.setattr(self_test, "_JAVA", AT_THE_PIPE["java"])
+    for number in range(2):
+        record_property(f"self_test_{number}", str(self_test.judge(rig.broker, self_test.LANGUAGES)))
+    record_property("self_test_java_alone", str(self_test.judge(rig.broker, ("java",))))
+
+
 def test_measure_memory_that_is_nobodys(rig, record_property):
     """Shared memory is Windows' to count, not the process's: 700 MB of it beside a job of 512."""
     program = rig.run("import mmap, time\nheld = []\nfor number in range(7):\n    held.append(mmap.mmap(-1, 10 ** 8))\n"

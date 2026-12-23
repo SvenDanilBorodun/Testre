@@ -41,6 +41,12 @@ def test_the_numbers_are_the_containers():
     assert broker.CONTROL_CONNECTIONS == broker.supervisor._LISTEN_BACKLOG
 
 
+def test_the_floor_of_free_bytes_is_the_recorders():
+    """Below it the recorder ends an episode; a program must not have taken the last of that."""
+    path = REPO / "physical_ai_tools/physical_ai_server/physical_ai_server/signal_status.py"
+    assert f"DISK_CRITICAL_FLOOR_BYTES = {win_limits.FREE_FLOOR_BYTES:_}\n" in path.read_text(encoding="utf-8")
+
+
 def test_each_language_has_the_memory_that_is_its_own():
     assert run.L.RLIMIT_AS_BYTES["python"] != run.L.RLIMIT_AS_BYTES["java"]
     for language, memory in run.L.RLIMIT_AS_BYTES.items():

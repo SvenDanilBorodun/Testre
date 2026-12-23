@@ -165,12 +165,12 @@ def _unlink(path: str) -> None:
 
 def _open_up(function, path: str, _error) -> None:
     """A program can make what it owns read-only or shut everybody out of it. The broker is the same user and can take both
-    back, unless the owner's own right was taken as well."""
+    back, unless the owner's own right was taken as well. The list first: the mark cannot be changed on what is shut."""
     try:
         if not is_link(path):
-            os.chmod(path, stat.S_IRWXU)
             if sys.platform == "win32":
                 win_acl.let_everybody_in(path)
+            os.chmod(path, stat.S_IRWXU)
         if function in (os.unlink, os.rmdir):
             function(path)
     except OSError:

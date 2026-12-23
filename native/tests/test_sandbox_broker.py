@@ -614,6 +614,26 @@ def test_the_folder_is_measured_as_long_as_the_program_runs(rig):
 
 
 @pytest.mark.depsfree
+def test_no_program_starts_on_a_drive_that_is_all_but_full(rig, monkeypatch):
+    monkeypatch.setattr(run_folder, "free_bytes", lambda folder: win_limits.FREE_FLOOR_BYTES - 1)
+    program = rig.run("print('nie')\n")
+    assert program.said == [texts_de.DRIVE_FULL_DE] and program.end == {"ev": "exited", "code": 1}, program.story()
+
+
+@pytest.mark.depsfree
+def test_a_program_ends_when_the_drive_runs_full_beside_it(rig, monkeypatch):
+    """Whoever takes it: the recorder beside it needs the rest."""
+    left = [win_limits.FREE_FLOOR_BYTES * 3]
+    monkeypatch.setattr(run_folder, "free_bytes", lambda folder: left[0])
+    program = rig.start("import time\nprint('da')\ntime.sleep(600)\n")
+    program.line("da")
+    left[0] = win_limits.FREE_FLOOR_BYTES - 1
+    program.wait()
+    assert program.said == ["da", texts_de.DRIVE_FULL_DE], program.story()
+    assert program.end == {"ev": "exited", "code": -9, "kind": "killed"}
+
+
+@pytest.mark.depsfree
 def test_a_programs_files_are_as_they_were_written(rig):
     """A line end of Windows would move every column of a compile error."""
     assert rig.run("a = 1\nprint(open(__file__, 'rb').read().count(b'\\r'))\n").said == ["0"]

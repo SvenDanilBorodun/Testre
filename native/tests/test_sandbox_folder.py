@@ -172,6 +172,52 @@ def test_a_link_that_does_not_go_opens_nothing_of_the_student_up(folder, documen
     assert run_folder._removed(str(link)) is True and opened == []
 
 
+@pytest.mark.depsfree
+def test_what_is_locked_is_opened_before_anything_else_is_asked_of_it(folder, monkeypatch):
+    """Windows asks for a right to change even the read-only mark, and a locked file refuses it. The owner may still write a
+    new list, so that comes first (run 51450109919: the other way round, every locked folder stayed for good)."""
+    locked, chmod = {str(folder / "zu"), str(folder / "zu" / "geheim.txt")}, os.chmod
+    (folder / "zu").mkdir()
+    (folder / "zu" / "geheim.txt").write_text("x", encoding="utf-8")
+    unlink, rmdir, scandir = os.unlink, os.rmdir, os.scandir
+
+    def asks(action):
+        def do(path, *more, **options):
+            if str(path) in locked:
+                raise PermissionError(13, "Access is denied", str(path))
+            return action(path, *more, **options)
+        return do
+    monkeypatch.setattr(run_folder.sys, "platform", "win32")
+    monkeypatch.setattr(run_folder, "spelled", str)
+    monkeypatch.setattr(run_folder.win_acl, "let_everybody_in", locked.discard)
+    for name, action in (("chmod", chmod), ("unlink", unlink), ("rmdir", rmdir), ("scandir", scandir)):
+        monkeypatch.setattr(run_folder.os, name, asks(action))
+    monkeypatch.setattr(run_folder.shutil, "rmtree", _rmtree_by_path)
+    assert run_folder._removed(str(folder / "zu")) is True and not (folder / "zu").exists() and locked == set()
+
+
+def _rmtree_by_path(path, onexc) -> None:
+    """``shutil.rmtree`` as it goes on Windows: by names, and every refusal handed to ``onexc``."""
+    try:
+        with os.scandir(path) as entries:
+            found = [entry.path for entry in entries]
+    except OSError as error:
+        onexc(os.scandir, path, error)
+        found = []
+    for one in found:
+        if os.path.isdir(one) and not os.path.islink(one):
+            _rmtree_by_path(one, onexc)
+        else:
+            try:
+                os.unlink(one)
+            except OSError as error:
+                onexc(os.unlink, one, error)
+    try:
+        os.rmdir(path)
+    except OSError as error:
+        onexc(os.rmdir, path, error)
+
+
 def _refuses_once(action):
     tries = []
 

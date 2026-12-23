@@ -21,6 +21,7 @@ MEMORY_BYTES = {"python": 512 * MIB, "java": 1024 * MIB}     # runner_limits.RLI
 MAX_PROCESSES = 32                                               # runner_limits.RLIMIT_NPROC
 FOLDER_BYTES = 64 * MIB                                      # the compose file's /work
 HIDDEN_BYTES = 256 * MIB                                     # what may go where the folder does not show it (``broker._watch``)
+FREE_FLOOR_BYTES = 1_000_000_000                             # of the drive: below it the recorder ends an episode, so no program runs
 CPUS = 1.0                                                   # the compose file's cpus
 JVM_RAM_BYTES = 768 * MIB                                    # its mem_limit, what a JVM there takes for the PC's
 

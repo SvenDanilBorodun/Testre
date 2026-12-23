@@ -161,6 +161,8 @@ class Run(supervisor.Run):
             if not run_folder.renew(self._container.folder, win_spawn.open_container, STAGE_TRIES):
                 _log.error("%s does not start: somebody holds a file of the last program open", self.run_id)
                 self._refusal = self._refusal or texts_de.NOT_CLEAN_DE
+            if run_folder.free_bytes(self._container.folder) < win_limits.FREE_FLOOR_BYTES:
+                self._refusal = self._refusal or texts_de.DRIVE_FULL_DE
             if self._refusal is None:
                 for name, text in self.files.items():
                     path = os.path.join(self.run_dir, *name.split("/"))
@@ -296,8 +298,11 @@ class Run(supervisor.Run):
                 measure_at = now + WATCH_EVERY_S
                 # A file that was deleted while it is open has no name to find it by. What the program wrote is no proof, it
                 # prints as well, and what the drive lost may be somebody else's: together they are.
-                hidden = min(standing.written, free - run_folder.free_bytes(self._container.folder))
-                if (hidden > win_limits.HIDDEN_BYTES
+                left = run_folder.free_bytes(self._container.folder)
+                hidden = min(standing.written, free - left)
+                if left < win_limits.FREE_FLOOR_BYTES:
+                    self._end("killed", texts_de.DRIVE_FULL_DE)
+                elif (hidden > win_limits.HIDDEN_BYTES
                         or run_folder.bytes_below(self._container.folder, self._allowed) > self._allowed):
                     self._end("killed", texts_de.FOLDER_DE.format(megabytes=win_limits.FOLDER_BYTES // win_limits.MIB))
 

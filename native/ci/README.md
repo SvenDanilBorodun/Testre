@@ -61,7 +61,7 @@ never through PYTHONPATH, which the staged interpreter's `._pth` makes it ignore
 
 ## Budget (R13)
 
-`timeout-minutes`: `changes` 5, `native-linux` 60, `native-windows` 120. A leg that comes within
+`timeout-minutes`: `changes` 5, `native-linux` 60, `native-windows` 150. A leg that comes within
 15 minutes of its bound is a finding for the owner: splitting it is a workflow edit
 (`OWNER-CI-EDIT`), never something a package does.
 
@@ -71,7 +71,7 @@ Every bound is at least twice its measured worst case on the runner it runs on (
 (1 949 s of work; the second then hung in one test until the old 3 600 s bound) and the account took
 22 s to set up. `-n auto` gives that runner 2 workers, psutil's physical cores of its 4 vCPUs; the
 suite stays on them, since its timing tests (the wiring budget's 1.5 s of process time failed at
-1.54 s under python-tests' 4 workers, run 48978299539) would share a core's two threads. The job's 120
+1.54 s under python-tests' 4 workers, run 48978299539) would share a core's two threads. The job's 150
 minutes hold every step's own bound, so a step's bound fires first and the summary is still uploaded.
 
 | | Linux leg | Windows leg | Source |

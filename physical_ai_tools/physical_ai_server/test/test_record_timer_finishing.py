@@ -498,8 +498,8 @@ def test_a_failed_finalize_says_the_dataset_is_incomplete():
     assert not error.endswith(_ERROR_STOP_SAVED_DE)
     assert error.endswith(' ' + record_texts_de.ERROR_STOP_INCOMPLETE_DE)
     assert record_texts_de.ERROR_STOP_INCOMPLETE_DE == (
-        'Der Datensatz ist unvollständig: Er konnte nicht abgeschlossen werden. '
-        'Nimm die Episoden neu auf.')
+        'Der Datensatz konnte nicht abgeschlossen werden. '
+        'Öffne den Tab Daten und wähle dort „Reparieren“.')
 
 
 def test_an_error_stop_without_a_dataset_adds_nothing():

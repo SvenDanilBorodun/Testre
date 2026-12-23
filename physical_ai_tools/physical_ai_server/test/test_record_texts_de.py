@@ -69,7 +69,7 @@ def _all_texts():
     out['frame_loss_finish_de'] = t.frame_loss_finish_de(2)
     out['saved_length_mismatch_de'] = t.saved_length_mismatch_de(3, ['gripper', 'scene'])
     # F1 (2026-12-11): a hard end
-    out['checkpoint_failed_de'] = t.checkpoint_failed_de(3)
+    out['episode_not_saved_de'] = t.episode_not_saved_de(3)
     out['dataset_interrupted_de'] = t.dataset_interrupted_de('Würfel')
     out['dataset_unreadable_de'] = t.dataset_unreadable_de('Würfel')
     out['interrupted_sessions_de'] = t.interrupted_sessions_de('omx_f_Wuerfel, omx_f_Becher')
@@ -255,13 +255,21 @@ def test_round6_finalize_and_error_stop_sentences():
     # the long-standing finalize sentence, now in this module; the page keys
     # on its first words (recordSession.js::FINALIZE_FAILED_PREFIX_DE)
     assert t.FINALIZE_FAILED_DE == (
-        'Datensatz konnte nicht abgeschlossen werden — die Aufnahme ist unvollständig und '
-        'muss neu aufgenommen werden.')
+        'Datensatz konnte nicht abgeschlossen werden. Öffne den Tab Daten und wähle dort '
+        '„Reparieren“.')
     assert t.FINALIZE_FAILED_DE.startswith(t.FINALIZE_FAILED_PREFIX_DE)
+    # 2026-12-23: the last save was taken back, so nothing is left to repair
+    assert t.episode_not_saved_de(1) == (
+        'Datensatz konnte nicht abgeschlossen werden: Episode 1 wurde nicht gespeichert. Prüfe, ob '
+        'noch genug Speicher frei ist, und nimm sie neu auf.')
+    assert t.episode_not_saved_de(3) == (
+        'Datensatz konnte nicht abgeschlossen werden: Episode 3 wurde nicht gespeichert. Prüfe, ob '
+        'noch genug Speicher frei ist, und nimm sie neu auf. Alle Episoden davor sind gesichert; du '
+        'kannst sie im Tab Daten hochladen.')
     # D5 + F3: an error stop whose finalize FAILED (the crash marker stays)
     assert t.ERROR_STOP_INCOMPLETE_DE == (
-        'Der Datensatz ist unvollständig: Er konnte nicht abgeschlossen werden. Nimm die '
-        'Episoden neu auf.')
+        'Der Datensatz konnte nicht abgeschlossen werden. Öffne den Tab Daten und wähle dort '
+        '„Reparieren“.')
     assert t.ERROR_STOP_SAVED_DE != t.ERROR_STOP_INCOMPLETE_DE
 
 

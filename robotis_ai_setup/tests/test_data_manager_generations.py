@@ -373,13 +373,13 @@ class AHeldFileInASession(F._FsmTestCase):
         self.assertTrue(F.run_until(self.dm, 'run'))
         self.assertEqual(len(self.chain), 2)
 
-    def test_a_file_held_for_good_ends_the_session_as_before(self):
+    def test_a_file_held_for_good_ends_the_session(self):
         self.first_episode_saved(1e9)
         began = F._Clock.t
         self.assertTrue(E.run_to_end(self.dm, limit=9000))
         self.assertGreater(F._Clock.t - began, 59.0)
         self.assertEqual(self.dm._record_episode_count, 1)
-        self.assertEqual(self.dm._last_warning_message, F.MOD.record_texts_de.checkpoint_failed_de(1))
+        self.assertEqual(self.dm._last_warning_message, F.MOD.record_texts_de.FINALIZE_FAILED_DE)
 
     def test_finish_is_taken_while_the_file_is_held(self):
         self.first_episode_saved(1e9)

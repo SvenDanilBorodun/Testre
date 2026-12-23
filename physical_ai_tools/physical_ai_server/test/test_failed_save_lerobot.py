@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+#
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""``save_journal`` takes a failed save of LeRobot's own writer back, byte for byte (2026-12-23).
+
+Every step of LeRobot's save and of the close after it fails once, before it did anything and half done, on LeRobot
+0.6.1 (the native engine) and 0.5.1 (the images; ``native/tests/fence/test_server_on_lerobot051.py`` runs this file
+there). What the recorder does with it: ``robotis_ai_setup/tests/test_data_manager_failed_save.py``; the recorder on
+LeRobot itself: ``native/tests/smokes/test_failed_save.py``.
+"""
+
+import gc
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip('lerobot')
+
+from lerobot.datasets import dataset_metadata, dataset_writer, video_utils  # noqa: E402
+from physical_ai_server.data_processing import v3_surgery  # noqa: E402
+from physical_ai_server.data_processing.lerobot_dataset_wrapper import LeRobotDatasetWrapper  # noqa: E402
+from physical_ai_server.data_processing.save_journal import SaveJournal  # noqa: E402
+import test_v3_surgery_layout as layout  # noqa: E402
+
+REPO = 'lena-schmidt/omx_f_a'
+FRAMES = 12
+
+
+def _last(folder):
+    return max(folder.rglob('file-*'), key=lambda p: p.stat().st_mtime_ns)
+
+
+# {step: (whose, function, which call of it, the file it was writing)}
+STEPS = {
+    'tasks': (dataset_metadata, 'write_tasks', 1, lambda root: root / 'meta/tasks.parquet'),
+    'data': (dataset_writer.DatasetWriter, '_save_episode_data', 1, lambda root: _last(root / 'data')),
+    'encoder': (video_utils.StreamingVideoEncoder, 'finish_episode', 1, None),
+    'first camera': (dataset_writer.DatasetWriter, '_save_episode_video', 1, lambda root: _last(root / 'videos')),
+    'second camera': (dataset_writer.DatasetWriter, '_save_episode_video', 2, lambda root: _last(root / 'videos')),
+    'info': (dataset_metadata, 'write_info', 1, lambda root: root / 'meta/info.json'),
+    'stats': (dataset_metadata, 'write_stats', 1, lambda root: root / 'meta/stats.json'),
+    'footer': (dataset_writer.DatasetWriter, 'close_writer', 1, lambda root: _last(root / 'data')),
+    'row': (dataset_metadata.LeRobotDatasetMetadata, '_flush_metadata_buffer', 1,
+            lambda root: _last(root / 'meta/episodes')),
+}
+
+
+@pytest.fixture()
+def fails(monkeypatch):
+    """``fails(step, half_done, root)``: that call raises, once."""
+    def arm(step, half_done, root):
+        owner, name, nth, written = STEPS[step]
+        real, calls = getattr(owner, name), []
+
+        def call(*args, **kwargs):
+            calls.append(1)
+            if len(calls) != nth:
+                return real(*args, **kwargs)
+            if half_done:
+                real(*args, **kwargs)
+                if written is not None:                 # what a full disk leaves of a file
+                    file = written(root)
+                    file.write_bytes(file.read_bytes()[:20])
+            raise OSError(28, 'No space left on device')
+        monkeypatch.setattr(owner, name, call)
+        return calls
+    return arm
+
+
+@pytest.fixture()
+def no_room_for_the_row(monkeypatch):
+    """pyarrow begins the episode table's file and cannot write it, as on a disk with a few KB left."""
+    writer = dataset_metadata.pq.ParquetWriter
+
+    class Full(writer):
+        def write_table(self, table, *args, **kwargs):
+            if 'episodes' not in Path(self.where).parts:
+                return super().write_table(table, *args, **kwargs)
+            self.writer.close()                         # what Arrow does itself after the disk's error
+            self.writer.write_table(table)
+
+    monkeypatch.setattr(dataset_metadata.pq, 'ParquetWriter', Full)
+
+
+def _open(root):
+    if root.exists():
+        return LeRobotDatasetWrapper.resume(REPO, root=str(root))
+    features = {f'observation.images.{camera}': {'dtype': 'video', 'names': ['height', 'width', 'channels'],
+                                                 'shape': (48, 64, 3)} for camera in ('gripper', 'scene')}
+    for name in ('observation.state', 'action'):
+        features[name] = {'dtype': 'float32', 'names': list(layout.JOINT_NAMES), 'shape': (6,)}
+    return LeRobotDatasetWrapper.create(repo_id=REPO, fps=layout.FPS, features=features, use_videos=True, root=str(root))
+
+
+def _record(dataset, seed=0, task='Lege den gelben Würfel in die blaue Schale.'):
+    state, action = layout.default_motion(seed, FRAMES, 6)
+    for f in range(FRAMES):
+        frame = {f'observation.images.{camera}': layout._frame(c, seed, f, 48, 64, seed)
+                 for c, camera in enumerate(('gripper', 'scene'))}
+        dataset.add_frame({**frame, 'observation.state': state[f], 'action': action[f], 'task': task})
+
+
+def _content(root):
+    return {p.relative_to(root).as_posix(): p.read_bytes() if p.is_file() else None for p in root.rglob('*')}
+
+
+@pytest.mark.parametrize('half_done', [False, True], ids=['refused', 'half-done'])
+@pytest.mark.parametrize('step', STEPS)
+@pytest.mark.parametrize('episodes', [0, 2])
+def test_the_dataset_is_what_it_was_and_records_on(tmp_path, fails, episodes, step, half_done):
+    root = Path(tmp_path, 'datasets', REPO)
+    for episode in range(episodes):
+        earlier = _open(root)
+        _record(earlier, seed=episode)
+        earlier.save_episode()
+        earlier.finalize()
+    dataset = _open(root)
+    journal, before = SaveJournal(dataset.root), _content(root)
+    _record(dataset, seed=7, task='Eine Aufgabe, die der Datensatz noch nicht hat.')
+    calls = fails(step, half_done, root)
+    with pytest.raises(OSError):
+        dataset.save_episode()
+        dataset.finalize()
+    assert _content(root) != before or not half_done and step in ('tasks', 'data', 'encoder')
+
+    assert journal.take_back(dataset) is True
+    assert _content(root) == before and calls
+    del dataset, journal
+    gc.collect()                                        # LeRobot closes what nobody closed when Python frees it
+    assert _content(root) == before
+
+    if episodes:                                        # an empty dataset is made anew by the recorder's Start
+        v3_surgery.integrity(root)
+        again = _open(root)
+        _record(again, seed=8)
+        again.save_episode()
+        again.finalize()
+        v3_surgery.integrity(root)
+        assert LeRobotDatasetWrapper(REPO, root=str(root)).num_episodes == episodes + 1
+
+
+def test_a_close_that_never_comes_through_leaves_nothing_behind(tmp_path, no_room_for_the_row):
+    """„Operation on closed file“, at every later ``finalize()`` and when Python frees the object."""
+    root = Path(tmp_path, 'datasets', REPO)
+    dataset = _open(root)
+    journal, before = SaveJournal(dataset.root), _content(root)
+    _record(dataset)
+    dataset.save_episode()
+    for _ in range(3):
+        with pytest.raises(Exception):  # noqa: B017 — whichever of pyarrow's it is
+            dataset.finalize()
+    assert journal.take_back(dataset) is True
+    del dataset, journal
+    gc.collect()
+    assert _content(root) == before
+
+
+def test_without_it_a_closed_dataset_is_no_whole_one(tmp_path, fails):
+    """What the recorder believed until 2026-12-23. When LeRobot takes its failed save back itself, this file can go."""
+    root = Path(tmp_path, 'datasets', REPO)
+    first = _open(root)
+    _record(first)
+    first.save_episode()
+    first.finalize()
+    dataset = _open(root)
+    _record(dataset, seed=1)
+    fails('second camera', False, root)
+    with pytest.raises(OSError):
+        dataset.save_episode()
+    dataset.finalize()                                  # returns
+    with pytest.raises(v3_surgery.SurgeryError):
+        v3_surgery.integrity(root)

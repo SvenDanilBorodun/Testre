@@ -171,15 +171,28 @@ ERROR_STOP_SAVED_DE = ('Die schon gespeicherten Episoden sind gesichert; du kann
 
 # F3 (round 6): an error stop whose finalize FAILED. The crash marker stays, and
 # the page shows an incomplete dataset instead of „gesichert".
-ERROR_STOP_INCOMPLETE_DE = ('Der Datensatz ist unvollständig: Er konnte nicht abgeschlossen '
-                            'werden. Nimm die Episoden neu auf.')
+ERROR_STOP_INCOMPLETE_DE = ('Der Datensatz konnte nicht abgeschlossen '
+                            'werden. Öffne den Tab Daten und wähle dort „Reparieren“.')
 
 # The finalize failure at the end of a session (the terminating [WARNUNG]). The
 # page recognises it by its first words
 # (features/tasks/recordSession.js::FINALIZE_FAILED_PREFIX_DE, lockstep-tested).
 FINALIZE_FAILED_PREFIX_DE = 'Datensatz konnte nicht abgeschlossen werden'
-FINALIZE_FAILED_DE = (FINALIZE_FAILED_PREFIX_DE + ' — die Aufnahme ist unvollständig und muss '
-                      'neu aufgenommen werden.')
+FINALIZE_FAILED_DE = (FINALIZE_FAILED_PREFIX_DE + '. Öffne den Tab Daten und wähle dort '
+                      '„Reparieren“.')
+
+# The last episode's save did not come through and was taken back (2026-12-23,
+# save_journal): the dataset is whole without it.
+EPISODE_NOT_SAVED_DE = (FINALIZE_FAILED_PREFIX_DE + ': Episode {n} wurde nicht gespeichert. Prüfe, ob '
+                        'noch genug Speicher frei ist, und nimm sie neu auf.')
+EARLIER_EPISODES_SAVED_DE = (' Alle Episoden davor sind gesichert; du kannst sie im Tab Daten '
+                             'hochladen.')
+
+
+def episode_not_saved_de(episode: int) -> str:
+    return (EPISODE_NOT_SAVED_DE.format(n=int(episode))
+            + (EARLIER_EPISODES_SAVED_DE if episode > 1 else ''))
+
 
 # F1 (round 6): a FINISH the server accepted while the recorder was busy; it is
 # applied the moment the official discard releases the recorder.
@@ -187,14 +200,6 @@ FINISH_QUEUED_DE = 'Die Aufnahme wird beendet, sobald die verworfene Episode auf
 
 
 # ── a hard end (F1, 2026-12-11, review D-1/D-2) ───────────────────────────────
-
-# The per-episode checkpoint (finalize, then reopen) failed: the session ends
-# like „Beenden“. It claims nothing about the saved episodes — after a failed
-# reopen they are finalized and uploaded, after a failed finalize the finish
-# retries it and FINALIZE_FAILED_DE follows if that fails too; the finish card
-# says which.
-CHECKPOINT_FAILED_DE = (SOURCE_STOP_PREFIX_DE + 'Nach Episode {n} konnte der Datensatz nicht für '
-                        'die nächste Episode vorbereitet werden.')
 
 # D-2: the Start of a dataset whose last session never finished (its crash
 # marker) and which the Daten integrity gate finds broken.
@@ -212,10 +217,6 @@ DATASET_UNREADABLE_DE = ('Der Datensatz „{name}“ auf dem Roboter lässt sich
 # there (the boot's integrity check cleared every intact one).
 INTERRUPTED_SESSIONS_DE = ('Eine frühere Aufnahme wurde unterbrochen und nicht sauber abgeschlossen: '
                            '{names}. Öffne den Tab Daten und wähle dort „Reparieren“.')
-
-
-def checkpoint_failed_de(episode: int) -> str:
-    return CHECKPOINT_FAILED_DE.format(n=int(episode))
 
 
 def dataset_interrupted_de(name) -> str:
@@ -408,8 +409,8 @@ HUB_CHANGED_SINCE_CHECK_DE = ('Auf Hugging Face hat sich der Datensatz inzwische
 # T1-3: both local-gate refusals happen before anything reaches the hub, also for
 # a copy that was never uploaded (no online version): neither sentence assumes one.
 UPLOAD_IN_SESSION_DE = ('Nicht hochgeladen: Die Aufnahme dieses Datensatzes wurde unterbrochen und '
-                        'nicht sauber beendet. Auf Hugging Face wurde nichts verändert. Lösche ihn im '
-                        'Tab Daten oder lade dort die Online-Version, falls es eine gibt.')
+                        'nicht sauber beendet. Auf Hugging Face wurde nichts verändert. Wähle im Tab '
+                        'Daten „Reparieren“ oder lade dort die Online-Version, falls es eine gibt.')
 # §E2 steps 0/5b (audit M3/m2): the local copy does not load, or a synced file changed.
 UPLOAD_BROKEN_DE = ('Nicht hochgeladen: Der Datensatz auf dem Roboter ist unvollständig oder '
                     'beschädigt. Auf Hugging Face wurde nichts verändert. Lösche ihn im Tab Daten '

@@ -53,7 +53,7 @@ const step = (key, label, state = '', detail = '', pct = '') => ({ key, label, s
 // 2.0): beside the „… später im Tab Daten hochladen" sentences this covers
 // „Öffne den Tab Daten …" (a hub that moved, a hub copy that differs — where
 // „lade später hoch" would nudge an overwrite) and „Lösche ihn im Tab Daten …"
-// (a crashed or broken dataset).
+// (a broken dataset).
 export const POINTS_TO_DATEN_TAB = /\b(im|den) Tab Daten\b/;
 
 /**

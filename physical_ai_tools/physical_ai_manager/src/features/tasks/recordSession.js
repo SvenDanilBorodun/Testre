@@ -53,8 +53,8 @@ export const BUSY_DE = 'Die Aufnahme ist gerade beschäftigt. Bitte versuch es g
 export const ERROR_STOP_SAVED_DE = 'Die schon gespeicherten Episoden sind gesichert; du kannst sie im Tab Daten '
   + 'hochladen.';
 /** … and how it says the dataset could not be finalized (the crash marker stays). */
-export const ERROR_STOP_INCOMPLETE_DE = 'Der Datensatz ist unvollständig: Er konnte nicht abgeschlossen werden. '
-  + 'Nimm die Episoden neu auf.';
+export const ERROR_STOP_INCOMPLETE_DE = 'Der Datensatz konnte nicht abgeschlossen werden. '
+  + 'Öffne den Tab Daten und wähle dort „Reparieren“.';
 /** Round 6 (F4): the session runs WITHOUT upload (no or refused token); the reason follows. */
 export const UPLOAD_OFF_PREFIX_DE = 'Aufnahme ohne Hochladen: ';
 

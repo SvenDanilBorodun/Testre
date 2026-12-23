@@ -1979,7 +1979,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         crash marker — no automatic upload — and the READY says the saved
         episodes are safe. Without one, as before. Nothing is done for a session
         this tick no longer owns (a collision took it over meanwhile; on resume
-        the tick meets the same error again)."""
+        the tick meets the same error again, and after a save that failed the
+        DataManager ends the session)."""
         if not self._record_tick_owns_session(gen):
             return
         sentence = error_msg

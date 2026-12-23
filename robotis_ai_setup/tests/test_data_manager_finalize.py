@@ -221,7 +221,7 @@ class _RecordingFinalizeTest(unittest.TestCase):
         self.assertFalse(dm._finalize_dataset())  # must not raise
         self.assertEqual(fake.finalize_calls, 1)
         # German, student-facing warning surfaced (Rule §1).
-        self.assertIn('unvollständig', dm._last_warning_message)
+        self.assertIn('nicht abgeschlossen', dm._last_warning_message)
 
     def test_finalize_dataset_none_dataset(self):
         dm = self.DataManager.__new__(self.DataManager)
@@ -264,7 +264,7 @@ class _RecordingFinalizeTest(unittest.TestCase):
         result = dm.record(None, None, None)
         self.assertTrue(result)  # recording still completes...
         self.assertEqual(events, [])  # ...but NO upload of an incomplete dataset
-        self.assertIn('unvollständig', dm._last_warning_message)
+        self.assertIn('nicht abgeschlossen', dm._last_warning_message)
 
     def test_finish_state_finalizes_even_when_not_pushing(self):
         # push_to_hub=False: no upload, but the LOCAL dataset must still be
@@ -318,7 +318,7 @@ class _RecordingFinalizeTest(unittest.TestCase):
         result = dm.record(None, None, None)
         self.assertTrue(result)  # recording still completes...
         self.assertEqual(events, [])  # ...but NO upload of an incomplete dataset
-        self.assertIn('unvollständig', dm._last_warning_message)
+        self.assertIn('nicht abgeschlossen', dm._last_warning_message)
 
 
 if __name__ == '__main__':

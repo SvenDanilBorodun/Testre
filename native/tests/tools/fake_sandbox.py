@@ -29,7 +29,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "native" / "engine"))
 sys.path.insert(0, str(REPO / "native" / "sandbox"))
 import edubotics_sources  # noqa: E402
-from edubotics_sandbox import win_spawn  # noqa: E402
+from edubotics_sandbox import self_test, win_spawn  # noqa: E402
 
 RUNNER = Path(edubotics_sources.abspath(edubotics_sources.CODE_RUNNER))
 SERVER_TESTS = Path(edubotics_sources.abspath(edubotics_sources.SERVER_PACKAGE_PARENT)) / "test"
@@ -152,6 +152,25 @@ def runtime(folder: Path, java_home=None) -> Path:
     return folder
 
 
+class Outside(self_test.Outside):
+    """There is no wall here. So what the self-test must not reach is a port nobody listens on and a file nobody made; a test
+    that wants a hole in the wall puts the real thing back."""
+
+    def __init__(self, folder: str) -> None:
+        with socket.create_server(("127.0.0.1", 0)) as gone:
+            self.port = gone.getsockname()[1]
+        self.path = os.path.join(folder, "nirgends.txt")
+
+    def __exit__(self, *_exc) -> None:
+        pass
+
+    def control(self) -> None:
+        pass
+
+    def touched(self, seconds: float = 0.0) -> bool:
+        return False
+
+
 def install(monkeypatch, broker, folder: str):
     """Put all of it where ``broker`` finds Windows, the container's folder at ``folder``, and answer the model of the pipe
     driver."""
@@ -167,6 +186,7 @@ def install(monkeypatch, broker, folder: str):
     monkeypatch.setenv("SYSTEMROOT", "C:\\Windows")
     for name in ("Job", "spawn", "pipe_to_child", "close_handle"):
         monkeypatch.setattr(broker.win_spawn, name, globals()[name])
+    monkeypatch.setattr(self_test, "Outside", Outside)
     monkeypatch.setattr(broker.win_spawn, "open_container", lambda: open_container(folder))
     monkeypatch.setattr(broker.code_transport, "_winapi", kernel.winapi)
     monkeypatch.setattr(broker.code_transport, "listen_for_run", listen_for_run)

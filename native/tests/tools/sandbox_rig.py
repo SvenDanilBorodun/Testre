@@ -38,13 +38,13 @@ import fake_sandbox  # noqa: E402
 
 import edubotics_sandbox  # noqa: E402
 from edubotics_sandbox import broker as product  # noqa: E402
-from edubotics_sandbox import win_acl, win_spawn  # noqa: E402
+from edubotics_sandbox import run, win_acl, win_spawn  # noqa: E402
 
 WINDOWS = sys.platform == "win32"
 # A program's whole run took 0.1 to 1.5 s on a workstation. A two-core runner behind a virus scanner is far slower, and a
 # bound that fires there is no finding.
 RUN_S = 120.0
-BYTES = product.L.CONTROL_MAX_FRAME_BYTES
+BYTES = run.L.CONTROL_MAX_FRAME_BYTES
 
 
 CLOCK_BAR_MS = 2.0                           # spike S3's, for the engine's 30 Hz beside a program
@@ -80,11 +80,23 @@ def windows_runtime() -> Path:
     without the container's entry."""
     root = Path(tempfile.mkdtemp(prefix="Jörg Müller ", dir=os.environ["LOCALAPPDATA"]))
     atexit.register(shutil.rmtree, root, ignore_errors=True)
-    done = subprocess.run([sys.executable, "-I", "-X", "utf8", str(REPO / "native" / "packaging" / "stage_sandbox.py"),
-                           "--destination", str(root / "sandbox"), "--python", str(Path(sys.executable).parent)],
-                          capture_output=True, text=True, timeout=900)
+    done = _stage(root, "")
+    if done.returncode:                      # a defect of the launchers costs its own test, not every other one
+        STAGE_SAID.append(done.stdout + done.stderr)
+        shutil.rmtree(root / "sandbox", ignore_errors=True)
+        done = _stage(root, "stage_sandbox.speak_utf8 = lambda program: None; ")
     assert done.returncode == 0, done.stdout + done.stderr
     return root / "sandbox"
+
+
+STAGE_SAID: list = []                        # why the stage as the product makes it failed (test_sandbox_windows.py)
+
+
+def _stage(root: Path, change: str):
+    code = (f"import sys; sys.path.insert(0, {str(REPO / 'native' / 'packaging')!r}); import stage_sandbox; {change}"
+            "sys.exit(stage_sandbox.main(sys.argv[1:]))")
+    return subprocess.run([sys.executable, "-X", "utf8", "-c", code, "--destination", str(root / "sandbox"), "--python",
+                           str(Path(sys.executable).parent)], capture_output=True, text=True, errors="replace", timeout=900)
 
 
 @functools.cache

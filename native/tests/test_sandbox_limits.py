@@ -16,7 +16,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 for _root in ("native/sandbox", "native/engine"):
     sys.path.insert(0, str(REPO / _root))
-from edubotics_sandbox import broker, texts_de, win_limits  # noqa: E402
+from edubotics_sandbox import broker, run, texts_de, win_limits  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
 COMPOSE = REPO / "robotis_ai_setup" / "docker" / "docker-compose.yml"
@@ -32,7 +32,7 @@ def _mebibytes(pattern: str) -> int:
 
 
 def test_the_numbers_are_the_containers():
-    runner = broker.L
+    runner = run.L
     assert win_limits.MEMORY_BYTES == runner.RLIMIT_AS_BYTES
     assert win_limits.MAX_PROCESSES == runner.RLIMIT_NPROC
     assert win_limits.FOLDER_BYTES == _mebibytes(r"^\s+- /work:size=(\d+)m,")
@@ -43,7 +43,7 @@ def test_the_numbers_are_the_containers():
 
 def test_the_jvm_throws_before_its_job_refuses():
     """Its heap, and all it may take beside it, fit under the job's limit, or a full heap ends in a crash without a word."""
-    flags = dict(re.fullmatch(r"-(Xmx|Xss|XX:\w+=)(\d+)m", flag).groups() for flag in broker.L.JAVA_FLAGS
+    flags = dict(re.fullmatch(r"-(Xmx|Xss|XX:\w+=)(\d+)m", flag).groups() for flag in run.L.JAVA_FLAGS
                  if re.fullmatch(r"-(Xmx|Xss|XX:\w+=)(\d+)m", flag))
     heap = int(flags["Xmx"])
     outside = heap + sum(int(flags[f"XX:{name}="]) for name in ("CompressedClassSpaceSize", "ReservedCodeCacheSize",
@@ -68,7 +68,7 @@ def test_the_jvms_flags():
     assert win_limits.java_flags("C:\\r") == [
         "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Djava.io.tmpdir=C:\\r", "-Djdk.net.unixdomain.tmpdir=C:\\r",
         "-XX:MaxRAM=805306368"]
-    assert "-XX:-UsePerfData" in broker.L.JAVA_FLAGS, "or the JVM leaves hsperfdata in the temp folder"
+    assert "-XX:-UsePerfData" in run.L.JAVA_FLAGS, "or the JVM leaves hsperfdata in the temp folder"
 
 
 def test_what_a_student_reads_is_german():

@@ -186,8 +186,8 @@ def test_a_compile_error_is_english_on_a_german_pc(rig, monkeypatch):
     """The JDK has javac's messages in German, and its report is read by its English words. A German Windows makes the JVM
     German like these two flags, which come before the broker's own."""
     broken = {"Main.java": "public class Main {\n  public static void main(String[] a) {\n    fehlt();\n  }\n}\n"}
-    german = ("-Duser.language=de", "-Duser.country=DE", *product.L.JAVA_FLAGS)
-    monkeypatch.setattr(product.L, "JAVA_FLAGS", german)
+    german = ("-Duser.language=de", "-Duser.country=DE", *run.L.JAVA_FLAGS)
+    monkeypatch.setattr(run.L, "JAVA_FLAGS", german)
     assert rig.run(broken, "java").end == {"ev": "compile_error", "file": "Main.java", "line": 3,
                                            "text": "cannot find symbol — symbol: method fehlt()"}
     monkeypatch.setattr(win_limits, "JAVAC_LANGUAGE", ())
@@ -358,7 +358,7 @@ def test_a_kill_while_the_compiler_is_being_started_ends_it(rig, monkeypatch):
     program = rig.start("public class Main { }\n", "java")
     program.wait()
     assert [event["ev"] for _, event in program.events] == ["started"] and rig.folder() == []
-    assert time.monotonic() - began < product.L.COMPILE_TIMEOUT_S / 2
+    assert time.monotonic() - began < run.L.COMPILE_TIMEOUT_S / 2
 
 
 @needs_java
@@ -488,45 +488,6 @@ def test_the_program_gets_these_names_and_no_other(rig):
     names = {"CODE_RPC_SOCKET", "CODE_RUN_TOKEN", "SYSTEMROOT", "TEMP", "TMP", "LOCALAPPDATA"}
     given = set(eval(program.said[0]))                      # noqa: S307 - our own program's list
     assert given - {"TMPDIR", "LC_CTYPE", "__CF_USER_TEXT_ENCODING"} == names, program.said
-
-
-# ── the self-test ──────────────────────────────────────────────────────────
-
-@needs_java
-def test_the_self_test_runs_both_programs_through_all_of_it(rig):
-    assert rig.broker.self_test() is None
-    assert rig.broker._run.run_id == "self-test-java" and rig.folder() == []
-
-
-@pytest.mark.depsfree
-@pytest.mark.parametrize("program", ["import robot\nrobot.log('bereit')\nprint('Größe')\nraise SystemExit(3)\n",
-                                     "import robot\nrobot.log('bereit')\nprint('Gr\\ufffd\\ufffde')\n", "print('Größe')\n"])
-def test_a_self_test_asks_for_the_end_the_words_and_the_robot(rig, monkeypatch, program):
-    monkeypatch.setattr(product, "TRIALS", {"python": {"main.py": program}})
-    assert rig.broker.self_test().startswith("python: ended [")
-
-
-@pytest.mark.depsfree
-def test_a_self_test_that_fails_says_what_and_nothing_is_ready(rig, monkeypatch):
-    def refuse(*_args, **_options):
-        raise OSError(5, "CreateProcessW failed")
-    monkeypatch.setattr(win_spawn, "spawn", refuse)
-    granted = []
-    monkeypatch.setattr(product.win_acl, "grant_runtime", lambda sid, folder: granted.append((sid, folder)))
-    failure = rig.broker.make_ready()
-    assert failure.startswith("python: ended [{'ev': 'exited', 'code': 1}]"), failure
-    assert granted == [(rig.container.sid, str(rig.runtime))]
-
-
-@pytest.mark.depsfree
-def test_a_runtime_that_is_not_ours_to_share_is_no_reason_to_try_again(rig, monkeypatch):
-    calls = []
-    monkeypatch.setattr(rig.broker, "self_test", lambda: calls.append(1) or "python: nothing came")
-
-    def refuse(*_):
-        raise PermissionError(5, "SetNamedSecurityInfoW failed")
-    monkeypatch.setattr(product.win_acl, "grant_runtime", refuse)
-    assert "SetNamedSecurityInfoW failed" in rig.broker.make_ready() and calls == [1]
 
 
 # ── the stand-in is the thing it stands for ────────────────────────────────

@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 
 import pytest
 
@@ -24,7 +25,7 @@ import sandbox_rig  # noqa: E402
 from sandbox_rig import product  # noqa: E402
 
 import edubotics_sandbox  # noqa: E402
-from edubotics_sandbox import run_folder, texts_de, win_acl, win_limits, win_spawn  # noqa: E402
+from edubotics_sandbox import run, run_folder, self_test, texts_de, win_acl, win_limits, win_spawn  # noqa: E402
 
 pytestmark = pytest.mark.windows
 
@@ -155,6 +156,40 @@ def test_a_program_that_uses_every_processor_gets_one_and_the_robots_clock_stays
     assert p99 < sandbox_rig.CLOCK_BAR_MS
 
 
+# ── a user's name ──────────────────────────────────────────────────────────
+
+def test_the_stage_is_whole(rig):
+    """The products of ``stage_sandbox.py`` as it is, its changed Java launchers included, ran once where they were made."""
+    assert sandbox_rig.STAGE_SAID == []
+
+
+def test_a_users_name_outside_the_code_page_runs_both_languages(rig, monkeypatch):
+    """„Ayşe", „Łukasz", „Жанна" on a German PC: in the app's folder (a per-user install) and in the run's folder (every
+    install), for javac, java and Python, a project with a folder and a compile error at its line."""
+    odd = Path(os.environ["LOCALAPPDATA"], "Ayşe Łukasz Жанна")
+    token = run.secrets.token_hex
+    monkeypatch.setattr(run, "secrets", types.SimpleNamespace(token_hex=lambda count: "Łukasz-" + token(count)))
+    try:
+        shutil.copytree(rig.runtime, odd)
+        win_acl.grant_runtime(rig.container.sid, odd)
+        rig.broker.runtime = product.Runtime(str(odd))
+        assert rig.broker.make_ready() == {}
+        java = {"Main.java": "public class Main {\n  public static void main(String[] a) throws Exception {\n"
+                             "    System.out.println(tiere.Hund.name() + java.nio.file.Files.exists(\n"
+                             "        java.nio.file.Files.createTempFile(\"ş\", \".txt\")));\n  }\n}\n",
+                "tiere/Hund.java": "package tiere;\npublic class Hund { public static String name() { return \"Bello ş\"; } }\n"}
+        program = rig.run(java, "java")
+        assert program.said == ["Bello ştrue"], program.story()
+        program = rig.run({**java, "tiere/Hund.java": "package tiere;\npublic class Hund {\n  fehlt x;\n}\n"}, "java")
+        assert (program.end["file"], program.end["line"]) == ("tiere/Hund.java", 3), program.story()
+        program = rig.run({"main.py": "from pkg import helfer\nprint(helfer.name())\n",
+                           "pkg/helfer.py": "def name():\n    return open(__file__, encoding='utf-8').read()[:3]\n"},
+                          breakpoints={"pkg/helfer.py": [2]}, answers={"__paused": lambda *_: "continue"})
+        assert program.said == ["def"] and program.called("__paused")[:2] == ["pkg/helfer.py", 2], program.story()
+    finally:
+        shutil.rmtree(odd, ignore_errors=True)
+
+
 # ── who may read the app's folder ──────────────────────────────────────────
 
 def test_a_folder_the_container_was_not_let_into_runs_nothing_until_it_is(rig, monkeypatch):
@@ -166,8 +201,9 @@ def test_a_folder_the_container_was_not_let_into_runs_nothing_until_it_is(rig, m
         subprocess.run(["icacls", str(copy), "/remove:g", f"*{rig.container.sid}", "/T", "/Q"], check=True,
                        capture_output=True, timeout=300)
         rig.broker.runtime = product.Runtime(str(copy))
-        assert (rig.broker.self_test() or "").startswith("python: ")
-        assert rig.broker.make_ready() is None, "it lets the container in by itself, and tries again"
+        failures = self_test.judge(rig.broker, self_test.LANGUAGES)
+        assert {language: failure.kind for language, failure in failures.items()} == {"python": "broken", "java": "broken"}
+        assert rig.broker.make_ready() == {}, "it lets the container in by itself, and tries again"
     finally:
         shutil.rmtree(copy, ignore_errors=True)
 
@@ -188,7 +224,7 @@ def test_the_runners_own_java_works_in_the_container(rig):
     job = win_spawn.Job(win_limits.limits("java", os.cpu_count()))
     names = {"SYSTEMROOT": os.environ["SYSTEMROOT"], "TEMP": folder, "TMP": folder, "LOCALAPPDATA": os.environ["LOCALAPPDATA"]}
     try:
-        program = win_spawn.spawn([runtime.java_program("java"), *product.L.JAVA_FLAGS, *win_limits.java_flags(folder), "-cp",
+        program = win_spawn.spawn([runtime.java_program("java"), *run.L.JAVA_FLAGS, *win_limits.java_flags(folder), "-cp",
                                    runtime.java_library, "edubotics.SmokeMain"], container=rig.container, job=job, cwd=folder,
                                   env=names, stderr_to_stdout=True)
         said = program.communicate(120.0)[0].decode("utf-8", "replace")
@@ -266,15 +302,6 @@ def test_measure_what_nobody_knows_yet(rig, tmp_path, record_property):
         "        os.environ['SYSTEMROOT'], os.path.join(os.getcwd(), 'weg')))}))\n")
     record_property("inside", json.dumps(program.said))
     record_property("inside_end", json.dumps([program.end, program.report]))
-    # A folder name outside the PC's code page: Java's launcher reads its command line in that page.
-    odd = Path(os.environ["LOCALAPPDATA"]) / "Ayşe Łukasz"
-    try:
-        shutil.copytree(rig.runtime, odd)
-        win_acl.grant_runtime(rig.container.sid, odd)
-        rig.broker.runtime = product.Runtime(str(odd))
-        record_property("a_name_outside_the_code_page", str(rig.broker.self_test()))
-    finally:
-        shutil.rmtree(odd, ignore_errors=True)
     # Two programs of the one container and loopback: does the package let its own through?
     listening = rig.run("import socket, threading\nserver = socket.create_server(('127.0.0.1', 0))\nserver.settimeout(5)\n"
                         "def ask():\n    try:\n"

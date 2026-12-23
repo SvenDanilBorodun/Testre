@@ -33,10 +33,10 @@ from test_robot_tier_boot import product_python  # noqa: E402,F401  (a fixture)
 
 from edubotics_proc import channel, spawn  # noqa: E402
 import edubotics_sandbox  # noqa: E402
-from edubotics_sandbox import win_acl, win_spawn  # noqa: E402
+from edubotics_sandbox import self_test, texts_de, win_acl, win_spawn  # noqa: E402
 
 # Two self-tests, each with a Python and a Java program, on a runner with two cores behind a scanner.
-READY_S = 4 * product.SELF_TEST_S
+READY_S = 4 * self_test.TRIAL_S
 
 
 class Station:
@@ -93,7 +93,8 @@ def station(product_python):  # noqa: F811
 @pytest.mark.skipif(WINDOWS, reason="there it can run; the refusal is test_a_pc_that_lets_no_container_read_the_app's")
 def test_a_broker_that_cannot_run_says_so_once_and_ends(station, tmp_path):
     broker = station(tmp_path)
-    assert broker.hears() == {"event": "unavailable", "reason": "platform", "detail": "the sandbox is Windows' own"}
+    assert broker.hears() == {"event": "unavailable", "reason": "platform", "message": texts_de.NOT_SAFE_DE,
+                              "detail": "the sandbox is Windows' own"}
     assert broker.end() == edubotics_sandbox.EXIT_UNAVAILABLE
     with pytest.raises(EOFError):
         broker.control.receive(RUN_S)
@@ -110,6 +111,7 @@ def test_a_pc_that_gives_no_container_is_said_and_the_broker_stood_behind_the_en
         raise OSError(5, "CreateAppContainerProfile failed")
     said: list = []
     control = types.SimpleNamespace(send=lambda event, **fields: said.append((event, fields)))
+    monkeypatch.setenv(product.code_transport.CONTROL_PIPE_ENV, "\\\\.\\pipe\\x")
     monkeypatch.setattr(product, "sys", types.SimpleNamespace(platform="win32", stderr=sys.stderr))
     monkeypatch.setitem(sys.modules, "msvcrt", types.SimpleNamespace(
         SetErrorMode=lambda mode: did.append("shows no dialog"), SEM_FAILCRITICALERRORS=1, SEM_NOGPFAULTERRORBOX=2,
@@ -120,6 +122,7 @@ def test_a_pc_that_gives_no_container_is_said_and_the_broker_stood_behind_the_en
     assert product.main(["--control", "0", "--runtime", "x"]) == edubotics_sandbox.EXIT_UNAVAILABLE
     [(event, fields)] = said
     assert (event, fields["reason"]) == ("unavailable", "container") and "CreateAppContainerProfile" in fields["detail"]
+    assert fields["message"] == texts_de.NOT_SAFE_DE
     assert did == ["shows no dialog", "steps back", "asks for the container"]
 
 
@@ -236,7 +239,7 @@ def test_the_installers_entry_is_enough_for_every_account(station, installed_for
     """The same folder with it. Then „shutdown" ends the broker, the program and what the program started."""
     began = time.monotonic()
     broker = station(installed_for_all(granted=True))
-    assert broker.hears() == {"event": "ready"}, broker.log
+    assert broker.hears() == {"event": "ready", "message": ""}, broker.log
     record_property("seconds_until_ready", round(time.monotonic() - began, 2))
     conn = _start(broker.address, STAYS)
     pids = [int(line) for line in _lines(conn, 2)]
@@ -255,7 +258,7 @@ def test_a_program_that_prints_without_end_leaves_the_robots_clock_alone(station
     import ctypes
 
     broker = station(sandbox_rig.windows_runtime())
-    assert broker.hears() == {"event": "ready"}, broker.log
+    assert broker.hears() == {"event": "ready", "message": ""}, broker.log
     assert ctypes.WinDLL("kernel32").GetPriorityClass(ctypes.c_void_p(int(broker.process._handle))) == 0x4000
     conn = _start(broker.address, "print('da')\nwhile True:\n    print('x' * 200)\n")
     _lines(conn, 1)
@@ -280,7 +283,7 @@ def test_a_broker_that_dies_takes_every_program_with_it(station, record_property
     so a broker that got the same name says that it cannot run; one with a name of its own can."""
     runtime = sandbox_rig.windows_runtime()
     broker = station(runtime)
-    assert broker.hears() == {"event": "ready"}, broker.log
+    assert broker.hears() == {"event": "ready", "message": ""}, broker.log
     conn = _start(broker.address, STAYS)
     pids = [int(line) for line in _lines(conn, 2)]
     killed = time.monotonic()
@@ -293,6 +296,6 @@ def test_a_broker_that_dies_takes_every_program_with_it(station, record_property
     assert same_name.end() == edubotics_sandbox.EXIT_UNAVAILABLE
     conn.close()
     successor = station(runtime)
-    assert successor.hears() == {"event": "ready"}, successor.log
+    assert successor.hears() == {"event": "ready", "message": ""}, successor.log
     successor.control.close()                # the station is gone
     assert successor.end() == 0, successor.log

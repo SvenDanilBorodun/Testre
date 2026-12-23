@@ -17,3 +17,13 @@ UNWATCHED_DE = "Das Programm konnte auf diesem PC nicht mehr überwacht werden u
 SAME_NAME_DE = ("„{one}“ und „{other}“ sind unter Windows derselbe Name: Groß- und Kleinschreibung zählt dort nicht. Bitte "
                 "eine Datei oder einen Ordner umbenennen.")
 RESERVED_NAME_DE = "Den Namen „{name}“ hält Windows für sich selbst frei. Bitte die Datei oder den Ordner umbenennen."
+
+# About this PC, for its System page and for whoever starts a program all the same (``self_test.outage``).
+NOT_SAFE_DE = ("Auf diesem PC können Python- und Java-Programme nicht sicher ausgeführt werden. Blöcke funktionieren weiter. "
+               "Bitte die IT informieren.")
+BROKEN_DE = ("{broken} starten auf diesem PC nicht. {works} funktionieren weiter. Bitte die IT bitten, EduBotics neu zu "
+             "installieren.")
+SLOW_DE = ("{broken} brauchen auf diesem PC gerade zu lange zum Starten und bleiben deshalb aus. {works} funktionieren "
+           "weiter. Bitte die Umgebung noch einmal starten.")
+NO_PIPE_DE = ("Python- und Java-Programme konnten nicht bereitgestellt werden. Blöcke funktionieren weiter. Bitte die Umgebung "
+              "noch einmal starten.")

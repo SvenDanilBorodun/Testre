@@ -35,6 +35,7 @@ for _p in (os.path.join(_REPO, "native", "bench"), os.path.join(_REPO, "native",
         sys.path.insert(0, _p)
 
 import b4_link_loss as b4  # noqa: E402
+import b5_stall_smoothness as b5  # noqa: E402
 import hostbuild  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
@@ -393,6 +394,50 @@ class B4(BenchCase):
         items = [{"board_us": 10_000 * k, "latch_mask": 8 if k >= 30 else 0} for k in range(60) if k != 40]
         items = [dict(f, latch_mask=hat_arm.LATCH["link_lost"] if f["latch_mask"] else 0) for f in items]
         self.assertIn("hole", b4.judge_stop(items, [0], 0)[1][0])
+
+
+class B5(BenchCase):
+    def run_b5(self, sb, **kw):
+        verdict, doc, _said = self.bench(b5, sb, self.args(), **kw)
+        self.assertNotEqual(verdict, "stopped", doc)
+        return verdict, doc["summary"]
+
+    def test_the_board_as_it_is_under_either_servo_planner(self):
+        for planner, variant, tracker in (("vc", S.PROD, False), ("none", S.BENCH, True)):
+            with self.subTest(planner=planner, tracker=tracker):
+                verdict, summary = self.run_b5(self.board(fs.v1_arm(present=HOME, planner=planner), variant=variant,
+                                                          tracker=tracker))
+                self.assertEqual((verdict, summary["failures"]), ("pass", []))
+                self.assertEqual(max(summary["cases"]["replay:500"]["p99_ratio"]), 1.0)
+                self.assertGreater(max(summary["cases"]["stream:500"]["p99_ratio"]), 1.5,
+                                   "why the whole run's ratio is recorded and not judged")
+
+    BROKEN = {
+        "a silent host slows the replay": ([("kernel.c", "        uint8_t f = bp_exec_cycle(&k->exec, k->board_us, g);\n",
+            "        static int64_t late;\n"
+            "        uint8_t f = bp_exec_cycle(&k->exec, k->board_us - (late += k->board_us - k->watch.last_hb_us > 150000 ?"
+            " 9000 : 0), g);\n")], ["replay:500: a goal lay"]),
+        "a late row runs on": ([("generator.c", "    if (age > (int64_t)span_us) age = (int64_t)span_us;\n",
+                                 "    if (age > (int64_t)span_us * 9) age = (int64_t)span_us;\n")], ["the goal moved on"]),
+        "a late row snaps back": ([("generator.c", "    if (age > (int64_t)span_us) age = (int64_t)span_us;\n",
+                                    "    if (age > (int64_t)span_us) age = 0;\n")], ["swung back"]),
+        "half a second is a lost link": ([("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000",
+                                           "#define BP_T_LINK_US 450000")], ["replay:500: a latch", "stream:500: a latch"]),
+        "a late row leaves the servos slow": ([("kernel.c",
+            "        accel = k->state == S_TELEOP ? BP_ACCELERATION_TELEOP : BP_ACCELERATION_SETPOINT;\n",
+            "        static uint8_t slow;\n        if (k->inbox.has_frame && k->board_us - k->inbox.arrival_us > 90000)"
+            " slow = 1;\n        accel = slow ? 4 : BP_ACCELERATION_SETPOINT;\n")], ["times the one without a stall"]),
+    }
+
+    def test_every_broken_board_fails_and_is_named(self):
+        cores = self.broken_cores([fault for fault, _says in self.BROKEN.values()])
+        for (name, (_fault, says)), core in zip(self.BROKEN.items(), cores):
+            with self.subTest(board=name):
+                with mock.patch.object(b5, "CASES", ("replay:0", "replay:500", "stream:0", "stream:500")):
+                    verdict, summary = self.run_b5(self.board(core=core))
+                self.assertEqual(verdict, "fail")
+                for sentence in says:
+                    self.assertIn(sentence, " ".join(summary["failures"]))
 
 
 class Killed(BenchCase):

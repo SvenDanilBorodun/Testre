@@ -3168,9 +3168,7 @@ class DataManager:
 
     # The guarded upload's refusals (hub_sync.Refused codes), in German.
     _UPLOAD_REFUSALS_DE = {
-        'in_session': record_texts_de.UPLOAD_IN_SESSION_DE,
-        'local_broken': record_texts_de.UPLOAD_BROKEN_DE,
-        'not_checked': record_texts_de.UPLOAD_NOT_CHECKED_DE,
+        **record_texts_de.LOCAL_GATE_REFUSALS_DE,
         'namespace': record_texts_de.NAMESPACE_REFUSED_DE,
         'hub_changed': record_texts_de.HUB_CHANGED_SINCE_CHECK_DE,
         'hub_differs': record_texts_de.UPLOAD_HUB_DIFFERS_DE,

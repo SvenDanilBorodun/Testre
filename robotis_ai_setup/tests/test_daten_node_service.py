@@ -585,7 +585,7 @@ class Uploads(ServiceCase):
         self.states['omx_f_a'] = 'in_session'
         self.refused(self.cmd('upload', dataset='lena/omx_f_a'), 'in_session', R.UPLOAD_IN_SESSION_DE)
         self.states['omx_f_a'] = 'incomplete'
-        self.refused(self.cmd('upload', dataset='lena/omx_f_a'), 'incomplete', R.UPLOAD_BROKEN_DE)
+        self.refused(self.cmd('upload', dataset='lena/omx_f_a'), 'incomplete', R.UPLOAD_DAMAGED_DE)
         self.states.clear()
         self.dataset('partner/omx_f_b')
         self.refused(self.cmd('upload', dataset='partner/omx_f_b'), 'namespace', R.NAMESPACE_REFUSED_DE)
@@ -1171,12 +1171,38 @@ class Repair(ServiceCase):
         self.refused(self.repair(meta_digest='x' * 64), 'stale', T.STALE_ACTION_DE)
         self.states['omx_f_a'] = 'ok'                   # the boot's judgement cleared it meanwhile
         self.refused(self.repair(), 'stale', T.STALE_ACTION_DE)
-        self.states['omx_f_a'] = 'in_session'
-        self.free = 0
-        out = self.repair()
-        self.refused(out, 'disk')
-        self.assertIn('GB', out['message'])
+        for state in ('old_format', 'unsupported'):
+            self.states['omx_f_a'] = state
+            self.refused(self.repair(), 'stale', T.STALE_ACTION_DE)
         self.assertEqual(self.procs, [])
+
+    def test_it_is_there_for_every_dataset_that_is_offered_it(self):
+        """A dead session's, one Daten cannot open, and one a gate found damaged, as long as it is that content."""
+        self.scripts['edit'] = lambda proc, payload: (proc.emit(EW.RESULT_MARKER + json.dumps(
+            {'success': True, 'code': '', 'intact': False, 'rebuilt': True, 'kept': 3, 'lost': 1, 'left_out': [1]})), proc.end(0))
+        for state, damaged in (('in_session', None), ('incomplete', None), ('ok', self.d)):
+            self.states['omx_f_a'] = state
+            S.update_record(self.path, 'lena/omx_f_a', damaged=damaged)
+            job = self.wait_job(self.repair()['result']['job_id'])
+            self.assertEqual((job['state'], job['kept'], job['left_out']), ('done', 3, [1]), state)
+        self.states['omx_f_a'] = 'ok'
+        S.update_record(self.path, 'lena/omx_f_a', damaged='another content')
+        self.refused(self.repair(), 'stale', T.STALE_ACTION_DE)
+
+    def test_only_a_rebuild_needs_room(self):
+        """The disk is full: that is how it happened. A dead session's note puts its dataset right without a copy."""
+        self.free = 0
+        for intact in (True, False):
+            said = {'success': True, 'code': '', 'intact': intact, 'rebuilt': False, 'kept': 3 if intact else None}
+
+            def script(proc, payload):
+                self.assertFalse(json.loads(payload)['rebuild'])
+                proc.emit(EW.RESULT_MARKER + json.dumps(said))
+                proc.end(0)
+            self.scripts['edit'] = script
+            job = self.wait_job(self.repair()['result']['job_id'])
+            self.assertEqual((job['state'], job['code']), ('done', '') if intact else ('failed', 'disk'))
+            self.assertEqual('GB' in job['message'], not intact)
 
     def test_a_live_session_is_busy_record_before_its_marker_counts(self):
         self.node.on_recording = True
@@ -1190,7 +1216,7 @@ class Repair(ServiceCase):
     def test_the_job_runs_the_workers_repair_under_an_edit_lease(self):
         def script(proc, payload):
             req = json.loads(payload)
-            self.assertEqual(req, {'mode': 'repair', 'dataset_path': str(self.path)})
+            self.assertEqual(req, {'mode': 'repair', 'dataset_path': str(self.path), 'rebuild': True})
             self.assertEqual(self.svc.busy_kind(self.path), 'edit')
             proc.emit(EW.PROGRESS_MARKER + json.dumps({'stage': 'copy', 'done': 1, 'total': 3}))
             proc.emit(EW.RESULT_MARKER + json.dumps({'success': True, 'code': '', 'intact': False,

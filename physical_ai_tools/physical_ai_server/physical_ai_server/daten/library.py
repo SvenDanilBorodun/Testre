@@ -400,7 +400,7 @@ class Library:
         rec = self.record_of(path, dataset_id)
         out = {'id': dataset_id, 'ns': ns, 'name': name,
                'display_name': rec.get('display_name') if rec else None,
-               'meta_digest': digest, **static, 'size_bytes': size,
+               'meta_digest': digest, **static, 'damaged': S.is_damaged(rec, digest), 'size_bytes': size,
                'modified_at': _iso(newest) if newest else None,
                'hint_episodes': self.hint_episodes(dataset_id, digest) if static['state'] == 'ok' else None,
                'record': ({'hub_sha': rec.get('hub_sha'), 'synced_at': rec.get('synced_at'),

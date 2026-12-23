@@ -46,7 +46,7 @@ import { libraryCards, syncAfterLocalEdit } from '../../features/editDataset/mod
 import { cardModel } from '../../features/editDataset/model/cardModel';
 import { taskNameOf } from '../../features/editDataset/model/labels';
 import {
-  fill, fmtBytes, knownNumber, plural,
+  episodeNumbers, fill, fmtBytes, knownNumber, plural,
 } from '../../features/editDataset/model/format';
 import { selectHfAccount, selectHfInSync } from '../../features/hfToken/hfTokenSelectors';
 import { setDatasetRepoId, setSelectedDataset, setSelectedUser } from '../../features/training/trainingSlice';
@@ -344,9 +344,12 @@ export default function DatenPage() {
       sub: COPY.progress.wait,
       steps: COPY.progress.repairSteps,
       onDone: (row) => {
-        if (row.intact) toastOk(fill(COPY.toast.repairedIntact, { name }));
-        else if (knownNumber(row.lost) > 0) toastOk(fill(COPY.toast.repaired, { name, kept: episodes(row.kept), lost: episodes(row.lost) }));
-        else toastOk(fill(COPY.toast.repairedKept, { name, kept: episodes(row.kept) }));
+        const lost = episodeNumbers(row.left_out, COPY.count);
+        const crashed = card.local && card.local.state === 'in_session';
+        const text = row.intact
+          ? (lost ? COPY.toast.repairedUndone : crashed ? COPY.toast.repairedIntact : COPY.toast.repairedWhole)
+          : (lost ? COPY.toast.repaired : COPY.toast.repairedKept);
+        toastOk(fill(text, { name, kept: episodes(row.kept), lost }));
         dispatch(clearMarks(card.id));
         session.loadLibrary({ hub: true, ids: [card.id] });
       },

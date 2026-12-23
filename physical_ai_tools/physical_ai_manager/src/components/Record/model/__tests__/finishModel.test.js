@@ -171,6 +171,8 @@ describe('finishSteps', () => {
     ['UPLOAD_HUB_DIFFERS_DE', 'Auf Hugging Face gibt es diesen Datensatz schon in einer anderen Version. Es wurde nichts überschrieben. Öffne den Tab Daten, vergleiche beide Versionen und entscheide dort.'],
     // T1-3: neither assumes an online version (the local gate refuses a copy that was never uploaded too)
     ['UPLOAD_IN_SESSION_DE', 'Nicht hochgeladen: Der Datensatz ist nicht vollständig gespeichert. Auf Hugging Face wurde nichts verändert. Wähle im Tab Daten „Reparieren“ oder lade dort die Online-Version, falls es eine gibt.'],
+    ['UPLOAD_DAMAGED_DE', 'Nicht hochgeladen: Der Datensatz ist beschädigt. Auf Hugging Face wurde nichts verändert. Wähle im Tab Daten „Reparieren“: Alle heilen Episoden bleiben erhalten.'],
+    ['UPLOAD_NOT_KNOWN_DE', 'Nicht hochgeladen: Der Datensatz lässt sich nicht öffnen, und der Grund ist nicht bekannt. Er ist unverändert. Wähle im Tab Daten „Reparieren“.'],
     ['UPLOAD_BROKEN_DE', 'Nicht hochgeladen: Der Datensatz auf dem Roboter ist unvollständig oder beschädigt. Auf Hugging Face wurde nichts verändert. Lade im Tab Daten die Online-Version, falls es eine gibt.'],
     ['UPLOAD_NOT_CHECKED_DE', 'Nicht hochgeladen: Der Datensatz konnte gerade nicht geprüft werden. Er ist unverändert. Sieh im Tab Daten nach, ob noch genug Speicher frei ist, und versuche es dann noch einmal.'],
     ['SYNC_CONFLICT_DE', 'Dieser Datensatz wurde hier geändert, und auf Hugging Face gibt es inzwischen eine neuere Version. Entscheide im Tab Daten, welche du behalten willst, und starte dann die Aufnahme neu.'],

@@ -106,8 +106,9 @@ _STAGE_LOCK_POLL_S = 0.02
 
 class Refused(Exception):
     """A refusal of the hub side; ``code`` is the machine code (``namespace``,
-    ``hub_changed``, ``hub_differs``, ``in_session``, ``local_broken``,
-    ``not_checked`` or a download code: ``exists``, ``stale``, ``invalid``, ``disk``, ``broken``,
+    ``hub_changed``, ``hub_differs``, ``in_session``, the local gate's ``damaged``,
+    ``not_known``, ``not_checked`` and ``local_broken``, or a download code:
+    ``exists``, ``stale``, ``invalid``, ``disk``, ``broken``,
     ``old_format``, ``other_robot``, ``unsupported``, ``not_found``,
     ``tmp_stuck``); ``extra`` carries numbers a caller may show
     (``free``/``need``)."""
@@ -587,7 +588,7 @@ def _gate_cheap(dataset):
     if S.session_marker_path(dataset).exists():
         raise Refused('in_session', 'crash marker')
     if not (P.live_dir(dataset) / 'meta' / 'info.json').is_file():
-        raise Refused('local_broken', 'no meta/info.json')
+        raise Refused('damaged', 'no meta/info.json')
 
 
 def local_gate(dataset, rec, sha=None, *, integrity=True):
@@ -595,8 +596,9 @@ def local_gate(dataset, rec, sha=None, *, integrity=True):
     record vouches for (``files``: data/, meta/episodes/, videos/ as last known
     good) still has its sha256 — an already-synced video included; the dataset
     loads and every episode is whole (``v3_surgery.integrity``, which does not
-    re-read the vouched-for videos); a broken one gets its crash marker, so that
-    Daten offers „Reparieren“, and one that LeRobot cannot load HERE is
+    re-read the vouched-for videos). A ``damaged`` one, and one that LeRobot alone
+    refuses for a reason nobody knows (``not_known``), is noted for Daten's
+    „Reparieren“ and stays open for everything else; what this PC cannot check is
     ``not_checked``. ``sha`` = {path: sha256} when the caller hashed the files
     anyway (the upload); else the vouched-for files are hashed.
     ``integrity=False``: the caller ran the whole gate earlier in the same
@@ -612,10 +614,13 @@ def local_gate(dataset, rec, sha=None, *, integrity=True):
         try:
             V.integrity(root, known_good=frozenset(known).difference(changed))
         except V.SurgeryError as e:
-            S.offer_repair(dataset)
-            raise Refused('in_session', str(e)) from e
+            S.note_damage(dataset)
+            raise Refused('damaged', str(e)) from e
         except V.NotChecked as e:
-            raise Refused('not_checked', str(e)) from e
+            if e.pcs:
+                raise Refused('not_checked', str(e)) from e
+            S.note_damage(dataset)
+            raise Refused('not_known', str(e)) from e
     if changed:
         raise Refused('local_broken', f'changed on disk since the last sync: {changed[0]}')
 
@@ -814,7 +819,7 @@ def upload(dataset, repo, *, expected=UNSET, private=True, api=None, progress=No
 
     Returns ``{'commit', 'tag': 'ok'|'newer'|'failed'|'unconfirmed', 'tag_ok',
     'unconfirmed', 'private', 'files'}``. Raises ``Refused`` (``in_session``,
-    ``local_broken``, ``not_checked``, ``namespace``, ``hub_changed``, ``hub_differs``) or the
+    the local gate's codes, ``namespace``, ``hub_changed``, ``hub_differs``) or the
     library's own error (the caller classifies it); in every raising case
     nothing of ours was committed, and a dataset the local gate refuses never
     creates a repo (V1-6: the gate runs before ``create_repo`` when there is
@@ -1001,7 +1006,7 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
     ``'no_base': True`` for a base the hub no longer has). Raises ``Refused``
     (``invalid``, ``exists``, ``stale``, ``not_found``, ``disk`` (with
     ``free``/``need``), ``broken``, ``old_format``, ``other_robot``,
-    ``unsupported``, ``in_session``, ``local_broken``, ``namespace``,
+    ``unsupported``, ``in_session``, the local gate's codes, ``namespace``,
     ``tmp_stuck``) or the library's own error; the tmp is always removed on
     failure."""
     from huggingface_hub.errors import RepositoryNotFoundError, RevisionNotFoundError

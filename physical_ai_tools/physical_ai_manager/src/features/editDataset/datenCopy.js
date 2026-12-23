@@ -28,6 +28,7 @@ const DATEN_COPY = deepFreeze({
     episodeOne: '{n} Episode',
     episodeMany: '{n} Episoden',
     listAnd: '{a} und {b}',
+    range: '{a} bis {b}',
   },
 
   page: {
@@ -138,10 +139,12 @@ const DATEN_COPY = deepFreeze({
     crashed: 'Der Datensatz ist nicht vollständig gespeichert. Ansehen, Bearbeiten und Hochladen gehen erst wieder nach „Reparieren“.',
     // F1 (2026-12-11): the robot judges the dataset and rebuilds its last consistent state
     repair: 'Reparieren',
-    repairTitle: 'Stellt den letzten sauber gespeicherten Stand wieder her. Was bei der Unterbrechung nicht mehr fertig gespeichert wurde, ist verloren.',
+    repairTitle: 'Behält jede Episode, die vollständig ist. Was nicht mehr vollständig ist, wird entfernt und dir genannt.',
+    // 2026-12-23: a gate, an edit or a Start found it damaged; it stays open for everything else
+    damaged: 'Beschädigt. „Reparieren“ behält alle heilen Episoden.',
     repairing: 'Wird repariert …',
     deleteWhole: 'Ganzen Datensatz löschen',
-    incomplete: 'Unvollständig – die Aufnahme wurde unterbrochen.',
+    incomplete: 'Unvollständig. „Reparieren“ behält alle heilen Episoden.',
     old_format: 'Altes Format (v2.1) – kann hier nicht angesehen werden.',
     unsupported: 'Unbekanntes Format – kann hier nicht angesehen werden.',
     unreadable: 'Gerade nicht lesbar. Die Seite versucht es gleich noch einmal.',
@@ -517,9 +520,11 @@ const DATEN_COPY = deepFreeze({
     mergedAction: 'Ansehen',
     datasetDeleted: 'Gelöscht. {size} sind wieder frei.',
     datasetDeletedNoSize: 'Gelöscht.',
-    repaired: '„{name}“ ist repariert und hat jetzt {kept}. Nicht mehr lesbar und entfernt: {lost} aus der unterbrochenen Aufnahme.',
+    repaired: '„{name}“ ist repariert und hat jetzt {kept}. Entfernt, weil nicht mehr vollständig: Episode {lost}.',
     repairedKept: '„{name}“ ist repariert und hat jetzt {kept}.',
     repairedIntact: '„{name}“ ist wieder in Ordnung. Nur die Episode, die bei der Unterbrechung lief, fehlt.',
+    repairedUndone: '„{name}“ ist wieder in Ordnung. Nur Episode {lost} fehlt: Sie wurde nicht fertig gespeichert.',
+    repairedWhole: '„{name}“ ist in Ordnung. Alle Episoden sind da.',
   },
 
   marks: {

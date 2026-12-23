@@ -145,7 +145,8 @@ class _SurgeryError(RuntimeError):
 
 
 def _stub_engine():
-    """v3_surgery: integrity fails on a BROKEN file; Source on meta/UNSUPPORTED."""
+    """v3_surgery: integrity fails on a BROKEN file, and LeRobot's loader on NOT_CHECKED (this PC) and NOT_KNOWN; Source
+    on meta/UNSUPPORTED."""
     eng = types.ModuleType('_stub_v3_surgery')
     eng.SurgeryError = _SurgeryError
     eng.NotChecked = type('NotChecked', (Exception,), {})
@@ -153,8 +154,11 @@ def _stub_engine():
     def integrity(root, known_good=frozenset()):
         if (pathlib.Path(root) / 'BROKEN').exists():
             raise _SurgeryError('broken', 'stub')
-        if (pathlib.Path(root) / 'NOT_CHECKED').exists():
-            raise eng.NotChecked('no room for the cache')
+        for name, pcs in (('NOT_CHECKED', True), ('NOT_KNOWN', False)):
+            if (pathlib.Path(root) / name).exists():
+                error = eng.NotChecked('LeRobot does not load it')
+                error.pcs = pcs
+                raise error
 
     def source(root):
         if (pathlib.Path(root) / 'meta' / 'UNSUPPORTED').exists():
@@ -710,27 +714,34 @@ class TheLocalGate(HubCase):
         self.assertEqual(self.main(), head)
         self.assertEqual([x for x in self.audit()[n:] if x['op'] in ('create_commit', 'preupload_lfs_files')], [])
 
+    def offered(self):
+        """Does Daten show „Reparieren“ for it? And no lock: a crash marker would refuse the view, the edit and the Start."""
+        self.assertFalse(self.S.session_marker_path(self.root).exists())
+        return self.S.is_damaged(self.S.read_record(self.root), self.S.meta_digest(self.root))
+
     def test_a_broken_dataset_is_offered_for_repair(self):
-        """Without its crash marker Daten shows it as an ordinary one, and the upload said „Lösche ihn“ (2026-12-23)."""
+        """The upload said „Lösche ihn“ (2026-12-23), and then the crash marker it got locked it for good."""
         self.first_upload()
         write_tree(self.root, {'BROKEN': b'1', 'meta/stats.json': b'{"s": 6}'})
-        marker = self.S.session_marker_path(self.root)
+        before = self.S.read_record(self.root)
         for name, expected in self._paths():
             with self.subTest(path=name):
                 with self.assertRaises(self.H.Refused) as e:
                     self.H.upload(self.root, REPO, expected=expected, api=self.api)
                 if name != 'none':
-                    self.assertEqual(e.exception.code, 'in_session')
-                    self.assertTrue(marker.exists())
-                    marker.unlink()
+                    self.assertEqual(e.exception.code, 'damaged')
+                    self.assertTrue(self.offered())
         self.assertEqual(len(self.audit('create_commit')), 1)
+        self.assertEqual({**before, 'damaged': self.S.meta_digest(self.root)}, self.S.read_record(self.root))
+        write_tree(self.root, {'meta/stats.json': b'{"s": 7}'})
+        self.assertFalse(self.offered(), 'whatever changes the dataset voids the note')
 
-    def test_a_marker_that_is_there_already_stays_as_it_is(self):
+    def test_a_disk_that_takes_no_note_changes_no_refusal(self):
         write_tree(self.root, BASE, {'BROKEN': b'1'})
-        marker = self.S.session_marker_path(self.root)
-        marker.write_text('the recorder wrote it', encoding='utf-8')
-        self.S.offer_repair(self.root)
-        self.assertEqual(marker.read_text(encoding='utf-8'), 'the recorder wrote it')
+        with mock.patch.object(self.S, 'write_json_atomic', side_effect=OSError(28, 'No space left on device')), \
+                self.assertRaises(self.H.Refused) as e:
+            self.H.upload(self.root, REPO, expected=None, api=self.api)
+        self.assertEqual(e.exception.code, 'damaged')
 
     def test_a_synced_file_that_changed_hides_no_broken_dataset(self):
         self.first_upload()
@@ -739,17 +750,20 @@ class TheLocalGate(HubCase):
         write_tree(self.root, {'BROKEN': b'1'})
         with self.assertRaises(self.H.Refused) as e:
             self.H.upload(self.root, REPO, api=self.api)
-        self.assertEqual(e.exception.code, 'in_session')
-        self.assertTrue(self.S.session_marker_path(self.root).exists())
+        self.assertEqual(e.exception.code, 'damaged')
+        self.assertTrue(self.offered())
 
     def test_a_dataset_nobody_could_check_is_not_called_broken(self):
-        write_tree(self.root, BASE, {'NOT_CHECKED': b'1'})
-        for name, expected in (('none', None), ('unset', self.H.UNSET)):
-            with self.subTest(path=name):
-                with self.assertRaises(self.H.Refused) as e:
-                    self.H.upload(self.root, REPO, expected=expected, api=self.api)
-                self.assertEqual(e.exception.code, 'not_checked')
-        self.assertFalse(self.S.session_marker_path(self.root).exists())
+        """„Reparieren“ is offered when nobody knows why LeRobot refuses it, and not when it is this PC."""
+        for left, code in (('NOT_CHECKED', 'not_checked'), ('NOT_KNOWN', 'not_known')):
+            write_tree(self.root, BASE, {left: b'1'})
+            for name, expected in (('none', None), ('unset', self.H.UNSET)):
+                with self.subTest(path=name, left=left):
+                    with self.assertRaises(self.H.Refused) as e:
+                        self.H.upload(self.root, REPO, expected=expected, api=self.api)
+                    self.assertEqual(e.exception.code, code)
+                    self.assertEqual(self.offered(), code == 'not_known')
+            (self.root / left).unlink()
         self.assertEqual(self.audit(), [], 'zero writes')
 
     def test_a_broken_dataset_with_no_repo_yet_creates_none(self):
@@ -760,7 +774,7 @@ class TheLocalGate(HubCase):
             with self.subTest(path=name):
                 with self.assertRaises(self.H.Refused) as e:
                     self.H.upload(self.root, REPO, expected=expected, api=self.api)
-                self.assertEqual(e.exception.code, 'in_session')
+                self.assertEqual(e.exception.code, 'damaged')
                 self.assertFalse(self.api.repo_exists(REPO, repo_type='dataset'))
         self.assertEqual(self.audit(), [], 'zero writes')
 

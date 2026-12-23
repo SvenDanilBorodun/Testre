@@ -822,11 +822,14 @@ class DatenService:
         self._spawn(self._edit_job, job_id, payload, out_keys)
         return {'job_id': job_id, 'outputs': outputs}
 
-    def _edit_job(self, job_id, payload, keys):
+    def _edit_job(self, job_id, payload, keys, no_rebuild=None):
+        """``no_rebuild``: (code, message) of a repair that was not allowed to rebuild and would have had to."""
         try:
             res = self.run_edit_process(payload, job_id=job_id)
-            if res.get('success'):
-                extra = {k: res[k] for k in ('episodes', 'kept', 'moved', 'lost', 'rebuilt', 'intact')
+            if res.get('success') and no_rebuild and not res.get('intact'):
+                self._job_finish(job_id, False, *no_rebuild)
+            elif res.get('success'):
+                extra = {k: res[k] for k in ('episodes', 'kept', 'moved', 'lost', 'left_out', 'rebuilt', 'intact')
                          if k in res}
                 self._job_finish(job_id, True, **extra)
             else:
@@ -910,12 +913,13 @@ class DatenService:
 
     # repair (F1, 2026-12-11)
     def _repair(self, args):
-        """„Reparieren“ of a dataset a hard end left with its crash marker: the
-        edit worker's ``repair`` mode (the readable episodes rebuilt by the
-        lossless engine, or — intact — only the marker and the encoder's temp
-        folders removed). A live session is ``busy_record`` before its marker
-        counts (R2-4); a dataset that is no longer crashed (the boot's judgement
-        cleared it meanwhile) is ``stale``."""
+        """„Reparieren“ of a dataset a hard end left with its crash marker, of one
+        that was found damaged, and of one Daten cannot open: the edit worker's
+        ``repair`` mode (every whole take kept, or — intact — only the marker and
+        the encoder's temp folders removed). A live session is ``busy_record``
+        before its marker counts (R2-4); a dataset that is none of the three any
+        more (the boot's judgement cleared it meanwhile) is ``stale``. A dead
+        session's note needs no room, so only a rebuild is refused for want of it."""
         dataset_id = args.get('dataset')
         if not valid_id(dataset_id) or not isinstance(args.get('meta_digest'), str) or not args['meta_digest']:
             raise _invalid()
@@ -923,11 +927,10 @@ class DatenService:
         if self.busy_kind(path) == 'record':
             raise Refusal(*_BUSY['record'])
         self._digest_ok(path, args['meta_digest'], T.STALE_ACTION_DE)
-        if self._state(path) != 'in_session':
+        if self._state(path) not in ('in_session', 'incomplete') and not S.is_damaged(
+                S.own_record(path, dataset_id), args['meta_digest']):
             raise Refusal('stale', T.STALE_ACTION_DE)
         short = self._disk_for([path])
-        if short:
-            raise Refusal('disk', T.disk_edit_de(*short))
         key = self._key(path)
         job_id = self._new_job('repair', [dataset_id], [dataset_id])
         try:
@@ -937,7 +940,8 @@ class DatenService:
                 self._jobs.pop(job_id, None)
             raise
         self.publish_state()
-        self._spawn(self._edit_job, job_id, {'mode': 'repair', 'dataset_path': str(path)}, [key])
+        self._spawn(self._edit_job, job_id, {'mode': 'repair', 'dataset_path': str(path), 'rebuild': not short}, [key],
+                    ('disk', T.disk_edit_de(*short)) if short else None)
         return {'job_id': job_id}
 
     # delete_dataset
@@ -1020,7 +1024,7 @@ class DatenService:
         if state == 'in_session':
             raise Refusal('in_session', R.UPLOAD_IN_SESSION_DE)
         if state == 'incomplete':
-            raise Refusal('incomplete', R.UPLOAD_BROKEN_DE)
+            raise Refusal('incomplete', R.UPLOAD_DAMAGED_DE)
         if state in ('unsupported', 'old_format'):
             raise Refusal('unsupported', T.OLD_FORMAT_DE if state == 'old_format' else T.UNSUPPORTED_DE)
         account = self._account()
@@ -1188,7 +1192,7 @@ class DatenService:
             'stalled': ('stalled', R.DOWNLOAD_STALL_DE), 'timeout': ('timeout', R.DOWNLOAD_STALL_DE),
             'stale': ('stale', T.STALE_ACTION_DE), 'auth': ('auth', hf['auth']),
             'unreachable': ('unreachable', hf['network']), 'cancelled': ('cancelled', ''),
-            'in_session': ('broken', R.UPLOAD_IN_SESSION_DE), 'local_broken': ('broken', R.UPLOAD_BROKEN_DE),
+            **{code: ('broken', text) for code, text in R.LOCAL_GATE_REFUSALS_DE.items()},
             'namespace': ('auth', R.NAMESPACE_REFUSED_DE), 'file_busy': ('internal', T.DATASET_FILE_BUSY_DE),
         }
         job_code, message = table.get(code, ('internal', T.DOWNLOAD_FAILED_DE))
@@ -1321,7 +1325,7 @@ class DatenService:
         code = status.get('upload_code') or ''
         if code in ('hub_changed', 'hub_differs', 'auth', 'unreachable'):
             return code
-        if code in ('in_session', 'local_broken'):
+        if code in R.LOCAL_GATE_REFUSALS_DE:
             return 'broken'
         if status.get('message') == R.UPLOAD_STALL_DE:
             return 'stalled'

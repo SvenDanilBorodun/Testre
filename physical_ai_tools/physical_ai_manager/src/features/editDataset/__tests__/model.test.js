@@ -22,7 +22,7 @@ import {
   MAX_CHART_POINTS, columnDegrees, downsampleMinMax, jointChart, spansZero, toDegrees, yDomain,
 } from '../model/chartData';
 import {
-  fill, fillParts, fmtBytes, fmtBytesProgress, fmtDate, fmtDay, fmtFps, fmtGB, fmtKnown, fmtNum, fmtTime, joinAnd,
+  episodeNumbers, fill, fillParts, fmtBytes, fmtBytesProgress, fmtDate, fmtDay, fmtFps, fmtGB, fmtKnown, fmtNum, fmtTime, joinAnd,
   knownNumber, plural,
 } from '../model/format';
 import { cardModel, keepBothTip } from '../model/cardModel';
@@ -129,6 +129,24 @@ describe('„Reparieren" on the crashed card (F1)', () => {
     expect(plain.actions[0]).toMatchObject({ label: COPY.card.repair, variant: 'primary', title: COPY.card.repairTitle });
     expect(plain.actions[0].disabled).toBeFalsy();
     expect(cardModel(crashed(true), ctx()).actions.map((a) => a.id)).toEqual(['repair', 'load_online', 'delete_whole']);
+  });
+
+  it('is there for a dataset that was found damaged, beside everything else (2026-12-23)', () => {
+    const found = (local) => ({ ...crashed(true), local: { ...crashed(true).local, state: 'ok', ...local } });
+    const m = cardModel(found({ damaged: true }), ctx());
+    expect(m.kind).toBe('ok');
+    expect(m.actions.map((a) => a.id)).toEqual(['repair', 'view']);
+    expect(m.hint).toMatchObject({ kind: 'bad', text: COPY.card.damaged });
+    expect(COPY.card.damaged).toContain('„Reparieren“');
+    expect(m.menu.map((i) => i.id)).toContain('delete');
+    expect(cardModel(found({ damaged: false }), ctx()).actions.map((a) => a.id)).toEqual(['view']);
+  });
+
+  it('and for one Daten cannot open: not only the deletion', () => {
+    const cannot = (state) => cardModel({ ...crashed(false), local: { ...crashed(false).local, state } }, ctx());
+    expect(cannot('incomplete').actions.map((a) => a.id)).toEqual(['repair', 'delete_whole']);
+    expect(cannot('incomplete').hint.text).toContain('„Reparieren“');
+    ['old_format', 'unsupported'].forEach((state) => expect(cannot(state).actions.map((a) => a.id)).toEqual(['delete_whole']));
   });
 
   it('the crashed line names it', () => {
@@ -383,6 +401,11 @@ describe('format (§J.6 numbers)', () => {
     expect(plural(1, COPY.count.episodeOne, COPY.count.episodeMany)).toBe('1 Episode');
     expect(plural(3, COPY.count.episodeOne, COPY.count.episodeMany)).toBe('3 Episoden');
     expect(plural(0, COPY.count.episodeOne, COPY.count.episodeMany)).toBe('0 Episoden');
+  });
+
+  it('episodeNumbers: a hard end of an older release costs a row of them', () => {
+    [[[], ''], [undefined, ''], [[4], '4'], [[1, 5], '1 und 5'], [[1, 2], '1 und 2'], [[4, 5, 6, 9], '4 bis 6 und 9'],
+      [[1, 3, 5, 6, 7, 8], '1, 3 und 5 bis 8']].forEach(([list, text]) => expect(episodeNumbers(list, COPY.count)).toBe(text));
   });
 
   it('joinAnd and fmtFps', () => {

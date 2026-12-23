@@ -182,15 +182,19 @@ class GuardedUploadThroughTheDataManager(T.HubCase):
         marker.unlink()
         (self.root / 'BROKEN').write_text('x')                       # the engine stub: integrity fails
         self.assertFalse(self.upload(expected_hub_sha=None))
-        self.assertEqual(self.reason(), self.texts.UPLOAD_IN_SESSION_DE)
-        self.assertTrue(marker.exists(), '„Reparieren“ is offered')
-        marker.unlink()
+        self.assertEqual(self.reason(), self.texts.UPLOAD_DAMAGED_DE)
+        self.assertFalse(marker.exists(), 'nothing is locked')
         (self.root / 'BROKEN').unlink()
-        (self.root / 'NOT_CHECKED').write_text('x')                  # LeRobot's cache has no room
-        self.assertFalse(self.upload(expected_hub_sha=None))
-        self.assertEqual(self.reason(), self.texts.UPLOAD_NOT_CHECKED_DE)
-        self.assertFalse(marker.exists())
-        (self.root / 'NOT_CHECKED').unlink()
+        for left, pcs, said in (('NOT_CHECKED', True, self.texts.UPLOAD_NOT_CHECKED_DE),        # LeRobot's cache has no room
+                                ('NOT_KNOWN', False, self.texts.UPLOAD_NOT_KNOWN_DE)):
+            self.S.update_record(self.root, self.S.folder_id(self.root), damaged=None)
+            (self.root / left).write_text('x')
+            self.assertFalse(self.upload(expected_hub_sha=None))
+            self.assertEqual(self.reason(), said)
+            self.assertFalse(marker.exists())
+            self.assertEqual(self.S.is_damaged(self.S.read_record(self.root), self.S.meta_digest(self.root)), not pcs,
+                             '„Reparieren“ is offered unless it is this PC')
+            (self.root / left).unlink()
         self.assertFalse(self.upload('schule-org/omx_f_wuerfel', expected_hub_sha=None))
         self.assertEqual(self.reason(), self.texts.NAMESPACE_REFUSED_DE)
         self.assertTrue(self.upload(expected_hub_sha=None))

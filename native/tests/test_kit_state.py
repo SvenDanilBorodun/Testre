@@ -83,27 +83,27 @@ def test_what_one_account_sets_the_other_one_reads(machine):
 
 
 def test_two_accounts_that_write_at_once_lose_nothing(machine, monkeypatch):
-    kits = [of(MAX, machine), of(EVA, machine)]
-    for kit in kits:
-        kit.read()
-    read = settings.read
+    """The other one's whole write gets the time between a read and its store: it has to wait for the store."""
+    first, second = of(MAX, machine), of(EVA, machine)
+    first.change(wrist_camera=False)
+    read, written = settings.read, threading.Event()
 
-    def slowly(path):                        # the other one's write falls between a read and its store
+    def write() -> None:
+        second.change(scene_camera_profile="tower_v1")
+        written.set()
+    writer = threading.Thread(target=write)
+
+    def slowly(path):
         content = read(path)
-        time.sleep(0.002)
+        if threading.current_thread() is not writer:
+            monkeypatch.setattr(settings, "read", read)
+            writer.start()
+            written.wait(0.5)
         return content
     monkeypatch.setattr(settings, "read", slowly)
-
-    def write(kit, name, values):
-        for value in values:
-            kit.change(**{name: value})
-    writers = [threading.Thread(target=write, args=(kits[0], "wrist_camera", [True, False] * 20 + [True])),
-               threading.Thread(target=write, args=(kits[1], "scene_camera_profile", ["tower_v1", "legacy"] * 20 + ["tower_v1"]))]
-    for writer in writers:
-        writer.start()
-    for writer in writers:
-        writer.join(60)
-    assert kits[0].read()[1:3] == ("tower_v1", True)
+    first.change(wrist_camera=True)
+    writer.join(60)
+    assert written.is_set() and first.read()[1:3] == ("tower_v1", True)
 
 
 @pytest.mark.parametrize("text", ["{}", '{"camera_roles": {"a": 1}, "scene_camera_profile": 7, "wrist_camera": "yes", '

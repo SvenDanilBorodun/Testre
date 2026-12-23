@@ -399,6 +399,16 @@ def test_a_click_a_moment_too_early_waits_for_the_stop_and_starts(tmp_path, monk
         assert len(station.stage.journal("robot", "starts")) == 2
 
 
+def test_no_route_answers_whoever_has_no_session_and_no_other_page_starts_the_robot(tmp_path):
+    """The front's rules come first, for the public routes too: any account of the PC reaches the port."""
+    with Station(tmp_path) as station:
+        for method, path in station.front.front.system_api._routes:
+            assert station.front.ask("/api/system" + path, method=method, cookie=None, origin="ours").status == 401
+        for origin in ("http://127.0.0.1:8888", "null", "https://example.org"):
+            assert station.front.ask("/api/system/environment/start", method="POST", origin=origin).status == 403
+        assert station.supervisor.phase == supervisor.DOWN and not station.stage.journal("robot")
+
+
 def test_the_status_is_answered_while_everything_is_slow(tmp_path, record_property):
     """The page asks for it every few seconds, also while a start takes its minute."""
     with Station(tmp_path, robot={"ready_after_s": 1.5}) as station:

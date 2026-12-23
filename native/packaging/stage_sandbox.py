@@ -132,7 +132,11 @@ def stage_java(jdk: Path, target: Path, library: Path) -> None:
     with tempfile.TemporaryDirectory() as classes:
         _run(jdk / "bin" / f"javac{ending}", "-Xlint:all", "-Werror", "-encoding", "UTF-8", "-d", classes,
              *sorted((RUNNER / "java").rglob("*.java")))
-        _run(jdk / "bin" / f"jar{ending}", "--create", "--file", library, "-C", classes, ".")
+        # Written where it lies. JDK's own jar tool writes into the temp folder and moves the file, which then keeps the access
+        # list of the place it was made in: the container could read everything here but this (run 51450109919).
+        with zipfile.ZipFile(library, "w", zipfile.ZIP_DEFLATED) as jar:
+            for path in sorted(Path(classes).rglob("*.class")):
+                jar.write(path, path.relative_to(classes).as_posix())
     said = _run(target / "bin" / f"java{ending}", "-cp", library, "edubotics.SmokeMain")
     if "JAVA SMOKE OK" not in said:
         raise Refused(f"the runner's Java does not work on the linked runtime: {said.strip()}")

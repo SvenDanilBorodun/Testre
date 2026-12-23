@@ -428,13 +428,21 @@ def test_the_containers_registry_key_becomes_the_users_alone(monkeypatch, raises
     assert calls == (whole if answer != "no key" else [whole[0], whole[-1]])
 
 
-class AclWindows:
-    def __init__(self, fail=None) -> None:
-        self.fail, self.calls, self.held = fail, [], set()
+USER, IN = "(A;ID;FA;;;S-1-5-21-7)", "(A;{}ID;0x1200a9;;;" + SID + ")"
 
-    def _give(self, out, address):
-        out._obj.value = address
-        self.held.add(address)
+
+class AclWindows:
+    """Access lists as text, by path. What is written to a folder is handed down to what lies below it, but not to
+    ``passed_by``: a file that was moved in, as run 51450109919 met one."""
+
+    def __init__(self, folder: Path, fail=None, passed_by=(), stays_shut=()) -> None:
+        self.fail, self.calls, self.held, self._next = fail, [], {}, 0x1000
+        self.folder, self.passed_by, self.stays_shut = folder, set(map(str, passed_by)), set(map(str, stays_shut))
+        self.lists = {str(path): "D:AI" + USER for path in (folder, *folder.rglob("*"))}
+
+    def _give(self, out, what):
+        self._next += 0x10
+        out._obj.value, self.held[self._next] = self._next, what
 
     def _code(self, name):
         return 5 if self.fail == name else 0
@@ -442,48 +450,108 @@ class AclWindows:
     def GetNamedSecurityInfoW(self, path, kind, what, owner, group, dacl, sacl, descriptor):
         self.calls.append(("read", path, kind, what))
         if not self._code("read"):
-            dacl._obj.value = 0x1010             # inside the descriptor: freed with it, never by itself
-            self._give(descriptor, 0x1000)
+            if dacl is not None:
+                dacl._obj.value = 0x1            # inside the descriptor: freed with it, never by itself
+            self._give(descriptor, self.lists[path])
         return self._code("read")
 
+    def ConvertSecurityDescriptorToStringSecurityDescriptorW(self, descriptor, _revision, what, text, _size):
+        assert what == 0x4
+        self._text = ctypes.create_unicode_buffer(self.held[descriptor.value])
+        self._give(text, "the text")
+        self.held[ctypes.addressof(self._text)] = self.held.pop(text._obj.value)
+        text._obj.value = ctypes.addressof(self._text)
+        return 1
+
     def ConvertStringSidToSidW(self, text, out):
-        self.calls.append(("sid", text))
-        self._give(out, 0x2000)
+        self._give(out, text)
         return 1
 
     def SetEntriesInAclW(self, count, entry, old, new):
         found = entry._obj
-        self.calls.append(("merge", count, old.value, found.grfAccessPermissions, found.grfAccessMode, found.grfInheritance,
-                           found.TrusteeForm, found.ptstrName))
+        self.calls.append(("merge", count, found.grfAccessPermissions, found.grfAccessMode, found.grfInheritance,
+                           found.TrusteeForm, self.held[found.ptstrName]))
         if not self._code("merge"):
-            self._give(new, 0x3000)
+            self._give(new, "with the container")
         return self._code("merge")
 
     def SetNamedSecurityInfoW(self, path, kind, what, owner, group, dacl, sacl):
-        self.calls.append(("write", path, kind, what, owner, group, dacl.value, sacl))
-        return self._code("write")
+        self.calls.append(("write", path, kind, what, owner, group, sacl))
+        if self._code("write"):
+            return 5
+        if path == str(self.folder):
+            assert self.held[dacl.value] == "with the container" and what == 0x4
+            self.lists[path] += IN.format("OICI")
+            below = set(self.lists) - {path} - self.passed_by
+        else:                                    # an empty list that is not protected: only what the folder hands down
+            assert what == 0x20000004 and bytes(dacl) == b"\2\0\x08\0\0\0\0\0"
+            below = {path}
+        for one in below - self.stays_shut:
+            self.lists[one] = "D:AI" + USER + IN.format("")
+        return 0
 
     def LocalFree(self, address):
         if address.value:
-            self.held.remove(address.value)
+            del self.held[address.value]
+
+
+@pytest.fixture
+def runtime(tmp_path):
+    for name in ("python/python.exe", "python/Lib/os.py", "runner/edubotics.jar"):
+        path = tmp_path / "sandbox" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    return tmp_path / "sandbox"
+
+
+def _windows_lists(monkeypatch, *how, **more) -> AclWindows:
+    fake = AclWindows(*how, **more)
+    for module in (win_acl, win_api):
+        monkeypatch.setattr(module, "api", lambda: fake)
+    return fake
 
 
 @pytest.mark.parametrize("fail", [None, "read", "merge", "write"])
-def test_the_folder_gets_one_entry_beside_those_it_has(monkeypatch, raises_its_number, tmp_path, fail):
-    fake = AclWindows(fail)
-    for module in (win_acl, win_api):
-        monkeypatch.setattr(module, "api", lambda: fake)
+def test_the_folder_gets_one_entry_beside_those_it_has(monkeypatch, raises_its_number, runtime, fail):
+    fake = _windows_lists(monkeypatch, runtime, fail)
     if fail is None:
-        win_acl.grant_runtime(SID, tmp_path)
-        dacl = 0x4                               # DACL_SECURITY_INFORMATION alone: neither owner nor inheritance is touched
-        assert fake.calls == [
-            ("read", str(tmp_path), 1, dacl), ("sid", SID),
-            ("merge", 1, 0x1010, 0x1200A9, 1, 0x3, 0, 0x2000),      # read and execute, granted, to all below, for a SID
-            ("write", str(tmp_path), 1, dacl, None, None, 0x3000, None)]
+        assert win_acl.first_unshared(SID, runtime) == str(runtime)
+        fake.calls.clear()
+        win_acl.grant_runtime(SID, runtime)
+        assert [call for call in fake.calls if call[0] != "read"] == [
+            ("merge", 1, 0x1200A9, 1, 0x3, 0, SID),      # read and execute, granted, to all below, for a SID
+            ("write", str(runtime), 1, 0x4, None, None, None)], "the list alone: neither owner nor inheritance is touched"
+        assert win_acl.first_unshared(SID, runtime) is None
     else:
         with pytest.raises(OSError):
-            win_acl.grant_runtime(SID, tmp_path)
-    assert fake.held == set()
+            win_acl.grant_runtime(SID, runtime)
+    assert fake.held == {}
+
+
+def test_a_file_the_folders_entry_did_not_reach_is_let_in_by_itself(monkeypatch, raises_its_number, runtime):
+    fake = _windows_lists(monkeypatch, runtime, passed_by=[runtime / "runner" / "edubotics.jar"])
+    win_acl.grant_runtime(SID, runtime)
+    assert [call[1] for call in fake.calls if call[0] == "write"] == [str(runtime), str(runtime / "runner" / "edubotics.jar")]
+    assert win_acl.first_unshared(SID, runtime) is None and fake.held == {}
+
+
+def test_a_file_that_stays_shut_is_named_and_the_grant_did_not_go_well(monkeypatch, raises_its_number, runtime):
+    jar = runtime / "runner" / "edubotics.jar"
+    fake = _windows_lists(monkeypatch, runtime, passed_by=[jar], stays_shut=[jar])
+    with pytest.raises(PermissionError, match="edubotics.jar"):
+        win_acl.grant_runtime(SID, runtime)
+    assert win_acl.first_unshared(SID, runtime) == str(jar) and fake.held == {}
+
+
+@pytest.mark.parametrize("letters, let_in", [
+    (IN.format("OICI"), True), ("(A;ID;FA;;;" + SID + ")", True), ("(A;OICIIOID;0x1200a9;;;" + SID + ")", False),
+    ("(A;ID;0x100081;;;" + SID + ")", False), ("(D;ID;0x1200a9;;;" + SID + ")", False), ("(A;ID;0x1200a9;;;" + SID + "9)", False),
+    ("(A;ID;0x1200a9;;;AC)", False)])
+def test_only_an_entry_of_the_containers_own_lets_it_in(monkeypatch, runtime, letters, let_in):
+    """Not one that is only handed on, not one that denies, not ALL APPLICATION PACKAGES', which hardened PCs take off."""
+    fake = _windows_lists(monkeypatch, runtime)
+    fake.lists = {path: "D:AI" + USER + letters for path in fake.lists}
+    assert (win_acl.first_unshared(SID, runtime) is None) is let_in
 
 
 def test_one_file_or_folder_is_opened_up_for_the_broker(monkeypatch, raises_its_number):

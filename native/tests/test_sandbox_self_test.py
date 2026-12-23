@@ -86,7 +86,6 @@ def test_one_language_that_does_not_start_leaves_the_other_one_on(rig, monkeypat
             raise OSError(2, "CreateProcessW failed")
         return spawn(argv, **options)
     monkeypatch.setattr(win_spawn, "spawn", refuse)
-    monkeypatch.setattr(product.win_acl, "grant_runtime", lambda sid, folder: None)
     off = "python" if runs == "java" else "java"
     failures = rig.broker.make_ready()
     assert _kinds(failures) == {off: "broken"}
@@ -99,31 +98,37 @@ def test_one_language_that_does_not_start_leaves_the_other_one_on(rig, monkeypat
     assert rig.run(text, runs).said == ["ja"]
 
 
-@pytest.mark.depsfree
-def test_the_container_is_let_into_its_folder_once_and_only_the_broken_try_again(rig, monkeypatch):
-    asked, granted = [], []
-    answers = [{"java": F("broken", "no")}, {}]
-    monkeypatch.setattr(product.self_test, "judge", lambda broker, languages: asked.append(languages) or answers.pop(0))
-    monkeypatch.setattr(product.win_acl, "grant_runtime", lambda sid, folder: granted.append((sid, folder)))
-    assert rig.broker.make_ready() == {}
-    assert asked == [("python", "java"), ("java",)] and granted == [(rig.container.sid, str(rig.runtime))]
+@pytest.fixture
+def planted(rig):
+    """A file of the runtime the container may not read; the stand-in's container is this account."""
+    path = rig.runtime / "runner" / "zu.txt"
+    path.touch()
+    path.chmod(0)
+    yield path
+    path.chmod(0o600)
+    path.unlink()
 
 
 @pytest.mark.depsfree
-@pytest.mark.parametrize("kind, tried", [("broken", 1), ("wall", 0), ("slow", 0)])
-def test_no_second_try_where_none_can_help(rig, monkeypatch, kind, tried):
-    """A folder that is not ours to share, a wall with a hole, a PC that is too slow."""
-    asked, grants = [], []
-    monkeypatch.setattr(product.self_test, "judge",
-                        lambda broker, languages: asked.append(1) or {"python": F(kind, "no")})
+@pytest.mark.skipif(WINDOWS or os.geteuid() == 0, reason="Windows' own: test_a_file_that_was_moved_into_the_runtime_…")
+def test_a_file_the_container_cannot_read_is_found_at_the_start_and_let_in(rig, monkeypatch, planted, caplog):
+    monkeypatch.setattr(self_test, "LANGUAGES", ("python",))
+    monkeypatch.setattr(product.win_acl, "grant_runtime", lambda sid, folder: planted.chmod(0o600))
+    assert rig.broker.make_ready() == {} and str(planted) in caplog.text
+    caplog.clear()
+    assert rig.broker.make_ready() == {} and str(planted) not in caplog.text, "and then no more"
 
-    def refuse(*_):
-        grants.append(1)
-        raise PermissionError(5, "SetNamedSecurityInfoW failed")
+
+@pytest.mark.depsfree
+@pytest.mark.skipif(WINDOWS or os.geteuid() == 0, reason="Windows' own: test_the_installers_entry_…")
+def test_a_file_nobody_here_can_share_is_named_beside_what_does_not_run(rig, monkeypatch, planted):
+    """Under Program Files only an administrator can: IT reads the name in the broker's log and in the station's event."""
+    def refuse(sid, folder):
+        raise PermissionError(5, f"the container cannot read {planted}")
     monkeypatch.setattr(product.win_acl, "grant_runtime", refuse)
-    failures = rig.broker.make_ready()
-    assert _kinds(failures) == {"python": kind} and len(asked) == 1 and len(grants) == tried
-    assert ("SetNamedSecurityInfoW failed" in failures["python"].detail) is bool(tried)
+    monkeypatch.setattr(self_test, "judge", lambda broker, languages: {"java": F("broken", "ended")})
+    [(language, failure)] = rig.broker.make_ready().items()
+    assert (language, failure.kind) == ("java", "broken") and str(planted) in failure.detail
 
 
 # ── the wall ───────────────────────────────────────────────────────────────
@@ -276,7 +281,6 @@ def test_nobody_is_served_when_nothing_runs(main, monkeypatch, kind):
     monkeypatch.setattr(self_test, "LANGUAGES", ("python", "java"))
     failure = F(kind, "no")
     monkeypatch.setattr(self_test, "judge", lambda broker, languages: dict.fromkeys(languages, failure))
-    monkeypatch.setattr(product.win_acl, "grant_runtime", lambda sid, folder: None)
     main.start()
     event = main.station.receive(60.0)
     assert (event["event"], event["reason"]) == ("unavailable", kind) and "python: no" in event["detail"], event
@@ -291,7 +295,6 @@ def test_the_worst_of_two_reasons_is_the_one_told(main, monkeypatch):
     """A wall with a hole before anything else, whatever the other language died of."""
     monkeypatch.setattr(self_test, "LANGUAGES", ("python", "java"))
     monkeypatch.setattr(self_test, "judge", lambda broker, languages: {"python": F("broken", "no"), "java": F("wall", "no")})
-    monkeypatch.setattr(product.win_acl, "grant_runtime", lambda sid, folder: None)
     main.start()
     event = main.station.receive(60.0)
     assert (event["reason"], event["message"]) == ("wall", texts_de.NOT_SAFE_DE)
@@ -303,7 +306,6 @@ def test_ready_says_which_language_does_not_run(main, monkeypatch):
     monkeypatch.setattr(self_test, "LANGUAGES", ("python", "java"))
     failures = {"java": F("broken", "no")}
     monkeypatch.setattr(self_test, "judge", lambda broker, languages: dict(failures))
-    monkeypatch.setattr(product.win_acl, "grant_runtime", lambda sid, folder: None)
     main.start()
     assert main.station.receive(60.0) == {"event": "ready", "message": self_test.outage(failures)}
     main.station.send("shutdown")

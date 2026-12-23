@@ -125,7 +125,9 @@ def test_the_runner_is_todays_and_its_library_is_compiled(tmp_path):
 
 @pytest.mark.stack
 @pytest.mark.skipif(sandbox_rig.java_home() is None, reason="no JDK 21 on this machine")
-def test_the_linked_java_compiles_and_runs_the_runners_own(tmp_path):
+def test_the_linked_java_compiles_and_runs_the_runners_own(tmp_path, monkeypatch):
+    started, run = [], stage_sandbox._run
+    monkeypatch.setattr(stage_sandbox, "_run", lambda program, *rest: started.append(Path(program).stem) or run(program, *rest))
     stage_sandbox.stage_java(Path(sandbox_rig.java_home()), tmp_path / "jdk", tmp_path / "runner" / "edubotics.jar")
     ending = ".exe" if WINDOWS else ""
     modules = subprocess.run([str(tmp_path / "jdk" / "bin" / f"java{ending}"), "--list-modules"], capture_output=True,
@@ -137,6 +139,8 @@ def test_the_linked_java_compiles_and_runs_the_runners_own(tmp_path):
             "jdk.crypto.ec", "jdk.httpserver", "jdk.localedata", "jdk.management", "jdk.net", "jdk.random", "jdk.unsupported",
             "jdk.xml.dom"} <= names
     assert not {name for name in names if "incubator" in name or name in ("jdk.jlink", "jdk.jpackage", "jdk.attach")}, names
+    assert started == ["jlink", "javac", "java"], "JDK's jar tool writes its file in the temp folder and moves it: a moved file \
+keeps the access list of where it was made, and the container cannot read it (run 51450109919)"
     # A jar and no folder: javac looks into a folder only after it asked for its real path, which the container refuses.
     assert _files(tmp_path / "runner") == {"edubotics.jar"}
     with zipfile.ZipFile(tmp_path / "runner" / "edubotics.jar") as library:

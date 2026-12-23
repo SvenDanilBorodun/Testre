@@ -131,23 +131,26 @@ class Broker(supervisor.Supervisor):
     def make_ready(self) -> dict:
         """Judge both languages; those that do not run are refused from then on, each start with the true sentence. The
         failures are answered."""
-        failures = self_test.judge(self, self_test.LANGUAGES)
-        broken = tuple(language for language, failure in failures.items() if failure.kind == "broken")
-        if broken and not self.stopping:
-            # At the first start of a per-user install nobody let the container into its folder yet. Under Program Files the
-            # installer did, and only an administrator can.
-            _log.warning("the self-test failed (%s); the container is let into its folder again", failures)
-            try:
-                win_acl.grant_runtime(self.container.sid, self.runtime.root)
-            except OSError as error:
-                failures = {language: failure._replace(detail=f"{failure.detail}; {error}")
-                            for language, failure in failures.items()}
-            else:
-                failures = {language: failure for language, failure in failures.items() if language not in broken}
-                failures.update(self_test.judge(self, broken))
+        in_the_way = self._share_the_runtime()
+        failures = {language: failure._replace(detail=f"{failure.detail}{in_the_way}")
+                    for language, failure in self_test.judge(self, self_test.LANGUAGES).items()}
         self.off = dict.fromkeys(failures, self_test.outage(failures))
         self.judging = False
         return failures
+
+    def _share_the_runtime(self) -> str:
+        """Every file of the runtime has to name the container, or a program meets the one that does not in the middle of a
+        lesson. At the first start of a per-user install none does yet; under Program Files the installer did it, and only an
+        administrator can. Answers what is in the way."""
+        try:
+            shut = win_acl.first_unshared(self.container.sid, self.runtime.root)
+            if shut is not None:
+                _log.warning("the container cannot read %s: it is let into its folder again", shut)
+                win_acl.grant_runtime(self.container.sid, self.runtime.root)
+        except OSError as error:
+            _log.error("a file of the sandbox's folder stays shut: %s", error)
+            return f"; {error}"
+        return ""
 
 
 def _until_told(control: channel.Channel, broker: Broker) -> None:

@@ -14,6 +14,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -254,11 +255,44 @@ def test_a_folder_the_container_was_not_let_into_runs_nothing_until_it_is(rig, m
         subprocess.run(["icacls", str(copy), "/remove:g", f"*{rig.container.sid}", "/T", "/Q"], check=True,
                        capture_output=True, timeout=300)
         rig.broker.runtime = product.Runtime(str(copy))
+        assert win_acl.first_unshared(rig.container.sid, copy) == str(copy)
         failures = self_test.judge(rig.broker, self_test.LANGUAGES)
         assert {language: failure.kind for language, failure in failures.items()} == {"python": "broken", "java": "broken"}
-        assert rig.broker.make_ready() == {}, "it lets the container in by itself, and tries again"
+        assert rig.broker.make_ready() == {}, "it lets the container in by itself"
     finally:
         shutil.rmtree(copy, ignore_errors=True)
+
+
+def test_a_program_can_read_every_file_of_the_runtime(rig, record_property):
+    """From inside, each opened as a program would: whatever keeps one shut, an access list or a scanner."""
+    program = rig.run("import os, sys\nseen = 0\nfor place, _, files in os.walk(os.path.dirname(sys.prefix)):\n"
+                      "    for name in files:\n        seen += 1\n        try:\n"
+                      "            open(os.path.join(place, name), 'rb').close()\n        except OSError as error:\n"
+                      "            print(os.path.join(place, name), error.winerror)\nprint(seen)\n")
+    files = sum(path.is_file() for path in rig.runtime.rglob("*"))
+    began = time.perf_counter()
+    first = win_acl.first_unshared(rig.container.sid, rig.runtime)
+    record_property("seconds_to_look_at_every_access_list", f"{time.perf_counter() - began:.2f} ({files} files)")
+    assert program.said == [str(files)] and first is None, (first, program.story()[-3000:])
+
+
+def test_a_file_that_was_moved_into_the_runtime_is_let_in(rig, record_property):
+    """An updater, or JDK's jar tool: the file keeps the access list of where it was made. Recorded is what Windows makes of
+    it, before and after the folder's entry is written."""
+    folder, made = rig.runtime.parent / "bewegt", Path(tempfile.gettempdir(), "edubotics-bewegt.txt")
+    try:
+        folder.mkdir()
+        (folder / "hier.txt").write_text("hier", encoding="utf-8")
+        made.write_text("bewegt", encoding="utf-8")
+        os.replace(made, folder / "bewegt.txt")
+        record_property("moved_before", _access(folder / "bewegt.txt"))
+        win_acl.grant_runtime(rig.container.sid, folder)
+        record_property("moved_after", _access(folder / "bewegt.txt"))
+        program = rig.run(f"for name in ('hier.txt', 'bewegt.txt'):\n    print(open({str(folder)!r} + '\\\\' + name).read())\n")
+        assert program.said == ["hier", "bewegt"], program.story()
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+        made.unlink(missing_ok=True)
 
 
 def _access(path) -> str:

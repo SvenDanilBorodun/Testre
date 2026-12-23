@@ -17,7 +17,9 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import os
+import re
 import sys
+from typing import Optional
 
 from edubotics_sandbox import package_sid, win_api
 from edubotics_sandbox.win_api import api, check, check_code
@@ -25,6 +27,8 @@ from edubotics_sandbox.win_api import api, check, check_code
 READ_AND_EXECUTE = 0x1200A9                  # FILE_GENERIC_READ | FILE_GENERIC_EXECUTE
 _SE_FILE_OBJECT = 1
 _DACL_SECURITY_INFORMATION = 0x4
+_UNPROTECTED = 0x20000000                    # UNPROTECTED_DACL_SECURITY_INFORMATION: with what the folder hands down
+_NOTHING_OF_ITS_OWN = b"\2\0\x08\0\0\0\0\0"        # an ACL without an entry
 _GRANT_ACCESS = 1
 _TO_EVERYTHING_BELOW = 0x3                   # OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
 _TRUSTEE_IS_SID = 0
@@ -36,9 +40,8 @@ _SDDL_REVISION_1 = 1
 
 
 def grant_runtime(sid_text: str, folder) -> None:
-    """Read and execute for the container on ``folder`` and all in it. An entry it has already stays one entry, and Windows
-    writes it to every file again: a grant that was cut short is made whole. ``PermissionError`` where the folder is
-    not ours to share."""
+    """Read and execute for the container on ``folder`` and all in it, looked at file by file afterwards. An entry it has
+    already stays one entry. ``PermissionError`` where the folder is not ours to share or a file of it stays shut."""
     path = os.path.abspath(folder)
     old, new, descriptor = win_api.POINTER(), win_api.POINTER(), win_api.POINTER()
     check_code(api().GetNamedSecurityInfoW(path, _SE_FILE_OBJECT, _DACL_SECURITY_INFORMATION, None, None,
@@ -54,6 +57,48 @@ def grant_runtime(sid_text: str, folder) -> None:
     finally:
         api().LocalFree(new)
         api().LocalFree(descriptor)
+    # Windows hands the entry down, but did not to a file that had been moved in (run 51450109919). Such a one drops the list
+    # it brought and takes what its folder hands down.
+    for shut in _unshared(sid_text, path):
+        check_code(api().SetNamedSecurityInfoW(shut, _SE_FILE_OBJECT, _DACL_SECURITY_INFORMATION | _UNPROTECTED, None, None,
+                                               _NOTHING_OF_ITS_OWN, None), f"SetNamedSecurityInfoW({shut})")
+    if (shut := first_unshared(sid_text, path)) is not None:
+        raise PermissionError(5, f"the container cannot read {shut}")
+
+
+def first_unshared(sid_text: str, folder) -> Optional[str]:
+    """The first file or folder of the tree the container may not read, or ``None``."""
+    return next(_unshared(sid_text, os.path.abspath(folder)), None)
+
+
+def _unshared(sid_text: str, folder: str):
+    if not _lets_in(sid_text, folder):
+        yield folder
+    for place, folders, files in os.walk(folder):
+        folders.sort()
+        for name in sorted(folders + files):
+            if not _lets_in(sid_text, os.path.join(place, name)):
+                yield os.path.join(place, name)
+
+
+def _lets_in(sid_text: str, path: str) -> bool:
+    """Whether the access list has an entry that names the container, counts for ``path`` itself and grants enough."""
+    descriptor, text = win_api.POINTER(), win_api.POINTER()
+    check_code(api().GetNamedSecurityInfoW(path, _SE_FILE_OBJECT, _DACL_SECURITY_INFORMATION, None, None, None, None,
+                                           ctypes.byref(descriptor)), f"GetNamedSecurityInfoW({path})")
+    try:
+        check(api().ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            descriptor, _SDDL_REVISION_1, _DACL_SECURITY_INFORMATION, ctypes.byref(text), None), "the access list's text")
+        entries = re.findall(r"\(A;([A-Z]*);([^;]*);;;([^;)]*)\)", ctypes.wstring_at(text.value))
+    finally:
+        api().LocalFree(text)
+        api().LocalFree(descriptor)
+    return any(who == sid_text and "IO" not in flags and _covers(rights) for flags, rights, who in entries)
+
+
+def _covers(rights: str) -> bool:
+    """SDDL writes a mask as a number or, where there is one, by its letters: FA is all of a file's."""
+    return rights == "FA" or (rights.startswith("0x") and int(rights, 16) & READ_AND_EXECUTE == READ_AND_EXECUTE)
 
 
 @contextlib.contextmanager

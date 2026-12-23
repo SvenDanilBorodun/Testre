@@ -44,7 +44,7 @@ from typing import NamedTuple, Optional
 ADMINISTRATORS, LOCAL_SYSTEM, CREATOR_OWNER = "S-1-5-32-544", "S-1-5-18", "S-1-3-0"
 # Users may read what lies in the kit root and in the folder above it, and make, rename and delete nothing: any user can
 # make a folder in %ProgramData%, and its owner could rename the kit root away.
-KIT_ROOT_SDDL = PARENT_SDDL = "O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)"
+KIT_ROOT_SDDL = "O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)"
 # The kit's two files, which the installer makes: users may read them and write IN them (FILE_WRITE_DATA), no more. Without
 # the right to delete, to change the access list or the attributes, no account can take them from the others: not by one
 # made elsewhere and moved in, not by „Schreibgeschützt“, not by encrypting it for itself (EncryptFile asks for the
@@ -245,7 +245,7 @@ def apply_installer_acl(kit_root) -> None:
     new access list would take away: it is moved aside, and a new one made. What a ``kit.json`` says goes along."""
     root = Path(kit_root)
     root.parent.parent.mkdir(parents=True, exist_ok=True)
-    for path, sddl in ((root.parent, PARENT_SDDL), (root, KIT_ROOT_SDDL), (root / "calib", KIT_CALIB_SDDL)):
+    for path, sddl in ((root.parent, KIT_ROOT_SDDL), (root, KIT_ROOT_SDDL), (root / "calib", KIT_CALIB_SDDL)):
         _make(path, sddl, SYSTEM.make_folder, is_administrators)
     for name in KIT_FILES:
         said = _content_of(root / name) if name == "kit.json" else b""

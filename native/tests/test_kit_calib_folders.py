@@ -456,7 +456,7 @@ def test_the_installer_never_repairs_a_folder_a_user_made_first(tmp_path, disk, 
     root = tmp_path / "EduBoticsStation" / "kit"
     disk.account = kit_calib.ADMINISTRATORS
     if which in ("kit", "calib"):
-        disk.make_folder(root.parent, kit_calib.PARENT_SDDL)
+        disk.make_folder(root.parent, kit_calib.KIT_ROOT_SDDL)
     if which == "calib":
         disk.make_folder(root, kit_calib.KIT_ROOT_SDDL)
     disk.account = B

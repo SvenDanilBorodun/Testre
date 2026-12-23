@@ -24,7 +24,7 @@ from edubotics_station import supervisor as s  # noqa: E402
 
 LOOK_LINK = "the look's arm link"
 MOST_REQUESTS = 2                      # of one kind that wait at once: „two clicks, two pages“
-MOST_STATES = 20_000                   # it has 3 152 today
+MOST_STATES = 20_000                   # it has 3 884 today
 SETTLED = (s.DOWN, s.UP, s.GONE)
 
 
@@ -41,7 +41,7 @@ class World:
 
     def key(self) -> tuple:
         m = self.machine
-        return (m.phase, m.deadline is not None, m.arm_link, m.robot_tier, m.wanted, m.killed, m.crashes, m.leaving,
+        return (m.phase, m.deadline is not None, m.arm_link, m.robot_tier, m.wanted, m.killed, m.stuck, m.crashes, m.leaving,
                 m.starting is not None, len(m.stopping), len(m.looking), m.capture, m.bridge, m.capture_crashes,
                 m.capture_deadline is not None, self.alive, self.bridge == m.number if self.bridge else None,
                 tuple(sorted(kind for kind, _ in self.open)), self.wrong)
@@ -57,13 +57,19 @@ class World:
         world.machine = copy.copy(self.machine)
         for waiting in ("stopping", "looking"):
             setattr(world.machine, waiting, list(getattr(self.machine, waiting)))
+        told = False
         for given, change in event(world, *details):
             if given is not None:
                 world.alive -= {given}
                 if given is s.CAPTURE:
                     world.bridge = None
             method, *arguments = change
-            world.did(world.machine.step(now, getattr(world.machine, method), *arguments))
+            actions = world.machine.step(now, getattr(world.machine, method), *arguments)
+            told = told or bool({action for action, *_ in actions} & {s.ANSWER, s.SAY, s.NOT_BACK})
+            world.did(actions)
+        if self.machine.wanted and not world.machine.wanted and not (
+                told or world.machine.stopping or world.machine.leaving):
+            world.wrong += ("an environment that is gone and told nobody",)
         if self.machine.phase is s.GONE is not world.machine.phase:
             world.wrong += ("the station came back from its end",)
         return world, name

@@ -95,8 +95,9 @@ BUSY, CLOSING, TIER_UP, NOT_READY, NOT_PREPARED, CANCELLED, CRASHED, NO_READY, S
 ANSWER, LOOK, KILL_LOOK, PREPARE, START_PAIR, STOP_TIER, END_SESSION, KILL_TIER, KILL_ARM_LINK, TIER_GONE = (
     "answer", "look", "kill look", "prepare", "start pair", "stop tier", "end session", "kill tier", "kill arm link",
     "tier gone")
-START_CAPTURE, STOP_CAPTURE, KILL_CAPTURE, BRIDGE_START, BRIDGE_STOP, SAY, DONE = (
-    "start capture", "stop capture", "kill capture", "bridge start", "bridge stop", "say", "done")
+START_CAPTURE, STOP_CAPTURE, KILL_CAPTURE, BRIDGE_START, BRIDGE_STOP, SAY, TOO_SLOW, NOT_BACK, DONE = (
+    "start capture", "stop capture", "kill capture", "bridge start", "bridge stop", "say", "note a slow preparation",
+    "say why it does not come back", "done")
 _LOGGER = Logger("edubotics_station")
 
 
@@ -111,6 +112,7 @@ class Machine:
         self.arm_link = self.robot_tier = False                   # alive, as far as anybody told
         self.wanted = False              # somebody started the environment and nobody stopped it
         self.killed = False              # what this phase waits for was killed and is still there
+        self.stuck = False               # it was still there ``KILL_WAIT_S`` later
         self.crashes = 0
         self.leaving: Optional[str] = None
         self.starting = None             # the request that waits for the start; one at a time
@@ -223,8 +225,7 @@ class Machine:
             self._enter(STARTING, READY_S)
             self._do(START_PAIR)
         else:
-            self._unwanted(NOT_PREPARED)
-            self._enter(DOWN)
+            self._no_start()
 
     def ready(self, number: int) -> None:
         if self.phase is STARTING and number == self.number:
@@ -274,8 +275,8 @@ class Machine:
         elif self.phase is WAITING:
             self._prepare()
         elif self.phase is PREPARING:
-            self._unwanted(NOT_PREPARED)
-            self._enter(DOWN)
+            self._do(TOO_SLOW)
+            self._no_start()
         elif self.phase is STARTING:
             self._do(SAY, texts_de.TIER_NOT_READY_DE)
             self._unwanted(NO_READY)
@@ -314,8 +315,15 @@ class Machine:
         self.wanted = False
         self._answer_start(outcome)
 
+    def _no_start(self) -> None:
+        """The preparation failed. Whoever clicked is answered; of a restart nobody clicked it is said."""
+        if self.starting is None:
+            self._do(NOT_BACK)
+        self._unwanted(NOT_PREPARED)
+        self._enter(DOWN)
+
     def _enter(self, phase: str, seconds: Optional[float] = None) -> None:
-        self.phase, self.killed = phase, False
+        self.phase, self.killed, self.stuck = phase, False, False
         self.deadline = None if seconds is None else self._now + seconds
 
     def _kill(self, action: str) -> None:
@@ -325,6 +333,9 @@ class Machine:
             self._unwanted(STUCK)
             self._answer_all(self.stopping, STUCK)
             self._answer_all(self.looking, STUCK)
+            if self.phase in (STOPPING, ENDING) and not self.stuck:
+                self._do(SAY, texts_de.STUCK_DE)
+            self.stuck = True
             if self.leaving:
                 self._gone()
                 return
@@ -637,6 +648,13 @@ class Supervisor:
     def _say(self, sentence: str) -> None:
         _LOGGER.error("[FEHLER] " + sentence)
 
+    def _too_slow(self) -> None:
+        _LOGGER.error(f"the start could not be prepared within {PREPARE_S:g} s")
+        self.why_not = texts_de.START_FAILED_DE
+
+    def _not_back(self) -> None:
+        self._say(texts_de.NOT_BACK_DE.format(why=self.why_not))
+
     def _look(self) -> None:
         self._look_over = threading.Event()
         threading.Thread(target=self._look_at_the_arms, args=(self._look_over,), daemon=True, name="station-look").start()
@@ -854,7 +872,7 @@ class Supervisor:
     def _finish(self) -> None:
         self.done.set_result(None)
 
-    _DOES = {ANSWER: _answer, SAY: _say, LOOK: _look, KILL_LOOK: _kill_look, PREPARE: _prepare, START_PAIR: _start_pair,
+    _DOES = {ANSWER: _answer, SAY: _say, TOO_SLOW: _too_slow, NOT_BACK: _not_back, LOOK: _look, KILL_LOOK: _kill_look, PREPARE: _prepare, START_PAIR: _start_pair,
              STOP_TIER: _stop_tier, END_SESSION: _end_session, TIER_GONE: _tier_gone, DONE: _finish,
              KILL_TIER: lambda self: self._kill(ROBOT_TIER), KILL_ARM_LINK: lambda self: self._kill(ARM_LINK),
              START_CAPTURE: _start_capture, KILL_CAPTURE: lambda self: self._kill(CAPTURE),

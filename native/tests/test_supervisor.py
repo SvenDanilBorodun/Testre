@@ -219,9 +219,10 @@ def test_a_child_no_kill_ends_is_never_joined_by_a_second_one():
     table = Table().up()
     table("stop", "a stop")
     table.wait(s.ROBOT_TIER_STOP_BUDGET_S)
-    assert table.wait(s.KILL_WAIT_S) == [(s.ANSWER, "a stop", s.STUCK), (s.KILL_TIER,)]
+    said = (s.SAY, texts_de.STUCK_DE)
+    assert table.wait(s.KILL_WAIT_S) == [(s.ANSWER, "a stop", s.STUCK), said, (s.KILL_TIER,)]
     assert table("start", "a start", True) == [(s.ANSWER, "a start", s.BUSY)]
-    assert table.wait(s.KILL_WAIT_S) == [(s.KILL_TIER,)], "it is tried again"
+    assert table.wait(s.KILL_WAIT_S) == [(s.KILL_TIER,)], "it is tried again, and said once"
     table.the_pair_ends()
     assert table.machine.phase is s.DOWN
 
@@ -232,9 +233,24 @@ def test_a_pair_that_would_not_end_does_not_come_back_by_itself():
     table("ended", s.ARM_LINK, 1)
     table("start", "a click", True)
     table.wait(s.ROBOT_TIER_STOP_BUDGET_S)
-    assert table.wait(s.KILL_WAIT_S) == [(s.ANSWER, "a click", s.STUCK), (s.KILL_TIER,)]
+    assert table.wait(s.KILL_WAIT_S) == [(s.ANSWER, "a click", s.STUCK), (s.SAY, texts_de.STUCK_DE), (s.KILL_TIER,)]
     assert table("ended", s.ROBOT_TIER, 1) == [(s.TIER_GONE,)]
     assert table.machine.phase is s.DOWN and table.wait(3600) == []
+
+
+def test_no_end_that_nobody_waits_for_is_silent():
+    """A restart nobody clicked: that the arm may be under power, or that it does not come back, is a line of its own."""
+    table = Table().up()
+    table("ended", s.ARM_LINK, 1)
+    table.wait(s.ROBOT_TIER_STOP_BUDGET_S)
+    assert table.wait(s.KILL_WAIT_S) == [(s.SAY, texts_de.STUCK_DE), (s.KILL_TIER,)]
+    for late in (False, True):
+        table = Table().up()
+        table.the_pair_ends()
+        table.wait(s.RESPAWN_S)
+        assert table.machine.phase is s.PREPARING
+        said = table.wait(s.PREPARE_S) if late else table("prepared", 2, False)
+        assert said == [(s.TOO_SLOW,)] * late + [(s.NOT_BACK,)] and table.machine.phase is s.DOWN
 
 
 def test_a_logoff_in_the_middle_of_an_orderly_end_has_its_own_budget():

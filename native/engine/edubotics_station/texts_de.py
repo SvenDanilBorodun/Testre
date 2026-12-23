@@ -13,6 +13,7 @@ TIER_NOT_READY_DE = ("Die Roboter-Umgebung ist nach zwei Minuten noch nicht bere
                      "starten“ noch einmal klicken. Hilft das nicht, bitte den PC neu starten.")
 TIER_KEEPS_ENDING_DE = ("Die Roboter-Umgebung hat sich dreimal hintereinander beendet und wird nicht mehr von selbst neu "
                         "gestartet. Bitte USB-Kabel und 12-V-Netzteil des Arms prüfen und „Umgebung starten“ klicken.")
+NOT_BACK_DE = "Die Roboter-Umgebung hat sich beendet und startet nicht wieder. {why}"
 CAPTURE_KEEPS_ENDING_DE = ("Die Kameras lassen sich gerade nicht verwenden: Das Kamera-Programm beendet sich immer wieder. "
                            "Bitte die Kameras einmal aus- und wieder einstecken.")
 PHASES_DE = {                                # (from, to): the Protokoll line, supervisor.py's names of its phases

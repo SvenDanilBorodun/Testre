@@ -280,6 +280,40 @@ def test_a_look_that_is_on_its_way_starts_nothing_after_the_end(tmp_path, monkey
         assert len(rig.processes) == 1, "the capture process alone was ever started"
 
 
+@pytest.mark.parametrize("how, why", [("refused", texts_de.FILE_FAILED_DE), ("raises", texts_de.START_FAILED_DE),
+                                      ("too slow", texts_de.START_FAILED_DE)])
+def test_a_restart_that_cannot_be_prepared_says_why(tmp_path, monkeypatch, how, why):
+    """The student read „startet gleich neu“ and then nothing, beside an arm with nobody in charge."""
+    with Rig(tmp_path) as rig:
+        rig.up()
+        if how == "refused":
+            rig.place.refuses = why
+        elif how == "raises":
+            rig.place.prepare = lambda: 1 / 0
+        else:
+            monkeypatch.setattr(supervisor, "PREPARE_S", 0.5)
+            rig.place.takes_s = 2.0
+        rig.kill("robot")
+        rig.wait_for(supervisor.WAITING)
+        rig.wait_for(supervisor.DOWN)
+        said = "[FEHLER] " + texts_de.NOT_BACK_DE.format(why=why)
+        end = time.monotonic() + 5
+        while said not in rig.log():
+            assert time.monotonic() < end, rig.log()
+            time.sleep(0.01)
+        assert rig.log().count(said) == 1
+
+
+def test_a_start_that_somebody_waits_for_is_answered_and_not_shouted(tmp_path, monkeypatch):
+    monkeypatch.setattr(supervisor, "PREPARE_S", 0.5)
+    with Rig(tmp_path) as rig:
+        rig.wait_for(supervisor.DOWN)
+        rig.supervisor.why_not = "Ein älterer Grund."
+        rig.place.takes_s = 2.0
+        assert rig.ask("start") == supervisor.Answer(supervisor.NOT_PREPARED, texts_de.START_FAILED_DE)
+        assert not [line for line in rig.log() if "[FEHLER]" in line]
+
+
 def test_a_start_that_is_refused_starts_nothing(tmp_path):
     with Rig(tmp_path) as rig:
         rig.place.refuses = "Der Kalibrier-Ordner ist blockiert."

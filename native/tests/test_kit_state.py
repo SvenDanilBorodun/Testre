@@ -11,6 +11,7 @@ by one of them at a time, with a real lock on a real file.
 from __future__ import annotations
 
 import collections
+import errno
 import json
 import os
 from pathlib import Path
@@ -269,6 +270,60 @@ def test_a_change_that_could_not_be_read_again_is_refused_and_changes_nothing(ma
     before = (machine / "kit.json").read_bytes()
     with pytest.raises(ValueError):
         kit.change(**values)
+    assert (machine / "kit.json").read_bytes() == before
+
+
+@pytest.mark.parametrize("fault", ["a write cut short", "no room", "a quota", "a disk that does not flush"])
+def test_a_change_the_disk_did_not_take_is_never_called_kept(machine, monkeypatch, fault):
+    """The kit is what it was, and the student hears of the disk, not of a file nobody can open."""
+    kit = of(MAX, machine)
+    kit.change(wrist_camera=True)
+    before, write, flushed = kit.read(), os.write, []
+
+    def failing(number, data):
+        if fault == "a write cut short":
+            return write(number, data[:100])
+        if fault == "a disk that does not flush":
+            return write(number, data)
+        raise OSError({"no room": errno.ENOSPC, "a quota": errno.EDQUOT}[fault], "full")
+
+    def flush(number):
+        flushed.append(number)
+        if fault == "a disk that does not flush":
+            raise OSError(errno.ENOSPC, "full")
+    monkeypatch.setattr(kit_state.os, "write", failing)
+    monkeypatch.setattr(kit_state.os, "fsync", flush)
+    with pytest.raises(settings.Unreadable):
+        kit.change(wrist_camera=False, scene_camera_profile="tower_v1")
+    if fault != "a disk that does not flush":
+        assert of(EVA, machine).read() == before
+    monkeypatch.setattr(kit_state.os, "write", write)
+    fault = "none"
+    kit.change(scene_camera_profile="tower_v1")
+    assert flushed and of(EVA, machine).read().scene_camera_profile == "tower_v1", "on the disk before it is called kept"
+
+
+def test_two_stations_that_ask_at_the_same_moment_see_nobody(machine, monkeypatch):
+    """Each opens the lock for itself to ask, for microseconds: that is no lesson of anybody."""
+    asked, hold = [], kit_state._hold
+
+    def busy_at_first(path, make):
+        asked.append(path)
+        if len(asked) < 3:
+            raise BlockingIOError(11, "in use")
+        return hold(path, make)
+    monkeypatch.setattr(kit_state, "_hold", busy_at_first)
+    assert of(MAX, machine).holder() is None and len(asked) == 3
+
+
+def test_a_kit_never_grows_into_its_neighbour(machine, monkeypatch):
+    """Whoever raises a bound one day and forgets the slot: refused, and the other slot is whole."""
+    kit = of(MAX, machine)
+    kit.change(wrist_camera=True)
+    before = (machine / "kit.json").read_bytes()
+    monkeypatch.setattr(kit_state, "CAMERA_PATH_MAX", 20_000)
+    with pytest.raises(ValueError):
+        kit.change(camera_roles=[{"path": "p" * 17_000, "name": "", "role": "scene"}])
     assert (machine / "kit.json").read_bytes() == before
 
 

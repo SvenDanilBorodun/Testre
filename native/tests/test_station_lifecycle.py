@@ -110,7 +110,6 @@ def test_the_pair_is_restarted_together_with_a_new_pipe(tmp_path, who, record_pr
     """Also a dead arm link takes the tier along, through its own orderly end: it may be recording."""
     with Rig(tmp_path, robot={"finalizes_s": 0.3}) as rig:
         rig.up()
-        rig.stage.wait_for("arm-link", "starts", 2)                                        # the look's was the first
         first = [rig.stage.journal(child, "starts")[-1]["pid"] for child in ("arm-link", "robot")]
         killed = time.monotonic()
         rig.kill(who)

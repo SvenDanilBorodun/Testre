@@ -7,6 +7,7 @@ is ended when the ``with`` ends, on every way out."""
 
 from __future__ import annotations
 
+import collections
 from concurrent.futures import Future
 import contextlib
 import os
@@ -93,12 +94,14 @@ class Rig:
             tier=tier or station_children.tier_argv(self.stage.folder))
         self.processes: dict = {}
         self._real_tier = tier is not None
+        self._started: collections.Counter = collections.Counter()
         self._newest: dict = {}                  # of each kind, known when it is started: it writes its own line later
         spawned = self.supervisor._spawn
 
         def watched(name, *details, **more):
             child = spawned(name, *details, **more)
             self.processes[child.process.pid] = self._newest[KINDS[name]] = child.process
+            self._started[KINDS[name]] += 1
             return child
         self.supervisor._spawn = watched
 
@@ -134,6 +137,7 @@ class Rig:
     def up(self) -> "Rig":
         answer = self.ask("start")
         assert answer.outcome == supervisor.STARTED, (answer, self.stage.journal(), self.log())
+        self.stage.wait_for("arm-link", "starts", self._started["arm-link"])       # nobody waits for it: it writes when it can
         return self
 
     def wait_for(self, *phases, within_s: float = WITHIN_S) -> None:
@@ -345,6 +349,7 @@ class StationProcess:
         page.close()
         assert answer.status == 200, (said, self.output)
         self.stage.wait_for("capture", "bridge_start")
+        self.stage.wait_for("arm-link", "starts", 2)                               # the look's was the first
 
     def ended(self, within_s: float = WITHIN_S) -> int:
         code = self.process.wait(within_s)

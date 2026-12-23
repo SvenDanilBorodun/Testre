@@ -181,21 +181,53 @@ def test_the_runners_own_java_works_in_the_container(rig):
 # ── measured, not judged (run 1) ───────────────────────────────────────────
 
 def _seconds(program) -> dict:
+    assert program.said, program.story()
     began = program.started_at
     return {"started": round(program.events[0][0] - began, 2),
             "first_line": round(next(at for at, event in program.events if event["ev"] == "stdout") - began, 2),
             "end": round(program.events[-1][0] - began, 2)}
 
 
+STARTS = {"python": "import robot\nrobot.log('x')\nprint('da')\n",
+          "java": "import edubotics.Robot;\npublic class Main {\n  public static void main(String[] a) {\n"
+                  "    Robot.log(\"x\");\n    System.out.println(\"da\");\n  }\n}\n"}
+
+
 @pytest.mark.parametrize("cpus", [1.0, 0.4, 0.2])
 def test_measure_how_long_a_start_takes(rig, monkeypatch, record_property, cpus):
-    """The product's share, a tenth of this machine, and a tenth of a two-processor laptop; the first run is thrown away."""
+    """The product's share, a tenth of this machine, and a tenth of a two-processor laptop."""
     monkeypatch.setattr(win_limits, "CPUS", cpus)
-    java = ("import edubotics.Robot;\npublic class Main {\n  public static void main(String[] a) {\n"
-            "    Robot.log(\"x\");\n    System.out.println(\"da\");\n  }\n}\n")
-    for language, text in (("python", "import robot\nrobot.log('x')\nprint('da')\n"), ("java", java)):
-        runs = [_seconds(rig.run(text, language)) for _ in range(3)]
-        record_property(f"{language}_{cpus}", json.dumps(runs))
+    for language, text in STARTS.items():
+        record_property(f"{language}_{cpus}", json.dumps([_seconds(rig.run(text, language)) for _ in range(3)]))
+
+
+def test_measure_what_a_class_archive_saves(rig, record_property):
+    """It costs 25 MB of the app; on a workstation it saved 7 ms of a start."""
+    java = Path(product.Runtime(str(rig.runtime)).java_program("java"))
+    subprocess.run([str(java), "-Xshare:dump"], check=True, capture_output=True, timeout=300)
+    archives = list(java.parent.rglob("classes*.jsa"))
+    try:
+        record_property("archive_bytes", sum(path.stat().st_size for path in archives))
+        record_property("java_with_archive", json.dumps([_seconds(rig.run(STARTS["java"], "java")) for _ in range(3)]))
+    finally:
+        for path in archives:
+            path.unlink()
+
+
+def test_measure_a_profile_whose_folder_somebody_deleted(rig, record_property):
+    """A cleaning tool takes the folder and leaves the registration, which „exists already" answers for."""
+    folder = Path(rig.container.folder)
+    shutil.rmtree(folder.parent)
+    try:
+        win_spawn.open_container()
+        answer = f"folder there: {folder.is_dir()}"
+    except OSError as error:
+        answer = repr(error)
+    record_property("open_container_without_the_folder", answer)
+    if not folder.is_dir():
+        import ctypes
+        record_property("delete_profile", ctypes.WinDLL("userenv").DeleteAppContainerProfile(edubotics_sandbox.CONTAINER_NAME))
+        assert win_spawn.open_container() == rig.container and folder.is_dir(), "the tests after this one need it"
 
 
 def test_measure_what_nobody_knows_yet(rig, tmp_path, record_property):

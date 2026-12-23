@@ -89,6 +89,16 @@ def test_a_link_is_neither_followed_by_the_count_nor_by_the_broom(folder, docume
 
 
 @pytest.mark.depsfree
+def test_a_folder_that_leads_away_is_counted_and_not_looked_into(folder, monkeypatch):
+    """A junction is a folder to ``DirEntry.is_dir`` even when no link is to be followed; here one is played by its number."""
+    (folder / "weg").mkdir()
+    (folder / "weg" / "gross.bin").write_bytes(b"x" * 500 * KIB)
+    number = os.stat(folder / "weg").st_ino
+    monkeypatch.setattr(run_folder, "_leads_away", lambda found: found.st_ino == number)
+    assert run_folder.bytes_below(str(folder), MANY) == 2 * SMALLEST
+
+
+@pytest.mark.depsfree
 def test_a_temp_folder_that_leads_away_is_made_anew(folder, documents):
     (folder / "Temp").rmdir()
     _link(documents, folder / "Temp")

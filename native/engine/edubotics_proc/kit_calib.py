@@ -43,6 +43,8 @@ KIT_ROOT_SDDL = "O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1200ab;;;BU)
 KIT_CALIB_SDDL = "O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)(A;;0x4;;;BU)(A;OICIIO;0x1301bf;;;CO)"
 # The folder above both: any user can make one in %ProgramData%, and its owner could rename the kit root away.
 PARENT_SDDL = "O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)"
+# A user root outside the profile (policy.DataRoot): the account's alone.
+PRIVATE_SDDL = "D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 # Read and execute, as FILE_GENERIC_* and as GENERIC_*. Every other right in an entry for a stranger is one too many.
 READ_ONLY = 0x1200A9 | 0x80000000 | 0x20000000
 INHERIT_ONLY = 0x08
@@ -87,14 +89,14 @@ def folder_verdict(path) -> str:
         return "owner_unreadable"
     if facts.owner != named[1]:
         return "owner_mismatch"
-    return "ok" if _only_the_owner_writes(facts) else "dacl"
+    return "ok" if _only_the_owner_writes(facts, facts.owner) else "dacl"
 
 
-def _only_the_owner_writes(facts: Facts) -> bool:
+def _only_the_owner_writes(facts: Facts, owner: str) -> bool:
     if facts.dacl is None:
         return False
     for ace in facts.dacl:
-        if ace.kind == DENIED or ace.sid in (facts.owner, ADMINISTRATORS, LOCAL_SYSTEM) and ace.kind == ALLOWED:
+        if ace.kind == DENIED or ace.sid in (owner, ADMINISTRATORS, LOCAL_SYSTEM) and ace.kind == ALLOWED:
             continue
         for_the_maker = ace.sid == CREATOR_OWNER and ace.flags & INHERIT_ONLY
         if ace.kind != ALLOWED or (ace.mask & ~READ_ONLY and not for_the_maker):
@@ -127,6 +129,22 @@ def untrusted_folders(kit_root) -> list:
         return []
     verdicts = ((name, folder_verdict(Path(kit_root, "calib", name))) for name in names)
     return [(name, verdict) for name, verdict in verdicts if verdict != "ok"]
+
+
+def ensure_private_folder(path, sid: str) -> bool:
+    """Whether ``path`` is, or now became, a folder nobody but the account ``sid`` can write in: made by it, or by the IT for
+    it. An open one of its own is closed."""
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        SYSTEM.make_folder(path, f"O:{sid}" + PRIVATE_SDDL.format(sid=sid))
+        facts = SYSTEM.facts(path)
+        if facts.owner == sid and not facts.reparse and not _only_the_owner_writes(facts, sid):
+            SYSTEM.set_security(path, PRIVATE_SDDL.format(sid=sid))
+            facts = SYSTEM.facts(path)
+    except OSError:
+        return False
+    return (facts.folder and not facts.reparse and facts.owner in (sid, ADMINISTRATORS, LOCAL_SYSTEM)
+            and _only_the_owner_writes(facts, sid))
 
 
 def is_administrators(path) -> bool:
@@ -296,8 +314,8 @@ class Windows:
             self._kernel32.LocalFree(descriptor)
 
     def set_security(self, path, sddl: str) -> None:
-        """The owner and the whole access list of ``sddl``, cut off from the folder above; Windows hands its inheritable
-        entries on to what lies in it."""
+        """The whole access list of ``sddl``, cut off from the folder above, and its owner if it names one; Windows hands
+        the inheritable entries on to what lies in it."""
         import ctypes
         from ctypes import wintypes
 
@@ -307,7 +325,8 @@ class Windows:
             self._must(self._advapi32.GetSecurityDescriptorOwner(descriptor, ctypes.byref(owner), ctypes.byref(given)))
             self._must(self._advapi32.GetSecurityDescriptorDacl(descriptor, ctypes.byref(there), ctypes.byref(dacl),
                                                                 ctypes.byref(given)))
-            self._code(self._advapi32.SetNamedSecurityInfoW(str(path), 1, 0x1 | 0x4 | 0x80000000, owner, None, dacl, None))
+            what = 0x4 | 0x80000000 | (0x1 if owner else 0)          # the DACL, protected; the owner
+            self._code(self._advapi32.SetNamedSecurityInfoW(str(path), 1, what, owner, None, dacl, None))
         finally:
             self._kernel32.LocalFree(descriptor)
 

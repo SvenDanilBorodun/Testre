@@ -40,3 +40,16 @@ STUCK_DE = ("Ein Teil der Roboter-Umgebung lässt sich nicht beenden. Der Arm ka
 ARM_LINK_MISSING_DE = "Diese Version von EduBotics kann noch keinen Roboterarm verbinden."
 LOOK_FAILED_DE = "Die Arme konnten nicht geprüft werden. Bitte kurz warten und „Arme verbinden“ noch einmal klicken."
 SCAN_WHILE_RUNNING_DE = ("Die Umgebung läuft. Bitte zuerst „Stoppen“ klicken, dann die Arme neu verbinden.")
+
+# Where an account's data lies (the policy ``DataRoot``). Each names the template, for the IT.
+_DATA_ROOT = "EduBotics kann nicht starten: Die Richtlinie „DataRoot“ ({path}) "
+_ASK_THE_IT = " Bitte die IT ansprechen."
+DATA_ROOT_NO_PATH_DE = _DATA_ROOT + "ist kein vollständiger Pfad auf diesem PC." + _ASK_THE_IT
+DATA_ROOT_SHARED_DE = (_DATA_ROOT + "nennt kein Konto. Sie muss %USERNAME% oder %USERSID% enthalten, sonst würden sich alle "
+                       "Konten dieses PCs einen Ordner teilen." + _ASK_THE_IT)
+DATA_ROOT_DISK_DE = (_DATA_ROOT + "liegt nicht auf einer festen Festplatte dieses PCs mit dem Dateisystem NTFS." + _ASK_THE_IT)
+DATA_ROOT_SYNCED_DE = (_DATA_ROOT + "liegt in einem Ordner, der mit einer Cloud abgeglichen wird. Aufnahmen gingen dort "
+                       "verloren." + _ASK_THE_IT)
+DATA_ROOT_OTHER_PRODUCT_DE = _DATA_ROOT + "liegt im Ordner der früheren EduBotics-Version." + _ASK_THE_IT
+DATA_ROOT_NOT_PRIVATE_DE = ("EduBotics kann nicht starten: Im Ordner {path} dürfen auch andere Konten dieses PCs schreiben, "
+                            "oder er gehört einem anderen Konto." + _ASK_THE_IT)

@@ -78,7 +78,8 @@ class Security:
 
     def set_security(self, path, sddl: str) -> None:
         owner, dacl, _ = parse(sddl)
-        self.facts_of[self._key(path)] = self.facts(path)._replace(owner=owner, dacl=dacl)
+        facts = self.facts(path)
+        self.facts_of[self._key(path)] = facts._replace(owner=owner or facts.owner, dacl=dacl)
 
     def inherit_again(self, path) -> None:
         facts = self.facts(path)

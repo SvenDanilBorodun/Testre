@@ -23,6 +23,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "native" / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import fake_dll  # noqa: E402
 import fake_ntfs  # noqa: E402
 from edubotics_proc import kit_calib  # noqa: E402
 from edubotics_proc.kit_calib import Ace, Facts  # noqa: E402
@@ -205,6 +206,43 @@ def test_the_untrusted_folders_are_counted_with_their_reasons(kit, disk):
     assert kit_calib.untrusted_folders(kit / "nowhere") == []
 
 
+# ── a data root the school's IT chose ─────────────────────────────────────────────────────────────────────────
+
+def test_a_private_folder_is_the_account_s_alone(tmp_path, disk):
+    path = tmp_path / "Daten" / "max"
+    assert kit_calib.ensure_private_folder(path, A) and kit_calib.ensure_private_folder(path, A)
+    facts = disk.facts(path)
+    assert facts.owner == A and {ace.sid for ace in facts.dacl} == {A, kit_calib.ADMINISTRATORS, kit_calib.LOCAL_SYSTEM}
+
+
+def test_a_private_folder_somebody_else_made_or_may_write_in_is_none(tmp_path, disk):
+    path = tmp_path / "max"
+    disk.account = B
+    disk.make_folder(path, "")
+    disk.account = A
+    assert not kit_calib.ensure_private_folder(path, A)
+    disk.change(path, owner=kit_calib.ADMINISTRATORS, dacl=[Ace(0, 3, MODIFY, A)])
+    assert kit_calib.ensure_private_folder(path, A), "the IT made it and gave it to the account"
+    disk.grant(path, USERS, MODIFY, 3)
+    assert not kit_calib.ensure_private_folder(path, A)
+    disk.change(path, dacl=[], reparse=True)
+    assert not kit_calib.ensure_private_folder(path, A)
+
+
+def test_a_private_folder_of_our_own_that_is_open_is_closed(tmp_path, disk):
+    """Made by hand under ``D:\\``, where every account may change what lies there."""
+    path = tmp_path / "max"
+    disk.make_folder(path, "")
+    disk.grant(path, "S-1-5-11", MODIFY, 3)
+    assert kit_calib.ensure_private_folder(path, A)
+    assert not [ace for ace in disk.facts(path).dacl if ace.sid == "S-1-5-11"] and disk.facts(path).owner == A
+
+
+def test_a_private_folder_that_cannot_be_made_is_none(tmp_path, disk):
+    (tmp_path / "file").write_text("")
+    assert not kit_calib.ensure_private_folder(tmp_path / "file" / "max", A)
+
+
 # ── the installer ────────────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_installer_makes_the_three_folders_administrators_own(kit, disk):
@@ -304,34 +342,14 @@ def test_an_entry_of_another_kind_is_kept_by_its_kind_alone():
     assert [ace.kind for ace in kit_calib.aces(data)] == [0, 9]
 
 
-class StandInWindows:
-    """``kernel32.dll`` and ``advapi32.dll`` in Python, called through ctypes with the prototypes the code declares: a
-    structure of the wrong shape, a pointer cut to 32 bits or memory freed twice shows here as on Windows."""
+class StandInWindows(fake_dll.FakeDll):
+    """What ``kernel32.dll`` and ``advapi32.dll`` do for ``kit_calib.Windows``."""
 
     HANDLE = 0x7FFB_0000_1234
 
     def __init__(self) -> None:
         self.paths = {}                       # path -> [attributes, owner bytes, acl bytes or None]
         self.calls, self.open, self.memory = [], [], {}
-        self.last_error = 0
-
-    def __getattr__(self, name):
-        import ctypes
-        import types
-
-        implementation = getattr(type(self), "do_" + name)
-        prototype = types.SimpleNamespace(argtypes=None, restype=None)
-
-        class Function:
-            def __setattr__(self, key, value) -> None:
-                setattr(prototype, key, value)
-
-            def __call__(self, *args):
-                return ctypes.CFUNCTYPE(prototype.restype, *prototype.argtypes)(
-                    lambda *given: implementation(stand_in, *given))(*args)
-        stand_in = self
-        self.__dict__[name] = Function()
-        return self.__dict__[name]
 
     def _held(self, data: bytes) -> int:
         import ctypes
@@ -379,7 +397,7 @@ class StandInWindows:
     def do_ConvertStringSecurityDescriptorToSecurityDescriptorW(self, sddl, revision, descriptor, size):
         assert revision == 1
         owner, dacl, _ = fake_ntfs.parse(sddl)
-        sid = sid_bytes(owner)
+        sid = sid_bytes(owner) if owner else b""
         descriptor[0] = self._held(struct.pack("<I", len(sid)) + sid + (acl_bytes(dacl) if dacl is not None else b""))
         return 1
 
@@ -389,7 +407,8 @@ class StandInWindows:
         return descriptor + 4, descriptor + 4 + length if len(data) > 4 + length else None, data[4:4 + length], data[4 + length:]
 
     def do_GetSecurityDescriptorOwner(self, descriptor, owner, given):
-        owner[0] = self._described(descriptor)[0]
+        address, _, sid, _ = self._described(descriptor)
+        owner[0] = address if sid else None
         return 1
 
     def do_GetSecurityDescriptorDacl(self, descriptor, there, dacl, given):
@@ -425,12 +444,7 @@ class StandInWindows:
 
 @pytest.fixture
 def windows(monkeypatch):
-    import ctypes
-
-    stand_in = StandInWindows()
-    monkeypatch.setattr(ctypes, "WinDLL", lambda name, **kw: stand_in, raising=False)
-    monkeypatch.setattr(ctypes, "get_last_error", lambda: stand_in.last_error, raising=False)
-    monkeypatch.setattr(ctypes, "WinError", lambda code=0, *text: OSError(code, "Windows"), raising=False)
+    stand_in = StandInWindows().install(monkeypatch)
     return stand_in, kit_calib.Windows()
 
 
@@ -458,8 +472,11 @@ def test_the_windows_half_makes_repairs_and_describes(windows):
     assert system.facts("new") == Facts(True, False, kit_calib.ADMINISTRATORS, fake_ntfs.parse(kit_calib.KIT_CALIB_SDDL)[1])
     system.inherit_again("new")
     assert system.facts("new").dacl == []
-    assert [call[2] for call in stand_in.calls if call[0] == "SetNamedSecurityInfoW"] == [0x80000005, 0x20000004], (
-        "the installer's list is protected, a repaired one inherits")
+    system.set_security("new", f"D:P(A;OICI;FA;;;{A})")
+    assert system.facts("new") == Facts(True, False, kit_calib.ADMINISTRATORS, [Ace(0, 3, 0x1F01FF, A)])
+    assert [call[2] for call in stand_in.calls if call[0] == "SetNamedSecurityInfoW"] == [
+        0x80000005, 0x20000004, 0x80000004], ("the installer's list is protected, a repaired one inherits, and an owner "
+                                              "without the right to name one keeps the owner")
     stand_in.paths["refused"] = [0x10, sid_bytes(A), acl_bytes([])]
     with pytest.raises(OSError):
         system.inherit_again("refused")

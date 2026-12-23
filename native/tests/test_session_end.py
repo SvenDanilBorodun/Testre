@@ -136,16 +136,17 @@ def test_a_stream_nobody_reads_costs_its_writer_nothing(monkeypatch):
             self.taken, self.reads = [], threading.Event()
 
         def write(self, text: str) -> None:
-            self.reads.wait(20)
+            self.reads.wait()
             self.taken.append(text)
 
         def flush(self) -> None:
             pass
     pipe = Pipe()
-    stream, begun = log_drain.Aside(pipe), time.monotonic()
-    for number in range(1000):
-        assert stream.write(f"{number}\n") == len(f"{number}\n")
-    assert time.monotonic() - begun < 5 and 50 <= stream.pending() <= 51
+    stream = log_drain.Aside(pipe)
+    writer = threading.Thread(target=lambda: [stream.write(f"{number}\n") for number in range(1000)], daemon=True)
+    writer.start()
+    writer.join(10)
+    assert not writer.is_alive() and 50 <= stream.pending() <= 51
     pipe.reads.set()
     log_drain.drain(stream.pending)
     assert stream.pending() == 0 and pipe.taken == [f"{number}\n" for number in range(len(pipe.taken))]

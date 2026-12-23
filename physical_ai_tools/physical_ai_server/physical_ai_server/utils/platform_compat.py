@@ -91,6 +91,15 @@ def is_busy(error) -> bool:
     return code in BUSY_WINERRORS
 
 
+def _may_be_free_soon(error) -> bool:
+    """Asked here and not where the error is passed on: a frame that keeps its error is a
+    ring with its traceback, which holds every caller, and each file one of them has open,
+    until Python's next collection."""
+    held = _os_error(error)
+    return is_busy(held) and not (                                # a folder can never be opened
+        getattr(held, 'winerror', None) is None and os.path.isdir(held.filename or ''))
+
+
 def retry_busy(operation, *args, wait_s=None):
     """``operation(*args)``, tried again while another program holds the file, for at
     most ``wait_s`` (default ``REPLACE_RETRY_S``) and what ``patience`` has left; then
@@ -106,10 +115,8 @@ def retry_busy(operation, *args, wait_s=None):
             except Exception as e:  # noqa: BLE001 — only a held file is tried again
                 now = time.monotonic()
                 began = now if began is None else began
-                held = _os_error(e)
-                if not is_busy(held) or now - began >= wait \
-                        or (getattr(held, 'winerror', None) is None and os.path.isdir(held.filename or '')):
-                    raise                                         # (a folder can never be opened)
+                if now - began >= wait or not _may_be_free_soon(e):
+                    raise
             time.sleep(_RETRY_POLL_S)
     finally:
         if left and began is not None:

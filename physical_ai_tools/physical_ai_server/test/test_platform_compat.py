@@ -16,6 +16,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import errno
+import gc
 import io
 import os
 from pathlib import Path
@@ -27,6 +28,7 @@ import sys
 import textwrap
 import threading
 import types
+import weakref
 
 import pytest
 
@@ -84,6 +86,26 @@ class Clock:
     def sleep(self, seconds):
         self.slept += 1
         self.now += seconds
+
+
+def test_an_error_that_is_passed_on_keeps_no_caller_in_memory():
+    """On Windows the look for a pointer file that is not there ends here, and kept the dataset of a session that was over
+    in memory: LeRobot's object wrote and closed in the next test (run 51438598490)."""
+    class Caller:
+        def start(self):
+            PC.retry_busy(Path(__file__, 'nothing').read_text)
+    caller = Caller()
+    still_there = weakref.ref(caller)
+    gc.disable()
+    try:
+        try:
+            caller.start()
+        except OSError:
+            pass
+        del caller
+        assert still_there() is None
+    finally:
+        gc.enable()
 
 
 @pytest.mark.parametrize('code', [5, 32, 33])

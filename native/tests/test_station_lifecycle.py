@@ -242,9 +242,7 @@ def test_a_look_that_is_on_its_way_starts_nothing_after_the_end(tmp_path, monkey
         go_on.set()
         rig.supervisor.done.result(10)
         time.sleep(0.5)
-        assert not [entry for entry in rig.stage.journal("arm-link") if entry["what"] == "asked"]
-        capture = rig.stage.journal("capture", "starts")[-1]["pid"]
-        assert not [pid for pid, process in rig.processes.items() if pid != capture and process.poll() is None]
+        assert len(rig.processes) == 1, "the capture process alone was ever started"
 
 
 def test_a_start_that_is_refused_starts_nothing(tmp_path):

@@ -202,12 +202,14 @@ def test_no_request_of_the_page_holds_the_end(tmp_path, reason):
         reset = b'{"confirm": true, "confirm_again": true, "confirm_text": "ZUR\\u00dcCKSETZEN"}'
         pages = [station.click("GET", "/protokoll"), station.click("GET", "/netzwerk-check"),
                  station.click("POST", "/factory-reset", reset)]
-        time.sleep(1.0)
+        end = time.monotonic() + 30
+        while not {"it checks", "it wipes"} <= set(station.output):
+            assert time.monotonic() < end, station.output
+            time.sleep(0.02)
         asked = time.monotonic()
         station.channel.send("shutdown", reason=reason)
         assert station.ended() == 0
         assert time.monotonic() - asked < 6.0
-        assert {"it checks", "it wipes"} <= set(station.output)
         for page in pages:
             page.close()
 

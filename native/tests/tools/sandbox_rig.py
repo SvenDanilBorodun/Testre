@@ -47,6 +47,22 @@ RUN_S = 120.0
 BYTES = product.L.CONTROL_MAX_FRAME_BYTES
 
 
+CLOCK_BAR_MS = 2.0                           # spike S3's, for the engine's 30 Hz beside a program
+
+
+def lateness_ms(seconds: float) -> list:
+    """How late each beat of a 30 Hz clock came, sorted, paced as the engine paces its own."""
+    from edubotics_proc import win_timing
+
+    win_timing.apply()
+    late, at = [], time.perf_counter()
+    for _ in range(int(seconds * 30)):
+        at += 1 / 30
+        time.sleep(max(0.0, at - time.perf_counter()))
+        late.append((time.perf_counter() - at) * 1000)
+    return sorted(late)
+
+
 def java_home():
     """The JDK 21 the tests run on, where there is one; on Windows it is always the pinned one."""
     javac = shutil.which("javac")

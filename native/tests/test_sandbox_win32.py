@@ -249,6 +249,15 @@ def test_a_job_that_misses_one_limit_is_no_job(job_windows, fail):
     assert fake.closed == ([0x50, 0x60] if fail == 7 else [0x50])
 
 
+def test_the_broker_steps_behind_the_engine(monkeypatch):
+    calls = []
+    fake = types.SimpleNamespace(GetCurrentProcess=lambda: 0x99,
+                                 SetPriorityClass=lambda process, kind: calls.append((process, kind)) or 1)
+    monkeypatch.setattr(win_spawn, "api", lambda: fake)
+    win_spawn.step_back()
+    assert calls == [(0x99, 0x4000)]
+
+
 def test_the_exit_code_is_the_programs(monkeypatch):
     codes = {0: 0, 3: 3, 0xFFFFFFFF: -1, 0xC0000005: -1073741819}
     for given, read in codes.items():

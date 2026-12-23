@@ -75,6 +75,8 @@ _WIN32_CALLS = {
         "FindNextStreamW": (BOOL, (HANDLE, OUT(StreamData))),
         "FindClose": (BOOL, (HANDLE,)),
         "SetInformationJobObject": (BOOL, (HANDLE, ctypes.c_int, POINTER, DWORD)),
+        "GetCurrentProcess": (HANDLE, ()),
+        "SetPriorityClass": (BOOL, (HANDLE, DWORD)),
         "CreateIoCompletionPort": (HANDLE, (HANDLE, HANDLE, SIZE, DWORD)),
         "GetQueuedCompletionStatus": (BOOL, (HANDLE, OUT(DWORD), OUT(SIZE), OUT(POINTER), DWORD)),
         "InitializeProcThreadAttributeList": (BOOL, (POINTER, DWORD, DWORD, OUT(SIZE))),

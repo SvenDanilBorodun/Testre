@@ -23,12 +23,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import sandbox_rig  # noqa: E402
 from sandbox_rig import product  # noqa: E402
 
-from edubotics_proc import win_timing  # noqa: E402
 import edubotics_sandbox  # noqa: E402
 from edubotics_sandbox import run_folder, texts_de, win_acl, win_limits, win_spawn  # noqa: E402
 
 pytestmark = pytest.mark.windows
-TICK_S = 1 / 30
 
 
 @pytest.fixture
@@ -109,31 +107,20 @@ BUSY = ("import multiprocessing.connection, os, subprocess, sys, time\n"
         "print(sum(float(child.communicate()[0]) for child in children))\n")
 
 
-def _late(seconds: float) -> list:
-    """How late each beat of a 30 Hz clock came, in milliseconds, paced as the engine paces its own."""
-    late, at = [], time.perf_counter()
-    for _ in range(int(seconds / TICK_S)):
-        at += TICK_S
-        time.sleep(max(0.0, at - time.perf_counter()))
-        late.append((time.perf_counter() - at) * 1000)
-    return sorted(late)
-
-
 def test_a_program_that_uses_every_processor_gets_one_and_the_robots_clock_stays(rig, record_property):
     """As many busy processes as the PC has processors, in the student's job; beside it a clock of the engine's kind."""
-    win_timing.apply()
     seconds = 10.0
     program = rig.start(BUSY.format(seconds=seconds))
     program.line("da")
     time.sleep(1.0)                          # the children are up
-    late = _late(seconds - 2.0)
+    late = sandbox_rig.lateness_ms(seconds - 2.0)
     program.wait()
     used = float(program.said[-1]) / seconds
     p99, worst = late[int(len(late) * 0.99)], late[-1]
     record_property("processors_used", round(used, 2))
     record_property("clock_late_ms", f"p99 {p99:.2f}, max {worst:.2f}, {len(late)} beats")
     assert used < 1.25 * win_limits.CPUS, "of all the processors there are"
-    assert p99 < 2.0, "spike S3's bar for the engine's 30 Hz"
+    assert p99 < sandbox_rig.CLOCK_BAR_MS
 
 
 # ── who may read the app's folder ──────────────────────────────────────────
@@ -238,6 +225,14 @@ def test_measure_what_nobody_knows_yet(rig, tmp_path, record_property):
         record_property(f"acl_{path.name}", said)
     record_property("in_the_containers_folder", str([(entry.name, entry.is_dir()) for entry in os.scandir(folder)]))
     record_property("runtime_path", str(rig.runtime))
+    for number in range(4000):               # near the most a program may have
+        (folder / f"{number}.txt").write_bytes(b"x")
+    began = time.perf_counter()
+    counted = run_folder.bytes_below(str(folder), win_limits.FOLDER_BYTES * 2)
+    record_property("seconds_to_count_4000_files", f"{time.perf_counter() - began:.3f} ({counted} bytes)")
+    began = time.perf_counter()
+    assert run_folder.empty(str(folder)) == []
+    record_property("seconds_to_remove_4000_files", f"{time.perf_counter() - began:.3f}")
     program = rig.run(
         "import json, os, sys, winreg\n"
         "def attempt(action):\n    try:\n        return repr(action())\n"

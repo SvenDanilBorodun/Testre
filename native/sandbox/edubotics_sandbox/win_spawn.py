@@ -62,6 +62,12 @@ class Container(NamedTuple):
     folder: str
 
 
+def step_back() -> None:
+    """This process behind the engine, like the programs it starts: it is in no program's job, and an endless output keeps
+    it as busy as the program that writes it."""
+    check(api().SetPriorityClass(api().GetCurrentProcess(), win_limits.BELOW_NORMAL_PRIORITY_CLASS), "SetPriorityClass")
+
+
 def open_container() -> Container:
     """The account's container, made at its first use. ``OSError`` where the PC allows none."""
     made = win_api.SID()

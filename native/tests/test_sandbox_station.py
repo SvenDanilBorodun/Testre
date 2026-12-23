@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 
 import pytest
 
@@ -96,6 +97,30 @@ def test_a_broker_that_cannot_run_says_so_once_and_ends(station, tmp_path):
     assert broker.end() == edubotics_sandbox.EXIT_UNAVAILABLE
     with pytest.raises(EOFError):
         broker.control.receive(RUN_S)
+
+
+@pytest.mark.depsfree
+def test_a_pc_that_gives_no_container_is_said_and_the_broker_stood_behind_the_engine_before(monkeypatch):
+    """``main`` on a Windows that refuses the container (a policy). What the broker does before is little, but it is the
+    first thing it does: reading an endless output at the engine's own priority costs the arm its 30 Hz (spike S3)."""
+    did: list = []
+
+    def refuse():
+        did.append("asks for the container")
+        raise OSError(5, "CreateAppContainerProfile failed")
+    said: list = []
+    control = types.SimpleNamespace(send=lambda event, **fields: said.append((event, fields)))
+    monkeypatch.setattr(product, "sys", types.SimpleNamespace(platform="win32", stderr=sys.stderr))
+    monkeypatch.setitem(sys.modules, "msvcrt", types.SimpleNamespace(
+        SetErrorMode=lambda mode: did.append("shows no dialog"), SEM_FAILCRITICALERRORS=1, SEM_NOGPFAULTERRORBOX=2,
+        SEM_NOOPENFILEERRORBOX=0x8000))
+    monkeypatch.setattr(product.channel.Channel, "from_handle", lambda number: control)
+    monkeypatch.setattr(win_spawn, "step_back", lambda: did.append("steps back"))
+    monkeypatch.setattr(win_spawn, "open_container", refuse)
+    assert product.main(["--control", "0", "--runtime", "x"]) == edubotics_sandbox.EXIT_UNAVAILABLE
+    [(event, fields)] = said
+    assert (event, fields["reason"]) == ("unavailable", "container") and "CreateAppContainerProfile" in fields["detail"]
+    assert did == ["shows no dialog", "steps back", "asks for the container"]
 
 
 @pytest.mark.depsfree
@@ -222,6 +247,31 @@ def test_the_installers_entry_is_enough_for_every_account(station, installed_for
     record_property("seconds_until_ended", round(time.monotonic() - asked, 2))
     assert _all_gone(pids) and [name for name in os.listdir(win_spawn.open_container().folder) if name != "Temp"] == []
     conn.close()
+
+
+@pytest.mark.windows
+def test_a_program_that_prints_without_end_leaves_the_robots_clock_alone(station, record_property):
+    """The broker reads all of it and passes on a little. It is outside the program's job and its share of the processors."""
+    import ctypes
+
+    broker = station(sandbox_rig.windows_runtime())
+    assert broker.hears() == {"event": "ready"}, broker.log
+    assert ctypes.WinDLL("kernel32").GetPriorityClass(ctypes.c_void_p(int(broker.process._handle))) == 0x4000
+    conn = _start(broker.address, "print('da')\nwhile True:\n    print('x' * 200)\n")
+    _lines(conn, 1)
+    over = threading.Event()
+
+    def listen() -> None:
+        with contextlib.suppress(OSError, product.supervisor.FrameError):
+            while not over.is_set() and product.supervisor.read_frame(conn, sandbox_rig.BYTES, timeout_s=RUN_S):
+                pass
+    threading.Thread(target=listen, daemon=True).start()
+    late = sandbox_rig.lateness_ms(8.0)
+    over.set()
+    conn.close()
+    p99 = late[int(len(late) * 0.99)]
+    record_property("clock_late_ms_beside_an_endless_output", f"p99 {p99:.2f}, max {late[-1]:.2f}, {len(late)} beats")
+    assert p99 < sandbox_rig.CLOCK_BAR_MS
 
 
 @pytest.mark.windows

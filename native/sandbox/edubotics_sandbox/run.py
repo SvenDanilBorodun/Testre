@@ -189,9 +189,13 @@ class Run(supervisor.Run):
 
     def _windows_names(self) -> dict:
         """What every program of Windows needs: without SYSTEMROOT it finds no library, and without LOCALAPPDATA no contained
-        process starts (error 203). Windows puts the container's own folders into the last three."""
+        process starts (error 203); Windows puts the container's own folders into it and the temp folder's two names. The
+        rest is what a lesson finds in today's container: a Python it starts itself writes its umlauts, ``os.system`` finds
+        its shell, and there is a home and a user, neither of them the student's own."""
         local = os.path.dirname(os.path.dirname(os.path.dirname(self._container.folder)))
-        return {"SYSTEMROOT": os.environ["SYSTEMROOT"], "LOCALAPPDATA": local, "TEMP": self.run_dir, "TMP": self.run_dir}
+        root = os.environ["SYSTEMROOT"]
+        return {"SYSTEMROOT": root, "LOCALAPPDATA": local, "TEMP": self.run_dir, "TMP": self.run_dir, "PYTHONUTF8": "1",
+                "COMSPEC": root + "\\System32\\cmd.exe", "USERPROFILE": self.run_dir, "USERNAME": "runner"}
 
     def _spawn_python(self) -> win_spawn.Contained:
         theirs, ours = win_spawn.pipe_to_child()

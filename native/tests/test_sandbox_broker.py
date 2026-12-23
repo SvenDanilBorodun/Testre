@@ -265,6 +265,25 @@ def test_a_python_program_of_todays_lessons_runs_as_it_does_today(rig):
     assert program.end == {"ev": "exited", "code": 0}
 
 
+# What a program of today's lessons asks of its surroundings, and Windows answers from names in the environment.
+PYTHON_AT_HOME = """
+import getpass, os, subprocess, sys
+from pathlib import Path
+print(subprocess.run([sys.executable, '-c', "print('Größe')"], capture_output=True, text=True).stdout.strip())
+subprocess.run([sys.executable, '-c', "print('Größe')"])
+print(os.system('echo hallo'))
+print(getpass.getuser())
+print(Path.home().is_dir(), os.path.expanduser('~/x.txt') != '~/x.txt')
+"""
+
+
+@pytest.mark.depsfree
+@pytest.mark.skipif(not WINDOWS, reason="Windows' names; elsewhere the stand-in's program has this system's")
+def test_a_program_is_at_home_as_it_is_today(rig):
+    program = rig.run(PYTHON_AT_HOME)
+    assert program.said == ["Größe", "Größe", "hallo", "0", "runner", "True True"], program.story()
+
+
 # Everything of Python's library that makes a named pipe on Windows, in the program and in a process it starts.
 PYTHON_PIPES = """
 import asyncio, multiprocessing, sys
@@ -678,7 +697,8 @@ def test_a_start_the_supervisor_refuses_stays_refused(rig):
 @pytest.mark.depsfree
 def test_the_program_gets_these_names_and_no_other(rig):
     program = rig.run("import os\nprint(sorted(os.environ))\nprint('PATH' in os.environ)\n")
-    names = {"CODE_RPC_SOCKET", "CODE_RUN_TOKEN", "SYSTEMROOT", "TEMP", "TMP", "LOCALAPPDATA"}
+    names = {"CODE_RPC_SOCKET", "CODE_RUN_TOKEN", "SYSTEMROOT", "TEMP", "TMP", "LOCALAPPDATA", "PYTHONUTF8", "COMSPEC",
+             "USERPROFILE", "USERNAME"}
     given = set(eval(program.said[0]))                      # noqa: S307 - our own program's list
     assert given - {"TMPDIR", "LC_CTYPE", "__CF_USER_TEXT_ENCODING"} == names, program.said
 

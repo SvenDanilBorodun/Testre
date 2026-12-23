@@ -459,13 +459,14 @@ class Windows:
 
     def move(self, path, new) -> None:
         """Give what stands there another name, whoever it belongs to and whatever list it has; run elevated. An administrator
-        may restore any file (SeRestorePrivilege), which grants DELETE on it, and that is what a rename needs. One handle,
-        on the thing itself and not on what a junction points to: nobody puts another one in its place in between."""
+        may back up and restore any file, and Windows then asks no list (FILE_FLAG_BACKUP_SEMANTICS): a rename by name does
+        not say that it is for that, and is refused. One handle, on the thing itself and not on what a junction points to:
+        nobody puts another one in its place in between."""
         import ctypes
 
-        self._let_restore()
+        self._ask_no_list()
         handle = self._kernel32.CreateFileW(str(path), 0x10000 | 0x100000, 0x7, None, 3, 0x02000000 | 0x00200000, None)
-        # DELETE and SYNCHRONIZE; the rest as in ``facts``
+        # DELETE, which a rename needs, and SYNCHRONIZE; the rest as in ``facts``
         if handle in (None, ctypes.c_void_p(-1).value):
             raise ctypes.WinError(ctypes.get_last_error())
         try:
@@ -475,16 +476,18 @@ class Windows:
         finally:
             self._kernel32.CloseHandle(handle)
 
-    def _let_restore(self) -> None:
-        """Switch on what an elevated administrator's token has and does not use; a token without it is refused later."""
+    def _ask_no_list(self) -> None:
+        """Switch on the two rights an elevated administrator's token has and does not use. Both: the second grants DELETE, and
+        the first the FILE_READ_ATTRIBUTES every CreateFileW asks for as well. A token without them is refused later."""
         import ctypes
 
         token, luid = ctypes.c_void_p(), ctypes.create_string_buffer(8)
         self._must(self._advapi32.OpenProcessToken(-1, 0x20, ctypes.byref(token)))            # TOKEN_ADJUST_PRIVILEGES
         try:
-            self._must(self._advapi32.LookupPrivilegeValueW(None, "SeRestorePrivilege", luid))
-            wanted = struct.pack("<I8sI", 1, luid.raw, 2)                                     # SE_PRIVILEGE_ENABLED
-            self._must(self._advapi32.AdjustTokenPrivileges(token, False, wanted, 0, None, None))
+            for name in ("SeBackupPrivilege", "SeRestorePrivilege"):
+                self._must(self._advapi32.LookupPrivilegeValueW(None, name, luid))
+                wanted = struct.pack("<I8sI", 1, luid.raw, 2)                                 # SE_PRIVILEGE_ENABLED
+                self._must(self._advapi32.AdjustTokenPrivileges(token, False, wanted, 0, None, None))
         finally:
             self._kernel32.CloseHandle(token)
 

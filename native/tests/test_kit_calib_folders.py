@@ -581,7 +581,7 @@ class StandInWindows(fake_dll.FakeDll):
     def __init__(self) -> None:
         self.paths = {}                       # path -> [attributes, owner bytes, acl bytes or None]
         self.calls, self.open, self.memory = [], [], {}
-        self.shut, self.privileges, self.has = set(), set(), {"SeRestorePrivilege"}          # an administrator's token
+        self.shut, self.privileges, self.has = set(), set(), set(self.GRANTS)               # an administrator's token
 
     def _held(self, data: bytes) -> int:
         import ctypes
@@ -605,11 +605,21 @@ class StandInWindows(fake_dll.FakeDll):
         if path not in self.paths:
             self.last_error = 2
             return ctypes.c_void_p(-1).value
-        if path in self.shut and not (self.privileges and flags & 0x02000000 and not access & ~0x1F0116):
-            self.last_error = 5               # SeRestorePrivilege: DELETE, WRITE_DAC, WRITE_OWNER, FILE_GENERIC_WRITE
+        if path in self.shut and (access | 0x100080) & ~(self.granted() if flags & 0x02000000 else 0):
+            self.last_error = 5               # it always asks for SYNCHRONIZE and FILE_READ_ATTRIBUTES as well
             return ctypes.c_void_p(-1).value
         self.open.append(path)
         return self.HANDLE
+
+    # Microsoft's „Privilege Constants“, whatever the list of a file says: FILE_GENERIC_READ, READ_CONTROL and FILE_TRAVERSE;
+    # FILE_GENERIC_WRITE, WRITE_DAC, WRITE_OWNER and DELETE
+    GRANTS = {"SeBackupPrivilege": 0x1200A9, "SeRestorePrivilege": 0x1F0116}
+
+    def granted(self) -> int:
+        rights = 0
+        for name in self.privileges:
+            rights |= self.GRANTS[name]
+        return rights
 
     def do_OpenProcessToken(self, process, access, token):
         assert (process, access) == (2 ** 64 - 1, 0x20)                    # this process; TOKEN_ADJUST_PRIVILEGES
@@ -620,17 +630,18 @@ class StandInWindows(fake_dll.FakeDll):
     def do_LookupPrivilegeValueW(self, system, name, luid):
         import ctypes
 
-        self.asked = name
-        ctypes.memmove(luid, struct.pack("<Q", 0x1_0000_0012), 8)
+        ctypes.memmove(luid, struct.pack("<Q", 0x1_0000_0000 + sorted(self.GRANTS).index(name)), 8)
         return 1
 
     def do_AdjustTokenPrivileges(self, token, all_of_them, new, length, old, returned):
         import ctypes
 
         assert (token, all_of_them, old, returned) == (self.HANDLE, 0, None, None)
-        assert struct.unpack("<IQI", ctypes.string_at(new, 16)) == (1, 0x1_0000_0012, 2)     # SE_PRIVILEGE_ENABLED
-        self.privileges |= {self.asked} & self.has
-        self.last_error = 0 if self.asked in self.has else 1300
+        count, luid, attributes = struct.unpack("<IQI", ctypes.string_at(new, 16))
+        assert (count, attributes) == (1, 2)                                                # SE_PRIVILEGE_ENABLED
+        name = sorted(self.GRANTS)[luid - 0x1_0000_0000]
+        self.privileges |= {name} & self.has
+        self.last_error = 0 if name in self.has else 1300                                   # a success all the same
         return 1
 
     def do_SetFileInformationByHandle(self, handle, kind, buffer, size):
@@ -748,18 +759,19 @@ def test_the_windows_half_sees_what_stands_in_a_file_s_place(windows, attributes
 
 
 def test_the_windows_half_moves_what_a_user_shut_to_everybody(windows):
-    """Its list names no administrator, so ``os.rename`` is refused (WinError 5 on the leg). An administrator may restore any
-    file; so he opens it for that, itself and not what a junction points to, and gives it another name."""
+    """Its list names no administrator, so ``os.rename`` is refused (WinError 5 on the leg). An administrator may back up and
+    restore any file; so he opens it for that, itself and not what a junction points to, and gives it another name."""
     stand_in, system = windows
     stand_in.paths["C:\\x\\kit"] = [0x410, sid_bytes(B), acl_bytes([])]
     stand_in.shut = {"C:\\x\\kit"}
     system.move("C:\\x\\kit", "C:\\x\\kit.untrusted-ä")
     assert list(stand_in.paths) == ["C:\\x\\kit.untrusted-ä"] and not stand_in.open and not stand_in.memory
     assert stand_in.calls == [("CreateFileW", "C:\\x\\kit", 0x110000, 7, 3, 0x02200000)]
-    stand_in.paths["C:\\x\\kit"], stand_in.has, stand_in.privileges = [0x10, sid_bytes(B), acl_bytes([])], set(), set()
-    with pytest.raises(OSError):
-        system.move("C:\\x\\kit", "C:\\x\\z")
-    assert not stand_in.open, "a user who starts the command himself is refused, as by Windows"
+    for has in (set(), {"SeBackupPrivilege"}, {"SeRestorePrivilege"}):
+        stand_in.paths["C:\\x\\kit"], stand_in.has, stand_in.privileges = [0x10, sid_bytes(B), acl_bytes([])], has, set()
+        with pytest.raises(OSError):
+            system.move("C:\\x\\kit", "C:\\x\\z")
+        assert not stand_in.open, "a user who starts the command himself is refused, as by Windows"
 
 
 def test_the_windows_half_makes_repairs_and_describes(windows):

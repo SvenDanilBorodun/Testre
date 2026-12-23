@@ -131,9 +131,23 @@ def probe(parent, a, b, said):
         if os.stat(path).st_mode & 0o200:
             raise PermissionError("it is not marked")
 
-    # ── the installer, after a user was first ──
+    shut = Path(str(parent) + "-shut")
+
+    def moved_by_name():
+        """What an administrator may not: the reason for ``Windows.move``."""
+        try:
+            os.rename(shut, str(shut) + "-moved")
+        except OSError as error:
+            return "refused, number {}".format(getattr(error, "winerror", None))
+        os.rename(str(shut) + "-moved", shut)
+        return "moved"
+
+    # ── the installer, after a user was first; the look at a rename by name comes before the first ``move`` switches this
+    #    process' rights on ──
     with as_user(b[0], b[2]):
         noted("B is first", lambda: (kit.mkdir(parents=True), write(kit / "forged")) and True)
+        noted("B shuts a folder", kit_calib.SYSTEM.make_folder, shut, "D:P(A;OICI;FA;;;" + b[1] + ")")
+    noted("it is moved by its name", moved_by_name)
     noted("squatted owner", lambda: owners(parent)[0])
     noted("the installer", kit_calib.apply_installer_acl, kit)
     noted("owners", owners, parent, kit, calib, *(kit / name for name in kit_calib.KIT_FILES))
@@ -228,23 +242,9 @@ def probe(parent, a, b, said):
     noted("a folder and a junction in their place", no_files)
 
     # ── a user was first and shut the folder to everybody, the administrators too ──
-    shut = Path(str(parent) + "-shut")
-
-    def moved_by_name():
-        """What an administrator may not: the reason for ``Windows.move``."""
-        try:
-            os.rename(shut, str(shut) + "-moved")
-        except OSError as error:
-            return "refused, number {}".format(getattr(error, "winerror", None))
-        os.rename(str(shut) + "-moved", shut)
-        return "moved"
-
     def installed_over_it():
         kit_calib.apply_installer_acl(shut / "kit")
         return owners(shut, shut / "kit", shut / "kit" / "calib", *(shut / "kit" / name for name in kit_calib.KIT_FILES))
-    with as_user(b[0], b[2]):
-        noted("B shuts a folder", kit_calib.SYSTEM.make_folder, shut, "D:P(A;OICI;FA;;;" + b[1] + ")")
-    noted("it is moved by its name", moved_by_name)
     noted("the installer over it", installed_over_it)
 
     # ── A opened its own folder to everybody; A's next start repairs it ──

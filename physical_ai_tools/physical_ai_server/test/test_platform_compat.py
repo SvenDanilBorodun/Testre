@@ -656,12 +656,12 @@ def test_without_it_windows_holds_the_process_until_the_line_comes(tmp_path):
         if sys.platform == 'win32':
             with pytest.raises(queue.Empty):
                 lines.get(timeout=STILL_S)
+            folder = os.environ.get('EDUBOTICS_PROOF_DIAGNOSTICS')
+            if folder and os.path.isdir(folder):
+                shutil.copy(tmp_path / 'stderr.txt', Path(folder) / 'who-asks-about-stdin.txt')
             child.stdin.write('second\n')
-            child.stdin.flush()
+            child.stdin.close()                           # else the next read may wait before the library is let on
         assert lines.get(timeout=LOADED_S) in ('LOADED', "LATER second ''"), 'the line set it free'
-        folder = os.environ.get('EDUBOTICS_PROOF_DIAGNOSTICS')
-        if folder and os.path.isdir(folder):
-            shutil.copy(tmp_path / 'stderr.txt', Path(folder) / 'who-asks-about-stdin.txt')
     finally:
         _ended(child)
 

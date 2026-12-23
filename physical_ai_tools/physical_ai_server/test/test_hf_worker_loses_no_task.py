@@ -33,7 +33,7 @@ import pytest
 from physical_ai_server.data_processing import record_texts_de
 
 PACKAGE = Path(__file__).resolve().parents[1] / 'physical_ai_server'
-METHODS = ('_init_hf_api_worker', '_hf_status_timer_callback', '_enqueue_dataset_upload', '_take_hf_api_worker',
+METHODS = ('_init_hf_api_worker', '_tell_hf_status', '_hf_status_timer_callback', '_enqueue_dataset_upload', '_take_hf_api_worker',
            '_cleanup_hf_api_worker', '_stop_hf_api_worker', '_cleanup_hf_api_worker_with_threading')
 WAIT_S = 30.0
 
@@ -45,6 +45,8 @@ class _Process:
         self.pid = 1
         self.asked_to_end, self.may_end = threading.Event(), threading.Event()
         self.may_end.set()
+        self.may_work = threading.Event()
+        self.may_work.set()
         self.done = []
         self._killed = False
         self._thread = threading.Thread(target=self._run, args=args, daemon=True)
@@ -55,6 +57,9 @@ class _Process:
             if task is None:
                 self.asked_to_end.set()
                 self.may_end.wait(WAIT_S)
+                return
+            self.may_work.wait(WAIT_S)
+            if self._killed:
                 return
             self.done.append(task['repo_id'])
             progress.put({'type': 'upload_extras', 'extras': {}})
@@ -71,6 +76,7 @@ class _Process:
 
     def kill(self):
         self._killed = True
+        self.may_work.set()
 
 
 @pytest.fixture
@@ -192,21 +198,13 @@ def test_a_task_that_comes_before_the_worker_retires_keeps_it(module, node):
     assert [p.done for p in module.processes] == [['lena/a']]
 
 
-def test_a_worker_that_ends_or_works_refuses(module, node):
+def test_a_worker_that_works_or_is_retired_refuses(module, node):
     worker = node.hf_api_worker
     assert worker.send_request({'mode': 'upload', 'repo_id': 'lena/a'})
     assert not worker.send_request({'mode': 'upload', 'repo_id': 'lena/b'}) and not worker.retire()
     _until(lambda: worker.check_task_status()['status'] == 'Success')
     assert worker.retire() and worker.is_alive() and not worker.send_request({'mode': 'upload', 'repo_id': 'lena/c'})
-    module.processes[0].may_end.clear()
-    stopping = threading.Thread(target=worker.stop, daemon=True)
-    stopping.start()
-    assert module.processes[0].asked_to_end.wait(WAIT_S)
-    assert not worker.send_request({'mode': 'upload', 'repo_id': 'lena/d'})
-    module.processes[0].may_end.set()
-    stopping.join(WAIT_S)
     assert module.processes[0].done == ['lena/a']
-    assert worker.start() and worker.send_request({'mode': 'upload', 'repo_id': 'lena/e'})
 
 
 def test_an_upload_right_after_a_cancel_keeps_its_worker(module, node):
@@ -220,6 +218,72 @@ def test_an_upload_right_after_a_cancel_keeps_its_worker(module, node):
     _until(lambda: not first.is_alive() and _Timers.running == 1)
     time.sleep(0.05)                                      # what the stopping thread still does
     assert node.hf_api_worker is second and _ended(node, 'lena/a') == ['Success']
+
+
+def test_who_still_holds_a_cancelled_worker_is_refused(module, node, monkeypatch):
+    """Between the cancel and the thread that stops the worker."""
+    worker = node.hf_api_worker
+    monkeypatch.setattr(node, '_stop_hf_api_worker', lambda timer, worker: None)
+    node._cleanup_hf_api_worker_with_threading()
+    assert worker.is_alive() and not worker.send_request({'mode': 'upload', 'repo_id': 'lena/a'})
+
+
+def test_a_dead_workers_idle_end_leaves_its_successor_alone(module, node):
+    """The fifth look has read „idle“ from a worker that died; the new one uploads by now."""
+    for _ in range(4):
+        node._hf_status_timer_callback()
+    old, look = node.hf_api_worker, node.hf_api_worker.check_task_status
+
+    def look_and_then():
+        status = look()
+        module.processes[0].kill()
+        node._enqueue_dataset_upload('lena/a', '/data/a')
+        node._hf_idle_count = 4                           # what this look had counted before the new start
+        return status
+    old.check_task_status = look_and_then
+    node._hf_status_timer_callback()
+    assert node.hf_api_worker not in (None, old) and _Timers.running == 1
+    assert _ended(node, 'lena/a') == ['Success']
+
+
+def test_a_task_its_worker_died_with_is_told_before_the_next(module, node):
+    told = []
+    node.daten = types.SimpleNamespace(on_hf_status=told.append)
+    module.processes[0].may_work.clear()
+    node._enqueue_dataset_upload('lena/a', '/data/a')
+    module.processes[0].kill()
+    node._enqueue_dataset_upload('lena/b', '/data/b')
+    assert _ended(node, 'lena/b') == ['Success']
+    ends = [(s['repo_id'], s['status']) for s in node.statuses if s['status'] in ('Success', 'Failed')]
+    assert ends == [('lena/a', 'Failed'), ('lena/b', 'Success')]
+    assert [s for s in told if s['status'] in ('Success', 'Failed')] == \
+        [s for s in node.statuses if s['status'] in ('Success', 'Failed')]
+
+
+def test_a_task_taken_the_moment_the_last_one_ends_is_not_forgotten(module, node):
+    worker, asked = node.hf_api_worker, []
+
+    class Watched(type(worker)):
+        @property
+        def is_processing(self):
+            return self.__dict__['busy']
+
+        @is_processing.setter
+        def is_processing(self, value):
+            ends = self.__dict__.get('busy') and not value and not asked
+            self.__dict__['busy'] = value
+            if ends:
+                asked.append(self.send_request({'mode': 'upload', 'repo_id': 'lena/b', 'local_dir': '/data/b'}))
+    worker.__dict__['busy'] = worker.__dict__.pop('is_processing')
+    worker.__class__ = Watched
+    node._enqueue_dataset_upload('lena/a', '/data/a')
+    assert _ended(node, 'lena/a') == ['Success'] and asked == [True]
+    assert worker.current_task['repo_id'] == 'lena/b' and _ended(node, 'lena/b') == ['Success']
+
+
+def test_no_timer_runs_on_after_the_idle_end(module, node):
+    _idle_end(node).join(WAIT_S)
+    assert (node.hf_api_worker, node.hf_status_timer, _Timers.running) == (None, None, 0)
 
 
 def test_two_who_need_a_worker_start_one(module, node):

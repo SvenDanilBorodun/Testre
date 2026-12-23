@@ -239,7 +239,7 @@ def own_stdin():
         number = sys.stdin.fileno()
     except (AttributeError, OSError, ValueError):
         return sys.stdin
-    lines = os.fdopen(os.dup(number), 'r', encoding='utf-8')
+    lines = os.fdopen(os.dup(number), 'r', encoding='utf-8', errors='replace')     # a bad byte ends no reader
     empty = os.open(os.devnull, os.O_RDONLY)
     os.dup2(empty, number)
     os.close(empty)

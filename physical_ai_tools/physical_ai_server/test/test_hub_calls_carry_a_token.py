@@ -40,7 +40,7 @@ HEADERS = 'huggingface_hub.utils.build_hf_headers'               # with token=
 SESSION = 'huggingface_hub.utils.get_session'                    # with those headers
 # Through which LeRobot, ``datasets`` and the Hub's own card reach the Hub with a token of their choice.
 FOREIGN = {'push_to_hub', 'load_dataset', 'pull_from_repo', 'get_safe_version'}
-DATASETS = {'LeRobotDataset', 'LeRobotDatasetMetadata'}          # without root= they fetch the dataset themselves
+DATASETS = {'LeRobotDataset', 'LeRobotDatasetMetadata', 'LeRobotDatasetWrapper'}    # without root= they fetch the dataset themselves
 HTTP = ('httpx', 'requests', 'urllib3', 'urllib.request', 'http.client', 'aiohttp')
 # Who speaks HTTP, and with whom.
 SPEAKERS = {'daten/hub_reads.py': 'the Hub, with the client factory and build_hf_headers(token=…)',

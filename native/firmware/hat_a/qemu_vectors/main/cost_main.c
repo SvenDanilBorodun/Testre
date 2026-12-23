@@ -82,8 +82,9 @@ static size_t hal_bus_recv(void *ctx, uint8_t *buf, size_t n, int64_t deadline_u
     return got;
 }
 
+static bp_word_t g_idle_keep[2]; /* in RTC memory on the board, whose slower access an instruction count does not show */
 static const bp_hal_t g_hal = {.now_us = hal_now, .link_write = hal_link_write, .bus_send = hal_bus_send,
-                               .bus_recv = hal_bus_recv, .progress = &g_progress};
+                               .bus_recv = hal_bus_recv, .progress = &g_progress, .idle_keep = g_idle_keep};
 
 /* ── the host's side, outside the count ──────────────────────────────────── */
 static uint32_t g_id;

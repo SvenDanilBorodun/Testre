@@ -1052,12 +1052,14 @@ static void publish(bp_kernel_t *k, int64_t start)
     bp_health_count(&k->health, k->cycle_missed, k->cycle_corrupt, end - start, end - start > BP_TICK_US);
 }
 
-/* The cycle's end: the summary, and the SETPOINTs refused since the last event, at most once a second. */
+/* The cycle's end: the summary, the idle time for a restart, and the SETPOINTs refused since the last event, at most
+ * once a second. */
 static void end_cycle(bp_kernel_t *k)
 {
     const bp_down_t *d = &k->down[k->down_pos.front];
     uint32_t refused = d->refused - k->refused_told;
     publish_summary(k);
+    bp_idle_keep(k->hal->idle_keep, bp_watch_idle_us(&k->watch, k->board_us));
     if (refused == 0u || (k->sp_event_us >= 0 && k->board_us - k->sp_event_us < BP_SETPOINT_REFUSED_EVENT_US)) return;
     k->refused_told = d->refused;
     k->sp_event_us = k->board_us;
@@ -1073,8 +1075,10 @@ static void cycle(void *ctx)
         /* the first tick ran the board's boot probe: take its verdict */
         k->initialised = 1;
         adopt(k, start);
-        /* the boot is the first "last heartbeat": the first tick, where the boot probe began */
-        bp_watch_init(&k->watch, k->board->probed_at_us);
+        /* the boot is the first "last heartbeat": the first tick, where the boot probe began; only the idle time
+         * goes on from before a restart */
+        bp_watch_init(&k->watch, k->board->probed_at_us,
+                      bp_idle_kept(k->hal->idle_keep, k->board->info.reset_reason, k->board->info.power_us));
         k->board_us = start;
         end_cycle(k);
         return;
@@ -1146,7 +1150,7 @@ void bp_kernel_attach(bp_kernel_t *k, bp_board_t *b, const bp_kernel_io_t *io)
     bp_exec_init(&k->exec, zero);
     bp_read_fail_init(&k->rf);
     bp_health_init(&k->health);
-    bp_watch_init(&k->watch, 0);
+    bp_watch_init(&k->watch, 0, 0);
     bp_latest_init(&k->down_pos);
     k->inbox.mode = BP_MODE_HOLD;
     k->gen.mode = BP_MODE_HOLD;

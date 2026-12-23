@@ -12,7 +12,7 @@
  *
  * Threads: the core is called from two tasks, the link task (bp_board_link_*) and the bus task
  * (bp_board_bus_tick). Only the bus task calls bus_send/bus_recv, only the link task link_write; what
- * they hand each other crosses in core/xcore.h's two hand-overs, and there is no lock.
+ * they hand each other crosses in one of core/xcore.h's three forms, and there is no lock.
  */
 #ifndef BP_HAL_H
 #define BP_HAL_H
@@ -42,6 +42,9 @@ typedef struct {
      * here (bp_bus_count), so the link task's monitor (core/monitor.h) reads one counter that a long
      * boot probe moves too. NULL: nothing counts (a harness without a monitor). */
     bp_word_t *progress;
+    /* Two words that a restart of the chip leaves alone (NULL: a board that keeps nothing): how long the arm has
+     * had no host, for the idle torque-off (core/watchdog.h). The bus task alone reads and writes them. */
+    bp_word_t *idle_keep;
 } bp_hal_t;
 
 /* What the board knows about itself at boot (HELLO_ACK, PROBE_ACK, EVENT boot). */
@@ -52,6 +55,7 @@ typedef struct {
     uint16_t chip_rev;     /* major * 100 + minor */
     uint8_t reset_reason;  /* esp_reset_reason_t; an EN-pin reset reads power-on: never a reset detector */
     uint8_t ota_state;     /* BP_OTA_STATE_* */
+    int64_t power_us;      /* how long the board has had power, by a clock only a power-on or a brown-out resets */
     uint8_t mac[6];
     uint8_t fw_version[16]; /* PROJECT_VER "b<n>-<variant>", NUL-padded */
     uint8_t git_sha[20];

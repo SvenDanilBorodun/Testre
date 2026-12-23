@@ -79,7 +79,7 @@ void bp_sb_free(bp_sb_t *sb)
 
 void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_write_fn bus_send,
                 bp_sb_recv_fn bus_recv, bp_sb_io0_fn io0, uint32_t boot_id, uint32_t boot_count, uint32_t reset_reason,
-                int attach)
+                int attach, uint32_t *idle_keep, int64_t power_us)
 {
     bp_boot_info_t info;
     memset(sb, 0, sizeof *sb);
@@ -94,6 +94,7 @@ void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_w
     sb->hal.bus_send = hal_bus_send;
     sb->hal.bus_recv = hal_bus_recv;
     sb->hal.progress = &sb->progress;
+    sb->hal.idle_keep = (bp_word_t *)idle_keep;
     sb->io.ctx = sb;
     sb->io.io0_low = io_io0;
     memset(&info, 0, sizeof info);
@@ -102,6 +103,7 @@ void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_w
     info.build_number = 1;
     info.chip_rev = 301;
     info.reset_reason = (uint8_t)reset_reason;
+    info.power_us = power_us;
     info.mac[0] = 0x02;
     info.mac[5] = 0x01;
     memcpy(info.fw_version, "b1-host", 7);

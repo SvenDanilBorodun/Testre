@@ -36,7 +36,7 @@ another protocol range. None of these is in the trace: they change what reaches 
 
 Every scenario can record a trace (``trace=True``; ``save_trace``): each top-level call (a reset, link
 bytes, a bus tick) and each HAL call with its inputs and outputs, one record per line —
-``I <boot_id> <boot_count> <reset_reason> <attach>``, ``R <hex>``, ``K``, ``N <t>``, ``S <hex>``,
+``I <boot_id> <boot_count> <reset_reason> <attach> <the two kept words> <µs since power-on>``, ``R <hex>``, ``K``, ``N <t>``, ``S <hex>``,
 ``V <n> <deadline> <hex> <first>``, ``O <level>``, ``W <hex>``, ``F <hex>`` (no room on the link), ``H <0|1>``
 (the link task held up), ``M`` and ``E <0|1>`` (a sample of the bus monitor and its verdict). ``native/firmware/host/trace_replay.c``,
 built with the sanitizers, replays it and must produce the identical outputs (B08 acceptance 9).
@@ -70,6 +70,7 @@ PROD, BENCH = 1, 2
 TICK_US = 10_000
 BOOT_US = 30_000                 # ROM and bootloader before app_main (the B03 harness's value)
 MONITOR_SAMPLE_US = 50_000       # core/monitor.h BP_MONITOR_SAMPLE_US
+SYSTEM_RESETS = (1, 9)           # esp_reset_reason_t power-on, brown-out: these reset the RTC's clock too
 VIEW_WORDS = 17
 STATE = {name: value for name, value in G.ENUMS["kernel_state"].items()}
 STATE_NAMES = {value: name for name, value in STATE.items()}
@@ -94,7 +95,8 @@ def load_library(variant=PROD, tracker=False, defines=(), core=hostbuild.CORE):
         lib.bp_sb_new.restype = ctypes.c_void_p
         lib.bp_sb_free.argtypes = [ctypes.c_void_p]
         lib.bp_sb_init.argtypes = [ctypes.c_void_p, _NOW, _LINK, _WRITE, _RECV, _IO0, ctypes.c_uint32,
-                                   ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+                                   ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int, ctypes.POINTER(ctypes.c_uint32),
+                                   ctypes.c_int64]
         lib.bp_sb_link_rx.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
         lib.bp_sb_bus_tick.argtypes = [ctypes.c_void_p]
         lib.bp_sb_link_hold.argtypes = [ctypes.c_void_p, ctypes.c_int]
@@ -170,6 +172,8 @@ class SoftBoard:
         self.link_full = False           # the UART's buffer has no room for a frame
         self.monitor, self.monitor_resets = monitor, monitor_resets
         self.monitor_restarts = []       # board times the monitor ordered a restart
+        self.idle_keep = (ctypes.c_uint32 * 2)()   # the chip's RTC memory: no reset clears it, a power-on neither
+        self._powered_at = 0
         self.boot_count = 0
         self.boot_ids = []
         self.resets = []                 # (sim time, reason) of every reset after the first
@@ -258,16 +262,20 @@ class SoftBoard:
     # ── life cycle ─────────────────────────────────────────────────────────
     def reset(self, reason=1, boot_id=None, first=False):
         """A power-on or a reset: board time restarts, a fresh random boot_id, the first bus tick runs
-        the read-only boot probe. The servos keep whatever they hold."""
+        the read-only boot probe. The servos keep whatever they hold, and so do the two words of ``idle_keep``."""
         if not first:
             self.resets.append((self.clock.now_us, reason))
+        if first or reason in SYSTEM_RESETS:
+            self._powered_at = self.clock.now_us
         self.clock.advance(BOOT_US)
         self._epoch = self.clock.now_us - BOOT_US
         self.boot_count += 1
         bid = boot_id if boot_id is not None else random.SystemRandom().randrange(1, 1 << 32)
         self.boot_ids.append(bid)
-        self._rec("I", bid, self.boot_count, reason, int(self.attach))
-        self.lib.bp_sb_init(self._sb, *self._callbacks, bid, self.boot_count, reason, int(self.attach))
+        power_us = self.clock.now_us - self._powered_at
+        self._rec("I", bid, self.boot_count, reason, int(self.attach), *self.idle_keep, power_us)
+        self.lib.bp_sb_init(self._sb, *self._callbacks, bid, self.boot_count, reason, int(self.attach), self.idle_keep,
+                            power_us)
         self._next_tick = self.now_us
         self._next_sample = self.now_us + MONITOR_SAMPLE_US
         self.lib.bp_sb_monitor_free(self._monitor)

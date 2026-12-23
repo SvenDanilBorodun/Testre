@@ -5,11 +5,17 @@
  * Licence Agreement; see LICENSE at the repository root.
  */
 /*
- * What crosses between the link task and the bus task (spec B, B09): two hand-overs, both for exactly
+ * What crosses between the link task and the bus task (spec B, B09): three forms, each for exactly
  * one writer and one reader, neither of which ever waits for the other.
  *
  *   bp_spsc_t    the two positions of a ring of slots the user owns: every entry arrives, in order.
  *   bp_latest_t  three slots of which each side owns one: the reader gets the newest whole value.
+ *   bp_word_t    one 32-bit word that is whole by itself: a state, or a count. A state is stored (release)
+ *                BEFORE the answer that rests on it is handed over, and read with acquire; a count stands for
+ *                nothing but itself and needs no order. Two words that belong together are not this form.
+ *
+ * Which single words there are is a list of its own, held by test_native_hat_a_static.py: a new one is a
+ * decision about its order, not a declaration.
  *
  * Portable C11: the barrier is the memory order of the one atomic word each hand-over turns on, never
  * `volatile`. On the ESP32's LX6 cores GCC makes an acquire or release access the access and a MEMW, and
@@ -26,7 +32,7 @@
 
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2 && sizeof(atomic_uint_least32_t) == 4, "32-bit atomics must be lock-free");
 
-/* A shared 32-bit word. */
+/* A shared 32-bit word: the third form, and what the other two are made of. */
 typedef _Atomic uint32_t bp_word_t;
 
 /* ── a ring of `cap` slots (a power of two): entry i lives in slot i % cap ── */

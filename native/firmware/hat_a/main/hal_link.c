@@ -12,20 +12,25 @@
  * eFuse, so the board writes one 0x00 before its first frame). No flow control: what the PC does not read is
  * lost there, and the line always drains.
  * The task runs on core 0. It takes the host's bytes, sends what the bus task has made, samples the bus
- * monitor every 50 ms, and it alone may write flash (bp_board_flash_*; nothing here does yet).
+ * monitor every 50 ms, and it alone may write flash (bp_board_flash_*; nothing here does yet). The 1 s task
+ * watchdog watches it as it watches the bus task (D-20261223-link-task-watchdog): a link task that hangs would
+ * leave a held arm nobody can reach, a restart keeps the arm and answers again. So nothing on this task may take a
+ * second: the longest today is a sector erase, 400 ms by the flash's datasheet.
  */
 #include "hal_esp32.h"
 
 #include "driver/uart.h"
 #include "esp_check.h"
 #include "esp_system.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 #define LINK_UART UART_NUM_0
 #define LINK_BAUD 2000000
-/* 20 ms of a host that sends without a pause: more than the link task ever stays away. */
+/* 20 ms of a host that sends without a pause. Only a flash write keeps this task away for longer (a sector erase, up to
+ * 400 ms), and then the UART's interrupt stands still as well: more than its 128-byte FIFO holds is lost. */
 #define LINK_RX_BUF 4096
 /* 10 ms of the line, so an ACK never waits behind more; the longest frame (HELLO_ACK) is a tenth of it. */
 #define LINK_TX_BUF 2048
@@ -53,7 +58,9 @@ static void link_task(void *arg)
     int64_t next_sample = 0;
     int slept = 0;
     bp_monitor_init(&monitor);
+    ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     for (;;) {
+        esp_task_wdt_reset();
         /* The first answer waits for the boot probe, so HELLO_ACK always carries its result. */
         if (!bp_board_link_probed(board)) {
             vTaskDelay(1);

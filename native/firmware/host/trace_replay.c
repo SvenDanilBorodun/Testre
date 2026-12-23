@@ -12,7 +12,7 @@
  *   trace_replay <file.bptrace>
  *
  * The trace holds every top-level call the soft board made into libbpkernel — I (a reset: boot_id,
- * boot_count, reset_reason, attach), R (link bytes), K (a bus tick), H (the link task held up or
+ * boot_count, reset_reason, attach, the two words kept across it, the time since power-on), R (link bytes), K (a bus tick), H (the link task held up or
  * released), M (a sample of the bus monitor; E after it: its verdict) — and every HAL call the core made
  * during it, with its inputs and outputs: N (the time it was given), O (the IO0 level), V (a bus read:
  * the bytes asked for, the deadline, the bytes and the first byte's time it got), S (bytes it sent on the
@@ -165,10 +165,14 @@ int main(int argc, char **argv)
         record_t *r = &g_rec[g_at++];
         switch (r->kind) {
         case 'I': {
+            static uint32_t keep[2];
             unsigned long long bid, count, reason, attach;
-            if (sscanf(r->rest, "%llu %llu %llu %llu", &bid, &count, &reason, &attach) != 4) fail("bad I record");
+            long long power;
+            if (sscanf(r->rest, "%llu %llu %llu %llu %" SCNu32 " %" SCNu32 " %lld", &bid, &count, &reason, &attach, &keep[0],
+                       &keep[1], &power) != 7)
+                fail("bad I record");
             bp_sb_init(sb, hal_now, hal_link_write, hal_bus_send, hal_bus_recv, hal_io0, (uint32_t)bid, (uint32_t)count,
-                       (uint32_t)reason, (int)attach);
+                       (uint32_t)reason, (int)attach, keep, power);
             bp_sb_monitor_free(monitor);
             monitor = bp_sb_monitor_new();
             if (monitor == NULL) return 2;

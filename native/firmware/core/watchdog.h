@@ -22,6 +22,18 @@
  * servos that still read torqued after it (`idle_failed`: §5.3's write and one repeat spent) are asked
  * again once per T_IDLE_RETRY (Q1), only they, for as long as that reference stands; a HEARTBEAT or a
  * successful ENERGISE moves the reference and ends the retries.
+ *
+ * The idle time goes on across a restart of the chip (D-20261223-idle-count-survives-restarts): a board that
+ * restarts again and again must not hold an arm nobody talks to for ever. The bus task writes it with every
+ * cycle into two words that a restart leaves alone (bp_hal_t.idle_keep): the milliseconds, and a check over
+ * them. The time the restart itself takes is not counted. The arm must never fall EARLY, so what is read back
+ * counts only when nothing speaks against it, and otherwise the time begins at zero, as at a power-on:
+ *   - the reset is one those words outlive for certain (outlived); a power-on, which the RESET key and a
+ *     port opened with DTR/RTS are too, and a brown-out are not, although the memory may well look untouched;
+ *   - the check fits. A write cut between the two words, garbage and another firmware's words do not;
+ *   - it lies in the range there is;
+ *   - and it is never more than the time the board has had power, by a clock of its own: a start that broke off
+ *     before its first cycle leaves the words of the life before, which end in a software reset like fresh ones.
  */
 #ifndef BP_WATCHDOG_H
 #define BP_WATCHDOG_H
@@ -29,6 +41,7 @@
 #include <stdint.h>
 
 #include "generated/bp_arm_spec.h"
+#include "xcore.h"
 
 #define BP_RF_NONE 0u
 #define BP_RF_LATCH 1u /* latch BUS_FAULT in this cycle */
@@ -54,7 +67,8 @@ typedef struct {
     int64_t idle_retry_us;   /* when they were last asked (the firing or the last retry) */
 } bp_watch_t;
 
-void bp_watch_init(bp_watch_t *w, int64_t boot_us);
+/* idle_us: how long the arm had had no host when the board started (bp_idle_kept; 0 = from now on). */
+void bp_watch_init(bp_watch_t *w, int64_t boot_us, int64_t idle_us);
 
 /* A HEARTBEAT of the current session at board time rx_us. */
 void bp_watch_heartbeat(bp_watch_t *w, int64_t rx_us);
@@ -71,11 +85,19 @@ int bp_watch_link_fresh(const bp_watch_t *w, int64_t now_us);
 
 int bp_watch_link_expired(const bp_watch_t *w, int64_t now_us);
 int bp_watch_stream_expired(const bp_watch_t *w, int64_t now_us);
-/* 300 s have passed since the later of the last HEARTBEAT and the last successful ENERGISE. */
+/* The time since the later of the last HEARTBEAT and the last successful ENERGISE. */
+int64_t bp_watch_idle_us(const bp_watch_t *w, int64_t now_us);
+/* 300 s of it have passed. */
 int bp_watch_idle_due(const bp_watch_t *w, int64_t now_us);
 
 /* The idle torque-off was due and some servo refused it: are they to be asked again now (once per
  * T_IDLE_RETRY, Q1)? */
 int bp_watch_idle_retry_due(const bp_watch_t *w, int64_t now_us);
+
+/* Writes the idle time into the two words that outlive a restart (keep may be NULL); the bus task's alone. */
+void bp_idle_keep(bp_word_t *keep, int64_t idle_us);
+
+/* What they held when the board started, or 0 (see above). reset_reason, power_us: bp_boot_info_t's. */
+int64_t bp_idle_kept(bp_word_t *keep, uint32_t reset_reason, int64_t power_us);
 
 #endif /* BP_WATCHDOG_H */

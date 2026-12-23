@@ -759,7 +759,7 @@ class Supervisor:
             prepared, why = None, texts_de.START_FAILED_DE
 
         def came_back() -> None:
-            if number == self._machine.number:
+            if number == self._machine.number and self._machine.phase is PREPARING:
                 if prepared is None:
                     self.why_not = why
                 self._prepared = prepared

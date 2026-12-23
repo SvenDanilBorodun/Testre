@@ -262,6 +262,21 @@ def test_a_logoff_in_the_middle_of_an_orderly_end_has_its_own_budget():
     assert table("leave", s.ORDERLY) == [] == table("leave", s.SESSION_END)
 
 
+def test_a_capture_process_that_ends_first_cuts_no_recording_short():
+    """At a logoff Windows ends whom it likes: the recorder's four seconds are the recorder's."""
+    table = Table(has_capture=True).up()
+    assert table("leave", s.SESSION_END) == [(s.END_SESSION,)]
+    assert table("ended", s.CAPTURE, 1) == [] and table.machine.phase is s.LEAVING
+    assert table("ended", s.ROBOT_TIER, 1)[-1] == (s.DONE,)
+
+
+def test_nothing_is_started_for_a_station_that_ends():
+    table = Table(has_capture=True).up()
+    table("ended", s.CAPTURE, 1)
+    table("leave", s.ORDERLY)
+    assert table.machine.capture_deadline is None and (s.START_CAPTURE,) not in table.wait(s.RESPAWN_S + 0.1)
+
+
 def test_the_capture_process_comes_back_for_the_whole_session_but_seldom():
     table = Table(has_capture=True)
     table("looked", True)

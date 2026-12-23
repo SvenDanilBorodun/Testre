@@ -500,6 +500,99 @@ def test_only_a_camera_of_the_last_scan_is_ever_named_to_the_capture_process(tmp
         assert station.ask("POST", "/cameras/roles", {"cameras": []})[0] == 200
 
 
+def test_the_status_says_what_the_arm_link_said(tmp_path, monkeypatch, disk):
+    """Its values, not only their types: „Stoppen“ is built on ``torqued``, a school's IT on the rest."""
+    monkeypatch.setattr(system_api, "_lan_ip", lambda: "10.1.2.3")
+    verdict = {**station_children.FOUND, "leader_code": "leader_bus_silent", "leader_state": "fault", "leader_message": "Kein Strom.",
+               "torqued": True, "partial_samples": 4, "firmware_version": "1.2.3", "firmware_protocol": 7}
+    with Station(tmp_path, arm_link={"verdict": verdict}) as station:
+        disk.account = EVA.sid
+        disk.make_folder(station.kit.root / "calib" / f"{MAX.sid}.2", "")
+        disk.account = MAX.sid
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        _, status = station.ask("GET", "/status")
+        assert status["arm"] == {"torqued": True, "partial_samples": 4, "follower": {"state": "ok", "code": "ok", "message": ""},
+                                 "leader": {"state": "fault", "code": "leader_bus_silent", "message": "Kein Strom."}}
+        assert status["firmware"]["version"] == "1.2.3" and status["firmware"]["protocol"] == 7
+        assert status["kit"]["untrusted_folders"] == 1 and status["lan_ip"] == "10.1.2.3"
+        assert station.ask("GET", "/roboter-studio/status")[1]["has_leader"] is False
+        containers = {name: status["container_status"][name] for name in ("open_manipulator", "physical_ai_server")}
+        assert containers == {"open_manipulator": "running", "physical_ai_server": "running"}
+        monkeypatch.setattr(station.supervisor, "runs", lambda child: child == supervisor.ARM_LINK)
+        status = station.ask("GET", "/status")[1]["container_status"]
+        assert (status["open_manipulator"], status["physical_ai_server"]) == ("running", "exited"), "each its own"
+
+
+def test_this_pc_s_address_is_the_way_out(monkeypatch):
+    class Probe:
+        def __init__(self, *kind) -> None:
+            assert kind == (socket.AF_INET, socket.SOCK_DGRAM), "nothing is sent"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc) -> None:
+            pass
+
+        def connect(self, address) -> None:
+            if refuses:
+                raise OSError(101, "Network is unreachable")
+
+        def getsockname(self):
+            return ("10.1.2.3", 5)
+    monkeypatch.setattr(system_api.socket, "socket", Probe)
+    refuses = False
+    assert system_api._lan_ip() == "10.1.2.3"
+    refuses = True
+    assert system_api._lan_ip() == ""
+
+
+def test_the_next_scan_is_the_one_that_counts(tmp_path):
+    """A camera that was unplugged is opened by nobody."""
+    with Station(tmp_path) as station:
+        station.ask("GET", "/cameras/scan")
+        station.stage.order(capture={"cameras": [{"path": "cam-b", "name": "Kamera (USB 2)"}]})
+        station.kill("capture")
+        station.stage.wait_for("capture", "starts", 2)
+        assert [camera["path"] for camera in station.ask("GET", "/cameras/scan")[1]["cameras"]] == ["cam-b"]
+        assert station.ask("GET", "/cameras/preview?device=cam-a")[0] == 400
+        assert station.ask("GET", "/cameras/preview?device=cam-b")[0] == 503
+
+
+def test_a_file_that_fails_is_said_in_german(tmp_path, monkeypatch):
+    with Station(tmp_path) as station:
+        def fails(self):
+            raise OSError(28, "No space left on device")
+        monkeypatch.setattr(system_api.SystemApi, "_wipe", fails)
+        body = {"confirm": True, "confirm_again": True, "confirm_text": "ZURÜCKSETZEN"}
+        assert station.ask("POST", "/factory-reset", body) == (500, {"ok": False, "message": texts_de.FILE_FAILED_DE})
+        assert station.ask("POST", "/environment/start", {})[0] == 200, "and the next click works"
+
+
+def test_a_body_that_never_ends_is_given_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(system_api, "BODY_S", 0.3)
+    with Station(tmp_path, arm_link={"verdict": NO_ARM}) as station:
+        head = station.front.head("/api/system/environment/start", method="POST", origin="ours",
+                                  headers=["Connection: close", "Content-Length: 100"])
+        with socket.create_connection(("127.0.0.1", station.front.port), timeout=5) as client:
+            client.sendall(head + b'{"cloud_only"')
+            assert client.recv(4096).startswith(b"HTTP/1.1 400 ")
+
+
+def test_a_request_that_is_gone_breaks_nothing_beside_the_loop(monkeypatch):
+    broken, went_on = [], threading.Event()
+    monkeypatch.setattr(threading, "excepthook", broken.append)
+
+    async def page() -> None:
+        go_on = threading.Event()
+        work = system_api._beside(lambda: (go_on.wait(5), went_on.set()))
+        work.cancel()
+        go_on.set()
+        await asyncio.sleep(0.2)
+    asyncio.run(page())
+    assert went_on.is_set() and broken == []
+
+
 def test_no_number_of_clicks_stops_the_supervisor(tmp_path):
     """A capture process that hangs in a driver reads no channel, and a full one holds whoever writes into it: „Stoppen“
     has to work all the same."""
@@ -766,6 +859,17 @@ def test_the_protokoll_is_a_stream_of_german_lines(tmp_path):
             while b"danach" not in got:
                 got += client.recv(4096)
             assert b"eins" not in got, "a line is sent once"
+
+
+def test_a_quiet_protokoll_gives_a_sign_of_life(tmp_path, monkeypatch):
+    """A page, or what lies between, takes a silent stream for a dead one."""
+    monkeypatch.setattr(system_api, "PING_S", 0.6)
+    with Station(tmp_path) as station:
+        with socket.create_connection(("127.0.0.1", station.front.port), timeout=10) as client:
+            client.sendall(station.front.head("/api/system/protokoll"))
+            got = b""
+            while got.count(b": ping\n\n") < 2:
+                got += client.recv(4096)
 
 
 def test_one_network_check_at_a_time_and_its_answer_for_a_while(tmp_path, monkeypatch):

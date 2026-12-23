@@ -150,6 +150,9 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
     control = channel.Channel.from_handle(arguments.control)
     link = channel.Channel.from_handle(arguments.arm_link)._connection
     link.send_bytes(b"hello")
+    if orders.get("babbles"):                    # what no event is, before the first one
+        for line in (b"{", b"[]", b"\xff", b'{"port": 1}'):
+            control._connection.send_bytes(line)
     if orders.get("sidecar_first", True):
         control.send("port", name="daten", port=orders.get("daten_port", 40001), code=None)
     if "exit_code" in orders and not orders.get("ready", True):
@@ -231,6 +234,8 @@ def main() -> int:
                                            if name.startswith(("EDUBOTICS_", "HF_", "HUGGING", "CODE_"))}, argv=sys.argv[1:])
     for line in orders.get("prints", ()):
         print(line, file=sys.stderr, flush=True)
+    for number in range(orders.get("prints_out", 0)):
+        print(f"{number}: " + "x" * 1000, flush=True)
     if orders.get("hangs"):
         _hang()
     child = {"arm-link": _arm_link, "robot": _watch_the_peer if orders.get("only_watches") else _robot, "capture": _capture}

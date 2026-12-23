@@ -10,6 +10,7 @@ every order is read from what they wrote themselves.
 
 from __future__ import annotations
 
+from concurrent.futures import Future
 import os
 from pathlib import Path
 import sys
@@ -272,15 +273,91 @@ def test_a_program_windows_does_not_start_is_no_loose_cable(tmp_path, monkeypatc
 
     def blocked(argv, **how):
         if "robot" in argv:
-            raise PermissionError(5, "Zugriff verweigert")
+            raise PermissionError(5, f"Zugriff verweigert: {how['stdin_lines']}")
         return spawn(argv, **how)
     monkeypatch.setattr(supervisor.spawn, "spawn_child", blocked)
-    with Rig(tmp_path) as rig:
+    hops = station_rig.Hops(station_children.Stage(tmp_path / "stage"))
+    with Rig(tmp_path, hops=hops) as rig:
         begun = time.monotonic()
         assert rig.ask("start").outcome == supervisor.CRASHED and time.monotonic() - begun < 20, "not READY_S long"
         said = rig.log()
         assert said.count("[FEHLER] " + texts_de.CHILD_BLOCKED_DE) == 1
         assert said.index("[FEHLER] " + texts_de.CHILD_BLOCKED_DE) < said.index("[FEHLER] " + texts_de.TIER_KEEPS_ENDING_DE)
+        assert len(hops.secrets) == 3 and not [secret for secret in hops.secrets if secret in str(rig.files())]
+
+
+def test_a_child_that_writes_much_on_its_stdout_is_not_held(tmp_path):
+    """A full pipe stops the robot in a ``print``, its heartbeat with it."""
+    with Rig(tmp_path, robot={"prints_out": 300}) as rig:
+        rig.up()
+        end = time.monotonic() + 10
+        while "299: " not in rig.files().get("robot-tier.log", ""):
+            assert time.monotonic() < end
+            time.sleep(0.01)
+
+
+def test_lines_that_are_no_events_end_no_listening(tmp_path):
+    with Rig(tmp_path, robot={"babbles": True}) as rig:
+        rig.up()
+        rig.log()
+        assert rig.files()["station.log"].count("a line that is no event") == 4
+
+
+def test_a_fault_in_the_supervisor_costs_the_event_and_not_the_station(tmp_path, monkeypatch):
+    """The one owner of the children, and an action that fails takes no other one along."""
+    with Rig(tmp_path) as rig:
+        rig.supervisor._events.put(lambda: 1 / 0)
+        rig.up()
+        monkeypatch.setattr(rig.supervisor._hops, "close", lambda: 1 / 0)
+        assert rig.ask("stop").outcome == supervisor.STOPPED
+        rig.log()
+        text = rig.files()["station.log"]
+        assert "failed on an event (ZeroDivisionError" in text and "could not tier gone (ZeroDivisionError" in text
+
+
+def test_a_look_whose_arm_link_dies_found_no_arm(tmp_path):
+    with Rig(tmp_path, arm_link={"look_hangs": True}) as rig:
+        rig.stage.wait_for("arm-link", "asked")
+        start = rig.supervisor.ask("start")
+        rig.kill("arm-link")
+        assert start.result(20) == supervisor.Answer(supervisor.NOT_READY, texts_de.LOOK_FAILED_DE)
+        assert rig.supervisor.verdict.follower_code == "armlink_gone" and not rig.stage.journal("robot")
+
+
+def test_what_an_old_child_still_says_is_nobody_s(tmp_path):
+    """Its lines can lie in the queue behind the start of the next one."""
+    with Rig(tmp_path) as rig:
+        rig.up()
+        old = rig.supervisor._children[supervisor.ROBOT_TIER]
+        rig.kill("robot")
+        rig.wait_for(supervisor.WAITING)
+        rig.wait_for(supervisor.UP)
+        before, done = rig.supervisor.verdict, threading.Event()
+        for event in ({"event": "arm_state", "torqued": True}, {"event": "ready", "internal_port": 1, "ingest_port": 2}):
+            rig.supervisor._events.put(lambda event=event: rig.supervisor._told(supervisor.ROBOT_TIER, old, event["event"], event))
+        rig.supervisor._events.put(done.set)
+        assert done.wait(10) and rig.supervisor.verdict == before
+        assert not [entry for entry in rig.stage.journal("hops", "ready") if entry["event"]["internal_port"] == 1]
+
+
+def test_a_preparation_nobody_waits_for_any_more_says_nothing(tmp_path):
+    """„Stoppen“ in the middle of it, and then its refusal comes back."""
+    with Rig(tmp_path) as rig:
+        rig.place.takes_s, rig.place.refuses = 0.5, "Ein Grund von vorhin."
+        start = rig.supervisor.ask("start")
+        rig.wait_for(supervisor.PREPARING)
+        assert rig.ask("stop").outcome == supervisor.STOPPED and start.result(5).outcome == supervisor.CANCELLED
+        time.sleep(1.0)
+        assert rig.supervisor.why_not != "Ein Grund von vorhin." and rig.supervisor.phase == supervisor.DOWN
+
+
+def test_an_answer_nobody_waits_for_breaks_nothing():
+    """A page that was closed: its request was cancelled."""
+    gone, waiting = Future(), Future()
+    gone.cancel()
+    supervisor._give(gone, "x")
+    supervisor._give(waiting, "y")
+    assert waiting.result(1) == "y"
 
 
 def test_the_school_s_proxy_is_asked_before_every_start_of_a_tier_and_not_waited_for_longer_than_agreed(tmp_path,

@@ -53,6 +53,12 @@ def test_a_stop_in_which_everything_hangs_fits_into_the_station_s():
     assert system_api.STOP_ANSWER_S >= longest, "the page's click is answered by what happened"
 
 
+def test_the_bounds_of_a_single_child():
+    """An arm link was gone 0.1 s after its client on GitHub's Windows machine, a killed process at once; a slow PC, a scanner
+    and a driver that holds a killed process get many times that."""
+    assert (supervisor.ARM_LINK_END_S, supervisor.CAPTURE_END_S, supervisor.KILL_WAIT_S) == (5.0, 5.0, 10.0)
+
+
 def test_a_logoff_has_its_own():
     """Windows gives an app that says why it holds a logoff five seconds and more (the host's C4-12 half); the station has
     to be gone in six."""

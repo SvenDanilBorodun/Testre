@@ -53,3 +53,16 @@ DATA_ROOT_SYNCED_DE = (_DATA_ROOT + "liegt in einem Ordner, der mit einer Cloud 
 DATA_ROOT_OTHER_PRODUCT_DE = _DATA_ROOT + "liegt im Ordner der früheren EduBotics-Version." + _ASK_THE_IT
 DATA_ROOT_NOT_PRIVATE_DE = ("EduBotics kann nicht starten: Im Ordner {path} dürfen auch andere Konten dieses PCs schreiben, "
                             "oder er gehört einem anderen Konto." + _ASK_THE_IT)
+
+# The robot of a PC with several accounts.
+UNKNOWN_ACCOUNT_DE = "unbekanntes Konto"
+KIT_IN_USE_DE = ("Der Roboter wird gerade unter dem Windows-Konto „{name}“ an diesem PC benutzt. Bitte dort zuerst EduBotics "
+                 "schließen.")
+KIT_ROOT_BLOCKED_DE = ("Der gemeinsame Ordner von EduBotics auf diesem PC fehlt oder gehört nicht der Verwaltung des PCs. Der "
+                       "Roboter kann so nicht benutzt werden. Bitte die IT bitten, EduBotics neu zu installieren.")
+KIT_CALIB_FOLDER_BLOCKED_DE = "Der Kalibrier-Ordner dieses Kontos ist auf diesem PC blockiert. Bitte die IT ansprechen."
+KIT_UNTRUSTED_FOLDERS_DE = "Diese Kalibrier-Ordner auf diesem PC werden nicht verwendet: {folders}. Bitte die IT ansprechen."
+VERDICTS_DE = {
+    "name": "der Name gehört zu keinem Konto", "reparse": "kein echter Ordner", "owner_unreadable": "nicht lesbar",
+    "owner_mismatch": "gehört einem anderen Konto", "dacl": "andere Konten dürfen darin schreiben",
+}

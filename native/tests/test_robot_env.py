@@ -1,0 +1,233 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""What the station hands its children in their environment (spec C, C4-08a acceptance 4; owner Q-C6, OQ-C3, R17).
+
+The compose files listed what a container may read; here ``robot_env``'s two tables do, and the scan reads the server
+package itself: a variable somebody adds there and forgets here fails.
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+from pathlib import Path
+import re
+import sys
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+ENGINE = REPO / "native" / "engine"
+sys.path.insert(0, str(ENGINE))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import fake_ntfs  # noqa: E402
+from edubotics_proc import kit_calib  # noqa: E402
+from edubotics_runtime.logger import SINK  # noqa: E402
+from edubotics_station import kit_state, policy, robot_env, settings, supervisor, texts_de  # noqa: E402
+
+pytestmark = pytest.mark.depsfree
+SERVER = REPO / "physical_ai_tools" / "physical_ai_server" / "physical_ai_server"
+MAX = policy.Account(fake_ntfs.A, "max")
+TOKEN = "hf_" + "a" * 34
+
+
+def names_in_the_code(path: Path) -> set:
+    """Every ``EDUBOTICS_*`` name in the code of a file, its docstrings and comments left out: also one that is a constant
+    under another name (``record_rule.ENV_VAR``) and one inside an f-string."""
+    tree = ast.parse(path.read_text("utf-8"))
+    prose = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)}
+    texts = [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)
+             and id(node) not in prose]
+    return {name for text in texts for name in re.findall(r"EDUBOTICS_[A-Z0-9_]*[A-Z0-9]", text)}
+
+
+def test_every_variable_the_server_package_reads_is_forwarded_or_retired():
+    read = {name for path in sorted(SERVER.rglob("*.py")) for name in names_in_the_code(path)}
+    assert {"EDUBOTICS_RECORD_RULE", "EDUBOTICS_ROBOT_TYPE", "EDUBOTICS_HOME_FLOOR_TOL_M"} <= read and len(read) > 40
+    known = robot_env.FORWARDED | robot_env.COMPUTED | set(robot_env.RETIRED)
+    assert read - known == set()
+
+
+def test_every_variable_of_the_composes_is_known_and_every_entry_is_used():
+    composes = "".join(path.read_text("utf-8") for path in (REPO / "robotis_ai_setup" / "docker").glob("docker-compose*.yml"))
+    listed = set(re.findall(r"^\s*(?:- )?(EDUBOTICS_[A-Z0-9_]+)[=:]", composes, re.M))
+    known = robot_env.FORWARDED | robot_env.COMPUTED | set(robot_env.RETIRED)
+    assert "EDUBOTICS_REQUIRE_ACTIVATION" in listed and listed - known == set()
+    read = {name for path in SERVER.rglob("*.py") for name in names_in_the_code(path)}
+    assert robot_env.FORWARDED <= read, "nobody reads it any more"
+    assert not robot_env.FORWARDED & (robot_env.COMPUTED | set(robot_env.RETIRED)) and all(robot_env.RETIRED.values())
+
+
+@pytest.fixture
+def lines(monkeypatch):
+    said: list = []
+    monkeypatch.setattr(SINK, "emit", said.append)
+    return said
+
+
+@pytest.fixture
+def place(tmp_path, monkeypatch):
+    monkeypatch.setattr(kit_calib, "SYSTEM", fake_ntfs.Security(MAX.sid))
+    for name in list(os.environ):
+        if name.startswith(("EDUBOTICS_", "HF_", "HUGGING_FACE_", "CODE_")):
+            monkeypatch.delenv(name)
+    kit = kit_state.KitState(tmp_path / "kit", False, MAX)
+    return robot_env.Place(tmp_path / "root", tmp_path / "root" / "settings.json", kit)
+
+
+def test_a_start_has_everything_the_tier_refuses_to_start_without(place, tmp_path):
+    from edubotics_robot import bootstrap
+
+    given = place.prepare().environment
+    assert bootstrap.missing_environment(given) == []
+    root = tmp_path / "root"
+    assert {name: given[name] for name in ("EDUBOTICS_ROBOT_TYPE", "EDUBOTICS_CALIB_DIR", "EDUBOTICS_DATA_ROOT", "HF_HOME",
+                                           "HF_HUB_DISABLE_TELEMETRY", "HF_HUB_DISABLE_IMPLICIT_TOKEN",
+                                           "EDUBOTICS_SCENE_CAMERA_PROFILE", "EDUBOTICS_WRIST_CAMERA")} == {
+        "EDUBOTICS_ROBOT_TYPE": "v1_studio", "EDUBOTICS_CALIB_DIR": str(tmp_path / "kit" / "calib" / MAX.sid),
+        "EDUBOTICS_DATA_ROOT": str(root / "datasets"), "HF_HOME": str(root / "hf"), "HF_HUB_DISABLE_TELEMETRY": "1",
+        "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1", "EDUBOTICS_SCENE_CAMERA_PROFILE": "legacy", "EDUBOTICS_WRIST_CAMERA": "0"}
+    assert all((root / name).is_dir() for name in ("datasets", "hf")) and (tmp_path / "kit" / "calib" / MAX.sid).is_dir()
+    assert given["PATH"] == os.environ["PATH"], "the rest of the environment, the school's proxy included, goes along"
+
+
+def test_the_calibration_folder_is_the_first_start_s_and_not_the_app_s(place, tmp_path):
+    """Owner R17. The capture process lives from the start of the app on and reads no calibration; it is told the name."""
+    place.take()
+    assert place.environment()["EDUBOTICS_CALIB_DIR"] == str(tmp_path / "kit" / "calib" / MAX.sid)
+    assert not os.listdir(tmp_path / "kit" / "calib")
+    place.prepare()
+    assert os.listdir(tmp_path / "kit" / "calib") == [MAX.sid]
+
+
+def test_the_folder_a_start_really_got_is_the_one_the_tier_is_told(place, tmp_path):
+    place.take()
+    kit_calib.SYSTEM.account = fake_ntfs.B
+    kit_calib.SYSTEM.make_folder(tmp_path / "kit" / "calib" / MAX.sid, "")
+    kit_calib.SYSTEM.account = MAX.sid
+    given = place.prepare().environment
+    assert given["EDUBOTICS_CALIB_DIR"] == place.environment()["EDUBOTICS_CALIB_DIR"] == str(
+        tmp_path / "kit" / "calib" / f"{MAX.sid}.2")
+
+
+def test_a_blocked_calibration_folder_refuses_the_start(place, tmp_path):
+    place.take()
+    kit_calib.SYSTEM.account = fake_ntfs.B
+    for name in [MAX.sid, *(f"{MAX.sid}.{number}" for number in range(2, 10))]:
+        kit_calib.SYSTEM.make_folder(tmp_path / "kit" / "calib" / name, "")
+    kit_calib.SYSTEM.account = MAX.sid
+    with pytest.raises(supervisor.Refused) as refusal:
+        place.prepare()
+    assert str(refusal.value) == texts_de.KIT_CALIB_FOLDER_BLOCKED_DE
+
+
+def test_the_cameras_of_the_kit_reach_the_start(place):
+    roles = [{"path": "cam-a", "name": "Turm", "role": "scene"}]
+    place.kit.change(camera_roles=roles, scene_camera_profile="tower_v1", wrist_camera=True)
+    prepared = place.prepare()
+    assert (prepared.camera_roles, prepared.camera_profile) == (roles, "tower_v1")
+    assert prepared.environment["EDUBOTICS_SCENE_CAMERA_PROFILE"] == "tower_v1"
+    assert prepared.environment["EDUBOTICS_WRIST_CAMERA"] == "1"
+
+
+def test_no_token_of_this_pc_reaches_a_child(place, monkeypatch):
+    """The student's token is the page's to hand over; one that lies in the PC's environment is somebody else's."""
+    for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_TOKEN_PATH"):
+        monkeypatch.setenv(name, TOKEN)
+    for given in (place.prepare().environment, place.environment()):
+        assert not {"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_TOKEN_PATH"} & set(given) and TOKEN not in given.values()
+
+
+def test_the_activation_rollback_is_retired_and_ignored(place, monkeypatch, lines):
+    """Owner Q-C6: nothing moves before a student activates the robot, and no variable of a PC changes that."""
+    monkeypatch.setenv("EDUBOTICS_REQUIRE_ACTIVATION", "0")
+    given = place.prepare().environment
+    assert "EDUBOTICS_REQUIRE_ACTIVATION" not in given
+    assert len([line for line in lines if "EDUBOTICS_REQUIRE_ACTIVATION" in line]) == 1
+
+
+def test_the_native_app_records_grid_only(place, monkeypatch, lines):
+    """Owner OQ-C3."""
+    monkeypatch.setenv("EDUBOTICS_RECORD_RULE", "phase")
+    assert "EDUBOTICS_RECORD_RULE" not in place.prepare().environment
+    assert robot_env.RETIRED["EDUBOTICS_RECORD_RULE"] == "the native app records `grid` only"
+    assert [line for line in lines if "EDUBOTICS_RECORD_RULE" in line]
+
+
+def test_a_rig_s_own_value_goes_along_and_an_unknown_one_does_not(place, monkeypatch, lines):
+    monkeypatch.setenv("EDUBOTICS_GRASP_RETRY", "2")
+    monkeypatch.setenv("EDUBOTICS_GRAPS_RETRY", "2")
+    monkeypatch.setenv("EDUBOTICS_ROBOT_TYPE", "omx_full")
+    given = place.prepare().environment
+    assert given["EDUBOTICS_GRASP_RETRY"] == "2" and "EDUBOTICS_GRAPS_RETRY" not in given
+    assert given["EDUBOTICS_ROBOT_TYPE"] == "v1_studio", "what the station computes is no rig's to change"
+    assert [line for line in lines if "EDUBOTICS_GRAPS_RETRY" in line]
+
+
+@pytest.mark.parametrize("stored, variable, given", [({}, None, None), ({}, "0", "0"), ({"arm_trim": False}, None, "0"),
+                                                     ({"arm_trim": True}, "0", "1"), ({"arm_trim": "aus"}, None, None)])
+def test_the_arrival_trim_is_the_account_s_setting(place, monkeypatch, stored, variable, given):
+    if variable is not None:
+        monkeypatch.setenv("EDUBOTICS_ARM_TRIM", variable)
+    place.settings_file.parent.mkdir(parents=True)
+    settings.store(place.settings_file, {"port": 29500, **stored})
+    assert place.prepare().environment.get("EDUBOTICS_ARM_TRIM") == given
+    assert settings.read(place.settings_file)["port"] == 29500
+
+
+def test_the_robot_s_key_is_there_for_its_tier_and_for_no_other(place, tmp_path):
+    """``hf_token_crypto`` writes it only where the folder is; a page of another device reads it (C7-03). One of a tier that
+    is gone would have a student's token encrypted for nobody."""
+    folder = tmp_path / "root" / "run" / "robot-key"
+    place.prepare()
+    assert folder.is_dir() and not os.listdir(folder)
+    (folder / "hf_token_key.json").write_text("{}")
+    place.tier_gone()
+    assert not os.listdir(folder)
+    (folder / "hf_token_key.json").write_text("{}")
+    place.prepare()
+    assert not os.listdir(folder), "a station that was killed left one"
+    place.tier_gone()
+
+
+def test_the_reader_s_copies_of_a_dataset_go_with_the_tier(place, tmp_path):
+    """The images keep them in the container's own layer (their Dockerfile): each saved episode makes a new copy of the
+    whole episode table, and none is ever read again. Under ``HF_HOME`` they would stay for good."""
+    given = place.prepare().environment
+    cache = Path(given["HF_DATASETS_CACHE"])
+    assert cache == tmp_path / "root" / "run" / "hf-datasets"
+    cache.mkdir(exist_ok=True)
+    (cache / "episodes.arrow").write_bytes(b"x")
+    place.prepare()
+    assert not (cache / "episodes.arrow").exists()
+
+
+def test_the_sandbox_s_names(place):
+    """C6-02: the container's SID is a function of its name alone; the control pipe is new for every start."""
+    first, second = place.prepare().environment, place.prepare().environment
+    assert first["CODE_PACKAGE_SID"] == second["CODE_PACKAGE_SID"] == robot_env.package_sid(robot_env.SANDBOX_CONTAINER)
+    pipes = {given["CODE_CONTROL_PIPE"] for given in (first, second)}
+    assert len(pipes) == 2 and all(re.fullmatch(r"\\\\\.\\pipe\\edubotics-code-[A-Za-z0-9_-]{22,}", pipe) for pipe in pipes)
+
+
+def test_a_container_s_sid_is_windows_own():
+    """Raymond Chen, „What are these SIDs of the form S-1-15-2-xxx-xxx-xxx-xxx-xxx-xxx-xxx?“ (2022-05-02): the first 28
+    bytes of the SHA-256 of the name. The value is the calculator's of every Windows 10 and 11."""
+    assert robot_env.package_sid("Microsoft.WindowsCalculator_8wekyb3d8bbwe") == (
+        "S-1-15-2-466767348-3739614953-2700836392-1801644223-4227750657-1087833535-2488631167")
+
+
+def test_no_module_of_the_tier_sets_a_variable():
+    """F-20: a value that is set after the import that reads it is no value. The station sets them all, before the start."""
+    writes = []
+    for path in sorted((ENGINE / "edubotics_robot").glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text("utf-8"))):
+            targets = getattr(node, "targets", [getattr(node, "target", None)])
+            for target in targets if isinstance(node, (ast.Assign, ast.AugAssign, ast.Delete)) else []:
+                if isinstance(target, ast.Subscript) and "environ" in ast.unparse(target.value):
+                    writes.append((path.name, node.lineno))
+            if isinstance(node, ast.Call) and re.search(r"environ\.(update|setdefault|pop|clear)|putenv", ast.unparse(node.func)):
+                writes.append((path.name, node.lineno))
+    assert writes == []

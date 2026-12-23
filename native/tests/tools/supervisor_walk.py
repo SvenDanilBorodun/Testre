@@ -24,6 +24,7 @@ from edubotics_station import supervisor as s  # noqa: E402
 
 LOOK_LINK = "the look's arm link"
 MOST_REQUESTS = 2                      # of one kind that wait at once: „two clicks, two pages“
+MOST_STATES = 20_000                   # it has 3 152 today
 SETTLED = (s.DOWN, s.UP, s.GONE)
 
 
@@ -185,6 +186,7 @@ def walk(has_capture: bool = True) -> tuple:
             after, _ = world.after(name, event)
             steps += 1
             if after.key() not in seen:
+                assert len(seen) < MOST_STATES, "the machine's states have no end"
                 seen[after.key()] = (after, (world.key(), name))
                 waiting.append(after)
     return seen, steps

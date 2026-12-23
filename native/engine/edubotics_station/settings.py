@@ -24,6 +24,7 @@ from edubotics_runtime.logger import Logger
 
 PATIENCE_S = 5.0         # for what another program holds open; also the longest wait for another station's write
 POLL_S = 0.1
+MOST_BYTES = 1_000_000   # a hundred times what the station writes; what is longer is damaged (every account may write kit.json)
 UNREADABLE_DE = ("EduBotics kann nicht starten: Die Einstellungen dieses Windows-Kontos lassen sich gerade nicht lesen "
                  "({path}). Bitte EduBotics gleich noch einmal starten. Wenn das nicht hilft, bitte die IT ansprechen.")
 DAMAGED_DE = ("Die Einstellungen von EduBotics waren beschädigt und wurden zurückgesetzt. Die alte Datei liegt daneben "
@@ -61,7 +62,7 @@ def locked(path: Path):
 def read(path: Path) -> dict:
     """What the file holds, ``{}`` without one."""
     try:
-        raw = _patiently(path.read_bytes)
+        raw = _patiently(lambda: path.read_bytes() if path.stat().st_size <= MOST_BYTES else b"")
     except FileNotFoundError:
         return {}
     except OSError as error:

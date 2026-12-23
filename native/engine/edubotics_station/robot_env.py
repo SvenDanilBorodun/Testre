@@ -1,0 +1,131 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""What this PC gives a start of the robot's environment (spec C, C4-08a; Appendix 4 B6). The standard library only.
+
+The compose files said which variables reach a container; for the native app these tables do, for the robot tier, for the
+sidecar and the workers it starts, and for the capture process. ``COMPUTED`` is the station's to say, whatever stands in
+the PC's environment. ``FORWARDED`` are the values a rig may carry, from the station's own environment as it is.
+``RETIRED`` reach nobody, with the reason, and are named in the log when somebody set one, like every other
+``EDUBOTICS_*`` name: a misspelt one would otherwise look as if it counted.
+
+No child ever finds a Hugging Face token of this PC: the student's comes from the page, into memory (``hf-token.md``).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import os
+from pathlib import Path
+import secrets
+import shutil
+import struct
+
+from edubotics_runtime.logger import Logger
+from edubotics_station import kit_state, settings
+from edubotics_station.supervisor import Prepared, Refused
+
+ROBOT_TYPE = "v1_studio"                     # the native app's one robot
+SANDBOX_CONTAINER = "EduBotics.Station.Sandbox"      # the AppContainer of a student's program: C6-03's broker makes it
+KEY_FILE = "hf_token_key.json"               # hf_token_crypto.KEY_FILE_NAME, the robot's public key
+COMPUTED = frozenset({
+    "EDUBOTICS_ROBOT_TYPE", "EDUBOTICS_CALIB_DIR", "EDUBOTICS_DATA_ROOT", "EDUBOTICS_SCENE_CAMERA_PROFILE",
+    "EDUBOTICS_WRIST_CAMERA"})
+FORWARDED = frozenset({
+    "EDUBOTICS_ARM_TRIM", "EDUBOTICS_CARRY_KEEP_ROLL", "EDUBOTICS_COLLISION_DEBOUNCE_MS", "EDUBOTICS_COLLISION_EFFORT_J1",
+    "EDUBOTICS_COLLISION_EFFORT_J2", "EDUBOTICS_COLLISION_EFFORT_J3", "EDUBOTICS_COLLISION_EFFORT_J4",
+    "EDUBOTICS_COLLISION_EFFORT_J5", "EDUBOTICS_COLLISION_ENABLED", "EDUBOTICS_COLLISION_GPIO_TOPIC",
+    "EDUBOTICS_COLLISION_RESUME_TOL_RAD", "EDUBOTICS_COLLISION_USE_OVERLOAD_BIT", "EDUBOTICS_COLLISION_VELOCITY_GATE",
+    "EDUBOTICS_DROP_HEIGHT_M", "EDUBOTICS_GRASP_CLEARANCE_M", "EDUBOTICS_GRASP_HELD_MAX_RAD",
+    "EDUBOTICS_GRASP_HELD_MIN_TRAVEL_FRAC", "EDUBOTICS_GRASP_RETRY", "EDUBOTICS_GRASP_ROLL_DEG", "EDUBOTICS_GRASP_SETTLE_S",
+    "EDUBOTICS_GRASP_Z_FROM_PLANE", "EDUBOTICS_HOME_FLOOR_TOL_M", "EDUBOTICS_HOME_SELFCOLL_WARN_M",
+    "EDUBOTICS_INFERENCE_NEXT_ROW", "EDUBOTICS_OBSERVE_POSE", "EDUBOTICS_OUTPUT_MAX_PER_S", "EDUBOTICS_PICKUP_CLOSE_RAD",
+    "EDUBOTICS_RECLAIM_ABSENT_S", "EDUBOTICS_RECLAIM_MOVE_M", "EDUBOTICS_RELEASE_MOVE_M", "EDUBOTICS_TAG_EDGE_TOL_FRAC",
+    "EDUBOTICS_TAG_SIZE_M", "EDUBOTICS_TAG_YAW_FRAMES", "EDUBOTICS_TAG_YAW_MIN_RESULTANT", "EDUBOTICS_VCODEC",
+    "EDUBOTICS_WHILE_EMPTY_FRAMES", "EDUBOTICS_WHILE_EMPTY_SECONDS", "EDUBOTICS_WHILE_MAX_SECONDS",
+    "EDUBOTICS_WHILE_SETTLE_S", "EDUBOTICS_WHILE_STALL_PASSES"})
+_ARM = "the arm container's: the native app's arm link and its board take the arm container's place"
+_CAMERAS = "the arm container's: the capture process is told its cameras in bridge_start"
+_COMPOSE = "a setting of Docker's network, volumes or images, which the native app does not have"
+RETIRED = {
+    "EDUBOTICS_RECORD_RULE": "the native app records `grid` only",
+    "EDUBOTICS_REQUIRE_ACTIVATION": "nothing moves before a student activates the robot (owner Q-C6)",
+    "EDUBOTICS_DATASET_EDIT_SUBPROCESS": "the server package reads it no more; the composes still name it",
+    "EDUBOTICS_FOLLOWER_ONLY": "whether a leader is used is decided on the page, never by a variable",
+    **dict.fromkeys(("EDUBOTICS_FEETECH_BOOT_POS_TOL_TICKS", "EDUBOTICS_FEETECH_EDGE_MARGIN_TICKS",
+                     "EDUBOTICS_FEETECH_GOAL_EDGE_MARGIN_TICKS", "EDUBOTICS_FEETECH_JOINT_SIGNS",
+                     "EDUBOTICS_FEETECH_TORQUE_ABORT_TICKS"), _ARM),
+    **dict.fromkeys(("EDUBOTICS_CAMERA_FRAMERATE", "EDUBOTICS_CAMERA_HEIGHT", "EDUBOTICS_CAMERA_INGEST_PORT",
+                     "EDUBOTICS_CAMERA_NAMES", "EDUBOTICS_CAMERA_PIXEL_FORMAT", "EDUBOTICS_CAMERA_SOURCE",
+                     "EDUBOTICS_CAMERA_WIDTH"), _CAMERAS),
+    **dict.fromkeys(("EDUBOTICS_BIND_HOST", "EDUBOTICS_HOST_USB_BRIDGE", "EDUBOTICS_LAN_OPEN", "EDUBOTICS_ROS_NET_GATEWAY",
+                     "EDUBOTICS_ROS_NET_SUBNET"), _COMPOSE),
+}
+TOKENS = ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_TOKEN_PATH")
+_LOGGER = Logger("edubotics_station")
+
+
+def package_sid(container: str) -> str:
+    """The SID Windows gives an AppContainer of this name: the first 28 bytes of the SHA-256 of its small letters."""
+    digest = hashlib.sha256(container.lower().encode("utf-16-le")).digest()
+    return "-".join(map(str, ("S-1-15-2", *struct.unpack("<7I", digest[:28]))))
+
+
+class Place:
+    """This PC and this account, as ``supervisor.Supervisor`` needs them for a start."""
+
+    def __init__(self, user_root: Path, settings_file: Path, kit: kit_state.KitState) -> None:
+        self.root, self.settings_file, self.kit = user_root, settings_file, kit
+        self._calibration = None             # the folder the last start got
+
+    def take(self):
+        """Hold the robot of this PC; the German reason why not."""
+        return self.kit.take()
+
+    def prepare(self) -> Prepared:
+        """The folders and the environment of one start. After Windows was asked for the school's proxy, whose answer is
+        in this process's own environment."""
+        try:
+            self._calibration = self.kit.own_folder()
+        except kit_state.Untrusted as refusal:
+            raise Refused(str(refusal)) from None
+        for name in ("datasets", "hf", "run/robot-key"):
+            (self.root / name).mkdir(parents=True, exist_ok=True)
+        self.tier_gone()
+        shutil.rmtree(self.root / "run" / "hf-datasets", ignore_errors=True)
+        ignored = sorted(name for name in os.environ if name.startswith("EDUBOTICS_") and name not in FORWARDED | COMPUTED)
+        if ignored:
+            _LOGGER.warning("these variables of the PC reach nobody: " + "; ".join(
+                f"{name} ({RETIRED.get(name, 'nothing reads it')})" for name in ignored))
+        kit = self.kit.read()
+        return Prepared(self.environment(), kit.camera_roles, kit.scene_camera_profile)
+
+    def tier_gone(self) -> None:
+        """The public key of a tier that is gone: a page would encrypt the student's token for nobody."""
+        with contextlib.suppress(OSError):
+            (self.root / "run" / "robot-key" / KEY_FILE).unlink()
+
+    def environment(self) -> dict:
+        """A child's whole environment, now."""
+        given = {name: value for name, value in dict(os.environ).items()
+                 if name not in TOKENS and (not name.startswith("EDUBOTICS_") or name in FORWARDED)}
+        kit = self.kit.read()
+        trim = settings.read(self.settings_file).get("arm_trim")
+        if isinstance(trim, bool):
+            given["EDUBOTICS_ARM_TRIM"] = "1" if trim else "0"
+        return given | {
+            "EDUBOTICS_ROBOT_TYPE": ROBOT_TYPE,
+            "EDUBOTICS_CALIB_DIR": str(self._calibration or self.kit.named_folder()),
+            "EDUBOTICS_DATA_ROOT": str(self.root / "datasets"),
+            "EDUBOTICS_SCENE_CAMERA_PROFILE": kit.scene_camera_profile,
+            "EDUBOTICS_WRIST_CAMERA": "1" if kit.wrist_camera else "0",
+            "HF_HOME": str(self.root / "hf"),
+            "HF_HUB_DISABLE_TELEMETRY": "1",
+            "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",
+            # LeRobot reads a dataset's episode table through a cache that keeps a copy per version and never reuses one:
+            # it goes with the tier, as it goes with the container in the images.
+            "HF_DATASETS_CACHE": str(self.root / "run" / "hf-datasets"),
+            "CODE_PACKAGE_SID": package_sid(SANDBOX_CONTAINER),
+            "CODE_CONTROL_PIPE": rf"\\.\pipe\edubotics-code-{secrets.token_urlsafe(16)}"}

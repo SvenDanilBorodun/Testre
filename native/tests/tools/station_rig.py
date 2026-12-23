@@ -175,7 +175,7 @@ def order_of(journal: list, *wanted) -> list:
 
 
 STATION = """
-import json, sys, time
+import json, sys, threading, time
 from pathlib import Path
 engine, tools, folder, values = sys.argv[1:5]
 sys.argv[1:] = sys.argv[5:]
@@ -194,6 +194,12 @@ if refused := values.pop("REFUSED", None):           # what the school's policy 
 if data_root := values.pop("DATA_ROOT", None):       # the policy's own folder for this account's data
     decide = policy.read
     policy.read = lambda *given: decide(*given)._replace(user_root=Path(data_root))
+if values.pop("THREADS", False):                     # which ones there are at the start of each child
+    spawned = supervisor.spawn.spawn_child
+    def noted(*given, **more):
+        print("threads:", *(thread.name for thread in threading.enumerate()), file=sys.stderr, flush=True)
+        return spawned(*given, **more)
+    supervisor.spawn.spawn_child = noted
 for name, value in values.items():
     setattr(supervisor, name, value)
 supervisor.children = lambda: {"arm_link": station_children.ArmLink(folder), "capture": station_children.Capture(folder),
@@ -258,8 +264,8 @@ def killed_host(folder: Path, values: dict, **orders) -> tuple:
 
 class StationProcess:
     """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
-    is stopped, killed or left alone. ``values`` replace constants of ``supervisor``; ``HANGS`` and ``REFUSED``
-    are ``STATION``'s, like ``DATA_ROOT``; without ``reads`` the host lives and reads nothing the station says."""
+    is stopped, killed or left alone. ``values`` replace constants of ``supervisor``; ``HANGS``, ``REFUSED``
+    and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``; without ``reads`` the host lives and reads nothing the station says."""
 
     def __init__(self, folder: Path, values=None, reads: bool = True, **orders) -> None:
         import json

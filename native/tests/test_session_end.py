@@ -267,9 +267,9 @@ def test_a_station_that_cannot_end_ends_itself(tmp_path, host):
         net.listen_exclusive(port=station.port).close()
 
 
-def test_the_last_resort_is_there_before_the_first_child(monkeypatch):
-    """Windows starts a thread under the lock of its loader, which may be what hangs later: both threads run from the start,
-    and arming them starts nothing."""
+def test_the_last_resort_is_there_before_the_first_child(tmp_path, monkeypatch):
+    """Windows starts a thread under the lock of its loader, which may be what hangs later: both threads run when the first
+    child starts, and arming them starts nothing."""
     from edubotics_station import __main__ as station
 
     monkeypatch.setattr(station._LastResort, "_end", lambda self: self._armed.wait())
@@ -277,8 +277,10 @@ def test_the_last_resort_is_there_before_the_first_child(monkeypatch):
     resort = station._LastResort()
     monkeypatch.setattr(threading.Thread, "start", lambda self: pytest.fail("a thread of its own, too late"))
     resort.arm()
-    source = Path(station.__file__).read_text("utf-8")
-    assert source.index("last_resort = _LastResort()") < source.index("asyncio.run(_run(")
+    monkeypatch.undo()
+    with StationProcess(tmp_path, {"THREADS": True}) as running:
+        first = next(line for line in running.output if line.startswith("threads:"))
+    assert first.split().count("station-last-resort") == 2, first
 
 
 def test_a_laptop_that_sleeps_in_the_middle_of_a_stop_has_all_its_time(monkeypatch):

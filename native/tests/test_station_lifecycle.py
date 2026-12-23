@@ -192,6 +192,16 @@ def test_a_silent_capture_process_costs_its_question_and_is_replaced(tmp_path, m
         assert answer["cameras"] == station_children.CAMERAS
 
 
+def test_a_question_to_a_capture_process_that_dies_is_answered_at_once(tmp_path):
+    with Rig(tmp_path, capture={"silent": True}) as rig:
+        rig.stage.wait_for("capture", "starts")
+        answer = rig.supervisor.ask_capture("scan", "scan_result")
+        rig.stage.wait_for("capture", "scan")
+        assert rig.supervisor.ask_capture("probe", "probe_result").result(10) is None, "one question at a time"
+        rig.kill("capture")
+        assert answer.result(10) is None
+
+
 def test_the_school_s_proxy_is_asked_before_every_start_of_a_tier_and_not_waited_for_longer_than_agreed(tmp_path,
                                                                                                         monkeypatch):
     """P17: a laptop that went home loses the school's proxy with the next start; and a script that answers after a minute
@@ -205,7 +215,7 @@ def test_the_school_s_proxy_is_asked_before_every_start_of_a_tier_and_not_waited
         monkeypatch.setattr(school_proxy.SCHOOL_PROXY, "look_up", look_up)
         started = time.monotonic()
         rig.up()
-        assert time.monotonic() - started >= 0.3
+        assert 0.3 <= time.monotonic() - started < 10
         rig.kill("robot")
         rig.wait_for(supervisor.WAITING)
         rig.wait_for(supervisor.UP)

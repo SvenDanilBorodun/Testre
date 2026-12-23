@@ -1,0 +1,481 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""``/api/system``: what the System page asks the station (spec C, C4-08a; Appendix 4 B4).
+
+The page was written against the Pi agent, so every route answers its keys and types
+(``fixtures/system_api_contract.json``, recorded from the agent; ``tests/system_contract_intentional.py`` names each
+difference with its reason). The front has judged the request before it comes here; what is left is the zone. The window of
+this PC may do everything; a page of another device (C7-03) may do what a lesson needs and nothing that sets the PC up
+(owner R12, ``LOCAL``).
+
+No answer waits on the front's loop, and none for longer than it says: the children answer through ``Supervisor.ask``,
+whose every phase has a deadline, and files are read beside the loop, where ``settings.PATIENCE_S`` bounds each. A click
+beside another operation waits ``BUSY_WAIT_S`` for it, as on the Pi, and is then told so.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import sys
+import time
+
+from aiohttp import web
+
+from edubotics_runtime.logger import Logger
+import edubotics_sources
+from edubotics_station import kit_state, netcheck, robot_env, settings, supervisor, texts_de
+from edubotics_station.school_proxy import SCHOOL_PROXY
+
+PUBLIC, SESSION, LOCAL = "public", "session", "local"
+BUSY_WAIT_S = 3.0                # the Pi agent's _LIFECYCLE_LOCK_WAIT_S
+BUSY_POLL_S = 0.1
+START_ANSWER_S = 240.0           # a look, a preparation and a start that needs all of READY_S; then the page is told it goes on
+STOP_ANSWER_S = supervisor.STATION_STOP_BUDGET_S
+CAPTURE_ANSWER_S = supervisor.CAPTURE_ANSWER_S + 5.0
+BODY_S = 10.0
+BODY_BYTES = 256 * 1024
+NET_CACHE_S = 20.0               # the Pi agent's _NETCHECK_CACHE_S
+PING_S, TAIL_S = 15.0, 0.3       # the Protokoll's stream: how often it is looked at, and a sign of life
+RESET_WORD = "ZURÜCKSETZEN"
+KEPT_IN_RUN = ("station.lock", "host.lock")           # of the app that is running; host.lock is held open by it (C4-12)
+KEY_BYTES = 4096
+PROFILE = edubotics_sources.load(edubotics_sources.ROBOT_PROFILES).resolve(robot_env.ROBOT_TYPE)
+_LOGGER = Logger("edubotics_station")
+
+
+def _json(status: int, content: dict) -> web.Response:
+    return web.json_response(content, status=status, headers={"Cache-Control": "no-store"},
+                             dumps=lambda value: json.dumps(value, ensure_ascii=False))
+
+
+def _refused(status: int, message: str, **more) -> web.Response:
+    return _json(status, {"ok": False, "message": message, **more})
+
+
+class SystemApi:
+    """The routes, over the station's supervisor, the kit of this PC and this account's folder."""
+
+    def __init__(self, supervised: supervisor.Supervisor, kit: kit_state.KitState, policy, protokoll, version: str) -> None:
+        self._supervisor, self._kit, self._policy = supervised, kit, policy
+        self._protokoll, self._version = protokoll, version
+        self._cameras: set = set()               # the ids of the last scan: the only ones that are ever opened
+        self._resetting = False
+        self._net = None                         # the check that runs, or the last one's answer
+        self._net_at = float("-inf")
+        self._routes = {
+            ("GET", "/health"): (PUBLIC, self._health),
+            ("GET", "/status"): (SESSION, self._status),
+            ("GET", "/protokoll"): (SESSION, self._protokoll_stream),
+            ("GET", "/netzwerk-check"): (PUBLIC, self._netzwerk_check),
+            ("GET", "/robot-key"): (SESSION, self._robot_key),
+            ("GET", "/roboter-studio/status"): (SESSION, self._studio_status),
+            ("GET", "/cameras/scan"): (SESSION, self._cameras_scan),
+            ("GET", "/cameras/preview"): (SESSION, self._cameras_preview),
+            ("GET", "/update/check"): (PUBLIC, self._update_check),
+            ("POST", "/scan-arms"): (SESSION, self._scan_arms),
+            ("POST", "/environment/start"): (SESSION, self._start),
+            ("POST", "/environment/stop"): (SESSION, self._stop),
+            ("POST", "/cameras/preview/stop"): (SESSION, self._cameras_preview_stop),
+            ("POST", "/cameras/roles"): (SESSION, self._cameras_roles),
+            ("POST", "/roboter-studio/leader-disable"): (SESSION, self._leader),
+            ("POST", "/roboter-studio/leader-enable"): (SESSION, self._leader),
+            ("POST", "/scene-camera-profile"): (LOCAL, self._scene_camera_profile),
+            ("POST", "/wrist-camera"): (LOCAL, self._wrist_camera),
+            ("POST", "/robot-type"): (LOCAL, self._robot_type),
+            ("POST", "/update"): (LOCAL, self._update),
+            ("POST", "/factory-reset"): (LOCAL, self._factory_reset),
+        }
+
+    async def answer(self, request: web.BaseRequest, path: str, zone: str) -> web.StreamResponse:
+        """``path`` is the route's, without ``/api/system``; ``zone`` the accepting socket's, never the request's."""
+        rule, handler = self._routes.get((request.method, path), (None, None))
+        if request.method == "GET" and path.startswith("/update/status/"):
+            return _refused(404, texts_de.NO_SUCH_JOB_DE)
+        if handler is None:
+            return _refused(404, texts_de.NOT_FOUND_DE)
+        if rule == LOCAL and zone != LOCAL:
+            return _refused(403, texts_de.MAINTENANCE_AT_PC_DE, code="local_only")
+        try:
+            if request.method == "GET":
+                return await handler(request, zone)
+            return await handler(await _body(request))
+        except (settings.Unreadable, OSError) as error:
+            _LOGGER.error(f"a request of the System page failed on a file ({type(error).__name__})")
+            return _refused(500, texts_de.FILE_FAILED_DE)
+        except kit_state.Untrusted as refusal:
+            return _refused(409, str(refusal))
+
+    # ── what is so ─────────────────────────────────────────────────────────
+
+    async def _health(self, request, zone) -> web.Response:
+        return _json(200, {"ok": True, "agent_ready": True})
+
+    async def _status(self, request, zone: str) -> web.Response:
+        kit = await asyncio.to_thread(self._kit.read)
+        verdict, up = self._supervisor.verdict or supervisor.Verdict("not_asked"), self._supervisor.phase == supervisor.UP
+        ready, why_not = self._hardware()
+
+        def state(child: str) -> str:
+            return "running" if self._supervisor.runs(child) else "exited"
+        capture_ok, capture_code, capture_says = self._capture()
+        arm = {"follower": {"state": verdict.follower_state, "code": verdict.follower_code, "message": why_not},
+               "leader": {"state": verdict.leader_state, "code": verdict.leader_code,
+                          "message": "" if verdict.leader_code == "leader_absent" else verdict.leader_message},
+               "torqued": verdict.torqued, "partial_samples": verdict.partial_samples}
+        return _json(200, {
+            "lan_ip": await asyncio.to_thread(_lan_ip), "hostname": socket.gethostname(), "agent_ready": True,
+            "agent_version": self._version, "system_files_stale": False, "system_files_version": None, "manager_up": True,
+            "robot_tier_up": up, "gateway_bound": True,
+            "container_status": {"physical_ai_manager": "running", "open_manipulator": state(supervisor.ARM_LINK),
+                                 "physical_ai_server": state(supervisor.ROBOT_TIER), "code_runner": "not found"},
+            "arms_identified": {"leader": verdict.leader_port, "follower": verdict.follower_port,
+                                "both": verdict.leader_port is not None and verdict.follower_port is not None},
+            "robot_type": robot_env.ROBOT_TYPE,
+            "robot_profiles": [{"id": robot_env.ROBOT_TYPE, "display_de": PROFILE.display_name_de,
+                                "scan_requires_leader": False, "camera_roles": _roles_of(kit)}],
+            "hardware_ready": ready, "cameras": kit.camera_roles, "follower_only": True, "images": None,
+            "scene_camera_profile": kit.scene_camera_profile, "scene_camera_hint": None,
+            # what the Pi does not say
+            "host_kind": "windows", "zone": zone, "phone_supported": False, "wrist_camera": kit.wrist_camera, "arm": arm,
+            "environment": self._supervisor.phase, "proxy_notes": SCHOOL_PROXY.lines,
+            "lan_mode": {"enabled": self._policy.lan_mode, "url": None, "paired_clients": 0},
+            "update_mode": self._policy.update_mode,
+            "firmware": {"version": verdict.firmware_version, "protocol": verdict.firmware_protocol,
+                         "update_available": False, "embedded": False},
+            "kit": {"scope": "machine" if self._policy.for_machine else "user", "holder": self._kit.holder, "arm_check": None,
+                    "untrusted_folders": self._kit.untrusted_folders},
+            "capture": {"ok": capture_ok, "code": capture_code, "message": capture_says},
+            "sandbox": {"ok": False, "message": texts_de.SANDBOX_MISSING_DE}})
+
+    def _hardware(self) -> tuple:
+        """Whether a start can go on, and the German reason why not: a follower that is found, set up and speaks this app's
+        protocol, on the PC whose robot this account holds. Never a leader (owner R6)."""
+        if not self._kit.holds:
+            return False, self._supervisor.why_not or texts_de.ARMS_NOT_ASKED_DE
+        verdict = self._supervisor.verdict
+        if verdict is None:
+            return False, texts_de.ARMS_NOT_ASKED_DE
+        return verdict.follower_code == "ok", "" if verdict.follower_code == "ok" else verdict.follower_message
+
+    def _capture(self) -> tuple:
+        said = self._supervisor.capture_state
+        if not self._supervisor.has_capture:
+            return False, "not_built", texts_de.CAPTURE_MISSING_DE
+        if not self._supervisor.runs(supervisor.CAPTURE):
+            return False, "down", texts_de.CAPTURE_DOWN_DE
+        code = str(said.get("code", ""))
+        return said.get("ok", True) is True, code, texts_de.CAPTURE_CODES_DE.get(code, "")
+
+    async def _protokoll_stream(self, request: web.BaseRequest, zone) -> web.StreamResponse:
+        """The German lines, the ones there were first, then each as it comes, as Server-Sent Events."""
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache"})
+        await response.prepare(request)
+        last, quiet = 0, 0.0
+        with contextlib.suppress(ConnectionError):
+            while True:
+                lines = self._protokoll.since(last)
+                if lines:
+                    last, quiet = lines[-1][0], 0.0
+                    await response.write("".join(f"data: {line}\n\n" for _, line in lines).encode("utf-8"))
+                elif quiet >= PING_S:
+                    quiet = 0.0
+                    await response.write(b": ping\n\n")
+                await asyncio.sleep(TAIL_S)
+                quiet += TAIL_S
+        return response
+
+    async def _netzwerk_check(self, request, zone) -> web.Response:
+        """One check at a time, whoever asks, and its answer again for ``NET_CACHE_S``."""
+        if self._net is None or (self._net.done() and time.monotonic() - self._net_at > NET_CACHE_S):
+            async def check() -> dict:
+                try:
+                    return await asyncio.to_thread(netcheck.run)
+                finally:
+                    self._net_at = time.monotonic()
+            self._net = asyncio.create_task(check())
+        return _json(200, await asyncio.shield(self._net))
+
+    async def _robot_key(self, request, zone) -> web.Response:
+        return _json(200, {"ok": True, "key": await asyncio.to_thread(self._key_of_the_tier)})
+
+    def _key_of_the_tier(self):
+        """The public key a page of another device encrypts the student's token with, as the tier wrote it."""
+        try:
+            with open(self._policy.user_root / "run" / "robot-key" / robot_env.KEY_FILE, "rb") as file:
+                key = json.loads(file.read(KEY_BYTES))
+            wanted = {name: key[name] for name in ("enc", "kid", "pub")}
+            import base64
+
+            point = base64.urlsafe_b64decode(wanted["pub"] + "=" * (-len(wanted["pub"]) % 4))
+            return wanted if hashlib.sha256(point).hexdigest()[:16] == wanted["kid"] else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    async def _studio_status(self, request, zone) -> web.Response:
+        verdict = self._supervisor.verdict
+        return _json(200, {"follower_only": True, "ready": self._supervisor.phase == supervisor.UP, "busy": False,
+                           "has_leader": verdict is not None and verdict.leader_code == "ok"})
+
+    async def _update_check(self, request, zone) -> web.Response:
+        return _json(200, {"update_available": False, "current_version": self._version, "latest_version": ""})
+
+    # ── the robot's environment ────────────────────────────────────────────
+
+    async def _ask(self, what: str, within_s: float) -> supervisor.Answer:
+        """The supervisor's answer; a busy one is asked again for ``BUSY_WAIT_S``. ``TimeoutError`` past ``within_s``: what
+        was asked for goes on."""
+        end = time.monotonic() + BUSY_WAIT_S
+        while True:
+            busy = supervisor.Answer(supervisor.BUSY)
+            answer = busy if self._resetting else await asyncio.wait_for(
+                asyncio.wrap_future(self._supervisor.ask(what)), within_s)
+            if answer.outcome != supervisor.BUSY or time.monotonic() >= end:
+                return answer
+            await asyncio.sleep(BUSY_POLL_S)
+
+    async def _start(self, body: dict) -> web.Response:
+        if body.get("cloud_only"):
+            return _json(200, {"ok": True, "cloud_only": True, "message": texts_de.CLOUD_ONLY_DE})
+        try:
+            answer = await self._ask("start", START_ANSWER_S)
+        except TimeoutError:
+            return _refused(500, texts_de.START_SLOW_DE)
+        if answer.outcome == supervisor.STARTED:
+            return _json(200, {"ok": True, "message": texts_de.STARTED_DE})
+        if answer.outcome == supervisor.ALREADY_UP:
+            return _json(200, {"ok": True, "already_running": True, "message": texts_de.ALREADY_UP_DE})
+        return _refused(*{
+            supervisor.NOT_READY: (400, answer.message or texts_de.ARMS_NOT_ASKED_DE),
+            supervisor.NOT_PREPARED: (409, answer.message or texts_de.START_FAILED_DE),
+            supervisor.CANCELLED: (409, texts_de.CANCELLED_DE), supervisor.BUSY: (503, texts_de.BUSY_DE),
+            supervisor.CLOSING: (503, texts_de.CLOSING_DE), supervisor.STUCK: (500, texts_de.STUCK_DE),
+            supervisor.NO_READY: (500, texts_de.TIER_NOT_READY_DE),
+            supervisor.CRASHED: (500, texts_de.TIER_KEEPS_ENDING_DE)}[answer.outcome])
+
+    async def _stop(self, body: dict) -> web.Response:
+        answer = await self._ask("stop", STOP_ANSWER_S)
+        if answer.outcome == supervisor.STOPPED:
+            return _json(200, {"ok": True, "message": texts_de.STOPPED_DE})
+        return _refused(*{supervisor.STUCK: (500, texts_de.STUCK_DE), supervisor.BUSY: (503, texts_de.BUSY_DE),
+                          supervisor.CLOSING: (503, texts_de.CLOSING_DE)}[answer.outcome])
+
+    async def _scan_arms(self, body: dict) -> web.Response:
+        """„Arme verbinden“; ``force`` looks again although the last look is a moment old."""
+        answer = await self._ask("look anew" if body.get("force") else "look", START_ANSWER_S)
+        if answer.outcome != supervisor.LOOKED:
+            return _refused(*{supervisor.TIER_UP: (409, texts_de.SCAN_WHILE_RUNNING_DE),
+                              supervisor.BUSY: (503, texts_de.BUSY_DE), supervisor.CLOSING: (503, texts_de.CLOSING_DE),
+                              supervisor.STUCK: (500, texts_de.LOOK_FAILED_DE)}[answer.outcome])
+        verdict = self._supervisor.verdict
+        if verdict is None:                      # another account has the robot
+            return _refused(409, self._supervisor.why_not, leader=None, follower=None, notice="")
+        found = {"leader": verdict.leader_port, "follower": verdict.follower_port}
+        if verdict.follower_code == "no_board":
+            return _refused(404, verdict.follower_message, notice="")
+        if verdict.follower_code != "ok":
+            return _refused(409, verdict.follower_message, notice="", **found)
+        both = verdict.leader_code == "ok"
+        return _json(200, {"ok": True, "notice": "", **found,
+                           "message": texts_de.ARMS_FOUND_DE if both else texts_de.FOLLOWER_FOUND_DE})
+
+    async def _leader(self, body: dict) -> web.Response:
+        """Teleoperation is C5-02's; until then there is nothing to switch."""
+        verdict = self._supervisor.verdict
+        absent = verdict is None or verdict.leader_code != "ok"
+        message = (verdict.leader_message if verdict and absent else "") or (
+            texts_de.LEADER_MISSING_DE if absent else texts_de.TELEOP_MISSING_DE)
+        return _refused(409, message, follower_only=True)
+
+    # ── the cameras ────────────────────────────────────────────────────────
+
+    async def _cameras_scan(self, request, zone) -> web.Response:
+        answer = await self._ask_capture("scan", "scan_result")
+        if answer is None:
+            return _refused(503, self._capture()[2] or texts_de.CAPTURE_DOWN_DE)
+        cameras = [{"path": camera["path"], "name": camera["name"]} for camera in answer["cameras"]]
+        self._cameras = {camera["path"] for camera in cameras}
+        return _json(200, {"ok": True, "cameras": cameras})
+
+    async def _ask_capture(self, event: str, answered_by: str, **fields):
+        with contextlib.suppress(TimeoutError):
+            return await asyncio.wait_for(asyncio.wrap_future(
+                self._supervisor.ask_capture(event, answered_by, **fields)), CAPTURE_ANSWER_S)
+        return None
+
+    async def _cameras_preview(self, request: web.BaseRequest, zone) -> web.Response:
+        """The picture itself comes with the capture process (C4-10)."""
+        device = request.query.get("device", "")
+        if not device:
+            return _refused(400, texts_de.NO_CAMERA_NAMED_DE)
+        if device not in self._cameras:
+            return _refused(400, texts_de.UNKNOWN_CAMERA_DE)
+        return web.Response(status=503, text=texts_de.CAPTURE_MISSING_DE)
+
+    async def _cameras_preview_stop(self, body: dict) -> web.Response:
+        self._supervisor.tell_capture("preview_stop")
+        return _json(200, {"ok": True})
+
+    async def _cameras_roles(self, body: dict) -> web.Response:
+        given, kit = body.get("cameras"), await asyncio.to_thread(self._kit.read)
+        if not isinstance(given, list) or not all(isinstance(entry, dict) for entry in given):
+            return _refused(400, texts_de.CAMERA_ROLES_INVALID_DE)
+        known = self._cameras | {camera["path"] for camera in kit.camera_roles}
+        roles = []
+        for entry in given:
+            path, role = entry.get("path"), entry.get("role")
+            if not isinstance(path, str) or path not in known:
+                return _refused(400, texts_de.UNKNOWN_CAMERA_DE)
+            if role not in _roles_of(kit):
+                return _refused(400, texts_de.CAMERA_ROLE_REFUSED_DE.format(
+                    roles=" oder ".join(f"„{texts_de.CAMERA_ROLES_DE[name]}“" for name in _roles_of(kit))))
+            roles.append({"path": path, "name": str(entry.get("name") or ""), "role": role})
+        if len({camera["path"] for camera in roles}) < len(roles) or len({camera["role"] for camera in roles}) < len(roles):
+            return _refused(400, texts_de.CAMERA_ROLES_TWICE_DE)
+        refusal = await self._judge_the_tower(kit.scene_camera_profile, roles, kit.camera_roles)
+        if refusal is not None:
+            return refusal
+        await asyncio.to_thread(lambda: self._kit.change(camera_roles=roles))
+        return _json(200, {"ok": True, "cameras": [{"path": camera["path"], "role": camera["role"]} for camera in roles],
+                           "message": texts_de.CAMERAS_SET_DE.format(count=len(roles))})
+
+    async def _judge_the_tower(self, profile: str, roles: list, before: list):
+        """The tower's profile stands for one camera, so that camera is tried: when the profile is chosen, and when another
+        camera takes the scene's place. The probe's own words are the answer, and a refused one is no tower."""
+        scene, was = (next((camera["path"] for camera in cameras if camera["role"] == "scene"), None)
+                      for cameras in (roles, before))
+        if profile != kit_state.TOWER or scene is None or scene == was:
+            return None
+        if self._supervisor.phase not in (supervisor.DOWN, supervisor.LOOKING):
+            return _refused(409, texts_de.STOP_FIRST_DE)              # the bridge has the camera the probe would open
+        answer = await self._ask_capture("probe", "probe_result", device=scene)
+        if answer is None:
+            return _refused(503, self._capture()[2] or texts_de.CAPTURE_DOWN_DE)
+        if line := answer.get("log_de"):
+            _LOGGER.info(line if line.startswith("[") else f"[INFO] {line}")
+        if not answer.get("reason_de"):
+            return None
+        await asyncio.to_thread(lambda: self._kit.change(camera_roles=roles, scene_camera_profile=kit_state.LEGACY))
+        return _refused(409, answer["reason_de"], scene_camera_profile=kit_state.LEGACY)
+
+    async def _scene_camera_profile(self, body: dict) -> web.Response:
+        wanted = body.get("profile")
+        if wanted not in (kit_state.TOWER, kit_state.LEGACY):
+            return _refused(400, texts_de.CAMERA_PROFILE_INVALID_DE)
+        kit = await asyncio.to_thread(self._kit.read)
+        if wanted == kit_state.TOWER:
+            if not any(camera["role"] == "scene" for camera in kit.camera_roles):
+                return _refused(400, texts_de.SCENE_CAMERA_FIRST_DE)
+            refusal = await self._judge_the_tower(wanted, kit.camera_roles, [])
+            if refusal is not None:
+                return refusal
+        await asyncio.to_thread(lambda: self._kit.change(scene_camera_profile=wanted))
+        return _json(200, {"ok": True, "scene_camera_profile": wanted,
+                           "message": texts_de.TOWER_ON_DE if wanted == kit_state.TOWER else texts_de.TOWER_OFF_DE})
+
+    async def _wrist_camera(self, body: dict) -> web.Response:
+        enabled = body.get("enabled")
+        if not isinstance(enabled, bool):
+            return _refused(400, texts_de.WRIST_CAMERA_INVALID_DE)
+        if self._supervisor.phase not in (supervisor.DOWN, supervisor.LOOKING):
+            return _refused(409, texts_de.STOP_FIRST_DE)
+        await asyncio.to_thread(lambda: self._kit.change(wrist_camera=enabled))
+        return _json(200, {"ok": True, "wrist_camera": enabled,
+                           "message": texts_de.WRIST_CAMERA_ON_DE if enabled else texts_de.WRIST_CAMERA_OFF_DE})
+
+    # ── maintenance ────────────────────────────────────────────────────────
+
+    async def _robot_type(self, body: dict) -> web.Response:
+        if body.get("robot_type") != robot_env.ROBOT_TYPE:
+            return _refused(400, texts_de.ROBOT_TYPE_DE.format(name=PROFILE.display_name_de))
+        return _json(200, {"ok": True, "robot_type": robot_env.ROBOT_TYPE, "display_de": PROFILE.display_name_de,
+                           "scan_requires_leader": False, "hardware_ready": self._hardware()[0],
+                           "message": texts_de.ROBOT_TYPE_SET_DE.format(name=PROFILE.display_name_de)})
+
+    async def _update(self, body: dict) -> web.Response:
+        return _refused(409, texts_de.UPDATE_MISSING_DE)
+
+    async def _factory_reset(self, body: dict) -> web.Response:
+        """This account's data and the kit's settings. The environment is stopped first and cannot start meanwhile."""
+        if not (body.get("confirm") is True and body.get("confirm_again") is True):
+            return _refused(400, texts_de.RESET_TWICE_DE)
+        word = body.get("confirm_text")
+        if not isinstance(word, str) or word.strip().casefold() != RESET_WORD.casefold():
+            return _refused(400, texts_de.RESET_WORD_DE.format(word=RESET_WORD), code="confirm_text")
+        if (held := await asyncio.to_thread(self._kit.take)) is not None:
+            return _refused(409, held)
+        answer = await self._ask("stop", STOP_ANSWER_S)
+        if answer.outcome != supervisor.STOPPED or self._resetting:
+            return _refused(503, texts_de.BUSY_DE) if answer.outcome != supervisor.STUCK else _refused(500, texts_de.STUCK_DE)
+        self._resetting = True
+        try:
+            left, remains = await asyncio.to_thread(self._wipe)
+        finally:
+            self._resetting = False
+        if left:
+            _LOGGER.error(f"{len(left)} parts could not be deleted at the reset: {left[:5]}")
+            return _refused(500, texts_de.RESET_LEFT_DE)
+        _LOGGER.info("[INFO] " + texts_de.RESET_DONE_DE)
+        return _json(200, {"ok": True, "kit_arm_check_remains": remains,
+                           "message": texts_de.RESET_DONE_DE + (" " + texts_de.RESET_REMAINS_DE if remains else "")})
+
+    def _wipe(self) -> tuple:
+        """``(what is still there, whether another account's arm check is)``."""
+        root, left = Path(self._policy.user_root), []
+
+        def note(function, path, error) -> None:
+            if not isinstance(error, FileNotFoundError):
+                left.append(f"{Path(path).name} ({type(error).__name__})")
+        run = root / "run"
+        parts = [root / "datasets", root / "hf"]
+        if run.is_dir() and not run.is_symlink():
+            parts += [path for path in run.iterdir() if path.name not in KEPT_IN_RUN]
+        for path in parts:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(_long(path), onexc=note)       # a junction inside is removed, never followed (CPython 3.12)
+            else:
+                try:
+                    path.unlink()
+                except OSError as error:
+                    note(None, path, error)
+        with settings.locked(root / "settings.json"):
+            with contextlib.suppress(FileNotFoundError):
+                (root / "settings.json").unlink()
+        return left, self._kit.reset()
+
+
+def _long(path: Path) -> str:
+    """A dataset's files lie deeper than the 260 characters Windows' ordinary paths have."""
+    return f"\\\\?\\{path}" if sys.platform == "win32" else os.fspath(path)
+
+
+def _roles_of(kit: kit_state.Kit) -> list:
+    """What a camera of this kit can be: the profile row's, with the wrist's while the kit has one (F-25)."""
+    return ["scene", "gripper"] if kit.wrist_camera else ["scene"]
+
+
+def _lan_ip() -> str:
+    """This PC's address on the way out, ``""`` without a network. Nothing is sent."""
+    with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(("192.0.2.1", 9))          # an address of documentation (RFC 5737)
+        return probe.getsockname()[0]
+    return ""
+
+
+async def _body(request: web.BaseRequest) -> dict:
+    """The JSON object of a POST, ``{}`` for anything else, as the Pi reads it."""
+    if (request.content_length or 0) > BODY_BYTES:
+        return {}
+    try:
+        content = json.loads(await asyncio.wait_for(request.read(), BODY_S))
+    except (ValueError, TimeoutError, web.HTTPException, RecursionError):
+        return {}
+    return content if isinstance(content, dict) else {}

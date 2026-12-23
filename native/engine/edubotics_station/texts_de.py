@@ -80,3 +80,49 @@ NET_TLS_REFUSED_DE = ("Ein Zertifikat wird von diesem PC nicht anerkannt. IT: da
 NET_CLOCK_DE = "Die Uhr dieses PCs geht richtig"
 NET_CLOCK_OFF_DE = ("Die Uhr dieses PCs geht um etwa {minutes} Minuten falsch; Anmeldung und Zertifikate schlagen dann fehl. "
                     "Bitte in den Windows-Einstellungen „Uhrzeit automatisch festlegen“ einschalten.")
+
+# The System page's other answers.
+NOT_FOUND_DE = "Nicht gefunden."
+NO_SUCH_JOB_DE = "Auftrag nicht gefunden."
+MAINTENANCE_AT_PC_DE = "Das geht nur direkt am PC, an dem der Roboter angeschlossen ist."
+FILE_FAILED_DE = ("Eine Datei von EduBotics lässt sich gerade nicht lesen oder schreiben. Bitte gleich noch einmal versuchen und "
+                  "prüfen, ob auf diesem PC noch Speicherplatz frei ist.")
+CLOUD_ONLY_DE = "Cloud-Modus aktiv. Die Oberfläche läuft bereits."
+ARMS_NOT_ASKED_DE = "Bitte zuerst den Follower-Arm verbinden: „Arme verbinden“ klicken."
+ARMS_FOUND_DE = "Beide Arme erkannt."
+FOLLOWER_FOUND_DE = "Follower-Arm erkannt, kein Leader-Arm."
+LEADER_MISSING_DE = "An diesem Roboter ist kein Leader-Arm angeschlossen."
+TELEOP_MISSING_DE = "Diese Version von EduBotics kann den Leader-Arm noch nicht verwenden."
+SANDBOX_MISSING_DE = "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+UPDATE_MISSING_DE = "Diese Version von EduBotics kann sich noch nicht selbst aktualisieren."
+STOP_FIRST_DE = "Bitte zuerst die Umgebung stoppen."
+
+CAPTURE_MISSING_DE = "Diese Version von EduBotics kann noch keine Kameras öffnen."
+CAPTURE_DOWN_DE = "Die Kameras sind gerade nicht erreichbar. Bitte kurz warten und erneut versuchen."
+CAPTURE_CODES_DE = {
+    "media_feature_pack": ("Auf diesem PC können keine Kameras geöffnet werden: Windows fehlt das „Media Feature Pack“. Bitte "
+                           "die IT bitten, es zu installieren."),
+}
+NO_CAMERA_NAMED_DE = "Es wurde keine Kamera angegeben."
+UNKNOWN_CAMERA_DE = "Diese Kamera wurde beim letzten Suchen nicht gefunden. Bitte „Kameras suchen“ noch einmal klicken."
+CAMERA_ROLES_DE = {"scene": "Szene", "gripper": "Greifer"}
+CAMERA_ROLES_INVALID_DE = "Die Zuordnung der Kameras ist ungültig."
+CAMERA_ROLE_REFUSED_DE = "Diese Rolle gibt es an diesem Roboter nicht. Möglich ist {roles}."
+CAMERA_ROLES_TWICE_DE = "Jede Kamera und jede Rolle kann nur einmal zugeordnet werden."
+CAMERAS_SET_DE = "{count} Kamera(s) zugeordnet."
+CAMERA_PROFILE_INVALID_DE = "Dieses Kameraprofil gibt es nicht."
+SCENE_CAMERA_FIRST_DE = "Bitte zuerst eine Kamera als Szenen-Kamera zuordnen."
+TOWER_ON_DE = "Turm-Kamera ausgewählt. Gilt ab dem nächsten „Umgebung starten“."
+TOWER_OFF_DE = "Turm-Kamera abgewählt. Gilt ab dem nächsten „Umgebung starten“."
+WRIST_CAMERA_INVALID_DE = "Bitte angeben, ob es eine Handgelenk-Kamera gibt."
+WRIST_CAMERA_ON_DE = "Handgelenk-Kamera eingeschaltet. Gilt ab dem nächsten „Umgebung starten“."
+WRIST_CAMERA_OFF_DE = "Handgelenk-Kamera ausgeschaltet. Gilt ab dem nächsten „Umgebung starten“."
+
+ROBOT_TYPE_DE = "Diese App kennt nur einen Roboter: „{name}“."
+ROBOT_TYPE_SET_DE = "Robotertyp: {name}."
+RESET_TWICE_DE = "Bitte beide Häkchen setzen, um das Zurücksetzen zu bestätigen."
+RESET_WORD_DE = "Zur Bestätigung bitte das Wort „{word}“ eintippen."
+RESET_LEFT_DE = ("Nicht alles konnte gelöscht werden, weil ein anderes Programm Dateien geöffnet hat. Bitte andere Programme "
+                 "schließen und noch einmal zurücksetzen.")
+RESET_DONE_DE = "Die Daten dieses Windows-Kontos und die Einstellungen des Roboters wurden gelöscht."
+RESET_REMAINS_DE = "Ein Arm-Check eines anderen Kontos gilt weiter."

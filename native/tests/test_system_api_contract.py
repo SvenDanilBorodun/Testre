@@ -1,0 +1,610 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""``/api/system`` answers what the page reads (spec C, C4-08a acceptance 1, 2, 3, 12, 13; Appendix 4 B4).
+
+The Pi agent's answers are recorded from the agent itself (``tools/record_system_contract.py``); the station's come from
+its real front, supervisor, kit and settings, with stand-in children. Every outcome of every route has the same status,
+keys and types, but for what ``system_contract_intentional.py`` names.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import fake_ntfs  # noqa: E402
+import record_system_contract as recorder  # noqa: E402
+import station_children  # noqa: E402
+from station_rig import Hops, Rig  # noqa: E402
+import system_contract_intentional as intentional  # noqa: E402
+from edubotics_proc import kit_calib  # noqa: E402
+from edubotics_station import kit_state, netcheck, policy, robot_env, settings, supervisor, system_api, texts_de  # noqa: E402
+from test_front_local_zone import RunningFront  # noqa: E402
+
+pytestmark = pytest.mark.stack
+CONTRACT = json.loads(recorder.FIXTURE.read_text("utf-8"))
+MAX, EVA = policy.Account(fake_ntfs.A, "SCHULE\\max"), policy.Account(fake_ntfs.B, "eva")
+NO_ARM = {"follower_code": "no_board", "follower_message": "Es wurde kein EduBotics-Roboterarm gefunden.",
+          "leader_message": "Der Leader-Arm wurde nicht gefunden."}
+NO_LEADER = {**station_children.FOUND, "leader_code": "leader_absent", "leader_state": "absent", "leader_port": None,
+             "leader_message": "Der Leader-Arm wurde nicht gefunden."}
+
+
+class Station(Rig):
+    """The whole ``/api/system`` of one account on its real front, with stand-in children."""
+
+    def __init__(self, folder: Path, *, account=MAX, kit_root=None, for_machine=False, **orders) -> None:
+        self.kit = kit_state.KitState(kit_root or folder / "kit", for_machine, account)
+        self.root = folder / "root"
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.policy = policy.Policy(for_machine, False, "managed" if for_machine else "self", self.root, folder / "webview",
+                                    self.kit.root)
+        place = robot_env.Place(self.root, self.root / "settings.json", self.kit)
+        self.front = RunningFront(folder)
+        super().__init__(folder, place=place, **orders)
+
+    def __enter__(self) -> "Station":
+        super().__enter__()
+        try:
+            self.front.__enter__()
+            self.front.front.system_api = system_api.SystemApi(self.supervisor, self.kit, self.policy, self.protokoll, "3.0.1")
+            self.wait_for(supervisor.DOWN)                       # the look at the start of the app
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.front.__exit__()
+        super().__exit__(*exc)
+        self.kit.release()
+
+    def ask(self, method: str, path: str = "", body=None, within_s: float = 60.0) -> tuple:
+        if not path:                                             # the rig's own: the supervisor is asked itself
+            return super().ask(method)
+        data = b"" if body is None else json.dumps(body).encode() if not isinstance(body, bytes) else body
+        head = self.front.head("/api/system" + path, method=method, origin="ours",
+                               headers=["Connection: close", f"Content-Length: {len(data)}"])
+        with socket.create_connection(("127.0.0.1", self.front.port), timeout=within_s) as client:
+            client.sendall(head + data)
+            got = b""
+            while chunk := client.recv(65536):
+                got += chunk
+        head, _, content = got.partition(b"\r\n\r\n")
+        return int(head.split()[1]), json.loads(content) if b"application/json" in head else content
+
+
+@pytest.fixture(autouse=True)
+def disk(monkeypatch):
+    security = fake_ntfs.Security(MAX.sid)
+    monkeypatch.setattr(kit_calib, "SYSTEM", security)
+    monkeypatch.setattr(kit_state, "HELD_PATIENCE_S", 0.2)
+    monkeypatch.setattr(system_api, "BUSY_WAIT_S", 0.3)
+    return security
+
+
+def test_the_fixture_is_what_the_agent_answers():
+    """In a process of its own: the agent reads its environment and its files once."""
+    run = subprocess.run([sys.executable, str(Path(recorder.__file__)), "--check"], capture_output=True, text=True, timeout=120)
+    assert run.returncode == 0, "the agent's answers changed: record_system_contract.py --write, and look at the diff\n" + run.stderr
+
+
+def test_every_route_of_the_agent_is_in_the_fixture_or_has_no_json():
+    recorded = {(entry["method"], entry["path"]) for entry in CONTRACT}
+    routes = recorder.routes_of_the_agent()
+    assert len(routes) > 25 and routes - recorded == set(intentional.NO_JSON)
+
+
+def outcome(method: str, path: str, name: str) -> dict:
+    (found,) = [entry for entry in CONTRACT if (entry["method"], entry["path"], entry["outcome"]) == (method, path, name)]
+    return found
+
+
+def same(expected, given, where) -> list:
+    """What differs between two shapes; an empty list says nothing about its entries."""
+    if isinstance(expected, dict) and isinstance(given, dict):
+        return [difference for key in expected.keys() | given.keys()
+                for difference in ([f"{where}.{key}: only one has it"] if key not in expected or key not in given
+                                   else same(expected[key], given[key], f"{where}.{key}"))]
+    if isinstance(expected, list) and isinstance(given, list):
+        return same(expected[0], given[0], where + "[]") if expected and given else []
+    return [] if expected == given else [f"{where}: {expected}, not {given}"]
+
+
+def held_to_the_contract(answered: dict) -> None:
+    """``{(method, path, outcome): (status, answer)}`` against the fixture and the intentional differences."""
+    wrong, unused = [], {(key, name) for table in (intentional.MORE, intentional.FEWER) for key, names in table.items()
+                         for name in names} | set(intentional.OTHER_TYPES)
+    for (method, path, name), (status, answer) in answered.items():
+        expected = outcome(method, path, name)
+        elsewhere, _ = intentional.NOT_HERE.get((method, path, name), (None, ""))
+        if status != (elsewhere or expected["status"]):
+            wrong.append(f"{method} {path}, {name}: {status} {answer}")
+            continue
+        if elsewhere is not None:
+            continue
+        given, wanted = recorder.shape(answer), dict(expected["shape"])
+        for key in intentional.MORE.get((method, path), {}):
+            if key in given and key not in wanted:
+                del given[key]
+                unused.discard(((method, path), key))
+        for key in intentional.FEWER.get((method, path), {}):
+            if key in wanted and key not in given:
+                del wanted[key]
+                unused.discard(((method, path), key))
+        for difference in same(wanted, given, f"{method} {path}, {name}"):
+            key = next((key for key in intentional.OTHER_TYPES if key[:2] == (method, path) and f".{key[2]}:" in difference), None)
+            unused.discard(key) if key else wrong.append(difference)
+    assert wrong == [] and unused == set()
+
+
+def key_file(root: Path) -> dict:
+    point = b"\x04" + bytes(range(64))
+    key = {"v": 1, "enc": "ecdh-p256", "kid": hashlib.sha256(point).hexdigest()[:16],
+           "pub": base64.urlsafe_b64encode(point).decode().rstrip("=")}
+    (root / "run" / "robot-key").mkdir(parents=True, exist_ok=True)
+    (root / "run" / "robot-key" / robot_env.KEY_FILE).write_text(json.dumps(key))
+    return key
+
+
+def test_status_keys_and_types(tmp_path, monkeypatch):
+    """Acceptance 1, for every route and outcome."""
+    monkeypatch.setattr(netcheck, "run", lambda: netcheck._result([("cloud", "x", True, "")]))
+    whole = {"confirm": True, "confirm_again": True, "confirm_text": " zurücksetzen "}
+    scene = {"cameras": [{"path": "cam-a", "name": "Turm", "role": "scene"}]}
+    answered: dict = {}
+
+    def note(name: str, method: str, path: str, body=None) -> None:
+        answered[method, path.partition("?")[0], name] = station.ask(method, path, body)
+    with Station(tmp_path, arm_link={"verdict": NO_ARM}) as station:
+        note("up", "GET", "/health")
+        note("nothing connected", "GET", "/status")
+        note("no arm", "POST", "/scan-arms", {"force": True})
+        note("not ready", "POST", "/environment/start", {})
+        note("no leader", "POST", "/roboter-studio/leader-disable", {})
+        note("no leader", "POST", "/roboter-studio/leader-enable", {})
+        station.stage.order(arm_link={"verdict": {**NO_ARM, "follower_code": "board_bus_silent"}})
+        note("the leader alone", "POST", "/scan-arms", {"force": True})
+        station.stage.order(arm_link={}, robot={"ready": False})
+        note("found", "POST", "/scan-arms", {"force": True})
+        starting = threading.Thread(target=station.ask, args=("POST", "/environment/start", {}))
+        starting.start()
+        station.wait_for(supervisor.STARTING)
+        note("busy", "POST", "/environment/start", {})
+        note("stopped", "POST", "/environment/stop", {})
+        starting.join(30)
+        station.stage.order(robot={"ready": False, "exit_code": 1})
+        note("failed", "POST", "/environment/start", {})
+        station.stage.order(robot={})
+        note("found", "GET", "/cameras/scan")
+        note("no device named", "GET", "/cameras/preview")
+        note("a device nobody found", "GET", "/cameras/preview?device=http://x")
+        note("stopped", "POST", "/cameras/preview/stop", {})
+        note("no list", "POST", "/cameras/roles", {"cameras": 7})
+        note("no such role", "POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "x"}]})
+        note("a role this robot has not", "POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "gripper"}]})
+        note("set", "POST", "/cameras/roles", scene)
+        note("no such profile", "POST", "/scene-camera-profile", {"profile": "x"})
+        note("set", "POST", "/scene-camera-profile", {"profile": "legacy"})
+        note("the robot it is", "POST", "/robot-type", {"robot_type": "v1_studio"})
+        note("another robot", "POST", "/robot-type", {"robot_type": "omx_full"})
+        note("none named", "POST", "/robot-type", {})
+        note("cloud only", "POST", "/environment/start", {"cloud_only": True})
+        note("none", "GET", "/robot-key")
+        note("started", "POST", "/environment/start", {})
+        note("runs already", "POST", "/environment/start", {})
+        key = key_file(station.root)
+        note("there", "GET", "/robot-key")
+        assert answered["GET", "/robot-key", "there"][1]["key"] == {name: key[name] for name in ("enc", "kid", "pub")}
+        note("everything connected", "GET", "/status")
+        note("up", "GET", "/roboter-studio/status")
+        note("nothing new", "GET", "/update/check")
+        note("no such job", "GET", "/update/status/none")
+        note("all fine", "GET", "/netzwerk-check")
+        note("started", "POST", "/update", {})
+        note("not confirmed", "POST", "/factory-reset", {})
+        note("the word is missing", "POST", "/factory-reset", {"confirm": True, "confirm_again": True})
+        note("done", "POST", "/factory-reset", whole)
+        note("an unknown path", "GET", "/nothing")
+        note("an unknown path", "POST", "/nothing", {})
+        for method, path, name in intentional.NOT_HERE:
+            if intentional.NOT_HERE[method, path, name][0] == 404:
+                note(name, method, path, {})
+    monkeypatch.setattr(system_api.SystemApi, "_wipe", lambda self: (["videos"], False))
+    with Station(tmp_path / "second") as station:
+        note("failed", "POST", "/factory-reset", whole)
+        station.supervisor._machine.phase = supervisor.STOPPING      # somebody else's stop runs, whoever asks what
+        for path in ("/scan-arms", "/environment/start"):
+            note("busy", "POST", path, {})
+        station.supervisor._machine.phase = supervisor.DOWN
+    held_to_the_contract(answered)
+    recorded = {(entry["method"], entry["path"], entry["outcome"]) for entry in CONTRACT}
+    nowhere = {key for key, (status, _) in intentional.NOT_HERE.items() if status is None}
+    tested_beside = {("POST", "/environment/stop", "does not end"), ("POST", "/environment/stop", "busy"),
+                     ("POST", "/cameras/roles", "busy"), ("POST", "/scene-camera-profile", "busy")}
+    assert recorded - set(answered) == nowhere | tested_beside
+
+
+def test_a_stop_is_never_told_to_wait_and_says_when_it_failed(tmp_path, monkeypatch):
+    """On the Pi „Stoppen“ is refused while a start runs; here it ends the start. A child no kill ends is said as on the
+    Pi: the arm may still be under power."""
+    monkeypatch.setattr(supervisor, "ROBOT_TIER_STOP_BUDGET_S", 0.3)
+    monkeypatch.setattr(supervisor, "KILL_WAIT_S", 0.3)
+    monkeypatch.setattr(supervisor._Child, "kill", lambda child: None)
+    with Station(tmp_path, robot={"ignores_shutdown": True}) as station:
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        status, answer = station.ask("POST", "/environment/stop", {})
+        assert (status, answer) == (500, {"ok": False, "message": texts_de.STUCK_DE})
+        assert not same(outcome("POST", "/environment/stop", "does not end")["shape"], recorder.shape(answer), "stop")
+        monkeypatch.undo()
+
+
+# ── the arms and the kit ─────────────────────────────────────────────────────────────────────────────────────
+
+def test_hardware_ready_needs_no_leader(tmp_path):
+    """Acceptance 3, owner R6."""
+    with Station(tmp_path, arm_link={"verdict": NO_LEADER}) as station:
+        _, status = station.ask("GET", "/status")
+        assert status["hardware_ready"] is True
+        assert status["arms_identified"] == {"follower": "COM7", "leader": None, "both": False}
+        assert status["arm"]["leader"] == {"state": "absent", "code": "leader_absent", "message": ""}, "that is no fault"
+        assert status["arm"]["follower"] == {"state": "ok", "code": "ok", "message": ""}
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        status, answer = station.ask("POST", "/roboter-studio/leader-enable", {})
+        assert (status, answer["message"]) == (409, NO_LEADER["leader_message"]), "asked for it, the student is told"
+        assert station.ask("GET", "/roboter-studio/status")[1] == {
+            "follower_only": True, "ready": True, "busy": False, "has_leader": False}
+
+
+@pytest.mark.parametrize("code", ["provision_fault", "app_too_old", "port_busy", "board_bus_silent"])
+def test_a_follower_that_is_not_ready_says_why_in_german(tmp_path, code):
+    sentence = f"Der Arm ist nicht bereit ({code})."
+    refused = {"follower_code": code, "follower_message": sentence, "follower_port": "COM7", "follower_state": "absent"}
+    with Station(tmp_path, arm_link={"verdict": refused}) as station:
+        _, status = station.ask("GET", "/status")
+        assert status["hardware_ready"] is False and status["arm"]["follower"]["message"] == sentence
+        assert station.ask("POST", "/environment/start", {}) == (400, {"ok": False, "message": sentence})
+        assert station.ask("POST", "/scan-arms", {}) == (409, {"ok": False, "message": sentence, "notice": "", "leader": None,
+                                                               "follower": "COM7"})
+        assert not station.stage.journal("robot")
+
+
+def test_a_second_account_sees_the_kit_s_arm_check(tmp_path, disk):
+    """Acceptance 7, up to C4-11's choice among the arm checks: two user roots, one kit root, two accounts. The second one
+    reads the first one's cameras and hands ITS OWN folder to its robot tier."""
+    root = tmp_path / "ProgramData" / "EduBoticsStation" / "kit"
+    disk.account = kit_calib.ADMINISTRATORS
+    kit_calib.apply_installer_acl(root)
+    disk.account = MAX.sid
+    with Station(tmp_path / "max", kit_root=root, for_machine=True) as first:
+        first.ask("GET", "/cameras/scan")
+        assert first.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "name": "Turm", "role": "scene"}]})[0] == 200
+        assert first.ask("POST", "/environment/start", {})[0] == 200
+        (started,) = first.stage.journal("robot", "starts")
+        assert started["environment"]["EDUBOTICS_CALIB_DIR"] == str(root / "calib" / MAX.sid)
+    disk.account = EVA.sid
+    with Station(tmp_path / "eva", account=EVA, kit_root=root, for_machine=True) as second:
+        _, status = second.ask("GET", "/status")
+        assert status["cameras"] == [{"path": "cam-a", "name": "Turm", "role": "scene"}]
+        assert status["kit"]["scope"] == "machine" and status["update_mode"] == "managed"
+        assert second.ask("POST", "/environment/start", {})[0] == 200
+        (started,) = second.stage.journal("robot", "starts")
+        assert started["environment"]["EDUBOTICS_CALIB_DIR"] == str(root / "calib" / EVA.sid)
+        assert started["environment"]["EDUBOTICS_DATA_ROOT"] == str(tmp_path / "eva" / "root" / "datasets")
+
+
+def test_a_second_account_is_told_who_holds_the_kit(tmp_path, disk):
+    root = tmp_path / "ProgramData" / "EduBoticsStation" / "kit"
+    disk.account = kit_calib.ADMINISTRATORS
+    kit_calib.apply_installer_acl(root)
+    disk.account = MAX.sid
+    said = texts_de.KIT_IN_USE_DE.format(name="SCHULE\\max")
+    holder = kit_state.KitState(root, True, MAX)
+    assert holder.take() is None
+    try:
+        disk.account = EVA.sid
+        with Station(tmp_path / "eva", account=EVA, kit_root=root, for_machine=True) as station:
+            code, status = station.ask("GET", "/status")
+            assert code == 200 and status["hardware_ready"] is False and status["kit"]["holder"] == "SCHULE\\max"
+            assert status["arm"]["follower"]["message"] == said
+            assert station.ask("POST", "/environment/start", {}) == (400, {"ok": False, "message": said})
+            assert station.ask("POST", "/scan-arms", {"force": True})[1]["message"] == said
+            assert station.ask("POST", "/factory-reset", {"confirm": True, "confirm_again": True,
+                                                          "confirm_text": "ZURÜCKSETZEN"}) == (409, {"ok": False, "message": said})
+            assert not station.stage.journal("arm-link"), "nobody opens a port of a robot somebody else drives"
+            holder.release()
+            assert station.ask("POST", "/scan-arms", {})[0] == 200
+            assert station.ask("GET", "/status")[1]["hardware_ready"] is True
+    finally:
+        holder.release()
+
+
+def test_a_blocked_calibration_folder_is_a_409(tmp_path, disk):
+    with Station(tmp_path) as station:
+        disk.account = EVA.sid
+        for name in [MAX.sid, *(f"{MAX.sid}.{number}" for number in range(2, 10))]:
+            disk.make_folder(tmp_path / "kit" / "calib" / name, "")
+        disk.account = MAX.sid
+        assert station.ask("POST", "/environment/start", {}) == (
+            409, {"ok": False, "message": texts_de.KIT_CALIB_FOLDER_BLOCKED_DE})
+        assert not station.stage.journal("robot")
+
+
+def test_a_scan_while_the_environment_runs_is_refused(tmp_path):
+    """Acceptance 12: nothing but „Stoppen“ ends a running lesson; and what ``force`` means is the Pi's: look anew."""
+    with Station(tmp_path) as station:
+        looks = len(station.stage.journal("arm-link", "starts"))
+        assert station.ask("POST", "/scan-arms", {})[0] == 200
+        assert len(station.stage.journal("arm-link", "starts")) == looks, "the look a moment ago"
+        assert station.ask("POST", "/scan-arms", {"force": True})[0] == 200
+        assert len(station.stage.journal("arm-link", "starts")) == looks + 1
+        station.ask("POST", "/environment/start", {})
+        for body in ({}, {"force": True}):
+            assert station.ask("POST", "/scan-arms", body) == (409, {"ok": False, "message": texts_de.SCAN_WHILE_RUNNING_DE})
+        assert station.supervisor.phase == supervisor.UP
+
+
+def test_nothing_but_the_start_starts_a_tier(tmp_path):
+    """Acceptance 2: every other route, with bodies that look like it."""
+    with Station(tmp_path) as station:
+        routes = [route for route in station.front.front.system_api._routes if route != ("POST", "/environment/start")
+                  and route[1] not in ("/protokoll", "/netzwerk-check")]
+        assert len(routes) > 15
+        for method, path in routes:
+            station.ask(method, path, {"force": True, "cloud_only": False, "enabled": True, "profile": "legacy"})
+        for method in ("GET", "PUT", "DELETE", "HEAD"):
+            station.front.ask("/api/system/environment/start", method=method, origin="ours")
+        assert station.ask("POST", "/environment/start", {"cloud_only": True}) == (
+            200, {"ok": True, "cloud_only": True, "message": texts_de.CLOUD_ONLY_DE})
+        time.sleep(0.5)
+        assert not station.stage.journal("robot") and station.supervisor.phase in (supervisor.DOWN, supervisor.LOOKING)
+
+
+def test_the_status_is_answered_while_everything_is_slow(tmp_path, record_property):
+    """The page asks for it every few seconds, also while a start takes its minute."""
+    with Station(tmp_path, robot={"ready_after_s": 1.5}) as station:
+        starting = threading.Thread(target=station.ask, args=("POST", "/environment/start", {}))
+        starting.start()
+        station.wait_for(supervisor.STARTING)
+        begun = time.monotonic()
+        _, status = station.ask("GET", "/status")
+        record_property("answered_s", round(time.monotonic() - begun, 3))
+        assert time.monotonic() - begun < 1.0 and status["environment"] == "starting" and status["robot_tier_up"] is False
+        starting.join(30)
+        assert station.ask("GET", "/status")[1]["robot_tier_up"] is True
+
+
+# ── the cameras ──────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_only_a_camera_of_the_last_scan_is_ever_named_to_the_capture_process(tmp_path):
+    """The Pi's rule against a page that hands over a path or an address of its own."""
+    with Station(tmp_path) as station:
+        one = {"cameras": [{"path": "cam-a", "role": "scene"}]}
+        assert station.ask("POST", "/cameras/roles", one)[0] == 400
+        assert station.ask("GET", "/cameras/preview?device=cam-a")[0] == 400
+        assert station.ask("GET", "/cameras/scan")[1]["cameras"] == [
+            {"path": "cam-a", "name": "Turm-Kamera (USB 1)"}, {"path": "cam-b", "name": "Kamera (USB 2)"}]
+        assert station.ask("POST", "/cameras/roles", one)[0] == 200
+        assert station.ask("GET", "/cameras/preview?device=cam-a")[0] == 503
+        both = [{"path": "cam-a", "role": "scene"}, {"path": "cam-b", "role": "scene"}]
+        assert station.ask("POST", "/cameras/roles", {"cameras": both})[1]["message"] == texts_de.CAMERA_ROLES_TWICE_DE
+        assert station.ask("GET", "/status")[1]["cameras"] == [{"path": "cam-a", "name": "", "role": "scene"}]
+        assert station.ask("POST", "/cameras/roles", {"cameras": []})[0] == 200
+
+
+def test_the_wrist_s_camera_is_a_role_once_the_kit_has_one(tmp_path):
+    """F-25."""
+    gripper = {"cameras": [{"path": "cam-b", "role": "gripper"}]}
+    with Station(tmp_path) as station:
+        station.ask("GET", "/cameras/scan")
+        assert station.ask("GET", "/status")[1]["robot_profiles"][0]["camera_roles"] == ["scene"]
+        assert station.ask("POST", "/cameras/roles", gripper)[0] == 400
+        assert station.ask("POST", "/wrist-camera", {"enabled": "ja"})[0] == 400
+        status, answer = station.ask("POST", "/wrist-camera", {"enabled": True})
+        assert status == 200 and answer["wrist_camera"] is True
+        assert station.ask("GET", "/status")[1]["robot_profiles"][0]["camera_roles"] == ["scene", "gripper"]
+        assert station.ask("POST", "/cameras/roles", gripper)[0] == 200
+        station.ask("POST", "/environment/start", {})
+        assert station.stage.journal("robot", "starts")[-1]["environment"]["EDUBOTICS_WRIST_CAMERA"] == "1"
+        assert station.ask("POST", "/wrist-camera", {"enabled": False}) == (409, {"ok": False, "message": texts_de.STOP_FIRST_DE})
+
+
+def test_the_tower_s_profile_is_the_probe_s_to_decide(tmp_path):
+    """Appendix 2 T3: a refusal stores ``legacy`` and is answered in the probe's own words; its report is in the Protokoll."""
+    tower = {"profile": "tower_v1"}
+    reason = "Die Kamera liefert nur 12 Bilder pro Sekunde."
+    with Station(tmp_path, capture={"reason_de": reason, "log_de": "Turm-Kamera geprüft: 12 fps"}) as station:
+        assert station.ask("POST", "/scene-camera-profile", tower)[1]["message"] == texts_de.SCENE_CAMERA_FIRST_DE
+        station.ask("GET", "/cameras/scan")
+        station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "scene"}]})
+        assert station.ask("POST", "/scene-camera-profile", tower) == (
+            409, {"ok": False, "message": reason, "scene_camera_profile": "legacy"})
+        assert station.stage.journal("capture", "probe")[-1]["device"] == "cam-a"
+        assert station.kit.read().scene_camera_profile == "legacy" and "[INFO] Turm-Kamera geprüft: 12 fps" in station.log()
+        station.stage.order(capture={})
+        station.kill("capture")
+        station.stage.wait_for("capture", "starts", 2)
+        assert station.ask("POST", "/scene-camera-profile", tower)[0] == 200
+        station.ask("POST", "/environment/start", {})
+        assert station.stage.journal("robot", "starts")[-1]["environment"]["EDUBOTICS_SCENE_CAMERA_PROFILE"] == "tower_v1"
+        assert station.stage.wait_for("capture", "bridge_start")[-1]["profile"] == "tower_v1"
+        assert station.ask("POST", "/scene-camera-profile", tower)[1]["message"] == texts_de.STOP_FIRST_DE
+        assert station.ask("POST", "/scene-camera-profile", {"profile": "legacy"})[0] == 200, "for the next start"
+
+
+def test_another_scene_camera_under_the_tower_s_profile_is_tried_too(tmp_path):
+    with Station(tmp_path) as station:
+        station.ask("GET", "/cameras/scan")
+        station.kit.change(camera_roles=[{"path": "cam-a", "name": "", "role": "scene"}], scene_camera_profile="tower_v1")
+        same_one = {"cameras": [{"path": "cam-a", "role": "scene"}]}
+        assert station.ask("POST", "/cameras/roles", same_one)[0] == 200 and not station.stage.journal("capture", "probe")
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "role": "scene"}]})[0] == 200
+        assert [entry["device"] for entry in station.stage.journal("capture", "probe")] == ["cam-b"]
+
+
+@pytest.mark.parametrize("code", ["media_feature_pack", ""])
+def test_a_pc_that_cannot_open_a_camera_says_what_is_missing(tmp_path, code):
+    with Station(tmp_path, capture={"ok": False, "code": code, "silent": True}) as station:
+        station.stage.wait_for("capture", "starts")
+        end = time.monotonic() + 10
+        while (capture := station.ask("GET", "/status")[1]["capture"])["ok"]:
+            assert time.monotonic() < end
+        assert capture == {"ok": False, "code": code, "message": texts_de.CAPTURE_CODES_DE.get(code, "")}
+
+
+# ── maintenance ──────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_factory_reset_takes_what_is_this_account_s_and_nothing_else(tmp_path, disk):
+    """Acceptance 13."""
+    whole = {"confirm": True, "confirm_again": True, "confirm_text": "ZURÜCKSETZEN"}
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("x")
+    with Station(tmp_path) as station:
+        station.ask("POST", "/environment/start", {})
+        root = station.root
+        for name in ("datasets/max/omx/videos/a.mp4", "hf/hub/model.bin", "run/clips/x.mp4", "run/station.lock",
+                     "run/host.lock", "logs/robot.log"):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text("x")
+        if os.name == "posix":
+            (root / "datasets" / "link").symlink_to(outside, target_is_directory=True)
+        settings.store(root / "settings.json", {"port": 29500, "arm_trim": False})
+        calibration = station.kit.own_folder()
+        (calibration / "calibration").mkdir()
+        (calibration / "calibration" / "arm_check.json").write_text("{}")
+        station.kit.change(wrist_camera=True)
+        for body in ({}, {**whole, "confirm": 1}, {**whole, "confirm_text": "ja"}, {**whole, "confirm_text": 7}):
+            assert station.ask("POST", "/factory-reset", body)[0] == 400
+        assert (root / "datasets").exists() and station.supervisor.phase == supervisor.UP
+        status, answer = station.ask("POST", "/factory-reset", whole)
+        assert status == 200 and answer["kit_arm_check_remains"] is False and "setup_code" not in answer
+        assert station.stage.journal("robot", "finalized"), "the environment was stopped first, in its order"
+        assert sorted(os.listdir(root / "run")) == ["host.lock", "station.lock"], "the running app's own"
+        assert not {"datasets", "hf", "settings.json"} & set(os.listdir(root)) and (root / "logs" / "robot.log").exists()
+        assert not calibration.exists() and station.kit.read().wrist_camera is False and (outside / "keep").exists()
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+
+
+def test_nothing_starts_during_a_reset(tmp_path, monkeypatch):
+    wipe = system_api.SystemApi._wipe
+
+    def slowly(self):
+        time.sleep(1.0)
+        return wipe(self)
+    monkeypatch.setattr(system_api.SystemApi, "_wipe", slowly)
+    with Station(tmp_path) as station:
+        answers = []
+        resetting = threading.Thread(target=lambda: answers.append(station.ask("POST", "/factory-reset", {
+            "confirm": True, "confirm_again": True, "confirm_text": "ZURÜCKSETZEN"})))
+        resetting.start()
+        time.sleep(0.3)
+        assert station.ask("POST", "/environment/start", {}) == (503, {"ok": False, "message": texts_de.BUSY_DE})
+        resetting.join(30)
+        assert answers[0][0] == 200 and not station.stage.journal("robot")
+
+
+MAINTENANCE = [("POST", "/factory-reset"), ("POST", "/scene-camera-profile"), ("POST", "/wrist-camera"),
+               ("POST", "/robot-type"), ("POST", "/update")]
+
+
+def test_what_sets_the_pc_up_is_done_at_the_pc(tmp_path, monkeypatch):
+    """Owner R12: a page of another device is answered 403 ``local_only``, whatever it sends; what a lesson needs is not."""
+    from edubotics_station import zones
+
+    monkeypatch.setattr(zones.LocalZone, "name", "lan")
+    with Station(tmp_path) as station:
+        for method, path in MAINTENANCE:
+            assert station.ask(method, path, {"confirm": True}) == (
+                403, {"ok": False, "code": "local_only", "message": texts_de.MAINTENANCE_AT_PC_DE})
+        assert station.ask("GET", "/status")[1]["zone"] == "lan"
+        rules = {route: rule for route, (rule, _) in station.front.front.system_api._routes.items()}
+        assert sorted(route for route, rule in rules.items() if rule == system_api.LOCAL) == sorted(MAINTENANCE)
+        assert sorted(route[1] for route, rule in rules.items() if rule == system_api.PUBLIC) == [
+            "/health", "/netzwerk-check", "/update/check"]
+
+
+# ── the rest ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_the_protokoll_is_a_stream_of_german_lines(tmp_path):
+    with Station(tmp_path) as station:
+        for line in ("[FEHLER] eins", "english", "[WARNUNG] größer"):
+            station.protokoll.add(line, "robot")
+        with socket.create_connection(("127.0.0.1", station.front.port), timeout=10) as client:
+            client.sendall(station.front.head("/api/system/protokoll"))
+            got = b""
+            while "größer".encode() not in got:
+                got += client.recv(4096)
+            assert b"Content-Type: text/event-stream" in got and b"english" not in got
+            assert b"data: [FEHLER] eins\n\n" in got
+            station.protokoll.add("[STOPP] danach", "robot")
+            got = b""
+            while b"danach" not in got:
+                got += client.recv(4096)
+            assert b"eins" not in got, "a line is sent once"
+
+
+def test_one_network_check_at_a_time_and_its_answer_for_a_while(tmp_path, monkeypatch):
+    ran = []
+
+    def run():
+        ran.append(1)
+        time.sleep(0.3)
+        return netcheck._result([("cloud", "x", True, "")])
+    monkeypatch.setattr(netcheck, "run", run)
+    with Station(tmp_path) as station:
+        answers = []
+        asking = [threading.Thread(target=lambda: answers.append(station.ask("GET", "/netzwerk-check"))) for _ in range(5)]
+        for one in asking:
+            one.start()
+        for one in asking:
+            one.join(30)
+        assert len(answers) == 5 and len({json.dumps(answer) for answer in answers}) == 1 and len(ran) == 1
+        station.ask("GET", "/netzwerk-check")
+        assert len(ran) == 1
+        monkeypatch.setattr(system_api, "NET_CACHE_S", 0.0)
+        station.ask("GET", "/netzwerk-check")
+        assert len(ran) == 2
+
+
+@pytest.mark.parametrize("body", [b"{", b"[]", b"\xff", b"null", b'{"cloud_only": 0}', b"[" * 50_000, b"x" * 300_000])
+def test_a_body_that_is_no_object_is_none(tmp_path, body):
+    with Station(tmp_path, arm_link={"verdict": NO_ARM}) as station:
+        assert station.ask("POST", "/environment/start", body)[0] == 400
+
+
+def test_a_settings_file_nobody_can_read_is_said_and_costs_one_answer(tmp_path, monkeypatch):
+    with Station(tmp_path) as station:
+        def held(path):
+            raise settings.Unreadable(path)
+        read = settings.read
+        monkeypatch.setattr(settings, "read", held)
+        status, answer = station.ask("GET", "/status")
+        assert status == 500 and answer["message"] == texts_de.FILE_FAILED_DE
+        monkeypatch.setattr(settings, "read", read)
+        assert station.ask("GET", "/status")[0] == 200
+
+
+@pytest.mark.parametrize("damage", [None, b"{}", b"[]", b"\xff", b'{"enc": 1, "kid": 2, "pub": 3}', "other kid"])
+def test_a_key_file_that_is_none_is_no_key(tmp_path, damage):
+    with Station(tmp_path) as station:
+        key = key_file(station.root)
+        path = station.root / "run" / "robot-key" / robot_env.KEY_FILE
+        if damage is None:
+            path.unlink()
+        else:
+            path.write_bytes(json.dumps({**key, "kid": "0" * 16}).encode() if damage == "other kid" else damage)
+        assert station.ask("GET", "/robot-key") == (200, {"ok": True, "key": None})

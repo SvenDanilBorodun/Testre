@@ -504,11 +504,12 @@ class Supervisor:
         self._question: Optional[tuple] = None   # (the capture event that answers it, its future, its deadline)
         self._prepared: Optional[Prepared] = None
         self._bridge: dict = {}
-        self._why_not = ""                       # why the last look or preparation ended a start
         self.done: Future = Future()             # every child is gone: the station may end
         # What the System page shows; each is replaced whole, so any thread reads it as it is.
+        self.has_capture = capture is not None
         self.phase = DOWN
         self.verdict: Optional[Verdict] = None
+        self.why_not = ""                        # why the last look or preparation let no start go on
         self._verdict_at = float("-inf")
         self.capture_state: dict = {}
         self._thread = threading.Thread(target=self._run, daemon=True, name="station-supervisor")
@@ -532,6 +533,9 @@ class Supervisor:
         answer: Future = Future()
         self._events.put(lambda: self._ask_capture(event, answered_by, fields, answer))
         return answer
+
+    def tell_capture(self, event: str) -> None:
+        self._events.put(lambda: self._tell_the_capture_process(event))
 
     def leave(self, session_end: bool = False) -> None:
         """End every child; ``done`` says when."""
@@ -602,7 +606,7 @@ class Supervisor:
     # ── the machine's actions ──────────────────────────────────────────────
 
     def _answer(self, request: Future, outcome: str) -> None:
-        why = self._why_not if outcome in (NOT_READY, NOT_PREPARED) else ""
+        why = self.why_not if outcome in (NOT_READY, NOT_PREPARED) else ""
         _give(request, Answer(outcome, why))
 
     def _say(self, sentence: str) -> None:
@@ -628,7 +632,7 @@ class Supervisor:
             self._verdict_at = time.monotonic()
             why = verdict.follower_message if verdict.follower_code != "ok" else None
         self.verdict = verdict
-        self._why_not = why or ""
+        self.why_not = why or ""
         self._post(self._machine.looked, why is None)
 
     def _ask_the_arm_link(self, over: threading.Event) -> Verdict:
@@ -675,7 +679,7 @@ class Supervisor:
         def came_back() -> None:
             if number == self._machine.number:
                 if prepared is None:
-                    self._why_not = why
+                    self.why_not = why
                 self._prepared = prepared
             self._step(self._machine.prepared, number, prepared is not None)
         self._events.put(came_back)
@@ -808,7 +812,7 @@ class Supervisor:
             self._question = None
             _give(answer, event)
 
-    def _tell_the_bridge(self, event: str, **fields) -> None:
+    def _tell_the_capture_process(self, event: str, **fields) -> None:
         if (capture := self._children.get(CAPTURE)) is not None:
             capture.tell(event, **fields)
 
@@ -816,7 +820,7 @@ class Supervisor:
         if self._bridge.get("ingest_port") is None:
             _LOGGER.warning("the robot tier takes no pictures: the capture process is not told to send any")
             return
-        self._tell_the_bridge("bridge_start", **self._bridge)
+        self._tell_the_capture_process("bridge_start", **self._bridge)
 
     def _finish(self) -> None:
         self.done.set_result(None)
@@ -825,5 +829,5 @@ class Supervisor:
              STOP_TIER: _stop_tier, END_SESSION: _end_session, TIER_GONE: _tier_gone, DONE: _finish,
              KILL_TIER: lambda self: self._kill(ROBOT_TIER), KILL_ARM_LINK: lambda self: self._kill(ARM_LINK),
              START_CAPTURE: _start_capture, KILL_CAPTURE: lambda self: self._kill(CAPTURE),
-             STOP_CAPTURE: lambda self: self._tell_the_bridge("shutdown"),
-             BRIDGE_START: _bridge_start, BRIDGE_STOP: lambda self: self._tell_the_bridge("bridge_stop")}
+             STOP_CAPTURE: lambda self: self._tell_the_capture_process("shutdown"),
+             BRIDGE_START: _bridge_start, BRIDGE_STOP: lambda self: self._tell_the_capture_process("bridge_stop")}

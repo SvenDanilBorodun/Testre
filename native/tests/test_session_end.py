@@ -200,6 +200,18 @@ def test_a_host_that_is_gone_is_an_orderly_end_in_its_order(tmp_path, record_pro
         net.listen_exclusive(port=station.port).close()
 
 
+def test_the_page_is_served_until_the_last_child_is_gone(tmp_path):
+    """A recording is written to its end, and whoever looks sees that; a page that cannot be loaded looks like a crash."""
+    with StationProcess(tmp_path, robot={"finalizes_s": 1.5}) as station:
+        station.start_the_environment()
+        station.channel.send("shutdown")
+        station.stage.wait_for("robot", "told")
+        page = station.click("GET", "/status", b"")
+        assert json.loads(page.getresponse().read())["environment"] == "stopping"
+        page.close()
+        assert station.ended() == 0
+
+
 def test_a_tier_that_never_ends_costs_its_budget_and_no_more(tmp_path, record_property):
     values = {"ROBOT_TIER_STOP_BUDGET_S": 2.0}
     with StationProcess(tmp_path, values, robot={"ignores_shutdown": True}, capture={"ignores_shutdown": True}) as station:

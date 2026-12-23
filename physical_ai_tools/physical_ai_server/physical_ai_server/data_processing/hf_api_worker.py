@@ -170,6 +170,7 @@ class HfApiWorker:
         self.process = None
         self._taking = threading.Lock()           # a task is taken or the worker retires: never both at once
         self._retired = False
+        self._looking = threading.Lock()          # the end of a task is told once
         self.logger = logging.getLogger('HfApiWorker')
 
         # Task state management
@@ -289,6 +290,10 @@ class HfApiWorker:
 
     def check_task_status(self) -> dict:
         """Check the current task status and return appropriate message."""
+        with self._looking:
+            return self._check_task_status()
+
+    def _check_task_status(self) -> dict:
         result = {
             'operation': '',
             'status': 'Idle',

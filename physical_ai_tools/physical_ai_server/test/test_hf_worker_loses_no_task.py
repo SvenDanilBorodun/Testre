@@ -18,6 +18,7 @@ thread that works the real queue, so the time a shutdown takes can be held open.
 from __future__ import annotations
 
 import ast
+import contextlib
 import importlib.util
 from pathlib import Path
 import queue
@@ -256,6 +257,26 @@ def test_a_task_its_worker_died_with_is_told_before_the_next(module, node):
     assert ends == [('lena/a', 'Failed'), ('lena/b', 'Success')]
     assert [s for s in told if s['status'] in ('Success', 'Failed')] == \
         [s for s in node.statuses if s['status'] in ('Success', 'Failed')]
+
+
+def test_two_who_look_at_once_tell_an_end_once(module, node, monkeypatch):
+    """The timer, and whoever starts the dead worker's successor."""
+    module.processes[0].may_work.clear()
+    node._enqueue_dataset_upload('lena/a', '/data/a')
+    both = threading.Barrier(2)
+
+    def is_alive():                                       # neither goes on before the other looks too, or cannot
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both.wait(0.2)
+        return False
+    monkeypatch.setattr(module.processes[0], 'is_alive', is_alive)
+    told = []
+    looks = [threading.Thread(target=lambda: told.append(node.hf_api_worker.check_task_status()['status']), daemon=True)
+             for _ in range(2)]
+    [t.start() for t in looks]
+    [t.join(WAIT_S) for t in looks]
+    module.processes[0].kill()
+    assert sorted(told) == ['Failed', 'Idle']
 
 
 def test_a_task_taken_the_moment_the_last_one_ends_is_not_forgotten(module, node):

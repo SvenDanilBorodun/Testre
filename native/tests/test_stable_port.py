@@ -507,14 +507,17 @@ def test_the_last_lines_are_written_before_the_exit(tmp_path, monkeypatch, code)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setattr(sys, "stderr", sys.stderr)                                        # put back afterwards
 
+    class Gone(Exception):
+        """Not ``SystemExit``: the interpreter's own end waits for every thread and for whoever reads the last line."""
+
     def gone(code):
-        raise SystemExit(code)
+        raise Gone(code)
     monkeypatch.setattr(station.os, "_exit", gone)
     handlers = list(logging.getLogger().handlers)
     try:
-        with pytest.raises(SystemExit) as ended:
+        with pytest.raises(Gone) as ended:
             station.entry(["--control", "0", "--web", str(write_web(tmp_path))])
-        assert ended.value.code == code
+        assert ended.value.args == (code,)
     finally:
         logging.getLogger().handlers = handlers
         logging.captureWarnings(False)

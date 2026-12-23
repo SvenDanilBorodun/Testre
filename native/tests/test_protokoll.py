@@ -179,6 +179,13 @@ def test_the_stations_own_lines_are_in_both_also_when_nobody_reads_its_stderr(tm
     assert "Traceback (most recent)" in (tmp_path / "logs" / "station.log").read_text("utf-8")
 
 
+def test_every_marked_line_of_a_child_reaches_the_page(tmp_path):
+    """The spec's seven; what has none of them is for the maintainer alone."""
+    marked = [f"[{marker}] Satz." for marker in ("FEHLER", "WARNUNG", "STOPP", "OK", "DATEN", "CLOUD", "TECHNIK")]
+    file, ring = pumped(tmp_path, "\n".join([*marked, "[SPEAK] x", "[INFO] child's own", ""]).encode())
+    assert ring == marked and len(file) == len(marked) + 2
+
+
 def test_a_slow_disk_holds_neither_the_page_nor_another_child(tmp_path, monkeypatch):
     """``since`` is asked on the station's own loop, which serves the camera pictures and the robot's wire as well."""
     log, writing, go_on = protokoll.Protokoll(tmp_path / "logs"), threading.Event(), threading.Event()

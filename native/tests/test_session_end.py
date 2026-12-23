@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import fake_dll  # noqa: E402
 import station_children  # noqa: E402
 from station_rig import StationProcess, is_alive, killed_host, order_of  # noqa: E402
-from edubotics_proc import identity, net  # noqa: E402
+from edubotics_proc import identity, log_drain, net  # noqa: E402
 from edubotics_station import supervisor  # noqa: E402
 
 pytestmark = pytest.mark.stack
@@ -122,6 +122,33 @@ def test_a_host_that_reads_nothing_holds_no_station(tmp_path, overdue):
         assert station.process.wait(15) == (6 if overdue else 0)
         assert time.monotonic() - asked < 10
         assert os.name != "nt" and overdue or not [pid for pid in station.pids() if is_alive(pid)]
+    if not overdue:
+        assert "the robot's environment: leaving -> gone" in (station.root / "logs" / "station.log").read_text("utf-8"), (
+            "the log and the page's Protokoll go on although nobody takes the lines")
+
+
+def test_a_stream_nobody_reads_costs_its_writer_nothing(monkeypatch):
+    """What does not fit is gone; what was taken arrives whole and in order once somebody reads."""
+    monkeypatch.setattr(log_drain, "KEPT", 50)
+
+    class Pipe:
+        def __init__(self) -> None:
+            self.taken, self.reads = [], threading.Event()
+
+        def write(self, text: str) -> None:
+            self.reads.wait(20)
+            self.taken.append(text)
+
+        def flush(self) -> None:
+            pass
+    pipe = Pipe()
+    stream, begun = log_drain.Aside(pipe), time.monotonic()
+    for number in range(1000):
+        assert stream.write(f"{number}\n") == len(f"{number}\n")
+    assert time.monotonic() - begun < 5 and 50 <= stream.pending() <= 51
+    pipe.reads.set()
+    log_drain.drain(stream.pending)
+    assert stream.pending() == 0 and pipe.taken == [f"{number}\n" for number in range(len(pipe.taken))]
 
 
 @pytest.mark.parametrize("reason", ["session_end", "window_closed"])

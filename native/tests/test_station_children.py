@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import multiprocessing
 from pathlib import Path
+import subprocess
 import sys
 import threading
 import time
@@ -202,6 +203,33 @@ def test_a_capture_process_ends_with_the_station(capture):
         answered(control, "state")
         control.close()
         assert started.process.wait(supervisor.CAPTURE_END_S) == 0, started.said
+
+
+WRITER = """
+import sys
+sys.path[:0] = sys.argv[1:3]
+import station_children
+stage = station_children.Stage(sys.argv[3])
+for number in range(300):
+    stage.note("robot", "note", number=number, padding="x" * 200)
+"""
+
+
+def test_the_stage_loses_no_line_of_many_children_at_once(tmp_path):
+    """Windows appends in two steps, to the end and then the write: children that share one file write over each other
+    there (the first run on GitHub's machine read lines that began in the middle)."""
+    argv = spawn.python_argv("-c", WRITER, str(Path(spawn.__file__).resolve().parents[1]),
+                             str(Path(station_children.__file__).parent), str(tmp_path))
+    writers = [subprocess.Popen(argv) for _ in range(6)]
+    try:
+        assert [writer.wait(60) for writer in writers] == [0] * 6
+    finally:
+        for writer in writers:
+            writer.kill()
+    entries = station_children.Stage(tmp_path).journal("robot", "note")
+    assert len(entries) == 1800 and entries == sorted(entries, key=lambda entry: entry["at"])
+    for writer in writers:
+        assert [entry["number"] for entry in entries if entry["pid"] == writer.pid] == list(range(300)), "in its own order"
 
 
 def test_the_verdict_of_the_stand_in_is_spec_bs_words():

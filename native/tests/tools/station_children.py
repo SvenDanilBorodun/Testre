@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import threading
 import time
 
 READ_WITHIN_S = 30.0
@@ -34,6 +35,9 @@ FOUND = {"follower_code": "ok", "follower_port": "COM7", "follower_state": "ok",
          "leader_port": "COM9", "leader_state": "ok", "torqued": False, "firmware_version": "1.0.0", "firmware_protocol": 1}
 CAMERAS = [{"path": "cam-a", "name": "Turm-Kamera (USB 1)", "role": None},
            {"path": "cam-b", "name": "Kamera (USB 2)", "role": None}]
+
+
+_NOTING = threading.Lock()
 
 
 class Stage:
@@ -55,14 +59,18 @@ class Stage:
         return json.loads(path.read_text("utf-8")) if path.exists() else {}
 
     def note(self, who: str, what: str, **fields) -> None:
-        with open(self.folder / "journal", "ab") as file:           # one write: lines of several processes never mix
-            file.write(json.dumps({"at": time.monotonic(), "who": who, "pid": os.getpid(), "what": what, **fields}).encode()
-                       + b"\n")
+        """One file per process: Windows appends in two steps, and two writers of one file write over each other."""
+        entry = {"at": time.monotonic(), "who": who, "pid": os.getpid(), "what": what, **fields}
+        with _NOTING, open(self.folder / f"journal-{os.getpid()}", "ab") as file:
+            file.write(json.dumps(entry).encode() + b"\n")
 
     def journal(self, who=None, what=None) -> list:
-        path = self.folder / "journal"
-        entries = [json.loads(line) for line in path.read_text("utf-8").splitlines()] if path.exists() else []
-        return [entry for entry in entries if who in (None, entry["who"]) and what in (None, entry["what"])]
+        entries = []
+        for path in self.folder.glob("journal-*"):
+            *whole, _ = path.read_bytes().split(b"\n")              # what follows the last end is still being written
+            entries += map(json.loads, whole)
+        return [entry for entry in sorted(entries, key=lambda entry: entry["at"])
+                if who in (None, entry["who"]) and what in (None, entry["what"])]
 
     def wait_for(self, who: str, what: str, count: int = 1, within_s: float = READ_WITHIN_S) -> list:
         end = time.monotonic() + within_s

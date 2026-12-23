@@ -340,6 +340,7 @@ export const RECORD_COPY = Object.freeze({
     // round 7: the dataset could not be finalized, the rows say so
     savedIncomplete: (hhmm) => `Aufgenommen, Datensatz nicht abgeschlossen · ${hhmm}`,
     outcome: Object.freeze({
+      lost: 'Nicht gespeichert',
       redo: 'Wiederholt, verworfen',
       collision: 'Kollision, verworfen',
       drop: 'Bildverlust, verworfen',
@@ -371,6 +372,7 @@ export const RECORD_COPY = Object.freeze({
     titleStopped: 'Die Aufnahme wurde gestoppt',
     eyebrowFinalizeFailed: 'Mit Fehler beendet',
     titleFinalizeFailed: 'Datensatz nicht abgeschlossen',
+    titleEpisodeLost: (n) => `Episode ${n} fehlt`,
     stepFinalize: 'Datensatz abschließen',
     stepUpload: 'Zu Hugging Face hochladen',
     stepUploadPrivate: 'Zu Hugging Face hochladen (privat)',

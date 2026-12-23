@@ -791,9 +791,10 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 if live is None or m.parent / m.name[: -len('.session.json')] != live]
 
     def _stale_session_poll(self):
-        """Publish the interrupted-sessions notice once a browser subscribed:
-        the markers read NOW (F1: the boot judgement removed the intact ones
-        meanwhile), nothing when none is left."""
+        """Publish the interrupted-sessions notice once a browser subscribed and
+        Daten's boot judgement is through: the episodes the boot judgement had to take back, and the markers read NOW
+        (F1: it removed those of the intact ones meanwhile); nothing when there is
+        neither."""
         self._stale_notice_poll_attempts += 1
         if self._stale_notice_poll_attempts > self._STALE_NOTICE_POLL_MAX_ATTEMPTS:
             # No browser attached within the poll budget — stop polling; the
@@ -809,16 +810,18 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             subs = comm.status_publisher.get_subscription_count()
         except Exception:
             subs = 0
-        if subs <= 0:
+        daten = getattr(self, 'daten', None)
+        if subs <= 0 or not getattr(daten, 'boot_judged', True):
             return
-        names = self._interrupted_session_names()
+        said = [sentence(', '.join(names[:3]) + (' …' if len(names) > 3 else '')) for names, sentence in (
+            (list(getattr(daten, 'lost_at_boot', ())), record_texts_de.last_episode_lost_de),
+            (self._interrupted_session_names(), record_texts_de.interrupted_sessions_de)) if names]
         self._destroy_stale_notice_timer()
-        if not names:
+        if not said:
             return
         notice = TaskStatus()
         notice.phase = TaskStatus.READY
-        notice.error = record_texts_de.interrupted_sessions_de(
-            ', '.join(names[:3]) + (' …' if len(names) > 3 else ''))
+        notice.error = ' '.join(said)
         comm.publish_status(status=notice)
 
     def _destroy_stale_notice_timer(self):
@@ -1989,6 +1992,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         if end_after_error is not None:
             try:
                 finalized = end_after_error()
+                lost = getattr(data_manager, '_lost_episode', None)
+                if lost is not None:
+                    error_msg = sentence = record_texts_de.error_stop_episode_de(lost)
                 if finalized is True and data_manager.saved_episode_count() > 0:
                     sentence = f'{error_msg} {record_texts_de.ERROR_STOP_SAVED_DE}'
                 elif finalized is False:

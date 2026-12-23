@@ -309,6 +309,8 @@ class DatenService:
         self._upload_waiters = {}             # repo_id -> {'event', 'status'}
         self._seq = 0
         self.last_state = None
+        self.lost_at_boot = []                # the datasets whose last session ended inside a save: that episode is gone
+        self.boot_judged = not start_threads  # the recovery thread has looked at every dead session
         self._popen = popen or subprocess.Popen
         self._kill = kill or PC.kill_tree
         self._token_reader = token_reader
@@ -1391,10 +1393,13 @@ class DatenService:
         tmp/bak/trash directories removed. Holds an ``edit`` lease on X while it
         works (U-5). Journals FIRST: a split's new output must not lose its
         ``.tmp_edit`` to its own recovery before the journal decided the split."""
-        if not self.root.is_dir():
-            return []
-        with PC.patience(PC.ACTION_WAIT_S):
-            return self._recover_all()
+        try:
+            if not self.root.is_dir():
+                return []
+            with PC.patience(PC.ACTION_WAIT_S):
+                return self._recover_all()
+        finally:
+            self.boot_judged = True
 
     def _recover_all(self):
         found = []
@@ -1458,6 +1463,8 @@ class DatenService:
             self._log(f'interrupted session of {S.folder_id(path)} not judged: {res.get("code")}')
             return None
         outcome = 'intact' if res.get('intact') else 'broken'
+        if res.get('lost'):
+            self.lost_at_boot.append(path.name)
         self._log(f'interrupted session of {S.folder_id(path)}: {outcome}')
         return outcome
 

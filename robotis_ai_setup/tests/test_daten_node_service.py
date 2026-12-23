@@ -1367,13 +1367,14 @@ class BootRecovery(ServiceCase):
                 S.session_marker_path(target).unlink()
             proc.emit(EW.RESULT_MARKER + json.dumps({'success': True, 'code': '', 'intact': intact,
                                                      'rebuilt': False, 'kept': 5 if intact else None,
-                                                     'lost': 0 if intact else None}))
+                                                     'lost': 1 if intact else None}))
             proc.end(0)
         self.scripts['edit'] = script
         done = dict(self.svc.recover_all())
         self.assertEqual(requests, [('omx_f_bad', 'repair', False, 'edit', 'blocking'),
                                     ('omx_f_ok', 'repair', False, 'edit', 'blocking')])
         self.assertEqual((done['lena/omx_f_ok'], done['lena/omx_f_bad']), ('intact', 'broken'))
+        self.assertEqual((self.svc.lost_at_boot, self.svc.boot_judged), (['omx_f_ok'], True), 'the node names its episode')
         self.assertNotIn('lena/omx_f_held', done)
         self.assertNotIn('lena/omx_f_gone', done)
         self.assertFalse(S.session_marker_path(ok).exists())

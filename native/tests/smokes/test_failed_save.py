@@ -37,18 +37,23 @@ spec = importlib.util.spec_from_file_location('record_fsm_smoke', script)
 smoke = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(smoke)
 smoke.PERIOD_S = 0.004                      # a take is as long as its frames; nothing here needs their real time
+from pyarrow.parquet import core
 from lerobot.datasets import dataset_metadata, dataset_writer
 from physical_ai_server.data_processing import dataset_paths, dataset_sync, v3_surgery
 
-STEPS = {'data': (dataset_writer.DatasetWriter, '_save_episode_data'),
-         'video': (dataset_writer.DatasetWriter, '_save_episode_video'),
-         'info': (dataset_metadata, 'write_info'),
-         'close': (dataset_writer.DatasetWriter, 'close_writer')}
+# The two „begun“: pyarrow has made the file and cannot write its first bytes, as on a full disk. Only the error knows that
+# file then, it is still open, and Windows removes no open file.
+STEPS = {'data': (dataset_writer.DatasetWriter, '_save_episode_data', 1),
+         'the data file begun': (core._parquet, 'ParquetWriter', 1),
+         'video': (dataset_writer.DatasetWriter, '_save_episode_video', 1),
+         'info': (dataset_metadata, 'write_info', 1),
+         'close': (dataset_writer.DatasetWriter, 'close_writer', 1),
+         'the row begun': (core._parquet, 'ParquetWriter', 2)}
 
 def session(name, n):
     return smoke.Session(smoke.ROOT, name, warmup=0, episode=1, reset=0, n=n)
 
-for step, (owner, name) in STEPS.items():
+for step, (owner, name, nth) in STEPS.items():
     recording = session(step, 5)
     dm, uploads = recording.dm, []
     dm._task_info.push_to_hub, dm._upload_dataset = True, lambda *a: dm._upload_enqueued or uploads.append(a)
@@ -58,9 +63,12 @@ for step, (owner, name) in STEPS.items():
     def content():
         return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob('*')
                 if p.is_file() and not p.name.endswith('_streaming.mp4')}
-    before, real = content(), getattr(owner, name)
+    before, real, calls = content(), getattr(owner, name), []
 
     def refused(*args, **kwargs):
+        calls.append(1)
+        if len(calls) < nth:
+            return real(*args, **kwargs)
         setattr(owner, name, real)
         raise PermissionError(13, 'held by another program')
     setattr(owner, name, refused)
@@ -92,8 +100,8 @@ def test_the_recorder_takes_a_failed_save_back_and_records_on(tmp_path, layout):
                  EDUBOTICS_SMOKE_ROOT=str(tmp_path / "datasets")))
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
     said = [json.loads(line.removeprefix("SAID ")) for line in result.stdout.splitlines() if line.startswith("SAID ")]
-    lost = ("Datensatz konnte nicht abgeschlossen werden: Episode 2 wurde nicht gespeichert. Prüfe, ob noch genug Speicher "
-            "frei ist, und nimm sie neu auf. Alle Episoden davor sind gesichert; du kannst sie im Tab Daten hochladen.")
-    assert said == [{"step": step, "raised": None if step == "close" else "PermissionError", "safe": True, "count": 1,
+    lost = ("Episode 2 wurde nicht gespeichert. Prüfe, ob noch genug Speicher frei ist, und nimm sie neu auf. Alle Episoden "
+            "davor sind gesichert; du kannst sie im Tab Daten hochladen.")
+    assert said == [{"step": step, "raised": None if step in ("close", "the row begun") else "PermissionError", "safe": True, "count": 1,
                      "uploads": 0, "marker": False, "as_before": True, "left": [], "reason": lost, "goes_on": True,
-                     "episodes": 2} for step in ("data", "video", "info", "close")]
+                     "episodes": 2} for step in ("data", "the data file begun", "video", "info", "close", "the row begun")]

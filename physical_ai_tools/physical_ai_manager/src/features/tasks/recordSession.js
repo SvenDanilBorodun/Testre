@@ -40,6 +40,15 @@ export const MIN_ATTEMPT_S = 1;
  * failure, never „bereit".
  */
 export const FINALIZE_FAILED_PREFIX_DE = 'Datensatz konnte nicht abgeschlossen werden';
+/** How the robot names the episode whose save failed, in every sentence that says so (2026-12-23). */
+export const EPISODE_LOST_DE = 'Episode {n} wurde nicht gespeichert.';
+const LOST_EPISODE = new RegExp(EPISODE_LOST_DE.replace('.', '\\.').replace('{n}', '(\\d+)'));
+
+/** The number of the episode `text` calls lost, or null. */
+export function lostEpisodeIn(text) {
+  const m = LOST_EPISODE.exec(String(text || ''));
+  return m ? Number(m[1]) : null;
+}
 
 // Aufnahme 2.0 round 5 — byte-equal with the server's
 // data_processing/record_texts_de.py (robotis_ai_setup/tests/test_record_r5_lockstep.py).
@@ -61,7 +70,7 @@ export const UPLOAD_OFF_PREFIX_DE = 'Aufnahme ohne Hochladen: ';
 export const OUTCOMES = Object.freeze(['saved', 'redo', 'collision', 'drop', 'ended', 'source', 'gap', 'gap_end']);
 export const FINISH_STATES = Object.freeze([
   'idle', 'finalizing', 'uploading', 'registering', 'done', 'upload_failed', 'local_done',
-  'finalize_failed', 'stopped_error', 'nothing',
+  'finalize_failed', 'episode_lost', 'stopped_error', 'nothing',
 ]);
 
 export const EMPTY_FINISH = Object.freeze({
@@ -407,13 +416,14 @@ function endSession(s, next, E) {
   if (out.savedCount === 0) {
     finish = { ...EMPTY_FINISH, state: 'nothing', endedAt: endedWallMs };
   } else if (warn) {
-    // The terminating tick carries a warning iff the upload was blocked. With
-    // upload OFF the only cause is a failed finalize (V1-2); with it ON, the
-    // finalize sentence says which.
-    const finalizeFailed = !pushToHub || warn.startsWith(FINALIZE_FAILED_PREFIX_DE);
-    finish = {
-      ...EMPTY_FINISH, state: finalizeFailed ? 'finalize_failed' : 'upload_failed', message: warn, endedAt: endedWallMs,
-    };
+    // The terminating tick carries a warning iff the upload was blocked: by a
+    // failed finalize, by an episode whose save failed (the dataset is whole
+    // without it), or by the upload's own trouble. With upload OFF only the
+    // first two are left (V1-2).
+    let state = pushToHub ? 'upload_failed' : 'finalize_failed';
+    if (warn.startsWith(FINALIZE_FAILED_PREFIX_DE)) state = 'finalize_failed';
+    else if (lostEpisodeIn(warn) !== null) state = 'episode_lost';
+    finish = { ...EMPTY_FINISH, state, message: warn, endedAt: endedWallMs };
   } else if (!pushToHub) {
     finish = { ...EMPTY_FINISH, state: 'local_done', endedAt: endedWallMs };
   } else {

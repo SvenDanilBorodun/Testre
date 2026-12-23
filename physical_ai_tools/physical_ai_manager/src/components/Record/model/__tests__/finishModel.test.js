@@ -314,6 +314,56 @@ describe('sessionView', () => {
   });
 });
 
+// The robot's own sentences (record_texts_de.py), as the robot sends them.
+const LOST = (n) => `Episode ${n} wurde nicht gespeichert.`;
+const AGAIN = ' Prüfe, ob noch genug Speicher frei ist, und nimm sie neu auf.';
+const EARLIER = ' Alle Episoden davor sind gesichert; du kannst sie im Tab Daten hochladen.';
+
+describe('an episode whose save failed (2026-12-23): the dataset is whole without it', () => {
+  const taken = (n) => Array.from({ length: n }, (_, i) => (
+    { n: i + 1, outcome: 'saved', durationS: 20, wallMs: NOW - 60000 + i, early: false }));
+  const lost = (n, patch = {}) => session({ state: 'episode_lost', message: LOST(n) + AGAIN + (n > 1 ? EARLIER : '') }, {
+    savedCount: n, episodes: taken(n), ...patch });
+
+  it('the card closes the dataset, names the episode and claims no failed upload', () => {
+    const c = finishSteps(lost(3));
+    expect(c.title).toBe('Episode 3 fehlt');
+    expect(c.eyebrow).toBe('Mit Fehler beendet');
+    expect(states(c)).toEqual(['finalize:done', 'upload:skipped', 'register:skipped']);
+    expect(c.note).toBe(LOST(3) + AGAIN + EARLIER);
+    expect(c.savedAs).toEqual({ label: F.savedLocal, repoId: REPO });
+    expect(actionIds(c)).toEqual(['newRecording']);
+  });
+
+  it('the very first one: nothing is saved, and nothing says so', () => {
+    const c = finishSteps(lost(1));
+    expect(c.title).toBe('Episode 1 fehlt');
+    expect(c.savedAs).toBeNull();
+    expect(sessionView(lost(1)).chip).toEqual({ text: '0 gespeichert', ok: false });
+  });
+
+  it('its row says so, the others stay saved, and it counts nowhere', () => {
+    const v = sessionView(lost(3), { nowWallMs: NOW });
+    expect(v.rows.map((r) => [r.num, r.title, r.sub.split(' · ')[0]])).toEqual([
+      ['–', 'Nicht gespeichert', 'Episode 3'], ['2', 'Episode 2', 'Gespeichert'], ['1', 'Episode 1', 'Gespeichert']]);
+    expect(v.chip.text).toBe('2 gespeichert');
+    expect(v.sum).toEqual({ left: '2 von 3 Episoden', right: 'Gesamt 0:40 min' });
+  });
+
+  it('the same row when the save itself raised, or when its files could not be removed', () => {
+    const raised = lost(3, { errorText: `Aufnahme gestoppt: ${LOST(3)}${AGAIN} ${ERROR_STOP_SAVED_DE}` });
+    raised.finish = { ...EMPTY_FINISH, state: 'stopped_error', endedAt: NOW };
+    expect(sessionView(raised).rows[0].title).toBe('Nicht gespeichert');
+    expect(finishSteps(raised).note).toBe(`Aufnahme gestoppt: ${LOST(3)}${AGAIN}`);
+    const held = lost(3);
+    held.finish = { ...held.finish, state: 'finalize_failed',
+      message: `Datensatz konnte nicht abgeschlossen werden: ${LOST(3)} Öffne den Tab Daten und wähle dort „Reparieren“.` };
+    expect(sessionView(held).rows.map((r) => r.sub.split(' · ')[0])).toEqual([
+      'Episode 3', 'Aufgenommen, Datensatz nicht abgeschlossen', 'Aufgenommen, Datensatz nicht abgeschlossen']);
+    expect(finishSteps(held).title).toBe('Datensatz nicht abgeschlossen');
+  });
+});
+
 describe('sessionView, round 7: an incomplete dataset', () => {
   const rows = (finish, patch = {}) => sessionView(session(finish, {
     episodes: [

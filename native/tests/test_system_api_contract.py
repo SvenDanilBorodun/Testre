@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import fake_ntfs  # noqa: E402
 import record_system_contract as recorder  # noqa: E402
 import station_children  # noqa: E402
-from station_rig import Hops, Rig  # noqa: E402
+from station_rig import Rig  # noqa: E402
 import system_contract_intentional as intentional  # noqa: E402
 from edubotics_proc import kit_calib  # noqa: E402
 from edubotics_station import kit_state, netcheck, policy, robot_env, settings, supervisor, system_api, texts_de  # noqa: E402
@@ -116,6 +116,12 @@ def test_every_route_of_the_agent_is_in_the_fixture_or_has_no_json():
     recorded = {(entry["method"], entry["path"]) for entry in CONTRACT}
     routes = recorder.routes_of_the_agent()
     assert len(routes) > 25 and routes - recorded == set(intentional.NO_JSON)
+
+
+def test_a_route_only_the_station_has_is_named(tmp_path):
+    with Station(tmp_path) as station:
+        own = set(station.front.front.system_api._routes) - recorder.routes_of_the_agent()
+        assert own == set(intentional.OWN_ROUTES)
 
 
 def outcome(method: str, path: str, name: str) -> dict:

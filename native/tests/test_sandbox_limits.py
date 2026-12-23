@@ -17,6 +17,7 @@ REPO = Path(__file__).resolve().parents[2]
 for _root in ("native/sandbox", "native/engine"):
     sys.path.insert(0, str(REPO / _root))
 from edubotics_sandbox import broker, run, texts_de, win_limits  # noqa: E402
+import edubotics_sources  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
 COMPOSE = REPO / "robotis_ai_setup" / "docker" / "docker-compose.yml"
@@ -43,7 +44,7 @@ def test_the_numbers_are_the_containers():
 
 def test_the_floor_of_free_bytes_is_the_recorders():
     """Below it the recorder ends an episode; a program must not have taken the last of that."""
-    path = REPO / "physical_ai_tools/physical_ai_server/physical_ai_server/signal_status.py"
+    path = Path(edubotics_sources.abspath(edubotics_sources.SERVER_PACKAGE_PARENT), "physical_ai_server", "signal_status.py")
     assert f"DISK_CRITICAL_FLOOR_BYTES = {win_limits.FREE_FLOOR_BYTES:_}\n" in path.read_text(encoding="utf-8")
 
 

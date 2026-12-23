@@ -110,7 +110,8 @@ def test_a_pc_that_gives_no_container_is_said_and_the_broker_stood_behind_the_en
         did.append("asks for the container")
         raise OSError(5, "CreateAppContainerProfile failed")
     said: list = []
-    control = types.SimpleNamespace(send=lambda event, **fields: said.append((event, fields)), lines=lambda: [b'{"event": "shutdown"}'])
+    said_all = threading.Event()
+    control = types.SimpleNamespace(send=lambda event, **fields: (said.append((event, fields)), said_all.set()))
     monkeypatch.setenv(product.code_transport.CONTROL_PIPE_ENV, "\\\\.\\pipe\\x")
     monkeypatch.setattr(product, "sys", types.SimpleNamespace(platform="win32", stderr=sys.stderr))
     monkeypatch.setitem(sys.modules, "msvcrt", types.SimpleNamespace(
@@ -120,9 +121,12 @@ def test_a_pc_that_gives_no_container_is_said_and_the_broker_stood_behind_the_en
     monkeypatch.setattr(win_spawn, "step_back", lambda: did.append("steps back"))
     monkeypatch.setattr(win_spawn, "open_container", refuse)
     monkeypatch.setattr(product.Broker, "bind", lambda self: did.append("takes its pipe"))
-    monkeypatch.setattr(product.Broker, "serve_forever", lambda self: self._stopping.wait(30.0))
+    refused: dict = {}
+    monkeypatch.setattr(product.Broker, "serve_forever", lambda self: (self._stopping.wait(30.0), refused.update(self.off)))
+    control.lines = lambda: [said_all.wait(30.0), b'{"event": "shutdown"}'][1:]
     assert product.main(["--control", "0", "--runtime", "x"]) == 0
     [(event, fields)] = said
+    assert refused == {"python": texts_de.NOT_SAFE_DE, "java": texts_de.NOT_SAFE_DE}
     assert (event, fields["reason"]) == ("unavailable", "container") and "CreateAppContainerProfile" in fields["detail"]
     assert fields["message"] == texts_de.NOT_SAFE_DE
     assert did == ["shows no dialog", "steps back", "asks for the container", "takes its pipe"], "it stays and says so to each"

@@ -223,6 +223,14 @@ def test_a_program_that_got_through_and_does_not_say_so_is_noticed_at_the_port(r
 
 
 @pytest.mark.depsfree
+@pytest.mark.parametrize("kind, both", [("wall", True), ("held", True), ("broken", False), ("slow", False)])
+def test_the_wall_and_the_folder_are_one_a_language_is_its_own(rig, monkeypatch, kind, both):
+    found = {"python": F(kind, "no"), "java": None}
+    monkeypatch.setattr(self_test, "_judge", lambda broker, language: found[language])
+    assert _kinds(self_test.judge(rig.broker, ("python", "java"))) == {"python": kind, **({"java": kind} if both else {})}
+
+
+@pytest.mark.depsfree
 def test_nothing_is_tried_any_more_once_the_station_ended(rig, monkeypatch):
     monkeypatch.setattr(self_test, "_judge", lambda broker, language: pytest.fail("a program was started"))
     rig.broker._stopping.set()
@@ -378,11 +386,13 @@ def test_a_folder_somebody_holds_is_asked_for_again(main, rig, monkeypatch):
     """„In einer Minute noch einmal versuchen": then it has to work without a new start of the environment."""
     monkeypatch.setattr(product, "HELD_AGAIN_S", 0.2)
     verdicts = [{"python": F("held", texts_de.NOT_CLEAN_DE)}, {"python": F("held", texts_de.NOT_CLEAN_DE)}, {}]
-    monkeypatch.setattr(self_test, "judge", lambda broker, languages: verdicts.pop(0))
+    waits: list = []
+    monkeypatch.setattr(self_test, "judge", lambda broker, languages: waits.append(broker.judging) or verdicts.pop(0))
     main.start()
     told = [main.station.receive(60.0) for _ in range(2)]
     assert [(event["event"], event["message"]) for event in told] == [("unavailable", texts_de.NOT_CLEAN_DE), ("ready", "")]
     assert verdicts == [], "asked again until it went, and told when there was something new"
+    assert waits == [True] * 3, "a program that comes meanwhile would take the trial's place"
     assert sandbox_rig.Program(main.other(rig), {"main.py": "print('geht')\n"}).wait().said == ["geht"]
     main.station.send("shutdown")
     assert main.ends() == 0

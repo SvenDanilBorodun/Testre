@@ -44,9 +44,7 @@ except OSError:
     pass
 print('Größe')
 """
-_JAVA = """import edubotics.Robot;
-
-public class Main {
+_JAVA = """import edubotics.Robot; public class Main {
     public static void main(String[] args) {
         Robot.log("bereit");
         try (java.net.Socket socket = new java.net.Socket()) {

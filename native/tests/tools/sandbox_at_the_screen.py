@@ -95,8 +95,7 @@ pump(FULL_S)
 u.DestroyWindow(mine)
 print('Ende')
 """
-JAVA = r"""
-public class Main {
+JAVA = r"""public class Main {
     public static void main(String[] args) {
         try {
             new javax.swing.JFrame("Dies ist ein Schülerprogramm").setVisible(true);
@@ -112,9 +111,7 @@ JAVA_WINDOW = r"""
 import java.awt.*;
 import java.awt.event.*;
 import java.util.*;
-import javax.swing.*;
-
-public class Main {
+import javax.swing.*; public class Main {
     static int keys = 0;
     public static void main(String[] args) throws Exception {
         System.setProperty("java.awt.headless", "false");

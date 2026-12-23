@@ -199,7 +199,7 @@ def test_the_sentence_names_what_is_really_wrong(failures, sentence):
 
 # ── ``main``, from the station's start to its end, everywhere ──────────────
 
-class Main:
+class StartedBroker:
     """``broker.main`` on the stand-in: the station's end of the channel, and how it ended."""
 
     def __init__(self, rig, monkeypatch) -> None:
@@ -216,7 +216,7 @@ class Main:
         self._argv, self.code = ["--control", str(number), "--runtime", str(rig.runtime)], []
         self.thread = threading.Thread(target=lambda: self.code.append(product.main(self._argv)), daemon=True)
 
-    def start(self) -> "Main":
+    def start(self) -> "StartedBroker":
         self.thread.start()
         return self
 
@@ -231,7 +231,7 @@ def main(rig, monkeypatch):
     if WINDOWS:
         pytest.skip("test_sandbox_station.py starts the real process")
     monkeypatch.setattr(self_test, "LANGUAGES", ("python",))
-    made = Main(rig, monkeypatch)
+    made = StartedBroker(rig, monkeypatch)
     yield made
     made.station.close()
 

@@ -140,8 +140,7 @@ BUSY = ("import os, subprocess, sys\n"
         "children = [subprocess.Popen([sys.executable, '-I', '-c', code], stdout=subprocess.PIPE, text=True)\n"
         "            for _ in range(os.cpu_count())]\n"
         "print(sum(float(child.communicate()[0]) for child in children))\n")
-BUSY_JAVA = """import java.util.stream.IntStream;
-public class Main {
+BUSY_JAVA = """import java.util.stream.IntStream; public class Main {
   public static void main(String[] args) throws Exception {
     System.out.println("da");
     long end = System.nanoTime() + SECONDS * 1_000_000_000L;
@@ -363,8 +362,7 @@ def test_measure_what_nobody_knows_yet(rig, tmp_path, record_property):
     record_property("threads_that_wait", str([thread.name for thread in threading.enumerate()]))
 
 
-JAVA_SURVEY = """import java.util.concurrent.Callable;
-public class Main {
+JAVA_SURVEY = """import java.util.concurrent.Callable; public class Main {
   static void ask(String what, Callable<Object> how) {
     try { System.out.println(what + " = " + how.call()); } catch (Throwable e) { System.out.println(what + " ! " + e); }
   }

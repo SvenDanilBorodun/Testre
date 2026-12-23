@@ -27,7 +27,7 @@ from sandbox_rig import WINDOWS, product  # noqa: E402
 from edubotics_sandbox import run, run_folder, texts_de, win_limits, win_spawn  # noqa: E402
 
 
-PROCESSES = texts_de.PROCESSES_DE.format(count=win_limits.MAX_PROCESSES)
+TOO_MANY = texts_de.PROCESSES_DE.format(count=win_limits.MAX_PROCESSES)
 
 
 def needs_java(test):
@@ -185,8 +185,7 @@ def test_a_java_program_can(rig, record_property):
 JAVA_AS_TODAY = """import java.awt.Color;
 import java.awt.Point;
 import java.util.Locale;
-import java.util.logging.Logger;
-public class Main {
+import java.util.logging.Logger; public class Main {
     public static void main(String[] args) throws Exception {
         Logger.getLogger("lehrer").info("notiert");
         System.out.println(new Point(1, 2) + " " + Color.RED);
@@ -209,7 +208,7 @@ public class Main {
         }
     }
 }
-""".replace("\npublic class", "\n public class")
+"""
 SAYS_TODAY = ["java.awt.Point[x=1,y=2] java.awt.Color[r=255,g=0,b=0]", "SunGraphics2D", "0", "#document", "HTTP_2", "GET",
               "HttpServer", "true", "en_US 1.50", "1.234,50 März", "Big5", "true", "kein Fenster"]
 
@@ -662,8 +661,8 @@ FULL = win_spawn.Standing(fullest=0.98, turned_away=0, written=0)
 @pytest.mark.depsfree
 @played
 @pytest.mark.parametrize("message, standing, kind, said", [
-    (win_spawn.ACTIVE_PROCESS_LIMIT, fake_sandbox.NOTHING_YET, "killed", [PROCESSES]),
-    (None, fake_sandbox.NOTHING_YET._replace(turned_away=1), "killed", [PROCESSES]),
+    (win_spawn.ACTIVE_PROCESS_LIMIT, fake_sandbox.NOTHING_YET, "killed", [TOO_MANY]),
+    (None, fake_sandbox.NOTHING_YET._replace(turned_away=1), "killed", [TOO_MANY]),
     (win_spawn.JOB_MEMORY_LIMIT, fake_sandbox.NOTHING_YET._replace(fullest=0.6), "memory", []),
     (None, FULL, "memory", []),
 ], ids=["a process, told", "a process, never told", "memory, told once", "memory, never told"])

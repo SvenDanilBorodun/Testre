@@ -219,7 +219,7 @@ class _RecordingFinalizeTest(unittest.TestCase):
         dm._lerobot_dataset = fake
         dm._last_warning_message = ''
         self.assertFalse(dm._finalize_dataset())  # must not raise
-        self.assertEqual(fake.finalize_calls, 1)
+        self.assertEqual(fake.finalize_calls, 3, 'believed the first time; then only to have it let go of its files')
         # German, student-facing warning surfaced (Rule §1).
         self.assertIn('nicht abgeschlossen', dm._last_warning_message)
 

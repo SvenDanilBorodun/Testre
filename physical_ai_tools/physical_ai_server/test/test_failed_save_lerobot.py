@@ -12,6 +12,7 @@ there). What the recorder does with it: ``robotis_ai_setup/tests/test_data_manag
 LeRobot itself: ``native/tests/smokes/test_failed_save.py``.
 """
 
+import base64
 import contextlib
 import errno
 import gc
@@ -117,6 +118,12 @@ def _open(root):
     return LeRobotDatasetWrapper.create(repo_id=REPO, fps=layout.FPS, features=features, use_videos=True, root=str(root))
 
 
+def _mark(root):
+    """The crash marker of a session that runs, with the note of what the dataset holds now."""
+    dataset_sync.session_marker_path(root).write_text(
+        f'{{"episodes_saved": 0, "holds": {SaveJournal(root).note()}}}', encoding='utf-8')
+
+
 def _record(dataset, seed=0, task='Lege den gelben Würfel in die blaue Schale.'):
     state, action = layout.default_motion(seed, FRAMES, 6)
     for f in range(FRAMES):
@@ -178,8 +185,7 @@ def test_a_session_that_died_inside_a_save_is_put_back_to_its_note(tmp_path, fai
         earlier.finalize()
     dataset = _open(root)
     before = _content(root)
-    marker = dataset_sync.session_marker_path(root)
-    marker.write_text(json.dumps({'holds': SaveJournal(dataset.root).note()}), encoding='utf-8')
+    _mark(root)
     _record(dataset, seed=7, task='Eine Aufgabe, die der Datensatz noch nicht hat.')
     fails(step, True, root)
     with pytest.raises(OSError):
@@ -189,10 +195,130 @@ def test_a_session_that_died_inside_a_save_is_put_back_to_its_note(tmp_path, fai
     shutil.copytree(root.parent, dead.parent)
     said = data_editor_v3.repair_dataset_v3(str(dead), rebuild=rebuild)
     assert _content(dead) == before
-    assert (said['intact'], said['rebuilt'], said['kept']) == (True, False, episodes)
+    assert said == {'intact': True, 'rebuilt': False, 'kept': episodes, 'lost': 1, 'left_out': [episodes + 1]}
     assert not dataset_sync.session_marker_path(dead).exists()
     if episodes:
         v3_surgery.integrity(dead)
+
+
+@pytest.fixture()
+def dead_after_a_save(tmp_path):
+    """The session died when its second take was closed and on the disk, and the marker had the note of the first."""
+    root = Path(tmp_path, 'datasets', REPO)
+    for seed in range(2):
+        dataset = _open(root)
+        if seed:
+            _mark(root)
+        _record(dataset, seed=seed, task=f'Aufgabe {seed}')
+        dataset.save_episode()
+        dataset.finalize()
+    return root
+
+
+def test_a_finished_take_the_note_does_not_know_is_kept(dead_after_a_save):
+    before = _content(dead_after_a_save)
+    said = data_editor_v3.repair_dataset_v3(str(dead_after_a_save), rebuild=False)
+    assert said == {'intact': True, 'rebuilt': False, 'kept': 2, 'lost': 0, 'left_out': []}
+    assert _content(dead_after_a_save) == before
+    v3_surgery.integrity(dead_after_a_save)
+
+
+@pytest.mark.parametrize('harm', [
+    lambda meta, old: (meta / 'info.json').write_text('', encoding='utf-8'),
+    lambda meta, old: (meta / 'stats.json').write_text('', encoding='utf-8'),
+    lambda meta, old: (meta / 'stats.json').write_bytes(old['meta/stats.json']),
+    lambda meta, old: (meta / 'info.json').write_bytes(old['meta/info.json']),
+    lambda meta, old: (meta / 'tasks.parquet').write_bytes(b'PAR1'),
+    lambda meta, old: (meta / 'tasks.parquet').write_bytes(old['meta/tasks.parquet'])],
+    ids=['info.json empty', 'stats.json empty', 'the old stats.json', 'the old info.json', 'tasks.parquet torn', 'the old tasks.parquet'])
+def test_a_whole_take_is_never_taken_away_for_a_small_file(dead_after_a_save, harm):
+    """What proves a take are its rows, its videos and its row in the table. A note older than it, and a small file the next
+    save had just begun to rewrite, or that a power cut tore: the boot touches nothing, „Reparieren“ makes the file again."""
+    root = dead_after_a_save
+    small = json.loads(dataset_sync.session_marker_path(root).read_text(encoding='utf-8'))['holds']['small']
+    harm(root / 'meta', {f'meta/{name}': base64.b64decode(content) for name, content in small.items()})
+    before, takes = _content(root), [v3_surgery.episode_identity(v3_surgery.salvage(root, 'omx_f_a'), e) for e in range(2)]
+    assert save_journal.settle(root) == save_journal.UNFIT
+    assert data_editor_v3.repair_dataset_v3(str(root), rebuild=False)['intact'] is False
+    assert _content(root) == before
+    said = data_editor_v3.repair_dataset_v3(str(root))
+    assert (said['kept'], said['left_out']) == (2, [])
+    src = v3_surgery.integrity(root)
+    assert [v3_surgery.episode_identity(src, e) for e in range(2)] == takes
+
+
+@pytest.mark.parametrize('trouble', [errno.EIO, errno.EACCES, errno.EMFILE])
+def test_one_trouble_of_the_pc_costs_no_take(dead_after_a_save, monkeypatch, trouble):
+    """At every read of the judgement once: 17 of 19 took the finished take away, and called the rest „intact“."""
+    import av
+    root, before = dead_after_a_save, _content(dead_after_a_save)
+    marker = dataset_sync.session_marker_path(root).read_text(encoding='utf-8')
+    for turn in range(1, 60):
+        reads = []
+
+        def once(real):
+            def read(path, *args, **kwargs):
+                if str(root) in str(path):
+                    reads.append(path)
+                    if len(reads) == turn:
+                        raise OSError(trouble, os.strerror(trouble), str(path))
+                return real(path, *args, **kwargs)
+            return read
+        with monkeypatch.context() as pc:
+            pc.setattr(dataset_metadata.pq, 'read_table', once(dataset_metadata.pq.read_table))
+            pc.setattr(av, 'open', once(av.open))
+            pc.setattr(Path, 'read_text', once(Path.read_text))
+            pc.setattr(Path, 'read_bytes', once(Path.read_bytes))
+            try:
+                assert save_journal.settle(root) == save_journal.KEPT
+            except OSError as e:
+                assert e.errno == trouble
+        assert _content(root) == before
+        dataset_sync.session_marker_path(root).write_text(marker, encoding='utf-8')
+        if len(reads) < turn:
+            break
+    assert 8 < turn < 59 and save_journal.settle(root) == save_journal.KEPT
+
+
+@pytest.mark.parametrize('step', ['info', 'stats', 'footer', 'row'])
+def test_a_kill_at_every_step_of_the_undo_is_undone_by_the_next(tmp_path, fails, step):
+    """Two undos in a row, the first cut short at each of its changes: the files are the note's, and the take is named once."""
+    root = Path(tmp_path, 'datasets', REPO)
+    first = _open(root)
+    _record(first)
+    first.save_episode()
+    first.finalize()
+    dataset, before = _open(root), _content(root)
+    _mark(root)
+    _record(dataset, seed=1, task='Eine Aufgabe, die der Datensatz noch nicht hat.')
+    fails(step, True, root)
+    with pytest.raises(OSError):
+        dataset.save_episode()
+        dataset.finalize()
+    class Killed(BaseException):
+        pass
+    for turn in range(1, 40):
+        dead = Path(tmp_path, f'dead {turn}', REPO)
+        shutil.copytree(root.parent, dead.parent)
+        changes = []
+
+        def dies(real):
+            def change(*args, **kwargs):
+                changes.append(args)
+                if len(changes) == turn:
+                    raise Killed
+                return real(*args, **kwargs)
+            return change
+        with mock.patch('os.unlink', dies(os.unlink)), mock.patch('os.rmdir', dies(os.rmdir)), \
+                mock.patch('os.replace', dies(os.replace)), contextlib.suppress(Killed):
+            data_editor_v3.repair_dataset_v3(str(dead), rebuild=False)
+        done = len(changes) < turn
+        if not done:
+            data_editor_v3.repair_dataset_v3(str(dead), rebuild=False)
+        assert _content(dead) == before and not dataset_sync.session_marker_path(dead).exists()
+        if done:
+            break
+    assert turn > 5
 
 
 def test_a_note_that_is_not_of_this_dataset_changes_nothing(tmp_path):
@@ -202,7 +328,7 @@ def test_a_note_that_is_not_of_this_dataset_changes_nothing(tmp_path):
     _record(first)
     first.save_episode()
     first.finalize()
-    note, marker = SaveJournal(root).note(), dataset_sync.session_marker_path(root)
+    note, marker = json.loads(SaveJournal(root).note()), dataset_sync.session_marker_path(root)
     second = _open(root)
     _record(second, seed=1)
     second.save_episode()
@@ -212,7 +338,7 @@ def test_a_note_that_is_not_of_this_dataset_changes_nothing(tmp_path):
     before = _content(root)
     for said in ({'holds': note}, {'holds': {**note, 'folder': 'another'}}, {'holds': {}}, {}, None):
         marker.write_text('torn' if said is None else json.dumps(said), encoding='utf-8')
-        assert save_journal.mend(root) is False
+        assert save_journal.settle(root) is None
         assert _content(root) == before
 
 

@@ -9,16 +9,17 @@
 LeRobot saves an episode in a dozen steps: new data, video and episode files, and ``tasks.parquet``, ``info.json`` and
 ``stats.json`` rewritten in place. When one fails, the earlier ones stay, and a dataset that closes without an error is
 no whole one. Its ``finalize()`` is no proof either way: after one that failed the next may return without the footer the
-first could not write, or never return again.
+first could not write, or raise the same error every time.
 
-So the recorder notes what the dataset holds each time it opens it (a Start, every checkpoint), and after a failure puts
-exactly that back: SQLite's rollback journal. The proof is the comparison with the note, not a judgement: that state is
-the one LeRobot had just opened. Every checkpoint makes the next save open files of its own, so what it leaves is new
-files and those three.
+So the recorder notes what the dataset holds at a Start and after every save it closed, and after a failure puts exactly
+that back: SQLite's rollback journal. The proof is the comparison with the note, not a judgement: that state is the one
+LeRobot had just closed. Every checkpoint makes the next save open files of its own, so what it leaves is new files and
+those three.
 
 A session that dies inside a save, or before the disk has it, puts nothing back. For that the note is in the crash marker
 too, and the order on the disk is SQLite's: the note, the save, the save's files (``flush``), the next note. After a hard
-end the robot's boot finds the dataset broken and has it put back (``mend``).
+end the note decides (``settle``), as a hot journal does, and no look at the content: that would judge the PC and every
+old take too, and could cost a take that is whole.
 """
 
 from __future__ import annotations
@@ -73,57 +74,110 @@ def let_go(dataset) -> None:
                     writer.file_handle.close()
 
 
-def mend(dataset) -> bool:
-    """Put a dataset whose session died back to what its crash marker notes. True: it is that again. False: nothing was
-    changed, or not everything could be. The caller holds the dataset and has found it broken."""
+WHOLE, KEPT, UNDONE, UNFIT = 'whole', 'kept', 'undone', 'unfit'
+
+
+def settle(dataset):
+    """What the note in the crash marker of a dead session makes of its dataset:
+
+    ``WHOLE``   it is what the note says: the session died between two saves;
+    ``KEPT``    it holds one finished save more, whose note the disk never got;
+    ``UNDONE``  a save had begun and its take is not whole: it is taken back, and the student has one episode less;
+    ``UNFIT``   the take is whole and one of the small files does not count it: nothing is touched, „Reparieren“ makes
+                the file again from the takes, and no gate may call this dataset intact;
+    ``None``    the note decides nothing: there is none, it is another content's, or not everything could be put back.
+
+    Raises what this PC cannot read just now (``platform_compat.unreadable``): then nobody decides anything. The caller
+    holds the dataset."""
     root = dataset_paths.live_dir(dataset)
+    text = dataset_paths.platform_compat.read_small(dataset_sync.session_marker_path(dataset))
     try:
-        note = json.loads(dataset_sync.session_marker_path(dataset).read_text(encoding='utf-8'))['holds']
+        note = json.loads(text or '')['holds']
         if note['folder'] != root.name:
-            return False
+            return None
         journal = SaveJournal.__new__(SaveJournal)
         journal._root = root
         journal._small = {root / 'meta' / name: base64.b64decode(content) for name, content in note['small'].items()}
         journal._there = {root / path: facts and tuple(facts) for path, facts in note['there'].items()}
-        now = journal._look()
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return False
+        episodes = json.loads(journal._small[root / 'meta' / 'info.json'])['total_episodes']
+        if any(path.parent != root / 'meta' for path in journal._small):
+            return None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if journal.still_holds():
+        return WHOLE
     # What is not in the note is removed, so it must be this content's note: every old file is the noted one, and what is
     # new is one save, which makes one file in each folder.
+    now = journal._look()
     new = [path.parent for path, facts in now.items() if facts is not None and path not in journal._there]
     if (any(facts is not None and now.get(path) != facts for path, facts in journal._there.items())
-            or any(path.parent != root / 'meta' for path in journal._small)
             or len(new) - new.count(root / 'meta') > len(set(new) - {root / 'meta'})):
-        return False
-    return journal._put_all_back()
+        return None
+    if journal._take_is_whole(episodes):
+        return KEPT if journal._small_files_fit(episodes) else UNFIT
+    return UNDONE if journal._put_all_back() else None
 
 
 class SaveJournal:
     """What the dataset in ``root`` holds now, while nobody writes to it."""
+
+    _text = None
 
     def __init__(self, root):
         self._root = Path(root)
         self._small = {p: p.read_bytes() for p in (self._root / 'meta').iterdir() if p.is_file()}
         self._there = self._look()
 
-    def note(self) -> dict:
-        """All of it as JSON, for the crash marker (``mend``)."""
+    def note(self) -> str:
+        """All of it as JSON, for the crash marker (``settle``). Between two checkpoints it stays the same."""
         def name(path):
             return path.relative_to(self._root).as_posix()
-        return {'folder': self._root.name, 'there': {name(path): facts for path, facts in self._there.items()},
-                'small': {path.name: base64.b64encode(content).decode() for path, content in self._small.items()}}
+        if self._text is None:
+            self._text = json.dumps({
+                'folder': self._root.name, 'there': {name(path): facts for path, facts in self._there.items()},
+                'small': {path.name: base64.b64encode(content).decode() for path, content in self._small.items()}})
+        return self._text
 
     def flush(self) -> None:
         """What the save wrote, on the disk and no longer in the system's memory alone, which a power cut takes: on ext4 the
-        last half minute of it. Raises what the disk says; asked again it would say „yes“ (PostgreSQL's fsync story)."""
+        last half minute of it. Every file that is not the noted one, for an old fault may have left its name there before,
+        and the folders the new ones stand in. Raises what the disk says; asked again it would say „yes“ (PostgreSQL's
+        fsync story). A file another program holds is an error too: the next note would call it safe."""
+        folders = set()
         for path, facts in self._look().items():
-            if path in self._small or (facts is not None and path not in self._there):
-                try:
-                    with open(path, 'r+b') as f:        # Windows flushes only a writable handle
-                        os.fsync(f.fileno())
-                except OSError as e:
-                    if not dataset_paths.platform_compat.is_busy(e):    # a scanner reads what was just written
-                        raise
+            if path in self._small or facts != self._there.get(path, ()):
+                folders.add(path.parent)
+                if facts is not None or path in self._small:
+                    dataset_paths.platform_compat.fsync_file(path)
+        for folder in folders:
+            dataset_paths.platform_compat.fsync_folder(folder)
+
+    def still_holds(self) -> bool:
+        """Is the dataset what was noted? Raises what the PC cannot read."""
+        return (self._look() == self._there
+                and all(path.read_bytes() == content for path, content in self._small.items()))
+
+    def _take_is_whole(self, episode) -> bool:
+        """The take the note does not know: its rows, its videos and its row in the episode table."""
+        V = _sibling('v3_surgery')
+        try:
+            src = V.Source(self._root, salvage=True, info=json.loads(self._small[self._root / 'meta' / 'info.json']))
+            V.prove(src, [row['episode_index'] for row in src.episodes].index(episode))
+            return True
+        except (V.SurgeryError, ValueError):
+            return False
+
+    def _small_files_fit(self, episode) -> bool:
+        """``info.json``, ``stats.json`` and ``tasks.parquet`` count that take as well."""
+        V = _sibling('v3_surgery')
+        try:
+            src = V.Source(self._root)
+            V.check_totals(src)
+            V.check_stats(src, exactly=True)
+            V.prove(src, episode)                       # its task in the table as it is
+            return len(src.episodes) == episode + 1
+        except (V.SurgeryError, ValueError):
+            return False
 
     def _look(self) -> dict:
         """``{path: (size, mtime)}``, None for a folder and for a file kept whole."""
@@ -151,8 +205,7 @@ class SaveJournal:
             with contextlib.suppress(OSError):
                 self._put_back(path, content)
         try:
-            return (self._look() == self._there
-                    and all(path.read_bytes() == content for path, content in self._small.items()))
+            return self.still_holds()
         except OSError:
             return False
 

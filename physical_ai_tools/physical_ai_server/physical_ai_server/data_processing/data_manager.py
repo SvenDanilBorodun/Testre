@@ -420,14 +420,19 @@ class DataManager:
         self._commit_count = 0
         self._frame_added = False
         # A save that did not finish is taken back (2026-12-23, _finalize_dataset):
-        #   _save_journal          what the dataset held when it was opened or last
-        #                          checkpointed (save_journal)
+        #   _save_journal          what the dataset held at the Start or after the
+        #                          last checkpoint (save_journal)
+        #   _marker_note           it as text for the crash marker, once every file
+        #                          it names is on the disk
         #   _episodes_in_journal   the session's episodes in it
+        #   _lost_episode          the number of the one whose save was taken back
         #   _in_doubt              a save, the close after it or the reopen began
         #                          and did not come through: the dataset may not be
         #                          whole, whatever a later finalize() says
         self._save_journal = None
+        self._marker_note = 'null'
         self._episodes_in_journal = 0
+        self._lost_episode = None
         self._in_doubt = False
         # F1 (2026-12-11): a checkpoint (_checkpoint_dataset) owed by a count the
         # collision trip made (Q7); the next record step runs it.
@@ -445,7 +450,8 @@ class DataManager:
         #   _sync_download     injected by the node (DatenService.start_sync_download):
         #                      (repo_id, revision, root, token_fp) -> a handle with
         #                      poll() -> None | result dict and cancel()
-        #   _start_notice_de   a notice for the first record tick (OFFLINE_START_DE)
+        #   _start_notice_de   a notice for the first record tick (OFFLINE_START_DE,
+        #                      an episode the last session lost)
         self._sync_base = SYNC_UNCHECKED
         self._start_abandoned = False
         self._dataset_lease = None
@@ -524,21 +530,25 @@ class DataManager:
         if marker is None or getattr(self, '_lerobot_dataset', None) is None:
             return                              # a Start that opened no dataset has nothing to mark
         marker.parent.mkdir(parents=True, exist_ok=True)
-        journal = getattr(self, '_save_journal', None)
         payload = json.dumps({
             'repo_id': getattr(self, '_save_repo_name', ''),
             'episodes_saved': getattr(self, '_record_episode_count', 0),
             'status': getattr(self, '_status', ''),
             'started_unix': getattr(self, '_session_started_unix', 0),
-            'holds': journal.note() if journal is not None else None,
         })
         tmp = marker.with_name(marker.name + '.tmp')
-        with open(tmp, 'w', encoding='utf-8') as f:
-            f.write(payload)
-            if durable:
-                f.flush()
-                os.fsync(f.fileno())
-        os.replace(tmp, marker)
+        try:
+            with open(tmp, 'w', encoding='utf-8') as f:
+                f.write(f'{payload[:-1]}, "holds": {getattr(self, "_marker_note", "null")}}}')
+                if durable:
+                    f.flush()
+                    os.fsync(f.fileno())
+            os.replace(tmp, marker)
+        except OSError:
+            tmp.unlink(missing_ok=True)         # a disk without room for it needs that room
+            raise
+        if durable:
+            dataset_paths.platform_compat.fsync_folder(marker.parent)
         self._session_marker_written = True
 
     def _write_session_marker(self, durable=False):
@@ -988,10 +998,7 @@ class DataManager:
                 print(f'[FEHLER] finalize failed: {e!r}', file=sys.stderr, flush=True)
                 unfinished = self._in_doubt = True
         if unfinished and not self._take_the_save_back(ds):
-            warning = record_texts_de.FINALIZE_FAILED_DE
-            self._last_warning_message = warning
-            self._upload_blocked_reason_de = warning
-            print(f'[FEHLER] {warning}', file=sys.stderr, flush=True)
+            self._say_why_not_uploaded(record_texts_de.finalize_failed_de(getattr(self, '_lost_episode', None)))
             return False
         # Our own flag (never LeRobot's private one): the shutdown path
         # (end_for_shutdown) must tell a session that already ended from
@@ -1002,27 +1009,26 @@ class DataManager:
         self._clear_session_marker()
         return True
 
-    def _flush_the_save(self) -> None:
-        journal = getattr(self, '_save_journal', None)
-        if journal is not None:
-            journal.flush()
-
     def _take_the_save_back(self, dataset) -> bool:
         """The dataset as the last checkpoint left it, or False: not proven."""
         journal = getattr(self, '_save_journal', None)
         if journal is None:
             save_journal.let_go(dataset)        # Python frees it in the next session
             return False
-        if not journal.take_back(dataset):
-            return False
-        self._in_doubt = False
+        whole = journal.take_back(dataset)
+        # Either way the take is lost: what could not be put back now is, at the next boot or by „Reparieren“.
         self._record_episode_count = self._episodes_in_journal
         self._upload_enqueued = True          # an episode is missing: the student decides about the upload
-        warning = record_texts_de.episode_not_saved_de(self._episodes_in_journal + 1)
+        self._lost_episode = self._episodes_in_journal + 1
+        if whole:
+            self._in_doubt = False
+            self._say_why_not_uploaded(record_texts_de.episode_not_saved_de(self._lost_episode))
+        return whole
+
+    def _say_why_not_uploaded(self, warning) -> None:
         self._last_warning_message = warning
         self._upload_blocked_reason_de = warning
         print(f'[FEHLER] {warning}', file=sys.stderr, flush=True)
-        return True
 
     def _checkpoint_dataset(self) -> bool:
         """F1 (2026-12-11, review D-1, owner OD-B1 b): make every episode saved
@@ -1043,11 +1049,15 @@ class DataManager:
         next record step for a count the collision trip made (Q7,
         _run_pending_checkpoint). Never for the last episode (the finish
         finalizes it) and never sets _dataset_finalized (the session goes on).
-        A file another program holds is tried again by the next step
-        (_held_for_now). A failure ends the session like „Beenden“, and
-        _finalize_dataset decides: after a failed finalize the last episode is not
-        saved and taken back; after a failed reopen nobody knows whether the
-        dataset is whole, so its marker stays."""
+
+        The order is save_journal's: closed, on the disk, noted, and only then
+        opened again. So the note of a failed reopen is the dataset's own: it is
+        whole, and the session ends like „Beenden“, upload and all (OD-B1 d).
+        After a failed close the last episode is not saved and taken back
+        (_finalize_dataset). A file another program holds is tried again by the
+        next step (_held_for_now); one held for good, and a crash marker nobody
+        can write, stop no lesson: the marker keeps the note before this one, which
+        costs no finished take (save_journal.settle)."""
         self._checkpoint_pending = False
         ds = getattr(self, '_lerobot_dataset', None)
         reopen = getattr(ds, 'reopen', None) if ds is not None else None
@@ -1058,9 +1068,15 @@ class DataManager:
         try:
             if getattr(self, '_checkpoint_closed', None) is not ds:
                 ds.finalize()
-                self._flush_the_save()
                 self._checkpoint_closed = ds
-                self._save_journal = None       # of the time before this episode, which is saved now
+            if getattr(self, '_checkpoint_noted', None) is not ds:
+                on_the_disk = self._flush_the_save()
+                if on_the_disk is None:
+                    self._checkpoint_pending = True
+                    return False
+                self._note_the_dataset(ds, on_the_disk)
+                self._checkpoint_noted = ds
+                self._write_session_marker(durable=True)
         except Exception as e:  # noqa: BLE001 — the finish branch takes the episode back
             print(f'[FEHLER] checkpoint after episode {episode}: finalize failed ({e!r}); '
                   f'the session ends', file=sys.stderr, flush=True)
@@ -1070,23 +1086,57 @@ class DataManager:
         try:
             reopened = reopen()
             self._prepare_dataset(reopened)
-            # Must succeed: to the old note the episode just saved is „new“.
-            self._put_session_marker(durable=True)
         except Exception as e:  # noqa: BLE001 — LeRobot cannot open the dataset: the session ends
             if self._held_for_now(e):
                 self._checkpoint_pending = True
                 return False
             print(f'[FEHLER] checkpoint after episode {episode}: reopen failed ({e!r}); '
                   f'the session ends', file=sys.stderr, flush=True)
-            self._save_journal = None           # no save failed that could be taken back
-            self._in_doubt = True
+            self._last_warning_message = record_texts_de.checkpoint_failed_de(episode)
+            self._in_doubt = not self._is_as_noted()
+            if self._in_doubt:
+                self._save_journal = None       # no save failed that could be taken back
             self._finish_without_a_save()
             return False
         self._lerobot_dataset = reopened
-        self._held_since = self._checkpoint_closed = None
+        self._held_since = self._checkpoint_closed = self._checkpoint_noted = None
         print(f'checkpoint after episode {episode}: '
               f'{1000.0 * (time.perf_counter() - started):.0f} ms', flush=True)
         return True
+
+    def _flush_the_save(self):
+        """True: what the save wrote is on the disk. None: another program holds a file of it, ask again in the
+        next step. False: it held it for longer than a scan may take, or nobody noted what is new. Raises what the
+        disk says."""
+        journal = getattr(self, '_save_journal', None)
+        if journal is None:
+            return False
+        try:
+            journal.flush()
+        except OSError as e:
+            if not dataset_paths.platform_compat.is_busy(e):
+                raise
+            return None if self._held_for_now(e) else False
+        return True
+
+    def _note_the_dataset(self, dataset, on_the_disk=True) -> None:
+        """What it holds now, for a save that fails. Without it the recording goes on, and such a save leaves its crash
+        marker."""
+        self._episodes_in_journal = self.saved_episode_count()
+        try:
+            self._save_journal = save_journal.SaveJournal(getattr(dataset, 'root', self._save_path))
+            if on_the_disk:
+                self._marker_note = self._save_journal.note()
+        except OSError as e:
+            self._save_journal = None
+            print(f'the dataset is not noted, a save that fails cannot be taken back: {e!r}',
+                  file=sys.stderr, flush=True)
+
+    def _is_as_noted(self) -> bool:
+        try:
+            return self._save_journal is not None and self._save_journal.still_holds()
+        except OSError:
+            return False
 
     def _held_for_now(self, error) -> bool:
         """Another program holds a file of the dataset (Windows, a virus scanner): the next
@@ -1142,21 +1192,13 @@ class DataManager:
     def _prepare_dataset(self, dataset) -> None:
         """What the Start gives a dataset it records into, and every checkpoint
         again to the reopened object: the image writer (non-optimized save mode
-        only), the robot type, and the note of what it holds, for a save that
-        fails. Without one the recording goes on, and such a save leaves its crash marker."""
+        only) and the robot type."""
         if not self._task_info.use_optimized_save_mode:
             dataset.start_image_writer(
                     num_processes=1,
                     num_threads=1
                 )
         dataset.set_robot_type(self._robot_type)
-        self._episodes_in_journal = self.saved_episode_count()
-        try:
-            self._save_journal = save_journal.SaveJournal(getattr(dataset, 'root', self._save_path))
-        except OSError as e:
-            self._save_journal = None
-            print(f'the dataset is not noted, a save that fails cannot be taken back: {e!r}',
-                  file=sys.stderr, flush=True)
 
     def _verify_saved_video_files(self):
         """After save_episode() returns, verify each camera produced a
@@ -2109,28 +2151,31 @@ class DataManager:
 
     def _settle_interrupted_session(self, repo_id, root):
         """F1 (2026-12-11, review D-1/D-2/D-3), before the hub is asked and
-        before anything opens the dataset: a crash marker (its last session
-        never finished) is judged by the Daten integrity gate. Intact: the
-        marker goes and the Start goes on. Broken (a hard end from before the
-        per-episode checkpoint, or in its short window): refused with
-        DATASET_INTERRUPTED_DE, nothing touched — Daten's „Reparieren“ rebuilds
-        it. Unless refused, LeRobot's streaming-encoder temp folders a hard end
-        left in the dataset root go too (nothing records into it yet)."""
+        before anything opens the dataset. A crash marker: its last session never
+        finished. Its note decides (``save_journal.settle``); without a usable one
+        the Daten integrity gate. Settled or intact: the marker goes and the Start
+        goes on, and an episode the hard end cost is named. Damaged: refused with
+        DATASET_INTERRUPTED_DE, nothing touched — Daten's „Reparieren“ keeps every
+        whole episode. Unless refused, LeRobot's streaming-encoder temp folders a hard
+        end left in the dataset root go too (nothing records into it yet)."""
         marker = dataset_sync.session_marker_path(root)
         if marker.exists():
             name = str(getattr(self._task_info, 'task_name', '') or '').strip() or repo_id
             try:
-                intact = self._dataset_intact(dataset_paths.live_dir(root))
-            except Exception:
-                self._last_warning_message = record_texts_de.dataset_unreadable_de(name)
+                settled = save_journal.settle(root)
+                intact = settled != save_journal.UNFIT if settled else self._dataset_intact(dataset_paths.live_dir(root))
+            except Exception as e:
+                self._last_warning_message = self._why_it_does_not_open_de(name, e)
                 raise
             if not intact:
                 print(f'Start refused for {repo_id}: an interrupted session left it broken',
                       file=sys.stderr, flush=True)
                 self._last_warning_message = record_texts_de.dataset_interrupted_de(name)
                 raise HubCheckRefused(repo_id)
+            if settled == save_journal.UNDONE:
+                self._start_notice_de = record_texts_de.last_episode_lost_de(name)
             dataset_paths.platform_compat.unlink_with_retry(marker)
-            print(f'Dataset {repo_id}: an interrupted session left it intact, its crash marker '
+            print(f'Dataset {repo_id}: an interrupted session left it {settled or "intact"}, its crash marker '
                   f'is removed', flush=True)
         removed = dataset_sync.remove_encoder_strays(dataset_paths.live_dir(root))
         if removed:
@@ -2140,9 +2185,9 @@ class DataManager:
     def _dataset_intact(root) -> bool:
         """The Daten integrity gate (v3_surgery.integrity: LeRobot loads the
         dataset, its totals equal its episode table, every data file reads,
-        every video holds its episodes' frames). Raises what is no verdict: a
-        file that is there and cannot be read (Windows), a PC on which LeRobot
-        cannot load it (``NotChecked``), no memory."""
+        every video holds its episodes' frames). Raises what is no verdict: what
+        this PC cannot read just now, and what LeRobot alone refuses
+        (``NotChecked``)."""
         engine = _sibling('v3_surgery')
         try:
             engine.integrity(root)
@@ -2180,7 +2225,8 @@ class DataManager:
     def _start_offline(self, repo_id, error):
         """D14's offline class: the session records, `_sync_base` stays
         SYNC_UNCHECKED and the end-of-session upload decides by itself."""
-        self._start_notice_de = record_texts_de.OFFLINE_START_DE
+        self._start_notice_de = ' '.join(filter(None, (
+            getattr(self, '_start_notice_de', ''), record_texts_de.OFFLINE_START_DE)))
         print(f'Hub check for {repo_id}: unreachable '
               f'({hf_errors.classify_hf_error(error) if error else "timeout"}: {error!r}); '
               f'recording offline, the upload decides at the end', file=sys.stderr, flush=True)
@@ -2514,6 +2560,7 @@ class DataManager:
                     self._write_create_record()
 
                 self._prepare_dataset(dataset)
+                self._note_the_dataset(dataset)
                 with self.locked():
                     if self._lerobot_dataset is None:
                         self._lerobot_dataset = dataset
@@ -2533,7 +2580,28 @@ class DataManager:
                 self._last_warning_message = str(e)
             elif dataset_paths.platform_compat.is_busy(e):
                 self._last_warning_message = _daten_texts().DATASET_FILE_BUSY_DE
+            elif dataset_paths.platform_compat.unreadable(e) and not self._last_warning_message:
+                self._last_warning_message = record_texts_de.dataset_not_now_de(self._save_repo_name.split('/')[-1])
             return False
+
+    @staticmethod
+    def _episodes_fit(dataset) -> bool:
+        """Does the dataset LeRobot has just loaded hold what it counts? What an old fault left (an episode's rows and
+        no row in the table, or the other way round) opens and records on, and nothing repairs both lessons together
+        afterwards. Costs nothing: every number is in memory."""
+        meta = dataset.meta
+        return len(meta.episodes or ()) == meta.total_episodes and len(dataset.hf_dataset) == meta.total_frames
+
+    def _why_it_does_not_open_de(self, name, error) -> str:
+        """LeRobot does not open the dataset: it is this PC when that is known (v3_surgery.NotChecked), else Daten offers
+        its repair, which proves every episode before it replaces anything."""
+        if dataset_paths.platform_compat.is_busy(error):
+            return _daten_texts().DATASET_FILE_BUSY_DE
+        pcs = getattr(error, 'pcs', None)
+        if pcs if pcs is not None else _sibling('v3_surgery').NotChecked(error).pcs:
+            return record_texts_de.dataset_not_now_de(name)
+        dataset_sync.note_damage(self._save_path)
+        return record_texts_de.dataset_damaged_de(name)
 
     def _write_create_record(self):
         """Daten 2.0 (§C2): a dataset this session CREATED gets a record with

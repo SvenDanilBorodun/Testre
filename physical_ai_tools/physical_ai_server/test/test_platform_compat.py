@@ -251,7 +251,7 @@ def test_a_fresh_file_waits_as_long_as_a_scan_may_take(monkeypatch, windows_like
     """Defender holds a file 10 s for its cloud, and an administrator may add 50."""
     (tmp_path / 'new.mp4').write_bytes(b'x')
     clock = Clock(monkeypatch)
-    monkeypatch.setattr(PC, '_fsync_file', lambda p: (_ for _ in ()).throw(PermissionError(errno.EACCES, 'x', p)))
+    monkeypatch.setattr(PC, 'fsync_file', lambda p: (_ for _ in ()).throw(PermissionError(errno.EACCES, 'x', p)))
     with pytest.raises(PermissionError):
         PC.fsync_tree(tmp_path)
     assert PC.SCAN_WAIT_S == 60.0 and 60.0 <= clock.now - 100.0 <= 60.06
@@ -350,7 +350,9 @@ def test_no_retry_can_hold_up_a_frame():
     assert set(callers) == {'utils/platform_compat.py', 'data_processing/dataset_paths.py',
                             'data_processing/dataset_sync.py', 'data_processing/hub_sync.py',
                             'data_processing/data_editor_v3.py', 'data_processing/v3_surgery.py',
-                            'daten/library.py'}, callers
+                            'data_processing/save_journal.py', 'daten/library.py'}, callers
+    assert callers['data_processing/save_journal.py'] == {'settle'} == _callers({'settle'})['data_processing/data_manager.py'] \
+        - {'_settle_interrupted_session'} | {'settle'}, 'a dead session\'s note: at a START, never on a tick'
     recorder = ast.parse((PKG / 'data_processing' / 'data_manager.py').read_text(encoding='utf-8'))
     # These read the pointer, or hold the dataset's lock: at a START, and where an upload answers in its own process.
     asking = _callers({'live_dir', '_with_stage_lock'})['data_processing/data_manager.py']

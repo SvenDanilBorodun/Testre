@@ -522,7 +522,7 @@ def repair():
     stray.mkdir()
     (stray / 'observation.images.scene_streaming.mp4').write_bytes(b'\x00' * 64)
     result = E.repair_dataset_v3(str(crashed))
-    check('repair_result', result == {'intact': False, 'rebuilt': True, 'kept': 6, 'lost': 4}, str(result))
+    check('repair_result', result == {'intact': False, 'rebuilt': True, 'kept': 6, 'lost': 4, 'left_out': [7, 8, 9, 10]}, str(result))
     probs, frames, _ = full_check(crashed, [(src, e) for e in range(6)])
     NUMBERS['repair_frames'] = frames
     check('repair_full_check', probs == [], str(probs[:3]))
@@ -536,7 +536,7 @@ def repair():
     (live(intact) / 'tmpab12cd_9').mkdir()
     before = S.files_manifest(live(intact))
     result = E.repair_dataset_v3(str(intact))
-    check('repair_intact', result == {'intact': True, 'rebuilt': False, 'kept': 10, 'lost': 0}
+    check('repair_intact', result == {'intact': True, 'rebuilt': False, 'kept': 10, 'lost': 0, 'left_out': []}
           and S.files_manifest(live(intact)) == before and not S.session_marker_path(intact).exists()
           and not (live(intact) / 'tmpab12cd_9').exists(), str(result))
 

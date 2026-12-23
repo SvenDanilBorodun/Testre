@@ -181,17 +181,30 @@ FINALIZE_FAILED_PREFIX_DE = 'Datensatz konnte nicht abgeschlossen werden'
 FINALIZE_FAILED_DE = (FINALIZE_FAILED_PREFIX_DE + '. Öffne den Tab Daten und wähle dort '
                       '„Reparieren“.')
 
-# The last episode's save did not come through and was taken back (2026-12-23,
-# save_journal): the dataset is whole without it.
-EPISODE_NOT_SAVED_DE = (FINALIZE_FAILED_PREFIX_DE + ': Episode {n} wurde nicht gespeichert. Prüfe, ob '
-                        'noch genug Speicher frei ist, und nimm sie neu auf.')
+# A save did not come through, and its episode is lost (2026-12-23, save_journal). The page finds which one by the first
+# sentence, wherever it stands (features/tasks/recordSession.js::LOST_EPISODE_DE, lockstep-tested).
+EPISODE_LOST_DE = 'Episode {n} wurde nicht gespeichert.'
+TRY_AGAIN_DE = ' Prüfe, ob noch genug Speicher frei ist, und nimm sie neu auf.'
 EARLIER_EPISODES_SAVED_DE = (' Alle Episoden davor sind gesichert; du kannst sie im Tab Daten '
                              'hochladen.')
 
 
 def episode_not_saved_de(episode: int) -> str:
-    return (EPISODE_NOT_SAVED_DE.format(n=int(episode))
+    """The dataset is whole without it."""
+    return (EPISODE_LOST_DE.format(n=int(episode)) + TRY_AGAIN_DE
             + (EARLIER_EPISODES_SAVED_DE if episode > 1 else ''))
+
+
+def finalize_failed_de(episode=None) -> str:
+    """What the save left could not be removed: another program holds a file. ``episode``: the one that was being saved."""
+    if episode is None:
+        return FINALIZE_FAILED_DE
+    return FINALIZE_FAILED_DE.replace('.', ': ' + EPISODE_LOST_DE.format(n=int(episode)), 1)
+
+
+def error_stop_episode_de(episode: int) -> str:
+    """Why the node stopped a recording whose save raised; what is safe follows it."""
+    return 'Aufnahme gestoppt: ' + EPISODE_LOST_DE.format(n=int(episode)) + TRY_AGAIN_DE
 
 
 # F1 (round 6): a FINISH the server accepted while the recorder was busy; it is
@@ -201,6 +214,16 @@ FINISH_QUEUED_DE = 'Die Aufnahme wird beendet, sobald die verworfene Episode auf
 
 # ── a hard end (F1, 2026-12-11, review D-1/D-2) ───────────────────────────────
 
+# The dataset is closed and whole after an episode, and LeRobot cannot open it for the next one (its cache has no room,
+# most likely): the session ends like „Beenden“, with everything saved and uploaded.
+CHECKPOINT_FAILED_DE = (SOURCE_STOP_PREFIX_DE + 'Nach Episode {n} konnte der Datensatz nicht für die nächste '
+                        'Episode vorbereitet werden. Prüfe, ob noch genug Speicher frei ist.')
+
+
+def checkpoint_failed_de(episode: int) -> str:
+    return CHECKPOINT_FAILED_DE.format(n=int(episode))
+
+
 # D-2: the Start of a dataset whose last session never finished (its crash
 # marker) and which the Daten integrity gate finds broken.
 DATASET_INTERRUPTED_DE = ('Die letzte Aufnahme von „{name}“ wurde unterbrochen, bevor der Datensatz '
@@ -208,10 +231,13 @@ DATASET_INTERRUPTED_DE = ('Die letzte Aufnahme von „{name}“ wurde unterbroch
                           'Tab Daten und wähle dort „Reparieren“ – oder wähle einen anderen '
                           'Aufgabennamen.')
 
-# D-2: the Start could not open an existing dataset (LeRobot raised).
-DATASET_UNREADABLE_DE = ('Der Datensatz „{name}“ auf dem Roboter lässt sich nicht öffnen und kann '
-                         'nicht fortgesetzt werden. Sieh ihn dir im Tab Daten an oder wähle einen '
-                         'anderen Aufgabennamen.')
+# D-2: the Start could not open an existing dataset, or its episodes do not fit what it counts: Daten offers its repair.
+DATASET_DAMAGED_DE = ('Der Datensatz „{name}“ auf dem Roboter ist beschädigt und kann so nicht fortgesetzt '
+                      'werden. Öffne den Tab Daten und wähle dort „Reparieren“ – oder wähle einen anderen '
+                      'Aufgabennamen.')
+# … and it is known to be this PC (no room for LeRobot's cache, a path too long, a disk that does not answer).
+DATASET_NOT_NOW_DE = ('Der Datensatz „{name}“ konnte gerade nicht geöffnet werden. Er ist unverändert. Sieh im '
+                      'Tab Daten nach, ob noch genug Speicher frei ist, und starte dann noch einmal.')
 
 # The node's one-shot notice after a boot: datasets whose crash marker is still
 # there (the boot's integrity check cleared every intact one).
@@ -219,12 +245,25 @@ INTERRUPTED_SESSIONS_DE = ('Eine frühere Aufnahme wurde unterbrochen und nicht 
                            '{names}. Öffne den Tab Daten und wähle dort „Reparieren“.')
 
 
+# A session ended inside a save (a power cut, a kill): that episode was taken back at the next boot or Start.
+LAST_EPISODE_LOST_DE = ('Eine Aufnahme wurde mitten im Speichern unterbrochen: In {names} fehlt deshalb die letzte '
+                        'Episode. Alle davor sind gesichert.')
+
+
+def last_episode_lost_de(names) -> str:
+    return LAST_EPISODE_LOST_DE.format(names=names)
+
+
 def dataset_interrupted_de(name) -> str:
     return DATASET_INTERRUPTED_DE.format(name=name)
 
 
-def dataset_unreadable_de(name) -> str:
-    return DATASET_UNREADABLE_DE.format(name=name)
+def dataset_damaged_de(name) -> str:
+    return DATASET_DAMAGED_DE.format(name=name)
+
+
+def dataset_not_now_de(name) -> str:
+    return DATASET_NOT_NOW_DE.format(name=name)
 
 
 def interrupted_sessions_de(names) -> str:

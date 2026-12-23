@@ -48,11 +48,13 @@ EXPECTED_D = {
     'DISK_EDIT_DE': 'Für diese Bearbeitung ist zu wenig Speicher frei ({free} frei, etwa {need} nötig). Lösche zuerst alte Datensätze.',
     'NAMESPACE_EDIT_DE': 'Der neue Datensatz kann nur in deinem eigenen Hugging-Face-Konto angelegt werden.',
     'INVALID_EPISODES_DE': 'Die Auswahl der Episoden passt nicht zu diesem Datensatz. Lade die Seite neu und wähle noch einmal.',
-    'INCOMPLETE_DE': 'Dieser Datensatz ist unvollständig und kann nicht bearbeitet werden. Du kannst ihn ganz löschen.',
-    'IN_SESSION_DE': 'Dieser Datensatz wird gerade aufgenommen oder die Aufnahme wurde unterbrochen. Bearbeiten geht erst, wenn sie sauber beendet ist.',
+    'INCOMPLETE_DE': 'Dieser Datensatz ist unvollständig und kann so nicht bearbeitet werden. Wähle „Reparieren“: Alle heilen Episoden bleiben erhalten.',
+    'IN_SESSION_DE': 'Dieser Datensatz wird gerade aufgenommen, oder die Aufnahme wurde unterbrochen. Nimmt gerade niemand auf, wähle „Reparieren“.',
     'OLD_FORMAT_DE': 'Dieser Datensatz hat ein älteres Format (v2.1) und kann hier nur ganz gelöscht werden.',
     'UNSUPPORTED_DE': 'Dieser Datensatz ist in einem Format gespeichert, das EduBotics nicht bearbeiten kann. Du kannst ihn ganz löschen.',
-    'LAYOUT_DE': 'Die Episodenliste dieses Datensatzes passt nicht zu seinen Daten. Er kann hier nicht bearbeitet werden.',
+    'LAYOUT_DE': 'Dieser Datensatz ist beschädigt und kann so nicht bearbeitet werden. Wähle „Reparieren“: Alle heilen Episoden bleiben erhalten.',
+    'NOT_NOW_DE': 'Das ging gerade nicht. Der Datensatz ist unverändert. Sieh im Tab Daten nach, ob noch genug Speicher frei ist, und versuche es dann noch einmal.',
+    'REPAIR_UNALIGNED_DE': 'Dieser Datensatz lässt sich hier nicht reparieren: Seine Videos sind nicht an den Episodengrenzen geschnitten. Es wurde nichts verändert. Lade die Online-Version, falls es eine gibt.',
     'UNALIGNED_DE': 'Die Videos dieses Datensatzes sind nicht an den Episodengrenzen geschnitten. Bearbeiten geht hier nicht; trainieren kannst du ihn trotzdem.',
     'INCOMPATIBLE_DE': 'Diese Datensätze lassen sich nicht zusammenführen: {names}.',
     'VERIFY_FAILED_DE': 'Das Ergebnis der Bearbeitung war nicht in Ordnung. Der Datensatz wurde nicht verändert.',
@@ -217,11 +219,11 @@ class QuotesAndTabNames(unittest.TestCase):
                 self.assertNotIn(claim, text, name)
 
     def test_no_sentence_asks_to_delete_what_can_be_kept(self):
-        """Only a dataset nothing can repair (no readable info.json) and one of another format may be deleted (2026-12-23)."""
+        """Only a dataset of which nothing is left and one of another format may be deleted (2026-12-23)."""
         for module in (R, D):
             for name, text in vars(module).items():
                 if isinstance(text, str) and re.search(r'[Ll]ösche ihn|ihn (hier )?(nur )?ganz (ge)?lösch', text):
-                    self.assertIn(name, ('INCOMPLETE_DE', 'OLD_FORMAT_DE', 'UNSUPPORTED_DE', 'REPAIR_IMPOSSIBLE_DE'))
+                    self.assertIn(name, ('OLD_FORMAT_DE', 'UNSUPPORTED_DE', 'REPAIR_IMPOSSIBLE_DE'))
         self.assertNotIn('neu auf', R.ERROR_STOP_INCOMPLETE_DE + R.FINALIZE_FAILED_DE)
 
     def test_a_refused_upload_during_a_recording_says_upload_not_edit(self):

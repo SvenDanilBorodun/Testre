@@ -317,7 +317,7 @@ def _build(out: Path, parts, repo_id, progress: ProgressFn, logger):
         _progress(progress, 'verify', 1, 1)
     except V.SurgeryError as e:
         H.discard(out)
-        raise _as_edit_error(e, logger) from e
+        raise _as_edit_error(_or_damage(e, parts), logger) from e
     except Exception as e:  # noqa: BLE001 — the boundary to LeRobot/PyAV
         H.discard(out)
         logger.error(f'dataset edit build failed: {e!r}')
@@ -338,6 +338,21 @@ def _or_discarded(*builds):
         raise
 
 
+def _or_damage(error, parts):
+    """A take the engine could not copy: its damage, noted for its dataset so that Daten offers „Reparieren“; else
+    ``error`` itself (a video of somebody else's recorder that cannot be cut is no damage)."""
+    V = _load_sibling('data_processing', 'v3_surgery')
+    for source, episode in parts if error.code in ('layout', 'unaligned') else ():
+        try:
+            V.prove(source, episode)
+        except V.SurgeryError as e:
+            if e.code != 'unaligned':
+                if getattr(source, 'dataset', None) is not None:
+                    _load_sibling('data_processing', 'dataset_sync').note_damage(source.dataset)
+                return e
+    return error
+
+
 def _open_source(path: Path, logger):
     V = _load_sibling('data_processing', 'v3_surgery')
     try:
@@ -355,8 +370,9 @@ def _open_dataset(dataset: Path, logger, total=None):
             raise DataEditError(_texts().LAYOUT_DE, code='layout')
     except DataEditError as e:
         if e.code == 'layout':
-            _load_sibling('data_processing', 'dataset_sync').offer_repair(dataset)
+            _load_sibling('data_processing', 'dataset_sync').note_damage(dataset)
         raise
+    src.dataset = dataset
     return src
 
 
@@ -526,51 +542,31 @@ def _promote_split(tmp_rest, tmp_new, records, logger):
         logger.warning(f'split: the journal is removed later: {e!r}')
 
 
-def _put_back_to_its_note(dataset: Path, logger) -> Optional[int]:
-    """A session that died inside a save left the dataset broken: what its crash marker notes is put back
-    (``save_journal``). The episodes it holds then, None: it is still broken."""
-    if not _load_sibling('data_processing', 'save_journal').mend(dataset):
-        return None
-    logger.info(f'repair_dataset_v3: {dataset.name} is put back to the last finished save')
-    root = _live(dataset)
-    if read_dataset_info(root).get('total_episodes') == 0:
-        return 0                                # as its Start made it: the first save never finished
-    V = _load_sibling('data_processing', 'v3_surgery')
-    try:
-        return len(V.integrity(root).episodes)
-    except V.SurgeryError as e:
-        logger.info(f'repair_dataset_v3: {dataset.name} is still broken ({e})')
-        return None
-
-
-def _lost(claimed, kept) -> Optional[int]:
-    """The episodes ``info.json`` counted beyond the kept ones, None when it could not be read."""
-    return max(0, claimed - kept) if isinstance(claimed, int) and not isinstance(claimed, bool) else None
-
-
 def repair_dataset_v3(
     dataset_path: str,
     logger: Optional[logging.Logger] = None,
     progress: ProgressFn = None,
     rebuild: bool = True,
 ) -> dict:
-    """„Reparieren" (F1, 2026-12-11, review D-1, owner OD-B1 c): the last
-    consistent state of a dataset a hard end left broken. The caller holds the
-    dataset's stage lock and the Daten ``edit`` lease (nothing records into it).
+    """„Reparieren" (F1, 2026-12-11, review D-1, owner OD-B1 c): every take that
+    can be proven whole, of a dataset a hard end or an old fault left damaged. The
+    caller holds the dataset's stage lock and the Daten ``edit`` lease (nothing
+    records into it).
 
-    Intact (the integrity gate passes), or put back to what the marker notes
-    (a session that died inside a save): only the crash marker and the streaming
-    encoder's temp folders go — nothing is rewritten. Broken: the readable
-    prefix of episodes (``v3_surgery.salvage``) is rebuilt by the lossless
-    engine into ``<dataset>.tmp_edit``, verified and swapped in like a delete
-    (the record keeps every key but ``files``); what cannot be proven whole is
-    refused with REPAIR_IMPOSSIBLE_DE and nothing is touched. ``rebuild=False``
-    (the node's boot judgement) never rebuilds: a dataset that is still broken is
-    left as it is for the student to repair.
+    A dead session's note decides first (``save_journal.settle``): what it settles
+    needs no judgement, no copy and no room. Without one the integrity gate judges.
+    Then only the crash marker and the streaming encoder's temp folders go; nothing
+    is rewritten. Damaged: the whole takes (``v3_surgery.salvage``) are rebuilt by
+    the lossless engine into ``<dataset>.tmp_edit``, verified and swapped in like a
+    delete (the record keeps every key but ``files``); a take whose copy does not
+    decode is left out too. When nothing can be built, that is said and nothing is
+    touched. ``rebuild=False`` (the node's boot judgement, or no room for a copy)
+    never rebuilds.
 
-    Returns ``{'intact', 'rebuilt', 'kept', 'lost'}`` (``lost``: the episodes
-    info.json counted beyond the ones kept; ``kept``/``lost`` None when nothing
-    was decided)."""
+    Returns ``{'intact', 'rebuilt', 'kept', 'lost', 'left_out'}``: ``left_out`` are
+    the numbers (from 1) of the episodes that are gone, as the student knows them,
+    ``lost`` how many; None when nothing was decided. Raises what this PC cannot do
+    just now: then nobody decided anything."""
     logger = logger or _default_logger()
     V = _load_sibling('data_processing', 'v3_surgery')
     S = _load_sibling('data_processing', 'dataset_sync')
@@ -579,37 +575,66 @@ def repair_dataset_v3(
     _progress(progress, 'prepare', 0, 1)
     if not root.is_dir():
         raise DataEditError(f'Datensatz-Ordner nicht gefunden: {src_path.name}', code='not_found')
-    claimed = read_dataset_info(root).get('total_episodes')
-    try:
-        kept = len(V.integrity(root).episodes)
-    except V.SurgeryError as e:
-        logger.info(f'repair_dataset_v3: {src_path.name} is broken ({e})')
-        kept = _put_back_to_its_note(src_path, logger)
-    if kept is not None:
+
+    def intact(kept, left_out=()):
         S.remove_encoder_strays(root)
         _paths().platform_compat.unlink_with_retry(S.session_marker_path(src_path))
-        logger.info(f'repair_dataset_v3: {src_path.name} is intact, its crash marker removed')
-        return {'intact': True, 'rebuilt': False, 'kept': kept, 'lost': _lost(claimed, kept)}
-    if not rebuild:
-        return {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None}
+        if S.own_record(src_path, S.folder_id(src_path)).get('damaged'):
+            S.update_record(src_path, S.folder_id(src_path), damaged=None)
+        return _repaired(True, kept, left_out)
+
+    J = _load_sibling('data_processing', 'save_journal')
+    settled = J.settle(src_path)
+    if settled:
+        logger.info(f'repair_dataset_v3: {src_path.name}: {settled} by its session\'s note')
+    if settled in (J.WHOLE, J.KEPT, J.UNDONE):
+        kept = read_dataset_info(root)['total_episodes']
+        return intact(kept, [kept + 1] if settled == J.UNDONE else ())
     try:
-        src = V.salvage(root)
+        if settled == J.UNFIT:
+            raise V.SurgeryError('broken', 'a whole take, and a small file that does not count it')
+        kept = len(V.integrity(root).episodes)
+        logger.info(f'repair_dataset_v3: {src_path.name} is intact')
+        return intact(kept)
+    except V.NotChecked as e:
+        if e.pcs:
+            raise
+        logger.info(f'repair_dataset_v3: LeRobot does not load {src_path.name}, and nobody knows why ({e})')
     except V.SurgeryError as e:
-        logger.error(f'repair_dataset_v3: nothing provable in {src_path.name} ({e})')
-        raise DataEditError(_texts().REPAIR_IMPOSSIBLE_DE, code='broken') from e
-    kept = len(src.episodes)
+        logger.info(f'repair_dataset_v3: {src_path.name} is damaged ({e})')
+    if not rebuild:
+        return {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None, 'left_out': None}
+    try:
+        src = V.salvage(root, src_path.name)
+    except V.SurgeryError as e:
+        logger.error(f'repair_dataset_v3: nothing to build {src_path.name} from ({e})')
+        raise DataEditError(_texts().REPAIR_UNALIGNED_DE if e.code == 'unaligned' else _texts().REPAIR_IMPOSSIBLE_DE,
+                            code=e.code) from e
     tmp = _hub_sync().build_dir(src_path, _TMP_SUFFIX)
-    _clear_stale(tmp, src_path.parent / (src_path.name + _BAK_SUFFIX), logger=logger)
-    _progress(progress, 'prepare', 1, 1)
-    logger.info(f'repair_dataset_v3: rebuilding {kept} readable episodes of {src_path.name} '
-                f'(skipped {src.skipped})')
-    _build(tmp, [(src, e) for e in range(kept)], _derive_repo_id(src_path), progress, logger)
+    whole = list(range(len(src.episodes)))
+    while True:
+        _clear_stale(tmp, src_path.parent / (src_path.name + _BAK_SUFFIX), logger=logger)
+        _progress(progress, 'prepare', 1, 1)
+        logger.info(f'repair_dataset_v3: rebuilding {len(whole)} episodes of {src_path.name} '
+                    f'(left out {src.left_out}, unreadable {src.skipped})')
+        try:
+            _build(tmp, [(src, ep) for ep in whole], _derive_repo_id(src_path), progress, logger)
+            break
+        except DataEditError as e:
+            bad = {whole[part] for part in getattr(e.__cause__, 'parts', ())}
+            if not bad or len(bad) == len(whole):
+                raise
+            whole = [ep for ep in whole if ep not in bad]
+            src.left_out = sorted([*src.left_out, *(src.episodes[ep]['episode_index'] for ep in bad)])
     with _or_discarded(tmp):
         rec = _record_with_files(src_path, S.own_record(src_path, S.folder_id(src_path)), S.files_manifest(tmp))
     _swap(tmp, src_path, rec, logger, progress=progress)
-    lost = _lost(claimed, kept)
-    logger.info(f'repair_dataset_v3: success, {kept} episodes kept, {lost} lost')
-    return {'intact': False, 'rebuilt': True, 'kept': kept, 'lost': lost}
+    logger.info(f'repair_dataset_v3: success, {len(whole)} episodes kept, {len(src.left_out)} lost')
+    return _repaired(False, len(whole), [n + 1 for n in src.left_out])
+
+
+def _repaired(intact, kept, left_out) -> dict:
+    return {'intact': intact, 'rebuilt': not intact, 'kept': kept, 'lost': len(left_out), 'left_out': list(left_out)}
 
 
 def recover_split(dataset_path) -> Optional[str]:

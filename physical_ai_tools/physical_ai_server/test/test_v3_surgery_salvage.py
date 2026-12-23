@@ -2,13 +2,12 @@
 
 A hard end (power cut, ``wsl --shutdown``, an OOM kill) in a recording session
 from before the per-episode checkpoint left ``info.json`` counting episodes
-whose data and episode parquet files never got their footer. ``salvage`` is the
-provably whole part: the episodes of every READABLE ``meta/episodes`` file, which
-must be the prefix ``0..K-1`` (a hard end only ever loses the newest ones);
-anything it cannot prove — ``info.json`` or the task table unreadable, a layout
-the engine refuses, a symlink out of the dataset, nothing readable, a readable
-episode after an unreadable one — is refused ``broken``. The rebuild itself is
-the engine's lossless ``assemble`` + ``verify`` (``data_editor_v3.repair_dataset_v3``),
+whose data and episode parquet files never got their footer. ``salvage`` is every
+take that proves whole, one by one, old or new, and names the numbers of the
+others. What says something about all of them (the task table, ``info.json``) is
+made again from them; a layout the engine refuses, a symlink out of the dataset
+and nothing whole at all are refused ``broken``. The rebuild itself is the engine's
+lossless ``assemble`` + ``verify`` (``data_editor_v3.repair_dataset_v3``),
 proven with the real LeRobot writer and a real hard kill in the server image.
 """
 
@@ -34,6 +33,7 @@ from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
 from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
 from physical_ai_server.data_processing import edit_worker  # noqa: E402
 from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
+from test_v3_cut_episode import _unaligned  # noqa: E402
 from test_v3_surgery_layout import build_dataset, build_real_dataset, tree_digest  # noqa: E402
 
 HAS_LEROBOT = importlib.util.find_spec('lerobot') is not None
@@ -62,7 +62,7 @@ def test_what_the_pc_cannot_do_costs_no_episode(tmp_path, monkeypatch, trouble):
     said = edit_worker.run_edit({'mode': 'repair', 'dataset_path': str(dataset)}, root=tmp_path)
     held = P.platform_compat.is_busy(trouble)                           # with generations 13 is another program's file
     assert (said['success'], said['message']) == (
-        False, texts_de.DATASET_FILE_BUSY_DE if held else texts_de.DATASET_NOT_NOW_DE)
+        False, texts_de.DATASET_FILE_BUSY_DE if held else texts_de.NOT_NOW_DE)
     monkeypatch.undo()
     assert len(V.salvage(root).episodes) == 2
 
@@ -123,24 +123,105 @@ def test_nothing_readable_is_refused(tmp_path):
     assert e.value.code == 'broken'
 
 
-def test_a_readable_episode_after_an_unreadable_one_is_refused(tmp_path):
-    # Never the shape of a hard end: the newest episodes are the ones lost.
-    root = build_dataset(tmp_path / 'lena' / 'omx_f_hole')
-    _split_episode_file(root, 1)
-    (root / EPISODES / 'file-000.parquet').write_bytes(b'PAR1' + b'\x00' * 64)
-    with pytest.raises(V.SurgeryError) as e:
-        V.salvage(root)
-    assert e.value.code == 'broken'
+def _shorter(root, camera, ep):
+    """The last packet of an episode gone from a camera's file: a take of a release that dropped frames in silence."""
+    src = V.Source(root)
+    path = src.video_file(ep, camera)
+    end = src.episodes[ep][f'videos/{camera}/to_timestamp']
+    out = path.with_name('short.mp4')
+    with av.open(str(path)) as old, av.open(str(out), 'w') as new:
+        stream = old.streams.video[0]
+        copy = new.add_stream_from_template(template=stream, opaque=True)
+        copy.time_base = stream.time_base
+        for packet in old.demux(stream):
+            if packet.dts is not None and packet.pts != round(end / stream.time_base) - round(1 / 30 / stream.time_base):
+                packet.stream = copy
+                new.mux(packet)
+    os.replace(out, path)
 
 
-@pytest.mark.parametrize('what', ['info', 'tasks'])
-def test_an_unreadable_info_or_task_table_is_refused(tmp_path, what):
-    root = build_dataset(tmp_path / 'lena' / f'omx_f_{what}')
-    target = root / 'meta' / ('info.json' if what == 'info' else 'tasks.parquet')
-    target.write_bytes(target.read_bytes()[: len(target.read_bytes()) // 2])
+def _rows(root, change):
+    f = root / 'data' / 'chunk-000' / 'file-000.parquet'
+    pq.write_table(change(pq.read_table(f)), f)
+
+
+def _split_rows(root, first_rows, change):
+    """The data in two files, the last episode's rows (``change``d) in the second."""
+    f = root / 'data' / 'chunk-000' / 'file-000.parquet'
+    rows, table = pq.read_table(f), root / EPISODES / 'file-000.parquet'
+    pq.write_table(rows.slice(0, first_rows), f)
+    pq.write_table(change(rows.slice(first_rows)), f.with_name('file-001.parquet'))
+    episodes = pq.read_table(table).to_pylist()
+    episodes[2]['data/file_index'] = 1
+    pq.write_table(pa.Table.from_pylist(episodes), table)
+
+
+@pytest.mark.parametrize('harm, left_out', [
+    (lambda root: (_split_episode_file(root, 1), (root / EPISODES / 'file-000.parquet').write_bytes(b'PAR1' + b'\0' * 64)), [0]),
+    (lambda root: _shorter(root, 'observation.images.scene', 1), [1]),
+    (lambda root: _rows(root, lambda t: t.slice(0, t.num_rows - 1)), [2]),
+    (lambda root: _rows(root, lambda t: t.filter(pa.compute.not_equal(t['episode_index'], 0))), [0]),
+    (lambda root: _rows(root, lambda t: t.take([1, 0, *range(2, t.num_rows)])), [0]),
+    (lambda root: _split_rows(root, 41, lambda t: t.set_column(
+        t.schema.get_field_index('action'), 'action', pa.array(['x'] * t.num_rows))), [2]),
+], ids=['an old table file', 'a video one frame short', 'a row short', 'no rows', 'rows out of order', 'no numbers'])
+def test_what_is_not_whole_is_left_out_and_named_and_the_rest_is_kept(tmp_path, harm, left_out):
+    """One bad take cost the whole dataset, however old it was."""
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_a')
+    before = V.Source(root)
+    identities = [V.episode_identity(before, e) for e in range(3)]
+    harm(root)
+    src = V.salvage(root)
+    assert src.left_out == left_out
+    assert [V.episode_identity(src, e) for e in range(len(src.episodes))] == [
+        i for n, i in enumerate(identities) if n not in left_out]
+
+
+def test_a_row_that_was_written_twice_counts_once(tmp_path):
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_a')
+    table = pq.read_table(root / EPISODES / 'file-000.parquet')
+    pq.write_table(table.slice(2), root / EPISODES / 'file-001.parquet')
+    src = V.salvage(root)
+    assert [r['episode_index'] for r in src.episodes] == [0, 1, 2] and src.left_out == []
+
+
+def test_takes_that_are_whole_and_cannot_be_cut_are_never_dropped(tmp_path):
+    """A dataset of somebody else's recorder, its episodes not on keyframes: nothing is damaged, and there is no lossless copy."""
+    root = _unaligned(build_dataset(tmp_path / 'lena' / 'omx_f_a'))
     with pytest.raises(V.SurgeryError) as e:
         V.salvage(root)
-    assert e.value.code == 'broken'
+    assert e.value.code == 'unaligned'
+
+
+def test_a_torn_task_table_is_read_off_the_takes(tmp_path):
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_a', tasks=['Hebe.', 'Lege.', 'Hebe.'])
+    tasks = V.Source(root).task_by_index
+    (root / 'meta' / 'tasks.parquet').write_bytes(b'PAR1')
+    src = V.salvage(root)
+    assert src.task_by_index == tasks and len(src.episodes) == 3
+    with pytest.raises(V.SurgeryError):
+        V.Source(root)
+
+
+@needs_lerobot
+@pytest.mark.parametrize('name, damaged', [('omx_f_a', False), ('omx_f_a', True), ('downloaded', False)])
+def test_a_torn_info_json_is_made_again_from_the_robot_and_the_files(tmp_path, name, damaged):
+    """A power cut empties it, and every take is there. Whose joints the columns are only the robot's profile says."""
+    root = build_dataset(tmp_path / 'lena' / name)
+    info = V.read_info(root)
+    if damaged:
+        (root / 'data' / 'chunk-000' / 'file-0000.parquet').write_bytes(b'PAR1')         # sorts first, says nothing
+    (root / 'meta' / 'info.json').write_bytes(b'')
+    if name == 'downloaded':
+        with pytest.raises(V.SurgeryError) as e:
+            V.salvage(root, name)
+        assert e.value.code == 'broken'
+        return
+    made = V.salvage(root, name).info
+    assert (made['fps'], made['robot_type']) == (info['fps'], 'omx_f')
+    for key, feature in info['features'].items():
+        if key.startswith('observation') or key == 'action':
+            assert made['features'][key]['names'] == feature['names'] and list(made['features'][key]['shape']) == list(feature['shape'])
 
 
 def test_a_symlink_out_of_the_dataset_is_refused_never_skipped(tmp_path):
@@ -217,7 +298,7 @@ def test_a_dataset_a_hard_end_broke_is_rebuilt_from_its_readable_episodes(tmp_pa
     assert len(episode_files) == (2 if lost > 10 else 1), 'a footer-less episode file only beyond the buffer'
 
     result = _repair(dataset)
-    assert result == {'intact': False, 'rebuilt': True, 'kept': 3, 'lost': lost}
+    assert result == {'intact': False, 'rebuilt': True, 'kept': 3, 'lost': lost, 'left_out': list(range(4, 4 + lost))}
     assert not _marker(dataset).exists()
     root = P.live_dir(dataset)
     src = V.integrity(root)
@@ -236,7 +317,7 @@ def test_an_intact_interrupted_dataset_only_loses_its_marker_and_temp_folders(tm
     (stray / 'observation.images.scene_streaming.mp4').write_bytes(b'\x00' * 64)
     _marker(dataset).write_text('{}', encoding='utf-8')
     digest = tree_digest(root / 'data'), tree_digest(root / 'meta'), tree_digest(root / 'videos')
-    assert _repair(dataset) == {'intact': True, 'rebuilt': False, 'kept': 2, 'lost': 0}
+    assert _repair(dataset) == {'intact': True, 'rebuilt': False, 'kept': 2, 'lost': 0, 'left_out': []}
     assert (tree_digest(root / 'data'), tree_digest(root / 'meta'), tree_digest(root / 'videos')) == digest
     assert not _marker(dataset).exists() and not stray.exists()
 
@@ -248,5 +329,6 @@ def test_the_boot_judgement_never_rebuilds(tmp_path):
     _hard_killed_resumed_session(root, n=8)
     _marker(dataset).write_text('{}', encoding='utf-8')
     digest = tree_digest(root)
-    assert _repair(dataset, rebuild=False) == {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None}
+    assert _repair(dataset, rebuild=False) == {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None,
+                                               'left_out': None}
     assert tree_digest(root) == digest and _marker(dataset).exists()

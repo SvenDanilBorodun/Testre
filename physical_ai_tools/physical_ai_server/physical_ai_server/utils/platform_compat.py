@@ -208,12 +208,23 @@ def fsync_tree(path):
     """The content of every file below ``path`` on the disk. They were written a moment
     ago, so a scanner may be reading them."""
     for file in files_below(path):
-        retry_busy(_fsync_file, file, wait_s=SCAN_WAIT_S)
+        retry_busy(fsync_file, file, wait_s=SCAN_WAIT_S)
 
 
-def _fsync_file(path):
+def fsync_file(path):
     with open(path, 'r+b') as f:                # Windows flushes only a writable handle
         os.fsync(f.fileno())
+
+
+def fsync_folder(path):
+    """The names in the folder on the disk: a file's own flush does not promise them on POSIX
+    (fsync(2)). Windows flushes no folder."""
+    if not WINDOWS:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 def lock_file(fd):

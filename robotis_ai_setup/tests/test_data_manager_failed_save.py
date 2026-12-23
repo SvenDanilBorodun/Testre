@@ -104,7 +104,9 @@ class _Writer(H._Dataset):
             number = int(self.row.split()[-1])
             row = self.meta.root / 'meta' / 'episodes' / 'chunk-000' / f'file-{number:03d}.parquet'
             row.parent.mkdir(parents=True, exist_ok=True)
-            content, self.row = self.row, 'begun'
+            content = self.row
+            if self.plan.get('row') == 'full':
+                self.row = 'begun'                      # refused before it is begun, it stays in memory
             self._write('row', row, content)
             self.row = None
         self.finalized = True
@@ -239,6 +241,16 @@ class ASaveThatRaised(_Case):
                     self.assertTrue(dm.end_after_error())
                     dm._lerobot_dataset.plan.clear()
                     self.nothing_is_left_of_it(dm, uploads, root, before, saved=1)
+
+    def test_is_taken_back_with_a_row_that_is_still_in_memory(self):
+        """Both closes fail before the row is written: Python would write it when it frees the object, days later."""
+        dm, uploads, root, before = self.before_the_save_of(2, n=5)
+        dm._lerobot_dataset.plan.update(info='full', footer='full', row=OSError(28, 'No space left on device'))
+        with self.assertRaises(OSError):
+            H.run_to_end(dm)
+        self.assertTrue(dm.end_after_error())
+        dm._lerobot_dataset.plan.clear()                # there is room again
+        self.nothing_is_left_of_it(dm, uploads, root, before, saved=1)
 
     def test_is_taken_back_where_an_open_file_cannot_be_removed(self):
         """Windows. The data file is let go by the second close only."""

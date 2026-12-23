@@ -983,7 +983,7 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
 
 #### B09 — The kernel on the HAT; the HIL safety benches (B4, B5, B10, VR12/VR14 through the firmware)
 - **summary.** Integrate `core/` into `hat_a/`: link task (core 0) decodes/validates and pushes commands into a
-  static lock-free SPSC queue; bus task (core 1) runs the cycle and publishes a double-buffered snapshot; TX "drop,
+  static lock-free SPSC queue; bus task (core 1) runs the cycle and publishes its snapshots through a lock-free ring (as built: a double buffer would tear, `core/xcore.h`); TX "drop,
   never block"; no allocation, logging or flash access in bus-task translation units; flash writes only from the link
   task in the states appendix protocol §3.6 allows, each bracketed by `flash_epoch`; TWDT 1 s on the bus task plus the
   bus-cycle monitor in the link task, deciding with B08's pure `core/monitor.c` (bus progress per transaction, relaxed in
@@ -1024,7 +1024,7 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      reports a new `boot_id`).
   5. External (records, revision 6): X1, X2, X4, X5, X6, X8, X9 and X10 of appendix proofs §2.1, each against its
      bar; X1's verdict (`vc`-like or `none`-like within ± 10 ms) and the refit of the simulator's servo model recorded
-     before any register or tracker decision; `max_cycle_us` ≤ 2 ms per cycle with the generator and, in a
+     before any register or tracker decision; `max_cycle_us` ≤ 3.0 ms per cycle (owner, D-20261223-bench-bars-cycle-and-stream) with the generator and, in a
      `BP_TRACKER` build, the tracker (X9).
   6. **Revision 7:** `build.sh --qemu-vectors` runs, besides B07a/B07's families, every integer family of B08 —
      `stop`, `generator`, `setpoint_validate`, and `tracker` in a `BP_TRACKER` build of the runner — and compares each

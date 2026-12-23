@@ -126,8 +126,8 @@ class HatArm:
         return self._driver
 
     # ── the session ────────────────────────────────────────────────────────
-    def connect(self, within_s=CONNECT_S):
-        """The port opened, PROBE answered, HELLO accepted, heartbeats begun. Returns the HELLO_ACK."""
+    def connect(self, within_s=CONNECT_S, beating=True):
+        """The port opened, PROBE answered, HELLO accepted, heartbeats begun (or, on purpose, not). Returns the HELLO_ACK."""
         end = self.clock.now() + within_s
         why = "no PROBE_ACK: is the board powered, SW1 in the ESP32 position and the right port named?"
         while True:
@@ -145,8 +145,9 @@ class HatArm:
             if self.clock.now() > end:
                 raise BenchStop(why)
             self.clock.sleep(0.1)
-        self.beating = True
-        self._beat()
+        self.beating = beating
+        if beating:
+            self._beat()
         return self.hello
 
     def disconnect(self):

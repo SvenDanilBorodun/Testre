@@ -651,29 +651,45 @@ let it fall limp by itself 300 s later. `verdict by script` is `pass` only when 
 python native/bench/b4_link_loss.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256>
 python native/bench/b5_stall_smoothness.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256>
 python native/bench/b10_seam.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256>
-python native/bench/hil_checklist.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256>
+python native/bench/hil_checklist.py --bench --port COM5 --servo-port COM6 --arm-serial V1-0001 --image-sha256 <app sha256>
 ```
+
+What every program judges besides its own question: each joint follows its goal and rests at it, within what a good arm
+does (`lib/hat_bars.py`; about 1 degree at rest, up to 23 degrees behind at the roll's fastest). These limits come from the
+driver, the tower kit's design and a simulated servo, and nobody has measured them: **if a sound arm misses one, write the
+numbers down and go on**, the record keeps them. A joint past the end of its position map is never energised: the program
+names it and how many degrees it is past.
 
 - **B4 — the computer is gone** (about 4 minutes; film it at 60 fps). A 3 s glide and an 8 s replay, each with the
   program's host killed, the USB cable pulled (you do that when it asks: pull **as soon as the arm moves**, plug it back in
   within a few seconds, press Enter), and suspended for 0.2, 0.5, 1 and 2 s; then a setpoint stream, 15 s of heartbeats
-  alone, and silence. Bars: the stop begins 1.0 s ± 10 ms after the last heartbeat (plus the link's own measured jitter,
-  which is recorded; above 5 ms the program refuses to judge), the arm holds within the stop bound, does not move again
+  alone, and silence. Bars: the stop begins 1.0 to 1.012 s after the last heartbeat (plus the link's own measured jitter,
+  which is recorded; above 5 ms the program refuses to judge), the arm brakes as long as it should, does not move again
   (3 ticks), and a pause under a second changes no goal. `--cases glide:kill,setpoint` runs only those.
 - **B5 — the computer stalls** (about 2 minutes, no hands). One 8 s motion as a replay and as a stream, without a stall and
-  with three of 100, 250 and 500 ms. Bars: no latch; the replay's error with stalls at most 1.5 times the one without; in a
-  stream the arm rests during the stall without swinging back (3 ticks) and is back at 1.5 times 1.2 s after it. The
-  stream's error over the whole run is recorded, not judged: its lost rows are a way the arm has to catch up.
+  with three of 100, 250 and 500 ms. Bars: no latch; every joint within its fixed limit of the goal, also without a stall;
+  the replay's error with stalls at most 1.5 times the one without; in a stream every goal is its row's, the arm rests
+  during the stall without swinging back (3 ticks) and is judged from 1.2 s after it (owner,
+  D-20261223-bench-bars-cycle-and-stream). The stream's error over the whole run is recorded and shown, not judged: its
+  lost rows are a way the arm has to catch up.
 - **B10 — the end of the position map** (about 3 minutes). You turn the limp joint 2, then 3, by hand to its +180° stop and
   support it there: the torque-on must be refused, as today's driver refuses it. Then joint 3 unfolds to its full extension
   (the goal is clamped at tick 3967) and runs into that clamp at 1, 2 and 4.36 rad/s without slowing down — **the last is
   the servos' full speed: stand back, hand at the 12 V switch** (it asks before each). Bar: under 128 ticks past the goal. If a
-  joint's stop lies before tick 4056 the case is `not done`: the stop itself then protects the edge.
-- **HIL — the checklist** (about 25 minutes, 5 of them the idle rule). It says what to do with your hands: the RESET and the
-  BOOT key, a servo cable, the 12 V, esptool, a shop servo and one provisioned with `Max_Torque_Limit` 0. `--items
+  joint's stop lies before tick 4056 the case is `not done`: the stop itself then protects the edge. A stop that lets the
+  joint past the END of its map is another matter: the program says by how many degrees. Up to 3.5 the torque-on is
+  still refused; further on neither the board nor today's driver refuses it and the joint would turn half a turn, so the
+  case fails without trying it. **That is a finding about the arm, not the board: tell the build session the degrees.**
+- **HIL — the checklist** (about 45 minutes, 5 of them the idle rule). It says what to do with your hands: the RESET and the
+  BOOT key, a servo cable, the 12 V, esptool, a shop servo and one provisioned with `Max_Torque_Limit` 0. In
+  `one-joint-at-a-time` you say which joint moved and which way: **look, do not guess**, nothing else finds two joints that
+  are mixed up in the board's whole view. In `servos-asked-directly` a second USB cable goes into the HAT's servo socket
+  (`--servo-port`) and you move SW1 to the set-up position and back while the arm holds, a hand under the forearm; that
+  moving SW1 with the 12 V on harms nothing is assumed, not measured. `idle-across-restart` waits for the update package's
+  REBOOT and says so. `--items
   boot-key-glide,brown-out` runs only those; `--help` lists them. When the board noticed nothing it asks whether you did it:
   answer honestly, `n` is „not done“, `y` is a failure of the board. Three items wait for the update package (spec B, B10),
-  so its best verdict today is `no_bar` with exactly those three under `not_run`.
+  so its best verdict today is `no_bar` with those three and `idle-across-restart` under `not_run`.
 
 **The images for X1, X2, X4, X5, X8 and X10** are `bench` images; what is compiled into one is in its version, which every
 program prints (`b1-bench-254t` = Acceleration 254, the tracker on). `<bench pub>` is the session's own public key, kept

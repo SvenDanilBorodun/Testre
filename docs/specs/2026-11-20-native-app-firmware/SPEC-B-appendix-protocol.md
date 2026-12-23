@@ -555,7 +555,7 @@ driver). ENERGISE and TORQUE_OFF are allowed under every latch, `STOP_KEY` inclu
    under the `vc` model `Acceleration` 50 costs ≈ 40 ms of lag (a stream of goals trails by ≈ v/(2A): 65 ms at 1 rad/s
    with 50, 13 ms with 254); under the `none` model it does nothing (research §2.3, §2.4). LeRobot runs its SO
    followers at 254 (`lerobot/motors/feetech/feetech.py::configure_motors`).
-6. Publish the STATE snapshot (double buffer); HEALTH every 10th cycle; append the state-ring snapshot (§3.7).
+6. Publish the STATE snapshot (as built: a lock-free ring, `core/xcore.h`; a double buffer would tear); HEALTH every 10th cycle; append the state-ring snapshot (§3.7).
 **Bus monitor (FX-B5).** The bus task increments `bus_progress` once per cycle and once per completed bus transaction
 (revision 9, review FW-3: ONE counter on the HAL, incremented in `core/busio.c` for every transaction of every caller —
 the boot probe and its 1 s re-probe, diagnostics, the kernel, the health round — and once per tick; a re-probe of a

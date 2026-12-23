@@ -36,5 +36,17 @@
   {"constant": "BP_PROBE_TIMEOUT_US", "file": "native/firmware/core/probe.h", "value": 12000, "why": "appendix protocol 5.1: 12 ms a ping, for a servo that still starts up", "bench": "B1, B9"},
   {"constant": "LINK_BAUD", "file": "native/firmware/hat_a/main/hal_link.c", "value": 2000000, "why": "the CH343P's datasheet; no HAT has carried it on a school computer", "bench": "S13c"},
   {"constant": "CONFIG_ESPTOOLPY_FLASHSIZE_4MB", "file": "native/firmware/hat_a/sdkconfig.defaults", "value": "y", "why": "the ESP-WROOM-32's datasheet; the HAT's schematic states no size", "bench": "B9"},
-  {"constant": "CONFIG_ESP_TASK_WDT_TIMEOUT_S", "file": "native/firmware/hat_a/sdkconfig.defaults", "value": 1, "why": "more than twice the flash datasheet's longest sector erase (400 ms)", "bench": "P7"}
+  {"constant": "CONFIG_ESP_TASK_WDT_TIMEOUT_S", "file": "native/firmware/hat_a/sdkconfig.defaults", "value": 1, "why": "more than twice the flash datasheet's longest sector erase (400 ms)", "bench": "P7"},
+  {"constant": "BUS_BAUD", "file": "native/firmware/hat_a/main/hal_bus.c", "value": 1000000, "why": "the servos' factory rate; the bus's 1 is only a 10 kOhm pull-up, and nobody has seen its edges on this HAT with six servos", "bench": "B1"},
+  {"constant": "HOME_JOINTS_RAD", "file": "native/protocol/arm_spec.py", "value": [0.0, 0.64, 0.64, 0.0, 0.0], "why": "today's driver (owner D49); joint 3 holds the level forearm at an estimated 141 % of its rated torque", "bench": "RG-H1"},
+  {"constant": "GRIPPER_OPEN_RAD", "file": "native/protocol/arm_spec.py", "value": 0.9, "why": "today's driver; the claw's gear ratio is the CAD's", "bench": "VR16"},
+  {"constant": "STOP_KEY_DEBOUNCE_CYCLES", "file": "native/protocol/arm_spec.py", "value": 3, "why": "30 ms, longer than an ordinary key bounces; no key of this HAT has been looked at", "bench": "HIL"},
+  {"constant": "TRACKER_NV", "file": "native/protocol/arm_spec.py", "value": 2, "why": "the research's simulated servo: the velocity loop's 20 ms", "bench": "X4, X5"},
+  {"constant": "TRACKER_NLIN", "file": "native/protocol/arm_spec.py", "value": 8, "why": "the research's simulated servo: the last 80 ms on a straight line", "bench": "X4, X5"},
+  {"constant": "REST_TICKS", "file": "native/bench/lib/hat_bars.py", "value": 12, "why": "how far a resting joint may be from its goal: three times what the driver's tower check grants the dead zone", "bench": "B5, X10"},
+  {"constant": "SAG_FACTOR", "file": "native/bench/lib/hat_bars.py", "value": 2.0, "why": "gravity on top of that: twice the tower kit's design sag, whose own numbers are the design prior's", "bench": "B5, RG-H1"},
+  {"constant": "LOOP_LAG_S", "file": "native/bench/lib/hat_bars.py", "value": 0.066, "why": "the slowest joint the research simulated; what a good arm's joints lag in motion", "bench": "B5, X2"},
+  {"constant": "BAR_CYCLE_US", "file": "native/bench/hil_checklist.py", "value": 3000, "why": "D-20261223-bench-bars-cycle-and-stream: the wire's 2.0 to 2.6 ms at 20 to 100 us of turnaround, and the CPU", "bench": "X9, B1"},
+  {"constant": "BAR_RESTART_S", "file": "native/bench/hil_checklist.py", "value": 3.0, "why": "what a restart may take that the board does not count; 0.4 s under QEMU", "bench": "HIL"},
+  {"constant": "DTR_BAR_US", "file": "native/bench/hil_checklist.py", "value": 60000, "why": "30 ms of debounce, a cycle, and 20 ms assumed for the line's way over USB", "bench": "HIL"}
 ]

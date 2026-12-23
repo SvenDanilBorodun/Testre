@@ -38,6 +38,9 @@ OPERATOR_S = 30.0                    # how long the operator has for a plug or a
 READ_FAIL_US = int(spec.READ_FAIL_STOP_S * 1e6)
 IDLE_US = spec.T_IDLE_TORQUE_OFF_US
 BAR_IDLE_US = 1_000_000
+REBOOT_AT = 2 / 3                    # of the idle time
+BAR_RESTART_S = 3.0                  # the restart, which the board does not count: 0.4 s under QEMU, unmeasured on the chip
+BAR_CYCLE_US = 3_000                 # X9 with fast servos; the wire alone takes 2.0 to 2.6 ms (D-20261223-bench-bars-cycle-and-stream)
 GLIDE = b4.GLIDE_TARGET
 KEY_MOTIONS = ("glide", "replay", "teleop", "setpoint")
 ON_A_PATH = ("glide", "replay", "dtr")  # these brake along their path; a stream keeps its last goal
@@ -252,16 +255,24 @@ class Items:
 
     # ── the arm at HOME ────────────────────────────────────────────────────
     def cycle_time(self):
-        """Half a minute of motion: the bus cycle fits its 10 ms."""
+        """X9: half a minute of motion, no bus cycle longer than 3 ms. A lost reply makes a cycle longer and is the bus's
+        matter (B1): its tenth of a second is recorded, not judged. The path is sent before, so no command is in it."""
         self.standing()
-        arm = self.arm
-        mark = arm.mark()
+        arm, health, points = self.arm, [], hat_arm.replay_points()
         for _ in range(3):
-            arm.play(hat_arm.replay_points(), G.TRAJ_PURPOSE_REPLAY)
-        health = arm.named("HEALTH", mark)
-        out = {"max_cycle_us": max(h["max_cycle_us"] for h in health), "healths": len(health)}
+            start = arm.start(points, G.TRAJ_PURPOSE_REPLAY)
+            mark = arm.mark()
+            arm.finish(start, points[-1][1])
+            health += arm.named("HEALTH", mark)[1:]    # the first one still counts the commands' cycles
+        whole = [h["max_cycle_us"] for h in health if not h["bus_missed"] and not h["bus_corrupt"]]
+        out = {"max_cycle_us": max(whole, default=None), "with_lost_replies_us": max(h["max_cycle_us"] for h in health),
+               "healths": len(health), "healths_without_a_lost_reply": len(whole)}
         out.update({key: sum(h[key] for h in health) for key in ("cycle_overruns", "bus_missed", "bus_corrupt")})
         failures = [f"{out['cycle_overruns']} cycles ran over their 10 ms"] if out["cycle_overruns"] else []
+        if len(whole) < len(health) // 2:
+            failures.append(f"only {len(whole)} of {len(health)} tenths of a second without a lost reply")
+        elif out["max_cycle_us"] > BAR_CYCLE_US:
+            failures.append(f"a cycle took {out['max_cycle_us'] / 1000:.1f} ms, {BAR_CYCLE_US / 1000:.0f} is the most")
         return out, failures, []
 
     def one_joint_at_a_time(self):
@@ -630,6 +641,45 @@ class Items:
         return {"after_us": int(after)}, failures, []
 
 
+    def idle_across_restart(self):
+        """The 300 s without a host go on across a restart: the arm holds, the board restarts itself after 200 s, the arm still
+        holds and falls limp after 300 s in all. By this computer's clock: never sooner, and later only by the restart, which
+        the board does not count. REBOOT is a software restart; the RESET key would be a power-on, which begins again."""
+        self.standing()
+        arm = self.arm
+        self.ask(f"The arm holds for {IDLE_US / 6e7:.0f} minutes without this computer. After {REBOOT_AT * IDLE_US / 6e7:.1f} the "
+                 "board restarts and must go on holding; at the end the arm falls limp by itself: clear its way and keep a hand "
+                 "near the forearm. Press Enter ")
+        arm.run(0.2)
+        arm.beating = False
+        quiet = arm.last_heartbeat
+        arm.run(REBOOT_AT * IDLE_US / 1e6)
+        answer = arm.do("REBOOT")
+        if answer in ("not_in_variant", "unknown_type"):
+            arm.beating = True
+            raise NotDone("this firmware has no REBOOT yet: it comes with the update package (B10)")
+        arm.run(1.0)                      # the board answers first and restarts then
+        arm.disconnect()
+        before, ack = arm.hello["boot_id"], arm.connect(beating=False)
+        failures = [] if answer == "ok" else [f"REBOOT was answered {answer}"]
+        if ack["boot_id"] == before:
+            failures.append("the board did not restart")
+        if ack["torque_mask"] != ALL_SERVOS:
+            return {}, failures + [f"after the restart the arm no longer held: torque {ack['torque_mask']:#x}"], []
+        event = arm.event("idle_torque_off", (1 - REBOOT_AT) * IDLE_US / 1e6 + 5 * BAR_RESTART_S)
+        if event is None:
+            return {}, failures + [f"the torque did not go off within {arm.clock.now() - quiet:.0f} s: the count began again"], []
+        after = next(at for at, name, f in reversed(arm.heard) if f is event) - quiet
+        if after < IDLE_US / 1e6 - 0.1:
+            failures.append(f"the arm fell EARLY, after {after:.2f} s")
+        if after > IDLE_US / 1e6 + BAR_RESTART_S:
+            failures.append(f"the torque went off after {after:.2f} s")
+        failures += self.says("Did the arm fall limp, and is every joint soft now?", "the arm still holds")
+        arm.disconnect()
+        arm.connect()
+        return {"after_s": round(after, 3), "reset_reason": ack["reset_reason"]}, failures, []
+
+
 ITEMS = {
     "boot-is-limp": Items.boot_is_limp, "no-probe-ack": Items.no_probe_ack,
     "probe-while-booting": Items.probe_while_booting, "diag-unsigned": Items.diag_unsigned,
@@ -641,7 +691,7 @@ ITEMS = {
     "reset-in-motion": Items.reset_in_motion,
     **{f"boot-key-{m}": (lambda self, m=m: self.boot_key(m)) for m in KEY_MOTIONS},
     "dtr-alone": Items.dtr_alone, "servo-cable": Items.servo_cable, "brown-out": Items.brown_out,
-    "idle-torque-off": Items.idle_torque_off,
+    "idle-torque-off": Items.idle_torque_off, "idle-across-restart": Items.idle_across_restart,
 }
 CASES = tuple(ITEMS) + tuple(LATER)
 
@@ -665,7 +715,7 @@ def run(arm, args, started_at, ask=input, script=__file__, servo_bus=None):
     hat_arm.write_record(
         "HIL", script, arm, args, started_at, parameters={"items": list(args.items)}, summary=summary,
         bar={"read_fail_us": READ_FAIL_US, "idle_us": IDLE_US, "idle_tolerance_us": BAR_IDLE_US,
-             "after_hold_ticks": b4.BAR_HOLD_TICKS, "a_stop_ticks_s2": spec.A_STOP_TICKS_S2, "cycle_overruns": 0,
+             "after_hold_ticks": b4.BAR_HOLD_TICKS, "a_stop_ticks_s2": spec.A_STOP_TICKS_S2, "cycle_overruns": 0, "cycle_us": BAR_CYCLE_US,
              "command_us": COMMAND_BAR_US, "dtr_us": DTR_BAR_US, "one_joint_within_ticks": MOVED_WITHIN_TICKS,
              "same_reading": {"ticks": SAME_TICKS, "temperature_c": SAME_TEMP_C, "voltage_dv": SAME_VOLTAGE_DV},
              "rest_ticks": hat_bars.REST_TICKS},

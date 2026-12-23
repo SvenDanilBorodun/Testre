@@ -41,6 +41,8 @@ import b5_stall_smoothness as b5  # noqa: E402
 import b10_seam as b10  # noqa: E402
 import hil_checklist as hil  # noqa: E402
 import hostbuild  # noqa: E402
+from edubotics_boardproto import _generated as G  # noqa: E402
+from edubotics_boardproto import frame, pack, unpack  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard.armlink_child import PacedClock, WallPort  # noqa: E402
@@ -671,6 +673,7 @@ class Rig:
         self.refuses_unsigned = False
         self.wrong = fs.factory_servo(6, raw=2635)
         self.lazy_eyes = None          # what an operator says who does not look
+        self.reboots = False           # a firmware that has REBOOT
         self.turns_the_base_by = 340
         for sid, celsius in zip(range(1, 7), (31, 38, 41, 33, 30, 29)):
             self.bus.set_temperature(sid, celsius)
@@ -702,6 +705,8 @@ class Rig:
                 self.sb = rig.sb
                 if rig.fragile and rig.clock.now_us - rig.reset_at < 200_000:
                     rig.rom = True     # the image crashes when it is spoken to while it starts
+                if rig.reboots and rig.reboot_ordered(bytes(data)):
+                    return len(data)
                 return len(data) if rig.rom else super().write(data)
 
         return Port()
@@ -714,6 +719,19 @@ class Rig:
         self.rom, self.reset_at = False, self.clock.now_us
         self.sb.io0_low = False
         self.sb.reset(1)
+
+    def reboot_ordered(self, data):
+        """The update package's REBOOT, which this firmware does not have yet: its answer, then a software reset."""
+        try:
+            packet = frame.decode_frame(data.strip(b"\x00"))
+        except frame.FrameError:
+            return False
+        if packet.type != G.TYPE_REBOOT:
+            return False
+        _name, fields = unpack(packet)
+        self.sb._unread += frame.encode_frame(pack("ACK", {"cmd_id": fields["cmd_id"], "result": 0, "detail": 0}, 1))
+        self.plan.append((self.clock.now_us + 50_000, lambda: self.sb.reset(3)))
+        return True
 
     def flash(self, variant):
         self.rom = self.refuses_unsigned and variant != S.PROD
@@ -813,7 +831,7 @@ class Rig:
 
 class Hil(BenchCase):
     LIMP = ("boot-is-limp", "no-probe-ack", "probe-while-booting", "diag-unsigned", "spare-servo")
-    STANDING = tuple(hil.ITEMS)[tuple(hil.ITEMS).index("one-joint-at-a-time"):-1]
+    STANDING = tuple(hil.ITEMS)[tuple(hil.ITEMS).index("one-joint-at-a-time"):-2]
 
     def run_hil(self, rig, items):
         verdict, doc, said = self.bench(hil, rig.sb, self.args(items=list(items), servo_port="sim"), port=rig.port,
@@ -956,6 +974,46 @@ class Hil(BenchCase):
                     else:
                         self.assertEqual(verdict, "fail")
                         self.assertIn(says, " ".join(summary["failures"]))
+
+    def test_the_idle_time_goes_on_across_a_restart(self):
+        """The 300 s played in 9, on a board that has the REBOOT of the update package."""
+        shorter = ("generated/bp_arm_spec.h", "#define BP_T_IDLE_TORQUE_OFF_US 300000000", "#define BP_T_IDLE_TORQUE_OFF_US 9000000")
+        cases = {
+            "as it is": ([], None),
+            "the count begins again": ([("watchdog.c", "    if (keep == NULL || !outlived(reset_reason)) return 0;\n",
+                                         "    (void)outlived;\n    (void)reset_reason;\n    if (keep != NULL) return 0;\n")], "the count began again"),
+            "it falls at the restart": ([("watchdog.c", "    us = (int64_t)ms * 1000;\n", "    us = (int64_t)ms * 1000 * 100;\n")],
+                                        "after the restart the arm no longer held"),
+            "it falls a second early": ([("watchdog.c", "    us = (int64_t)ms * 1000;\n", "    us = (int64_t)ms * 1000 + 1000000;\n")],
+                                        "fell EARLY, after 8."),
+        }
+        with mock.patch.object(hil, "IDLE_US", 9_000_000), mock.patch.object(hil, "BAR_RESTART_S", 0.5):
+            for name, (edits, says) in cases.items():
+                with self.subTest(board=name):
+                    rig = Rig(self, core=self.broken_cores([[shorter, *edits]])[0])
+                    rig.reboots = True
+                    verdict, summary, _said = self.run_hil(rig, ["idle-across-restart"])
+                    if says is None:
+                        self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+                    else:
+                        self.assertEqual(verdict, "fail")
+                        self.assertIn(says, " ".join(summary["failures"]))
+            rig = Rig(self, core=self.broken_cores([[shorter]])[0])
+            verdict, summary, _said = self.run_hil(rig, ["idle-across-restart"])
+            self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+            self.assertIn("no REBOOT yet", summary["not_run"]["idle-across-restart"])
+
+    def test_a_cycle_longer_than_3_ms_fails(self):
+        for turnaround_us, says in ((100, None), (400, "a cycle took 5.0 ms, 3 is the most")):
+            with self.subTest(turnaround_us=turnaround_us):
+                rig = Rig(self)
+                rig.bus.base_turnaround_us = turnaround_us
+                verdict, summary, _said = self.run_hil(rig, ["cycle-time"])
+                if says is None:
+                    self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+                    self.assertGreater(summary["cases"]["cycle-time"]["max_cycle_us"], 2_000)
+                else:
+                    self.assertIn(says, " ".join(summary["failures"]))
 
     def test_a_board_that_dies_when_spoken_to_while_it_starts_fails(self):
         rig = Rig(self)

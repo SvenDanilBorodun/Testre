@@ -2,12 +2,14 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""``native/bench/unmeasured.json``: every entry names a real constant with exactly its value, no constant whose
-own comment says it waits for a bench is missing, and the one question a release asks of it fails safe (spec B, B09).
+"""``native/bench/unmeasured.json``: every entry names a real constant with exactly its value, EVERY number of the arm
+spec, the core and the HAL is either listed or has its reason here (``ACCOUNTED``), and the one question a release asks of
+the list fails safe (spec B, B09).
 """
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -28,16 +30,40 @@ ARM_SPEC = "native/protocol/arm_spec.py"
 # Words by which a comment says that a value waits: a bench's id, or a proposal's or an assumption's name.
 WAITS = re.compile(r"(?<![\w-])(?:B[1-9]|B2[a-d]|B1[0-3]|X\d+|VR\d+|RG-H1|PF-1)\b|\bPROPOSED\b|\bproposal\b|"
                    r"\bPLAUSIBLE\b|\bASSUMPTION\b|\bunmeasured\b")
-# Constants under such a comment that are not themselves the value waited for.
-NOT_THE_VALUE = {
-    "PASSTHROUGH_WRITE_REGISTERS": "waits for the package B10, not for the bench",
-    "PASSTHROUGH_REG40_VALUES": "waits for the package B10, not for the bench",
-    "HEALTH_WARN_EVENT_US": "how often the event may be sent",
-    "TRACKER_NV": "a design constant of the tracker's law", "TRACKER_NLIN": "a design constant of the tracker's law",
-    "TRACKER_Q": "the fixed point",
-    "LEADER_JOINT_LIMITS_RAD": "the follower's, whose entry covers them",
-    "LEADER_MAX_TORQUE": "0 is the rule (D-B20), nothing to measure",
+# Every other number, by the reason why no bench has to measure it. A new number belongs in the list or here.
+ACCOUNTED = {
+    "the arm's own layout, by definition": """
+        SERVO_IDS LEADER_SERVO_IDS TICKS_PER_REV CENTER_TICK RAD_PER_TICK
+        SETPOINT_WINDOWS""",
+    "the servo's registers and their coding, read back by the probe and by B9": """
+        STS3215_MODEL_NUMBER STS3250_MODEL_NUMBER RETURN_DELAY RESPONSE_STATUS_LEVEL ANGULAR_RESOLUTION_SINGLE_TURN
+        STS_REGISTERS SIGN_BIT_POSITION SIGN_BIT_HOMING_OFFSET SIGN_BIT_LOAD SAFE_TORQUE_ENABLE_VALUES STATUS_BITS
+        FP_WINDOW_TOLERANCE_TICKS PHASE_MULTITURN_BIT FINGERPRINT_SLOTS LEADER_MAX_TORQUE PASSTHROUGH_WRITE_REGISTERS
+        PASSTHROUGH_REG40_VALUES""",
+    "a rule somebody decided, not a fact about the arm": """
+        LOOP_HZ TORQUE_ABORT_ERROR_TICKS GOAL_EDGE_MARGIN_MAX_TICKS POST_ENERGISE_READ_ATTEMPTS READ_FAIL_STOP_S
+        BOOT_TORQUE_ON_ATTEMPTS BOOT_TORQUE_ON_RETRY_S T_STOP_CAP_US T_LINK_US T_STREAM_US LINK_TIMEOUT_MS_RANGE
+        TELEOP_TIMEOUT_MS_RANGE T_IDLE_TORQUE_OFF_US T_IDLE_RETRY_US SPAN_MIN_US SPAN_MAX_US TRACKER_SCALE_PCT_RANGE
+        BP_MONITOR_HANG_US BP_HEALTH_EVERY""",
+    "how often something is said or asked again": """
+        PROBE_RETRY_US SETPOINT_REFUSED_EVENT_US STATUS_BITS_EVENT_US HEALTH_WARN_EVENT_US BP_PROBE_RETRY_US
+        BP_MONITOR_SAMPLE_US""",
+    "a size or a format; a too small one is refused or counted, and a test fills it": """
+        EXECUTOR_QUEUE_POINTS TRACKER_Q BP_REQ_SLOTS BP_OUT_SLOTS BP_OUT_EVENTS BP_OUT_RING_SPARE BP_OUT_PAYLOAD
+        BP_RING_PER_TICK BP_RING_ITEMS BP_KCMD_QUEUE BP_KCMD_MEMORY BP_BUS_MAX_READ BP_BUS_MAX_IDS BP_PROBE_PING_IDS
+        BP_LATEST_NEW BP_FBUS_MAX_PARAMS BP_FBUS_OVERHEAD BP_FBUS_MAX_STATUS_LEN BP_RATE_ONE MILLION
+        HEALTH_LEN BP_SP_ACCEPT BP_EXEC_STOP_DONE BP_DIAG_MIN_PERIOD_US BP_DIAG_MAX_PERIOD_US
+        BP_DIAG_HIST_BINS BP_DIAG_HIST_BIN_US BP_DIAG_FINE_BIN_US BP_DIAG_FINE_BINS BP_DIAG_TURN_BIN_US
+        BP_DIAG_TURN_BINS""",
+    "the wire's and the clock's arithmetic": "BP_BUS_US_PER_BYTE BP_TICK_US",
+    "a mutant of the host tests, in no image": "READ_FAIL_US",
+    "the HAT's schematic, and the HAL's own buffers (QEMU: the flood, the ring download, the stacks)": """
+        BUS_TX_PIN BUS_RX_PIN BUS_RX_BUF BUS_STACK LONG_WAIT_US LINK_RX_BUF LINK_TX_BUF LINK_STACK""",
 }
+
+
+def accounted():
+    return {name for names in ACCOUNTED.values() for name in names.split()}
 
 
 def plain(value):
@@ -47,11 +73,43 @@ def plain(value):
 
 def value_in(text, name):
     """The value of ``#define NAME …`` or ``NAME=…`` in a source, or None."""
-    found = re.findall(rf"(?m)^(?:#define {re.escape(name)}[ \t]+|{re.escape(name)}=)([^\s/]+)", text)
+    found = re.findall(rf"(?m)^(?:#define {re.escape(name)}[ \t]+|{re.escape(name)} ?= ?)([^\s/]+)", text)
     if len(found) != 1:
         return None
-    number = re.fullmatch(r"\(?(-?\d+)[uUlL]*\)?", found[0])
-    return int(number.group(1)) if number else found[0].strip('"')
+    number = re.fullmatch(r"\(?(-?\d[\d_]*)[uUlL]*\)?", found[0])
+    if number:
+        return int(number.group(1))
+    return float(found[0]) if re.fullmatch(r"\d+\.\d+", found[0]) else found[0].strip('"')
+
+
+def numbers_of_spec(source):
+    """The upper-case names a Python source gives a value with a number in it."""
+    out = set()
+    for node in ast.parse(source).body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        if any(isinstance(x, ast.Constant) and type(x.value) in (int, float) for x in ast.walk(node)):
+            out |= {t.id for t in targets if isinstance(t, ast.Name) and t.id.isupper()}
+    return out
+
+
+def numbers_of_c(source):
+    """The macros of a C source defined as a plain decimal number above 3 (0 to 3 are answers, flags and indices)."""
+    found = re.findall(r"(?m)^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+\(?(\d+)[uUlL]*\)?[ \t]*(?:/\*.*)?$", source)
+    return {name for name, value in found if int(value) > 3}
+
+
+def every_number():
+    """{constant: file} of the arm spec, the core and the HAL."""
+    out = {}
+    with open(os.path.join(_REPO, ARM_SPEC), encoding="utf-8") as fh:
+        out.update(dict.fromkeys(numbers_of_spec(fh.read()), ARM_SPEC))
+    for folder in ("core", os.path.join("hat_a", "main")):
+        path = os.path.join(_REPO, "native", "firmware", folder)
+        for name in sorted(os.listdir(path)):
+            if name.endswith((".c", ".h")):
+                with open(os.path.join(path, name), encoding="utf-8") as fh:
+                    out.update(dict.fromkeys(numbers_of_c(fh.read()), name))
+    return out
 
 
 def waiting_constants(source):
@@ -81,7 +139,7 @@ class TheList(unittest.TestCase):
                 if e["file"] == ARM_SPEC:
                     actual = plain(getattr(arm_spec, e["constant"]))
                 else:
-                    self.assertRegex(e["file"], r"^native/firmware/(core|hat_a)/")
+                    self.assertRegex(e["file"], r"^native/(firmware/(core|hat_a)|bench)/")
                     with open(os.path.join(_REPO, e["file"]), encoding="utf-8") as fh:
                         actual = value_in(fh.read(), e["constant"])
                 self.assertIsNotNone(actual, "no such constant")
@@ -100,8 +158,18 @@ class TheList(unittest.TestCase):
         listed = {e["constant"] for e in unmeasured.entries()}
         self.assertLessEqual({"JOINT_SIGNS", "PHASE_EXPECTED", "ACCELERATION_SETPOINT", "HEALTH_WARN_TEMP_C",
                               "LEADER_VOLTAGE_RANGE_DV", "SETPOINT_V_TICKS_S"}, waiting, "the reading of the comments")
-        self.assertEqual(sorted(waiting - listed - set(NOT_THE_VALUE)), [])
-        self.assertLessEqual(set(NOT_THE_VALUE), waiting, "an exemption nothing needs")
+        # under such a comment, and not itself the value waited for
+        self.assertEqual(sorted(waiting - listed), ["HEALTH_WARN_EVENT_US", "LEADER_JOINT_LIMITS_RAD", "LEADER_MAX_TORQUE",
+                                                    "PASSTHROUGH_REG40_VALUES", "PASSTHROUGH_WRITE_REGISTERS", "TRACKER_Q"])
+
+    def test_every_number_is_listed_or_has_its_reason(self):
+        numbers = every_number()
+        listed = {e["constant"] for e in unmeasured.entries()}
+        self.assertGreater(len(numbers), 100)
+        self.assertEqual({n: f for n, f in sorted(numbers.items()) if n not in listed | accounted()}, {},
+                         "a number nobody has a source for: into unmeasured.json, or its reason into ACCOUNTED")
+        self.assertEqual(sorted(accounted() - set(numbers)), [], "a reason for a number that is gone")
+        self.assertEqual(sorted(accounted() & listed), [], "listed and excused")
 
 
 class TheTestSeesAWrongList(unittest.TestCase):
@@ -110,6 +178,12 @@ class TheTestSeesAWrongList(unittest.TestCase):
         self.assertEqual([value_in(text, n) for n in ("BP_X", "CONFIG_Y", "BP_Z", "BP_NONE")], [500, "y", 12000, None])
         self.assertEqual(waiting_constants("# 5 until X4\nA_B = 5\nC = 6\n\nD = 7\nE = 8  # PROPOSED\n# package B08\nF = 1\n"),
                          {"A_B", "C", "E"})
+
+
+    def test_a_new_number_is_seen_wherever_it_is_written(self):
+        self.assertEqual(numbers_of_spec("A_B = (1, 2.5)\nC: int = 7\nD = A_B\nE = 'x'\nlow = 4\nF = 3 * C\n"), {"A_B", "C", "F"})
+        self.assertEqual(numbers_of_c("#define A 5\n#define B (12u) /* note */\n# define C 0x20\n#define D 3\n#define E A\n"
+                                      "#define F(x) 9\n#if X\n#define G 40\n#endif\n"), {"A", "B", "G"})
 
 
 class TheOneQuestion(unittest.TestCase):

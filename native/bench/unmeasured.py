@@ -2,7 +2,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""What nobody has measured yet: the constants the firmware runs on that wait for a bench (spec B, B09).
+"""What nobody has measured yet: the constants the firmware runs on, and the bars its bench programs judge by, that wait
+for a bench (spec B, B09).
 
 ``unmeasured.json`` lists each with its file, its value, why it is that value today, and the bench that measures it.
 An entry goes when its bench record is signed off (``signoffs/``), never before; a constant whose value changes

@@ -147,6 +147,16 @@ def test_nothing_replaces_a_dataset_by_the_older_one_on_the_hub(hub, dataset, lo
         assert 'download' not in str(reads[who]), 'it says what is missing, not what LeRobot wanted to do about it'
 
 
+def test_each_of_the_two_things_lerobot_asks_the_hub_with_is_closed():
+    """``get_safe_version`` comes first and raises, so nothing else notices when the download itself is open again."""
+    from lerobot.datasets import dataset_metadata, lerobot_dataset
+    for module in (dataset_metadata, lerobot_dataset):
+        for name in ('get_safe_version', 'snapshot_download'):
+            with pytest.raises(FileNotFoundError):
+                getattr(module, name)(f'{NS}/omx_f_a')
+    assert spy.ASKED == []
+
+
 def test_everything_that_opens_a_dataset_takes_lerobots_class_from_the_one_place():
     """A new ``from lerobot.datasets.lerobot_dataset import LeRobotDataset`` elsewhere would open one before that place
     has closed the way."""

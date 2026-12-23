@@ -388,6 +388,20 @@ class WhatIsNotProvenKeepsItsMarker(_Case):
         with mock.patch('os.scandir', scandir), self.assertRaises(PermissionError):
             FSM.save_journal.SaveJournal(root)
 
+    def test_a_note_that_is_older_than_a_saved_episode_takes_nothing_back(self):
+        """No new note after episode 2. By the old one its files are new, and the failed save of episode 3 would cost both."""
+        dm, uploads, root, _ = self.before_the_save_of(2, n=5)
+        with mock.patch.object(FSM.save_journal.SaveJournal, '__init__', side_effect=OSError(24, 'too many open files')):
+            self.assertTrue(self.until(dm, lambda: dm._record_episode_count == 2 and dm.get_status() == 'run'))
+        saved = files(root)
+        dm._lerobot_dataset.plan['data'] = 'full'
+        with self.assertRaises(OSError):
+            H.run_to_end(dm)
+        self.assertIs(dm.end_after_error(), False)
+        self.it_says_so(dm, uploads, lost=None)
+        self.assertEqual({k: v for k, v in files(root).items() if k in saved}, saved)
+        self.assertEqual(dm.saved_episode_count(), 2)
+
     def test_a_journal_that_cannot_be_written_down_stops_no_recording(self):
         with mock.patch.object(FSM.save_journal.SaveJournal, '__init__', side_effect=OSError(24, 'too many open files')):
             dm, uploads, root = self.session(n=2)

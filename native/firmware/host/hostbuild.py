@@ -171,14 +171,36 @@ def _kernel_defines(variant, tracker, defines):
             *[f"-D{d}" for d in defines]]
 
 
-def build_kernel_lib(variant=1, tracker=False, defines=()):
+def core_with(edits):
+    """A copy of ``core/`` with planted faults: ``edits`` [(file, text that is there once, its replacement)]."""
+    root = tempfile.mkdtemp(prefix="bp_core_")
+    atexit.register(shutil.rmtree, root, True)
+    core = os.path.join(root, "core")
+    shutil.copytree(CORE, core)
+    for name, old, new in edits:
+        path = os.path.join(core, name)
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        if text.count(old) != 1:
+            raise ValueError(f"{name} holds the text of this fault {text.count(old)} times: {old!r}")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(old, new))
+    return core
+
+
+def _core_sources(core):
+    return [os.path.join(core, os.path.relpath(path, CORE)) for path in KERNEL_CORE_SOURCES]
+
+
+def build_kernel_lib(variant=1, tracker=False, defines=(), core=CORE):
     """``libbpkernel`` (the board core with the kernel and the soft board's flat entry points) for one
-    variant, with or without the tracker: a plain ``-O1 -g`` shared library for ctypes."""
+    variant, with or without the tracker: a plain ``-O1 -g`` shared library for ctypes. ``core`` may be a
+    ``core_with`` copy."""
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
-    key = ("kernel_lib", int(variant), bool(tracker), tuple(defines))
+    key = ("kernel_lib", int(variant), bool(tracker), tuple(defines), core)
     return _compile(key, "bpkernel_", "libbpkernel" + suffix,
-                    [*LIB_CFLAGS, *_kernel_defines(variant, tracker, defines), "-I", CORE, "-I", HERE,
-                     *KERNEL_CORE_SOURCES, *GLUE_SOURCES])
+                    [*LIB_CFLAGS, *_kernel_defines(variant, tracker, defines), "-I", core, "-I", HERE,
+                     *_core_sources(core), *GLUE_SOURCES])
 
 
 def build_replay(variant=1, tracker=False, extra_flags=()):
@@ -191,11 +213,10 @@ def build_replay(variant=1, tracker=False, extra_flags=()):
 
 def build_two_tasks(sanitize="thread", core=CORE, defines=()):
     """``two_tasks``: the core with its kernel on two real threads (``two_tasks.c``), under ThreadSanitizer. ``core``
-    may be a changed copy of ``core/`` (the tests' planted faults)."""
-    sources = [os.path.join(core, os.path.relpath(path, CORE)) for path in KERNEL_CORE_SOURCES]
+    may be a ``core_with`` copy."""
     flags = [flag for flag in CFLAGS if not flag.startswith("-fsanitize")] + ["-O2", f"-fsanitize={sanitize}", "-pthread"]
     return _compile(("two_tasks", sanitize, core, tuple(defines)), "two_tasks_", "two_tasks",
-                    [*flags, *_kernel_defines(1, False, defines), "-I", core, "-I", HERE, *sources,
+                    [*flags, *_kernel_defines(1, False, defines), "-I", core, "-I", HERE, *_core_sources(core),
                      os.path.join(HERE, "two_tasks.c")])
 
 

@@ -86,11 +86,11 @@ _IO0 = ctypes.CFUNCTYPE(ctypes.c_int)
 _LIBS: dict = {}
 
 
-def load_library(variant=PROD, tracker=False, defines=()):
-    """``libbpkernel`` for a variant (built once per process)."""
-    key = (variant, bool(tracker), tuple(defines))
+def load_library(variant=PROD, tracker=False, defines=(), core=hostbuild.CORE):
+    """``libbpkernel`` for a variant (built once per process), of ``core/`` or a ``hostbuild.core_with`` copy."""
+    key = (variant, bool(tracker), tuple(defines), core)
     if key not in _LIBS:
-        lib = ctypes.CDLL(hostbuild.build_kernel_lib(variant, tracker, defines))
+        lib = ctypes.CDLL(hostbuild.build_kernel_lib(variant, tracker, defines, core))
         lib.bp_sb_new.restype = ctypes.c_void_p
         lib.bp_sb_free.argtypes = [ctypes.c_void_p]
         lib.bp_sb_init.argtypes = [ctypes.c_void_p, _NOW, _LINK, _WRITE, _RECV, _IO0, ctypes.c_uint32,
@@ -159,12 +159,12 @@ class SoftBoard:
     """One HAT (A) running the firmware core with the kernel on a simulated (or real) servo bus."""
 
     def __init__(self, bus=None, *, variant=PROD, tracker=False, attach=True, flash_erase_ms=0, trace=False,
-                 monitor=False, monitor_resets=False, reset_reason=1, boot_id=None, defines=()):
+                 monitor=False, monitor_resets=False, reset_reason=1, boot_id=None, defines=(), core=hostbuild.CORE):
         self.bus = bus if bus is not None else fs.v1_arm()
         self.clock = self.bus.clock
         self.variant, self.tracker, self.attach = variant, bool(tracker), bool(attach)
         self.defines = tuple(defines)
-        self.lib = load_library(variant, tracker, defines)
+        self.lib = load_library(variant, tracker, defines, core)
         self.flash_erase_ms = flash_erase_ms
         self.io0_low = False
         self.link_full = False           # the UART's buffer has no room for a frame

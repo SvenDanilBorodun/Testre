@@ -21,7 +21,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -123,18 +122,7 @@ class Fences(unittest.TestCase):
     def ends(self, fault):
         """(name, how the fault showed) — None when every run was clean."""
         name, (file, *edits) = fault
-        folder = tempfile.mkdtemp(prefix="bp_core_")
-        self.addCleanup(shutil.rmtree, folder, True)
-        core = os.path.join(folder, "core")
-        shutil.copytree(hostbuild.CORE, core)
-        path = os.path.join(core, file)
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read()
-        for old, new in zip(edits[::2], edits[1::2]):
-            self.assertEqual(text.count(old), 1, f"{name}: core/{file} no longer holds the text this fault edits")
-            text = text.replace(old, new)
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
+        core = hostbuild.core_with([(file, old, new) for old, new in zip(edits[::2], edits[1::2])])
         binary = hostbuild.build_two_tasks(core=core)
         for seed, stall in FAULT_RUNS:
             try:

@@ -1,0 +1,498 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The V1 behind the HAT, for the bench programs that move it (spec B, B09: B4, B5, B10, HIL).
+
+``HatArm`` is one host on one thread: ``run`` reads what the board sends and writes a HEARTBEAT every 50 ms, a
+stream's rows on time, and nothing else. A host that stalls or dies is therefore simply one that does not call
+``run`` — which is what the programs measure.
+
+The arm moves only as the product moves it: ``energise`` is the board's ENERGISE with its guards, ``glide_home`` the
+driver's own HOME glide (its floor check, its points), ``play`` a path whose waypoints are judged first by the
+driver's box model and converted by the arm link's own ``convert.traj_frames``. The camera tower is not judged: the
+programs ask for it to be taken off.
+
+What a program says about the time the board acted at rests on ``board_time``: the board's clock against this
+computer's, from the STATE frames that travelled fastest, and the PROBE round trip that travelled fastest.
+``jitter_us`` is how much slower nine in ten were; a judgement finer than that is not made.
+
+An arm left without a word is held by the board (link loss: it stops and holds), and falls limp when no host has
+spoken for 300 s. So a program that fails leaves it standing and says so; only ``release``, after the operator's
+answer, switches the torque off.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+
+from . import bench_arm, bench_bus, driver_ast, hat_link, record
+
+from edubotics_boardproto import _generated as G  # noqa: E402 - hat_link put the protocol on the path
+from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
+from edubotics_boardproto import convert  # noqa: E402
+
+HEARTBEAT_S = 0.05              # the arm link's period (main spec §8.3)
+READ_TIMEOUT_S = 0.005          # a STATE comes every 10 ms
+CONNECT_S = 5.0                 # a port that comes back after the cable was plugged in, and a board that boots
+TICK_US = 10_000
+N = len(spec.SERVO_IDS)
+IDS = spec.SERVO_IDS
+ALL_SERVOS = (1 << N) - 1
+RING_ITEMS = 1000               # the board's last 10 s
+STATE_NAME = {getattr(G, k): k[len("KERNEL_STATE_"):].lower() for k in dir(G) if k.startswith("KERNEL_STATE_")}
+LATCH = {k[len("LATCH_BIT_"):].lower(): 1 << getattr(G, k) for k in dir(G) if k.startswith("LATCH_BIT_")}
+HOME = tuple(spec.HOME_JOINTS_RAD) + (spec.GRIPPER_OPEN_RAD,)
+HOLDS_ALONE = ("THE ARM IS STILL ENERGISED: it holds where it stands and falls limp 300 s after this program's last "
+               "word. Put a hand under the forearm and switch the arm's 12 V supply off.")
+
+
+class BenchStop(RuntimeError):
+    """The session cannot go on; the sentence says why."""
+
+
+class NotDone(BenchStop):
+    """What was to be measured did not happen (a cable not pulled in time): no fault of the board, no verdict."""
+
+
+class WallClock:
+    """This computer's fine clock (``time.monotonic`` steps every 15.6 ms on Windows before Python 3.13)."""
+
+    now = staticmethod(time.perf_counter)
+    sleep = staticmethod(time.sleep)
+
+
+def code_name(code):
+    return "ok" if code == 0 else hat_link.CODE_NAMES.get(code, code)
+
+
+def rad_of(ticks):
+    return [convert.tick_to_rad(t, spec.JOINT_SIGNS[j]) for j, t in enumerate(ticks)]
+
+
+def latches(mask):
+    return sorted(name for name, bit in LATCH.items() if mask & bit)
+
+
+class HatArm:
+    def __init__(self, opener, *, clock=WallClock, say=print, period_s=HEARTBEAT_S):
+        """``opener()`` opens the board's port (``hat_link.open_port``)."""
+        self.opener = opener
+        self.clock = clock
+        self.say = say
+        self.period_s = period_s
+        self.link = self.ser = None
+        self.hello = None
+        self.heard = []                 # (arrival s, name, fields) of everything but PROBE_ACK and HELLO_ACK
+        self.last_heartbeat = None      # when the last one was written
+        self.beating = False
+        self.rows = []                  # the stream: [(due s, SETPOINT fields)], sent by ``run`` when due
+        self._next_beat = 0.0
+        self._cmd = 0
+        self._offset_us = self._trip_us = None
+        self.jitter_us = None
+        self.energised = False
+        self._driver = None
+        self.geometry = driver_ast.load_geometry()
+
+    @property
+    def driver(self):
+        """The driver's constants and pure functions (its HOME glide, its floor and edge rules)."""
+        if self._driver is None:
+            self._driver = driver_ast.load_driver(driver_ast.load_bus())
+        return self._driver
+
+    # ── the session ────────────────────────────────────────────────────────
+    def connect(self, within_s=CONNECT_S):
+        """The port opened, PROBE answered, HELLO accepted, heartbeats begun. Returns the HELLO_ACK."""
+        end = self.clock.now() + within_s
+        why = "no PROBE_ACK: is the board powered, SW1 in the ESP32 position and the right port named?"
+        while True:
+            try:
+                self.disconnect()
+                self.ser = self.opener()
+                self.ser.timeout = READ_TIMEOUT_S
+                self.link = hat_link.HatLink(self.ser, clock=self.clock.now)
+                if self.link.probe(attempts=5, spread=0.5) is not None:
+                    self.hello = self.link.hello()
+                    break
+            except OSError as exc:  # the cable is not back yet
+                why = f"the port does not open: {exc}"
+            if self.clock.now() > end:
+                raise BenchStop(why)
+            self.clock.sleep(0.1)
+        self.beating = True
+        self._beat()
+        return self.hello
+
+    def disconnect(self):
+        """The port closed, without a word to the board."""
+        self.beating = False
+        self.rows = []
+        ser, self.ser, self.link = self.ser, None, None
+        if ser is not None:
+            try:
+                ser.close()
+            except OSError:
+                pass
+
+    def _beat(self):
+        now = self.clock.now()
+        self.link.send("HEARTBEAT", {"session_nonce": self.link.nonce})
+        self.last_heartbeat = now
+        self._next_beat = now + self.period_s
+
+    def run(self, seconds, until=None):
+        """The host's loop for ``seconds``, or until ``until()`` holds (then True)."""
+        end = self.clock.now() + seconds
+        while True:
+            now = self.clock.now()
+            while self.rows and self.rows[0][0] <= now:
+                due, fields = self.rows.pop(0)
+                if not self.rows or self.rows[0][0] > now:  # after a stall: the newest row, never the missed ones
+                    self.link.send("SETPOINT", fields)
+            if self.beating and now >= self._next_beat:
+                self._beat()
+            self._listen()
+            if until is not None and until():
+                return True
+            if self.clock.now() >= end:
+                return False
+
+    def _listen(self):
+        self.link._pump()
+        for name, fields, at in self.link.pending:
+            self.heard.append((at, name, fields))
+        self.link.drain()
+
+    def stall(self, seconds):
+        """The host is gone for ``seconds``: it reads nothing and writes nothing."""
+        self.clock.sleep(seconds)
+
+    # ── what the board said ────────────────────────────────────────────────
+    def mark(self):
+        return len(self.heard)
+
+    def named(self, name, since=0):
+        return [f for _at, n, f in self.heard[since:] if n == name]
+
+    def events(self, since=0):
+        return [(code_name(f["code"]), f) for f in self.named("EVENT", since)]
+
+    def event(self, code, seconds, since=0):
+        """The first EVENT ``code`` from index ``since`` on, waited for up to ``seconds``; or None."""
+        def found():
+            return [f for name, f in self.events(since) if name == code]
+        self.run(seconds, until=found)
+        return next(iter(found()), None)
+
+    def state(self, seconds=0.5):
+        """A STATE that arrives from now on."""
+        mark = self.mark()
+        if not self.run(seconds, until=lambda: any(n == "STATE" for _a, n, _f in self.heard[mark:])):
+            raise BenchStop("the board sends no STATE")
+        return self.named("STATE", mark)[-1]
+
+    def do(self, name, *, within_s=0.5, **fields):
+        """One command and its answer: the result's name ("ok", "latched", …); None when no ACK came."""
+        self._cmd += 1
+        cid = self._cmd
+        mark = self.mark()
+        self.link.send(name, dict(fields, cmd_id=cid))
+
+        def answers():
+            return [f for f in self.named("ACK", mark) if f["cmd_id"] == cid]
+        self.run(within_s, until=answers)
+        self.ack = next(iter(answers()), None)
+        return None if self.ack is None else code_name(self.ack["result"])
+
+    def must(self, name, **fields):
+        result = self.do(name, **fields)
+        if result != "ok":
+            raise BenchStop(f"{name} was answered {result}")
+
+    # ── the two clocks ─────────────────────────────────────────────────────
+    def compare_clocks(self, rounds=40):
+        """Learns ``board_time``: the fastest STATE and the fastest PROBE round trip of the next ~0.5 s."""
+        trips = []
+        mark = self.mark()
+        for _ in range(rounds):
+            sent = self.link.send("PROBE")
+            got = self.link.wait(lambda n, f: n == "PROBE_ACK", 0.2)
+            if got is not None:
+                trips.append(got[2] - sent)
+            self.run(0.012)
+        states = [at * 1e6 - f["board_us"] for at, n, f in self.heard[mark:] if n == "STATE"]
+        if len(trips) < rounds * 3 // 4 or len(states) < rounds // 2:
+            raise BenchStop(f"the link is not steady: {len(trips)} of {rounds} PROBEs answered, {len(states)} STATEs")
+        trips.sort()
+        self._offset_us = min(states)
+        self._trip_us = trips[0] * 1e6
+        self.jitter_us = int((trips[len(trips) * 9 // 10] - trips[0]) * 1e6)
+
+    def board_time(self, host_s):
+        """The board's µs at which a frame written at ``host_s`` arrived there: this computer's clock less the
+        smallest (arrival − board_us) seen — which still holds the fastest way up — plus the fastest round trip,
+        both ways."""
+        return host_s * 1e6 - self._offset_us + self._trip_us
+
+    # ── motion ─────────────────────────────────────────────────────────────
+    def ready(self):
+        """The arm energised and at HOME: the board's probe is ok, ENERGISE passes its guards, the glide its floor
+        check. ``BenchStop`` with the reason otherwise."""
+        probe = code_name(self.hello["probe_code"])
+        if probe != "ok":
+            raise BenchStop(f"the board's probe says {probe}: provision or repair the arm first")
+        self.clear_latches()
+        self.energise()
+        self.glide_home()
+
+    def clear_latches(self):
+        mask = self.state()["latch_mask"]
+        if mask:
+            self.must("CLEAR_LATCH", mask=mask)
+
+    def energise(self):
+        self.run(3 * self.period_s)       # a motion needs a heartbeat of this session first
+        result = self.do("ENERGISE")
+        self.energised = self.energised or bool(self.state()["torque_mask"])
+        if result != "ok":
+            detail = self.ack["detail"] if self.ack else None
+            raise BenchStop(f"ENERGISE was answered {result} (detail {detail}): move the named joints by hand a "
+                            "little towards the middle and start again" if result in ("edge", "wrongway")
+                            else f"ENERGISE was answered {result} (detail {detail})")
+
+    def pose(self):
+        return rad_of(self.state()["pos"])
+
+    def held(self):
+        return rad_of(self.state()["goal"])
+
+    def glide_home(self):
+        """The driver's HOME glide from where the arm stands, refused by the driver's own floor check."""
+        start = self.pose()
+        ok, _depth = self.driver["boot_home_floor_decision"](start)
+        if not ok:
+            raise BenchStop(self.driver["BOOT_HOME_FLOOR_REFUSAL_DE"])
+        held = self.held()
+        points = [(held, 0.0)] + self.driver["build_boot_home"](held)
+        self.finish(self.send_path(points, G.TRAJ_PURPOSE_HOME), points[-1][1])
+
+    def judge(self, points):
+        """Refuses a path that leaves a joint's limits or brings any part below the table (the driver's box model)."""
+        previous = None
+        for q, _t in points:
+            for j, (lo, hi) in enumerate(spec.JOINT_LIMITS_RAD):
+                if not lo - 0.01 <= q[j] <= hi + 0.01:
+                    raise BenchStop(f"joint {j + 1} would leave its limits: {q[j]:.3f} rad")
+            if previous is not None:
+                low = self.geometry.swept_lowest_z(previous[:5], q[:5], self.geometry.V1)
+                if low is None or low < 0.0:
+                    raise BenchStop(f"the path would bring the arm to {low} m: below the table")
+            previous = q
+
+    def start(self, points, purpose=G.TRAJ_PURPOSE_PROGRAM):
+        """[(radians of the six joints, s)], judged and sent; the index in ``heard`` before it."""
+        self.judge(points)
+        return self.send_path(points, purpose)
+
+    def send_path(self, points, purpose):
+        mark = self.mark()
+        waypoints = [(t, convert.waypoint_ticks(q)) for t, q in convert.subdivide(points)]
+        for frame in convert.traj_frames(waypoints, purpose):
+            self.must("TRAJ", **frame)
+        return mark
+
+    def finish(self, mark, seconds):
+        if self.event("traj_done", seconds + 1.0, mark) is None:
+            raise BenchStop(f"the motion did not end: state {STATE_NAME.get(self.state()['kernel_state'])}, "
+                            f"latches {latches(self.state()['latch_mask'])}")
+        self.run(0.3)                     # the servos arrive
+
+    def play(self, points, purpose=G.TRAJ_PURPOSE_PROGRAM):
+        self.finish(self.start(points, purpose), points[-1][1])
+
+    def leg(self, target, seconds):
+        """[(q, t)] of a program's leg from the goal the arm holds (the product's quintic, never faster than it)."""
+        held = self.held()
+        return [(held, 0.0)] + bench_arm.quintic_leg(held, list(target), seconds)
+
+    # ── the board's memory ─────────────────────────────────────────────────
+    def ring(self):
+        """The board's last 10 s, one snapshot a cycle, oldest first (read again when some got lost on the way)."""
+        items = {}
+        for _ in range(3):
+            mark = self.mark()
+            self.must("DIAG_STATE_RING", from_index=0, count=RING_ITEMS, within_s=3.0)
+            got = self.named("DIAG_STATE_RING_ITEM", mark)
+            items.update((f["board_us"], f) for f in got)
+            if len(got) >= self.ack["detail"]:
+                break
+        return [items[t] for t in sorted(items)]
+
+    # ── the end ────────────────────────────────────────────────────────────
+    def release(self, ask):
+        """The operator is asked, then the torque goes off and is read back."""
+        if self.state()["torque_mask"]:
+            ask(bench_arm.LIMP_AT_END)
+            self.do("TORQUE_OFF", mask=ALL_SERVOS, reserved=0)
+        off = self.run(1.0, until=lambda: (self.named("STATE") or [{"torque_mask": 1}])[-1]["torque_mask"] == 0)
+        self.energised = not off
+        if not off:
+            self.say(bench_arm.TORQUE_OFF_FAILED)
+        return off
+
+    def finish_session(self, ask):
+        """Back to HOME and limp, when the arm still can; otherwise ``close`` leaves it holding."""
+        try:
+            self.clear_latches()
+            self.glide_home()
+            self.release(ask)
+        except BenchStop as exc:
+            self.say(f"STOPPED: {exc}")
+
+    def close(self):
+        """The way out of every program, also a failed one: the arm is told to hold, never to fall."""
+        if self.link is not None and self.energised:
+            try:
+                self.do("STOP", kind=G.STOP_KIND_HOLD_COMMANDED, reserved=0)
+            except (OSError, BenchStop):
+                pass
+        if self.energised:
+            self.say(HOLDS_ALONE)
+        self.disconnect()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.close()
+
+
+def run_cases(arm, cases, one, between):
+    """Every case's ``one(case)`` = (numbers, failures, raw rows), then ``between()`` to be ready for the next. A
+    session that cannot go on ends the list; what was found so far is kept. (summary, rows)."""
+    summary = {"cases": {}, "failures": [], "not_run": {}}
+    rows = []
+    for k, case in enumerate(cases):
+        arm.say(f"{case} …")
+        numbers, found = {}, []
+        try:
+            numbers, found, raw = one(case)
+            rows += raw
+        except NotDone as exc:
+            summary["not_run"][case] = str(exc)
+        except BenchStop as exc:
+            found = [str(exc)]
+        summary["cases"][case] = dict(numbers, failures=found)
+        summary["failures"] += [f"{case}: {f}" for f in found]
+        arm.say(f"  {'FAILED: ' + '; '.join(found) if found else 'not done' if case in summary['not_run'] else 'ok'}"
+                f"  {numbers}")
+        try:
+            between()
+        except BenchStop as exc:
+            summary["failures"].append(f"after {case}: {exc}")
+            summary["not_run"].update(dict.fromkeys(cases[k + 1:], "the session ended before it"))
+            break
+    return summary, rows
+
+
+def verdict_of(summary, every_case):
+    """„pass“ only when every case of the program ran and none failed."""
+    summary["not_run"].update({c: "not asked for" for c in every_case if c not in summary["cases"]
+                               and c not in summary["not_run"]})
+    return "fail" if summary["failures"] else ("no_bar" if summary["not_run"] else "pass")
+
+
+# ── the bench's motions ─────────────────────────────────────────────────────
+REPLAY_S = 8.0
+REPLAY_FPS = 30
+
+
+def replay_pose(t):
+    """The six joints ``t`` seconds into the bench's replay: every joint swings about HOME on its own rhythm, up to
+    1.3 rad/s, easing in and out over a second; the arm stays clear of the table throughout."""
+    ease = min(1.0, max(0.0, t), max(0.0, REPLAY_S - t))
+    turn = 2 * math.pi * t
+    swing = (0.6 * math.sin(0.25 * turn), 0.12 * math.sin(0.35 * turn), 0.125 * (1 - math.cos(0.2 * turn)),
+             0.4 * math.sin(0.3 * turn), 0.5 * math.sin(0.4 * turn), -0.2 * (1 - math.cos(0.5 * turn)))
+    return [home + ease * s for home, s in zip(HOME, swing)]
+
+
+def replay_points():
+    """The replay as the product sends one: a row a frame."""
+    return [(replay_pose(i / REPLAY_FPS), i / REPLAY_FPS) for i in range(int(REPLAY_S * REPLAY_FPS) + 1)]
+
+
+def stream_rows(seconds, begin_s):
+    """The first ``seconds`` of the replay as a SETPOINT stream (each row with its successor's slope, MD2), the first
+    due at ``begin_s``; the last a rest frame."""
+    n = int(seconds * REPLAY_FPS)
+    rows = []
+    for i in range(n + 1):
+        here, after = replay_pose(i / REPLAY_FPS), replay_pose((i + 1) / REPLAY_FPS)
+        slope = None if i == n else [(b - a) * REPLAY_FPS for a, b in zip(here, after)]
+        f = convert.setpoint_frame(here, slope, 0.0 if i == n else 1.0 / REPLAY_FPS)
+        rows.append((begin_s + i / REPLAY_FPS, {"seq": i, "tick": f.tick, "v_ff": f.v_ff, "span_us": f.span_us}))
+    return rows
+
+
+# ── records (appendix proofs §1.2) ──────────────────────────────────────────
+STATE_HEADER = ["part", "t_mono_ns", "board_us", "kernel_state", "mode", "torque_mask", "latch_mask"] + \
+    [f"{what}_{unit}_id{sid}" for sid in IDS for what in ("pos", "goal") for unit in ("tick", "rad")]
+
+
+def state_rows(part, items, arm):
+    """The raw rows of snapshots (ring items or STATEs). ``t_mono_ns`` is this computer's clock at the board's
+    time, by ``compare_clocks``."""
+    out = []
+    for f in items:
+        row = [part, int((f["board_us"] + arm._offset_us) * 1000), f["board_us"], STATE_NAME.get(f["kernel_state"]),
+               f["mode"], f["torque_mask"], f["latch_mask"]]
+        for j in range(N):
+            for ticks in (f["pos"][j], f["goal"][j]):
+                row += [ticks, round(convert.tick_to_rad(ticks, spec.JOINT_SIGNS[j]), 5)]
+        out.append(row)
+    return out
+
+
+def add_arguments(parser):
+    parser.add_argument("--port", required=True, help="the HAT's ESP32 port (Windows: COMn)")
+    parser.add_argument("--bench", action="store_true", help="I am at the bench, a hand near the 12 V switch (required)")
+    hat_link.add_rig_arguments(parser)
+
+
+READY_QUESTION = ("The arm energises and moves. The camera tower is taken off, nobody is beside the arm, a hand is near "
+                  "the 12 V switch. Press Enter to go on, or Ctrl+C to stop ")
+
+
+def write_record(gate, script, arm, args, started_at, *, parameters, summary, bar, verdict, tables):
+    """The record of a run, and the sentence the operator reads."""
+    folder = hat_link.write_record(
+        gate, script, started_at=started_at, rig=hat_link.rig_from(args, arm.hello),
+        firmware=hat_link.firmware_of(arm.hello, args.image_sha256), parameters=dict(parameters, port=args.port),
+        summary=summary, proposed_bar=bar, verdict=verdict, raw_tables=tables, notes=args.notes,
+        records_dir=args.records_dir)
+    arm.say(f"{gate}: verdict by script {verdict}" + "".join(f"\n  - {f}" for f in summary.get("failures", ())) +
+            f"\nrecord: {folder}")
+    return folder
+
+
+def main(run, args, gate, script, parameters, opener=None):
+    """What the programs' ``main`` share: the bench flag, the record's fields checked, the question, the session,
+    the exit code."""
+    bench_bus.require_bench(args)
+    started_at = hat_link.utc_now()
+    record.preflight(gate, script, started_at=started_at, rig=hat_link.rig_from(args), parameters=parameters,
+                     notes=args.notes)
+    with HatArm(opener or (lambda: hat_link.open_port(args.port, timeout=READ_TIMEOUT_S))) as arm:
+        try:
+            verdict = run(arm, args, started_at)
+        except BenchStop as exc:
+            arm.say(f"STOPPED: {exc}")
+            return 2
+        except KeyboardInterrupt:
+            arm.say("stopped by Ctrl+C")
+            return 2
+    return 0 if verdict == "pass" else 1

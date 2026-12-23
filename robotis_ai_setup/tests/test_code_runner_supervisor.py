@@ -225,6 +225,19 @@ class StudentProcessContract(_Base):
             self.assertIsNotNone(first_write, name)
             self.assertLess(names.index('limits.apply_rlimits'), first_write, name)
 
+    def test_both_java_programs_start_through_the_shim(self):
+        """It lowers their limits, and its Python is what gives them UTF-8
+        (sandbox_exec.py; the image's own proof is selftest.py's rung d)."""
+        starts = {}
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.List):
+                argv = [ast.unparse(part) for part in node.elts]
+                for program in ('L.JAVAC_BIN', 'L.JAVA_BIN'):
+                    if program in argv:
+                        starts[program] = argv[:argv.index(program)]
+        shim = ['L.PYTHON_BIN', "'-I'", '_SANDBOX_EXEC', "'java'"]
+        self.assertEqual(starts, {'L.JAVAC_BIN': shim, 'L.JAVA_BIN': shim})
+
     def test_interpreters_are_invoked_by_absolute_path(self):
         # The student process has no PATH (two env names only).
         for value in (self.L.PYTHON_BIN, self.L.JAVA_BIN, self.L.JAVAC_BIN):
@@ -452,6 +465,19 @@ class OutputPump(_Base):
         self.assertTrue(emitted[0].endswith(' …'))
         self.assertLessEqual(len(emitted[0].encode('utf-8')), self.L.STDOUT_MAX_LINE_BYTES + 4)
         self.assertEqual(emitted[1], 'next')
+
+    def test_a_line_cut_inside_a_character_ends_before_it(self):
+        """The bound counts bytes and an umlaut has two, an apple four: half
+        of one reads „�". Bytes that are no text still do."""
+        bound = self.L.STDOUT_MAX_LINE_BYTES
+        for char in ('ü', '€', '🍎'):
+            for before in range(bound - len(char.encode()) + 1, bound):
+                pump, emitted, _ = self._pump()
+                pump._feed(b'a' * before + char.encode() + b'b\n')
+                self.assertEqual(emitted, ['a' * before + ' …'], (char, before))
+        pump, emitted, _ = self._pump()
+        pump._feed('ganz: ü'.encode() + b' kaputt: \xfc\n\xc3\n')
+        self.assertEqual(emitted, ['ganz: ü kaputt: \ufffd', '\ufffd'])
 
     def test_the_bucket_drops_the_surplus_and_reports_every_cut(self):
         """M2 (owner decision OQ-2 A): a token bucket of STDOUT_BURST_LINES

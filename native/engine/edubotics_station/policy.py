@@ -74,7 +74,7 @@ def read(app, environ, account: Account, *, registry=None, volume=None, paths=No
     if keys.get("DataRoot", "") != "":
         root = _data_root(keys["DataRoot"], environ, account, programs, volume or volume_of, paths)
         if not kit_calib.ensure_private_folder(root, account.sid):
-            raise Refused(texts_de.DATA_ROOT_NOT_PRIVATE_DE.format(path=root), f"{root}: {kit_calib.described(root)}")
+            raise Refused(texts_de.DATA_ROOT_NOT_PRIVATE_DE.format(path=root), f"{root}: {kit_calib.described(root, account.sid)}")
     shared = paths(environ["ProgramData"]) if for_machine else local
     return Policy(for_machine, keys.get("LanMode") == 1,
                   "self" if not for_machine and keys.get("UpdateMode", "") in ("", "self") else "managed",

@@ -148,19 +148,54 @@ def test_what_lies_above_decides_nothing_about_our_own_folder(tmp_path, disk, ab
 def test_a_refusal_says_which_entry_it_was(kit, disk, monkeypatch):
     """„Bitte die IT ansprechen“ alone helps no IT."""
     disk.account = B
-    for name in [A, *(f"{A}.{number}" for number in range(2, 9))]:
-        disk.make_folder(kit / "calib" / name, "")
+    disk.make_folder(kit / "calib" / A, "")
     disk.account = A
-    disk.make_folder(kit / "calib" / f"{A}.9", f"O:{A}D:P(A;OICI;0x1301bf;;;{TEACHERS})")
+    disk.make_folder(kit / "calib" / f"{A}.2", f"O:{A}D:P(A;OICI;0x1301bf;;;{TEACHERS})(A;OICI;FA;;;BA)")
 
     def refused(path, sddl):
         raise PermissionError(5, "Zugriff verweigert")
     monkeypatch.setattr(disk, "set_security", refused)
     with pytest.raises(kit_calib.Blocked) as blocked:
         kit_calib.ensure_own_folder(kit, A, True)
-    said = str(blocked.value)
-    assert f"{A}: owner_mismatch, owner {B}" in said and f"{A}.9: PermissionError" in said
-    assert f"{TEACHERS} may 0x1301bf (inherited by what is in it)" in said, "whom the IT has to look at"
+    first, second = str(blocked.value).split(" | ")
+    assert first.startswith(f"{kit / 'calib' / A}: owner_mismatch, owner {B}")
+    assert second.startswith(f"{kit / 'calib' / A}.2: dacl, owner {A}") and "in the way: " in second
+    way = second.partition("in the way: ")[2]
+    assert f"{TEACHERS} may 0x1301bf" in way and kit_calib.ADMINISTRATORS not in way, "whom the IT has to look at"
+
+
+def test_the_next_name_is_for_a_folder_that_is_not_ours(kit, disk, monkeypatch):
+    """Ours that cannot be repaired, or a disk that is full, is no reason to make eight more."""
+    own = kit_calib.ensure_own_folder(kit, A, True)
+    disk.grant(own, USERS, MODIFY)
+
+    def refused(path, sddl):
+        raise PermissionError(5, "Zugriff verweigert")
+    monkeypatch.setattr(disk, "set_security", refused)
+    with pytest.raises(kit_calib.Blocked):
+        kit_calib.ensure_own_folder(kit, A, True)
+    assert os.listdir(kit / "calib") == [A]
+
+    def full(path, sddl):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(kit_calib, "PATIENCE_S", 0.1)
+    monkeypatch.setattr(disk, "make_folder", full)
+    with pytest.raises(kit_calib.Blocked) as blocked:
+        kit_calib.ensure_own_folder(kit, A, True)
+    assert "OSError 28" in str(blocked.value) and str(blocked.value).count(" | ") == 0
+
+
+def test_a_moment_in_which_our_folder_cannot_be_asked_costs_a_moment(kit, disk, monkeypatch):
+    """A scanner, a backup: with a name each time, a start would lose its arm check for a day."""
+    own, asked, facts = kit_calib.ensure_own_folder(kit, A, True), [], disk.facts
+
+    def busy(path):
+        asked.append(path)
+        if len(asked) < 4:
+            raise PermissionError(5, "Zugriff verweigert")
+        return facts(path)
+    monkeypatch.setattr(disk, "facts", busy)
+    assert kit_calib.ensure_own_folder(kit, A, True) == own and os.listdir(kit / "calib") == [A]
 
 
 WRITES = {"write data": 0x2, "append or add a folder": 0x4, "write attributes": 0x100, "write extended attributes": 0x10,
@@ -217,16 +252,6 @@ def test_an_own_folder_with_a_loosened_access_list_is_repaired(kit, disk):
     assert kit_calib.folder_verdict(own) == "ok" and (own / "arm_check.json").read_text() == "A's"
 
 
-def test_a_folder_that_cannot_be_repaired_is_left_for_the_next_name(kit, disk, monkeypatch):
-    own = kit_calib.ensure_own_folder(kit, A, True)
-    disk.grant(own, USERS, MODIFY)
-
-    def refused(path, sddl):
-        raise PermissionError(5, "Zugriff verweigert")
-    monkeypatch.setattr(disk, "set_security", refused)
-    assert kit_calib.ensure_own_folder(kit, A, True).name == f"{A}.2"
-
-
 def test_an_account_nobody_can_name_any_more_is_still_the_owner(kit, disk):
     """A deleted account, a domain out of reach: the SID is compared, never a name."""
     gone = "S-1-12-1-111111111-2222222222-3333333333-444444444"          # an Entra account's
@@ -266,7 +291,8 @@ def test_a_private_folder_somebody_else_made_or_may_write_in_is_none(tmp_path, d
     for other in (USERS, TEACHERS, f"{TEACHERS.rpartition('-')[0]}-513", "S-1-5-32-551", "S-1-15-2-1"):
         there = disk.facts(path).dacl
         disk.grant(path, other, MODIFY, 3)
-        assert not kit_calib.ensure_private_folder(path, A) and f"{other} may 0x1301bf" in kit_calib.described(path)
+        assert not kit_calib.ensure_private_folder(path, A)
+        assert f"in the way: {other} may 0x1301bf" in kit_calib.described(path, A)
         disk.change(path, dacl=there)
     disk.change(path, dacl=[], reparse=True)
     assert not kit_calib.ensure_private_folder(path, A)

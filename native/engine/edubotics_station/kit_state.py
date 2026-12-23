@@ -167,7 +167,7 @@ class KitState:
             own = kit_calib.ensure_own_folder(self.root, self.account.sid, self.for_machine)
         except kit_calib.Blocked as blocked:
             _LOGGER.error(f"no calibration folder can be this account's: {blocked}")
-            raise Untrusted(texts_de.KIT_CALIB_FOLDER_BLOCKED_DE) from None
+            raise Untrusted(texts_de.KIT_CALIB_FOLDER_BLOCKED_DE.format(path=self.named_folder())) from None
         untrusted = kit_calib.untrusted_folders(self.root)
         self.untrusted_folders = len(untrusted)
         for name, verdict in untrusted:

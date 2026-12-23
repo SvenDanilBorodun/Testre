@@ -353,7 +353,8 @@ def test_a_blocked_calibration_folder_is_a_409(tmp_path, disk):
             disk.make_folder(tmp_path / "kit" / "calib" / name, "")
         disk.account = MAX.sid
         assert station.ask("POST", "/environment/start", {}) == (
-            409, {"ok": False, "message": texts_de.KIT_CALIB_FOLDER_BLOCKED_DE})
+            409, {"ok": False, "message": texts_de.KIT_CALIB_FOLDER_BLOCKED_DE.format(
+                path=tmp_path / "kit" / "calib" / MAX.sid)})
         assert not station.stage.journal("robot")
 
 

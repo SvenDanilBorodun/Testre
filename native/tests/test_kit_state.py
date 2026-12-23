@@ -249,7 +249,7 @@ def test_a_blocked_folder_is_a_german_refusal(machine, disk):
     disk.account = MAX.sid
     with pytest.raises(kit_state.Untrusted) as refusal:
         of(MAX, machine).own_folder()
-    assert str(refusal.value) == texts_de.KIT_CALIB_FOLDER_BLOCKED_DE
+    assert str(refusal.value) == texts_de.KIT_CALIB_FOLDER_BLOCKED_DE.format(path=machine / "calib" / MAX.sid)
 
 
 def test_the_log_says_what_is_in_the_way(machine, disk, lines, tmp_path):

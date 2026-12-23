@@ -635,6 +635,7 @@ class Supervisor:
         if verdict is not None:
             self._verdict_at = time.monotonic()
             why = verdict.follower_message if verdict.follower_code != "ok" else None
+            _LOGGER.info(f"the arms: follower {verdict.follower_code}, leader {verdict.leader_code}")
         self.verdict = verdict
         self.why_not = why or ""
         self._post(self._machine.looked, why is None)
@@ -677,6 +678,7 @@ class Supervisor:
             school_proxy.SCHOOL_PROXY.look_up().wait(PROXY_S)
             prepared = self._place.prepare()
         except Refused as refusal:
+            _LOGGER.warning(f"the start is refused: {refusal}")
             prepared, why = None, str(refusal)
         except Exception as error:   # noqa: BLE001 - said in the log, and to the student as a start that failed
             _LOGGER.error(f"the start could not be prepared ({type(error).__name__}: {error})")

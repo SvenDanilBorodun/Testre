@@ -123,7 +123,7 @@ def test_a_blocked_calibration_folder_refuses_the_start(place, tmp_path):
     kit_calib.SYSTEM.account = MAX.sid
     with pytest.raises(supervisor.Refused) as refusal:
         place.prepare()
-    assert str(refusal.value) == texts_de.KIT_CALIB_FOLDER_BLOCKED_DE
+    assert str(refusal.value) == texts_de.KIT_CALIB_FOLDER_BLOCKED_DE.format(path=tmp_path / "kit" / "calib" / MAX.sid)
 
 
 def test_the_cameras_of_the_kit_reach_the_start(place):

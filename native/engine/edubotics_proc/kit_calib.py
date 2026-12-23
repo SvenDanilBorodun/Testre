@@ -37,6 +37,7 @@ from pathlib import Path
 import re
 import struct
 import sys
+import time
 from typing import NamedTuple, Optional
 
 ADMINISTRATORS, LOCAL_SYSTEM, CREATOR_OWNER = "S-1-5-32-544", "S-1-5-18", "S-1-3-0"
@@ -53,9 +54,12 @@ PRIVATE_SDDL = "D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 OTHERS_READ_SDDL = "(A;OICI;0x1200a9;;;BU)"
 # Read and execute, as FILE_GENERIC_* and as GENERIC_*. Every other right in an entry for a stranger is one too many.
 READ_ONLY = 0x1200A9 | 0x80000000 | 0x20000000
-INHERIT_ONLY = 0x08
+INHERIT_ONLY, INHERITED = 0x08, 0x10
 ALLOWED, DENIED = 0, 1                       # ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE
 SPARE_NAMES = range(2, 10)
+SETTLED = ("ok", "name", "reparse", "owner_mismatch", "dacl")
+NOT_OURS = ("reparse", "owner_mismatch", "owner_unreadable")        # the owner of a folder can always ask for its list
+PATIENCE_S, POLL_S = 1.0, 0.05               # a scanner or a backup that has it for a moment
 # Who may write in a folder and is no stranger: its owner by Windows' name for whoever owns it (OWNER RIGHTS), and the
 # administrators of a PC under other names (TrustedInstaller; the Domain and Enterprise Admins of a school's domain, which
 # joining it makes administrators). No account a PC makes itself has a number below 1000.
@@ -102,49 +106,70 @@ def folder_verdict(path) -> str:
     return "ok" if _only_the_owner_writes(facts, facts.owner) else "dacl"
 
 
-def described(path) -> str:
-    """Owner and access list of ``path`` in one line, for the log: with it an IT finds the entry that is in the way."""
+def described(path, sid=None) -> str:
+    """Owner and access list of ``path`` in one line, for the log, and which entries are in the way of its being the
+    account ``sid``'s (its owner's): with it an IT can help."""
     try:
         facts = SYSTEM.facts(path)
     except OSError as error:
-        return f"{type(error).__name__} {getattr(error, 'winerror', None) or error.errno}"
-    entries = [f"{ace.sid or 'an entry of kind ' + str(ace.kind)} {'may not' if ace.kind == DENIED else 'may'} {ace.mask:#x}"
-               + (" (inherited by what is in it)" if ace.flags & 0x3 else "") for ace in facts.dacl or []]
-    return (f"owner {facts.owner}{', a link' if facts.reparse else ''}; "
-            + ("; ".join(entries) or ("no access list" if facts.dacl is None else "an empty access list")))
+        return _named(error)
+    if facts.dacl is None:
+        return f"owner {facts.owner}, no access list: everybody may do anything"
+    entries = [(f"{ace.sid or 'an entry of kind ' + str(ace.kind)} {'may not' if ace.kind == DENIED else 'may'} {ace.mask:#x}"
+                + (" (from above)" if ace.flags & INHERITED else ""), _in_the_way(ace, sid or facts.owner)) for ace in facts.dacl]
+    way = "; ".join(text for text, stranger in entries if stranger)
+    return (f"owner {facts.owner}{', a link' if facts.reparse else ''}, "
+            + "; ".join(text for text, _ in entries) + (f"; in the way: {way}" if way else ""))
+
+
+def _named(error: OSError) -> str:
+    return f"{type(error).__name__} {getattr(error, 'winerror', None) or error.errno}"
 
 
 def _only_the_owner_writes(facts: Facts, owner: str) -> bool:
-    if facts.dacl is None:
+    return facts.dacl is not None and not any(_in_the_way(ace, owner) for ace in facts.dacl)
+
+
+def _in_the_way(ace: Ace, owner) -> bool:
+    """Whether this entry lets somebody else change what lies in a folder of ``owner``."""
+    if ace.kind != ALLOWED:
+        return ace.kind != DENIED
+    if ace.sid in (owner, ADMINISTRATORS, LOCAL_SYSTEM) or _NO_STRANGER.fullmatch(ace.sid):
         return False
-    for ace in facts.dacl:
-        if ace.kind == DENIED or ace.kind == ALLOWED and (
-                ace.sid in (owner, ADMINISTRATORS, LOCAL_SYSTEM) or _NO_STRANGER.fullmatch(ace.sid)):
-            continue
-        for_the_maker = ace.sid == CREATOR_OWNER and ace.flags & INHERIT_ONLY
-        if ace.kind != ALLOWED or (ace.mask & ~READ_ONLY and not for_the_maker):
-            return False
-    return True
+    return bool(ace.mask & ~READ_ONLY) and not (ace.sid == CREATOR_OWNER and ace.flags & INHERIT_ONLY)
 
 
 def ensure_own_folder(kit_root, sid: str, shared: bool) -> Path:
     """This account's folder, made at the first call; ``Blocked`` when there can be none. ``shared``: the other accounts of
-    the PC may read in it."""
+    the PC may read in it. The next name is for a folder that is somebody else's, never for one of ours that cannot be
+    asked for a moment or cannot be repaired."""
     own, tried = PRIVATE_SDDL.format(sid=sid) + (OTHERS_READ_SDDL if shared else ""), []
     for name in (sid, *(f"{sid}.{number}" for number in SPARE_NAMES)):
-        path = Path(kit_root, "calib", name)
-        try:
-            SYSTEM.make_folder(path, f"O:{sid}" + own)        # already there: judged like one somebody else made
-            verdict = folder_verdict(path)
-            if verdict == "dacl":                             # ours, and loosened
-                SYSTEM.set_security(path, own)
-                verdict = folder_verdict(path)
-        except OSError as error:
-            verdict = f"{type(error).__name__} {getattr(error, 'winerror', None) or error.errno}"
+        path, end = Path(kit_root, "calib", name), time.monotonic() + PATIENCE_S
+        while (verdict := _take(path, sid, own)) not in SETTLED and time.monotonic() < end:
+            time.sleep(POLL_S)
         if verdict == "ok":
             return path
-        tried.append(f"{name}: {verdict}, {described(path)}")
+        tried.append(f"{path}: {verdict}, {described(path)}")
+        if verdict not in NOT_OURS:
+            break
     raise Blocked(" | ".join(tried))
+
+
+def _take(path, sid: str, own: str) -> str:
+    """Make the folder, or judge the one that is there; one of ours that was loosened gets its list again."""
+    try:
+        SYSTEM.make_folder(path, f"O:{sid}" + own)
+    except OSError as error:
+        return "it cannot be made: " + _named(error)
+    verdict = folder_verdict(path)
+    if verdict == "dacl":
+        try:
+            SYSTEM.set_security(path, own)
+        except OSError:
+            return verdict
+        verdict = folder_verdict(path)
+    return verdict
 
 
 def untrusted_folders(kit_root) -> list:

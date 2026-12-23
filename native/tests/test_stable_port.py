@@ -328,8 +328,8 @@ def test_the_station_reports_the_port_it_is_bound_to_first(product_python, tmp_p
 
 
 def without_the_supervisor(output: list) -> list:
-    """The lines but the ones that say which phase the robot's environment is in (C4-08a)."""
-    return [line for line in output if not re.match(r"\[INFO\] \[edubotics_station\]: the robot's environment: ", line)]
+    """The lines but the ones about the robot's environment (C4-08a)."""
+    return [line for line in output if not re.match(r"\[INFO\] \[edubotics_station\]: (the robot's environment|the arms): ", line)]
 
 
 @pytest.mark.stack

@@ -60,7 +60,8 @@ KIT_IN_USE_DE = ("Der Roboter wird gerade unter dem Windows-Konto „{name}“ a
                  "schließen.")
 KIT_ROOT_BLOCKED_DE = ("Der gemeinsame Ordner von EduBotics auf diesem PC fehlt oder gehört nicht der Verwaltung des PCs. Der "
                        "Roboter kann so nicht benutzt werden. Bitte die IT bitten, EduBotics neu zu installieren.")
-KIT_CALIB_FOLDER_BLOCKED_DE = "Der Kalibrier-Ordner dieses Kontos ist auf diesem PC blockiert. Bitte die IT ansprechen."
+KIT_CALIB_FOLDER_BLOCKED_DE = ("Der Kalibrier-Ordner dieses Kontos ist auf diesem PC blockiert: „{path}“. Bitte die IT "
+                               "ansprechen. Was im Weg ist, steht in der Protokoll-Datei „station.log“.")
 KIT_UNTRUSTED_FOLDERS_DE = "Diese Kalibrier-Ordner auf diesem PC werden nicht verwendet: {folders}. Bitte die IT ansprechen."
 VERDICTS_DE = {
     "name": "der Name gehört zu keinem Konto", "reparse": "kein echter Ordner", "owner_unreadable": "nicht lesbar",

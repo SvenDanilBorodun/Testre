@@ -617,8 +617,8 @@ def test_a_camera_keeps_the_name_the_scan_gave_it(tmp_path):
     again that was plugged in elsewhere, and what the page shows."""
     with Station(tmp_path) as station:
         station.ask("GET", "/cameras/scan")
-        one = {"cameras": [{"path": "cam-a", "role": "scene"}]}
-        for _ in range(2):
+        for one in ({"cameras": [{"path": "cam-a", "role": "scene"}]},
+                    {"cameras": [{"path": "cam-a", "role": "scene", "name": "der Seite"}]}):
             assert station.ask("POST", "/cameras/roles", one)[0] == 200
             assert station.ask("GET", "/status")[1]["cameras"] == [
                 {"path": "cam-a", "name": "Turm-Kamera (USB 1)", "role": "scene"}]

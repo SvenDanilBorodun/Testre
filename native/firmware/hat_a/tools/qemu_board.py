@@ -37,6 +37,7 @@ import re
 import select
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -62,18 +63,20 @@ HELD_UP_S = 0.002      # three times a servo's reply window: a program held up s
 POWERON = 1
 RST = {0: "sw", 4: "panic", 5: "int_wdt", 6: "task_wdt"}  # esp_reset_reason_t as the RTC register's hint
 RESET_HINT = 0x3FF480B8  # RTC_CNTL_STORE6_REG, where ESP-IDF's esp_reset_reason_set_hint leaves the reason
+SEND_S = 5             # how long a board may take no bytes before it counts as dead
 BOOT_S = 30.0          # until the board answers PROBE: 1 s on an idle computer, over 6 s seen on an overloaded one
 
 
 def _connect(path):
-    for _ in range(600):
+    end = time.monotonic() + BOOT_S
+    while time.monotonic() < end:
         try:
             s = socket.socket(socket.AF_UNIX)
             s.connect(path)
             return s
         except OSError:
             time.sleep(0.01)
-    raise RuntimeError(f"QEMU did not open {path}")
+    raise RuntimeError(f"QEMU did not open {path} within {BOOT_S:.0f} s (load {os.getloadavg()[0]:.0f})")
 
 
 class Servos:
@@ -117,6 +120,7 @@ class Servos:
         gc.disable()                           # it would take ten reply windows at a time
         line.setblocking(False)
         clock, lines, pending, writes, instructions, worst = bus.clock, [line, asked], b"", [], set(), 0.0
+        last_byte = 0.0
 
         def up_to_now():
             clock.advance_to(max(clock.now_us, int((time.monotonic() - t0) * 1e6)))
@@ -147,6 +151,9 @@ class Servos:
             if not data:
                 lines = [asked]                # QEMU is gone; the questions go on
                 continue
+            if before - last_byte > 0.05:
+                pending = b""                  # a chip that restarted in the middle of a packet
+            last_byte = before
             pending += data
             while len(pending) >= 4 and len(pending) >= pending[3] + 4:
                 size = pending[3] + 4
@@ -190,6 +197,7 @@ class QemuBoard:
              "-monitor", f"unix:{paths[3]},server=on,wait=off"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self._link, self._bus_line, self._ctl_line = (_connect(path) for path in paths[:3])
+        self._link.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", SEND_S, 0))
         self._monitor = paths[3]
         self.bus = Servos(bus, self._bus_line, self._t0)
         for target in (self._read_link, self._read_ctl, self._beat):
@@ -248,11 +256,13 @@ class QemuBoard:
 
     # ── the host ───────────────────────────────────────────────────────────
     def raw(self, data):
+        """False when the board takes no bytes any more (``SEND_S``): one that has crashed reads none."""
         with self._send_lock:
             try:
                 self._link.sendall(data)
+                return True
             except OSError:
-                pass
+                return False
 
     def send(self, name, **fields):
         if any(f["name"] == "cmd_id" for f in G.MESSAGE_BY_NAME[name]["fields"]) and "cmd_id" not in fields:
@@ -548,24 +558,6 @@ def shipped_flood(board, p):
     p.expect(boot_id != 0 and board.do("CONFIG", key=2, reserved=0, value=1000) == "ok", "a command after the flood")
 
 
-def shipped_flood_without_a_pause(board, p):
-    """2.5 s without a gap between two bytes: the link task never sleeps on an empty line, and this core's idle task,
-    which the task watchdog holds to 1 s, still gets its turn."""
-    if boot(board, p, state="limp", mask=0) is None:
-        return
-    board.beating = True
-    noise = bytes((k * 73 + 11) & 0xFF for k in range(65536))
-    mark, end, sent = len(board.frames), time.monotonic() + 2.5, 0
-    while time.monotonic() < end:
-        board.raw(noise)
-        sent += len(noise)
-    ack = board.hello(0x76)
-    if not p.expect(ack is not None, "no HELLO_ACK after the flood"):
-        return
-    p.equal((ack["reset_reason"], board.restarted_by_itself()), (POWERON, 0), "the flood reset the board")
-    p.expect(sum(h["rx_bad_frames"] for h in board.named("HEALTH", mark)) > 1000, f"{sent} bytes reached the decoder")
-
-
 def shipped_diag(board, p):
     """The diag image: PROBE, HELLO, a DIAG_BUS_TIMING run; no kernel command, no write but register 41."""
     if boot(board, p, state="limp", mask=0) is None:
@@ -686,6 +678,24 @@ def hooked_flash(board, p):
     p.equal([board.bus.torque(sid) for sid in range(1, 7)], [1] * 6, "torque after the flash writes")
 
 
+def hooked_flood_never_sleeps(board, p):
+    """2.5 s in which the link task never finds its line empty: more comes than it can take (each pass 3 ms longer). This
+    core's idle task, which the task watchdog holds to 1 s, still gets its turn."""
+    if boot(board, p, state="limp", mask=0) is None:
+        return
+    board.hook("d3", answer=False)
+    noise = bytes((k * 73 + 11) & 0xFF for k in range(65536))
+    mark, end, sent = len(board.frames), time.monotonic() + 2.5, 0
+    while time.monotonic() < end and board.raw(noise):
+        sent += len(noise)
+    board.hook("d0", answer=False)
+    ack = board.hello(0x76)
+    if not p.expect(ack is not None, "no HELLO_ACK after the flood"):
+        return
+    p.equal((ack["reset_reason"], board.restarted_by_itself()), (POWERON, 0), "the flood reset the board")
+    p.expect(sum(h["rx_bad_frames"] for h in board.named("HEALTH", mark)) > 100, f"{sent} bytes reached the decoder")
+
+
 def hooked_long_cycles(board, p):
     """A cycle of 15 ms runs over one slot: that slot is skipped, and the next cycle starts on time, not at once."""
     if not ready(board, p):
@@ -778,13 +788,13 @@ KERNEL_SHIPPED = {
     "adopts": (shipped_adopts, lambda: _arm(torque=True)),
     "wrong_arms": (shipped_wrong_arms, _missing_servo),
     "flood": (shipped_flood, _arm),
-    "flood_without_a_pause": (shipped_flood_without_a_pause, _arm),
 }
 DIAG_SHIPPED = {"diag": (shipped_diag, _arm)}
 HOOKED = {
     "motion": (hooked_motion, _arm),
     "flash": (hooked_flash, _arm),
     "long_cycles": (hooked_long_cycles, _arm),
+    "flood_never_sleeps": (hooked_flood_never_sleeps, _arm),
     # the bus task hangs: the link task's monitor restarts the chip 200 ms after its last progress
     "bus_task_hangs": (crash("h", {"sw"}, 0.15, 5.0), _arm),
     # it sleeps for ever and the monitor is deaf: its own place under the task watchdog, 1 s
@@ -833,7 +843,8 @@ def run(name, scenario, bus, qemu, flash, work, features):
             p.append(f"begun {again + 1} times; {busy}")
             break
         print(f"qemu-board {name}: again ({'; '.join(p)}; {busy})", flush=True)
-    told = {key: getattr(board, key) for key in ("stack_free", "link_pass_us", "flash_gap_us", "restart_s") if hasattr(board, key)}
+    told = {key: getattr(board, key) for key in ("stack_free", "link_pass_us", "flash_gap_us", "restart_s")
+            if hasattr(board, key)}
     print(f"qemu-board {name}: {'ok' if not p else 'FAILED'} {told or ''} ({busy})", flush=True)
     for problem in p:
         print(f"    {problem}", flush=True)

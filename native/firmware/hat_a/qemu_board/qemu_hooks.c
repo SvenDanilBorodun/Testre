@@ -13,6 +13,7 @@
  *   b       the bus monitor is deaf and the bus task sleeps for ever: only the bus task's own place
  *           under the task watchdog is left (both cores' idle tasks run on)
  *   c<ms>   the bus task's next cycle takes ms longer
+ *   d<ms>   every pass of the link task takes ms longer, until d0: a flood then always finds it busy
  *   a       the link task calls abort()           i  the bus task spins with interrupts off
  *   l       the link task sleeps for ever         L  the link task spins for ever
  *   f<ms>   both cores stall with the caches off for ms, as one flash erase does, under the flash rule
@@ -43,7 +44,7 @@
 
 static volatile int s_key;
 static volatile char s_bus_fault, s_link_order;
-static volatile int s_link_arg, s_long_ms, s_monitor_deaf;
+static volatile int s_link_arg, s_long_ms, s_dawdle_ms, s_monitor_deaf;
 static TaskHandle_t s_bus, s_link;
 static int64_t s_last_pass, s_longest_pass;
 
@@ -129,6 +130,7 @@ void qemu_link_hook(bp_board_t *board)
     int64_t t0 = esp_timer_get_time();
     int ok = 1;
     s_link = xTaskGetCurrentTaskHandle();
+    if (s_dawdle_ms > 0) esp_rom_delay_us((uint32_t)s_dawdle_ms * 1000u);
     if (s_last_pass != 0 && t0 - s_last_pass > s_longest_pass) s_longest_pass = t0 - s_last_pass;
     s_last_pass = t0;
     if (order == 0) return;
@@ -181,6 +183,9 @@ static void control(void *arg)
             break;
         case 'c':
             s_long_ms = atoi(line + 1);
+            break;
+        case 'd':
+            s_dawdle_ms = atoi(line + 1);
             break;
         case 'b':
             crash_is_near();

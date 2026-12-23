@@ -127,7 +127,9 @@ class NoHardwareWithoutTheBenchFlag(unittest.TestCase):
                 tree = ast.parse(fh.read())
             if any(isinstance(n, ast.Attribute) and n.attr == "open_bus" for n in ast.walk(tree)):
                 openers.add(os.path.splitext(os.path.basename(path))[0])
-        self.assertEqual(openers, set(HARDWARE_SCRIPTS))
+        # the checklist opens the servo bus too, long after its own refusal (HAT_ARM_SCRIPTS)
+        self.assertIn("hil_checklist", HAT_ARM_SCRIPTS)
+        self.assertEqual(openers, set(HARDWARE_SCRIPTS) | {"hil_checklist"})
 
 
 if __name__ == "__main__":

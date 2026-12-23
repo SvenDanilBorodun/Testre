@@ -1743,7 +1743,8 @@ jobs:
     # Measured on ubuntu-26.04 (PR #179, run 50759929329, 2026-12-21, two runs): 363 s and 375 s from start to end
     # (free disk 210 / 222 s; pull, both builds and the QEMU vectors 143 / 140 s). 60 minutes is 9.6 times the worst
     # (the owner's rule: at least twice) and still twice the verifier's reasoned 2-vCPU estimate of 21 minutes. The
-    # prod step (@@MEASURED@@) has 20 minutes of its own.
+    # prod step has a bound of its own, 8 times the 142 s it took on four processors of the build computer
+    # (2026-12-24; not yet timed on a runner).
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

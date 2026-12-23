@@ -22,6 +22,7 @@ for _p in (_TESTS, os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import frame, pack  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
@@ -322,6 +323,23 @@ class TheWire(KernelCase):
         self.assertGreater(len(set(said)), 25)
         self.assertEqual(wrote[:len(said)], said)
         self.assertEqual(r.state, "hold")
+
+    def test_what_a_goal_block_carries_and_what_a_state_reads(self):
+        """Every servo gets the speed cap with every goal, the clamp holds on the wire and not only in STATE, and a
+        reported position is the servo's own: no bench program could tell these from the board's word."""
+        r = self.energised(fs.v1_arm(present=HOME, gravity=False))
+        mark = r.mark()
+        folded = list(HOME)
+        folded[2] = 4095
+        self.assertEqual(r.traj(tick_path(HOME, folded, 1_200_000)), "ok")
+        r.run_us(2_500_000)
+        blocks = [w for w in r.bus.write_log[mark:] if w.addr == 41]
+        self.assertGreater(len(blocks), 600)
+        for w in blocks:
+            self.assertEqual((w.data[0], w.data[3:]),
+                             (spec.ACCELERATION_MOVING, bytes(2) + spec.GOAL_SPEED_CAP_STEPS.to_bytes(2, "little")))
+        self.assertEqual(r.goal_writes(mark)[-4][1:], (3, 4095 - spec.GOAL_EDGE_MARGIN_TICKS))
+        self.assertEqual(r.last_state()["pos"], [r.bus.servo(sid).present() for sid in range(1, 7)])
 
     def test_state_is_stamped_when_the_servos_have_been_read(self):
         r = self.energised(fs.v1_arm(present=HOME))

@@ -99,9 +99,21 @@ class Security:
         self.facts_of[self._key(path)] = Facts(False, False, owner or self.account, dacl)
         return True
 
+    def move(self, path, new) -> None:
+        kit_calib.Posix().move(path, new)
+        for key in [key for key in self.facts_of if key == self._key(path) or key.startswith(self._key(path) + os.sep)]:
+            self.facts_of[self._key(new) + key[len(self._key(path)):]] = self.facts_of.pop(key)
+
     def set_security(self, path, sddl: str) -> None:
+        """As Windows: the list is the owner's to set, or whose entry has WRITE_DAC; another owner takes WRITE_OWNER."""
         owner, dacl, _ = parse(sddl)
         facts = self.facts(path)
+        mine = {self.account} | ({ALIASES["BU"]} if self.account.startswith("S-1-5-21-") else set())
+        may = 0x40000 if facts.owner == self.account else 0
+        for ace in facts.dacl or []:
+            may |= ace.mask if ace.kind == kit_calib.ALLOWED and ace.sid in mine and not ace.flags & FLAGS["IO"] else 0
+        if facts.dacl is not None and not may & 0x40000 or owner not in (None, facts.owner) and not may & 0x80000:
+            raise PermissionError(5, "Access is denied", str(path))
         self.facts_of[self._key(path)] = facts._replace(owner=owner or facts.owner, dacl=dacl)
 
     # what a test does to a folder

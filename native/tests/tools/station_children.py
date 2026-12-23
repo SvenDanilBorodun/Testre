@@ -220,6 +220,8 @@ def _capture(stage: Stage, orders: dict, arguments) -> int:
                 _hang()
             return 0
     stage.note("capture", "station gone")
+    if orders.get("ignores_shutdown"):
+        _hang()
     return 0
 
 

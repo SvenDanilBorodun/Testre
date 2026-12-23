@@ -64,6 +64,9 @@ READS = 0x1 | 0x80000000 | 0x10000000        # FILE_READ_DATA, GENERIC_READ, GEN
 INHERIT_ONLY, INHERITED = 0x08, 0x10
 ALLOWED, DENIED = 0, 1                       # ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE
 SPARE_NAMES = range(2, 10)
+IN_THE_WAY_DE = ("EduBotics kann nicht installiert werden: „{path}“ stammt von einem Benutzer dieses PCs und lässt sich nicht "
+                 "wegräumen. Bitte den PC neu starten und EduBotics dann noch einmal installieren. Hilft das nicht, bitte "
+                 "„{path}“ von Hand löschen.")
 KIT_FILE_MAX = 1 << 15                       # kit_state's two slots
 SETTLED = ("ok", "name", "reparse", "owner_mismatch", "dacl")
 NOT_OURS = ("reparse", "owner_mismatch", "owner_unreadable")        # the owner of a folder can always ask for its list
@@ -91,6 +94,10 @@ class Facts(NamedTuple):
     reparse: bool
     owner: Optional[str]
     dacl: Optional[list]
+
+
+class InTheWay(OSError):
+    """What a user made cannot be moved out of the installer's way; the text is for whoever installs."""
 
 
 class Blocked(Exception):
@@ -194,8 +201,8 @@ def _take(path, sid: str, own: str) -> str:
     if verdict == "dacl":
         try:
             SYSTEM.set_security(path, own)
-        except OSError:
-            return verdict
+        except OSError as error:
+            return "dacl, and the list cannot be set: " + _named(error)
         verdict = folder_verdict(path)
     return verdict
 
@@ -269,7 +276,10 @@ def _make(path: Path, sddl: str, make, is_ours) -> bool:
             SYSTEM.set_security(path, sddl)
             os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)               # Windows: not read-only
             break
-        os.rename(path, path.with_name(f"{path.name}.untrusted-{secrets.token_hex(8)}"))           # nobody takes it first
+        try:
+            SYSTEM.move(path, path.with_name(f"{path.name}.untrusted-{secrets.token_hex(8)}"))     # nobody takes it first
+        except OSError as error:
+            raise InTheWay(IN_THE_WAY_DE.format(path=path)) from error
     if not ours():
         raise PermissionError(f"{path} is not Administrators': this needs an administrator's rights")
     return new
@@ -320,10 +330,15 @@ class Posix:
     def make_file(self, path, sddl: str) -> bool:
         try:
             os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666))
-        except FileExistsError:
-            return False
+        except OSError:                          # on Windows, for the tests: „denied“ where a folder is in the way
+            if os.path.lexists(path):
+                return False
+            raise
         os.chmod(path, 0o666)
         return True
+
+    def move(self, path, new) -> None:
+        os.rename(path, new)
 
     def set_security(self, path, sddl: str) -> None:
         os.chmod(path, 0o666 if sddl == KIT_FILE_SDDL else 0o755)
@@ -344,9 +359,15 @@ class Windows:
                  wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE),
                 (self._kernel32, "GetFileInformationByHandleEx", wintypes.BOOL, wintypes.HANDLE, ctypes.c_int, pointer,
                  wintypes.DWORD),
+                (self._kernel32, "SetFileInformationByHandle", wintypes.BOOL, wintypes.HANDLE, ctypes.c_int, pointer,
+                 wintypes.DWORD),
                 (self._kernel32, "CreateDirectoryW", wintypes.BOOL, wintypes.LPCWSTR, pointer),
                 (self._kernel32, "CloseHandle", wintypes.BOOL, wintypes.HANDLE),
                 (self._kernel32, "LocalFree", pointer, pointer),
+                (self._advapi32, "OpenProcessToken", wintypes.BOOL, wintypes.HANDLE, wintypes.DWORD, out),
+                (self._advapi32, "LookupPrivilegeValueW", wintypes.BOOL, wintypes.LPCWSTR, wintypes.LPCWSTR, pointer),
+                (self._advapi32, "AdjustTokenPrivileges", wintypes.BOOL, wintypes.HANDLE, wintypes.BOOL, pointer, wintypes.DWORD,
+                 pointer, pointer),
                 (self._advapi32, "GetSecurityInfo", wintypes.DWORD, wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, out, out,
                  out, out, out),
                 (self._advapi32, "SetNamedSecurityInfoW", wintypes.DWORD, wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD,
@@ -404,7 +425,7 @@ class Windows:
     def make_folder(self, path, sddl: str) -> bool:
         """``False`` when something of that name is there. The owner stands in the descriptor of the CREATION: setting it
         later takes WRITE_OWNER, which nobody has on a folder an elevated process made for them."""
-        return self._made(sddl, lambda attributes: self._kernel32.CreateDirectoryW(str(path), attributes))
+        return self._made(path, sddl, lambda attributes: self._kernel32.CreateDirectoryW(str(path), attributes))
 
     def make_file(self, path, sddl: str) -> bool:
         """As ``make_folder``, an empty file."""
@@ -417,9 +438,9 @@ class Windows:
                 return False
             self._kernel32.CloseHandle(handle)
             return True
-        return self._made(sddl, create)
+        return self._made(path, sddl, create)
 
-    def _made(self, sddl: str, create) -> bool:
+    def _made(self, path, sddl: str, create) -> bool:
         import ctypes
 
         class SecurityAttributes(ctypes.Structure):
@@ -429,11 +450,43 @@ class Windows:
         try:
             if create(ctypes.byref(SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, 0))):
                 return True
-            if ctypes.get_last_error() in (80, 183):                           # ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS
+            error = ctypes.WinError(ctypes.get_last_error())
+            if os.path.lexists(path):            # whatever the number: 80, 183, or 5 where a folder stands in a file's place
                 return False
-            raise ctypes.WinError(ctypes.get_last_error())
+            raise error
         finally:
             self._kernel32.LocalFree(descriptor)
+
+    def move(self, path, new) -> None:
+        """Give what stands there another name, whoever it belongs to and whatever list it has; run elevated. An administrator
+        may restore any file (SeRestorePrivilege), which grants DELETE on it, and that is what a rename needs. One handle,
+        on the thing itself and not on what a junction points to: nobody puts another one in its place in between."""
+        import ctypes
+
+        self._let_restore()
+        handle = self._kernel32.CreateFileW(str(path), 0x10000 | 0x100000, 0x7, None, 3, 0x02000000 | 0x00200000, None)
+        # DELETE and SYNCHRONIZE; the rest as in ``facts``
+        if handle in (None, ctypes.c_void_p(-1).value):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            name = str(new).encode("utf-16-le")
+            wanted = struct.pack("<IxxxxQI", 0, 0, len(name)) + name + bytes(4)        # FILE_RENAME_INFO, its name ended by NUL
+            self._must(self._kernel32.SetFileInformationByHandle(handle, 3, wanted, len(wanted)))
+        finally:
+            self._kernel32.CloseHandle(handle)
+
+    def _let_restore(self) -> None:
+        """Switch on what an elevated administrator's token has and does not use; a token without it is refused later."""
+        import ctypes
+
+        token, luid = ctypes.c_void_p(), ctypes.create_string_buffer(8)
+        self._must(self._advapi32.OpenProcessToken(-1, 0x20, ctypes.byref(token)))            # TOKEN_ADJUST_PRIVILEGES
+        try:
+            self._must(self._advapi32.LookupPrivilegeValueW(None, "SeRestorePrivilege", luid))
+            wanted = struct.pack("<I8sI", 1, luid.raw, 2)                                     # SE_PRIVILEGE_ENABLED
+            self._must(self._advapi32.AdjustTokenPrivileges(token, False, wanted, 0, None, None))
+        finally:
+            self._kernel32.CloseHandle(token)
 
     def set_security(self, path, sddl: str) -> None:
         """The whole access list of ``sddl``, cut off from the folder above, and its owner if it names one; Windows hands
@@ -473,5 +526,7 @@ if __name__ == "__main__":
         sys.exit("usage: python -X utf8 -I -m edubotics_proc.kit_calib --apply-installer-acl <kit root>")
     try:
         apply_installer_acl(sys.argv[2])
+    except InTheWay as error:                    # its sentence is the last line, for the installer to show
+        sys.exit(f"kit_calib: {error.__cause__}\n{error}")
     except OSError as error:
         sys.exit(f"kit_calib: {sys.argv[2]} could not be prepared: {error}")

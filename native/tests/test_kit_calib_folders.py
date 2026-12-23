@@ -162,7 +162,8 @@ def test_a_refusal_says_which_entry_it_was(kit, disk, monkeypatch):
         kit_calib.ensure_own_folder(kit, A, True)
     first, second = str(blocked.value).split(" | ")
     assert first.startswith(f"{kit / 'calib' / A}: owner_mismatch, owner {B}")
-    assert second.startswith(f"{kit / 'calib' / A}.2: dacl, owner {A}") and "in the way: " in second
+    assert second.startswith(f"{kit / 'calib' / A}.2: dacl, and the list cannot be set: PermissionError 5, owner {A}")
+    assert "in the way: " in second
     way = second.partition("in the way: ")[2]
     assert f"{TEACHERS} may 0x1301bf" in way and kit_calib.ADMINISTRATORS not in way, "whom the IT has to look at"
 
@@ -411,8 +412,9 @@ def test_the_installer_takes_over_what_stands_in_a_file_s_place(tmp_path, kit, d
 
 @pytest.mark.parametrize("which", ["kit", "calib", "owner.lock"])
 def test_the_installer_takes_over_what_a_user_shut_to_everybody(tmp_path, kit, disk, monkeypatch, which):
-    """Its owner cannot even be read by an administrator: that is no reason to stop the installation of a school."""
-    path, facts, renamed, rename = kit if which == "kit" else kit / which, disk.facts, [], os.rename
+    """Its owner cannot even be read by an administrator: that is no reason to stop the installation of a school. What
+    this disk cannot say is whether Windows lets him move it: ``StandInWindows`` below, and the probe on the leg."""
+    path, facts, renamed, move = kit if which == "kit" else kit / which, disk.facts, [], disk.move
 
     def shut(asked):
         if Path(asked) == path and not renamed:
@@ -421,13 +423,24 @@ def test_the_installer_takes_over_what_a_user_shut_to_everybody(tmp_path, kit, d
 
     def noted(old, new):
         renamed.append(old)
-        disk.facts_of.pop(str(old))
-        rename(old, new)
+        move(old, new)
     monkeypatch.setattr(disk, "facts", shut)
-    monkeypatch.setattr(kit_calib.os, "rename", noted)
+    monkeypatch.setattr(disk, "move", noted)
     disk.account = kit_calib.ADMINISTRATORS
     kit_calib.apply_installer_acl(kit)
     assert renamed == [path] and facts(path).owner == kit_calib.ADMINISTRATORS
+
+
+def test_what_no_administrator_can_move_ends_the_installation_with_what_to_do(tmp_path, kit, disk, monkeypatch):
+    """A program of that user has a file in it open: Windows moves no such folder, whoever asks."""
+    def held(old, new):
+        raise PermissionError(5, "Zugriff verweigert")
+    disk.change(kit, owner=B)
+    monkeypatch.setattr(disk, "move", held)
+    disk.account = kit_calib.ADMINISTRATORS
+    with pytest.raises(kit_calib.InTheWay) as said:
+        kit_calib.apply_installer_acl(kit)
+    assert str(said.value) == kit_calib.IN_THE_WAY_DE.format(path=kit)
 
 
 @pytest.mark.parametrize("facts, verdict", [
@@ -493,6 +506,22 @@ def test_the_installer_never_repairs_a_folder_a_user_made_first(tmp_path, disk, 
     assert len(aside_of(squatted)) == 1
 
 
+@pytest.mark.skipif(os.name != "posix" or os.getuid() == 0, reason="a folder nobody may rename, by its mode")
+def test_the_installer_s_command_says_in_german_what_is_in_its_way(tmp_path):
+    """The per-machine installer (C7-01) shows the last line and ends."""
+    above = tmp_path / "ProgramData"
+    (above / "EduBoticsStation").mkdir(parents=True)
+    above.chmod(0o555)
+    try:
+        run = subprocess.run([sys.executable, "-m", "edubotics_proc.kit_calib", "--apply-installer-acl",
+                              str(above / "EduBoticsStation" / "kit")], cwd=Path(kit_calib.__file__).parents[1], capture_output=True, text=True, timeout=60)
+    finally:
+        above.chmod(0o755)
+    cause, sentence = run.stderr.splitlines()
+    assert run.returncode == 1 and sentence == kit_calib.IN_THE_WAY_DE.format(path=above / "EduBoticsStation")
+    assert cause.startswith("kit_calib: [Errno 13]")
+
+
 @pytest.mark.skipif(os.name == "posix" and os.getuid() == 0, reason="root is an administrator")
 def test_the_installer_s_command_without_an_administrator_s_rights(tmp_path):
     """The per-machine installer runs it elevated (C7-01), as the Windows leg's administrator does; anybody else gets one
@@ -552,6 +581,7 @@ class StandInWindows(fake_dll.FakeDll):
     def __init__(self) -> None:
         self.paths = {}                       # path -> [attributes, owner bytes, acl bytes or None]
         self.calls, self.open, self.memory = [], [], {}
+        self.shut, self.privileges, self.has = set(), set(), {"SeRestorePrivilege"}          # an administrator's token
 
     def _held(self, data: bytes) -> int:
         import ctypes
@@ -565,7 +595,7 @@ class StandInWindows(fake_dll.FakeDll):
 
         if creation == 1:                     # CREATE_NEW
             if path in self.paths:
-                self.last_error = 80
+                self.last_error = 5 if self.paths[path][0] & 0x10 else 80        # Windows' own two numbers (run 51448699529)
                 return ctypes.c_void_p(-1).value
             _, _, sid, acl = self._described(struct.unpack("<IxxxxQi", ctypes.string_at(security, 20))[1])
             self.paths[path] = [0x80, sid, acl]
@@ -575,8 +605,43 @@ class StandInWindows(fake_dll.FakeDll):
         if path not in self.paths:
             self.last_error = 2
             return ctypes.c_void_p(-1).value
+        if path in self.shut and not (self.privileges and flags & 0x02000000 and not access & ~0x1F0116):
+            self.last_error = 5               # SeRestorePrivilege: DELETE, WRITE_DAC, WRITE_OWNER, FILE_GENERIC_WRITE
+            return ctypes.c_void_p(-1).value
         self.open.append(path)
         return self.HANDLE
+
+    def do_OpenProcessToken(self, process, access, token):
+        assert (process, access) == (2 ** 64 - 1, 0x20)                    # this process; TOKEN_ADJUST_PRIVILEGES
+        token[0] = self.HANDLE
+        self.open.append("token")
+        return 1
+
+    def do_LookupPrivilegeValueW(self, system, name, luid):
+        import ctypes
+
+        self.asked = name
+        ctypes.memmove(luid, struct.pack("<Q", 0x1_0000_0012), 8)
+        return 1
+
+    def do_AdjustTokenPrivileges(self, token, all_of_them, new, length, old, returned):
+        import ctypes
+
+        assert (token, all_of_them, old, returned) == (self.HANDLE, 0, None, None)
+        assert struct.unpack("<IQI", ctypes.string_at(new, 16)) == (1, 0x1_0000_0012, 2)     # SE_PRIVILEGE_ENABLED
+        self.privileges |= {self.asked} & self.has
+        self.last_error = 0 if self.asked in self.has else 1300
+        return 1
+
+    def do_SetFileInformationByHandle(self, handle, kind, buffer, size):
+        import ctypes
+
+        assert (handle, kind) == (self.HANDLE, 3)
+        data = ctypes.string_at(buffer, size)
+        replace, root, length = struct.unpack_from("<IxxxxQI", data)
+        assert (replace, root) == (0, 0) and size >= 24 + length and data[20 + length:22 + length] == b"\0\0"
+        self.paths[data[20:20 + length].decode("utf-16-le")] = self.paths.pop(self.open[-1])
+        return 1
 
     def do_GetFileInformationByHandleEx(self, handle, kind, buffer, size):
         import ctypes
@@ -655,6 +720,7 @@ class StandInWindows(fake_dll.FakeDll):
 @pytest.fixture
 def windows(monkeypatch):
     stand_in = StandInWindows().install(monkeypatch)
+    monkeypatch.setattr(kit_calib.os.path, "lexists", lambda path: path in stand_in.paths)
     return stand_in, kit_calib.Windows()
 
 
@@ -670,6 +736,30 @@ def test_the_windows_half_asks_one_handle_and_frees_what_it_was_given(windows):
     with pytest.raises(OSError):
         system.facts("nowhere")
     assert not stand_in.memory and not stand_in.open
+
+
+@pytest.mark.parametrize("attributes", [0x10, 0x410, 0x80], ids=["a folder", "a junction", "a file"])
+def test_the_windows_half_sees_what_stands_in_a_file_s_place(windows, attributes):
+    """Windows says „exists“ of a file and „access denied“ of a folder: neither is a reason to end the installation."""
+    stand_in, system = windows
+    stand_in.paths["lock"] = [attributes, sid_bytes(B), acl_bytes([])]
+    assert system.make_file("lock", kit_calib.KIT_FILE_SDDL) is False
+    assert not stand_in.memory and not stand_in.open
+
+
+def test_the_windows_half_moves_what_a_user_shut_to_everybody(windows):
+    """Its list names no administrator, so ``os.rename`` is refused (WinError 5 on the leg). An administrator may restore any
+    file; so he opens it for that, itself and not what a junction points to, and gives it another name."""
+    stand_in, system = windows
+    stand_in.paths["C:\\x\\kit"] = [0x410, sid_bytes(B), acl_bytes([])]
+    stand_in.shut = {"C:\\x\\kit"}
+    system.move("C:\\x\\kit", "C:\\x\\kit.untrusted-ä")
+    assert list(stand_in.paths) == ["C:\\x\\kit.untrusted-ä"] and not stand_in.open and not stand_in.memory
+    assert stand_in.calls == [("CreateFileW", "C:\\x\\kit", 0x110000, 7, 3, 0x02200000)]
+    stand_in.paths["C:\\x\\kit"], stand_in.has, stand_in.privileges = [0x10, sid_bytes(B), acl_bytes([])], set(), set()
+    with pytest.raises(OSError):
+        system.move("C:\\x\\kit", "C:\\x\\z")
+    assert not stand_in.open, "a user who starts the command himself is refused, as by Windows"
 
 
 def test_the_windows_half_makes_repairs_and_describes(windows):

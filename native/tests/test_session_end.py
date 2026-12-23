@@ -273,8 +273,8 @@ def test_a_laptop_that_sleeps_in_the_middle_of_a_stop_has_all_its_time(monkeypat
 
 
 def test_a_killed_station_leaves_nothing_running(tmp_path, record_property):
-    """Acceptance 9, „Task beenden“: on Windows its job ends every child within 2 s. Elsewhere, where the app is only
-    developed, each child sees the end of its channel and ends by itself: here too nothing drives the arm any longer."""
+    """Acceptance 9, „Task beenden“, with the children there are: each sees the end of its channel and ends by itself, so
+    nothing drives the arm any longer also where there is no job."""
     with StationProcess(tmp_path) as station:
         station.start_the_environment()
         killed = time.monotonic()
@@ -285,6 +285,22 @@ def test_a_killed_station_leaves_nothing_running(tmp_path, record_property):
             time.sleep(0.01)
         record_property("gone_s", round(time.monotonic() - killed, 3))
         assert (station.root / "run" / "station.lock").exists(), "the next host reads whose it was"
+
+
+def test_the_job_ends_what_would_never_end_by_itself(tmp_path, record_property):
+    """Acceptance 9 on Windows: three children that sleep on when their channel is gone, as in a driver that hangs. Only the
+    station's job can end them, within 2 s; where there is none they all live on, which is what makes them a proof."""
+    with StationProcess(tmp_path, robot={"ignores_shutdown": True}, capture={"ignores_shutdown": True}) as station:
+        station.stage.order(arm_link={"ignores_the_end": True})                            # the look's is gone by now
+        station.start_the_environment()
+        children = [station.stage.journal(who, "starts")[-1]["pid"] for who in ("arm-link", "robot", "capture")]
+        killed = time.monotonic()
+        station.process.kill()
+        station.process.wait(30)
+        while (alive := [pid for pid in children if is_alive(pid)]) and time.monotonic() - killed < 2.0:
+            time.sleep(0.01)
+        record_property("gone_s", round(time.monotonic() - killed, 3))
+        assert alive == ([] if os.name == "nt" else children)
 
 
 def test_a_refused_data_root_says_why_and_ends_with_the_german_sentence(tmp_path):

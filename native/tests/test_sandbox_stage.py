@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import zipfile
 
 import pytest
 
@@ -79,14 +80,17 @@ def test_the_runner_is_todays_and_its_library_is_compiled(tmp_path):
 @pytest.mark.stack
 @pytest.mark.skipif(sandbox_rig.java_home() is None, reason="no JDK 21 on this machine")
 def test_the_linked_java_compiles_and_runs_the_runners_own(tmp_path):
-    stage_sandbox.stage_java(Path(sandbox_rig.java_home()), tmp_path / "jdk", tmp_path / "classes")
+    stage_sandbox.stage_java(Path(sandbox_rig.java_home()), tmp_path / "jdk", tmp_path / "runner" / "edubotics.jar")
     ending = ".exe" if WINDOWS else ""
     modules = subprocess.run([str(tmp_path / "jdk" / "bin" / f"java{ending}"), "--list-modules"], capture_output=True,
                              text=True, check=True, timeout=120).stdout.split()
     names = {module.split("@")[0] for module in modules}
     assert {"java.base", "java.compiler", "jdk.compiler"} <= names
     assert not names & {"java.logging", "java.net.http", "java.desktop", "java.instrument", "jdk.attach"}, names
-    assert (tmp_path / "classes" / "edubotics" / "Launcher.class").is_file()
+    # A jar and no folder: javac looks into a folder only after it asked for its real path, which the container refuses.
+    assert _files(tmp_path / "runner") == {"edubotics.jar"}
+    with zipfile.ZipFile(tmp_path / "runner" / "edubotics.jar") as library:
+        assert {"edubotics/Launcher.class", "edubotics/Robot.class"} <= set(library.namelist())
 
 
 @pytest.mark.depsfree
@@ -112,7 +116,6 @@ def test_the_pin_is_one_release_of_temurin_21():
 def test_a_jdk_that_is_not_the_pins_is_not_unpacked(tmp_path, monkeypatch, what, reason):
     import hashlib
     import io
-    import zipfile
 
     packed = io.BytesIO()
     with zipfile.ZipFile(packed, "w") as archive:

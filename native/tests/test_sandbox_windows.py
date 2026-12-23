@@ -157,7 +157,7 @@ def test_the_runners_own_java_works_in_the_container(rig):
     names = {"SYSTEMROOT": os.environ["SYSTEMROOT"], "TEMP": folder, "TMP": folder, "LOCALAPPDATA": os.environ["LOCALAPPDATA"]}
     try:
         program = win_spawn.spawn([runtime.java_program("java"), *product.L.JAVA_FLAGS, *win_limits.java_flags(folder), "-cp",
-                                   runtime.java_classes, "edubotics.SmokeMain"], container=rig.container, job=job, cwd=folder,
+                                   runtime.java_library, "edubotics.SmokeMain"], container=rig.container, job=job, cwd=folder,
                                   env=names, stderr_to_stdout=True)
         said = program.communicate(120.0)[0].decode("utf-8", "replace")
     finally:

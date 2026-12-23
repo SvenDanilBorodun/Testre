@@ -12,7 +12,7 @@
                     (CPython's getpath reads the file beside python313.dll before anything else), and a student's
                     program has no business with either.
     <dir>\\runner\\   today's launcher, its library and its limits (edubotics_sources.CODE_RUNNER), the sandbox's own
-                    student_start.py, and java-classes\\: the runner's Java, compiled HERE, outside the sandbox, with the
+                    student_start.py, and edubotics.jar: the runner's Java, compiled HERE, outside the sandbox, with the
                     container image's -Xlint:all -Werror, and its SmokeMain run once
     <dir>\\jdk\\      a Java runtime of three modules, linked by the jlink of the JDK jdk.pin names
 
@@ -90,13 +90,19 @@ def _run(*command) -> str:
     return done.stdout
 
 
-def stage_java(jdk: Path, target: Path, classes: Path) -> None:
+def stage_java(jdk: Path, target: Path, library: Path) -> None:
+    """``library`` is a jar: on Windows javac takes a class from a folder only after ``Path.toRealPath``
+    (``JavacFileManager.caseMapCheck``), which reads every folder from the drive's root on. The container may not, and
+    javac then says that the package does not exist."""
     ending = ".exe" if sys.platform == "win32" else ""
     _run(jdk / "bin" / f"jlink{ending}", "--add-modules", MODULES, "--strip-debug", "--no-man-pages", "--no-header-files",
          "--output", target)
-    _run(jdk / "bin" / f"javac{ending}", "-Xlint:all", "-Werror", "-encoding", "UTF-8", "-d", classes,
-         *sorted((RUNNER / "java").rglob("*.java")))
-    said = _run(target / "bin" / f"java{ending}", "-cp", classes, "edubotics.SmokeMain")
+    library.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as classes:
+        _run(jdk / "bin" / f"javac{ending}", "-Xlint:all", "-Werror", "-encoding", "UTF-8", "-d", classes,
+             *sorted((RUNNER / "java").rglob("*.java")))
+        _run(jdk / "bin" / f"jar{ending}", "--create", "--file", library, "-C", classes, ".")
+    said = _run(target / "bin" / f"java{ending}", "-cp", library, "edubotics.SmokeMain")
     if "JAVA SMOKE OK" not in said:
         raise Refused(f"the runner's Java does not work on the linked runtime: {said.strip()}")
 
@@ -127,7 +133,7 @@ def stage(destination: Path, base: Path, jdk: Path | None) -> None:
     stage_python(base, destination / "python")
     stage_runner(destination / "runner")
     with tempfile.TemporaryDirectory() as folder:
-        stage_java(jdk or fetch_jdk(Path(folder)), destination / "jdk", destination / "runner" / "java-classes")
+        stage_java(jdk or fetch_jdk(Path(folder)), destination / "jdk", destination / "runner" / "edubotics.jar")
 
 
 def main(argv=None) -> int:

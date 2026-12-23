@@ -88,8 +88,8 @@ class Runtime(NamedTuple):
         return os.path.join(self.root, "runner", "student_start.py")
 
     @property
-    def java_classes(self) -> str:
-        return os.path.join(self.root, "runner", "java-classes")
+    def java_library(self) -> str:
+        return os.path.join(self.root, "runner", "edubotics.jar")
 
     def java_program(self, program: str) -> str:
         return os.path.join(self.root, "jdk", "bin", program + ".exe")
@@ -239,12 +239,12 @@ class Run(supervisor.Run):
         flags = (*L.JAVA_FLAGS, *win_limits.java_flags(self.run_dir), *win_limits.JAVAC_LANGUAGE)
         # Never a bare -Xlint: one of its checks needs the drive's root, which the container may not list.
         return self._compile([self._runtime.java_program("javac"), *(f"-J{flag}" for flag in flags), "-g", "-encoding",
-                              "UTF-8", "-d", self._classes(), "-cp", self._runtime.java_classes, *self._java_sources()],
+                              "UTF-8", "-d", self._classes(), "-cp", self._runtime.java_library, *self._java_sources()],
                              env={})
 
     def _spawn_java(self) -> win_spawn.Contained:
         return self._spawn([self._runtime.java_program("java"), *L.JAVA_FLAGS, *win_limits.java_flags(self.run_dir), "-cp",
-                            os.pathsep.join((self._classes(), self._runtime.java_classes)), "edubotics.Launcher", "Main",
+                            os.pathsep.join((self._classes(), self._runtime.java_library)), "edubotics.Launcher", "Main",
                             *self._java_sources()],
                            env=self._student_env(), cwd=self.run_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 

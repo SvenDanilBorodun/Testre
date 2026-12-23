@@ -114,7 +114,7 @@ def listen_for_run(package_sid: str, max_instances: int):
 
 
 def runtime(folder: Path, java_home=None) -> Path:
-    """The sandbox's folder with this interpreter and, with ``java_home``, its JDK and the runner's classes."""
+    """The sandbox's folder with this interpreter and, with ``java_home``, its JDK and the runner's library."""
     runner = folder / "runner"
     shutil.copytree(RUNNER / "lib", runner / "lib", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copyfile(RUNNER / "student_main.py", runner / "student_main.py")
@@ -129,8 +129,10 @@ def runtime(folder: Path, java_home=None) -> Path:
             script = programs / f"{name}.exe"
             script.write_text(f'#!/bin/sh\nexec "{java_home}/bin/{name}" "$@"\n', encoding="utf-8")
             script.chmod(0o755)
-        subprocess.run([f"{java_home}/bin/javac", "-encoding", "UTF-8", "-d", str(runner / "java-classes"),
+        subprocess.run([f"{java_home}/bin/javac", "-encoding", "UTF-8", "-d", str(folder / "classes"),
                         *map(str, sorted((RUNNER / "java").rglob("*.java")))], check=True, timeout=120)
+        subprocess.run([f"{java_home}/bin/jar", "--create", "--file", str(runner / "edubotics.jar"), "-C",
+                        str(folder / "classes"), "."], check=True, timeout=120)
     return folder
 
 

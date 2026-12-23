@@ -26,7 +26,7 @@ from edubotics_boardproto import frame, pack  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard.rig import HOME, NAME_OF_CODE  # noqa: E402
-from test_native_kernel_scenarios import TICK, KernelCase, tick_path  # noqa: E402
+from test_native_kernel_scenarios import LATCH, TICK, KernelCase, tick_path  # noqa: E402
 
 COMMANDS_UNDER_WAY = 16   # kernel.h BP_KCMD_QUEUE
 REQUESTS_UNDER_WAY = 4    # board.h BP_REQ_SLOTS
@@ -176,6 +176,46 @@ class Garbage(KernelCase):
         self.assertEqual(r.do("CONFIG", key=2, reserved=0, value=1000), "ok", "the room is back")
 
 
+    def test_a_flood_that_never_ends_does_not_keep_a_cycle_from_ending(self):
+        """The link task fills the ring while the bus task empties it: a cycle takes as many commands as can be under
+        way, and no more, or a host that never stops sending would end STATE, the BOOT key and the watchdogs."""
+        r = self.energised(fs.v1_arm(present=HOME), trace=False)
+        send, sent = r.bus.send, []
+        began = r.sb.clock.now_us
+
+        def flooded(data, drop_stale=True):
+            now = r.sb.clock.now_us
+            if now - began < 1_000_000 and (not sent or now - sent[-1] >= 600):
+                sent.append(now)
+                r.send("TORQUE_OFF", mask=0x3F, reserved=0)
+            return send(data, drop_stale)
+
+        r.bus.send = flooded
+        cycle = r.view()["cycle"]
+        r.cycles(1)
+        self.assertLess(r.sb.clock.now_us - began, 40_000, "sixteen TORQUE_OFFs, 0.9 ms of the bus each, and its reads")
+        self.assertLessEqual(len(sent), COMMANDS_UNDER_WAY + 12)
+        r.run_us(1_500_000)
+        self.assertGreater(r.view()["cycle"] - cycle, 50, "the cycles go on under the flood")
+        self.assertEqual(r.do("TORQUE_OFF", mask=0x3F, reserved=0), "ok", "and the next host is served")
+
+    def test_a_command_that_comes_while_another_is_applied_is_still_this_cycles(self):
+        """TORQUE_OFF waits for nobody: one that arrives while the bus task applies an ENERGISE is applied right after."""
+        r = self.energised(fs.v1_arm(present=HOME), trace=False)
+        send, late = r.bus.send, []
+
+        def with_a_torque_off(data, drop_stale=True):
+            if not late and data[4] == fs.SYNC_WRITE and data[5] == 41:    # the ENERGISE's seed
+                late.append(r.send("TORQUE_OFF", mask=0x3F, reserved=0))
+            return send(data, drop_stale)
+
+        r.bus.send = with_a_torque_off
+        cycle = r.view()["cycle"]
+        r.send("ENERGISE")
+        r.cycles(1)
+        self.assertEqual((len(late), r.view()["cycle"] - cycle, r.view()["torque_mask"]), (1, 1, 0))
+
+
 class TwoHosts(KernelCase):
     def test_a_second_host_takes_the_session_and_the_first_ones_heartbeats_no_longer_count(self):
         r = self.energised(fs.v1_arm(present=HOME))
@@ -228,7 +268,84 @@ class TwoHosts(KernelCase):
                          "the new session counts its ids from the start: an old ACK would answer another command")
 
 
+    def test_an_old_sessions_answer_never_answers_the_new_sessions_command(self):
+        """Both hosts count their commands from the start: the first one's command 7 is dropped while the second one's
+        command 7 is under way, and the second one, whose answer got lost, asks for it again."""
+        r = self.energised(fs.v1_arm(present=HOME))
+        r.heartbeat(None)
+        r.h.send("CONFIG", dict(cmd_id=7, key=2, reserved=0, value=1000))
+        r.h.hello(nonce=0x6666)
+        since = len(r.sb.received())
+        path = dict(cmd_id=7, flags=0, purpose=0, start_at_us=0, points=[{"t_us": 0, "tick": list(HOME)}])
+        r.h.send("TRAJ", path)
+        r.cycles(2)
+        r.h.send("TRAJ", path)
+        r.cycles(1)
+        self.assertEqual([NAME_OF_CODE[f["result"]] for _t, n, f, _s in r.sb.received()[since:] if n == "ACK"],
+                         ["link_stale"] * 2)
+
+    def test_a_refused_hello_ends_what_the_session_before_had_under_way(self):
+        r = self.energised(fs.v1_arm(present=HOME))
+        mark = r.mark()
+        r.send("TRAJ", flags=0, purpose=0, start_at_us=0,
+               points=[{"t_us": 0, "tick": list(HOME)}, {"t_us": 500_000, "tick": end_of(0, 200)}])
+        self.assertEqual(r.h.hello(proto=99, nonce=0x7777)["proto_accepted"], 0)
+        r.cycles(20)
+        self.assertEqual((r.state, r.goal_writes(mark)), ("hold", []))
+
+
+class TheWire(KernelCase):
+    def test_a_frame_of_the_link_tasks_own_that_found_no_room_leaves_a_gap_too(self):
+        r = self.energised(fs.v1_arm(present=HOME))
+        r.run_us(100_000)
+        self.assertEqual(gaps(wire(r)), 0)
+        r.sb.link_full = True
+        for _ in range(3):
+            r.sb.link_rx(frame.encode_frame(pack("PROBE", {}, 1)))   # answered at once, by the link task itself
+        r.sb.link_full = False
+        r.run_us(100_000)
+        self.assertEqual(gaps(wire(r)), 3)
+
+    def test_every_goal_a_state_reports_went_to_the_servos_in_its_cycle(self):
+        """STATE says what was written: a cycle whose write is left out would show nowhere, the servos only lag a little."""
+        r = self.energised(fs.v1_arm(present=HOME))
+        since, mark = len(r.sb.received()), r.mark()
+        self.assertEqual(r.do("TRAJ", flags=0, purpose=0, start_at_us=0,
+                              points=[{"t_us": 0, "tick": list(HOME)}, {"t_us": 600_000, "tick": end_of(0, 400)}]), "ok")
+        r.run_us(300_000)
+        r.send("STOP", kind=0, reserved=0)
+        r.run_us(200_000)
+        going = (S.STATE["moving"], S.STATE["stopping"])
+        said = [tuple(f["goal"]) for _t, n, f, _s in r.sb.received()[since:] if n == "STATE" and f["kernel_state"] in going]
+        blocks = r.goal_writes(mark)
+        wrote = [tuple(g for _t, _sid, g in blocks[k:k + 6]) for k in range(0, len(blocks), 6)]
+        self.assertGreater(len(set(said)), 25)
+        self.assertEqual(wrote[:len(said)], said)
+        self.assertEqual(r.state, "hold")
+
+    def test_state_is_stamped_when_the_servos_have_been_read(self):
+        r = self.energised(fs.v1_arm(present=HOME))
+        r.run_us(200_000)
+        reads = [p for p in r.bus.packets if p.instr == fs.SYNC_READ and p.reads_register(56)]
+        state = r.last_state()
+        asked = max(p.t_us for p in reads if p.t_us <= r.sb.clock.now_us) - (r.sb.clock.now_us - r.now)
+        self.assertGreaterEqual(state["board_us"] - asked, 6 * 120, "six replies of 12 bytes at 1 Mbaud lie in between")
+        self.assertLess(state["board_us"] - asked, 3_000)
+
+
 class ModeAndFlash(KernelCase):
+    def test_entering_a_mode_moves_nothing_a_joint_near_the_edge_included(self):
+        """A joint held at 4000 stands beyond the clamp of the goals (3967) and inside the servo's window: a mode writes
+        the held goal, not the clamped one, until its first row."""
+        for mode in (1, 2):
+            with self.subTest(mode=mode):
+                r = self.energised(fs.v1_arm(present=(2048, 2465, 4000, 2048, 2048, 2635), gravity=False))
+                mark = r.mark()
+                self.assertEqual(r.do("MODE", mode=mode, reserved=0), "ok")
+                r.cycles(5)
+                elbow = {goal for _t, sid, goal in r.goal_writes(mark) if sid == 3}
+                self.assertEqual(elbow, {4000})
+
     def test_the_frame_right_after_the_ack_of_its_mode_is_taken(self):
         r = self.energised(fs.v1_arm(present=HOME))
         for mode in (1, 2):
@@ -272,6 +389,23 @@ class ModeAndFlash(KernelCase):
         r.run_us(1_500_000)
         self.assertEqual([s for _t, s, _n in r.sb.flash_log], [S.STATE["hold"]])
         self.assertGreater(r.sb.flash_log[0][0], r.events("traj_done")[0]["board_us"])
+
+
+class TheKey(KernelCase):
+    def test_a_bouncing_contact_is_one_press_and_no_release(self):
+        r = self.energised(fs.v1_arm(present=HOME))
+        r.sb.io0_low = True
+        r.cycles(5)
+        for highs in (1, 2):                                # three high readings are a release, one or two are none
+            r.sb.io0_low = False
+            r.cycles(highs)
+            r.sb.io0_low = True
+            r.cycles(4)
+            self.assertEqual(r.do("CLEAR_LATCH", mask=LATCH["stop_key"]), "stop_key_held")
+        self.assertEqual(len(r.events("stop_key")), 1)
+        r.sb.io0_low = False
+        r.cycles(4)
+        self.assertEqual(r.do("CLEAR_LATCH", mask=LATCH["stop_key"]), "ok")
 
 
 class TheRing(KernelCase):

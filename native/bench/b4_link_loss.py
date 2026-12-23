@@ -10,8 +10,8 @@ for 15 s, and the host goes silent. The board cannot report while nobody listens
 memory afterwards: the last 10 s, one snapshot a cycle (DIAG_STATE_RING).
 
 Proposed bars: the stop starts 1.0 to 1.012 s after the last HEARTBEAT arrived (the second, and the cycle it falls
-into); the arm brakes and holds as appendix protocol §5.4 says (T_stop = v / 5000 ticks/s², neither two cycles sooner nor one
-later; v² / (2 · 5000) ticks); it does not move again by itself (3 ticks); a host away for less than a second changes
+into); the arm brakes and holds as appendix protocol §5.4 says (T_stop = v / 5000 ticks/s², to the cycle;
+v² / (2 · 5000) ticks); it does not move again by itself (3 ticks); a host away for less than a second changes
 no goal; in the 15 s gap no latch and 2 ticks at most, then ``setpoint_lost`` like the others. And the arm itself,
 whatever the board reports: every joint follows its goal and rests at it (``lib/hat_bars.py``). The times are the
 board's own; where its heartbeats arrived on that clock is known to the link's jitter, which is added to the bar and
@@ -79,10 +79,13 @@ def judge_halt(items, at, style, speeds):
     if style == "brake":
         t_stop = max(TICK_US, math.ceil(speed * 1e6 / spec.A_STOP_TICKS_S2))
         bound_ticks = speed * speed / (2 * spec.A_STOP_TICKS_S2) + speed * TICK_US / 1e6 + 1
-        out.update(hold_bound_us=[t_stop - 2 * TICK_US, t_stop + TICK_US], goal_travel_bound_ticks=round(bound_ticks, 1))
-        if took > t_stop + TICK_US:
+        # the first snapshot of the stop is one cycle into it, and its last cycle may be cut by T_stop: half a cycle more
+        # each way for the cycles' own unevenness
+        soonest, latest = t_stop - 3 * TICK_US // 2, t_stop + TICK_US // 2
+        out.update(hold_bound_us=[soonest, latest], goal_travel_bound_ticks=round(bound_ticks, 1))
+        if took > latest:
             failures.append(f"the hold came {took / 1000:.0f} ms after the stop began, {t_stop / 1000:.0f} ms is right")
-        if took < t_stop - 2 * TICK_US:
+        if took < soonest:
             failures.append(f"the hold came after {took / 1000:.0f} ms: no braking, {t_stop / 1000:.0f} ms is right")
         if way > bound_ticks:
             failures.append(f"the goal went on for {way} ticks, bound {bound_ticks:.0f}")

@@ -363,6 +363,8 @@ class B4(BenchCase):
                                                        "#define BP_T_LINK_US 1020000")], "s after the last heartbeat"),
         "it stops 12 ms late": ("glide:suspend-2.0", [("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000",
                                                        "#define BP_T_LINK_US 1012100")], "s after the last heartbeat"),
+        "it brakes a tenth too softly": ("replay:suspend-2.0", [("generated/bp_arm_spec.h", "#define BP_A_STOP_TICKS_S2 5000",
+                                                               "#define BP_A_STOP_TICKS_S2 4500")], "the hold came"),
         "it does not brake": ("glide:suspend-2.0", [("kernel.c",
             "        path_decel(k);\n        event(k, BP_CODE_LINK_LOST",
             "        hold(k, HOLD_COMMANDED);\n        event(k, BP_CODE_LINK_LOST")], "no braking"),

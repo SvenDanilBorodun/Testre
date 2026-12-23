@@ -792,9 +792,12 @@ static void apply(bp_kernel_t *k, const bp_kcmd_t *c, uint8_t bus_fault_at_start
     answer(k, cmd_id_of(m), result, detail);
 }
 
+/* What waits, and what comes while it is applied (a TORQUE_OFF is never a cycle late); but no more than can be under
+ * way at once, so that a host which never stops sending does not keep the cycle from ending. */
 static void apply_commands(bp_kernel_t *k, uint8_t bus_fault_at_start)
 {
-    while (bp_spsc_waiting(&k->command_pos) > 0u) {
+    int left = BP_KCMD_QUEUE;
+    while (left-- > 0 && bp_spsc_waiting(&k->command_pos) > 0u) {
         const bp_kcmd_t *c = &k->commands[bp_spsc_first(&k->command_pos, BP_KCMD_QUEUE)];
         take_down(k);
         /* a command never crosses a session (FX-C14) */
@@ -994,7 +997,8 @@ static void publish(bp_kernel_t *k, int64_t start)
     bp_ring_snapshot_t snap;
     size_t j;
     uint8_t flags = 0, probe_ok;
-    int link_ok = bp_watch_link_fresh(&k->watch, k->board_us);
+    /* a HELLO since the cycle's last look has not had its heartbeat yet */
+    int link_ok = k->session == bp_board_bus_session(k->board) && bp_watch_link_fresh(&k->watch, k->board_us);
     int64_t end;
     probe_ok = probe_code(k) == BP_PROBE_OK;
     if (k->latch & L_BUS_FAULT) flags |= 1u << BP_STATE_FLAGS_BIT_BUS_FAULT;

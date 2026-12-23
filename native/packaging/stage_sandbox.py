@@ -14,7 +14,7 @@
     <dir>\\runner\\   today's launcher, its library and its limits (edubotics_sources.CODE_RUNNER), the sandbox's own
                     student_start.py, and edubotics.jar: the runner's Java, compiled HERE, outside the sandbox, with the
                     container image's -Xlint:all -Werror, and its SmokeMain run once
-    <dir>\\jdk\\      a Java runtime of three modules, linked by the jlink of the JDK jdk.pin names; its two launchers are changed
+    <dir>\\jdk\\      a Java runtime of ``MODULES``, linked by the jlink of the JDK jdk.pin names; its two launchers are changed
                     (speak_utf8) and lose the publisher's signature: C7-01 signs them with the app's own
 
 C7-01's build calls it after stage_base.ps1, with the interpreter that script staged; so do the Windows tests, on theirs. It
@@ -46,7 +46,11 @@ import edubotics_sources  # noqa: E402
 RUNNER = Path(edubotics_sources.abspath(edubotics_sources.CODE_RUNNER))
 STUDENT_START = REPO / "native" / "sandbox" / "edubotics_sandbox" / "student_start.py"
 PIN = PACKAGING / "jdk.pin"
-MODULES = "java.base,java.compiler,jdk.compiler"
+# All of Java SE (owner 2026-12-23: a program of today's lessons runs), the compiler, and what else of the JDK a program can call
+# in today's container: the languages other than English (German numbers and months), the codings, the default random numbers.
+# Not the tools, and no incubator module: that one writes a warning at every start.
+MODULES = ("java.se,jdk.charsets,jdk.compiler,jdk.crypto.ec,jdk.httpserver,jdk.localedata,jdk.management,jdk.net,jdk.random,"
+           "jdk.unsupported,jdk.xml.dom")
 
 INTERPRETER = ("python.exe", "python313.dll", "vcruntime140.dll", "vcruntime140_1.dll", "LICENSE.txt")
 PTH = ("Lib", "DLLs")
@@ -76,7 +80,14 @@ def stage_python(base: Path, target: Path) -> None:
         shutil.copy2(base / name, target / name)
     shutil.copytree(base / "DLLs", target / "DLLs", ignore=shutil.ignore_patterns(*NOT_DLLS))
     shutil.copytree(base / "Lib", target / "Lib",
-                    ignore=lambda folder, names: NOT_LIB if Path(folder) == base / "Lib" else ())
+                    ignore=lambda folder, names: (*NOT_LIB, "__pycache__") if Path(folder) == base / "Lib" else ("__pycache__",))
+    # Windows has no time zones of its own (today's container has): without them ZoneInfo("Europe/Berlin") fails.
+    zones = sorted((base.parent / "site").glob("tzdata*"))
+    if not any(folder.name == "tzdata" for folder in zones):
+        raise Refused(f"{base.parent / 'site'} has no tzdata: it is stage_base.ps1's site of the engine")
+    for folder in zones:
+        shutil.copytree(folder, target / "Lib" / folder.name, ignore=shutil.ignore_patterns("__pycache__"))
+    _compile(target / "Lib")
     (target / "python313._pth").write_text("".join(line + "\n" for line in PTH), encoding="utf-8")
 
 
@@ -85,10 +96,14 @@ def stage_runner(target: Path) -> None:
         (target / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(RUNNER / name, target / name)
     shutil.copyfile(STUDENT_START, target / STUDENT_START.name)
-    # The container may write no bytecode here, so without this every start would compile the library again. By hash, not by
-    # date: an installer need not keep a file's date.
-    if not compileall.compile_dir(target / "lib", quiet=2, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH):
-        raise Refused("the runner's library does not compile")
+    _compile(target / "lib")
+
+
+def _compile(folder: Path) -> None:
+    """The container may write no bytecode, so without this every start would compile what it imports again. By hash, not by
+    date: the archive's own bytecode is older than its sources, and an installer need not keep a file's date."""
+    if not compileall.compile_dir(folder, quiet=2, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH):
+        raise Refused(f"{folder} does not compile")
 
 
 def _run(*command) -> str:
@@ -177,6 +192,8 @@ def fetch_jdk(folder: Path) -> Path:
 def stage(destination: Path, base: Path, jdk: Path | None) -> None:
     if destination.exists() and any(destination.iterdir()):
         raise Refused(f"{destination} is not empty: a stage is built from nothing")
+    if sys.implementation.cache_tag != "cpython-313":
+        raise Refused(f"{sys.executable} is no Python 3.13: its bytecode would be none for the staged interpreter")
     stage_python(base, destination / "python")
     stage_runner(destination / "runner")
     with tempfile.TemporaryDirectory() as folder:

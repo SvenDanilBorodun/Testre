@@ -228,7 +228,7 @@ class Run(supervisor.Run):
         return program
 
     def _compile_java(self) -> bool:
-        flags = (*L.JAVA_FLAGS, *win_limits.java_flags(self.run_dir), *win_limits.JAVAC_LANGUAGE)
+        flags = (*L.JAVA_FLAGS, *win_limits.java_flags(self.run_dir))
         # Never a bare -Xlint: one of its checks needs the drive's root, which the container may not list.
         return self._compile([self._runtime.java_program("javac"), *(f"-J{flag}" for flag in flags), "-g", "-encoding",
                               "UTF-8", "-d", self._classes(), "-cp", self._runtime.java_library, *self._java_sources()],

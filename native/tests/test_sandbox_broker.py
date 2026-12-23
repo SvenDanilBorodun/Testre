@@ -181,6 +181,65 @@ def test_a_java_program_can(rig, record_property):
     assert program.said == ["Datei ok", "Selektor ok", "Faden ok", "Prozess ok"], program.story()
 
 
+# What a program of today's lessons finds in today's container (asked there, 2026-12-23), line by line.
+JAVA_AS_TODAY = """import java.awt.Color;
+import java.awt.Point;
+import java.util.Locale;
+import java.util.logging.Logger;
+public class Main {
+    public static void main(String[] args) throws Exception {
+        Logger.getLogger("lehrer").info("notiert");
+        System.out.println(new Point(1, 2) + " " + Color.RED);
+        System.out.println(new java.awt.image.BufferedImage(4, 4, 2).createGraphics().getClass().getSimpleName());
+        System.out.println(new java.sql.Timestamp(0).getTime());
+        System.out.println(javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument().getNodeName());
+        System.out.println(java.net.http.HttpClient.newHttpClient().version());
+        System.out.println(java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://localhost/")).build().method());
+        System.out.println(Class.forName("com.sun.net.httpserver.HttpServer").getSimpleName());
+        System.out.println(java.util.random.RandomGenerator.getDefault() != null);
+        System.out.println(Locale.getDefault() + " " + String.format("%.2f", 1.5));
+        System.out.println(String.format(Locale.GERMANY, "%,.2f", 1234.5) + " "
+            + java.time.Month.MARCH.getDisplayName(java.time.format.TextStyle.FULL, Locale.GERMAN));
+        System.out.println(java.nio.charset.Charset.forName("Big5").name());
+        System.out.println(System.getProperty("java.awt.headless"));
+        try {
+            new javax.swing.JFrame();
+        } catch (java.awt.HeadlessException e) {
+            System.out.println("kein Fenster");
+        }
+    }
+}
+""".replace("\npublic class", "\n public class")
+SAYS_TODAY = ["java.awt.Point[x=1,y=2] java.awt.Color[r=255,g=0,b=0]", "SunGraphics2D", "0", "#document", "HTTP_2", "GET",
+              "HttpServer", "true", "en_US 1.50", "1.234,50 März", "Big5", "true", "kein Fenster"]
+
+
+@needs_java
+def test_a_java_program_of_todays_lessons_runs_as_it_does_today(rig):
+    program = rig.run(JAVA_AS_TODAY, "java")
+    assert program.said == SAYS_TODAY and program.end == {"ev": "exited", "code": 0}, program.story()
+    assert any("INFO: notiert" in line for line in program.errors), program.errors
+
+
+PYTHON_AS_TODAY = """
+import argparse, array, asyncio, bisect, calendar, collections, colorsys, csv, dataclasses, datetime, decimal, difflib, enum
+import fractions, functools, glob, gzip, hashlib, heapq, html, http.server, itertools, json, locale, logging, math, operator
+import pathlib, pickle, platform, pprint, queue, random, re, sched, secrets, shelve, shutil, socket, sqlite3, ssl, statistics
+import string, struct, textwrap, threading, time, timeit, tomllib, traceback, types, typing, unittest, urllib.request, uuid
+import wave, weakref, xml.etree.ElementTree, zipfile, zoneinfo
+print(datetime.datetime(2026, 7, 1, tzinfo=zoneinfo.ZoneInfo('Europe/Berlin')).utcoffset())
+print(datetime.date(2026, 3, 1).strftime('%B'), f'{1.5:.2f}')
+print(open('x.txt', 'w').encoding, open('x.txt').encoding)
+"""
+
+
+@pytest.mark.depsfree
+def test_a_python_program_of_todays_lessons_runs_as_it_does_today(rig):
+    program = rig.run(PYTHON_AS_TODAY)
+    assert program.said[0] == "2:00:00" and program.said[1] == "March 1.50", program.story()
+    assert [name.lower() for name in program.said[2].split()] == ["utf-8", "utf-8"]
+
+
 @needs_java
 def test_a_compile_error_is_english_on_a_german_pc(rig, monkeypatch):
     """The JDK has javac's messages in German, and its report is read by its English words. A German Windows makes the JVM
@@ -190,7 +249,7 @@ def test_a_compile_error_is_english_on_a_german_pc(rig, monkeypatch):
     monkeypatch.setattr(run.L, "JAVA_FLAGS", german)
     assert rig.run(broken, "java").end == {"ev": "compile_error", "file": "Main.java", "line": 3,
                                            "text": "cannot find symbol — symbol: method fehlt()"}
-    monkeypatch.setattr(win_limits, "JAVAC_LANGUAGE", ())
+    monkeypatch.setattr(win_limits, "JAVA_FLAGS", tuple(flag for flag in win_limits.JAVA_FLAGS if "user." not in flag))
     assert rig.run(broken, "java").end["file"] == "", "the control: without them the report is not found"
 
 

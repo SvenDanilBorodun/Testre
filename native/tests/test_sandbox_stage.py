@@ -29,16 +29,23 @@ WINDOWS = sys.platform == "win32"
 @pytest.fixture
 def base(tmp_path):
     """A staged base as ``stage_base.ps1`` leaves it: with a ``._pth`` that names the engine and the app."""
-    root = tmp_path / "base"
+    root = tmp_path / "stage" / "python"
     for name in ("python.exe", "pythonw.exe", "python3.dll", "python313.dll", "vcruntime140.dll", "vcruntime140_1.dll",
                  "LICENSE.txt", "msvcp140.dll", "tcl/tcl8.6/init.tcl", "DLLs/_ctypes.pyd", "DLLs/libffi-8.dll",
                  "DLLs/_tkinter.pyd", "DLLs/tk86t.dll", "DLLs/_testcapi.pyd", "Lib/os.py", "Lib/__pycache__/os.cpython-313.pyc",
                  "Lib/turtle.py", "Lib/idlelib/run.py", "Lib/unittest/test.py", "Lib/site-packages/pip/__init__.py",
                  "Lib/xml/dom/tkinter", "Scripts/pip.exe"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(name, encoding="utf-8")
+        (root / name).write_text("" if name.endswith((".py", ".pyc")) else name, encoding="utf-8")
+    for name in ("tzdata/__init__.py", "tzdata/zoneinfo/Europe/Berlin", "tzdata-2026.6.dist-info/licenses/LICENSE",
+                 "numpy/__init__.py"):
+        (root.parent / "site" / name).parent.mkdir(parents=True, exist_ok=True)
+        (root.parent / "site" / name).touch()
     (root / "python313._pth").write_text("Lib\nDLLs\n..\\site\nC:\\app\\native\\engine\n", encoding="utf-8")
     return root
+
+
+TAG = sys.implementation.cache_tag
 
 
 def _files(folder: Path) -> set:
@@ -50,16 +57,31 @@ def test_the_students_interpreter_knows_the_standard_library_and_nothing_else(ba
     stage_sandbox.stage_python(base, tmp_path / "python")
     assert _files(tmp_path / "python") == {
         "python.exe", "python313.dll", "vcruntime140.dll", "vcruntime140_1.dll", "LICENSE.txt", "python313._pth",
-        "DLLs/_ctypes.pyd", "DLLs/libffi-8.dll", "Lib/os.py", "Lib/__pycache__/os.cpython-313.pyc",
-        "Lib/unittest/test.py", "Lib/xml/dom/tkinter"}, "what is left out is left out at the top of Lib alone"
+        "DLLs/_ctypes.pyd", "DLLs/libffi-8.dll", "Lib/os.py", f"Lib/__pycache__/os.{TAG}.pyc",
+        "Lib/unittest/test.py", f"Lib/unittest/__pycache__/test.{TAG}.pyc", "Lib/xml/dom/tkinter",
+        "Lib/tzdata/__init__.py", f"Lib/tzdata/__pycache__/__init__.{TAG}.pyc", "Lib/tzdata/zoneinfo/Europe/Berlin",
+        "Lib/tzdata-2026.6.dist-info/licenses/LICENSE"}, "what is left out is left out at the top of Lib alone"
     lines = (tmp_path / "python" / "python313._pth").read_text(encoding="utf-8").splitlines()
     assert lines == ["Lib", "DLLs"], "no site, no root of the app, no „import site“"
 
 
 @pytest.mark.depsfree
-def test_a_folder_that_is_no_staged_base_is_refused(base, tmp_path):
-    (base / "python313.dll").unlink()
-    with pytest.raises(stage_sandbox.Refused, match="python313.dll"):
+def test_the_library_is_compiled_for_good(base, tmp_path):
+    """The container may write no bytecode there, and the archive's own is older by its date than its sources: a program would
+    compile what it imports anew at every start (measured: 61 ms instead of 10, and 135 instead of 22 for asyncio)."""
+    stage_sandbox.stage_python(base, tmp_path / "python")
+    for path in (tmp_path / "python" / "Lib").rglob("*.pyc"):
+        assert path.read_bytes()[4:8] == b"\x01\0\0\0", f"{path.name}: valid by its hash and never looked at again"
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("missing", ["python313.dll", "../site/tzdata/__init__.py"])
+def test_a_folder_that_is_no_staged_base_is_refused(base, tmp_path, missing):
+    (base / missing).unlink()
+    if "tzdata" in missing:
+        import shutil
+        shutil.rmtree(base.parent / "site" / "tzdata")
+    with pytest.raises(stage_sandbox.Refused, match="tzdata" if "tzdata" in missing else missing):
         stage_sandbox.stage_python(base, tmp_path / "python")
 
 
@@ -86,8 +108,12 @@ def test_the_linked_java_compiles_and_runs_the_runners_own(tmp_path):
     modules = subprocess.run([str(tmp_path / "jdk" / "bin" / f"java{ending}"), "--list-modules"], capture_output=True,
                              text=True, check=True, timeout=120).stdout.split()
     names = {module.split("@")[0] for module in modules}
-    assert {"java.base", "java.compiler", "jdk.compiler"} <= names
-    assert not names & {"java.logging", "java.net.http", "java.desktop", "java.instrument", "jdk.attach"}, names
+    # All of Java SE, and what else a program finds in today's container; no tool, and no module that is still an experiment
+    # (it would write a warning at every start).
+    assert {"java.se", "java.desktop", "java.logging", "java.net.http", "java.sql", "java.xml", "jdk.charsets", "jdk.compiler",
+            "jdk.crypto.ec", "jdk.httpserver", "jdk.localedata", "jdk.management", "jdk.net", "jdk.random", "jdk.unsupported",
+            "jdk.xml.dom"} <= names
+    assert not {name for name in names if "incubator" in name or name in ("jdk.jlink", "jdk.jpackage", "jdk.attach")}, names
     # A jar and no folder: javac looks into a folder only after it asked for its real path, which the container refuses.
     assert _files(tmp_path / "runner") == {"edubotics.jar"}
     with zipfile.ZipFile(tmp_path / "runner" / "edubotics.jar") as library:

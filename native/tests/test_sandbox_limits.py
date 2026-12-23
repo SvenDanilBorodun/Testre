@@ -67,7 +67,8 @@ def test_nothing_of_the_user_interface_and_no_way_out():
 def test_the_jvms_flags():
     assert win_limits.java_flags("C:\\r") == [
         "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Djava.io.tmpdir=C:\\r", "-Djdk.net.unixdomain.tmpdir=C:\\r",
-        "-XX:MaxRAM=805306368"]
+        "-XX:MaxRAM=805306368", "-XX:-UseThreadPriorities", "-Djava.awt.headless=true", "-Duser.language=en",
+        "-Duser.country=US"]
     assert "-XX:-UsePerfData" in run.L.JAVA_FLAGS, "or the JVM leaves hsperfdata in the temp folder"
 
 

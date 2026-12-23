@@ -34,11 +34,13 @@ BELOW_NORMAL_PRIORITY_CLASS = 0x4000                         # what keeps the en
 UI_LIMITS = 0x00FF                                           # every JOB_OBJECT_UILIMIT_ there is
 CPU_HARD_CAP = 0x1 | 0x4                                     # ENABLE | HARD_CAP
 
-# The JVM writes UTF-8 whatever the PC's code page, keeps its temporary files in the run's folder and none of its own.
+# The JVM writes UTF-8 whatever the PC's code page, and keeps its temporary files in the run's folder. The rest is what the
+# container gives a program without a word: a priority that is no priority (on Windows the highest one would be the engine's
+# own), no screen, so that a window ends in the same exception instead of opening where nobody sees it, and English numbers
+# and messages on every PC (parse_javac_output reads javac's: a German Windows would say „Fehler:").
 JAVA_FLAGS = ("-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Djava.io.tmpdir={run_dir}",
-              "-Djdk.net.unixdomain.tmpdir={run_dir}", f"-XX:MaxRAM={JVM_RAM_BYTES}")
-# parse_javac_output reads javac's English; on a German Windows it would say „Fehler:".
-JAVAC_LANGUAGE = ("-Duser.language=en", "-Duser.country=US")
+              "-Djdk.net.unixdomain.tmpdir={run_dir}", f"-XX:MaxRAM={JVM_RAM_BYTES}", "-XX:-UseThreadPriorities",
+              "-Djava.awt.headless=true", "-Duser.language=en", "-Duser.country=US")
 
 
 class Limits(NamedTuple):

@@ -19,12 +19,22 @@ the level of a line across the re-routing, and that reset resets no peripheral, 
 here speaks only once the board's first PING is on the bus, and every software reset is followed by a machine
 reset, the reason being read from the RTC register in between. Every scenario returns the list of what was
 wrong; the first line of each problem names what was expected.
+
+A servo's reply has 0.6 ms on the board, and the servos here are a program on a computer that does other things too.
+They run in a process of their own, so that nothing this script does (reading a flood's answers) delays them; a step
+that only prepares a scenario is asked for again when a reply came late, as a host would; a lost slot is held against
+the board only while the servos were on time (``slots_lost``). And a failed scenario is begun again, twice at most, but only with two witnesses: the board missed a reply, overran a cycle or
+was restarted by a watchdog, AND the servos' process itself was held up in that run. How often is in the manifest. A
+failure always says how busy the computer was.
 """
 
 from __future__ import annotations
 
+import gc
+import multiprocessing
 import os
 import re
+import select
 import shutil
 import socket
 import subprocess
@@ -44,9 +54,11 @@ HOME = (2048, 2465, 2465, 2048, 2048, 2635)
 CODE = {c.value: c.name for c in codes.CODES}
 CODE[0] = "ok"
 STATE = G.ENUMS["kernel_state"]
+LATE = ("read", "read_after_energise", "missing", "read_failed")   # what a servo that answers too late looks like
 LATCH = {name: 1 << bit for name, bit in G.BITS["latch"].items()}
 KEY_DOWN = 1 << G.BITS["state_flags"]["stop_key_down"]
-ATTEMPTS = 5           # of a scenario whose servo replies came late: seen three times in a row at load 65
+REPEATS = 2            # of a scenario that failed while this computer held us up
+HELD_UP_S = 0.002      # three times a servo's reply window: a program held up so long answers too late
 POWERON = 1
 RST = {0: "sw", 4: "panic", 5: "int_wdt", 6: "task_wdt"}  # esp_reset_reason_t as the RTC register's hint
 RESET_HINT = 0x3FF480B8  # RTC_CNTL_STORE6_REG, where ESP-IDF's esp_reset_reason_set_hint leaves the reason
@@ -64,14 +76,97 @@ def _connect(path):
     raise RuntimeError(f"QEMU did not open {path}")
 
 
+class Servos:
+    """The simulated servo bus on QEMU's UART1, in its own process. A bus method is called as ``servos.torque(3)`` and a
+    servo's as ``servos.of(3, "poke_u16", 16, 800)``."""
+
+    def __init__(self, bus, line, t0):
+        fork = multiprocessing.get_context("fork")
+        self._ask, asked = fork.Pipe()
+        self._lock = threading.Lock()
+        self._process = fork.Process(target=self._run, args=(bus, line, t0, asked), daemon=True)
+        self._process.start()
+
+    def _call(self, *what):
+        with self._lock:
+            self._ask.send(what)
+            return self._ask.recv()
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return lambda *args: self._call("bus", name, *args)
+
+    def of(self, sid, name, *args):
+        return self._call("servo", sid, name, *args)
+
+    def told(self):
+        """([(host s, register, servo id, data)] of every WRITE and SYNC_WRITE, the instructions seen, the longest this
+        process was held up, s)."""
+        return self._call("told")
+
+    def forget_instructions(self):
+        self._call("forget")
+
+    def stop(self):
+        self._process.kill()
+        self._process.join()
+
+    @staticmethod
+    def _run(bus, line, t0, asked):
+        gc.disable()                           # it would take ten reply windows at a time
+        line.setblocking(False)
+        clock, lines, pending, writes, instructions, worst = bus.clock, [line, asked], b"", [], set(), 0.0
+
+        def up_to_now():
+            clock.advance_to(max(clock.now_us, int((time.monotonic() - t0) * 1e6)))
+
+        while True:
+            # the servos move on while nobody asks: what is caught up at the next packet makes its reply late
+            up_to_now()
+            bus.present(1)
+            before = time.monotonic()
+            ready = select.select(lines, [], [], 0.001)[0]
+            if not ready:
+                worst = max(worst, time.monotonic() - before - 0.001)
+                continue
+            if asked in ready:
+                kind, *what = asked.recv()
+                if kind == "told":
+                    asked.send((writes, instructions, worst))
+                elif kind == "forget":
+                    asked.send(instructions.clear())
+                elif kind == "servo":
+                    asked.send(getattr(bus.servo(what[0]), what[1])(*what[2:]))
+                else:
+                    asked.send(getattr(bus, what[0])(*what[1:]))
+            if line not in ready:
+                continue
+            before = time.monotonic()
+            data = line.recv(4096)
+            if not data:
+                lines = [asked]                # QEMU is gone; the questions go on
+                continue
+            pending += data
+            while len(pending) >= 4 and len(pending) >= pending[3] + 4:
+                size = pending[3] + 4
+                raw, pending = pending[:size], pending[size:]
+                packet = fs.HostPacket(0, raw, True)
+                instructions.add(packet.instr)
+                writes += [(time.monotonic() - t0, r.addr, r.sid, bytes(r.data)) for r in fs.write_records(packet)]
+                up_to_now()
+                bus.send(raw)
+                replies = bus.take_replies()
+                if replies:
+                    line.sendall(replies)
+            worst = max(worst, time.monotonic() - before)
+
+
 class QemuBoard:
     """One board: QEMU, the simulated bus on its UART1, a host on its UART0, the hooks' line on its UART2."""
 
     def __init__(self, qemu, flash, work, bus):
-        self.bus = bus
         self.frames = []                       # (host s, name, fields, seq)
-        self.writes = []                       # (host s, register, {servo id: data}) of every WRITE and SYNC_WRITE
-        self.instructions = set()
         self.nonce = 0
         self.beating = False
         self.bad_frames = 0
@@ -80,6 +175,8 @@ class QemuBoard:
         self._t0 = time.monotonic()
         self._ctl = b""
         self._rom = b""                        # UART0 as text: the ROM's boot log is on it
+        self.starts = 0                        # how often the ROM has begun, and
+        self.resets_asked = 0                  # how often we made it: the rest the chip did by itself
         self._send_lock = threading.Lock()
         image = os.path.join(work, "flash.bin")
         shutil.copyfile(flash, image)
@@ -94,10 +191,20 @@ class QemuBoard:
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self._link, self._bus_line, self._ctl_line = (_connect(path) for path in paths[:3])
         self._monitor = paths[3]
-        for target in (self._read_link, self._run_bus, self._read_ctl, self._beat):
+        self.bus = Servos(bus, self._bus_line, self._t0)
+        for target in (self._read_link, self._read_ctl, self._beat):
             threading.Thread(target=target, daemon=True).start()
 
+    @property
+    def writes(self):
+        return self.bus.told()[0]
+
+    @property
+    def instructions(self):
+        return self.bus.told()[1]
+
     def close(self):
+        self.bus.stop()
         self._proc.kill()
         self._proc.wait()
         for s in (self._link, self._bus_line, self._ctl_line):
@@ -116,41 +223,12 @@ class QemuBoard:
                 return
             if not data:
                 return
+            self.starts += (self._rom[-5:] + data).count(b"rst:0x")
             self._rom = (self._rom + data)[-4096:]
             for packet in decoder.feed(data):
                 name, fields = unpack(packet)
                 self.frames.append((self.now(), name, fields, packet.seq))
             self.bad_frames = decoder.bad_frames
-
-    def _run_bus(self):
-        pending = b""
-        clock = self.bus.clock
-        self._bus_line.settimeout(0.02)
-        while True:
-            # the servos move on while nobody asks: seconds of it caught up at the next packet would be late
-            clock.advance_to(max(clock.now_us, int(self.now() * 1e6)))
-            self.bus.present(1)  # runs every servo up to now
-            try:
-                data = self._bus_line.recv(4096)
-            except socket.timeout:
-                continue
-            except OSError:
-                return
-            if not data:
-                return
-            pending += data
-            while len(pending) >= 4 and len(pending) >= pending[3] + 4:
-                size = pending[3] + 4
-                raw, pending = pending[:size], pending[size:]
-                packet = fs.HostPacket(0, raw, True)
-                self.instructions.add(packet.instr)
-                for record in fs.write_records(packet):
-                    self.writes.append((self.now(), record.addr, record.sid, bytes(record.data)))
-                clock.advance_to(max(clock.now_us, int(self.now() * 1e6)))
-                self.bus.send(raw)
-                replies = self.bus.take_replies()
-                if replies:
-                    self._bus_line.sendall(replies)
 
     def _read_ctl(self):
         while True:
@@ -257,14 +335,21 @@ class QemuBoard:
             time.sleep(0.005)
         return None
 
-    def _ask_monitor(self, command, wait=0.05):
+    def _ask_monitor(self, command):
+        """QEMU's own console: its greeting's prompt, the command, all it says up to the next prompt."""
         s = _connect(self._monitor)
-        s.settimeout(wait)
+        s.settimeout(5.0)
         out = b""
         try:
-            s.sendall(command.encode() + b"\n")
-            while True:
-                out += s.recv(4096)
+            for line in (None, command):
+                if line is not None:
+                    s.sendall(line.encode() + b"\n")
+                out = b""
+                while b"(qemu) " not in out:
+                    data = s.recv(4096)
+                    if not data:
+                        break
+                    out += data
         except OSError:
             pass
         finally:
@@ -273,6 +358,7 @@ class QemuBoard:
 
     def machine_reset(self):
         """The machine's reset line, as the RESET key's EN pulse."""
+        self.resets_asked += 1
         self._ask_monitor("system_reset")
 
     def software_reset(self, timeout):
@@ -284,9 +370,18 @@ class QemuBoard:
             if time.monotonic() > end:
                 return None
             time.sleep(0.002)
-        told = re.findall(r"0x([0-9a-f]{8})\b", self._ask_monitor(f"xp /1wx {RESET_HINT:#x}"))
+        reason = self.reset_reason()
+        self.resets_asked += 1                 # the one awaited here
         self.machine_reset()
+        return reason
+
+    def reset_reason(self):
+        told = re.findall(r"0x([0-9a-f]{8})\b", self._ask_monitor(f"xp /1wx {RESET_HINT:#x}"))
         return RST.get(int(told[-1], 16) & 0x7FFF, told[-1]) if told else "unread"
+
+    def restarted_by_itself(self):
+        """How often the chip began again although nobody asked it to (the first start is QEMU's)."""
+        return max(0, self.starts - 1 - self.resets_asked)
 
 
 # ── the scenarios ──────────────────────────────────────────────────────────
@@ -307,9 +402,16 @@ def boot(board, p, *, state, mask, probe="ok", nonce=0x71):
     """Boot to a session: before the host's first byte and until its HELLO is answered no register is
     written, whatever the arm is like."""
     mark = len(board.writes)
-    if not p.expect(board.probe(), "no PROBE_ACK within %.0f s" % BOOT_S):
+    if not p.expect(board.probe(), f"no PROBE_ACK within {BOOT_S:.0f} s"):
+        if board.restarted_by_itself():
+            p.append(f"the chip restarted by itself: {board.reset_reason()}")
         return None
     ack = board.hello(nonce)
+    for _ in range(3):
+        if ack is None or probe != "ok" or CODE.get(ack["probe_code"]) not in LATE:
+            break
+        time.sleep(1.2)                        # the board probes again every second
+        ack = board.hello(nonce)
     if not p.expect(ack is not None, "no HELLO_ACK"):
         return None
     p.equal(STATE_NAME.get(ack["kernel_state"]), state, "kernel state at HELLO")
@@ -318,7 +420,7 @@ def boot(board, p, *, state, mask, probe="ok", nonce=0x71):
     p.expect(ack["boot_id"] != 0, "boot_id is 0")
     p.equal(board.writes[mark:], [], "register writes before a command")
     p.expect(board.instructions <= READS_ONLY, f"the boot sent instructions {sorted(board.instructions)}")
-    board.instructions.clear()
+    board.bus.forget_instructions()
     p.equal(ack["features"], board.features, "features (BP_TRACKER, in a bench image that asked for it)")
     return ack
 
@@ -326,18 +428,38 @@ def boot(board, p, *, state, mask, probe="ok", nonce=0x71):
 STATE_NAME = {value: name for name, value in STATE.items()}
 
 
+def slots_lost(board, p, lost, slots, what):
+    """The board skips a slot when a cycle ran over it. None on a computer that brought every reply in time; on one that
+    did not (``HELD_UP_S``), late replies make long cycles, and only a board that lost far more than those is wrong."""
+    held_up = board.bus.told()[2] > HELD_UP_S
+    p.expect(lost <= (slots * 0.15 if held_up else 0), f"{what}: {lost} of {slots} slots lost")
+
+
 def cycles(board, p, seconds, what):
-    """The 100 Hz cycle over ``seconds``: no slot lost, no frame lost, no reply missed for a latch's time."""
+    """The 100 Hz cycle over ``seconds``: its period, no slot lost, no frame lost."""
     mark = len(board.frames)
     time.sleep(seconds)
     states = board.named("STATE", mark)
     if not p.expect(len(states) > 50 * seconds, f"{what}: {len(states)} STATEs in {seconds} s"):
         return
     ran = states[-1]["cycle"] - states[0]["cycle"] + 1
-    period = (states[-1]["board_us"] - states[0]["board_us"]) / max(1, ran - 1)
+    times = [f["board_us"] for f in states]
+    period = sorted(b - a for a, b in zip(times, times[1:]))[len(times) // 2]
+    slots = round((times[-1] - times[0]) / 10_000) + 1
     p.equal(len(states), ran, f"{what}: STATEs of {ran} cycles")
-    p.expect(9_900 <= period <= 10_300, f"{what}: {period:.0f} µs a cycle by the board's clock")
+    p.expect(9_900 <= period <= 10_100, f"{what}: {period} µs a cycle by the board's clock")
+    slots_lost(board, p, slots - ran, slots, what)
     p.equal(board.seq_gaps(mark), 0, f"{what}: frames missing on the wire")
+
+
+def energised(board):
+    """ENERGISE's answer, asked for again while it is a servo that answered too late."""
+    for _ in range(5):
+        result = board.do("ENERGISE")
+        if result not in LATE:
+            break
+        time.sleep(0.1)
+    return result
 
 
 def shipped_limp(board, p):
@@ -351,7 +473,7 @@ def shipped_limp(board, p):
     p.expect(state and state["flags"] & KEY_DOWN and state["latch_mask"] == LATCH["stop_key"],
              "the BOOT key's pin is low: STOP_KEY expected")
     p.equal(board.do("CLEAR_LATCH", mask=LATCH["stop_key"]), "stop_key_held", "CLEAR_LATCH with the key held")
-    p.equal(board.do("ENERGISE"), "ok", "ENERGISE under STOP_KEY")
+    p.equal(energised(board), "ok", "ENERGISE under STOP_KEY")
     p.equal(board.path(HOME, HOME, 500_000), "latched", "TRAJ under STOP_KEY")
     p.equal([board.bus.torque(sid) for sid in range(1, 7)], [1] * 6, "torque after ENERGISE")
 
@@ -384,12 +506,12 @@ def shipped_wrong_arms(board, p):
         return
     board.beating = True
     p.equal(board.do("ENERGISE"), "provision_fault", "ENERGISE with a servo missing")
-    board.bus.servo(3).poke_u16(16, 0)
+    board.bus.of(3, "poke_u16", 16, 0)
     board.bus.set_silent(3, False)
     time.sleep(1.8)
     ack = board.hello(0x73)
     p.equal(CODE.get(ack["probe_code"]) if ack else None, "max_torque", "probe of a servo set up as a leader's")
-    board.bus.servo(3).poke_u16(16, 800)
+    board.bus.of(3, "poke_u16", 16, 800)
     time.sleep(1.8)
     ack = board.hello(0x74)
     p.equal(STATE_NAME.get(ack["kernel_state"]) if ack else None, "limp", "the fault healed: re-probed every second")
@@ -419,11 +541,29 @@ def shipped_flood(board, p):
     p.expect(ack["uptime_ms"] > 3000 and ack["reset_reason"] == POWERON,
              f"the flood reset the board: {ack['reset_reason']}")
     health = board.named("HEALTH", mark)
-    p.equal(sum(h["cycle_overruns"] for h in health), 0, "cycle overruns under the flood")
+    slots_lost(board, p, sum(h["cycle_overruns"] for h in health), 300, "under the flood")
     p.expect(sum(h["rx_bad_frames"] for h in health) > 100, "the flood reached the decoder")
     board.beating = True
     cycles(board, p, 1.0, "after the flood")
     p.expect(boot_id != 0 and board.do("CONFIG", key=2, reserved=0, value=1000) == "ok", "a command after the flood")
+
+
+def shipped_flood_without_a_pause(board, p):
+    """2.5 s without a gap between two bytes: the link task never sleeps on an empty line, and this core's idle task,
+    which the task watchdog holds to 1 s, still gets its turn."""
+    if boot(board, p, state="limp", mask=0) is None:
+        return
+    board.beating = True
+    noise = bytes((k * 73 + 11) & 0xFF for k in range(65536))
+    mark, end, sent = len(board.frames), time.monotonic() + 2.5, 0
+    while time.monotonic() < end:
+        board.raw(noise)
+        sent += len(noise)
+    ack = board.hello(0x76)
+    if not p.expect(ack is not None, "no HELLO_ACK after the flood"):
+        return
+    p.equal((ack["reset_reason"], board.restarted_by_itself()), (POWERON, 0), "the flood reset the board")
+    p.expect(sum(h["rx_bad_frames"] for h in board.named("HEALTH", mark)) > 1000, f"{sent} bytes reached the decoder")
 
 
 def shipped_diag(board, p):
@@ -435,8 +575,9 @@ def shipped_diag(board, p):
     p.equal(board.do("DIAG_BUS_TIMING", shape=4, reserved=0, cycles=50, period_us=10_000), "ok", "DIAG_BUS_TIMING")
     got = board.wait(lambda n, f: n == "DIAG_RESULT", 5.0, mark)
     p.expect(got is not None and got[2]["n"] == 50 and got[2]["corrupt"] == 0, "DIAG_RESULT of 50 cycles")
-    p.expect(board.writes and {addr for _t, addr, _sid, data in board.writes} == {41} and
-             all(len(data) == 1 for _t, _a, _s, data in board.writes), "the run writes one byte at register 41 alone")
+    writes = board.writes
+    p.expect(writes and all((addr, len(data)) == (41, 1) for _t, addr, _sid, data in writes),
+             "the run writes one byte at register 41 alone")
     p.equal(board.named("STATE"), [], "STATEs of an image without a kernel")
 
 
@@ -446,7 +587,7 @@ def ready(board, p, nonce=0x81):
         return False
     board.beating = True
     time.sleep(0.15)  # a motion needs a heartbeat of this session first
-    p.equal(board.do("ENERGISE"), "ok", "ENERGISE")
+    p.equal(energised(board), "ok", "ENERGISE")
     state = board.state()
     return p.expect(state and state["kernel_state"] == STATE["hold"] and state["latch_mask"] == 0, f"HOLD: {state}")
 
@@ -507,8 +648,9 @@ def hooked_motion(board, p):
     stacks = board.hook("s")
     p.expect(stacks is not None, "no stack reading")
     if stacks:
-        free = [int(x) for x in stacks[1:]]
+        *free, board.link_pass_us = [int(x) for x in stacks[1:]]
         board.stack_free = {"bus": free[0], "link": free[1]}
+        p.expect(board.link_pass_us < 500_000, f"the link task away for {board.link_pass_us} µs: its watchdog waits 1 s")
         p.expect(min(free) >= 2048, f"stack never used: bus {free[0]} B, link {free[1]} B, at least 2048 expected")
 
 
@@ -534,11 +676,30 @@ def hooked_flash(board, p):
     p.expect(answer is not None and answer[1] == "ok", f"a sector erased, written and read back: {answer}")
     state = board.state()
     p.expect(state["kernel_state"] == STATE["hold"] and state["latch_mask"] == 0, f"after the flash writes: {state}")
+    away = board.hook("s")
+    board.link_pass_us = int(away[3]) if away else None
+    p.expect(away and 400_000 <= board.link_pass_us < 700_000, f"the link task's longest pass, µs: {board.link_pass_us}")
     corrupt = sum(f["bus_corrupt"] for f in board.named("HEALTH", mark))
     p.expect(corrupt <= 8, f"{corrupt} corrupt replies: one for each of the handful of flash operations at most")
     ack = board.hello(0x82)
     p.expect(ack is not None and ack["reset_reason"] == POWERON, "the flash write reset the board")
     p.equal([board.bus.torque(sid) for sid in range(1, 7)], [1] * 6, "torque after the flash writes")
+
+
+def hooked_long_cycles(board, p):
+    """A cycle of 15 ms runs over one slot: that slot is skipped, and the next cycle starts on time, not at once."""
+    if not ready(board, p):
+        return
+    rounds = 8
+    before = board.state()
+    for _ in range(rounds):
+        board.hook("c15", answer=False)
+        time.sleep(0.1)
+    after = board.state()
+    ran = after["cycle"] - before["cycle"]
+    slots = round((after["board_us"] - before["board_us"]) / 10_000)
+    # a busy computer loses more slots, never fewer
+    p.expect(slots - ran >= rounds, f"{slots} slots and {ran} cycles: {rounds} slots should have been skipped")
 
 
 def crash(command, reasons, after_s, within_s):
@@ -552,7 +713,6 @@ def crash(command, reasons, after_s, within_s):
         time.sleep(0.5)
         board.beating = False
         time.sleep(0.1)
-        writes = len(board.writes)
         crashed = time.monotonic()
         board.hook(command, answer=False)
         reason = board.software_reset(within_s)
@@ -560,8 +720,8 @@ def crash(command, reasons, after_s, within_s):
         if not p.expect(reason in reasons, f"the chip restarted by {reason}, expected {sorted(reasons)}"):
             return
         p.expect(board.restart_s >= after_s, f"restarted after {board.restart_s} s, not before {after_s} s expected")
-        board.instructions.clear()
-        first = len(board.frames)
+        board.bus.forget_instructions()
+        first, writes = len(board.frames), len(board.writes)
         if boot(board, p, state="hold", mask=0x3F, nonce=0x83) is None:
             return
         p.expect(board.event("restart_hold", since=first) and board.event("boot", since=first),
@@ -571,10 +731,35 @@ def crash(command, reasons, after_s, within_s):
         held = board.state()
         p.expect(held["latch_mask"] == LATCH["restart_hold"], f"latches after the restart: {held['latch_mask']:#x}")
         p.equal(board.path(tuple(held["goal"]), HOME, 500_000), "latched", "TRAJ before CLEAR_LATCH")
-        late = [w for w in board.writes[writes:] if w[0] > board.now() - 0.2]
-        p.equal(late, [], "register writes after the restart")
+        p.equal(board.writes[writes:], [], "register writes after the restart")
 
     return scenario
+
+
+def hooked_idle_goes_on(board, p):
+    """A held arm without a host, a crash after 12 of the 20 s this image counts (300 on the shipped one): limp 8 s after the
+    restart, and not before."""
+    if not ready(board, p):
+        return
+    board.beating = False
+    quiet = time.monotonic()
+    time.sleep(12.0)
+    board.hook("a", answer=False)
+    if not p.equal(board.software_reset(5.0), "panic", "the chip restarted by"):
+        return
+    counted = time.monotonic() - quiet
+    board.bus.forget_instructions()
+    mark, first = len(board.writes), len(board.frames)
+    if boot(board, p, state="hold", mask=0x3F, nonce=0x84) is None:
+        return
+    got = board.event("idle_torque_off", 25.0, first)
+    if not p.expect(got is not None, "no idle_torque_off"):
+        return
+    after = got[2]["board_us"] / 1e6
+    p.expect(20.0 - counted - 0.2 <= after <= 20.0 - counted + 1.5, f"limp {after:.2f} s after the start, {counted:.2f} s "
+             "without a host before it")
+    p.equal([board.bus.torque(sid) for sid in range(1, 7)], [0] * 6, "torque after the 20 s")
+    p.expect(all(addr == 40 for _t, addr, _sid, _data in board.writes[mark:]), "the start wrote nothing but the torque-off")
 
 
 def _arm(**kw):
@@ -593,14 +778,22 @@ KERNEL_SHIPPED = {
     "adopts": (shipped_adopts, lambda: _arm(torque=True)),
     "wrong_arms": (shipped_wrong_arms, _missing_servo),
     "flood": (shipped_flood, _arm),
+    "flood_without_a_pause": (shipped_flood_without_a_pause, _arm),
 }
 DIAG_SHIPPED = {"diag": (shipped_diag, _arm)}
 HOOKED = {
     "motion": (hooked_motion, _arm),
     "flash": (hooked_flash, _arm),
+    "long_cycles": (hooked_long_cycles, _arm),
     # the bus task hangs: the link task's monitor restarts the chip 200 ms after its last progress
     "bus_task_hangs": (crash("h", {"sw"}, 0.15, 5.0), _arm),
-    # both hang: only the task watchdog is left, 1 s
+    # it sleeps for ever and the monitor is deaf: its own place under the task watchdog, 1 s
+    "bus_task_sleeps": (crash("b", {"task_wdt"}, 0.8, 10.0), _arm),
+    # the link task alone sleeps: nothing else misses it, its own place under the task watchdog; or it spins
+    "link_task_sleeps": (crash("l", {"task_wdt"}, 0.8, 10.0), _arm),
+    "link_task_spins": (crash("L", {"task_wdt"}, 0.8, 10.0), _arm),
+    "idle_goes_on": (hooked_idle_goes_on, _arm),
+    # both hang: the idle tasks' places under it bite too
     "both_tasks_hang": (crash("H", {"task_wdt"}, 0.8, 10.0), _arm),
     "bus_task_panics": (crash("p", {"panic"}, 0.0, 5.0), _arm),
     "link_task_aborts": (crash("a", {"panic"}, 0.0, 5.0), _arm),
@@ -609,18 +802,19 @@ HOOKED = {
 }
 
 
-def unanswered(board):
-    """The board waited in vain for a servo's reply: the simulated arm answers every packet, but a busy computer
-    may bring the answer after the board's 0.6 ms."""
-    return (any(h["bus_missed"] for h in board.named("HEALTH")) or
-            any(CODE.get(a["probe_code"]) in ("missing", "read_failed") for a in board.named("HELLO_ACK")) or
-            any(CODE.get(a["result"]) in ("read", "read_after_energise") for a in board.named("ACK")))
+def held_up(board, worst_s):
+    """This computer, and not the board, may have failed the scenario: the board waited in vain for a servo's reply (the
+    simulated arm answers every packet), overran a cycle or a watchdog of its bit, and the servos were held up."""
+    healths = board.named("HEALTH")
+    signs = (any(h["bus_missed"] or h["cycle_overruns"] for h in healths) or board.restarted_by_itself() > 0 or
+             any(CODE.get(a["probe_code"]) in LATE for a in board.named("HELLO_ACK")) or
+             any(CODE.get(a["result"]) in LATE for a in board.named("ACK")))
+    return signs and worst_s > HELD_UP_S
 
 
 def run(name, scenario, bus, qemu, flash, work, features):
-    """(problems, measurements) of one scenario on a board of its own; begun again, up to ``ATTEMPTS`` times
-    and saying so, when it failed and a reply had come too late."""
-    for attempt in range(ATTEMPTS):
+    """(problems, measurements, how often it was begun again) of one scenario, each time on a board of its own."""
+    for again in range(REPEATS + 1):
         p = Problems()
         board = QemuBoard(qemu, flash, work, bus())
         board.features = features
@@ -628,26 +822,35 @@ def run(name, scenario, bus, qemu, flash, work, features):
             scenario(board, p)
         except Exception as exc:  # noqa: BLE001 - a scenario that breaks is a failed scenario, with its reason
             p.append(f"{type(exc).__name__}: {exc}")
-        finally:
-            board.close()
-        if not p or not unanswered(board) or attempt == ATTEMPTS - 1:
+        worst_s = board.bus.told()[2]
+        excused = held_up(board, worst_s)
+        board.close()
+        busy = (f"load {os.getloadavg()[0]:.0f} on {len(os.sched_getaffinity(0))} processors, the servos held up for "
+                f"{worst_s * 1000:.1f} ms at the worst")
+        if not p:
             break
-        print(f"qemu-board {name}: again, the simulated arm answered too late ({p[0]})", flush=True)
-    told = {key: getattr(board, key) for key in ("stack_free", "flash_gap_us", "restart_s") if hasattr(board, key)}
-    print(f"qemu-board {name}: {'ok' if not p else 'FAILED'} {told or ''}", flush=True)
+        if not excused or again == REPEATS:
+            p.append(f"begun {again + 1} times; {busy}")
+            break
+        print(f"qemu-board {name}: again ({'; '.join(p)}; {busy})", flush=True)
+    told = {key: getattr(board, key) for key in ("stack_free", "link_pass_us", "flash_gap_us", "restart_s") if hasattr(board, key)}
+    print(f"qemu-board {name}: {'ok' if not p else 'FAILED'} {told or ''} ({busy})", flush=True)
     for problem in p:
         print(f"    {problem}", flush=True)
-    return p, told
+    return p, told, again
 
 
 def run_all(variant, qemu, shipped, hooked, work, tracker=False):
-    """{name: problems} and {name: measurements} of every scenario of the variant."""
-    problems, told = {}, {}
+    """{name: problems}, {name: measurements} and {name: how often it was begun again, where it was} of every scenario of
+    the variant."""
+    problems, told, again = {}, {}, {}
     plan = [("shipped", shipped, DIAG_SHIPPED if variant == "diag" else KERNEL_SHIPPED)]
     if hooked:
         plan.append(("hooked", hooked, HOOKED))
     for kind, flash, scenarios in plan:
         for name, (scenario, bus) in scenarios.items():
             label = f"{kind}_{name}"
-            problems[label], told[label] = run(label, scenario, bus, qemu, flash, work, int(tracker))
-    return problems, told
+            problems[label], told[label], repeats = run(label, scenario, bus, qemu, flash, work, int(tracker))
+            if repeats:
+                again[label] = repeats
+    return problems, told, again

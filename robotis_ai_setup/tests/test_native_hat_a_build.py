@@ -163,6 +163,7 @@ class QemuHooks(unittest.TestCase):
         root = tempfile.mkdtemp(prefix="hooked_")
         self.addCleanup(shutil.rmtree, root, True)
         shutil.copytree(os.path.join(_HAT, "main"), os.path.join(root, "main"))
+        shutil.copytree(os.path.join(_REPO, "native", "firmware", "core"), os.path.join(root, "components", "bp_core", "core"))
         return root
 
     def test_every_edit_still_finds_its_place(self):

@@ -308,6 +308,7 @@ def idf_build(root, variant, build_number, git_sha, logname, acceleration=None, 
 
 
 # The calls of qemu_board/qemu_hooks.c in a staged copy of the project: (file, the text, what replaces it).
+HOOKED_IDLE_US = 20_000_000
 HOOK_EDITS = (
     ("main/CMakeLists.txt", '"image_desc.c"', '"image_desc.c" "qemu_hooks.c"'),
     ("main/CMakeLists.txt", "app_update bootloader_support", "app_update bootloader_support esp_partition spi_flash"),
@@ -318,6 +319,14 @@ HOOK_EDITS = (
     ("main/hal_link.c", '#include "hal_esp32.h"\n', '#include "hal_esp32.h"\n#include "qemu_hooks.h"\n'),
     ("main/hal_link.c", "            bp_board_link_pump(board);\n",
      "            bp_board_link_pump(board);\n            qemu_link_hook(board);\n"),
+    ("main/hal_link.c", "if (bp_board_link_monitor(board, &monitor)) esp_restart();",
+     "if (qemu_monitor_heard(bp_board_link_monitor(board, &monitor))) esp_restart();"),
+    ("main/hal_esp32.c", '#include "image_desc.h"\n', '#include "image_desc.h"\n#include "qemu_hooks.h"\n'),
+    ("main/hal_esp32.c", "(uint8_t)esp_reset_reason()", "qemu_reset_reason()"),
+    ("main/hal_esp32.c", "(int64_t)esp_rtc_get_time_us()", "qemu_power_us()"),
+    # the five minutes are 20 s here
+    ("components/bp_core/core/generated/bp_arm_spec.h", "#define BP_T_IDLE_TORQUE_OFF_US 300000000",
+     f"#define BP_T_IDLE_TORQUE_OFF_US {HOOKED_IDLE_US}"),
     ("main/app_main.c", '#include "hal_esp32.h"\n', '#include "hal_esp32.h"\n#include "qemu_hooks.h"\n'),
     ("main/app_main.c", "    hal_esp32_start();\n", "    qemu_hooks_start();\n    hal_esp32_start();\n"),
 )
@@ -351,7 +360,8 @@ def qemu_path():
 
 
 def qemu_board(variant, build_number, git_sha, key_path, motion):
-    """The whole image under QEMU (qemu_board.py): ({scenario: problems}, {scenario: measurements})."""
+    """The whole image under QEMU (qemu_board.py): ({scenario: problems}, {scenario: measurements}, {scenario: how often
+    it was begun again})."""
     import qemu_board as qb  # noqa: PLC0415 - only this check needs the protocol and the simulator
     shipped = merged_flash("/work_a/build", "shipped")
     hooked = None
@@ -619,10 +629,11 @@ def main(argv=None):
 
     if args.qemu_board:
         log("the whole image under QEMU against the simulated arm")
-        problems, told = qemu_board(args.variant, args.build_number, args.git_sha, key_path, motion)
+        problems, told, again = qemu_board(args.variant, args.build_number, args.git_sha, key_path, motion)
         manifest["qemu_board"] = "fail" if any(problems.values()) else "pass"
         manifest["qemu_board_scenarios"] = {name: "pass" if not found else found for name, found in problems.items()}
         manifest["qemu_board_told"] = {name: values for name, values in told.items() if values}
+        manifest["qemu_board_begun_again"] = again
         failures += [f"qemu-board {name}: {found[0]}" for name, found in problems.items() if found]
         log("what a cycle costs the CPU")
         cost = {}

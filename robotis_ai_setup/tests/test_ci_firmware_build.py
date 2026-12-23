@@ -22,6 +22,9 @@ with a throwaway key and the reproducibility, key and QEMU checks, gated on a ch
 - the build is the bench variant with ``--scratch-key``, ``--check-repro``, ``--check-key`` and ``--qemu-vectors``,
   never ``--bench-key`` or a release key, and nothing in the job names a secret, a token or the signing script
   (owner Q-B3: the keys stay offline);
+- the step after it builds the prod variant, the one that ships, and runs that image under QEMU with a simulated arm
+  (``--qemu-board``: the only place in CI where the HAL's two tasks, ``hal_bus.c`` and ``hal_link.c``, run), with a
+  bound of its own; both manifests go into the run summary;
 - ``build.sh`` builds in an image pinned by digest, and no longer says it never runs in CI;
 - ci.yml's concurrency group cancels an older run of the same pull request only: two pushes to a branch never
   share a group, so no push goes unjudged (``TheConcurrency``, RV2C-4).
@@ -41,6 +44,8 @@ CI = REPO / '.github' / 'workflows' / 'ci.yml'
 BUILD_SH = REPO / 'native' / 'firmware' / 'hat_a' / 'build.sh'
 JOB = 'firmware-build'
 CHECKS = ('--check-repro', '--check-key', '--qemu-vectors')
+BENCH = 'bash native/firmware/hat_a/build.sh --variant bench --scratch-key --check-repro --check-key --qemu-vectors'
+QEMU_BOARD = 'bash native/firmware/hat_a/build.sh --variant prod --scratch-key --qemu-board'
 
 
 def _job():
@@ -84,24 +89,33 @@ class TheFirmwareBuildJob(unittest.TestCase):
             'BEFORE_SHA': '${{ github.event.before }}',
         })
 
-    def test_the_build_step_is_the_one_command(self):
-        (build,) = [s for s in _job()['steps'] if 'build.sh' in s.get('run', '')]
-        self.assertEqual(build['run'].strip(), 'bash native/firmware/hat_a/build.sh --variant bench --scratch-key '
-                         '--check-repro --check-key --qemu-vectors')
-        self.assertNotIn('shell', build)
+    def test_the_two_build_steps_are_one_command_each(self):
+        builds = [s for s in _job()['steps'] if 'build.sh' in s.get('run', '')]
+        self.assertEqual([s['run'].strip() for s in builds], [BENCH, QEMU_BOARD])
+        for step in builds:
+            self.assertNotIn('shell', step)
+
+    def test_the_image_under_qemu_has_a_bound_of_its_own(self):
+        job = _job()
+        (step,) = [s for s in job['steps'] if '--qemu-board' in s.get('run', '')]
+        self.assertGreaterEqual(step['timeout-minutes'], 20)
+        self.assertGreaterEqual(job['timeout-minutes'], step['timeout-minutes'] + 40, 'the rest of the job keeps its room')
 
     def test_every_step_after_the_decision_is_gated_on_it_exactly(self):
         steps = _job()['steps']
         self.assertEqual([s.get('id') for s in steps[:2]], [None, 'decide'])
         want = ["steps.decide.outputs.build == 'true'", "steps.decide.outputs.build == 'true'",
-                "always() && steps.decide.outputs.build == 'true'"]
+                "steps.decide.outputs.build == 'true'", "always() && steps.decide.outputs.build == 'true'"]
         self.assertEqual([s.get('if') for s in steps[2:]], want)
         self.assertIn('free-disk-space', steps[2]['uses'])
         self.assertIn('build.sh', steps[3]['run'])
-        self.assertIn('BUILD-MANIFEST.json', steps[4]['run'])
+        self.assertIn('--qemu-board', steps[4]['run'])
+        self.assertIn('BUILD-MANIFEST.json', steps[5]['run'])
+        for variant in ('bench', 'prod'):
+            self.assertRegex(steps[5]['run'], r'for variant in [a-z ]*\b%s\b' % variant)
 
     def test_the_build_is_the_bench_variant_with_a_throwaway_key_and_every_check(self):
-        (build,) = [s['run'] for s in _job()['steps'] if 'build.sh' in s.get('run', '')]
+        build = next(s['run'] for s in _job()['steps'] if 'build.sh' in s.get('run', ''))
         words = build.split()
         self.assertEqual(words[:2], ['bash', 'native/firmware/hat_a/build.sh'])
         self.assertEqual(words[words.index('--variant') + 1], 'bench')

@@ -196,7 +196,76 @@ def portability_problems(tree):
     return problems
 
 
-RULES = {"units": unit_list_problems, "bus": bus_task_problems, "flash": flash_problems, "portable": portability_problems}
+# Every atomic word there is. A new one is a decision: which of xcore.h's three forms it is, and which order it needs.
+WORDS = {
+    ("xcore.h", "head"): "the ring's", ("xcore.h", "tail"): "the ring's", ("xcore.h", "middle"): "the newest value's",
+    ("board.h", "session"): "a word of its own", ("board.h", "rx_bad"): "a word of its own",
+    ("board.h", "out_lost"): "a word of its own", ("kernel.h", "summary"): "a word of its own",
+    ("kernel.h", "accepts"): "a word of its own", ("bp_hal.h", "progress"): "a word of its own",
+    ("hal_esp32.c", "s_bus_progress"): "progress", ("hal_esp32.c", "s_idle_keep"): "idle_keep",
+    ("bp_hal.h", "idle_keep"): "crosses nothing: the bus task's, across a restart",
+}
+
+
+def shared_word_problems(tree):
+    """What crosses between the tasks is one of xcore.h's three forms; the single words are exactly ``WORDS``."""
+    found, problems = set(), []
+    for folder in (tree.core, tree.main):
+        for name in sorted(os.listdir(folder)):
+            if not name.endswith((".c", ".h")):
+                continue
+            code = code_of(os.path.join(folder, name))
+            found |= {(name, word) for word in re.findall(
+                r"(?m)^\s*(?:static\s+)?(?:RTC_NOINIT_ATTR\s+)?bp_word_t\s+\*?(\w+)(?:\[\w+\])?\s*[;,=]", code)}
+            other = re.sub(r"typedef _Atomic uint32_t bp_word_t;|_Static_assert\([^;]*;", "", code)
+            problems += [f"{name}: {word} beside bp_word_t" for word in re.findall(r"\b_Atomic\b|\batomic_[a-z]+_t\b|"
+                                                                                r"\batomic_(?:u?int|bool|flag|ptr)\w*", other)]
+    problems += [f"{name}: the word {word} is not in the list" for name, word in sorted(found - set(WORDS))]
+    return problems + [f"{name}: no word {word} any more" for name, word in sorted(set(WORDS) - found)]
+
+
+def watchdog_problems(tree):
+    """Both tasks are under the 1 s task watchdog: each subscribes once before its loop and feeds it once in every pass."""
+    problems = []
+    for core, name in sorted(tree.tasks.items()):
+        before, loop, inside = tree.functions[name][1].partition("for (;;) {")
+        if not loop or before.count("esp_task_wdt_add(NULL)") != 1:
+            problems.append(f"{name} does not subscribe to the task watchdog before its loop")
+        if len(re.findall(r"(?m)^        esp_task_wdt_reset\(\);", inside)) != 1:
+            problems.append(f"{name} does not feed the task watchdog in every pass")
+        for call in re.findall(r"esp_task_wdt_(?:delete|deinit|reconfigure)\w*", tree.text[tree.functions[name][0]]):
+            problems.append(f"{name}: {call}")
+    return problems
+
+
+def link_write_problems(tree):
+    """``uart_write_bytes`` spins while its buffer is full: every write to the link asks for the room first."""
+    problems = []
+    for unit in tree.link_units:
+        bodies = [body for path, body in tree.functions.values() if path == unit]
+        asked = r"if \(uart_get_tx_buffer_free_size\(LINK_UART, &room\) != ESP_OK \|\| room < n\) return 0;\s*return uart_write_bytes\("
+        writes = tree.text[unit].count("uart_write_bytes(")
+        if not writes or sum(len(re.findall(asked, body)) for body in bodies) != writes:
+            problems.append(f"{os.path.basename(unit)}: uart_write_bytes without asking for the room first")
+    return problems
+
+
+def idle_keep_problems(tree):
+    """The two words that outlive a restart have one reader and one writer, the kernel on the bus task."""
+    problems = []
+    for path, code in tree.text.items():
+        calls = {name: len(re.findall(rf"\b{name}\(", code)) for name in ("bp_idle_keep", "bp_idle_kept")}
+        want = {"kernel.c": 1, "watchdog.c": 1}.get(os.path.basename(path), 0)      # the call; the definition
+        problems += [f"{os.path.basename(path)}: {name} {n} times" for name, n in calls.items() if n != want]
+        uses = len(re.findall(r"\bs_idle_keep\b", code))
+        if uses != (2 if os.path.basename(path) == "hal_esp32.c" else 0):
+            problems.append(f"{os.path.basename(path)}: s_idle_keep {uses} times")
+    return problems
+
+
+RULES = {"units": unit_list_problems, "bus": bus_task_problems, "flash": flash_problems, "portable": portability_problems,
+         "words": shared_word_problems, "watchdog": watchdog_problems, "room": link_write_problems,
+         "idle": idle_keep_problems}
 
 
 class UnitsFromTheBuild(unittest.TestCase):
@@ -218,6 +287,13 @@ class BusTaskDoesNotAllocate(unittest.TestCase):
 class FlashOnlyFromTheLinkTask(unittest.TestCase):
     def test_every_flash_call_is_the_link_tasks_and_inside_an_epoch(self):
         self.assertEqual(flash_problems(Tree(_FIRMWARE)), [])
+
+
+class TheHalsOwnRules(unittest.TestCase):
+    def test_the_shared_words_the_watchdogs_the_room_and_the_kept_words(self):
+        for rule in ("words", "watchdog", "room", "idle"):
+            with self.subTest(rule=rule):
+                self.assertEqual(RULES[rule](Tree(_FIRMWARE)), [])
 
 
 class OneCoreForEveryPlatform(unittest.TestCase):
@@ -268,6 +344,25 @@ class Teeth(unittest.TestCase):
         "an ESP-IDF option in core": ("portable", {"core/board.c": (None, "\n#if defined(X) || CONFIG_IDF_TARGET_ESP32\n#endif\n")},
                                       "board.c"),
         "volatile for a barrier": ("portable", {"core/board.h": ("    bp_word_t session;", "    volatile uint32_t session;")}, "board.h"),
+        "a word nobody decided on": ("words", {"core/kernel.h": ("    bp_word_t summary; ", "    bp_word_t collision;\n    bp_word_t summary; ")},
+                                     "collision"),
+        "an atomic flag of another type": ("words", {"hat_a/main/hal_link.c": ("static StaticTask_t s_link_tcb;\n",
+                                           "static StaticTask_t s_link_tcb;\nstatic atomic_bool s_ready;\n")}, "atomic_bool"),
+        "the bus task is not watched": ("watchdog", {"hat_a/main/hal_bus.c": ("    ESP_ERROR_CHECK(esp_task_wdt_add(NULL));\n", "")},
+                                        "bus_task does not subscribe"),
+        "the bus task feeds only once": ("watchdog", {"hat_a/main/hal_bus.c": ("        esp_task_wdt_reset();\n", "")},
+                                         "bus_task does not feed"),
+        "the link task is not watched": ("watchdog", {"hat_a/main/hal_link.c": ("    ESP_ERROR_CHECK(esp_task_wdt_add(NULL));\n", "")},
+                                         "link_task does not subscribe"),
+        "the link task feeds it only when a byte came": ("watchdog", {"hat_a/main/hal_link.c": (
+            "        esp_task_wdt_reset();\n", "        if (slept == 0) esp_task_wdt_reset();\n")}, "link_task does not feed"),
+        "the link task writes without asking": ("room", {"hat_a/main/hal_link.c": (
+            "    if (uart_get_tx_buffer_free_size(LINK_UART, &room) != ESP_OK || room < n) return 0;\n", "    (void)room;\n")},
+            "without asking"),
+        "a second writer of the idle time": ("idle", {"core/board.c": (None, "\nvoid bp_q(bp_board_t *b) { bp_idle_keep(b->hal->idle_keep, 0); }\n")},
+                                             "board.c"),
+        "the HAL clears the idle time": ("idle", {"hat_a/main/hal_esp32.c": ("    boot_info(&info);\n", "    boot_info(&info);\n    s_idle_keep[0] = 0;\n")},
+                                         "s_idle_keep"),
         "volatile in the HAL": ("portable", {"hat_a/main/hal_link.c": (None, "\nstatic volatile int ready;\n")}, "hal_link.c"),
     }
 

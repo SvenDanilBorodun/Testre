@@ -10,10 +10,18 @@
  * QEMU after the shipped one. UART2 (QEMU's third serial) takes one command per line and answers each:
  *   k<0|1>  the BOOT key                          h  the bus task spins for ever
  *   H       both tasks spin for ever              p  the bus task writes to address 0 (panic)
+ *   b       the bus monitor is deaf and the bus task sleeps for ever: only the bus task's own place
+ *           under the task watchdog is left (both cores' idle tasks run on)
+ *   c<ms>   the bus task's next cycle takes ms longer
  *   a       the link task calls abort()           i  the bus task spins with interrupts off
+ *   l       the link task sleeps for ever         L  the link task spins for ever
  *   f<ms>   both cores stall with the caches off for ms, as one flash erase does, under the flash rule
  *   e       a real sector of ota_1 erased, written and read back through esp_partition, under the flash rule
- *   s       bytes of stack the bus task and the link task have never used
+ *   s       bytes of stack the bus task and the link task have never used, and the link task's longest pass, µs
+ *           (since the last s), which its task watchdog holds to 1 s
+ * And the one thing the chip does and QEMU cannot: a software reset after which the image starts. qemu_board.py resets
+ * the machine instead, so after an ordered crash this image reports a software reset and goes on counting the time
+ * since power-on; whether RTC memory and RTC timer really outlive such a reset is the bench's to see (HIL).
  */
 #include "qemu_hooks.h"
 
@@ -26,6 +34,7 @@
 #include "esp_partition.h"
 #include "esp_private/cache_utils.h"
 #include "esp_rom_sys.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -34,8 +43,13 @@
 
 static volatile int s_key;
 static volatile char s_bus_fault, s_link_order;
-static volatile int s_link_arg;
+static volatile int s_link_arg, s_long_ms, s_monitor_deaf;
 static TaskHandle_t s_bus, s_link;
+static int64_t s_last_pass, s_longest_pass;
+
+#define CRASHED 0x43A54ED0u
+static RTC_NOINIT_ATTR uint32_t s_crashed;
+static RTC_NOINIT_ATTR int64_t s_powered_us;
 
 static void reply(const char *text)
 {
@@ -68,21 +82,59 @@ int qemu_io0_low(void)
 void qemu_bus_hook(void)
 {
     s_bus = xTaskGetCurrentTaskHandle();
+    if (s_long_ms > 0) {
+        esp_rom_delay_us((uint32_t)s_long_ms * 1000u);
+        s_long_ms = 0;
+    }
+    if (s_bus_fault == 'b') vTaskSuspend(NULL);
     if (s_bus_fault == 'p') *(volatile int *)0 = 1;
     if (s_bus_fault == 'i') portDISABLE_INTERRUPTS();
     while (s_bus_fault != 0) {
     }
 }
 
+int qemu_monitor_heard(int restart)
+{
+    return restart && !s_monitor_deaf;
+}
+
+uint8_t qemu_reset_reason(void)
+{
+    static uint8_t reason;
+    if (reason == 0u) {
+        reason = s_crashed == CRASHED ? (uint8_t)ESP_RST_SW : (uint8_t)esp_reset_reason();
+        if (s_crashed != CRASHED) s_powered_us = 0;
+        s_crashed = 0;
+    }
+    return reason;
+}
+
+int64_t qemu_power_us(void)
+{
+    (void)qemu_reset_reason();
+    /* not the RTC timer: QEMU's machine reset takes it back to zero under ESP-IDF's kept value, which makes it nonsense */
+    return s_powered_us + esp_timer_get_time();
+}
+
+/* The next start follows a crash. */
+static void crash_is_near(void)
+{
+    s_powered_us = qemu_power_us();
+    s_crashed = CRASHED;
+}
+
 void qemu_link_hook(bp_board_t *board)
 {
     char text[64], order = s_link_order;
-    int64_t t0;
+    int64_t t0 = esp_timer_get_time();
     int ok = 1;
     s_link = xTaskGetCurrentTaskHandle();
+    if (s_last_pass != 0 && t0 - s_last_pass > s_longest_pass) s_longest_pass = t0 - s_last_pass;
+    s_last_pass = t0;
     if (order == 0) return;
     if (order == 'a') abort();
-    while (order == 'H') {
+    if (order == 'l') vTaskSuspend(NULL);
+    while (order == 'H' || order == 'L') {
     }
     /* deferred until the arm's state allows it, as B10's writes will be */
     if (!bp_board_flash_poll(board) && !bp_board_flash_request(board)) return;
@@ -117,20 +169,36 @@ static void control(void *arg)
             reply("k ok\n");
             break;
         case 's':
-            snprintf(text, sizeof text, "s %u %u\n", (unsigned)uxTaskGetStackHighWaterMark(s_bus),
-                     (unsigned)uxTaskGetStackHighWaterMark(s_link));
+            snprintf(text, sizeof text, "s %u %u %lld\n", (unsigned)uxTaskGetStackHighWaterMark(s_bus),
+                     (unsigned)uxTaskGetStackHighWaterMark(s_link), (long long)s_longest_pass);
+            s_longest_pass = 0;
             reply(text);
             break;
         case 'H':
+            crash_is_near();
             s_bus_fault = 'h';
             s_link_order = 'H';
+            break;
+        case 'c':
+            s_long_ms = atoi(line + 1);
+            break;
+        case 'b':
+            crash_is_near();
+            s_monitor_deaf = 1;
+            s_bus_fault = 'b';
             break;
         case 'h':
         case 'p':
         case 'i':
+            crash_is_near();
             s_bus_fault = line[0];
             break;
         case 'a':
+        case 'l':
+        case 'L':
+            crash_is_near();
+            s_link_order = line[0];
+            break;
         case 'e':
         case 'f':
             s_link_arg = atoi(line + 1);

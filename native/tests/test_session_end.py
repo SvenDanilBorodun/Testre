@@ -121,7 +121,10 @@ def test_a_host_that_reads_nothing_holds_no_station(tmp_path, overdue):
         station.channel.close()
         assert station.process.wait(15) == (6 if overdue else 0)
         assert time.monotonic() - asked < 10
-        assert os.name != "nt" and overdue or not [pid for pid in station.pids() if is_alive(pid)]
+        end = time.monotonic() + 2.0                                    # the job ends what is left, at once and beside us
+        while (os.name == "nt" or not overdue) and [pid for pid in station.pids() if is_alive(pid)]:
+            assert time.monotonic() < end
+            time.sleep(0.01)
     if not overdue:
         assert "the robot's environment: leaving -> gone" in (station.root / "logs" / "station.log").read_text("utf-8"), (
             "the log and the page's Protokoll go on although nobody takes the lines")

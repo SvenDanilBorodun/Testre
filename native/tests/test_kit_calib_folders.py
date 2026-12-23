@@ -303,17 +303,18 @@ def test_a_private_folder_somebody_else_made_or_may_write_in_is_none(tmp_path, d
 
 @pytest.mark.parametrize("sid", ["S-1-1-0", "S-1-5-11", USERS, "S-1-5-4", "S-1-2-0", "S-1-5-32-546",
                                  "S-1-5-21-1111111111-222222222-333333333-513", "S-1-5-21-1111111111-222222222-333333333-514"])
+@pytest.mark.parametrize("mask", [READ, 0x80000000], ids=["read", "generic read"])
 @pytest.mark.parametrize("ours", [True, False])
-def test_a_private_folder_is_not_everybody_s_to_read(tmp_path, disk, sid, ours):
+def test_a_private_folder_is_not_everybody_s_to_read(tmp_path, disk, sid, ours, mask):
     """Recordings of children lie in it. One of our own is closed; one the IT made is not used while whoever has an account
     can read in it. A group the IT named, the teachers', is the IT's decision."""
     path = tmp_path / "max"
     disk.make_folder(path, "")
-    disk.change(path, owner=A if ours else kit_calib.ADMINISTRATORS, dacl=[Ace(0, 3, 0x1F01FF, A), Ace(0, 3, READ, sid)])
+    disk.change(path, owner=A if ours else kit_calib.ADMINISTRATORS, dacl=[Ace(0, 3, 0x1F01FF, A), Ace(0, 3, mask, sid)])
     assert kit_calib.ensure_private_folder(path, A) is ours
     assert not [ace for ace in disk.facts(path).dacl if ace.sid == sid] or not ours
     if not ours:
-        assert f"in the way: {sid} may 0x1200a9" in kit_calib.described(path, A, private=True)
+        assert f"in the way: {sid} may {mask:#x}" in kit_calib.described(path, A, private=True)
         disk.change(path, dacl=[Ace(0, 3, 0x1F01FF, A), Ace(0, 3, READ, TEACHERS)])
         assert kit_calib.ensure_private_folder(path, A)
 

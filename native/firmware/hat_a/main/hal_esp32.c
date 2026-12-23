@@ -22,7 +22,6 @@
 #include "esp_ota_ops.h"
 #include "esp_random.h"
 #include "esp_system.h"
-#include "esp_timer.h"
 #include "image_desc.h"
 #include "kernel.h"
 
@@ -34,13 +33,13 @@ static RTC_NOINIT_ATTR uint32_t s_rtc_boot_count;
 static bp_board_t s_board;
 static bp_word_t s_bus_progress; /* core/busio.c counts, the link task's monitor reads (FW-3) */
 
-static int64_t hal_now(void *ctx)
-{
-    (void)ctx;
-    return esp_timer_get_time();
-}
-
-static const bp_hal_t s_hal = {NULL, hal_now, hal_link_write, hal_bus_send, hal_bus_recv, &s_bus_progress};
+static const bp_hal_t s_hal = {
+    .now_us = hal_bus_now,
+    .link_write = hal_link_write,
+    .bus_send = hal_bus_send,
+    .bus_recv = hal_bus_recv,
+    .progress = &s_bus_progress,
+};
 
 static uint8_t hex_nibble(char c)
 {
@@ -94,7 +93,7 @@ void hal_esp32_start(void)
 #if BP_VARIANT != BP_VARIANT_DIAG
     {
         static bp_kernel_t kernel;
-        static const bp_kernel_io_t io = {NULL, hal_bus_io0_low};
+        static const bp_kernel_io_t io = {.io0_low = hal_bus_io0_low};
         bp_kernel_attach(&kernel, &s_board, &io);
     }
 #endif

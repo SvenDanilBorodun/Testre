@@ -40,6 +40,12 @@ static StackType_t s_bus_stack[BUS_STACK];
 static StaticTask_t s_bus_tcb;
 static TaskHandle_t s_bus_task;
 
+int64_t hal_bus_now(void *ctx)
+{
+    (void)ctx;
+    return esp_timer_get_time();
+}
+
 void hal_bus_send(void *ctx, const uint8_t *data, size_t n)
 {
     (void)ctx;

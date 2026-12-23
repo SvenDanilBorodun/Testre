@@ -251,12 +251,17 @@ class StationProcess:
         import secrets
         import threading
 
-        from edubotics_proc import channel, spawn
+        from edubotics_proc import channel, net, spawn
         from test_front_local_zone import write_web
 
         self.stage = station_children.Stage(folder / "stage")
         self.stage.order(**orders)
         self.root = folder / "local" / "EduBoticsStation"
+        with net.listen_exclusive() as free:                      # a port no other station of this account looks for
+            port = free.getsockname()[1]
+        settings_file = Path((values or {}).get("DATA_ROOT", self.root), "settings.json")
+        settings_file.parent.mkdir(parents=True, exist_ok=True)
+        settings_file.write_text(json.dumps({"port": port}))
         self.channel, end = channel.pair()
         argv = spawn.python_argv("-c", STATION, str(Path(spawn.__file__).resolve().parents[1]),
                                  str(Path(__file__).resolve().parent), str(self.stage.folder), json.dumps(values or {}),

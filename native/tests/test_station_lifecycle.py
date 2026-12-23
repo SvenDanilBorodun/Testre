@@ -110,6 +110,7 @@ def test_the_pair_is_restarted_together_with_a_new_pipe(tmp_path, who, record_pr
     """Also a dead arm link takes the tier along, through its own orderly end: it may be recording."""
     with Rig(tmp_path, robot={"finalizes_s": 0.3}) as rig:
         rig.up()
+        rig.stage.wait_for("arm-link", "starts", 2)                                        # the look's was the first
         first = [rig.stage.journal(child, "starts")[-1]["pid"] for child in ("arm-link", "robot")]
         killed = time.monotonic()
         rig.kill(who)
@@ -119,6 +120,7 @@ def test_the_pair_is_restarted_together_with_a_new_pipe(tmp_path, who, record_pr
         rig.wait_for(supervisor.UP)
         record_property("back_s", round(time.monotonic() - killed, 3))
         assert time.monotonic() - killed > supervisor.RESPAWN_S
+        rig.stage.wait_for("arm-link", "starts", 3)
         second = [rig.stage.journal(child, "starts")[-1]["pid"] for child in ("arm-link", "robot")]
         assert not set(first) & set(second)
         assert all(rig.processes[pid].poll() is not None for pid in first)

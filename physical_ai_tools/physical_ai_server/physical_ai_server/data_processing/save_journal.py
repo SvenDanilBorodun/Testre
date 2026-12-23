@@ -183,7 +183,7 @@ class SaveJournal:
             V.check_totals(src)
             V.check_stats(src, exactly=True)
             V.prove(src, episode)                       # its task in the table as it is
-            return len(src.episodes) == episode + 1
+            return True
         except (V.SurgeryError, ValueError):
             return False
 

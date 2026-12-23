@@ -32,6 +32,7 @@ from ntfs_like import OwnFiles  # noqa: E402
 from physical_ai_server.data_processing import data_editor_v3, dataset_sync, save_journal, v3_surgery  # noqa: E402
 from physical_ai_server.data_processing.lerobot_dataset_wrapper import LeRobotDatasetWrapper  # noqa: E402
 from physical_ai_server.data_processing.save_journal import SaveJournal  # noqa: E402
+import pyarrow as pa  # noqa: E402
 from pyarrow.parquet import core  # noqa: E402
 import test_v3_surgery_layout as layout  # noqa: E402
 
@@ -373,6 +374,7 @@ def test_a_file_pyarrow_never_closed_is_let_go(tmp_path, no_room, part, begun):
     journal, before = SaveJournal(dataset.root), _content(root)
     _record(dataset, seed=1, task='Eine Aufgabe, die der Datensatz noch nicht hat.')
     no_room(part, begun)
+    elsewhere = core.ParquetWriter(tmp_path / 'an_edit.parquet', pa.schema({'n': pa.int64()}))
     try:
         dataset.save_episode()
         dataset.finalize()
@@ -381,6 +383,9 @@ def test_a_file_pyarrow_never_closed_is_let_go(tmp_path, no_room, part, begun):
     else:
         pytest.fail('there was room')
     assert _content(root) == before
+    elsewhere.write_table(pa.table({'n': [1]}))         # nobody else's file is closed
+    elsewhere.close()
+    assert core.read_table(tmp_path / 'an_edit.parquet').num_rows == 1
 
 
 def _no_long_paths(monkeypatch):
@@ -422,7 +427,6 @@ def test_the_dataset_is_not_blamed_for_what_the_pc_cannot_do(tmp_path, monkeypat
 
 def test_what_only_lerobot_refuses_is_not_blamed_on_the_pc(tmp_path):
     """A column of another type passes our checks. „Sieh nach, ob noch genug Speicher frei ist“ would send the student nowhere."""
-    import pyarrow as pa
     root = Path(tmp_path, 'datasets', REPO)
     dataset = _open(root)
     _record(dataset)

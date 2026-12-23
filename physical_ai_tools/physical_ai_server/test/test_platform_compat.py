@@ -231,6 +231,23 @@ def test_only_a_file_that_is_not_there_is_missing(monkeypatch, tmp_path, number,
     assert unreadable.value.errno == number
 
 
+@pytest.mark.parametrize('number', [5, 13, 24])
+def test_a_folder_that_cannot_be_listed_is_not_empty(monkeypatch, tmp_path, number):
+    """``Path.rglob`` passes over it: the videos in it would be missing, and an upload deletes on the hub what is missing."""
+    (tmp_path / 'videos' / 'scene').mkdir(parents=True)
+    (tmp_path / 'videos' / 'scene' / 'file-000.mp4').touch()
+    real = os.scandir
+
+    def scandir(path):
+        if str(path).endswith('scene'):
+            raise OSError(number, os.strerror(number), str(path))
+        return real(path)
+    monkeypatch.setattr(os, 'scandir', scandir)
+    with pytest.raises(OSError):
+        PC.files_below(tmp_path)
+    assert PC.files_below(tmp_path / 'not there') == []
+
+
 def test_a_refused_open_carries_no_windows_code_and_is_tried_again(monkeypatch, windows_like, given_time, tmp_path):
     """CPython reports a refused ``open`` as errno 13 alone, so for the pointer, a record or a fresh mp4 the wait
     never happened: an edit failed after one try, and an unreadable pointer read as a missing one."""

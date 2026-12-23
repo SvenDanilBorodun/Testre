@@ -9,8 +9,11 @@ start that fails at any of them leaves nothing open. Windows itself is a record 
 from __future__ import annotations
 
 import ctypes
+import gc
 from pathlib import Path
 import sys
+import threading
+import time
 import types
 
 import pytest
@@ -284,6 +287,47 @@ def test_the_exit_code_is_the_programs(monkeypatch):
         assert win_spawn.Contained(["x"], 1, 2, None, None).wait() == read
 
 
+@pytest.fixture
+def a_program(monkeypatch):
+    closed: list = []
+    fake = types.SimpleNamespace(CloseHandle=closed.append, INFINITE=1, WAIT_TIMEOUT=258,
+                                 WaitForSingleObject=lambda handle, ms: 0, GetExitCodeProcess=lambda handle: 0)
+    monkeypatch.setattr(win_spawn, "_winapi", fake, raising=False)
+    return closed
+
+
+def test_the_programs_handle_is_closed_once_nobody_asks_for_it(a_program):
+    program = win_spawn.Contained(["x"], 0x51, 2, None, None)
+    assert program.wait() == 0 and a_program == []
+    del program
+    gc.collect()
+    assert a_program == [0x51]
+
+
+def test_output_that_does_not_end_holds_nobody(a_program):
+    """javac is gone and something it left keeps its output open."""
+    never = threading.Event()
+    stream = types.SimpleNamespace(read=lambda: never.wait(30.0) and b"", close=lambda: None)
+    began = time.monotonic()
+    with pytest.raises(win_spawn.subprocess.TimeoutExpired):
+        win_spawn.Contained(["javac"], 0x51, 2, stream, None).communicate(0.2)
+    assert time.monotonic() - began < 5.0
+    never.set()
+
+
+def test_a_message_of_the_job_arrives_and_a_silence_is_none(job_windows):
+    fake, job = job_windows(), win_spawn.Job(win_limits.limits("python", 4))
+    said = [win_spawn.JOB_MEMORY_LIMIT]
+
+    def answer(_port, message, _key, _value, _milliseconds):
+        if not said:
+            return 0
+        message._obj.value = said.pop()
+        return 1
+    fake.GetQueuedCompletionStatus = answer
+    assert job.next_message(0.1) == win_spawn.JOB_MEMORY_LIMIT and job.next_message(0.1) is None
+
+
 # ── the container and the entry on the app's folder ────────────────────────
 
 class ContainerWindows:
@@ -436,3 +480,33 @@ def test_the_folder_gets_one_entry_beside_those_it_has(monkeypatch, raises_its_n
         with pytest.raises(OSError):
             win_acl.grant_runtime(SID, tmp_path)
     assert fake.held == set()
+
+
+def test_one_file_or_folder_is_opened_up_for_the_broker(monkeypatch, raises_its_number):
+    calls = []
+
+    def convert(sddl, _revision, out, _size):
+        out._obj.value = 0x71
+        calls.append(sddl)
+        return 1
+    fake = types.SimpleNamespace(ConvertStringSecurityDescriptorToSecurityDescriptorW=convert,
+                                 SetFileSecurityW=lambda path, what, given: calls.append((path, what, given.value)) or len(calls) < 4,
+                                 LocalFree=lambda given: calls.append(("free", given.value)))
+    for module in (win_acl, win_api):
+        monkeypatch.setattr(module, "api", lambda: fake)
+    win_acl.let_everybody_in("C:\\zu")
+    assert calls == ["D:(A;;FA;;;WD)", ("C:\\zu", 4, 0x71), ("free", 0x71)]
+    with pytest.raises(OSError):
+        win_acl.let_everybody_in("C:\\zu")
+
+
+def test_the_installer_hears_that_the_folder_could_not_be_shared(monkeypatch, capsys):
+    shared = []
+    monkeypatch.setattr(win_acl, "grant_runtime", lambda sid, folder: shared.append((sid, folder)))
+    assert win_acl.main(["--grant-runtime", "C:\\s"]) == 0 and shared == [(win_spawn.package_sid(), "C:\\s")]
+
+    def refused(*_):
+        raise PermissionError(5, "SetNamedSecurityInfoW failed")
+    monkeypatch.setattr(win_acl, "grant_runtime", refused)
+    assert win_acl.main(["--grant-runtime", "C:\\s"]) == 1 and "SetNamedSecurityInfoW" in capsys.readouterr().err
+    assert win_acl.main(["--grant-runtime"]) == 2

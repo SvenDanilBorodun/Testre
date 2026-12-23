@@ -543,7 +543,6 @@ class Run:
                 self.finished.set()
 
     def _execute(self) -> None:
-        kill_sequence = self._kill    # the platform's, by the name the fence of the post-exit sequence reads
         rc, err = self._stage()
         if rc != 0:
             _log.error('stage failed for %s: rc=%d %s', self.run_id, rc, err.strip())
@@ -571,7 +570,7 @@ class Run:
         if already_killed:
             # The kill landed between the check above and the spawn.
             with self._kill_lock:
-                kill_sequence(proc)
+                self._kill(proc)
         # Only the stdout pump says „… läuft normal weiter" when it drops
         # lines: a crash's long stack trace on stderr is no reason to tell a
         # student the program runs on (N7).
@@ -586,7 +585,7 @@ class Run:
         # Every exit ends with the full sequence: a daemon the program left
         # behind would otherwise survive into the next run.
         with self._kill_lock:
-            kill_sequence(proc)
+            self._kill(proc)
         self.process_done.set()
         for pump in pumps:
             pump.join(timeout=2.0)

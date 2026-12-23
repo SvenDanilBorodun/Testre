@@ -41,6 +41,12 @@ def test_the_numbers_are_the_containers():
     assert broker.CONTROL_CONNECTIONS == broker.supervisor._LISTEN_BACKLOG
 
 
+def test_each_language_has_the_memory_that_is_its_own():
+    assert run.L.RLIMIT_AS_BYTES["python"] != run.L.RLIMIT_AS_BYTES["java"]
+    for language, memory in run.L.RLIMIT_AS_BYTES.items():
+        assert win_limits.limits(language, 4).memory == memory
+
+
 def test_the_jvm_throws_before_its_job_refuses():
     """Its heap, and all it may take beside it, fit under the job's limit, or a full heap ends in a crash without a word."""
     flags = dict(re.fullmatch(r"-(Xmx|Xss|XX:\w+=)(\d+)m", flag).groups() for flag in run.L.JAVA_FLAGS

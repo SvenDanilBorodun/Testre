@@ -73,14 +73,19 @@ class Broker(supervisor.Supervisor):
     def serve_forever(self) -> None:
         """Take the next connection and nothing else: a pipe keeps no queue of clients, so a broker that is busy here is one
         no „Stopp" reaches."""
+        told = False
         while not self.stopping:
             try:
                 conn, _ = self._listener.accept()
             except socket.timeout:
                 continue
-            except OSError:                  # every place is taken
+            except OSError as error:         # every place is taken, or the pipe is broken
+                if not told and not self.stopping:
+                    _log.warning("nobody can connect for now: %s", error)
+                told = True
                 self._stopping.wait(RETRY_S)
                 continue
+            told = False
             threading.Thread(target=self._serve_connection, args=(conn,), daemon=True, name="control-conn").start()
 
     def shutdown(self) -> None:

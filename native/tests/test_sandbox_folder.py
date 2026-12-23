@@ -141,6 +141,49 @@ def test_a_container_folder_that_leads_away_is_moved_and_not_entered(folder, doc
 
 
 @pytest.mark.depsfree
+@pytest.mark.skipif(WINDOWS, reason="a program there has no right to make a link to a file")
+def test_a_link_to_a_file_counts_as_a_link(folder, documents):
+    (folder / "aufsatz").symlink_to(documents / "aufsatz.txt")
+    assert run_folder.bytes_below(str(folder), MANY) == 2 * SMALLEST
+
+
+@pytest.mark.depsfree
+def test_what_nobody_may_look_at_still_counts(folder, monkeypatch):
+    (folder / "zu.bin").touch()
+
+    def refused(_path):
+        raise PermissionError(5, "Access is denied")
+    monkeypatch.setattr(run_folder, "_bytes_of", refused)
+    assert run_folder.bytes_below(str(folder), MANY) == 2 * SMALLEST
+
+
+@pytest.mark.depsfree
+def test_a_link_that_does_not_go_opens_nothing_of_the_student_up(folder, documents, monkeypatch):
+    """What cannot be deleted is given every right and tried again; of a link that would be its target's."""
+    link = folder / "aufsatz"
+    if WINDOWS:
+        _link(documents, link)
+    else:
+        link.symlink_to(documents / "aufsatz.txt")
+    opened = []
+    monkeypatch.setattr(run_folder.os, "chmod", lambda path, mode: opened.append(path))
+    monkeypatch.setattr(run_folder.win_acl, "let_everybody_in", opened.append)
+    monkeypatch.setattr(run_folder.os, "unlink", _refuses_once(run_folder.os.unlink))
+    assert run_folder._removed(str(link)) is True and opened == []
+
+
+def _refuses_once(action):
+    tries = []
+
+    def do(path, *more, **options):
+        tries.append(path)
+        if len(tries) == 1:
+            raise PermissionError(5, "Access is denied")
+        return action(path, *more, **options)
+    return do
+
+
+@pytest.mark.depsfree
 def test_a_folder_somebody_deleted_is_made_again(folder):
     import shutil
     shutil.rmtree(folder.parent)

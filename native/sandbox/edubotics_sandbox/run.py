@@ -268,8 +268,10 @@ class Run(supervisor.Run):
     def _remove(self) -> tuple[int, str]:
         if self._watcher is not None:
             self._watcher.join()             # it looks at process_done every WATCH_EVERY_S
-        if self._job is not None:
-            self._job.close()
+        with self._kill_lock:                # a „Stopp" that comes this late finds no job
+            job, self._job = self._job, None
+        if job is not None:
+            job.close()
         try:
             if not run_folder.renew(self._container.folder, win_spawn.open_container):
                 return 1, "somebody holds a file of it open"

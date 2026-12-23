@@ -100,11 +100,13 @@ class KillSequence(_Base):
 
     def test_every_run_end_runs_the_sequence_not_only_a_kill(self):
         """A daemon the program left behind would otherwise survive into the
-        next run; ``_execute`` therefore calls kill_sequence after wait."""
+        next run; ``_execute`` therefore runs ``_kill`` after wait, which
+        is kill_sequence here (Windows' sandbox ends a job instead)."""
         fn = _function(self.tree, '_execute', cls='Run')
         names = _call_names(fn)
-        self.assertIn('kill_sequence', names)
-        self.assertLess(names.index('proc.wait'), len(names) - 1 - names[::-1].index('kill_sequence'))
+        self.assertIn('self._kill', names)
+        self.assertLess(names.index('proc.wait'), len(names) - 1 - names[::-1].index('self._kill'))
+        self.assertEqual(_call_names(_function(self.tree, '_kill', cls='Run')), ['kill_sequence'])
 
     def test_a_kill_after_the_post_exit_sequence_is_a_no_op(self):
         """The uid sweep is GLOBAL. Measured 2026-09-21 in the image: the

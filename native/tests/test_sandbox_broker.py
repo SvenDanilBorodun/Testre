@@ -469,6 +469,42 @@ def test_a_kill_while_javac_runs_ends_it(rig):
 
 
 @pytest.mark.depsfree
+def test_the_program_is_gone_when_a_kill_is_answered(rig):
+    """The robot side goes on to the next thing then: javac's or a program's last write must not land in it."""
+    program = rig.start(STUBBORN)
+    program.line("steht")
+    its_program = rig.broker._run._proc
+    rig.ask({"ev": "kill", "run_id": program.run_id})
+    assert its_program.returncode is not None
+    program.wait()
+
+
+@pytest.mark.depsfree
+def test_a_stopp_that_comes_after_the_end_finds_nothing_and_says_nothing(rig):
+    """It had looked before the run was over, and gets its turn after the job was closed."""
+    program = rig.start("import time\nprint(1)\ntime.sleep(0.5)\n")
+    program.line("1")
+    its_run = rig.broker._run
+    assert program.wait().end["code"] == 0 and its_run.finished.wait(30.0)
+    its_run._kill(its_run._proc)
+
+
+@pytest.mark.depsfree
+def test_a_run_closes_its_job_when_nobody_asks_it_any_more(rig, monkeypatch, caplog):
+    jobs, next_message = [], win_spawn.Job.next_message
+    init = win_spawn.Job.__init__
+    monkeypatch.setattr(win_spawn.Job, "__init__", lambda self, limits: jobs.append(self) or init(self, limits))
+    monkeypatch.setattr(win_spawn.Job, "next_message", lambda self, seconds: (next_message(self, seconds), time.sleep(0.3))[0])
+    program = rig.start("import time\nprint(1)\ntime.sleep(0.5)\n")
+    program.line("1")
+    its_run = rig.broker._run
+    program.wait()
+    assert its_run.finished.wait(30.0)
+    [job] = jobs
+    assert (job.closed if hasattr(job, "closed") else job.handle is None) and "watched no more" not in caplog.text
+
+
+@pytest.mark.depsfree
 def test_one_program_at_a_time(rig):
     program = rig.start("import time\nprint('da')\ntime.sleep(600)\n")
     program.line("da")
@@ -542,6 +578,19 @@ def test_a_program_that_makes_files_without_end_is_ended(rig):
     """Empty ones: each takes its place on the disk."""
     program = rig.run("import itertools\nfor number in itertools.count():\n    open(f'{number}', 'x').close()\n")
     assert program.end == {"ev": "exited", "code": -9, "kind": "killed"} and rig.folder() == []
+
+
+@pytest.mark.depsfree
+def test_the_folder_is_measured_as_long_as_the_program_runs(rig):
+    program = rig.run("import time\ntime.sleep(1.5)\nblock = b'x' * 2 ** 20\nwith open('spaet.bin', 'wb') as file:\n"
+                      "    for _ in range(80):\n        file.write(block)\ntime.sleep(600)\n")
+    assert program.said == [texts_de.FOLDER_DE.format(megabytes=64)], program.story()
+
+
+@pytest.mark.depsfree
+def test_a_programs_files_are_as_they_were_written(rig):
+    """A line end of Windows would move every column of a compile error."""
+    assert rig.run("a = 1\nprint(open(__file__, 'rb').read().count(b'\\r'))\n").said == ["0"]
 
 
 @pytest.mark.depsfree
@@ -743,3 +792,52 @@ def _script(folder: str, text: str) -> str:
     path = os.path.join(folder, "skript.py")
     Path(path).write_text(text + "\n", encoding="utf-8")
     return path
+
+
+@pytest.mark.depsfree
+def test_a_compiler_that_met_a_limit_made_no_compile_error(rig, monkeypatch):
+    """What it wrote as it died names a line of nobody's."""
+    spawn = win_spawn.spawn
+
+    def compiler(argv, **options):
+        path = os.path.join(options["cwd"], "javac.py")
+        Path(path).write_text("import time\nprint('Main.java:1: error: The system is out of resources.', flush=True)\n"
+                              "time.sleep(600)\n", encoding="utf-8")
+        started = spawn([product.Runtime(str(rig.runtime)).python, "-I", "-X", "utf8", "-u", path], **options)
+        rig.broker._run._end("memory", None)
+        return started
+    monkeypatch.setattr(win_spawn, "spawn", compiler)
+    program = rig.run("public class Main { }\n", "java")
+    assert [event["ev"] for _, event in program.events] == ["started", "exited"], program.story()
+    assert program.end == {"ev": "exited", "code": -9, "kind": "memory"}
+
+
+@needs_java
+def test_both_javas_are_started_within_their_bounds_and_the_job_with_the_languages_own(rig, monkeypatch):
+    """Without its flags a JVM takes a quarter of the PC, meets the job's limit and dies without a word; without ``-g`` a
+    breakpoint in Java knows no variable."""
+    started, limits, spawn, init = [], [], win_spawn.spawn, win_spawn.Job.__init__
+    monkeypatch.setattr(win_spawn, "spawn", lambda argv, **options: started.append(argv) or spawn(argv, **options))
+    monkeypatch.setattr(win_spawn.Job, "__init__", lambda self, given: limits.append(given) or init(self, given))
+    rig.run("public class Main { public static void main(String[] a) { } }\n", "java")
+    rig.run("pass\n")
+    javac, java, _python = started
+    for flag in (*run.L.JAVA_FLAGS, "-XX:-UseThreadPriorities", "-Djava.awt.headless=true"):
+        assert f"-J{flag}" in javac and flag in java[:java.index("-cp")], flag
+    assert "-g" in javac
+    assert [given.memory for given in limits] == [win_limits.MEMORY_BYTES["java"], win_limits.MEMORY_BYTES["python"]]
+
+
+@pytest.mark.depsfree
+def test_connections_nobody_can_take_are_told_once(rig, monkeypatch, caplog):
+    listener = rig.broker._listener
+    accept, refused = listener.accept, []
+
+    def fails():
+        if len(refused) < 3:
+            refused.append(1)
+            raise OSError(231, "All pipe instances are busy")
+        return accept()
+    monkeypatch.setattr(listener, "accept", fails)
+    assert rig.run("print(1)\n").said == ["1"] and len(refused) == 3
+    assert caplog.text.count("All pipe instances are busy") == 1

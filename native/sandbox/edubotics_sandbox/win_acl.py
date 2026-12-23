@@ -33,6 +33,7 @@ _GRANT_ACCESS = 1
 _TO_EVERYTHING_BELOW = 0x3                   # OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
 _TRUSTEE_IS_SID = 0
 _WRITE_DAC = 0x40000
+_OPEN_LINK = 8                               # REG_OPTION_OPEN_LINK: a link itself, not the key it leads to
 _EVERYBODY = "D:(A;;FA;;;WD)"
 _USERS_ALONE = "D:P(A;OICI;KA;;;{user})(A;OICI;KA;;;SY)(A;OICI;KA;;;BA)"   # the user, Windows, the administrators
 _STORE = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage"
@@ -120,14 +121,18 @@ def let_everybody_in(path: str) -> None:
 
 
 def take_its_registry(container_name: str, user_sid: str) -> None:
-    """Windows gives a container one key of the user's registry to write, which outlives every program and which nobody would
-    count or empty. No program needs it, so it becomes the user's alone. Before anything runs, whenever Windows may have
-    made it again."""
+    """Windows gives a container one key of the user's registry to write and lays an open ``Children`` below it; both outlive
+    every program, and nobody would count or empty them. No program needs them, so each becomes the user's alone (the list of
+    the one above reaches none that is there already). Before anything runs, whenever Windows may have made them again."""
     import winreg
 
     with _descriptor(_USERS_ALONE.format(user=user_sid)) as descriptor, contextlib.suppress(FileNotFoundError):
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, f"{_STORE}\\{container_name.lower()}", 0, _WRITE_DAC) as key:
-            check_code(api().RegSetKeySecurity(int(key), _DACL_SECURITY_INFORMATION, descriptor), "RegSetKeySecurity")
+        waiting = [f"{_STORE}\\{container_name.lower()}"]
+        while waiting:
+            path = waiting.pop()
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, _OPEN_LINK, _WRITE_DAC | winreg.KEY_READ) as key:
+                check_code(api().RegSetKeySecurity(int(key), _DACL_SECURITY_INFORMATION, descriptor), "RegSetKeySecurity")
+                waiting += [f"{path}\\{winreg.EnumKey(key, number)}" for number in range(winreg.QueryInfoKey(key)[0])]
 
 
 def main(argv: list[str]) -> int:

@@ -388,14 +388,17 @@ def test_a_pc_that_gives_no_container_is_an_error(monkeypatch, raises_its_number
 
 @pytest.mark.parametrize("answer, raises", [(0, False), (5, True), ("no key", False)])
 def test_the_containers_registry_key_becomes_the_users_alone(monkeypatch, raises_its_number, answer, raises):
-    """The user is named: were the key's owner somebody else, „the owner" would lock the user out for good."""
+    """The user is named: were the key's owner somebody else, „the owner" would lock the user out for good. Every key below
+    it is taken by itself, a link in its place and not where it leads: Windows lays an open ``Children`` there, and the list
+    of the key above reaches nothing that is there already (run 51463300540)."""
     calls = []
 
     class Key:
-        def __init__(self, *where) -> None:
+        def __init__(self, hive, path, *how) -> None:
             if answer == "no key":
                 raise FileNotFoundError(2, "no such key")
-            calls.append(("open", *where))
+            self.below = ["Children"] if path.endswith(".sandbox") else []
+            calls.append(("open", hive, path, *how))
 
         def __enter__(self):
             return self
@@ -415,7 +418,9 @@ def test_the_containers_registry_key_becomes_the_users_alone(monkeypatch, raises
         RegSetKeySecurity=lambda key, what, descriptor: calls.append(("set", key, what, descriptor.value)) or answer,
         LocalFree=lambda descriptor: calls.append(("free", descriptor.value)))
     monkeypatch.setattr(win_acl, "api", lambda: fake)
-    monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(OpenKey=Key, HKEY_CURRENT_USER="HKCU"))
+    monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(
+        OpenKey=Key, HKEY_CURRENT_USER="HKCU", KEY_READ=0x20019, QueryInfoKey=lambda key: (len(key.below), 0, 0),
+        EnumKey=lambda key, number: key.below[number]))
     if raises:
         with pytest.raises(OSError):
             win_acl.take_its_registry("EduBotics.Station.Sandbox", "S-1-5-21-7")
@@ -423,9 +428,10 @@ def test_the_containers_registry_key_becomes_the_users_alone(monkeypatch, raises
         win_acl.take_its_registry("EduBotics.Station.Sandbox", "S-1-5-21-7")
     store = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage"
     whole = [("list", "D:P(A;OICI;KA;;;S-1-5-21-7)(A;OICI;KA;;;SY)(A;OICI;KA;;;BA)", 1),
-             ("open", "HKCU", store + r"\edubotics.station.sandbox", 0, 0x40000), ("set", 0x70, 4, 0x71), "closed",
+             ("open", "HKCU", store + r"\edubotics.station.sandbox", 8, 0x60019), ("set", 0x70, 4, 0x71), "closed",
+             ("open", "HKCU", store + r"\edubotics.station.sandbox\Children", 8, 0x60019), ("set", 0x70, 4, 0x71), "closed",
              ("free", 0x71)]
-    assert calls == (whole if answer != "no key" else [whole[0], whole[-1]])
+    assert calls == ([whole[0], whole[-1]] if answer == "no key" else [*whole[:4], whole[-1]] if raises else whole)
 
 
 USER, IN = "(A;ID;FA;;;S-1-5-21-7)", "(A;{}ID;0x1200a9;;;" + SID + ")"

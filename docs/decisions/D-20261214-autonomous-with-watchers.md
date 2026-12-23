@@ -21,7 +21,7 @@ Owner, 2026-12-14: "Make sure you work autonomous without stopping. So create go
 ## Consequences
 Every open pull request has a monitor, a workflow run that is not pull-request CI has a background
 wait, and at every wake the conductor first merges what is verified and green, then continues the
-roadmap. Ask-first items still ask. Suspended for new native work by `D-20261215-hold-until-bench`.
+roadmap. Ask-first items still ask. Suspended for new native work by `D-20261215-hold-until-bench`, in force again since `D-20261223-native-build-before-bench`.
 
 ## Source
 `STATE-2026-12-12.md` (untracked, the main checkout's plan folder), 2026-12-14.

@@ -25,6 +25,7 @@ import struct
 
 from edubotics_runtime.logger import Logger
 from edubotics_station import kit_state, settings
+from edubotics_station.school_proxy import SCHOOL_PROXY
 from edubotics_station.supervisor import Prepared, Refused
 
 ROBOT_TYPE = "v1_studio"                     # the native app's one robot
@@ -109,7 +110,7 @@ class Place:
 
     def environment(self) -> dict:
         """A child's whole environment, now."""
-        given = {name: value for name, value in dict(os.environ).items()
+        given = {name: value for name, value in SCHOOL_PROXY.environment().items()
                  if name not in TOKENS and (not name.startswith("EDUBOTICS_") or name in FORWARDED)}
         kit = self.kit.read()
         trim = settings.read(self.settings_file).get("arm_trim")

@@ -66,3 +66,17 @@ VERDICTS_DE = {
     "name": "der Name gehört zu keinem Konto", "reparse": "kein echter Ordner", "owner_unreadable": "nicht lesbar",
     "owner_mismatch": "gehört einem anderen Konto", "dacl": "andere Konten dürfen darin schreiben",
 }
+
+# „Netzwerk prüfen“.
+NET_CLOUD_DE = "Cloud-Dienst erreichbar"
+NET_SUPABASE_DE = "Anmeldung und Datenbank erreichbar"
+NET_HUB_DE = "Hugging Face erreichbar (Datensätze und Modelle)"
+NET_INFERENCE_DE = "Cloud-Inferenz erreichbar"
+NET_BLOCKED_DE = "Nicht erreichbar. Bitte die Internetverbindung prüfen. IT: ausgehend TCP 443 zu {hosts} freigeben."
+NET_TLS_DE = "Verschlüsselte Verbindungen werden anerkannt"
+NET_TLS_INSPECTED_DE = "Die Schule prüft verschlüsselte Verbindungen; EduBotics funktioniert damit"
+NET_TLS_REFUSED_DE = ("Ein Zertifikat wird von diesem PC nicht anerkannt. IT: das Zertifikat des Filters in den "
+                      "Zertifikatspeicher von Windows aufnehmen oder die Adressen von der Prüfung ausnehmen.")
+NET_CLOCK_DE = "Die Uhr dieses PCs geht richtig"
+NET_CLOCK_OFF_DE = ("Die Uhr dieses PCs geht um etwa {minutes} Minuten falsch; Anmeldung und Zertifikate schlagen dann fehl. "
+                    "Bitte in den Windows-Einstellungen „Uhrzeit automatisch festlegen“ einschalten.")

@@ -185,6 +185,7 @@ def test_a_stop_during_a_start_wins():
     assert table("stop", "a stop") == [(s.ANSWER, "a second", s.CANCELLED), (s.ANSWER, "a stop", s.STOPPED)]
     assert table("prepared", 1, True) == [], "the preparation comes back too late"
     table("start", "a third", True)
+    assert table("prepared", 1, True) == [], "the first one's, with the environment of then"
     table("prepared", 2, True)
     assert table("stop", "a stop") == [(s.ANSWER, "a third", s.CANCELLED), (s.STOP_TIER,)]
     assert table("ready", 2) == []
@@ -223,6 +224,17 @@ def test_a_child_no_kill_ends_is_never_joined_by_a_second_one():
     assert table.wait(s.KILL_WAIT_S) == [(s.KILL_TIER,)], "it is tried again"
     table.the_pair_ends()
     assert table.machine.phase is s.DOWN
+
+
+def test_a_pair_that_would_not_end_does_not_come_back_by_itself():
+    """Its arm link died, its tier hung: the start would have gone on, but whoever waited was told that it is stuck."""
+    table = Table().up()
+    table("ended", s.ARM_LINK, 1)
+    table("start", "a click", True)
+    table.wait(s.ROBOT_TIER_STOP_BUDGET_S)
+    assert table.wait(s.KILL_WAIT_S) == [(s.ANSWER, "a click", s.STUCK), (s.KILL_TIER,)]
+    assert table("ended", s.ROBOT_TIER, 1) == [(s.TIER_GONE,)]
+    assert table.machine.phase is s.DOWN and table.wait(3600) == []
 
 
 def test_a_logoff_in_the_middle_of_an_orderly_end_has_its_own_budget():

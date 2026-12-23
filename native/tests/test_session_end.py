@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import sys
 import time
+import types
 
 import pytest
 
@@ -128,6 +129,31 @@ def test_a_station_that_cannot_end_ends_itself(tmp_path):
         assert station.ended() == 6
         assert [line for line in station.output if "not gone 1 s after its stop" in line]
         net.listen_exclusive(port=station.port).close()
+
+
+def test_a_laptop_that_sleeps_in_the_middle_of_a_stop_has_all_its_time(monkeypatch):
+    """The lid closes while a recording is written: the last resort counts the seconds the PC was awake, as the
+    supervisor does."""
+    from edubotics_station import __main__ as station
+
+    wall, awake = [0.0], [0.0]
+
+    def sleep(seconds: float) -> None:
+        """The lid is closed from second 5 on for an hour; a wait whose end lies in it ends when it opens."""
+        end = wall[0] + seconds
+        dark = max(0.0, min(end, 3605.0) - max(wall[0], 5.0))
+        awake[0] += seconds - dark
+        wall[0] = max(end, 3605.0) if dark else end
+
+    def gone(code: int) -> None:
+        raise SystemExit(code)
+    monkeypatch.setattr(station, "time", types.SimpleNamespace(sleep=sleep))
+    monkeypatch.setattr(supervisor.AwakeClock.__init__, "__defaults__", (lambda: wall[0],))
+    monkeypatch.setattr(station.os, "_exit", gone)
+    with pytest.raises(SystemExit) as ended:
+        station._end_overdue(supervisor.STATION_PARENT_GONE_BUDGET_S)
+    assert ended.value.code == station.EXIT_OVERDUE
+    assert abs(awake[0] - supervisor.STATION_PARENT_GONE_BUDGET_S) <= 3.0
 
 
 def test_a_killed_station_leaves_nothing_running(tmp_path, record_property):

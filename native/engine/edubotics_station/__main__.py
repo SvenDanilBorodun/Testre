@@ -79,8 +79,14 @@ def _read(control: Channel, loop, events: asyncio.Queue) -> None:
 
 
 def _end_overdue(within_s: float) -> None:
-    """The last resort of a stop: whoever started the next station finds the port and the arm free."""
-    time.sleep(within_s)
+    """The last resort of a stop: whoever started the next station finds the port and the arm free. A PC that sleeps in the
+    middle of it uses none of the time up."""
+    from edubotics_station.supervisor import SLICE_S, AwakeClock
+
+    clock = AwakeClock()
+    end = clock.now() + within_s
+    while clock.now() < end:
+        time.sleep(SLICE_S)
     print(f"edubotics_station: not gone {within_s:g} s after its stop: it ends as it is", file=sys.stderr, flush=True)
     os._exit(EXIT_OVERDUE)
 

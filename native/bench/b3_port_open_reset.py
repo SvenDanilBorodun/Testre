@@ -13,6 +13,8 @@ survives software restarts only (FX-A6). Also counted: cycles in which the board
 until one EN pulse (the ROM download mode a DTR/RTS sequence can enter), and cycles it never
 answered. Run it on the owner's Windows PC as a standard user, on any firmware (diag is fine).
 
+The ``boot_id`` is the board's own word, so at the end one EN pulse is given on purpose: it must show in it.
+
 Proposed bar: deasserted 0 resets; defaults: the count is recorded (expected above 0: any foreign
 program can reset the board; adopt-and-hold makes that harmless).
 
@@ -74,6 +76,22 @@ def count(rows, last=None):
             "download_mode_entries": download_mode, "never_answered": silent}, last
 
 
+def clean(phase):
+    """No reset in a phase, by either signal, and an answer every time."""
+    return not any(phase[key] for key in ("resets", "uptime_back", "download_mode_entries", "never_answered"))
+
+
+def an_ordered_reset_shows(opener, last):
+    """The detector's own proof: an EN pulse, and another ``boot_id`` than before."""
+    ser = opener(True)
+    try:
+        hat_link.en_pulse(ser)
+    finally:
+        ser.close()
+    after = one_cycle(opener, True)
+    return after["answered"] and last is not None and after["boot_id"] != last["boot_id"]
+
+
 def run(opener, args, started_at, script=__file__):
     phases = {}
     rows_out = []
@@ -88,9 +106,10 @@ def run(opener, args, started_at, script=__file__):
                       "" if r["boot_id"] is None else f"{r['boot_id']:08x}",
                       "" if r["uptime_ms"] is None else r["uptime_ms"], int(r.get("reset", False))]
                      for i, r in enumerate(rows)]
-    deasserted = phases["deasserted"]
-    clean = deasserted["resets"] == 0 and deasserted["download_mode_entries"] == 0 and deasserted["never_answered"] == 0
-    verdict = "pass" if clean else "fail"
+    shows = phases["ordered_reset_shows"] = an_ordered_reset_shows(opener, last)
+    if not shows:
+        print("an ordered reset did not change the boot_id: nothing above can be believed")
+    verdict = "pass" if shows and clean(phases["deasserted"]) else "fail"
     print(f"verdict by script: {verdict} (bar: 0 resets with DTR/RTS deasserted; defaults recorded: "
           f"{phases['pyserial_defaults']['resets']} resets)")
     ser = opener(True)

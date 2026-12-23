@@ -187,6 +187,8 @@ class Machine:
                 self._do(END_SESSION)
                 self._enter(LEAVING, SESSION_END_BUDGET_S)
             else:
+                if self.phase is LOOKING:
+                    self._do(KILL_LOOK)
                 self._gone()
         elif self.phase in (STARTING, UP):
             self._end_the_pair()
@@ -638,6 +640,8 @@ class Supervisor:
         self._post(self._machine.looked, why is None)
 
     def _ask_the_arm_link(self, over: threading.Event) -> Verdict:
+        if over.is_set():
+            return Verdict("armlink_gone", texts_de.LOOK_FAILED_DE)
         ours, theirs = multiprocessing.Pipe(duplex=True)
         try:
             child = self._spawn(ARM_LINK, 0, self._arm_link.argv(theirs.fileno()), [theirs.fileno()], watched=False)
@@ -660,7 +664,7 @@ class Supervisor:
     def _kill_look(self) -> None:
         self._look_over.set()
         if (child := self._look_child) is not None:
-            _LOGGER.error("the arm link that looks for the arms does not end: it is killed")
+            _LOGGER.error("the arm link that looks for the arms is killed")
             child.kill()
 
     def _prepare(self) -> None:

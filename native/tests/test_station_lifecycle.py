@@ -21,7 +21,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import station_children  # noqa: E402
 import station_rig  # noqa: E402
-from station_rig import Rig, order_of  # noqa: E402
+from station_rig import Place, Rig, order_of  # noqa: E402
 from test_robot_tier_boot import product_python  # noqa: E402,F401
 from edubotics_proc import internal_zone  # noqa: E402
 from edubotics_station import kit_state, policy, ports, robot_env, school_proxy, supervisor, texts_de  # noqa: E402
@@ -221,6 +221,30 @@ def test_the_school_s_proxy_is_asked_before_every_start_of_a_tier_and_not_waited
         rig.wait_for(supervisor.WAITING)
         rig.wait_for(supervisor.UP)
         assert seen == [("asked", 0), ("asked", 1)] and rig.place.prepared == 2
+
+
+@pytest.mark.parametrize("session_end", [True, False])
+def test_a_look_that_is_on_its_way_starts_nothing_after_the_end(tmp_path, monkeypatch, session_end):
+    """The app ends while this account is still taking the robot: the arm link that would look for the arms comes to
+    nobody. (Found by random attacks on the running supervisor.)"""
+    taking, go_on = threading.Event(), threading.Event()
+
+    class Slow(Place):
+        def take(self):
+            taking.set()
+            go_on.wait(10)
+            return super().take()
+    with Rig(tmp_path, place=Slow()) as rig:
+        assert taking.wait(10)
+        rig.supervisor.leave(session_end)
+        if session_end:
+            rig.supervisor.done.result(10)
+        go_on.set()
+        rig.supervisor.done.result(10)
+        time.sleep(0.5)
+        assert not [entry for entry in rig.stage.journal("arm-link") if entry["what"] == "asked"]
+        capture = rig.stage.journal("capture", "starts")[-1]["pid"]
+        assert not [pid for pid, process in rig.processes.items() if pid != capture and process.poll() is None]
 
 
 def test_a_start_that_is_refused_starts_nothing(tmp_path):

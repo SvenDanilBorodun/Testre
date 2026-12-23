@@ -235,6 +235,29 @@ def test_this_process_and_its_account_by_windows_own_words():
 
 
 @pytest.mark.windows
+def test_a_process_ends_while_a_thread_of_it_hangs_in_the_loader():
+    """A driver's DLL that never comes back holds the lock ExitProcess waits for, and ``os._exit`` is ExitProcess: the last
+    resort of a station would stand there with the arm under power."""
+    code = """
+import ctypes, sys, threading, time
+sys.path.insert(0, sys.argv[1])
+from edubotics_proc import log_drain
+held = threading.Event()
+def hang():
+    if ctypes.WinDLL("ntdll").LdrLockLoaderLock(0, None, ctypes.byref(ctypes.c_void_p())) == 0:
+        held.set()
+    time.sleep(1000)
+threading.Thread(target=hang, daemon=True).start()
+log_drain.end_now(7 if held.wait(10) else 8)
+"""
+    process = subprocess.Popen([sys.executable, "-X", "utf8", "-c", code, str(Path(__file__).resolve().parents[1] / "engine")])
+    try:
+        assert process.wait(30) == 7
+    finally:
+        process.kill()
+
+
+@pytest.mark.windows
 def test_the_disk_and_the_container_by_windows_own_words(tmp_path):
     assert policy.volume_of(tmp_path / "not" / "there") == policy.Volume(policy.FIXED, "NTFS", False)
     assert policy.volume_of(Path("Q:\\nowhere")).kind == 1

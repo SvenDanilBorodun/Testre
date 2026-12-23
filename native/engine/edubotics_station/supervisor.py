@@ -915,7 +915,8 @@ class Supervisor:
     def _finish(self) -> None:
         self.done.set_result(None)
 
-    _DOES = {ANSWER: _answer, SAY: _say, TOO_SLOW: _too_slow, NOT_BACK: _not_back, LOOK: _look, KILL_LOOK: _kill_look, PREPARE: _prepare, START_PAIR: _start_pair,
+    _DOES = {ANSWER: _answer, SAY: _say, TOO_SLOW: _too_slow, NOT_BACK: _not_back,
+             LOOK: _look, KILL_LOOK: _kill_look, PREPARE: _prepare, START_PAIR: _start_pair,
              STOP_TIER: _stop_tier, END_SESSION: _end_session, TIER_GONE: _tier_gone, DONE: _finish,
              KILL_TIER: lambda self: self._kill(ROBOT_TIER), KILL_ARM_LINK: lambda self: self._kill(ARM_LINK),
              START_CAPTURE: _start_capture, KILL_CAPTURE: lambda self: self._kill(CAPTURE),

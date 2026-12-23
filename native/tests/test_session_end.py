@@ -127,6 +127,15 @@ def test_a_host_that_reads_nothing_holds_no_station(tmp_path, overdue):
             "the log and the page's Protokoll go on although nobody takes the lines")
 
 
+def test_the_end_of_the_process_runs_nothing_on_its_way(monkeypatch):
+    """TerminateProcess; what it does beside a thread that hangs is ``test_kit_acl_two_accounts.py``'s, on Windows."""
+    done: list = []
+    monkeypatch.setattr(log_drain, "_terminate", lambda process, code: done.append((process, code)))
+    monkeypatch.setattr(log_drain.os, "_exit", lambda code: done.append(code))
+    log_drain.end_now(6)
+    assert done == [(-1, 6), 6]
+
+
 def test_a_stream_nobody_reads_costs_its_writer_nothing(monkeypatch):
     """What does not fit is gone; what was taken arrives whole and in order once somebody reads."""
     monkeypatch.setattr(log_drain, "KEPT", 50)
@@ -229,7 +238,7 @@ def test_a_laptop_that_sleeps_in_the_middle_of_a_stop_has_all_its_time(monkeypat
         raise SystemExit(code)
     monkeypatch.setattr(station, "time", types.SimpleNamespace(sleep=sleep))
     monkeypatch.setattr(supervisor.AwakeClock.__init__, "__defaults__", (lambda: wall[0],))
-    monkeypatch.setattr(station.os, "_exit", gone)
+    monkeypatch.setattr(station.log_drain, "end_now", gone)
     resort = object.__new__(station._LastResort)
     resort._armed, resort._speaking = threading.Event(), threading.Event()
     resort.arm()

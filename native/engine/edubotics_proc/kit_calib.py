@@ -125,7 +125,8 @@ def described(path, sid=None, private: bool = False) -> str:
     if facts.dacl is None:
         return f"owner {facts.owner}, no access list: everybody may do anything"
     entries = [(f"{ace.sid or 'an entry of kind ' + str(ace.kind)} {'may not' if ace.kind == DENIED else 'may'} {ace.mask:#x}"
-                + (" (from above)" if ace.flags & INHERITED else ""), _in_the_way(ace, sid or facts.owner, private)) for ace in facts.dacl]
+                + (" (from above)" if ace.flags & INHERITED else ""), _in_the_way(ace, sid or facts.owner, private))
+               for ace in facts.dacl]
     way = "; ".join(text for text, stranger in entries if stranger)
     return (f"owner {facts.owner}{', a link' if facts.reparse else ''}, "
             + "; ".join(text for text, _ in entries) + (f"; in the way: {way}" if way else ""))

@@ -512,7 +512,7 @@ def test_the_last_lines_are_written_before_the_exit(tmp_path, monkeypatch, code)
 
     def gone(code):
         raise Gone(code)
-    monkeypatch.setattr(station.os, "_exit", gone)
+    monkeypatch.setattr(station.log_drain, "end_now", gone)
     handlers = list(logging.getLogger().handlers)
     try:
         with pytest.raises(Gone) as ended:

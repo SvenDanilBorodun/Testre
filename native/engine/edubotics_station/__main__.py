@@ -112,7 +112,7 @@ class _LastResort:
             self._speaking.set()
             time.sleep(LAST_WORDS_S)
         finally:
-            os._exit(EXIT_OVERDUE)
+            log_drain.end_now(EXIT_OVERDUE)
 
     def _speak(self) -> None:
         self._speaking.wait()
@@ -248,7 +248,7 @@ def entry(argv=None) -> None:
     except BaseException:   # noqa: BLE001 - said, and the process still ends
         traceback.print_exc()
     log_drain.drain(lambda: SINK.pending() + said.pending())
-    os._exit(code)
+    log_drain.end_now(code)
 
 
 if __name__ == "__main__":

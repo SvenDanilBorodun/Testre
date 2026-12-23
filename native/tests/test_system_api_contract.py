@@ -559,6 +559,13 @@ def test_the_next_scan_is_the_one_that_counts(tmp_path):
         assert station.ask("GET", "/cameras/preview?device=cam-b")[0] == 503
 
 
+def test_a_start_that_takes_long_is_said_and_goes_on(tmp_path, monkeypatch):
+    monkeypatch.setattr(system_api, "START_ANSWER_S", 0.3)
+    with Station(tmp_path, robot={"ready_after_s": 1.0}) as station:
+        assert station.ask("POST", "/environment/start", {}) == (500, {"ok": False, "message": texts_de.START_SLOW_DE})
+        station.wait_for(supervisor.UP)
+
+
 def test_a_file_that_fails_is_said_in_german(tmp_path, monkeypatch):
     with Station(tmp_path) as station:
         def fails(self):

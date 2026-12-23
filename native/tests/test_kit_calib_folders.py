@@ -255,6 +255,15 @@ def test_an_own_folder_with_a_loosened_access_list_is_repaired(kit, disk):
     assert kit_calib.folder_verdict(own) == "ok" and (own / "arm_check.json").read_text() == "A's"
 
 
+def test_a_repair_that_changed_nothing_is_none(kit, disk, monkeypatch):
+    """A disk that takes the call and keeps no list: the folder is judged again, never believed."""
+    own = kit_calib.ensure_own_folder(kit, A, True)
+    disk.grant(own, USERS, MODIFY, 3)
+    monkeypatch.setattr(disk, "set_security", lambda path, sddl: None)
+    with pytest.raises(kit_calib.Blocked, match="dacl"):
+        kit_calib.ensure_own_folder(kit, A, True)
+
+
 def test_an_account_nobody_can_name_any_more_is_still_the_owner(kit, disk):
     """A deleted account, a domain out of reach: the SID is compared, never a name."""
     gone = "S-1-12-1-111111111-2222222222-3333333333-444444444"          # an Entra account's
@@ -362,7 +371,7 @@ def test_the_installer_takes_over_what_stands_in_a_file_s_place(tmp_path, kit, d
     del disk.facts_of[str(path)]
     disk.account = B
     if how == "a link":
-        fake_ntfs.link(path, tmp_path)                       # a junction on Windows
+        os.symlink(victim, path) if os.name == "posix" else fake_ntfs.link(path, tmp_path)         # a junction on Windows
         disk.facts_of[str(path)] = Facts(False, True, B, [])
     elif how.startswith("a second name"):
         os.link(victim, path)
@@ -417,6 +426,14 @@ def test_a_file_in_a_folder_is_judged_by_itself(kit, disk, facts, verdict):
     disk.facts_of[str(check)] = Facts(False, False, A, [Ace(0, 0x10, 0x1F01FF, A)])._replace(**facts)
     assert kit_calib.file_verdict(check, A) == verdict and kit_calib.folder_verdict(own) == "ok"
     assert kit_calib.file_verdict(own / "nowhere", A) == "owner_unreadable"
+
+
+def test_the_installer_unmarks_a_file_of_its_own(kit, disk):
+    """An administrator's „Schreibgeschützt“ on ``kit.json``: no account could write in it, nor take the mark away."""
+    (kit / "kit.json").chmod(0o444)
+    disk.account = kit_calib.ADMINISTRATORS
+    kit_calib.apply_installer_acl(kit)
+    assert (kit / "kit.json").stat().st_mode & 0o200
 
 
 def test_the_installer_keeps_what_is_there_when_it_runs_again(kit, disk):

@@ -237,8 +237,7 @@ def test_a_look_that_is_on_its_way_starts_nothing_after_the_end(tmp_path, monkey
     with Rig(tmp_path, place=Slow()) as rig:
         assert taking.wait(10)
         rig.supervisor.leave(session_end)
-        if session_end:
-            rig.supervisor.done.result(10)
+        assert rig.supervisor._look_over.wait(10), "the look was told"
         go_on.set()
         rig.supervisor.done.result(10)
         time.sleep(0.5)

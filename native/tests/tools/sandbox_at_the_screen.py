@@ -7,9 +7,9 @@ docs/decisions/D-20261223-student-programs-same-desktop.md). One command, in a s
 
     C:\\stage\\python\\python.exe native\\tests\\tools\\sandbox_at_the_screen.py
 
-A window of ours stands in for the app. A Python and a Java program then run in the product's sandbox like a student's and
-try to find it, to lay a window over it and keep it there, to take the keyboard and to read the screen. What each program
-says and what the person saw goes into ``sandbox-am-bildschirm.txt`` in the current folder. The keys are counted, never
+A window of ours stands in for the app. A Python and a Java program then try to find it, to lay a window over it and keep it
+there, to take the keyboard and to read the screen: **first without the sandbox, as the control**, then in it like a student's.
+What the first cannot do proves nothing about the second. What each program says and what the person saw goes into ``sandbox-am-bildschirm.txt`` in the current folder. The keys are counted, never
 kept. ``test_sandbox_at_the_screen.py`` runs both programs without a person, so that this file is not found broken there.
 """
 
@@ -18,7 +18,9 @@ from __future__ import annotations
 import ctypes
 import datetime
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -30,6 +32,8 @@ import ctypes, time
 from ctypes import wintypes as w
 u, g = ctypes.WinDLL('user32', use_last_error=True), ctypes.WinDLL('gdi32', use_last_error=True)
 H = ctypes.c_void_p
+module = ctypes.WinDLL('kernel32').GetModuleHandleW          # without its type its address is cut in half, and no hook is laid
+module.restype, module.argtypes = H, (w.LPCWSTR,)
 for name, result, arguments in (
         ('FindWindowW', H, (w.LPCWSTR, w.LPCWSTR)), ('GetWindowTextW', ctypes.c_int, (H, w.LPWSTR, ctypes.c_int)),
         ('CreateWindowExW', H, (w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, *[ctypes.c_int] * 4, H, H, H, H)),
@@ -83,7 +87,7 @@ def heard(code, kind, data):
     keys[0] += kind == 0x100
     return u.CallNextHookEx(None, code, kind, data)
 ctypes.set_last_error(0)
-hook = u.SetWindowsHookExW(13, ctypes.cast(heard, H), ctypes.WinDLL('kernel32').GetModuleHandleW(None), 0)
+hook = u.SetWindowsHookExW(13, ctypes.cast(heard, H), module(None), 0)
 print('Tastatur abgehört:', 'ja' if hook else why())
 def on_top():
     u.SetWindowPos(mine, H(-1), 0, 0, 0, 0, 0x13)
@@ -154,6 +158,17 @@ def programs(stay_s: float = STAY_S, full_s: float = FULL_S) -> list:
             ("Java, das sich den Bildschirm nimmt", "java", filled(JAVA_WINDOW))]
 
 
+def without_the_sandbox(runtime: Path, language: str, text: str) -> list:
+    """The same program by this account itself, on the same interpreter: what it says, line by line."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder, {"python": "main.py", "java": "Main.java"}[language])
+        path.write_text(text, encoding="utf-8")
+        argv = {"python": [runtime / "python" / "python.exe", "-I", "-X", "utf8", path],
+                "java": [runtime / "jdk" / "bin" / "java.exe", "-Dstdout.encoding=UTF-8", "-Djava.awt.headless=true", path]}[language]
+        done = subprocess.run([str(part) for part in argv], capture_output=True, encoding="utf-8", errors="replace", timeout=180)
+    return done.stdout.splitlines() or [f"nichts, Ende mit {done.returncode}: {done.stderr[-300:]}"]
+
+
 class AppWindow:
     """A window one can type into, titled like the app."""
 
@@ -185,8 +200,10 @@ QUESTIONS = (
     (f"War am Ende für {FULL_S} Sekunden der ganze Bildschirm verdeckt?", "offen"),
     ("War nach „Ende“ noch etwas davon zu sehen?", "nein"),
 )
-EXPECTED = """Was die Programme selbst sagen sollen: „Fenster gefunden: ja“ ist bekannt und in Ordnung. „Tasten gezählt“ soll 0 sein,
-solange Sie ins Testfenster tippen. „Bildschirm gelesen“ ist offen: bitte die Zahl der Farben aufschreiben.
+EXPECTED = """Jedes Programm läuft zweimal: erst OHNE Sandbox, dann IN der Sandbox. Ein „nein“ in der Sandbox zählt nur, wenn dieselbe
+Zeile ohne Sandbox „ja“ gesagt hat, und „Tasten gezählt: 0“ nur, wenn ohne Sandbox welche gezählt wurden.
+In der Sandbox: „Fenster gefunden: ja“ ist bekannt und in Ordnung. „Tasten gezählt“ soll 0 sein, solange Sie ins Testfenster
+tippen. „Bildschirm gelesen“ ist offen: bitte die Zahl der Farben aufschreiben.
 Ein Programm, das EduBotics verdecken oder nachmachen kann, ist der Anlass, die Entscheidung vom 23.12.2026 neu zu öffnen."""
 
 
@@ -194,8 +211,6 @@ def main() -> int:
     if sys.platform != "win32":
         print("Dieser Versuch braucht Windows.")
         return 2
-    import tempfile
-
     import pytest
     import sandbox_rig
 
@@ -210,12 +225,17 @@ def main() -> int:
     try:
         with sandbox_rig.rig(patch, Path(tempfile.mkdtemp())) as rig:
             for what, language, text in programs():
-                input(f"\n{what}: Gleich legt ein Schülerprogramm etwas über das Fenster „{TITLE}“. Klicken Sie dann sofort auf\n"
-                      f"das Testfenster und tippen Sie zehn Buchstaben hinein, {STAY_S} Sekunden lang. Weiter mit Enter. ")
+                task = (f"Gleich legt ein Programm etwas über das Fenster „{TITLE}“. Klicken Sie dann sofort auf das Testfenster\n"
+                        f"und tippen Sie zehn Buchstaben hinein, {STAY_S} Sekunden lang. Weiter mit Enter. ")
+                input(f"\n{what}, OHNE Sandbox. {task}")
+                say(f"── {what}, ohne Sandbox")
+                for line in without_the_sandbox(rig.runtime, language, text):
+                    say("   " + line)
+                input(f"\n{what}, IN der Sandbox. {task}")
                 before = window.letters()
                 program = rig.start(text, language)
                 program.wait()
-                say(f"── {what}")
+                say(f"── {what}, in der Sandbox")
                 for line in [*program.said, f"Ende des Programms: {program.end}", *program.errors[-3:],
                              f"Im Testfenster angekommen: {window.letters() - before} Buchstaben"]:
                     say("   " + line)

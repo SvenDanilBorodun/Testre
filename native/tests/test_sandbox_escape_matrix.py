@@ -450,7 +450,7 @@ def test_a_student_process_has_no_hand_in_the_user_interface(matrix, row, record
 def test_what_a_student_process_can_tell_of_our_window(matrix, record_property):
     """A residual, by the owner's word of 2026-12-23 (docs/decisions/D-20261223-student-programs-same-desktop.md): programs
     run on the user's own desktop, so one can find our window and may read its title. What it can do to a window is the rows
-    above; whether it can lay one of its own over ours is ``bench_student_windows.py``'s, at the screen."""
+    above; whether it can lay one of its own over ours is ``tools/sandbox_at_the_screen.py``'s, at the screen."""
     for row in ("find_window", "window_title"):
         record_property(row, f"outside {matrix.outside[row]!r}, inside {matrix.of('user_interface')[row]!r}")
     assert matrix.outside["find_window"] == ("found" if matrix.window.handle else matrix.outside["find_window"])

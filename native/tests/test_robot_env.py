@@ -77,9 +77,10 @@ def place(tmp_path, monkeypatch):
     return robot_env.Place(tmp_path / "root", tmp_path / "root" / "settings.json", kit)
 
 
-def test_a_start_has_everything_the_tier_refuses_to_start_without(place, tmp_path):
+def test_a_start_has_everything_the_tier_refuses_to_start_without(place, tmp_path, monkeypatch):
     from edubotics_robot import bootstrap
 
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     given = place.prepare().environment
     assert bootstrap.missing_environment(given) == []
     root = tmp_path / "root"
@@ -90,7 +91,8 @@ def test_a_start_has_everything_the_tier_refuses_to_start_without(place, tmp_pat
         "EDUBOTICS_DATA_ROOT": str(root / "datasets"), "HF_HOME": str(root / "hf"), "HF_HUB_DISABLE_TELEMETRY": "1",
         "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1", "EDUBOTICS_SCENE_CAMERA_PROFILE": "legacy", "EDUBOTICS_WRIST_CAMERA": "0"}
     assert all((root / name).is_dir() for name in ("datasets", "hf")) and (tmp_path / "kit" / "calib" / MAX.sid).is_dir()
-    assert given["PATH"] == os.environ["PATH"], "the rest of the environment, the school's proxy included, goes along"
+    assert given["NO_PROXY"] == "127.0.0.1" and os.environ.items() - given.items() == set(), (
+        "the rest of the environment, the school's proxy included, goes along")
 
 
 def test_the_calibration_folder_is_the_first_start_s_and_not_the_app_s(place, tmp_path):
@@ -130,6 +132,23 @@ def test_the_cameras_of_the_kit_reach_the_start(place):
     assert (prepared.camera_roles, prepared.camera_profile) == (roles, "tower_v1")
     assert prepared.environment["EDUBOTICS_SCENE_CAMERA_PROFILE"] == "tower_v1"
     assert prepared.environment["EDUBOTICS_WRIST_CAMERA"] == "1"
+
+
+def test_the_environment_of_the_capture_process_costs_no_file(place, monkeypatch):
+    """The supervisor's one thread makes it: a file somebody holds would stop it from stopping anything."""
+    place.kit.change(wrist_camera=True)
+    place.kit.read()
+    monkeypatch.setattr(settings, "read", lambda path: pytest.fail("a file was read"))
+    assert place.environment()["EDUBOTICS_WRIST_CAMERA"] == "1"
+
+
+def test_a_start_whose_files_cannot_be_read_is_refused(place, monkeypatch):
+    def held(path):
+        raise settings.Unreadable(path)
+    monkeypatch.setattr(settings, "read", held)
+    with pytest.raises(supervisor.Refused) as refusal:
+        place.prepare()
+    assert str(refusal.value) == texts_de.FILE_FAILED_DE
 
 
 def test_no_token_of_this_pc_reaches_a_child(place, monkeypatch):

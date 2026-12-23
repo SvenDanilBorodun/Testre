@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
+import sys
 
 from edubotics_proc import kit_calib
 from edubotics_proc.kit_calib import Ace, Facts
@@ -25,6 +26,20 @@ ALIASES = {"BA": kit_calib.ADMINISTRATORS, "SY": kit_calib.LOCAL_SYSTEM, "BU": "
 FLAGS = {"OI": 0x01, "CI": 0x02, "NP": 0x04, "IO": 0x08, "ID": 0x10}
 A = "S-1-5-21-1111111111-222222222-333333333-1001"
 B = "S-1-5-21-1111111111-222222222-333333333-1002"
+
+
+def link(path, target) -> None:
+    """What a standard user can put in a folder's place: a junction, on Windows; elsewhere a symbolic link."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(path))
+    else:
+        os.symlink(target, path, target_is_directory=True)
+
+
+def is_link(path) -> bool:
+    return os.path.islink(path) or os.path.isjunction(path)
 
 
 def parse(sddl: str) -> tuple:
@@ -64,7 +79,7 @@ class Security:
     def facts(self, path) -> Facts:
         if not os.path.lexists(path):
             raise FileNotFoundError(path)
-        return self.facts_of.get(self._key(path), Facts(True, os.path.islink(path), self.account, []))
+        return self.facts_of.get(self._key(path), Facts(True, is_link(path), self.account, []))
 
     def make_folder(self, path, sddl: str) -> bool:
         try:

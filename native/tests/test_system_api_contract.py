@@ -480,8 +480,8 @@ def test_a_factory_reset_takes_what_is_this_account_s_and_nothing_else(tmp_path,
                      "run/host.lock", "logs/robot.log"):
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text("x")
-        if os.name == "posix":
-            (root / "datasets" / "link").symlink_to(outside, target_is_directory=True)
+        fake_ntfs.link(root / "datasets" / "link", outside)
+        fake_ntfs.link(root / "run" / "link", outside)
         settings.store(root / "settings.json", {"port": 29500, "arm_trim": False})
         calibration = station.kit.own_folder()
         (calibration / "calibration").mkdir()
@@ -497,6 +497,18 @@ def test_a_factory_reset_takes_what_is_this_account_s_and_nothing_else(tmp_path,
         assert not {"datasets", "hf", "settings.json"} & set(os.listdir(root)) and (root / "logs" / "robot.log").exists()
         assert not calibration.exists() and station.kit.read().wrist_camera is False and (outside / "keep").exists()
         assert station.ask("POST", "/environment/start", {})[0] == 200
+
+
+@pytest.mark.parametrize("name", ["datasets", "run"])
+def test_a_reset_takes_a_link_away_and_nothing_behind_it(tmp_path, name):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("x")
+    with Station(tmp_path) as station:
+        fake_ntfs.link(station.root / name, outside)
+        assert station.ask("POST", "/factory-reset", {"confirm": True, "confirm_again": True,
+                                                      "confirm_text": "ZURÜCKSETZEN"})[0] == 200
+        assert (outside / "keep").exists() and not os.path.lexists(station.root / name)
 
 
 def test_nothing_starts_during_a_reset(tmp_path, monkeypatch):
@@ -586,16 +598,25 @@ def test_a_body_that_is_no_object_is_none(tmp_path, body):
         assert station.ask("POST", "/environment/start", body)[0] == 400
 
 
-def test_a_settings_file_nobody_can_read_is_said_and_costs_one_answer(tmp_path, monkeypatch):
+def test_a_kit_file_nobody_can_read_costs_what_needs_it_and_not_the_page(tmp_path, monkeypatch):
+    """A scanner has it, or an account made it anew and shut the others out: the page goes on with what was read last, and
+    a start, which would send the wrong cameras, says so."""
     with Station(tmp_path) as station:
-        def held(path):
-            raise settings.Unreadable(path)
+        station.kit.change(wrist_camera=True)
+        assert station.ask("GET", "/status")[1]["wrist_camera"] is True
         read = settings.read
+
+        def held(path):
+            if path.name == "kit.json":
+                raise settings.Unreadable(path)
+            return read(path)
         monkeypatch.setattr(settings, "read", held)
         status, answer = station.ask("GET", "/status")
-        assert status == 500 and answer["message"] == texts_de.FILE_FAILED_DE
+        assert status == 200 and answer["wrist_camera"] is True and answer["hardware_ready"] is True
+        assert station.ask("POST", "/wrist-camera", {"enabled": False}) == (500, {"ok": False, "message": texts_de.FILE_FAILED_DE})
+        assert station.ask("POST", "/environment/start", {})[0] == 409 and not station.stage.journal("robot")
         monkeypatch.setattr(settings, "read", read)
-        assert station.ask("GET", "/status")[0] == 200
+        assert station.ask("POST", "/environment/start", {})[0] == 200
 
 
 @pytest.mark.parametrize("damage", [None, b"{}", b"[]", b"\xff", b'{"enc": 1, "kid": 2, "pub": 3}', "other kid"])

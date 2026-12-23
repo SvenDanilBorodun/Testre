@@ -24,7 +24,7 @@ import shutil
 import struct
 
 from edubotics_runtime.logger import Logger
-from edubotics_station import kit_state, settings
+from edubotics_station import kit_state, settings, texts_de
 from edubotics_station.school_proxy import SCHOOL_PROXY
 from edubotics_station.supervisor import Prepared, Refused
 
@@ -96,12 +96,18 @@ class Place:
             (self.root / name).mkdir(parents=True, exist_ok=True)
         self.tier_gone()
         shutil.rmtree(self.root / "run" / "hf-datasets", ignore_errors=True)
+        try:
+            kit, trim = self.kit.read(), settings.read(self.settings_file).get("arm_trim")
+        except settings.Unreadable:
+            raise Refused(texts_de.FILE_FAILED_DE) from None
+        environment = self.environment()
+        if isinstance(trim, bool):
+            environment["EDUBOTICS_ARM_TRIM"] = "1" if trim else "0"
         ignored = sorted(name for name in os.environ if name.startswith("EDUBOTICS_") and name not in FORWARDED | COMPUTED)
         if ignored:
             _LOGGER.warning("these variables of the PC reach nobody: " + "; ".join(
                 f"{name} ({RETIRED.get(name, 'nothing reads it')})" for name in ignored))
-        kit = self.kit.read()
-        return Prepared(self.environment(), kit.camera_roles, kit.scene_camera_profile)
+        return Prepared(environment, kit.camera_roles, kit.scene_camera_profile)
 
     def tier_gone(self) -> None:
         """The public key of a tier that is gone: a page would encrypt the student's token for nobody."""
@@ -109,19 +115,15 @@ class Place:
             (self.root / "run" / "robot-key" / KEY_FILE).unlink()
 
     def environment(self) -> dict:
-        """A child's whole environment, now."""
+        """A child's whole environment, now. No file is read for it: the supervisor's thread asks, for the capture process."""
         given = {name: value for name, value in SCHOOL_PROXY.environment().items()
                  if name not in TOKENS and (not name.startswith("EDUBOTICS_") or name in FORWARDED)}
-        kit = self.kit.read()
-        trim = settings.read(self.settings_file).get("arm_trim")
-        if isinstance(trim, bool):
-            given["EDUBOTICS_ARM_TRIM"] = "1" if trim else "0"
         return given | {
             "EDUBOTICS_ROBOT_TYPE": ROBOT_TYPE,
             "EDUBOTICS_CALIB_DIR": str(self._calibration or self.kit.named_folder()),
             "EDUBOTICS_DATA_ROOT": str(self.root / "datasets"),
-            "EDUBOTICS_SCENE_CAMERA_PROFILE": kit.scene_camera_profile,
-            "EDUBOTICS_WRIST_CAMERA": "1" if kit.wrist_camera else "0",
+            "EDUBOTICS_SCENE_CAMERA_PROFILE": self.kit.seen.scene_camera_profile,
+            "EDUBOTICS_WRIST_CAMERA": "1" if self.kit.seen.wrist_camera else "0",
             "HF_HOME": str(self.root / "hf"),
             "HF_HUB_DISABLE_TELEMETRY": "1",
             "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",

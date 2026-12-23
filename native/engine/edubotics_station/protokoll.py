@@ -41,6 +41,7 @@ LINE_MAX = 64 * 1024                         # a control event's bound; the long
 FILE_BYTES = 2_000_000                       # about a school day of the robot tier's lines
 FILES = 4
 HELD_RETRY_S = 60.0                          # a file another program holds is not renamed: how often it is tried again
+CR = chr(13)                                 # read here and written nowhere (test_robot_tier_boot.py::SOCKET_CRLF)
 _TOKEN_RUN = re.compile(r"[0-9A-Za-z_.:-]*\Z")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 scrub = edubotics_sources.load(edubotics_sources.TOKEN_STORE)._scrub
@@ -61,7 +62,7 @@ class _Lines:
         if text and self._after_cr:
             text = text.removeprefix("\n")
             self._after_cr = False
-        self._after_cr = self._after_cr or text.endswith("\r")
+        self._after_cr = self._after_cr or text.endswith(CR)
         *ended, rest = re.split(r"\r\n|\r|\n", text)
         for part in ended:
             self._keep(part)

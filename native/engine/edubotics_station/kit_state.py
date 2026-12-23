@@ -28,6 +28,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import string
 import sys
 import time
 from typing import NamedTuple, Optional
@@ -58,7 +59,7 @@ class Untrusted(Exception):
 
 def scene_camera_profile_of(value) -> str:
     """The profile as every reader of ``EDUBOTICS_SCENE_CAMERA_PROFILE`` reads it (``test_scene_profile_value_table.py``)."""
-    return TOWER if isinstance(value, str) and value.strip(" \t\r\n\"'").lower() == TOWER else LEGACY
+    return TOWER if isinstance(value, str) and value.strip(string.whitespace + "\"'").lower() == TOWER else LEGACY
 
 
 class KitState:
@@ -70,6 +71,7 @@ class KitState:
         self.untrusted_folders = 0
         self._held = None
         self._spare_id = secrets.token_urlsafe(16)            # until one is stored
+        self.seen = Kit([], LEGACY, False, self._spare_id)    # what was read last
 
     # ── the robot ──────────────────────────────────────────────────────────
 
@@ -122,6 +124,12 @@ class KitState:
 
     # ── what is set on the page ────────────────────────────────────────────
 
+    def last_read(self) -> Kit:
+        """``read``, and what it answered before while the file cannot be read: for the page, which only shows it."""
+        with contextlib.suppress(settings.Unreadable):
+            self.read()
+        return self.seen
+
     def read(self) -> Kit:
         if not self._usable():
             return Kit([], LEGACY, False, self._spare_id)
@@ -129,7 +137,8 @@ class KitState:
         if not _is_id(content.get("station_id")):
             with contextlib.suppress(OSError, settings.Unreadable, Untrusted):
                 content = self.change()
-        return _kit(content, self._spare_id)
+        self.seen = _kit(content, self._spare_id)
+        return self.seen
 
     def change(self, **values) -> dict:
         """Set ``values`` and keep everything else, whoever writes at the same time."""

@@ -276,7 +276,7 @@ def test_the_installer_never_repairs_a_folder_a_user_made_first(tmp_path, disk, 
     squatted = {"kit": root, "calib": root / "calib"}.get(which, root.parent)
     if which == "a link":
         (tmp_path / "elsewhere").mkdir()
-        squatted.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+        fake_ntfs.link(squatted, tmp_path / "elsewhere")
     elif which == "a file":
         squatted.write_text("B's")
         disk.facts_of[str(squatted)] = Facts(False, False, B, [])
@@ -285,7 +285,7 @@ def test_the_installer_never_repairs_a_folder_a_user_made_first(tmp_path, disk, 
         (squatted / "forged").write_text("B's")
     disk.account = kit_calib.ADMINISTRATORS
     kit_calib.apply_installer_acl(root)
-    assert disk.facts(squatted).owner == kit_calib.ADMINISTRATORS and not squatted.is_symlink()
+    assert disk.facts(squatted).owner == kit_calib.ADMINISTRATORS and not fake_ntfs.is_link(squatted)
     assert not (squatted / "forged").exists() and not (tmp_path / "elsewhere" / "kit").exists()
     aside = [name for name in os.listdir(squatted.parent) if name.startswith(squatted.name + ".untrusted-")]
     assert len(aside) == 1

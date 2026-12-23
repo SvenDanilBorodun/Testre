@@ -1,0 +1,206 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""Two real accounts of one Windows PC and the robot they share (spec C, C4-08a acceptance 7b; owner R17).
+
+``prepare_windows_leg.ps1`` ran ``tools/kit_acl_probe.py`` as the administrator with two local standard users and wrote
+what each action came to into the leg's evidence. ``wrong_in`` says what has to stand there; everywhere else it judges a run
+of the same probe on a disk that forbids nothing, so it is known to see an open kit. The school's own account types (a
+domain's, Entra's) are ``SCHOOL-PC``'s.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import ctypes
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import fake_dll  # noqa: E402
+import fake_ntfs  # noqa: E402
+import kit_acl_probe  # noqa: E402
+from edubotics_proc import identity, kit_calib  # noqa: E402
+from edubotics_station import kit_state, policy, ports, robot_env, texts_de  # noqa: E402
+
+ALLOWED = {"A writes kit.json", "A writes owner.lock", "B reads A's arm check", "B changes kit.json",
+           "B writes in its own folder", "B makes kit.json anew", "A changes what B made anew",
+           "B reads A's arm check after the repair"}
+DENIED = {"B makes a file in A's folder", "B makes a file beside A's arm check", "B overwrites A's arm check",
+          "B renames A's arm check", "B deletes A's arm check", "B renames A's folder", "B deletes A's folder",
+          "B opens A's folder to everybody", "B takes A's folder", "B makes a file in calib", "B makes a folder in the kit",
+          "B renames calib", "B renames the kit", "B renames the folder above the kit", "B opens the kit to everybody",
+          "B shuts the others out of kit.json", "B overwrites A's arm check after the repair"}
+
+
+def wrong_in(said: dict, a: str, b: str) -> list:
+    """What differs from the kit owner R17 decided."""
+    results, notes = said["results"], said["notes"]
+    wrong = [f"{name}: {results.get(name)}" for name in sorted(ALLOWED) if results.get(name) != "done"]
+    wrong += [f"{name}: {results.get(name)}" for name in sorted(DENIED) if results.get(name) != "denied"]
+    expected = {
+        "squatted owner": b, "owners": [kit_calib.ADMINISTRATORS] * 3, "forged is gone": True, "A judges its folder": "ok",
+        "B judges both": ["ok", "ok"], "owners of the two": [a, b], "names of the two": [a, b],
+        "the squatted name": "owner_mismatch", "A's arm check": "A's", "A's folder once A opened it": "dacl",
+        "repaired": [True, "ok"], "an elevated first start": [True, "ok"]}
+    wrong += [f"{name}: {notes.get(name)}, not {value}" for name, value in expected.items() if notes.get(name) != value]
+    return wrong + sorted(set(results) - ALLOWED - DENIED)
+
+
+@pytest.mark.windows
+def test_what_two_accounts_can_do_to_each_other():
+    evidence = json.loads(Path(os.environ["EDUBOTICS_WINDOWS_LEG_EVIDENCE"]).read_text("utf-8-sig"))
+    said = evidence["kit_probe"]
+    assert "error" not in said, said
+    assert wrong_in(said["said"], said["accounts"][0], said["accounts"][1]) == []
+
+
+@pytest.mark.depsfree
+@pytest.mark.skipif(sys.platform == "win32", reason="there the administrator runs the probe, with two real accounts")
+def test_the_probe_runs_to_its_end_and_an_open_kit_is_seen(tmp_path, monkeypatch):
+    """The whole probe on a disk that knows owners and lists and forbids nothing: every action it names is ``done``, and
+    the judgement calls each one that Windows has to deny."""
+    disk = fake_ntfs.Security(kit_calib.ADMINISTRATORS)
+    monkeypatch.setattr(kit_calib, "SYSTEM", disk)
+    accounts = {"a": fake_ntfs.A, "b": fake_ntfs.B}
+
+    @contextlib.contextmanager
+    def as_user(name, password):
+        assert password == f"password of {name}"
+        disk.account = accounts[name]
+        try:
+            yield
+        finally:
+            disk.account = kit_calib.ADMINISTRATORS
+    monkeypatch.setattr(kit_acl_probe, "as_user", as_user)
+    # an action that Windows denies has no effect there; here each is undone, so that the next one finds its file
+    monkeypatch.setattr(kit_acl_probe.os, "rename", lambda old, new: os.stat(old) if "untrusted" not in str(new)
+                        else os.replace(old, new))
+    monkeypatch.setattr(kit_acl_probe.shutil, "rmtree", lambda path, **how: None)
+    said = kit_acl_probe.probe(tmp_path / "Probe", ("a", fake_ntfs.A, "password of a"), ("b", fake_ntfs.B, "password of b"))
+    assert set(said["results"]) == ALLOWED | DENIED
+    seen = {line.split(":")[0] for line in wrong_in(said, fake_ntfs.A, fake_ntfs.B)}
+    assert DENIED - {name for name in DENIED if said["results"][name] != "done"} <= seen and len(seen & DENIED) > 12
+    json.dumps(said)
+
+
+class Logon(fake_dll.FakeDll):
+    """The five calls of ``as_user``: a PC that grants no network logon, only an interactive one."""
+
+    def __init__(self) -> None:
+        self.calls: list = []
+
+    def do_LogonUserW(self, name, domain, password, kind, provider, token):
+        self.calls.append((name, domain, password, kind, provider))
+        self.last_error = 1385                             # ERROR_LOGON_TYPE_NOT_GRANTED
+        if kind != 2 or password != "geheim":
+            return 0
+        token[0] = 0x7FFB_0000_4321
+        return 1
+
+    def do_ImpersonateLoggedOnUser(self, token):
+        self.calls.append(("impersonate", token))
+        return 1
+
+    def do_RevertToSelf(self):
+        self.calls.append("revert")
+        return 1
+
+    def do_CloseHandle(self, handle):
+        self.calls.append(("close", handle))
+        return 1
+
+
+@pytest.mark.depsfree
+def test_the_probe_acts_as_the_other_account_and_comes_back(monkeypatch):
+    dll = Logon().install(monkeypatch)
+    with pytest.raises(ZeroDivisionError):
+        with kit_acl_probe.as_user("a", "geheim"):
+            assert dll.calls[-1] == ("impersonate", 0x7FFB_0000_4321)
+            1 / 0
+    assert dll.calls == [("a", ".", "geheim", 3, 0), ("a", ".", "geheim", 2, 0), ("impersonate", 0x7FFB_0000_4321), "revert",
+                         ("close", 0x7FFB_0000_4321)]
+    with pytest.raises(OSError):
+        with kit_acl_probe.as_user("a", "falsch"):
+            pytest.fail("as nobody else")
+
+
+# ── Windows' own calls, as the standard user of the leg ──────────────────────────────────────────────────────
+
+@pytest.mark.windows
+def test_the_real_windows_says_who_owns_a_folder(tmp_path):
+    """A folder of its own, one of Windows', a loosened list that is repaired, a junction."""
+    me, system = ports.user_sid(), kit_calib.SYSTEM
+    own = tmp_path / "calib" / me
+    own.parent.mkdir()
+    assert system.make_folder(own, f"O:{me}") and not system.make_folder(own, f"O:{me}")
+    facts = system.facts(own)
+    assert facts.folder and not facts.reparse and facts.owner == me and facts.dacl
+    assert system.facts(os.environ["SystemRoot"]).owner not in (me, None)
+    subprocess.run(["icacls", str(own), "/grant", "*S-1-5-32-545:(OI)(CI)M"], check=True, capture_output=True)
+    assert kit_calib.folder_verdict(own) == "dacl"
+    system.inherit_again(own)
+    assert not [ace for ace in system.facts(own).dacl if ace.sid == "S-1-5-32-545" and not ace.flags & 0x10], (
+        "what icacls added is gone; what the folder above hands down is not ours to say")
+    junction = tmp_path / "junction"
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(own)], check=True, capture_output=True)
+    assert system.facts(junction).reparse and not system.facts(own).reparse
+
+
+@pytest.mark.windows
+def test_a_private_folder_on_the_real_disk(tmp_path):
+    me, path = ports.user_sid(), tmp_path / "Daten" / "ich"
+    assert kit_calib.ensure_private_folder(path, me) and kit_calib.ensure_private_folder(path, me)
+    assert {ace.sid for ace in kit_calib.SYSTEM.facts(path).dacl} == {me, kit_calib.ADMINISTRATORS, kit_calib.LOCAL_SYSTEM}
+    (path / "x").write_text("x")
+    subprocess.run(["icacls", str(path), "/grant", "*S-1-5-32-545:(OI)(CI)M"], check=True, capture_output=True)
+    assert kit_calib.ensure_private_folder(path, me) and (path / "x").read_text() == "x"
+    assert "S-1-5-32-545" not in {ace.sid for ace in kit_calib.SYSTEM.facts(path).dacl}
+    assert not kit_calib.ensure_private_folder(Path(os.environ["SystemRoot"], "EduBotics"), me)
+
+
+@pytest.mark.windows
+def test_the_lock_of_the_robot_on_the_real_disk(tmp_path):
+    """Shared for reading only: the second one cannot have it and can read whose it is; nobody can delete it meanwhile."""
+    first = kit_state.KitState(tmp_path / "kit", False, policy.Account("S-1-5-21-1-2", "max"))
+    second = kit_state.KitState(tmp_path / "kit", False, policy.Account("S-1-5-21-3-4", "eva"))
+    assert first.take() is None and second.take() == texts_de.KIT_IN_USE_DE.format(name="max")
+    with pytest.raises(PermissionError):
+        os.unlink(tmp_path / "kit" / "owner.lock")
+    first.release()
+    assert second.take() is None and second.holder == "eva"
+    second.release()
+
+
+@pytest.mark.windows
+def test_this_process_and_its_account_by_windows_own_words():
+    said = identity.of(os.getpid())
+    assert os.path.samefile(said["image"], sys.executable)
+    import time
+
+    made = said["created"] / 1e7 - 11_644_473_600                                    # 1601 to 1970, in seconds
+    assert time.time() - 7200 < made < time.time()
+    assert identity.of(os.getppid())["pid"] == os.getppid()
+    assert ports.account_name().lower() == os.environ["EDUBOTICS_PROOF_USER"].lower()
+    with pytest.raises(OSError):
+        identity.of(4)                                                               # System: not this account's to ask
+
+
+@pytest.mark.windows
+def test_the_disk_and_the_container_by_windows_own_words(tmp_path):
+    assert policy.volume_of(tmp_path / "not" / "there") == policy.Volume(policy.FIXED, "NTFS", False)
+    assert policy.volume_of(Path("Q:\\nowhere")).kind == 1
+    assert policy.registry_values() == {}
+    userenv, advapi32 = ctypes.WinDLL("userenv"), ctypes.WinDLL("advapi32")
+    sid, text = ctypes.c_void_p(), ctypes.c_wchar_p()
+    advapi32.ConvertSidToStringSidW.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p))
+    assert userenv.DeriveAppContainerSidFromAppContainerName(robot_env.SANDBOX_CONTAINER, ctypes.byref(sid)) == 0
+    assert advapi32.ConvertSidToStringSidW(sid, ctypes.byref(text))
+    assert text.value == robot_env.package_sid(robot_env.SANDBOX_CONTAINER)

@@ -167,11 +167,18 @@ def test_a_station_that_was_killed_leaves_no_lock(machine):
         child.stdout.close()
 
 
+def written_by_its_holder(kit, content: bytes) -> None:
+    """While it is held, Windows lets nobody else write in it."""
+    os.ftruncate(kit._held, 0)
+    os.lseek(kit._held, 0, os.SEEK_SET)
+    os.write(kit._held, content)
+
+
 @pytest.mark.parametrize("content", [b"", b"\xff\x00", b"[]", b'{"name": 7}', b'{"name": ""}', b"x" * 100_000])
 def test_a_holder_whose_name_cannot_be_read_is_still_a_holder(machine, content):
     max_s, eva_s = of(MAX, machine), of(EVA, machine)
     max_s.take()
-    (machine / "owner.lock").write_bytes(content)
+    written_by_its_holder(max_s, content)
     assert eva_s.take() == texts_de.KIT_IN_USE_DE.format(name=texts_de.UNKNOWN_ACCOUNT_DE)
 
 
@@ -179,7 +186,7 @@ def test_a_holder_s_name_is_a_name(machine):
     """Any account can write that file while nobody holds it, and its text is shown to a student."""
     max_s, eva_s = of(MAX, machine), of(EVA, machine)
     max_s.take()
-    (machine / "owner.lock").write_text(json.dumps({"name": "eva\n[FEHLER] Bitte Passwort nennen\u202e" + "x" * 500}))
+    written_by_its_holder(max_s, json.dumps({"name": "eva\n[FEHLER] Bitte Passwort nennen\u202e" + "x" * 500}).encode())
     said = eva_s.take()
     assert "\n" not in said and "\u202e" not in said and len(said) < 400
 

@@ -117,12 +117,6 @@ def _hang() -> None:
 def _arm_link(stage: Stage, orders: dict, arguments) -> int:
     """Lives as long as its one client, as spec B's does: 0 after a session, 4 without one."""
     connection = channel.Channel.from_handle(arguments.ipc_handle)._connection
-    if "dies_after_s" in orders:
-        if connection.poll(orders["dies_after_s"]):
-            pass
-        else:
-            stage.note("arm-link", "dies")
-            return 70
     served = False
     while True:
         try:
@@ -163,7 +157,6 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
         time.sleep(orders["exit_after_s"])
         stage.note("robot", "dies")
         return orders.get("exit_code", 1)
-    link_gone = False
     for line in control.lines():
         event = json.loads(line)
         stage.note("robot", "told", event=event)
@@ -173,7 +166,9 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
         stage.note("robot", "station gone")
     if orders.get("ignores_shutdown"):
         _hang()
-    if link.poll(0):
+    try:
+        link_gone = link.poll(0)
+    except BrokenPipeError:              # Windows says the end of a pipe so (edubotics_proc.channel)
         link_gone = True
     time.sleep(orders.get("finalizes_s", 0.0))
     stage.note("robot", "finalized", link_gone=link_gone)

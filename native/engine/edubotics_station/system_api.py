@@ -120,7 +120,7 @@ class SystemApi:
         return _json(200, {"ok": True, "agent_ready": True})
 
     async def _status(self, request, zone: str) -> web.Response:
-        kit = await asyncio.to_thread(self._kit.read)
+        kit = await asyncio.to_thread(self._kit.last_read)
         verdict, up = self._supervisor.verdict or supervisor.Verdict("not_asked"), self._supervisor.phase == supervisor.UP
         ready, why_not = self._hardware()
 
@@ -428,7 +428,8 @@ class SystemApi:
                            "message": texts_de.RESET_DONE_DE + (" " + texts_de.RESET_REMAINS_DE if remains else "")})
 
     def _wipe(self) -> tuple:
-        """``(what is still there, whether another account's arm check is)``."""
+        """``(what is still there, whether another account's arm check is)``. A link in a folder's place is taken away, and
+        what it points at is not this app's to delete."""
         root, left = Path(self._policy.user_root), []
 
         def note(function, path, error) -> None:
@@ -436,11 +437,13 @@ class SystemApi:
                 left.append(f"{Path(path).name} ({type(error).__name__})")
         run = root / "run"
         parts = [root / "datasets", root / "hf"]
-        if run.is_dir() and not run.is_symlink():
+        if _is_link(run):
+            parts.append(run)
+        elif run.is_dir():
             parts += [path for path in run.iterdir() if path.name not in KEPT_IN_RUN]
         for path in parts:
-            if path.is_dir() and not path.is_symlink():
-                shutil.rmtree(_long(path), onexc=note)       # a junction inside is removed, never followed (CPython 3.12)
+            if path.is_dir() and not _is_link(path):
+                shutil.rmtree(_long(path), onexc=note)       # it removes a link inside as well, and never follows one
             else:
                 try:
                     path.unlink()
@@ -450,6 +453,10 @@ class SystemApi:
             with contextlib.suppress(FileNotFoundError):
                 (root / "settings.json").unlink()
         return left, self._kit.reset()
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
 
 
 def _long(path: Path) -> str:

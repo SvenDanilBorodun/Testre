@@ -14,8 +14,10 @@
 #ifndef BP_FAKE_BUS_H
 #define BP_FAKE_BUS_H
 
+#ifndef MAX_IDS /* cost_main.c has less memory */
 #define MAX_IDS 254
 #define QUEUE_CAP 8192
+#endif
 
 typedef struct {
     int present;

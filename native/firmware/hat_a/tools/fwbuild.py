@@ -402,19 +402,58 @@ def qemu_families(native: str, tracker: int) -> list:
     return out
 
 
-def qemu_vectors(tracker: int):
-    """One run of the vector runners on the ESP32 under QEMU: (problems, the board's parsed run)."""
-    root = f"/work_qemu_{tracker}"
+def run_on_the_cpu(name, main_file, tracker, files_c, *qemu_args):
+    """The qemu_vectors project built with one of its mains and run to its end: what it printed."""
+    root = f"/work_qemu_{name}"
     if os.path.exists(root):
         shutil.rmtree(root)
     proj = os.path.join(root, "proj")
     shutil.copytree(os.path.join(SRC, "firmware", "hat_a", "qemu_vectors"), proj)
     main = os.path.join(proj, "main")
+    shutil.copytree(os.path.join(SRC, "firmware", "core"), os.path.join(main, "core"),
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    for source in ("guard_vectors.c", "kernel_vectors.c", "fake_bus.h"):
+        shutil.copyfile(os.path.join(SRC, "firmware", "host", source), os.path.join(main, source))
+    with open(os.path.join(main, "qv_files.c"), "w", encoding="ascii") as fh:
+        fh.write(files_c)
+    build = os.path.join(root, "build")
+    run(["idf.py", "-C", proj, "-B", build, f"-DBP_TRACKER={tracker}", f"-DQV_MAIN={main_file}", "build"],
+        f"qemu_build_{name}.log")
+    run(["esptool", "--chip", "esp32", "merge-bin", "-o", os.path.join(root, "flash.bin"), "--fill-flash-size", "4MB",
+         "@flash_args"], f"qemu_merge_{name}.log", cwd=build)
+    qlog = os.path.join(OUT, "logs", f"qemu_{name}.log")
+    with open(qlog, "w", encoding="utf-8") as fh:
+        subprocess.run(["timeout", "900", qemu_path(), "-nographic", "-no-reboot", "-machine", "esp32", *qemu_args,
+                        "-drive", f"file={os.path.join(root, 'flash.bin')},if=mtd,format=raw"],
+                       stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    with open(qlog, encoding="utf-8", errors="replace") as fh:
+        return fh.read().replace("\r", "")
+
+
+# What a cycle may cost at most, in instructions of the core: about twice the dearest load of each kind on
+# 2026-12-23 (cost_main.c: setpoint with the tracker 17 418, five splices 152 000). At the ESP32's 160 MHz and
+# a pessimistic three clocks an instruction, 35 000 are 0.7 ms and 300 000 are 5.6 ms of the 10 ms cycle.
+CYCLE_COST_MAX = 35_000
+COMMAND_COST_MAX = 300_000
+COMMAND_LOADS = ("energise", "traj_eight_appends", "traj_five_splices", "moving_ring_download")
+
+
+def cycle_cost(tracker: int):
+    """({load: instructions of its dearest cycle}, problems) of the core on the ESP32's CPU."""
+    text = run_on_the_cpu(f"cost_{tracker}", "cost_main.c", tracker, "typedef int qv_none;\n", "-icount", "shift=4")
+    cost = {name: int(value) for name, value in re.findall(r"^cost (\w+) (\d+) \d+\s*$", text, re.M)}
+    problems = [] if "COST end" in text and cost else ["the cost run did not reach its end"]
+    for name, value in cost.items():
+        limit = COMMAND_COST_MAX if name in COMMAND_LOADS else CYCLE_COST_MAX
+        if value > limit:
+            problems.append(f"{name}: {value} instructions, more than {limit}")
+    return cost, problems
+
+
+def qemu_vectors(tracker: int):
+    """One run of the vector runners on the ESP32 under QEMU: (problems, the board's parsed run)."""
     core = os.path.join(SRC, "firmware", "core")
     host_dir = os.path.join(SRC, "firmware", "host")
-    shutil.copytree(core, os.path.join(main, "core"), ignore=shutil.ignore_patterns("__pycache__"))
-    for name in ("guard_vectors.c", "kernel_vectors.c"):
-        shutil.copyfile(os.path.join(host_dir, name), os.path.join(main, name))
     families = qemu_families(SRC, tracker)
     files, idents, table = {}, {}, []
     chunks = ["/* the families and their vector files, embedded by tools/fwbuild.py */\n#include <stddef.h>\n"]
@@ -431,19 +470,8 @@ def qemu_vectors(tracker: int):
     chunks.append("typedef struct { int kernel; const char *family; const char *text; } qv_family_t;\n")
     chunks.append("const qv_family_t qv_families[] = {\n" + "".join(table) + "};\n")
     chunks.append("const size_t qv_families_count = sizeof qv_families / sizeof qv_families[0];\n")
-    with open(os.path.join(main, "qv_files.c"), "w", encoding="ascii") as fh:
-        fh.write("".join(chunks))
-    build = os.path.join(root, "build")
-    run(["idf.py", "-C", proj, "-B", build, f"-DBP_TRACKER={tracker}", "build"], f"qemu_build_{tracker}.log")
-    run(["esptool", "--chip", "esp32", "merge-bin", "-o", os.path.join(root, "flash.bin"), "--fill-flash-size", "4MB",
-         "@flash_args"], f"qemu_merge_{tracker}.log", cwd=build)
-    qlog = os.path.join(OUT, "logs", f"qemu_{tracker}.log")
-    with open(qlog, "w", encoding="utf-8") as fh:
-        subprocess.run(["timeout", "900", qemu_path(), "-nographic", "-no-reboot", "-machine", "esp32", "-drive",
-                        f"file={os.path.join(root, 'flash.bin')},if=mtd,format=raw"],
-                       stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-    with open(qlog, encoding="utf-8", errors="replace") as fh:
-        board = parse_vector_run(fh.read().replace("\r", ""))
+    board = parse_vector_run(run_on_the_cpu(f"vectors_{tracker}", "qemu_main.c", tracker, "".join(chunks)))
+    root = f"/work_qemu_vectors_{tracker}"
     # The host runners, the same sources with the image's gcc: every family's hash is held to theirs.
     host_text = []
     units = [os.path.join(core, name) for name in ("fbus.c", "guards.c", "busio.c", "executor.c", "generator.c",
@@ -572,6 +600,16 @@ def main(argv=None):
         manifest["qemu_board_scenarios"] = {name: "pass" if not found else found for name, found in problems.items()}
         manifest["qemu_board_told"] = {name: values for name, values in told.items() if values}
         failures += [f"qemu-board {name}: {found[0]}" for name, found in problems.items() if found]
+        log("what a cycle costs the CPU")
+        cost = {}
+        for tracker in (0, 1):
+            measured, found = cycle_cost(tracker)
+            cost.update({name + (" (BP_TRACKER)" if tracker else ""): value for name, value in measured.items()})
+            failures += [f"cycle cost, BP_TRACKER={tracker}: {problem}" for problem in found]
+            manifest["qemu_board"] = "fail" if found else manifest["qemu_board"]
+        manifest["cycle_instructions"] = cost
+        for name, value in cost.items():
+            print(f"cycle cost {name}: {value} instructions", flush=True)
 
     copy_outputs(art)
     shutil.copyfile(key_path, os.path.join(OUT, "verification_pub.pem"))

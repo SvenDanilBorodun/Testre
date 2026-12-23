@@ -2,9 +2,10 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-idf_component_register(SRCS "qemu_main.c" "qv_files.c" "core/fbus.c" "core/guards.c" "core/busio.c"
-                            "core/executor.c" "core/generator.c" "core/tracker.c" "core/watchdog.c"
-                            "core/generated/bp_msgs.c"
+# QV_MAIN: qemu_main.c (the vector families) or cost_main.c (what a cycle costs).
+file(GLOB_RECURSE core_sources "core/*.c")
+idf_component_register(SRCS ${QV_MAIN} "qv_files.c" ${core_sources}
                        INCLUDE_DIRS "." "core"
-                       PRIV_REQUIRES esp_system)
-target_compile_definitions(${COMPONENT_LIB} PRIVATE BP_TRACKER=${BP_TRACKER})
+                       PRIV_REQUIRES esp_system esp_hw_support)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE BP_TRACKER=${BP_TRACKER} BP_VARIANT=1
+                           BP_CPU_KHZ=${CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ}000)

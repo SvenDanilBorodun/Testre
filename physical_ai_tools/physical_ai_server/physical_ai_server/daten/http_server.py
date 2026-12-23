@@ -549,13 +549,16 @@ def main(argv=()):
         LT.use_process_secret(link_secret)
         if _token_store().in_memory():
             _token_store().take(sys.stdin.readline())           # before anything asks the Hub
-            threading.Thread(target=_follow_the_token, daemon=True, name='daten-token').start()
     _, hub_mod = load_modules()
     hub_mod.install_client_factory(C.HUB_CALL_TIMEOUT_S)          # G-6: every hub request bounded
     server = make_server(args.host, args.port, internal_secret=internal_secret)
     server.sidecar.library.start_hint_worker()
     server.sidecar.library.start_remember_worker()          # T2-1
     if args.native:
+        if _token_store().in_memory():
+            # After the imports: on Windows a read that waits on stdin's pipe can hold up a library that asks for
+            # stdin while it loads (CPython 26882). A token sent meanwhile waits in the pipe.
+            threading.Thread(target=_follow_the_token, daemon=True, name='daten-token').start()
         print(f'READY {server.server_address[1]}', flush=True)      # the robot tier reads this line first
     else:
         print(f'[daten-sidecar] listening on {args.host}:{args.port}', flush=True)

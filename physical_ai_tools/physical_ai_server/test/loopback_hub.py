@@ -295,6 +295,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 128                       # a download opens eight at once; 5 refuses some under load
 
     def handle_error(self, request, client_address):
         pass                                       # a client that went away: a killed worker, a closed pool

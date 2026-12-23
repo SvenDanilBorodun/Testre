@@ -9,7 +9,9 @@
 In the native app the library finds no token by itself (``HF_HUB_DISABLE_IMPLICIT_TOKEN``): a call that says nothing is
 anonymous, and a private dataset looks missing. So the package makes its clients in one place,
 ``hf_token_store.hub_api()``, and asks the Hub through a client alone. Read from the source, failing closed: whatever
-of ``huggingface_hub`` this fence does not know asks the Hub for something.
+of ``huggingface_hub`` this fence does not know asks the Hub for something. So does an HTTP client in a module that has
+no reason for one, a ``hf://`` path, and LeRobot's dataset opened without the folder it lies in. Unseen: the ``hf``
+command, and a client reached through another library's module.
 """
 
 from __future__ import annotations
@@ -38,6 +40,15 @@ HEADERS = 'huggingface_hub.utils.build_hf_headers'               # with token=
 SESSION = 'huggingface_hub.utils.get_session'                    # with those headers
 # Through which LeRobot, ``datasets`` and the Hub's own card reach the Hub with a token of their choice.
 FOREIGN = {'push_to_hub', 'load_dataset', 'pull_from_repo', 'get_safe_version'}
+DATASETS = {'LeRobotDataset', 'LeRobotDatasetMetadata'}          # without root= they fetch the dataset themselves
+HTTP = ('httpx', 'requests', 'urllib3', 'urllib.request', 'http.client', 'aiohttp')
+# Who speaks HTTP, and with whom.
+SPEAKERS = {'daten/hub_reads.py': 'the Hub, with the client factory and build_hf_headers(token=…)',
+            'inference/cloud_client.py': 'the inference cloud',
+            'edubotics_station/school_proxy.py': 'the school\'s proxy, about an address',
+            'edubotics_station/proxy.py': 'the robot tier', 'edubotics_station/front.py': 'the page (a server)',
+            'edubotics_station/static.py': 'the page (a server)', 'edubotics_robot/internal_http.py': 'a server',
+            'edubotics_robot/mjpeg.py': 'a server', 'edubotics_robot/rosbridge.py': 'a server'}
 
 
 def _sources():
@@ -75,6 +86,10 @@ def faults(source, name='module.py'):
                 and any(alias.name == '*' for alias in node.names)
             if star:
                 found.append(f'{node.lineno}: everything of {node.module}')
+            spoken = [alias.name for alias in node.names] if isinstance(node, ast.Import) else \
+                [node.module or ''] + [f'{node.module}.{alias.name}' for alias in node.names]
+            if name not in SPEAKERS and any(s == h or s.startswith(h + '.') for s in spoken for h in HTTP):
+                found.append(f'{node.lineno}: an HTTP client in a module that asks nobody')
             continue
         if isinstance(node, ast.keyword) and node.arg == 'token' and isinstance(node.value, ast.Constant) \
                 and node.value.value is True:
@@ -82,6 +97,11 @@ def faults(source, name='module.py'):
         if isinstance(node, ast.Call) and isinstance(node.func, (ast.Attribute, ast.Name)) \
                 and getattr(node.func, 'attr', getattr(node.func, 'id', '')) in FOREIGN:
             found.append(f'{node.lineno}: {ast.unparse(node.func)}() asks by itself')
+        if isinstance(node, ast.Call) and {o.rsplit('.', 1)[-1] for o in names.origins(node.func)} & DATASETS \
+                and 'root' not in [k.arg for k in node.keywords]:
+            found.append(f'{node.lineno}: a LeRobot dataset without its folder')
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith('hf://'):
+            found.append(f'{node.lineno}: a path on the Hub')
         if isinstance(node, ast.Attribute) and node.attr == 'whoami' and function_of(node) != 'account_of':
             found.append(f'{node.lineno}: whoami outside account_of()')
         if isinstance(parent.get(node), ast.Attribute) or not isinstance(node, (ast.Name, ast.Attribute, ast.Call)):
@@ -144,6 +164,11 @@ PLANTED = {
     'datasets': 'from datasets import load_dataset\nd = load_dataset("a/b")',
     'whoami, which looks on the PC all the same': 'def f(api):\n    return api.whoami()["name"]',
     'everything': 'from huggingface_hub import *',
+    'the Hub without its library': 'import httpx\ndef f(r):\n    return httpx.get("https://huggingface.co/api/" + r)',
+    'the standard library': 'from urllib import request\nrequest.urlopen("https://huggingface.co/api/a")',
+    'a dataset without its folder': 'from lerobot.datasets.lerobot_dataset import LeRobotDataset as D\nD("a/b")',
+    'its description alone': 'import lerobot.datasets.dataset_metadata as m\nm.LeRobotDatasetMetadata("a/b")',
+    'a path on the Hub': 'def f(pd, r):\n    return pd.read_parquet(f"hf://datasets/{r}/x.parquet")',
 }
 
 

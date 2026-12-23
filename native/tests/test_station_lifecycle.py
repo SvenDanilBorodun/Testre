@@ -1,0 +1,271 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The station's children, really started and really killed (spec C, C4-08a acceptance 6; Appendix 4 B1 to B1.4, B2).
+
+The supervisor is the product's; the children are ``tools/station_children.py``'s real processes on its real pipes, and
+every order is read from what they wrote themselves.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import sys
+import threading
+import time
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import station_children  # noqa: E402
+import station_rig  # noqa: E402
+from station_rig import Rig, order_of  # noqa: E402
+from edubotics_proc import internal_zone  # noqa: E402
+from edubotics_station import school_proxy, supervisor, texts_de  # noqa: E402
+
+pytestmark = pytest.mark.stack
+
+
+def test_a_start_is_arm_link_tier_bridge_and_a_stop_the_reverse(tmp_path, record_property):
+    """The order of the two starts is ``test_the_arm_link_is_started_before_the_tier``'s. The arm link ends because its
+    one client is gone (seam §1), so its end lies beside the bridge's, both after the recorder's."""
+    with Rig(tmp_path, robot={"finalizes_s": 0.5}) as rig:
+        rig.stage.wait_for("arm-link", "exits")                       # the look at the start of the app
+        before = len(rig.stage.journal())
+        started = time.monotonic()
+        rig.up()
+        record_property("start_s", round(time.monotonic() - started, 3))
+        rig.stage.wait_for("capture", "bridge_start")
+        start = order_of(rig.stage.journal()[before:], ("hops", "open"), ("robot", "starts"), ("robot", "ready"),
+                         ("hops", "ready"), ("capture", "bridge_start"))
+        assert start[:3] == [("hops", "open"), ("robot", "starts"), ("robot", "ready")]
+        assert start[3:] == [("hops", "ready"), ("capture", "bridge_start")]
+        assert rig.ask("stop") == (supervisor.STOPPED, "")
+        rig.stage.wait_for("capture", "bridge_stop")
+        rig.stage.wait_for("arm-link", "exits", 2)
+        assert order_of(rig.stage.journal(), ("robot", "told"), ("robot", "finalized"), ("hops", "close"),
+                        ("capture", "bridge_stop")) == [
+            ("robot", "told"), ("robot", "finalized"), ("hops", "close"), ("capture", "bridge_stop")]
+        finalized = rig.stage.journal("robot", "finalized")[-1]
+        assert finalized["link_gone"] is False and rig.stage.journal("arm-link", "client gone")[-1]["at"] > finalized["at"]
+        assert rig.stage.journal("robot", "told")[-1]["event"] == {"event": "shutdown"}
+        rig.wait_for(supervisor.DOWN)
+        assert rig.place.gone == 1 and rig.alive() == 1, "the capture process alone lives on"
+
+
+def test_the_arm_link_is_started_before_the_tier(tmp_path, monkeypatch):
+    """Two Pythons start side by side, so the order is read from the start site, not from who was faster."""
+    order = []
+    spawned = supervisor.spawn.spawn_child
+
+    def noted(argv, **how):
+        order.append(argv[5])
+        return spawned(argv, **how)
+    monkeypatch.setattr(supervisor.spawn, "spawn_child", noted)
+    with Rig(tmp_path) as rig:
+        rig.up()
+        assert order == ["capture", "arm-link", "arm-link", "robot"]
+
+
+def test_the_secrets_are_on_stdin_and_new_for_every_tier(tmp_path):
+    hops = station_rig.Hops(station_children.Stage(tmp_path / "stage"))
+    with Rig(tmp_path, hops=hops) as rig:
+        rig.up()
+        assert rig.ask("stop").outcome == supervisor.STOPPED
+        rig.up()
+        ready = rig.stage.wait_for("robot", "ready", 2)
+        bridges = rig.stage.wait_for("capture", "bridge_start", 2)
+        secrets = [entry["secret"] for entry in ready] + [entry["preamble"] for entry in ready]
+        assert len(set(secrets)) == 4 and all(internal_zone.SECRET_PATTERN.fullmatch(secret) for secret in secrets)
+        assert hops.secrets == secrets[:2] and [entry["preamble"] for entry in bridges] == secrets[2:]
+        for entry in rig.stage.journal(None, "starts"):
+            assert not [secret for secret in secrets if secret in str(entry["argv"]) + str(entry["environment"])]
+        logs = "".join(path.read_text("utf-8") for path in (tmp_path / "logs").iterdir())
+        assert not [secret for secret in secrets if secret in logs]
+
+
+def test_capture_follows_a_respawned_robot_tier(tmp_path):
+    """Acceptance 6: the second ``bridge_start`` carries the NEW ingest port and preamble; and between the two the capture
+    process was told to stop, since the old port is free for any account of the PC."""
+    with Rig(tmp_path) as rig:
+        rig.up()
+        rig.stage.wait_for("capture", "bridge_start")
+        rig.kill("robot")
+        bridges = rig.stage.wait_for("capture", "bridge_start", 2)
+        ready = rig.stage.journal("robot", "ready")
+        assert [(entry["ingest_port"], entry["preamble"]) for entry in bridges] == [
+            (entry["ingest_port"], entry["preamble"]) for entry in ready]
+        assert bridges[0]["ingest_port"] != bridges[1]["ingest_port"] and bridges[0]["preamble"] != bridges[1]["preamble"]
+        assert bridges[1]["roles"] == [{"path": "cam-a", "role": "scene"}] and bridges[1]["profile"] == "legacy"
+        assert order_of(rig.stage.journal(), ("capture", "bridge_start"), ("capture", "bridge_stop")) == [
+            ("capture", "bridge_start"), ("capture", "bridge_stop"), ("capture", "bridge_start")]
+
+
+@pytest.mark.parametrize("who", ["robot", "arm-link"])
+def test_the_pair_is_restarted_together_with_a_new_pipe(tmp_path, who, record_property):
+    """Also a dead arm link takes the tier along, through its own orderly end: it may be recording."""
+    with Rig(tmp_path, robot={"finalizes_s": 0.3}) as rig:
+        rig.up()
+        first = [rig.stage.journal(child, "starts")[-1]["pid"] for child in ("arm-link", "robot")]
+        killed = time.monotonic()
+        rig.kill(who)
+        rig.wait_for(supervisor.WAITING)
+        assert rig.stage.journal("robot", "finalized") == [] if who == "robot" else [
+            entry for entry in rig.stage.journal("robot", "finalized") if entry["link_gone"]]
+        rig.wait_for(supervisor.UP)
+        record_property("back_s", round(time.monotonic() - killed, 3))
+        assert time.monotonic() - killed > supervisor.RESPAWN_S
+        second = [rig.stage.journal(child, "starts")[-1]["pid"] for child in ("arm-link", "robot")]
+        assert not set(first) & set(second)
+        assert all(rig.processes[pid].poll() is not None for pid in first)
+        assert rig.log().count(texts_de.PHASES_DE["ending", "waiting"]) == 1
+
+
+@pytest.mark.parametrize("code", [5, 70])
+def test_every_exit_code_is_answered_with_a_new_pair(tmp_path, code):
+    """5: its internal port is gone and it ended itself; 70: the sensor supervisor's hard exit (R13)."""
+    with Rig(tmp_path, robot={"exit_after_s": 0.3, "exit_code": code}) as rig:
+        rig.up()
+        rig.stage.order(robot={})
+        rig.stage.wait_for("robot", "ready", 2)
+        rig.wait_for(supervisor.UP)
+
+
+def test_the_survivor_of_a_pair_sees_the_others_death_within_a_second(tmp_path, record_property):
+    """Seam §1: with the station's own copies of the pipe still open neither would ever hear of the other's end."""
+    with Rig(tmp_path, robot={"only_watches": True}) as rig:
+        rig.supervisor.ask("start")
+        rig.stage.wait_for("robot", "watches")
+        killed = time.monotonic()
+        rig.kill("arm-link")
+        (gone,) = rig.stage.wait_for("robot", "peer gone", within_s=5)
+        record_property("seen_s", round(gone["at"] - killed, 4))
+        assert gone["at"] - killed < 1.0
+
+
+def test_a_sidecar_that_is_there_before_the_tier_is_ready(tmp_path):
+    """Its ``port`` came 0.33 s after the start, the tier's ``ready`` 2.31 s: both reach the hops, in that order, and
+    after the opening of this tier's (KNOWN-ISSUES, C4-05c)."""
+    with Rig(tmp_path, robot={"ready_after_s": 0.3}) as rig:
+        rig.up()
+        assert order_of(rig.stage.journal("hops"), ("hops", "open"), ("hops", "port"), ("hops", "ready"), ("hops", "close")
+                        ) == [("hops", "open"), ("hops", "port"), ("hops", "ready")]
+
+
+def test_three_tiers_that_die_at_once_are_the_end_of_it(tmp_path):
+    """Acceptance 5, with processes: the click is answered, one German line is said, and nothing is left running."""
+    with Rig(tmp_path, robot={"ready": False, "exit_code": 1}) as rig:
+        answer = rig.ask("start")
+        assert answer.outcome == supervisor.CRASHED
+        rig.wait_for(supervisor.DOWN)
+        assert len(rig.stage.journal("robot", "starts")) == 3 and rig.alive() == 1
+        assert rig.log().count("[FEHLER] " + texts_de.TIER_KEEPS_ENDING_DE) == 1
+        time.sleep(supervisor.RESPAWN_S + 0.5)
+        assert len(rig.stage.journal("robot", "starts")) == 3
+        rig.stage.order(robot={})
+        rig.up()
+
+
+def test_the_capture_process_comes_back_and_is_told_of_the_running_tier(tmp_path):
+    with Rig(tmp_path) as rig:
+        rig.up()
+        rig.stage.wait_for("capture", "bridge_start")
+        rig.kill("capture")
+        first, second = rig.stage.wait_for("capture", "bridge_start", 2)
+        assert first["pid"] != second["pid"] and first["ingest_port"] == second["ingest_port"]
+        assert rig.supervisor.phase == supervisor.UP and len(rig.stage.journal("robot", "starts")) == 1
+
+
+def test_a_silent_capture_process_costs_its_question_and_is_replaced(tmp_path, monkeypatch):
+    monkeypatch.setattr(supervisor, "CAPTURE_ANSWER_S", 0.5)
+    with Rig(tmp_path, capture={"silent": True}) as rig:
+        rig.stage.wait_for("capture", "starts")
+        assert rig.supervisor.ask_capture("scan", "scan_result").result(10) is None
+        rig.stage.order(capture={})
+        rig.stage.wait_for("capture", "starts", 2)
+        end = time.monotonic() + 10
+        while (answer := rig.supervisor.ask_capture("scan", "scan_result").result(10)) is None:
+            assert time.monotonic() < end
+            time.sleep(0.05)
+        assert answer["cameras"] == station_children.CAMERAS
+
+
+def test_the_school_s_proxy_is_asked_before_every_start_of_a_tier_and_not_waited_for_longer_than_agreed(tmp_path,
+                                                                                                        monkeypatch):
+    """P17: a laptop that went home loses the school's proxy with the next start; and a script that answers after a minute
+    does not hold the lesson up. The environment is made after the answer, never while it changes."""
+    monkeypatch.setattr(supervisor, "PROXY_S", 0.3)
+    never, seen = threading.Event(), []
+    with Rig(tmp_path) as rig:
+        def look_up():
+            seen.append(("asked", rig.place.prepared))
+            return never
+        monkeypatch.setattr(school_proxy.SCHOOL_PROXY, "look_up", look_up)
+        started = time.monotonic()
+        rig.up()
+        assert time.monotonic() - started >= 0.3
+        rig.kill("robot")
+        rig.wait_for(supervisor.WAITING)
+        rig.wait_for(supervisor.UP)
+        assert seen == [("asked", 0), ("asked", 1)] and rig.place.prepared == 2
+
+
+def test_a_start_that_is_refused_starts_nothing(tmp_path):
+    with Rig(tmp_path) as rig:
+        rig.place.refuses = "Der Kalibrier-Ordner ist blockiert."
+        assert rig.ask("start") == (supervisor.NOT_PREPARED, "Der Kalibrier-Ordner ist blockiert.")
+        rig.place.refuses, rig.place.in_use_by = None, "Der Roboter wird gerade benutzt."
+        rig.supervisor.verdict = None
+        assert rig.ask("start") == (supervisor.NOT_READY, "Der Roboter wird gerade benutzt.")
+        assert not rig.stage.journal("robot")
+
+
+def test_the_arms_are_looked_at_once_more_when_the_last_look_is_old(tmp_path, monkeypatch):
+    with Rig(tmp_path) as rig:
+        rig.stage.wait_for("arm-link", "exits")
+        rig.wait_for(supervisor.DOWN)
+        rig.up()
+        assert len(rig.stage.journal("arm-link", "starts")) == 2, "the look at the start of the app was fresh"
+        rig.ask("stop")
+        monkeypatch.setattr(supervisor, "FRESH_S", 0.0)
+        rig.stage.order(arm_link={"verdict": {"follower_code": "no_board", "follower_message": "Kein Arm da."}})
+        assert rig.ask("start") == (supervisor.NOT_READY, "Kein Arm da.")
+        assert len(rig.stage.journal("robot", "starts")) == 1
+
+
+def test_two_clicks_from_two_pages_start_one_pair(tmp_path):
+    with Rig(tmp_path, robot={"ready_after_s": 0.5}) as rig:
+        rig.stage.wait_for("arm-link", "exits")
+        answers = [rig.supervisor.ask("start") for _ in range(6)]
+        outcomes = [answer.result(station_rig.WITHIN_S).outcome for answer in answers]
+        assert outcomes.count(supervisor.STARTED) == 1 and set(outcomes) == {supervisor.STARTED, supervisor.BUSY}
+        assert len(rig.stage.journal("robot", "starts")) == 1
+
+
+def test_every_child_is_started_with_no_other_handle_of_the_station(tmp_path, monkeypatch):
+    """Each gets its own ends and nothing else: an arm link that held the tier's control channel would keep a dead station
+    alive for it."""
+    given = []
+    spawned = supervisor.spawn.spawn_child
+
+    def noted(argv, *, inherit_handles=(), **how):
+        given.append((argv[5], len(inherit_handles), how["env"] is not None))
+        return spawned(argv, inherit_handles=inherit_handles, **how)
+    monkeypatch.setattr(supervisor.spawn, "spawn_child", noted)
+    with Rig(tmp_path) as rig:
+        rig.up()
+    assert given == [("capture", 1, True), ("arm-link", 1, False), ("arm-link", 1, True), ("robot", 2, True)]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="SIGSTOP; on Windows test_supervisor's walk covers a child that hangs")
+@pytest.mark.parametrize("who", ["robot", "arm-link"])
+def test_a_frozen_child_is_killed_when_its_time_is_over(tmp_path, monkeypatch, who):
+    monkeypatch.setattr(supervisor, "ROBOT_TIER_STOP_BUDGET_S", 1.0)
+    monkeypatch.setattr(supervisor, "ARM_LINK_END_S", 1.0)
+    with Rig(tmp_path) as rig:
+        rig.up()
+        rig.freeze(who)
+        assert rig.ask("stop").outcome == supervisor.STOPPED
+        assert rig.alive() == 1

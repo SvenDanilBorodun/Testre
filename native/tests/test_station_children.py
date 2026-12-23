@@ -1,0 +1,215 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""One contract for the two children other packages bring (spec C, C4-08a; seam §1; Appendix 4 B1.2, B1.3).
+
+What ``supervisor.Supervisor`` needs of an arm link and of a capture process, each demand its own test, run against every
+implementation in ``ARM_LINKS`` and ``CAPTURES``. Today those are the stand-ins and, for the arm link, spec B's own
+process with its own client on a PC without a board, through the adapter C4-09 needs. C4-09 and C4-10 add theirs to the
+lists and change nothing else here: what passes both is what the supervisor was built on.
+"""
+
+from __future__ import annotations
+
+import json
+import multiprocessing
+from pathlib import Path
+import sys
+import threading
+import time
+
+import pytest
+
+NATIVE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import station_children  # noqa: E402
+from edubotics_proc import channel, spawn  # noqa: E402  (station_children put native/engine on the path)
+from edubotics_station import supervisor  # noqa: E402
+
+pytestmark = pytest.mark.stack
+START_S = 30.0           # a Python that imports the arm link says its first word 0.2 s after its start on a workstation
+
+# The arm link's own main, on a PC with no board: ``discover`` is its parameter for that, and no port is ever opened.
+WITHOUT_A_BOARD = """
+import sys
+sys.path[:0] = [{armlink!r}, {protocol!r}]
+from edubotics_armlink.__main__ import main
+sys.exit(main(sys.argv[1:], discover=lambda core: (None, None, "no_board")))
+"""
+
+
+class SpecBsArmLink:
+    """The adapter C4-09 needs, in the tests until it writes its own: spec B's process and ``ArmLinkClient``."""
+
+    def __init__(self, folder: Path) -> None:
+        self._code = WITHOUT_A_BOARD.format(armlink=str(NATIVE / "armlink"), protocol=str(NATIVE / "protocol"))
+
+    def argv(self, ipc_handle: int) -> list[str]:
+        return spawn.python_argv("-c", self._code, "--ipc-handle", str(ipc_handle))
+
+    def look(self, connection) -> supervisor.Verdict:
+        for path in (NATIVE / "armlink", NATIVE / "protocol"):
+            if str(path) not in sys.path:
+                sys.path.insert(0, str(path))
+        from edubotics_armlink.client import ArmLinkClient
+        from edubotics_boardproto import texts_de
+
+        states, known = [], threading.Event()
+
+        def on_link_state(*state) -> None:
+            states.append(state)
+            known.set()
+        client = ArmLinkClient.from_connection(connection, on_link_state=on_link_state)
+        try:
+            if not client.connect(timeout_s=START_S).ok or not known.wait(START_S):
+                raise ConnectionError("the arm link gave no answer")
+            follower, leader, code = states[-1]
+            if code == "armlink_gone":
+                raise ConnectionError(code)
+            return supervisor.Verdict(follower_code=code, follower_message=texts_de.sentence(code),
+                                      follower_state=follower, leader_state=leader)
+        finally:
+            client.shutdown()
+            client.close()
+
+
+ARM_LINKS = {"the stand-in": station_children.ArmLink, "spec B's, without a board": SpecBsArmLink}
+CAPTURES = {"the stand-in": station_children.Capture}
+
+
+class Started:
+    """A child as the supervisor starts it, ended on every way out."""
+
+    def __init__(self, argv: list, handles: list) -> None:
+        self.process = spawn.spawn_child(argv, inherit_handles=handles)
+        self.said: list = []
+        for stream in (self.process.stdout, self.process.stderr):
+            threading.Thread(target=lambda stream=stream: self.said.extend(stream), daemon=True).start()
+
+    def __enter__(self) -> "Started":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.process.kill()
+        self.process.wait(START_S)
+
+
+@pytest.fixture(params=ARM_LINKS)
+def arm_link(request, tmp_path):
+    return ARM_LINKS[request.param](tmp_path)
+
+
+def started_arm_link(adapter) -> tuple:
+    ours, theirs = multiprocessing.Pipe(duplex=True)
+    started = Started(adapter.argv(theirs.fileno()), [theirs.fileno()])
+    theirs.close()
+    return started, ours
+
+
+def test_an_arm_link_is_one_command_for_one_end_of_a_pipe(arm_link):
+    argv = arm_link.argv(4711)
+    assert argv[:4] == spawn.python_argv() and all(isinstance(part, str) for part in argv) and "4711" in argv
+
+
+def test_an_arm_link_looks_once_and_ends_with_its_client(arm_link, record_property):
+    """The supervisor closes its end after ``look``; no signal, no second session."""
+    started, ours = started_arm_link(arm_link)
+    with started:
+        begun = time.monotonic()
+        verdict = arm_link.look(ours)
+        record_property("looked_s", round(time.monotonic() - begun, 3))
+        assert isinstance(verdict, supervisor.Verdict)
+        assert verdict.follower_code == "ok" or verdict.follower_message, "a refusal has its German sentence"
+        ours.close()
+        assert started.process.wait(supervisor.ARM_LINK_END_S) == 0, started.said
+
+
+def test_an_arm_link_waits_for_a_client_that_is_slow_and_ends_with_one_that_never_spoke(arm_link):
+    """The tier's Python starts after it and loads for seconds; and a pair whose tier could not be started leaves an arm
+    link that nobody ever spoke to: 4, spec B's code for it."""
+    started, ours = started_arm_link(arm_link)
+    with started:
+        time.sleep(2.0)
+        assert started.process.poll() is None, started.said
+        ours.close()
+        assert started.process.wait(supervisor.ARM_LINK_END_S) == 4
+
+
+def test_a_look_at_an_arm_link_that_dies_raises(arm_link):
+    """The supervisor kills one that takes too long; the thread that looks has to come back from it."""
+    started, ours = started_arm_link(arm_link)
+    with started:
+        time.sleep(0.5)
+        started.process.kill()
+        started.process.wait(START_S)
+        begun = time.monotonic()
+        with pytest.raises(Exception):
+            arm_link.look(ours)
+        assert time.monotonic() - begun < supervisor.KILL_WAIT_S
+
+
+@pytest.fixture(params=CAPTURES)
+def capture(request, tmp_path):
+    return CAPTURES[request.param](tmp_path)
+
+
+def started_capture(adapter) -> tuple:
+    control, theirs = channel.pair()
+    started = Started(adapter.argv(theirs.number), [theirs.number])
+    theirs.close()
+    return started, control
+
+
+def answered(control, wanted: str) -> dict:
+    end = time.monotonic() + supervisor.CAPTURE_ANSWER_S
+    while time.monotonic() < end:
+        event = control.receive(1.0)
+        if event is not None and event["event"] == wanted:
+            return event
+    raise AssertionError(f"no {wanted}")
+
+
+def test_a_capture_process_says_how_it_is_and_answers_scan_and_probe(capture):
+    started, control = started_capture(capture)
+    with started:
+        state = answered(control, "state")
+        assert isinstance(state["ok"], bool) and isinstance(state["code"], str)
+        control.send("scan")
+        cameras = answered(control, "scan_result")["cameras"]
+        assert all(isinstance(camera["path"], str) and isinstance(camera["name"], str) for camera in cameras)
+        control.send("probe", device="cam-a")
+        result = answered(control, "probe_result")
+        assert {type(result["reason_de"]), type(result["log_de"])} <= {str, type(None)}
+
+
+def test_a_capture_process_takes_a_second_bridge_and_ends_when_told(capture, tmp_path):
+    """The tier was respawned: the port and the preamble are new, and the first bridge was told to stop."""
+    started, control = started_capture(capture)
+    with started:
+        for port in (41001, 41002):
+            control.send("bridge_start", ingest_port=port, preamble="p" * 43, roles=[], profile="legacy")
+            control.send("bridge_stop")
+        control.send("scan")
+        answered(control, "scan_result")
+        control.send("shutdown")
+        assert started.process.wait(supervisor.CAPTURE_END_S) == 0, started.said
+
+
+def test_a_capture_process_ends_with_the_station(capture):
+    started, control = started_capture(capture)
+    with started:
+        answered(control, "state")
+        control.close()
+        assert started.process.wait(supervisor.CAPTURE_END_S) == 0, started.said
+
+
+def test_the_verdict_of_the_stand_in_is_spec_bs_words():
+    """What the fake says is what an arm link can say: codes of spec B's own table."""
+    sys.path.insert(0, str(NATIVE / "protocol"))
+    from edubotics_boardproto import codes
+
+    names = {code.name for code in codes.CODES} | {"ok"}
+    assert {station_children.FOUND["follower_code"], station_children.FOUND["leader_code"],
+            supervisor.Verdict("ok").leader_code} <= names
+    assert json.loads(json.dumps(station_children.FOUND)) == station_children.FOUND

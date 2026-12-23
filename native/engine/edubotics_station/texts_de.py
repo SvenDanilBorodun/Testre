@@ -1,0 +1,42 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""What the station says to a student (spec C, C4-08a; Appendix 4 B1.4, B4, B6), in German. The sentences of the arm are
+spec B's (``edubotics_boardproto.texts_de``) and reach the page through the arm link's verdict; those of the port and
+the settings stay with ``ports`` and ``settings``."""
+
+from __future__ import annotations
+
+# The robot's environment.
+TIER_NOT_READY_DE = ("Die Roboter-Umgebung ist nach zwei Minuten noch nicht bereit und wurde beendet. Bitte „Umgebung "
+                     "starten“ noch einmal klicken. Hilft das nicht, bitte den PC neu starten.")
+TIER_KEEPS_ENDING_DE = ("Die Roboter-Umgebung hat sich dreimal hintereinander beendet und wird nicht mehr von selbst neu "
+                        "gestartet. Bitte USB-Kabel und 12-V-Netzteil des Arms prüfen und „Umgebung starten“ klicken.")
+CAPTURE_KEEPS_ENDING_DE = ("Die Kameras lassen sich gerade nicht verwenden: Das Kamera-Programm beendet sich immer wieder. "
+                           "Bitte die Kameras einmal aus- und wieder einstecken.")
+PHASES_DE = {                                # (from, to): the Protokoll line, supervisor.py's names of its phases
+    ("preparing", "starting"): "[INFO] Die Roboter-Umgebung wird gestartet …",
+    ("starting", "up"): "[INFO] Die Roboter-Umgebung ist gestartet.",
+    ("up", "stopping"): "[INFO] Die Roboter-Umgebung wird beendet …",
+    ("ending", "down"): "[INFO] Die Roboter-Umgebung ist beendet.",
+    ("stopping", "down"): "[INFO] Die Roboter-Umgebung ist beendet.",
+    ("ending", "waiting"): "[WARNUNG] Die Roboter-Umgebung hat sich unerwartet beendet und startet gleich neu.",
+    ("stopping", "waiting"): "[WARNUNG] Die Roboter-Umgebung hat sich unerwartet beendet und startet gleich neu.",
+}
+STARTED_DE = "Roboter-Umgebung gestartet."
+ALREADY_UP_DE = "Die Roboter-Umgebung läuft bereits."
+STOPPED_DE = "Roboter-Umgebung gestoppt."
+CANCELLED_DE = "Der Start wurde abgebrochen, weil „Stoppen“ geklickt wurde."
+BUSY_DE = "Ein anderer Vorgang läuft gerade. Bitte kurz warten und erneut versuchen."
+CLOSING_DE = "EduBotics wird gerade beendet."
+START_FAILED_DE = "Die Roboter-Umgebung konnte nicht gestartet werden. Bitte das Protokoll prüfen."
+START_SLOW_DE = ("Der Start dauert ungewöhnlich lange und läuft weiter. Bitte das Protokoll ansehen und gleich noch einmal "
+                 "prüfen.")
+STUCK_DE = ("Ein Teil der Roboter-Umgebung lässt sich nicht beenden. Der Arm kann noch unter Strom stehen: Halte ihn fest "
+            "und schalte sein Netzteil aus. Bitte danach den PC neu starten.")
+
+# The arms.
+ARM_LINK_MISSING_DE = "Diese Version von EduBotics kann noch keinen Roboterarm verbinden."
+LOOK_FAILED_DE = "Die Arme konnten nicht geprüft werden. Bitte kurz warten und „Arme verbinden“ noch einmal klicken."
+SCAN_WHILE_RUNNING_DE = ("Die Umgebung läuft. Bitte zuerst „Stoppen“ klicken, dann die Arme neu verbinden.")

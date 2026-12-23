@@ -453,6 +453,19 @@ class OutputPump(_Base):
         self.assertLessEqual(len(emitted[0].encode('utf-8')), self.L.STDOUT_MAX_LINE_BYTES + 4)
         self.assertEqual(emitted[1], 'next')
 
+    def test_a_line_cut_inside_a_character_ends_before_it(self):
+        """The bound counts bytes and an umlaut has two, an apple four: half
+        of one reads „�". Bytes that are no text still do."""
+        bound = self.L.STDOUT_MAX_LINE_BYTES
+        for char in ('ü', '€', '🍎'):
+            for before in range(bound - len(char.encode()) + 1, bound):
+                pump, emitted, _ = self._pump()
+                pump._feed(b'a' * before + char.encode() + b'b\n')
+                self.assertEqual(emitted, ['a' * before + ' …'], (char, before))
+        pump, emitted, _ = self._pump()
+        pump._feed('ganz: ü'.encode() + b' kaputt: \xfc\n\xc3\n')
+        self.assertEqual(emitted, ['ganz: ü kaputt: \ufffd', '\ufffd'])
+
     def test_the_bucket_drops_the_surplus_and_reports_every_cut(self):
         """M2 (owner decision OQ-2 A): a token bucket of STDOUT_BURST_LINES
         refilled at STDOUT_MAX_LINES_PER_S — beyond the burst the surplus of a

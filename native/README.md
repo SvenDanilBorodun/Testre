@@ -63,11 +63,11 @@ requests, the liveness gate, the relay), `client.py` (`ArmLinkClient`, the engin
 resets, S13c echo latency; B09, the arm moving behind it: B4 link loss, B5 stalls, B10 the seam, the HIL checklist) and for today's V1 on its plain adapter (B02: RG-H1, B2b–d, B7, B9, the VR checks,
 PULL-IN),
 plus X7 and the OMX's teleop lag recorded on today's WSL product (`x7/`, `omx/`, `teleop_lag.py`). Its `lib/`:
-`hat_link.py` speaks the board protocol frame by frame and `hat_arm.py` moves the arm over it; `driver_ast.py` loads today's V1 driver read-only, and
+`hat_link.py` speaks the board protocol frame by frame, `hat_arm.py` moves the arm over it and `hat_bars.py` says what a good arm must show, whatever the board reports; `driver_ast.py` loads today's V1 driver read-only, and
 `bench_arm.py` / `bench_bus.py` compose the driver's own functions over its bus module (the bench's energise is
 the driver's `set_torque` byte for byte); `record.py` writes every record and validates it against
 `schema/bench-record-1.json` first; `ros_capture.py` is the recorders' rclpy-side capture. Every port opens
-with the arm link's own transport (exclusive, DTR and RTS low). `unmeasured.json` lists the constants nobody has
+with the arm link's own transport (exclusive, DTR and RTS low). `unmeasured.json` lists the constants and the bars nobody has
 measured yet; `python3 native/bench/unmeasured.py` prints them and exits 1 while one is left.
 `spikes/` holds the Windows spikes (`windows/`), their GitHub workflow (`github/`), the committed
 records (`results/`) and the decided fixes (`DECISIONS.md`); the school-PC kit is built by

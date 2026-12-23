@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _HAT = os.path.join(_REPO, "native", "firmware", "hat_a")
@@ -152,6 +153,40 @@ class Atomics(unittest.TestCase):
         self.assertEqual(fwbuild.atomics_problems(clean), [])
         self.assertEqual(fwbuild.atomics_problems(clean + "         U __atomic_exchange_4\n         U __sync_synchronize\n"),
                          ["the core calls __atomic_exchange_4", "the core calls __sync_synchronize"])
+
+
+class QemuHooks(unittest.TestCase):
+    """The copy that hangs and crashes the tasks is made by exact edits of the HAL: an edit whose place is gone
+    would otherwise show only when somebody runs --qemu-board."""
+
+    def project(self):
+        root = tempfile.mkdtemp(prefix="hooked_")
+        self.addCleanup(shutil.rmtree, root, True)
+        shutil.copytree(os.path.join(_HAT, "main"), os.path.join(root, "main"))
+        return root
+
+    def test_every_edit_still_finds_its_place(self):
+        proj = self.project()
+        with mock.patch.object(fwbuild, "SRC", os.path.join(_REPO, "native")):
+            fwbuild.add_hooks(proj)
+        with open(os.path.join(proj, "main", "hal_bus.c"), encoding="utf-8") as fh:
+            self.assertIn("qemu_bus_hook();", fh.read())
+        self.assertTrue(os.path.exists(os.path.join(proj, "main", "qemu_hooks.c")))
+        # and the image that ships has none of it
+        for name in os.listdir(os.path.join(_HAT, "main")):
+            with open(os.path.join(_HAT, "main", name), encoding="utf-8") as fh:
+                self.assertNotIn("qemu", fh.read().lower(), name)
+
+    def test_a_place_that_is_gone_is_an_error(self):
+        proj = self.project()
+        path = os.path.join(proj, "main", "hal_bus.c")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text.replace("bp_board_bus_tick(board);", "bp_board_bus_tick( board );"))
+        with mock.patch.object(fwbuild, "SRC", os.path.join(_REPO, "native")):
+            with self.assertRaises((SystemExit, ValueError, RuntimeError)):
+                fwbuild.add_hooks(proj)
 
 
 class VectorComparison(unittest.TestCase):

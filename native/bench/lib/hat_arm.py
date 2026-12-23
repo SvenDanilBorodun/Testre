@@ -27,7 +27,8 @@ from __future__ import annotations
 import math
 import time
 
-from . import bench_arm, bench_bus, driver_ast, hat_link, record
+from . import bench_arm, bench_bus, driver_ast, hat_link
+from . import record
 
 from edubotics_boardproto import _generated as G  # noqa: E402 - hat_link put the protocol on the path
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402

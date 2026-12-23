@@ -209,7 +209,7 @@ void app_main(void)
     cycles(100);
     report("moving");
     /* The dearest command, spliced deep into a full queue. A frame of 60 points is 1 KB, 5 ms of the wire: two
-     * a cycle, and five after a flash stall (hal_link.c LINK_RX_BUF and one on the wire). */
+     * a cycle, and five at once at most, after a link task held up (hal_link.c LINK_RX_BUF, and one on the wire). */
     for (k = 0; k < 5; k++) path(1u << BP_TRAJ_FLAGS_BIT_FROM_CURRENT, (uint64_t)g_now + 3500000u, 10000);
     cycles(1);
     report("traj_five_splices");

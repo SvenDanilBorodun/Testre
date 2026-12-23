@@ -39,7 +39,7 @@ _The HAT (A)'s firmware (spec B, B03, B08, B09): two tasks and what crosses betw
 - **`uart_write_bytes` spins when the driver's ring is full**: `hal_link_write` asks for the free size first and reports „no room".
 - **The bus task blocks on the UART driver for a long wait and spins only for a short one** (`LONG_WAIT_US`): both cores' idle tasks are watched by the 1 s task watchdog, which must be able to run. `vTaskDelay` there would cost up to a tick of the cycle.
 - **An overrun skips its slots**: the cycle's notification count is cleared after each tick (`ulTaskNotifyTake`), so a late cycle never runs twice in a row.
-- **A sector erase stops both cores' tasks for up to 400 ms** (datasheet). The cycle resumes, no servo moves, heartbeats survive in the UART's buffer (`LINK_RX_BUF`), and the monitor is quiet for the epoch.
+- **A sector erase stops both cores' tasks for up to 400 ms** (datasheet). The cycle resumes, no servo moves, and the monitor is quiet for the epoch. The UART's interrupt does not run either: what its 128-byte FIFO cannot hold of the host's bytes is lost, which is one reason more to write flash only while the arm stands and no command is under way.
 
 ## Restarts
 

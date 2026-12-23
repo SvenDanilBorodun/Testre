@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import unittest
 
@@ -201,6 +202,20 @@ class Isqrt32Ok(unittest.TestCase):
 
 
 class NeverShipped(unittest.TestCase):
+    # The one place that can switch it on: build.sh --variant bench --tracker (the motion gates X4, X5, X8).
+    ON_REQUEST = '*(["-DBP_TRACKER=1"] if tracker else [])'
+
+    def test_the_core_of_a_prod_or_diag_image_does_not_compile_with_it(self):
+        hostbuild.need_compiler(self)
+        for variant, tracker, builds in ((1, 1, False), (3, 1, False), (2, 1, True), (1, 0, True), (3, 0, True)):
+            with self.subTest(variant=variant, tracker=tracker):  # as for the board: no BP_HOST_BUILD
+                result = subprocess.run([hostbuild.compiler(), "-std=c11", "-fsyntax-only", f"-DBP_VARIANT={variant}",
+                                         f"-DBP_TRACKER={tracker}", "-I", hostbuild.CORE,
+                                         os.path.join(hostbuild.CORE, "kernel.c")], capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, builds, result.stderr)
+                if not builds:
+                    self.assertIn("for the bench image alone", result.stderr)
+
     def test_no_shipped_build_switches_the_tracker_on(self):
         hat = os.path.join(_REPO, "native", "firmware", "hat_a")
         for root, _dirs, files in os.walk(hat):
@@ -208,6 +223,9 @@ class NeverShipped(unittest.TestCase):
                 if name.endswith((".c", ".h", ".txt", ".cmake", ".defaults", ".sh", ".py", ".csv")):
                     with open(os.path.join(root, name), encoding="utf-8", errors="replace") as fh:
                         text = fh.read()
+                    if name == "fwbuild.py":
+                        self.assertEqual(text.count(self.ON_REQUEST), 1)
+                        text = text.replace(self.ON_REQUEST, "")
                     self.assertNotRegex(text, r"BP_TRACKER\s*=\s*1|define\s+BP_TRACKER\s+1",
                                         f"{name} switches the tracker on")
         with open(os.path.join(_REPO, "native", "firmware", "host", "hostbuild.py"), encoding="utf-8") as fh:

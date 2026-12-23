@@ -109,6 +109,38 @@ class BootIsReadOnly(KernelCase):
                     r.heartbeat(50_000)
                     self.assertEqual(r.traj(tick_path(HOME, HOME, 500_000)), "torque_off")
 
+    def test_no_boot_path_writes_before_a_host_speaks(self):
+        """Every reason to start (power, software, panic, both watchdogs, brown-out), every arm it may find, the BOOT
+        key up or down (a program that asserts DTR alone holds it down): three seconds, and not one register."""
+        def silent(*ids):
+            def arm():
+                bus = fs.v1_arm(present=HOME, torque=True)
+                for sid in ids:
+                    bus.set_silent(sid)
+                return bus
+            return arm
+
+        def partly():
+            bus = fs.v1_arm(present=HOME, torque=True)
+            bus.servo(4).poke(40, 0)
+            return bus
+
+        arms = {"limp": lambda: fs.v1_arm(present=HOME), "torqued": lambda: fs.v1_arm(present=HOME, torque=True),
+                "partly torqued": partly, "one silent servo": silent(3), "no servo": silent(1, 2, 3, 4, 5, 6),
+                "straight from the shop": lambda: fs.v1_arm(state="factory"), "the leader": fs.leader_arm,
+                "at the edge": lambda: fs.v1_arm(present=(2048, 4080, 2465, 2048, 2048, 2635))}
+        for reason in (1, 3, 4, 5, 6, 9):
+            for name, arm in arms.items():
+                for key_down in (False, True):
+                    with self.subTest(reset_reason=reason, arm=name, key_down=key_down):
+                        bus = arm()
+                        before = len(bus.write_log)
+                        r = self.rig(bus, reset_reason=reason, trace=False)
+                        r.sb.io0_low = key_down
+                        r.run_us(3_000_000)
+                        self.assertEqual(bus.write_log[before:], [])
+                        self.assertEqual(r.h.hello()["reset_reason"], reason)
+
 
 # ── 2 ─────────────────────────────────────────────────────────────────────
 class Adopt(KernelCase):

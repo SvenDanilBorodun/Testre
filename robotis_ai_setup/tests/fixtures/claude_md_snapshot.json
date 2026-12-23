@@ -296,6 +296,7 @@
     "88acc4b3f2eb69f5",
     "cea421ee618653c2",
     "df3931a2e6bd8028",
+    "a17495e35bf61510",
     "e3b0c44298fc1c14"
    ]
   },
@@ -1188,11 +1189,11 @@
     "e3b0c44298fc1c14",
     "08a2f0de0104c431",
     "e3b0c44298fc1c14",
-    "a43bc9651d5096e3",
+    "289d825e8c57ca68",
     "a44b06c439618f48",
     "9fe734b4e266d2a2",
     "76502a6f6523a94f",
-    "3ffc0a00b76a2586",
+    "059af50c7d42c4bb",
     "97027acb4cc2396d",
     "2d6a23def3ce9c83",
     "e3b0c44298fc1c14"
@@ -1303,6 +1304,67 @@
     "f1aa180535389fa2",
     "796e25e7b018e45b",
     "c0a5fc1aa9dae53e",
+    "e3b0c44298fc1c14"
+   ]
+  },
+  ".claude/rules/native-sandbox.md": {
+   "paths": [
+    "native/sandbox/edubotics_sandbox/**",
+    "native/packaging/stage_sandbox.py",
+    "native/packaging/jdk.pin",
+    "native/tests/test_sandbox_*.py",
+    "native/tests/tools/fake_sandbox.py",
+    "native/tests/tools/sandbox_probes.py",
+    "native/tests/tools/sandbox_rig.py"
+   ],
+   "mentions": [
+    "robotis_ai_setup/docker/code_runner/runner/supervisor.py",
+    "robotis_ai_setup/docker/code_runner/runner/runner_limits.py",
+    "robotis_ai_setup/docker/code_runner/runner/student_main.py",
+    "robotis_ai_setup/docker/docker-compose.yml",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/code_errors_de.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/code_transport.py",
+    "native/tests/test_spawn_child.py",
+    "native/packaging/stage_base.ps1",
+    "native/spikes/windows/sandbox/winsta.py"
+   ],
+   "lines": [
+    "e3b0c44298fc1c14",
+    "39af80f80bf149d8",
+    "e3b0c44298fc1c14",
+    "b48a6df218f181f0",
+    "e3b0c44298fc1c14",
+    "698cb3a130969082",
+    "e3b0c44298fc1c14",
+    "f419ad72df1d97ad",
+    "e3b0c44298fc1c14",
+    "306aa48636ef1d8f",
+    "8b789bfbcd73f493",
+    "fde6236167bfe15a",
+    "e223d800fc0d7174",
+    "0fea736735cf8080",
+    "0e01f45fa4ba244f",
+    "43f0b7fdeee416e3",
+    "e3b0c44298fc1c14",
+    "1e4534e51fe68ffa",
+    "e3b0c44298fc1c14",
+    "a6d906cd26ba110b",
+    "bde9e49d83bb434a",
+    "f291db852627b8f9",
+    "94d0e5b7463e562d",
+    "e3b0c44298fc1c14",
+    "93a0e4015a1394d8",
+    "e3b0c44298fc1c14",
+    "8c921df5452951d9",
+    "9ae05c1f0047721a",
+    "773c6e47eb049b2d",
+    "bc7693011d357014",
+    "106435f5ac8a0a17",
+    "e3b0c44298fc1c14",
+    "8b1a2bca483ccee0",
+    "e3b0c44298fc1c14",
+    "cea085b0d38e6fb1",
+    "4a8d37eaa63717c9",
     "e3b0c44298fc1c14"
    ]
   },
@@ -2679,6 +2741,7 @@
     "robotis_ai_setup/tests/test_rosbridge_origin_gate.py"
    ],
    "mentions": [
+    "native/tests/test_sandbox_runner_seams.py",
     "physical_ai_tools/physical_ai_manager/src/components/Workshop/code/codeMessagesDe.js",
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/workflow_manager.py"
    ],
@@ -2711,6 +2774,7 @@
     "b2482cafb7709722",
     "3528ac62fd1fb900",
     "6ddb568e60dc2068",
+    "3fa014a3cb82e121",
     "8dab6315f8345d4f",
     "e3b0c44298fc1c14",
     "da284e2d70b2f894",

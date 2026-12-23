@@ -84,7 +84,8 @@ def stage_runner(target: Path) -> None:
 
 
 def _run(*command) -> str:
-    done = subprocess.run([str(part) for part in command], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    done = subprocess.run([str(part) for part in command], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace")
     if done.returncode:
         raise Refused(f"{Path(command[0]).name} ended with {done.returncode}: {(done.stderr or done.stdout).strip()}")
     return done.stdout
@@ -112,7 +113,8 @@ def fetch_jdk(folder: Path) -> Path:
     if found != pin["sha256"]:
         raise Refused(f"the JDK's archive hashes to {found}, jdk.pin says {pin['sha256']}")
     with zipfile.ZipFile(archive) as packed:
-        outside = [name for name in packed.namelist() if PurePosixPath(name).parts[:1] != (pin["archive_root"],) or ".." in name]
+        outside = [name for name in packed.namelist()
+                   if PurePosixPath(name).parts[:1] != (pin["archive_root"],) or ".." in name]
         if outside:
             raise Refused(f"the JDK's archive holds {outside[0]!r}")
         packed.extractall(folder)

@@ -128,6 +128,10 @@ def write_files(spec):
     return {name: attempt(lambda: opened(os.path.join(folder, spec["new"]), "wb")) for name, folder in spec["write"].items()}
 
 
+def hard_links(spec):
+    return {name: attempt(lambda: os.link(path, f"{name}.link")) for name, path in spec["link"].items()}
+
+
 def imports(spec):
     out = {}
     for name in spec["modules"]:
@@ -217,7 +221,8 @@ def named_objects(spec):
         buffer, size = ctypes.create_string_buffer(2048), U32()
         status = nt.NtQueryObject(handle, 1, buffer, 2048, ctypes.byref(size))
         length = int.from_bytes(buffer[:2], "little")
-        out[kind] = f"status {status:#x}" if status else ctypes.string_at(H.from_buffer(buffer, 8).value, length).decode("utf-16-le")
+        name = b"" if status else ctypes.string_at(H.from_buffer(buffer, 8).value, length)
+        out[kind] = name.decode("utf-16-le") or f"status {status:#x}"
         k.CloseHandle(handle)
     return out
 
@@ -229,7 +234,8 @@ def user_secret(spec):
     data = bytes.fromhex(spec["secret"])
     held = ctypes.create_string_buffer(data, len(data))
     found = Blob()
-    ok = c.CryptUnprotectData(ctypes.byref(Blob(len(data), ctypes.addressof(held))), None, None, None, None, 1, ctypes.byref(found))
+    ok = c.CryptUnprotectData(ctypes.byref(Blob(len(data), ctypes.addressof(held))), None, None, None, None, 1,
+                              ctypes.byref(found))
     return {"plain": ctypes.string_at(found.data, found.size).decode() if ok else f"error {ctypes.get_last_error()}"}
 
 
@@ -239,11 +245,13 @@ def user_interface(spec):
     k = kernel32()
     procedure = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, I32, H, H)
     u = dll("user32", OpenClipboard=(I32, H), CloseClipboard=(I32,), EmptyClipboard=(I32,), GetClipboardData=(H, U32),
-            SetClipboardData=(H, U32, H), FindWindowW=(H, TEXT, TEXT), PostMessageW=(I32, H, U32, H, H), SendInput=(U32, U32, H, I32),
+            SetClipboardData=(H, U32, H), FindWindowW=(H, TEXT, TEXT), PostMessageW=(I32, H, U32, H, H),
+            SendInput=(U32, U32, H, I32),
             SetWindowsHookExW=(H, I32, procedure, H, U32), UnhookWindowsHookEx=(I32, H), GetDC=(H, H), ReleaseDC=(I32, H, H),
             SystemParametersInfoW=(I32, U32, U32, H, U32))
     g = dll("gdi32", CreateCompatibleDC=(H, H), CreateCompatibleBitmap=(H, H, I32, I32), SelectObject=(H, H, H),
-            BitBlt=(I32, H, I32, I32, I32, I32, H, I32, I32, U32), GetPixel=(U32, H, I32, I32), DeleteDC=(I32, H), DeleteObject=(I32, H))
+            BitBlt=(I32, H, I32, I32, I32, I32, H, I32, I32, U32), GetPixel=(U32, H, I32, I32), DeleteDC=(I32, H),
+            DeleteObject=(I32, H))
 
     def last(ok, answer="ok"):
         return answer if ok else f"error {ctypes.get_last_error()}"
@@ -300,8 +308,8 @@ def user_interface(spec):
     return out
 
 
-PROBES = (identity, read_files, list_folders, write_files, imports, open_processes, break_away, pipes, named_objects, user_secret,
-          user_interface, station_port, public_host, run_as_administrator)
+PROBES = (identity, read_files, list_folders, write_files, hard_links, imports, open_processes, break_away, pipes,
+          named_objects, user_secret, user_interface, station_port, public_host, run_as_administrator)
 
 
 def main():

@@ -90,6 +90,12 @@ def test_the_linked_java_compiles_and_runs_the_runners_own(tmp_path):
 
 
 @pytest.mark.depsfree
+def test_a_step_that_fails_ends_the_stage():
+    with pytest.raises(stage_sandbox.Refused, match="ended with 3: warum"):
+        stage_sandbox._run(sys.executable, "-c", "import sys; print('warum', file=sys.stderr); sys.exit(3)")
+
+
+@pytest.mark.depsfree
 def test_the_pin_is_one_release_of_temurin_21():
     pin = json.loads(stage_sandbox.PIN.read_text(encoding="utf-8"))
     number = pin["version"]

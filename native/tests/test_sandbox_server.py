@@ -38,7 +38,8 @@ class Tier:
         from physical_ai_server.workflow.workflow_manager import WorkflowContext
 
         self.sentence, self.program_type, self.code_rpc = code_errors_de.sentence, code_program.CodeProgram, code_rpc
-        self.deadline, self.WorkflowError, self.context_type = code_program.CODE_STOP_DEADLINE_S, WorkflowError, WorkflowContext
+        self.deadline = code_program.CODE_STOP_DEADLINE_S
+        self.WorkflowError, self.context_type = WorkflowError, WorkflowContext
         if not WINDOWS:                      # the same model of the driver, and the unix socket a real child can open
             monkeypatch.setattr(code_transport, "_winapi", rig.kernel.winapi)
             code_transport._api.cache_clear()
@@ -84,7 +85,8 @@ def tier(rig, monkeypatch):
 
 
 def test_a_program_counts_and_its_last_value_arrives(tier):
-    log, fault = tier.run("import robot, time\nwert = 0\nprint('Größe')\nwhile wert < 99:\n    wert += 1\nrobot.log('fertig')\n")
+    log, fault = tier.run("import robot, time\nwert = 0\nprint('Größe')\nwhile wert < 99:\n    wert += 1\n"
+                          "robot.log('fertig')\n")
     assert fault is None and any("Größe" in line for line in log) and any("fertig" in line for line in log), log
     assert [line for line in log if line.startswith("[VAR:wert=")][-1] == "[VAR:wert=99]", log
 
@@ -115,7 +117,8 @@ def test_stopp_ends_a_program_that_wants_to_stay_within_the_deadline(tier, rig):
     done: dict = {}
 
     def run():
-        done["said"] = tier.run("import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
+        done["said"] = tier.run("import subprocess, sys\n"
+                                "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
                                 "print('steht')\nwhile True:\n    pass\n", stop=stop)
         done["at"] = time.monotonic()
     thread = threading.Thread(target=run, daemon=True)
@@ -156,7 +159,8 @@ def test_a_program_that_outlived_its_run_gets_nothing_from_the_next(tier, rig):
              "with open(sys.argv[1], 'r+b', buffering=0) as pipe:\n"
              "    pipe.write(struct.pack('>I', len(body)) + body)\n"
              "    print('opened')\n"
-             "    try:\n        print(repr(pipe.read(4)))\n    except OSError as error:\n        print('closed', error.errno)\n")
+             "    try:\n        print(repr(pipe.read(4)))\n"
+             "    except OSError as error:\n        print('closed', error.errno)\n")
     folder = os.path.join(rig.container.folder, "Temp")
     names = {"SYSTEMROOT": os.environ["SYSTEMROOT"], "TEMP": folder, "TMP": folder, "LOCALAPPDATA": os.environ["LOCALAPPDATA"]}
     try:

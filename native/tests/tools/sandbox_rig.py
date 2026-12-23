@@ -49,12 +49,12 @@ BYTES = product.L.CONTROL_MAX_FRAME_BYTES
 
 def java_home():
     """The JDK 21 the tests run on, where there is one; on Windows it is always the pinned one."""
-    home = os.environ.get("JAVA_HOME") or os.environ.get("JAVA_HOME_21_X64")
-    if home and os.path.isfile(os.path.join(home, "bin", "javac")):
-        return home
     javac = shutil.which("javac")
-    if javac and subprocess.run([javac, "-version"], capture_output=True, timeout=60).returncode == 0:
-        return os.path.dirname(os.path.dirname(os.path.realpath(javac)))
+    for home in (os.environ.get("JAVA_HOME_21_X64"), os.environ.get("JAVA_HOME"),
+                 javac and os.path.dirname(os.path.dirname(os.path.realpath(javac)))):
+        with contextlib.suppress(OSError):
+            if home and 'JAVA_VERSION="21' in Path(home, "release").read_text(encoding="utf-8"):
+                return home
     return None
 
 

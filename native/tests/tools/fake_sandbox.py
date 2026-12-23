@@ -66,18 +66,26 @@ class Job:
         self.closed = True
 
 
+class _Program(subprocess.Popen):
+    """Ended with its job, a program has the code its job was given (``jobs.terminate``), not a signal's number."""
+
+    def wait(self, timeout=None) -> int:
+        if super().wait(timeout) == -signal.SIGKILL:
+            self.returncode = 1
+        return self.returncode
+
+
 sockets: dict = {}                           # the pipe's name inside the container -> the unix socket
-started: list = []                           # (argv, env, cwd) of every start
+_folder = tempfile.TemporaryDirectory(prefix="eb-")          # where the sockets are; a unix socket's path is short
 
 
 def spawn(argv: list, *, container, job: Job, cwd: str, env: dict, inherit=(), stderr_to_stdout: bool = False):
-    started.append((argv, env, cwd))
     env = dict(env, CODE_RPC_SOCKET=sockets.get(env.get("CODE_RPC_SOCKET"), "/nowhere"))
     if os.path.basename(argv[0]) == "python.exe":
         argv = [sys.executable, "-I", "-X", "utf8", "-u", "-c", _CHILD, *argv[5:]]
-    program = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT if stderr_to_stdout else subprocess.PIPE, pass_fds=tuple(inherit),
-                               start_new_session=True)
+    program = _Program(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT if stderr_to_stdout else subprocess.PIPE, pass_fds=tuple(inherit),
+                       start_new_session=True)
     job.programs.append(program)
     return program
 
@@ -95,11 +103,10 @@ def listen_for_run(package_sid: str, max_instances: int):
     """``code_transport.listen_for_run`` as a unix socket the student's process, a real one, can reach."""
     assert package_sid.startswith("S-1-15-2-")
     name = LOCAL + "edubotics-rpc-" + secrets.token_hex(16)
-    folder = tempfile.mkdtemp(prefix="eb-")
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    listener.bind(os.path.join(folder, "s"))
+    sockets[name] = os.path.join(_folder.name, str(len(sockets)))
+    listener.bind(sockets[name])
     listener.listen(max_instances)
-    sockets[name] = os.path.join(folder, "s")
     return listener, name
 
 
@@ -135,7 +142,6 @@ def install(monkeypatch, broker):
 
     kernel = fake_win_pipes.Kernel()
     Job.made.clear()
-    started.clear()
     monkeypatch.setenv("SYSTEMROOT", "C:\\Windows")
     for name in ("Job", "spawn", "pipe_to_child", "close_handle"):
         monkeypatch.setattr(broker.win_spawn, name, globals()[name])

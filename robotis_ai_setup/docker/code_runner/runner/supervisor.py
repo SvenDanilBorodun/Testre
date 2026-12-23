@@ -543,7 +543,7 @@ class Run:
                 self.finished.set()
 
     def _execute(self) -> None:
-        kill_sequence = self._kill    # the platform's; here always all three
+        kill_sequence = self._kill    # the platform's, by the name the fence of the post-exit sequence reads
         rc, err = self._stage()
         if rc != 0:
             _log.error('stage failed for %s: rc=%d %s', self.run_id, rc, err.strip())

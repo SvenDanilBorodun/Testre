@@ -2,8 +2,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""The process beside the sandbox (spec C, C6-03): it takes a program from the robot tier, runs it in the container, passes on
-what it writes, ends it, and cleans up after it.
+"""The process beside the sandbox (spec C, C6-03): it takes a program from the robot tier, runs it in the container, passes
+on what it writes, ends it, and cleans up after it.
 
     python -X utf8 -I -m edubotics_sandbox.broker --control <n> --runtime <the sandbox's folder>
 
@@ -22,9 +22,9 @@ output pumps, the connection that is the run's life). Here is only what Windows 
 ``win_spawn``, watched by ``_watch`` and cleaned up by ``run_folder``; the control socket is a named pipe
 (``code_transport``) that admits the user alone.
 
-**Before it serves anybody it runs one Python and one Java program through all of it** (``self_test``), and serves nobody when
-one of them fails. There is no lesser sandbox to fall back to: without a container a program could reach the network and
-the student's files, and nothing that needs no administrator would stop it.
+**Before it serves anybody it runs one Python and one Java program through all of it** (``self_test``), and serves nobody
+when one of them fails. There is no lesser sandbox to fall back to: without a container a program could reach the network
+and the student's files, and nothing that needs no administrator would stop it.
 """
 
 from __future__ import annotations
@@ -66,6 +66,7 @@ CONTROL_CONNECTIONS = 8                      # at a time: a run's own, its kill,
 RETRY_S = 0.1                                # a control pipe that has no free place
 WATCH_EVERY_S = 0.25                         # the folder is measured this often; a fast disk takes 500 MB in it
 MEMORY_GRACE_S = 1.0                         # a program that met its MemoryError ends by itself, or it is ended after this
+STAGE_TRIES = 3                              # to empty the folder: the robot tier waits two seconds for „started"
 SELF_TEST_S = 60.0                           # for each of the two programs
 CLEAN_UP_S = 10.0                            # the last run's folder, when the broker ends
 _DATA_PIPE = re.compile(re.escape(code_transport.LOCAL_PREFIX) + r"edubotics-rpc-[0-9a-f]{32}")
@@ -90,7 +91,7 @@ class Runtime(NamedTuple):
     def java_classes(self) -> str:
         return os.path.join(self.root, "runner", "java-classes")
 
-    def java(self, program: str) -> str:
+    def java_program(self, program: str) -> str:
         return os.path.join(self.root, "jdk", "bin", program + ".exe")
 
 
@@ -184,7 +185,7 @@ class Run(supervisor.Run):
 
     def _stage(self) -> tuple[int, str]:
         try:
-            left = run_folder.empty(self._container.folder)
+            left = run_folder.empty(self._container.folder, STAGE_TRIES)
             if left:
                 _log.warning("the container's folder still holds %s", left)
             if self._refusal is None:
@@ -237,11 +238,12 @@ class Run(supervisor.Run):
     def _compile_java(self) -> bool:
         flags = (*L.JAVA_FLAGS, *win_limits.java_flags(self.run_dir), *win_limits.JAVAC_LANGUAGE)
         # Never a bare -Xlint: one of its checks needs the drive's root, which the container may not list.
-        return self._compile([self._runtime.java("javac"), *(f"-J{flag}" for flag in flags), "-g", "-encoding", "UTF-8",
-                              "-d", self._classes(), "-cp", self._runtime.java_classes, *self._java_sources()], env={})
+        return self._compile([self._runtime.java_program("javac"), *(f"-J{flag}" for flag in flags), "-g", "-encoding",
+                              "UTF-8", "-d", self._classes(), "-cp", self._runtime.java_classes, *self._java_sources()],
+                             env={})
 
     def _spawn_java(self) -> win_spawn.Contained:
-        return self._spawn([self._runtime.java("java"), *L.JAVA_FLAGS, *win_limits.java_flags(self.run_dir), "-cp",
+        return self._spawn([self._runtime.java_program("java"), *L.JAVA_FLAGS, *win_limits.java_flags(self.run_dir), "-cp",
                             os.pathsep.join((self._classes(), self._runtime.java_classes)), "edubotics.Launcher", "Main",
                             *self._java_sources()],
                            env=self._student_env(), cwd=self.run_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -291,7 +293,7 @@ class Run(supervisor.Run):
             message = self._job.next_message(WATCH_EVERY_S)
             now = time.monotonic()
             if message == win_spawn.ACTIVE_PROCESS_LIMIT:
-                self._end("killed", texts_de.PROCESSES_DE.format(count=win_limits.PROCESSES))
+                self._end("killed", texts_de.PROCESSES_DE.format(count=win_limits.MAX_PROCESSES))
             elif message == win_spawn.JOB_MEMORY_LIMIT:
                 # The program gets a MemoryError. One that stops there goes on or says so itself; one that goes on
                 # allocating is ended.
@@ -325,8 +327,8 @@ class Broker(supervisor.Supervisor):
 
     def bind(self) -> None:
         """Take the control pipe's name, which the station made up for this start alone: ``OSError`` when somebody has it."""
-        self._listener = code_transport.PipeListener(
-            self.address, code_transport.CONTROL_PIPE_SDDL.format(user=code_transport.current_user_sid()), CONTROL_CONNECTIONS)
+        descriptor = code_transport.CONTROL_PIPE_SDDL.format(user=code_transport.current_user_sid())
+        self._listener = code_transport.PipeListener(self.address, descriptor, CONTROL_CONNECTIONS)
         self._listener.settimeout(supervisor._ACCEPT_POLL_S)
 
     def serve_forever(self) -> None:

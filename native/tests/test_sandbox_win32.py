@@ -19,7 +19,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 for _root in ("native/sandbox", "native/engine"):
     sys.path.insert(0, str(REPO / _root))
-from edubotics_sandbox import win_api, win_limits, win_spawn  # noqa: E402
+from edubotics_sandbox import win_acl, win_api, win_limits, win_spawn  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
 SID = "S-1-15-2-1-2-3-4-5-6-7"
@@ -141,7 +141,8 @@ def windows(monkeypatch):
         monkeypatch.setattr(win_spawn, "api", lambda: fake)
         monkeypatch.setattr(win_api, "api", lambda: fake)
         monkeypatch.setattr(win_spawn, "open", lambda file, *_a, **_k: file, raising=False)
-        monkeypatch.setattr(win_spawn, "os", types.SimpleNamespace(set_handle_inheritable=fake.set_handle_inheritable, O_RDONLY=0))
+        monkeypatch.setattr(win_spawn, "os", types.SimpleNamespace(
+            set_handle_inheritable=fake.set_handle_inheritable, O_RDONLY=0))
         monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
         monkeypatch.setattr(ctypes, "WinError", lambda code, text: OSError(code, text), raising=False)
         return fake
@@ -255,3 +256,113 @@ def test_the_exit_code_is_the_programs(monkeypatch):
                                      WaitForSingleObject=lambda handle, ms: 0, GetExitCodeProcess=lambda handle: given)
         monkeypatch.setattr(win_spawn, "_winapi", fake, raising=False)
         assert win_spawn.Contained(["x"], 1, 2, None, None).wait() == read
+
+
+# ── the container and the entry on the app's folder ────────────────────────
+
+class ContainerWindows:
+    """``userenv``'s two calls."""
+
+    def __init__(self, created: int, folder: int = 0) -> None:
+        self.created, self.folder, self.calls, self.held = created, folder, [], ctypes.create_unicode_buffer("C:\\P\\AC")
+
+    def CreateAppContainerProfile(self, name, _display, _description, capabilities, count, out):
+        self.calls.append(("create", name, capabilities, count))
+        out._obj.value = 0x77 if self.created == 0 else None
+        return self.created
+
+    def GetAppContainerFolderPath(self, sid, out):
+        self.calls.append(("folder", sid))
+        out._obj.value = ctypes.addressof(self.held) if self.folder == 0 else None
+        return self.folder
+
+    def FreeSid(self, sid):
+        self.calls.append(("free sid", sid.value))
+
+    def CoTaskMemFree(self, address):
+        self.calls.append(("free folder", address.value == ctypes.addressof(self.held)))
+
+
+@pytest.fixture
+def raises_its_number(monkeypatch):
+    def error(code, text):
+        made = OSError(code, text)
+        made.winerror = code
+        return made
+    monkeypatch.setattr(ctypes, "WinError", error, raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
+
+
+@pytest.mark.parametrize("created, frees", [(0, [("free sid", 0x77)]), (-2147024713, [])])
+def test_the_container_is_made_once_and_then_found(monkeypatch, raises_its_number, created, frees):
+    """0x800700B7: the account has it already."""
+    fake = ContainerWindows(created)
+    monkeypatch.setattr(win_spawn, "api", lambda: fake)
+    sid = win_spawn.package_sid()
+    assert win_spawn.open_container() == win_spawn.Container(sid, "C:\\P\\AC")
+    assert fake.calls == [("create", "EduBotics.Station.Sandbox", None, 0), *frees, ("folder", sid), ("free folder", True)]
+
+
+@pytest.mark.parametrize("created, folder", [(-2147024891, 0), (0, -2147024894)])
+def test_a_pc_that_gives_no_container_is_an_error(monkeypatch, raises_its_number, created, folder):
+    monkeypatch.setattr(win_spawn, "api", lambda: ContainerWindows(created, folder))
+    with pytest.raises(OSError):
+        win_spawn.open_container()
+
+
+class AclWindows:
+    def __init__(self, fail=None) -> None:
+        self.fail, self.calls, self.held = fail, [], set()
+
+    def _give(self, out, address):
+        out._obj.value = address
+        self.held.add(address)
+
+    def _code(self, name):
+        return 5 if self.fail == name else 0
+
+    def GetNamedSecurityInfoW(self, path, kind, what, owner, group, dacl, sacl, descriptor):
+        self.calls.append(("read", path, kind, what))
+        if not self._code("read"):
+            dacl._obj.value = 0x1010             # inside the descriptor: freed with it, never by itself
+            self._give(descriptor, 0x1000)
+        return self._code("read")
+
+    def ConvertStringSidToSidW(self, text, out):
+        self.calls.append(("sid", text))
+        self._give(out, 0x2000)
+        return 1
+
+    def SetEntriesInAclW(self, count, entry, old, new):
+        found = entry._obj
+        self.calls.append(("merge", count, old.value, found.grfAccessPermissions, found.grfAccessMode, found.grfInheritance,
+                           found.TrusteeForm, found.ptstrName))
+        if not self._code("merge"):
+            self._give(new, 0x3000)
+        return self._code("merge")
+
+    def SetNamedSecurityInfoW(self, path, kind, what, owner, group, dacl, sacl):
+        self.calls.append(("write", path, kind, what, owner, group, dacl.value, sacl))
+        return self._code("write")
+
+    def LocalFree(self, address):
+        if address.value:
+            self.held.remove(address.value)
+
+
+@pytest.mark.parametrize("fail", [None, "read", "merge", "write"])
+def test_the_folder_gets_one_entry_beside_those_it_has(monkeypatch, raises_its_number, tmp_path, fail):
+    fake = AclWindows(fail)
+    for module in (win_acl, win_api):
+        monkeypatch.setattr(module, "api", lambda: fake)
+    if fail is None:
+        win_acl.grant_runtime(SID, tmp_path)
+        dacl = 0x4                               # DACL_SECURITY_INFORMATION alone: neither owner nor inheritance is touched
+        assert fake.calls == [
+            ("read", str(tmp_path), 1, dacl), ("sid", SID),
+            ("merge", 1, 0x1010, 0x1200A9, 1, 0x3, 0, 0x2000),      # read and execute, granted, to all below, for a SID
+            ("write", str(tmp_path), 1, dacl, None, None, 0x3000, None)]
+    else:
+        with pytest.raises(OSError):
+            win_acl.grant_runtime(SID, tmp_path)
+    assert fake.held == set()

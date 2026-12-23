@@ -67,7 +67,7 @@ class StreamData(ctypes.Structure):
 
 NO_SEARCH = HANDLE(-1).value                 # INVALID_HANDLE_VALUE, FindFirstStreamW's „nothing found"
 
-_PROTOTYPES = {
+_WIN32_CALLS = {
     "kernel32": {
         "CloseHandle": (BOOL, (HANDLE,)),
         "LocalFree": (POINTER, (POINTER,)),
@@ -107,7 +107,7 @@ _PROTOTYPES = {
 def api():
     """The calls by their names."""
     found = type("Win32", (), {})()
-    for library, functions in _PROTOTYPES.items():
+    for library, functions in _WIN32_CALLS.items():
         dll = ctypes.WinDLL(library, use_last_error=True)
         for name, (restype, argtypes) in functions.items():
             function = getattr(dll, name)

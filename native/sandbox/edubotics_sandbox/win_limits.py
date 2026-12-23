@@ -18,7 +18,7 @@ from typing import NamedTuple
 
 MIB = 1024 * 1024
 MEMORY_BYTES = {"python": 512 * MIB, "java": 1024 * MIB}     # runner_limits.RLIMIT_AS_BYTES
-PROCESSES = 32                                               # runner_limits.RLIMIT_NPROC
+MAX_PROCESSES = 32                                               # runner_limits.RLIMIT_NPROC
 FOLDER_BYTES = 64 * MIB                                      # the compose file's /work
 CPUS = 1.0                                                   # the compose file's cpus
 JVM_RAM_BYTES = 768 * MIB                                    # the compose file's mem_limit, what a JVM there takes for the PC's
@@ -50,7 +50,7 @@ class Limits(NamedTuple):
 
 def limits(language: str, processors: int) -> Limits:
     share = CPUS / max(1, processors)
-    return Limits(MEMORY_BYTES[language], PROCESSES, max(1, min(10000, round(share * 10000))))
+    return Limits(MEMORY_BYTES[language], MAX_PROCESSES, max(1, min(10000, round(share * 10000))))
 
 
 def java_flags(run_dir: str) -> list[str]:

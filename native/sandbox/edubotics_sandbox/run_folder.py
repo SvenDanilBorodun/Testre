@@ -87,11 +87,11 @@ def _stream_bytes(path: str) -> int:
     return total
 
 
-def empty(folder: str) -> list[str]:
+def empty(folder: str, tries: int = REMOVE_TRIES) -> list[str]:
     """Remove everything below ``folder`` but the temp folder itself; what could not be removed is answered."""
     require_own(folder)
     left: list[str] = []
-    for _ in range(REMOVE_TRIES):
+    for _ in range(tries):
         left = [name for name in os.listdir(folder) if not _removed(os.path.join(folder, name), name == TEMP)]
         if not left:
             break

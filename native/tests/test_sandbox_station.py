@@ -134,7 +134,8 @@ def installed_for_all():
         for part in parts:
             shutil.copytree(sandbox_rig.windows_runtime() / part, folder / "sandbox" / part)
         if granted:
-            _run(sys.executable, "-X", "utf8", "-I", "-m", "edubotics_sandbox.win_acl", "--grant-runtime", str(folder / "sandbox"))
+            _run(sys.executable, "-X", "utf8", "-I", "-m", "edubotics_sandbox.win_acl", "--grant-runtime",
+                 str(folder / "sandbox"))
         entries = ["*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX", "*S-1-3-4:(OI)(CI)(RX,D,DC)"]
         if granted:
             entries.append(f"*{edubotics_sandbox.package_sid()}:(OI)(CI)RX")

@@ -198,7 +198,7 @@ def test_a_question_to_a_capture_process_that_dies_is_answered_at_once(tmp_path)
         rig.stage.wait_for("capture", "starts")
         answer = rig.supervisor.ask_capture("scan", "scan_result")
         rig.stage.wait_for("capture", "scan")
-        assert rig.supervisor.ask_capture("probe", "probe_result").result(10) is None, "one question at a time"
+        assert rig.supervisor.ask_capture("probe", "probe_result").result(10) == supervisor.BUSY, "one question at a time"
         rig.kill("capture")
         assert answer.result(10) is None
 
@@ -237,6 +237,50 @@ def test_what_a_child_is_told_arrives_whole_and_in_order(tmp_path):
         entries = rig.stage.wait_for("capture", "bridge_stop", supervisor.UNTOLD_MAX)
         assert [entry["number"] for entry in entries] == list(range(supervisor.UNTOLD_MAX))
         assert len(rig.stage.journal("capture", "starts")) == 1
+
+
+def test_what_a_tier_says_of_its_arm_is_added_to_the_last_look(tmp_path):
+    """``arm_state`` is C4-09's to send, whole or in part (``Supervisor``'s docstring has the table). Whether the arm is
+    under power is known while its tier lives; afterwards „Stoppen“ must not be judged by an old yes."""
+    says = [{"event": "arm_state", "torqued": True, "follower_state": "holding"}, {"event": "arm_state", "a word": "of later"},
+            {"event": "arm_state", "partial_samples": 3}]
+    with Rig(tmp_path, robot={"says": says}) as rig:
+        rig.stage.wait_for("arm-link", "exits")
+        rig.wait_for(supervisor.DOWN)
+        looked = rig.supervisor.verdict
+        assert looked.follower_port == "COM7" and looked.torqued is False
+        rig.up()
+        expected = looked._replace(torqued=True, follower_state="holding", partial_samples=3)
+        end = time.monotonic() + 10
+        while rig.supervisor.verdict != expected:
+            assert time.monotonic() < end, rig.supervisor.verdict
+            time.sleep(0.005)
+        assert rig.ask("stop").outcome == supervisor.STOPPED
+        assert rig.supervisor.verdict == expected._replace(torqued=None, partial_samples=0)
+
+
+def test_a_second_question_to_the_cameras_is_told_they_are_busy(tmp_path):
+    with Rig(tmp_path, capture={"silent": True}) as rig:
+        rig.stage.wait_for("capture", "starts")
+        rig.supervisor.ask_capture("scan", "scan_result")
+        assert rig.supervisor.ask_capture("probe", "probe_result").result(10) == supervisor.BUSY
+
+
+def test_a_program_windows_does_not_start_is_no_loose_cable(tmp_path, monkeypatch):
+    """A protection program of the school blocks it: „USB-Kabel prüfen“ alone sent a class to the arm."""
+    spawn = supervisor.spawn.spawn_child
+
+    def blocked(argv, **how):
+        if "robot" in argv:
+            raise PermissionError(5, "Zugriff verweigert")
+        return spawn(argv, **how)
+    monkeypatch.setattr(supervisor.spawn, "spawn_child", blocked)
+    with Rig(tmp_path) as rig:
+        begun = time.monotonic()
+        assert rig.ask("start").outcome == supervisor.CRASHED and time.monotonic() - begun < 20, "not READY_S long"
+        said = rig.log()
+        assert said.count("[FEHLER] " + texts_de.CHILD_BLOCKED_DE) == 1
+        assert said.index("[FEHLER] " + texts_de.CHILD_BLOCKED_DE) < said.index("[FEHLER] " + texts_de.TIER_KEEPS_ENDING_DE)
 
 
 def test_the_school_s_proxy_is_asked_before_every_start_of_a_tier_and_not_waited_for_longer_than_agreed(tmp_path,

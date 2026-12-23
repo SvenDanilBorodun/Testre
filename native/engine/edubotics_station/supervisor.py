@@ -58,8 +58,8 @@ from edubotics_station import school_proxy, texts_de
 # The four budgets of a stop, each inside the next (test_stop_budget.py). The node waits this long for a recording's end:
 SHUTDOWN_FINALIZE_WAIT_S = edubotics_sources.load(edubotics_sources.RECORDING_SHUTDOWN).SHUTDOWN_FINALIZE_WAIT_S
 ROBOT_TIER_STOP_BUDGET_S = 40.0          # then the tier is killed (C5-04 adds the glide to the rest pose)
-STATION_STOP_BUDGET_S = 120.0            # the station's whole orderly end
-STATION_PARENT_GONE_BUDGET_S = 130.0     # after the host is gone: the station ends itself, however it hangs
+STATION_STOP_BUDGET_S = 120.0            # the station's whole orderly end: the sum of its parts, which nothing counts down
+STATION_PARENT_GONE_BUDGET_S = 130.0     # after its stop began: the station ends itself, however it hangs
 SESSION_END_BUDGET_S = 4.0               # Windows logs off: what the recorder finalizes in it (Appendix 4 B1.4)
 
 # ``ready`` came 3.6 to 3.8 s after the start on GitHub's Windows machine; a school PC's first start, with a scanner that
@@ -528,6 +528,28 @@ class Supervisor:
     * ``capture.argv(control) -> [str]``: the capture process for its end of a control channel. It takes ``bridge_start
       {ingest_port, preamble, roles, profile}``, ``bridge_stop``, ``shutdown`` and the end of the channel, answers
       ``scan`` with ``scan_result`` and ``probe`` with ``probe_result``, and says ``state {ok, code}`` when that changes.
+      A line goes to it for a start, a stop or a question, never for a click: whoever takes ``UNTOLD_MAX`` lines too late
+      is ended.
+    * The robot tier, on its control channel:
+
+      ============== ======================================= ============================================================
+      says           with                                    when
+      ============== ======================================= ============================================================
+      ``port``       ``name``, ``port``, ``code``            its sidecar's port, before or after ``ready``
+      ``ready``      ``internal_port``, ``ingest_port``      once
+      ``arm_state``  any fields of ``Verdict``, by name      C4-09: when its arm link connected, and when one of them
+                                                             changes. What it leaves out stays as the last look said;
+                                                             ``torqued`` and ``partial_samples`` count while it lives
+      ============== ======================================= ============================================================
+
+      It hears ``shutdown``, and at a logoff ``session_end {budget_s}`` with a ``shutdown`` right behind it, which is what
+      ends the tier of today. One that knows ``session_end`` (C4-12, C5-04) acts on the first and must not begin the long
+      way of a stop on the second.
+    * No sentence says yet what the ARM does. After „Stoppen“, three ends in a row or a start without ``ready`` the board
+      holds it for up to 300 s and then lets go (spec B §8.5): C5-04 brings that sentence, and before it C4-09 must not
+      show ``STOPPED_DE``, ``TIER_KEEPS_ENDING_DE`` or ``TIER_NOT_READY_DE`` by themselves beside a real arm.
+    * Whoever talks to the board holds the robot (``place``): a firmware update (C7-02) and an arm that is lowered without a
+      tier (C5-04) take a use of their own.
 
     ``place`` is what a start needs of this PC (``robot_env.Place``): ``take(use)`` and ``let_go(use)``, ``prepare(use)``,
     ``environment()``. A ``use`` of the robot is everything from ``DOWN`` to ``DOWN``: a look, or an environment with its
@@ -570,8 +592,8 @@ class Supervisor:
         return answer
 
     def ask_capture(self, event: str, answered_by: str, **fields) -> Future:
-        """One question to the capture process: the event that answers it, or ``None`` (there is none, it is busy with
-        another question, or it said nothing for ``CAPTURE_ANSWER_S`` and was ended)."""
+        """One question to the capture process: the event that answers it, ``BUSY`` while it has another one, or ``None``
+        (there is none, or it said nothing for ``CAPTURE_ANSWER_S`` and was ended)."""
         answer: Future = Future()
         self._events.put(lambda: self._ask_capture(event, answered_by, fields, answer))
         return answer
@@ -766,6 +788,8 @@ class Supervisor:
             missing.remove(ROBOT_TIER)
         except Exception as error:   # noqa: BLE001 - the kind alone: a message may quote the secret
             _LOGGER.error(f"the {missing[0]} could not be started ({type(error).__name__})")
+            if self._machine.crashes == 0:
+                self._say(texts_de.CHILD_BLOCKED_DE)
         finally:
             for end in (*ends, theirs):
                 end.close()
@@ -821,8 +845,9 @@ class Supervisor:
             if said == "ready":
                 self._bridge["ingest_port"] = event.get("ingest_port")
                 self._step(self._machine.ready, child.number)
-            elif said == "arm_state":                    # the tier's own arm link knows better than the last look (C4-09)
-                self.verdict = Verdict(**{key: value for key, value in event.items() if key in Verdict._fields})
+            elif said == "arm_state":                    # its own arm link knows better than the last look
+                self.verdict = (self.verdict or Verdict("not_asked"))._replace(
+                    **{key: value for key, value in event.items() if key in Verdict._fields})
         elif said == "state":
             self.capture_state = event
         elif self._question is not None and said == self._question[0]:
@@ -848,6 +873,8 @@ class Supervisor:
 
     def _tier_gone(self) -> None:
         self._hops.close()
+        if self.verdict is not None:
+            self.verdict = self.verdict._replace(torqued=None, partial_samples=0)       # nobody knows any more
 
     def _start_capture(self) -> None:
         number = self._machine.capture_number
@@ -863,7 +890,7 @@ class Supervisor:
 
     def _ask_capture(self, event: str, answered_by: str, fields: dict, answer: Future) -> None:
         if CAPTURE not in self._children or self._question is not None:
-            _give(answer, None)
+            _give(answer, BUSY if CAPTURE in self._children else None)
             return
         self._question = (answered_by, answer, self._clock.now() + CAPTURE_ANSWER_S)
         self._children[CAPTURE].tell(event, **fields)

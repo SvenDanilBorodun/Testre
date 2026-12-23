@@ -31,7 +31,7 @@ import time
 
 import edubotics_sources
 
-MARKERS = ("[FEHLER]", "[WARNUNG]", "[STOPP]", "[OK]")
+MARKERS = ("[FEHLER]", "[WARNUNG]", "[STOPP]", "[OK]", "[DATEN]", "[CLOUD]", "[TECHNIK]")
 LOGGER_PREFIX = re.compile(r"\[(?:INFO|WARN|ERROR|FATAL)\] \[[^\]]*\]: ")      # edubotics_runtime.logger's
 OWN_INFO = "[INFO] "                         # German behind the logger's prefix; without one it is the prefix itself
 SECRET_PATHS = ("/daten-api/", "/pair/")

@@ -304,8 +304,8 @@ class SystemApi:
 
     async def _cameras_scan(self, request, zone) -> web.Response:
         answer = await self._ask_capture("scan", "scan_result")
-        if answer is None:
-            return _refused(503, self._capture()[2] or texts_de.CAPTURE_DOWN_DE)
+        if not isinstance(answer, dict):
+            return self._no_answer(answer)
         cameras = [{"path": camera["path"], "name": camera["name"]} for camera in answer["cameras"]]
         self._cameras = {camera["path"]: camera["name"] for camera in cameras}
         return _json(200, {"ok": True, "cameras": cameras})
@@ -315,6 +315,9 @@ class SystemApi:
             return await asyncio.wait_for(asyncio.wrap_future(
                 self._supervisor.ask_capture(event, answered_by, **fields)), CAPTURE_ANSWER_S)
         return None
+
+    def _no_answer(self, answer) -> web.Response:
+        return _refused(503, texts_de.BUSY_DE if answer == supervisor.BUSY else self._capture()[2] or texts_de.CAPTURE_DOWN_DE)
 
     async def _cameras_preview(self, request: web.BaseRequest, zone) -> web.Response:
         """The picture itself comes with the capture process (C4-10)."""
@@ -363,8 +366,8 @@ class SystemApi:
         if self._supervisor.phase not in (supervisor.DOWN, supervisor.LOOKING):
             return _refused(409, texts_de.STOP_FIRST_DE)              # the bridge has the camera the probe would open
         answer = await self._ask_capture("probe", "probe_result", device=scene)
-        if answer is None:
-            return _refused(503, self._capture()[2] or texts_de.CAPTURE_DOWN_DE)
+        if not isinstance(answer, dict):
+            return self._no_answer(answer)
         if line := answer.get("log_de"):
             _LOGGER.info(line if line.startswith("[") else f"[INFO] {line}")
         if not answer.get("reason_de"):

@@ -13,6 +13,7 @@ LeRobot itself: ``native/tests/smokes/test_failed_save.py``.
 """
 
 import contextlib
+import errno
 import gc
 import json
 import os
@@ -256,7 +257,19 @@ def test_a_file_pyarrow_never_closed_is_let_go(tmp_path, no_room, part, begun):
     assert _content(root) == before
 
 
-@pytest.mark.parametrize('cache', ['full', 'path too long'])
+def _no_long_paths(monkeypatch):
+    """A school's PC, where only an administrator lifts Windows' limit: no folder of 248 characters or more is made, and
+    CPython says that it „is not there“ (WinError 206), which is what LeRobot takes for a dataset it should download."""
+    mkdir = os.mkdir
+
+    def limited(path, *args, **kwargs):
+        if len(os.path.abspath(path)) >= 248:
+            raise FileNotFoundError(errno.ENOENT, 'The filename or extension is too long', str(path))
+        return mkdir(path, *args, **kwargs)
+    monkeypatch.setattr(os, 'mkdir', limited)
+
+
+@pytest.mark.parametrize('cache', ['full', 'a path too long for any PC', "a path too long for a school's PC"])
 def test_the_dataset_is_not_blamed_for_what_the_pc_cannot_do(tmp_path, monkeypatch, cache):
     """The student's next click is „Hochladen“, whose gate has LeRobot load the dataset, which writes a cache. An ext4 disk
     without a free byte takes that cache's lock file; ``datasets`` then finds no room and says so without an errno."""
@@ -270,11 +283,31 @@ def test_the_dataset_is_not_blamed_for_what_the_pc_cannot_do(tmp_path, monkeypat
     with monkeypatch.context() as pc:
         if cache == 'full':
             pc.setattr(datasets.builder, 'has_sufficient_disk_space', lambda *_, **__: False)
-        else:
-            pc.setattr(datasets.config, 'HF_DATASETS_CACHE', tmp_path.joinpath(*['long' * 50] * 25))    # Linux takes 4096
-        with pytest.raises(v3_surgery.NotChecked):
+        elif 'any' in cache:                            # Windows takes 32 767 characters where long paths are on
+            pc.setattr(datasets.config, 'HF_DATASETS_CACHE', tmp_path.joinpath(*['long' * 50] * 170))
+        else:                                           # the folder itself is short enough, what ``datasets`` makes in it is not
+            pc.setattr(datasets.config, 'HF_DATASETS_CACHE', tmp_path / ('c' * max(1, 230 - len(str(tmp_path)))))
+            _no_long_paths(pc)
+        with pytest.raises(v3_surgery.NotChecked) as raised:
             v3_surgery.integrity(root)
+        assert raised.value.pcs is True
     v3_surgery.integrity(root)
+
+
+def test_what_only_lerobot_refuses_is_not_blamed_on_the_pc(tmp_path):
+    """A column of another type passes our checks. „Sieh nach, ob noch genug Speicher frei ist“ would send the student nowhere."""
+    import pyarrow as pa
+    root = Path(tmp_path, 'datasets', REPO)
+    dataset = _open(root)
+    _record(dataset)
+    dataset.save_episode()
+    dataset.finalize()
+    file = next((root / 'data').rglob('*.parquet'))
+    table = dataset_metadata.pq.read_table(file)
+    dataset_metadata.pq.write_table(table.set_column(table.schema.get_field_index('action'), 'action', pa.array(['x'] * FRAMES)), file)
+    with pytest.raises(v3_surgery.NotChecked) as raised:
+        v3_surgery.integrity(root)
+    assert raised.value.pcs is False
 
 
 def test_without_it_a_closed_dataset_is_no_whole_one(tmp_path, fails):

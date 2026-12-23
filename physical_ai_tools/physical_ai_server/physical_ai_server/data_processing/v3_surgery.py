@@ -40,6 +40,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import tempfile
 import time
 
 import av
@@ -57,6 +58,7 @@ FEATURE_KEY_RE = re.compile(r'^[A-Za-z0-9._-]+$')
 MAX_INDEX = 10 ** 6
 TASKS_PATH = 'meta/tasks.parquet'
 INFO_PATH = 'meta/info.json'
+STATS_PATH = 'meta/stats.json'
 EPISODES_DIR = 'meta/episodes'
 # Columns a copy renumbers; every OTHER data column is payload and copied verbatim.
 INDEX_COLUMNS = ('index', 'episode_index', 'task_index')
@@ -140,8 +142,27 @@ class SurgeryError(RuntimeError):
 
 
 class NotChecked(RuntimeError):
-    """A dataset passed our own checks and LeRobot could not load it on this PC: its loader writes a cache of its own (a
-    full disk, a path too long). That is no verdict about the dataset, so it is no ``SurgeryError``."""
+    """A dataset passed our own checks and LeRobot could not load it. That is no verdict about the dataset, so it is no
+    ``SurgeryError``. ``pcs``: it is known to be this PC, for the loader writes a cache of its own (a full disk, a path
+    too long). Else nobody knows what it is, and nobody may say so."""
+
+    def __init__(self, error):
+        super().__init__(f'{type(error).__name__}: {error}')
+        self.pcs = platform_compat.unreadable(error) or not _loads_here()
+
+
+def _loads_here() -> bool:
+    """Does LeRobot's loader take a table of one row on this PC? The folders of its cache have names of one length,
+    whatever is in them, so a path too long for a dataset is too long for this one."""
+    try:
+        from datasets import Dataset                    # function-local (sidecar fence)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            table = Path(folder) / 'one_row.parquet'
+            pq.write_table(pa.table({'row': [0]}), table)
+            Dataset.from_parquet(str(table))
+        return True
+    except Exception:  # noqa: BLE001 — whatever it is, no dataset is the reason
+        return False
 
 
 def _parquet_below(folder) -> list:
@@ -700,6 +721,18 @@ def _physical_index(root) -> list:
     return phys
 
 
+def check_stats(src) -> dict:
+    """``meta/stats.json``, by which a training normalises: an object with an entry for every feature the episodes have
+    statistics of. LeRobot takes a dataset without the file."""
+    path = confine(src.root, STATS_PATH)
+    if not path.exists():
+        return {}
+    stats = json.loads(_patiently(path.read_text, encoding='utf-8'))
+    if not isinstance(stats, dict) or not all(isinstance(stats.get(feature), dict) for feature in stat_names(src)):
+        raise SurgeryError('broken', 'stats')
+    return stats
+
+
 def verify(out_root, parts) -> list:
     """Production verify of an assembled output against its ``parts`` (P3,
     R-22, G-15). NEVER raises but for a file that is there and cannot be read
@@ -816,7 +849,8 @@ def integrity(root, *, known_good=frozenset()) -> 'Source':
     file under ``data/`` reads (LeRobot loads them by glob) and their ``index``
     columns concatenated are ``0..total_frames-1``, every episode has ``length``
     data rows, and every video file the episodes reference demuxes to its end
-    with at least as many frames as its episodes claim — except the files in
+    with at least as many frames as its episodes claim, and ``stats.json`` covers
+    the features — except the files in
     ``known_good`` (byte-equal to the record's ``files``, checked by the caller),
     so the cost follows what changed since the last sync. LeRobot's own loader
     runs LAST (the repo id is nobody's, and nobody is asked for it). Raises
@@ -848,11 +882,12 @@ def integrity(root, *, known_good=frozenset()) -> 'Source':
                 c.close()
             if n < frames:
                 raise SurgeryError('broken', f'{path.name}: {n} < {frames} frames')
+        check_stats(src)
         from physical_ai_server.data_processing.lerobot_local import LeRobotDataset
         try:
             _patiently(LeRobotDataset, 'integrity/check', root=root)
         except Exception as e:  # noqa: BLE001
-            raise NotChecked(f'{type(e).__name__}: {e}') from e
+            raise NotChecked(e) from e
         return src
     except NotChecked:
         raise

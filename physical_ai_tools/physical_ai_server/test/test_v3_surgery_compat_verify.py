@@ -246,14 +246,32 @@ def test_integrity_runs_lerobots_loader_last(tmp_path, lerobot_calls):
     OSError('Not enough disk space. Needed: Unknown size (download: Unknown size)'),     # datasets, on a full ext4 disk
     FileNotFoundError(2, 'The filename or extension is too long', 'C:/cache/huggingface/datasets/x.lock'),
     RuntimeError('does not load'), MemoryError()], ids=repr)
-def test_what_keeps_lerobot_from_loading_is_no_verdict(tmp_path, lerobot_calls, error):
+@pytest.mark.parametrize('loads_here', [True, False], ids=['the loader works', 'the loader takes no table'])
+def test_what_keeps_lerobot_from_loading_is_no_verdict(tmp_path, lerobot_calls, monkeypatch, error, loads_here):
     """Our own checks have passed, and LeRobot's loader writes a cache of its own on this PC. „Beschädigt … Lösche ihn“
-    was said about whole datasets (2026-12-23)."""
+    was said about whole datasets, and then „sieh nach, ob noch genug Speicher frei ist“ about damaged ones: it is the PC
+    only when that is known, by the error's number or because the loader takes no other table either."""
     root = build_dataset(tmp_path / 'lena' / 'omx_f_i')
     lerobot_calls['load_error'] = error
+    monkeypatch.setattr(V, '_loads_here', lambda: loads_here)
     with pytest.raises(V.NotChecked) as e:
         V.integrity(root)
     assert not isinstance(e.value, V.SurgeryError) and e.value.__cause__ is error
+    assert e.value.pcs is (not loads_here or isinstance(error, MemoryError) or error.args[0] == 28)
+
+
+@pytest.mark.parametrize('content', ['', '{"action": {"mean": [0.1', '\0' * 400, '[]', '{}', '{"action": 3}'])
+def test_a_damaged_stats_file_is_damage_a_repair_heals(tmp_path, lerobot_calls, content):
+    """LeRobot's save rewrites it in place, a full disk or a power cut empties it, and only LeRobot's loader looked: the
+    dataset was locked and the student sent to look for room (2026-12-23). The takes themselves are whole."""
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_i')
+    (root / 'meta' / 'stats.json').write_text(content, encoding='utf-8')
+    with pytest.raises(V.SurgeryError) as e:
+        V.integrity(root)
+    assert e.value.code == 'broken' and lerobot_calls['load'] == [], 'refused before the loader'
+    assert len(V.salvage(root).episodes) == 3
+    (root / 'meta' / 'stats.json').unlink()             # LeRobot takes a dataset without it
+    V.integrity(root)
 
 
 @pytest.mark.parametrize('error', [OSError(24, 'Too many open files'), OSError(12, 'Cannot allocate memory'), MemoryError()],

@@ -111,24 +111,24 @@ def test_a_marker_wins_over_every_other_state(root, lib):
 @pytest.mark.parametrize('trouble', [errno.EMFILE, errno.EIO, errno.EACCES])
 def test_what_the_pc_cannot_read_just_now_is_never_called_incomplete(root, lib, monkeypatch, trouble):
     """„Unvollständig“ offers the deletion. One file after the other: the pointer, info.json, the tables, the stamps."""
-    def refused(real, turn, seen):
-        def read(path, *a, **k):
-            if 'omx_f_ok' in str(path):
-                seen.append(str(path))
-                if len(seen) == turn:
-                    raise OSError(trouble, os.strerror(trouble), str(path))
+    files, held = [], [None]
+
+    def read(real):
+        def refused(path, *a, **k):
+            if 'omx_f_ok' in str(path) and str(path) not in files:
+                files.append(str(path))
+            if str(path) == held[0]:
+                raise OSError(trouble, os.strerror(trouble), str(path))
             return real(path, *a, **k)
-        return read
-    for turn in range(1, 20):
-        seen = []
-        with monkeypatch.context() as pc:
-            pc.setattr(L.Path, 'read_text', refused(L.Path.read_text, turn, seen))
-            pc.setattr(V.pq, 'read_table', refused(V.pq.read_table, turn, seen))
-            entry = by_id(L.Library(root=root, robot_type='omx_f').scan([], ids=[f'{NS}/omx_f_ok']))[f'{NS}/omx_f_ok']
-        if len(seen) < turn:
-            break
-        assert entry['state'] == 'unreadable', seen[-1]
-    assert turn > 3 and entry['state'] == 'ok'
+        return refused
+    monkeypatch.setattr(L.Path, 'read_text', read(L.Path.read_text))
+    monkeypatch.setattr(V.pq, 'read_table', read(V.pq.read_table))
+
+    def state():
+        return by_id(L.Library(root=root, robot_type='omx_f').scan([], ids=[f'{NS}/omx_f_ok']))[f'{NS}/omx_f_ok']['state']
+    assert state() == 'ok' and len(files) >= 4
+    for held[0] in list(files):
+        assert state() == 'unreadable', held[0]
 
 
 def test_reserved_suffixes_hidden_files_records_and_symlinks_are_never_listed(lib):

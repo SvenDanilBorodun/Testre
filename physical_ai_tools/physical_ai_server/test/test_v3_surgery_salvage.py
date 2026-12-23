@@ -46,7 +46,8 @@ EPISODES = Path('meta') / 'episodes' / 'chunk-000'
                          ids=lambda e: type(e).__name__ + str(getattr(e, 'errno', '') or ''))
 def test_what_the_pc_cannot_do_costs_no_episode(tmp_path, monkeypatch, trouble):
     """„Reparieren“ took a table file it could not read for once for a damaged one, and its episodes were gone."""
-    root = build_dataset(tmp_path / 'lena' / 'omx_f_a', lengths=(20, 21))
+    dataset = tmp_path / 'lena' / 'omx_f_a'
+    root = build_dataset(dataset, lengths=(20, 21))
     _split_episode_file(root, 1)
     real = pq.read_table
 
@@ -57,9 +58,11 @@ def test_what_the_pc_cannot_do_costs_no_episode(tmp_path, monkeypatch, trouble):
     monkeypatch.setattr(pq, 'read_table', read)
     with pytest.raises(type(trouble)):
         V.salvage(root)
-    S.session_marker_path(root).write_text('{}', encoding='utf-8')
-    said = edit_worker.run_edit({'mode': 'repair', 'dataset_path': str(root)}, root=tmp_path)
-    assert (said['success'], said['message']) == (False, texts_de.DATASET_NOT_NOW_DE)
+    S.session_marker_path(dataset).write_text('{}', encoding='utf-8')
+    said = edit_worker.run_edit({'mode': 'repair', 'dataset_path': str(dataset)}, root=tmp_path)
+    held = P.platform_compat.is_busy(trouble)                           # with generations 13 is another program's file
+    assert (said['success'], said['message']) == (
+        False, texts_de.DATASET_FILE_BUSY_DE if held else texts_de.DATASET_NOT_NOW_DE)
     monkeypatch.undo()
     assert len(V.salvage(root).episodes) == 2
 

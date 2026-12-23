@@ -317,6 +317,33 @@ def test_a_fault_in_the_supervisor_costs_the_event_and_not_the_station(tmp_path,
         assert "failed on an event (KeyError" in text and "could not tier gone (ZeroDivisionError" in text
 
 
+def test_an_action_that_fails_takes_no_other_one_along(tmp_path, monkeypatch):
+    """A tier that crashed: the cameras are told to stop although the page's end of it could not be closed."""
+    with Rig(tmp_path) as rig:
+        rig.up()
+        rig.stage.wait_for("capture", "bridge_start")
+        monkeypatch.setattr(rig.supervisor._hops, "close", lambda: 1 / 0)
+        rig.kill("robot")
+        rig.stage.wait_for("capture", "bridge_stop")
+
+
+def test_no_pair_starts_beside_the_arm_link_of_a_look(tmp_path):
+    """One process has the arm's port: the second one would find it taken."""
+    with Rig(tmp_path, arm_link={"lingers_s": 0.7}) as rig:
+        rig.up()
+        rig.stage.wait_for("arm-link", "starts", 2)
+        assert rig.stage.journal("arm-link", "exits")[0]["at"] < rig.stage.journal("arm-link", "starts")[1]["at"]
+
+
+def test_a_tier_that_takes_no_pictures_is_sent_none(tmp_path):
+    """The product's own tier has no ingest yet (C4-10): its ``ready`` names no port."""
+    with Rig(tmp_path, robot={"ingest_port": None}) as rig:
+        rig.up()
+        assert rig.ask("stop").outcome == supervisor.STOPPED
+        rig.log()
+        assert not rig.stage.journal("capture", "bridge_start") and "takes no pictures" in rig.files()["station.log"]
+
+
 def test_a_look_whose_arm_link_dies_found_no_arm(tmp_path):
     with Rig(tmp_path, arm_link={"look_hangs": True}) as rig:
         rig.stage.wait_for("arm-link", "asked")
@@ -337,8 +364,10 @@ def test_what_an_old_child_still_says_is_nobody_s(tmp_path):
         before, done = rig.supervisor.verdict, threading.Event()
         for event in ({"event": "arm_state", "torqued": True}, {"event": "ready", "internal_port": 1, "ingest_port": 2}):
             rig.supervisor._events.put(lambda event=event: rig.supervisor._told(supervisor.ROBOT_TIER, old, event["event"], event))
+        rig.supervisor._watch(supervisor.ROBOT_TIER, old)                                  # its exit, once more
         rig.supervisor._events.put(done.set)
         assert done.wait(10) and rig.supervisor.verdict == before
+        assert rig.supervisor.runs(supervisor.ROBOT_TIER) and rig.supervisor.phase == supervisor.UP
         assert not [entry for entry in rig.stage.journal("hops", "ready") if entry["event"]["internal_port"] == 1]
 
 

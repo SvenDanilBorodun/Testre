@@ -133,6 +133,7 @@ def _arm_link(stage: Stage, orders: dict, arguments) -> int:
             stage.note("arm-link", "client gone", served=served)
             if orders.get("ignores_the_end"):
                 _hang()
+            time.sleep(orders.get("lingers_s", 0.0))
             return 0 if served else 4
         served = True
         stage.note("arm-link", "asked", message=message.decode("utf-8", "replace"))
@@ -159,7 +160,7 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
         return orders["exit_code"]
     if orders.get("ready", True):
         time.sleep(orders.get("ready_after_s", 0.0))
-        port = 41000 + os.getpid() % 1000
+        port = orders.get("ingest_port", 41000 + os.getpid() % 1000)
         control.send("ready", internal_port=orders.get("internal_port", 40000), ingest_port=port)
         stage.note("robot", "ready", ingest_port=port, preamble=preamble, secret=secret)
     for event in orders.get("says", ()):

@@ -35,6 +35,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
+import stat
 import struct
 import sys
 import time
@@ -264,8 +265,8 @@ def _make(path: Path, sddl: str, make, is_ours) -> bool:
         if new := make(path, sddl):
             break
         if ours():
-            os.chmod(path, 0o755)                # Windows: not read-only
             SYSTEM.set_security(path, sddl)
+            os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)               # Windows: not read-only
             break
         aside = path.with_name(f"{path.name}.untrusted-{number}")
         if not os.path.lexists(aside):

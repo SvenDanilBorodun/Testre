@@ -428,12 +428,16 @@ def test_a_file_in_a_folder_is_judged_by_itself(kit, disk, facts, verdict):
     assert kit_calib.file_verdict(own / "nowhere", A) == "owner_unreadable"
 
 
-def test_the_installer_unmarks_a_file_of_its_own(kit, disk):
+def test_the_installer_unmarks_a_file_of_its_own(kit, disk, monkeypatch):
     """An administrator's „Schreibgeschützt“ on ``kit.json``: no account could write in it, nor take the mark away."""
     (kit / "kit.json").chmod(0o444)
-    disk.account = kit_calib.ADMINISTRATORS
+    disk.account, done = kit_calib.ADMINISTRATORS, []
+    unmark, set_security = os.chmod, disk.set_security
+    monkeypatch.setattr(disk, "set_security", lambda path, sddl: done.append("list") or set_security(path, sddl))
+    monkeypatch.setattr(kit_calib.os, "chmod", lambda path, mode: done.append("mark") or unmark(path, mode))
     kit_calib.apply_installer_acl(kit)
     assert (kit / "kit.json").stat().st_mode & 0o200
+    assert done == ["list", "mark"] * 5, "the list first: with an old one that names nobody the mark cannot be taken away"
 
 
 def test_the_installer_keeps_what_is_there_when_it_runs_again(kit, disk):

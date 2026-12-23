@@ -594,6 +594,7 @@ def test_a_request_that_is_gone_breaks_nothing_beside_the_loop(monkeypatch):
         go_on = threading.Event()
         work = system_api._beside(lambda: (go_on.wait(5), went_on.set()))
         work.cancel()
+        await asyncio.sleep(0.05)                                    # the cancelling reaches the thread's own answer
         go_on.set()
         await asyncio.sleep(0.2)
     asyncio.run(page())

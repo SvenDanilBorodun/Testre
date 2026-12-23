@@ -177,7 +177,7 @@ def test_a_kit_file_without_end_is_not_read_into_memory(machine, monkeypatch):
 def test_a_slot_somebody_forged_costs_nobody_the_kit(machine):
     """A number no other one can follow, and a kit larger than its slot."""
     path, kit = machine / "kit.json", of(MAX, machine)
-    for number, more in ((10 ** 300, {}), (1 << 62, {}), (5, {"wrist_camera": "x" * 16_000}), (5, {"later": "x" * 16_000})):
+    for number, more in ((10 ** 4300 - 1, {}), (1 << 62, {}), (5, {"wrist_camera": "x" * 16_000}), (5, {"later": "x" * 16_000})):
         text = f"{number} {json.dumps({'camera_roles': [], **more})}".encode()
         path.write_bytes((hashlib.sha256(text).hexdigest().encode() + b" " + text)[:kit_state.SLOT].ljust(2 * kit_state.SLOT))
         kit.change(scene_camera_profile="tower_v1")
@@ -204,12 +204,15 @@ def test_a_camera_s_name_has_an_end(machine):
 
 # ── who holds the robot ──────────────────────────────────────────────────────────────────────────────────────
 
-def test_a_second_account_is_told_who_holds_the_kit(machine, record_property):
+def test_a_second_account_is_told_who_holds_the_kit(machine, record_property, monkeypatch):
     max_s, eva_s = of(MAX, machine), of(EVA, machine)
     assert max_s.take("environment") is None and max_s.take("environment") is None, "again and again"
     assert max_s.take("reset") is None
     max_s.release("environment")
     assert max_s.holds and eva_s.holder() == "SCHULE\\max", "somebody of that station still needs it"
+    with monkeypatch.context() as asking:
+        asking.setattr(kit_state, "_hold", lambda path, make: pytest.fail("its own lock is asked of nobody"))
+        assert max_s.holder() == "SCHULE\\max"
     assert max_s.holder() == "SCHULE\\max"
     begun = time.monotonic()
     assert eva_s.take("environment") == texts_de.KIT_IN_USE_DE.format(name="SCHULE\\max")

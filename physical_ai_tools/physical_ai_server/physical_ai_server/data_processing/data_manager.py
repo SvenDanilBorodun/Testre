@@ -516,22 +516,34 @@ class DataManager:
             return None
         return save_path.parent / (save_path.name + self.SESSION_MARKER_SUFFIX)
 
-    def _write_session_marker(self):
+    def _put_session_marker(self, durable=False):
+        """With the note of what the dataset held before the save that may be
+        running (save_journal). ``durable``: on the disk before the next save can
+        begin; never at a count, which a collision's trip makes too."""
+        marker = self._session_marker_path()
+        if marker is None or getattr(self, '_lerobot_dataset', None) is None:
+            return                              # a Start that opened no dataset has nothing to mark
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        journal = getattr(self, '_save_journal', None)
+        payload = json.dumps({
+            'repo_id': getattr(self, '_save_repo_name', ''),
+            'episodes_saved': getattr(self, '_record_episode_count', 0),
+            'status': getattr(self, '_status', ''),
+            'started_unix': getattr(self, '_session_started_unix', 0),
+            'holds': journal.note() if journal is not None else None,
+        })
+        tmp = marker.with_name(marker.name + '.tmp')
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(payload)
+            if durable:
+                f.flush()
+                os.fsync(f.fileno())
+        os.replace(tmp, marker)
+        self._session_marker_written = True
+
+    def _write_session_marker(self, durable=False):
         try:
-            marker = self._session_marker_path()
-            if marker is None or getattr(self, '_lerobot_dataset', None) is None:
-                return                          # a Start that opened no dataset has nothing to mark
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            payload = json.dumps({
-                'repo_id': getattr(self, '_save_repo_name', ''),
-                'episodes_saved': getattr(self, '_record_episode_count', 0),
-                'status': getattr(self, '_status', ''),
-                'started_unix': getattr(self, '_session_started_unix', 0),
-            })
-            tmp = marker.with_name(marker.name + '.tmp')
-            tmp.write_text(payload, encoding='utf-8')
-            os.replace(tmp, marker)
-            self._session_marker_written = True
+            self._put_session_marker(durable)
         except Exception as e:  # noqa: BLE001 — telemetry must never block
             print(f'[WARNUNG] Sitzungsmarker konnte nicht geschrieben '
                   f'werden: {e}', file=sys.stderr, flush=True)
@@ -579,7 +591,7 @@ class DataManager:
             if (getattr(self, '_session_marker_enabled', False)
                     and not getattr(self, '_session_marker_written', True)):
                 self._session_started_unix = time.time()
-                self._write_session_marker()
+                self._write_session_marker(durable=True)
 
         if self._status == 'warmup':
             self._current_task = 0
@@ -971,6 +983,7 @@ class DataManager:
         if not unfinished:
             try:
                 ds.finalize()
+                self._flush_the_save()
             except Exception as e:  # noqa: BLE001 — taken back below
                 print(f'[FEHLER] finalize failed: {e!r}', file=sys.stderr, flush=True)
                 unfinished = self._in_doubt = True
@@ -988,6 +1001,11 @@ class DataManager:
         # no stale-session notice.
         self._clear_session_marker()
         return True
+
+    def _flush_the_save(self) -> None:
+        journal = getattr(self, '_save_journal', None)
+        if journal is not None:
+            journal.flush()
 
     def _take_the_save_back(self, dataset) -> bool:
         """The dataset as the last checkpoint left it, or False: not proven."""
@@ -1037,6 +1055,7 @@ class DataManager:
         try:
             if getattr(self, '_checkpoint_closed', None) is not ds:
                 ds.finalize()
+                self._flush_the_save()
                 self._checkpoint_closed = ds
                 self._save_journal = None       # of the time before this episode, which is saved now
         except Exception as e:  # noqa: BLE001 — the finish branch takes the episode back
@@ -1048,12 +1067,15 @@ class DataManager:
         try:
             reopened = reopen()
             self._prepare_dataset(reopened)
+            # Must succeed: to the old note the episode just saved is „new“.
+            self._put_session_marker(durable=True)
         except Exception as e:  # noqa: BLE001 — LeRobot cannot open the dataset: the session ends
             if self._held_for_now(e):
                 self._checkpoint_pending = True
                 return False
             print(f'[FEHLER] checkpoint after episode {episode}: reopen failed ({e!r}); '
                   f'the session ends', file=sys.stderr, flush=True)
+            self._save_journal = None           # no save failed that could be taken back
             self._in_doubt = True
             self._finish_without_a_save()
             return False

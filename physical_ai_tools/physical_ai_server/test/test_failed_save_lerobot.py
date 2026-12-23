@@ -13,14 +13,17 @@ LeRobot itself: ``native/tests/smokes/test_failed_save.py``.
 """
 
 import gc
+import json
+import os
 from pathlib import Path
+import shutil
 
 import pytest
 
 pytest.importorskip('lerobot')
 
 from lerobot.datasets import dataset_metadata, dataset_writer, video_utils  # noqa: E402
-from physical_ai_server.data_processing import v3_surgery  # noqa: E402
+from physical_ai_server.data_processing import data_editor_v3, dataset_sync, save_journal, v3_surgery  # noqa: E402
 from physical_ai_server.data_processing.lerobot_dataset_wrapper import LeRobotDatasetWrapper  # noqa: E402
 from physical_ai_server.data_processing.save_journal import SaveJournal  # noqa: E402
 import test_v3_surgery_layout as layout  # noqa: E402
@@ -140,6 +143,58 @@ def test_the_dataset_is_what_it_was_and_records_on(tmp_path, fails, episodes, st
         again.finalize()
         v3_surgery.integrity(root)
         assert LeRobotDatasetWrapper(REPO, root=str(root)).num_episodes == episodes + 1
+
+
+@pytest.mark.parametrize('rebuild', [False, True], ids=['the boot', 'Reparieren'])
+@pytest.mark.parametrize('step', STEPS)
+@pytest.mark.parametrize('episodes', [0, 2])
+def test_a_session_that_died_inside_a_save_is_put_back_to_its_note(tmp_path, fails, episodes, step, rebuild):
+    """A kill or a power cut: nobody closes anything. The crash marker has the note, and the robot's boot reads it. An
+    ``info.json`` torn in LeRobot's rewrite made every earlier episode unreachable (2026-12-23)."""
+    root = Path(tmp_path, 'datasets', REPO)
+    for episode in range(episodes):
+        earlier = _open(root)
+        _record(earlier, seed=episode)
+        earlier.save_episode()
+        earlier.finalize()
+    dataset = _open(root)
+    before = _content(root)
+    marker = dataset_sync.session_marker_path(root)
+    marker.write_text(json.dumps({'holds': SaveJournal(dataset.root).note()}), encoding='utf-8')
+    _record(dataset, seed=7, task='Eine Aufgabe, die der Datensatz noch nicht hat.')
+    fails(step, True, root)
+    with pytest.raises(OSError):
+        dataset.save_episode()
+        dataset.finalize()
+    dead = Path(tmp_path, 'after the restart', REPO)                # as the disk has it: ``dataset`` never closes it
+    shutil.copytree(root.parent, dead.parent)
+    said = data_editor_v3.repair_dataset_v3(str(dead), rebuild=rebuild)
+    assert _content(dead) == before
+    assert (said['intact'], said['rebuilt'], said['kept']) == (True, False, episodes)
+    assert not dataset_sync.session_marker_path(dead).exists()
+    if episodes:
+        v3_surgery.integrity(dead)
+
+
+def test_a_note_that_is_not_of_this_dataset_changes_nothing(tmp_path):
+    """What is not in the note would be removed: a dataset laid over it, or an old file that is another one now."""
+    root = Path(tmp_path, 'datasets', REPO)
+    first = _open(root)
+    _record(first)
+    first.save_episode()
+    first.finalize()
+    note, marker = SaveJournal(root).note(), dataset_sync.session_marker_path(root)
+    second = _open(root)
+    _record(second, seed=1)
+    second.save_episode()
+    second.finalize()
+    old = next((root / 'data').rglob('file-000.parquet'))
+    os.utime(old, ns=(1, 1))
+    before = _content(root)
+    for said in ({'holds': note}, {'holds': {**note, 'folder': 'another'}}, {'holds': {}}, {}, None):
+        marker.write_text('torn' if said is None else json.dumps(said), encoding='utf-8')
+        assert save_journal.mend(root) is False
+        assert _content(root) == before
 
 
 def test_a_close_that_never_comes_through_leaves_nothing_behind(tmp_path, no_room_for_the_row):

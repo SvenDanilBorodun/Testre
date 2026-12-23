@@ -527,6 +527,28 @@ def _promote_split(tmp_rest, tmp_new, records, logger):
         logger.warning(f'split: the journal is removed later: {e!r}')
 
 
+def _put_back_to_its_note(dataset: Path, logger) -> Optional[int]:
+    """A session that died inside a save left the dataset broken: what its crash marker notes is put back
+    (``save_journal``). The episodes it holds then, None: it is still broken."""
+    if not _load_sibling('data_processing', 'save_journal').mend(dataset):
+        return None
+    logger.info(f'repair_dataset_v3: {dataset.name} is put back to the last finished save')
+    root = _live(dataset)
+    if read_dataset_info(root).get('total_episodes') == 0:
+        return 0                                # as its Start made it: the first save never finished
+    V = _load_sibling('data_processing', 'v3_surgery')
+    try:
+        return len(V.integrity(root).episodes)
+    except V.SurgeryError as e:
+        logger.info(f'repair_dataset_v3: {dataset.name} is still broken ({e})')
+        return None
+
+
+def _lost(claimed, kept) -> Optional[int]:
+    """The episodes ``info.json`` counted beyond the kept ones, None when it could not be read."""
+    return max(0, claimed - kept) if isinstance(claimed, int) and not isinstance(claimed, bool) else None
+
+
 def repair_dataset_v3(
     dataset_path: str,
     logger: Optional[logging.Logger] = None,
@@ -537,14 +559,15 @@ def repair_dataset_v3(
     consistent state of a dataset a hard end left broken. The caller holds the
     dataset's stage lock and the Daten ``edit`` lease (nothing records into it).
 
-    Intact (the integrity gate passes): only the crash marker and the streaming
+    Intact (the integrity gate passes), or put back to what the marker notes
+    (a session that died inside a save): only the crash marker and the streaming
     encoder's temp folders go — nothing is rewritten. Broken: the readable
     prefix of episodes (``v3_surgery.salvage``) is rebuilt by the lossless
     engine into ``<dataset>.tmp_edit``, verified and swapped in like a delete
     (the record keeps every key but ``files``); what cannot be proven whole is
     refused with REPAIR_IMPOSSIBLE_DE and nothing is touched. ``rebuild=False``
-    (the node's boot judgement) never rewrites: a broken dataset is left as it
-    is for the student to repair.
+    (the node's boot judgement) never rebuilds: a dataset that is still broken is
+    left as it is for the student to repair.
 
     Returns ``{'intact', 'rebuilt', 'kept', 'lost'}`` (``lost``: the episodes
     info.json counted beyond the ones kept; ``kept``/``lost`` None when nothing
@@ -559,15 +582,15 @@ def repair_dataset_v3(
         raise DataEditError(f'Datensatz-Ordner nicht gefunden: {src_path.name}', code='not_found')
     claimed = read_dataset_info(root).get('total_episodes')
     try:
-        intact = V.integrity(root)
+        kept = len(V.integrity(root).episodes)
     except V.SurgeryError as e:
-        intact = None
         logger.info(f'repair_dataset_v3: {src_path.name} is broken ({e})')
-    if intact is not None:
+        kept = _put_back_to_its_note(src_path, logger)
+    if kept is not None:
         S.remove_encoder_strays(root)
         _paths().platform_compat.unlink_with_retry(S.session_marker_path(src_path))
         logger.info(f'repair_dataset_v3: {src_path.name} is intact, its crash marker removed')
-        return {'intact': True, 'rebuilt': False, 'kept': len(intact.episodes), 'lost': 0}
+        return {'intact': True, 'rebuilt': False, 'kept': kept, 'lost': _lost(claimed, kept)}
     if not rebuild:
         return {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None}
     try:
@@ -585,7 +608,7 @@ def repair_dataset_v3(
     with _or_discarded(tmp):
         rec = _record_with_files(src_path, S.own_record(src_path, S.folder_id(src_path)), S.files_manifest(tmp))
     _swap(tmp, src_path, rec, logger, progress=progress)
-    lost = max(0, claimed - kept) if isinstance(claimed, int) and not isinstance(claimed, bool) else None
+    lost = _lost(claimed, kept)
     logger.info(f'repair_dataset_v3: success, {kept} episodes kept, {lost} lost')
     return {'intact': False, 'rebuilt': True, 'kept': kept, 'lost': lost}
 

@@ -12,16 +12,22 @@ no whole one. Its ``finalize()`` is no proof either way: after one that failed t
 first could not write, or never return again.
 
 So the recorder notes what the dataset holds each time it opens it (a Start, every checkpoint), and after a failure puts
-exactly that back: SQLite's rollback journal, in memory. The proof is the comparison with the note, not a judgement: that
-state is the one LeRobot had just opened. Every checkpoint makes the next save open files of its own, so what it leaves
-is new files and those three.
+exactly that back: SQLite's rollback journal. The proof is the comparison with the note, not a judgement: that state is
+the one LeRobot had just opened. Every checkpoint makes the next save open files of its own, so what it leaves is new
+files and those three.
+
+A session that dies inside a save, or before the disk has it, puts nothing back. For that the note is in the crash marker
+too, and the order on the disk is SQLite's: the note, the save, the save's files (``flush``), the next note. After a hard
+end the robot's boot finds the dataset broken and has it put back (``mend``).
 """
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import importlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 
@@ -37,11 +43,37 @@ def _sibling(name):
         return module
 
 
+dataset_paths = _sibling('dataset_paths')
 dataset_sync = _sibling('dataset_sync')
 
 WRITTEN_BY_LEROBOT = ('data', 'meta', 'videos')
 # Below a file nobody can make a folder: whatever is written there never is.
 NOWHERE = Path(__file__)
+
+
+def mend(dataset) -> bool:
+    """Put a dataset whose session died back to what its crash marker notes. True: it is that again. False: nothing was
+    changed, or not everything could be. The caller holds the dataset and has found it broken."""
+    root = dataset_paths.live_dir(dataset)
+    try:
+        note = json.loads(dataset_sync.session_marker_path(dataset).read_text(encoding='utf-8'))['holds']
+        if note['folder'] != root.name:
+            return False
+        journal = SaveJournal.__new__(SaveJournal)
+        journal._root = root
+        journal._small = {root / 'meta' / name: base64.b64decode(content) for name, content in note['small'].items()}
+        journal._there = {root / path: facts and tuple(facts) for path, facts in note['there'].items()}
+        now = journal._look()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    # What is not in the note is removed, so it must be this content's note: every old file is the noted one, and what is
+    # new is one save, which makes one file in each folder.
+    new = [path.parent for path, facts in now.items() if facts is not None and path not in journal._there]
+    if (any(facts is not None and now.get(path) != facts for path, facts in journal._there.items())
+            or any(path.parent != root / 'meta' for path in journal._small)
+            or len(new) - new.count(root / 'meta') > len(set(new) - {root / 'meta'})):
+        return False
+    return journal._put_all_back()
 
 
 class SaveJournal:
@@ -51,6 +83,25 @@ class SaveJournal:
         self._root = Path(root)
         self._small = {p: p.read_bytes() for p in (self._root / 'meta').iterdir() if p.is_file()}
         self._there = self._look()
+
+    def note(self) -> dict:
+        """All of it as JSON, for the crash marker (``mend``)."""
+        def name(path):
+            return path.relative_to(self._root).as_posix()
+        return {'folder': self._root.name, 'there': {name(path): facts for path, facts in self._there.items()},
+                'small': {path.name: base64.b64encode(content).decode() for path, content in self._small.items()}}
+
+    def flush(self) -> None:
+        """What the save wrote, on the disk and no longer in the system's memory alone, which a power cut takes: on ext4 the
+        last half minute of it. Raises what the disk says; asked again it would say „yes“ (PostgreSQL's fsync story)."""
+        for path, facts in self._look().items():
+            if path in self._small or (facts is not None and path not in self._there):
+                try:
+                    with open(path, 'r+b') as f:        # Windows flushes only a writable handle
+                        os.fsync(f.fileno())
+                except OSError as e:
+                    if not dataset_paths.platform_compat.is_busy(e):    # a scanner reads what was just written
+                        raise
 
     def _look(self) -> dict:
         """``{path: (size, mtime)}``, None for a folder and for a file kept whole."""
@@ -75,7 +126,10 @@ class SaveJournal:
         for _ in range(2):                      # the second lets go of a file the first could not finish (Windows)
             with contextlib.suppress(Exception):
                 dataset.finalize()
-            self._remove_what_is_new()
+        return self._put_all_back()
+
+    def _put_all_back(self) -> bool:
+        self._remove_what_is_new()
         for path, content in self._small.items():
             with contextlib.suppress(OSError):
                 self._put_back(path, content)

@@ -361,6 +361,128 @@ class WhatIsNotProvenKeepsItsMarker(_Case):
         self.assertFalse(dm._session_marker_path().exists())
 
 
+class ASaveIsOnTheDiskBeforeItCounts(_Case):
+    """A power cut takes what only the system's memory had: half a minute of videos and rows, while ``info.json`` was there
+    already and counted them. So the order is SQLite's: the marker's note, the save, the save's files, the next note."""
+
+    def disk(self, dm, root, error=None):
+        """What reaches the disk, in order: a file's name when it is flushed, the marker when it is renamed or goes."""
+        import fcntl
+        order, fsync, replace, unlink = [], os.fsync, os.replace, pathlib.Path.unlink
+        marker = dm._session_marker_path()
+
+        def flushed(fd):
+            name = pathlib.Path(os.readlink(f'/proc/self/fd/{fd}') if os.path.isdir('/proc/self/fd') else
+                                fcntl.fcntl(fd, 50, bytes(1024)).split(b'\0')[0].decode()).name
+            order.append(name)
+            if error is not None and name.startswith('file-'):
+                raise error
+            fsync(fd)
+
+        def renamed(src, dst):
+            replace(src, dst)
+            if pathlib.Path(dst) == marker:
+                order.append(('marker', json.loads(marker.read_text('utf-8'))['episodes_saved']))
+
+        def gone(path, *args, **kwargs):
+            unlink(path, *args, **kwargs)
+            if path == marker:
+                order.append('marker gone')
+        return order, (mock.patch('os.fsync', flushed), mock.patch('os.replace', renamed),
+                       mock.patch.object(pathlib.Path, 'unlink', gone))
+
+    def test_the_order(self):
+        dm, uploads, root, _ = self.before_the_save_of(1, n=2)
+        order, patches = self.disk(dm, root)
+        with patches[0], patches[1], patches[2]:
+            self.assertTrue(H.run_to_end(dm))
+        one = ['file-000.mp4', 'file-000.mp4', 'file-000.parquet', 'file-000.parquet', 'info.json', 'stats.json', 'tasks.parquet']
+        two = [name.replace('000', '001') for name in one]
+        marker = dm._session_marker_path().name + '.tmp'
+        first, last = order.index(marker), len(order) - 1 - order[::-1].index(marker)
+        self.assertEqual(first, last, 'the note is flushed once per checkpoint, never at the count')
+        self.assertEqual(sorted(x for x in order[:first] if isinstance(x, str)), one)
+        self.assertEqual(order[first + 1], ('marker', 1))
+        self.assertEqual(sorted(x for x in order[first + 2:] if isinstance(x, str) and x != 'marker gone'), two)
+        self.assertEqual(order[-1], 'marker gone')
+        self.assertEqual(len(uploads), 1)
+
+    def test_a_disk_that_refuses_it_has_not_saved_the_episode(self):
+        """Never asked a second time: the next fsync would answer „yes“ for pages the system has given up."""
+        for n in (5, 2):
+            dm, uploads, root, before = self.before_the_save_of(2, n=n)
+            _, patches = self.disk(dm, root, error=OSError(5, 'Input/output error'))
+            with patches[0], patches[1], patches[2]:
+                self.assertTrue(H.run_to_end(dm))
+            self.nothing_is_left_of_it(dm, uploads, root, before, saved=1)
+
+    def test_a_file_another_program_reads_costs_no_episode(self):
+        """Windows: a virus scanner reads what was just written, and a flush needs to write."""
+        dm, uploads, root, _ = self.before_the_save_of(1, n=2)
+        _, patches = self.disk(dm, root, error=PermissionError(13, 'held by another program'))
+        with patches[0], patches[1], patches[2], mock.patch.object(
+                FSM.save_journal.dataset_paths.platform_compat, 'is_busy', lambda e: isinstance(e, PermissionError)):
+            self.assertTrue(H.run_to_end(dm))
+        self.assertEqual((dm.saved_episode_count(), len(uploads)), (2, 1))
+
+    def test_a_collision_never_waits_for_the_disk(self):
+        """The trip counts the episode a save had just committed, and writes the marker."""
+        dm, _, root, _ = self.before_the_save_of(1, n=3)
+        H.latched_save(dm)
+        order, patches = self.disk(dm, root)
+        with patches[0], patches[1], patches[2]:
+            dm.re_record()
+        self.assertEqual(order, [('marker', 1)])
+
+    def without_a_new_note(self, dm):
+        """The marker's note cannot be renewed from now on; everything else can be written."""
+        replace, marker = os.replace, dm._session_marker_path()
+
+        def refused(src, dst):
+            if pathlib.Path(dst) == marker:
+                raise OSError(28, 'No space left on device')
+            replace(src, dst)
+        return mock.patch('os.replace', refused)
+
+    def test_no_take_is_recorded_behind_a_note_that_was_not_renewed(self):
+        """The old note calls the episode just saved „new“: after a hard end in the next save it would be removed."""
+        dm, uploads, root, _ = self.before_the_save_of(2, n=5)
+        with self.without_a_new_note(dm):
+            self.assertTrue(H.run_to_end(dm))
+        self.assertTrue(whole(root))
+        self.assertEqual((dm.saved_episode_count(), uploads), (2, []))
+        self.assertTrue(dm._session_marker_path().exists())
+
+    def test_never_more_than_one_save_is_taken_away(self):
+        dm, _, root, _ = self.before_the_save_of(2, n=5)
+        old = dm._session_marker_path().read_text(encoding='utf-8')
+        self.assertTrue(self.until(dm, lambda: dm._record_episode_count == 3))
+        dm._session_marker_path().write_text(old, encoding='utf-8')
+        (root / 'meta' / 'info.json').write_text('', encoding='utf-8')
+        torn = files(root)
+        self.assertFalse(FSM.save_journal.mend(root))
+        self.assertEqual(files(root), torn)
+
+    def test_a_note_names_no_file_outside_the_dataset(self):
+        dm, _, root, _ = self.before_the_save_of(2, n=5)
+        marker = dm._session_marker_path()
+        said = json.loads(marker.read_text(encoding='utf-8'))
+        said['holds']['small'].update({'../outside': 'eA==', str(root.parent / 'outside'): 'eA=='})
+        marker.write_text(json.dumps(said), encoding='utf-8')
+        FSM.save_journal.mend(root)
+        self.assertFalse((root.parent / 'outside').exists())
+        self.assertFalse((root / 'meta' / 'outside').exists())
+
+    def test_the_marker_notes_what_the_dataset_held_before_the_save(self):
+        dm, _, root, before = self.before_the_save_of(3, n=5)
+        dm._lerobot_dataset.plan['info'] = 'full'
+        with self.assertRaises(OSError):
+            H.run_to_end(dm)
+        self.assertNotEqual(files(root), before)
+        self.assertTrue(FSM.save_journal.mend(root))            # what the robot does after a hard end
+        self.assertEqual(files(root), before)
+
+
 class TheMarkerOfAnEarlierSession(_Case):
     """A Start that opened no dataset recorded nothing: it writes no marker, and the one that is there is not its own."""
 

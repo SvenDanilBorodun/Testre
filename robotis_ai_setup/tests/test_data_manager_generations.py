@@ -219,7 +219,7 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
                 self.assertEqual(self.start(), (False, busy))
             self.assertEqual(self.files(), before)
         S.MOD.dataset_sync.session_marker_path(self.path).write_text('{}', encoding='utf-8')
-        engine = types.SimpleNamespace(integrity=raises)
+        engine = types.SimpleNamespace(integrity=raises, SurgeryError=type('SurgeryError', (RuntimeError,), {}))
         with self.subTest('judged after a hard end'), mock.patch.dict(sys.modules, {ENGINE + 'v3_surgery': engine}):
             self.assertEqual(self.start(), (False, busy))
         self.assertTrue(S.MOD.dataset_sync.session_marker_path(self.path).exists())

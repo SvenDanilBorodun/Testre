@@ -341,7 +341,7 @@ def test_no_retry_can_hold_up_a_frame():
     assert not [n.lineno for n in ast.walk(opening) if isinstance(n, ast.Attribute)
                 and n.attr in ('live_dir', 'retry_busy') and n not in inside], \
         'every tick calls it: only the first one, which opens the dataset, may wait'
-    marker = next(n for n in ast.walk(recorder) if isinstance(n, ast.FunctionDef) and n.name == '_write_session_marker')
+    marker = next(n for n in ast.walk(recorder) if isinstance(n, ast.FunctionDef) and n.name == '_put_session_marker')
     assert 'os.replace' in ast.unparse(marker) and 'write_json_atomic' not in ast.unparse(marker)
 
 

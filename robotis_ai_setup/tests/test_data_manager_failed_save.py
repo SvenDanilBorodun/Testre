@@ -500,6 +500,13 @@ class TheMarkerOfAnEarlierSession(_Case):
                 self.assertEqual(marker.read_text(encoding='utf-8'), 'of an earlier session')
                 self.assertEqual(uploads, [])
 
+    def test_stays_when_a_session_ends_that_wrote_none(self):
+        dm, uploads, root = self.session(n=2)
+        marker = dm._session_marker_path()
+        marker.write_text('of an earlier session', encoding='utf-8')
+        self.assertEqual(dm.end_for_shutdown(), dm.SHUTDOWN_FINALIZED)          # before its first record step
+        self.assertEqual(marker.read_text(encoding='utf-8'), 'of an earlier session')
+
 
 if __name__ == '__main__':
     unittest.main()

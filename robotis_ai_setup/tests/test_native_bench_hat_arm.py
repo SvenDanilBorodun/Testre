@@ -36,6 +36,7 @@ for _p in (os.path.join(_REPO, "native", "bench"), os.path.join(_REPO, "native",
 
 import b4_link_loss as b4  # noqa: E402
 import b5_stall_smoothness as b5  # noqa: E402
+import b10_seam as b10  # noqa: E402
 import hostbuild  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
@@ -438,6 +439,83 @@ class B5(BenchCase):
                 self.assertEqual(verdict, "fail")
                 for sentence in says:
                     self.assertIn(sentence, " ".join(summary["failures"]))
+
+
+class B10(BenchCase):
+    """The operator's hand is the ``answer``: it turns the limp joint to the tick the test says, and back."""
+
+    def hand(self, sb, parks_at=4080):
+        def answer(prompt):
+            if "+180° stop" in prompt:
+                sid = int(prompt.split("joint ")[1][0])
+                for other, tick in zip((2, 3), HOME[1:3]):
+                    sb.bus.move_by(other, (parks_at if other == sid else tick) - sb.bus.servo(other).present())
+            elif "about 10°" in prompt:
+                for sid, tick in zip((2, 3), HOME[1:3]):
+                    sb.bus.move_by(sid, tick - sb.bus.servo(sid).present())
+            return ""
+        return answer
+
+    def run_b10(self, sb, cases=b10.CASES, parks_at=4080):
+        verdict, doc, _said = self.bench(b10, sb, self.args(cases=list(cases)), answer=self.hand(sb, parks_at))
+        self.assertNotEqual(verdict, "stopped", doc)
+        return verdict, doc["summary"]
+
+    def test_the_board_as_it_is_under_either_servo_planner(self):
+        for planner in ("vc", "none"):
+            with self.subTest(planner=planner):
+                sb = self.board(fs.v1_arm(present=HOME, planner=planner))
+                verdict, summary = self.run_b10(sb)
+                self.assertEqual((verdict, summary["failures"]), ("pass", []))
+                cases = summary["cases"]
+                self.assertEqual((cases["edge-2"]["detail"], cases["edge-3"]["detail"]), (0b10, 0b100))
+                self.assertEqual(cases["clamp"]["farthest_goal_tick"], 3967)
+                self.assertGreater(cases[b10.CASES[-1]]["peak_speed_ticks_s"], 2000, "the last run came near the cap")
+                self.assertEqual(sb.view()["torque_mask"], 0)
+
+    def test_the_first_tick_the_driver_refuses_and_the_last_it_takes(self):
+        verdict, summary = self.run_b10(self.board(fs.v1_arm(present=HOME)), ["edge-2"], parks_at=4056)
+        self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+        self.assertEqual(summary["cases"]["edge-2"]["tick"], 4056)
+        verdict, summary = self.run_b10(self.board(fs.v1_arm(present=HOME)), ["edge-3"], parks_at=4055)
+        self.assertEqual((verdict, summary["failures"]), ("no_bar", []), "a stop before the edge: nothing to judge")
+        self.assertIn("4055 only", summary["not_run"]["edge-3"])
+
+    BROKEN = {
+        "it energises at the edge": ("edge-3", [("generated/bp_arm_spec.h", "#define BP_EDGE_REFUSE_MARGIN_TICKS 40",
+                                                  "#define BP_EDGE_REFUSE_MARGIN_TICKS 12")], "the board answered ok"),
+        "it names another joint": ("edge-2", [("kernel.c",
+            "        *detail = bp_edge_refusal(present, k->torque_mask, bus_fault_at_start);\n",
+            "        *detail = (uint16_t)(bp_edge_refusal(present, k->torque_mask, bus_fault_at_start) << 1);\n")],
+            "the driver names"),
+        "it writes goals up to the edge": ("clamp", [("generated/bp_arm_spec.h", "#define BP_GOAL_EDGE_MARGIN_TICKS 128",
+                                                       "#define BP_GOAL_EDGE_MARGIN_TICKS 0")], "beyond the driver's clamp"),
+        "it clamps too early": ("clamp", [("generated/bp_arm_spec.h", "#define BP_GOAL_EDGE_MARGIN_TICKS 128",
+                                            "#define BP_GOAL_EDGE_MARGIN_TICKS 130")], "beside the path the driver"),
+    }
+
+    def test_every_broken_board_fails_and_is_named(self):
+        cores = self.broken_cores([fault for _case, fault, _says in self.BROKEN.values()])
+        for (name, (case, _fault, says)), core in zip(self.BROKEN.items(), cores):
+            with self.subTest(board=name):
+                sb = self.board(fs.v1_arm(present=HOME), core=core)
+                verdict, summary = self.run_b10(sb, [case])
+                self.assertEqual(verdict, "fail")
+                self.assertIn(says, " ".join(summary["failures"]))
+                self.assertEqual(sb.view()["torque_mask"], 0, "an arm energised at the edge is switched off at once")
+
+    def test_an_arm_that_runs_past_the_margin_fails(self):
+        path = [(0, [2048] * 6), (1_000_000, [2048, 2048, 3967, 2048, 2048, 2048])]
+        items = []
+        for k in range(300):
+            goal = b4.path_goal(path, k * 10_000)
+            pos = list(goal)
+            pos[2] += 127 + (k == 105)
+            items.append({"board_us": k * 10_000, "kernel_state": S.STATE["moving"] if k < 101 else S.STATE["hold"],
+                          "goal": goal, "pos": pos})
+        self.assertIn("128 ticks past its goal", " ".join(b10.judge_path(items, path, 3967)[1]))
+        items[105]["pos"][2] -= 1
+        self.assertEqual(b10.judge_path(items, path, 3967)[1], [])
 
 
 class Killed(BenchCase):

@@ -238,12 +238,15 @@ class HatArm:
         return host_s * 1e6 - self._offset_us + self._trip_us
 
     # ── motion ─────────────────────────────────────────────────────────────
-    def ready(self):
-        """The arm energised and at HOME: the board's probe is ok, ENERGISE passes its guards, the glide its floor
-        check. ``BenchStop`` with the reason otherwise."""
+    def need_probe_ok(self):
         probe = code_name(self.hello["probe_code"])
         if probe != "ok":
             raise BenchStop(f"the board's probe says {probe}: provision or repair the arm first")
+
+    def ready(self):
+        """The arm energised and at HOME: the board's probe is ok, ENERGISE passes its guards, the glide its floor
+        check. ``BenchStop`` with the reason otherwise."""
+        self.need_probe_ok()
         self.clear_latches()
         self.energise()
         self.glide_home()

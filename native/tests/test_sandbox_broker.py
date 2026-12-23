@@ -230,6 +230,10 @@ import wave, weakref, xml.etree.ElementTree, zipfile, zoneinfo
 print(datetime.datetime(2026, 7, 1, tzinfo=zoneinfo.ZoneInfo('Europe/Berlin')).utcoffset())
 print(datetime.date(2026, 3, 1).strftime('%B'), f'{1.5:.2f}')
 print(open('x.txt', 'w').encoding, open('x.txt').encoding)
+print(sorted(name for name in ('copyright', 'credits', 'exit', 'help', 'license', 'quit') if name in dir(__builtins__)
+             or name in __builtins__))
+exit()
+print('nie')
 """
 
 
@@ -238,6 +242,41 @@ def test_a_python_program_of_todays_lessons_runs_as_it_does_today(rig):
     program = rig.run(PYTHON_AS_TODAY)
     assert program.said[0] == "2:00:00" and program.said[1] == "March 1.50", program.story()
     assert [name.lower() for name in program.said[2].split()] == ["utf-8", "utf-8"]
+    assert program.said[3:] == ["['copyright', 'credits', 'exit', 'help', 'license', 'quit']"], program.story()
+    assert program.end == {"ev": "exited", "code": 0}
+
+
+# Everything of Python's library that makes a named pipe on Windows, in the program and in a process it starts.
+PYTHON_PIPES = """
+import asyncio, multiprocessing, sys
+from concurrent.futures import ProcessPoolExecutor
+def twice(n):
+    return 2 * n
+async def child():
+    process = await asyncio.create_subprocess_exec(sys.executable, '-I', '-c', 'print(3)', stdout=asyncio.subprocess.PIPE)
+    return int((await process.communicate())[0])
+if __name__ == '__main__':
+    one, two = multiprocessing.Pipe()
+    one.send(1)
+    print(two.recv())
+    queue = multiprocessing.Queue()
+    process = multiprocessing.Process(target=queue.put, args=(2,))
+    process.start()
+    print(queue.get(timeout=60))
+    process.join()
+    print(asyncio.run(child()))
+    with ProcessPoolExecutor(2) as pool:
+        print(list(pool.map(twice, [1, 2])))
+    with multiprocessing.Manager() as manager:
+        shared = manager.dict(a=4)
+        print(shared['a'])
+"""
+
+
+@pytest.mark.depsfree
+def test_pythons_own_pipes_work_as_they_do_today(rig):
+    program = rig.run(PYTHON_PIPES)
+    assert program.said == ["1", "2", "3", "[2, 4]", "4"], program.story()
 
 
 @needs_java

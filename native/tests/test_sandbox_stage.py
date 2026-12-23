@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
+import types
 from xml.etree import ElementTree
 import zipfile
 
@@ -60,9 +62,28 @@ def test_the_students_interpreter_knows_the_standard_library_and_nothing_else(ba
         "DLLs/_ctypes.pyd", "DLLs/libffi-8.dll", "Lib/os.py", f"Lib/__pycache__/os.{TAG}.pyc",
         "Lib/unittest/test.py", f"Lib/unittest/__pycache__/test.{TAG}.pyc", "Lib/xml/dom/tkinter",
         "Lib/tzdata/__init__.py", f"Lib/tzdata/__pycache__/__init__.{TAG}.pyc", "Lib/tzdata/zoneinfo/Europe/Berlin",
-        "Lib/tzdata-2026.6.dist-info/licenses/LICENSE"}, "what is left out is left out at the top of Lib alone"
+        "Lib/tzdata-2026.6.dist-info/licenses/LICENSE", "Lib/sitecustomize.py",
+        f"Lib/__pycache__/sitecustomize.{TAG}.pyc"}, "what is left out is left out at the top of Lib alone"
     lines = (tmp_path / "python" / "python313._pth").read_text(encoding="utf-8").splitlines()
-    assert lines == ["Lib", "DLLs"], "no site, no root of the app, no „import site“"
+    assert lines == ["Lib", "DLLs", "import site"], "no site-packages, no root of the app; ``site`` brings exit() and help()"
+
+
+@pytest.mark.depsfree
+def test_every_python_in_the_container_names_its_pipes_where_it_may(monkeypatch):
+    """The staged ``sitecustomize``: the same name for the one that makes a pipe and the one that opens it."""
+    asked = []
+    calls = {name: lambda *args, _name=name: asked.append((_name, *args)) or _name
+             for name in ("CreateNamedPipe", "CreateFile", "WaitNamedPipe")}
+    fake = types.SimpleNamespace(**calls)
+    monkeypatch.setitem(sys.modules, "_winapi", fake)
+    runpy.run_path(str(stage_sandbox.SITECUSTOMIZE))
+    assert fake.CreateNamedPipe("\\\\.\\pipe\\pyc-1", 3) == "CreateNamedPipe"
+    fake.WaitNamedPipe("\\\\.\\pipe\\pyc-1", 1000)
+    fake.CreateFile("\\\\.\\pipe\\LOCAL\\edubotics-rpc-1", 0)
+    fake.CreateFile("notiz.txt", 0)
+    assert asked == [("CreateNamedPipe", "\\\\.\\pipe\\LOCAL\\pyc-1", 3),
+                     ("WaitNamedPipe", "\\\\.\\pipe\\LOCAL\\pyc-1", 1000),
+                     ("CreateFile", "\\\\.\\pipe\\LOCAL\\edubotics-rpc-1", 0), ("CreateFile", "notiz.txt", 0)]
 
 
 @pytest.mark.depsfree

@@ -63,6 +63,7 @@ class Station(Rig):
             self.front.__enter__()
             self.front.front.system_api = system_api.SystemApi(self.supervisor, self.kit, self.policy, self.protokoll, "3.0.1")
             self.wait_for(supervisor.DOWN)                       # the look at the start of the app
+            self.let_go()
         except BaseException:
             self.__exit__()
             raise
@@ -72,6 +73,13 @@ class Station(Rig):
         self.front.__exit__()
         super().__exit__(*exc)
         self.kit.release()
+
+    def let_go(self) -> None:
+        """Until this station holds the robot no more: a thread beside the supervisor lets go of it."""
+        end = time.monotonic() + 10
+        while self.kit.holds:
+            assert time.monotonic() < end
+            time.sleep(0.002)
 
     def ask(self, method: str, path: str = "", body=None, within_s: float = 60.0) -> tuple:
         if not path:                                             # the rig's own: the supervisor is asked itself
@@ -332,6 +340,49 @@ def test_a_second_account_is_told_who_holds_the_kit(tmp_path, disk):
             assert station.ask("GET", "/status")[1]["hardware_ready"] is True
     finally:
         holder.release()
+
+
+def test_a_class_that_switches_users_shares_the_robot(tmp_path, disk):
+    """Whoever locked the screen first keeps her app open. The robot is hers while something runs or looks for the arms, and
+    nobody's in between; each page says what is so at that moment."""
+    root = tmp_path / "ProgramData" / "EduBoticsStation" / "kit"
+    disk.account = kit_calib.ADMINISTRATORS
+    kit_calib.apply_installer_acl(root)
+    disk.account = MAX.sid
+
+    def at(station) -> tuple:
+        status = station.ask("GET", "/status")[1]
+        return status["hardware_ready"], status["kit"]["holder"], status["arm"]["follower"]["message"]
+    with Station(tmp_path / "max", kit_root=root, for_machine=True) as first:
+        assert at(first) == (True, None, ""), "her arms were looked at, and she runs nothing"
+        disk.account = EVA.sid
+        with Station(tmp_path / "eva", account=EVA, kit_root=root, for_machine=True) as second:
+            assert at(second) == (True, None, "")
+            assert second.ask("POST", "/environment/start", {})[0] == 200
+            in_use = texts_de.KIT_IN_USE_DE.format(name="eva")
+            assert at(second) == (True, "eva", "") and at(first) == (False, "eva", in_use)
+            disk.account = MAX.sid
+            assert first.ask("POST", "/environment/start", {})[1]["message"] == in_use
+            assert first.ask("POST", "/scan-arms", {"force": True})[1]["message"] == in_use
+            assert second.ask("POST", "/environment/stop", {})[0] == 200
+            second.let_go()
+            assert at(first) == (False, None, texts_de.ARMS_NOT_ASKED_DE), "her last look came to nothing"
+            assert first.ask("POST", "/environment/start", {})[0] == 200
+            assert at(second) == (False, "SCHULE\\max", texts_de.KIT_IN_USE_DE.format(name="SCHULE\\max"))
+
+
+def test_a_start_that_goes_without_a_look_takes_the_robot_all_the_same(tmp_path, disk):
+    """The arms were looked at a moment ago: somebody else can have taken it since."""
+    with Station(tmp_path) as station:
+        assert station.kit.holder() is None
+        other = kit_state.KitState(station.kit.root, False, EVA)
+        assert other.take("environment") is None
+        try:
+            assert station.ask("POST", "/environment/start", {}) == (
+                409, {"ok": False, "message": texts_de.KIT_IN_USE_DE.format(name="eva")})
+        finally:
+            other.release()
+        assert not station.stage.journal("robot")
 
 
 def test_a_kit_root_that_a_user_made_is_never_written_and_the_page_says_why(tmp_path, disk):
@@ -605,6 +656,33 @@ def test_nothing_starts_during_a_reset(tmp_path, monkeypatch):
         assert station.ask("POST", "/environment/start", {}) == (503, {"ok": False, "message": texts_de.BUSY_DE})
         resetting.join(30)
         assert answers[0][0] == 200 and not station.stage.journal("robot")
+
+
+def test_a_start_that_waited_for_the_stop_of_a_reset_waits_for_the_reset(tmp_path, monkeypatch):
+    """Between the stop and the deleting nothing may start: its datasets would go under its hands."""
+    monkeypatch.setattr(system_api, "BUSY_WAIT_S", 20.0)
+    wipe, wiped = system_api.SystemApi._wipe, []
+
+    def slowly(self):
+        time.sleep(0.5)
+        found = wipe(self)
+        wiped.append(time.monotonic())
+        return found
+    monkeypatch.setattr(system_api.SystemApi, "_wipe", slowly)
+    with Station(tmp_path, robot={"finalizes_s": 0.5}) as station:
+        station.ask("POST", "/environment/start", {})
+        body, answers = {"confirm": True, "confirm_again": True, "confirm_text": "ZURÜCKSETZEN"}, []
+        resetting = threading.Thread(target=lambda: answers.append(station.ask("POST", "/factory-reset", body)))
+        resetting.start()
+        station.wait_for(supervisor.STOPPING)
+        assert station.ask("POST", "/factory-reset", body)[0] == 503, "one reset at a time"
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        resetting.join(30)
+        assert answers[0][0] == 200 and wiped[0] < station.stage.journal("robot", "starts")[-1]["at"]
+        assert (station.root / "datasets").is_dir()
+        assert station.ask("POST", "/environment/stop", {})[0] == 200
+        station.let_go()
+        assert station.kit.holder() is None
 
 
 def test_a_page_that_is_closed_during_a_reset_opens_nothing(tmp_path, monkeypatch):

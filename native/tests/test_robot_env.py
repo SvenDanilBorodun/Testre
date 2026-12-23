@@ -82,7 +82,7 @@ def test_a_start_has_everything_the_tier_refuses_to_start_without(place, tmp_pat
     from edubotics_robot import bootstrap
 
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
-    given = place.prepare().environment
+    given = place.prepare(1).environment
     assert bootstrap.missing_environment(given) == []
     root = tmp_path / "root"
     assert {name: given[name] for name in ("EDUBOTICS_ROBOT_TYPE", "EDUBOTICS_CALIB_DIR", "EDUBOTICS_DATA_ROOT", "HF_HOME",
@@ -98,38 +98,38 @@ def test_a_start_has_everything_the_tier_refuses_to_start_without(place, tmp_pat
 
 def test_the_calibration_folder_is_the_first_start_s_and_not_the_app_s(place, tmp_path):
     """Owner R17. The capture process lives from the start of the app on and reads no calibration; it is told the name."""
-    place.take()
+    place.take(1)
     assert place.environment()["EDUBOTICS_CALIB_DIR"] == str(tmp_path / "kit" / "calib" / MAX.sid)
     assert not os.listdir(tmp_path / "kit" / "calib")
-    place.prepare()
+    place.prepare(1)
     assert os.listdir(tmp_path / "kit" / "calib") == [MAX.sid]
 
 
 def test_the_folder_a_start_really_got_is_the_one_the_tier_is_told(place, tmp_path):
-    place.take()
+    place.take(1)
     kit_calib.SYSTEM.account = fake_ntfs.B
     kit_calib.SYSTEM.make_folder(tmp_path / "kit" / "calib" / MAX.sid, "")
     kit_calib.SYSTEM.account = MAX.sid
-    given = place.prepare().environment
+    given = place.prepare(1).environment
     assert given["EDUBOTICS_CALIB_DIR"] == place.environment()["EDUBOTICS_CALIB_DIR"] == str(
         tmp_path / "kit" / "calib" / f"{MAX.sid}.2")
 
 
 def test_a_blocked_calibration_folder_refuses_the_start(place, tmp_path):
-    place.take()
+    place.take(1)
     kit_calib.SYSTEM.account = fake_ntfs.B
     for name in [MAX.sid, *(f"{MAX.sid}.{number}" for number in range(2, 10))]:
         kit_calib.SYSTEM.make_folder(tmp_path / "kit" / "calib" / name, "")
     kit_calib.SYSTEM.account = MAX.sid
     with pytest.raises(supervisor.Refused) as refusal:
-        place.prepare()
+        place.prepare(1)
     assert str(refusal.value) == texts_de.KIT_CALIB_FOLDER_BLOCKED_DE.format(path=tmp_path / "kit" / "calib" / MAX.sid)
 
 
 def test_the_cameras_of_the_kit_reach_the_start(place):
     roles = [{"path": "cam-a", "name": "Turm", "role": "scene"}]
     place.kit.change(camera_roles=roles, scene_camera_profile="tower_v1", wrist_camera=True)
-    prepared = place.prepare()
+    prepared = place.prepare(1)
     assert (prepared.camera_roles, prepared.camera_profile) == (roles, "tower_v1")
     assert prepared.environment["EDUBOTICS_SCENE_CAMERA_PROFILE"] == "tower_v1"
     assert prepared.environment["EDUBOTICS_WRIST_CAMERA"] == "1"
@@ -148,7 +148,7 @@ def test_a_start_whose_files_cannot_be_read_is_refused(place, monkeypatch):
         raise settings.Unreadable(path)
     monkeypatch.setattr(settings, "read", held)
     with pytest.raises(supervisor.Refused) as refusal:
-        place.prepare()
+        place.prepare(1)
     assert str(refusal.value) == texts_de.FILE_FAILED_DE
 
 
@@ -156,14 +156,14 @@ def test_no_token_of_this_pc_reaches_a_child(place, monkeypatch):
     """The student's token is the page's to hand over; one that lies in the PC's environment is somebody else's."""
     for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_TOKEN_PATH"):
         monkeypatch.setenv(name, TOKEN)
-    for given in (place.prepare().environment, place.environment()):
+    for given in (place.prepare(1).environment, place.environment()):
         assert not {"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_TOKEN_PATH"} & set(given) and TOKEN not in given.values()
 
 
 def test_the_activation_rollback_is_retired_and_ignored(place, monkeypatch, lines):
     """Owner Q-C6: nothing moves before a student activates the robot, and no variable of a PC changes that."""
     monkeypatch.setenv("EDUBOTICS_REQUIRE_ACTIVATION", "0")
-    given = place.prepare().environment
+    given = place.prepare(1).environment
     assert "EDUBOTICS_REQUIRE_ACTIVATION" not in given
     assert len([line for line in lines if "EDUBOTICS_REQUIRE_ACTIVATION" in line]) == 1
 
@@ -171,7 +171,7 @@ def test_the_activation_rollback_is_retired_and_ignored(place, monkeypatch, line
 def test_the_native_app_records_grid_only(place, monkeypatch, lines):
     """Owner OQ-C3."""
     monkeypatch.setenv("EDUBOTICS_RECORD_RULE", "phase")
-    assert "EDUBOTICS_RECORD_RULE" not in place.prepare().environment
+    assert "EDUBOTICS_RECORD_RULE" not in place.prepare(1).environment
     assert robot_env.RETIRED["EDUBOTICS_RECORD_RULE"] == "the native app records `grid` only"
     assert [line for line in lines if "EDUBOTICS_RECORD_RULE" in line]
 
@@ -180,7 +180,7 @@ def test_a_rig_s_own_value_goes_along_and_an_unknown_one_does_not(place, monkeyp
     monkeypatch.setenv("EDUBOTICS_GRASP_RETRY", "2")
     monkeypatch.setenv("EDUBOTICS_GRAPS_RETRY", "2")
     monkeypatch.setenv("EDUBOTICS_ROBOT_TYPE", "omx_full")
-    given = place.prepare().environment
+    given = place.prepare(1).environment
     assert given["EDUBOTICS_GRASP_RETRY"] == "2" and "EDUBOTICS_GRAPS_RETRY" not in given
     assert given["EDUBOTICS_ROBOT_TYPE"] == "v1_studio", "what the station computes is no rig's to change"
     assert [line for line in lines if "EDUBOTICS_GRAPS_RETRY" in line]
@@ -193,7 +193,7 @@ def test_the_arrival_trim_is_the_account_s_setting(place, monkeypatch, stored, v
         monkeypatch.setenv("EDUBOTICS_ARM_TRIM", variable)
     place.settings_file.parent.mkdir(parents=True)
     settings.store(place.settings_file, {"port": 29500, **stored})
-    assert place.prepare().environment.get("EDUBOTICS_ARM_TRIM") == given
+    assert place.prepare(1).environment.get("EDUBOTICS_ARM_TRIM") == given
     assert settings.read(place.settings_file)["port"] == 29500
 
 
@@ -201,22 +201,22 @@ def test_the_robot_s_key_is_there_for_its_tier_and_for_no_other(place, tmp_path)
     """``hf_token_crypto`` writes it only where the folder is; a page of another device reads it (C7-03). One of a tier that
     is gone would have a student's token encrypted for nobody."""
     folder = tmp_path / "root" / "run" / "robot-key"
-    place.prepare()
+    place.prepare(1)
     assert folder.is_dir() and not os.listdir(folder)
     (folder / "hf_token_key.json").write_text("{}")
-    place.prepare()
+    place.prepare(1)
     assert not os.listdir(folder), "the last tier's"
 
 
 def test_the_reader_s_copies_of_a_dataset_go_with_the_tier(place, tmp_path):
     """The images keep them in the container's own layer (their Dockerfile): each saved episode makes a new copy of the
     whole episode table, and none is ever read again. Under ``HF_HOME`` they would stay for good."""
-    given = place.prepare().environment
+    given = place.prepare(1).environment
     cache = Path(given["HF_DATASETS_CACHE"])
     assert cache == tmp_path / "root" / "c"
     cache.mkdir(exist_ok=True)
     (cache / "episodes.arrow").write_bytes(b"x")
-    place.prepare()
+    place.prepare(1)
     assert not (cache / "episodes.arrow").exists()
 
 
@@ -242,15 +242,15 @@ def test_a_start_that_could_not_record_is_refused_and_says_what_the_it_can_do(pl
     long_one = robot_env.Place(root, root / "settings.json", place.kit)
     monkeypatch.setattr(policy, "long_paths", lambda: False)
     with pytest.raises(supervisor.Refused) as refusal:
-        long_one.prepare()
+        long_one.prepare(1)
     assert str(refusal.value) == texts_de.ROOT_TOO_LONG_DE.format(path=root, most=robot_env.ROOT_MAX) and not root.exists()
     monkeypatch.setattr(policy, "long_paths", lambda: True)
-    assert long_one.prepare().environment["HF_DATASETS_CACHE"] == str(root / "c"), "the administrator's switch is the way out"
+    assert long_one.prepare(1).environment["HF_DATASETS_CACHE"] == str(root / "c"), "the administrator's switch is the way out"
 
 
 def test_the_sandbox_s_names(place):
     """C6-02: the container's SID is a function of its name alone; the control pipe is new for every start."""
-    first, second = place.prepare().environment, place.prepare().environment
+    first, second = place.prepare(1).environment, place.prepare(1).environment
     assert first["CODE_PACKAGE_SID"] == second["CODE_PACKAGE_SID"] == robot_env.package_sid(robot_env.SANDBOX_CONTAINER)
     pipes = {given["CODE_CONTROL_PIPE"] for given in (first, second)}
     assert len(pipes) == 2 and all(re.fullmatch(r"\\\\\.\\pipe\\edubotics-code-[A-Za-z0-9_-]{22,}", pipe) for pipe in pipes)

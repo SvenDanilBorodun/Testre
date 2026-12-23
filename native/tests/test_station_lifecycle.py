@@ -207,8 +207,8 @@ def test_a_child_that_reads_nothing_holds_nobody(tmp_path):
     """The one thread that owns every child writes into no pipe itself: a capture process that hangs in a driver and a line
     longer than what the pipe takes stood between a student and „Stoppen“."""
     class LongNames(Place):
-        def prepare(self):
-            return super().prepare()._replace(camera_roles=[{"path": "cam-a", "name": "n" * 50_000, "role": "scene"}])
+        def prepare(self, use):
+            return super().prepare(use)._replace(camera_roles=[{"path": "cam-a", "name": "n" * 50_000, "role": "scene"}])
     with Rig(tmp_path, place=LongNames(), capture={"hangs": True}) as rig:
         rig.up()
         asked = time.monotonic()
@@ -266,10 +266,10 @@ def test_a_look_that_is_on_its_way_starts_nothing_after_the_end(tmp_path, monkey
     taking, go_on = threading.Event(), threading.Event()
 
     class Slow(Place):
-        def take(self):
+        def take(self, use):
             taking.set()
             go_on.wait(10)
-            return super().take()
+            return super().take(use)
     with Rig(tmp_path, place=Slow()) as rig:
         assert taking.wait(10)
         rig.supervisor.leave(session_end)
@@ -289,7 +289,7 @@ def test_a_restart_that_cannot_be_prepared_says_why(tmp_path, monkeypatch, how, 
         if how == "refused":
             rig.place.refuses = why
         elif how == "raises":
-            rig.place.prepare = lambda: 1 / 0
+            rig.place.prepare = lambda use: 1 / 0
         else:
             monkeypatch.setattr(supervisor, "PREPARE_S", 0.5)
             rig.place.takes_s = 2.0
@@ -302,6 +302,32 @@ def test_a_restart_that_cannot_be_prepared_says_why(tmp_path, monkeypatch, how, 
             assert time.monotonic() < end, rig.log()
             time.sleep(0.01)
         assert rig.log().count(said) == 1
+
+
+def test_the_robot_is_held_while_something_runs_and_not_a_moment_longer(tmp_path, monkeypatch):
+    """Each use has its own number: letting go of one never takes the robot from the next. A preparation nobody waited for
+    any more lets go of what it took."""
+    with Rig(tmp_path) as rig:
+        def let_go(count):
+            end = time.monotonic() + 10
+            while len([1 for what, _ in rig.place.uses if what == "let go"]) < count:
+                assert time.monotonic() < end, rig.place.uses
+                time.sleep(0.005)
+        rig.wait_for(supervisor.DOWN)
+        let_go(1)
+        rig.up()
+        rig.kill("robot")
+        rig.wait_for(supervisor.WAITING)
+        rig.wait_for(supervisor.UP)
+        assert ("let go", 2) not in rig.place.uses, "a restart is the same use"
+        assert rig.ask("stop").outcome == supervisor.STOPPED
+        let_go(2)
+        assert rig.place.uses[0] == ("take", 1) and {number for _, number in rig.place.uses} == {1, 2}
+        monkeypatch.setattr(supervisor, "PREPARE_S", 0.3)
+        rig.place.takes_s = 1.0
+        assert rig.ask("start").outcome == supervisor.NOT_PREPARED
+        let_go(4)
+        assert [entry for entry in rig.place.uses if entry[1] == 3].count(("let go", 3)) == 2, "once late as well"
 
 
 def test_a_start_that_somebody_waits_for_is_answered_and_not_shouted(tmp_path, monkeypatch):

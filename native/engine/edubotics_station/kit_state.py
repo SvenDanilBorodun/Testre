@@ -14,7 +14,8 @@ made here. In an install of one account the station makes it, under that account
 Every account may change ``kit.json``, which is what the page lets each of them do anyway; so it is read as something
 anybody wrote: whatever is no value of its kind is the default.
 
-One station holds the robot at a time: ``owner.lock`` is open while it does, shared for reading only, so a second
+One station holds the robot at a time, while something of it runs or looks for the arms: a class that switches users
+does not lose it to whoever locked the screen first. ``owner.lock`` is open meanwhile, shared for reading only, so a second
 account's station cannot open it for itself but can read in it whose robot it is. Windows lets go of it when the process
 ends, however it ends. That another account HAS the file and that nobody can open it are two different things to say.
 
@@ -82,6 +83,7 @@ class KitState:
         self._taking = threading.Lock()                       # a look and a reset ask at the same moment
         self._held = None
         self._users: set = set()
+        self.refused = ""                                     # why nobody can have it, which does not pass by itself
         self._spare_id = secrets.token_urlsafe(16)            # until one is stored
         self._said = ""
         self.seen = Kit([], LEGACY, False, self._spare_id)    # what was read last
@@ -92,8 +94,8 @@ class KitState:
     def holds(self) -> bool:
         return self._held is not None
 
-    def take(self, user: str) -> Optional[str]:
-        """Hold the robot for ``user``, a part of this station, until it lets go; the German reason why not."""
+    def take(self, user) -> Optional[str]:
+        """Hold the robot for ``user``, a part of this station by any name, until it lets go; the German reason why not."""
         with self._taking:
             if self._held is None:
                 refusal = self._take()
@@ -105,7 +107,8 @@ class KitState:
     def _take(self) -> Optional[str]:
         if not self._usable(make=True):
             self._say_the_root()
-            return texts_de.KIT_ROOT_BLOCKED_DE
+            self.refused = texts_de.KIT_ROOT_BLOCKED_DE
+            return self.refused
         path, end = self.root / "owner.lock", time.monotonic() + HELD_PATIENCE_S
         while True:
             try:
@@ -114,18 +117,21 @@ class KitState:
             except OSError as error:
                 if not _is_held(error):
                     self._say_blocked(path, error)
-                    return texts_de.KIT_LOCK_BLOCKED_DE.format(path=path)
+                    self.refused = texts_de.KIT_LOCK_BLOCKED_DE.format(path=path)
+                    return self.refused
             if time.monotonic() >= end:
+                self.refused = ""
                 return texts_de.KIT_IN_USE_DE.format(name=_name_in(path))
             time.sleep(POLL_S)
+        self.refused = ""
         self.untrusted_folders = len(kit_calib.untrusted_folders(self.root))
         self._name_the_holder({"name": self.account.name, "sid": self.account.sid})
         return None
 
-    def release(self, user: Optional[str] = None) -> None:
+    def release(self, user=None) -> None:
         """``user`` needs it no more, or nobody does; the others of the PC may have it once the last one let go."""
         with self._taking:
-            self._users = self._users - {user} if user else set()
+            self._users = set() if user is None else self._users - {user}
             if self._held is not None and not self._users:
                 self._name_the_holder({})                     # a program that has the file next is nobody's lesson
                 os.close(self._held)

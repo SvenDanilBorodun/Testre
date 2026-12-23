@@ -72,6 +72,7 @@ class SystemApi:
         self._protokoll, self._version = protokoll, version
         self._cameras: set = set()               # the ids of the last scan: the only ones that are ever opened
         self._resetting = False
+        self._reset_running = None               # its task, which nobody else keeps
         self._net = None                         # the check that runs, or the last one's answer
         self._net_at = float("-inf")
         self._routes = {
@@ -125,7 +126,7 @@ class SystemApi:
     async def _status(self, request, zone: str) -> web.Response:
         kit, holder = await _beside(lambda: (self._kit.last_read(), self._kit.holder()))
         verdict, up = self._supervisor.verdict or supervisor.Verdict("not_asked"), self._supervisor.phase == supervisor.UP
-        ready, why_not = self._hardware()
+        ready, why_not = self._hardware(holder)
 
         def state(child: str) -> str:
             return "running" if self._supervisor.runs(child) else "exited"
@@ -159,14 +160,14 @@ class SystemApi:
             "capture": {"ok": capture_ok, "code": capture_code, "message": capture_says},
             "sandbox": {"ok": False, "message": texts_de.SANDBOX_MISSING_DE}})
 
-    def _hardware(self) -> tuple:
-        """Whether a start can go on, and the German reason why not: a follower that is found, set up and speaks this app's
-        protocol, on the PC whose robot this account holds. Never a leader (owner R6)."""
-        if not self._kit.holds:
-            return False, self._supervisor.why_not or texts_de.ARMS_NOT_ASKED_DE
+    def _hardware(self, holder) -> tuple:
+        """Whether a start can go on now, and the German reason why not: a follower that is found, set up and speaks this
+        app's protocol, on a PC whose robot no other account has at this moment. Never a leader (owner R6)."""
+        if holder is not None and not self._kit.holds:
+            return False, texts_de.KIT_IN_USE_DE.format(name=holder)
         verdict = self._supervisor.verdict
         if verdict is None:
-            return False, texts_de.ARMS_NOT_ASKED_DE
+            return False, self._kit.refused or texts_de.ARMS_NOT_ASKED_DE
         return verdict.follower_code == "ok", "" if verdict.follower_code == "ok" else verdict.follower_message
 
     def _capture(self) -> tuple:
@@ -234,13 +235,13 @@ class SystemApi:
 
     # ── the robot's environment ────────────────────────────────────────────
 
-    async def _ask(self, what: str, within_s: float) -> supervisor.Answer:
+    async def _ask(self, what: str, within_s: float, for_the_reset: bool = False) -> supervisor.Answer:
         """The supervisor's answer; a busy one is asked again for ``BUSY_WAIT_S``. ``TimeoutError`` past ``within_s``: what
-        was asked for goes on."""
+        was asked for goes on. While a reset runs, it alone asks."""
         end = time.monotonic() + BUSY_WAIT_S
         while True:
             busy = supervisor.Answer(supervisor.BUSY)
-            answer = busy if self._resetting else await asyncio.wait_for(
+            answer = busy if self._resetting and not for_the_reset else await asyncio.wait_for(
                 asyncio.wrap_future(self._supervisor.ask(what)), within_s)
             if answer.outcome != supervisor.BUSY or time.monotonic() >= end:
                 return answer
@@ -402,7 +403,7 @@ class SystemApi:
         if body.get("robot_type") != robot_env.ROBOT_TYPE:
             return _refused(400, texts_de.ROBOT_TYPE_DE.format(name=PROFILE.display_name_de))
         return _json(200, {"ok": True, "robot_type": robot_env.ROBOT_TYPE, "display_de": PROFILE.display_name_de,
-                           "scan_requires_leader": False, "hardware_ready": self._hardware()[0],
+                           "scan_requires_leader": False, "hardware_ready": self._hardware(await _beside(self._kit.holder))[0],
                            "message": texts_de.ROBOT_TYPE_SET_DE.format(name=PROFILE.display_name_de)})
 
     async def _update(self, body: dict) -> web.Response:
@@ -415,19 +416,25 @@ class SystemApi:
         word = body.get("confirm_text")
         if not isinstance(word, str) or word.strip().casefold() != RESET_WORD.casefold():
             return _refused(400, texts_de.RESET_WORD_DE.format(word=RESET_WORD), code="confirm_text")
-        if (held := await _beside(lambda: self._kit.take("reset"))) is not None:
-            return _refused(409, held)
-        answer = await self._ask("stop", STOP_ANSWER_S)
-        if answer.outcome != supervisor.STOPPED or self._resetting:
-            return _refused(503, texts_de.BUSY_DE) if answer.outcome != supervisor.STUCK else _refused(500, texts_de.STUCK_DE)
-        self._resetting = True
+        if self._resetting:
+            return _refused(503, texts_de.BUSY_DE)
+        self._resetting = True                   # before anything is waited for: from here on nothing else starts
+        self._reset_running = asyncio.create_task(self._reset())
+        return await asyncio.shield(self._reset_running)     # a page that is closed cancels its answer, not the reset
 
-        def wipe() -> tuple:
-            try:
-                return self._wipe()
-            finally:                             # here, not beside the await: a page that is closed cancels only the answer
-                self._resetting = False
-        left, remains = await _beside(wipe)
+    async def _reset(self) -> web.Response:
+        """It holds the robot itself: the environment lets go of it when it stops."""
+        try:
+            if (held := await _beside(lambda: self._kit.take("reset"))) is not None:
+                return _refused(409, held)
+            answer = await self._ask("stop", STOP_ANSWER_S, for_the_reset=True)
+            if answer.outcome != supervisor.STOPPED:
+                return _refused(500, texts_de.STUCK_DE) if answer.outcome == supervisor.STUCK else _refused(
+                    503, texts_de.BUSY_DE)
+            left, remains = await _beside(self._wipe)
+        finally:
+            self._resetting = False
+            await _beside(lambda: self._kit.release("reset"))
         if left:
             _LOGGER.error(f"{len(left)} parts could not be deleted at the reset: {left[:5]}")
             return _refused(500, texts_de.RESET_LEFT_DE)

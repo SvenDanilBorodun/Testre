@@ -49,14 +49,19 @@ class Place:
         self.refuses = None
         self.takes_s = 0.0
         self.prepared = 0
+        self.uses: list = []
 
-    def take(self):
+    def take(self, use):
+        self.uses.append(("take", use))
         return self.in_use_by
+
+    def let_go(self, use) -> None:
+        self.uses.append(("let go", use))
 
     def environment(self) -> dict:
         return {**os.environ, "EDUBOTICS_ROBOT_TYPE": "v1_studio"}
 
-    def prepare(self) -> supervisor.Prepared:
+    def prepare(self, use) -> supervisor.Prepared:
         time.sleep(self.takes_s)
         self.prepared += 1
         if self.refuses:

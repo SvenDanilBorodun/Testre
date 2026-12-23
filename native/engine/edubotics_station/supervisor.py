@@ -529,7 +529,9 @@ class Supervisor:
       {ingest_port, preamble, roles, profile}``, ``bridge_stop``, ``shutdown`` and the end of the channel, answers
       ``scan`` with ``scan_result`` and ``probe`` with ``probe_result``, and says ``state {ok, code}`` when that changes.
 
-    ``place`` is what a start needs of this PC (``robot_env.Place``): ``take()``, ``prepare()``, ``environment()``."""
+    ``place`` is what a start needs of this PC (``robot_env.Place``): ``take(use)`` and ``let_go(use)``, ``prepare(use)``,
+    ``environment()``. A ``use`` of the robot is everything from ``DOWN`` to ``DOWN``: a look, or an environment with its
+    restarts. In between the other accounts of the PC may have it."""
 
     def __init__(self, hops, place, protokoll, *, arm_link=None, capture=None, tier=tier_argv) -> None:
         self._hops, self._place, self._protokoll = hops, place, protokoll
@@ -542,6 +544,7 @@ class Supervisor:
         self._look_over = threading.Event()      # the look that runs has to end
         self._question: Optional[tuple] = None   # (the capture event that answers it, its future, its deadline)
         self._prepared: Optional[Prepared] = None
+        self._use = 0                            # of the robot, as its place counts them
         self._bridge: dict = {}
         self.done: Future = Future()             # every child is gone: the station may end
         # What the System page shows; each is replaced whole, so any thread reads it as it is.
@@ -618,6 +621,10 @@ class Supervisor:
         actions = self._machine.step(self._clock.now(), event, *details)
         self.phase = self._machine.phase
         if self.phase is not before:
+            if before is DOWN:
+                self._use += 1
+            elif self.phase is DOWN:
+                self._let_go(self._use)
             _LOGGER.info(f"the robot's environment: {before} -> {self.phase}")
             if (said := texts_de.PHASES_DE.get((before, self.phase))) is not None:
                 _LOGGER.info(said)
@@ -655,14 +662,19 @@ class Supervisor:
     def _not_back(self) -> None:
         self._say(texts_de.NOT_BACK_DE.format(why=self.why_not))
 
+    def _let_go(self, use: int) -> None:
+        """Beside the supervisor, since a file is written: a later use has another number, whichever comes first."""
+        threading.Thread(target=self._place.let_go, args=(use,), daemon=True, name="station-let-go").start()
+
     def _look(self) -> None:
         self._look_over = threading.Event()
-        threading.Thread(target=self._look_at_the_arms, args=(self._look_over,), daemon=True, name="station-look").start()
+        threading.Thread(target=self._look_at_the_arms, args=(self._look_over, self._use), daemon=True,
+                         name="station-look").start()
 
-    def _look_at_the_arms(self, over: threading.Event) -> None:
+    def _look_at_the_arms(self, over: threading.Event, use: int) -> None:
         """Beside the supervisor: this account takes the robot, then a short-lived arm link says which arms are there.
         ``looked`` is said once that process is gone, so no pair ever starts beside it."""
-        why, verdict = self._place.take(), None
+        why, verdict = self._place.take(use), None
         try:
             if why is None and self._arm_link is None:
                 verdict = Verdict("not_built", texts_de.ARM_LINK_MISSING_DE)
@@ -708,14 +720,14 @@ class Supervisor:
             child.kill()
 
     def _prepare(self) -> None:
-        threading.Thread(target=self._prepare_the_start, args=(self._machine.number,), daemon=True,
+        threading.Thread(target=self._prepare_the_start, args=(self._machine.number, self._use), daemon=True,
                          name="station-prepare").start()
 
-    def _prepare_the_start(self, number: int) -> None:
+    def _prepare_the_start(self, number: int, use: int) -> None:
         """Beside the supervisor: Windows is asked for the school's proxy first, since the environment is copied after it."""
         try:
             school_proxy.SCHOOL_PROXY.look_up().wait(PROXY_S)
-            prepared = self._place.prepare()
+            prepared = self._place.prepare(use)
         except Refused as refusal:
             _LOGGER.warning(f"the start is refused: {refusal}")
             prepared, why = None, str(refusal)
@@ -728,6 +740,8 @@ class Supervisor:
                 if prepared is None:
                     self.why_not = why
                 self._prepared = prepared
+            if use != self._use or self._machine.phase is DOWN:
+                self._let_go(use)                # nobody waited for it any more, and it took the robot all the same
             self._step(self._machine.prepared, number, prepared is not None)
         self._events.put(came_back)
 

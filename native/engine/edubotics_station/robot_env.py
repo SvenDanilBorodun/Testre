@@ -94,15 +94,20 @@ class Place:
         self.root, self.settings_file, self.kit = user_root, settings_file, kit
         self._calibration = None             # the folder the last start got
 
-    def take(self):
+    def take(self, use):
         """Hold the robot of this PC; the German reason why not."""
-        return self.kit.take("environment")
+        return self.kit.take(use)
 
-    def prepare(self) -> Prepared:
+    def let_go(self, use) -> None:
+        self.kit.release(use)
+
+    def prepare(self, use) -> Prepared:
         """The folders and the environment of one start. After Windows was asked for the school's proxy, whose answer is
         in this process's own environment."""
         if longest_path(self.root) > PATH_MAX and not policy.long_paths():
             raise Refused(texts_de.ROOT_TOO_LONG_DE.format(path=self.root, most=ROOT_MAX))
+        if (why := self.take(use)) is not None:              # a start whose look is a moment old goes without one
+            raise Refused(why)
         try:
             self._calibration = self.kit.own_folder()
         except kit_state.Untrusted as refusal:

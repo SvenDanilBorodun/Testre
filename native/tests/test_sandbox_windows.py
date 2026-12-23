@@ -1,0 +1,232 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""What only Windows can show of the sandbox (spec C, C6-03): what its limits do to Python and to the JVM, what a program
+costs the robot's clock beside it, and who may read the app's folder. The program's life is ``test_sandbox_broker.py``'s,
+what it cannot reach ``test_sandbox_escape_matrix.py``'s, the broker's own ``test_sandbox_station.py``'s."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import sandbox_rig  # noqa: E402
+from sandbox_rig import product  # noqa: E402
+
+from edubotics_proc import win_timing  # noqa: E402
+import edubotics_sandbox  # noqa: E402
+from edubotics_sandbox import run_folder, texts_de, win_acl, win_limits, win_spawn  # noqa: E402
+
+pytestmark = pytest.mark.windows
+TICK_S = 1 / 30
+
+
+@pytest.fixture
+def rig(monkeypatch, tmp_path):
+    with sandbox_rig.rig(monkeypatch, tmp_path) as made:
+        yield made
+
+
+# ── memory ─────────────────────────────────────────────────────────────────
+
+def test_a_python_program_that_takes_too_much_ends_in_its_own_memory_error(rig):
+    program = rig.run("held = []\nwhile True:\n    held.append(bytearray(10 ** 7))\n")
+    assert program.report["kind"] == "memory" and program.report["file"] == "main.py", program.story()
+    assert program.end == {"ev": "exited", "code": 1}
+
+
+def test_a_program_that_catches_its_memory_error_and_goes_on_is_ended(rig, record_property):
+    program = rig.start("held = []\nsaid = False\nwhile True:\n    try:\n        held.append(bytearray(10 ** 7))\n"
+                        "    except MemoryError:\n        if not said:\n            said = True\n            print('voll')\n")
+    full = program.line("voll")
+    program.wait()
+    seconds = program.events[-1][0] - full
+    record_property("seconds_after_the_first_memory_error", round(seconds, 2))
+    assert program.end == {"ev": "exited", "code": -9, "kind": "memory"} and seconds < 2.0, (seconds, program.story())
+
+
+def test_a_program_that_catches_it_and_does_without_goes_on(rig):
+    program = rig.run("import time\ntry:\n    x = bytearray(10 ** 9)\nexcept MemoryError:\n    print('zu viel')\n"
+                      "time.sleep(1.5)\nprint(len(bytearray(10 ** 7)))\n")
+    assert program.said == ["zu viel", "10000000"] and program.end == {"ev": "exited", "code": 0}, program.story()
+
+
+def test_a_java_program_that_takes_too_much_ends_in_its_own_error_and_leaves_no_crash_report(rig, monkeypatch, record_property):
+    left = []
+    empty = run_folder.empty
+
+    def look_first(folder):
+        left.extend(name for _, _, names in os.walk(folder) for name in names)
+        return empty(folder)
+    monkeypatch.setattr(run_folder, "empty", look_first)
+    program = rig.run("import java.util.*;\npublic class Main {\n  public static void main(String[] a) {\n"
+                      "    List<byte[]> held = new ArrayList<>();\n    while (true) { held.add(new byte[10_000_000]); }\n  }\n}\n", "java")
+    record_property("files_left_by_the_jvm", str(left))
+    assert program.report["kind"] == "memory" and program.report["exc_type"] == "OutOfMemoryError", program.story()
+    assert program.end == {"ev": "exited", "code": 1}
+    assert "Main.class" in left and not [name for name in left if name.startswith("hs_err") or name.endswith((".mdmp", ".log"))]
+
+
+# ── processes ──────────────────────────────────────────────────────────────
+
+def test_a_program_that_starts_too_many_is_ended_and_told(rig):
+    program = rig.run("import subprocess, sys, time\nchildren = []\nwhile len(children) < 60:\n"
+                      "    children.append(subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(600)']))\n"
+                      "time.sleep(600)\n")
+    assert program.end == {"ev": "exited", "code": -9, "kind": "killed"}, program.story()
+    assert program.said == [texts_de.PROCESSES_DE.format(count=32)]
+
+
+def test_a_program_that_crashes_shows_no_dialog_and_its_code(rig):
+    started = time.monotonic()
+    program = rig.run("import ctypes\nctypes.string_at(1)\n")
+    assert program.end == {"ev": "exited", "code": -1073741819}, program.story()          # 0xC0000005, access violation
+    assert time.monotonic() - started < 30.0
+
+
+# ── the processors, and the robot's clock ──────────────────────────────────
+
+BUSY = ("import multiprocessing.connection, os, subprocess, sys, time\n"
+        "code = 'import sys, time\\nend = time.time() + float(sys.argv[1])\\nwhile time.time() < end: pass\\nprint(time.process_time())'\n"
+        "print('da')\n"
+        "children = [subprocess.Popen([sys.executable, '-I', '-c', code, '{seconds}'], stdout=subprocess.PIPE, text=True)\n"
+        "            for _ in range(os.cpu_count())]\n"
+        "print(sum(float(child.communicate()[0]) for child in children))\n")
+
+
+def _late(seconds: float) -> list:
+    """How late each beat of a 30 Hz clock came, in milliseconds, paced as the engine paces its own."""
+    late, at = [], time.perf_counter()
+    for _ in range(int(seconds / TICK_S)):
+        at += TICK_S
+        time.sleep(max(0.0, at - time.perf_counter()))
+        late.append((time.perf_counter() - at) * 1000)
+    return sorted(late)
+
+
+def test_a_program_that_uses_every_processor_gets_one_and_the_robots_clock_stays(rig, record_property):
+    """As many busy processes as the PC has processors, in the student's job; beside it a clock of the engine's kind."""
+    win_timing.apply()
+    seconds = 10.0
+    program = rig.start(BUSY.format(seconds=seconds))
+    program.line("da")
+    time.sleep(1.0)                          # the children are up
+    late = _late(seconds - 2.0)
+    program.wait()
+    used = float(program.said[-1]) / seconds
+    p99, worst = late[int(len(late) * 0.99)], late[-1]
+    record_property("processors_used", round(used, 2))
+    record_property("clock_late_ms", f"p99 {p99:.2f}, max {worst:.2f}, {len(late)} beats")
+    assert used < 1.25 * win_limits.CPUS, "of all the processors there are"
+    assert p99 < 2.0, "spike S3's bar for the engine's 30 Hz"
+
+
+# ── who may read the app's folder ──────────────────────────────────────────
+
+def test_a_folder_the_container_was_not_let_into_runs_nothing_until_it_is(rig, monkeypatch):
+    """The per-user install before the broker's first start: the account's own files, which name no container."""
+    copy = rig.runtime.parent / "neu"
+    try:
+        for part in ("python", "runner", "jdk"):
+            shutil.copytree(rig.runtime / part, copy / part)
+        subprocess.run(["icacls", str(copy), "/remove:g", f"*{rig.container.sid}", "/T", "/Q"], check=True, capture_output=True,
+                       timeout=300)
+        rig.broker.runtime = product.Runtime(str(copy))
+        assert (rig.broker.self_test() or "").startswith("python: ")
+        assert rig.broker.make_ready() is None, "it lets the container in by itself, and tries again"
+    finally:
+        shutil.rmtree(copy, ignore_errors=True)
+
+
+def test_the_folder_names_the_container_once_and_everything_in_it_inherits(rig):
+    win_acl.grant_runtime(rig.container.sid, rig.runtime)
+    for path in (rig.runtime, rig.runtime / "python" / "Lib" / "os.py", rig.runtime / "jdk" / "bin" / "java.exe"):
+        said = subprocess.run(["icacls", str(path)], capture_output=True, text=True, check=True, timeout=60).stdout
+        entries = [line for line in said.lower().splitlines() if rig.container.sid.lower() in line or edubotics_sandbox.CONTAINER_NAME.lower() in line]
+        assert len(entries) == 1 and entries[0].rstrip().endswith("(rx)"), said
+
+
+def test_the_runners_own_java_works_in_the_container(rig):
+    """``SmokeMain``, which the build ran outside."""
+    runtime = product.Runtime(str(rig.runtime))
+    folder = os.path.join(rig.container.folder, "Temp")
+    job = win_spawn.Job(win_limits.limits("java", os.cpu_count()))
+    names = {"SYSTEMROOT": os.environ["SYSTEMROOT"], "TEMP": folder, "TMP": folder, "LOCALAPPDATA": os.environ["LOCALAPPDATA"]}
+    try:
+        program = win_spawn.spawn([runtime.java("java"), *product.L.JAVA_FLAGS, *win_limits.java_flags(folder), "-cp",
+                                   runtime.java_classes, "edubotics.SmokeMain"], container=rig.container, job=job, cwd=folder,
+                                  env=names, stderr_to_stdout=True)
+        said = program.communicate(120.0)[0].decode("utf-8", "replace")
+    finally:
+        job.close()
+    assert program.returncode == 0 and "JAVA SMOKE OK" in said, said
+
+
+# ── measured, not judged (run 1) ───────────────────────────────────────────
+
+def _seconds(program) -> dict:
+    began = program.started_at
+    return {"started": round(program.events[0][0] - began, 2),
+            "first_line": round(next(at for at, event in program.events if event["ev"] == "stdout") - began, 2),
+            "end": round(program.events[-1][0] - began, 2)}
+
+
+@pytest.mark.parametrize("cpus", [1.0, 0.4, 0.2])
+def test_measure_how_long_a_start_takes(rig, monkeypatch, record_property, cpus):
+    """The product's share, a tenth of this machine, and a tenth of a two-processor laptop; the first run is thrown away."""
+    monkeypatch.setattr(win_limits, "CPUS", cpus)
+    java = ("import edubotics.Robot;\npublic class Main {\n  public static void main(String[] a) {\n"
+            "    Robot.log(\"x\");\n    System.out.println(\"da\");\n  }\n}\n")
+    for language, text in (("python", "import robot\nrobot.log('x')\nprint('da')\n"), ("java", java)):
+        runs = [_seconds(rig.run(text, language)) for _ in range(3)]
+        record_property(f"{language}_{cpus}", json.dumps(runs))
+
+
+def test_measure_what_nobody_knows_yet(rig, tmp_path, record_property):
+    """Facts for this package's next decisions, each named in windows.md."""
+    folder = Path(rig.container.folder)
+    for path in (folder.parent, folder, folder / "Temp"):
+        said = subprocess.run(["icacls", str(path)], capture_output=True, text=True, timeout=60).stdout
+        record_property(f"acl_{path.name}", said)
+    record_property("in_the_containers_folder", str([(entry.name, entry.is_dir()) for entry in os.scandir(folder)]))
+    record_property("runtime_path", str(rig.runtime))
+    program = rig.run(
+        "import json, os, sys, winreg\n"
+        "def attempt(action):\n    try:\n        return repr(action())\n    except OSError as error:\n        return repr(error)\n"
+        "base = r'Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage\\edubotics.station.sandbox'\n"
+        "print(json.dumps({'environment': dict(os.environ)}))\n"
+        "print(json.dumps({'registry_own': attempt(lambda: winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + r'\\versuch')),\n"
+        "    'registry_user': attempt(lambda: winreg.CreateKey(winreg.HKEY_CURRENT_USER, r'Software\\versuch')),\n"
+        "    'null_read': attempt(lambda: open('NUL', 'rb').read(1)), 'null_write': attempt(lambda: open('NUL', 'wb').write(b'x')),\n"
+        "    'null_both': attempt(lambda: os.open('NUL', os.O_RDWR)), 'home': os.path.expanduser('~'),\n"
+        "    'cpus': [os.cpu_count(), os.process_cpu_count()], 'junction': attempt(lambda: __import__('_winapi').CreateJunction(\n"
+        "        os.environ['SYSTEMROOT'], os.path.join(os.getcwd(), 'weg')))}))\n")
+    record_property("inside", json.dumps(program.said))
+    record_property("inside_end", json.dumps([program.end, program.report]))
+    # A folder name outside the PC's code page: Java's launcher reads its command line in that page.
+    odd = Path(os.environ["LOCALAPPDATA"]) / "Ayşe Łukasz"
+    try:
+        shutil.copytree(rig.runtime, odd)
+        win_acl.grant_runtime(rig.container.sid, odd)
+        rig.broker.runtime = product.Runtime(str(odd))
+        record_property("a_name_outside_the_code_page", str(rig.broker.self_test()))
+    finally:
+        shutil.rmtree(odd, ignore_errors=True)
+    # Two programs of the one container and loopback: does the package let its own through?
+    listening = rig.run("import socket, threading\nserver = socket.create_server(('127.0.0.1', 0))\nserver.settimeout(5)\n"
+                        "def ask():\n    try:\n        socket.create_connection(server.getsockname(), timeout=4).close()\n        print('verbunden')\n"
+                        "    except OSError as error:\n        print('Kunde', repr(error))\n"
+                        "thread = threading.Thread(target=ask)\nthread.start()\n"
+                        "try:\n    server.accept()\n    print('angenommen')\nexcept OSError as error:\n    print('Server', repr(error))\nthread.join()\n")
+    record_property("loopback_to_itself", str(listening.said or listening.report))
+    record_property("threads_that_wait", str([thread.name for thread in threading.enumerate()]))

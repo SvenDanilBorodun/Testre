@@ -42,10 +42,10 @@ def _venv_python(venv: Path) -> Path:
 
 @pytest.mark.depsfree
 def test_the_list_is_existing_packages_and_never_the_shim():
-    assert import_roots.ROOTS == ("native/engine",)
+    assert import_roots.ROOTS == ("native/engine", "native/sandbox")
     assert len(set(import_roots.ROOTS)) == len(import_roots.ROOTS)
     lines = import_roots.pth_lines(REPO)
-    assert lines == [str(REPO / "native" / "engine")]
+    assert lines == [str(REPO / "native" / "engine"), str(REPO / "native" / "sandbox")]
     for line in lines:
         assert "compat_ros" not in Path(line).parts
 
@@ -114,7 +114,7 @@ def test_the_dev_venv_gets_one_pth_and_python_i_finds_the_engine_and_no_rclpy(tm
              "print(json.dumps([sys.flags.isolated, sysconfig.get_path('purelib'),\n"
              "    {n: getattr(importlib.util.find_spec(n), 'origin', None) for n in sys.argv[1:]}]))\n")
     result = subprocess.run([str(python), "-X", "utf8", "-I", "-c", probe, "edubotics_robot", "edubotics_proc",
-                             "rclpy", "compat_ros"], capture_output=True, text=True, timeout=CHILD_TIMEOUT_S,
+                             "edubotics_sandbox", "rclpy", "compat_ros"], capture_output=True, text=True, timeout=CHILD_TIMEOUT_S,
                             cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     isolated, purelib, found = json.loads(result.stdout)
@@ -125,6 +125,7 @@ def test_the_dev_venv_gets_one_pth_and_python_i_finds_the_engine_and_no_rclpy(tm
     engine = REPO / "native" / "engine"
     assert Path(found["edubotics_robot"]) == engine / "edubotics_robot" / "__init__.py"
     assert Path(found["edubotics_proc"]) == engine / "edubotics_proc" / "__init__.py"
+    assert Path(found["edubotics_sandbox"]) == REPO / "native" / "sandbox" / "edubotics_sandbox" / "__init__.py"
     assert found["rclpy"] is None and found["compat_ros"] is None   # a namespace package at most, never rclpy
 
 
@@ -163,7 +164,7 @@ def test_the_writer_prints_the_stage_lines_for_a_given_checkout():
     result = subprocess.run([sys.executable, "-I", str(WRITER), "--pth-lines", str(REPO)], capture_output=True,
                             text=True, timeout=CHILD_TIMEOUT_S)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [os.path.join(str(REPO), "native", "engine")]
+    assert result.stdout.splitlines() == [os.path.join(str(REPO), "native", name) for name in ("engine", "sandbox")]
     refused = subprocess.run([sys.executable, "-I", str(WRITER), "--pth-lines", str(REPO / "native")],
                              capture_output=True, text=True, timeout=CHILD_TIMEOUT_S)
     assert refused.returncode == 1 and refused.stdout == ""

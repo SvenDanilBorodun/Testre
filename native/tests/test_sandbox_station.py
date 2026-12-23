@@ -1,0 +1,247 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The broker as the station starts it: a process of its own, the control channel, the two folders it can find itself in
+(spec C, C6-03).
+
+``Station`` is the contract. It does with the broker exactly what ``edubotics_station/supervisor.py`` is to do (C4-08a's file;
+the lines are in this package's report), and nothing else is said between the two.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import sandbox_rig  # noqa: E402
+from sandbox_rig import RUN_S, WINDOWS, product  # noqa: E402
+from test_robot_tier_boot import product_python  # noqa: E402,F401  (a fixture)
+
+from edubotics_proc import channel, spawn  # noqa: E402
+import edubotics_sandbox  # noqa: E402
+from edubotics_sandbox import win_acl, win_spawn  # noqa: E402
+
+# Two self-tests, each with a Python and a Java program, on a runner with two cores behind a scanner.
+READY_S = 4 * product.SELF_TEST_S
+
+
+class Station:
+    """One start of the broker."""
+
+    def __init__(self, python, runtime, address: str) -> None:
+        self.address = address
+        self.control, theirs = channel.pair()
+        environment = dict(os.environ, **{product.code_transport.CONTROL_PIPE_ENV: address})
+        command = edubotics_sandbox.broker_argv(theirs.number, runtime)
+        command[0] = str(python)             # an interpreter that knows the app's import roots, as the station's own does
+        self.process = spawn.spawn_child(command, inherit_handles=[theirs.number], env=environment)
+        theirs.close()
+        self.log: list = []
+        for stream in (self.process.stdout, self.process.stderr):
+            threading.Thread(target=self._pump, args=(stream,), daemon=True).start()
+
+    def _pump(self, stream) -> None:
+        self.log.extend(line.decode("utf-8", "replace").rstrip() for line in stream)
+
+    def hears(self) -> dict:
+        event = self.control.receive(READY_S)
+        assert event is not None, self.log
+        return event
+
+    def end(self) -> int:
+        try:
+            return self.process.wait(RUN_S)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            raise AssertionError(f"the broker does not end: {self.log}") from None
+
+
+@pytest.fixture
+def station(product_python):  # noqa: F811
+    """Starts brokers and leaves none behind."""
+    started = []
+
+    def start(runtime, address=None) -> Station:
+        if WINDOWS:
+            sandbox_rig.granted_window_station()
+        started.append(Station(product_python, runtime, address or "\\\\.\\pipe\\edubotics-test-" + secrets.token_hex(16)))
+        return started[-1]
+    yield start
+    for one in started:
+        with contextlib.suppress(OSError):
+            one.process.kill()
+        one.process.wait(RUN_S)
+        with contextlib.suppress(OSError):
+            one.control.close()
+
+
+@pytest.mark.depsfree
+@pytest.mark.skipif(WINDOWS, reason="there it can run; the refusal is test_a_pc_that_lets_no_container_read_the_app's")
+def test_a_broker_that_cannot_run_says_so_once_and_ends(station, tmp_path):
+    broker = station(tmp_path)
+    assert broker.hears() == {"event": "unavailable", "reason": "platform", "detail": "the sandbox is Windows' own"}
+    assert broker.end() == edubotics_sandbox.EXIT_UNAVAILABLE
+    with pytest.raises(EOFError):
+        broker.control.receive(RUN_S)
+
+
+@pytest.mark.depsfree
+def test_the_brokers_module_is_found_by_the_command_line_the_station_uses():
+    assert edubotics_sandbox.broker_argv(7, Path("C:/app/sandbox"))[1:] == [
+        "-X", "utf8", "-I", "-m", "edubotics_sandbox.broker", "--control", "7", "--runtime", str(Path("C:/app/sandbox"))]
+
+
+@pytest.mark.depsfree
+def test_the_containers_sid_follows_from_its_name(monkeypatch):
+    """The pair is Windows' own: what it gave the spike's container on GitHub's machine (sandbox run 48890633999). The
+    robot tier gets the SID before any broker runs, so it is calculated; the escape matrix holds it to the token's."""
+    monkeypatch.setattr(edubotics_sandbox, "CONTAINER_NAME", "EduBotics.Spike.Sandbox")
+    assert edubotics_sandbox.package_sid() == (
+        "S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867")
+
+
+# ── Windows ────────────────────────────────────────────────────────────────
+
+def _run(*command) -> str:
+    done = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=300)
+    assert done.returncode == 0, done.stdout + done.stderr
+    return done.stdout
+
+
+@pytest.fixture
+def installed_for_all():
+    """A copy of the sandbox's folder as the per-machine installer leaves it under Program Files, for an account that may
+    read it and change nothing, its access list included (OWNER RIGHTS takes the maker's own right to that away). Without
+    ALL APPLICATION PACKAGES, which a hardened PC takes off."""
+    folders = []
+
+    def make(granted: bool, parts=("python", "runner", "jdk")) -> Path:
+        folder = Path(tempfile.mkdtemp(prefix="Program Files ", dir=os.environ["LOCALAPPDATA"]))
+        folders.append(folder)
+        for part in parts:
+            shutil.copytree(sandbox_rig.windows_runtime() / part, folder / "sandbox" / part)
+        if granted:
+            _run(sys.executable, "-X", "utf8", "-I", "-m", "edubotics_sandbox.win_acl", "--grant-runtime", str(folder / "sandbox"))
+        entries = ["*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX", "*S-1-3-4:(OI)(CI)(RX,D,DC)"]
+        if granted:
+            entries.append(f"*{edubotics_sandbox.package_sid()}:(OI)(CI)RX")
+        _run("icacls", str(folder / "sandbox"), "/inheritance:r", "/grant:r", *entries, "/Q")
+        with pytest.raises(PermissionError):
+            win_acl.grant_runtime(edubotics_sandbox.package_sid(), folder / "sandbox")
+        return folder / "sandbox"
+    yield make
+    for folder in folders:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _start(address: str, code: str):
+    """A program over the control pipe of a broker in another process; the connection that is its life."""
+    listener, pipe = product.code_transport.listen_for_run(edubotics_sandbox.package_sid(), 5)
+    listener.close()                         # nobody plays the robot: the program says so and goes on
+    conn = product.code_transport.connect(address, 10.0)
+    product.supervisor.write_frame(conn, {"ev": "start", "run_id": "w1", "token": "0" * 32, "language": "python", "files":
+                                          {"main.py": code}, "breakpoints": {}, "rpc_pipe": pipe}, sandbox_rig.BYTES)
+    return conn
+
+
+def _lines(conn, count: int) -> list:
+    said: list = []
+    while len(said) < count:
+        event = product.supervisor.read_frame(conn, sandbox_rig.BYTES, timeout_s=RUN_S)
+        assert event is not None and event["ev"] in ("started", "stdout", "stderr"), event
+        said += event["lines"] if event["ev"] == "stdout" else []
+    return said
+
+
+def _alive(pid: int) -> bool:
+    import ctypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = kernel32.OpenProcess(0x00100000, 0, pid)
+    if not handle:
+        return False
+    try:
+        return kernel32.WaitForSingleObject(handle, 0) == 0x102
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _all_gone(pids: list, seconds: float = 10.0) -> bool:
+    end = time.monotonic() + seconds
+    while any(map(_alive, pids)) and time.monotonic() < end:
+        time.sleep(0.02)
+    return not any(map(_alive, pids))
+
+
+STAYS = ("import os, subprocess, sys, time\nchild = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
+         "print(os.getpid())\nprint(child.pid)\ntime.sleep(600)\n")
+
+
+@pytest.mark.windows
+def test_a_pc_that_lets_no_container_read_the_app_runs_no_program(station, installed_for_all, record_property):
+    """The per-machine folder without the installer's entry: the container cannot read it, and this account may not change
+    that. Nothing is tried instead; the robot side finds no broker and refuses the program, which Blockly never needs."""
+    broker = station(installed_for_all(granted=False, parts=("python", "runner")))
+    event = broker.hears()
+    record_property("unavailable", json.dumps(event))
+    assert event["event"] == "unavailable" and event["reason"] == "self_test" and event["detail"].startswith("python: "), event
+    assert broker.end() == edubotics_sandbox.EXIT_UNAVAILABLE
+    with pytest.raises(OSError):
+        product.code_transport.connect(broker.address, 1.0)
+
+
+@pytest.mark.windows
+def test_the_installers_entry_is_enough_for_every_account(station, installed_for_all, record_property):
+    """The same folder with it. Then „shutdown" ends the broker, the program and what the program started."""
+    began = time.monotonic()
+    broker = station(installed_for_all(granted=True))
+    assert broker.hears() == {"event": "ready"}, broker.log
+    record_property("seconds_until_ready", round(time.monotonic() - began, 2))
+    conn = _start(broker.address, STAYS)
+    pids = [int(line) for line in _lines(conn, 2)]
+    assert all(map(_alive, pids))
+    asked = time.monotonic()
+    broker.control.send("shutdown")
+    assert broker.end() == 0, broker.log
+    record_property("seconds_until_ended", round(time.monotonic() - asked, 2))
+    assert _all_gone(pids) and [name for name in os.listdir(win_spawn.open_container().folder) if name != "Temp"] == []
+    conn.close()
+
+
+@pytest.mark.windows
+def test_a_broker_that_dies_takes_every_program_with_it(station, record_property):
+    """Its end closes the one handle of the job. The robot side's end of its last connection keeps the pipe's name taken,
+    so a broker that got the same name says that it cannot run; one with a name of its own can."""
+    runtime = sandbox_rig.windows_runtime()
+    broker = station(runtime)
+    assert broker.hears() == {"event": "ready"}, broker.log
+    conn = _start(broker.address, STAYS)
+    pids = [int(line) for line in _lines(conn, 2)]
+    killed = time.monotonic()
+    broker.process.kill()
+    assert _all_gone(pids)
+    record_property("seconds_until_all_gone", round(time.monotonic() - killed, 3))
+    same_name = station(runtime, broker.address)
+    event = same_name.hears()
+    assert (event["event"], event["reason"]) == ("unavailable", "control_pipe"), event
+    assert same_name.end() == edubotics_sandbox.EXIT_UNAVAILABLE
+    conn.close()
+    successor = station(runtime)
+    assert successor.hears() == {"event": "ready"}, successor.log
+    successor.control.close()                # the station is gone
+    assert successor.end() == 0, successor.log

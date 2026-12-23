@@ -1,0 +1,57 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""What a student's program may use on Windows (spec C, C6-03): the numbers of today's container (``runner_limits.py`` and
+the ``code_runner`` service of the compose file, held equal by ``test_sandbox_limits.py``) in the words of a Job Object.
+
+A Job has no word for two of them. ``RLIMIT_NOFILE``: open files are not counted. ``RLIMIT_NPROC`` counts threads too, a Job
+only processes; what threads cost is held by the memory. Both are residuals of the sign-off (C6-04).
+
+``RLIMIT_AS`` makes an allocation fail, and so does the Job's memory limit, which counts what is committed. ``RLIMIT_FSIZE``
+and the size of the container's ``/work`` have no counterpart at all: the broker measures the folder.
+"""
+
+from __future__ import annotations
+
+from typing import NamedTuple
+
+MIB = 1024 * 1024
+MEMORY_BYTES = {"python": 512 * MIB, "java": 1024 * MIB}     # runner_limits.RLIMIT_AS_BYTES
+PROCESSES = 32                                               # runner_limits.RLIMIT_NPROC
+FOLDER_BYTES = 64 * MIB                                      # the compose file's /work
+CPUS = 1.0                                                   # the compose file's cpus
+JVM_RAM_BYTES = 768 * MIB                                    # the compose file's mem_limit, what a JVM there takes for the PC's
+
+KILL_ON_JOB_CLOSE = 0x2000
+DIE_ON_UNHANDLED_EXCEPTION = 0x0400                          # no error dialog of Windows on the student's desktop
+ACTIVE_PROCESS = 0x0008
+JOB_MEMORY = 0x0200
+PRIORITY_CLASS = 0x0020
+LIMIT_FLAGS = KILL_ON_JOB_CLOSE | DIE_ON_UNHANDLED_EXCEPTION | ACTIVE_PROCESS | JOB_MEMORY | PRIORITY_CLASS
+BELOW_NORMAL_PRIORITY_CLASS = 0x4000                         # what keeps the engine's 30 Hz beside a full load (spike S3)
+UI_LIMITS = 0x00FF                                           # every JOB_OBJECT_UILIMIT_ there is
+CPU_HARD_CAP = 0x1 | 0x4                                     # ENABLE | HARD_CAP
+
+# The JVM writes UTF-8 whatever the PC's code page, keeps its temporary files in the run's folder and none of its own.
+JAVA_FLAGS = ("-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Djava.io.tmpdir={run_dir}",
+              "-Djdk.net.unixdomain.tmpdir={run_dir}", f"-XX:MaxRAM={JVM_RAM_BYTES}")
+# parse_javac_output reads javac's English; on a German Windows it would say „Fehler:".
+JAVAC_LANGUAGE = ("-Duser.language=en", "-Duser.country=US")
+
+
+class Limits(NamedTuple):
+    """One run's: committed bytes, processes at a time, and the share of ALL processors in hundredths of a percent."""
+
+    memory: int
+    processes: int
+    cpu_rate: int
+
+
+def limits(language: str, processors: int) -> Limits:
+    share = CPUS / max(1, processors)
+    return Limits(MEMORY_BYTES[language], PROCESSES, max(1, min(10000, round(share * 10000))))
+
+
+def java_flags(run_dir: str) -> list[str]:
+    return [flag.format(run_dir=run_dir) for flag in JAVA_FLAGS]

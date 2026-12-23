@@ -1,0 +1,461 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The sandbox's broker, from a ``start`` on its control pipe to an empty folder (spec C, C6-03).
+
+Every test runs a real program of a student through the product's broker. On Windows it runs in the product's container and
+job; elsewhere behind ``fake_sandbox``, where only the wall is missing (``sandbox_rig``).
+"""
+
+from __future__ import annotations
+
+import inspect
+import os
+from pathlib import Path
+import sys
+import threading
+import time
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import fake_sandbox  # noqa: E402
+import sandbox_rig  # noqa: E402
+from sandbox_rig import WINDOWS, product  # noqa: E402
+
+from edubotics_sandbox import run_folder, texts_de, win_limits, win_spawn  # noqa: E402
+
+
+def needs_java(test):
+    """On Windows the pinned JDK is always there; elsewhere whoever has one runs these too. CI's bare interpreter, where a
+    ``depsfree`` test may not skip, does not."""
+    return pytest.mark.stack(pytest.mark.skipif(not WINDOWS and sandbox_rig.java_home() is None,
+                                                reason="no JDK 21 on this machine")(test))
+
+
+@pytest.fixture
+def rig(monkeypatch, tmp_path):
+    with sandbox_rig.rig(monkeypatch, tmp_path) as made:
+        yield made
+
+
+# ── a program and its end ──────────────────────────────────────────────────
+
+@pytest.mark.depsfree
+def test_a_python_program_says_calls_and_ends(rig):
+    program = rig.run("import robot\nrobot.log('hallo')\nprint('Größe')\n")
+    assert program.said == ["Größe"] and program.end == {"ev": "exited", "code": 0}, program.story()
+    assert ("log", ["hallo"]) in program.calls and program.report == {"kind": "ok"}, program.story()
+    assert program.events[0][1] == {"ev": "started", "run_id": program.run_id}
+    assert rig.folder() == []
+
+
+@needs_java
+def test_a_java_program_says_calls_and_ends(rig):
+    program = rig.run("import edubotics.Robot;\npublic class Main {\n  public static void main(String[] a) {\n"
+                      "    Robot.log(\"hallo\");\n    System.out.println(\"Größe\");\n  }\n}\n", "java")
+    assert program.said == ["Größe"] and program.end == {"ev": "exited", "code": 0}, program.story()
+    assert ("log", ["hallo"]) in program.calls and rig.folder() == []
+
+
+@pytest.mark.depsfree
+def test_a_fault_is_reported_at_its_file_and_line_in_a_folder(rig):
+    program = rig.run({"main.py": "from pkg import helfer\nhelfer.teile(0)\n", "pkg/helfer.py": "def teile(n):\n    return 1 / n\n"})
+    assert program.end == {"ev": "exited", "code": 1}
+    assert {key: program.report[key] for key in ("kind", "file", "line")} == {
+        "kind": "zero_division", "file": "pkg/helfer.py", "line": 2}, program.story()
+
+
+@needs_java
+@pytest.mark.parametrize("files, file, line, text", [
+    ({"Main.java": "public class Main {\n  public static void main(String[] a) {\n    int x = ;\n  }\n}\n"},
+     "Main.java", 3, "illegal start of expression"),
+    ({"Main.java": "public class Main {\n  public static void main(String[] a) {\n    tiere.Hund.belle();\n  }\n}\n",
+      "tiere/Hund.java": "package tiere;\npublic class Hund {\n  public static void belle() {\n    lauter();\n  }\n}\n"},
+     "tiere/Hund.java", 4, "cannot find symbol — symbol: method lauter()"),
+])
+def test_a_compile_error_has_javacs_words_file_and_line(rig, files, file, line, text):
+    assert rig.run(files, "java").end == {"ev": "compile_error", "file": file, "line": line, "text": text}
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("code, seen", [(0, 0), (3, 3)])
+def test_an_exit_code_arrives(rig, code, seen):
+    assert rig.run(f"import sys\nsys.exit({code})\n").end == {"ev": "exited", "code": seen}
+
+
+@pytest.mark.depsfree
+def test_nothing_of_a_run_is_there_for_the_next(rig):
+    """Files in the run's folder, in the temp folder and beside both, which is all the container may write."""
+    rig.run("import os, tempfile\nopen('hier.txt', 'w').close()\nos.makedirs('../daneben/tief')\n"
+            "open('../daneben/tief/x', 'w').close()\nopen('../Temp/geteilt.txt', 'w').close()\ntempfile.mkstemp()\n")
+    assert rig.folder() == [] and os.listdir(os.path.join(rig.container.folder, "Temp")) == []
+
+
+@pytest.mark.depsfree
+def test_temporary_files_land_in_the_runs_folder_and_a_childs_too(rig):
+    """Owner R1: Windows points every contained program at one folder for the whole account."""
+    program = rig.run(
+        "import os, subprocess, sys, tempfile\n"
+        "here = os.getcwd()\n"
+        "print(tempfile.gettempdir() == here, [os.environ[name] == here for name in ('TMPDIR', 'TEMP', 'TMP')])\n"
+        "print(subprocess.run([sys.executable, '-I', '-c', 'import tempfile; print(tempfile.gettempdir())'],\n"
+        "                     capture_output=True, text=True).stdout.strip() == here)\n")
+    assert program.said == ["True [True, True, True]", "True"], program.story()
+
+
+# ── what must work ─────────────────────────────────────────────────────────
+
+# Each prints „ok“. What waits for something the container might refuse waits in a thread of its own, or a refusal would be
+# a program that never ends.
+WORKS = {
+    "modules": "import ctypes, socket, subprocess, sys, sqlite3, hashlib, ssl, decimal, zoneinfo\nprint('ok' if hasattr(sys, 'monitoring') else 'no')\n",
+    "a temporary file": "import tempfile\nwith tempfile.TemporaryFile() as file:\n    file.write(b'x')\n    file.seek(0)\n    print('ok' if file.read() == b'x' else 'no')\n",
+    "a thread": "import threading\ndone = []\nthread = threading.Thread(target=done.append, args=(1,))\nthread.start()\nthread.join()\nprint('ok' if done else 'no')\n",
+    "a child": "import subprocess, sys\nprint(subprocess.run([sys.executable, '-c', 'print(\"ok\")'], capture_output=True, text=True).stdout.strip())\n",
+    "a socket pair": "import socket\none, two = socket.socketpair()\none.sendall(b'ok')\nprint(two.recv(2).decode())\n",
+    "asyncio": "import asyncio\nasync def main():\n    await asyncio.sleep(0.01)\n    print('ok')\nasyncio.run(main())\n",
+    "a pipe of multiprocessing": "import multiprocessing\none, two = multiprocessing.Pipe()\none.send('ok')\nprint(two.recv())\n",
+    "a pool of processes": "import concurrent.futures\ndef twice(n):\n    return 2 * n\nif __name__ == '__main__':\n    with concurrent.futures.ProcessPoolExecutor(2) as pool:\n        print('ok' if list(pool.map(twice, [1, 2])) == [2, 4] else 'no')\n",
+    "nothing to read": "import os\nopen(os.devnull).close()\nprint('ok')\n",
+}
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("what", WORKS)
+def test_a_python_program_can(rig, what, record_property):
+    program = rig.start(WORKS[what])
+    try:
+        program.until(lambda: program.report or program.said, 45.0)
+        waited = False
+    except AssertionError:
+        rig.ask({"ev": "kill", "run_id": program.run_id})
+        waited = True
+    program.wait()
+    record_property(what, "never comes back" if waited else str(program.said or program.report))
+    assert program.said == ["ok"], ("it waits for ever: " if waited else "") + program.story()
+
+
+@needs_java
+def test_a_java_program_can(rig, record_property):
+    program = rig.run("""import java.io.File;
+import java.nio.channels.Selector;
+
+public class Main {
+    interface Versuch { void tun() throws Exception; }
+
+    static void versuche(String name, Versuch versuch) {
+        try {
+            versuch.tun();
+            System.out.println(name + " ok");
+        } catch (Throwable t) {
+            System.out.println(name + " " + t);
+        }
+    }
+
+    public static void main(String[] args) {
+        versuche("Datei", () -> {
+            File file = File.createTempFile("versuch", ".txt");
+            if (!file.getParentFile().getCanonicalPath().equals(new File(".").getCanonicalPath())) {
+                throw new Exception("in " + file);
+            }
+            file.delete();
+        });
+        versuche("Selektor", () -> Selector.open().close());
+        versuche("Faden", () -> { Thread t = new Thread(() -> { }); t.start(); t.join(); });
+        versuche("Prozess", () -> new ProcessBuilder(ProcessHandle.current().info().command().get(), "-version").start().waitFor());
+    }
+}
+""", "java")
+    record_property("java", str(program.said))
+    assert program.said == ["Datei ok", "Selektor ok", "Faden ok", "Prozess ok"], program.story()
+
+
+@needs_java
+def test_a_compile_error_is_english_on_a_german_pc(rig, monkeypatch):
+    """The JDK has javac's messages in German, and its report is read by its English words. A German Windows makes the JVM
+    German like these two flags, which come before the broker's own."""
+    broken = {"Main.java": "public class Main {\n  public static void main(String[] a) {\n    fehlt();\n  }\n}\n"}
+    german = ("-Duser.language=de", "-Duser.country=DE", *product.L.JAVA_FLAGS)
+    monkeypatch.setattr(product.L, "JAVA_FLAGS", german)
+    assert rig.run(broken, "java").end == {"ev": "compile_error", "file": "Main.java", "line": 3,
+                                           "text": "cannot find symbol — symbol: method fehlt()"}
+    monkeypatch.setattr(product.win_limits, "JAVAC_LANGUAGE", ())
+    assert rig.run(broken, "java").end["file"] == "", "the control: without them the report is not found"
+
+
+@pytest.mark.depsfree
+def test_the_last_values_of_a_program_arrive(rig):
+    """What the page shows beside the program: the marked line while it runs and every module's last value."""
+    program = rig.run("import time\nwert = 0\nwhile wert < 99:\n    wert += 1\n    time.sleep(0.01)\n")
+    lines = [arguments[:2] for method, arguments in program.calls if method == "__line"]
+    assert lines and all(file == "main.py" and 3 <= line <= 5 for file, line in lines), program.story()
+    assert [arguments[2] for method, arguments in program.calls if method == "__vars"][-1] == {"wert": 99}
+
+
+# ── breakpoints ────────────────────────────────────────────────────────────
+
+PAUSES = {"__paused": lambda file, line, values: "continue"}
+
+
+@pytest.mark.depsfree
+def test_a_breakpoint_pauses_in_main_and_in_a_folder(rig):
+    program = rig.run({"main.py": "from pkg import helfer\nwert = 1\nhelfer.zeig()\n", "pkg/helfer.py": "def zeig():\n    x = 2\n    return x\n"},
+                      breakpoints={"main.py": [2], "pkg/helfer.py": [3]}, answers=PAUSES)
+    assert [arguments[:2] for method, arguments in program.calls if method == "__paused"] == [
+        ["main.py", 2], ["pkg/helfer.py", 3]], program.story()
+
+
+@pytest.mark.depsfree
+def test_a_breakpoint_set_while_the_program_runs_reaches_it(rig):
+    program = rig.start("import robot, time\nweiter = True\nprint('läuft')\nwhile weiter:\n    time.sleep(0.01)\n    weiter = robot.sees('x') is None\n",
+                        answers={**PAUSES, "sees": lambda name: True if any(m == "__paused" for m, _ in program.calls) else None})
+    program.line("läuft")
+    assert rig.ask({"ev": "breakpoints", "run_id": program.run_id, "lines": {"main.py": [5]}}) == {
+        "ev": "breakpoints_set", "run_id": program.run_id, "applied": True}
+    assert program.called("__paused")[:2] == ["main.py", 5]
+    program.wait()
+
+
+@pytest.mark.depsfree
+def test_a_program_that_does_not_read_its_breakpoints_holds_nobody(rig):
+    """Its thread for them never runs while one call of C holds the interpreter. Far more sets than the pipe takes are given
+    meanwhile, each answered at once, and the last one is the one that counts."""
+    program = rig.start("import robot\nprint('rechnet')\nx = sum(range(3 * 10 ** 8))\nrobot.log('fertig')\nende = 1\n", answers=PAUSES)
+    program.line("rechnet")
+    slowest = 0.0
+    for number in range(40):
+        asked = time.monotonic()
+        lines = {"main.py": [5]} if number == 39 else {f"datei{n}.py": list(range(200)) for n in range(5)}
+        assert rig.ask({"ev": "breakpoints", "run_id": program.run_id, "lines": lines})["applied"] is True
+        slowest = max(slowest, time.monotonic() - asked)
+    assert program.called("__paused")[:2] == ["main.py", 5], program.story()
+    program.wait()
+    assert slowest < 5.0
+
+
+@pytest.mark.depsfree
+def test_breakpoints_nobody_can_read_are_not_said_to_be_set(rig):
+    program = rig.start("import time\nprint('da')\ntime.sleep(60)\n")
+    program.line("da")
+    many = {f"datei{number}.py": list(range(400)) for number in range(8)}
+    assert rig.ask({"ev": "breakpoints", "run_id": program.run_id, "lines": many})["applied"] is False
+    rig.ask({"ev": "kill", "run_id": program.run_id})
+    program.wait()
+    assert rig.ask({"ev": "breakpoints", "run_id": program.run_id, "lines": {}})["applied"] is False
+
+
+# ── an end by force ────────────────────────────────────────────────────────
+
+STUBBORN = ("import os, signal, subprocess, sys, threading, time\n"
+            "for number in range(1, 32):\n    try:\n        signal.signal(number, signal.SIG_IGN)\n    except (OSError, ValueError):\n        pass\n"
+            "kind = subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(600)'])\n"
+            "threading.Thread(target=lambda: time.sleep(600)).start()\nprint('steht')\n"
+            "while True:\n    try:\n        time.sleep(600)\n    except BaseException:\n        pass\n")
+
+
+@pytest.mark.depsfree
+def test_a_kill_ends_a_program_that_wants_to_stay(rig):
+    program = rig.start(STUBBORN)
+    program.line("steht")
+    asked = time.monotonic()
+    assert rig.ask({"ev": "kill", "run_id": program.run_id}) == {"ev": "killed", "run_id": program.run_id}
+    assert time.monotonic() - asked < 2.0, "the robot side waits CODE_CONTROL_TIMEOUT_S for this answer"
+    program.wait()
+    assert program.end == {"ev": "exited", "code": -9} and rig.folder() == []
+
+
+@pytest.mark.depsfree
+def test_the_end_of_the_connection_that_started_it_ends_the_program(rig):
+    program = rig.start(STUBBORN)
+    program.line("steht")
+    run = rig.broker._run
+    program.conn.close()
+    assert run.finished.wait(30.0) and rig.folder() == []
+    program.close()
+
+
+@pytest.mark.depsfree
+def test_a_kill_while_the_files_are_written_starts_nothing(rig, monkeypatch):
+    holds, goes_on = threading.Event(), threading.Event()
+    empty = run_folder.empty
+
+    def slowly(folder):
+        holds.set()
+        goes_on.wait(30.0)
+        return empty(folder)
+    monkeypatch.setattr(run_folder, "empty", slowly)
+    program = rig.start("print('nie')\n")
+    assert holds.wait(30.0)
+    assert rig.ask({"ev": "kill", "run_id": program.run_id})["ev"] == "killed"
+    goes_on.set()
+    program.wait()
+    assert [event for _, event in program.events] == [{"ev": "exited", "code": -9, "run_id": program.run_id}]
+
+
+@needs_java
+def test_a_kill_while_javac_runs_ends_it(rig):
+    program = rig.start("public class Main { public static void main(String[] a) { } }\n", "java")
+    program.until(lambda: program.events)                    # started; javac is next
+    assert rig.ask({"ev": "kill", "run_id": program.run_id})["ev"] == "killed"
+    program.wait()
+    assert [event["ev"] for _, event in program.events] in (["started"], ["started", "exited"]) and rig.folder() == []
+
+
+@pytest.mark.depsfree
+def test_one_program_at_a_time(rig):
+    program = rig.start("import time\nprint('da')\ntime.sleep(600)\n")
+    program.line("da")
+    assert rig.run("print('zweites')\n").end["ev"] == "busy"
+    rig.ask({"ev": "kill", "run_id": program.run_id})
+    program.wait()
+    assert rig.run("print('drittes')\n").said == ["drittes"]
+
+
+@pytest.mark.depsfree
+def test_a_stopp_does_not_wait_for_anybody_who_says_nothing(rig):
+    """A pipe keeps no queue of clients. Every place is taken but the one that listens and the kill's own."""
+    program = rig.start(STUBBORN)
+    program.line("steht")
+    silent = [rig.connect() for _ in range(product.CONTROL_CONNECTIONS - 3)]
+    assert rig.ask({"ev": "kill", "run_id": program.run_id})["ev"] == "killed"
+    program.wait()
+    for conn in silent:
+        conn.close()
+
+
+# ── the limits ─────────────────────────────────────────────────────────────
+
+@pytest.mark.depsfree
+def test_a_program_that_fills_the_folder_is_ended_and_told(rig):
+    """It never closes the file: what a folder says of an open file's size is old on Windows."""
+    program = rig.run("import time\nfile = open('voll.bin', 'wb', buffering=0)\nblock = b'x' * 2 ** 20\n"
+                      "for _ in range(4096):\n    file.write(block)\n    time.sleep(0.002)\n")
+    assert program.end == {"ev": "exited", "code": -9, "kind": "killed"}, program.story()
+    assert program.said == [texts_de.FOLDER_DE.format(megabytes=64)] and rig.folder() == []
+
+
+@pytest.mark.depsfree
+def test_a_program_that_makes_files_without_end_is_ended(rig):
+    """Empty ones: each takes its place on the disk."""
+    program = rig.run("import itertools\nfor number in itertools.count():\n    open(f'{number}', 'x').close()\n")
+    assert program.end == {"ev": "exited", "code": -9, "kind": "killed"} and rig.folder() == []
+
+
+@pytest.mark.depsfree
+def test_a_program_may_write_almost_as_much_as_it_may(rig):
+    assert rig.run("with open('viel.bin', 'wb') as file:\n    file.write(b'x' * 60 * 2 ** 20)\nprint('geht')\n"
+                   "import time\ntime.sleep(1)\n").end == {"ev": "exited", "code": 0}
+
+
+# ── what Windows cannot hold ───────────────────────────────────────────────
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("files, sentence", [
+    ({"main.py": "", "Helfer.py": "", "helfer.py": ""}, texts_de.SAME_NAME_DE.format(one="Helfer.py", other="helfer.py")),
+    ({"main.py": "", "Tiere/hund.py": "", "tiere/katze.py": ""}, texts_de.SAME_NAME_DE.format(one="Tiere", other="tiere")),
+    ({"main.py": "", "aux.py": ""}, texts_de.RESERVED_NAME_DE.format(name="aux.py")),
+    ({"main.py": "", "con/x.py": ""}, texts_de.RESERVED_NAME_DE.format(name="con")),
+])
+def test_names_windows_cannot_hold_are_refused_in_german(rig, files, sentence):
+    program = rig.run(files)
+    assert program.said == [sentence] and program.end == {"ev": "exited", "code": 1}, program.story()
+
+
+# ── what the robot side must send ──────────────────────────────────────────
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("pipe", [None, 7, "", "/run/edubotics/code/rpc.sock", "\\\\.\\pipe\\LOCAL\\edubotics-rpc-1",
+                                  "\\\\.\\pipe\\edubotics-rpc-" + "0" * 32, "\\\\.\\pipe\\LOCAL\\edubotics-rpc-" + "0" * 32 + "\n"])
+def test_a_start_without_its_pipe_is_refused(rig, pipe):
+    program = rig.start("print(1)\n", rpc_pipe=pipe)
+    program.wait()
+    assert program.end == {"ev": "refused", "reason": "rpc_pipe"}
+
+
+@pytest.mark.depsfree
+def test_a_start_the_supervisor_refuses_stays_refused(rig):
+    assert rig.run({"main.txt": ""}).end["ev"] == "refused"
+
+
+@pytest.mark.depsfree
+def test_the_program_gets_these_names_and_no_other(rig):
+    program = rig.run("import os\nprint(sorted(os.environ))\nprint('PATH' in os.environ)\n")
+    names = {"CODE_RPC_SOCKET", "CODE_RUN_TOKEN", "SYSTEMROOT", "TEMP", "TMP", "LOCALAPPDATA"}
+    given = set(eval(program.said[0]))                      # noqa: S307 - our own program's list
+    assert given - {"TMPDIR", "LC_CTYPE", "__CF_USER_TEXT_ENCODING"} == names, program.said
+
+
+# ── the self-test ──────────────────────────────────────────────────────────
+
+@needs_java
+def test_the_self_test_runs_both_programs_through_all_of_it(rig):
+    assert rig.broker.self_test() is None
+    assert rig.folder() == []
+
+
+@pytest.mark.depsfree
+def test_a_self_test_that_fails_says_what_and_nothing_is_ready(rig, monkeypatch):
+    def refuse(*_args, **_options):
+        raise OSError(5, "CreateProcessW failed")
+    monkeypatch.setattr(win_spawn, "spawn", refuse)
+    granted = []
+    monkeypatch.setattr(product.win_acl, "grant_runtime", lambda sid, folder: granted.append((sid, folder)))
+    failure = rig.broker.make_ready()
+    assert failure.startswith("python: ended [{'ev': 'exited', 'code': 1}]"), failure
+    assert granted == [(rig.container.sid, str(rig.runtime))]
+
+
+@pytest.mark.depsfree
+def test_a_runtime_that_is_not_ours_to_share_is_no_reason_to_try_again(rig, monkeypatch):
+    calls = []
+    monkeypatch.setattr(rig.broker, "self_test", lambda: calls.append(1) or "python: nothing came")
+
+    def refuse(*_):
+        raise PermissionError(5, "SetNamedSecurityInfoW failed")
+    monkeypatch.setattr(product.win_acl, "grant_runtime", refuse)
+    assert "SetNamedSecurityInfoW failed" in rig.broker.make_ready() and calls == [1]
+
+
+# ── the stand-in is the thing it stands for ────────────────────────────────
+
+@pytest.mark.depsfree
+def test_the_fake_wall_has_the_real_ones_shape():
+    if WINDOWS:
+        import importlib
+        real = importlib.reload(win_spawn)
+    else:
+        real = win_spawn
+    for name in ("spawn", "pipe_to_child", "close_handle"):
+        fake = inspect.signature(getattr(fake_sandbox, name))
+        assert list(fake.parameters) == list(inspect.signature(getattr(real, name)).parameters), name
+    for name in ("__init__", "next_message", "terminate", "close"):
+        assert list(inspect.signature(getattr(fake_sandbox.Job, name)).parameters) == list(
+            inspect.signature(getattr(real.Job, name)).parameters), name
+
+
+@pytest.mark.depsfree
+@pytest.mark.skipif(WINDOWS, reason="Windows sends its own; test_sandbox_windows.py makes it")
+@pytest.mark.parametrize("messages, kind, said", [
+    ([win_spawn.ACTIVE_PROCESS_LIMIT], "killed", [texts_de.PROCESSES_DE.format(count=win_limits.PROCESSES)]),
+    ([win_spawn.JOB_MEMORY_LIMIT, 1.2, win_spawn.JOB_MEMORY_LIMIT], "memory", []),
+])
+def test_what_windows_says_about_the_job_ends_the_program(rig, messages, kind, said):
+    program = rig.start("import time\nprint('da')\ntime.sleep(600)\n")
+    program.line("da")
+    for message in messages:
+        time.sleep(message) if isinstance(message, float) else fake_sandbox.Job.made[-1].messages.put(message)
+    program.wait()
+    assert program.end == {"ev": "exited", "code": -9, "kind": kind} and program.said == ["da", *said]
+
+
+@pytest.mark.depsfree
+@pytest.mark.skipif(WINDOWS, reason="Windows sends its own; test_sandbox_windows.py makes it")
+def test_a_memory_error_that_was_caught_and_left_alone_ends_nothing(rig):
+    program = rig.start("import time\nprint('da')\ntime.sleep(2)\nprint('weiter')\n")
+    program.line("da")
+    for message in (win_spawn.JOB_MEMORY_LIMIT, 6, 7, 4, win_spawn.JOB_MEMORY_LIMIT):
+        fake_sandbox.Job.made[-1].messages.put(message)
+    program.wait()
+    assert program.said == ["da", "weiter"] and program.end == {"ev": "exited", "code": 0}

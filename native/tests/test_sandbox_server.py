@@ -1,0 +1,172 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The robot tier's own code and the sandbox's broker, on each other (spec C, C6-03): ``CodeProgram`` drives a run,
+``CodeRpcServer`` answers the program, and what the student reads is what it is today. On Windows both pipes and the wall
+are real; elsewhere ``sandbox_rig`` stands in for them."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sys
+import threading
+import time
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+sys.path.insert(0, str(REPO / "physical_ai_tools" / "physical_ai_server"))
+import sandbox_rig  # noqa: E402
+from sandbox_rig import WINDOWS, fake_sandbox, product  # noqa: E402
+
+from edubotics_sandbox import texts_de, win_limits, win_spawn  # noqa: E402
+
+pytestmark = pytest.mark.stack
+needs_java = pytest.mark.skipif(not WINDOWS and sandbox_rig.java_home() is None, reason="no JDK 21 on this machine")
+
+
+class Tier:
+    """The part of the node a text program meets."""
+
+    def __init__(self, rig, monkeypatch) -> None:
+        from physical_ai_server.workflow import code_errors_de, code_program, code_rpc, code_transport
+        from physical_ai_server.workflow.handlers.motion import WorkflowError
+        from physical_ai_server.workflow.workflow_manager import WorkflowContext
+
+        self.sentence, self.program_type, self.code_rpc = code_errors_de.sentence, code_program.CodeProgram, code_rpc
+        self.deadline, self.WorkflowError, self.context_type = code_program.CODE_STOP_DEADLINE_S, WorkflowError, WorkflowContext
+        if not WINDOWS:                      # the same model of the driver, and the unix socket a real child can open
+            monkeypatch.setattr(code_transport, "_winapi", rig.kernel.winapi)
+            code_transport._api.cache_clear()
+            monkeypatch.setattr(code_transport, "listen_for_run", fake_sandbox.listen_for_run)
+        self.transport = code_transport
+        monkeypatch.setenv(code_transport.PACKAGE_SID_ENV, rig.container.sid)
+        monkeypatch.setenv(code_transport.CONTROL_PIPE_ENV, rig.address)
+        self.server = code_rpc.CodeRpcServer.over_pipes()
+
+    def context(self, log: list, language: str = "python"):
+        made = self.context_type(publisher=lambda points: None, log=log.append, var_lock=threading.RLock(),
+                                 claim_lock=threading.RLock())
+        made.code_language = language
+        return made
+
+    def run(self, files, language: str = "python", stop=None):
+        """What the student reads: the log's lines, and the German sentence of a fault or ``None``."""
+        if isinstance(files, str):
+            files = {"main.py" if language == "python" else "Main.java": files}
+        log: list = []
+        context = self.context(log, language)
+        context.should_stop = (stop or threading.Event()).is_set
+        self.program = self.program_type.from_payload(json.dumps({"language": language, "files": files}), "w1", self.server)
+        try:
+            self.program.execute(context, lambda *_: None)
+        except self.WorkflowError as refused:
+            return log, str(refused)
+        return log, None
+
+
+@pytest.fixture
+def rig(monkeypatch, tmp_path):
+    with sandbox_rig.rig(monkeypatch, tmp_path) as made:
+        yield made
+
+
+@pytest.fixture
+def tier(rig, monkeypatch):
+    made = Tier(rig, monkeypatch)
+    yield made
+    made.server.close()
+    made.transport._api.cache_clear()
+
+
+def test_a_program_counts_and_its_last_value_arrives(tier):
+    log, fault = tier.run("import robot, time\nwert = 0\nprint('Größe')\nwhile wert < 99:\n    wert += 1\nrobot.log('fertig')\n")
+    assert fault is None and any("Größe" in line for line in log) and any("fertig" in line for line in log), log
+    assert [line for line in log if line.startswith("[VAR:wert=")][-1] == "[VAR:wert=99]", log
+
+
+@needs_java
+def test_a_java_program_too(tier):
+    log, fault = tier.run("import edubotics.Robot;\npublic class Main {\n  public static void main(String[] a) {\n"
+                          "    Robot.log(\"fertig\");\n    System.out.println(\"Größe\");\n  }\n}\n", "java")
+    assert fault is None and any("Größe" in line for line in log) and any("fertig" in line for line in log), log
+
+
+def test_a_fault_is_german_at_its_line(tier):
+    log, fault = tier.run({"main.py": "import helfer\n", "helfer.py": "x = 1\ny = x / 0\n"})
+    assert fault == tier.sentence("zero_division", file="helfer.py", line=2)
+    assert "[TECHNIK] ZeroDivisionError: division by zero" in log
+
+
+@needs_java
+def test_a_compile_error_is_german_at_its_line(tier):
+    log, fault = tier.run("public class Main {\n  public static void main(String[] a) {\n    fehlt();\n  }\n}\n", "java")
+    assert fault == tier.sentence("compile", file="Main.java", line=3)
+    assert "[TECHNIK] cannot find symbol — symbol: method fehlt()" in log
+
+
+def test_stopp_ends_a_program_that_wants_to_stay_within_the_deadline(tier, rig):
+    """Rule §2's second condition, with the real broker at the other end."""
+    stop = threading.Event()
+    done: dict = {}
+
+    def run():
+        done["said"] = tier.run("import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
+                                "print('steht')\nwhile True:\n    pass\n", stop=stop)
+        done["at"] = time.monotonic()
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    end = time.monotonic() + sandbox_rig.RUN_S
+    while rig.broker._run is None or rig.broker._run._proc is None:
+        assert time.monotonic() < end
+        time.sleep(0.01)
+    time.sleep(0.5)
+    asked = time.monotonic()
+    stop.set()
+    thread.join(sandbox_rig.RUN_S)
+    assert done["said"][1] is None and done["at"] - asked < tier.deadline, (done, done.get("at", 0) - asked)
+    assert rig.broker._run is None or rig.broker._run.finished.wait(30.0)
+    assert rig.folder() == []
+
+
+def test_without_a_broker_a_program_is_refused_as_today(tier, rig):
+    rig.broker.shutdown()
+    assert tier.run("print(1)\n")[1] == tier.sentence("runner_down")
+
+
+def test_the_sentences_a_limit_ends_in_are_todays(tier):
+    """``exited`` names them by their keys (``kind``); the robot side's three lines that read it are the server package's."""
+    assert tier.sentence("memory") == "Das Programm braucht zu viel Speicher und wurde beendet."
+    assert tier.sentence("killed") == "Programm wurde gestoppt."
+
+
+@pytest.mark.skipif(not WINDOWS, reason="needs a second process in the container and the runs' real pipes")
+def test_a_program_that_outlived_its_run_gets_nothing_from_the_next(tier, rig):
+    """Every run of an account has the same descriptor, and a pipe's name can be listed: the token is the gate. What is
+    left of an ended run opens the next run's pipe, greets with its own token, and is let go before any call is served."""
+    old, new = tier.server.open_run(tier.context([])), tier.server.open_run(tier.context([]))
+    tier.server.close_run(old)
+    job = win_spawn.Job(win_limits.limits("python", os.cpu_count()))
+    probe = ("import json, struct, sys\n"
+             "body = json.dumps({'id': 1, 'm': '__hello', 'a': [sys.argv[2]]}).encode()\n"
+             "with open(sys.argv[1], 'r+b', buffering=0) as pipe:\n"
+             "    pipe.write(struct.pack('>I', len(body)) + body)\n"
+             "    print('opened')\n"
+             "    try:\n        print(repr(pipe.read(4)))\n    except OSError as error:\n        print('closed', error.errno)\n")
+    folder = os.path.join(rig.container.folder, "Temp")
+    names = {"SYSTEMROOT": os.environ["SYSTEMROOT"], "TEMP": folder, "TMP": folder, "LOCALAPPDATA": os.environ["LOCALAPPDATA"]}
+    try:
+        program = win_spawn.spawn([product.Runtime(str(rig.runtime)).python, "-I", "-X", "utf8", "-c", probe, new.rpc_address,
+                                   old.token], container=rig.container, job=job, cwd=folder, env=names, stderr_to_stdout=True)
+        said = program.communicate(60.0)[0].decode().split()
+    finally:
+        job.close()
+        tier.server.close_run(new)
+    assert said[0] == "opened" and new.frames_decoded == 0, said
+    assert said[1:] == ["b''"] or said[1] == "closed", said
+
+

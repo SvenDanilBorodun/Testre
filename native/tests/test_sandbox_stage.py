@@ -1,0 +1,134 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The sandbox's folder as ``native/packaging/stage_sandbox.py`` makes it (spec C, C6-03): an interpreter that knows the
+standard library and nothing of the product, the runner, the linked Java. The Windows tests run on the real one; here its
+parts are checked on a made-up base and, where there is a JDK 21, on this platform's Java."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "native" / "packaging"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import sandbox_rig  # noqa: E402
+import stage_sandbox  # noqa: E402
+
+WINDOWS = sys.platform == "win32"
+
+
+@pytest.fixture
+def base(tmp_path):
+    """A staged base as ``stage_base.ps1`` leaves it: with a ``._pth`` that names the engine and the app."""
+    root = tmp_path / "base"
+    for name in ("python.exe", "pythonw.exe", "python3.dll", "python313.dll", "vcruntime140.dll", "vcruntime140_1.dll",
+                 "LICENSE.txt", "msvcp140.dll", "tcl/tcl8.6/init.tcl", "DLLs/_ctypes.pyd", "DLLs/libffi-8.dll",
+                 "DLLs/_tkinter.pyd", "DLLs/tk86t.dll", "DLLs/_testcapi.pyd", "Lib/os.py", "Lib/__pycache__/os.cpython-313.pyc",
+                 "Lib/turtle.py", "Lib/idlelib/run.py", "Lib/unittest/test.py", "Lib/site-packages/pip/__init__.py",
+                 "Lib/xml/dom/tkinter", "Scripts/pip.exe"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(name, encoding="utf-8")
+    (root / "python313._pth").write_text("Lib\nDLLs\n..\\site\nC:\\app\\native\\engine\n", encoding="utf-8")
+    return root
+
+
+def _files(folder: Path) -> set:
+    return {path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()}
+
+
+@pytest.mark.depsfree
+def test_the_students_interpreter_knows_the_standard_library_and_nothing_else(base, tmp_path):
+    stage_sandbox.stage_python(base, tmp_path / "python")
+    assert _files(tmp_path / "python") == {
+        "python.exe", "python313.dll", "vcruntime140.dll", "vcruntime140_1.dll", "LICENSE.txt", "python313._pth",
+        "DLLs/_ctypes.pyd", "DLLs/libffi-8.dll", "Lib/os.py", "Lib/__pycache__/os.cpython-313.pyc",
+        "Lib/unittest/test.py", "Lib/xml/dom/tkinter"}, "what is left out is left out at the top of Lib alone"
+    lines = (tmp_path / "python" / "python313._pth").read_text(encoding="utf-8").splitlines()
+    assert lines == ["Lib", "DLLs"], "no site, no root of the app, no „import site“"
+
+
+@pytest.mark.depsfree
+def test_a_folder_that_is_no_staged_base_is_refused(base, tmp_path):
+    (base / "python313.dll").unlink()
+    with pytest.raises(stage_sandbox.Refused, match="python313.dll"):
+        stage_sandbox.stage_python(base, tmp_path / "python")
+
+
+@pytest.mark.depsfree
+def test_the_runner_is_todays_and_its_library_is_compiled(tmp_path):
+    stage_sandbox.stage_runner(tmp_path)
+    tag = sys.implementation.cache_tag
+    assert _files(tmp_path) == {"student_main.py", "runner_limits.py", "student_start.py", "lib/robot.py",
+                                "lib/edubotics_debug.py", f"lib/__pycache__/robot.{tag}.pyc",
+                                f"lib/__pycache__/edubotics_debug.{tag}.pyc"}
+    runner = sandbox_rig.fake_sandbox.RUNNER
+    for name in ("student_main.py", "runner_limits.py", "lib/robot.py", "lib/edubotics_debug.py"):
+        assert (tmp_path / name).read_bytes() == (runner / name).read_bytes()
+    # The supervisor and the container's shims stay outside: a program has no use for them.
+    assert (tmp_path / "lib" / "__pycache__" / f"robot.{tag}.pyc").read_bytes()[4:8] == b"\x01\0\0\0", \
+        "valid by its hash and never looked at again, whatever date an installer gives the source"
+
+
+@pytest.mark.stack
+@pytest.mark.skipif(sandbox_rig.java_home() is None, reason="no JDK 21 on this machine")
+def test_the_linked_java_compiles_and_runs_the_runners_own(tmp_path):
+    stage_sandbox.stage_java(Path(sandbox_rig.java_home()), tmp_path / "jdk", tmp_path / "classes")
+    ending = ".exe" if WINDOWS else ""
+    modules = subprocess.run([str(tmp_path / "jdk" / "bin" / f"java{ending}"), "--list-modules"], capture_output=True,
+                             text=True, check=True, timeout=120).stdout.split()
+    names = {module.split("@")[0] for module in modules}
+    assert {"java.base", "java.compiler", "jdk.compiler"} <= names
+    assert not names & {"java.logging", "java.net.http", "java.desktop", "java.instrument", "jdk.attach"}, names
+    assert (tmp_path / "classes" / "edubotics" / "Launcher.class").is_file()
+
+
+@pytest.mark.depsfree
+def test_the_pin_is_one_release_of_temurin_21():
+    pin = json.loads(stage_sandbox.PIN.read_text(encoding="utf-8"))
+    number = pin["version"]
+    assert pin["schema"] == "edubotics-jdk-pin/1" and number.startswith("21.")
+    assert pin["archive_root"] == f"jdk-{number}"
+    assert pin["file"] == f"OpenJDK21U-jdk_x64_windows_hotspot_{number.replace('+', '_')}.zip"
+    assert pin["url"] == (f"https://github.com/adoptium/temurin21-binaries/releases/download/jdk-{number.replace('+', '%2B')}"
+                          f"/{pin['file']}")
+    assert len(pin["sha256"]) == 64 and set(pin["sha256"]) <= set("0123456789abcdef")
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("what, reason", [("another hash", "hashes to"), ("a path that leaves", "holds '../evil'")])
+def test_a_jdk_that_is_not_the_pins_is_not_unpacked(tmp_path, monkeypatch, what, reason):
+    import hashlib
+    import io
+    import zipfile
+
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as archive:
+        archive.writestr("jdk-x/bin/java.exe", "x")
+        if what == "a path that leaves":
+            archive.writestr("../evil", "x")
+    data = packed.getvalue()
+    pin = tmp_path / "jdk.pin"
+    pin.write_text(json.dumps({"file": "j.zip", "url": "https://example.invalid/j.zip", "archive_root": "jdk-x",
+                               "sha256": "0" * 64 if what == "another hash" else hashlib.sha256(data).hexdigest()}),
+                   encoding="utf-8")
+    monkeypatch.setattr(stage_sandbox, "PIN", pin)
+    monkeypatch.setattr(stage_sandbox.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(data))
+    (tmp_path / "down").mkdir()
+    with pytest.raises(stage_sandbox.Refused, match=reason):
+        stage_sandbox.fetch_jdk(tmp_path / "down")
+    assert not (tmp_path / "down" / "jdk-x").exists() and not (tmp_path / "evil").exists()
+
+
+@pytest.mark.depsfree
+def test_a_stage_is_built_from_nothing(base, tmp_path, capsys):
+    (tmp_path / "da").mkdir()
+    (tmp_path / "da" / "alt.txt").touch()
+    assert stage_sandbox.main(["--destination", str(tmp_path / "da"), "--python", str(base)]) == 1
+    assert "is not empty" in capsys.readouterr().err

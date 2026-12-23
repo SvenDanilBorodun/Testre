@@ -1,0 +1,148 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""``edubotics_sandbox.win_spawn`` for a host that is not Windows (spec C, C6-03): the same names and arguments
+(``test_sandbox_broker.py`` holds the two equal), a plain process where Windows has a contained one.
+
+So the broker, today's supervisor under it, the student's side and the robot's library are the real ones, in real processes,
+and only the wall is missing. What Windows would say about a job is put into ``Job.messages`` by the test. The pipe of a run
+is a unix socket behind the name the container would open; the control pipe is the driver's model of C6-02
+(``fake_win_pipes.Kernel``), in this process.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+from pathlib import Path
+import queue
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+
+REPO = Path(__file__).resolve().parents[3]
+RUNNER = REPO / "robotis_ai_setup" / "docker" / "code_runner" / "runner"
+SERVER_TESTS = REPO / "physical_ai_tools" / "physical_ai_server" / "test"
+LOCAL = "\\\\.\\pipe\\LOCAL\\"
+
+# What the student's interpreter lacks here: Windows' C runtime, for as long as student_start.py needs it (its presence tells
+# subprocess that it is on Windows). The breakpoint pipe's „handle" is its descriptor.
+_CHILD = """
+import runpy, sys, types
+sys.modules["msvcrt"] = types.SimpleNamespace(open_osfhandle=lambda handle, flags: (sys.modules.pop("msvcrt"), handle)[1])
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+class Job:
+    """A process group per program instead of a Job Object."""
+
+    made: list = []
+
+    def __init__(self, limits) -> None:
+        self.limits, self.messages, self.programs, self.closed = limits, queue.Queue(), [], False
+        Job.made.append(self)
+
+    def next_message(self, timeout_s: float):
+        assert not self.closed, "a closed job was asked"
+        with contextlib.suppress(queue.Empty):
+            return self.messages.get(timeout=timeout_s)
+        return None
+
+    def terminate(self) -> None:
+        assert not self.closed, "a closed job was ended"
+        for program in self.programs:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(program.pid, signal.SIGKILL)
+
+    def close(self) -> None:
+        self.terminate()                     # KILL_ON_JOB_CLOSE
+        self.closed = True
+
+
+sockets: dict = {}                           # the pipe's name inside the container -> the unix socket
+started: list = []                           # (argv, env, cwd) of every start
+
+
+def spawn(argv: list, *, container, job: Job, cwd: str, env: dict, inherit=(), stderr_to_stdout: bool = False):
+    started.append((argv, env, cwd))
+    env = dict(env, CODE_RPC_SOCKET=sockets.get(env.get("CODE_RPC_SOCKET"), "/nowhere"))
+    if os.path.basename(argv[0]) == "python.exe":
+        argv = [sys.executable, "-I", "-X", "utf8", "-u", "-c", _CHILD, *argv[5:]]
+    program = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT if stderr_to_stdout else subprocess.PIPE, pass_fds=tuple(inherit),
+                               start_new_session=True)
+    job.programs.append(program)
+    return program
+
+
+def pipe_to_child():
+    theirs, ours = os.pipe()
+    return theirs, open(ours, "wb", buffering=0)
+
+
+def close_handle(handle: int) -> None:
+    os.close(handle)
+
+
+def listen_for_run(package_sid: str, max_instances: int):
+    """``code_transport.listen_for_run`` as a unix socket the student's process, a real one, can reach."""
+    assert package_sid.startswith("S-1-15-2-")
+    name = LOCAL + "edubotics-rpc-" + secrets.token_hex(16)
+    folder = tempfile.mkdtemp(prefix="eb-")
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(os.path.join(folder, "s"))
+    listener.listen(max_instances)
+    sockets[name] = os.path.join(folder, "s")
+    return listener, name
+
+
+def runtime(folder: Path, java_home=None) -> Path:
+    """The sandbox's folder with this interpreter and, with ``java_home``, its JDK and the runner's classes."""
+    runner = folder / "runner"
+    shutil.copytree(RUNNER / "lib", runner / "lib", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copyfile(RUNNER / "student_main.py", runner / "student_main.py")
+    shutil.copyfile(REPO / "native" / "sandbox" / "edubotics_sandbox" / "student_start.py", runner / "student_start.py")
+    # The limits of this process are the container's business, and on Windows the job's.
+    (runner / "runner_limits.py").write_text((RUNNER / "runner_limits.py").read_text(encoding="utf-8")
+                                             + "\n\ndef apply_rlimits(language):\n    pass\n", encoding="utf-8")
+    if java_home:
+        programs = folder / "jdk" / "bin"
+        programs.mkdir(parents=True)
+        for name in ("java", "javac"):
+            script = programs / f"{name}.exe"
+            script.write_text(f'#!/bin/sh\nexec "{java_home}/bin/{name}" "$@"\n', encoding="utf-8")
+            script.chmod(0o755)
+        subprocess.run([f"{java_home}/bin/javac", "-encoding", "UTF-8", "-d", str(runner / "java-classes"),
+                        *map(str, sorted((RUNNER / "java").rglob("*.java")))], check=True, timeout=120)
+    return folder
+
+
+def install(monkeypatch, broker):
+    """Put all of it where ``broker`` finds Windows, and answer the model of the pipe driver."""
+    sys.path.insert(0, str(SERVER_TESTS))
+    try:
+        import fake_win_pipes
+    finally:
+        sys.path.remove(str(SERVER_TESTS))
+    import ctypes
+
+    kernel = fake_win_pipes.Kernel()
+    Job.made.clear()
+    started.clear()
+    monkeypatch.setenv("SYSTEMROOT", "C:\\Windows")
+    for name in ("Job", "spawn", "pipe_to_child", "close_handle"):
+        monkeypatch.setattr(broker.win_spawn, name, globals()[name])
+    monkeypatch.setattr(broker.code_transport, "_winapi", kernel.winapi)
+    monkeypatch.setattr(broker.code_transport, "listen_for_run", listen_for_run)
+    monkeypatch.setattr(ctypes, "WinDLL", kernel.dll, raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: kernel.last_error, raising=False)
+    monkeypatch.setattr(ctypes, "WinError", lambda code=None, text="": fake_win_pipes.win_error(code, text), raising=False)
+    broker.code_transport._api.cache_clear()
+    return kernel

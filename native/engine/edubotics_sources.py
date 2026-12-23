@@ -52,6 +52,11 @@ ARM_CONTAINER_FILES = {
 # The directory holding the interface package's msg/ and srv/ definitions (edubotics_idl builds from it).
 INTERFACES = "physical_ai_tools/physical_ai_interfaces"
 
+# Roboter Studio's text programs: the runner's tree (the container's until C7-06) and the pipes it is spoken to over. The
+# sandbox's broker loads single files of both; the student process gets a copy of the tree (stage_sandbox.py).
+CODE_RUNNER = "robotis_ai_setup/docker/code_runner/runner"
+CODE_TRANSPORT = _REFERENCE.SERVER_PACKAGE + "/workflow/code_transport.py"
+
 # The server package's parent: ``import physical_ai_server`` resolves there. Its config/*.yaml, sorted, are the
 # parameter files the launch hands the node (``physical_ai_server.launch.py``).
 SERVER_PACKAGE_PARENT = _REFERENCE.SERVER_PACKAGE_PARENT

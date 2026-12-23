@@ -1,0 +1,257 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""How the sandbox speaks to Windows (spec C, C6-03): the layout of what it hands over, the order of the calls, and that a
+start that fails at any of them leaves nothing open. Windows itself is a record of calls here; what it does with them is
+``test_sandbox_windows.py``'s."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+from pathlib import Path
+import sys
+import types
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+for _root in ("native/sandbox", "native/engine"):
+    sys.path.insert(0, str(REPO / _root))
+from edubotics_sandbox import win_api, win_limits, win_spawn  # noqa: E402
+
+pytestmark = pytest.mark.depsfree
+SID = "S-1-15-2-1-2-3-4-5-6-7"
+CONTAINER = win_spawn.Container(SID, "C:\\AC")
+
+
+def test_the_structures_have_the_sdks_x64_layout():
+    sizes = {win_api.SecurityCapabilities: 24, win_api.StartupInfoEx: 112, win_api.ProcessInformation: 24,
+             win_api.CompletionPort: 16, win_api.CpuRate: 8, win_api.ExplicitAccess: 48, win_api.StreamData: 600}
+    assert {kind: ctypes.sizeof(kind) for kind in sizes} == sizes
+    offsets = {(win_api.StartupInfoEx, "dwFlags"): 60, (win_api.StartupInfoEx, "hStdInput"): 80,
+               (win_api.StartupInfoEx, "lpAttributeList"): 104, (win_api.SecurityCapabilities, "CapabilityCount"): 16,
+               (win_api.ExplicitAccess, "pMultipleTrustee"): 16, (win_api.ExplicitAccess, "TrusteeForm"): 28,
+               (win_api.ExplicitAccess, "ptstrName"): 40, (win_api.StreamData, "cStreamName"): 8}
+    assert {(kind, name): getattr(kind, name).offset for kind, name in offsets} == offsets
+
+
+@pytest.mark.parametrize("result, winerror", [(-2147024891, 5), (-2147024713, 183), (-2147467263, -2147467263)])
+def test_a_failed_hresult_is_an_oserror(monkeypatch, result, winerror):
+    """0x80070005 is Win32's 5; 0x80004001 is nobody's Win32 error, and an ``OSError`` takes no number that large."""
+    monkeypatch.setattr(ctypes, "WinError", lambda code, text: OSError(code, text), raising=False)
+    win_api.check_hresult(0, "x")
+    with pytest.raises(OSError) as raised:
+        win_api.check_hresult(result, "CreateAppContainerProfile")
+    assert raised.value.errno == winerror
+
+
+class Windows:
+    """The calls of one start: every handle it gives out, every one it gets back; ``fail`` names the call that fails."""
+
+    WAIT_TIMEOUT, INFINITE, NULL, OPEN_EXISTING, GENERIC_READ, GENERIC_WRITE = 0x102, 0xFFFFFFFF, 0, 3, 1 << 31, 1 << 30
+
+    def __init__(self, fail=None) -> None:
+        self.fail, self.calls, self.open, self.files, self.next = fail, [], set(), [], 0x100
+        self.inheritable: set = set()
+        self.lists = self.sids = 0
+
+    def _handle(self) -> int:
+        self.next += 4
+        self.open.add(self.next)
+        return self.next
+
+    def _say(self, name, *details) -> int:
+        self.calls.append((name, *details))
+        return 0 if self.fail == name else 1
+
+    # _winapi, msvcrt, os
+    def CreatePipe(self, _attributes, _size):
+        if not self._say("CreatePipe"):
+            raise OSError("CreatePipe")
+        return self._handle(), self._handle()
+
+    def CreateFile(self, name, *_rest):
+        if not self._say("CreateFile", name):
+            raise OSError("CreateFile")
+        return self._handle()
+
+    def CloseHandle(self, handle):
+        assert handle in self.open, f"{handle:#x} is closed twice or was never open"
+        self.open.discard(handle)
+
+    def open_osfhandle(self, handle, _flags):
+        self.open.discard(handle)            # the file has it now
+        file = types.SimpleNamespace(handle=handle, closed=False)
+        file.close = lambda: setattr(file, "closed", True)
+        self.files.append(file)
+        return file
+
+    def set_handle_inheritable(self, handle, wanted):
+        assert handle in self.open
+        self._say("inheritable", handle, wanted)
+        (self.inheritable.add if wanted else self.inheritable.discard)(handle)
+
+    # kernel32 and advapi32
+    def ConvertStringSidToSidW(self, text, out):
+        self.sids += 1
+        out._obj.value = 0x5151
+        return self._say("ConvertStringSidToSidW", text)
+
+    def LocalFree(self, address):
+        self.sids -= 1
+
+    def InitializeProcThreadAttributeList(self, block, count, _flags, size):
+        if block is None:
+            size._obj.value = 200
+            return 0                         # as Windows does: ERROR_INSUFFICIENT_BUFFER, the size filled in
+        if self._say("InitializeProcThreadAttributeList", count):
+            self.lists += 1
+            return 1
+        return 0
+
+    def UpdateProcThreadAttribute(self, _block, _flags, attribute, value, size, _previous, _returned):
+        found = value._obj
+        seen = {0x20009: lambda: (found.AppContainerSid, found.Capabilities, found.CapabilityCount),
+                0x20002: lambda: tuple(found), 0x2000D: lambda: tuple(found)}[attribute]()
+        assert size == ctypes.sizeof(found)
+        self.kept = [*getattr(self, "kept", []), found]
+        return self._say(f"attribute {attribute:#x}", seen)
+
+    def DeleteProcThreadAttributeList(self, _block):
+        self.lists -= 1
+
+    def CreateProcessW(self, program, command, _process, _thread, inherit, flags, environment, folder, startup, started):
+        info = startup._obj
+        self.inherited = set(self.inheritable)
+        said = self._say("CreateProcessW", program, command.value, inherit, flags, environment[:], folder,
+                         (info.cb, info.dwFlags, info.hStdInput, info.hStdOutput, info.hStdError))
+        if said:
+            started._obj.hProcess, started._obj.hThread, started._obj.dwProcessId = self._handle(), self._handle(), 4711
+        return said
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    def install(fail=None):
+        fake = Windows(fail)
+        monkeypatch.setattr(win_spawn, "_winapi", fake, raising=False)
+        monkeypatch.setattr(win_spawn, "msvcrt", fake, raising=False)
+        monkeypatch.setattr(win_spawn, "api", lambda: fake)
+        monkeypatch.setattr(win_api, "api", lambda: fake)
+        monkeypatch.setattr(win_spawn, "open", lambda file, *_a, **_k: file, raising=False)
+        monkeypatch.setattr(win_spawn, "os", types.SimpleNamespace(set_handle_inheritable=fake.set_handle_inheritable, O_RDONLY=0))
+        monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
+        monkeypatch.setattr(ctypes, "WinError", lambda code, text: OSError(code, text), raising=False)
+        return fake
+    return install
+
+
+def _start(**more):
+    return win_spawn.spawn(["C:\\app\\python.exe", "-c", "a b"], container=CONTAINER, job=types.SimpleNamespace(handle=0x90),
+                           cwd="C:\\AC\\1", env={"b": "2", "A": "1"}, **more)
+
+
+def test_a_start_is_contained_in_the_job_and_inherits_four_handles(windows):
+    fake = windows()
+    fake.open.add(0x44)
+    program = _start(inherit=(0x44,))
+    calls = dict((call[0], call[1:]) for call in fake.calls)
+    out, err, nothing = 0x108, 0x110, 0x114      # the second end of each pipe; NUL
+    assert calls["CreateFile"] == ("NUL",)
+    assert calls["attribute 0x20009"] == ((0x5151, None, 0),), "the container's SID and no capability"
+    assert calls["attribute 0x20002"] == ((nothing, out, err, 0x44),), "the handles it inherits"
+    assert calls["attribute 0x2000d"] == ((0x90,),), "its job, from its creation"
+    assert calls["ConvertStringSidToSidW"] == (SID,)
+    name, command, inherit, flags, environment, folder, startup = calls["CreateProcessW"]
+    assert (name, command, folder) == ("C:\\app\\python.exe", 'C:\\app\\python.exe -c "a b"', "C:\\AC\\1")
+    assert inherit is True and flags == 0x00080000 | 0x00000400 | 0x08000000
+    assert environment == "A=1\0b=2\0\0", "sorted without regard to case, ended by an empty one"
+    assert startup == (112, 0x100, nothing, out, err)
+    assert fake.inherited == {nothing, out, err, 0x44} and fake.inheritable == set(), "inheritable for the start only"
+    assert fake.open == {0x44, program._process} and fake.lists == fake.sids == 0
+    assert program.pid == 4711 and [file.handle for file in fake.files] == [0x104, 0x10C]
+    assert (program.stdout, program.stderr) == tuple(fake.files) and not any(file.closed for file in fake.files)
+
+
+def test_one_pipe_for_both_outputs(windows):
+    fake = windows()
+    program = _start(stderr_to_stdout=True)
+    startup = next(call for call in fake.calls if call[0] == "CreateProcessW")[-1]
+    assert startup == (112, 0x100, 0x10C, 0x108, 0x108) and program.stderr is None
+    assert dict((call[0], call[1:]) for call in fake.calls)["attribute 0x20002"] == ((0x10C, 0x108),), "each handle once"
+
+
+@pytest.mark.parametrize("fail", ["CreatePipe", "CreateFile", "ConvertStringSidToSidW", "InitializeProcThreadAttributeList",
+                                  "attribute 0x20009", "attribute 0x20002", "attribute 0x2000d", "CreateProcessW"])
+def test_a_start_that_fails_anywhere_leaves_nothing_open(windows, fail):
+    fake = windows(fail)
+    with pytest.raises(OSError):
+        _start()
+    assert fake.open == set() and fake.inheritable == set() and fake.lists == 0
+    assert all(file.closed for file in fake.files)
+
+
+@pytest.mark.parametrize("entry", [{"": "x"}, {"A=B": "x"}, {"A": "x\0y"}])
+def test_an_environment_entry_that_is_none_is_refused(entry):
+    with pytest.raises(ValueError):
+        win_spawn.environment_block(entry)
+
+
+class JobWindows:
+    def __init__(self, fail=None) -> None:
+        self.fail, self.calls, self.closed = fail, [], []
+
+    def SetInformationJobObject(self, job, kind, value, size):
+        found = value._obj
+        assert size == ctypes.sizeof(found) and job == 0x50
+        self.calls.append((kind, found))
+        return 0 if self.fail == kind else 1
+
+    def CreateIoCompletionPort(self, file, existing, key, threads):
+        assert (file, existing, key, threads) == (-1, None, 0, 1)
+        return 0 if self.fail == "port" else 0x60
+
+    def CloseHandle(self, handle):
+        self.closed.append(handle)
+
+
+@pytest.fixture
+def job_windows(monkeypatch):
+    def install(fail=None):
+        fake = JobWindows(fail)
+        monkeypatch.setattr(win_spawn, "api", lambda: fake)
+        monkeypatch.setattr(win_spawn.jobs, "new_job", lambda: 0x50)
+        monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
+        monkeypatch.setattr(ctypes, "WinError", lambda code, text: OSError(code, text), raising=False)
+        return fake
+    return install
+
+
+def test_a_job_has_every_limit_before_it_has_a_program(job_windows):
+    fake = job_windows()
+    win_spawn.Job(win_limits.Limits(memory=512, processes=32, cpu_rate=1250))
+    (limits_kind, limits), (ui_kind, ui), (cpu_kind, cpu), (port_kind, port) = fake.calls
+    assert (limits_kind, ui_kind, cpu_kind, port_kind) == (9, 4, 15, 7)
+    basic = limits.BasicLimitInformation
+    assert (basic.LimitFlags, basic.ActiveProcessLimit, basic.PriorityClass, limits.JobMemoryLimit) == (
+        win_limits.LIMIT_FLAGS, 32, 0x4000, 512)
+    assert ui.value == 0xFF and (cpu.ControlFlags, cpu.CpuRate) == (5, 1250) and port.CompletionPort == 0x60
+
+
+@pytest.mark.parametrize("fail", [9, 4, 15, "port", 7])
+def test_a_job_that_misses_one_limit_is_no_job(job_windows, fail):
+    fake = job_windows(fail)
+    with pytest.raises(OSError):
+        win_spawn.Job(win_limits.limits("python", 4))
+    assert fake.closed == ([0x50, 0x60] if fail == 7 else [0x50])
+
+
+def test_the_exit_code_is_the_programs(monkeypatch):
+    codes = {0: 0, 3: 3, 0xFFFFFFFF: -1, 0xC0000005: -1073741819}
+    for given, read in codes.items():
+        fake = types.SimpleNamespace(CloseHandle=lambda handle: None, INFINITE=1, WAIT_TIMEOUT=258,
+                                     WaitForSingleObject=lambda handle, ms: 0, GetExitCodeProcess=lambda handle: given)
+        monkeypatch.setattr(win_spawn, "_winapi", fake, raising=False)
+        assert win_spawn.Contained(["x"], 1, 2, None, None).wait() == read

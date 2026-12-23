@@ -490,7 +490,13 @@ class ASaveIsOnTheDiskBeforeItCounts(_Case):
         dm._lerobot_dataset.plan['info'] = 'full'
         with self.assertRaises(OSError):
             H.run_to_end(dm)
-        self.assertNotEqual(files(root), before)
+        torn, marker = files(root), dm._session_marker_path()
+        self.assertNotEqual(torn, before)
+        said = json.loads(marker.read_text(encoding='utf-8'))
+        marker.write_text(json.dumps({**said, 'holds': {**said['holds'], 'folder': 'gen-of-another-edit'}}), encoding='utf-8')
+        self.assertFalse(FSM.save_journal.mend(root))
+        self.assertEqual(files(root), torn)
+        marker.write_text(json.dumps(said), encoding='utf-8')
         self.assertTrue(FSM.save_journal.mend(root))            # what the robot does after a hard end
         self.assertEqual(files(root), before)
 

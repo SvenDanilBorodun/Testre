@@ -25,6 +25,9 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "native" / "engine"))
 from edubotics_proc import spawn  # noqa: E402
 
+sys.path.insert(0, str(REPO / "native" / "protocol"))
+import reference_paths  # noqa: E402
+
 BOUND_S = 300      # measured 10 s for the longer child on a workstation (Apple M5 Pro)
 
 CHILD = r"""
@@ -81,7 +84,7 @@ for step, (owner, name) in STEPS.items():
 @pytest.mark.stack
 @pytest.mark.parametrize("layout", ["", "--generations"], ids=["today", "generations"])
 def test_the_recorder_takes_a_failed_save_back_and_records_on(tmp_path, layout):
-    script = str(REPO / ".github" / "scripts" / "record_fsm_smoke.py")
+    script = reference_paths.abspath(reference_paths.RECORD_FSM_SMOKE)
     result = subprocess.run(
         spawn.python_argv("-c", CHILD, script, *filter(None, [layout])), stdin=subprocess.DEVNULL, capture_output=True,
         text=True, encoding="utf-8", errors="replace", timeout=BOUND_S,

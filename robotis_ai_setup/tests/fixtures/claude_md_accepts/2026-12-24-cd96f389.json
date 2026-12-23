@@ -1,5 +1,5 @@
 {
- "date": "2026-12-23",
+ "date": "2026-12-24",
  "reason": "C4-08a: the station's supervisor, /api/system, the kit of a PC and the policy get a rule file of their own; the front's, the engine's, the network's, the token's and the recorder's rules name what is built now",
  "changes": [
   ".claude/rules/hf-token.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",

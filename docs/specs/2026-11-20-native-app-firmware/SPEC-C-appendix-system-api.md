@@ -435,7 +435,7 @@ rule are the station's alone, B2), `utils/rosConnectionManager.js`, the three st
 
 - The channel is read from where the running app is installed (under `%ProgramFiles%` → machine), never
   from a setting. The machine kit root — `%ProgramData%\EduBoticsStation\`, `kit\` and `kit\calib\` —
-  is CREATED BY THE PER-MACHINE INSTALLER with the two ACLs below; the station never creates it and
+  is CREATED BY THE PER-MACHINE INSTALLER with the three ACLs below; the station never creates it and
   refuses, in German, a kit root that is a reparse point or whose owner is neither Administrators nor
   SYSTEM — any standard user can create a folder under `%ProgramData%` (spec A's D-A3), so an unowned
   one is never trusted. In the per-user install the station creates the same tree under
@@ -447,7 +447,10 @@ rule are the station's alone, B2), `utils/rosConnectionManager.js`, the three st
   account's open fail with a sharing violation, so `KIT_IN_USE_DE` could not read the name); a second account's station runs without the kit (B1.4, `KIT_IN_USE_DE`).
 - **`kit.json` stays ONE shared file (owner R8).** Every account may set the camera roles, the
   scene-camera profile and the wrist-camera flag at the PC — the same routes any signed-in user of that
-  PC has anyway —, so a hand-edited `kit.json` reaches nothing the page does not.
+  PC has anyway —, and what somebody writes into it by hand reaches nothing the page does not: **what is read is exactly
+  what this program could have written, and everything else is as if it were not there** (C4-08a, decided 2026-12-23): a
+  slot counts only when its bytes are the ones the writer makes for the kit read out of them, and the writer asks the
+  reader before it writes. So a version that adds a key, or changes one byte of the form, reads this form as well.
 - **The arm check is one file per ACCOUNT, and nobody can alter another account's (owner R17,
   2026-11-29; it answers OQ-1 and refines R8).** The arm model and the tower guard read the stored arm
   check, so it must not be a file every account of the PC can rewrite.
@@ -455,7 +458,7 @@ rule are the station's alone, B2), `utils/rosConnectionManager.js`, the three st
     (string form, e.g. `S-1-5-21-…-1001`; an Entra account's `S-1-12-1-…` alike). It IS that account's
     `EDUBOTICS_CALIB_DIR`: the unchanged store reads and writes `calibration\arm_check.json` and its
     other files there. Nothing of the server package changes.
-  - **The two ACLs** (constants of `native/engine/edubotics_proc/kit_calib.py`, applied by the
+  - **The three ACLs** (constants of `native/engine/edubotics_proc/kit_calib.py`, applied by the
     per-machine installer, C7-01; both DACLs protected, owner Administrators):
     `KIT_ROOT_SDDL` on `kit\` and on `%ProgramData%\EduBoticsStation\` itself = `O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)`
     — Users may read, and make, rename and delete nothing: a user who pre-created the parent would own it and could
@@ -466,8 +469,8 @@ rule are the station's alone, B2), `utils/rosConnectionManager.js`, the three st
     `FILE_WRITE_ATTRIBUTES`, which `EncryptFile` asks for as well). With the right to add files, which revision 7 gave, one
     account could put a file with its own protected list in their place (a file that is moved keeps its list) and take the
     robot from every other account for good. `kit.json` is therefore written in place: two slots of 16 KiB, each a line
-    `<sha256> <number> <JSON>`; the higher number counts, a change writes the other slot, and a write that was cut off
-    matches no sum. No lock file: a byte far behind the content is locked. An install for one account runs the same code
+    `<sha256> <number> <JSON>`; the numbers go round (0 to 2^32 - 1, newer is less than half a round ahead, RFC 1982), so
+    every one has a next one; a change writes the other slot, and a write that was cut off matches no sum. No lock file: a byte far behind the content is locked. An install for one account runs the same code
     and makes the two files itself. `ensure_own_folder` creates the account's folder with its owner AND its own protected
     list in the CREATION security descriptor (the token's user SID): setting the owner afterwards needs `WRITE_OWNER`, and
     a list handed down from above would refuse a whole class under a school's image;

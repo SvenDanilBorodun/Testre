@@ -660,7 +660,9 @@ C4-10c and C6-01b.
   script; Inno Setup's own `Permissions:` cannot say „create a sub-folder here, and only its creator
   may write in it"; the step runs on every install and upgrade, is idempotent, leaves every existing
   `calib\<sid>\` folder and its owner as they are, and a failure ABORTS the install with a German
-  message — a kit root with a wrong ACL is never left behind), grants the sandbox's package SID read and execute on the runtime directories
+  message — a kit root with a wrong ACL is never left behind. What a user made first in one of these places is moved aside,
+  also when he shut it to everybody; only what is in use cannot be moved: then the command ends with 1 and its LAST line on
+  stderr is the German sentence to show, which says what to do (`kit_calib.IN_THE_WAY_DE`), the line before it the cause), grants the sandbox's package SID read and execute on the runtime directories
   (`win_acl.grant_runtime`, C6-03), offers the task „iPad als Bildschirm erlauben"). The script runs
   in **64-bit install mode** (`ArchitecturesAllowed=x64compatible`,
   `ArchitecturesInstallIn64BitMode=x64compatible`): so `{autopf}` is `C:\Program Files` and the app's own uninstall

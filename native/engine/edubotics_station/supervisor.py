@@ -550,6 +550,10 @@ class Supervisor:
       It hears ``shutdown``, and at a logoff ``session_end {budget_s}`` with a ``shutdown`` right behind it, which is what
       ends the tier of today. One that knows ``session_end`` (C4-12, C5-04) acts on the first and must not begin the long
       way of a stop on the second.
+    * A stop's part of the station ends with ``shutdown``, or with the end of the channel, and then with the kill after
+      ``ROBOT_TIER_STOP_BUDGET_S``: it says nothing about the board's heartbeats. Whether they go on while an orderly end
+      hangs is the tier's own arm link's to decide (C4-09, C5-04); after the kill nobody sends one, and the board's own time
+      limit runs.
     * No sentence says yet what the ARM does. After „Stoppen“, three ends in a row or a start without ``ready`` the board
       holds it for up to 300 s and then lets go (spec B §8.5): C5-04 brings that sentence, and before it C4-09 must not
       show ``STOPPED_DE``, ``TIER_KEEPS_ENDING_DE`` or ``TIER_NOT_READY_DE`` by themselves beside a real arm.
@@ -557,7 +561,7 @@ class Supervisor:
       tier (C5-04) take a use of their own.
 
     ``place`` is what a start needs of this PC (``robot_env.Place``): ``take(use)`` and ``let_go(use)``, ``prepare(use)``,
-    ``environment()``. A ``use`` of the robot is everything from ``DOWN`` to ``DOWN``: a look, or an environment with its
+    ``environment()`` and ``capture_environment()``. A ``use`` of the robot is everything from ``DOWN`` to ``DOWN``: a look, or an environment with its
     restarts. In between the other accounts of the PC may have it."""
 
     def __init__(self, hops, place, protokoll, *, arm_link=None, capture=None, tier=tier_argv) -> None:
@@ -887,7 +891,7 @@ class Supervisor:
         control, theirs = channel.pair()
         try:
             self._spawn(CAPTURE, number, self._capture.argv(theirs.number), [theirs.number],
-                        self._place.environment(), control=control)
+                        self._place.capture_environment(), control=control)
         except Exception as error:   # noqa: BLE001 - tried again like one that ended
             _LOGGER.error(f"the capture process could not be started ({type(error).__name__})")
             self._post(self._machine.ended, CAPTURE, number)

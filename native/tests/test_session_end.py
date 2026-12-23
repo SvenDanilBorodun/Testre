@@ -139,6 +139,27 @@ def test_a_host_that_reads_nothing_holds_no_station(tmp_path, overdue):
             "the log and the page's Protokoll go on although nobody takes the lines")
 
 
+@pytest.mark.parametrize("fault, code, said", [
+    (KeyError("planted"), 1, "KeyError: 'planted'"), (SystemExit(2), 2, ""), (SystemExit("a text"), 1, ""), (None, 5, "")])
+def test_how_main_ended_is_the_process_s_code_and_a_crash_leaves_its_traceback(monkeypatch, capsys, fault, code, said):
+    """The host (C4-12) decides by the code whether it starts the next one, and a crash nobody can read is not repaired."""
+    from edubotics_station import __main__ as station
+
+    ended: list = []
+
+    def main(argv):
+        if fault is not None:
+            raise fault
+        return 5
+    monkeypatch.setattr(station, "main", main)
+    monkeypatch.setattr(station.log_drain, "end_now", ended.append)
+    monkeypatch.setattr(sys, "stderr", sys.stderr)                                          # put back afterwards
+    station.entry([])
+    assert ended == [code]
+    text = capsys.readouterr().err
+    assert (said in text and "Traceback" in text) if said else "Traceback" not in text
+
+
 def test_the_end_of_the_process_runs_nothing_on_its_way(monkeypatch):
     """TerminateProcess; what it does beside a thread that hangs is ``test_kit_acl_two_accounts.py``'s, on Windows."""
     done: list = []

@@ -509,6 +509,36 @@ def test_each_account_has_its_own_calibration_folder(machine, disk):
     assert (mine.name, hers.name) == (MAX.sid, EVA.sid) and mine.parent == hers.parent == machine / "calib"
 
 
+def test_who_may_read_an_account_s_folder_follows_the_install(machine, disk, tmp_path):
+    """Owner R17: in an install for the whole PC every account reads every arm check; one account's own kit is nobody else's.
+    The two-account probe asks ``ensure_own_folder`` itself, so only this holds what the station hands it."""
+    mine = of(MAX, machine).own_folder()
+    alone = of(MAX, tmp_path / "Local" / "EduBoticsStation" / "kit", for_machine=False).own_folder()
+    users = fake_ntfs.ALIASES["BU"]
+    assert [ace.mask for ace in disk.facts(mine).dacl if ace.sid == users] == [0x1200A9]
+    assert [ace for ace in disk.facts(alone).dacl if ace.sid == users] == []
+
+
+def test_a_refusal_goes_with_its_cause(machine, monkeypatch):
+    """The IT gives the file its list back: the page must not go on saying that nobody can have the robot."""
+    kit, opens = of(MAX, machine), kit_state._open_as_it_is
+
+    def shut(path, *how, **more):
+        raise PermissionError(13, "denied")
+    monkeypatch.setattr(kit_state, "_open_as_it_is", shut)
+    assert kit.take("environment") == kit.refused == texts_de.KIT_LOCK_BLOCKED_DE.format(path=machine / "owner.lock")
+    monkeypatch.setattr(kit_state, "_open_as_it_is", opens)
+    assert kit.take("environment") is None and kit.refused == ""
+
+
+def test_a_reset_takes_our_own_folder_also_when_its_list_was_loosened(machine, disk):
+    kit = of(MAX, machine)
+    own = kit.own_folder()
+    (own / "x").write_text("1")
+    disk.grant(own, fake_ntfs.ALIASES["BU"], 0x1301BF, 3)
+    assert kit_calib.folder_verdict(own) == "dacl" and kit.reset() is False and not own.exists()
+
+
 def test_a_blocked_folder_is_a_german_refusal(machine, disk):
     disk.account = EVA.sid
     for name in [MAX.sid, *(f"{MAX.sid}.{number}" for number in range(2, 10))]:

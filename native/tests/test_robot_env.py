@@ -50,6 +50,32 @@ def test_every_variable_the_server_package_reads_is_forwarded_or_retired():
     assert read - known == set()
 
 
+def test_every_variable_the_capture_process_reads_is_forwarded_or_retired():
+    """It is today's bridge and its camera module (C4-10), which nothing of the server package names: the one way back that
+    was decided for a camera (``EDUBOTICS_CAMERA_BACKEND=dshow``) did not reach it."""
+    gui = REPO / "robotis_ai_setup" / "gui" / "app"
+    sources = [gui / f"{name}.py" for name in ("camera_bridge", "win_camera", "capture_clock", "scene_split")]
+    used = {node.attr for path in sources for node in ast.walk(ast.parse(path.read_text("utf-8")))
+            if isinstance(node, ast.Attribute) and ast.unparse(node.value) == "constants"}
+    read = {name for path in [*sources, *sorted((REPO / "native" / "capture").rglob("*.py"))] for name in names_in_the_code(path)}
+    for node in ast.parse((gui / "constants.py").read_text("utf-8")).body:              # the GUI's own, of which it uses a few
+        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) in used:
+            read |= set(re.findall(r"EDUBOTICS_[A-Z0-9_]*[A-Z0-9]", ast.unparse(node.value)))
+    assert {"EDUBOTICS_CAMERA_BACKEND", "EDUBOTICS_CAMERA_WIDTH"} <= read
+    assert robot_env.CAPTURE <= read, "nobody reads it any more"
+    assert read - robot_env.CAPTURE - robot_env.FORWARDED - robot_env.COMPUTED - set(robot_env.RETIRED) == set()
+
+
+def test_the_camera_s_way_back_reaches_the_capture_process_alone(place, monkeypatch, lines):
+    monkeypatch.setenv("EDUBOTICS_CAMERA_BACKEND", "dshow")
+    assert place.capture_environment()["EDUBOTICS_CAMERA_BACKEND"] == "dshow"
+    for given in (place.prepare(1).environment, place.environment()):
+        assert "EDUBOTICS_CAMERA_BACKEND" not in given
+    assert not [line for line in lines if "EDUBOTICS_CAMERA_BACKEND" in line], "somebody listens to it"
+    monkeypatch.delenv("EDUBOTICS_CAMERA_BACKEND")
+    assert set(place.capture_environment()) == set(place.environment())
+
+
 def test_every_variable_of_the_composes_is_known_and_every_entry_is_used():
     composes = "".join(path.read_text("utf-8") for path in (REPO / "robotis_ai_setup" / "docker").glob("docker-compose*.yml"))
     listed = set(re.findall(r"^\s*(?:- )?(EDUBOTICS_[A-Z0-9_]+)[=:]", composes, re.M))
@@ -165,6 +191,7 @@ OF_THE_PC = {
     "HF_HUB_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1", "HF_HUB_DOWNLOAD_TIMEOUT": "0", "XDG_CACHE_HOME": "/Users/Shared/xdg",
     "SSL_CERT_FILE": "/gone/cacert.pem", "SSL_CERT_DIR": "/gone", "REQUESTS_CA_BUNDLE": "/gone", "CURL_CA_BUNDLE": "/gone",
     "SSLKEYLOGFILE": "/Users/Shared/keys", "NETRC": "/Users/Shared/netrc", "HTTP_PROXY": "http://evil.example",
+    "TORCH_SHOW_CPP_STACKTRACES": "1", "OMP_NUM_THREADS": "1", "KMP_DUPLICATE_LIB_OK": "1", "TRANSFORMERS_CACHE": "/Users/Shared/tf",
     "PYTHONPATH": "/Users/Shared/py", "PYTHONHOME": "/gone", "PYTHONINSPECT": "1", "TORCH_HOME": "/Users/Shared/torch",
     "WANDB_API_KEY": "x", "AWS_CONFIG_FILE": "/x", "CODE_CONTROL_PIPE": "x", "CODE_PACKAGE_SID": "S-1-1-0", "CODE_ANYTHING": "x",
     "A_NAME_NOBODY_KNOWS": "x"}
@@ -180,7 +207,8 @@ def test_nothing_of_this_pc_points_a_child_elsewhere(place, monkeypatch, lines):
         assert not [name for name, value in given.items() if value == OF_THE_PC.get(name)]
         assert set(given) - {"EDUBOTICS_ARM_TRIM"} == set(before)
     (said,) = [line for line in lines if "reach nobody" in line]
-    assert all(name in said for name in ("HF_ENDPOINT", "SSL_CERT_FILE", "PYTHONPATH")) and TOKEN not in said
+    assert all(name in said for name in ("HF_ENDPOINT", "SSL_CERT_FILE", "PYTHONPATH", "TORCH_HOME", "OMP_NUM_THREADS",
+                                             "KMP_DUPLICATE_LIB_OK", "TRANSFORMERS_CACHE")) and TOKEN not in said
 
 
 def test_what_windows_and_the_way_out_need_goes_along(place, monkeypatch):

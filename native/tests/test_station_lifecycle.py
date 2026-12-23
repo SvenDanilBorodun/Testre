@@ -525,6 +525,44 @@ def test_the_robot_is_held_while_something_runs_and_not_a_moment_longer(tmp_path
         assert [entry for entry in rig.place.uses if entry[1] == 3].count(("let go", 3)) == 2, "once late as well"
 
 
+def test_a_late_preparation_lets_go_of_its_own_use_and_never_of_the_lesson_s(tmp_path, monkeypatch):
+    """The student clicked once more while the first preparation hung, and that start runs. When the first one comes back,
+    letting go of the robot of NOW would leave a running lesson without its lock, and another account could start beside it."""
+    monkeypatch.setattr(supervisor, "PREPARE_S", 0.3)
+    with Rig(tmp_path) as rig:
+        rig.wait_for(supervisor.DOWN)
+        prepare, late, done = rig.place.prepare, threading.Event(), threading.Event()
+
+        def first_hangs(use):
+            monkeypatch.setattr(rig.place, "prepare", prepare)
+            late.wait(20)
+            done.set()
+            return prepare(use)
+        monkeypatch.setattr(rig.place, "prepare", first_hangs)
+        assert rig.ask("start").outcome == supervisor.NOT_PREPARED
+        hung = rig.supervisor._use
+        monkeypatch.setattr(supervisor, "PREPARE_S", 60.0)
+        rig.up()
+        lesson, before = rig.supervisor._use, len(rig.place.uses)
+        late.set()
+        end = time.monotonic() + 10
+        while ("let go", hung) not in rig.place.uses[before:]:
+            assert time.monotonic() < end, rig.place.uses
+            time.sleep(0.005)
+        assert done.is_set() and lesson != hung and rig.supervisor.phase == supervisor.UP
+        assert ("let go", lesson) not in rig.place.uses, "the lesson holds its robot"
+
+
+def test_a_start_that_is_refused_is_in_the_log(tmp_path):
+    """The page shows the reason once; whoever helps the class later reads the log."""
+    with Rig(tmp_path) as rig:
+        rig.wait_for(supervisor.DOWN)
+        rig.place.refuses = "Der Ordner ist zu lang."
+        assert rig.ask("start") == supervisor.Answer(supervisor.NOT_PREPARED, "Der Ordner ist zu lang.")
+        rig.log()
+        assert "the start is refused: Der Ordner ist zu lang." in rig.files()["station.log"]
+
+
 def test_a_start_that_somebody_waits_for_is_answered_and_not_shouted(tmp_path, monkeypatch):
     monkeypatch.setattr(supervisor, "PREPARE_S", 0.5)
     with Rig(tmp_path) as rig:
@@ -574,13 +612,13 @@ def test_every_child_is_started_with_no_other_handle_of_the_station(tmp_path, mo
     spawned = supervisor.spawn.spawn_child
 
     def noted(argv, *, inherit_handles=(), **how):
-        given.append((argv[5], len(inherit_handles), how["env"] is not None))
+        given.append((argv[5], len(inherit_handles), how["env"].get("EDUBOTICS_CAMERA_BACKEND")))
         return spawned(argv, inherit_handles=inherit_handles, **how)
     monkeypatch.setattr(supervisor.spawn, "spawn_child", noted)
     with Rig(tmp_path) as rig:
         rig.up()
-    assert given == [("capture", 1, True), ("arm-link", 1, True), ("arm-link", 1, True), ("robot", 2, True)], (
-        "and each with an environment the station made, the look's arm link too")
+    assert given == [("capture", 1, "dshow"), ("arm-link", 1, None), ("arm-link", 1, None), ("robot", 2, None)], (
+        "and each with an environment the station made, the look's arm link too; the camera's is the capture process's alone")
 
 
 @pytest.mark.skipif(os.name != "posix", reason="SIGSTOP; on Windows test_supervisor's walk covers a child that hangs")

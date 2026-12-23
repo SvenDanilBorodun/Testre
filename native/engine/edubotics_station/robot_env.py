@@ -7,7 +7,8 @@
 The compose files said which variables reach a container; for the native app these tables do, for every child: the robot
 tier with its sidecar and workers, the arm link, also the one that only looks, and the capture process. What stands in
 none of them goes in nowhere. ``COMPUTED`` is the station's to say, whatever stands in the PC's environment.
-``HANDED_ON`` is what Windows and Python need of it, and the school's proxy. ``FORWARDED`` are the values a rig may carry.
+``HANDED_ON`` is what Windows and Python need of it, and the school's proxy. ``FORWARDED`` are the values a rig may carry,
+``CAPTURE`` the one the capture process gets beside them, and nobody else.
 ``RETIRED`` reach nobody, with the reason; when somebody set one, or another name of ours or of a library that would have
 listened to it (``LISTENED_TO``), the log names it: it would otherwise look as if it counted.
 
@@ -58,6 +59,7 @@ FORWARDED = frozenset({
     "EDUBOTICS_TAG_SIZE_M", "EDUBOTICS_TAG_YAW_FRAMES", "EDUBOTICS_TAG_YAW_MIN_RESULTANT", "EDUBOTICS_VCODEC",
     "EDUBOTICS_WHILE_EMPTY_FRAMES", "EDUBOTICS_WHILE_EMPTY_SECONDS", "EDUBOTICS_WHILE_MAX_SECONDS",
     "EDUBOTICS_WHILE_SETTLE_S", "EDUBOTICS_WHILE_STALL_PASSES"})
+CAPTURE = frozenset({"EDUBOTICS_CAMERA_BACKEND"})             # =dshow, to find a camera's fault (spec C, C4-10): decided
 _ARM = "the arm container's: the native app's arm link and its board take the arm container's place"
 _CAMERAS = "the arm container's: the capture process is told its cameras in bridge_start"
 _COMPOSE = "a setting of Docker's network, volumes or images, which the native app does not have"
@@ -70,8 +72,9 @@ RETIRED = {
                      "EDUBOTICS_FEETECH_GOAL_EDGE_MARGIN_TICKS", "EDUBOTICS_FEETECH_JOINT_SIGNS",
                      "EDUBOTICS_FEETECH_TORQUE_ABORT_TICKS"), _ARM),
     **dict.fromkeys(("EDUBOTICS_CAMERA_FRAMERATE", "EDUBOTICS_CAMERA_HEIGHT", "EDUBOTICS_CAMERA_INGEST_PORT",
-                     "EDUBOTICS_CAMERA_NAMES", "EDUBOTICS_CAMERA_PIXEL_FORMAT", "EDUBOTICS_CAMERA_SOURCE",
-                     "EDUBOTICS_CAMERA_WIDTH"), _CAMERAS),
+                     "EDUBOTICS_CAMERA_INGEST_HOST", "EDUBOTICS_CAMERA_NAMES", "EDUBOTICS_CAMERA_PIXEL_FORMAT",
+                     "EDUBOTICS_CAMERA_SOURCE", "EDUBOTICS_CAMERA_WIDTH"), _CAMERAS),
+    "EDUBOTICS_CAMERA_JPEG_QUALITY": "the capture process's own constant (C4-10b): what a dataset holds is no PC's to change",
     **dict.fromkeys(("EDUBOTICS_BIND_HOST", "EDUBOTICS_HOST_USB_BRIDGE", "EDUBOTICS_LAN_OPEN", "EDUBOTICS_ROS_NET_GATEWAY",
                      "EDUBOTICS_ROS_NET_SUBNET"), _COMPOSE),
 }
@@ -86,7 +89,8 @@ HANDED_ON = frozenset({
     "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
     # development on macOS and Linux
     "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "LD_LIBRARY_PATH"})
-LISTENED_TO = ("EDUBOTICS_", "HF_", "HUGGING", "SSL", "REQUESTS_", "CURL_", "PYTHON", "CODE_")
+LISTENED_TO = ("EDUBOTICS_", "HF_", "HUGGING", "SSL", "REQUESTS_", "CURL_", "PYTHON", "CODE_", "TORCH_", "TRANSFORMERS_",
+               "OMP_", "KMP_")
 _LOGGER = Logger("edubotics_station")
 
 
@@ -146,11 +150,16 @@ class Place:
         environment = self.environment()
         if isinstance(trim, bool):
             environment["EDUBOTICS_ARM_TRIM"] = "1" if trim else "0"
-        ignored = sorted(name for name in os.environ if name.startswith(LISTENED_TO) and name not in FORWARDED | COMPUTED)
+        ignored = sorted(name for name in os.environ if name.startswith(LISTENED_TO)
+                         and name not in FORWARDED | COMPUTED | CAPTURE)
         if ignored:
             _LOGGER.warning("these variables of the PC reach nobody: " + "; ".join(
                 name + (f" ({RETIRED[name]})" if name in RETIRED else "") for name in ignored))
         return Prepared(environment, kit.camera_roles, kit.scene_camera_profile)
+
+    def capture_environment(self) -> dict:
+        """The capture process's: every other child's, and what only a camera reads."""
+        return self.environment() | {name: os.environ[name] for name in CAPTURE & set(os.environ)}
 
     def environment(self) -> dict:
         """A child's whole environment, now. No file is read for it: the supervisor's thread asks, for the capture process."""

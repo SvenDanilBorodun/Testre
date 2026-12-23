@@ -20,6 +20,7 @@ from edubotics_proc import log_drain  # noqa: E402  (station_children put native
 from edubotics_runtime.logger import SINK  # noqa: E402
 from edubotics_station import protokoll, school_proxy, supervisor  # noqa: E402
 
+KINDS = {supervisor.ARM_LINK: "arm-link", supervisor.ROBOT_TIER: "robot", supervisor.CAPTURE: "capture"}
 WITHIN_S = 30.0          # the stand-ins say their first word 0.1 s after their start on a workstation
 
 
@@ -61,6 +62,9 @@ class Place:
     def environment(self) -> dict:
         return {**os.environ, "EDUBOTICS_ROBOT_TYPE": "v1_studio"}
 
+    def capture_environment(self) -> dict:
+        return {**self.environment(), "EDUBOTICS_CAMERA_BACKEND": "dshow"}
+
     def prepare(self, use) -> supervisor.Prepared:
         time.sleep(self.takes_s)
         self.prepared += 1
@@ -87,11 +91,12 @@ class Rig:
             capture=station_children.Capture(self.stage.folder) if has_capture else None,
             tier=tier or station_children.tier_argv(self.stage.folder))
         self.processes: dict = {}
+        self._newest: dict = {}                  # of each kind, known when it is started: it writes its own line later
         spawned = self.supervisor._spawn
 
         def watched(name, *details, **more):
             child = spawned(name, *details, **more)
-            self.processes[child.process.pid] = child.process
+            self.processes[child.process.pid] = self._newest[KINDS[name]] = child.process
             return child
         self.supervisor._spawn = watched
 
@@ -133,12 +138,12 @@ class Rig:
 
     def kill(self, who: str) -> None:
         """The newest process of a kind dies, as at a crash or „Task beenden“."""
-        self.processes[self.stage.journal(who, "starts")[-1]["pid"]].kill()
+        self._newest[who].kill()
 
     def freeze(self, who: str) -> None:
         import signal
 
-        os.kill(self.stage.journal(who, "starts")[-1]["pid"], signal.SIGSTOP)
+        os.kill(self._newest[who].pid, signal.SIGSTOP)
 
     def alive(self) -> int:
         return sum(process.poll() is None for process in self.processes.values())

@@ -605,6 +605,30 @@ def test_nothing_starts_during_a_reset(tmp_path, monkeypatch):
         assert answers[0][0] == 200 and not station.stage.journal("robot")
 
 
+def test_a_page_that_is_closed_during_a_reset_opens_nothing(tmp_path, monkeypatch):
+    """The front cancels the answer of a page that is gone; the deleting goes on, and so does what it keeps out."""
+    wiping, go_on = threading.Event(), threading.Event()
+    wipe = system_api.SystemApi._wipe
+
+    def slowly(self):
+        wiping.set()
+        go_on.wait(20)
+        return wipe(self)
+    monkeypatch.setattr(system_api.SystemApi, "_wipe", slowly)
+    with Station(tmp_path) as station:
+        body = json.dumps({"confirm": True, "confirm_again": True, "confirm_text": "ZURÜCKSETZEN"}).encode()
+        with socket.create_connection(("127.0.0.1", station.front.port), timeout=10) as page:
+            page.sendall(station.front.head("/api/system/factory-reset", method="POST", origin="ours",
+                                            headers=[f"Content-Length: {len(body)}"]) + body)
+            assert wiping.wait(10)
+        time.sleep(0.3)
+        assert station.ask("POST", "/environment/start", {})[0] == 503 and not station.stage.journal("robot")
+        go_on.set()
+        end = time.monotonic() + 10
+        while station.ask("POST", "/environment/start", {})[0] != 200:
+            assert time.monotonic() < end, "and afterwards it is open again"
+
+
 MAINTENANCE = [("POST", "/factory-reset"), ("POST", "/scene-camera-profile"), ("POST", "/wrist-camera"),
                ("POST", "/robot-type"), ("POST", "/update")]
 

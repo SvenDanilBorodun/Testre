@@ -418,10 +418,13 @@ class SystemApi:
         if answer.outcome != supervisor.STOPPED or self._resetting:
             return _refused(503, texts_de.BUSY_DE) if answer.outcome != supervisor.STUCK else _refused(500, texts_de.STUCK_DE)
         self._resetting = True
-        try:
-            left, remains = await _beside(self._wipe)
-        finally:
-            self._resetting = False
+
+        def wipe() -> tuple:
+            try:
+                return self._wipe()
+            finally:                             # here, not beside the await: a page that is closed cancels only the answer
+                self._resetting = False
+        left, remains = await _beside(wipe)
         if left:
             _LOGGER.error(f"{len(left)} parts could not be deleted at the reset: {left[:5]}")
             return _refused(500, texts_de.RESET_LEFT_DE)

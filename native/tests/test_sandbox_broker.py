@@ -636,7 +636,7 @@ def test_the_folder_is_measured_as_long_as_the_program_runs(rig):
 def test_no_program_starts_on_a_drive_that_is_all_but_full(rig, monkeypatch):
     monkeypatch.setattr(run_folder, "free_bytes", lambda folder: win_limits.FREE_FLOOR_BYTES - 1)
     program = rig.run("print('nie')\n")
-    assert program.said == [texts_de.DRIVE_FULL_DE] and program.end == {"ev": "exited", "code": 1}, program.story()
+    assert program.said == [texts_de.DRIVE_FULL_DE] and program.end == {"ev": "exited", "code": 1, "kind": "refused"}, program.story()
 
 
 @pytest.mark.depsfree
@@ -675,7 +675,7 @@ def test_a_program_may_write_almost_as_much_as_it_may(rig):
 ])
 def test_names_windows_cannot_hold_are_refused_in_german(rig, files, sentence):
     program = rig.run(files)
-    assert program.said == [sentence] and program.end == {"ev": "exited", "code": 1}, program.story()
+    assert program.said == [sentence] and program.end == {"ev": "exited", "code": 1, "kind": "refused"}, program.story()
 
 
 # ── what the robot side must send ──────────────────────────────────────────

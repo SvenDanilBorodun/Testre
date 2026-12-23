@@ -94,7 +94,7 @@ def test_one_language_that_does_not_start_leaves_the_other_one_on(rig, monkeypat
     sentence = self_test.outage(failures)
     assert sentence == texts_de.BROKEN_DE.format(broken=f"{off.capitalize()}-Programme", works=f"{runs.capitalize()} und Blöcke")
     program = rig.run({"python": "print(1)\n", "java": "public class Main { }\n"}[off], off)
-    assert program.said == [sentence] and program.end == {"ev": "exited", "code": 1}, program.story()
+    assert program.said == [sentence] and program.end == {"ev": "exited", "code": 1, "kind": "refused"}, program.story()
     text = {"python": "print('ja')\n", "java": "public class Main { public static void main(String[] a) {"
             " System.out.println(\"ja\"); } }\n"}[runs]
     assert rig.run(text, runs).said == ["ja"]
@@ -375,7 +375,7 @@ def test_nobody_is_served_when_nothing_runs(main, rig, monkeypatch, kind):
     jobs = len(fake_sandbox.Job.made)
     program = sandbox_rig.Program(main.other(rig), {"main.py": "print(1)\n"}).wait()
     assert [event["ev"] for _, event in program.events] == ["started", "stdout", "exited"], program.story()
-    assert program.said == [event["message"]] and program.end == {"ev": "exited", "code": 1}
+    assert program.said == [event["message"]] and program.end == {"ev": "exited", "code": 1, "kind": "refused"}
     assert len(fake_sandbox.Job.made) == jobs, "and nothing was started"
     main.station.send("shutdown")
     assert main.ends() == 0

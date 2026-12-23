@@ -127,7 +127,8 @@ class Broker(supervisor.Supervisor):
             self._reply(conn, {"ev": "busy", "run_id": envelope["run_id"]})
             return
         if (sentence := self.off.get(envelope["language"])) is not None:
-            for event in ({"ev": "started"}, {"ev": "stdout", "lines": [sentence]}, {"ev": "exited", "code": 1}):
+            for event in ({"ev": "started"}, {"ev": "stdout", "lines": [sentence]},
+                          {"ev": "exited", "code": 1, "kind": "refused"}):
                 self._reply(conn, {**event, "run_id": envelope["run_id"]})
             return
         self._serve_run(conn, Run(conn, {**envelope, "rpc_pipe": pipe}, self))

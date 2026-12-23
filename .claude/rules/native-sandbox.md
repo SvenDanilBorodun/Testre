@@ -56,7 +56,7 @@ What a program is, how it speaks to the robot and what a fault reads like is `st
 ## The runner is today's
 
 - **`run.Run` and `broker.Broker` are `supervisor.Run` and `Supervisor` with another platform under them** (`_stage`, `_spawn`, `_kill`, `_remove`, `_spawn_python`, `_spawn_java`, `_compile_java`, `set_breakpoints`). Frames, order of a run, output bounds and the connection that is a run's life live in the runner's files alone; a change there changes both products, and the POSIX half stays byte for byte what the images ship.
-- **An end at a limit travels as `kind` on `exited`** (`memory`, `killed`: keys of `code_errors_de.SENTENCES`), with code −9 like every end by force. Exit codes are signed as a program writes them.
+- **An end at a limit travels as `kind` on `exited`** (`memory`, `killed`: keys of `code_errors_de.SENTENCES`), with code −9 like every end by force; a program that was refused and never started, as `refused` with code 1. Exit codes are signed as a program writes them.
 - **A breakpoint line is written by one thread of its own**, whole, the newest set only: the pipe can be full, and whoever asks for a breakpoint never waits for the program.
 - **`student_main.py` is unchanged on Windows**; `student_start.py` runs before it (handle to descriptor, temp folder to the run's). It is convenience, no part of the wall.
 - **A project Windows cannot hold is refused in German before it is written** (`run.name_refusal`: two names that differ in case, a device's name).

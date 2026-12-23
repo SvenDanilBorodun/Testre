@@ -199,7 +199,7 @@ def test_what_somebody_holds_open_keeps_the_next_program_from_starting_and_is_to
         def release():
             monkeypatch.setattr(run_folder, "_move_away", move)
     second = rig.run(SEARCH)
-    assert second.said == [texts_de.NOT_CLEAN_DE] and second.end == {"ev": "exited", "code": 1}, second.story()
+    assert second.said == [texts_de.NOT_CLEAN_DE] and second.end == {"ev": "exited", "code": 1, "kind": "refused"}, second.story()
     assert second.events[0][0] - second.started_at < 1.5, "the robot tier waits two seconds for „started“"
     [failure] = self_test.judge(rig.broker, ("python",)).values()
     assert failure == ("held", texts_de.NOT_CLEAN_DE), "and at the broker's start it is no broken language"
@@ -215,7 +215,7 @@ def test_a_program_that_cannot_be_laid_down_says_the_true_reason(rig, monkeypatc
         raise OSError(error, "no")
     monkeypatch.setattr(run_folder, "renew", fails)
     program = rig.run("print(1)\n")
-    assert program.said == [sentence] and program.end == {"ev": "exited", "code": 1}, program.story()
+    assert program.said == [sentence] and program.end == {"ev": "exited", "code": 1, "kind": "refused"}, program.story()
 
 
 @pytest.mark.depsfree

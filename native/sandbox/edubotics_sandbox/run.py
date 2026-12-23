@@ -132,13 +132,16 @@ class Run(supervisor.Run):
     # ── what the robot tier hears ───────────────────────────────────────────
 
     def send(self, event: dict) -> None:
-        """The end of a program that met a limit names it; what javac wrote as it died is no compile error."""
+        """The end of a program that met a limit names it, and so does one that was never started; what javac wrote as it died
+        is no compile error."""
         if event["ev"] in ("exited", "compile_error") and self._ended_as is not None:
             if self._ended_line is not None:
                 super().send({"ev": "stdout", "lines": [self._ended_line]})
             event = {"ev": "exited", "code": supervisor.KILLED_CODE, "kind": self._ended_as}
         elif event["ev"] == "exited" and self._killed.is_set():
             event["code"] = supervisor.KILLED_CODE
+        elif event["ev"] == "exited" and self._refusal is not None:
+            event["kind"] = "refused"        # nothing was started, so nothing „ended with an error" either
         elif event["ev"] == "exited" and event["code"] and self._was_out_of_memory():
             event["kind"] = "memory"         # it may have had none left to say so itself
         super().send(event)

@@ -72,8 +72,7 @@ def read(app, environ, account: Account, *, registry=None, volume=None, paths=No
         if not kit_calib.ensure_private_folder(root, account.sid):
             raise Refused(texts_de.DATA_ROOT_NOT_PRIVATE_DE.format(path=root))
     shared = paths(environ["ProgramData"]) if for_machine else local
-    lan = keys.get("LanMode")
-    return Policy(for_machine, type(lan) is int and lan == 1,
+    return Policy(for_machine, keys.get("LanMode") == 1,
                   "self" if not for_machine and keys.get("UpdateMode", "") in ("", "self") else "managed",
                   root, local / STATION / "webview", shared / STATION / "kit")
 

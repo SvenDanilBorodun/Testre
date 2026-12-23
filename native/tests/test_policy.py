@@ -66,7 +66,7 @@ def test_a_word_nobody_knows_is_the_it_s_wish_not_to_have_updates(value, mode):
     assert read(**({} if value is None else {"UpdateMode": value})).update_mode == mode
 
 
-@pytest.mark.parametrize("value, on", [(1, True), (0, False), (2, False), ("1", False), (True, False), (None, False)])
+@pytest.mark.parametrize("value, on", [(1, True), (0, False), (2, False), ("1", False), (b"\x01", False), (None, False)])
 def test_the_ipad_s_way_in_is_open_for_exactly_one_value(value, on):
     assert read(**({} if value is None else {"LanMode": value})).lan_mode is on
 

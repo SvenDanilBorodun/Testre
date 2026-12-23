@@ -18,6 +18,7 @@ beside another operation waits ``BUSY_WAIT_S`` for it, as on the Pi, and is then
 from __future__ import annotations
 
 import asyncio
+import base64
 import concurrent.futures
 import contextlib
 import hashlib
@@ -83,7 +84,7 @@ class SystemApi:
             ("GET", "/cameras/scan"): (SESSION, self._cameras_scan),
             ("GET", "/cameras/preview"): (SESSION, self._cameras_preview),
             ("GET", "/update/check"): (PUBLIC, self._update_check),
-            ("POST", "/scan-arms"): (SESSION, self._scan_arms),
+            ("POST", "/scan-arms"): (SESSION, self._look_for_the_arms),
             ("POST", "/environment/start"): (SESSION, self._start),
             ("POST", "/environment/stop"): (SESSION, self._stop),
             ("POST", "/cameras/preview/stop"): (SESSION, self._cameras_preview_stop),
@@ -215,8 +216,6 @@ class SystemApi:
             with open(self._policy.user_root / "run" / "robot-key" / robot_env.KEY_FILE, "rb") as file:
                 key = json.loads(file.read(KEY_BYTES))
             wanted = {name: key[name] for name in ("enc", "kid", "pub")}
-            import base64
-
             point = base64.urlsafe_b64decode(wanted["pub"] + "=" * (-len(wanted["pub"]) % 4))
             return wanted if hashlib.sha256(point).hexdigest()[:16] == wanted["kid"] else None
         except (OSError, ValueError, KeyError, TypeError):
@@ -270,7 +269,7 @@ class SystemApi:
         return _refused(*{supervisor.STUCK: (500, texts_de.STUCK_DE), supervisor.BUSY: (503, texts_de.BUSY_DE),
                           supervisor.CLOSING: (503, texts_de.CLOSING_DE)}[answer.outcome])
 
-    async def _scan_arms(self, body: dict) -> web.Response:
+    async def _look_for_the_arms(self, body: dict) -> web.Response:
         """„Arme verbinden“; ``force`` looks again although the last look is a moment old."""
         answer = await self._ask("look anew" if body.get("force") else "look", START_ANSWER_S)
         if answer.outcome != supervisor.LOOKED:
@@ -323,7 +322,8 @@ class SystemApi:
         return web.Response(status=503, text=texts_de.CAPTURE_MISSING_DE)
 
     async def _cameras_preview_stop(self, body: dict) -> web.Response:
-        self._supervisor.tell_capture("preview_stop")
+        """There is no preview yet. C4-10's must never be a line per click to a process that may hang: a full channel
+        holds whoever writes into it, and that is the supervisor."""
         return _json(200, {"ok": True})
 
     async def _cameras_roles(self, body: dict) -> web.Response:

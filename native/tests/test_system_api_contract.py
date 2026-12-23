@@ -11,6 +11,7 @@ keys and types, but for what ``system_contract_intentional.py`` names.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -332,6 +333,18 @@ def test_a_second_account_is_told_who_holds_the_kit(tmp_path, disk):
         holder.release()
 
 
+def test_a_kit_root_that_a_user_made_is_never_written_and_the_page_says_why(tmp_path, disk):
+    root = tmp_path / "ProgramData" / "EduBoticsStation" / "kit"
+    (root / "calib").mkdir(parents=True)
+    with Station(tmp_path / "max", kit_root=root, for_machine=True) as station:
+        said = {"ok": False, "message": texts_de.KIT_ROOT_BLOCKED_DE}
+        assert station.ask("POST", "/wrist-camera", {"enabled": True}) == (409, said)
+        assert station.ask("POST", "/environment/start", {}) == (400, said)
+        _, status = station.ask("GET", "/status")
+        assert status["hardware_ready"] is False and status["arm"]["follower"]["message"] == said["message"]
+        assert os.listdir(root) == ["calib"] and not station.stage.journal("arm-link")
+
+
 def test_a_blocked_calibration_folder_is_a_409(tmp_path, disk):
     with Station(tmp_path) as station:
         disk.account = EVA.sid
@@ -373,6 +386,19 @@ def test_nothing_but_the_start_starts_a_tier(tmp_path):
         assert not station.stage.journal("robot") and station.supervisor.phase in (supervisor.DOWN, supervisor.LOOKING)
 
 
+def test_a_click_a_moment_too_early_waits_for_the_stop_and_starts(tmp_path, monkeypatch):
+    """As on the Pi: „Stoppen“ and at once „Starten“ is one start, not a refusal."""
+    monkeypatch.setattr(system_api, "BUSY_WAIT_S", 10.0)
+    with Station(tmp_path, robot={"finalizes_s": 0.5}) as station:
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        stopping = threading.Thread(target=station.ask, args=("POST", "/environment/stop", {}))
+        stopping.start()
+        station.wait_for(supervisor.STOPPING)
+        assert station.ask("POST", "/environment/start", {}) == (200, {"ok": True, "message": texts_de.STARTED_DE})
+        stopping.join(30)
+        assert len(station.stage.journal("robot", "starts")) == 2
+
+
 def test_the_status_is_answered_while_everything_is_slow(tmp_path, record_property):
     """The page asks for it every few seconds, also while a start takes its minute."""
     with Station(tmp_path, robot={"ready_after_s": 1.5}) as station:
@@ -403,6 +429,17 @@ def test_only_a_camera_of_the_last_scan_is_ever_named_to_the_capture_process(tmp
         assert station.ask("POST", "/cameras/roles", {"cameras": both})[1]["message"] == texts_de.CAMERA_ROLES_TWICE_DE
         assert station.ask("GET", "/status")[1]["cameras"] == [{"path": "cam-a", "name": "", "role": "scene"}]
         assert station.ask("POST", "/cameras/roles", {"cameras": []})[0] == 200
+
+
+def test_no_number_of_clicks_stops_the_supervisor(tmp_path):
+    """A capture process that hangs in a driver reads no channel, and a full one holds whoever writes into it: „Stoppen“
+    has to work all the same."""
+    with Station(tmp_path, capture={"hangs": True}) as station:
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        click = station.front.front.system_api._routes["POST", "/cameras/preview/stop"][1]     # without a socket for each
+        for _ in range(6000):
+            assert asyncio.run(click({})).status == 200
+        assert station.ask("POST", "/environment/stop", {}, within_s=20)[0] == 200
 
 
 def test_the_wrist_s_camera_is_a_role_once_the_kit_has_one(tmp_path):
@@ -453,6 +490,35 @@ def test_another_scene_camera_under_the_tower_s_profile_is_tried_too(tmp_path):
         assert station.ask("POST", "/cameras/roles", same_one)[0] == 200 and not station.stage.journal("capture", "probe")
         assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "role": "scene"}]})[0] == 200
         assert [entry["device"] for entry in station.stage.journal("capture", "probe")] == ["cam-b"]
+
+
+def test_another_scene_camera_that_is_no_tower_s_is_kept_and_the_tower_is_not(tmp_path):
+    """The student chose the camera; what the probe refuses is the profile."""
+    reason = "Die Kamera liefert nur 12 Bilder pro Sekunde."
+    with Station(tmp_path, capture={"reason_de": reason}) as station:
+        station.ask("GET", "/cameras/scan")
+        station.kit.change(camera_roles=[{"path": "cam-a", "name": "", "role": "scene"}], scene_camera_profile="tower_v1")
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "role": "scene"}]}) == (
+            409, {"ok": False, "message": reason, "scene_camera_profile": "legacy"})
+        _, status = station.ask("GET", "/status")
+        assert status["scene_camera_profile"] == "legacy" and [camera["path"] for camera in status["cameras"]] == ["cam-b"]
+
+
+def test_a_reset_says_whose_arm_check_still_counts(tmp_path, disk):
+    root = tmp_path / "ProgramData" / "EduBoticsStation" / "kit"
+    disk.account = kit_calib.ADMINISTRATORS
+    kit_calib.apply_installer_acl(root)
+    for account in (EVA, MAX):
+        disk.account = account.sid
+        folder = kit_calib.ensure_own_folder(root, account.sid) / "calibration"
+        folder.mkdir()
+        (folder / "arm_check.json").write_text("{}")
+    with Station(tmp_path / "max", kit_root=root, for_machine=True) as station:
+        status, answer = station.ask("POST", "/factory-reset", {"confirm": True, "confirm_again": True,
+                                                                "confirm_text": "ZURÜCKSETZEN"})
+        assert status == 200 and answer["kit_arm_check_remains"] is True
+        assert answer["message"] == f"{texts_de.RESET_DONE_DE} {texts_de.RESET_REMAINS_DE}"
+        assert not (root / "calib" / MAX.sid).exists() and (root / "calib" / EVA.sid / "calibration" / "arm_check.json").exists()
 
 
 @pytest.mark.parametrize("code", ["media_feature_pack", ""])

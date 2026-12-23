@@ -539,9 +539,6 @@ class Supervisor:
         self._events.put(lambda: self._ask_capture(event, answered_by, fields, answer))
         return answer
 
-    def tell_capture(self, event: str) -> None:
-        self._events.put(lambda: self._tell_the_capture_process(event))
-
     def leave(self, session_end: bool = False) -> None:
         """End every child; ``done`` says when."""
         self._post(self._machine.leave, SESSION_END if session_end else ORDERLY)

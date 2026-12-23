@@ -8,12 +8,16 @@ on what it writes, ends it, and cleans up after it.
     python -X utf8 -I -m edubotics_sandbox.broker --control <n> --runtime <the sandbox's folder>
 
 The station is its parent and starts it with the robot tier. It hands down ``CODE_CONTROL_PIPE``, the name it made up for
-this start and gave the robot tier too, and hears ONE event on the control channel (``edubotics_proc.channel``):
+this start and gave the robot tier too, and hears on the control channel (``edubotics_proc.channel``):
 
     ready {message}                programs can run; ``message`` is empty, or says in German which language does not
     unavailable {reason, message, detail}
-                                   none can on this PC, and the broker ends with ``EXIT_UNAVAILABLE``: it is not started
-                                   again before the next „Umgebung starten". ``message`` is the German sentence
+                                   none can on this PC; ``message`` is the German sentence. The broker stays and answers every
+                                   start with it, because the robot tier's own word for a missing broker, „bitte die Umgebung
+                                   neu starten", helps against none of the reasons. Of a folder somebody holds it asks again,
+                                   and ``ready`` can still come
+
+Only a broker nobody could reach ends by itself, with ``EXIT_UNAVAILABLE``: without a pipe, or not on Windows.
 
 ``shutdown``, or the end of the channel, ends the running program and the broker. When the broker ends in any other way,
 Windows ends the program with it: the one handle of its Job Object is the broker's.
@@ -48,6 +52,7 @@ from edubotics_sandbox.todays import code_transport, supervisor
 CONTROL_CONNECTIONS = 8                      # at a time: a run's own, its kill, its breakpoints, and room
 RETRY_S = 0.1                                # a control pipe that has no free place
 CLEAN_UP_S = 10.0                            # the last run's folder, when the broker ends
+HELD_AGAIN_S = 10.0                          # after a folder somebody held; the sentence says „in einer Minute"
 _DATA_PIPE = re.compile(re.escape(code_transport.LOCAL_PREFIX) + r"edubotics-rpc-[0-9a-f]{32}")
 _log = logging.getLogger("edubotics_sandbox")
 
@@ -55,7 +60,7 @@ _log = logging.getLogger("edubotics_sandbox")
 class Broker(supervisor.Supervisor):
     """The control pipe and the one run; see ``supervisor.Supervisor``."""
 
-    def __init__(self, container: win_spawn.Container, runtime: Runtime, address: str) -> None:
+    def __init__(self, container: Optional[win_spawn.Container], runtime: Runtime, address: str) -> None:
         super().__init__("")
         self.container, self.runtime, self.address = container, runtime, address
         self.judging = False                 # nobody is served yet, and whoever comes is told to wait
@@ -64,6 +69,10 @@ class Broker(supervisor.Supervisor):
     @property
     def stopping(self) -> bool:
         return self._stopping.is_set()
+
+    def wait(self, seconds: float) -> None:
+        """No longer than the broker lives."""
+        self._stopping.wait(seconds)
 
     def bind(self) -> None:
         """Take the control pipe's name, which the station made up for this start alone: ``OSError`` when somebody has it."""
@@ -117,9 +126,17 @@ class Broker(supervisor.Supervisor):
         if self.judging:
             self._reply(conn, {"ev": "busy", "run_id": envelope["run_id"]})
             return
-        run = Run(conn, {**envelope, "rpc_pipe": pipe}, self)
-        run.refuse(self.off.get(run.language))
-        self._serve_run(conn, run)
+        if (sentence := self.off.get(envelope["language"])) is not None:
+            for event in ({"ev": "started"}, {"ev": "stdout", "lines": [sentence]}, {"ev": "exited", "code": 1}):
+                self._reply(conn, {**event, "run_id": envelope["run_id"]})
+            return
+        self._serve_run(conn, Run(conn, {**envelope, "rpc_pipe": pipe}, self))
+
+    def _handle_request(self, conn, frame: dict) -> None:
+        if self.judging and frame.get("ev") == "kill":       # a „Stopp" of before: what runs now is a trial of ours
+            self._reply(conn, {"ev": "killed", "run_id": frame.get("run_id")})
+            return
+        super()._handle_request(conn, frame)
 
     # ── before anybody is served ────────────────────────────────────────────
 
@@ -131,6 +148,7 @@ class Broker(supervisor.Supervisor):
     def make_ready(self) -> dict:
         """Judge both languages; those that do not run are refused from then on, each start with the true sentence. The
         failures are answered."""
+        self.judging = True
         in_the_way = self._share_the_runtime()
         failures = {language: failure._replace(detail=f"{failure.detail}{in_the_way}")
                     for language, failure in self_test.judge(self, self_test.LANGUAGES).items()}
@@ -174,46 +192,59 @@ def main(argv: Optional[list[str]] = None) -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(levelname)s %(message)s")
     control = channel.Channel.from_handle(args.control)
 
-    def unavailable(reason: str, message: str, detail) -> int:
-        _log.error("no program can run on this PC (%s): %s", reason, detail)
-        with contextlib.suppress(OSError):   # the station may be gone
-            control.send("unavailable", reason=reason, message=message, detail=str(detail)[:2000])
-        return EXIT_UNAVAILABLE
+    def tell(event: str, **fields) -> None:
+        _log.info("%s %s", event, fields)
+        with contextlib.suppress(OSError):   # the station may be gone: ``_until_told`` hears that too
+            control.send(event, **{name: value[:2000] for name, value in fields.items()})
 
     if sys.platform != "win32":
-        return unavailable("platform", texts_de.NOT_SAFE_DE, "the sandbox is Windows' own")
+        tell("unavailable", reason="platform", message=texts_de.NOT_SAFE_DE, detail="the sandbox is Windows' own")
+        return EXIT_UNAVAILABLE
     import msvcrt
 
     # A program that cannot start is this process's to report, not a dialog of Windows on the desktop; children inherit it.
     msvcrt.SetErrorMode(msvcrt.SEM_FAILCRITICALERRORS | msvcrt.SEM_NOGPFAULTERRORBOX | msvcrt.SEM_NOOPENFILEERRORBOX)
     address = os.environ.get(code_transport.CONTROL_PIPE_ENV)
     if not address:
-        return unavailable("control_pipe", texts_de.NO_PIPE_DE, f"no {code_transport.CONTROL_PIPE_ENV}")
+        tell("unavailable", reason="control_pipe", message=texts_de.NO_PIPE_DE, detail=f"no {code_transport.CONTROL_PIPE_ENV}")
+        return EXIT_UNAVAILABLE
+    container, refused = None, None
     try:
         win_spawn.step_back()
-        broker = Broker(win_spawn.open_container(), Runtime(os.path.abspath(args.runtime)), address)
+        container = win_spawn.open_container()
     except OSError as error:
-        return unavailable("container", texts_de.NOT_SAFE_DE, error)
+        refused = error
+    broker = Broker(container, Runtime(os.path.abspath(args.runtime)), address)
     broker.judging = True
     try:
         broker.bind()
     except OSError as error:
-        return unavailable("control_pipe", texts_de.NO_PIPE_DE, error)
+        tell("unavailable", reason="control_pipe", message=texts_de.NO_PIPE_DE, detail=str(error))
+        return EXIT_UNAVAILABLE
     threading.Thread(target=_until_told, args=(control, broker), daemon=True, name="control").start()
     serving = threading.Thread(target=broker.serve_forever, daemon=True, name="serving")
     serving.start()
-    failures = broker.make_ready()
-    if not broker.stopping:
-        message = self_test.outage(failures)
-        if set(self_test.LANGUAGES) <= set(failures):
-            broker.shutdown()
-            kinds = {failure.kind for failure in failures.values()}
-            return unavailable(next(kind for kind in ("wall", "held", "broken", "slow") if kind in kinds), message,
-                               "; ".join(f"{language}: {failure.detail}" for language, failure in failures.items()))
-        if failures:
-            _log.error("not every language runs on this PC: %s", failures)
-        with contextlib.suppress(OSError):   # the station may be gone: ``_until_told`` hears that too
-            control.send("ready", message=message)
+    if container is None:
+        broker.off, broker.judging = dict.fromkeys(self_test.LANGUAGES, texts_de.NOT_SAFE_DE), False
+        tell("unavailable", reason="container", message=texts_de.NOT_SAFE_DE, detail=str(refused))
+    told = None
+    while container is not None and not broker.stopping:
+        failures = broker.make_ready()
+        if broker.stopping:
+            break
+        message, detail = self_test.outage(failures), "; ".join(f"{one}: {why.detail}" for one, why in failures.items())
+        kinds = {failure.kind for failure in failures.values()}
+        if message != told and set(self_test.LANGUAGES) <= set(failures):
+            tell("unavailable", reason=next(kind for kind in ("wall", "held", "broken", "slow") if kind in kinds),
+                 message=message, detail=detail)
+        elif message != told:
+            tell("ready", message=message)
+            if detail:
+                _log.error("not every language runs on this PC: %s", detail)
+        told = message
+        if "held" not in kinds:
+            break
+        broker.wait(HELD_AGAIN_S)
     serving.join()
     broker.cleaned_up()
     return 0

@@ -129,10 +129,6 @@ class Run(supervisor.Run):
         self._ended_line: Optional[str] = None      # and what the student reads about it
         self._refused = False                       # it was refused memory a moment ago
 
-    def refuse(self, sentence: Optional[str]) -> None:
-        """Start nothing, and let ``sentence`` be all the student reads."""
-        self._refusal = sentence or self._refusal
-
     # ── what the robot tier hears ───────────────────────────────────────────
 
     def send(self, event: dict) -> None:

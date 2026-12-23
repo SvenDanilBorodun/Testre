@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import subprocess
 import sys
 import threading
 import time
@@ -135,24 +136,79 @@ def test_a_file_nobody_here_can_share_is_named_beside_what_does_not_run(rig, mon
 
 @pytest.mark.stack
 @needs_java
-@pytest.mark.skipif(WINDOWS, reason="there the wall stands; run 2 takes the firewall's profiles off instead")
-@pytest.mark.parametrize("open_to_all", ["port", "path"])
-def test_a_wall_with_a_hole_serves_nobody(rig, monkeypatch, open_to_all):
-    """The stand-in has no wall at all: only what ``fake_sandbox.Outside`` hides is out of reach. Each hole alone, in each
-    language, is enough."""
+@pytest.mark.skipif(WINDOWS, reason="there the wall stands: test_a_hole_in_the_real_wall_is_seen")
+@pytest.mark.parametrize("language", ["python", "java"])
+@pytest.mark.parametrize("open_to_all", ["port", "path", "far"])
+def test_a_wall_with_a_hole_serves_nobody(rig, monkeypatch, open_to_all, language):
+    """The stand-in has no wall at all: only what ``fake_sandbox.Outside`` hides is out of reach. Each hole alone is seen by
+    each language alone, and the wall is one: the other language, which met none, is not served either."""
+    tried = []
+
     class Hole(fake_sandbox.Outside):
         def __init__(self, folder) -> None:
             super().__init__(folder)
+            tried.append(1)
             self._real = REAL_OUTSIDE(folder)
-            setattr(self, open_to_all, getattr(self._real, open_to_all))
+            if self_test.LANGUAGES[len(tried) - 1] == language:
+                setattr(self, open_to_all, ("127.0.0.1", self._real.port) if open_to_all == "far"
+                        else getattr(self._real, open_to_all))
 
         def __exit__(self, *exc) -> None:
             super().__exit__(*exc)
             self._real.__exit__(*exc)
     monkeypatch.setattr(self_test, "Outside", Hole)
     failures = rig.broker.make_ready()
-    assert _kinds(failures) == {"python": "wall", "java": "wall"}, failures
+    assert _kinds(failures) == {"python": "wall", "java": "wall"} and "offen" in failures[language].detail, failures
     assert self_test.outage(failures) == texts_de.NOT_SAFE_DE
+    for one, text in {"python": "print(1)\n", "java": "public class Main { }\n"}.items():
+        assert rig.run(text, one).said == [texts_de.NOT_SAFE_DE]
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("answer, kind", [(TimeoutError("timed out"), "wall"), (None, "wall"),
+                                          (PermissionError(13, "10013"), None), (OSError(101, "Network is unreachable"), None)])
+def test_what_an_answer_from_far_away_means(rig, monkeypatch, answer, kind):
+    """Nobody has that address, so nobody answers: a time-out says that Windows let the packet go. Windows' refusal is at
+    once, and a PC without a network says nothing about the wall."""
+    class Far(fake_sandbox.Outside):
+        def __init__(self, folder) -> None:
+            super().__init__(folder)
+            self.far = REAL_OUTSIDE.far
+    monkeypatch.setattr(self_test, "Outside", Far)
+    plant = f"raise {type(answer).__name__}{answer.args!r}" if answer else "return None"
+    files = self_test.files
+    monkeypatch.setattr(self_test, "files", lambda language, outside: {"main.py": (
+        f"import socket\ndef connect(address, timeout):\n    if address != {REAL_OUTSIDE.far!r}:\n        raise OSError\n    {plant}\n"
+        "socket.create_connection = connect\n" + files(language, outside)["main.py"])})
+    failures = self_test.judge(rig.broker, ("python",))
+    assert _kinds(failures) == ({"python": kind} if kind else {}), failures
+
+
+@pytest.mark.windows
+def test_a_hole_in_the_real_wall_is_seen(rig, monkeypatch, record_property):
+    """Once with the one file opened to the container: without this no Windows run has ever seen the self-test turn red."""
+    class Hole(REAL_OUTSIDE):
+        def __init__(self, folder) -> None:
+            super().__init__(folder)
+            subprocess.run(["icacls", self.path, "/grant", f"*{rig.container.sid}:(R)"], check=True, capture_output=True, timeout=60)
+    monkeypatch.setattr(self_test, "Outside", Hole)
+    failures = rig.broker.make_ready()
+    record_property("with_a_hole", str(failures))
+    assert _kinds(failures) == {"python": "wall", "java": "wall"} and "offen: Datei" in failures["python"].detail
+
+
+@pytest.mark.windows
+def test_the_far_address_lets_the_account_itself_wait(record_property):
+    """The control of the way outwards: whoever is let out hears nothing at all, for as long as he waits."""
+    import socket
+    began = time.monotonic()
+    try:
+        socket.create_connection(REAL_OUTSIDE.far, timeout=2.0).close()
+        said = "somebody answers"
+    except OSError as error:
+        said = repr(error)
+    record_property("far_away_for_the_account", f"{said} after {time.monotonic() - began:.2f} s")
+    assert said.startswith("TimeoutError"), "this network answers for an address nobody has: here the self-test proves less"
 
 
 @pytest.mark.depsfree
@@ -186,6 +242,23 @@ def test_what_a_program_must_not_reach_can_be_reached_by_the_broker(tmp_path):
 
 
 @pytest.mark.depsfree
+def test_a_file_a_scanner_holds_ends_no_broker_and_goes_the_next_time(tmp_path, monkeypatch):
+    unlink = os.unlink
+
+    def held(path):
+        raise PermissionError(13, "The process cannot access the file", path)
+    monkeypatch.setattr(self_test.os, "unlink", held)
+    with self_test.Outside(str(tmp_path)):
+        pass
+    assert len(os.listdir(tmp_path)) == 1
+    monkeypatch.setattr(self_test.os, "unlink", unlink)
+    (tmp_path / "edubotics-des-benutzers.txt").touch()
+    with self_test.Outside(str(tmp_path)):
+        pass
+    assert os.listdir(tmp_path) == ["edubotics-des-benutzers.txt"], "and nothing that is not its own"
+
+
+@pytest.mark.depsfree
 def test_a_control_that_fails_proves_no_wall(rig, monkeypatch):
     def fails(*_args, **_options):
         raise OSError(10061, "refused")
@@ -200,15 +273,15 @@ def test_a_control_that_fails_proves_no_wall(rig, monkeypatch):
 @pytest.mark.depsfree
 @pytest.mark.parametrize("failures, sentence", [
     ({"java": F("broken", "")}, "Java-Programme starten auf diesem PC nicht. Python und Blöcke funktionieren weiter. "
-                                "Bitte die IT bitten, EduBotics neu zu installieren."),
+                                "Bitte die IT informieren: Oft hilft es, EduBotics neu zu installieren."),
     ({"python": F("broken", ""), "java": F("broken", "")},
      "Python- und Java-Programme starten auf diesem PC nicht. Blöcke funktionieren weiter. "
-     "Bitte die IT bitten, EduBotics neu zu installieren."),
+     "Bitte die IT informieren: Oft hilft es, EduBotics neu zu installieren."),
     ({"python": F("slow", "")}, "Python-Programme brauchen auf diesem PC gerade zu lange zum Starten und bleiben deshalb aus. "
                                 "Java und Blöcke funktionieren weiter. Bitte die Umgebung noch einmal starten."),
     ({"python": F("slow", ""), "java": F("broken", "")},
      "Python- und Java-Programme starten auf diesem PC nicht. Blöcke funktionieren weiter. "
-     "Bitte die IT bitten, EduBotics neu zu installieren."),
+     "Bitte die IT informieren: Oft hilft es, EduBotics neu zu installieren."),
     ({"python": F("wall", ""), "java": F("broken", "")},
      "Auf diesem PC können Python- und Java-Programme nicht sicher ausgeführt werden. Blöcke funktionieren weiter. "
      "Bitte die IT informieren."),
@@ -242,6 +315,11 @@ class StartedBroker:
         self.thread.start()
         return self
 
+    def other(self, rig):
+        """What ``sandbox_rig.Program`` asks of a rig, for this broker."""
+        return types.SimpleNamespace(container=rig.container,
+                                     connect=lambda: product.code_transport.connect(self.address, 10.0))
+
     def ends(self) -> int:
         self.thread.join(sandbox_rig.RUN_S)
         assert self.code, "main does not come back"
@@ -263,8 +341,7 @@ def main(rig, monkeypatch):
 def test_a_station_that_ends_ends_the_program_and_the_broker(main, rig, ending):
     main.start()
     assert main.station.receive(60.0) == {"event": "ready", "message": ""}
-    other = types.SimpleNamespace(container=rig.container, connect=lambda: product.code_transport.connect(main.address, 10.0))
-    program = sandbox_rig.Program(other, {"main.py": "import time\nprint('da')\ntime.sleep(600)\n"})
+    program = sandbox_rig.Program(main.other(rig), {"main.py": "import time\nprint('da')\ntime.sleep(600)\n"})
     program.line("da")
     pid = fake_sandbox.Job.made[-1].programs[-1].pid
     main.station.send("shutdown") if ending == "shutdown" else main.station.close()
@@ -276,8 +353,9 @@ def test_a_station_that_ends_ends_the_program_and_the_broker(main, rig, ending):
 
 @pytest.mark.depsfree
 @pytest.mark.parametrize("kind", ["broken", "wall", "slow"])
-def test_nobody_is_served_when_nothing_runs(main, monkeypatch, kind):
-    """The package's first rule."""
+def test_nobody_is_served_when_nothing_runs(main, rig, monkeypatch, kind):
+    """The package's first rule. The broker stays all the same: without it a student reads „läuft nicht, bitte die Umgebung
+    neu starten", which helps against none of these."""
     monkeypatch.setattr(self_test, "LANGUAGES", ("python", "java"))
     failure = F(kind, "no")
     monkeypatch.setattr(self_test, "judge", lambda broker, languages: dict.fromkeys(languages, failure))
@@ -285,9 +363,51 @@ def test_nobody_is_served_when_nothing_runs(main, monkeypatch, kind):
     event = main.station.receive(60.0)
     assert (event["event"], event["reason"]) == ("unavailable", kind) and "python: no" in event["detail"], event
     assert event["message"] == self_test.outage(dict.fromkeys(("python", "java"), failure))
-    assert main.ends() == edubotics_sandbox.EXIT_UNAVAILABLE
-    with pytest.raises(OSError):
-        product.code_transport.connect(main.address, 0.5)
+    jobs = len(fake_sandbox.Job.made)
+    program = sandbox_rig.Program(main.other(rig), {"main.py": "print(1)\n"}).wait()
+    assert [event["ev"] for _, event in program.events] == ["started", "stdout", "exited"], program.story()
+    assert program.said == [event["message"]] and program.end == {"ev": "exited", "code": 1}
+    assert len(fake_sandbox.Job.made) == jobs, "and nothing was started"
+    main.station.send("shutdown")
+    assert main.ends() == 0
+
+
+@pytest.mark.depsfree
+def test_a_folder_somebody_holds_is_asked_for_again(main, rig, monkeypatch):
+    """„In einer Minute noch einmal versuchen": then it has to work without a new start of the environment."""
+    monkeypatch.setattr(product, "HELD_AGAIN_S", 0.2)
+    verdicts = [{"python": F("held", texts_de.NOT_CLEAN_DE)}, {"python": F("held", texts_de.NOT_CLEAN_DE)}, {}]
+    monkeypatch.setattr(self_test, "judge", lambda broker, languages: verdicts.pop(0))
+    main.start()
+    told = [main.station.receive(60.0) for _ in range(2)]
+    assert [(event["event"], event["message"]) for event in told] == [("unavailable", texts_de.NOT_CLEAN_DE), ("ready", "")]
+    assert verdicts == [], "asked again until it went, and told when there was something new"
+    assert sandbox_rig.Program(main.other(rig), {"main.py": "print('geht')\n"}).wait().said == ["geht"]
+    main.station.send("shutdown")
+    assert main.ends() == 0
+
+
+@pytest.mark.depsfree
+def test_a_stopp_that_comes_during_the_self_test_ends_no_trial(main, rig, monkeypatch):
+    """It was meant for a program of before; ended, the trial would say that the language is broken."""
+    judge = self_test.judge
+
+    def with_a_kill(broker, languages):
+        hold = broker.hold
+
+        def held(trial):
+            hold(trial)
+            conn = product.code_transport.connect(main.address, 10.0)
+            product.supervisor.write_frame(conn, {"ev": "kill", "run_id": "von gestern"}, sandbox_rig.BYTES)
+            assert product.supervisor.read_frame(conn, sandbox_rig.BYTES, timeout_s=10.0)["ev"] == "killed"
+            conn.close()
+        monkeypatch.setattr(broker, "hold", held)
+        return judge(broker, languages)
+    monkeypatch.setattr(self_test, "judge", with_a_kill)
+    main.start()
+    assert main.station.receive(60.0) == {"event": "ready", "message": ""}
+    main.station.send("shutdown")
+    assert main.ends() == 0
 
 
 @pytest.mark.depsfree
@@ -298,7 +418,8 @@ def test_the_worst_of_two_reasons_is_the_one_told(main, monkeypatch):
     main.start()
     event = main.station.receive(60.0)
     assert (event["reason"], event["message"]) == ("wall", texts_de.NOT_SAFE_DE)
-    assert main.ends() == edubotics_sandbox.EXIT_UNAVAILABLE
+    main.station.send("shutdown")
+    assert main.ends() == 0
 
 
 @pytest.mark.depsfree
@@ -325,8 +446,7 @@ def test_a_start_while_the_self_test_runs_is_told_to_wait(main, rig, monkeypatch
     monkeypatch.setattr(self_test, "judge", slowly)
     main.start()
     assert begun.wait(60.0)
-    other = types.SimpleNamespace(container=rig.container, connect=lambda: product.code_transport.connect(main.address, 10.0))
-    early = sandbox_rig.Program(other, {"main.py": "print(1)\n"}).wait()
+    early = sandbox_rig.Program(main.other(rig), {"main.py": "print(1)\n"}).wait()
     assert early.end == {"ev": "busy"}, early.story()
     goes_on.set()
     assert main.station.receive(60.0)["event"] == "ready"

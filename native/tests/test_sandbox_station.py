@@ -110,7 +110,7 @@ def test_a_pc_that_gives_no_container_is_said_and_the_broker_stood_behind_the_en
         did.append("asks for the container")
         raise OSError(5, "CreateAppContainerProfile failed")
     said: list = []
-    control = types.SimpleNamespace(send=lambda event, **fields: said.append((event, fields)))
+    control = types.SimpleNamespace(send=lambda event, **fields: said.append((event, fields)), lines=lambda: [b'{"event": "shutdown"}'])
     monkeypatch.setenv(product.code_transport.CONTROL_PIPE_ENV, "\\\\.\\pipe\\x")
     monkeypatch.setattr(product, "sys", types.SimpleNamespace(platform="win32", stderr=sys.stderr))
     monkeypatch.setitem(sys.modules, "msvcrt", types.SimpleNamespace(
@@ -119,11 +119,13 @@ def test_a_pc_that_gives_no_container_is_said_and_the_broker_stood_behind_the_en
     monkeypatch.setattr(product.channel.Channel, "from_handle", lambda number: control)
     monkeypatch.setattr(win_spawn, "step_back", lambda: did.append("steps back"))
     monkeypatch.setattr(win_spawn, "open_container", refuse)
-    assert product.main(["--control", "0", "--runtime", "x"]) == edubotics_sandbox.EXIT_UNAVAILABLE
+    monkeypatch.setattr(product.Broker, "bind", lambda self: did.append("takes its pipe"))
+    monkeypatch.setattr(product.Broker, "serve_forever", lambda self: self._stopping.wait(30.0))
+    assert product.main(["--control", "0", "--runtime", "x"]) == 0
     [(event, fields)] = said
     assert (event, fields["reason"]) == ("unavailable", "container") and "CreateAppContainerProfile" in fields["detail"]
     assert fields["message"] == texts_de.NOT_SAFE_DE
-    assert did == ["shows no dialog", "steps back", "asks for the container"]
+    assert did == ["shows no dialog", "steps back", "asks for the container", "takes its pipe"], "it stays and says so to each"
 
 
 @pytest.mark.depsfree
@@ -224,15 +226,16 @@ STAYS = ("import os, subprocess, sys, time\nchild = subprocess.Popen([sys.execut
 @pytest.mark.windows
 def test_a_pc_that_lets_no_container_read_the_app_runs_no_program(station, installed_for_all, record_property):
     """The per-machine folder without the installer's entry: the container cannot read it, and this account may not change
-    that. Nothing is tried instead; the robot side finds no broker and refuses the program, which Blockly never needs."""
+    that. Nothing is tried instead; the broker stays and refuses each program with the same sentence, which Blockly never
+    meets."""
     broker = station(installed_for_all(granted=False, parts=("python", "runner")))
     event = broker.hears()
     record_property("unavailable", json.dumps(event))
     assert event["event"] == "unavailable" and event["reason"] == "broken" and event["detail"].startswith("python: "), event
     assert event["message"] == texts_de.BROKEN_DE.format(broken="Python- und Java-Programme", works="Blöcke")
-    assert broker.end() == edubotics_sandbox.EXIT_UNAVAILABLE
-    with pytest.raises(OSError):
-        product.code_transport.connect(broker.address, 1.0)
+    conn = _start(broker.address, "print(1)\n")
+    assert _lines(conn, 1) == [event["message"]]
+    conn.close()
 
 
 @pytest.mark.windows

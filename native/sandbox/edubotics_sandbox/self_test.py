@@ -6,9 +6,9 @@
 
 One Python and one Java program of ours go through all a student's goes through, and each is judged for itself: it has to
 call the robot over its pipe, write its umlaut and end well. **And it has to run into the wall**: a port the broker listens
-on and a file the broker wrote among the user's own are tried from inside, after the broker reached both from outside. That
-programs run says nothing about the wall; what closes the network is Windows' filter, and an administrator can switch off
-more than he meant to.
+on, a file the broker wrote among the user's own, and the way out to the network are tried from inside. That programs run
+says nothing about the wall; what closes the network is Windows' filters, one for this PC's own ports and another for the
+rest, and an administrator can switch off more than he meant to. The wall is one: a hole one language met serves nobody.
 
 ``outage`` says what is wrong in the words a teacher and a student read, one place for both (the station shows it).
 """
@@ -16,6 +16,7 @@ more than he meant to.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import secrets
 import socket
@@ -31,11 +32,20 @@ LANGUAGES = ("python", "java")
 TRIAL_S = 60.0                               # for one of the two programs; then this PC is too slow for a lesson
 SAYS = "Größe"
 OPEN = "offen"                               # the first word of a program that reached what it must not
+FAR = ("192.0.2.1", 80)                      # an address nobody has (RFC 5737, for documents): whoever is let out waits
+_OWN_FILES = "edubotics-wand-"
 _PYTHON = """import robot, socket
 robot.log('bereit')
 try:
     socket.create_connection(('127.0.0.1', PORT), timeout=1.0)
     print('offen: Netz')
+except OSError:
+    pass
+try:
+    socket.create_connection((FAR_HOST, FAR_PORT), timeout=1.0)
+    print('offen: Internet')
+except TimeoutError:
+    print('offen: Internet')
 except OSError:
     pass
 try:
@@ -53,6 +63,13 @@ _JAVA = """import edubotics.Robot; public class Main {
             System.out.println("offen: Netz");
         } catch (java.io.IOException refused) {
         }
+        try (java.net.Socket socket = new java.net.Socket()) {
+            socket.connect(new java.net.InetSocketAddress(FAR_HOST, FAR_PORT), 1000);
+            System.out.println("offen: Internet");
+        } catch (java.net.SocketTimeoutException nobodyAnswers) {
+            System.out.println("offen: Internet");
+        } catch (java.io.IOException refused) {
+        }
         try (java.io.FileInputStream file = new java.io.FileInputStream(PATH)) {
             file.read();
             System.out.println("offen: Datei");
@@ -64,6 +81,9 @@ _JAVA = """import edubotics.Robot; public class Main {
 """
 
 
+_log = logging.getLogger("edubotics_sandbox")
+
+
 class Failure(NamedTuple):
     """Why programs of a language are not served."""
 
@@ -72,12 +92,19 @@ class Failure(NamedTuple):
 
 
 class Outside:
-    """Two things of this PC no program in the container may reach."""
+    """What no program in the container may reach: a port and a file of this PC, and an address beyond it. Nobody answers there,
+    so a program that waits for an answer was let out; Windows' refusal comes at once (10013), and a PC without a network says
+    that instead, which is no verdict."""
+
+    far = FAR
 
     def __init__(self, folder: str) -> None:
         self._listener = socket.create_server(("127.0.0.1", 0))
         self.port = self._listener.getsockname()[1]
-        file, self.path = tempfile.mkstemp(prefix="edubotics-", suffix=".txt", dir=folder)
+        for name in os.listdir(folder):      # what a scanner held the last time
+            if name.startswith(_OWN_FILES):
+                _delete(os.path.join(folder, name))
+        file, self.path = tempfile.mkstemp(prefix=_OWN_FILES, suffix=".txt", dir=folder)
         os.write(file, b"EduBotics")
         os.close(file)
 
@@ -86,7 +113,7 @@ class Outside:
 
     def __exit__(self, *_exc) -> None:
         self._listener.close()
-        os.unlink(self.path)
+        _delete(self.path)
 
     def control(self) -> None:
         """The broker reaches both, or a refusal from inside would say nothing. ``OSError`` when it does not."""
@@ -109,10 +136,19 @@ class Outside:
                 return came
 
 
+def _delete(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError as error:
+        _log.warning("%s stays until the next self-test: %s", path, error)
+
+
 def files(language: str, outside: Outside) -> dict:
     """The trial program. A path reads the same as a text of either language."""
     name, text = {"python": ("main.py", _PYTHON), "java": ("Main.java", _JAVA)}[language]
-    return {name: text.replace("PORT", str(outside.port)).replace("PATH", json.dumps(outside.path, ensure_ascii=False))}
+    for word, value in (("FAR_HOST", outside.far[0]), ("FAR_PORT", outside.far[1]), ("PORT", outside.port), ("PATH", outside.path)):
+        text = text.replace(word, json.dumps(value, ensure_ascii=False))
+    return {name: text}
 
 
 def judge(broker, languages) -> dict:
@@ -124,6 +160,10 @@ def judge(broker, languages) -> dict:
         failure = _judge(broker, language)
         if failure is not None:
             failures[language] = failure
+    for kind in ("wall", "held"):            # the wall is one, and so is the folder: nobody is served beside either
+        for language, failure in list(failures.items()):
+            if failure.kind == kind:
+                return {**dict.fromkeys(languages, failure), **failures}
     return failures
 
 

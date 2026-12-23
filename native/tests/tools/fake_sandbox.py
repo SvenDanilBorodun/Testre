@@ -153,12 +153,13 @@ def runtime(folder: Path, java_home=None) -> Path:
 
 
 class Outside(self_test.Outside):
-    """There is no wall here. So what the self-test must not reach is a port nobody listens on and a file nobody made; a test
-    that wants a hole in the wall puts the real thing back."""
+    """There is no wall here. So what the self-test must not reach is a port nobody listens on, near and far, and a file nobody
+    made; a test that wants a hole in the wall puts the real thing back."""
 
     def __init__(self, folder: str) -> None:
         with socket.create_server(("127.0.0.1", 0)) as gone:
             self.port = gone.getsockname()[1]
+        self.far = ("127.0.0.1", self.port)
         self.path = os.path.join(folder, "nirgends.txt")
 
     def __exit__(self, *_exc) -> None:

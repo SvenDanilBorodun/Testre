@@ -26,11 +26,12 @@ from lib import record  # noqa: E402
 
 ARM_SPEC = "native/protocol/arm_spec.py"
 # Words by which a comment says that a value waits: a bench's id, or a proposal's or an assumption's name.
-WAITS = re.compile(r"(?<![\w-])(?:B[1-9]|B2[a-d]|B1[0-3]|X\d+|VR\d+|RG-H1|PF-1)\b(?!')|\bPROPOSED\b|\bproposal\b|"
+WAITS = re.compile(r"(?<![\w-])(?:B[1-9]|B2[a-d]|B1[0-3]|X\d+|VR\d+|RG-H1|PF-1)\b|\bPROPOSED\b|\bproposal\b|"
                    r"\bPLAUSIBLE\b|\bASSUMPTION\b|\bunmeasured\b")
 # Constants under such a comment that are not themselves the value waited for.
 NOT_THE_VALUE = {
-    "PHASE_MULTITURN_BIT": "the vendor's bit; the byte around it is PHASE_EXPECTED",
+    "PASSTHROUGH_WRITE_REGISTERS": "waits for the package B10, not for the bench",
+    "PASSTHROUGH_REG40_VALUES": "waits for the package B10, not for the bench",
     "HEALTH_WARN_EVENT_US": "how often the event may be sent",
     "TRACKER_NV": "a design constant of the tracker's law", "TRACKER_NLIN": "a design constant of the tracker's law",
     "TRACKER_Q": "the fixed point",

@@ -85,6 +85,7 @@ class KitState:
             return None
         if not self._usable(make=True):
             self.holder = None
+            self._say_the_root()
             return texts_de.KIT_ROOT_BLOCKED_DE
         path, end = self.root / "owner.lock", time.monotonic() + HELD_PATIENCE_S
         while True:
@@ -110,6 +111,10 @@ class KitState:
         if self.holds:
             os.close(self._held)
             self._held = None
+
+    def _say_the_root(self) -> None:
+        for path in (self.root.parent, self.root, self.root / "calib"):
+            _LOGGER.error(f"the kit root is not Administrators' or cannot be asked: {path}: {kit_calib.described(path)}")
 
     def _usable(self, make: bool = False) -> bool:
         """Whether the root is the installer's, or this account's own."""
@@ -159,11 +164,15 @@ class KitState:
         if not self._usable(make=True):
             raise Untrusted(texts_de.KIT_ROOT_BLOCKED_DE)
         try:
-            own = kit_calib.ensure_own_folder(self.root, self.account.sid)
-        except kit_calib.Blocked:
+            own = kit_calib.ensure_own_folder(self.root, self.account.sid, self.for_machine)
+        except kit_calib.Blocked as blocked:
+            _LOGGER.error(f"no calibration folder can be this account's: {blocked}")
             raise Untrusted(texts_de.KIT_CALIB_FOLDER_BLOCKED_DE) from None
         untrusted = kit_calib.untrusted_folders(self.root)
         self.untrusted_folders = len(untrusted)
+        for name, verdict in untrusted:
+            _LOGGER.warning(f"a calibration folder is not used: {name[:NAME_MAX]}: {verdict}, "
+                            + kit_calib.described(self.root / "calib" / name))
         if untrusted:
             _LOGGER.warning("[WARNUNG] " + texts_de.KIT_UNTRUSTED_FOLDERS_DE.format(folders=", ".join(
                 f"„{name[:NAME_MAX]}“ ({texts_de.VERDICTS_DE[verdict]})" for name, verdict in untrusted)))

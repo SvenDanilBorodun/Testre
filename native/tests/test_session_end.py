@@ -171,6 +171,17 @@ def test_a_killed_station_leaves_nothing_running(tmp_path, record_property):
         assert (station.root / "run" / "station.lock").exists(), "the next host reads whose it was"
 
 
+def test_a_refused_data_root_says_why_and_ends_with_the_german_sentence(tmp_path):
+    """The host shows the last line; the one before it is for the IT."""
+    station = StationProcess(tmp_path, {"REFUSED": ["Bitte die IT ansprechen.", "D:\\x: owner S-1-5-18; S-1-1-0 may 0x1f01ff"]})
+    try:
+        assert station.ended() == 4
+        assert station.output == ["edubotics_station: D:\\x: owner S-1-5-18; S-1-1-0 may 0x1f01ff", "Bitte die IT ansprechen."]
+        assert not (station.root / "run").exists() and not station.pids()
+    finally:
+        station.__exit__()
+
+
 def test_the_mark_is_there_before_the_port_and_names_this_process(tmp_path, monkeypatch):
     """Acceptance 2: a host that finds a taken port has to find out whose it is."""
     from edubotics_station import __main__ as station

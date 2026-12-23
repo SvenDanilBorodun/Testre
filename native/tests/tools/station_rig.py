@@ -162,6 +162,10 @@ values = json.loads(values)
 if values.pop("HANGS", False):                       # what reads the network or empties a disk, for a minute
     netcheck.run = lambda: (print("it checks", file=sys.stderr, flush=True), time.sleep(60))
     system_api.SystemApi._wipe = lambda self: (print("it wipes", file=sys.stderr, flush=True), time.sleep(60))
+if refused := values.pop("REFUSED", None):           # what the school's policy is told: the sentence and the log's line
+    def read(*given):
+        raise policy.Refused(*refused)
+    policy.read = read
 for name, value in values.items():
     setattr(supervisor, name, value)
 supervisor.children = lambda: {"arm_link": station_children.ArmLink(folder), "capture": station_children.Capture(folder),
@@ -172,7 +176,8 @@ sys.exit(station.main(sys.argv[1:]))
 
 class StationProcess:
     """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
-    is stopped, killed or left alone. ``values`` replace constants of ``supervisor``; ``HANGS`` is ``STATION``'s."""
+    is stopped, killed or left alone. ``values`` replace constants of ``supervisor``; ``HANGS`` and ``REFUSED``
+    are ``STATION``'s."""
 
     def __init__(self, folder: Path, values=None, **orders) -> None:
         import json

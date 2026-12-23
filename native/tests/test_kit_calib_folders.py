@@ -32,6 +32,7 @@ from fake_ntfs import A, B  # noqa: E402
 pytestmark = pytest.mark.depsfree
 SPEC = REPO / "docs" / "specs" / "2026-11-20-native-app-firmware" / "SPEC-C-appendix-system-api.md"
 USERS, EVERYONE = "S-1-5-32-545", "S-1-1-0"
+TRUSTED_INSTALLER = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
 MODIFY, READ = 0x1301BF, 0x1200A9
 
 
@@ -77,20 +78,20 @@ def test_what_the_two_access_lists_grant():
 
 
 def test_an_account_gets_its_own_folder_and_every_account_a_folder_of_its_own(kit, disk):
-    first = kit_calib.ensure_own_folder(kit, A)
+    first = kit_calib.ensure_own_folder(kit, A, True)
     assert first == kit / "calib" / A and disk.facts(first).owner == A and kit_calib.folder_verdict(first) == "ok"
     disk.account = B
-    second = kit_calib.ensure_own_folder(kit, B)
+    second = kit_calib.ensure_own_folder(kit, B, True)
     assert second == kit / "calib" / B and kit_calib.folder_verdict(first) == kit_calib.folder_verdict(second) == "ok"
     disk.account = A
-    assert kit_calib.ensure_own_folder(kit, A) == first, "the same one at every start"
+    assert kit_calib.ensure_own_folder(kit, A, True) == first, "the same one at every start"
 
 
 def test_the_owner_is_the_account_also_when_the_app_was_started_as_administrator(kit, disk):
     """Windows gives a folder an elevated process makes to Administrators unless the descriptor of the creation says
     otherwise, and afterwards it takes a right the account does not have."""
     disk.account = kit_calib.ADMINISTRATORS
-    assert disk.facts(kit_calib.ensure_own_folder(kit, A)).owner == A
+    assert disk.facts(kit_calib.ensure_own_folder(kit, A, True)).owner == A
 
 
 @pytest.mark.parametrize("squatted", [1, 2, 8])
@@ -101,7 +102,7 @@ def test_a_folder_somebody_else_made_under_our_name_is_left_alone(kit, disk, squ
         disk.make_folder(kit / "calib" / name, "")
         (kit / "calib" / name / "forged").write_text("B's")
     disk.account = A
-    own = kit_calib.ensure_own_folder(kit, A)
+    own = kit_calib.ensure_own_folder(kit, A, True)
     assert own.name == f"{A}.{squatted + 1}" and kit_calib.folder_verdict(own) == "ok"
     for name in names:
         assert kit_calib.folder_verdict(kit / "calib" / name) == "owner_mismatch"
@@ -114,17 +115,52 @@ def test_all_nine_names_taken_is_a_refusal(kit, disk):
         disk.make_folder(kit / "calib" / name, "")
     disk.account = A
     with pytest.raises(kit_calib.Blocked):
-        kit_calib.ensure_own_folder(kit, A)
+        kit_calib.ensure_own_folder(kit, A, True)
     assert len(os.listdir(kit / "calib")) == 9
 
 
-def test_a_kit_whose_own_list_was_loosened_gives_no_folder(kit, disk):
-    """What ``calib`` hands down is wrong itself: a repaired folder would be as open as before."""
-    own = kit_calib.ensure_own_folder(kit, A)
-    disk.grant(kit / "calib", USERS, MODIFY, 3)
-    disk.inherit_again(own)
-    with pytest.raises(kit_calib.Blocked):
-        kit_calib.ensure_own_folder(kit, A)
+# What a folder in a real profile, or under a school's image, can hand down to what is made in it.
+TEACHERS = "S-1-5-21-1111111111-222222222-333333333-1105"
+ABOVE = {"Windows' own profile": "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + A + ")",
+         "Python's mode 0o700 (CPython, posixmodule.c)": "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)",
+         "a teachers' group that may write": f"D:P(A;OICI;FA;;;SY)(A;OICI;0x1301bf;;;{TEACHERS})(A;OICI;FA;;;{A})",
+         "a data disk's root": "D:P(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;S-1-5-11)(A;OICI;0x1200a9;;;BU)",
+         "the maker's primary group": "D:P(A;OICIIO;FA;;;CO)(A;OICIIO;FA;;;S-1-3-1)", "nobody at all": "D:P"}
+
+
+@pytest.mark.parametrize("above", ABOVE.values(), ids=ABOVE)
+@pytest.mark.parametrize("shared", [False, True])
+def test_what_lies_above_decides_nothing_about_our_own_folder(tmp_path, disk, above, shared):
+    """A false „blocked“ locks a class out, and one entry a school's image hands down would be enough. So the folder has
+    its own list from its first moment: no entry from above ever stands in it, and nobody has a moment to write in it."""
+    disk.make_folder(tmp_path / "profile", above)
+    kit = tmp_path / "profile" / "EduBoticsStation" / "kit"
+    (kit / "calib").mkdir(parents=True)
+    own = kit_calib.ensure_own_folder(kit, A, shared)
+    assert own == kit / "calib" / A and kit_calib.folder_verdict(own) == "ok" and os.listdir(kit / "calib") == [A]
+    entries = disk.facts(own).dacl
+    assert {ace.sid for ace in entries} == {A, kit_calib.ADMINISTRATORS, kit_calib.LOCAL_SYSTEM, *([USERS] if shared else [])}
+    assert not [ace for ace in entries if ace.sid == USERS and ace.mask & ~READ], "the others of the PC may only read"
+    disk.grant(own, TEACHERS, MODIFY, 3)
+    assert kit_calib.ensure_own_folder(kit, A, shared) == own and disk.facts(own).dacl == entries, "and is put back whole"
+
+
+def test_a_refusal_says_which_entry_it_was(kit, disk, monkeypatch):
+    """„Bitte die IT ansprechen“ alone helps no IT."""
+    disk.account = B
+    for name in [A, *(f"{A}.{number}" for number in range(2, 9))]:
+        disk.make_folder(kit / "calib" / name, "")
+    disk.account = A
+    disk.make_folder(kit / "calib" / f"{A}.9", f"O:{A}D:P(A;OICI;0x1301bf;;;{TEACHERS})")
+
+    def refused(path, sddl):
+        raise PermissionError(5, "Zugriff verweigert")
+    monkeypatch.setattr(disk, "set_security", refused)
+    with pytest.raises(kit_calib.Blocked) as blocked:
+        kit_calib.ensure_own_folder(kit, A, True)
+    said = str(blocked.value)
+    assert f"{A}: owner_mismatch, owner {B}" in said and f"{A}.9: PermissionError" in said
+    assert f"{TEACHERS} may 0x1301bf (inherited by what is in it)" in said, "whom the IT has to look at"
 
 
 WRITES = {"write data": 0x2, "append or add a folder": 0x4, "write attributes": 0x100, "write extended attributes": 0x10,
@@ -136,7 +172,7 @@ WRITES = {"write data": 0x2, "append or add a folder": 0x4, "write attributes": 
 @pytest.mark.parametrize("sid, flags", [(USERS, 0), (EVERYONE, 0), (B, 0x03), (USERS, 0x09), (USERS, 0x0B)])
 def test_a_folder_others_may_change_is_not_trusted(kit, disk, mask, sid, flags):
     """Also an entry for what is made in it later (inherit-only): the arm check is made in it later."""
-    own = kit_calib.ensure_own_folder(kit, A)
+    own = kit_calib.ensure_own_folder(kit, A, True)
     disk.grant(own, sid, mask, flags)
     assert kit_calib.folder_verdict(own) == "dacl"
 
@@ -145,13 +181,14 @@ def test_a_folder_others_may_change_is_not_trusted(kit, disk, mask, sid, flags):
     ({"reparse": True}, "reparse"), ({"folder": False}, "reparse"), ({"owner": None}, "owner_unreadable"),
     ({"owner": B}, "owner_mismatch"), ({"owner": kit_calib.ADMINISTRATORS}, "owner_mismatch"), ({"dacl": None}, "dacl"),
     ({"dacl": [Ace(9, 0, READ, USERS)]}, "dacl"), ({"dacl": [Ace(0, 0, MODIFY, kit_calib.CREATOR_OWNER)]}, "dacl"),
-    ({"dacl": [Ace(0, 0x09, MODIFY, "S-1-3-4")]}, "dacl"),
+    ({"dacl": [Ace(0, 0x0B, MODIFY, "S-1-3-1")]}, "dacl"),                             # CREATOR GROUP: „Domain Users“
+    ({"dacl": [Ace(0, 3, 0x1F01FF, "S-1-3-4")]}, "ok"),                                 # OWNER RIGHTS is the owner
     ({"dacl": []}, "ok"), ({"dacl": [Ace(1, 0, 0x1F01FF, USERS)]}, "ok"),
     ({"dacl": [Ace(0, 0x0B, MODIFY, kit_calib.CREATOR_OWNER)]}, "ok"),
     ({"dacl": [Ace(0, 3, 0x1F01FF, sid) for sid in (A, kit_calib.ADMINISTRATORS, kit_calib.LOCAL_SYSTEM)]}, "ok"),
     ({"dacl": [Ace(0, 3, READ, USERS), Ace(0, 0x0B, 0xA0000000, USERS)]}, "ok")])
 def test_each_verdict(kit, disk, facts, verdict):
-    own = kit_calib.ensure_own_folder(kit, A)
+    own = kit_calib.ensure_own_folder(kit, A, True)
     disk.change(own, **facts)
     assert kit_calib.folder_verdict(own) == verdict
 
@@ -164,7 +201,7 @@ def test_a_name_that_is_no_account_s_is_not_even_looked_at(kit, disk, monkeypatc
 
 
 def test_a_folder_that_cannot_be_asked_is_not_trusted(kit, disk, monkeypatch):
-    own = kit_calib.ensure_own_folder(kit, A)
+    own = kit_calib.ensure_own_folder(kit, A, True)
 
     def refused(path):
         raise PermissionError(5, "Zugriff verweigert")
@@ -173,32 +210,32 @@ def test_a_folder_that_cannot_be_asked_is_not_trusted(kit, disk, monkeypatch):
 
 
 def test_an_own_folder_with_a_loosened_access_list_is_repaired(kit, disk):
-    own = kit_calib.ensure_own_folder(kit, A)
+    own = kit_calib.ensure_own_folder(kit, A, True)
     (own / "arm_check.json").write_text("A's")
     disk.grant(own, USERS, MODIFY, 3)
-    assert kit_calib.ensure_own_folder(kit, A) == own
+    assert kit_calib.ensure_own_folder(kit, A, True) == own
     assert kit_calib.folder_verdict(own) == "ok" and (own / "arm_check.json").read_text() == "A's"
 
 
 def test_a_folder_that_cannot_be_repaired_is_left_for_the_next_name(kit, disk, monkeypatch):
-    own = kit_calib.ensure_own_folder(kit, A)
+    own = kit_calib.ensure_own_folder(kit, A, True)
     disk.grant(own, USERS, MODIFY)
 
-    def refused(path):
+    def refused(path, sddl):
         raise PermissionError(5, "Zugriff verweigert")
-    monkeypatch.setattr(disk, "inherit_again", refused)
-    assert kit_calib.ensure_own_folder(kit, A).name == f"{A}.2"
+    monkeypatch.setattr(disk, "set_security", refused)
+    assert kit_calib.ensure_own_folder(kit, A, True).name == f"{A}.2"
 
 
 def test_an_account_nobody_can_name_any_more_is_still_the_owner(kit, disk):
     """A deleted account, a domain out of reach: the SID is compared, never a name."""
     gone = "S-1-12-1-111111111-2222222222-3333333333-444444444"          # an Entra account's
     disk.account = gone
-    assert kit_calib.folder_verdict(kit_calib.ensure_own_folder(kit, gone)) == "ok"
+    assert kit_calib.folder_verdict(kit_calib.ensure_own_folder(kit, gone, True)) == "ok"
 
 
 def test_the_untrusted_folders_are_counted_with_their_reasons(kit, disk):
-    kit_calib.ensure_own_folder(kit, A)
+    kit_calib.ensure_own_folder(kit, A, True)
     (kit / "calib" / "alt").mkdir()
     disk.account = B
     disk.make_folder(kit / "calib" / f"{A}.2", "")
@@ -223,8 +260,14 @@ def test_a_private_folder_somebody_else_made_or_may_write_in_is_none(tmp_path, d
     assert not kit_calib.ensure_private_folder(path, A)
     disk.change(path, owner=kit_calib.ADMINISTRATORS, dacl=[Ace(0, 3, MODIFY, A)])
     assert kit_calib.ensure_private_folder(path, A), "the IT made it and gave it to the account"
-    disk.grant(path, USERS, MODIFY, 3)
-    assert not kit_calib.ensure_private_folder(path, A)
+    for admins in (f"{TEACHERS.rpartition('-')[0]}-512", f"{TEACHERS.rpartition('-')[0]}-519", TRUSTED_INSTALLER, "S-1-3-4"):
+        disk.grant(path, admins, 0x1F01FF, 3)
+        assert kit_calib.ensure_private_folder(path, A), "administrators under another name, and the owner"
+    for other in (USERS, TEACHERS, f"{TEACHERS.rpartition('-')[0]}-513", "S-1-5-32-551", "S-1-15-2-1"):
+        there = disk.facts(path).dacl
+        disk.grant(path, other, MODIFY, 3)
+        assert not kit_calib.ensure_private_folder(path, A) and f"{other} may 0x1301bf" in kit_calib.described(path)
+        disk.change(path, dacl=there)
     disk.change(path, dacl=[], reparse=True)
     assert not kit_calib.ensure_private_folder(path, A)
 
@@ -253,7 +296,7 @@ def test_the_installer_makes_the_three_folders_administrators_own(kit, disk):
 
 
 def test_the_installer_keeps_what_is_there_when_it_runs_again(kit, disk):
-    own = kit_calib.ensure_own_folder(kit, A)
+    own = kit_calib.ensure_own_folder(kit, A, True)
     (kit / "kit.json").write_text("{}")
     disk.change(kit, dacl=[])
     disk.account = kit_calib.ADMINISTRATORS
@@ -470,14 +513,11 @@ def test_the_windows_half_makes_repairs_and_describes(windows):
         system.make_folder("full", f"O:{A}")
     system.set_security("new", kit_calib.KIT_CALIB_SDDL)
     assert system.facts("new") == Facts(True, False, kit_calib.ADMINISTRATORS, fake_ntfs.parse(kit_calib.KIT_CALIB_SDDL)[1])
-    system.inherit_again("new")
-    assert system.facts("new").dacl == []
     system.set_security("new", f"D:P(A;OICI;FA;;;{A})")
     assert system.facts("new") == Facts(True, False, kit_calib.ADMINISTRATORS, [Ace(0, 3, 0x1F01FF, A)])
     assert [call[2] for call in stand_in.calls if call[0] == "SetNamedSecurityInfoW"] == [
-        0x80000005, 0x20000004, 0x80000004], ("the installer's list is protected, a repaired one inherits, and an owner "
-                                              "without the right to name one keeps the owner")
+        0x80000005, 0x80000004], "every list is protected, and an owner without the right to name one keeps the owner"
     stand_in.paths["refused"] = [0x10, sid_bytes(A), acl_bytes([])]
     with pytest.raises(OSError):
-        system.inherit_again("refused")
+        system.set_security("refused", f"D:P(A;OICI;FA;;;{A})")
     assert not stand_in.memory and not stand_in.open

@@ -17,6 +17,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -141,18 +142,46 @@ def test_the_real_windows_says_who_owns_a_folder(tmp_path):
     me, system = ports.user_sid(), kit_calib.SYSTEM
     own = tmp_path / "calib" / me
     own.parent.mkdir()
-    assert system.make_folder(own, f"O:{me}") and not system.make_folder(own, f"O:{me}")
+    assert kit_calib.ensure_own_folder(tmp_path, me, True) == own and not system.make_folder(own, f"O:{me}")
     facts = system.facts(own)
     assert facts.folder and not facts.reparse and facts.owner == me and facts.dacl
     assert system.facts(os.environ["SystemRoot"]).owner not in (me, None)
     subprocess.run(["icacls", str(own), "/grant", "*S-1-5-32-545:(OI)(CI)M"], check=True, capture_output=True)
-    assert kit_calib.folder_verdict(own) == "dacl"
-    system.inherit_again(own)
-    assert not [ace for ace in system.facts(own).dacl if ace.sid == "S-1-5-32-545" and not ace.flags & 0x10], (
-        "what icacls added is gone; what the folder above hands down is not ours to say")
+    assert kit_calib.folder_verdict(own) == "dacl" and "S-1-5-32-545 may 0x1301bf" in kit_calib.described(own)
+    assert kit_calib.ensure_own_folder(tmp_path, me, True) == own and system.facts(own) == facts, "what icacls added is gone"
     junction = tmp_path / "junction"
     subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(own)], check=True, capture_output=True)
     assert system.facts(junction).reparse and not system.facts(own).reparse
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("above", ["this account's %LOCALAPPDATA%", "Python's mode 0o700", "a school's image"])
+def test_the_folder_of_a_real_account_under_whatever_lies_above(tmp_path, above, record_property):
+    """The install of one account: the kit lies in the profile, below the entries Windows, Python and an image put there
+    (the first run on GitHub's machine was refused below Python's own). Each list is written into the leg's record."""
+    me = ports.user_sid()
+    with contextlib.ExitStack() as after:
+        if above.startswith("this"):
+            top = Path(tempfile.mkdtemp(prefix="EduBoticsProbe", dir=os.environ["LOCALAPPDATA"]))
+            after.callback(shutil.rmtree, top, True)
+            root = top / "plain"                                    # not mkdtemp's own folder: that one has Python's list
+            subprocess.run(["icacls", str(top), "/reset"], check=True, capture_output=True)
+        else:
+            root = tmp_path / "profile"
+            root.mkdir(mode=0o700 if above.startswith("Python") else 0o777)
+            if above.startswith("a school"):
+                subprocess.run(["icacls", str(root), "/grant", "*S-1-5-32-545:(OI)(CI)M", "*S-1-3-1:(OI)(CI)(IO)F"],
+                               check=True, capture_output=True)
+        (root / "kit" / "calib").mkdir(parents=True)
+        own = kit_calib.ensure_own_folder(root / "kit", me, False)
+        for name, path in (("above", root.parent if above.startswith("this") else root), ("calib", own.parent), ("own", own)):
+            record_property(name, kit_calib.described(path))
+        assert own.name == me and kit_calib.folder_verdict(own) == "ok" and os.listdir(own.parent) == [me]
+        assert {ace.sid for ace in kit_calib.SYSTEM.facts(own).dacl} == {me, kit_calib.ADMINISTRATORS, kit_calib.LOCAL_SYSTEM}
+        (own / "calibration").mkdir()
+        (own / "calibration" / "arm_check.json").write_text("{}")
+        inside = kit_calib.SYSTEM.facts(own / "calibration" / "arm_check.json")
+        assert inside.owner == me and {ace.sid for ace in inside.dacl} == {me, kit_calib.ADMINISTRATORS, kit_calib.LOCAL_SYSTEM}
 
 
 @pytest.mark.windows

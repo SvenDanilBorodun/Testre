@@ -521,7 +521,7 @@ def test_a_reset_says_whose_arm_check_still_counts(tmp_path, disk):
     kit_calib.apply_installer_acl(root)
     for account in (EVA, MAX):
         disk.account = account.sid
-        folder = kit_calib.ensure_own_folder(root, account.sid) / "calibration"
+        folder = kit_calib.ensure_own_folder(root, account.sid, True) / "calibration"
         folder.mkdir()
         (folder / "arm_check.json").write_text("{}")
     with Station(tmp_path / "max", kit_root=root, for_machine=True) as station:

@@ -252,6 +252,23 @@ def test_a_blocked_folder_is_a_german_refusal(machine, disk):
     assert str(refusal.value) == texts_de.KIT_CALIB_FOLDER_BLOCKED_DE
 
 
+def test_the_log_says_what_is_in_the_way(machine, disk, lines, tmp_path):
+    """The page's sentence sends the school to its IT; this is what the IT needs."""
+    kit = of(MAX, machine)
+    disk.account = EVA.sid
+    for name in [MAX.sid, *(f"{MAX.sid}.{number}" for number in range(2, 10))]:
+        disk.make_folder(machine / "calib" / name, "")
+    disk.account = MAX.sid
+    with pytest.raises(kit_state.Untrusted):
+        kit.own_folder()
+    (said,) = [line for line in lines if "no calibration folder" in line]
+    assert said.count("owner_mismatch") == 9 and said.count(f"owner {EVA.sid}") == 9 and "[FEHLER]" not in said
+    lines.clear()
+    disk.change(machine, owner=EVA.sid)
+    assert kit.take() == texts_de.KIT_ROOT_BLOCKED_DE
+    assert [line for line in lines if f"{machine}: owner {EVA.sid}" in line] and len(lines) == 3
+
+
 def test_untrusted_folders_are_counted_and_said_once_a_start(machine, disk, lines):
     kit = of(MAX, machine)
     kit.own_folder()

@@ -123,6 +123,7 @@ def test_a_data_root_others_can_write_in_is_refused(monkeypatch):
     with pytest.raises(policy.Refused) as refusal:
         read(DataRoot=r"D:\EduBotics\%USERNAME%")
     assert str(refusal.value) == texts_de.DATA_ROOT_NOT_PRIVATE_DE.format(path=r"D:\EduBotics\schüler.max")
+    assert refusal.value.why.startswith(r"D:\EduBotics\schüler.max: "), "for the log: who may write there"
 
 
 def test_a_data_root_is_the_way_out_of_a_long_profile_name():

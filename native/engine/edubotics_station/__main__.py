@@ -166,6 +166,8 @@ def main(argv=None) -> int:
     except static.BadManifest as error:
         return _refuse(EXIT_REFUSED, str(error))
     except policy.Refused as refusal:
+        if refusal.why:
+            print(f"edubotics_station: {refusal.why}", file=sys.stderr, flush=True)
         return _say_german(refusal)
     root = decided.user_root
     lines = protokoll.Protokoll(root / "logs")

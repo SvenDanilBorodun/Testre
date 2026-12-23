@@ -92,7 +92,7 @@ def probe(parent, a, b):
     kit_calib.apply_installer_acl(kit)                                       # an update runs it again
 
     with as_user(a[0], a[2]):
-        own_a = kit_calib.ensure_own_folder(kit, a[1])
+        own_a = kit_calib.ensure_own_folder(kit, a[1], True)
         (own_a / "calibration").mkdir()
         write(own_a / "calibration" / "arm_check.json", "A's")
         tried("A writes kit.json", write, kit / "kit.json", "{}")
@@ -117,7 +117,7 @@ def probe(parent, a, b):
         tried("B renames the folder above the kit", os.rename, parent, str(parent) + "-z")
         tried("B opens the kit to everybody", kit_calib.SYSTEM.set_security, kit, "D:P" + USERS_MODIFY)
         tried("B changes kit.json", write, kit / "kit.json", '{"wrist_camera": true}')
-        own_b = kit_calib.ensure_own_folder(kit, b[1])
+        own_b = kit_calib.ensure_own_folder(kit, b[1], True)
         tried("B writes in its own folder", write, own_b / "x")
         notes["B judges both"] = [kit_calib.folder_verdict(path) for path in (own_a, own_b)]
         # kit.json made anew by B: whoever makes a file owns it, and may still not shut the others out of it
@@ -133,7 +133,7 @@ def probe(parent, a, b):
         tried("A changes what B made anew", write, kit / "kit.json", '{"wrist_camera": false}')
         kit_calib.SYSTEM.set_security(own_a, "D:P(A;OICI;FA;;;" + a[1] + ")" + USERS_MODIFY)
         notes["A's folder once A opened it"] = kit_calib.folder_verdict(own_a)
-        notes["repaired"] = [kit_calib.ensure_own_folder(kit, a[1]) == own_a, kit_calib.folder_verdict(own_a)]
+        notes["repaired"] = [kit_calib.ensure_own_folder(kit, a[1], True) == own_a, kit_calib.folder_verdict(own_a)]
     with as_user(b[0], b[2]):
         tried("B reads A's arm check after the repair", read, check)
         tried("B overwrites A's arm check after the repair", write, check)
@@ -142,7 +142,7 @@ def probe(parent, a, b):
 
 def the_administrator_first(parent, sid):
     """The first start of an account that is an administrator, elevated: the folder is the person's, not the group's."""
-    folder = kit_calib.ensure_own_folder(Path(parent) / "kit", sid)
+    folder = kit_calib.ensure_own_folder(Path(parent) / "kit", sid, True)
     return [kit_calib.SYSTEM.facts(folder).owner == sid, kit_calib.folder_verdict(folder)]
 
 

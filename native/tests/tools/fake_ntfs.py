@@ -67,9 +67,9 @@ class Security:
         return os.path.abspath(path)
 
     def _inherited(self, path, owner: str) -> list:
-        above = self.facts_of.get(self._key(Path(path).parent))
+        above = Path(self._key(path)).parent
         entries = []
-        for ace in (above.dacl or []) if above else []:
+        for ace in self.facts(above).dacl or [] if above.name else []:
             if not ace.flags & FLAGS["CI"]:
                 continue
             effective = Ace(ace.kind, FLAGS["ID"], ace.mask, owner if ace.sid == kit_calib.CREATOR_OWNER else ace.sid)
@@ -79,7 +79,8 @@ class Security:
     def facts(self, path) -> Facts:
         if not os.path.lexists(path):
             raise FileNotFoundError(path)
-        return self.facts_of.get(self._key(path), Facts(True, is_link(path), self.account, []))
+        known = self.facts_of.get(self._key(path))
+        return known or Facts(True, is_link(path), self.account, self._inherited(path, self.account))
 
     def make_folder(self, path, sddl: str) -> bool:
         try:
@@ -95,12 +96,6 @@ class Security:
         owner, dacl, _ = parse(sddl)
         facts = self.facts(path)
         self.facts_of[self._key(path)] = facts._replace(owner=owner or facts.owner, dacl=dacl)
-
-    def inherit_again(self, path) -> None:
-        facts = self.facts(path)
-        if facts.owner != self.account:
-            raise PermissionError(5, "only the owner")
-        self.facts_of[self._key(path)] = facts._replace(dacl=self._inherited(path, facts.owner))
 
     # what a test does to a folder
     def change(self, path, **facts) -> None:

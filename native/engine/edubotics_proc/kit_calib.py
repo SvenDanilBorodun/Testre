@@ -20,7 +20,11 @@ What another account of the PC can do, and what not:
   or a child of ``calib``, which only our account and Administrators have. So nothing can change between a verdict and the
   use of the folder but what our own account does. What is asked of one folder is asked of ONE open handle.
 * It can loosen the access list of its own folder, as every owner can; so the list is judged at every use, and our own
-  folder's is put back to what ``calib`` hands down.
+  folder's is put back.
+
+Our own folder has a list of its own from the moment it is made, and takes nothing from above: a school's image may let a
+teachers' group write in every profile, and Python's ``mkdir(mode=0o700)`` hands down entries as well. Judged like one
+somebody else made, such a folder would lock a whole class out.
 
 ``SYSTEM`` is what the file system is asked: its owner, its access list, whether it is a reparse point. On POSIX, which is
 development only, the owner is the user id and the access list the mode.
@@ -43,13 +47,19 @@ KIT_ROOT_SDDL = "O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1200ab;;;BU)
 KIT_CALIB_SDDL = "O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)(A;;0x4;;;BU)(A;OICIIO;0x1301bf;;;CO)"
 # The folder above both: any user can make one in %ProgramData%, and its owner could rename the kit root away.
 PARENT_SDDL = "O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)"
-# A user root outside the profile (policy.DataRoot): the account's alone.
+# A folder of one account: a user root outside the profile (policy.DataRoot), a calibration folder. In a kit the accounts
+# of a PC share, all of them read each other's arm check.
 PRIVATE_SDDL = "D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+OTHERS_READ_SDDL = "(A;OICI;0x1200a9;;;BU)"
 # Read and execute, as FILE_GENERIC_* and as GENERIC_*. Every other right in an entry for a stranger is one too many.
 READ_ONLY = 0x1200A9 | 0x80000000 | 0x20000000
 INHERIT_ONLY = 0x08
 ALLOWED, DENIED = 0, 1                       # ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE
 SPARE_NAMES = range(2, 10)
+# Who may write in a folder and is no stranger: its owner by Windows' name for whoever owns it (OWNER RIGHTS), and the
+# administrators of a PC under other names (TrustedInstaller; the Domain and Enterprise Admins of a school's domain, which
+# joining it makes administrators). No account a PC makes itself has a number below 1000.
+_NO_STRANGER = re.compile(r"S-1-3-4|S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464|S-1-5-21(?:-[0-9]+){3}-51[29]")
 _NAME = re.compile(r"(S-1(?:-[0-9]+){2,}|[0-9]+)(?:\.[2-9])?")      # a SID; on POSIX a user id
 
 
@@ -70,7 +80,7 @@ class Facts(NamedTuple):
 
 
 class Blocked(Exception):
-    """No folder can be this account's: each name is somebody else's, or cannot be made."""
+    """No folder can be this account's: each name is somebody else's, or cannot be made. The text is for the log."""
 
 
 def folder_verdict(path) -> str:
@@ -92,11 +102,24 @@ def folder_verdict(path) -> str:
     return "ok" if _only_the_owner_writes(facts, facts.owner) else "dacl"
 
 
+def described(path) -> str:
+    """Owner and access list of ``path`` in one line, for the log: with it an IT finds the entry that is in the way."""
+    try:
+        facts = SYSTEM.facts(path)
+    except OSError as error:
+        return f"{type(error).__name__} {getattr(error, 'winerror', None) or error.errno}"
+    entries = [f"{ace.sid or 'an entry of kind ' + str(ace.kind)} {'may not' if ace.kind == DENIED else 'may'} {ace.mask:#x}"
+               + (" (inherited by what is in it)" if ace.flags & 0x3 else "") for ace in facts.dacl or []]
+    return (f"owner {facts.owner}{', a link' if facts.reparse else ''}; "
+            + ("; ".join(entries) or ("no access list" if facts.dacl is None else "an empty access list")))
+
+
 def _only_the_owner_writes(facts: Facts, owner: str) -> bool:
     if facts.dacl is None:
         return False
     for ace in facts.dacl:
-        if ace.kind == DENIED or ace.sid in (owner, ADMINISTRATORS, LOCAL_SYSTEM) and ace.kind == ALLOWED:
+        if ace.kind == DENIED or ace.kind == ALLOWED and (
+                ace.sid in (owner, ADMINISTRATORS, LOCAL_SYSTEM) or _NO_STRANGER.fullmatch(ace.sid)):
             continue
         for_the_maker = ace.sid == CREATOR_OWNER and ace.flags & INHERIT_ONLY
         if ace.kind != ALLOWED or (ace.mask & ~READ_ONLY and not for_the_maker):
@@ -104,21 +127,24 @@ def _only_the_owner_writes(facts: Facts, owner: str) -> bool:
     return True
 
 
-def ensure_own_folder(kit_root, sid: str) -> Path:
-    """This account's folder, made at the first call; ``Blocked`` when there can be none."""
+def ensure_own_folder(kit_root, sid: str, shared: bool) -> Path:
+    """This account's folder, made at the first call; ``Blocked`` when there can be none. ``shared``: the other accounts of
+    the PC may read in it."""
+    own, tried = PRIVATE_SDDL.format(sid=sid) + (OTHERS_READ_SDDL if shared else ""), []
     for name in (sid, *(f"{sid}.{number}" for number in SPARE_NAMES)):
         path = Path(kit_root, "calib", name)
         try:
-            SYSTEM.make_folder(path, f"O:{sid}")              # already there: judged like one somebody else made
+            SYSTEM.make_folder(path, f"O:{sid}" + own)        # already there: judged like one somebody else made
             verdict = folder_verdict(path)
             if verdict == "dacl":                             # ours, and loosened
-                SYSTEM.inherit_again(path)
+                SYSTEM.set_security(path, own)
                 verdict = folder_verdict(path)
-        except OSError:
-            continue
+        except OSError as error:
+            verdict = f"{type(error).__name__} {getattr(error, 'winerror', None) or error.errno}"
         if verdict == "ok":
             return path
-    raise Blocked
+        tried.append(f"{name}: {verdict}, {described(path)}")
+    raise Blocked(" | ".join(tried))
 
 
 def untrusted_folders(kit_root) -> list:
@@ -216,9 +242,6 @@ class Posix:
         return True
 
     def set_security(self, path, sddl: str) -> None:
-        os.chmod(path, 0o755)
-
-    def inherit_again(self, path) -> None:
         os.chmod(path, 0o755)
 
 
@@ -329,14 +352,6 @@ class Windows:
             self._code(self._advapi32.SetNamedSecurityInfoW(str(path), 1, what, owner, None, dacl, None))
         finally:
             self._kernel32.LocalFree(descriptor)
-
-    def inherit_again(self, path) -> None:
-        """No entry of its own any more, only what the folder above hands down: an empty list that is not protected."""
-        import ctypes
-
-        empty = ctypes.create_string_buffer(struct.pack("<BBHHH", 2, 0, 8, 0, 0), 8)
-        self._code(self._advapi32.SetNamedSecurityInfoW(str(path), 1, 0x4 | 0x20000000, None, None,
-                                                        ctypes.cast(empty, ctypes.c_void_p), None))
 
 
 def _sid_at(address) -> Optional[str]:

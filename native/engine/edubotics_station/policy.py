@@ -55,7 +55,11 @@ class Policy(NamedTuple):
 
 
 class Refused(Exception):
-    """The app cannot start like this; the text is for the user, who shows it to the IT."""
+    """The app cannot start like this; the text is for the user, who shows it to the IT, ``why`` for the log."""
+
+    def __init__(self, sentence: str, why: str = "") -> None:
+        super().__init__(sentence)
+        self.why = why
 
 
 def read(app, environ, account: Account, *, registry=None, volume=None, paths=None) -> Policy:
@@ -70,7 +74,7 @@ def read(app, environ, account: Account, *, registry=None, volume=None, paths=No
     if keys.get("DataRoot", "") != "":
         root = _data_root(keys["DataRoot"], environ, account, programs, volume or volume_of, paths)
         if not kit_calib.ensure_private_folder(root, account.sid):
-            raise Refused(texts_de.DATA_ROOT_NOT_PRIVATE_DE.format(path=root))
+            raise Refused(texts_de.DATA_ROOT_NOT_PRIVATE_DE.format(path=root), f"{root}: {kit_calib.described(root)}")
     shared = paths(environ["ProgramData"]) if for_machine else local
     return Policy(for_machine, keys.get("LanMode") == 1,
                   "self" if not for_machine and keys.get("UpdateMode", "") in ("", "self") else "managed",

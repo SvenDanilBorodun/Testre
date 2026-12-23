@@ -66,6 +66,8 @@ _log = logging.getLogger('code_runner')
 # a send bound so a peer that does not drain cannot pin a thread.
 RECV_TIMEOUT_S = 0.25
 SEND_TIMEOUT_S = 2.0
+# What a program that was killed ends with: -SIGKILL, a name Windows lacks.
+KILLED_CODE = -9
 # How long ``proc.wait`` may take after SIGKILL before the run is reported
 # anyway (a D-state process cannot be reaped; the sweep already ran).
 _WAIT_AFTER_KILL_S = 5.0
@@ -101,7 +103,8 @@ def parse_javac_output(text: str) -> dict:
     symbol = _JAVAC_SYMBOL_RE.search(text, match.end(), end)
     if symbol:
         reported += ' — symbol: ' + ' '.join(symbol.group('symbol').split())
-    return {'file': match.group('file')[:80], 'line': int(match.group('line')),
+    # javac names a file the platform's way; the project's names have slashes.
+    return {'file': match.group('file').replace('\\', '/')[:80], 'line': int(match.group('line')),
             'text': reported[:L.STDOUT_MAX_LINE_BYTES]}
 
 # Rule §1: the one line a student may see from this file — sent as a stdout
@@ -429,7 +432,11 @@ def _drop_quietly() -> None:
 class Run:
     """The lifetime of one ``start``: stage → (compile) → spawn → pump →
     exited → clean up. Owned by the connection thread that carried ``start``;
-    ``kill`` and ``set_breakpoints`` may be called from any thread."""
+    ``kill`` and ``set_breakpoints`` may be called from any thread.
+
+    What depends on the platform is in the methods below „the platform": the
+    native app's broker on Windows (``native/sandbox/edubotics_sandbox``)
+    replaces them and keeps everything else."""
 
     def __init__(self, conn: socket.socket, envelope: dict, ipc_dir: str) -> None:
         self.conn = conn
@@ -492,7 +499,7 @@ class Run:
             self._killed.set()
             proc = self._proc
         with self._kill_lock:
-            kill_sequence(proc)
+            self._kill(proc)
 
     def set_breakpoints(self, lines) -> bool:
         with self._state_lock:
@@ -504,6 +511,20 @@ class Run:
         except OSError:
             return False
         return True
+
+    # ── the platform ────────────────────────────────────────────────────────
+    def _stage(self) -> tuple[int, str]:
+        return run_helper('stage', self.run_dir,
+                          encode_frame_body({'files': self.files}))
+
+    def _spawn(self, argv: list[str], **options) -> subprocess.Popen:
+        return spawn_as_student(argv, **options)
+
+    def _kill(self, proc: subprocess.Popen | None) -> None:
+        kill_sequence(proc)
+
+    def _remove(self) -> tuple[int, str]:
+        return run_helper('remove', self.run_dir)
 
     # ── the lifetime ────────────────────────────────────────────────────────
     def execute(self) -> None:
@@ -522,15 +543,15 @@ class Run:
                 self.finished.set()
 
     def _execute(self) -> None:
-        rc, err = run_helper('stage', self.run_dir,
-                             encode_frame_body({'files': self.files}))
+        kill_sequence = self._kill    # the platform's; here always all three
+        rc, err = self._stage()
         if rc != 0:
             _log.error('stage failed for %s: rc=%d %s', self.run_id, rc, err.strip())
             self.send({'ev': 'refused', 'reason': 'stage'})
             return
         if self._killed.is_set():
             # The kill landed while staging: nothing was spawned, nothing will be.
-            self.send({'ev': 'exited', 'code': -signal.SIGKILL})
+            self.send({'ev': 'exited', 'code': KILLED_CODE})
             return
         self.send({'ev': 'started'})
         try:
@@ -574,7 +595,7 @@ class Run:
 
     def cleanup(self) -> None:
         self._close_breakpoint_channel()
-        rc, err = run_helper('remove', self.run_dir)
+        rc, err = self._remove()
         if rc != 0:
             _log.warning('remove failed for %s: rc=%d %s', self.run_id, rc, err.strip())
 
@@ -594,7 +615,7 @@ class Run:
         read_fd, write_fd = os.pipe()
         try:
             os.set_blocking(write_fd, False)
-            proc = spawn_as_student(
+            proc = self._spawn(
                 [L.PYTHON_BIN, '-I', '-u', _STUDENT_MAIN, self.run_dir, str(read_fd)],
                 env=self._student_env(), cwd=self.run_dir,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(read_fd,))
@@ -619,14 +640,17 @@ class Run:
                 *(f'-J{flag}' for flag in L.JAVA_FLAGS),
                 '-g', '-encoding', 'UTF-8', '-d', os.path.join(self.run_dir, 'out'),
                 '-cp', L.JAVA_CLASSES_DIR, *self._java_sources()]
-        proc = spawn_as_student(argv, env={}, cwd=self.run_dir,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return self._compile(argv, env={})
+
+    def _compile(self, argv: list[str], env: dict) -> bool:
+        proc = self._spawn(argv, env=env, cwd=self.run_dir,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         with self._state_lock:
             self._proc = proc
         try:
             out, _ = proc.communicate(timeout=L.COMPILE_TIMEOUT_S)
         except subprocess.TimeoutExpired:
-            kill_sequence(proc)
+            self._kill(proc)
             self.send({'ev': 'compile_error', 'file': _ENTRY_FILE['java'], 'line': 0,
                        'text': 'javac timed out'})
             return False
@@ -651,8 +675,8 @@ class Run:
         argv = [L.PYTHON_BIN, '-I', _SANDBOX_EXEC, 'java', L.JAVA_BIN,
                 *L.JAVA_FLAGS, '-cp', classpath, 'edubotics.Launcher', 'Main',
                 *self._java_sources()]
-        return spawn_as_student(argv, env=self._student_env(), cwd=self.run_dir,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return self._spawn(argv, env=self._student_env(), cwd=self.run_dir,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -766,7 +790,9 @@ class Supervisor:
             _log.error('refused start: %s', reason)
             self._reply(conn, {'ev': 'refused', 'reason': reason})
             return
-        run = Run(conn, envelope, self.ipc_dir)
+        self._serve_run(conn, Run(conn, envelope, self.ipc_dir))
+
+    def _serve_run(self, conn: socket.socket, run: Run) -> None:
         if not self._claim_slot(run):
             self._reply(conn, {'ev': 'busy', 'run_id': run.run_id})
             return

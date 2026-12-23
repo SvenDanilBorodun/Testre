@@ -208,3 +208,25 @@ def test_the_two_ways_a_certificate_is_judged_in_a_school_with_a_filter(tmp_path
 def test_the_result_is_json():
     assert json.loads(json.dumps(netcheck._result([("a", "b", True, "")]))) == {
         "ok": True, "checks": [{"key": "a", "label": "b", "ok": True, "hint": ""}]}
+
+
+@pytest.mark.parametrize("silent", ["the Hub", "its storage", "every address"])
+def test_a_name_that_is_looked_up_for_ever_does_not_hold_the_answer(monkeypatch, silent):
+    """No timeout of a socket covers the look-up of its name, and Windows takes its time for one nobody answers."""
+    over, net = threading.Event(), Net(monkeypatch)
+
+    def ask(url, certifi_alone=False):
+        if silent == "every address" or url == (netcheck.SMALL_FILE if silent == "the Hub" else net.location):
+            over.wait(30)
+        return net.ask(url, certifi_alone)
+    monkeypatch.setattr(netcheck, "_ask", ask)
+    monkeypatch.setattr(netcheck, "ALL_ASKED_S", 0.3)
+    started = time.monotonic()
+    try:
+        answer = netcheck.run()
+        assert time.monotonic() - started < 5
+        checks = {check["key"]: check["ok"] for check in answer["checks"]}
+        assert not answer["ok"] and not checks["huggingface"] and checks["cloud"] is (silent != "every address")
+        assert checks["tls"] and checks["clock"], "nothing is known against them"
+    finally:
+        over.set()

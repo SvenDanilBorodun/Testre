@@ -31,7 +31,8 @@ SUPABASE = "fnnbysrjkfugsqzwcksd.supabase.co"           # the page's sign-in and
 # A public file of 540 kB in the Hub's own test account; its first kilobyte goes the way of every dataset.
 SMALL_FILE = f"https://{HUB}/hf-internal-testing/tiny-random-bert/resolve/main/pytorch_model.bin"
 PROXY_S = 20.0           # as for a start of the robot's environment (supervisor.PROXY_S)
-ASK_S = 8.0              # one answer; the Hub's file takes two: with the proxy's own check the whole takes 46 s at most
+ASK_S = 8.0              # one answer; the Hub's file takes two
+ALL_ASKED_S = 20.0       # all of them: a name is looked up beside every timeout. With the proxy's own check 50 s at most
 SKEW_S = 120.0           # past it a sign-in and every certificate fail
 
 
@@ -76,8 +77,8 @@ def run() -> dict:
     def ask_the_hub() -> None:
         ask("huggingface", SMALL_FILE)
         if not isinstance(said["huggingface"], OSError) and (there := said["huggingface"][1].get("Location")):
-            ask("storage", there)
             said["storage host"] = there.partition("://")[2].partition("/")[0]
+            ask("storage", there)
     asking = [threading.Thread(target=ask, args=("cloud", f"https://{API}/version"), daemon=True),
               threading.Thread(target=ask, args=("supabase", f"https://{SUPABASE}/auth/v1/health"), daemon=True),
               threading.Thread(target=ask, args=("inference", f"https://{CLOUD}/"), daemon=True),
@@ -85,17 +86,19 @@ def run() -> dict:
               threading.Thread(target=ask_the_hub, daemon=True)]
     for thread in asking:
         thread.start()
+    end = time.monotonic() + ALL_ASKED_S
     for thread in asking:
-        thread.join()
+        thread.join(max(0.0, end - time.monotonic()))
+    said = {**dict.fromkeys(("cloud", "supabase", "huggingface", "storage", "inference", "certifi"), TimeoutError()), **said}
     SCHOOL_PROXY.checked.wait(CHECK_S)
     proxy_says = " ".join(SCHOOL_PROXY.lines[1:])       # the first line says which one is used
 
     def way(key: str, *names: str) -> tuple:
-        found = said.get(key)
+        found = said[key]
         ok = not isinstance(found, OSError) and found[0] < 500
         return ok, "" if ok else proxy_says or texts_de.NET_BLOCKED_DE.format(hosts=" und ".join(names))
     hub = way("huggingface", *[name for name in ADDRESSES if name in (HUB, "*.hf.co")])
-    if hub[0] and "storage" in said and not (storage := way("storage", HUB, "*.hf.co"))[0]:
+    if hub[0] and "storage host" in said and not (storage := way("storage", HUB, "*.hf.co"))[0]:
         host = said["storage host"]
         hub = storage if fnmatch.fnmatch(host, "*.hf.co") else (False, texts_de.NET_BLOCKED_DE.format(hosts=host))
     return _result([("cloud", texts_de.NET_CLOUD_DE, *way("cloud", API)),

@@ -151,13 +151,17 @@ def order_of(journal: list, *wanted) -> list:
 
 
 STATION = """
-import json, sys
+import json, sys, time
 engine, tools, folder, values = sys.argv[1:5]
 sys.argv[1:] = sys.argv[5:]
 sys.path[:0] = [engine, tools]
 import station_children
-from edubotics_station import __main__ as station, supervisor
-for name, value in json.loads(values).items():
+from edubotics_station import __main__ as station, netcheck, supervisor, system_api
+values = json.loads(values)
+if values.pop("HANGS", False):                       # what reads the network or empties a disk, for a minute
+    netcheck.run = lambda: (print("it checks", file=sys.stderr, flush=True), time.sleep(60))
+    system_api.SystemApi._wipe = lambda self: (print("it wipes", file=sys.stderr, flush=True), time.sleep(60))
+for name, value in values.items():
     setattr(supervisor, name, value)
 supervisor.children = lambda: {"arm_link": station_children.ArmLink(folder), "capture": station_children.Capture(folder),
                                "tier": station_children.tier_argv(folder)}
@@ -167,7 +171,7 @@ sys.exit(station.main(sys.argv[1:]))
 
 class StationProcess:
     """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
-    is stopped, killed or left alone. ``values`` replace constants of ``supervisor``."""
+    is stopped, killed or left alone. ``values`` replace constants of ``supervisor``; ``HANGS`` is ``STATION``'s."""
 
     def __init__(self, folder: Path, values=None, **orders) -> None:
         import json
@@ -189,6 +193,7 @@ class StationProcess:
         self.process = spawn.spawn_child(argv, inherit_handles=[end.number], stdin_lines=(self.key,), kill_on_close=False,
                                          env={**environment, "LOCALAPPDATA": str(folder / "local")})
         end.close()
+        self._cookie = ""
         self.output: list = []
         self._pumps = [threading.Thread(target=self._pump, args=(stream,), daemon=True)
                        for stream in (self.process.stdout, self.process.stderr)]
@@ -231,18 +236,23 @@ class StationProcess:
                 return event
         raise AssertionError(f"no {name}: {self.output}")
 
-    def start_the_environment(self) -> None:
-        """As the window does: a session for its key, then the click."""
+    def click(self, method: str, path: str, body: bytes = b"{}"):
+        """The window's request, sent; its connection, whose answer is not waited for."""
         import http.client
-        import json
 
         page = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
-        page.request("GET", f"/__session?k={self.key}&next=%2F")
-        cookie = page.getresponse().getheader("Set-Cookie").split(";")[0]
-        page.close()
-        page.request("POST", "/api/system/environment/start", b"{}", {"Cookie": cookie, "Origin": f"http://127.0.0.1:{self.port}"})
+        if not self._cookie:
+            page.request("GET", f"/__session?k={self.key}&next=%2F")
+            self._cookie = page.getresponse().getheader("Set-Cookie").split(";")[0]
+            page.close()
+        page.request(method, "/api/system" + path, body,
+                     {"Cookie": self._cookie, "Origin": f"http://127.0.0.1:{self.port}"})
+        return page
+
+    def start_the_environment(self) -> None:
+        page = self.click("POST", "/environment/start")
         answer = page.getresponse()
-        said = json.loads(answer.read())
+        said = answer.read()
         page.close()
         assert answer.status == 200, (said, self.output)
         self.stage.wait_for("capture", "bridge_start")

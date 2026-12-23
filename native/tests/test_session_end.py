@@ -72,6 +72,24 @@ def test_a_logoff_in_the_middle_of_a_stop(tmp_path):
         assert station.ended() == 0 and time.monotonic() - asked < 6.0
 
 
+@pytest.mark.parametrize("reason", ["session_end", "window_closed"])
+def test_no_request_of_the_page_holds_the_end(tmp_path, reason):
+    """A network check that a school's network swallows, a reset that empties a full disk, a stream nobody closes: the
+    process does not wait for them."""
+    with StationProcess(tmp_path, {"HANGS": True}) as station:
+        reset = b'{"confirm": true, "confirm_again": true, "confirm_text": "ZUR\\u00dcCKSETZEN"}'
+        pages = [station.click("GET", "/protokoll"), station.click("GET", "/netzwerk-check"),
+                 station.click("POST", "/factory-reset", reset)]
+        time.sleep(1.0)
+        asked = time.monotonic()
+        station.channel.send("shutdown", reason=reason)
+        assert station.ended() == 0
+        assert time.monotonic() - asked < 6.0
+        assert {"it checks", "it wipes"} <= set(station.output)
+        for page in pages:
+            page.close()
+
+
 def test_a_host_that_is_gone_is_an_orderly_end_in_its_order(tmp_path, record_property):
     """Acceptance 9: a recording is finalized although nobody asked for it; and afterwards nothing is left of the app:
     no process, no port, no lock."""

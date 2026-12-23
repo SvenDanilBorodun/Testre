@@ -18,6 +18,7 @@ beside another operation waits ``BUSY_WAIT_S`` for it, as on the Pi, and is then
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextlib
 import hashlib
 import json
@@ -26,6 +27,7 @@ from pathlib import Path
 import shutil
 import socket
 import sys
+import threading
 import time
 
 from aiohttp import web
@@ -120,7 +122,7 @@ class SystemApi:
         return _json(200, {"ok": True, "agent_ready": True})
 
     async def _status(self, request, zone: str) -> web.Response:
-        kit = await asyncio.to_thread(self._kit.last_read)
+        kit = await _beside(self._kit.last_read)
         verdict, up = self._supervisor.verdict or supervisor.Verdict("not_asked"), self._supervisor.phase == supervisor.UP
         ready, why_not = self._hardware()
 
@@ -132,7 +134,7 @@ class SystemApi:
                           "message": "" if verdict.leader_code == "leader_absent" else verdict.leader_message},
                "torqued": verdict.torqued, "partial_samples": verdict.partial_samples}
         return _json(200, {
-            "lan_ip": await asyncio.to_thread(_lan_ip), "hostname": socket.gethostname(), "agent_ready": True,
+            "lan_ip": await _beside(_lan_ip), "hostname": socket.gethostname(), "agent_ready": True,
             "agent_version": self._version, "system_files_stale": False, "system_files_version": None, "manager_up": True,
             "robot_tier_up": up, "gateway_bound": True,
             "container_status": {"physical_ai_manager": "running", "open_manipulator": state(supervisor.ARM_LINK),
@@ -198,14 +200,14 @@ class SystemApi:
         if self._net is None or (self._net.done() and time.monotonic() - self._net_at > NET_CACHE_S):
             async def check() -> dict:
                 try:
-                    return await asyncio.to_thread(netcheck.run)
+                    return await _beside(netcheck.run)
                 finally:
                     self._net_at = time.monotonic()
             self._net = asyncio.create_task(check())
         return _json(200, await asyncio.shield(self._net))
 
     async def _robot_key(self, request, zone) -> web.Response:
-        return _json(200, {"ok": True, "key": await asyncio.to_thread(self._key_of_the_tier)})
+        return _json(200, {"ok": True, "key": await _beside(self._key_of_the_tier)})
 
     def _key_of_the_tier(self):
         """The public key a page of another device encrypts the student's token with, as the tier wrote it."""
@@ -325,7 +327,7 @@ class SystemApi:
         return _json(200, {"ok": True})
 
     async def _cameras_roles(self, body: dict) -> web.Response:
-        given, kit = body.get("cameras"), await asyncio.to_thread(self._kit.read)
+        given, kit = body.get("cameras"), await _beside(self._kit.read)
         if not isinstance(given, list) or not all(isinstance(entry, dict) for entry in given):
             return _refused(400, texts_de.CAMERA_ROLES_INVALID_DE)
         known = self._cameras | {camera["path"] for camera in kit.camera_roles}
@@ -343,7 +345,7 @@ class SystemApi:
         refusal = await self._judge_the_tower(kit.scene_camera_profile, roles, kit.camera_roles)
         if refusal is not None:
             return refusal
-        await asyncio.to_thread(lambda: self._kit.change(camera_roles=roles))
+        await _beside(lambda: self._kit.change(camera_roles=roles))
         return _json(200, {"ok": True, "cameras": [{"path": camera["path"], "role": camera["role"]} for camera in roles],
                            "message": texts_de.CAMERAS_SET_DE.format(count=len(roles))})
 
@@ -363,21 +365,21 @@ class SystemApi:
             _LOGGER.info(line if line.startswith("[") else f"[INFO] {line}")
         if not answer.get("reason_de"):
             return None
-        await asyncio.to_thread(lambda: self._kit.change(camera_roles=roles, scene_camera_profile=kit_state.LEGACY))
+        await _beside(lambda: self._kit.change(camera_roles=roles, scene_camera_profile=kit_state.LEGACY))
         return _refused(409, answer["reason_de"], scene_camera_profile=kit_state.LEGACY)
 
     async def _scene_camera_profile(self, body: dict) -> web.Response:
         wanted = body.get("profile")
         if wanted not in (kit_state.TOWER, kit_state.LEGACY):
             return _refused(400, texts_de.CAMERA_PROFILE_INVALID_DE)
-        kit = await asyncio.to_thread(self._kit.read)
+        kit = await _beside(self._kit.read)
         if wanted == kit_state.TOWER:
             if not any(camera["role"] == "scene" for camera in kit.camera_roles):
                 return _refused(400, texts_de.SCENE_CAMERA_FIRST_DE)
             refusal = await self._judge_the_tower(wanted, kit.camera_roles, [])
             if refusal is not None:
                 return refusal
-        await asyncio.to_thread(lambda: self._kit.change(scene_camera_profile=wanted))
+        await _beside(lambda: self._kit.change(scene_camera_profile=wanted))
         return _json(200, {"ok": True, "scene_camera_profile": wanted,
                            "message": texts_de.TOWER_ON_DE if wanted == kit_state.TOWER else texts_de.TOWER_OFF_DE})
 
@@ -387,7 +389,7 @@ class SystemApi:
             return _refused(400, texts_de.WRIST_CAMERA_INVALID_DE)
         if self._supervisor.phase not in (supervisor.DOWN, supervisor.LOOKING):
             return _refused(409, texts_de.STOP_FIRST_DE)
-        await asyncio.to_thread(lambda: self._kit.change(wrist_camera=enabled))
+        await _beside(lambda: self._kit.change(wrist_camera=enabled))
         return _json(200, {"ok": True, "wrist_camera": enabled,
                            "message": texts_de.WRIST_CAMERA_ON_DE if enabled else texts_de.WRIST_CAMERA_OFF_DE})
 
@@ -410,14 +412,14 @@ class SystemApi:
         word = body.get("confirm_text")
         if not isinstance(word, str) or word.strip().casefold() != RESET_WORD.casefold():
             return _refused(400, texts_de.RESET_WORD_DE.format(word=RESET_WORD), code="confirm_text")
-        if (held := await asyncio.to_thread(self._kit.take)) is not None:
+        if (held := await _beside(self._kit.take)) is not None:
             return _refused(409, held)
         answer = await self._ask("stop", STOP_ANSWER_S)
         if answer.outcome != supervisor.STOPPED or self._resetting:
             return _refused(503, texts_de.BUSY_DE) if answer.outcome != supervisor.STUCK else _refused(500, texts_de.STUCK_DE)
         self._resetting = True
         try:
-            left, remains = await asyncio.to_thread(self._wipe)
+            left, remains = await _beside(self._wipe)
         finally:
             self._resetting = False
         if left:
@@ -453,6 +455,21 @@ class SystemApi:
             with contextlib.suppress(FileNotFoundError):
                 (root / "settings.json").unlink()
         return left, self._kit.reset()
+
+
+def _beside(function) -> asyncio.Future:
+    """What ``function`` returns, from a daemon thread. Not ``asyncio.to_thread``: a process waits for its threads before it
+    ends, and a network check in a network that swallows everything would hold a logoff."""
+    answer: concurrent.futures.Future = concurrent.futures.Future()
+    answer.set_running_or_notify_cancel()                       # a request that is gone cancels nothing that runs
+
+    def run() -> None:
+        try:
+            answer.set_result(function())
+        except Exception as error:   # noqa: BLE001 - whoever asked is told
+            answer.set_exception(error)
+    threading.Thread(target=run, daemon=True, name="system-api").start()
+    return asyncio.wrap_future(answer)
 
 
 def _is_link(path: Path) -> bool:

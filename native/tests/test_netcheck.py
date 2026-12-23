@@ -11,6 +11,7 @@ The rules on stand-in answers; the two ways a certificate is judged against a re
 from __future__ import annotations
 
 from email.utils import formatdate
+import http.client
 import json
 from pathlib import Path
 import re
@@ -54,6 +55,8 @@ class Net:
         return known
 
     def ask(self, url: str, certifi_alone: bool = False):
+        if not url.startswith(("https://", "http://")):
+            raise ValueError(f"unknown url type: {url!r}")                     # urllib's own
         host = url.split("/")[2]
         self.asked.append(host)
         if certifi_alone and self.inspected:
@@ -126,6 +129,32 @@ def test_an_answer_that_points_elsewhere_is_the_answer(monkeypatch):
         finally:
             hub.shutdown()
     assert (status, headers["Location"]) == (302, "/storage") and seen == [("/file", "bytes=0-1023", None)], "as nobody"
+
+
+@pytest.mark.parametrize("answer, ok", [
+    ("/api/resolve-cache/models/x/y", True), ("//us.aws.cdn.hf.co/x", True), ("http://us.aws.cdn.hf.co/x", False),
+    ("https://[half/x", False), ("", True)])
+def test_a_hub_that_points_somewhere_in_another_way(monkeypatch, answer, ok):
+    """A small file is answered with a path of the Hub's own (seen live); what is no address of the Hub's kind is said with a
+    name an IT can work with, never as an empty one."""
+    net = Net(monkeypatch)
+    net.location = answer
+    checks = by_key(netcheck.run())
+    assert checks["huggingface"]["ok"] is ok and checks["cloud"]["ok"]
+    if not ok:
+        assert re.search(r"443 zu \S+", checks["huggingface"]["hint"]), checks["huggingface"]["hint"]
+
+
+@pytest.mark.parametrize("error", [http.client.BadStatusLine("<html>"), http.client.IncompleteRead(b""), ValueError("x")])
+def test_an_answer_that_is_no_http_is_an_address_that_is_blocked(monkeypatch, error):
+    """A filter that puts a page of its own in the way."""
+    broken: list = []
+    monkeypatch.setattr(threading, "excepthook", broken.append)
+    for host, key in ((school_proxy.HUB, "huggingface"), (school_proxy.API, "cloud")):
+        Net(monkeypatch).answers[host] = error
+        checks = by_key(netcheck.run())
+        assert not checks[key]["ok"] and school_proxy.ADDRESSES and "443" in checks[key]["hint"]
+    assert broken == [], "a thread that dies says nothing to anybody"
 
 
 def test_a_blocked_storage_is_the_hub_s_errand(monkeypatch):

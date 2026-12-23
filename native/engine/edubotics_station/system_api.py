@@ -70,7 +70,7 @@ class SystemApi:
     def __init__(self, supervised: supervisor.Supervisor, kit: kit_state.KitState, policy, protokoll, version: str) -> None:
         self._supervisor, self._kit, self._policy = supervised, kit, policy
         self._protokoll, self._version = protokoll, version
-        self._cameras: set = set()               # the ids of the last scan: the only ones that are ever opened
+        self._cameras: dict = {}                 # id: name, of the last scan: the only ones that are ever opened
         self._resetting = False
         self._reset_running = None               # its task, which nobody else keeps
         self._net = None                         # the check that runs, or the last one's answer
@@ -307,7 +307,7 @@ class SystemApi:
         if answer is None:
             return _refused(503, self._capture()[2] or texts_de.CAPTURE_DOWN_DE)
         cameras = [{"path": camera["path"], "name": camera["name"]} for camera in answer["cameras"]]
-        self._cameras = {camera["path"] for camera in cameras}
+        self._cameras = {camera["path"]: camera["name"] for camera in cameras}
         return _json(200, {"ok": True, "cameras": cameras})
 
     async def _ask_capture(self, event: str, answered_by: str, **fields):
@@ -334,7 +334,7 @@ class SystemApi:
         given, kit = body.get("cameras"), await _beside(self._kit.read)
         if not isinstance(given, list) or not all(isinstance(entry, dict) for entry in given):
             return _refused(400, texts_de.CAMERA_ROLES_INVALID_DE)
-        known = self._cameras | {camera["path"] for camera in kit.camera_roles}
+        known = {camera["path"]: camera["name"] for camera in kit.camera_roles} | self._cameras
         roles = []
         for entry in given:
             path, role = entry.get("path"), entry.get("role")
@@ -343,7 +343,7 @@ class SystemApi:
             if role not in _roles_of(kit):
                 return _refused(400, texts_de.CAMERA_ROLE_REFUSED_DE.format(
                     roles=" oder ".join(f"„{texts_de.CAMERA_ROLES_DE[name]}“" for name in _roles_of(kit))))
-            roles.append({"path": path, "name": str(entry.get("name") or ""), "role": role})
+            roles.append({"path": path, "name": known[path], "role": role})
         if len({camera["path"] for camera in roles}) < len(roles) or len({camera["role"] for camera in roles}) < len(roles):
             return _refused(400, texts_de.CAMERA_ROLES_TWICE_DE)
         refusal = await self._judge_the_tower(kit.scene_camera_profile, roles, kit.camera_roles)

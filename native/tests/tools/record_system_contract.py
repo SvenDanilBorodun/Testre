@@ -30,7 +30,7 @@ import urllib.request
 REPO = Path(__file__).resolve().parents[3]
 FIXTURE = REPO / "native" / "tests" / "fixtures" / "system_api_contract.json"
 LEADER, FOLLOWER = "/dev/serial/by-id/usb-1a86_L-if00", "/dev/serial/by-id/usb-1a86_F-if00"
-CAMERA = "/dev/v4l/by-id/usb-Turm-video-index0"
+CAMERA, OTHER_CAMERA = (f"/dev/v4l/by-id/usb-{name}-video-index0" for name in ("Turm", "Andere"))
 UP = {"physical_ai_manager": "running", "open_manipulator": "running", "physical_ai_server": "running",
       "code_runner": "running"}
 DOWN = {**UP, "open_manipulator": "exited", "physical_ai_server": "exited", "code_runner": "exited"}
@@ -125,7 +125,11 @@ def record(folder: Path) -> list:
         note("no list", "POST", "/cameras/roles", {"cameras": 7})
         note("no such role", "POST", "/cameras/roles", {"cameras": [{"path": CAMERA, "role": "x"}]})
         note("a role this robot has not", "POST", "/cameras/roles", {"cameras": [{"path": CAMERA, "role": "gripper"}]})
+        note("the tower without a camera", "POST", "/scene-camera-profile", {"profile": "tower_v1"})
         note("set", "POST", "/cameras/roles", {"cameras": [{"path": CAMERA, "role": "scene"}]})
+        note("an entry without a path", "POST", "/cameras/roles", {"cameras": [{"role": "scene"}]})
+        note("two for one role", "POST", "/cameras/roles", {"cameras": [{"path": CAMERA, "role": "scene"},
+                                                                        {"path": OTHER_CAMERA, "role": "scene"}]})
         note("no such profile", "POST", "/scene-camera-profile", {"profile": "x"})
         note("set", "POST", "/scene-camera-profile", {"profile": "legacy"})
         note("the robot it is", "POST", "/robot-type", {"robot_type": "v1_studio"})
@@ -149,6 +153,8 @@ def record(folder: Path) -> list:
         note("not confirmed", "POST", "/factory-reset", {})
         note("the word is missing", "POST", "/factory-reset", {"confirm": True, "confirm_again": True})
         whole = {"confirm": True, "confirm_again": True, "confirm_text": "zurücksetzen"}
+        note("confirmed by words", "POST", "/factory-reset", {**whole, "confirm": "true", "confirm_again": "true"},
+             reset=(True, "x"))
         note("failed", "POST", "/factory-reset", whole, reset=(False, "x"))
         note("done", "POST", "/factory-reset", whole, reset=(True, "x"))
         note("started", "POST", "/update", {}, job=None)

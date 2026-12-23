@@ -20,6 +20,11 @@ NOT_HERE = {
     ("POST", "/update", "started"): (409, "the app's own update is C7-02's; until then the page is told so"),
     ("POST", "/scan-arms", "the leader alone"): (
         409, "spec B's verdict names what is wrong with the follower; a leader alone is not told apart"),
+    ("POST", "/cameras/roles", "two for one role"): (400, "a dataset has one „scene“: the Pi took the last one without a word"),
+    ("POST", "/cameras/roles", "an entry without a path"): (400, "an entry that is none is said, not left out"),
+    ("POST", "/scene-camera-profile", "the tower without a camera"): (
+        400, "the profile is the probe's to decide (Appendix 2 T3), and there is no camera to try"),
+    ("POST", "/factory-reset", "confirmed by words"): (400, "what deletes a year of recordings takes the page's own booleans"),
     ("POST", "/environment/start", "an older page server"): (None, _NO_PAGE_SERVER),
     ("POST", "/environment/start", "a page server that does not answer"): (None, _NO_PAGE_SERVER),
     ("POST", "/environment/start", "the arm runs alone"): (

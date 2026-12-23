@@ -174,7 +174,7 @@ def test_status_keys_and_types(tmp_path, monkeypatch):
     """Acceptance 1, for every route and outcome."""
     monkeypatch.setattr(netcheck, "run", lambda: netcheck._result([("cloud", "x", True, "")]))
     whole = {"confirm": True, "confirm_again": True, "confirm_text": " zurücksetzen "}
-    scene = {"cameras": [{"path": "cam-a", "name": "Turm", "role": "scene"}]}
+    scene = {"cameras": [{"path": "cam-a", "role": "scene"}]}                         # the page's own body
     answered: dict = {}
 
     def note(name: str, method: str, path: str, body=None) -> None:
@@ -206,7 +206,11 @@ def test_status_keys_and_types(tmp_path, monkeypatch):
         note("no list", "POST", "/cameras/roles", {"cameras": 7})
         note("no such role", "POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "x"}]})
         note("a role this robot has not", "POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "gripper"}]})
+        note("the tower without a camera", "POST", "/scene-camera-profile", {"profile": "tower_v1"})
         note("set", "POST", "/cameras/roles", scene)
+        note("an entry without a path", "POST", "/cameras/roles", {"cameras": [{"role": "scene"}]})
+        note("two for one role", "POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "scene"},
+                                                                        {"path": "cam-b", "role": "scene"}]})
         note("no such profile", "POST", "/scene-camera-profile", {"profile": "x"})
         note("set", "POST", "/scene-camera-profile", {"profile": "legacy"})
         note("the robot it is", "POST", "/robot-type", {"robot_type": "v1_studio"})
@@ -227,6 +231,7 @@ def test_status_keys_and_types(tmp_path, monkeypatch):
         note("started", "POST", "/update", {})
         note("not confirmed", "POST", "/factory-reset", {})
         note("the word is missing", "POST", "/factory-reset", {"confirm": True, "confirm_again": True})
+        note("confirmed by words", "POST", "/factory-reset", {**whole, "confirm": "true", "confirm_again": "true"})
         note("done", "POST", "/factory-reset", whole)
         note("an unknown path", "GET", "/nothing")
         note("an unknown path", "POST", "/nothing", {})
@@ -301,14 +306,14 @@ def test_a_second_account_sees_the_kit_s_arm_check(tmp_path, disk):
     disk.account = MAX.sid
     with Station(tmp_path / "max", kit_root=root, for_machine=True) as first:
         first.ask("GET", "/cameras/scan")
-        assert first.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "name": "Turm", "role": "scene"}]})[0] == 200
+        assert first.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "scene"}]})[0] == 200
         assert first.ask("POST", "/environment/start", {})[0] == 200
         (started,) = first.stage.journal("robot", "starts")
         assert started["environment"]["EDUBOTICS_CALIB_DIR"] == str(root / "calib" / MAX.sid)
     disk.account = EVA.sid
     with Station(tmp_path / "eva", account=EVA, kit_root=root, for_machine=True) as second:
         _, status = second.ask("GET", "/status")
-        assert status["cameras"] == [{"path": "cam-a", "name": "Turm", "role": "scene"}]
+        assert status["cameras"] == [{"path": "cam-a", "name": "Turm-Kamera (USB 1)", "role": "scene"}]
         assert status["kit"]["scope"] == "machine" and status["update_mode"] == "managed"
         assert second.ask("POST", "/environment/start", {})[0] == 200
         (started,) = second.stage.journal("robot", "starts")
@@ -490,7 +495,8 @@ def test_only_a_camera_of_the_last_scan_is_ever_named_to_the_capture_process(tmp
         assert station.ask("GET", "/cameras/preview?device=cam-a")[0] == 503
         both = [{"path": "cam-a", "role": "scene"}, {"path": "cam-b", "role": "scene"}]
         assert station.ask("POST", "/cameras/roles", {"cameras": both})[1]["message"] == texts_de.CAMERA_ROLES_TWICE_DE
-        assert station.ask("GET", "/status")[1]["cameras"] == [{"path": "cam-a", "name": "", "role": "scene"}]
+        assert station.ask("GET", "/status")[1]["cameras"] == [
+            {"path": "cam-a", "name": "Turm-Kamera (USB 1)", "role": "scene"}]
         assert station.ask("POST", "/cameras/roles", {"cameras": []})[0] == 200
 
 
@@ -503,6 +509,19 @@ def test_no_number_of_clicks_stops_the_supervisor(tmp_path):
         for _ in range(6000):
             assert asyncio.run(click({})).status == 200
         assert station.ask("POST", "/environment/stop", {}, within_s=20)[0] == 200
+
+
+def test_a_camera_keeps_the_name_the_scan_gave_it(tmp_path):
+    """The page sends the path and the role alone (``SystemPage.js::handleSaveRoles``); the name is what finds a camera
+    again that was plugged in elsewhere, and what the page shows."""
+    with Station(tmp_path) as station:
+        station.ask("GET", "/cameras/scan")
+        one = {"cameras": [{"path": "cam-a", "role": "scene"}]}
+        for _ in range(2):
+            assert station.ask("POST", "/cameras/roles", one)[0] == 200
+            assert station.ask("GET", "/status")[1]["cameras"] == [
+                {"path": "cam-a", "name": "Turm-Kamera (USB 1)", "role": "scene"}]
+            station.front.front.system_api._cameras.clear()                    # a new app, before anybody scanned
 
 
 def test_the_wrist_s_camera_is_a_role_once_the_kit_has_one(tmp_path):

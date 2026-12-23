@@ -52,8 +52,8 @@ DATA_ROOT_DISK_DE = (_DATA_ROOT + "liegt nicht auf einer festen Festplatte diese
 DATA_ROOT_SYNCED_DE = (_DATA_ROOT + "liegt in einem Ordner, der mit einer Cloud abgeglichen wird. Aufnahmen gingen dort "
                        "verloren." + _ASK_THE_IT)
 DATA_ROOT_OTHER_PRODUCT_DE = _DATA_ROOT + "liegt im Ordner der früheren EduBotics-Version." + _ASK_THE_IT
-DATA_ROOT_NOT_PRIVATE_DE = ("EduBotics kann nicht starten: Im Ordner {path} dürfen auch andere Konten dieses PCs schreiben, "
-                            "oder er gehört einem anderen Konto." + _ASK_THE_IT)
+DATA_ROOT_NOT_PRIVATE_DE = ("EduBotics kann nicht starten: Den Ordner {path} dürfen auch andere Konten dieses PCs lesen "
+                            "oder ändern, oder er gehört einem anderen Konto." + _ASK_THE_IT)
 
 # The robot of a PC with several accounts.
 UNKNOWN_ACCOUNT_DE = "unbekanntes Konto"

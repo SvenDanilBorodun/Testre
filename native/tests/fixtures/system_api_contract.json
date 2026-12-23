@@ -232,7 +232,45 @@
  },
  {
   "method": "POST",
+  "outcome": "the tower without a camera",
+  "path": "/scene-camera-profile",
+  "shape": {
+   "message": "string",
+   "ok": "boolean",
+   "scene_camera_profile": "string"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
   "outcome": "set",
+  "path": "/cameras/roles",
+  "shape": {
+   "cameras": [
+    {
+     "path": "string",
+     "role": "string"
+    }
+   ],
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "an entry without a path",
+  "path": "/cameras/roles",
+  "shape": {
+   "cameras": [],
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "two for one role",
   "path": "/cameras/roles",
   "shape": {
    "cameras": [
@@ -535,6 +573,17 @@
    "ok": "boolean"
   },
   "status": 400
+ },
+ {
+  "method": "POST",
+  "outcome": "confirmed by words",
+  "path": "/factory-reset",
+  "shape": {
+   "message": "string",
+   "ok": "boolean",
+   "setup_code": "string"
+  },
+  "status": 200
  },
  {
   "method": "POST",

@@ -58,6 +58,7 @@ PRIVATE_SDDL = "D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 OTHERS_READ_SDDL = "(A;OICI;0x1200a9;;;BU)"
 # Read and execute, as FILE_GENERIC_* and as GENERIC_*. Every other right in an entry for a stranger is one too many.
 READ_ONLY = 0x1200A9 | 0x80000000 | 0x20000000
+READS = 0x1 | 0x80000000 | 0x10000000        # FILE_READ_DATA, GENERIC_READ, GENERIC_ALL
 INHERIT_ONLY, INHERITED = 0x08, 0x10
 ALLOWED, DENIED = 0, 1                       # ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE
 SPARE_NAMES = range(2, 10)
@@ -69,6 +70,8 @@ PATIENCE_S, POLL_S = 1.0, 0.05               # a scanner or a backup that has it
 # administrators of a PC under other names (TrustedInstaller; the Domain and Enterprise Admins of a school's domain, which
 # joining it makes administrators). No account a PC makes itself has a number below 1000.
 _NO_STRANGER = re.compile(r"S-1-3-4|S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464|S-1-5-21(?:-[0-9]+){3}-51[29]")
+# Whoever has an account: Everyone, Local, Interactive, Authenticated Users, Users, Guests, a domain's Users and Guests.
+_EVERYBODY = re.compile(r"S-1-1-0|S-1-2-0|S-1-5-4|S-1-5-11|S-1-5-32-54[56]|S-1-5-21(?:-[0-9]+){3}-51[34]")
 _NAME = re.compile(r"(S-1(?:-[0-9]+){2,}|[0-9]+)(?:\.[2-9])?")      # a SID; on POSIX a user id
 
 
@@ -111,7 +114,7 @@ def folder_verdict(path) -> str:
     return "ok" if _only_the_owner_writes(facts, facts.owner) else "dacl"
 
 
-def described(path, sid=None) -> str:
+def described(path, sid=None, private: bool = False) -> str:
     """Owner and access list of ``path`` in one line, for the log, and which entries are in the way of its being the
     account ``sid``'s (its owner's): with it an IT can help."""
     try:
@@ -121,7 +124,7 @@ def described(path, sid=None) -> str:
     if facts.dacl is None:
         return f"owner {facts.owner}, no access list: everybody may do anything"
     entries = [(f"{ace.sid or 'an entry of kind ' + str(ace.kind)} {'may not' if ace.kind == DENIED else 'may'} {ace.mask:#x}"
-                + (" (from above)" if ace.flags & INHERITED else ""), _in_the_way(ace, sid or facts.owner)) for ace in facts.dacl]
+                + (" (from above)" if ace.flags & INHERITED else ""), _in_the_way(ace, sid or facts.owner, private)) for ace in facts.dacl]
     way = "; ".join(text for text, stranger in entries if stranger)
     return (f"owner {facts.owner}{', a link' if facts.reparse else ''}, "
             + "; ".join(text for text, _ in entries) + (f"; in the way: {way}" if way else ""))
@@ -145,16 +148,19 @@ def file_verdict(path, sid: str) -> str:
     return "ok" if _only_the_owner_writes(facts, sid) else "dacl"
 
 
-def _only_the_owner_writes(facts: Facts, owner: str) -> bool:
-    return facts.dacl is not None and not any(_in_the_way(ace, owner) for ace in facts.dacl)
+def _only_the_owner_writes(facts: Facts, owner: str, private: bool = False) -> bool:
+    return facts.dacl is not None and not any(_in_the_way(ace, owner, private) for ace in facts.dacl)
 
 
-def _in_the_way(ace: Ace, owner) -> bool:
-    """Whether this entry lets somebody else change what lies in a folder of ``owner``."""
+def _in_the_way(ace: Ace, owner, private: bool = False) -> bool:
+    """Whether this entry lets somebody else change what lies in a folder of ``owner``, or, in a ``private`` one, lets
+    everybody with an account read it. A group somebody named is that somebody's decision."""
     if ace.kind != ALLOWED:
         return ace.kind != DENIED
     if ace.sid in (owner, ADMINISTRATORS, LOCAL_SYSTEM) or _NO_STRANGER.fullmatch(ace.sid):
         return False
+    if private and ace.mask & READS and _EVERYBODY.fullmatch(ace.sid):
+        return True
     return bool(ace.mask & ~READ_ONLY) and not (ace.sid == CREATOR_OWNER and ace.flags & INHERIT_ONLY)
 
 
@@ -202,19 +208,19 @@ def untrusted_folders(kit_root) -> list:
 
 
 def ensure_private_folder(path, sid: str) -> bool:
-    """Whether ``path`` is, or now became, a folder nobody but the account ``sid`` can write in: made by it, or by the IT for
-    it. An open one of its own is closed."""
+    """Whether ``path`` is, or now became, a folder nobody but the account ``sid`` can write in and not everybody can read:
+    made by it, or by the IT for it. An open one of its own is closed."""
     try:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         SYSTEM.make_folder(path, f"O:{sid}" + PRIVATE_SDDL.format(sid=sid))
         facts = SYSTEM.facts(path)
-        if facts.owner == sid and not facts.reparse and not _only_the_owner_writes(facts, sid):
+        if facts.owner == sid and not facts.reparse and not _only_the_owner_writes(facts, sid, private=True):
             SYSTEM.set_security(path, PRIVATE_SDDL.format(sid=sid))
             facts = SYSTEM.facts(path)
     except OSError:
         return False
     return (facts.folder and not facts.reparse and facts.owner in (sid, ADMINISTRATORS, LOCAL_SYSTEM)
-            and _only_the_owner_writes(facts, sid))
+            and _only_the_owner_writes(facts, sid, private=True))
 
 
 def is_administrators(path) -> bool:

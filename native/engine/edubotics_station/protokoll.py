@@ -90,10 +90,15 @@ class _File:
 
     def __init__(self, path: Path) -> None:
         self._path = path
+        self._lock = threading.Lock()            # a child has two streams
         self._lost = 0
         self._next_rename = 0.0
 
     def write(self, line: str) -> None:
+        with self._lock:
+            self._write(line)
+
+    def _write(self, line: str) -> None:
         stamp = datetime.now().isoformat(" ", "milliseconds")
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -128,7 +133,7 @@ class Protokoll:
 
     def __init__(self, logs: Path) -> None:
         self._logs = logs
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()                         # the ring's, held for a moment: the page's loop takes it too
         self._files: dict = {}
         self._ring: collections.deque = collections.deque(maxlen=RING_LINES)
         self._number = 0
@@ -141,10 +146,11 @@ class Protokoll:
         said = LOGGER_PREFIX.sub("", line, count=1)
         german = said.startswith(MARKERS) or (said != line and said.startswith(OWN_INFO))
         with self._lock:
-            self._files.setdefault(process, _File(self._logs / f"{process}.log")).write(line)
+            file = self._files.setdefault(process, _File(self._logs / f"{process}.log"))
             if german:
                 self._number += 1
                 self._ring.append((self._number, said[:RING_LINE_MAX]))
+        file.write(line)                         # a disk that takes its time holds this child alone
 
     def since(self, number: int) -> list:
         """``[(number, line), …]`` of the ring after ``number``."""

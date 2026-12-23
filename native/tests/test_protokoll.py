@@ -179,9 +179,34 @@ def test_the_stations_own_lines_are_in_both_also_when_nobody_reads_its_stderr(tm
     assert "Traceback (most recent)" in (tmp_path / "logs" / "station.log").read_text("utf-8")
 
 
+def test_a_slow_disk_holds_neither_the_page_nor_another_child(tmp_path, monkeypatch):
+    """``since`` is asked on the station's own loop, which serves the camera pictures and the robot's wire as well."""
+    log, writing, go_on = protokoll.Protokoll(tmp_path / "logs"), threading.Event(), threading.Event()
+    log.add("[FEHLER] vorher", "station")
+    write = protokoll._File.write
+
+    def slowly(self, line):
+        if self._path.name == "capture.log":
+            writing.set()
+            go_on.wait(20)
+        write(self, line)
+    monkeypatch.setattr(protokoll._File, "write", slowly)
+    slow = threading.Thread(target=log.add, args=("[WARNUNG] langsam", "capture"), daemon=True)
+    slow.start()
+    try:
+        assert writing.wait(10)
+        begun = time.monotonic()
+        assert [line for _, line in log.since(0)] == ["[FEHLER] vorher", "[WARNUNG] langsam"], "the page has it first"
+        log.add("[OK] der Roboter", "robot-tier")
+        assert time.monotonic() - begun < 1.0 and "der Roboter" in (tmp_path / "logs" / "robot-tier.log").read_text("utf-8")
+    finally:
+        go_on.set()
+        slow.join(20)
+
+
 def test_many_children_at_once_lose_and_mix_nothing(tmp_path, monkeypatch):
     inside, together = [], []
-    write = protokoll._File.write
+    write = protokoll._File._write
 
     def watched(self, line):
         inside.append(line)
@@ -189,7 +214,7 @@ def test_many_children_at_once_lose_and_mix_nothing(tmp_path, monkeypatch):
         time.sleep(0.0001)
         write(self, line)
         inside.pop()
-    monkeypatch.setattr(protokoll._File, "write", watched)
+    monkeypatch.setattr(protokoll._File, "_write", watched)
     record = protokoll.Protokoll(tmp_path / "logs")
     pumps = [threading.Thread(target=record.pump, args=(Pieces(b"".join(
         b"[STOPP] %d.%d\n" % (child, number) for number in range(100))), "robot")) for child in range(4)]

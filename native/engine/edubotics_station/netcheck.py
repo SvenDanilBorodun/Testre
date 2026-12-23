@@ -17,10 +17,12 @@ from __future__ import annotations
 
 from email.utils import parsedate_to_datetime
 import fnmatch
+import http.client
 import ssl
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from edubotics_proc import net_trust
@@ -73,12 +75,21 @@ def run() -> dict:
             said[key] = _ask(url, **how)
         except OSError as error:
             said[key] = error
+        except (ValueError, http.client.HTTPException) as error:                # no address, or no HTTP: a filter's page
+            said[key] = OSError(f"{type(error).__name__}: {error}")
 
     def ask_the_hub() -> None:
         ask("huggingface", SMALL_FILE)
         if not isinstance(said["huggingface"], OSError) and (there := said["huggingface"][1].get("Location")):
-            said["storage host"] = there.partition("://")[2].partition("/")[0]
-            ask("storage", there)
+            try:
+                address = urllib.parse.urlsplit(urllib.parse.urljoin(SMALL_FILE, there))     # a small file's is a path alone
+            except ValueError:
+                address = None
+            if address is None or address.scheme != "https" or not address.hostname:
+                said["storage host"], said["storage"] = HUB, OSError("the Hub points to no address")
+            else:
+                said["storage host"] = address.hostname
+                ask("storage", address.geturl())
     asking = [threading.Thread(target=ask, args=("cloud", f"https://{API}/version"), daemon=True),
               threading.Thread(target=ask, args=("supabase", f"https://{SUPABASE}/auth/v1/health"), daemon=True),
               threading.Thread(target=ask, args=("inference", f"https://{CLOUD}/"), daemon=True),
@@ -100,7 +111,7 @@ def run() -> dict:
     hub = way("huggingface", *[name for name in ADDRESSES if name in (HUB, "*.hf.co")])
     if hub[0] and "storage host" in said and not (storage := way("storage", HUB, "*.hf.co"))[0]:
         host = said["storage host"]
-        hub = storage if fnmatch.fnmatch(host, "*.hf.co") else (False, texts_de.NET_BLOCKED_DE.format(hosts=host))
+        hub = storage if host == HUB or fnmatch.fnmatch(host, "*.hf.co") else (False, texts_de.NET_BLOCKED_DE.format(hosts=host))
     return _result([("cloud", texts_de.NET_CLOUD_DE, *way("cloud", API)),
                     ("supabase", texts_de.NET_SUPABASE_DE, *way("supabase", SUPABASE)),
                     ("huggingface", texts_de.NET_HUB_DE, *hub),

@@ -985,7 +985,7 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
 - **summary.** Integrate `core/` into `hat_a/`: link task (core 0) decodes/validates and pushes commands into a
   static lock-free SPSC queue; bus task (core 1) runs the cycle and publishes its snapshots through a lock-free ring (as built: a double buffer would tear, `core/xcore.h`); TX "drop,
   never block"; no allocation, logging or flash access in bus-task translation units; flash writes only from the link
-  task in the states appendix protocol §3.6 allows, each bracketed by `flash_epoch`; TWDT 1 s on the bus task plus the
+  task in the states appendix protocol §3.6 allows, each bracketed by `flash_epoch`; TWDT 1 s on the bus task and the link task (the latter: owner 2026-12-23, D-20261223-link-task-watchdog) plus the
   bus-cycle monitor in the link task, deciding with B08's pure `core/monitor.c` (bus progress per transaction, relaxed in
   PASSTHROUGH, UPDATE and across every flash operation; FX-B5) → `esp_restart` → adopt, hold, `RESTART_HOLD`; IO0 read
   in the bus task for the BOOT key (R4); the random `boot_id`; variants `prod`, `bench` and `diag`. HIL scripts

@@ -245,8 +245,8 @@ def test_what_a_child_is_told_arrives_whole_and_in_order(tmp_path):
 def test_what_a_tier_says_of_its_arm_is_added_to_the_last_look(tmp_path):
     """``arm_state`` is C4-09's to send, whole or in part (``Supervisor``'s docstring has the table). Whether the arm is
     under power is known while its tier lives; afterwards „Stoppen“ must not be judged by an old yes."""
-    says = [{"event": "arm_state", "torqued": True, "follower_state": "holding"}, {"event": "arm_state", "a word": "of later"},
-            {"event": "arm_state", "partial_samples": 3}]
+    says = [{"event": "arm_state", "torqued": True, "follower_state": "holding"},
+            {"event": "arm_state", "partial_samples": 3, "a word": "of a later version"}]
     with Rig(tmp_path, robot={"says": says}) as rig:
         rig.stage.wait_for("arm-link", "exits")
         rig.wait_for(supervisor.DOWN)

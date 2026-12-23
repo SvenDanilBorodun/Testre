@@ -228,7 +228,8 @@ def test_a_pc_that_lets_no_container_read_the_app_runs_no_program(station, insta
     broker = station(installed_for_all(granted=False, parts=("python", "runner")))
     event = broker.hears()
     record_property("unavailable", json.dumps(event))
-    assert event["event"] == "unavailable" and event["reason"] == "self_test" and event["detail"].startswith("python: "), event
+    assert event["event"] == "unavailable" and event["reason"] == "broken" and event["detail"].startswith("python: "), event
+    assert event["message"] == texts_de.BROKEN_DE.format(broken="Python- und Java-Programme", works="Blöcke")
     assert broker.end() == edubotics_sandbox.EXIT_UNAVAILABLE
     with pytest.raises(OSError):
         product.code_transport.connect(broker.address, 1.0)

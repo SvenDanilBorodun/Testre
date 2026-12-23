@@ -129,7 +129,6 @@ WORKS = {
     "a pool of processes": "import concurrent.futures\ndef twice(n):\n    return 2 * n\nif __name__ == '__main__':\n"
                            "    with concurrent.futures.ProcessPoolExecutor(2) as pool:\n"
                            "        print('ok' if list(pool.map(twice, [1, 2])) == [2, 4] else 'no')\n",
-    "nothing to read": "import os\nopen(os.devnull).close()\nprint('ok')\n",
 }
 
 
@@ -165,7 +164,7 @@ def test_a_java_program_can(rig, record_property):
         "    }\n"
         "    public static void main(String[] args) {\n"
         "        versuche(\"Datei\", () -> {\n"
-        "            File file = File.createTempFile(\"versuch\", \".txt\");\n"
+        "            File file = java.nio.file.Files.createTempFile(\"versuch\", \".txt\").toFile();\n"
         "            if (!file.getParentFile().getCanonicalPath().equals(new File(\".\").getCanonicalPath())) {\n"
         "                throw new Exception(\"in \" + file);\n"
         "            }\n"
@@ -179,6 +178,27 @@ def test_a_java_program_can(rig, record_property):
         "}\n", "java")
     record_property("java", str(program.said))
     assert program.said == ["Datei ok", "Selektor ok", "Faden ok", "Prozess ok"], program.story()
+
+
+@pytest.mark.depsfree
+def test_a_residual_nul_is_open_to_no_container(rig, record_property):
+    """``subprocess.DEVNULL`` with it. Windows gives the device no entry for containers, and only an administrator could
+    (docs/KNOWN-ISSUES.md). Red here means: this Windows opens it, and the residual is one no more."""
+    program = rig.run("import os\ntry:\n    open(os.devnull).close()\n    print('ok')\n"
+                      "except PermissionError as error:\n    print('verweigert', error.errno)\n")
+    record_property("nul", str(program.said))
+    assert program.said == (["verweigert 13"] if WINDOWS else ["ok"]), program.story()
+
+
+@needs_java
+def test_a_residual_javas_older_temporary_file(rig, record_property):
+    """``File.createTempFile`` asks the drive's root for its longest name (jdk21u ``getNameMax0``), which a container may not;
+    ``Files.createTempFile`` does not (``test_a_java_program_can``)."""
+    program = rig.run("public class Main {\n  public static void main(String[] a) {\n    try {\n"
+                      "      System.out.println(java.io.File.createTempFile(\"abc\", null).exists());\n"
+                      "    } catch (java.io.IOException e) {\n      System.out.println(\"verweigert\");\n    }\n  }\n}\n", "java")
+    record_property("File.createTempFile", str(program.said or program.errors))
+    assert program.said == (["verweigert"] if WINDOWS else ["true"]), program.story()
 
 
 # What a program of today's lessons finds in today's container (asked there, 2026-12-23), line by line.

@@ -206,6 +206,16 @@ def test_the_stage_is_whole(rig):
     assert sandbox_rig.STAGE_SAID == []
 
 
+def test_measure_what_javas_launchers_ask_of_windows_in_utf8(record_property):
+    """Their conversion of the command line (jdk21u ``main.c``) names three flags that Microsoft's page allows for no UTF-8.
+    When the two tests beside this one are red, this says whether that is why."""
+    import ctypes
+    kernel32, flags = ctypes.WinDLL("kernel32", use_last_error=True), 0x400 | 0x200 | 0x40
+    for page in (0, 65001):
+        size = kernel32.WideCharToMultiByte(page, flags, "Ayşe Łukasz", -1, None, 0, None, None)
+        record_property(f"code_page_{page}", f"{size} bytes, error {ctypes.get_last_error() if not size else 0}")
+
+
 def test_a_users_name_outside_the_code_page_runs_both_languages(rig, monkeypatch):
     """„Ayşe", „Łukasz", „Жанна" on a German PC: in the app's folder (a per-user install) and in the run's folder (every
     install), for javac, java and Python, a project with a folder and a compile error at its line."""

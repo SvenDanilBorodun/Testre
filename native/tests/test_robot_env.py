@@ -62,8 +62,8 @@ def test_every_variable_the_capture_process_reads_is_forwarded_or_retired():
         if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) in used:
             read |= set(re.findall(r"EDUBOTICS_[A-Z0-9_]*[A-Z0-9]", ast.unparse(node.value)))
     assert {"EDUBOTICS_CAMERA_BACKEND", "EDUBOTICS_CAMERA_WIDTH"} <= read
-    assert robot_env.CAPTURE <= read, "nobody reads it any more"
-    assert read - robot_env.CAPTURE - robot_env.FORWARDED - robot_env.COMPUTED - set(robot_env.RETIRED) == set()
+    assert robot_env.CAPTURE_VARIABLES <= read, "nobody reads it any more"
+    assert read - robot_env.CAPTURE_VARIABLES - robot_env.FORWARDED - robot_env.COMPUTED - set(robot_env.RETIRED) == set()
 
 
 def test_the_camera_s_way_back_reaches_the_capture_process_alone(place, monkeypatch, lines):

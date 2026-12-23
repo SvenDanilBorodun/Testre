@@ -262,4 +262,5 @@ def test_a_station_never_ends_another_process():
     found = [(path.name, ast.unparse(node)) for path in sorted(package.glob("*.py"))
              for node in ast.walk(ast.parse(path.read_text("utf-8")))
              if isinstance(node, ast.Attribute) and node.attr in killers]
-    assert sorted(set(found)) == [("supervisor.py", "child.kill"), ("supervisor.py", "self.process.kill")]
+    assert sorted(set(found)) == [("supervisor.py", "child.kill"), ("supervisor.py", "self.kill"),
+                                  ("supervisor.py", "self.process.kill")]

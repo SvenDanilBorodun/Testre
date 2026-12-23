@@ -53,7 +53,7 @@ def test_a_start_is_arm_link_tier_bridge_and_a_stop_the_reverse(tmp_path, record
         assert finalized["link_gone"] is False and rig.stage.journal("arm-link", "client gone")[-1]["at"] > finalized["at"]
         assert rig.stage.journal("robot", "told")[-1]["event"] == {"event": "shutdown"}
         rig.wait_for(supervisor.DOWN)
-        assert rig.place.gone == 1 and rig.alive() == 1, "the capture process alone lives on"
+        assert rig.alive() == 1, "the capture process alone lives on"
 
 
 def test_the_arm_link_is_started_before_the_tier(tmp_path, monkeypatch):
@@ -203,6 +203,42 @@ def test_a_question_to_a_capture_process_that_dies_is_answered_at_once(tmp_path)
         assert answer.result(10) is None
 
 
+def test_a_child_that_reads_nothing_holds_nobody(tmp_path):
+    """The one thread that owns every child writes into no pipe itself: a capture process that hangs in a driver and a line
+    longer than what the pipe takes stood between a student and „Stoppen“."""
+    class LongNames(Place):
+        def prepare(self):
+            return super().prepare()._replace(camera_roles=[{"path": "cam-a", "name": "n" * 50_000, "role": "scene"}])
+    with Rig(tmp_path, place=LongNames(), capture={"hangs": True}) as rig:
+        rig.up()
+        asked = time.monotonic()
+        assert rig.ask("stop", 20).outcome == supervisor.STOPPED and time.monotonic() - asked < 5
+        assert [entry["event"]["event"] for entry in rig.stage.journal("robot", "told")] == ["shutdown"]
+
+
+def test_a_child_whose_queue_is_full_is_hung_and_replaced(tmp_path):
+    """No line is dropped for a child that lives on: it would work with half of what it was told."""
+    with Rig(tmp_path, capture={"hangs": True}) as rig:
+        first = rig.stage.wait_for("capture", "starts")[0]["pid"]
+        rig.stage.order(capture={})
+        for _ in range(200):
+            rig.supervisor._events.put(lambda: rig.supervisor._tell_the_capture_process("bridge_stop", padding="x" * 1000))
+        second = rig.stage.wait_for("capture", "starts", 2)[1]["pid"]
+        assert second != first and not station_rig.is_alive(first)
+        assert rig.supervisor.ask_capture("scan", "scan_result").result(10) is not None, "and the new one works"
+
+
+def test_what_a_child_is_told_arrives_whole_and_in_order(tmp_path):
+    with Rig(tmp_path) as rig:
+        rig.stage.wait_for("capture", "starts")
+        for number in range(supervisor.UNTOLD_MAX):
+            rig.supervisor._events.put(
+                lambda number=number: rig.supervisor._tell_the_capture_process("bridge_stop", number=number))
+        entries = rig.stage.wait_for("capture", "bridge_stop", supervisor.UNTOLD_MAX)
+        assert [entry["number"] for entry in entries] == list(range(supervisor.UNTOLD_MAX))
+        assert len(rig.stage.journal("capture", "starts")) == 1
+
+
 def test_the_school_s_proxy_is_asked_before_every_start_of_a_tier_and_not_waited_for_longer_than_agreed(tmp_path,
                                                                                                         monkeypatch):
     """P17: a laptop that went home loses the school's proxy with the next start; and a script that answers after a minute
@@ -328,7 +364,6 @@ def test_the_real_tier_starts_and_stops(tmp_path, product_python, record_propert
         stopping = time.monotonic()
         assert rig.ask("stop").outcome == supervisor.STOPPED
         record_property("stop_s", round(time.monotonic() - stopping, 2))
-        assert not (root / "run" / "robot-key" / robot_env.KEY_FILE).exists()
         log = (tmp_path / "logs" / "robot-tier.log").read_text("utf-8")
         assert "refusing to start" not in log and "Traceback" not in log, log[-3000:]
         assert [line for line in rig.log() if line == texts_de.PHASES_DE["starting", "up"]]

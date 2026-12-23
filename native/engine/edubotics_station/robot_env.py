@@ -109,7 +109,8 @@ class Place:
             raise Refused(str(refusal)) from None
         for name in ("datasets", "hf", "run/robot-key"):
             (self.root / name).mkdir(parents=True, exist_ok=True)
-        self.tier_gone()
+        with contextlib.suppress(OSError):                # the key of the last tier: a page would encrypt for nobody
+            (self.root / "run" / "robot-key" / KEY_FILE).unlink()
         shutil.rmtree(self.root / READ_CACHE, ignore_errors=True)
         try:
             kit, trim = self.kit.read(), settings.read(self.settings_file).get("arm_trim")
@@ -123,11 +124,6 @@ class Place:
             _LOGGER.warning("these variables of the PC reach nobody: " + "; ".join(
                 f"{name} ({RETIRED.get(name, 'nothing reads it')})" for name in ignored))
         return Prepared(environment, kit.camera_roles, kit.scene_camera_profile)
-
-    def tier_gone(self) -> None:
-        """The public key of a tier that is gone: a page would encrypt the student's token for nobody."""
-        with contextlib.suppress(OSError):
-            (self.root / "run" / "robot-key" / KEY_FILE).unlink()
 
     def environment(self) -> dict:
         """A child's whole environment, now. No file is read for it: the supervisor's thread asks, for the capture process."""

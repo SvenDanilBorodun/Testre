@@ -724,10 +724,23 @@ def test_a_kit_file_nobody_can_read_costs_what_needs_it_and_not_the_page(tmp_pat
 @pytest.mark.parametrize("damage", [None, b"{}", b"[]", b"\xff", b'{"enc": 1, "kid": 2, "pub": 3}', "other kid"])
 def test_a_key_file_that_is_none_is_no_key(tmp_path, damage):
     with Station(tmp_path) as station:
+        assert station.ask("POST", "/environment/start", {})[0] == 200
         key = key_file(station.root)
+        assert station.ask("GET", "/robot-key")[1]["key"]["kid"] == key["kid"]
         path = station.root / "run" / "robot-key" / robot_env.KEY_FILE
         if damage is None:
             path.unlink()
         else:
             path.write_bytes(json.dumps({**key, "kid": "0" * 16}).encode() if damage == "other kid" else damage)
+        assert station.ask("GET", "/robot-key") == (200, {"ok": True, "key": None})
+
+
+def test_the_key_of_a_tier_that_is_gone_is_nobody_s(tmp_path):
+    """A page of another device would encrypt the student's token for it."""
+    with Station(tmp_path) as station:
+        station.ask("POST", "/environment/start", {})
+        key_file(station.root)
+        assert station.ask("GET", "/robot-key")[1]["key"] is not None
+        station.ask("POST", "/environment/stop", {})
+        assert (station.root / "run" / "robot-key" / robot_env.KEY_FILE).exists()
         assert station.ask("GET", "/robot-key") == (200, {"ok": True, "key": None})

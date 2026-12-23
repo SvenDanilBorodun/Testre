@@ -9,7 +9,8 @@ library only.
 clock in it: ``test_supervisor.py`` walks through every state it can reach. The supervisor feeds it on ONE thread, so two
 clicks, a crash and the end of the app are always one after the other, and does what it answers: starting, telling,
 killing. Whatever can take long (Windows' proxy, the arms, a file somebody holds) runs in a thread beside it and comes
-back as an event; what does not come back runs into the state's deadline.
+back as an event; what does not come back runs into the state's deadline. No pipe of a child is written on it either
+(``_Child``). What is left on it is Windows' own ``CreateProcess``, for which there is no bound to ask for.
 
     DOWN       nothing runs but the capture process
     LOOKING    a short-lived arm link asks which arms are there; its one client is the station
@@ -76,6 +77,7 @@ STABLE_S = 60.0
 CAPTURE_PAUSE_S = 30.0                   # the capture process is tried for the whole session, then this seldom
 CAPTURE_ANSWER_S = 30.0                  # the tower probe opens a camera three times, seconds each; then it is hung
 FRESH_S = 10.0                           # a look at the arms this young is not repeated by a start
+UNTOLD_MAX = 64                          # orders a child has not taken; a lesson has two
 SLICE_S = 1.0                            # the longest wait of the loop; what a slice takes longer is sleep, not time
 
 ARM_LINK, ROBOT_TIER, CAPTURE = "arm link", "robot tier", "capture process"
@@ -456,15 +458,34 @@ class Answer(NamedTuple):
 
 
 class _Child:
-    """One started process: its number among its kind, and the station's end of its control channel. Nobody closes that
-    end by hand, since two threads use it: it goes with the last of them, once the process is gone."""
+    """One started process: its number among its kind, and the station's end of its control channel. A thread of its own
+    writes into that end, since a full pipe holds whoever writes; ``tell`` never waits. Nobody closes the end by hand: two
+    threads use it, and it goes with the last of them, once the process is gone."""
 
-    def __init__(self, process, number: int, control: Optional[channel.Channel]) -> None:
-        self.process, self.number, self.control = process, number, control
+    def __init__(self, name: str, process, number: int, control: Optional[channel.Channel]) -> None:
+        self.name, self.process, self.number, self.control = name, process, number, control
+        self._untold: queue.Queue = queue.Queue(UNTOLD_MAX)
+        if control is not None:
+            threading.Thread(target=self._write, daemon=True, name=f"{name.replace(' ', '-')}-orders").start()
 
     def tell(self, event: str, **fields) -> None:
+        """In the order of the calls. A child that has not taken the last ``UNTOLD_MAX`` hangs: it is ended, and nothing is
+        ever left out for one that lives on."""
+        try:
+            self._untold.put_nowait((event, fields))
+        except queue.Full:
+            _LOGGER.error(f"the {self.name} (process {self.process.pid}) takes no order any more: it hangs and is ended")
+            self.kill()
+
+    def over(self) -> None:
+        """Its process is gone, and with it whatever it was still to be told."""
+        with contextlib.suppress(queue.Full):    # then its writer stands in a write, which that end ends
+            self._untold.put_nowait(None)
+
+    def _write(self) -> None:
         with contextlib.suppress(OSError):       # it is gone: its exit says so
-            self.control.send(event, **fields)
+            while (order := self._untold.get()) is not None:
+                self.control.send(order[0], **order[1])
 
     def kill(self) -> None:
         with contextlib.suppress(OSError):       # it is gone, or Windows refuses it for one that is ending
@@ -497,7 +518,7 @@ class Supervisor:
       {ingest_port, preamble, roles, profile}``, ``bridge_stop``, ``shutdown`` and the end of the channel, answers
       ``scan`` with ``scan_result`` and ``probe`` with ``probe_result``, and says ``state {ok, code}`` when that changes.
 
-    ``place`` is what a start needs of this PC (``robot_env.Place``): ``take()``, ``prepare()``, ``tier_gone()``."""
+    ``place`` is what a start needs of this PC (``robot_env.Place``): ``take()``, ``prepare()``, ``environment()``."""
 
     def __init__(self, hops, place, protokoll, *, arm_link=None, capture=None, tier=tier_argv) -> None:
         self._hops, self._place, self._protokoll = hops, place, protokoll
@@ -722,7 +743,7 @@ class Supervisor:
                watched: bool = True) -> _Child:
         """The one start of a child: its output into the Protokoll, its control events and its exit to the supervisor."""
         process = spawn.spawn_child(argv, inherit_handles=handles, stdin_lines=lines, env=environment)
-        child = _Child(process, number, control)
+        child = _Child(name, process, number, control)
         log = name.replace(" ", "-")
         for stream in (process.stdout, process.stderr):
             threading.Thread(target=self._protokoll.pump, args=(stream, log), daemon=True, name=f"{log}-output").start()
@@ -736,6 +757,7 @@ class Supervisor:
 
     def _watch(self, name: str, child: _Child) -> None:
         code = child.process.wait()
+        child.over()
 
         def it_ended() -> None:
             _LOGGER.info(f"the {name} (process {child.process.pid}) ended with code {code}")
@@ -793,7 +815,6 @@ class Supervisor:
 
     def _tier_gone(self) -> None:
         self._hops.close()
-        self._place.tier_gone()
 
     def _start_capture(self) -> None:
         number = self._machine.capture_number

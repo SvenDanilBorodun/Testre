@@ -211,7 +211,10 @@ class SystemApi:
         return _json(200, {"ok": True, "key": await _beside(self._key_of_the_tier)})
 
     def _key_of_the_tier(self):
-        """The public key a page of another device encrypts the student's token with, as the tier wrote it."""
+        """The public key a page of another device encrypts the student's token with, as the tier wrote it. The file of one
+        that is gone is nobody's."""
+        if not self._supervisor.runs(supervisor.ROBOT_TIER):
+            return None
         try:
             with open(self._policy.user_root / "run" / "robot-key" / robot_env.KEY_FILE, "rb") as file:
                 key = json.loads(file.read(KEY_BYTES))

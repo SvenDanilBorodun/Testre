@@ -204,12 +204,8 @@ def test_the_robot_s_key_is_there_for_its_tier_and_for_no_other(place, tmp_path)
     place.prepare()
     assert folder.is_dir() and not os.listdir(folder)
     (folder / "hf_token_key.json").write_text("{}")
-    place.tier_gone()
-    assert not os.listdir(folder)
-    (folder / "hf_token_key.json").write_text("{}")
     place.prepare()
-    assert not os.listdir(folder), "a station that was killed left one"
-    place.tier_gone()
+    assert not os.listdir(folder), "the last tier's"
 
 
 def test_the_reader_s_copies_of_a_dataset_go_with_the_tier(place, tmp_path):

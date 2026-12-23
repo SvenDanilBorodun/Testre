@@ -49,7 +49,6 @@ class Place:
         self.refuses = None
         self.takes_s = 0.0
         self.prepared = 0
-        self.gone = 0
 
     def take(self):
         return self.in_use_by
@@ -64,8 +63,6 @@ class Place:
             raise supervisor.Refused(self.refuses)
         return supervisor.Prepared(self.environment(), [{"path": "cam-a", "role": "scene"}], "legacy")
 
-    def tier_gone(self) -> None:
-        self.gone += 1
 
 
 class Rig:

@@ -21,7 +21,7 @@ MEMORY_BYTES = {"python": 512 * MIB, "java": 1024 * MIB}     # runner_limits.RLI
 MAX_PROCESSES = 32                                               # runner_limits.RLIMIT_NPROC
 FOLDER_BYTES = 64 * MIB                                      # the compose file's /work
 CPUS = 1.0                                                   # the compose file's cpus
-JVM_RAM_BYTES = 768 * MIB                                    # the compose file's mem_limit, what a JVM there takes for the PC's
+JVM_RAM_BYTES = 768 * MIB                                    # its mem_limit, what a JVM there takes for the PC's
 
 KILL_ON_JOB_CLOSE = 0x2000
 DIE_ON_UNHANDLED_EXCEPTION = 0x0400                          # no error dialog of Windows on the student's desktop

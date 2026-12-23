@@ -88,6 +88,14 @@ def windows_runtime() -> Path:
 
 
 @functools.cache
+def granted_runtime() -> Path:
+    """The same with the container's entry, written once: it goes to every file of the stage."""
+    runtime = windows_runtime()
+    win_acl.grant_runtime(edubotics_sandbox.package_sid(), runtime)
+    return runtime
+
+
+@functools.cache
 def posix_runtime() -> Path:
     root = Path(tempfile.mkdtemp(prefix="edubotics-sandbox-"))
     atexit.register(shutil.rmtree, root, ignore_errors=True)
@@ -264,8 +272,7 @@ def rig(monkeypatch, folder: Path):
     kernel = None
     if WINDOWS:
         granted_window_station()
-        container, runtime = win_spawn.open_container(), windows_runtime()
-        win_acl.grant_runtime(container.sid, runtime)
+        container, runtime = win_spawn.open_container(), granted_runtime()
     else:
         kernel = fake_sandbox.install(monkeypatch, product)
         container = win_spawn.Container(edubotics_sandbox.package_sid(),

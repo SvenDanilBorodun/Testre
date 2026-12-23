@@ -96,7 +96,7 @@ class Place:
 
     def take(self):
         """Hold the robot of this PC; the German reason why not."""
-        return self.kit.take()
+        return self.kit.take("environment")
 
     def prepare(self) -> Prepared:
         """The folders and the environment of one start. After Windows was asked for the school's proxy, whose answer is
@@ -116,6 +116,8 @@ class Place:
             kit, trim = self.kit.read(), settings.read(self.settings_file).get("arm_trim")
         except settings.Unreadable:
             raise Refused(texts_de.FILE_FAILED_DE) from None
+        except kit_state.Untrusted as refusal:
+            raise Refused(str(refusal)) from None
         environment = self.environment()
         if isinstance(trim, bool):
             environment["EDUBOTICS_ARM_TRIM"] = "1" if trim else "0"

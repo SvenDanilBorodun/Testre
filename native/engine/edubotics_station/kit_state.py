@@ -14,14 +14,19 @@ made here. In an install of one account the station makes it, under that account
 Every account may change ``kit.json``, which is what the page lets each of them do anyway; so it is read as something
 anybody wrote: whatever is no value of its kind is the default.
 
-One station holds the robot at a time: ``owner.lock`` stays open while the app runs, shared for reading only, so a second
+One station holds the robot at a time: ``owner.lock`` is open while it does, shared for reading only, so a second
 account's station cannot open it for itself but can read in it whose robot it is. Windows lets go of it when the process
-ends, however it ends.
+ends, however it ends. That another account HAS the file and that nobody can open it are two different things to say.
+
+In an install for the whole PC both files are the installer's: an account may write in them and can neither delete,
+replace, lock away nor mark them (``kit_calib.KIT_FILE_SDDL``), or one student would take the robot from all others.
 """
 
 from __future__ import annotations
 
 import contextlib
+import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -30,6 +35,7 @@ import secrets
 import shutil
 import string
 import sys
+import threading
 import time
 from typing import NamedTuple, Optional
 
@@ -41,8 +47,13 @@ ROLES = ("scene", "gripper")
 TOWER, LEGACY = "tower_v1", "legacy"
 STATION_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")      # what the cloud takes as a ``pi_id`` (services/pi_tickets.py)
 HELD_PATIENCE_S = 1.0                    # a scanner reading owner.lock has it for a moment; an account has it for a lesson
-POLL_S = 0.05
+ASKED_PATIENCE_S = 0.1                   # two stations that ask at the same moment whose robot it is
+POLL_S = 0.02
 NAME_MAX = 100                           # DOMAIN\account: 15 + 1 + 20 on Windows, 64 more for an Entra name
+CAMERA_PATH_MAX, CAMERA_NAME_MAX = 800, 200                  # Windows' own are 200 and 60 characters long
+SLOT = kit_calib.KIT_FILE_MAX // 2
+READ, WRITE, ALL_OTHERS = 0x1, 0x2, 0x7               # FILE_READ_DATA, FILE_WRITE_DATA; the same as sharing, and deleting
+LOCK_AT = 0x7FFF_FFF0                    # the byte whose lock is the right to write: far behind what the file holds
 _LOGGER = Logger("edubotics_station")
 
 
@@ -54,7 +65,7 @@ class Kit(NamedTuple):
 
 
 class Untrusted(Exception):
-    """The kit root, or this account's folder in it, cannot be used; the text is for the student."""
+    """The kit root, a file of it or this account's folder in it cannot be used; the text is for the student."""
 
 
 def scene_camera_profile_of(value) -> str:
@@ -63,14 +74,16 @@ def scene_camera_profile_of(value) -> str:
 
 
 class KitState:
-    """The kit root as one account's station sees it. ``holder`` and ``untrusted_folders`` are what was seen last."""
+    """The kit root as one account's station sees it. ``untrusted_folders`` is what was seen last."""
 
     def __init__(self, root: Path, for_machine: bool, account) -> None:
         self.root, self.for_machine, self.account = Path(root), for_machine, account
-        self.holder: Optional[str] = None
         self.untrusted_folders = 0
+        self._taking = threading.Lock()                       # a look and a reset ask at the same moment
         self._held = None
+        self._users: set = set()
         self._spare_id = secrets.token_urlsafe(16)            # until one is stored
+        self._said = ""
         self.seen = Kit([], LEGACY, False, self._spare_id)    # what was read last
 
     # ── the robot ──────────────────────────────────────────────────────────
@@ -79,38 +92,74 @@ class KitState:
     def holds(self) -> bool:
         return self._held is not None
 
-    def take(self) -> Optional[str]:
-        """Hold the robot from now on; the German reason why not."""
-        if self.holds:
+    def take(self, user: str) -> Optional[str]:
+        """Hold the robot for ``user``, a part of this station, until it lets go; the German reason why not."""
+        with self._taking:
+            if self._held is None:
+                refusal = self._take()
+                if refusal is not None:
+                    return refusal
+            self._users.add(user)
             return None
+
+    def _take(self) -> Optional[str]:
         if not self._usable(make=True):
-            self.holder = None
             self._say_the_root()
             return texts_de.KIT_ROOT_BLOCKED_DE
         path, end = self.root / "owner.lock", time.monotonic() + HELD_PATIENCE_S
         while True:
             try:
-                self._held = _hold(path)
+                self._held = _hold(path, make=not self.for_machine)
                 break
             except OSError as error:
-                refused = error
+                if not _is_held(error):
+                    self._say_blocked(path, error)
+                    return texts_de.KIT_LOCK_BLOCKED_DE.format(path=path)
             if time.monotonic() >= end:
-                _LOGGER.warning(f"owner.lock could not be taken ({type(refused).__name__}: {refused})")
-                self.holder = _name_in(path)
-                return texts_de.KIT_IN_USE_DE.format(name=self.holder)
+                return texts_de.KIT_IN_USE_DE.format(name=_name_in(path))
             time.sleep(POLL_S)
-        self.holder = self.account.name
         self.untrusted_folders = len(kit_calib.untrusted_folders(self.root))
-        with contextlib.suppress(OSError):                    # a full disk: the lock holds without a name in it
-            os.ftruncate(self._held, 0)
-            os.lseek(self._held, 0, os.SEEK_SET)
-            os.write(self._held, json.dumps({"name": self.account.name, "sid": self.account.sid}).encode("utf-8"))
+        self._name_the_holder({"name": self.account.name, "sid": self.account.sid})
         return None
 
-    def release(self) -> None:
-        if self.holds:
-            os.close(self._held)
-            self._held = None
+    def release(self, user: Optional[str] = None) -> None:
+        """``user`` needs it no more, or nobody does; the others of the PC may have it once the last one let go."""
+        with self._taking:
+            self._users = self._users - {user} if user else set()
+            if self._held is not None and not self._users:
+                self._name_the_holder({})                     # a program that has the file next is nobody's lesson
+                os.close(self._held)
+                self._held = None
+
+    def holder(self) -> Optional[str]:
+        """The account that has the robot at this moment, ``None`` when nobody has."""
+        with self._taking:
+            if self._held is not None:
+                return self.account.name
+            path, end = self.root / "owner.lock", time.monotonic() + ASKED_PATIENCE_S
+            while True:
+                try:
+                    os.close(_hold(path, make=False))
+                    return None
+                except OSError as error:
+                    if not _is_held(error):
+                        return None
+                if time.monotonic() >= end:
+                    return _name_in(path)
+                time.sleep(POLL_S)
+
+    def _name_the_holder(self, who: dict) -> None:
+        with contextlib.suppress(OSError):                    # a full disk: the lock holds without a name in it
+            os.lseek(self._held, 0, os.SEEK_SET)
+            os.write(self._held, json.dumps(who).encode("utf-8").ljust(1024))
+
+    def _say_blocked(self, path: Path, error: OSError) -> None:
+        """A file of the kit that is there and cannot be opened, though nobody uses the robot. Said once in the log, with what
+        an IT needs."""
+        said = f"{path} cannot be opened ({type(error).__name__}: {error}): {kit_calib.described(path)}"
+        if said != self._said:
+            self._said = said
+            _LOGGER.error(said)
 
     def _say_the_root(self) -> None:
         for path in (self.root.parent, self.root, self.root / "calib"):
@@ -128,34 +177,70 @@ class KitState:
             return False
 
     # ── what is set on the page ────────────────────────────────────────────
+    #
+    # ``kit.json`` is written in place, since no account may replace it: two slots, each a line ``<sha256> <number> <JSON>``
+    # filled up with blanks. The one with the higher number counts; a change writes the other one. A write that was cut off
+    # does not match its sum, and what counted before still counts.
 
     def last_read(self) -> Kit:
         """``read``, and what it answered before while the file cannot be read: for the page, which only shows it."""
-        with contextlib.suppress(settings.Unreadable):
+        with contextlib.suppress(settings.Unreadable, Untrusted):
             self.read()
         return self.seen
 
     def read(self) -> Kit:
         if not self._usable():
             return Kit([], LEGACY, False, self._spare_id)
-        content = settings.read(self.root / "kit.json")
+        path = self.root / "kit.json"
+        try:
+            number = _patiently(lambda: _open_as_it_is(path, READ, ALL_OTHERS, make=False))
+            try:
+                content = _newest(os.read(number, 2 * SLOT))[1]
+            finally:
+                os.close(number)
+        except FileNotFoundError:
+            content = {}
+        except OSError as error:
+            raise self._unread(path, error) from error
         if not _is_id(content.get("station_id")):
-            with contextlib.suppress(OSError, settings.Unreadable, Untrusted):
+            with contextlib.suppress(settings.Unreadable, Untrusted):
                 content = self.change()
         self.seen = _kit(content, self._spare_id)
         return self.seen
 
     def change(self, **values) -> dict:
         """Set ``values`` and keep everything else, whoever writes at the same time."""
+        return self._write(lambda content: {**content, **values})
+
+    def _write(self, edit) -> dict:
         if not self._usable(make=True):
+            self._say_the_root()
             raise Untrusted(texts_de.KIT_ROOT_BLOCKED_DE)
         path = self.root / "kit.json"
-        with settings.locked(path):
-            content = {**settings.read(path), **values}
-            if not _is_id(content.get("station_id")):
-                content["station_id"] = self._spare_id
-            settings.store(path, content)
+        try:
+            number = _patiently(lambda: _open(path, ALL_OTHERS, make=not self.for_machine))
+            try:
+                _patiently(lambda: _lock(number, True))
+                at, content, slot = _newest(os.read(number, 2 * SLOT))
+                content = edit(content)
+                content = {**content, **_kit(content, self._spare_id)._asdict()}
+                line = _slot(at + 1, content)
+                os.lseek(number, (1 - slot) * SLOT, os.SEEK_SET)
+                if os.write(number, line) != len(line):
+                    raise OSError(errno.ENOSPC, f"{path} was not written whole")
+                os.fsync(number)
+                _lock(number, False)
+            finally:
+                os.close(number)
+        except OSError as error:
+            raise self._unread(path, error) from error
         return content
+
+    def _unread(self, path: Path, error: OSError) -> Exception:
+        if _is_held(error) or error.errno in (errno.ENOSPC, errno.EDQUOT):
+            return settings.Unreadable(path)                  # „gleich noch einmal versuchen“, „Speicherplatz“
+        self._say_blocked(path, error)
+        return Untrusted(texts_de.KIT_FILE_BLOCKED_DE.format(path=path))
 
     # ── calibration ────────────────────────────────────────────────────────
 
@@ -190,9 +275,7 @@ class KitState:
             if kit_calib.folder_verdict(calib / name) in ("ok", "dacl"):
                 shutil.rmtree(calib / name)
         self._spare_id = secrets.token_urlsafe(16)
-        path = self.root / "kit.json"
-        with settings.locked(path):
-            settings.store(path, {"station_id": self._spare_id})
+        self._write(lambda content: {"station_id": self._spare_id})
         with os.scandir(calib) as entries:
             return any(kit_calib.folder_verdict(entry.path) == "ok" and Path(entry.path, "calibration", "arm_check.json").exists()
                        for entry in entries)
@@ -202,14 +285,48 @@ def _is_id(value) -> bool:
     return isinstance(value, str) and STATION_ID.fullmatch(value) is not None
 
 
+def _roles(given) -> list:
+    """The camera roles that are ones: anybody may have written them, and they travel to the cameras in one line."""
+    roles: dict = {}
+    for entry in given if isinstance(given, list) else []:
+        if (isinstance(entry, dict) and isinstance(entry.get("path"), str) and len(entry["path"]) <= CAMERA_PATH_MAX
+                and entry.get("role") in ROLES):
+            name = entry["name"][:CAMERA_NAME_MAX] if isinstance(entry.get("name"), str) else ""
+            roles.setdefault(entry["role"], {"path": entry["path"], "name": name, "role": entry["role"]})
+    return list(roles.values())
+
+
 def _kit(content: dict, spare_id: str) -> Kit:
-    given = content.get("camera_roles")
-    roles = [{"path": entry["path"], "name": entry["name"] if isinstance(entry.get("name"), str) else "",
-              "role": entry["role"]} for entry in (given if isinstance(given, list) else [])
-             if isinstance(entry, dict) and isinstance(entry.get("path"), str) and entry.get("role") in ROLES]
     station_id = content.get("station_id")
-    return Kit(roles, scene_camera_profile_of(content.get("scene_camera_profile")), content.get("wrist_camera") is True,
-               station_id if _is_id(station_id) else spare_id)
+    return Kit(_roles(content.get("camera_roles")), scene_camera_profile_of(content.get("scene_camera_profile")),
+               content.get("wrist_camera") is True, station_id if _is_id(station_id) else spare_id)
+
+
+def _slot(number: int, content: dict) -> bytes:
+    """One slot; a key a later version added is kept as long as there is room for it."""
+    for kept in (content, {name: content[name] for name in Kit._fields if name in content}):
+        text = f"{number} {json.dumps({'schema': 1, **kept})}".encode("ascii")
+        line = hashlib.sha256(text).hexdigest().encode("ascii") + b" " + text + b"\n"
+        if len(line) <= SLOT:
+            return line.ljust(SLOT)
+    raise ValueError("a kit is larger than its slot")
+
+
+def _newest(raw: bytes) -> tuple:
+    """``(number, content, slot)`` of the slot that counts. A file of plain JSON, as an older version or a hand wrote it, is
+    number 0 of the first one; whatever is neither is nothing."""
+    found = [(0, {}, 1)]
+    for slot in (0, 1):
+        line = raw[slot * SLOT:(slot + 1) * SLOT].strip(b"\0 \n" + chr(13).encode())
+        given, _, text = line.partition(b" ")
+        with contextlib.suppress(ValueError, RecursionError):
+            if given == hashlib.sha256(text).hexdigest().encode("ascii"):
+                number, _, content = text.partition(b" ")
+                if int(number) < 1 << 62:
+                    found.append((int(number), json.loads(content), slot))
+            elif slot == 0:
+                found.append((0, json.loads(line), slot))
+    return max((entry for entry in found if isinstance(entry[1], dict)), key=lambda entry: (entry[0], entry[2] == 0))
 
 
 def _name_in(path: Path) -> str:
@@ -223,18 +340,75 @@ def _name_in(path: Path) -> str:
     return name or texts_de.UNKNOWN_ACCOUNT_DE
 
 
-def _hold(path: Path) -> int:
-    """The descriptor of the lock's file while this process has it for itself; ``OSError`` when another one has."""
+def _patiently(action):
+    """``action()``, tried again for ``settings.PATIENCE_S`` while another program has the file; any other refusal at once."""
+    end = time.monotonic() + settings.PATIENCE_S
+    while True:
+        try:
+            return action()
+        except OSError as error:
+            if not _is_held(error) or time.monotonic() >= end:
+                raise
+        time.sleep(POLL_S)
+
+
+def _is_held(error: OSError) -> bool:
+    """Somebody else has the file or its lock: ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION, and what ``_lock`` says."""
+    return getattr(error, "winerror", None) in (32, 33) or isinstance(error, BlockingIOError)
+
+
+def _hold(path: Path, make: bool) -> int:
+    """The descriptor of the lock's file while this process has it for itself; ``_is_held`` when another one has."""
+    number = _open(path, READ, make=make)
     if sys.platform != "win32":
         import fcntl
 
-        number = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
         try:
             fcntl.flock(number, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             os.close(number)
             raise
-        return number
+    return number
+
+
+def _lock(number: int, take: bool) -> None:
+    """Take the right to write from the other stations, or ``_is_held`` at once; or give it back (Windows names no time for
+    doing that itself at the end of a file)."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        os.lseek(number, LOCK_AT, os.SEEK_SET)
+        try:
+            msvcrt.locking(number, msvcrt.LK_NBLCK if take else msvcrt.LK_UNLCK, 1)
+        except OSError as error:                 # of an open file there is no other reason
+            raise BlockingIOError(errno.EWOULDBLOCK, "another station writes it") from error
+        os.lseek(number, 0, os.SEEK_SET)
+    else:
+        import fcntl
+
+        fcntl.flock(number, fcntl.LOCK_EX | fcntl.LOCK_NB if take else fcntl.LOCK_UN)
+
+
+def _open(path: Path, sharing: int, make: bool) -> int:
+    """A descriptor to read and write IN a file of the kit. One that is marked read-only is unmarked, where that is this
+    account's to do."""
+    try:
+        return _open_as_it_is(path, READ | WRITE, sharing, make)
+    except PermissionError as refused:
+        if _is_held(refused):                    # Python has one class for both
+            raise
+        try:
+            os.chmod(path, 0o666)
+        except OSError:
+            raise refused from None
+        return _open_as_it_is(path, READ | WRITE, sharing, make)
+
+
+def _open_as_it_is(path: Path, access: int, sharing: int, make: bool) -> int:
+    """``access`` and ``sharing``: ``READ``, ``WRITE``. Python's own ``open`` asks for more than an account has on the kit's
+    files, and does not say whether somebody has the file or nobody may open it."""
+    if sys.platform != "win32":
+        return os.open(path, (os.O_RDWR if access & WRITE else os.O_RDONLY) | (os.O_CREAT if make else 0), 0o666)
     import ctypes
     from ctypes import wintypes
     import msvcrt
@@ -243,8 +417,8 @@ def _hold(path: Path) -> int:
     kernel32.CreateFileW.restype = wintypes.HANDLE
     kernel32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
                                      wintypes.DWORD, wintypes.HANDLE)
-    handle = kernel32.CreateFileW(str(path), 0xC0000000, 0x1, None, 4, 0x80, None)
-    # GENERIC_READ | GENERIC_WRITE; FILE_SHARE_READ and no other sharing; OPEN_ALWAYS; FILE_ATTRIBUTE_NORMAL
+    handle = kernel32.CreateFileW(str(path), access, sharing, None, 4 if make else 3, 0x80, None)
+    # OPEN_ALWAYS or OPEN_EXISTING; FILE_ATTRIBUTE_NORMAL
     if handle in (None, ctypes.c_void_p(-1).value):
         raise ctypes.WinError(ctypes.get_last_error())
-    return msvcrt.open_osfhandle(handle, os.O_RDWR | os.O_BINARY)
+    return msvcrt.open_osfhandle(handle, (os.O_RDWR if access & WRITE else os.O_RDONLY) | os.O_BINARY)

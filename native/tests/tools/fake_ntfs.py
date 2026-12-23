@@ -80,7 +80,7 @@ class Security:
         if not os.path.lexists(path):
             raise FileNotFoundError(path)
         known = self.facts_of.get(self._key(path))
-        return known or Facts(True, is_link(path), self.account, self._inherited(path, self.account))
+        return known or Facts(os.path.isdir(path), is_link(path), self.account, self._inherited(path, self.account))
 
     def make_folder(self, path, sddl: str) -> bool:
         try:
@@ -90,6 +90,13 @@ class Security:
         owner, dacl, _ = parse(sddl)
         owner = owner or self.account
         self.facts_of[self._key(path)] = Facts(True, False, owner, self._inherited(path, owner) if dacl is None else dacl)
+        return True
+
+    def make_file(self, path, sddl: str) -> bool:
+        if not kit_calib.Posix().make_file(path, sddl):
+            return False
+        owner, dacl, _ = parse(sddl)
+        self.facts_of[self._key(path)] = Facts(False, False, owner or self.account, dacl)
         return True
 
     def set_security(self, path, sddl: str) -> None:

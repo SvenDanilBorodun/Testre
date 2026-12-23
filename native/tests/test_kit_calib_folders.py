@@ -53,15 +53,15 @@ def kit(tmp_path, disk):
     return root
 
 
-def test_the_two_access_lists_are_the_spec_s():
+def test_the_access_lists_are_the_spec_s():
     text = SPEC.read_text("utf-8")
-    assert f"`{kit_calib.KIT_ROOT_SDDL}`" in text.replace("\n    ", "") or kit_calib.KIT_ROOT_SDDL in text
-    assert kit_calib.KIT_CALIB_SDDL in text
+    for sddl in (kit_calib.KIT_ROOT_SDDL, kit_calib.KIT_CALIB_SDDL, kit_calib.KIT_FILE_SDDL):
+        assert f"`{sddl}`" in text
 
 
-def test_what_the_two_access_lists_grant():
-    """Read out of the constants themselves: a user of the PC may add files to the kit and a folder to ``calib``, and may
-    delete or change nothing that is not theirs."""
+def test_what_the_access_lists_grant():
+    """Read out of the constants themselves: a user of the PC may add a folder to ``calib`` and nothing else anywhere, may
+    write in the kit's two files, and can delete, replace, lock away and mark nothing that is not theirs."""
     root, calib = fake_ntfs.parse(kit_calib.KIT_ROOT_SDDL), fake_ntfs.parse(kit_calib.KIT_CALIB_SDDL)
     assert root[0] == calib[0] == kit_calib.ADMINISTRATORS and root[2] and calib[2], "Administrators', and protected"
     add_file, add_folder, delete, delete_child, write_dac, write_owner = 0x2, 0x4, 0x10000, 0x40, 0x40000, 0x80000
@@ -69,12 +69,15 @@ def test_what_the_two_access_lists_grant():
             for name, (_, entries, _) in (("root", root), ("calib", calib))}
     root_mask, calib_mask = (sum({bit for mask in masks for bit in (1 << n for n in range(32)) if mask & bit})
                              for masks in here.values())
-    assert root_mask & add_file and not root_mask & (add_folder | delete | delete_child | write_dac | write_owner)
+    assert root_mask == READ, "nothing can be made in it, moved into it or taken out of it"
     assert calib_mask & add_folder and not calib_mask & (add_file | delete | delete_child | write_dac | write_owner)
     below = [ace for ace in calib[1] if ace.sid == USERS and ace.flags & 0x02]
     assert [ace.mask for ace in below] == [READ], "in every account's folder the others may read, and only read"
-    own_file = [ace for ace in root[1] if ace.sid == "S-1-3-4"]
-    assert own_file == [Ace(0, 0x09, MODIFY, "S-1-3-4")], "whoever makes a file in the kit cannot lock the others out"
+    owner, entries, protected = fake_ntfs.parse(kit_calib.KIT_FILE_SDDL)
+    (file_mask,) = [ace.mask for ace in entries if ace.sid == USERS]
+    read_data, write_data, append, write_ea, write_attributes, synchronize = 0x1, 0x2, 0x4, 0x10, 0x100, 0x100000
+    assert owner == kit_calib.ADMINISTRATORS and protected and file_mask & (read_data | write_data | synchronize)
+    assert not file_mask & (append | write_ea | write_attributes | delete | write_dac | write_owner)
 
 
 def test_an_account_gets_its_own_folder_and_every_account_a_folder_of_its_own(kit, disk):
@@ -321,9 +324,85 @@ def test_the_installer_makes_the_three_folders_administrators_own(kit, disk):
     assert not [ace for ace in disk.facts(kit.parent).dacl if ace.sid == USERS and ace.mask & ~READ]
 
 
+def test_the_installer_makes_the_kit_s_two_files(kit, disk):
+    """No account may make them: whoever did could give them a list of his own."""
+    for name in ("owner.lock", "kit.json"):
+        facts = disk.facts(kit / name)
+        assert facts == Facts(False, False, kit_calib.ADMINISTRATORS, fake_ntfs.parse(kit_calib.KIT_FILE_SDDL)[1])
+        assert (kit / name).stat().st_size == kit_calib.KIT_FILE_MAX, "a full disk never stops a change"
+    assert sorted(os.listdir(kit)) == ["calib", "kit.json", "owner.lock"]
+
+
+@pytest.mark.parametrize("how", ["an older one", "marked read-only", "a link", "a second name of a file of the PC", "a folder"])
+@pytest.mark.parametrize("name", ["owner.lock", "kit.json"])
+def test_the_installer_takes_over_what_stands_in_a_file_s_place(tmp_path, kit, disk, name, how):
+    """What a user made is moved aside, never repaired: its maker may hold it open. Its cameras go along; what a link or a
+    second name points at gets neither the kit's open list nor a reader."""
+    path, victim = kit / name, tmp_path / "Passwort.txt"
+    victim.write_text("geheim")
+    path.unlink()
+    del disk.facts_of[str(path)]
+    disk.account = B
+    if how == "a link":
+        fake_ntfs.link(path, tmp_path)                       # a junction on Windows
+        disk.facts_of[str(path)] = Facts(False, True, B, [])
+    elif how.startswith("a second name"):
+        os.link(victim, path)
+        disk.facts_of[str(path)] = Facts(False, False, kit_calib.ADMINISTRATORS, [])
+    elif how == "a folder":
+        disk.make_folder(path, "")
+    else:
+        path.write_text('{"wrist_camera": true}')
+        path.chmod(0o444 if how == "marked read-only" else 0o644)
+        disk.facts_of[str(path)] = Facts(False, False, B, [Ace(0, 0, 0x1F01FF, B)])
+    disk.account = kit_calib.ADMINISTRATORS
+    kit_calib.apply_installer_acl(kit)
+    assert disk.facts(path).owner == kit_calib.ADMINISTRATORS and disk.facts(path).dacl == fake_ntfs.parse(
+        kit_calib.KIT_FILE_SDDL)[1] and os.path.lexists(f"{path}.untrusted-1")
+    kept = name == "kit.json" and how in ("an older one", "marked read-only")
+    assert path.read_bytes().strip() == (b'{"wrist_camera": true}' if kept else b"")
+    assert victim.read_text() == "geheim" and str(victim) not in disk.facts_of
+    kit_calib.apply_installer_acl(kit)
+    assert path.read_bytes().strip() == (b'{"wrist_camera": true}' if kept else b""), "an update keeps what it finds"
+
+
+@pytest.mark.parametrize("which", ["kit", "calib", "owner.lock"])
+def test_the_installer_takes_over_what_a_user_shut_to_everybody(tmp_path, kit, disk, monkeypatch, which):
+    """Its owner cannot even be read by an administrator: that is no reason to stop the installation of a school."""
+    path, facts, renamed, rename = kit if which == "kit" else kit / which, disk.facts, [], os.rename
+
+    def shut(asked):
+        if Path(asked) == path and not renamed:
+            raise PermissionError(5, "Zugriff verweigert")
+        return facts(asked)
+
+    def noted(old, new):
+        renamed.append(old)
+        disk.facts_of.pop(str(old))
+        rename(old, new)
+    monkeypatch.setattr(disk, "facts", shut)
+    monkeypatch.setattr(kit_calib.os, "rename", noted)
+    disk.account = kit_calib.ADMINISTRATORS
+    kit_calib.apply_installer_acl(kit)
+    assert renamed == [path] and facts(path).owner == kit_calib.ADMINISTRATORS
+
+
+@pytest.mark.parametrize("facts, verdict", [
+    ({}, "ok"), ({"owner": B}, "owner_mismatch"), ({"owner": kit_calib.ADMINISTRATORS}, "owner_mismatch"),
+    ({"dacl": [Ace(0, 0, MODIFY, USERS)]}, "dacl"), ({"dacl": None}, "dacl"), ({"reparse": True}, "reparse"),
+    ({"folder": True}, "reparse")])
+def test_a_file_in_a_folder_is_judged_by_itself(kit, disk, facts, verdict):
+    """One that is moved in keeps the list it had: the folder's own „ok“ says nothing about it."""
+    own = kit_calib.ensure_own_folder(kit, A, True)
+    check = own / "arm_check.json"
+    check.write_text("{}")
+    disk.facts_of[str(check)] = Facts(False, False, A, [Ace(0, 0x10, 0x1F01FF, A)])._replace(**facts)
+    assert kit_calib.file_verdict(check, A) == verdict and kit_calib.folder_verdict(own) == "ok"
+    assert kit_calib.file_verdict(own / "nowhere", A) == "owner_unreadable"
+
+
 def test_the_installer_keeps_what_is_there_when_it_runs_again(kit, disk):
     own = kit_calib.ensure_own_folder(kit, A, True)
-    (kit / "kit.json").write_text("{}")
     disk.change(kit, dacl=[])
     disk.account = kit_calib.ADMINISTRATORS
     kit_calib.apply_installer_acl(kit)
@@ -430,6 +509,14 @@ class StandInWindows(fake_dll.FakeDll):
     def do_CreateFileW(self, path, access, share, security, creation, flags, template):
         import ctypes
 
+        if creation == 1:                     # CREATE_NEW
+            if path in self.paths:
+                self.last_error = 80
+                return ctypes.c_void_p(-1).value
+            _, _, sid, acl = self._described(struct.unpack("<IxxxxQi", ctypes.string_at(security, 20))[1])
+            self.paths[path] = [0x80, sid, acl]
+            self.open.append(path)
+            return self.HANDLE
         self.calls.append(("CreateFileW", path, access, share, creation, flags))
         if path not in self.paths:
             self.last_error = 2
@@ -533,6 +620,9 @@ def test_the_windows_half_asks_one_handle_and_frees_what_it_was_given(windows):
 
 def test_the_windows_half_makes_repairs_and_describes(windows):
     stand_in, system = windows
+    assert system.make_file("lock", kit_calib.KIT_FILE_SDDL) is True and not system.facts("lock").folder
+    assert system.facts("lock").dacl == fake_ntfs.parse(kit_calib.KIT_FILE_SDDL)[1]
+    assert system.make_file("lock", kit_calib.KIT_FILE_SDDL) is False and not stand_in.open
     assert system.make_folder("new", f"O:{A}") is True and system.facts("new").owner == A
     assert system.make_folder("new", f"O:{B}") is False and system.facts("new").owner == A
     with pytest.raises(OSError):

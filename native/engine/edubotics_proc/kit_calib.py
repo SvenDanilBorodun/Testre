@@ -7,7 +7,7 @@ standard library only.
 
 The arm model and the tower guard act on a stored arm check, and a school PC has many accounts. So each account has its
 own folder ``<kit root>\\calib\\<sid>``, which every account may read and nobody but its owner, Administrators and SYSTEM
-may change. The per-machine installer makes the three folders above it, once, elevated:
+may change. The per-machine installer makes the three folders above it and the kit's two files, once, elevated:
 
     python -X utf8 -I -m edubotics_proc.kit_calib --apply-installer-acl <kit root>
 
@@ -41,13 +41,17 @@ import time
 from typing import NamedTuple, Optional
 
 ADMINISTRATORS, LOCAL_SYSTEM, CREATOR_OWNER = "S-1-5-32-544", "S-1-5-18", "S-1-3-0"
-# Users may read, add files to the kit root and change the files there; whoever made one may not take that away again
-# (OWNER RIGHTS replaces the owner's implicit right to change the access list).
-KIT_ROOT_SDDL = "O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1200ab;;;BU)(A;OIIO;0x1301bf;;;BU)(A;OIIO;0x1301bf;;;OW)"
+# Users may read what lies in the kit root and in the folder above it, and make, rename and delete nothing: any user can
+# make a folder in %ProgramData%, and its owner could rename the kit root away.
+KIT_ROOT_SDDL = PARENT_SDDL = "O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)"
+# The kit's two files, which the installer makes: users may read them and write IN them (FILE_WRITE_DATA), no more. Without
+# the right to delete, to change the access list or the attributes, no account can take them from the others: not by one
+# made elsewhere and moved in, not by „Schreibgeschützt“, not by encrypting it for itself (EncryptFile asks for the
+# attributes). Such a file does not open for GENERIC_WRITE: ``kit_state`` asks for the two rights it needs.
+KIT_FILE_SDDL = "O:BAG:BAD:PAI(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x12008b;;;BU)"
+KIT_FILES = ("owner.lock", "kit.json")
 # Users may read everything and make a folder in ``calib`` itself, nothing else; what somebody made is theirs to change.
 KIT_CALIB_SDDL = "O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)(A;;0x4;;;BU)(A;OICIIO;0x1301bf;;;CO)"
-# The folder above both: any user can make one in %ProgramData%, and its owner could rename the kit root away.
-PARENT_SDDL = "O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)"
 # A folder of one account: a user root outside the profile (policy.DataRoot), a calibration folder. In a kit the accounts
 # of a PC share, all of them read each other's arm check.
 PRIVATE_SDDL = "D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
@@ -57,6 +61,7 @@ READ_ONLY = 0x1200A9 | 0x80000000 | 0x20000000
 INHERIT_ONLY, INHERITED = 0x08, 0x10
 ALLOWED, DENIED = 0, 1                       # ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE
 SPARE_NAMES = range(2, 10)
+KIT_FILE_MAX = 1 << 15                       # kit_state's two slots
 SETTLED = ("ok", "name", "reparse", "owner_mismatch", "dacl")
 NOT_OURS = ("reparse", "owner_mismatch", "owner_unreadable")        # the owner of a folder can always ask for its list
 PATIENCE_S, POLL_S = 1.0, 0.05               # a scanner or a backup that has it for a moment
@@ -124,6 +129,20 @@ def described(path, sid=None) -> str:
 
 def _named(error: OSError) -> str:
     return f"{type(error).__name__} {getattr(error, 'winerror', None) or error.errno}"
+
+
+def file_verdict(path, sid: str) -> str:
+    """``ok``, or why a file in the account ``sid``'s folder is not to be read, in ``folder_verdict``'s words. The folder's own
+    verdict says nothing about it: a file that is MOVED in keeps the list it had."""
+    try:
+        facts = SYSTEM.facts(path)
+    except OSError:
+        return "owner_unreadable"
+    if facts.reparse or facts.folder:
+        return "reparse"
+    if facts.owner != sid:
+        return "owner_mismatch"
+    return "ok" if _only_the_owner_writes(facts, sid) else "dacl"
 
 
 def _only_the_owner_writes(facts: Facts, owner: str) -> bool:
@@ -204,24 +223,61 @@ def is_administrators(path) -> bool:
     return facts.folder and not facts.reparse and facts.owner in (ADMINISTRATORS, LOCAL_SYSTEM)
 
 
+def is_administrators_file(path) -> bool:
+    """A plain file that no standard user can have made. One with a second name is somebody's link to a file of the PC,
+    which would get the kit's open list."""
+    facts = SYSTEM.facts(path)
+    return (not facts.folder and not facts.reparse and facts.owner in (ADMINISTRATORS, LOCAL_SYSTEM)
+            and os.lstat(path).st_nlink == 1)
+
+
 def apply_installer_acl(kit_root) -> None:
-    """The kit root, ``calib`` and the folder above both, as the per-machine installer leaves them; run elevated. A folder
-    that is there and is not Administrators' was made by a user, who may still hold it open with every right a new access
-    list would take away: it is moved aside, and a new one made."""
+    """The kit root, ``calib``, the folder above both and the kit's two files, as the per-machine installer leaves them; run
+    elevated. What is there and is not Administrators' was made by a user, who may still hold it open with every right a
+    new access list would take away: it is moved aside, and a new one made. What a ``kit.json`` says goes along."""
     root = Path(kit_root)
     root.parent.parent.mkdir(parents=True, exist_ok=True)
     for path, sddl in ((root.parent, PARENT_SDDL), (root, KIT_ROOT_SDDL), (root / "calib", KIT_CALIB_SDDL)):
-        for number in range(1, 100):
-            if SYSTEM.make_folder(path, sddl):
-                break
-            if is_administrators(path):
-                SYSTEM.set_security(path, sddl)
-                break
-            aside = path.with_name(f"{path.name}.untrusted-{number}")
-            if not os.path.lexists(aside):
-                os.rename(path, aside)
-        if not is_administrators(path):
-            raise PermissionError(f"{path} is not Administrators': this needs an administrator's rights")
+        _make(path, sddl, SYSTEM.make_folder, is_administrators)
+    for name in KIT_FILES:
+        said = _content_of(root / name) if name == "kit.json" else b""
+        if _make(root / name, KIT_FILE_SDDL, SYSTEM.make_file, is_administrators_file):
+            with open(root / name, "wb") as file:
+                file.write(said.ljust(KIT_FILE_MAX))         # its whole length: a full disk never stops a change
+
+
+def _make(path: Path, sddl: str, make, is_ours) -> bool:
+    """Whether it was made anew; ``PermissionError`` without an administrator's rights."""
+    def ours() -> bool:
+        try:
+            return is_ours(path)
+        except OSError:                          # whoever made it shut the administrators out as well
+            return False
+    new = False
+    for number in range(1, 100):
+        if new := make(path, sddl):
+            break
+        if ours():
+            os.chmod(path, 0o755)                # Windows: not read-only
+            SYSTEM.set_security(path, sddl)
+            break
+        aside = path.with_name(f"{path.name}.untrusted-{number}")
+        if not os.path.lexists(aside):
+            os.rename(path, aside)
+    if not ours():
+        raise PermissionError(f"{path} is not Administrators': this needs an administrator's rights")
+    return new
+
+
+def _content_of(path: Path) -> bytes:
+    """What the file there holds, for the one that takes its place: never through a link, never without end."""
+    try:
+        if SYSTEM.facts(path).reparse or os.lstat(path).st_nlink != 1:
+            return b""
+        with open(path, "rb") as file:
+            return file.read(KIT_FILE_MAX)
+    except OSError:
+        return b""
 
 
 # ── what the file system is asked ────────────────────────────────────────────────────────────────────────────
@@ -266,8 +322,16 @@ class Posix:
         os.chmod(path, 0o755)
         return True
 
+    def make_file(self, path, sddl: str) -> bool:
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666))
+        except FileExistsError:
+            return False
+        os.chmod(path, 0o666)
+        return True
+
     def set_security(self, path, sddl: str) -> None:
-        os.chmod(path, 0o755)
+        os.chmod(path, 0o666 if sddl == KIT_FILE_SDDL else 0o755)
 
 
 class Windows:
@@ -345,6 +409,22 @@ class Windows:
     def make_folder(self, path, sddl: str) -> bool:
         """``False`` when something of that name is there. The owner stands in the descriptor of the CREATION: setting it
         later takes WRITE_OWNER, which nobody has on a folder an elevated process made for them."""
+        return self._made(sddl, lambda attributes: self._kernel32.CreateDirectoryW(str(path), attributes))
+
+    def make_file(self, path, sddl: str) -> bool:
+        """As ``make_folder``, an empty file."""
+        import ctypes
+
+        def create(attributes) -> bool:
+            handle = self._kernel32.CreateFileW(str(path), 0x40000000, 0x7, attributes, 1, 0x80, None)
+            # GENERIC_WRITE, every sharing, CREATE_NEW, FILE_ATTRIBUTE_NORMAL
+            if handle in (None, ctypes.c_void_p(-1).value):
+                return False
+            self._kernel32.CloseHandle(handle)
+            return True
+        return self._made(sddl, create)
+
+    def _made(self, sddl: str, create) -> bool:
         import ctypes
 
         class SecurityAttributes(ctypes.Structure):
@@ -352,10 +432,9 @@ class Windows:
 
         descriptor = self._described(sddl)
         try:
-            attributes = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, 0)
-            if self._kernel32.CreateDirectoryW(str(path), ctypes.byref(attributes)):
+            if create(ctypes.byref(SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, 0))):
                 return True
-            if ctypes.get_last_error() == 183:                                                        # ERROR_ALREADY_EXISTS
+            if ctypes.get_last_error() in (80, 183):                           # ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS
                 return False
             raise ctypes.WinError(ctypes.get_last_error())
         finally:

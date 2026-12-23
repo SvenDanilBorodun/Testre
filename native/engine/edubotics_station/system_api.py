@@ -123,7 +123,7 @@ class SystemApi:
         return _json(200, {"ok": True, "agent_ready": True})
 
     async def _status(self, request, zone: str) -> web.Response:
-        kit = await _beside(self._kit.last_read)
+        kit, holder = await _beside(lambda: (self._kit.last_read(), self._kit.holder()))
         verdict, up = self._supervisor.verdict or supervisor.Verdict("not_asked"), self._supervisor.phase == supervisor.UP
         ready, why_not = self._hardware()
 
@@ -154,7 +154,7 @@ class SystemApi:
             "update_mode": self._policy.update_mode,
             "firmware": {"version": verdict.firmware_version, "protocol": verdict.firmware_protocol,
                          "update_available": False, "embedded": False},
-            "kit": {"scope": "machine" if self._policy.for_machine else "user", "holder": self._kit.holder, "arm_check": None,
+            "kit": {"scope": "machine" if self._policy.for_machine else "user", "holder": holder, "arm_check": None,
                     "untrusted_folders": self._kit.untrusted_folders},
             "capture": {"ok": capture_ok, "code": capture_code, "message": capture_says},
             "sandbox": {"ok": False, "message": texts_de.SANDBOX_MISSING_DE}})
@@ -415,7 +415,7 @@ class SystemApi:
         word = body.get("confirm_text")
         if not isinstance(word, str) or word.strip().casefold() != RESET_WORD.casefold():
             return _refused(400, texts_de.RESET_WORD_DE.format(word=RESET_WORD), code="confirm_text")
-        if (held := await _beside(self._kit.take)) is not None:
+        if (held := await _beside(lambda: self._kit.take("reset"))) is not None:
             return _refused(409, held)
         answer = await self._ask("stop", STOP_ANSWER_S)
         if answer.outcome != supervisor.STOPPED or self._resetting:

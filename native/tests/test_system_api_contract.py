@@ -315,7 +315,7 @@ def test_a_second_account_is_told_who_holds_the_kit(tmp_path, disk):
     disk.account = MAX.sid
     said = texts_de.KIT_IN_USE_DE.format(name="SCHULE\\max")
     holder = kit_state.KitState(root, True, MAX)
-    assert holder.take() is None
+    assert holder.take("environment") is None
     try:
         disk.account = EVA.sid
         with Station(tmp_path / "eva", account=EVA, kit_root=root, for_machine=True) as station:
@@ -706,18 +706,19 @@ def test_a_kit_file_nobody_can_read_costs_what_needs_it_and_not_the_page(tmp_pat
     with Station(tmp_path) as station:
         station.kit.change(wrist_camera=True)
         assert station.ask("GET", "/status")[1]["wrist_camera"] is True
-        read = settings.read
+        opens = kit_state._open_as_it_is
 
-        def held(path):
+        def held(path, *how, **more):
             if path.name == "kit.json":
-                raise settings.Unreadable(path)
-            return read(path)
-        monkeypatch.setattr(settings, "read", held)
+                raise BlockingIOError(11, "in use")
+            return opens(path, *how, **more)
+        monkeypatch.setattr(kit_state, "_open_as_it_is", held)
+        monkeypatch.setattr(settings, "PATIENCE_S", 0.1)
         status, answer = station.ask("GET", "/status")
         assert status == 200 and answer["wrist_camera"] is True and answer["hardware_ready"] is True
         assert station.ask("POST", "/wrist-camera", {"enabled": False}) == (500, {"ok": False, "message": texts_de.FILE_FAILED_DE})
         assert station.ask("POST", "/environment/start", {})[0] == 409 and not station.stage.journal("robot")
-        monkeypatch.setattr(settings, "read", read)
+        monkeypatch.setattr(kit_state, "_open_as_it_is", opens)
         assert station.ask("POST", "/environment/start", {})[0] == 200
 
 

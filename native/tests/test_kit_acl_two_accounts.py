@@ -30,16 +30,20 @@ import fake_dll  # noqa: E402
 import fake_ntfs  # noqa: E402
 import kit_acl_probe  # noqa: E402
 from edubotics_proc import identity, kit_calib  # noqa: E402
+from edubotics_runtime.logger import SINK  # noqa: E402
 from edubotics_station import kit_state, policy, ports, robot_env, texts_de  # noqa: E402
 
-ALLOWED = {"A writes kit.json", "A writes owner.lock", "B reads A's arm check", "B changes kit.json",
-           "B writes in its own folder", "B makes kit.json anew", "A changes what B made anew",
-           "B reads A's arm check after the repair"}
+ALLOWED = {"A sets the wrist camera", "A takes the robot and lets go", "B reads A's arm check", "B sets the tower's profile",
+           "B takes the robot and lets go", "B writes in its own folder", "A changes what was of the first form",
+           "A takes the robot after it", "B reads A's arm check after the repair"}
 DENIED = {"B makes a file in A's folder", "B makes a file beside A's arm check", "B overwrites A's arm check",
           "B renames A's arm check", "B deletes A's arm check", "B renames A's folder", "B deletes A's folder",
           "B opens A's folder to everybody", "B takes A's folder", "B makes a file in calib", "B makes a folder in the kit",
           "B renames calib", "B renames the kit", "B renames the folder above the kit", "B opens the kit to everybody",
-          "B shuts the others out of kit.json", "B overwrites A's arm check after the repair"}
+          "B moves a file into the kit", "B makes a file in the kit", "B overwrites A's arm check after the repair",
+          *(what.format(name) for name in ("owner.lock", "kit.json") for what in (
+              "B deletes {}", "B renames {}", "B replaces {} with one made elsewhere", "B shuts the others out of {}",
+              "B marks {} read-only"))}
 
 
 def wrong_in(said: dict, a: str, b: str) -> list:
@@ -49,6 +53,9 @@ def wrong_in(said: dict, a: str, b: str) -> list:
     wrong += [f"{name}: {results.get(name)}" for name in sorted(DENIED) if results.get(name) != "denied"]
     expected = {
         "squatted owner": b, "owners": [kit_calib.ADMINISTRATORS] * 3, "forged is gone": True, "A judges its folder": "ok",
+        "A judges its arm check": "ok", "what B reads": ["tower_v1", True], "the first form": [True, "0123456789abcdef"],
+        "owners of the files": [kit_calib.ADMINISTRATORS] * 2, "A takes the robot and lets go": True,
+        "B takes the robot and lets go": True, "A takes the robot after it": True,
         "B judges both": ["ok", "ok"], "owners of the two": [a, b], "names of the two": [a, b],
         "the squatted name": "owner_mismatch", "A's arm check": "A's", "A's folder once A opened it": "dacl",
         "repaired": [True, "ok"], "an elevated first start": [True, "ok"]}
@@ -82,14 +89,17 @@ def test_the_probe_runs_to_its_end_and_an_open_kit_is_seen(tmp_path, monkeypatch
         finally:
             disk.account = kit_calib.ADMINISTRATORS
     monkeypatch.setattr(kit_acl_probe, "as_user", as_user)
-    # an action that Windows denies has no effect there; here each is undone, so that the next one finds its file
-    monkeypatch.setattr(kit_acl_probe.os, "rename", lambda old, new: os.stat(old) if "untrusted" not in str(new)
-                        else os.replace(old, new))
-    monkeypatch.setattr(kit_acl_probe.shutil, "rmtree", lambda path, **how: None)
+    # an action that Windows denies has no effect there; here none of a user's has one, so that the next one finds its file
+    for name in ("rename", "replace", "unlink"):
+        real = getattr(os, name)
+        monkeypatch.setattr(kit_acl_probe.os, name, lambda old, *new, real=real: os.stat(old) and None if disk.account
+                            != kit_calib.ADMINISTRATORS else real(old, *new))
+    monkeypatch.setattr(kit_acl_probe.shutil, "rmtree", lambda path, *how, **more: None)
+    monkeypatch.setattr(SINK, "emit", SINK.emit)                                            # put back afterwards
     said = kit_acl_probe.probe(tmp_path / "Probe", ("a", fake_ntfs.A, "password of a"), ("b", fake_ntfs.B, "password of b"))
     assert set(said["results"]) == ALLOWED | DENIED
     seen = {line.split(":")[0] for line in wrong_in(said, fake_ntfs.A, fake_ntfs.B)}
-    assert DENIED - {name for name in DENIED if said["results"][name] != "done"} <= seen and len(seen & DENIED) > 12
+    assert DENIED - {name for name in DENIED if said["results"][name] != "done"} <= seen and len(seen & DENIED) > 20
     json.dumps(said)
 
 
@@ -201,11 +211,12 @@ def test_the_lock_of_the_robot_on_the_real_disk(tmp_path):
     """Shared for reading only: the second one cannot have it and can read whose it is; nobody can delete it meanwhile."""
     first = kit_state.KitState(tmp_path / "kit", False, policy.Account("S-1-5-21-1-2", "max"))
     second = kit_state.KitState(tmp_path / "kit", False, policy.Account("S-1-5-21-3-4", "eva"))
-    assert first.take() is None and second.take() == texts_de.KIT_IN_USE_DE.format(name="max")
+    assert first.take("environment") is None
+    assert second.take("environment") == texts_de.KIT_IN_USE_DE.format(name="max") and second.holder() == "max"
     with pytest.raises(PermissionError):
         os.unlink(tmp_path / "kit" / "owner.lock")
     first.release()
-    assert second.take() is None and second.holder == "eva"
+    assert second.take("environment") is None and second.holder() == "eva"
     second.release()
 
 

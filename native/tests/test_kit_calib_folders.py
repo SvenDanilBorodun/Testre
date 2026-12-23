@@ -1,0 +1,466 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""One calibration folder per Windows account (spec C, C4-08a acceptance 7b; Appendix 4 B6, owner R17).
+
+The tower guard and the arm model read the arm check, so a folder counts only when nobody but its owner can have written
+in it. Everywhere through the seam (``tools/fake_ntfs.py``); the Windows half of ``kit_calib`` through ctypes' real
+marshalling against its functions in Python; and by two real accounts on the Windows leg
+(``test_kit_acl_two_accounts.py``).
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "native" / "engine"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import fake_ntfs  # noqa: E402
+from edubotics_proc import kit_calib  # noqa: E402
+from edubotics_proc.kit_calib import Ace, Facts  # noqa: E402
+from fake_ntfs import A, B  # noqa: E402
+
+pytestmark = pytest.mark.depsfree
+SPEC = REPO / "docs" / "specs" / "2026-11-20-native-app-firmware" / "SPEC-C-appendix-system-api.md"
+USERS, EVERYONE = "S-1-5-32-545", "S-1-1-0"
+MODIFY, READ = 0x1301BF, 0x1200A9
+
+
+@pytest.fixture
+def disk(monkeypatch):
+    security = fake_ntfs.Security(A)
+    monkeypatch.setattr(kit_calib, "SYSTEM", security)
+    return security
+
+
+@pytest.fixture
+def kit(tmp_path, disk):
+    """A kit root as the per-machine installer leaves it."""
+    root = tmp_path / "EduBoticsStation" / "kit"
+    disk.account = kit_calib.ADMINISTRATORS
+    kit_calib.apply_installer_acl(root)
+    disk.account = A
+    return root
+
+
+def test_the_two_access_lists_are_the_spec_s():
+    text = SPEC.read_text("utf-8")
+    assert f"`{kit_calib.KIT_ROOT_SDDL}`" in text.replace("\n    ", "") or kit_calib.KIT_ROOT_SDDL in text
+    assert kit_calib.KIT_CALIB_SDDL in text
+
+
+def test_what_the_two_access_lists_grant():
+    """Read out of the constants themselves: a user of the PC may add files to the kit and a folder to ``calib``, and may
+    delete or change nothing that is not theirs."""
+    root, calib = fake_ntfs.parse(kit_calib.KIT_ROOT_SDDL), fake_ntfs.parse(kit_calib.KIT_CALIB_SDDL)
+    assert root[0] == calib[0] == kit_calib.ADMINISTRATORS and root[2] and calib[2], "Administrators', and protected"
+    add_file, add_folder, delete, delete_child, write_dac, write_owner = 0x2, 0x4, 0x10000, 0x40, 0x40000, 0x80000
+    here = {name: [ace.mask for ace in entries if ace.sid == USERS and not ace.flags & 0x08]
+            for name, (_, entries, _) in (("root", root), ("calib", calib))}
+    root_mask, calib_mask = (sum({bit for mask in masks for bit in (1 << n for n in range(32)) if mask & bit})
+                             for masks in here.values())
+    assert root_mask & add_file and not root_mask & (add_folder | delete | delete_child | write_dac | write_owner)
+    assert calib_mask & add_folder and not calib_mask & (add_file | delete | delete_child | write_dac | write_owner)
+    below = [ace for ace in calib[1] if ace.sid == USERS and ace.flags & 0x02]
+    assert [ace.mask for ace in below] == [READ], "in every account's folder the others may read, and only read"
+    own_file = [ace for ace in root[1] if ace.sid == "S-1-3-4"]
+    assert own_file == [Ace(0, 0x09, MODIFY, "S-1-3-4")], "whoever makes a file in the kit cannot lock the others out"
+
+
+def test_an_account_gets_its_own_folder_and_every_account_a_folder_of_its_own(kit, disk):
+    first = kit_calib.ensure_own_folder(kit, A)
+    assert first == kit / "calib" / A and disk.facts(first).owner == A and kit_calib.folder_verdict(first) == "ok"
+    disk.account = B
+    second = kit_calib.ensure_own_folder(kit, B)
+    assert second == kit / "calib" / B and kit_calib.folder_verdict(first) == kit_calib.folder_verdict(second) == "ok"
+    disk.account = A
+    assert kit_calib.ensure_own_folder(kit, A) == first, "the same one at every start"
+
+
+def test_the_owner_is_the_account_also_when_the_app_was_started_as_administrator(kit, disk):
+    """Windows gives a folder an elevated process makes to Administrators unless the descriptor of the creation says
+    otherwise, and afterwards it takes a right the account does not have."""
+    disk.account = kit_calib.ADMINISTRATORS
+    assert disk.facts(kit_calib.ensure_own_folder(kit, A)).owner == A
+
+
+@pytest.mark.parametrize("squatted", [1, 2, 8])
+def test_a_folder_somebody_else_made_under_our_name_is_left_alone(kit, disk, squatted):
+    names = [A, *(f"{A}.{number}" for number in range(2, 10))][:squatted]
+    disk.account = B
+    for name in names:
+        disk.make_folder(kit / "calib" / name, "")
+        (kit / "calib" / name / "forged").write_text("B's")
+    disk.account = A
+    own = kit_calib.ensure_own_folder(kit, A)
+    assert own.name == f"{A}.{squatted + 1}" and kit_calib.folder_verdict(own) == "ok"
+    for name in names:
+        assert kit_calib.folder_verdict(kit / "calib" / name) == "owner_mismatch"
+        assert os.listdir(kit / "calib" / name) == ["forged"]
+
+
+def test_all_nine_names_taken_is_a_refusal(kit, disk):
+    disk.account = B
+    for name in [A, *(f"{A}.{number}" for number in range(2, 10))]:
+        disk.make_folder(kit / "calib" / name, "")
+    disk.account = A
+    with pytest.raises(kit_calib.Blocked):
+        kit_calib.ensure_own_folder(kit, A)
+    assert len(os.listdir(kit / "calib")) == 9
+
+
+def test_a_kit_whose_own_list_was_loosened_gives_no_folder(kit, disk):
+    """What ``calib`` hands down is wrong itself: a repaired folder would be as open as before."""
+    own = kit_calib.ensure_own_folder(kit, A)
+    disk.grant(kit / "calib", USERS, MODIFY, 3)
+    disk.inherit_again(own)
+    with pytest.raises(kit_calib.Blocked):
+        kit_calib.ensure_own_folder(kit, A)
+
+
+WRITES = {"write data": 0x2, "append or add a folder": 0x4, "write attributes": 0x100, "write extended attributes": 0x10,
+          "delete": 0x10000, "delete a child": 0x40, "change permissions": 0x40000, "take the owner": 0x80000,
+          "generic write": 0x40000000, "generic all": 0x10000000, "a right nobody knows": 0x02000000, "modify": MODIFY}
+
+
+@pytest.mark.parametrize("mask", WRITES.values(), ids=WRITES)
+@pytest.mark.parametrize("sid, flags", [(USERS, 0), (EVERYONE, 0), (B, 0x03), (USERS, 0x09), (USERS, 0x0B)])
+def test_a_folder_others_may_change_is_not_trusted(kit, disk, mask, sid, flags):
+    """Also an entry for what is made in it later (inherit-only): the arm check is made in it later."""
+    own = kit_calib.ensure_own_folder(kit, A)
+    disk.grant(own, sid, mask, flags)
+    assert kit_calib.folder_verdict(own) == "dacl"
+
+
+@pytest.mark.parametrize("facts, verdict", [
+    ({"reparse": True}, "reparse"), ({"folder": False}, "reparse"), ({"owner": None}, "owner_unreadable"),
+    ({"owner": B}, "owner_mismatch"), ({"owner": kit_calib.ADMINISTRATORS}, "owner_mismatch"), ({"dacl": None}, "dacl"),
+    ({"dacl": [Ace(9, 0, READ, USERS)]}, "dacl"), ({"dacl": [Ace(0, 0, MODIFY, kit_calib.CREATOR_OWNER)]}, "dacl"),
+    ({"dacl": [Ace(0, 0x09, MODIFY, "S-1-3-4")]}, "dacl"),
+    ({"dacl": []}, "ok"), ({"dacl": [Ace(1, 0, 0x1F01FF, USERS)]}, "ok"),
+    ({"dacl": [Ace(0, 0x0B, MODIFY, kit_calib.CREATOR_OWNER)]}, "ok"),
+    ({"dacl": [Ace(0, 3, 0x1F01FF, sid) for sid in (A, kit_calib.ADMINISTRATORS, kit_calib.LOCAL_SYSTEM)]}, "ok"),
+    ({"dacl": [Ace(0, 3, READ, USERS), Ace(0, 0x0B, 0xA0000000, USERS)]}, "ok")])
+def test_each_verdict(kit, disk, facts, verdict):
+    own = kit_calib.ensure_own_folder(kit, A)
+    disk.change(own, **facts)
+    assert kit_calib.folder_verdict(own) == verdict
+
+
+@pytest.mark.parametrize("name", ["calibration", "S-1", "S-1-5-21-1.1", "S-1-5-21-1.10", "S-1-5-21-1.2.2", " " + A, A + " ",
+                                  "s-1-5-21-1", f"{A}.bak", "S-1-5-21-１"])
+def test_a_name_that_is_no_account_s_is_not_even_looked_at(kit, disk, monkeypatch, name):
+    monkeypatch.setattr(disk, "facts", lambda path: pytest.fail("it was opened"))
+    assert kit_calib.folder_verdict(kit / "calib" / name) == "name"
+
+
+def test_a_folder_that_cannot_be_asked_is_not_trusted(kit, disk, monkeypatch):
+    own = kit_calib.ensure_own_folder(kit, A)
+
+    def refused(path):
+        raise PermissionError(5, "Zugriff verweigert")
+    monkeypatch.setattr(disk, "facts", refused)
+    assert kit_calib.folder_verdict(own) == "owner_unreadable"
+
+
+def test_an_own_folder_with_a_loosened_access_list_is_repaired(kit, disk):
+    own = kit_calib.ensure_own_folder(kit, A)
+    (own / "arm_check.json").write_text("A's")
+    disk.grant(own, USERS, MODIFY, 3)
+    assert kit_calib.ensure_own_folder(kit, A) == own
+    assert kit_calib.folder_verdict(own) == "ok" and (own / "arm_check.json").read_text() == "A's"
+
+
+def test_a_folder_that_cannot_be_repaired_is_left_for_the_next_name(kit, disk, monkeypatch):
+    own = kit_calib.ensure_own_folder(kit, A)
+    disk.grant(own, USERS, MODIFY)
+
+    def refused(path):
+        raise PermissionError(5, "Zugriff verweigert")
+    monkeypatch.setattr(disk, "inherit_again", refused)
+    assert kit_calib.ensure_own_folder(kit, A).name == f"{A}.2"
+
+
+def test_an_account_nobody_can_name_any_more_is_still_the_owner(kit, disk):
+    """A deleted account, a domain out of reach: the SID is compared, never a name."""
+    gone = "S-1-12-1-111111111-2222222222-3333333333-444444444"          # an Entra account's
+    disk.account = gone
+    assert kit_calib.folder_verdict(kit_calib.ensure_own_folder(kit, gone)) == "ok"
+
+
+def test_the_untrusted_folders_are_counted_with_their_reasons(kit, disk):
+    kit_calib.ensure_own_folder(kit, A)
+    (kit / "calib" / "alt").mkdir()
+    disk.account = B
+    disk.make_folder(kit / "calib" / f"{A}.2", "")
+    assert kit_calib.untrusted_folders(kit) == [(f"{A}.2", "owner_mismatch"), ("alt", "name")]
+    assert kit_calib.untrusted_folders(kit / "nowhere") == []
+
+
+# ── the installer ────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_the_installer_makes_the_three_folders_administrators_own(kit, disk):
+    for path in (kit.parent, kit, kit / "calib"):
+        facts = disk.facts(path)
+        assert facts.owner == kit_calib.ADMINISTRATORS and facts.folder and not facts.reparse
+    assert not [ace for ace in disk.facts(kit.parent).dacl if ace.sid == USERS and ace.mask & ~READ]
+
+
+def test_the_installer_keeps_what_is_there_when_it_runs_again(kit, disk):
+    own = kit_calib.ensure_own_folder(kit, A)
+    (kit / "kit.json").write_text("{}")
+    disk.change(kit, dacl=[])
+    disk.account = kit_calib.ADMINISTRATORS
+    kit_calib.apply_installer_acl(kit)
+    assert own.is_dir() and (kit / "kit.json").exists() and len(os.listdir(kit.parent.parent)) == 1
+    assert disk.facts(kit).dacl == fake_ntfs.parse(kit_calib.KIT_ROOT_SDDL)[1]
+
+
+@pytest.mark.parametrize("which", ["parent", "kit", "calib", "a link", "a file"])
+def test_the_installer_never_repairs_a_folder_a_user_made_first(tmp_path, disk, which):
+    """Its maker may hold it open with every right, and such a handle keeps them whatever the access list says later. So
+    it is moved out of the way and a new one is made."""
+    root = tmp_path / "EduBoticsStation" / "kit"
+    disk.account = kit_calib.ADMINISTRATORS
+    if which in ("kit", "calib"):
+        disk.make_folder(root.parent, kit_calib.PARENT_SDDL)
+    if which == "calib":
+        disk.make_folder(root, kit_calib.KIT_ROOT_SDDL)
+    disk.account = B
+    squatted = {"kit": root, "calib": root / "calib"}.get(which, root.parent)
+    if which == "a link":
+        (tmp_path / "elsewhere").mkdir()
+        squatted.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    elif which == "a file":
+        squatted.write_text("B's")
+        disk.facts_of[str(squatted)] = Facts(False, False, B, [])
+    else:
+        disk.make_folder(squatted, "")
+        (squatted / "forged").write_text("B's")
+    disk.account = kit_calib.ADMINISTRATORS
+    kit_calib.apply_installer_acl(root)
+    assert disk.facts(squatted).owner == kit_calib.ADMINISTRATORS and not squatted.is_symlink()
+    assert not (squatted / "forged").exists() and not (tmp_path / "elsewhere" / "kit").exists()
+    aside = [name for name in os.listdir(squatted.parent) if name.startswith(squatted.name + ".untrusted-")]
+    assert len(aside) == 1
+
+
+@pytest.mark.skipif(os.name == "posix" and os.getuid() == 0, reason="root is an administrator")
+def test_the_installer_s_command_without_an_administrator_s_rights(tmp_path):
+    """The per-machine installer runs it elevated (C7-01), as the Windows leg's administrator does; anybody else gets one
+    line and exit 1."""
+    file = Path(kit_calib.__file__)
+    module = (f"import runpy, sys; sys.path.insert(0, {str(file.parents[1])!r}); sys.argv[1:] = sys.argv[1:]; "
+              "runpy.run_module('edubotics_proc.kit_calib', run_name='__main__', alter_sys=True)")
+    root = tmp_path / "EduBoticsStation" / "kit"
+    for command in (["-c", module], [str(file)]):
+        run = subprocess.run([sys.executable, "-X", "utf8", "-I", *command, "--apply-installer-acl", str(root)],
+                             capture_output=True, text=True, timeout=60)
+        assert run.returncode == 1 and len(run.stderr.splitlines()) == 1 and "could not be prepared" in run.stderr, run
+    assert not (root / "calib").exists()
+
+
+# ── Windows' own bytes ───────────────────────────────────────────────────────────────────────────────────────
+
+def sid_bytes(sid: str) -> bytes:
+    _, revision, authority, *rest = sid.split("-")
+    return (struct.pack("<BB", int(revision), len(rest)) + int(authority).to_bytes(6, "big")
+            + b"".join(struct.pack("<I", int(part)) for part in rest))
+
+
+def acl_bytes(entries) -> bytes:
+    body = b""
+    for kind, flags, mask, sid in entries:
+        ace = struct.pack("<I", mask) + sid_bytes(sid)
+        body += struct.pack("<BBH", kind, flags, 4 + len(ace)) + ace
+    return struct.pack("<BBHHH", 2, 0, 8 + len(body), len(entries), 0) + body
+
+
+@pytest.mark.parametrize("sid", [A, B, USERS, EVERYONE, kit_calib.CREATOR_OWNER, kit_calib.LOCAL_SYSTEM,
+                                 "S-1-12-1-4294967295-0-1-2"])
+def test_a_sid_is_read_from_its_bytes(sid):
+    assert kit_calib.sid_text(sid_bytes(sid) + b"what follows it") == sid
+
+
+def test_an_access_list_is_read_from_its_bytes():
+    entries = [Ace(0, 3, 0x1F01FF, A), Ace(1, 0x10, 2, USERS)]
+    assert kit_calib.aces(acl_bytes(entries)) == entries
+    assert kit_calib.aces(acl_bytes([])) == []
+
+
+def test_an_entry_of_another_kind_is_kept_by_its_kind_alone():
+    """An object or callback entry has other fields in front of its SID: nobody guesses what it grants."""
+    other = struct.pack("<BBH", 9, 0, 12) + b"\xff" * 8
+    data = acl_bytes([Ace(0, 0, READ, USERS)])
+    data = struct.pack("<BBHHH", 2, 0, len(data) + 12, 2, 0) + data[8:] + other
+    assert [ace.kind for ace in kit_calib.aces(data)] == [0, 9]
+
+
+class StandInWindows:
+    """``kernel32.dll`` and ``advapi32.dll`` in Python, called through ctypes with the prototypes the code declares: a
+    structure of the wrong shape, a pointer cut to 32 bits or memory freed twice shows here as on Windows."""
+
+    HANDLE = 0x7FFB_0000_1234
+
+    def __init__(self) -> None:
+        self.paths = {}                       # path -> [attributes, owner bytes, acl bytes or None]
+        self.calls, self.open, self.memory = [], [], {}
+        self.last_error = 0
+
+    def __getattr__(self, name):
+        import ctypes
+        import types
+
+        implementation = getattr(type(self), "do_" + name)
+        prototype = types.SimpleNamespace(argtypes=None, restype=None)
+
+        class Function:
+            def __setattr__(self, key, value) -> None:
+                setattr(prototype, key, value)
+
+            def __call__(self, *args):
+                return ctypes.CFUNCTYPE(prototype.restype, *prototype.argtypes)(
+                    lambda *given: implementation(stand_in, *given))(*args)
+        stand_in = self
+        self.__dict__[name] = Function()
+        return self.__dict__[name]
+
+    def _held(self, data: bytes) -> int:
+        import ctypes
+
+        buffer = ctypes.create_string_buffer(data, len(data))
+        self.memory[ctypes.addressof(buffer)] = buffer
+        return ctypes.addressof(buffer)
+
+    def do_CreateFileW(self, path, access, share, security, creation, flags, template):
+        import ctypes
+
+        self.calls.append(("CreateFileW", path, access, share, creation, flags))
+        if path not in self.paths:
+            self.last_error = 2
+            return ctypes.c_void_p(-1).value
+        self.open.append(path)
+        return self.HANDLE
+
+    def do_GetFileInformationByHandleEx(self, handle, kind, buffer, size):
+        import ctypes
+
+        assert (handle, kind, size) == (self.HANDLE, 9, 8)
+        ctypes.memmove(buffer, struct.pack("<II", self.paths[self.open[-1]][0], 0xA0000003), 8)
+        return 1
+
+    def do_GetSecurityInfo(self, handle, kind, wanted, owner, group, dacl, sacl, descriptor):
+        assert (handle, kind, wanted) == (self.HANDLE, 1, 0x5) and not group and not sacl
+        _, sid, acl = self.paths[self.open[-1]]
+        whole = self._held(sid + (acl or b""))
+        descriptor[0] = whole
+        owner[0] = whole
+        dacl[0] = whole + len(sid) if acl is not None else None
+        return 0
+
+    def do_CloseHandle(self, handle):
+        assert handle == self.HANDLE
+        self.open.pop()
+        return 1
+
+    def do_LocalFree(self, address):
+        if address:
+            del self.memory[address]                       # KeyError: freed twice, or never handed out
+        return None
+
+    def do_ConvertStringSecurityDescriptorToSecurityDescriptorW(self, sddl, revision, descriptor, size):
+        assert revision == 1
+        owner, dacl, _ = fake_ntfs.parse(sddl)
+        sid = sid_bytes(owner)
+        descriptor[0] = self._held(struct.pack("<I", len(sid)) + sid + (acl_bytes(dacl) if dacl is not None else b""))
+        return 1
+
+    def _described(self, descriptor) -> tuple:
+        data = self.memory[descriptor].raw
+        (length,) = struct.unpack_from("<I", data)
+        return descriptor + 4, descriptor + 4 + length if len(data) > 4 + length else None, data[4:4 + length], data[4 + length:]
+
+    def do_GetSecurityDescriptorOwner(self, descriptor, owner, given):
+        owner[0] = self._described(descriptor)[0]
+        return 1
+
+    def do_GetSecurityDescriptorDacl(self, descriptor, there, dacl, given):
+        dacl[0], there[0] = self._described(descriptor)[1], 1
+        return 1
+
+    def do_CreateDirectoryW(self, path, attributes):
+        import ctypes
+
+        length, descriptor, inherit = struct.unpack("<IxxxxQi", ctypes.string_at(attributes, 20))
+        assert (length, inherit) == (24, 0)
+        if path in self.paths:
+            self.last_error = 183
+            return 0
+        if path.endswith("full"):
+            self.last_error = 112
+            return 0
+        _, _, sid, acl = self._described(descriptor)
+        self.paths[path] = [0x10, sid, acl or acl_bytes([])]
+        return 1
+
+    def do_SetNamedSecurityInfoW(self, path, kind, what, owner, group, dacl, sacl):
+        import ctypes
+
+        assert kind == 1 and not group and not sacl
+        entry = self.paths[path]
+        if what & 1:
+            entry[1] = ctypes.string_at(owner, 8 + 4 * ctypes.string_at(owner, 2)[1])
+        entry[2] = ctypes.string_at(dacl, struct.unpack("<H", ctypes.string_at(dacl, 4)[2:])[0])
+        self.calls.append(("SetNamedSecurityInfoW", path, what))
+        return 0 if path != "refused" else 5
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    import ctypes
+
+    stand_in = StandInWindows()
+    monkeypatch.setattr(ctypes, "WinDLL", lambda name, **kw: stand_in, raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: stand_in.last_error, raising=False)
+    monkeypatch.setattr(ctypes, "WinError", lambda code=0, *text: OSError(code, "Windows"), raising=False)
+    return stand_in, kit_calib.Windows()
+
+
+def test_the_windows_half_asks_one_handle_and_frees_what_it_was_given(windows):
+    stand_in, system = windows
+    entries = [Ace(0, 3, 0x1F01FF, A), Ace(0, 0x0B, MODIFY, kit_calib.CREATOR_OWNER)]
+    stand_in.paths = {"folder": [0x10, sid_bytes(A), acl_bytes(entries)], "junction": [0x410, sid_bytes(B), None],
+                      "file": [0x80, sid_bytes(USERS), acl_bytes([])]}
+    assert system.facts("folder") == Facts(True, False, A, entries)
+    assert system.facts("junction") == Facts(True, True, B, None)
+    assert system.facts("file") == Facts(False, False, USERS, [])
+    assert {call[2:] for call in stand_in.calls} == {(0x20080, 7, 3, 0x02200000)}, "the junction itself, never its target"
+    with pytest.raises(OSError):
+        system.facts("nowhere")
+    assert not stand_in.memory and not stand_in.open
+
+
+def test_the_windows_half_makes_repairs_and_describes(windows):
+    stand_in, system = windows
+    assert system.make_folder("new", f"O:{A}") is True and system.facts("new").owner == A
+    assert system.make_folder("new", f"O:{B}") is False and system.facts("new").owner == A
+    with pytest.raises(OSError):
+        system.make_folder("full", f"O:{A}")
+    system.set_security("new", kit_calib.KIT_CALIB_SDDL)
+    assert system.facts("new") == Facts(True, False, kit_calib.ADMINISTRATORS, fake_ntfs.parse(kit_calib.KIT_CALIB_SDDL)[1])
+    system.inherit_again("new")
+    assert system.facts("new").dacl == []
+    assert [call[2] for call in stand_in.calls if call[0] == "SetNamedSecurityInfoW"] == [0x80000005, 0x20000004], (
+        "the installer's list is protected, a repaired one inherits")
+    stand_in.paths["refused"] = [0x10, sid_bytes(A), acl_bytes([])]
+    with pytest.raises(OSError):
+        system.inherit_again("refused")
+    assert not stand_in.memory and not stand_in.open

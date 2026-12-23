@@ -1,0 +1,94 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""Folders with owners and access lists on a disk that has none (spec C, C4-08a, owner R17).
+
+``Security`` is the seam of ``edubotics_proc.kit_calib`` (``Windows`` is the other side) over real folders: who made one
+and what its access list grants is kept beside them, by Windows' rules as far as the kit uses them: a new folder belongs
+to the account the descriptor names, takes the inheritable entries of the one above it, and CREATOR OWNER becomes its
+owner. ``account`` is whoever acts now, so one test is two accounts. What real Windows does is the two-account probe's
+(``test_kit_acl_two_accounts.py``).
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+
+from edubotics_proc import kit_calib
+from edubotics_proc.kit_calib import Ace, Facts
+
+ALIASES = {"BA": kit_calib.ADMINISTRATORS, "SY": kit_calib.LOCAL_SYSTEM, "BU": "S-1-5-32-545", "CO": kit_calib.CREATOR_OWNER,
+           "OW": "S-1-3-4", "WD": "S-1-1-0"}
+FLAGS = {"OI": 0x01, "CI": 0x02, "NP": 0x04, "IO": 0x08, "ID": 0x10}
+A = "S-1-5-21-1111111111-222222222-333333333-1001"
+B = "S-1-5-21-1111111111-222222222-333333333-1002"
+
+
+def parse(sddl: str) -> tuple:
+    """``(owner, [Ace] or None, protected)`` of an SDDL text."""
+    owner = re.match(r"O:(S-[0-9-]+|[A-Z]{2})", sddl)
+    owner = owner and ALIASES.get(owner.group(1), owner.group(1))
+    dacl = re.search(r"D:([A-Z]*)((?:\([^)]*\))*)", sddl)
+    if dacl is None:
+        return owner, None, False
+    entries = []
+    for text in re.findall(r"\(([^)]*)\)", dacl.group(2)):
+        kind, flags, rights, _, _, sid = text.split(";")
+        assert kind == "A"
+        mask = 0x1F01FF if rights == "FA" else int(rights, 16)
+        entries.append(Ace(0, sum(FLAGS[flag] for flag in re.findall("..", flags)), mask, ALIASES.get(sid, sid)))
+    return owner, entries, "P" in dacl.group(1)
+
+
+class Security:
+    def __init__(self, account: str = A) -> None:
+        self.account = account
+        self.facts_of: dict = {}
+
+    def _key(self, path) -> str:
+        return os.path.abspath(path)
+
+    def _inherited(self, path, owner: str) -> list:
+        above = self.facts_of.get(self._key(Path(path).parent))
+        entries = []
+        for ace in (above.dacl or []) if above else []:
+            if not ace.flags & FLAGS["CI"]:
+                continue
+            effective = Ace(ace.kind, FLAGS["ID"], ace.mask, owner if ace.sid == kit_calib.CREATOR_OWNER else ace.sid)
+            entries += [effective, ace._replace(flags=ace.flags | FLAGS["IO"] | FLAGS["ID"])]
+        return entries
+
+    def facts(self, path) -> Facts:
+        if not os.path.lexists(path):
+            raise FileNotFoundError(path)
+        return self.facts_of.get(self._key(path), Facts(True, os.path.islink(path), self.account, []))
+
+    def make_folder(self, path, sddl: str) -> bool:
+        try:
+            os.mkdir(path)
+        except FileExistsError:
+            return False
+        owner, dacl, _ = parse(sddl)
+        owner = owner or self.account
+        self.facts_of[self._key(path)] = Facts(True, False, owner, self._inherited(path, owner) if dacl is None else dacl)
+        return True
+
+    def set_security(self, path, sddl: str) -> None:
+        owner, dacl, _ = parse(sddl)
+        self.facts_of[self._key(path)] = self.facts(path)._replace(owner=owner, dacl=dacl)
+
+    def inherit_again(self, path) -> None:
+        facts = self.facts(path)
+        if facts.owner != self.account:
+            raise PermissionError(5, "only the owner")
+        self.facts_of[self._key(path)] = facts._replace(dacl=self._inherited(path, facts.owner))
+
+    # what a test does to a folder
+    def change(self, path, **facts) -> None:
+        self.facts_of[self._key(path)] = self.facts(path)._replace(**facts)
+
+    def grant(self, path, sid: str, mask: int, flags: int = 0) -> None:
+        self.change(path, dacl=[*self.facts(path).dacl, Ace(0, flags, mask, sid)])

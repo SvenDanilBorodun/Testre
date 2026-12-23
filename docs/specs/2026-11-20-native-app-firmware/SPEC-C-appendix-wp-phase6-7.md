@@ -655,7 +655,7 @@ C4-10c and C6-01b.
   defaults — **always `UpdateMode = managed`**: a standard user cannot run the machine installer
   (F-31) —, creates `%ProgramData%\EduBoticsStation\`, `kit\`, `kit\calib\` and the files `kit\owner.lock` and
   `kit\kit.json` and applies the ACLs of Appendix 4 B6 by running, elevated, the staged interpreter with
-  `-I -m edubotics_proc.kit_calib --apply-installer-acl "<kit root>"` (owner R8 and **R17**: the
+  `-X utf8 -I -m edubotics_proc.kit_calib --apply-installer-acl "<kit root>"` (its lines are UTF-8; owner R8 and **R17**: the
   constants `KIT_ROOT_SDDL`, `KIT_CALIB_SDDL` and `KIT_FILE_SDDL` are C4-08a's and are never restated in the installer
   script; Inno Setup's own `Permissions:` cannot say „create a sub-folder here, and only its creator
   may write in it"; the step runs on every install and upgrade, is idempotent, leaves every existing

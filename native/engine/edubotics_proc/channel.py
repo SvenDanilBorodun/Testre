@@ -86,7 +86,7 @@ class Channel:
 
     def send(self, event: str, **fields) -> None:
         """Send ``{"event": event, **fields}`` as one line; ``OSError`` when the other end is gone."""
-        line = json.dumps({"event": event, **fields}, allow_nan=False) + "\n"        # ASCII: no text there is cannot be sent
+        line = json.dumps({"event": event, **fields}, allow_nan=False) + "\n"        # ASCII, so that any text can be sent
         with self._send_lock:
             self._connection.send_bytes(line.encode("ascii"))
 

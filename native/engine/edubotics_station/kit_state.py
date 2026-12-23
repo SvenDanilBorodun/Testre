@@ -231,7 +231,8 @@ class KitState:
             try:
                 _patiently(lambda: _lock(number, True))
                 raw = os.read(number, 2 * SLOT)
-                at, kit, slot = _newest(raw) or (0, Kit([], LEGACY, False, self._spare_id), 1)
+                counts = _newest(raw)
+                at, kit, slot = counts or (0, Kit([], LEGACY, False, self._spare_id), 1)
                 kit, at = edit(kit), (at + 1) % ROUND
                 line = _slot(at, kit)
                 if _kit_in(line) != (at, kit):
@@ -245,7 +246,7 @@ class KitState:
                 os.close(number)
         except OSError as error:
             raise self._unread(path, error) from error
-        if raw.strip(b" ") and _newest(raw) is None:
+        if counts is None and raw.strip(b" "):
             _LOGGER.warning("[WARNUNG] " + texts_de.KIT_DAMAGED_DE)
         return kit
 

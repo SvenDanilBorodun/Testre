@@ -202,11 +202,10 @@ def test_an_overdue_smoke_says_where_it_stands_and_what_it_left(tmp_path, monkey
 
 @pytest.mark.depsfree
 def test_a_path_is_judged_as_long_as_it_gets_on_a_school_pc(tmp_path):
-    folder = Path(*tmp_path.parts, "hf")
-    named_after_it = os.path.splitdrive(folder)[1].replace(os.sep, "_")
-    longest = len(LONGEST_USER_ROOT)
-    assert longest == 60 and len(_on_a_school_pc(folder, tmp_path)) == longest + 3
-    assert len(_on_a_school_pc(folder / f"{named_after_it}.lock", tmp_path)) == 2 * (longest + 3) - 2 + 6
+    folder, root = tmp_path / "hf", len(LONGEST_USER_ROOT)
+    lock = folder / (os.path.splitdrive(folder)[1].replace(os.sep, "_") + ".lock")
+    assert root == 60 and len(_on_a_school_pc(folder, tmp_path)) == root + len("/hf")
+    assert len(_on_a_school_pc(lock, tmp_path)) == 2 * (root + len("/hf")) - len("C:") + len("/.lock")
 
 
 def _x264_options():

@@ -44,6 +44,11 @@ def require_own(folder: str) -> None:
             raise OSError(f"{path} is a link")
 
 
+def free_bytes(folder: str) -> int:
+    """What the drive has left."""
+    return shutil.disk_usage(folder).free
+
+
 def bytes_below(folder: str, enough: int) -> int:
     """What all entries below ``folder`` take, counted until it is more than ``enough``."""
     total, folders = 0, [folder]

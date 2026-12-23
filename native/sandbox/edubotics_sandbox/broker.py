@@ -66,6 +66,7 @@ CONTROL_CONNECTIONS = 8                      # at a time: a run's own, its kill,
 RETRY_S = 0.1                                # a control pipe that has no free place
 WATCH_EVERY_S = 0.25                         # the folder is measured this often; a fast disk takes 500 MB in it
 MEMORY_GRACE_S = 1.0                         # a program that met its MemoryError has this long to end by itself
+FULL = 31 / 32                               # of its memory: as good as refused, whether anybody said so or not
 STAGE_TRIES = 3                              # to empty the folder: the robot tier waits two seconds for „started"
 SELF_TEST_S = 60.0                           # for each of the two programs
 CLEAN_UP_S = 10.0                            # the last run's folder, when the broker ends
@@ -168,6 +169,7 @@ class Run(supervisor.Run):
         self._allowed = win_limits.FOLDER_BYTES     # what the container's folder may hold
         self._ended_as: Optional[str] = None        # the limit that ended it: "memory" or "killed"
         self._ended_line: Optional[str] = None      # and what the student reads about it
+        self._refused = False                       # it was refused memory a moment ago
 
     # ── what the robot tier hears ───────────────────────────────────────────
 
@@ -179,7 +181,15 @@ class Run(supervisor.Run):
             event = {"ev": "exited", "code": supervisor.KILLED_CODE, "kind": self._ended_as}
         elif event["ev"] == "exited" and self._killed.is_set():
             event["code"] = supervisor.KILLED_CODE
+        elif event["ev"] == "exited" and event["code"] and self._was_out_of_memory():
+            event["kind"] = "memory"         # it may have had none left to say so itself
         super().send(event)
+
+    def _was_out_of_memory(self) -> bool:
+        try:
+            return self._refused or (self._job is not None and self._job.standing().fullest >= FULL)
+        except OSError:
+            return False
 
     # ── the platform ────────────────────────────────────────────────────────
 
@@ -209,7 +219,7 @@ class Run(supervisor.Run):
         program = win_spawn.spawn(argv, container=self._container, job=self._job, cwd=cwd,
                                   env={**self._windows_names(), **env}, inherit=inherit,
                                   stderr_to_stdout=stderr == subprocess.STDOUT)
-        if self._killed.is_set():            # the kill came while it was being made, and found nothing to end
+        if self._killed.is_set() or self._ended_as is not None:     # an end came while there was nothing to end
             self._job.terminate()
         return program
 
@@ -284,28 +294,41 @@ class Run(supervisor.Run):
             return 1, f"{type(error).__name__}: {error}"
         return (1, f"still there: {left}") if left else (0, "")
 
-    # ── the limits a Job only reports, and the one it does not have ─────────
+    # ── the limits a Job only reports, and the ones it does not have ────────
 
     def _watch(self) -> None:
+        try:
+            self._look_until_the_end()
+        except Exception as error:   # noqa: BLE001 - whatever it is: a program nobody watches does not run on
+            _log.error("%s is watched no more (%s: %s)", self.run_id, type(error).__name__, error)
+            self._end("killed", texts_de.UNWATCHED_DE)
+
+    def _look_until_the_end(self) -> None:
+        """Ask the job itself how it stands, every ``WATCH_EVERY_S``. Its messages only make this quicker: Microsoft promises
+        the delivery of none, and of a refused allocation Windows sends one for the whole life of a program."""
         refused_at = None
-        measure_at = time.monotonic()
+        measure_at, free = time.monotonic(), run_folder.free_bytes(self._container.folder)
         while not self.process_done.is_set() and self._ended_as is None:
             message = self._job.next_message(WATCH_EVERY_S)
-            now = time.monotonic()
-            if message == win_spawn.ACTIVE_PROCESS_LIMIT:
+            now, standing = time.monotonic(), self._job.standing()
+            if message == win_spawn.ACTIVE_PROCESS_LIMIT or standing.turned_away:
                 self._end("killed", texts_de.PROCESSES_DE.format(count=win_limits.MAX_PROCESSES))
-            elif message == win_spawn.JOB_MEMORY_LIMIT:
-                refused_at = now if refused_at is None else refused_at
+            if refused_at is None and (message == win_spawn.JOB_MEMORY_LIMIT or standing.fullest >= FULL):
+                refused_at = now
+            self._refused = refused_at is not None
             if refused_at is not None and now - refused_at >= MEMORY_GRACE_S:
-                # It got a MemoryError, caught it and runs on. Windows says nothing of any later refusal, so it is judged
-                # now: whoever was refused before half was taken asked for more than the other half at one go and may do
-                # without; anybody else had filled it.
+                # It got a MemoryError, caught it and runs on. Whoever was refused before half was taken asked for more than
+                # the other half at one go, and may do without; anybody else had filled it, whatever the size of the pieces.
                 refused_at = None
-                if self._job.was_half_full():
+                if standing.fullest > 0.5:
                     self._end("memory", None)
             if now >= measure_at:
                 measure_at = now + WATCH_EVERY_S
-                if run_folder.bytes_below(self._container.folder, self._allowed) > self._allowed:
+                # A file that was deleted while it is open has no name to find it by. What the program wrote is no proof, it
+                # prints as well, and what the drive lost may be somebody else's: together they are.
+                hidden = min(standing.written, free - run_folder.free_bytes(self._container.folder))
+                if (hidden > win_limits.HIDDEN_BYTES
+                        or run_folder.bytes_below(self._container.folder, self._allowed) > self._allowed):
                     self._end("killed", texts_de.FOLDER_DE.format(megabytes=win_limits.FOLDER_BYTES // win_limits.MIB))
 
     def _end(self, kind: str, line: Optional[str]) -> None:

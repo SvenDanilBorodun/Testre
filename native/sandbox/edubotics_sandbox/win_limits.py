@@ -20,6 +20,7 @@ MIB = 1024 * 1024
 MEMORY_BYTES = {"python": 512 * MIB, "java": 1024 * MIB}     # runner_limits.RLIMIT_AS_BYTES
 MAX_PROCESSES = 32                                               # runner_limits.RLIMIT_NPROC
 FOLDER_BYTES = 64 * MIB                                      # the compose file's /work
+HIDDEN_BYTES = 256 * MIB                                     # what may go where the folder does not show it (``broker._watch``)
 CPUS = 1.0                                                   # the compose file's cpus
 JVM_RAM_BYTES = 768 * MIB                                    # its mem_limit, what a JVM there takes for the PC's
 

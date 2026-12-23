@@ -9,6 +9,7 @@ from __future__ import annotations
 
 PROCESSES_DE = "Das Programm hat zu viele weitere Programme gestartet (höchstens {count} gleichzeitig) und wurde beendet."
 FOLDER_DE = "Das Programm hat zu viele oder zu große Dateien geschrieben (höchstens {megabytes} MB) und wurde beendet."
+UNWATCHED_DE = "Das Programm konnte auf diesem PC nicht mehr überwacht werden und wurde deshalb beendet."
 SAME_NAME_DE = ("„{one}“ und „{other}“ sind unter Windows derselbe Name: Groß- und Kleinschreibung zählt dort nicht. Bitte "
                 "eine Datei oder einen Ordner umbenennen.")
 RESERVED_NAME_DE = "Den Namen „{name}“ hält Windows für sich selbst frei. Bitte die Datei oder den Ordner umbenennen."

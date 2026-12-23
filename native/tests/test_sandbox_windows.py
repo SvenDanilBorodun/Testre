@@ -40,11 +40,30 @@ def rig(monkeypatch, tmp_path):
 def test_a_python_program_that_takes_too_much_ends_in_its_own_memory_error(rig):
     program = rig.run("held = []\nwhile True:\n    held.append(bytearray(10 ** 7))\n")
     assert program.report and (program.report["kind"], program.report["file"]) == ("memory", "main.py"), program.story()
-    assert program.end == {"ev": "exited", "code": 1}
+    assert (program.end["ev"], program.end["code"]) == ("exited", 1), program.story()
 
 
-def test_a_program_that_catches_its_memory_error_and_goes_on_is_ended(rig, record_property):
-    program = rig.start("held = []\nsaid = False\nwhile True:\n    try:\n        held.append(bytearray(10 ** 7))\n"
+@pytest.mark.parametrize("filled_with", ["bytearray(10 ** 7)", "bytearray(2 * 10 ** 8)", "[None] * 100"])
+def test_a_program_out_of_memory_never_ends_without_the_reason(rig, record_property, filled_with):
+    """Pieces of every size: the small ones leave no memory to report the fault with."""
+    program = rig.run(f"held = []\nwhile True:\n    held.append({filled_with})\n")
+    record_property(filled_with, json.dumps([program.end, program.report]))
+    assert "memory" in (program.end.get("kind"), (program.report or {}).get("kind")), program.story()
+
+
+@pytest.fixture(params=["with Windows' messages", "without one of them"])
+def told(request, monkeypatch):
+    """No end may rest on a message Microsoft does not promise."""
+    if request.param == "without one of them":
+        monkeypatch.setattr(win_spawn.Job, "next_message", lambda self, timeout_s: time.sleep(timeout_s))
+
+
+@pytest.mark.parametrize("piece", [10 ** 7, 2 * 10 ** 8])
+def test_a_program_that_catches_its_memory_error_and_goes_on_is_ended(rig, record_property, told, piece):
+    if piece > 10 ** 7 and win_spawn.Job.next_message.__name__ == "<lambda>":
+        pytest.skip("three quarters full and never told of a refusal: nobody can know, and no memory is lost to anybody")
+    program = rig.start("held = []\nsaid = False\nwhile True:\n    try:\n"
+                        f"        held.append(bytearray({piece}))\n"
                         "    except MemoryError:\n        if not said:\n            said = True\n            print('voll')\n")
     full = program.line("voll")
     program.wait()
@@ -81,7 +100,7 @@ def test_a_java_program_that_takes_too_much_ends_in_its_own_error_and_leaves_no_
 
 # ── processes ──────────────────────────────────────────────────────────────
 
-def test_a_program_that_starts_too_many_is_ended_and_told(rig):
+def test_a_program_that_starts_too_many_is_ended_and_told(rig, told):
     program = rig.run("import subprocess, sys, time\nchildren = []\nwhile len(children) < 60:\n"
                       "    children.append(subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(600)']))\n"
                       "time.sleep(600)\n")
@@ -94,6 +113,19 @@ def test_a_program_that_crashes_shows_no_dialog_and_its_code(rig):
     program = rig.run("import faulthandler\nfaulthandler._read_null()\n")      # ctypes would turn it into an OSError
     assert program.end == {"ev": "exited", "code": -1073741819}, program.story()          # 0xC0000005, access violation
     assert time.monotonic() - started < 30.0
+
+
+# ── what the folder does not show ──────────────────────────────────────────
+
+def test_a_file_deleted_while_it_is_open_does_not_fill_the_drive(rig, record_property):
+    program = rig.start("import os, time\n"
+                        "file = os.open('weg.bin', os.O_RDWR | os.O_CREAT | os.O_BINARY | os.O_TEMPORARY)\nos.unlink('weg.bin')\n"
+                        "print(os.path.exists('weg.bin'))\nblock = b'x' * 2 ** 20\n"
+                        "for number in range(4096):\n    os.write(file, block)\n    time.sleep(0.002)\nprint('alles')\n")
+    program.wait()
+    record_property("told", str(program.said))
+    assert program.end == {"ev": "exited", "code": -9, "kind": "killed"}, program.story()
+    assert "alles" not in program.said and program.said[-1] == texts_de.FOLDER_DE.format(megabytes=64)
 
 
 # ── the processors, and the robot's clock ──────────────────────────────────

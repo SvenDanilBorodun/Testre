@@ -51,6 +51,15 @@ class CpuRate(ctypes.Structure):
     _fields_ = [("ControlFlags", DWORD), ("CpuRate", DWORD)]
 
 
+class JobAccounting(ctypes.Structure):       # JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION
+    class IoCounters(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_uint64) for name in (
+            "ReadOperationCount", "WriteOperationCount", "OtherOperationCount", "ReadTransferCount", "WriteTransferCount",
+            "OtherTransferCount")]
+    _fields_ = [("Times", ctypes.c_int64 * 4), ("TotalPageFaultCount", DWORD), ("TotalProcesses", DWORD),
+                ("ActiveProcesses", DWORD), ("TotalTerminatedProcesses", DWORD), ("IoInfo", IoCounters)]
+
+
 class ExplicitAccess(ctypes.Structure):
     """EXPLICIT_ACCESS_W, whose TRUSTEE_W begins with ``pMultipleTrustee``."""
 

@@ -51,7 +51,7 @@ _CREATE_NO_WINDOW = 0x08000000
 _STARTF_USESTDHANDLES = 0x00000100
 _FILE_SHARE_READ_WRITE = 0x3
 
-_UI_RESTRICTIONS, _ASSOCIATE_COMPLETION_PORT, _EXTENDED_LIMITS, _CPU_RATE_CONTROL = 4, 7, 9, 15   # JOBOBJECTINFOCLASS
+_UI_RESTRICTIONS, _ASSOCIATE_COMPLETION_PORT, _ACCOUNTING, _EXTENDED_LIMITS, _CPU_RATE_CONTROL = 4, 7, 8, 9, 15   # JOBOBJECTINFOCLASS
 ACTIVE_PROCESS_LIMIT, JOB_MEMORY_LIMIT = 3, 10                                                   # JOB_OBJECT_MSG_…
 
 
@@ -86,6 +86,14 @@ def open_container() -> Container:
         api().CoTaskMemFree(folder)
 
 
+class Standing(NamedTuple):
+    """How a job stands, by its own counters."""
+
+    fullest: float                           # the most memory it ever held, as a share of what it may
+    turned_away: int                         # the processes that were one too many
+    written: int                             # the bytes it wrote to anything, a pipe included
+
+
 class Job:
     """The Job Object of one run, with every limit set before anything is in it."""
 
@@ -114,19 +122,20 @@ class Job:
 
     def next_message(self, timeout_s: float) -> Optional[int]:
         """What Windows says about the job within ``timeout_s`` (``JOB_OBJECT_MSG_…``), or ``None``. Microsoft promises the
-        delivery of none of them, so nothing is concluded from a silence."""
+        delivery of none of these, so nothing is concluded from a silence: ``standing`` knows."""
         message, key, value = win_api.DWORD(), win_api.SIZE(), win_api.POINTER()
         if api().GetQueuedCompletionStatus(self._port, ctypes.byref(message), ctypes.byref(key), ctypes.byref(value),
                                            math.ceil(timeout_s * 1000)):
             return message.value
         return None
 
-    def was_half_full(self) -> bool:
-        """Whether it ever held more than half of the memory it may."""
-        found = jobs._types()[0]()
-        check(api().QueryInformationJobObject(self.handle, _EXTENDED_LIMITS, ctypes.byref(found), ctypes.sizeof(found), None),
-              "QueryInformationJobObject")
-        return found.PeakJobMemoryUsed > found.JobMemoryLimit // 2
+    def standing(self) -> Standing:
+        memory, counted = jobs._types()[0](), win_api.JobAccounting()
+        for kind, found in ((_EXTENDED_LIMITS, memory), (_ACCOUNTING, counted)):
+            check(api().QueryInformationJobObject(self.handle, kind, ctypes.byref(found), ctypes.sizeof(found), None),
+                  f"QueryInformationJobObject({kind})")
+        return Standing(memory.PeakJobMemoryUsed / memory.JobMemoryLimit, counted.TotalTerminatedProcesses,
+                        counted.IoInfo.WriteTransferCount)
 
     def terminate(self) -> None:
         """End every process in it."""

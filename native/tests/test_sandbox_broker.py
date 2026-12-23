@@ -27,6 +27,9 @@ from sandbox_rig import WINDOWS, product  # noqa: E402
 from edubotics_sandbox import run_folder, texts_de, win_limits, win_spawn  # noqa: E402
 
 
+PROCESSES = texts_de.PROCESSES_DE.format(count=win_limits.MAX_PROCESSES)
+
+
 def needs_java(test):
     """On Windows the pinned JDK is always there; elsewhere whoever has one runs these too. CI's bare interpreter, where a
     ``depsfree`` test may not skip, does not."""
@@ -562,32 +565,40 @@ def test_the_fake_wall_has_the_real_ones_shape():
     for name in ("spawn", "pipe_to_child", "close_handle"):
         fake = inspect.signature(getattr(fake_sandbox, name))
         assert list(fake.parameters) == list(inspect.signature(getattr(real, name)).parameters), name
-    for name in ("__init__", "next_message", "was_half_full", "terminate", "close"):
+    for name in ("__init__", "next_message", "standing", "terminate", "close"):
         assert list(inspect.signature(getattr(fake_sandbox.Job, name)).parameters) == list(
             inspect.signature(getattr(real.Job, name)).parameters), name
 
 
+# What Windows would say and count, played; ``test_sandbox_windows.py`` makes the real thing.
+played = pytest.mark.skipif(WINDOWS, reason="Windows counts for itself; test_sandbox_windows.py makes it")
+FULL = win_spawn.Standing(fullest=0.98, turned_away=0, written=0)
+
+
 @pytest.mark.depsfree
-@pytest.mark.skipif(WINDOWS, reason="Windows sends its own; test_sandbox_windows.py makes it")
-@pytest.mark.parametrize("message, kind, said", [
-    (win_spawn.ACTIVE_PROCESS_LIMIT, "killed", [texts_de.PROCESSES_DE.format(count=win_limits.MAX_PROCESSES)]),
-    (win_spawn.JOB_MEMORY_LIMIT, "memory", []),
-])
-def test_what_windows_says_about_the_job_ends_the_program(rig, message, kind, said):
-    """Said once: Windows reports a program's first refusal and none after it (run 51416650373)."""
+@played
+@pytest.mark.parametrize("message, standing, kind, said", [
+    (win_spawn.ACTIVE_PROCESS_LIMIT, fake_sandbox.NOTHING_YET, "killed", [PROCESSES]),
+    (None, fake_sandbox.NOTHING_YET._replace(turned_away=1), "killed", [PROCESSES]),
+    (win_spawn.JOB_MEMORY_LIMIT, fake_sandbox.NOTHING_YET._replace(fullest=0.6), "memory", []),
+    (None, FULL, "memory", []),
+], ids=["a process, told", "a process, never told", "memory, told once", "memory, never told"])
+def test_a_limit_ends_the_program_whether_windows_tells_of_it_or_not(rig, message, standing, kind, said):
+    """Microsoft promises the delivery of no such message, and of a refused allocation it sends one for the whole life of a
+    program (run 51416650373). So the job is asked at every look; a message only makes it quicker."""
     program = rig.start("import time\nprint('da')\ntime.sleep(600)\n")
     program.line("da")
-    job = fake_sandbox.Job.made[-1]
-    job.half_full = True
-    said_at = time.monotonic()
-    job.messages.put(message)
+    met = time.monotonic()
+    fake_sandbox.Job.made[-1].standing_now = standing
+    if message is not None:
+        fake_sandbox.Job.made[-1].messages.put(message)
     program.wait()
     assert program.end == {"ev": "exited", "code": -9, "kind": kind} and program.said == ["da", *said]
-    assert program.events[-1][0] - said_at < 2.0, "the package's bound"
+    assert program.events[-1][0] - met < 2.0, "the package's bound"
 
 
 @pytest.mark.depsfree
-@pytest.mark.skipif(WINDOWS, reason="Windows sends its own; test_sandbox_windows.py makes it")
+@played
 def test_a_program_that_asked_for_too_much_at_one_go_may_do_without(rig):
     """And is judged anew when it is refused a second time, by then half full."""
     program = rig.start("import time\nprint('da')\ntime.sleep(2)\nprint('weiter')\ntime.sleep(600)\n")
@@ -596,7 +607,104 @@ def test_a_program_that_asked_for_too_much_at_one_go_may_do_without(rig):
     for message in (win_spawn.JOB_MEMORY_LIMIT, 6, 7, 4):
         job.messages.put(message)
     program.line("weiter")
-    job.half_full = True
+    job.standing_now = fake_sandbox.NOTHING_YET._replace(fullest=0.6)
     job.messages.put(win_spawn.JOB_MEMORY_LIMIT)
     program.wait()
     assert program.end == {"ev": "exited", "code": -9, "kind": "memory"}
+
+
+@pytest.mark.depsfree
+@played
+@pytest.mark.parametrize("standing, end", [
+    (FULL, {"ev": "exited", "code": 1, "kind": "memory"}),
+    (fake_sandbox.NOTHING_YET, {"ev": "exited", "code": 1}),
+], ids=["its memory was full", "any other end"])
+def test_a_program_that_died_of_its_memory_says_so_though_it_could_not(rig, standing, end):
+    """Small objects fill the last page, and then there is no memory left to report the fault with."""
+    program = rig.start("import os, time\nprint('da')\ntime.sleep(0.4)\nos._exit(1)\n")
+    program.line("da")
+    fake_sandbox.Job.made[-1].standing_now = standing
+    program.wait()
+    assert program.end == end
+
+
+@pytest.mark.depsfree
+@played
+def test_what_a_program_writes_where_nobody_can_count_it_is_bounded(rig, monkeypatch):
+    """A file that is deleted while it is open has no name left to find it by. Two numbers together show it, and neither
+    alone: what the program wrote, its printing included, and what the drive lost, to whomever."""
+    free = [2 ** 40]
+    monkeypatch.setattr(run_folder, "free_bytes", lambda folder: free[0])
+    program = rig.start("import time\nprint('da')\ntime.sleep(600)\n")
+    program.line("da")
+    job, much = fake_sandbox.Job.made[-1], win_limits.HIDDEN_BYTES + 1
+    job.standing_now = fake_sandbox.NOTHING_YET._replace(written=much)      # a program that prints for an hour
+    time.sleep(1.0)
+    job.standing_now, free[0] = fake_sandbox.NOTHING_YET, 2 ** 40 - much    # somebody else's download
+    time.sleep(1.0)
+    assert len(program.events) == 2, program.story()
+    job.standing_now = fake_sandbox.NOTHING_YET._replace(written=much)
+    program.wait()
+    assert program.end == {"ev": "exited", "code": -9, "kind": "killed"}
+    assert program.said == ["da", texts_de.FOLDER_DE.format(megabytes=64)]
+
+
+@pytest.mark.depsfree
+@played
+@pytest.mark.parametrize("what", ["the job", "the drive", "the folder"])
+def test_a_program_nobody_can_watch_any_more_is_ended(rig, monkeypatch, what):
+    program = rig.start("import time\nprint('da')\ntime.sleep(600)\n")
+    program.line("da")
+
+    def fails(*_):
+        raise OSError(31, "a device attached to the system is not functioning")
+    if what == "the job":
+        monkeypatch.setattr(fake_sandbox.Job.made[-1], "standing", fails)
+    else:
+        monkeypatch.setattr(run_folder, {"the drive": "free_bytes", "the folder": "bytes_below"}[what], fails)
+    program.wait()
+    assert program.end == {"ev": "exited", "code": -9, "kind": "killed"}, program.story()
+    assert program.said == ["da", texts_de.UNWATCHED_DE]
+
+
+@pytest.mark.depsfree
+@played
+def test_the_end_of_a_program_is_told_even_when_the_job_does_not_answer(rig, monkeypatch):
+    def fails(_self):
+        raise OSError(31, "a device attached to the system is not functioning")
+    monkeypatch.setattr(product.Run, "_watch", lambda self: None)
+    monkeypatch.setattr(fake_sandbox.Job, "standing", fails)
+    assert rig.run("raise SystemExit(3)\n").end == {"ev": "exited", "code": 3}
+
+
+@pytest.mark.depsfree
+def test_a_limit_met_between_the_compiler_and_the_program_starts_no_program(rig, monkeypatch):
+    """The job is empty in that moment, and the watcher had looked for the last time."""
+    started = []
+    spawn = win_spawn.spawn
+
+    def compiles(argv, **options):
+        started.append(argv[0])
+        if len(started) > 1:
+            return spawn(argv, **options)
+        return spawn([product.Runtime(str(rig.runtime)).python, "-I", "-X", "utf8", "-u", _script(options["cwd"], "pass")],
+                     **options)
+    monkeypatch.setattr(win_spawn, "spawn", compiles)
+
+    class Limited(product.Run):
+        def _spawn_java(self):
+            self._end("killed", "voll")
+            return self._spawn([self._runtime.python, "-I", "-X", "utf8", "-u",
+                                _script(self.run_dir, "import time; time.sleep(600)")], env={}, cwd=self.run_dir,
+                               stdout=None, stderr=None)
+    monkeypatch.setattr(product, "Run", Limited)
+    began = time.monotonic()
+    program = rig.run({"Main.java": "public class Main { }\n"}, "java")
+    assert program.end == {"ev": "exited", "code": -9, "kind": "killed"} and program.said == ["voll"]
+    assert time.monotonic() - began < 10.0
+
+
+def _script(folder: str, text: str) -> str:
+    path = os.path.join(folder, "skript.py")
+    Path(path).write_text(text + "\n", encoding="utf-8")
+    return path

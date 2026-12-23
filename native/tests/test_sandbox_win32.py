@@ -27,7 +27,7 @@ CONTAINER = win_spawn.Container(SID, "C:\\AC")
 
 def test_the_structures_have_the_sdks_x64_layout():
     sizes = {win_api.SecurityCapabilities: 24, win_api.StartupInfoEx: 112, win_api.ProcessInformation: 24,
-             win_api.CompletionPort: 16, win_api.CpuRate: 8, win_api.ExplicitAccess: 48, win_api.StreamData: 600}
+             win_api.CompletionPort: 16, win_api.CpuRate: 8, win_api.JobAccounting: 96, win_api.ExplicitAccess: 48, win_api.StreamData: 600}
     assert {kind: ctypes.sizeof(kind) for kind in sizes} == sizes
     offsets = {(win_api.StartupInfoEx, "dwFlags"): 60, (win_api.StartupInfoEx, "hStdInput"): 80,
                (win_api.StartupInfoEx, "lpAttributeList"): 104, (win_api.SecurityCapabilities, "CapabilityCount"): 16,
@@ -248,17 +248,22 @@ def test_a_job_that_misses_one_limit_is_no_job(job_windows, fail):
     assert fake.closed == ([0x50, 0x60] if fail == 7 else [0x50])
 
 
-@pytest.mark.parametrize("peak, half_full", [(0, False), (256, False), (257, True), (512, True)])
-def test_a_job_knows_whether_it_ever_was_half_full(job_windows, peak, half_full):
-    """Windows' own two numbers: the most the job ever held, and what it may."""
+def test_a_job_is_asked_how_it_stands(job_windows):
     fake = job_windows()
 
     def query(job, kind, value, size, returned):
-        assert (job, kind, size, returned) == (0x50, 9, ctypes.sizeof(value._obj), None)
-        value._obj.JobMemoryLimit, value._obj.PeakJobMemoryUsed = 512, peak
+        found = value._obj
+        assert job == 0x50 and size == ctypes.sizeof(found) and returned is None
+        if kind == 9:
+            found.JobMemoryLimit, found.PeakJobMemoryUsed = 512, 384
+        else:
+            assert kind == 8
+            found.TotalProcesses, found.ActiveProcesses, found.TotalTerminatedProcesses = 40, 32, 3
+            found.IoInfo.WriteTransferCount, found.IoInfo.ReadTransferCount = 4711, 1
         return 1
     fake.QueryInformationJobObject = query
-    assert win_spawn.Job(win_limits.Limits(memory=512, processes=32, cpu_rate=1250)).was_half_full() is half_full
+    job = win_spawn.Job(win_limits.Limits(memory=512, processes=32, cpu_rate=1250))
+    assert job.standing() == win_spawn.Standing(fullest=0.75, turned_away=3, written=4711)
 
 
 def test_the_broker_steps_behind_the_engine(monkeypatch):

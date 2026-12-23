@@ -27,7 +27,9 @@ import tempfile
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "native" / "engine"))
+sys.path.insert(0, str(REPO / "native" / "sandbox"))
 import edubotics_sources  # noqa: E402
+from edubotics_sandbox import win_spawn  # noqa: E402
 
 RUNNER = Path(edubotics_sources.abspath(edubotics_sources.CODE_RUNNER))
 SERVER_TESTS = Path(edubotics_sources.abspath(edubotics_sources.SERVER_PACKAGE_PARENT)) / "test"
@@ -43,6 +45,9 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
 
+NOTHING_YET = win_spawn.Standing(fullest=0.0, turned_away=0, written=0)
+
+
 class Job:
     """A process group per program instead of a Job Object."""
 
@@ -50,7 +55,7 @@ class Job:
 
     def __init__(self, limits) -> None:
         self.limits, self.messages, self.programs, self.closed = limits, queue.Queue(), [], False
-        self.half_full = False               # what ``was_half_full`` answers
+        self.standing_now = NOTHING_YET      # what ``standing`` answers
         Job.made.append(self)
 
     def next_message(self, timeout_s: float):
@@ -59,9 +64,9 @@ class Job:
             return self.messages.get(timeout=timeout_s)
         return None
 
-    def was_half_full(self) -> bool:
+    def standing(self):
         assert not self.closed, "a closed job was asked"
-        return self.half_full
+        return self.standing_now
 
     def terminate(self) -> None:
         assert not self.closed, "a closed job was ended"

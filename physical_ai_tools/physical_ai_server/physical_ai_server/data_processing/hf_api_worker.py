@@ -205,7 +205,6 @@ class HfApiWorker:
 
         try:
             self.logger.info('Starting HF API worker process...')
-            self._retired = False
 
             self.process = _MP_CTX.Process(
                 target=self._worker_process_loop,
@@ -225,8 +224,6 @@ class HfApiWorker:
             return False
 
     def stop(self, timeout=3.0):
-        with self._taking:
-            self._retired = True                  # a task put behind the shutdown signal would never be worked on
         if not self.is_alive():
             self.logger.info('HF API worker process is not running or already stopped.')
             return
@@ -263,10 +260,11 @@ class HfApiWorker:
     def is_alive(self):
         return self.process and self.process.is_alive()
 
-    def retire(self):
-        """True: this idle worker takes no task any more and can be stopped. False: it has one."""
+    def retire(self, busy_too=False):
+        """True: this worker takes no task any more and can be stopped. False: it has one (never with ``busy_too``).
+        Asked before ``stop``: a task put behind the shutdown signal would never be worked on."""
         with self._taking:
-            self._retired = self._retired or not self.is_processing
+            self._retired = self._retired or busy_too or not self.is_processing
             return self._retired
 
     def send_request(self, request_data):

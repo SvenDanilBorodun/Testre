@@ -7,6 +7,7 @@ Appendix 4 B1.3, B1.4). The whole station is a process of its own here, with sta
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ import types
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import fake_dll  # noqa: E402
 import station_children  # noqa: E402
 from station_rig import StationProcess, is_alive, killed_host, order_of  # noqa: E402
 from edubotics_proc import identity, net  # noqa: E402
@@ -234,6 +236,28 @@ def test_a_refused_data_root_says_why_and_ends_with_the_german_sentence(tmp_path
         station.__exit__()
 
 
+def test_an_account_s_data_lie_where_the_policy_says(tmp_path):
+    """The settings, the log and the mark, not only the recordings; the station's own lines are in the log and the version
+    is the app's."""
+    root = tmp_path / "Daten" / "max"
+    root.mkdir(parents=True)
+    with StationProcess(tmp_path, {"DATA_ROOT": str(root)}) as station:
+        station.start_the_environment()
+        page = station.click("GET", "/status", b"")
+        status = json.loads(page.getresponse().read())
+        page.close()
+        assert status["agent_version"] == (Path(__file__).resolve().parents[2] / "VERSION").read_text().strip() != ""
+        assert json.loads((root / "settings.json").read_text())["port"] == station.port
+        assert (root / "run" / "station.lock").exists()
+        lock = station.root / "kit" / "owner.lock"
+        assert b'"sid"' in lock.read_bytes()
+        station.channel.send("shutdown")
+        assert station.ended() == 0
+    assert "the robot's environment: down -> looking" in (root / "logs" / "station.log").read_text("utf-8")
+    assert b'"sid"' not in lock.read_bytes(), "nobody's robot any more"
+    assert sorted(os.listdir(station.root)) == ["kit"] and not (root / "run" / "station.lock").exists()
+
+
 def test_the_mark_is_there_before_the_port_and_names_this_process(tmp_path, monkeypatch):
     """Acceptance 2: a host that finds a taken port has to find out whose it is."""
     from edubotics_station import __main__ as station
@@ -248,9 +272,47 @@ def test_the_mark_is_there_before_the_port_and_names_this_process(tmp_path, monk
     (tmp_path / "run" / "station.lock").write_text('{"pid": 1}')
     mark.remove()
     assert (tmp_path / "run" / "station.lock").exists(), "somebody else's since"
+    monkeypatch.setattr(identity.os, "replace", lambda *names: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        mark.write()
+    assert (tmp_path / "run" / "station.lock").read_text() == '{"pid": 1}', "whole or not at all: a host reads it at any time"
+    monkeypatch.undo()
     mark.write()
     mark.remove()
     assert os.listdir(tmp_path / "run") == []
+
+
+class OneProcess(fake_dll.FakeDll):
+    def __init__(self) -> None:
+        self.closed: list = []
+
+    def do_OpenProcess(self, access, inherit, pid):
+        assert (access, inherit) == (0x1000, 0)
+        return 0x7FFB_0000_4321 if pid == 4711 else None
+
+    def do_GetProcessTimes(self, process, *times):
+        for number, pointer in enumerate(times):
+            ctypes.c_uint64.from_address(pointer).value = (133_000_000_000_000_001, 2, 3, 4)[number]
+        return 1
+
+    def do_QueryFullProcessImageNameW(self, process, flags, image, size):
+        name = ctypes.create_unicode_buffer(r"C:\EduBotics\python.exe")
+        ctypes.memmove(image, name, ctypes.sizeof(name))
+        return 1
+
+    def do_CloseHandle(self, process):
+        self.closed.append(process)
+        return 1
+
+
+def test_a_process_is_named_by_its_start_and_its_whole_image(monkeypatch):
+    """The next host ends the process a mark means: a kernel time or a bare ``python.exe`` would fit another one."""
+    dll = OneProcess().install(monkeypatch)
+    monkeypatch.setattr(identity.sys, "platform", "win32")
+    assert identity.of(4711) == {"pid": 4711, "created": 133_000_000_000_000_001, "image": r"C:\EduBotics\python.exe"}
+    assert dll.closed == [0x7FFB_0000_4321]
+    with pytest.raises(OSError):
+        identity.of(4712)
 
 
 def test_a_station_never_ends_another_process():

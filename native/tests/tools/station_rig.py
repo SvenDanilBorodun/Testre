@@ -161,6 +161,7 @@ def order_of(journal: list, *wanted) -> list:
 
 STATION = """
 import json, sys, time
+from pathlib import Path
 engine, tools, folder, values = sys.argv[1:5]
 sys.argv[1:] = sys.argv[5:]
 sys.path[:0] = [engine, tools]
@@ -175,6 +176,9 @@ if refused := values.pop("REFUSED", None):           # what the school's policy 
     def read(*given):
         raise policy.Refused(*refused)
     policy.read = read
+if data_root := values.pop("DATA_ROOT", None):       # the policy's own folder for this account's data
+    decide = policy.read
+    policy.read = lambda *given: decide(*given)._replace(user_root=Path(data_root))
 for name, value in values.items():
     setattr(supervisor, name, value)
 supervisor.children = lambda: {"arm_link": station_children.ArmLink(folder), "capture": station_children.Capture(folder),
@@ -188,14 +192,16 @@ class NoChildren:
 
     def __init__(self) -> None:
         self.done: Future = Future()
+        self.told: list = []
 
     def start(self) -> None:
-        pass
+        self.told.append("start")
 
     def arm(self) -> None:
         pass
 
     def leave(self, session_end: bool) -> None:
+        self.told.append(("leave", session_end))
         if not self.done.done():
             self.done.set_result(None)
 
@@ -238,7 +244,7 @@ def killed_host(folder: Path, values: dict, **orders) -> tuple:
 class StationProcess:
     """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
     is stopped, killed or left alone. ``values`` replace constants of ``supervisor``; ``HANGS`` and ``REFUSED``
-    are ``STATION``'s; without ``reads`` the host lives and reads nothing the station says."""
+    are ``STATION``'s, like ``DATA_ROOT``; without ``reads`` the host lives and reads nothing the station says."""
 
     def __init__(self, folder: Path, values=None, reads: bool = True, **orders) -> None:
         import json

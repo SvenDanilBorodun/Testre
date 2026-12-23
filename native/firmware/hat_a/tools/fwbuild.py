@@ -134,11 +134,17 @@ def image_description(app: bytes) -> dict:
     }
 
 
-def description_problems(desc: dict, variant: str, build_number: int) -> list:
+def version_name(variant: str, acceleration, tracker: bool) -> str:
+    """The version after the build number: the variant, and what a bench image was built with ("bench-254t")."""
+    chosen = ("" if acceleration is None else str(acceleration)) + ("t" if tracker else "")
+    return f"{variant}-{chosen}" if chosen else variant
+
+
+def description_problems(desc: dict, variant: str, build_number: int, name: str = "") -> list:
     problems = []
     if desc["app_desc_magic"] != APP_DESC_MAGIC:
         problems.append(f"esp_app_desc_t magic {desc['app_desc_magic']:#x}")
-    if desc["version"] != f"b{build_number}-{variant}":
+    if desc["version"] != f"b{build_number}-{name or variant}":
         problems.append(f"PROJECT_VER {desc['version']!r}")
     if desc["magic"] != "EDBD":
         problems.append(f"no bp_image_desc_t at offset {DESC_OFFSET} (magic {desc['magic']!r})")
@@ -279,12 +285,14 @@ def stage(root, variant, key_path):
     return proj
 
 
-def idf_build(root, variant, build_number, git_sha, logname):
+def idf_build(root, variant, build_number, git_sha, logname, acceleration=None, tracker=False):
     proj = os.path.join(root, "proj")
     build = os.path.join(root, "build")
     run(["idf.py", "-C", proj, "-B", build, f"-DSDKCONFIG={build}/sdkconfig",
          f"-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.{variant};sdkconfig.defaults.key",
-         f"-DBP_BUILD_NUMBER={build_number}", f"-DBP_VARIANT_NAME={variant}", f"-DBP_GIT_SHA={git_sha}", "build"],
+         f"-DBP_BUILD_NUMBER={build_number}", f"-DBP_VARIANT_NAME={version_name(variant, acceleration, tracker)}",
+         f"-DBP_GIT_SHA={git_sha}", *([f"-DBP_BENCH_ACCELERATION={acceleration}"] if acceleration is not None else []),
+         *(["-DBP_TRACKER=1"] if tracker else []), "build"],
         logname)
     return {
         "app": os.path.join(build, f"{PROJECT}.bin"),
@@ -341,7 +349,7 @@ def qemu_path():
         glob.glob("/opt/esp/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa"))[-1]
 
 
-def qemu_board(variant, build_number, git_sha, key_path):
+def qemu_board(variant, build_number, git_sha, key_path, motion):
     """The whole image under QEMU (qemu_board.py): ({scenario: problems}, {scenario: measurements})."""
     import qemu_board as qb  # noqa: PLC0415 - only this check needs the protocol and the simulator
     shipped = merged_flash("/work_a/build", "shipped")
@@ -349,14 +357,14 @@ def qemu_board(variant, build_number, git_sha, key_path):
     if variant != "diag":
         proj = stage("/work_hooked", variant, key_path)
         add_hooks(proj)
-        idf_build("/work_hooked", variant, build_number, git_sha, "build_hooked.log")
+        idf_build("/work_hooked", variant, build_number, git_sha, "build_hooked.log", **motion)
         hooked = merged_flash("/work_hooked/build", "hooked")
-    return qb.run_all(variant, qemu_path(), shipped, hooked, "/work_qemu_board")
+    return qb.run_all(variant, qemu_path(), shipped, hooked, "/work_qemu_board", motion["tracker"])
 
 
 def copy_outputs(art):
-    names = {"app": f"{PROJECT}.bin", "elf": f"{PROJECT}.elf", "bootloader": "bootloader.bin", "partition_table": "partition-table.bin",
-             "ota_data": "ota_data_initial.bin", "map": f"{PROJECT}.map", "sdkconfig": "sdkconfig.resolved"}
+    names = {"app": f"{PROJECT}.bin", "elf": f"{PROJECT}.elf", "bootloader": "bootloader.bin",
+             "partition_table": "partition-table.bin", "ota_data": "ota_data_initial.bin", "map": f"{PROJECT}.map", "sdkconfig": "sdkconfig.resolved"}
     for key, name in names.items():
         shutil.copyfile(art[key], os.path.join(OUT, name))
     # flash_args for the flat output folder: the build's offsets, the files' own names.
@@ -502,6 +510,8 @@ def main(argv=None):
     ap.add_argument("--git-sha", required=True)
     ap.add_argument("--commit", required=True)
     ap.add_argument("--key-kind", choices=("release", "scratch", "bench"), required=True)
+    ap.add_argument("--acceleration", type=int, choices=range(255), metavar="0..254")
+    ap.add_argument("--tracker", action="store_true")
     ap.add_argument("--check-repro", action="store_true")
     ap.add_argument("--map-check", action="store_true")
     ap.add_argument("--check-key", action="store_true")
@@ -517,13 +527,15 @@ def main(argv=None):
 
     log(f"build {args.variant} b{args.build_number} at /work_a")
     stage("/work_a", args.variant, key_path)
-    art = idf_build("/work_a", args.variant, args.build_number, args.git_sha, "build_a.log")
+    motion = {"acceleration": args.acceleration, "tracker": args.tracker}
+    name = version_name(args.variant, **motion)
+    art = idf_build("/work_a", args.variant, args.build_number, args.git_sha, "build_a.log", **motion)
     manifest = {
         "schema": "edubotics-firmware-build/1",
         "board": "hat_a",
         "variant": args.variant,
         "build_number": args.build_number,
-        "fw_version": f"b{args.build_number}-{args.variant}",
+        "fw_version": f"b{args.build_number}-{name}",
         "commit": args.commit,
         "image": IMAGE,
         "app_sha256": sha256_file(art["app"]),
@@ -544,7 +556,7 @@ def main(argv=None):
         app = fh.read()
     with open(art["bootloader"], "rb") as fh:
         bootloader = fh.read()
-    problems += description_problems(image_description(app), args.variant, args.build_number)
+    problems += description_problems(image_description(app), args.variant, args.build_number, name)
     nm = subprocess.run(["xtensa-esp32-elf-nm", art["core_lib"]], capture_output=True, text=True, check=True).stdout
     problems += atomics_problems(nm)
     manifest["config_check"] = "fail" if problems else "pass"
@@ -555,7 +567,8 @@ def main(argv=None):
     if args.check_repro:
         log("second build at /build/other/path")
         stage("/build/other/path", args.variant, key_path)
-        art_b = idf_build("/build/other/path", args.variant, args.build_number, args.git_sha, "build_b.log")
+        art_b = idf_build("/build/other/path", args.variant, args.build_number, args.git_sha, "build_b.log",
+                          **motion)
         pairs = {k: (sha256_file(art[k]), sha256_file(art_b[k])) for k in ("app", "bootloader", "partition_table")}
         for k, (a, b) in pairs.items():
             print(f"repro {k}: {a} {b}", flush=True)
@@ -604,7 +617,7 @@ def main(argv=None):
 
     if args.qemu_board:
         log("the whole image under QEMU against the simulated arm")
-        problems, told = qemu_board(args.variant, args.build_number, args.git_sha, key_path)
+        problems, told = qemu_board(args.variant, args.build_number, args.git_sha, key_path, motion)
         manifest["qemu_board"] = "fail" if any(problems.values()) else "pass"
         manifest["qemu_board_scenarios"] = {name: "pass" if not found else found for name, found in problems.items()}
         manifest["qemu_board_told"] = {name: values for name, values in told.items() if values}

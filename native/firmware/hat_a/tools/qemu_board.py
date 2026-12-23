@@ -46,10 +46,11 @@ CODE[0] = "ok"
 STATE = G.ENUMS["kernel_state"]
 LATCH = {name: 1 << bit for name, bit in G.BITS["latch"].items()}
 KEY_DOWN = 1 << G.BITS["state_flags"]["stop_key_down"]
+ATTEMPTS = 5           # of a scenario whose servo replies came late: seen three times in a row at load 65
 POWERON = 1
 RST = {0: "sw", 4: "panic", 5: "int_wdt", 6: "task_wdt"}  # esp_reset_reason_t as the RTC register's hint
 RESET_HINT = 0x3FF480B8  # RTC_CNTL_STORE6_REG, where ESP-IDF's esp_reset_reason_set_hint leaves the reason
-BOOT_S = 6.0           # until the board answers PROBE: 1 s here, more on a busy runner
+BOOT_S = 30.0          # until the board answers PROBE: 1 s on an idle computer, over 6 s seen on an overloaded one
 
 
 def _connect(path):
@@ -215,7 +216,7 @@ class QemuBoard:
         got = self.wait(lambda n, f: n == "HELLO_ACK" and f["session_nonce"] == nonce, 3.0, mark)
         return None if got is None else got[2]
 
-    def do(self, name, timeout=2.0, **fields):
+    def do(self, name, timeout=5.0, **fields):
         """A command and its ACK's result by name (None: no ACK)."""
         mark = len(self.frames)
         cmd_id = self.send(name, **fields)
@@ -232,7 +233,7 @@ class QemuBoard:
     def events(self, since=0):
         return [CODE.get(e["code"], e["code"]) for e in self.named("EVENT", since)]
 
-    def event(self, code, timeout=1.0, since=0):
+    def event(self, code, timeout=5.0, since=0):
         """The frame of the first EVENT ``code`` from index ``since`` on, or None."""
         return self.wait(lambda n, f: n == "EVENT" and CODE.get(f["code"]) == code, timeout, since)
 
@@ -318,7 +319,7 @@ def boot(board, p, *, state, mask, probe="ok", nonce=0x71):
     p.equal(board.writes[mark:], [], "register writes before a command")
     p.expect(board.instructions <= READS_ONLY, f"the boot sent instructions {sorted(board.instructions)}")
     board.instructions.clear()
-    p.equal(ack["features"], 0, "features (BP_TRACKER is off in every shipped build)")
+    p.equal(ack["features"], board.features, "features (BP_TRACKER, in a bench image that asked for it)")
     return ack
 
 
@@ -454,14 +455,16 @@ def hooked_motion(board, p):
         return
     end = (HOME[0] + 300, *HOME[1:])
     p.equal(board.path(HOME, end, 1_000_000), "ok", "TRAJ")
-    p.expect(board.event("traj_done", 3.0), "no traj_done")
+    p.expect(board.event("traj_done", 10.0), "no traj_done")
     p.equal(board.state()["goal"][0], end[0], "the goal at the path's end")
     p.equal(board.do("MODE", mode=2, reserved=0), "ok", "MODE SETPOINT")
     for k in range(60):
         board.send("SETPOINT", seq=k, tick=[end[0] - 4 * k, *HOME[1:]], v_ff=[0] * 6, span_us=0)
         time.sleep(0.02)
     time.sleep(0.05)
-    p.equal(board.state()["goal"][0], end[0] - 4 * 59, "the goal of the newest setpoint")
+    goal, newest = board.state()["goal"][0], end[0] - 4 * 59
+    p.expect(abs(goal - newest) <= (16 if board.features else 0), f"goal {goal}, the newest setpoint {newest}: the "
+             "tracker brakes a stream that ended a few ticks beside it, without it the goal is the row")
     p.equal(board.do("MODE", mode=0, reserved=0), "ok", "MODE HOLD")
     p.equal(board.events().count("setpoint_refused"), 0, "setpoints refused")
     start = tuple(board.state()["goal"])
@@ -474,8 +477,8 @@ def hooked_motion(board, p):
             board.hook("k1")
         else:
             board.beating = False
-        got = board.event(latch, 3.0, mark)
-        done = board.event("stop_done", 3.0, mark)
+        got = board.event(latch, 10.0, mark)
+        done = board.event("stop_done", 10.0, mark)
         if p.expect(got and done, f"{cause}: no {latch} and stop_done"):
             state = board.state()
             p.expect(state["kernel_state"] == STATE["hold"] and state["latch_mask"] & LATCH[latch], f"{cause}: {state}")
@@ -517,7 +520,7 @@ def hooked_flash(board, p):
     mark = len(board.frames)
     moving = board.state()["board_us"]
     answer = board.hook("f400")
-    done = board.event("traj_done", 3.0)
+    done = board.event("traj_done", 10.0)
     p.expect(answer is not None and answer[1] == "ok" and int(answer[2]) >= 400_000, f"the stall: {answer}")
     p.expect(done is not None and done[2]["board_us"] - moving > 1_000_000, "the path ran to its end first")
     time.sleep(0.5)
@@ -594,13 +597,13 @@ HOOKED = {
     "motion": (hooked_motion, _arm),
     "flash": (hooked_flash, _arm),
     # the bus task hangs: the link task's monitor restarts the chip 200 ms after its last progress
-    "bus_task_hangs": (crash("h", {"sw"}, 0.15, 1.0), _arm),
+    "bus_task_hangs": (crash("h", {"sw"}, 0.15, 5.0), _arm),
     # both hang: only the task watchdog is left, 1 s
-    "both_tasks_hang": (crash("H", {"task_wdt"}, 0.8, 3.0), _arm),
-    "bus_task_panics": (crash("p", {"panic"}, 0.0, 1.0), _arm),
-    "link_task_aborts": (crash("a", {"panic"}, 0.0, 1.0), _arm),
+    "both_tasks_hang": (crash("H", {"task_wdt"}, 0.8, 10.0), _arm),
+    "bus_task_panics": (crash("p", {"panic"}, 0.0, 5.0), _arm),
+    "link_task_aborts": (crash("a", {"panic"}, 0.0, 5.0), _arm),
     # the bus task's core takes no interrupt any more: the monitor again, or the interrupt watchdog (300 ms)
-    "interrupts_off": (crash("i", {"sw", "int_wdt"}, 0.15, 1.5), _arm),
+    "interrupts_off": (crash("i", {"sw", "int_wdt"}, 0.15, 5.0), _arm),
 }
 
 
@@ -612,19 +615,20 @@ def unanswered(board):
             any(CODE.get(a["result"]) in ("read", "read_after_energise") for a in board.named("ACK")))
 
 
-def run(name, scenario, bus, qemu, flash, work):
-    """(problems, measurements) of one scenario on a board of its own; begun again, twice at most and saying so,
-    when it failed and a reply had come too late."""
-    for attempt in range(3):
+def run(name, scenario, bus, qemu, flash, work, features):
+    """(problems, measurements) of one scenario on a board of its own; begun again, up to ``ATTEMPTS`` times
+    and saying so, when it failed and a reply had come too late."""
+    for attempt in range(ATTEMPTS):
         p = Problems()
         board = QemuBoard(qemu, flash, work, bus())
+        board.features = features
         try:
             scenario(board, p)
         except Exception as exc:  # noqa: BLE001 - a scenario that breaks is a failed scenario, with its reason
             p.append(f"{type(exc).__name__}: {exc}")
         finally:
             board.close()
-        if not p or not unanswered(board) or attempt == 2:
+        if not p or not unanswered(board) or attempt == ATTEMPTS - 1:
             break
         print(f"qemu-board {name}: again, the simulated arm answered too late ({p[0]})", flush=True)
     told = {key: getattr(board, key) for key in ("stack_free", "flash_gap_us", "restart_s") if hasattr(board, key)}
@@ -634,7 +638,7 @@ def run(name, scenario, bus, qemu, flash, work):
     return p, told
 
 
-def run_all(variant, qemu, shipped, hooked, work):
+def run_all(variant, qemu, shipped, hooked, work, tracker=False):
     """{name: problems} and {name: measurements} of every scenario of the variant."""
     problems, told = {}, {}
     plan = [("shipped", shipped, DIAG_SHIPPED if variant == "diag" else KERNEL_SHIPPED)]
@@ -643,5 +647,5 @@ def run_all(variant, qemu, shipped, hooked, work):
     for kind, flash, scenarios in plan:
         for name, (scenario, bus) in scenarios.items():
             label = f"{kind}_{name}"
-            problems[label], told[label] = run(label, scenario, bus, qemu, flash, work)
+            problems[label], told[label] = run(label, scenario, bus, qemu, flash, work, int(tracker))
     return problems, told

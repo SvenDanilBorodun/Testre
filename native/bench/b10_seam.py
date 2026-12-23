@@ -44,7 +44,7 @@ SPEEDS_RAD_S = (1.0, 2.0, round(CAP_RAD_S, 2))
 # The upper arm upright and the claw level: the forearm unfolds upwards, clear of the table all the way.
 FOLDED = (0.0, 1.5708, 1.4, -1.2792, 0.0, hat_arm.HOME[5])
 CASES = ("edge-2", "edge-3", "clamp") + tuple(f"truncated-{v}" for v in SPEEDS_RAD_S)
-REST_S = 1.0
+LOOK_ON_S = 1.0
 TRIES = 3
 
 
@@ -64,7 +64,7 @@ def judge_edge(sid, tick, driver_refuses, answer, detail, torque_mask):
 
 def judge_path(items, waypoints, end_tick):
     """A path of joint 3 toward the edge, from the snapshots of its motion and the rest after it."""
-    if not items or items[-1]["board_us"] - items[0]["board_us"] < waypoints[-1][0] + REST_S * 0.9e6 or \
+    if not items or items[-1]["board_us"] - items[0]["board_us"] < waypoints[-1][0] + LOOK_ON_S * 0.9e6 or \
             any(b["board_us"] - a["board_us"] > 1.5 * TICK_US for a, b in zip(items, items[1:])):
         return {}, ["the board's memory does not hold the motion"]
     base = items[0]["board_us"]
@@ -120,7 +120,7 @@ def path_case(arm, case, ask):
         end = held[:ELBOW] + [CLAMP_RAD] + held[ELBOW + 1:]
         points = [(held, 0.0), (end, (CLAMP_RAD - held[ELBOW]) / speed)]
     arm.play(points)
-    arm.run(REST_S)
+    arm.run(LOOK_ON_S)
     items = hat_arm.newest_motion(arm.ring())
     numbers, failures = judge_path(items, b4.ticks_of(points), CLAMP_TICK)
     return numbers, failures, hat_arm.state_rows(case, items, arm)

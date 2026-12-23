@@ -14,6 +14,25 @@
 #include "generated/bp_codes.h"
 #include "guards.h"
 
+/* What the bench image may be built with, for the motion gates X1, X4, X5 and X8 (build.sh --acceleration,
+ * --tracker), and no other image: another Acceleration with every goal of every mode, and the tracker. ENERGISE's
+ * seed keeps the driver's own. */
+#if BP_VARIANT != BP_VARIANT_BENCH && \
+    (defined(BP_BENCH_ACCELERATION) || (!defined(BP_HOST_BUILD) && defined(BP_TRACKER) && BP_TRACKER))
+#error "another Acceleration or the tracker is for the bench image alone"
+#endif
+#if defined(BP_BENCH_ACCELERATION)
+#if BP_BENCH_ACCELERATION < 0 || BP_BENCH_ACCELERATION > 254
+#error "Acceleration (register 41) is 0 to 254"
+#endif
+#undef BP_ACCELERATION_MOVING
+#undef BP_ACCELERATION_TELEOP
+#undef BP_ACCELERATION_SETPOINT
+#define BP_ACCELERATION_MOVING BP_BENCH_ACCELERATION
+#define BP_ACCELERATION_TELEOP BP_BENCH_ACCELERATION
+#define BP_ACCELERATION_SETPOINT BP_BENCH_ACCELERATION
+#endif
+
 #define N BP_ARM_N_SERVOS
 #define ALL ((uint8_t)((1u << N) - 1u))
 #define BIT(b) ((uint16_t)(1u << (b)))

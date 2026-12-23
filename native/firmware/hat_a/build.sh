@@ -10,7 +10,10 @@
 # signing key (owner Q-B3).
 #
 #   build.sh --variant prod|bench|diag [--check-repro] [--map-check] [--check-key] [--qemu-vectors]
-#            [--qemu-board] [--scratch-key | --bench-key <public key>]
+#            [--qemu-board] [--scratch-key | --bench-key <public key>] [--acceleration <0..254>] [--tracker]
+#
+# --acceleration and --tracker are for the bench variant alone (the motion gates X1, X4, X5, X8): another
+# Acceleration with every goal, the target tracker switched on. The image's version names them (b1-bench-254t).
 #
 # The verification key compiled into the image (CONFIG_SECURE_BOOT_VERIFICATION_KEY; checked on
 # update only, owner R2): prod and diag take native/firmware/keys/release_pub.pem, or, until the
@@ -32,7 +35,7 @@ die() {
 }
 usage() {
     say "usage: build.sh --variant prod|bench|diag [--check-repro] [--map-check] [--check-key] [--qemu-vectors]"
-    say "                [--qemu-board] [--scratch-key | --bench-key <public key>]"
+    say "                [--qemu-board] [--scratch-key | --bench-key <public key>] [--acceleration <0..254>] [--tracker]"
     exit 64
 }
 
@@ -46,10 +49,13 @@ VARIANT=""
 SCRATCH=0
 BENCH_KEY=""
 CHECKS=()
+MOTION=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --variant) [ $# -ge 2 ] || usage; VARIANT="$2"; shift 2 ;;
         --check-repro | --map-check | --check-key | --qemu-vectors | --qemu-board) CHECKS+=("$1"); shift ;;
+        --acceleration) [ $# -ge 2 ] || usage; MOTION+=("$1" "$2"); shift 2 ;;
+        --tracker) MOTION+=("$1"); shift ;;
         --scratch-key) SCRATCH=1; shift ;;
         --bench-key) [ $# -ge 2 ] || usage; BENCH_KEY="$2"; shift 2 ;;
         *) usage ;;
@@ -60,6 +66,12 @@ case "$VARIANT" in
     *) usage ;;
 esac
 [ "$SCRATCH" = 0 ] || [ -z "$BENCH_KEY" ] || die "--scratch-key and --bench-key exclude each other"
+[ "${#MOTION[@]}" = 0 ] || [ "$VARIANT" = bench ] || die "--acceleration and --tracker are for the bench variant only"
+for ((i = 0; i < ${#MOTION[@]}; i++)); do
+    [ "${MOTION[$i]}" = --acceleration ] || continue
+    case "${MOTION[$i + 1]}" in '' | *[!0-9]* | ????*) die "the acceleration is a number from 0 to 254" ;; esac
+    [ "${MOTION[$i + 1]}" -le 254 ] || die "the acceleration is a number from 0 to 254"
+done
 
 # The key: never a private one, never one that should not be in this image.
 KEYDIR=""
@@ -104,7 +116,7 @@ esac
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-say "variant $VARIANT, build $BUILD_NUMBER, key $KEY_KIND, commit $COMMIT, checks: ${CHECKS[*]:-none}"
+say "variant $VARIANT${MOTION[*]:+ ${MOTION[*]}}, build $BUILD_NUMBER, key $KEY_KIND, commit $COMMIT, checks: ${CHECKS[*]:-none}"
 docker run --rm \
     -v "$NATIVE:/src/native:ro" \
     -v "$KEYFILE:/key/verification_pub.pem:ro" \
@@ -112,5 +124,6 @@ docker run --rm \
     -e "BP_HOST_UID=$(id -u)" -e "BP_HOST_GID=$(id -g)" \
     "$IMAGE_REF" \
     python3 /src/native/firmware/hat_a/tools/fwbuild.py --variant "$VARIANT" --build-number "$BUILD_NUMBER" \
-    --git-sha "$GIT_SHA" --commit "$COMMIT" --key-kind "$KEY_KIND" ${CHECKS[@]+"${CHECKS[@]}"}
+    --git-sha "$GIT_SHA" --commit "$COMMIT" --key-kind "$KEY_KIND" ${MOTION[@]+"${MOTION[@]}"} \
+    ${CHECKS[@]+"${CHECKS[@]}"}
 say "outputs and BUILD-MANIFEST.json in $OUT"

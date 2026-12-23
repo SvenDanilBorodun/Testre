@@ -13,3 +13,10 @@ idf_component_register(SRCS "core/bp_frame.c" "core/generated/bp_msgs.c" "core/f
                             "core/monitor.c" "core/kernel.c"
                        INCLUDE_DIRS "core")
 target_compile_definitions(${COMPONENT_LIB} PUBLIC BP_VARIANT=${CONFIG_BP_VARIANT})
+# build.sh --variant bench --acceleration N / --tracker; kernel.c refuses both in any other image.
+if(DEFINED BP_BENCH_ACCELERATION)
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC BP_BENCH_ACCELERATION=${BP_BENCH_ACCELERATION})
+endif()
+if(DEFINED BP_TRACKER)
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC BP_TRACKER=${BP_TRACKER})
+endif()

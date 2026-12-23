@@ -92,8 +92,7 @@ def test_a_start_has_everything_the_tier_refuses_to_start_without(place, tmp_pat
         "EDUBOTICS_DATA_ROOT": str(root / "datasets"), "HF_HOME": str(root / "hf"), "HF_HUB_DISABLE_TELEMETRY": "1",
         "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1", "EDUBOTICS_SCENE_CAMERA_PROFILE": "legacy", "EDUBOTICS_WRIST_CAMERA": "0"}
     assert all((root / name).is_dir() for name in ("datasets", "hf")) and (tmp_path / "kit" / "calib" / MAX.sid).is_dir()
-    assert given["NO_PROXY"] == "127.0.0.1" and os.environ.items() - given.items() == set(), (
-        "the rest of the environment, the school's proxy included, goes along")
+    assert given["NO_PROXY"] == "127.0.0.1", "the school's proxy goes along"
 
 
 def test_the_calibration_folder_is_the_first_start_s_and_not_the_app_s(place, tmp_path):
@@ -152,12 +151,40 @@ def test_a_start_whose_files_cannot_be_read_is_refused(place, monkeypatch):
     assert str(refusal.value) == texts_de.FILE_FAILED_DE
 
 
-def test_no_token_of_this_pc_reaches_a_child(place, monkeypatch):
-    """The student's token is the page's to hand over; one that lies in the PC's environment is somebody else's."""
-    for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_TOKEN_PATH"):
-        monkeypatch.setenv(name, TOKEN)
+# What an IT, an Anaconda that is gone or a classmate's script leaves in a PC's environment, and where it would send a
+# student's token, datasets, models, keys or calls.
+OF_THE_PC = {
+    "HF_TOKEN": TOKEN, "HUGGING_FACE_HUB_TOKEN": TOKEN, "HF_TOKEN_PATH": "/Users/Shared/token", "HF_ACCESS_TOKEN": TOKEN,
+    "HF_HUB_CACHE": "/Users/Shared/hub", "HUGGINGFACE_HUB_CACHE": "/Users/Shared/hub", "HF_XET_CACHE": "/Users/Shared/xet",
+    "HF_LEROBOT_HOME": "/Users/Shared/lerobot", "HF_MODULES_CACHE": "/Users/Shared/mod", "HF_ENDPOINT": "http://evil.example",
+    "HF_HUB_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1", "HF_HUB_DOWNLOAD_TIMEOUT": "0", "XDG_CACHE_HOME": "/Users/Shared/xdg",
+    "SSL_CERT_FILE": "/gone/cacert.pem", "SSL_CERT_DIR": "/gone", "REQUESTS_CA_BUNDLE": "/gone", "CURL_CA_BUNDLE": "/gone",
+    "SSLKEYLOGFILE": "/Users/Shared/keys", "NETRC": "/Users/Shared/netrc", "HTTP_PROXY": "http://evil.example",
+    "PYTHONPATH": "/Users/Shared/py", "PYTHONHOME": "/gone", "PYTHONINSPECT": "1", "TORCH_HOME": "/Users/Shared/torch",
+    "WANDB_API_KEY": "x", "AWS_CONFIG_FILE": "/x", "CODE_CONTROL_PIPE": "x", "CODE_PACKAGE_SID": "S-1-1-0", "CODE_ANYTHING": "x",
+    "A_NAME_NOBODY_KNOWS": "x"}
+
+
+def test_nothing_of_this_pc_points_a_child_elsewhere(place, monkeypatch, lines):
+    """A child gets what stands on a list. The other way round, whatever nobody thought of goes in: a cache for the whole PC
+    takes one student's private datasets to where the next one reads them, an endpoint gets the token."""
+    before = place.environment()
+    for name, value in OF_THE_PC.items():
+        monkeypatch.setenv(name, value)
     for given in (place.prepare(1).environment, place.environment()):
-        assert not {"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_TOKEN_PATH"} & set(given) and TOKEN not in given.values()
+        assert not [name for name, value in given.items() if value == OF_THE_PC.get(name)]
+        assert set(given) - {"EDUBOTICS_ARM_TRIM"} == set(before)
+    (said,) = [line for line in lines if "reach nobody" in line]
+    assert all(name in said for name in ("HF_ENDPOINT", "SSL_CERT_FILE", "PYTHONPATH")) and TOKEN not in said
+
+
+def test_what_windows_and_the_way_out_need_goes_along(place, monkeypatch):
+    for name, value in {"SystemRoot": r"C:\Windows", "PATH": "x", "TEMP": "t", "HTTPS_PROXY": "http://schule:8080",
+                        "NO_PROXY": "127.0.0.1"}.items():
+        monkeypatch.setenv(name, value)
+    given = {name.upper(): value for name, value in place.environment().items()}
+    assert (given["SYSTEMROOT"], given["PATH"], given["TEMP"]) == (r"C:\Windows", "x", "t")
+    assert given["HTTPS_PROXY"] == "http://schule:8080" and given["NO_PROXY"] == "127.0.0.1"
 
 
 def test_the_activation_rollback_is_retired_and_ignored(place, monkeypatch, lines):

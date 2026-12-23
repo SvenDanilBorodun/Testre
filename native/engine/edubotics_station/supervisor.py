@@ -696,7 +696,8 @@ class Supervisor:
             return Verdict("armlink_gone", texts_de.LOOK_FAILED_DE)
         ours, theirs = multiprocessing.Pipe(duplex=True)
         try:
-            child = self._spawn(ARM_LINK, 0, self._arm_link.argv(theirs.fileno()), [theirs.fileno()], watched=False)
+            child = self._spawn(ARM_LINK, 0, self._arm_link.argv(theirs.fileno()), [theirs.fileno()],
+                                self._place.environment(), watched=False)
         finally:
             theirs.close()
         self._look_child = child

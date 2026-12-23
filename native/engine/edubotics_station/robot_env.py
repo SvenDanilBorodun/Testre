@@ -4,13 +4,17 @@
 # Licence Agreement; see LICENSE at the repository root.
 """What this PC gives a start of the robot's environment (spec C, C4-08a; Appendix 4 B6). The standard library only.
 
-The compose files said which variables reach a container; for the native app these tables do, for the robot tier, for the
-sidecar and the workers it starts, and for the capture process. ``COMPUTED`` is the station's to say, whatever stands in
-the PC's environment. ``FORWARDED`` are the values a rig may carry, from the station's own environment as it is.
-``RETIRED`` reach nobody, with the reason, and are named in the log when somebody set one, like every other
-``EDUBOTICS_*`` name: a misspelt one would otherwise look as if it counted.
+The compose files said which variables reach a container; for the native app these tables do, for every child: the robot
+tier with its sidecar and workers, the arm link, also the one that only looks, and the capture process. What stands in
+none of them goes in nowhere. ``COMPUTED`` is the station's to say, whatever stands in the PC's environment.
+``HANDED_ON`` is what Windows and Python need of it, and the school's proxy. ``FORWARDED`` are the values a rig may carry.
+``RETIRED`` reach nobody, with the reason; when somebody set one, or another name of ours or of a library that would have
+listened to it (``LISTENED_TO``), the log names it: it would otherwise look as if it counted.
 
-No child ever finds a Hugging Face token of this PC: the student's comes from the page, into memory (``hf-token.md``).
+A list of what stays out instead would miss the next one: a cache folder for the whole PC takes a student's private
+datasets to where the next one reads them, an endpoint gets the token, a certificate file of an Anaconda that is gone ends
+every call. No child ever finds a Hugging Face token of this PC: the student's comes from the page, into memory
+(``hf-token.md``).
 """
 
 from __future__ import annotations
@@ -71,7 +75,18 @@ RETIRED = {
     **dict.fromkeys(("EDUBOTICS_BIND_HOST", "EDUBOTICS_HOST_USB_BRIDGE", "EDUBOTICS_LAN_OPEN", "EDUBOTICS_ROS_NET_GATEWAY",
                      "EDUBOTICS_ROS_NET_SUBNET"), _COMPOSE),
 }
-TOKENS = ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_TOKEN_PATH")
+HANDED_ON = frozenset({
+    # Windows' own: a program without SystemRoot has no sockets, and one without TEMP writes where it may not
+    "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATH", "PATHEXT", "TEMP", "TMP", "OS", "USERPROFILE", "HOMEDRIVE",
+    "HOMEPATH", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA", "ALLUSERSPROFILE", "PUBLIC", "PROGRAMFILES", "PROGRAMFILES(X86)",
+    "PROGRAMW6432", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432", "DRIVERDATA", "COMPUTERNAME",
+    "USERNAME", "USERDOMAIN", "USERDOMAIN_ROAMINGPROFILE", "LOGONSERVER", "SESSIONNAME", "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION",
+    # the way out of a school (school_proxy)
+    "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    # development on macOS and Linux
+    "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "LD_LIBRARY_PATH"})
+LISTENED_TO = ("EDUBOTICS_", "HF_", "HUGGING", "SSL", "REQUESTS_", "CURL_", "PYTHON", "CODE_")
 _LOGGER = Logger("edubotics_station")
 
 
@@ -85,6 +100,11 @@ def longest_path(root) -> int:
     """How long the longest path gets that a recording below the account's folder ``root`` opens."""
     folder = len(f"{root}\\{READ_CACHE}".encode("utf-16-le")) // 2                       # Windows counts in UTF-16
     return max(2 * folder + _LOCK, folder + _TABLE)
+
+
+def handed_on(environment) -> dict:
+    """What of the PC's ``environment`` a child gets."""
+    return {name: value for name, value in environment.items() if name.upper() in HANDED_ON or name in FORWARDED}
 
 
 class Place:
@@ -126,17 +146,15 @@ class Place:
         environment = self.environment()
         if isinstance(trim, bool):
             environment["EDUBOTICS_ARM_TRIM"] = "1" if trim else "0"
-        ignored = sorted(name for name in os.environ if name.startswith("EDUBOTICS_") and name not in FORWARDED | COMPUTED)
+        ignored = sorted(name for name in os.environ if name.startswith(LISTENED_TO) and name not in FORWARDED | COMPUTED)
         if ignored:
             _LOGGER.warning("these variables of the PC reach nobody: " + "; ".join(
-                f"{name} ({RETIRED.get(name, 'nothing reads it')})" for name in ignored))
+                name + (f" ({RETIRED[name]})" if name in RETIRED else "") for name in ignored))
         return Prepared(environment, kit.camera_roles, kit.scene_camera_profile)
 
     def environment(self) -> dict:
         """A child's whole environment, now. No file is read for it: the supervisor's thread asks, for the capture process."""
-        given = {name: value for name, value in SCHOOL_PROXY.environment().items()
-                 if name not in TOKENS and (not name.startswith("EDUBOTICS_") or name in FORWARDED)}
-        return given | {
+        return handed_on(SCHOOL_PROXY.environment()) | {
             "EDUBOTICS_ROBOT_TYPE": ROBOT_TYPE,
             "EDUBOTICS_CALIB_DIR": str(self._calibration or self.kit.named_folder()),
             "EDUBOTICS_DATA_ROOT": str(self.root / "datasets"),

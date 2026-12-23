@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import multiprocessing
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -26,7 +27,7 @@ NATIVE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import station_children  # noqa: E402
 from edubotics_proc import channel, spawn  # noqa: E402  (station_children put native/engine on the path)
-from edubotics_station import supervisor  # noqa: E402
+from edubotics_station import robot_env, supervisor  # noqa: E402
 
 pytestmark = pytest.mark.stack
 START_S = 30.0           # a Python that imports the arm link says its first word 0.2 s after its start on a workstation
@@ -83,7 +84,7 @@ class Started:
     """A child as the supervisor starts it, ended on every way out."""
 
     def __init__(self, argv: list, handles: list) -> None:
-        self.process = spawn.spawn_child(argv, inherit_handles=handles)
+        self.process = spawn.spawn_child(argv, inherit_handles=handles, env=robot_env.handed_on(os.environ))
         self.said: list = []
         for stream in (self.process.stdout, self.process.stderr):
             threading.Thread(target=lambda stream=stream: self.said.extend(stream), daemon=True).start()

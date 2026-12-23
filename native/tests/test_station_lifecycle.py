@@ -384,7 +384,8 @@ def test_every_child_is_started_with_no_other_handle_of_the_station(tmp_path, mo
     monkeypatch.setattr(supervisor.spawn, "spawn_child", noted)
     with Rig(tmp_path) as rig:
         rig.up()
-    assert given == [("capture", 1, True), ("arm-link", 1, False), ("arm-link", 1, True), ("robot", 2, True)]
+    assert given == [("capture", 1, True), ("arm-link", 1, True), ("arm-link", 1, True), ("robot", 2, True)], (
+        "and each with an environment the station made, the look's arm link too")
 
 
 @pytest.mark.skipif(os.name != "posix", reason="SIGSTOP; on Windows test_supervisor's walk covers a child that hangs")

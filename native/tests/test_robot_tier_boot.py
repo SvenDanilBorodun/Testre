@@ -205,16 +205,16 @@ def is_daten_port(event: dict) -> bool:
 
 
 def tier_environment(tmp_path: Path, **changes) -> dict:
-    """What the station hands the tier (C4-08a computes it): this environment with the V1 and the account's
-    folders, its home and its user root under ``tmp_path``. A ``None`` value drops a name."""
+    """What the station hands the tier (``robot_env``): what a child gets of this environment, with the V1 and the
+    account's folders, its home and its user root under ``tmp_path``. A ``None`` value drops a name."""
+    from edubotics_station import robot_env
+
     home = tmp_path / "home"
-    env = dict(os.environ)
+    env = robot_env.handed_on(os.environ)
     env.update({"EDUBOTICS_ROBOT_TYPE": V1, "EDUBOTICS_CALIB_DIR": str(tmp_path / "calib"),
                 "EDUBOTICS_DATA_ROOT": str(tmp_path / "datasets"), "HF_HOME": str(tmp_path / "hf"),
                 "HF_HUB_DISABLE_TELEMETRY": "1", "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1", "HOME": str(home),
                 "USERPROFILE": str(home)})
-    for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
-        env.pop(name, None)
     for name, value in changes.items():
         if value is None:
             env.pop(name, None)

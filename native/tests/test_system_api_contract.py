@@ -688,6 +688,7 @@ def test_a_reset_says_whose_arm_check_still_counts(tmp_path, disk):
         folder = kit_calib.ensure_own_folder(root, account.sid, True) / "calibration"
         folder.mkdir()
         (folder / "arm_check.json").write_text("{}")
+        disk.facts_of[str(folder / "arm_check.json")] = disk.facts(folder / "arm_check.json")          # that account's
     with Station(tmp_path / "max", kit_root=root, for_machine=True) as station:
         status, answer = station.ask("POST", "/factory-reset", {"confirm": True, "confirm_again": True,
                                                                 "confirm_text": "ZURÜCKSETZEN"})

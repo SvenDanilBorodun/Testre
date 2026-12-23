@@ -308,13 +308,13 @@ def test_lines_that_are_no_events_end_no_listening(tmp_path):
 def test_a_fault_in_the_supervisor_costs_the_event_and_not_the_station(tmp_path, monkeypatch):
     """The one owner of the children, and an action that fails takes no other one along."""
     with Rig(tmp_path) as rig:
-        rig.supervisor._events.put(lambda: 1 / 0)
+        rig.supervisor._events.put(lambda: {}["nobody"])
         rig.up()
         monkeypatch.setattr(rig.supervisor._hops, "close", lambda: 1 / 0)
         assert rig.ask("stop").outcome == supervisor.STOPPED
         rig.log()
         text = rig.files()["station.log"]
-        assert "failed on an event (ZeroDivisionError" in text and "could not tier gone (ZeroDivisionError" in text
+        assert "failed on an event (KeyError" in text and "could not tier gone (ZeroDivisionError" in text
 
 
 def test_a_look_whose_arm_link_dies_found_no_arm(tmp_path):

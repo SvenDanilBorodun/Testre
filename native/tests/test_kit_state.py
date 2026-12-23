@@ -448,6 +448,11 @@ def test_a_reset_forgets_the_kit_and_this_account_s_calibration_alone(machine, d
     hers = machine / "calib" / EVA.sid / "calibration" / "arm_check.json"
     hers.write_text("{}")
     disk.account = MAX.sid
+    disk.facts_of[str(hers)] = disk.facts(hers)._replace(owner=MAX.sid)
+    assert max_s.reset() is False, "a file somebody else put there is in force for nobody"
+    disk.facts_of[str(hers)] = disk.facts(hers)._replace(owner=EVA.sid)
+    (max_s.own_folder() / "calibration").mkdir()
+    max_s.change(wrist_camera=True, scene_camera_profile="tower_v1")
     assert max_s.reset() is True, "another account's arm check is still in force"
     assert not mine.exists() and hers.exists() and (machine / "calib" / f"{MAX.sid}.2").exists()
     state = max_s.read()

@@ -283,8 +283,8 @@ class KitState:
         self._spare_id = secrets.token_urlsafe(16)
         self._write(lambda content: {"station_id": self._spare_id})
         with os.scandir(calib) as entries:
-            return any(kit_calib.folder_verdict(entry.path) == "ok" and Path(entry.path, "calibration", "arm_check.json").exists()
-                       for entry in entries)
+            return any(kit_calib.folder_verdict(entry.path) == "ok" and kit_calib.file_verdict(
+                Path(entry.path, "calibration", "arm_check.json"), entry.name.partition(".")[0]) == "ok" for entry in entries)
 
 
 def _is_id(value) -> bool:

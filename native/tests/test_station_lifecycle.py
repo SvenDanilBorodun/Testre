@@ -353,6 +353,15 @@ def test_a_look_whose_arm_link_dies_found_no_arm(tmp_path):
         assert rig.supervisor.verdict.follower_code == "armlink_gone" and not rig.stage.journal("robot")
 
 
+def test_a_robot_that_cannot_be_asked_for_is_said_at_once(tmp_path, monkeypatch):
+    """Whatever goes wrong before the arm link of a look is there: the look ends, and nobody waits a minute for it."""
+    with Rig(tmp_path) as rig:
+        rig.wait_for(supervisor.DOWN)
+        monkeypatch.setattr(rig.place, "take", lambda use: 1 / 0)
+        rig.supervisor.verdict = None
+        assert rig.ask("start", 10) == supervisor.Answer(supervisor.NOT_READY, texts_de.LOOK_FAILED_DE)
+
+
 def test_what_an_old_child_still_says_is_nobody_s(tmp_path):
     """Its lines can lie in the queue behind the start of the next one."""
     with Rig(tmp_path) as rig:

@@ -696,8 +696,9 @@ class Supervisor:
     def _look_at_the_arms(self, over: threading.Event, use: int) -> None:
         """Beside the supervisor: this account takes the robot, then a short-lived arm link says which arms are there.
         ``looked`` is said once that process is gone, so no pair ever starts beside it."""
-        why, verdict = self._place.take(use), None
+        why, verdict = None, None
         try:
+            why = self._place.take(use)
             if why is None and self._arm_link is None:
                 verdict = Verdict("not_built", texts_de.ARM_LINK_MISSING_DE)
             elif why is None:

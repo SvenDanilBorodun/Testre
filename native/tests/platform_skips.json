@@ -19,31 +19,13 @@
       "closes_by": "owner"
     },
     {
-      "module": "test/test_recording_shutdown.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "skip",
-      "skip_because": "kills_the_worker",
-      "tests": [
-        "test_a_keyboardinterrupt_in_the_waiting_thread_never_cuts_the_finalize"
-      ],
-      "reason": "sends its own process SIGINT with os.kill, which on Windows is TerminateProcess: the pytest worker dies with it and, under the emulation, the run then hangs; the native stop is the control channel's shutdown (compatibility-runtime rule R14), not a signal",
-      "closes_by": "C5-08"
-    },
-    {
       "module": "test/test_daten_download_worker.py",
       "platforms": [
         "win32"
       ],
       "kind": "skips_itself",
       "tests": [
-        "test_a_changed_slot_ends_the_worker_with_nobody_polling",
         "test_a_cleaner_from_download_a_never_removes_download_bs_tmp",
-        "test_a_dead_parent_ends_the_worker",
-        "test_a_kill_before_the_first_rename_keeps_the_old_copy_its_record_and_its_marker",
-        "test_a_kill_between_the_renames_is_recovered_at_once",
-        "test_a_stage_never_takes_over_a_tmp_it_could_not_clear",
         "test_a_stalled_cleaner_never_removes_the_next_downloads_keep_copy",
         "test_a_stalled_cleaner_never_spoils_the_recovery_of_a_killed_download",
         "test_the_cleaner_leaves_a_tmp_that_was_made_anew_while_it_waited",
@@ -55,20 +37,23 @@
         "test_the_cleaners_lock_is_the_stage_lock",
         "test_the_tmp_goes_although_the_writers_run_until_the_exit"
       ],
-      "reason": "the swap by two renames, its fixed tmp names and the cleaner process (dir_fd, pass_fds, POSIX signals); on Windows a dataset is stored in generations, no folder is renamed and the supervisor removes what a worker leaves, whose rules test_dataset_generations.py and test_daten_generations.py hold",
-      "closes_by": "C5-08"
+      "reason": "they hold POSIX's cleaner process, which removes an ended worker's fixed tmp folder through a directory handle (dir_fd, pass_fds). Windows starts none (test_platform_compat.py::test_windows_starts_no_cleaner): the supervisor removes what a worker built under a name nobody gets again, also when its threads wrote until the end (test_daten_download_worker.py::test_a_worker_killed_while_it_writes_leaves_nothing)",
+      "closes_by": "owner"
     },
     {
-      "module": "test/test_daten_timeout.py",
+      "module": "test/test_daten_download_worker.py",
       "platforms": [
         "win32"
       ],
       "kind": "skips_itself",
       "tests": [
-        "test_a_wait_that_never_ends_fails_within_the_limit"
+        "test_a_changed_slot_ends_the_worker_with_nobody_polling",
+        "test_a_kill_before_the_first_rename_keeps_the_old_copy_its_record_and_its_marker",
+        "test_a_kill_between_the_renames_is_recovered_at_once",
+        "test_a_stage_never_takes_over_a_tmp_it_could_not_clear"
       ],
-      "reason": "the Daten tests' hang guard (test/daten_timeout.py) is a SIGALRM timer and Windows has no SIGALRM: the test skips itself there (its own skipif), and without the guard its child pytest's waits would never end before the test's 60 s subprocess timeout",
-      "closes_by": "C5-08"
+      "reason": "they hold the swap by two renames, its fixed tmp name and the token's file, none of which the native app has; their Windows halves run there: test_dataset_generations.py::test_a_first_download_that_dies_anywhere_is_whole_or_not_there, test_dataset_generations.py::test_a_swap_that_dies_anywhere_leaves_the_old_content_or_the_new_one, test_dataset_generations.py::test_a_new_dataset_gets_a_name_nobody_has, test_daten_generations.py::test_a_kill_in_the_middle_keeps_the_old_dataset_and_its_crash_marker and test_hf_token_memory.py::test_a_token_that_changes_ends_the_running_download",
+      "closes_by": "owner"
     },
     {
       "module": "test/test_hf_token_node_wiring.py",

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import functools
 import os
 import signal
 import sys
@@ -145,16 +146,25 @@ def test_a_datamanager_without_the_method_is_unsupported():
 def test_a_keyboardinterrupt_in_the_waiting_thread_never_cuts_the_finalize(monkeypatch):
     # The node sets SIGINT to SIG_DFL, so no KeyboardInterrupt reaches it; the
     # helper does not rely on that (the smoke test and any other caller).
+    # On Windows os.kill() with SIGINT ends the process; a Ctrl+C raises the
+    # signal inside it, and the wait notices at the end of its slice.
     monkeypatch.setattr(signal, 'SIGINT', signal.SIGINT)
-    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    interrupted = []
+
+    def interrupt(signum, frame):
+        interrupted.append(threading.current_thread() is threading.main_thread())
+        raise KeyboardInterrupt
+    previous = signal.signal(signal.SIGINT, interrupt)
+    ctrl_c = signal.raise_signal if os.name == 'nt' else functools.partial(os.kill, os.getpid())
     try:
-        dm = _DataManager(sleep_s=0.6)
-        threading.Timer(0.15, lambda: os.kill(os.getpid(), signal.SIGINT)).start()
+        dm = _DataManager(sleep_s=0.9)
+        threading.Timer(0.15, ctrl_c, [signal.SIGINT]).start()
         out = rs.finalize_for_shutdown(dm, 5.0)
     finally:
         signal.signal(signal.SIGINT, previous)
+    assert interrupted == [True]
     assert out['verdict'] == 'finalized'
-    assert out['seconds'] >= 0.5
+    assert out['seconds'] >= 0.8
 
 
 def test_a_broken_output_pipe_cannot_abort_the_finalize():

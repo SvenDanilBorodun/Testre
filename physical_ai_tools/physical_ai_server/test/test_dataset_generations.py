@@ -1264,7 +1264,7 @@ def test_the_daten_suites_pass_with_every_dataset_in_generations(tmp_path):
     worker_tests = ast.parse(STEPS.with_name('test_daten_download_worker.py').read_text(encoding='utf-8'))
     renames_only = {node.name for node in worker_tests.body if isinstance(node, ast.FunctionDef)
                     and 'renames_only' in map(ast.unparse, node.decorator_list)}
-    assert skipped == renames_only and len(skipped) == 16, 'only the swap by two renames and its cleaner'
+    assert skipped == renames_only and len(skipped) == 15, 'only the swap by two renames and its cleaner'
     named = [p.name for p in runs.rglob('*gen-*')]
     assert sum(1 for n in named if P.name_of(n)) > 50, 'the run was not in generations'
     assert [n for n in named if re.fullmatch(r'\.?gen-\w+\.(sync|session|journal|lock).*', n)] == [], \

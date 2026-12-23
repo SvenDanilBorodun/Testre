@@ -647,6 +647,8 @@ def test_the_platform_skip_registry_is_well_formed():
         assert entry["platforms"] and set(entry["platforms"]) <= {"linux", "win32"}, module
         assert entry["platforms"] == sorted(set(entry["platforms"])), module
         assert len(entry["reason"].split()) >= 6, f"{module}: say why"
+        for file, test in re.findall(r"(test_\w+\.py)::(test_\w+)", entry["reason"]):   # what runs there instead
+            assert re.search(rf"^def {test}\b", (SERVER_ROOT / "test" / file).read_text(encoding="utf-8"), re.M), test
         assert PACKAGE_ID.match(entry["closes_by"]) or entry["closes_by"] == "owner", module
         if kind == "raises":
             assert entry["raises"].startswith(("ModuleNotFoundError: ", "ImportError: ")), module

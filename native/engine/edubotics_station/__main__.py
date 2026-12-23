@@ -33,6 +33,7 @@ from pathlib import Path
 import sys
 import threading
 import time
+import traceback
 
 from edubotics_proc import identity, listening_loop, log_drain, net_trust
 from edubotics_proc.channel import Channel, ChannelError
@@ -44,6 +45,7 @@ EXIT_BAD_CONTROL = 3
 EXIT_UNREADABLE_SETTINGS = 4
 EXIT_NOT_REACHABLE = 5
 EXIT_OVERDUE = 6
+LAST_WORDS_S = 1.0
 _LISTENER_ENDED = {"event": "the listener ended"}      # ours, never the host's: compared by identity
 _LOGGER = Logger("edubotics_station")
 
@@ -60,8 +62,9 @@ def _say(control: Channel, event: str, **fields) -> None:
         _LOGGER.warning(f"control channel: {event!r} was not sent, the host is gone")   # its end stops the station
 
 
-def _read(control: Channel, loop, events: asyncio.Queue) -> None:
-    """The channel's one reader: every event into ``events``, then ``None`` at its end."""
+def _read(control: Channel, loop, events: asyncio.Queue, last_resort: "_LastResort") -> None:
+    """The channel's one reader: every event into ``events``, then ``None`` at its end. It arms the last resort itself: the
+    loop may be what hangs."""
     with contextlib.suppress(RuntimeError):                  # the loop is closed: the station is ending
         try:
             for line in control.lines():
@@ -71,32 +74,57 @@ def _read(control: Channel, loop, events: asyncio.Queue) -> None:
                 except (ValueError, TypeError, KeyError):
                     is_one = False
                 if is_one:
+                    if event["event"] == "shutdown":
+                        last_resort.arm()
                     loop.call_soon_threadsafe(events.put_nowait, event)
                 else:                                        # never quoted: an event of the host may carry a key
                     _LOGGER.error("control channel: a line that is no event was skipped")
         finally:
+            last_resort.arm()
             loop.call_soon_threadsafe(events.put_nowait, None)
 
 
-def _end_overdue(within_s: float) -> None:
-    """The last resort of a stop: whoever started the next station finds the port and the arm free. A PC that sleeps in the
-    middle of it uses none of the time up."""
-    from edubotics_station.supervisor import SLICE_S, AwakeClock
+class _LastResort:
+    """Ends this process, whatever hangs in it: whoever starts the next station finds the port and the arm free. It
+    depends on nothing. Both its threads run before the first child does: Windows starts a new one under the lock of its
+    loader, which may be what hangs. It ends the process without a word to anybody, and what it has to say is said beside it,
+    while it waits ``LAST_WORDS_S`` and no longer: the reader of a line may be dead, and a disk may hang. A PC that sleeps
+    in the middle of a stop uses none of the time up."""
 
-    clock = AwakeClock()
-    end = clock.now() + within_s
-    while clock.now() < end:
-        time.sleep(SLICE_S)
-    print(f"edubotics_station: not gone {within_s:g} s after its stop: it ends as it is", file=sys.stderr, flush=True)
-    os._exit(EXIT_OVERDUE)
+    def __init__(self) -> None:
+        self._armed, self._speaking = threading.Event(), threading.Event()
+        for run in (self._end, self._speak):
+            threading.Thread(target=run, daemon=True, name="station-last-resort").start()
+
+    def arm(self) -> None:
+        """The stop begins now."""
+        self._armed.set()
+
+    def _end(self) -> None:
+        from edubotics_station.supervisor import SLICE_S, STATION_PARENT_GONE_BUDGET_S, AwakeClock
+
+        self._armed.wait()
+        try:
+            clock = AwakeClock()
+            end = clock.now() + STATION_PARENT_GONE_BUDGET_S
+            while clock.now() < end:
+                time.sleep(SLICE_S)
+            self._speaking.set()
+            time.sleep(LAST_WORDS_S)
+        finally:
+            os._exit(EXIT_OVERDUE)
+
+    def _speak(self) -> None:
+        self._speaking.wait()
+        print("edubotics_station: not gone long after its stop: it ends as it is", file=sys.stderr, flush=True)
 
 
-async def _run(control: Channel, front, account: str, settings_file: Path, supervised=None) -> int:
+async def _run(control: Channel, front, account: str, settings_file: Path, supervised, last_resort) -> int:
     """Serve until the host's stop, or until the listener ended; the exit code. ``supervised``: the children's owner."""
-    from edubotics_station import ports, supervisor
+    from edubotics_station import ports
 
     events: asyncio.Queue = asyncio.Queue()
-    threading.Thread(target=_read, args=(control, asyncio.get_running_loop(), events), daemon=True,
+    threading.Thread(target=_read, args=(control, asyncio.get_running_loop(), events, last_resort), daemon=True,
                      name="station-control").start()
     serving = False
     event = {"event": "rebind", "new_port": False}          # the start is the first try
@@ -115,15 +143,14 @@ async def _run(control: Channel, front, account: str, settings_file: Path, super
                 watching.add_done_callback(lambda task: events.put_nowait(_LISTENER_ENDED))
                 _say(control, "port", port=port)
                 _say(control, "ready")
-                if supervised is not None:
-                    supervised.start()
+                supervised.start()
         else:
             _LOGGER.warning(f"control channel: the event {event['event']!r} changes nothing now")
         event = await events.get()
     if event is _LISTENER_ENDED:
+        last_resort.arm()
         _LOGGER.error("the listener ended, nobody can reach the station any more: it stops")
-    if serving and supervised is not None:
-        threading.Thread(target=_end_overdue, args=(supervisor.STATION_PARENT_GONE_BUDGET_S,), daemon=True).start()
+    if serving:
         supervised.leave(session_end=event is not None and event.get("reason") == "session_end")
         ended = asyncio.wrap_future(supervised.done)
         while not ended.done():                             # a logoff may come in the middle of an orderly end
@@ -132,7 +159,6 @@ async def _run(control: Channel, front, account: str, settings_file: Path, super
             if following.done() and (later := following.result()) is not None and later.get("reason") == "session_end":
                 supervised.leave(session_end=True)
             following.cancel()
-    if serving:
         await front.stop()
     return EXIT_NOT_REACHABLE if event is _LISTENER_ENDED else 0
 
@@ -176,6 +202,7 @@ def main(argv=None) -> int:
     place = robot_env.Place(root, root / "settings.json", kit)
     supervised = supervisor.Supervisor(front.hops, place, lines, **supervisor.children())
     front.system_api = system_api.SystemApi(supervised, kit, decided, lines, _version())
+    last_resort = _LastResort()
     mark = identity.OwnMark(root / "run" / "station.lock")
     try:
         mark.write()
@@ -183,18 +210,18 @@ def main(argv=None) -> int:
         _LOGGER.error(f"station.lock could not be written ({type(error).__name__})")
     unreadable = None
     try:
-        code = asyncio.run(_run(control, front, account.sid, root / "settings.json", supervised),
+        code = asyncio.run(_run(control, front, account.sid, root / "settings.json", supervised, last_resort),
                            loop_factory=listening_loop.new_event_loop)
     except settings.Unreadable as error:
         unreadable = error
     finally:
         kit.release()
         mark.remove()
-        log_drain.drain(SINK.pending)
     return code if unreadable is None else _say_german(unreadable)
 
 
 def _say_german(sentence) -> int:
+    log_drain.drain(SINK.pending)                            # it is the last line
     print(sentence, file=sys.stderr, flush=True)
     return EXIT_UNREADABLE_SETTINGS
 
@@ -209,5 +236,20 @@ def _version() -> str:
         return ""
 
 
+def entry(argv=None) -> None:
+    """``main``, and the end of the process: the interpreter's own end waits for whoever has to read the last line, and for
+    every thread."""
+    said = sys.stderr = log_drain.Aside(sys.stderr)
+    code = 1
+    try:
+        code = main(argv)
+    except SystemExit as ended:                              # argparse's
+        code = ended.code if isinstance(ended.code, int) else 1
+    except BaseException:   # noqa: BLE001 - said, and the process still ends
+        traceback.print_exc()
+    log_drain.drain(lambda: SINK.pending() + said.pending())
+    os._exit(code)
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    entry()

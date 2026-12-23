@@ -10,14 +10,18 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import signal
+import socket
 import sys
+import threading
 import time
 import types
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
-from station_rig import StationProcess, is_alive, order_of  # noqa: E402
+import station_children  # noqa: E402
+from station_rig import StationProcess, is_alive, killed_host, order_of  # noqa: E402
 from edubotics_proc import identity, net  # noqa: E402
 from edubotics_station import supervisor  # noqa: E402
 
@@ -71,6 +75,51 @@ def test_a_logoff_in_the_middle_of_a_stop(tmp_path):
         asked = time.monotonic()
         station.channel.send("shutdown", reason="session_end")
         assert station.ended() == 0 and time.monotonic() - asked < 6.0
+
+
+@pytest.fixture
+def left_behind():
+    """The processes a killed host's station leaves are the test's to end, on every path."""
+    pids: list = []
+    yield pids
+    for pid in pids:
+        if is_alive(pid):
+            os.kill(pid, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)         # Windows: TerminateProcess
+
+
+@pytest.mark.parametrize("values, orders", [({}, {}), ({"ROBOT_TIER_STOP_BUDGET_S": 60.0, "STATION_PARENT_GONE_BUDGET_S": 2.0},
+                                                       {"robot": {"ignores_shutdown": True}})], ids=["orderly", "last resort"])
+def test_a_killed_host_leaves_no_station(tmp_path, left_behind, values, orders):
+    """Its death takes the ends of the station's stderr along: whoever says something there first and acts afterwards
+    never acts, and an arm stays under power with nobody in charge."""
+    pid, port = killed_host(tmp_path, values, **orders)
+    stage = station_children.Stage(tmp_path / "stage")
+    left_behind += [pid, *(entry["pid"] for entry in stage.journal(None, "starts"))]
+    # a child that hears nothing is the job's to end, which Windows alone has
+    ends = left_behind if os.name == "nt" or not orders else [pid]
+    end = time.monotonic() + 15
+    while alive := [one for one in ends if is_alive(one)]:
+        assert time.monotonic() < end, f"{len(alive)} live on"
+        time.sleep(0.02)
+    net.listen_exclusive(port=port).close()
+
+
+@pytest.mark.parametrize("overdue", [False, True])
+def test_a_host_that_reads_nothing_holds_no_station(tmp_path, overdue):
+    """It hangs, or stands in Windows' logoff handler: the pipe is full, and a process that ends the usual way waits for its
+    last line to be taken."""
+    values = {"ROBOT_TIER_STOP_BUDGET_S": 60.0, "STATION_PARENT_GONE_BUDGET_S": 2.0} if overdue else {}
+    with StationProcess(tmp_path, values, reads=False, robot={"ignores_shutdown": True} if overdue else {}) as station:
+        station.start_the_environment()
+        for _ in range(1500):                                            # each writes a line into the log
+            with socket.create_connection(("127.0.0.1", station.port), timeout=10) as client:
+                client.sendall(f"GET /x HTTP/1.1\r\nHost: 127.0.0.1:{station.port}\r\nConnection: close\r\n\r\n".encode())
+                client.recv(100)
+        asked = time.monotonic()
+        station.channel.close()
+        assert station.process.wait(15) == (6 if overdue else 0)
+        assert time.monotonic() - asked < 10
+        assert os.name != "nt" and overdue or not [pid for pid in station.pids() if is_alive(pid)]
 
 
 @pytest.mark.parametrize("reason", ["session_end", "window_closed"])
@@ -127,7 +176,7 @@ def test_a_station_that_cannot_end_ends_itself(tmp_path):
         station.start_the_environment()
         station.channel.close()
         assert station.ended() == 6
-        assert [line for line in station.output if "not gone 1 s after its stop" in line]
+        assert [line for line in station.output if "not gone long after its stop" in line]
         net.listen_exclusive(port=station.port).close()
 
 
@@ -150,8 +199,11 @@ def test_a_laptop_that_sleeps_in_the_middle_of_a_stop_has_all_its_time(monkeypat
     monkeypatch.setattr(station, "time", types.SimpleNamespace(sleep=sleep))
     monkeypatch.setattr(supervisor.AwakeClock.__init__, "__defaults__", (lambda: wall[0],))
     monkeypatch.setattr(station.os, "_exit", gone)
+    resort = object.__new__(station._LastResort)
+    resort._armed, resort._speaking = threading.Event(), threading.Event()
+    resort.arm()
     with pytest.raises(SystemExit) as ended:
-        station._end_overdue(supervisor.STATION_PARENT_GONE_BUDGET_S)
+        resort._end()
     assert ended.value.code == station.EXIT_OVERDUE
     assert abs(awake[0] - supervisor.STATION_PARENT_GONE_BUDGET_S) <= 3.0
 

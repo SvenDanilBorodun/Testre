@@ -35,6 +35,8 @@ from test_front_local_zone import ANSWER_S, Answer, exchange, write_web
 from test_robot_tier_boot import product_python  # noqa: F401  (a fixture)
 from edubotics_proc import channel, net, spawn
 from edubotics_station import ports, settings
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+from station_rig import NoChildren  # noqa: E402
 
 SID = "S-1-5-21-1004336348-1177238915-682003330-1001"
 START_S = 60.0           # ``ready`` came 0.4 s after the start on a workstation
@@ -392,7 +394,7 @@ def test_the_hosts_shutdown_stops_the_front(tmp_path, monkeypatch):
     host.send("shutdown", reason="window_closed")
     running = front.Front(write_web(tmp_path), "k" * 43)
     asyncio.run(asyncio.wait_for(station._run(channel.Channel(end._connection), running, SID,
-                                              tmp_path / "settings.json"), ANSWER_S))
+                                              tmp_path / "settings.json", NoChildren(), NoChildren()), ANSWER_S))
     assert stopped == [True] and [host.receive(1.0)["event"], host.receive(1.0)["event"]] == ["port", "ready"]
     host.close()
 
@@ -480,7 +482,7 @@ def _free_listeners():
 @pytest.mark.stack
 @pytest.mark.parametrize("code", [0, 5])
 def test_the_last_lines_are_written_before_the_exit(tmp_path, monkeypatch, code):
-    """The log's writer is a daemon thread, slow here: ``main()`` returns when it has nothing left to write, and with
+    """The log's writer is a daemon thread, slow here: the process ends when it has nothing left to write, and with
     what the run ended with (5: its listener ended)."""
     from edubotics_runtime.logger import SINK
     from edubotics_station import __main__ as station, school_proxy
@@ -503,9 +505,16 @@ def test_the_last_lines_are_written_before_the_exit(tmp_path, monkeypatch, code)
     monkeypatch.setattr(station.asyncio, "run", forty_lines)
     monkeypatch.setattr(station.sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(b"k" * 43)))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(sys, "stderr", sys.stderr)                                        # put back afterwards
+
+    def gone(code):
+        raise SystemExit(code)
+    monkeypatch.setattr(station.os, "_exit", gone)
     handlers = list(logging.getLogger().handlers)
     try:
-        assert station.main(["--control", "0", "--web", str(write_web(tmp_path))]) == code
+        with pytest.raises(SystemExit) as ended:
+            station.entry(["--control", "0", "--web", str(write_web(tmp_path))])
+        assert ended.value.code == code
     finally:
         logging.getLogger().handlers = handlers
         logging.captureWarnings(False)

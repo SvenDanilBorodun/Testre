@@ -7,8 +7,10 @@ is ended when the ``with`` ends, on every way out."""
 
 from __future__ import annotations
 
+from concurrent.futures import Future
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -175,16 +177,68 @@ for name, value in values.items():
     setattr(supervisor, name, value)
 supervisor.children = lambda: {"arm_link": station_children.ArmLink(folder), "capture": station_children.Capture(folder),
                                "tier": station_children.tier_argv(folder)}
-sys.exit(station.main(sys.argv[1:]))
+station.entry(sys.argv[1:])
 """
+
+
+class NoChildren:
+    """A station's supervisor and its last resort, for a test of what serves the page alone."""
+
+    def __init__(self) -> None:
+        self.done: Future = Future()
+
+    def start(self) -> None:
+        pass
+
+    def arm(self) -> None:
+        pass
+
+    def leave(self, session_end: bool) -> None:
+        if not self.done.done():
+            self.done.set_result(None)
+
+
+HOST = """
+import json, sys
+from pathlib import Path
+sys.path[:0] = sys.argv[1:4]
+from station_rig import StationProcess
+station = StationProcess(Path(sys.argv[4]), json.loads(sys.argv[5]), **json.loads(sys.argv[6]))
+station.__enter__()
+station.start_the_environment()
+print(station.process.pid, station.port, flush=True)
+sys.stdin.read()
+"""
+
+
+def killed_host(folder: Path, values: dict, **orders) -> tuple:
+    """``(pid, port)`` of a station whose environment runs and whose host, a process of its own, was killed just now: every
+    end the host held of its pipes is gone, as Windows leaves them."""
+    import json
+
+    from edubotics_proc import spawn
+
+    here = Path(__file__).resolve().parent
+    argv = spawn.python_argv("-c", HOST, str(Path(spawn.__file__).resolve().parents[1]), str(here), str(here.parent),
+                             str(folder), json.dumps(values), json.dumps(orders))
+    host = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        said = host.stdout.readline().split()
+        assert len(said) == 2, "the host could not start its station"
+        return int(said[0]), int(said[1])
+    finally:
+        host.kill()
+        host.wait(WITHIN_S)
+        host.stdin.close()
+        host.stdout.close()
 
 
 class StationProcess:
     """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
     is stopped, killed or left alone. ``values`` replace constants of ``supervisor``; ``HANGS`` and ``REFUSED``
-    are ``STATION``'s."""
+    are ``STATION``'s; without ``reads`` the host lives and reads nothing the station says."""
 
-    def __init__(self, folder: Path, values=None, **orders) -> None:
+    def __init__(self, folder: Path, values=None, reads: bool = True, **orders) -> None:
         import json
         import secrets
         import threading
@@ -207,7 +261,7 @@ class StationProcess:
         self._cookie = ""
         self.output: list = []
         self._pumps = [threading.Thread(target=self._pump, args=(stream,), daemon=True)
-                       for stream in (self.process.stdout, self.process.stderr)]
+                       for stream in (self.process.stdout, self.process.stderr) if reads]
         for pump in self._pumps:
             pump.start()
 

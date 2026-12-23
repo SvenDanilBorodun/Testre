@@ -106,8 +106,8 @@ _STAGE_LOCK_POLL_S = 0.02
 
 class Refused(Exception):
     """A refusal of the hub side; ``code`` is the machine code (``namespace``,
-    ``hub_changed``, ``hub_differs``, ``in_session``, ``local_broken`` or a
-    download code: ``exists``, ``stale``, ``invalid``, ``disk``, ``broken``,
+    ``hub_changed``, ``hub_differs``, ``in_session``, ``local_broken``,
+    ``not_checked`` or a download code: ``exists``, ``stale``, ``invalid``, ``disk``, ``broken``,
     ``old_format``, ``other_robot``, ``unsupported``, ``not_found``,
     ``tmp_stuck``); ``extra`` carries numbers a caller may show
     (``free``/``need``)."""
@@ -595,8 +595,10 @@ def local_gate(dataset, rec, sha=None, *, integrity=True):
     record vouches for (``files``: data/, meta/episodes/, videos/ as last known
     good) still has its sha256 — an already-synced video included; the dataset
     loads and every episode is whole (``v3_surgery.integrity``, which does not
-    re-read the vouched-for videos). ``sha`` = {path: sha256} when the caller
-    hashed the files anyway (the upload); else the vouched-for files are hashed.
+    re-read the vouched-for videos); a broken one gets its crash marker, so that
+    Daten offers „Reparieren“, and one that LeRobot cannot load HERE is
+    ``not_checked``. ``sha`` = {path: sha256} when the caller hashed the files
+    anyway (the upload); else the vouched-for files are hashed.
     ``integrity=False``: the caller ran the whole gate earlier in the same
     upload (a repo that does not exist yet), only the hashes are compared again."""
     V = _sibling('v3_surgery')
@@ -606,14 +608,16 @@ def local_gate(dataset, rec, sha=None, *, integrity=True):
     if sha is None:
         sha = {p: S.sha256_file(root / p) for p in known if (root / p).is_file()}
     changed = sorted(p for p, h in known.items() if sha.get(p) != h)
+    if integrity:
+        try:
+            V.integrity(root, known_good=frozenset(known).difference(changed))
+        except V.SurgeryError as e:
+            S.offer_repair(dataset)
+            raise Refused('in_session', str(e)) from e
+        except V.NotChecked as e:
+            raise Refused('not_checked', str(e)) from e
     if changed:
         raise Refused('local_broken', f'changed on disk since the last sync: {changed[0]}')
-    if not integrity:
-        return
-    try:
-        V.integrity(root, known_good=frozenset(known))
-    except V.SurgeryError as e:
-        raise Refused('local_broken', str(e)) from e
 
 
 # ── remember the state first (T2-1) ────────────────────────────────────────────
@@ -810,7 +814,7 @@ def upload(dataset, repo, *, expected=UNSET, private=True, api=None, progress=No
 
     Returns ``{'commit', 'tag': 'ok'|'newer'|'failed'|'unconfirmed', 'tag_ok',
     'unconfirmed', 'private', 'files'}``. Raises ``Refused`` (``in_session``,
-    ``local_broken``, ``namespace``, ``hub_changed``, ``hub_differs``) or the
+    ``local_broken``, ``not_checked``, ``namespace``, ``hub_changed``, ``hub_differs``) or the
     library's own error (the caller classifies it); in every raising case
     nothing of ours was committed, and a dataset the local gate refuses never
     creates a repo (V1-6: the gate runs before ``create_repo`` when there is

@@ -158,6 +158,27 @@ def test_a_close_that_never_comes_through_leaves_nothing_behind(tmp_path, no_roo
     assert _content(root) == before
 
 
+@pytest.mark.parametrize('cache', ['full', 'path too long'])
+def test_the_dataset_is_not_blamed_for_what_the_pc_cannot_do(tmp_path, monkeypatch, cache):
+    """The student's next click is „Hochladen“, whose gate has LeRobot load the dataset, which writes a cache. An ext4 disk
+    without a free byte takes that cache's lock file; ``datasets`` then finds no room and says so without an errno."""
+    import datasets.builder
+    import datasets.config
+    root = Path(tmp_path, 'datasets', REPO)
+    dataset = _open(root)
+    _record(dataset, seed=5)
+    dataset.save_episode()
+    dataset.finalize()
+    with monkeypatch.context() as pc:
+        if cache == 'full':
+            pc.setattr(datasets.builder, 'has_sufficient_disk_space', lambda *_, **__: False)
+        else:
+            pc.setattr(datasets.config, 'HF_DATASETS_CACHE', tmp_path.joinpath(*['long' * 50] * 6))
+        with pytest.raises(v3_surgery.NotChecked):
+            v3_surgery.integrity(root)
+    v3_surgery.integrity(root)
+
+
 def test_without_it_a_closed_dataset_is_no_whole_one(tmp_path, fails):
     """What the recorder believed until 2026-12-23. When LeRobot takes its failed save back itself, this file can go."""
     root = Path(tmp_path, 'datasets', REPO)

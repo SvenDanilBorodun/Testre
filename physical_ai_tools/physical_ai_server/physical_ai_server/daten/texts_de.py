@@ -56,7 +56,7 @@ UNAVAILABLE_DE = ('Hugging Face ist auf dem Roboter gerade nicht verfügbar. Ver
 # ── the edit engine's failures (§D1, SurgeryError codes) ──────────────────────
 
 LAYOUT_DE = ('Die Episodenliste dieses Datensatzes passt nicht zu seinen Daten. Er kann hier nicht '
-             'bearbeitet werden; du kannst ihn ganz löschen.')
+             'bearbeitet werden.')
 UNALIGNED_DE = ('Die Videos dieses Datensatzes sind nicht an den Episodengrenzen geschnitten. '
                 'Bearbeiten geht hier nicht; trainieren kannst du ihn trotzdem.')
 INCOMPATIBLE_DE = 'Diese Datensätze lassen sich nicht zusammenführen: {names}.'

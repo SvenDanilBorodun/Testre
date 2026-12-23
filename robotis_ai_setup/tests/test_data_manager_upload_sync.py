@@ -182,8 +182,15 @@ class GuardedUploadThroughTheDataManager(T.HubCase):
         marker.unlink()
         (self.root / 'BROKEN').write_text('x')                       # the engine stub: integrity fails
         self.assertFalse(self.upload(expected_hub_sha=None))
-        self.assertEqual(self.reason(), self.texts.UPLOAD_BROKEN_DE)
+        self.assertEqual(self.reason(), self.texts.UPLOAD_IN_SESSION_DE)
+        self.assertTrue(marker.exists(), '„Reparieren“ is offered')
+        marker.unlink()
         (self.root / 'BROKEN').unlink()
+        (self.root / 'NOT_CHECKED').write_text('x')                  # LeRobot's cache has no room
+        self.assertFalse(self.upload(expected_hub_sha=None))
+        self.assertEqual(self.reason(), self.texts.UPLOAD_NOT_CHECKED_DE)
+        self.assertFalse(marker.exists())
+        (self.root / 'NOT_CHECKED').unlink()
         self.assertFalse(self.upload('schule-org/omx_f_wuerfel', expected_hub_sha=None))
         self.assertEqual(self.reason(), self.texts.NAMESPACE_REFUSED_DE)
         self.assertTrue(self.upload(expected_hub_sha=None))

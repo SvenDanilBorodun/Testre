@@ -408,13 +408,18 @@ HUB_CHANGED_SINCE_CHECK_DE = ('Auf Hugging Face hat sich der Datensatz inzwische
 # §E2 step 0 (audit M3): a crash marker — a running session, or one never finalized.
 # T1-3: both local-gate refusals happen before anything reaches the hub, also for
 # a copy that was never uploaded (no online version): neither sentence assumes one.
-UPLOAD_IN_SESSION_DE = ('Nicht hochgeladen: Die Aufnahme dieses Datensatzes wurde unterbrochen und '
-                        'nicht sauber beendet. Auf Hugging Face wurde nichts verändert. Wähle im Tab '
-                        'Daten „Reparieren“ oder lade dort die Online-Version, falls es eine gibt.')
-# §E2 steps 0/5b (audit M3/m2): the local copy does not load, or a synced file changed.
+# It has its crash marker, from an interrupted session or because the gate found it broken: „Reparieren“ is offered.
+UPLOAD_IN_SESSION_DE = ('Nicht hochgeladen: Der Datensatz ist nicht vollständig gespeichert. Auf Hugging '
+                        'Face wurde nichts verändert. Wähle im Tab Daten „Reparieren“ oder lade dort die '
+                        'Online-Version, falls es eine gibt.')
+# §E2 steps 0/5b (audit M3/m2): no readable info.json, or a synced file changed: nothing „Reparieren“ could mend.
 UPLOAD_BROKEN_DE = ('Nicht hochgeladen: Der Datensatz auf dem Roboter ist unvollständig oder '
-                    'beschädigt. Auf Hugging Face wurde nichts verändert. Lösche ihn im Tab Daten '
-                    'oder lade dort die Online-Version, falls es eine gibt.')
+                    'beschädigt. Auf Hugging Face wurde nichts verändert. Lade im Tab Daten die '
+                    'Online-Version, falls es eine gibt.')
+# The dataset passed our own checks, and LeRobot could not load it on this PC (its cache has no room or no path).
+UPLOAD_NOT_CHECKED_DE = ('Nicht hochgeladen: Der Datensatz konnte gerade nicht geprüft werden. Er ist '
+                         'unverändert. Sieh im Tab Daten nach, ob noch genug Speicher frei ist, und '
+                         'versuche es dann noch einmal.')
 # §E2 step 6 (G-13): the commit landed but could not be read back (status Success).
 UPLOAD_UNCONFIRMED_DE = ('Hochgeladen, aber Hugging Face hat es noch nicht bestätigt. Im Tab Daten '
                          'siehst du, ob noch etwas zu tun ist.')

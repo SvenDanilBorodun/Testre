@@ -91,6 +91,9 @@ class _Engine:
         self.verify_fail = set()         # output names whose verify fails
         self.incompatible = []           # failing MERGE_CHECKS ids
         self.broken = set()              # dataset names integrity() refuses
+        self.not_checked = set()         # dataset names LeRobot cannot load on this PC
+        self.unreadable = set()          # dataset names Source() refuses
+        self.one_short = set()           # dataset names whose episode table holds one less than info.json counts
         self.unsalvageable = set()       # dataset names salvage() refuses
         self.salvage_keep = {}           # dataset name -> episodes salvage() proves whole
 
@@ -102,17 +105,25 @@ MERGE_CHECKS = ('version', 'robot', 'fps', 'cameras', 'joints', 'video', 'stats'
 class _FakeSource:
     def __init__(self, root):
         self.root = Path(root)
+        if self.root.name in ENGINE.unreadable:
+            raise _SurgeryError('layout', 'ArrowInvalid')
         try:
             info = json.loads((self.root / 'meta' / 'info.json').read_text())
         except Exception as e:  # noqa: BLE001
             raise _SurgeryError('layout', type(e).__name__) from e
         self.info = info
         self.ids = json.loads((self.root / 'ids.json').read_text())
-        self.episodes = [{'episode_index': i} for i in range(info['total_episodes'])]
+        self.episodes = [{'episode_index': i} for i in range(info['total_episodes'] - (self.root.name in ENGINE.one_short))]
         self.video_keys = ['observation.images.gripper']
 
 
+class _NotChecked(Exception):
+    pass
+
+
 def _fake_integrity(root):
+    if Path(root).name in ENGINE.not_checked:
+        raise _NotChecked('no room for the cache')
     if Path(root).name in ENGINE.broken:
         raise _SurgeryError('broken', 'fake')
     return _FakeSource(root)
@@ -165,6 +176,7 @@ def _install_engine_stub():
     _stub('physical_ai_server.data_processing')
     eng = types.ModuleType(ENGINE_NAME)
     eng.SurgeryError = _SurgeryError
+    eng.NotChecked = _NotChecked
     eng.Source = _FakeSource
     eng.check_compatible = _fake_check_compatible
     eng.episode_identity = _fake_episode_identity
@@ -665,6 +677,34 @@ class DataEditorV3ModuleTest(_Base):
             self.v3.repair_dataset_v3(str(src))
         self.assertEqual((str(ctx.exception), ctx.exception.code), (T.VERIFY_FAILED_DE, 'verify_failed'))
         self._untouched(src, [f'ds:{i}' for i in range(5)])
+
+    def test_a_dataset_nobody_could_check_is_not_rebuilt(self):
+        # A rebuild would end in the same loader, and could keep less than there is.
+        src = self._crashed()
+        ENGINE.not_checked.add('ds')
+        for rebuild in (True, False):
+            with self.assertRaises(_NotChecked):
+                self.v3.repair_dataset_v3(str(src), rebuild=rebuild)
+        self.assertEqual(ENGINE.assemble_calls, [])
+        self._untouched(src, [f'ds:{i}' for i in range(5)])
+
+    def test_an_edit_that_finds_the_dataset_broken_offers_its_repair(self):
+        # „… du kannst ihn ganz löschen“ was all a student read (2026-12-23).
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 5)
+        other = _make_v3_tree(self.tmpdir / 'student' / 'other', 5)
+        delete = lambda: self.v3.delete_episodes_v3(str(src), [0])                                          # noqa: E731
+        split = lambda: self.v3.split_episodes_v3(str(src), [0], str(src.with_name('new')))                 # noqa: E731
+        merge = lambda: self.v3.merge_datasets_v3([str(other), str(src)], str(src.with_name('both')))       # noqa: E731
+        for damage, edits in ((ENGINE.unreadable, (delete, split, merge)), (ENGINE.one_short, (delete, split))):
+            damage.add('ds')
+            for edit in edits:
+                with self.assertRaises(self.v3.DataEditError) as ctx:
+                    edit()
+                self.assertEqual((str(ctx.exception), ctx.exception.code), (T.LAYOUT_DE, 'layout'))
+                self.assertTrue(S.session_marker_path(src).exists())
+                self.assertFalse(S.session_marker_path(other).exists())
+                S.session_marker_path(src).unlink()
+            damage.clear()
 
     def test_the_boot_judgement_never_rebuilds(self):
         src = self._crashed()

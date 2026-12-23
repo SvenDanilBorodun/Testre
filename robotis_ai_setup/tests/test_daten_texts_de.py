@@ -52,7 +52,7 @@ EXPECTED_D = {
     'IN_SESSION_DE': 'Dieser Datensatz wird gerade aufgenommen oder die Aufnahme wurde unterbrochen. Bearbeiten geht erst, wenn sie sauber beendet ist.',
     'OLD_FORMAT_DE': 'Dieser Datensatz hat ein älteres Format (v2.1) und kann hier nur ganz gelöscht werden.',
     'UNSUPPORTED_DE': 'Dieser Datensatz ist in einem Format gespeichert, das EduBotics nicht bearbeiten kann. Du kannst ihn ganz löschen.',
-    'LAYOUT_DE': 'Die Episodenliste dieses Datensatzes passt nicht zu seinen Daten. Er kann hier nicht bearbeitet werden; du kannst ihn ganz löschen.',
+    'LAYOUT_DE': 'Die Episodenliste dieses Datensatzes passt nicht zu seinen Daten. Er kann hier nicht bearbeitet werden.',
     'UNALIGNED_DE': 'Die Videos dieses Datensatzes sind nicht an den Episodengrenzen geschnitten. Bearbeiten geht hier nicht; trainieren kannst du ihn trotzdem.',
     'INCOMPATIBLE_DE': 'Diese Datensätze lassen sich nicht zusammenführen: {names}.',
     'VERIFY_FAILED_DE': 'Das Ergebnis der Bearbeitung war nicht in Ordnung. Der Datensatz wurde nicht verändert.',
@@ -72,8 +72,9 @@ EXPECTED_D = {
 }
 EXPECTED_R = {
     'HUB_CHANGED_SINCE_CHECK_DE': 'Auf Hugging Face hat sich der Datensatz inzwischen geändert. Es wurde nichts hochgeladen. Öffne den Tab Daten und entscheide, welche Version du behalten willst. Dort steht auch, was „Beide behalten“ bei diesem Datensatz behält.',
-    'UPLOAD_IN_SESSION_DE': 'Nicht hochgeladen: Die Aufnahme dieses Datensatzes wurde unterbrochen und nicht sauber beendet. Auf Hugging Face wurde nichts verändert. Wähle im Tab Daten „Reparieren“ oder lade dort die Online-Version, falls es eine gibt.',
-    'UPLOAD_BROKEN_DE': 'Nicht hochgeladen: Der Datensatz auf dem Roboter ist unvollständig oder beschädigt. Auf Hugging Face wurde nichts verändert. Lösche ihn im Tab Daten oder lade dort die Online-Version, falls es eine gibt.',
+    'UPLOAD_IN_SESSION_DE': 'Nicht hochgeladen: Der Datensatz ist nicht vollständig gespeichert. Auf Hugging Face wurde nichts verändert. Wähle im Tab Daten „Reparieren“ oder lade dort die Online-Version, falls es eine gibt.',
+    'UPLOAD_BROKEN_DE': 'Nicht hochgeladen: Der Datensatz auf dem Roboter ist unvollständig oder beschädigt. Auf Hugging Face wurde nichts verändert. Lade im Tab Daten die Online-Version, falls es eine gibt.',
+    'UPLOAD_NOT_CHECKED_DE': 'Nicht hochgeladen: Der Datensatz konnte gerade nicht geprüft werden. Er ist unverändert. Sieh im Tab Daten nach, ob noch genug Speicher frei ist, und versuche es dann noch einmal.',
     'UPLOAD_UNCONFIRMED_DE': 'Hochgeladen, aber Hugging Face hat es noch nicht bestätigt. Im Tab Daten siehst du, ob noch etwas zu tun ist.',
     'UPLOAD_HUB_DIFFERS_DE': 'Auf Hugging Face gibt es diesen Datensatz schon in einer anderen Version. Es wurde nichts überschrieben. Öffne den Tab Daten, vergleiche beide Versionen und entscheide dort.',
     'SYNC_CONFLICT_DE': 'Dieser Datensatz wurde hier geändert, und auf Hugging Face gibt es inzwischen eine neuere Version. Entscheide im Tab Daten, welche du behalten willst, und starte dann die Aufnahme neu.',
@@ -215,6 +216,14 @@ class QuotesAndTabNames(unittest.TestCase):
             for claim in ('Die Version auf Hugging Face', 'die Version auf Hugging Face'):
                 self.assertNotIn(claim, text, name)
 
+    def test_no_sentence_asks_to_delete_what_can_be_kept(self):
+        """Only a dataset nothing can repair (no readable info.json) and one of another format may be deleted (2026-12-23)."""
+        for module in (R, D):
+            for name, text in vars(module).items():
+                if isinstance(text, str) and re.search(r'[Ll]ösche ihn|ihn (hier )?(nur )?ganz (ge)?lösch', text):
+                    self.assertIn(name, ('INCOMPLETE_DE', 'OLD_FORMAT_DE', 'UNSUPPORTED_DE', 'REPAIR_IMPOSSIBLE_DE'))
+        self.assertNotIn('neu auf', R.ERROR_STOP_INCOMPLETE_DE + R.FINALIZE_FAILED_DE)
+
     def test_a_refused_upload_during_a_recording_says_upload_not_edit(self):
         """T1-3: an upload refused because the dataset records has its own
         sentence; the edit sentence („Bearbeiten …") stays the edits'."""
@@ -227,7 +236,7 @@ class QuotesAndTabNames(unittest.TestCase):
         adds no second „später hochladen" line."""
         points = re.compile(r'\b(im|den) Tab Daten\b')
         for name in ('HUB_CHANGED_SINCE_CHECK_DE', 'UPLOAD_HUB_DIFFERS_DE', 'UPLOAD_IN_SESSION_DE',
-                     'UPLOAD_BROKEN_DE', 'AUTO_UPLOAD_NO_WORKER_DE', 'AUTO_UPLOAD_BUSY_DE',
+                     'UPLOAD_BROKEN_DE', 'UPLOAD_NOT_CHECKED_DE', 'AUTO_UPLOAD_NO_WORKER_DE', 'AUTO_UPLOAD_BUSY_DE',
                      'AUTO_UPLOAD_REFUSED_DE', 'AUTO_UPLOAD_FAILED_DE'):
             self.assertRegex(getattr(R, name), points, name)
 

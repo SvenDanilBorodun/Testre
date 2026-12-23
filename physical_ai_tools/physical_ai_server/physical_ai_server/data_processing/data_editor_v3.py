@@ -347,6 +347,20 @@ def _open_source(path: Path, logger):
         raise _as_edit_error(e, logger) from e
 
 
+def _open_dataset(dataset: Path, logger, total=None):
+    """A dataset of the student as the source of an edit. One whose episodes do not fit its data is refused, and Daten
+    offers its repair."""
+    try:
+        src = _open_source(_live(dataset), logger)
+        if total is not None and len(src.episodes) != total:
+            raise DataEditError(_texts().LAYOUT_DE, code='layout')
+    except DataEditError as e:
+        if e.code == 'layout':
+            _load_sibling('data_processing', 'dataset_sync').offer_repair(dataset)
+        raise
+    return src
+
+
 def _rename_check(digest_before):
     """The swap's re-verify: the promoted tree is the verified one (cheap: the
     meta digest the verified tmp had)."""
@@ -408,9 +422,7 @@ def delete_episodes_v3(
     chosen = _validate_indices(episode_indices, total)
     tmp = _hub_sync().build_dir(src_path, _TMP_SUFFIX)
     _clear_stale(tmp, src_path.parent / (src_path.name + _BAK_SUFFIX), logger=logger)
-    src = _open_source(_live(src_path), logger)
-    if len(src.episodes) != total:
-        raise DataEditError(_texts().LAYOUT_DE, code='layout')
+    src = _open_dataset(src_path, logger, total)
     keep = [e for e in range(total) if e not in set(chosen)]
     _progress(progress, 'prepare', 1, 1)
     logger.info(f'delete_episodes_v3: removing {chosen} from {src_path} ({total} -> {len(keep)} episodes)')
@@ -445,9 +457,7 @@ def split_episodes_v3(
         raise DataEditError(_texts().EXISTS_DE, code='exists')
     total = _require_dataset(src_path)
     chosen = _validate_indices(episode_indices, total, verb='verschoben')
-    src = _open_source(_live(src_path), logger)
-    if len(src.episodes) != total:
-        raise DataEditError(_texts().LAYOUT_DE, code='layout')
+    src = _open_dataset(src_path, logger, total)
     rest = [e for e in range(total) if e not in set(chosen)]
     tmp_rest = _hub_sync().build_dir(src_path, _TMP_SUFFIX)
     tmp_new = _hub_sync().build_dir(new_path, _TMP_SUFFIX)
@@ -672,7 +682,7 @@ def merge_datasets_v3(
         if not p.is_dir():
             raise DataEditError(f'Datensatz-Ordner nicht gefunden: {p.name}', code='not_found')
         _require_dataset(p)
-    srcs = [_open_source(_live(p), logger) for p in sources]
+    srcs = [_open_dataset(p, logger) for p in sources]
     parts = [(s, e) for s in srcs for e in range(len(s.episodes))]
     if there.exists():
         there.rmdir()                                          # an empty leftover directory
@@ -715,7 +725,7 @@ def union_episodes_v3(
     base_path = Path(base_copy_path).resolve() if base_copy_path else None
     _progress(progress, 'prepare', 0, 1)
     try:
-        loc = _open_source(_live(src_path), logger)
+        loc = _open_dataset(src_path, logger)
         hub = _open_source(hub_path, logger)
         base = _open_source(base_path, logger) if base_path else None
         bad = [c for ok, c in V.check_compatible([loc, hub]) if not ok]

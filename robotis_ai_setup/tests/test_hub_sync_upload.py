@@ -148,10 +148,13 @@ def _stub_engine():
     """v3_surgery: integrity fails on a BROKEN file; Source on meta/UNSUPPORTED."""
     eng = types.ModuleType('_stub_v3_surgery')
     eng.SurgeryError = _SurgeryError
+    eng.NotChecked = type('NotChecked', (Exception,), {})
 
     def integrity(root, known_good=frozenset()):
         if (pathlib.Path(root) / 'BROKEN').exists():
             raise _SurgeryError('broken', 'stub')
+        if (pathlib.Path(root) / 'NOT_CHECKED').exists():
+            raise eng.NotChecked('no room for the cache')
 
     def source(root):
         if (pathlib.Path(root) / 'meta' / 'UNSUPPORTED').exists():
@@ -707,17 +710,47 @@ class TheLocalGate(HubCase):
         self.assertEqual(self.main(), head)
         self.assertEqual([x for x in self.audit()[n:] if x['op'] in ('create_commit', 'preupload_lfs_files')], [])
 
-    def test_a_dataset_that_does_not_load_is_local_broken(self):
+    def test_a_broken_dataset_is_offered_for_repair(self):
+        """Without its crash marker Daten shows it as an ordinary one, and the upload said „Lösche ihn“ (2026-12-23)."""
         self.first_upload()
         write_tree(self.root, {'BROKEN': b'1', 'meta/stats.json': b'{"s": 6}'})
+        marker = self.S.session_marker_path(self.root)
         for name, expected in self._paths():
             with self.subTest(path=name):
                 with self.assertRaises(self.H.Refused) as e:
                     self.H.upload(self.root, REPO, expected=expected, api=self.api)
                 if name != 'none':
-                    self.assertEqual(e.exception.code, 'local_broken')
+                    self.assertEqual(e.exception.code, 'in_session')
+                    self.assertTrue(marker.exists())
+                    marker.unlink()
         self.assertEqual(len(self.audit('create_commit')), 1)
 
+    def test_a_marker_that_is_there_already_stays_as_it_is(self):
+        write_tree(self.root, BASE, {'BROKEN': b'1'})
+        marker = self.S.session_marker_path(self.root)
+        marker.write_text('the recorder wrote it', encoding='utf-8')
+        self.S.offer_repair(self.root)
+        self.assertEqual(marker.read_text(encoding='utf-8'), 'the recorder wrote it')
+
+    def test_a_synced_file_that_changed_hides_no_broken_dataset(self):
+        self.first_upload()
+        vid = self.root / 'videos/observation.images.scene/chunk-000/file-000.mp4'
+        vid.write_bytes(b'x' + vid.read_bytes()[1:])
+        write_tree(self.root, {'BROKEN': b'1'})
+        with self.assertRaises(self.H.Refused) as e:
+            self.H.upload(self.root, REPO, api=self.api)
+        self.assertEqual(e.exception.code, 'in_session')
+        self.assertTrue(self.S.session_marker_path(self.root).exists())
+
+    def test_a_dataset_nobody_could_check_is_not_called_broken(self):
+        write_tree(self.root, BASE, {'NOT_CHECKED': b'1'})
+        for name, expected in (('none', None), ('unset', self.H.UNSET)):
+            with self.subTest(path=name):
+                with self.assertRaises(self.H.Refused) as e:
+                    self.H.upload(self.root, REPO, expected=expected, api=self.api)
+                self.assertEqual(e.exception.code, 'not_checked')
+        self.assertFalse(self.S.session_marker_path(self.root).exists())
+        self.assertEqual(self.audit(), [], 'zero writes')
 
     def test_a_broken_dataset_with_no_repo_yet_creates_none(self):
         """V1-6: with no repository on the hub yet, the gate runs BEFORE
@@ -727,7 +760,7 @@ class TheLocalGate(HubCase):
             with self.subTest(path=name):
                 with self.assertRaises(self.H.Refused) as e:
                     self.H.upload(self.root, REPO, expected=expected, api=self.api)
-                self.assertEqual(e.exception.code, 'local_broken')
+                self.assertEqual(e.exception.code, 'in_session')
                 self.assertFalse(self.api.repo_exists(REPO, repo_type='dataset'))
         self.assertEqual(self.audit(), [], 'zero writes')
 

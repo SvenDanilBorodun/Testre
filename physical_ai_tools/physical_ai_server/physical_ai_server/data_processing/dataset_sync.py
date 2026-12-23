@@ -119,6 +119,14 @@ def session_marker_path(root) -> Path:
     return root.parent / (root.name + SESSION_MARKER_SUFFIX)
 
 
+def offer_repair(root) -> None:
+    """Our own checks found this dataset broken: with a crash marker, one that is there or a new one, Daten offers
+    „Reparieren“ for it; without one it looks like any other. The caller holds the dataset."""
+    marker = session_marker_path(root)
+    if not marker.exists():
+        marker.write_text('{"status": "broken"}', encoding='utf-8')
+
+
 def lock_path(root) -> Path:
     """``<ns>/.<name>.lock``: the per-stage lock file (R-19, G-3)."""
     root = Path(root)

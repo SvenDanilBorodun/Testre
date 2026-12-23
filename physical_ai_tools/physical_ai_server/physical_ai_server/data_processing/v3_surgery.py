@@ -34,6 +34,7 @@ equal to ``lerobot.datasets.utils``'s (the thin Dockerfile's Daten gate).
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import importlib
 import importlib.util
@@ -139,14 +140,24 @@ class SurgeryError(RuntimeError):
         self.detail = detail
 
 
+class NotChecked(RuntimeError):
+    """A dataset passed our own checks and LeRobot could not load it on this PC: its loader writes a cache of its own (a
+    full disk, a path too long). That is no verdict about the dataset, so it is no ``SurgeryError``."""
+
+
 def _parquet_below(folder) -> list:
     return sorted(f for f in platform_compat.files_below(folder) if f.suffix == '.parquet')
+
+
+# What the PC lacks and not the file: open files, memory.
+_THE_PCS = (errno.EMFILE, errno.ENFILE, errno.ENOMEM)
 
 
 def _verdict(error) -> str:
     """What an error of a read says about the dataset. One that kept the file from being
     read says nothing and is raised."""
-    if platform_compat.unreadable(error):
+    if (isinstance(error, MemoryError) or getattr(error, 'errno', None) in _THE_PCS
+            or platform_compat.unreadable(error)):
         raise error
     return type(error).__name__
 
@@ -813,7 +824,9 @@ def integrity(root, *, known_good=frozenset()) -> 'Source':
     with at least as many frames as its episodes claim — except the files in
     ``known_good`` (byte-equal to the record's ``files``, checked by the caller),
     so the cost follows what changed since the last sync. LeRobot's own loader
-    runs LAST (the repo id is nobody's, and nobody is asked for it). Raises ``SurgeryError('broken', <what>)``."""
+    runs LAST (the repo id is nobody's, and nobody is asked for it). Raises
+    ``SurgeryError('broken', <what>)`` for what our checks find, and
+    :class:`NotChecked` when only LeRobot's loader fails."""
     try:
         src = Source(root)
         if src.info.get('total_episodes') != len(src.episodes):
@@ -841,8 +854,13 @@ def integrity(root, *, known_good=frozenset()) -> 'Source':
             if n < frames:
                 raise SurgeryError('broken', f'{path.name}: {n} < {frames} frames')
         from physical_ai_server.data_processing.lerobot_local import LeRobotDataset
-        _patiently(LeRobotDataset, 'integrity/check', root=root)
+        try:
+            _patiently(LeRobotDataset, 'integrity/check', root=root)
+        except Exception as e:  # noqa: BLE001
+            raise NotChecked(f'{type(e).__name__}: {e}') from e
         return src
+    except NotChecked:
+        raise
     except SurgeryError as e:
         if e.code == 'broken':
             raise

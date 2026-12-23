@@ -52,8 +52,8 @@ const step = (key, label, state = '', detail = '', pct = '') => ({ key, label, s
 // second „Du kannst den Datensatz später im Tab Daten hochladen." (G-9, Daten
 // 2.0): beside the „… später im Tab Daten hochladen" sentences this covers
 // „Öffne den Tab Daten …" (a hub that moved, a hub copy that differs — where
-// „lade später hoch" would nudge an overwrite) and „Lösche ihn im Tab Daten …"
-// (a broken dataset).
+// „lade später hoch" would nudge an overwrite) and „Wähle im Tab Daten …"
+// (a dataset that is not whole).
 export const POINTS_TO_DATEN_TAB = /\b(im|den) Tab Daten\b/;
 
 /**

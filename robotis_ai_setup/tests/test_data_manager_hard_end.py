@@ -34,7 +34,9 @@ import os
 import pathlib
 import shutil
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 from timeout_guard import BoundedTestCase  # V1-3: a hang fails within the limit
 
@@ -398,6 +400,29 @@ class TheStartJudgesACrashMarker(_StartCase):
         self.assertIsNone(self.dm._lerobot_dataset)
         self.assertTrue(self.marker.exists(), 'the Start never repairs; Daten does')
         self.assertEqual(START.dataset_sync.meta_digest(self.path), digest)
+
+    def test_a_dataset_nobody_could_check_is_not_called_interrupted(self):
+        # LeRobot's own cache has no room or no path here: „Reparieren“ would
+        # not get further either (2026-12-23).
+        self.crash_marker()
+        not_checked = type('NotChecked', (Exception,), {})('no room')
+        self.dm._dataset_intact = lambda root: (_ for _ in ()).throw(not_checked)
+        self.assertFalse(self.check())
+        self.assertEqual(self.dm._last_warning_message, self.texts().dataset_unreadable_de(self.name))
+        self.assertEqual(self.opened, [])
+        self.assertTrue(self.marker.exists())
+
+    def test_only_a_verdict_makes_a_dataset_broken(self):
+        engine = START._sibling('v3_surgery')
+        for error, broken in ((engine.SurgeryError('broken'), True), (engine.NotChecked('no room'), False),
+                              (MemoryError(), False), (PermissionError(13, 'held'), False)):
+            with mock.patch.object(START, '_sibling', lambda name: types.SimpleNamespace(
+                    SurgeryError=engine.SurgeryError, integrity=lambda root: (_ for _ in ()).throw(error))):
+                if broken:
+                    self.assertIs(START.DataManager._dataset_intact(self.path), False)
+                else:
+                    with self.assertRaises(type(error)):
+                        START.DataManager._dataset_intact(self.path)
 
     def test_a_broken_dataset_is_refused_before_the_hub_is_asked(self):
         self.dm._task_info.push_to_hub = True

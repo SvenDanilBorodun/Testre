@@ -239,10 +239,39 @@ def test_integrity_runs_lerobots_loader_last(tmp_path, lerobot_calls):
     root = build_dataset(tmp_path / 'lena' / 'omx_f_i')
     assert len(V.integrity(root).episodes) == 3
     assert lerobot_calls['load'] == [('integrity/check', root.resolve())]
-    lerobot_calls['load_error'] = RuntimeError('does not load')
-    with pytest.raises(V.SurgeryError) as e:
+
+
+@pytest.mark.parametrize('error', [
+    OSError(28, 'No space left on device', '/cache/huggingface/datasets/x.lock'),
+    OSError('Not enough disk space. Needed: Unknown size (download: Unknown size)'),     # datasets, on a full ext4 disk
+    FileNotFoundError(2, 'The filename or extension is too long', 'C:/cache/huggingface/datasets/x.lock'),
+    RuntimeError('does not load'), MemoryError()], ids=repr)
+def test_what_keeps_lerobot_from_loading_is_no_verdict(tmp_path, lerobot_calls, error):
+    """Our own checks have passed, and LeRobot's loader writes a cache of its own on this PC. „Beschädigt … Lösche ihn“
+    was said about whole datasets (2026-12-23)."""
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_i')
+    lerobot_calls['load_error'] = error
+    with pytest.raises(V.NotChecked) as e:
         V.integrity(root)
-    assert (e.value.code, e.value.detail) == ('broken', 'RuntimeError')
+    assert not isinstance(e.value, V.SurgeryError) and e.value.__cause__ is error
+
+
+@pytest.mark.parametrize('error', [OSError(24, 'Too many open files'), OSError(12, 'Cannot allocate memory'), MemoryError()],
+                         ids=repr)
+@pytest.mark.parametrize('ask', ['integrity', 'salvage'])
+def test_what_the_pc_has_no_room_for_is_no_damage(tmp_path, lerobot_calls, monkeypatch, ask, error):
+    """„Reparieren“ builds a dataset anew from what it can read: a file it could not open for want of memory would count
+    as damaged, and its episodes be gone."""
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_i')
+    real = V._patiently
+
+    def reads(operation, *args, **kwargs):
+        if args and str(args[0]).endswith('.parquet'):
+            raise error
+        return real(operation, *args, **kwargs)
+    monkeypatch.setattr(V, '_patiently', reads)
+    with pytest.raises(type(error)):
+        getattr(V, ask)(root)
 
 
 def test_integrity_refuses_a_hole_in_the_global_index(tmp_path, lerobot_calls):
@@ -415,9 +444,8 @@ def test_integrity_and_verify_refuse_what_only_lerobots_loader_refuses(tmp_path,
     root = tmp_path / 'lena' / 'omx_f_v21'
     shutil.copytree(real, root)
     _v21(root)
-    with pytest.raises(V.SurgeryError) as e:
+    with pytest.raises(V.NotChecked, match='BackwardCompatibilityError'):
         V.integrity(root)
-    assert (e.value.code, e.value.detail) == ('broken', 'BackwardCompatibilityError')
     out, parts = _assembled(tmp_path, real, [0, 1])
     assert V.verify(out, parts) == []
     _v21(out)

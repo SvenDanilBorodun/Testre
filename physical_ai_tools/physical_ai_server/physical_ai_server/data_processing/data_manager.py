@@ -2093,8 +2093,13 @@ class DataManager:
         left in the dataset root go too (nothing records into it yet)."""
         marker = dataset_sync.session_marker_path(root)
         if marker.exists():
-            if not self._dataset_intact(dataset_paths.live_dir(root)):
-                name = str(getattr(self._task_info, 'task_name', '') or '').strip() or repo_id
+            name = str(getattr(self._task_info, 'task_name', '') or '').strip() or repo_id
+            try:
+                intact = self._dataset_intact(dataset_paths.live_dir(root))
+            except Exception:
+                self._last_warning_message = record_texts_de.dataset_unreadable_de(name)
+                raise
+            if not intact:
                 print(f'Start refused for {repo_id}: an interrupted session left it broken',
                       file=sys.stderr, flush=True)
                 self._last_warning_message = record_texts_de.dataset_interrupted_de(name)
@@ -2110,14 +2115,14 @@ class DataManager:
     def _dataset_intact(root) -> bool:
         """The Daten integrity gate (v3_surgery.integrity: LeRobot loads the
         dataset, its totals equal its episode table, every data file reads,
-        every video holds its episodes' frames). Raises only for a file that is
-        there and cannot be read (Windows)."""
+        every video holds its episodes' frames). Raises what is no verdict: a
+        file that is there and cannot be read (Windows), a PC on which LeRobot
+        cannot load it (``NotChecked``), no memory."""
+        engine = _sibling('v3_surgery')
         try:
-            _sibling('v3_surgery').integrity(root)
+            engine.integrity(root)
             return True
-        except Exception as e:  # noqa: BLE001 — anything that does not prove intact is broken
-            if dataset_paths.platform_compat.unreadable(e):
-                raise                           # that proves nothing
+        except engine.SurgeryError as e:
             print(f'Integrity check of {root}: {e!r}', file=sys.stderr, flush=True)
             return False
 
@@ -3072,6 +3077,7 @@ class DataManager:
     _UPLOAD_REFUSALS_DE = {
         'in_session': record_texts_de.UPLOAD_IN_SESSION_DE,
         'local_broken': record_texts_de.UPLOAD_BROKEN_DE,
+        'not_checked': record_texts_de.UPLOAD_NOT_CHECKED_DE,
         'namespace': record_texts_de.NAMESPACE_REFUSED_DE,
         'hub_changed': record_texts_de.HUB_CHANGED_SINCE_CHECK_DE,
         'hub_differs': record_texts_de.UPLOAD_HUB_DIFFERS_DE,

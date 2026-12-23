@@ -65,6 +65,8 @@ _FILE_BLOCKED = ("Die Datei „{path}“ lässt sich nicht öffnen, obwohl gerad
                  "bitten, EduBotics neu zu installieren. ")
 KIT_LOCK_BLOCKED_DE = _FILE_BLOCKED + "Bis dahin kann an diesem PC niemand den Roboter starten."
 KIT_FILE_BLOCKED_DE = _FILE_BLOCKED + "Bis dahin sind die Einstellungen der Kameras nicht verfügbar."
+KIT_DAMAGED_DE = ("Die Einstellungen der Kameras dieses Roboters waren beschädigt und wurden zurückgesetzt. Bitte die Kameras "
+                  "neu zuordnen.")
 KIT_ROOT_BLOCKED_DE = ("Der gemeinsame Ordner von EduBotics auf diesem PC fehlt oder gehört nicht der Verwaltung des PCs. Der "
                        "Roboter kann so nicht benutzt werden. Bitte die IT bitten, EduBotics neu zu installieren.")
 KIT_CALIB_FOLDER_BLOCKED_DE = ("Der Kalibrier-Ordner dieses Kontos ist auf diesem PC blockiert: „{path}“. Bitte die IT "
@@ -99,6 +101,8 @@ NO_SUCH_JOB_DE = "Auftrag nicht gefunden."
 MAINTENANCE_AT_PC_DE = "Das geht nur direkt am PC, an dem der Roboter angeschlossen ist."
 FILE_FAILED_DE = ("Eine Datei von EduBotics lässt sich gerade nicht lesen oder schreiben. Bitte gleich noch einmal versuchen und "
                   "prüfen, ob auf diesem PC noch Speicherplatz frei ist.")
+UNFORESEEN_DE = ("Das hat nicht geklappt, und EduBotics weiß nicht, warum. Bitte noch einmal versuchen. Hilft das nicht, "
+                 "bitte die IT ansprechen: Mehr dazu steht in der Protokoll-Datei „station.log“.")
 CLOUD_ONLY_DE = "Cloud-Modus aktiv. Die Oberfläche läuft bereits."
 ARMS_NOT_ASKED_DE = "Bitte zuerst den Follower-Arm verbinden: „Arme verbinden“ klicken."
 ARMS_FOUND_DE = "Beide Arme erkannt."

@@ -11,8 +11,9 @@ account (``edubotics_proc.kit_calib``). In an install for the whole PC that is O
 accounts, made by the installer: any user can make a folder there, so one that is not Administrators' is refused and never
 made here. In an install of one account the station makes it, under that account's profile.
 
-Every account may change ``kit.json``, which is what the page lets each of them do anyway; so it is read as something
-anybody wrote: whatever is no value of its kind is the default.
+Every account may write in ``kit.json``, so what lies there may be anybody's: what is read out of it is exactly what this
+program could have written, and everything else is as if it were not there (``_kit_in``). There is no list of what is
+wrong with a content, which would miss the next one.
 
 One station holds the robot at a time, while something of it runs or looks for the arms: a class that switches users
 does not lose it to whoever locked the screen first. ``owner.lock`` is open meanwhile, shared for reading only, so a second
@@ -51,8 +52,10 @@ HELD_PATIENCE_S = 1.0                    # a scanner reading owner.lock has it f
 ASKED_PATIENCE_S = 0.1                   # two stations that ask at the same moment whose robot it is
 POLL_S = 0.02
 NAME_MAX = 100                           # DOMAIN\account: 15 + 1 + 20 on Windows, 64 more for an Entra name
-CAMERA_PATH_MAX, CAMERA_NAME_MAX = 800, 200                  # Windows' own are 200 and 60 characters long
+CAMERA_PATH_MAX, CAMERA_NAME_MAX = 500, 100                  # Windows' own are 200 and 60; at 12 bytes a letter two fit a slot
 SLOT = kit_calib.KIT_FILE_MAX // 2
+ROUND = 1 << 32                          # the numbers of the slots go round, so that every one has a next one (RFC 1982)
+HOLDER = 2048                            # the one line of owner.lock
 READ, WRITE, ALL_OTHERS = 0x1, 0x2, 0x7               # FILE_READ_DATA, FILE_WRITE_DATA; the same as sharing, and deleting
 LOCK_AT = 0x7FFF_FFF0                    # the byte whose lock is the right to write: far behind what the file holds
 _LOGGER = Logger("edubotics_station")
@@ -125,7 +128,7 @@ class KitState:
             time.sleep(POLL_S)
         self.refused = ""
         self.untrusted_folders = len(kit_calib.untrusted_folders(self.root))
-        self._name_the_holder({"name": self.account.name, "sid": self.account.sid})
+        self._name_the_holder(_holder_line(line_of(self.account.name, NAME_MAX), self.account.sid))
         return None
 
     def release(self, user=None) -> None:
@@ -133,7 +136,7 @@ class KitState:
         with self._taking:
             self._users = set() if user is None else self._users - {user}
             if self._held is not None and not self._users:
-                self._name_the_holder({})                     # a program that has the file next is nobody's lesson
+                self._name_the_holder(b" " * HOLDER)          # a program that has the file next is nobody's lesson
                 os.close(self._held)
                 self._held = None
 
@@ -154,10 +157,10 @@ class KitState:
                     return _name_in(path)
                 time.sleep(POLL_S)
 
-    def _name_the_holder(self, who: dict) -> None:
+    def _name_the_holder(self, line: bytes) -> None:
         with contextlib.suppress(OSError):                    # a full disk: the lock holds without a name in it
             os.lseek(self._held, 0, os.SEEK_SET)
-            os.write(self._held, json.dumps(who).encode("utf-8").ljust(1024))
+            os.write(self._held, line)
 
     def _say_blocked(self, path: Path, error: OSError) -> None:
         """A file of the kit that is there and cannot be opened, though nobody uses the robot. Said once in the log, with what
@@ -184,9 +187,8 @@ class KitState:
 
     # ── what is set on the page ────────────────────────────────────────────
     #
-    # ``kit.json`` is written in place, since no account may replace it: two slots, each a line ``<sha256> <number> <JSON>``
-    # filled up with blanks. The one with the higher number counts; a change writes the other one. A write that was cut off
-    # does not match its sum, and what counted before still counts.
+    # ``kit.json`` is written in place, since no account may replace it: two slots, each with a number, the newer one counts,
+    # and a change writes the other one. A write that was cut off is no slot, and what counted before still counts.
 
     def last_read(self) -> Kit:
         """``read``, and what it answered before while the file cannot be read: for the page, which only shows it."""
@@ -201,24 +203,25 @@ class KitState:
         try:
             number = _patiently(lambda: _open_as_it_is(path, READ, ALL_OTHERS, make=False))
             try:
-                content = _newest(os.read(number, 2 * SLOT))[1]
+                counts = _newest(os.read(number, 2 * SLOT))
             finally:
                 os.close(number)
         except FileNotFoundError:
-            content = {}
+            counts = None
         except OSError as error:
             raise self._unread(path, error) from error
-        if not _is_id(content.get("station_id")):
+        self.seen = Kit([], LEGACY, False, self._spare_id) if counts is None else counts[1]
+        if counts is None:                                    # the first look at a new kit gives the robot its id
             with contextlib.suppress(settings.Unreadable, Untrusted):
-                content = self.change()
-        self.seen = _kit(content, self._spare_id)
+                self.seen = self.change()
         return self.seen
 
-    def change(self, **values) -> dict:
-        """Set ``values`` and keep everything else, whoever writes at the same time."""
-        return self._write(lambda content: {**content, **values})
+    def change(self, **values) -> Kit:
+        """Set ``values`` and keep everything else, whoever writes at the same time. ``ValueError`` for one that could not be
+        read again: nothing is written then."""
+        return self._write(lambda kit: kit._replace(**values))
 
-    def _write(self, edit) -> dict:
+    def _write(self, edit) -> Kit:
         if not self._usable(make=True):
             self._say_the_root()
             raise Untrusted(texts_de.KIT_ROOT_BLOCKED_DE)
@@ -227,12 +230,14 @@ class KitState:
             number = _patiently(lambda: _open(path, ALL_OTHERS, make=not self.for_machine))
             try:
                 _patiently(lambda: _lock(number, True))
-                at, content, slot = _newest(os.read(number, 2 * SLOT))
-                content = edit(content)
-                content = {**content, **_kit(content, self._spare_id)._asdict()}
-                line = _slot(at + 1, content)
+                raw = os.read(number, 2 * SLOT)
+                at, kit, slot = _newest(raw) or (0, Kit([], LEGACY, False, self._spare_id), 1)
+                kit, at = edit(kit), (at + 1) % ROUND
+                line = _slot(at, kit)
+                if _kit_in(line) != (at, kit):
+                    raise ValueError("a kit nobody could read again")
                 os.lseek(number, (1 - slot) * SLOT, os.SEEK_SET)
-                if os.write(number, line) != len(line):
+                if os.write(number, line) != SLOT:
                     raise OSError(errno.ENOSPC, f"{path} was not written whole")
                 os.fsync(number)
                 _lock(number, False)
@@ -240,7 +245,9 @@ class KitState:
                 os.close(number)
         except OSError as error:
             raise self._unread(path, error) from error
-        return content
+        if raw.strip(b" ") and _newest(raw) is None:
+            _LOGGER.warning("[WARNUNG] " + texts_de.KIT_DAMAGED_DE)
+        return kit
 
     def _unread(self, path: Path, error: OSError) -> Exception:
         if _is_held(error) or error.errno in (errno.ENOSPC, errno.EDQUOT):
@@ -262,11 +269,11 @@ class KitState:
         untrusted = kit_calib.untrusted_folders(self.root)
         self.untrusted_folders = len(untrusted)
         for name, verdict in untrusted:
-            _LOGGER.warning(f"a calibration folder is not used: {name[:NAME_MAX]}: {verdict}, "
+            _LOGGER.warning(f"a calibration folder is not used: {line_of(name, NAME_MAX)}: {verdict}, "
                             + kit_calib.described(self.root / "calib" / name))
         if untrusted:
             _LOGGER.warning("[WARNUNG] " + texts_de.KIT_UNTRUSTED_FOLDERS_DE.format(folders=", ".join(
-                f"„{name[:NAME_MAX]}“ ({texts_de.VERDICTS_DE[verdict]})" for name, verdict in untrusted)))
+                f"„{line_of(name, NAME_MAX)}“ ({texts_de.VERDICTS_DE[verdict]})" for name, verdict in untrusted)))
         return own
 
     def named_folder(self) -> Path:
@@ -281,7 +288,7 @@ class KitState:
             if kit_calib.folder_verdict(calib / name) in ("ok", "dacl"):
                 shutil.rmtree(calib / name)
         self._spare_id = secrets.token_urlsafe(16)
-        self._write(lambda content: {"station_id": self._spare_id})
+        self._write(lambda kit: Kit([], LEGACY, False, self._spare_id))
         with os.scandir(calib) as entries:
             return any(kit_calib.folder_verdict(entry.path) == "ok" and kit_calib.file_verdict(
                 Path(entry.path, "calibration", "arm_check.json"), entry.name.partition(".")[0]) == "ok" for entry in entries)
@@ -291,59 +298,72 @@ def _is_id(value) -> bool:
     return isinstance(value, str) and STATION_ID.fullmatch(value) is not None
 
 
-def _roles(given) -> list:
-    """The camera roles that are ones: anybody may have written them, and they travel to the cameras in one line."""
+def line_of(given, most: int) -> str:
+    """A text somebody else wrote, as one line that can be shown, written and read again; ``""`` for what is no text."""
+    return "".join(filter(str.isprintable, given))[:most].strip() if isinstance(given, str) else ""
+
+
+def camera_of(path, name) -> Optional[dict]:
+    """A camera as the page can show and the kit can keep it, or ``None``."""
+    if not path or path != line_of(path, CAMERA_PATH_MAX):
+        return None
+    return {"path": path, "name": line_of(name, CAMERA_NAME_MAX)}
+
+
+def _kit(given) -> Kit:
+    """The kit nearest to ``given``: one that this program could have written stays what it is, and nothing else does."""
+    given = given if isinstance(given, dict) else {}
     roles: dict = {}
-    for entry in given if isinstance(given, list) else []:
-        if (isinstance(entry, dict) and isinstance(entry.get("path"), str) and len(entry["path"]) <= CAMERA_PATH_MAX
-                and entry.get("role") in ROLES):
-            name = entry["name"][:CAMERA_NAME_MAX] if isinstance(entry.get("name"), str) else ""
-            roles.setdefault(entry["role"], {"path": entry["path"], "name": name, "role": entry["role"]})
-    return list(roles.values())
+    for entry in given.get("camera_roles") if isinstance(given.get("camera_roles"), list) else []:
+        entry = entry if isinstance(entry, dict) else {}
+        camera, role = camera_of(entry.get("path"), entry.get("name")), entry.get("role")
+        if camera and role in ROLES and camera["path"] not in {taken["path"] for taken in roles.values()}:
+            roles.setdefault(role, {**camera, "role": role})
+    return Kit(list(roles.values()), scene_camera_profile_of(given.get("scene_camera_profile")),
+               given.get("wrist_camera") is True, given["station_id"] if _is_id(given.get("station_id")) else "")
 
 
-def _kit(content: dict, spare_id: str) -> Kit:
-    station_id = content.get("station_id")
-    return Kit(_roles(content.get("camera_roles")), scene_camera_profile_of(content.get("scene_camera_profile")),
-               content.get("wrist_camera") is True, station_id if _is_id(station_id) else spare_id)
+def _slot(number: int, kit: Kit) -> bytes:
+    text = f"{number} {json.dumps({'schema': 1, **kit._asdict()})}".encode("ascii")
+    return (hashlib.sha256(text).hexdigest().encode("ascii") + b" " + text + b"\n").ljust(SLOT)
 
 
-def _slot(number: int, content: dict) -> bytes:
-    """One slot; a key a later version added is kept as long as there is room for it."""
-    for kept in (content, {name: content[name] for name in Kit._fields if name in content}):
-        text = f"{number} {json.dumps({'schema': 1, **kept})}".encode("ascii")
-        line = hashlib.sha256(text).hexdigest().encode("ascii") + b" " + text + b"\n"
-        if len(line) <= SLOT:
-            return line.ljust(SLOT)
-    raise ValueError("a kit is larger than its slot")
+def _kit_in(slot: bytes) -> Optional[tuple]:
+    """``(number, kit)`` when these are the very bytes ``_slot`` writes for the two, else ``None``. The writer is the one
+    definition of a slot, for the reader as well: a letter that cannot be written, a length in another unit, a number without
+    a next one, one key twice, a sum that does not fit all differ from it. A key a later version adds does too, so that
+    version has to read this form as well."""
+    with contextlib.suppress(ValueError, RecursionError):
+        _, number, text = slot.split(b" ", 2)
+        number, kit = int(number), _kit(json.loads(text))
+        if 0 <= number < ROUND and _is_id(kit.station_id) and len(slot) == SLOT and _slot(number, kit) == slot:
+            return number, kit
+    return None
 
 
-def _newest(raw: bytes) -> tuple:
-    """``(number, content, slot)`` of the slot that counts. A file of plain JSON, as an older version or a hand wrote it, is
-    number 0 of the first one; whatever is neither is nothing."""
-    found = [(0, {}, 1)]
-    for slot in (0, 1):
-        line = raw[slot * SLOT:(slot + 1) * SLOT].strip(b"\0 \n" + chr(13).encode())
-        given, _, text = line.partition(b" ")
-        with contextlib.suppress(ValueError, RecursionError):
-            if given == hashlib.sha256(text).hexdigest().encode("ascii"):
-                number, _, content = text.partition(b" ")
-                if int(number) < 1 << 62:
-                    found.append((int(number), json.loads(content), slot))
-            elif slot == 0:
-                found.append((0, json.loads(line), slot))
-    return max((entry for entry in found if isinstance(entry[1], dict)), key=lambda entry: (entry[0], entry[2] == 0))
+def _newest(raw: bytes) -> Optional[tuple]:
+    """``(number, kit, slot)`` of the one that counts: of two the one whose number is less than half a round ahead."""
+    found = [(*counts, slot) for slot in (0, 1) if (counts := _kit_in(raw[slot * SLOT:(slot + 1) * SLOT])) is not None]
+    if not found:
+        return None
+    return found[-1] if 0 < (found[-1][0] - found[0][0]) % ROUND < ROUND // 2 else found[0]
+
+
+def _holder_line(name: str, sid: str) -> bytes:
+    return json.dumps({"name": name, "sid": sid}).encode("ascii").ljust(HOLDER)
 
 
 def _name_in(path: Path) -> str:
-    """The account a lock's file names, as one short line; the file is anybody's to write while nobody holds it."""
-    try:
+    """The account a lock's file names, by ``_kit_in``'s rule: the file is anybody's to write while nobody holds it, and the
+    name is shown to a student."""
+    with contextlib.suppress(OSError, ValueError, TypeError, KeyError, RecursionError):
         with open(path, "rb") as file:
-            name = json.loads(file.read(4096))["name"]
-        name = "".join(letter for letter in name if letter.isprintable())[:NAME_MAX].strip()
-    except (OSError, ValueError, TypeError, KeyError, RecursionError):
-        name = ""
-    return name or texts_de.UNKNOWN_ACCOUNT_DE
+            raw = file.read(HOLDER)
+        given = json.loads(raw)
+        name = line_of(given["name"], NAME_MAX)
+        if name and _holder_line(name, given["sid"]) == raw:
+            return name
+    return texts_de.UNKNOWN_ACCOUNT_DE
 
 
 def _patiently(action):

@@ -222,7 +222,7 @@ def main(argv=None) -> int:
 
 def _say_german(sentence) -> int:
     log_drain.drain(SINK.pending)                            # it is the last line
-    print(sentence, file=sys.stderr, flush=True)
+    print(" ".join(str(sentence).split()), file=sys.stderr, flush=True)
     return EXIT_UNREADABLE_SETTINGS
 
 

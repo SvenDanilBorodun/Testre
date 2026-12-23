@@ -34,7 +34,8 @@ from edubotics_runtime.logger import SINK  # noqa: E402
 from edubotics_station import kit_state, policy, ports, robot_env, texts_de  # noqa: E402
 
 ALLOWED = {"A sets the wrist camera", "A takes the robot and lets go", "B reads A's arm check", "B sets the tower's profile",
-           "B takes the robot and lets go", "B writes in its own folder", "A changes what was of the first form",
+           "B takes the robot and lets go", "B writes in its own folder", "B overwrites what kit.json says",
+           "A sets the wrist camera after it", "A sets the wrist camera in the new one",
            "A takes the robot after it", "B reads A's arm check after the repair"}
 DENIED = {"B makes a file in A's folder", "B makes a file beside A's arm check", "B overwrites A's arm check",
           "B renames A's arm check", "B deletes A's arm check", "B renames A's folder", "B deletes A's folder",
@@ -53,7 +54,8 @@ def wrong_in(said: dict, a: str, b: str) -> list:
     wrong += [f"{name}: {results.get(name)}" for name in sorted(DENIED) if results.get(name) != "denied"]
     expected = {
         "squatted owner": b, "owners": [kit_calib.ADMINISTRATORS] * 3, "forged is gone": True, "A judges its folder": "ok",
-        "A judges its arm check": "ok", "what B reads": ["tower_v1", True], "the first form": [True, "0123456789abcdef"],
+        "A judges its arm check": "ok", "what B reads": ["tower_v1", True], "A after B's writing": [[], "legacy", False],
+        "what is kept": True, "a user's own file": [[], "legacy", False],
         "owners of the files": [kit_calib.ADMINISTRATORS] * 2, "A takes the robot and lets go": True,
         "B takes the robot and lets go": True, "A takes the robot after it": True,
         "B judges both": ["ok", "ok"], "owners of the two": [a, b], "names of the two": [a, b],

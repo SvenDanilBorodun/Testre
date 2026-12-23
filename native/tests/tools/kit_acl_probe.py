@@ -16,6 +16,7 @@ that goes to stdout and says what has to stand there.
 """
 
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -115,7 +116,7 @@ def probe(parent, a, b):
         own_a = kit_calib.ensure_own_folder(kit, a[1], True)
         (own_a / "calibration").mkdir()
         write(own_a / "calibration" / "arm_check.json", "A's")
-        tried("A sets the wrist camera", lambda: kit_of(a).change(wrist_camera=True)["wrist_camera"])
+        tried("A sets the wrist camera", lambda: kit_of(a).change(wrist_camera=True).wrist_camera)
         tried("A takes the robot and lets go", take_and_let_go, a)
         notes["A judges its folder"] = kit_calib.folder_verdict(own_a)
         notes["A judges its arm check"] = kit_calib.file_verdict(own_a / "calibration" / "arm_check.json", a[1])
@@ -137,7 +138,7 @@ def probe(parent, a, b):
         tried("B renames the kit", os.rename, kit, parent / "z")
         tried("B renames the folder above the kit", os.rename, parent, str(parent) + "-z")
         tried("B opens the kit to everybody", kit_calib.SYSTEM.set_security, kit, "D:P" + USERS_MODIFY)
-        tried("B sets the tower's profile", lambda: kit_of(b).change(scene_camera_profile="tower_v1")["scene_camera_profile"])
+        tried("B sets the tower's profile", lambda: kit_of(b).change(scene_camera_profile="tower_v1").scene_camera_profile)
         notes["what B reads"] = list(kit_of(b).read()[1:3])
         tried("B takes the robot and lets go", take_and_let_go, b)
         own_b = kit_calib.ensure_own_folder(kit, b[1], True)
@@ -158,7 +159,23 @@ def probe(parent, a, b):
     notes["names of the two"] = [own_a.name, own_b.name]
     notes["the squatted name"] = kit_calib.folder_verdict(calib / (a[1] + ".2"))
     notes["A's arm check"] = read(check) if check.exists() else None
-    # a kit of the first form: a user made its files, marked one and shut another; the installer runs again (an update)
+    # what B may do is write IN kit.json: here a right sum over a number without a next one and half a letter
+    def forge():
+        text = b'4611686018427387903 {"schema": 1, "camera_roles": [{"path": "gone", "name": "\\ud800", "role": "scene"}]}'
+        line = hashlib.sha256(text).hexdigest().encode("ascii") + b" " + text
+        number = kit_state._open_as_it_is(kit / "kit.json", kit_state.WRITE, kit_state.ALL_OTHERS, make=False)
+        try:
+            return os.write(number, line.ljust(kit_state.SLOT) * 2)
+        finally:
+            os.close(number)
+
+    with as_user(b[0], b[2]):
+        tried("B overwrites what kit.json says", forge)
+    with as_user(a[0], a[2]):
+        notes["A after B's writing"] = list(kit_of(a).read()[:3])
+        tried("A sets the wrist camera after it", lambda: kit_of(a).change(wrist_camera=True).wrist_camera)
+        notes["what is kept"] = kit_of(a).read().wrist_camera
+    # both files made by a user, one marked and one shut; the installer runs again (an update)
     with as_user(b[0], b[2]):
         write(own_b / "old kit", '{"schema": 1, "station_id": "0123456789abcdef", "wrist_camera": true}')
         os.chmod(own_b / "old kit", 0o444)
@@ -167,8 +184,8 @@ def probe(parent, a, b):
     kit_calib.apply_installer_acl(kit)
     notes["owners of the files"] = [kit_calib.SYSTEM.facts(kit / name).owner for name in kit_calib.KIT_FILES]
     with as_user(a[0], a[2]):
-        notes["the first form"] = list(kit_of(a).read()[2:])
-        tried("A changes what was of the first form", lambda: kit_of(a).change(wrist_camera=False)["wrist_camera"])
+        notes["a user's own file"] = list(kit_of(a).read()[:3])
+        tried("A sets the wrist camera in the new one", lambda: kit_of(a).change(wrist_camera=True).wrist_camera)
         tried("A takes the robot after it", take_and_let_go, a)
     # only looked at: whether an administrator can even move what a user shut to everybody (the installer's, C7-01)
     with as_user(b[0], b[2]):

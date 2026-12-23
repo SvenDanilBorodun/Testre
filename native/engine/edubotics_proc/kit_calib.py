@@ -35,6 +35,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import struct
 import sys
@@ -242,16 +243,15 @@ def is_administrators_file(path) -> bool:
 def apply_installer_acl(kit_root) -> None:
     """The kit root, ``calib``, the folder above both and the kit's two files, as the per-machine installer leaves them; run
     elevated. What is there and is not Administrators' was made by a user, who may still hold it open with every right a
-    new access list would take away: it is moved aside, and a new one made. What a ``kit.json`` says goes along."""
+    new access list would take away: it is moved aside, and a new one made. What it says is a user's word, and stays there."""
     root = Path(kit_root)
     root.parent.parent.mkdir(parents=True, exist_ok=True)
     for path, sddl in ((root.parent, KIT_ROOT_SDDL), (root, KIT_ROOT_SDDL), (root / "calib", KIT_CALIB_SDDL)):
         _make(path, sddl, SYSTEM.make_folder, is_administrators)
     for name in KIT_FILES:
-        said = _content_of(root / name) if name == "kit.json" else b""
         if _make(root / name, KIT_FILE_SDDL, SYSTEM.make_file, is_administrators_file):
             with open(root / name, "wb") as file:
-                file.write(said.ljust(KIT_FILE_MAX))         # its whole length: a full disk never stops a change
+                file.write(b" " * KIT_FILE_MAX)              # its whole length: a full disk never stops a change
 
 
 def _make(path: Path, sddl: str, make, is_ours) -> bool:
@@ -262,30 +262,17 @@ def _make(path: Path, sddl: str, make, is_ours) -> bool:
         except OSError:                          # whoever made it shut the administrators out as well
             return False
     new = False
-    for number in range(1, 100):
+    for _ in range(100):                         # a user can put the next one there at once
         if new := make(path, sddl):
             break
         if ours():
             SYSTEM.set_security(path, sddl)
             os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)               # Windows: not read-only
             break
-        aside = path.with_name(f"{path.name}.untrusted-{number}")
-        if not os.path.lexists(aside):
-            os.rename(path, aside)
+        os.rename(path, path.with_name(f"{path.name}.untrusted-{secrets.token_hex(8)}"))           # nobody takes it first
     if not ours():
         raise PermissionError(f"{path} is not Administrators': this needs an administrator's rights")
     return new
-
-
-def _content_of(path: Path) -> bytes:
-    """What the file there holds, for the one that takes its place: never through a link, never without end."""
-    try:
-        if SYSTEM.facts(path).reparse or os.lstat(path).st_nlink != 1:
-            return b""
-        with open(path, "rb") as file:
-            return file.read(KIT_FILE_MAX)
-    except OSError:
-        return b""
 
 
 # ── what the file system is asked ────────────────────────────────────────────────────────────────────────────

@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import random
 import socket
 import subprocess
 import sys
@@ -27,6 +28,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import fake_ntfs  # noqa: E402
+import hostile  # noqa: E402
 import record_system_contract as recorder  # noqa: E402
 import station_children  # noqa: E402
 from station_rig import Rig  # noqa: E402
@@ -351,6 +353,77 @@ def test_a_second_account_is_told_who_holds_the_kit(tmp_path, disk):
             assert station.ask("GET", "/status")[1]["hardware_ready"] is True
     finally:
         holder.release()
+
+
+RESET = {"confirm": True, "confirm_again": True, "confirm_text": "ZURÜCKSETZEN"}
+
+
+def test_every_page_answers_whatever_lies_in_kit_json(tmp_path, disk):
+    """Appendix 4 B6: what another account writes there reaches nothing the page does not. Every route that needs the kit
+    answers, in German, never 500; what it calls kept is there at the next look; and a reset leads back to a new kit."""
+    root = tmp_path / "ProgramData" / "EduBoticsStation" / "kit"
+    disk.account = kit_calib.ADMINISTRATORS
+    kit_calib.apply_installer_acl(root)
+    disk.account = EVA.sid
+    writer = kit_state.KitState(tmp_path / "written", False, MAX)
+    kits = [{"camera_roles": [{"path": f"cam-{number}", "name": "Kamera für „Szene“", "role": "scene"}] * (number % 3 > 0),
+             "scene_camera_profile": "legacy", "wrist_camera": number % 2 == 0, "station_id": f"{number:020}"} for number in range(9)]
+
+    def change(values: dict) -> bytes:
+        writer.change(**values)
+        return (writer.root / "kit.json").read_bytes()
+    written, dice = hostile.Written(change, kit_state.SLOT, kits), random.Random(26)
+    with Station(tmp_path / "eva", account=EVA, kit_root=root, for_machine=True) as station:
+        def asked(method: str, path: str, body=None) -> dict:
+            status, answer = station.ask(method, path, body)
+            assert status == 200, (what, path, status, answer)
+            return answer
+
+        def shown() -> tuple:
+            status = asked("GET", "/status")
+            return status["cameras"], status["scene_camera_profile"], status["wrist_camera"]
+        for number in range(150):
+            what, raw, good = hostile.kit_file(dice, written, kit_state.SLOT)
+            if number % 3 == 0:
+                what, good, raw = "anything", None, hostile.forged(
+                    dice.choice(hostile.NUMBERS), json.dumps(hostile.junk(dice)), kit_state.SLOT) + dice.randbytes(kit_state.SLOT)
+            with open(root / "kit.json", "r+b") as file:
+                file.write(raw)
+            good = good or {"camera_roles": [], "scene_camera_profile": "legacy", "wrist_camera": False}
+            assert shown() == tuple(good[key] for key in ("camera_roles", "scene_camera_profile", "wrist_camera")), what
+            assert [camera["path"] for camera in asked("GET", "/cameras/scan")["cameras"]] == ["cam-a", "cam-b"]
+            path = dice.choice(["cam-a", "cam-b"])
+            asked("POST", "/cameras/roles", {"cameras": [{"path": path, "role": "scene"}]})
+            asked("POST", "/wrist-camera", {"enabled": not good["wrist_camera"]})
+            asked("POST", "/scene-camera-profile", {"profile": "legacy"})
+            cameras, _, wrist = shown()
+            assert [camera["path"] for camera in cameras] == [path] and wrist is not good["wrist_camera"], what
+            if number % 15 == 7:
+                asked("POST", "/environment/start", {})
+                assert station.stage.journal("capture", "bridge_start")[-1]["roles"] == cameras
+                asked("POST", "/environment/stop", {})
+            if number % 15 == 8:
+                with open(root / "kit.json", "r+b") as file:
+                    file.write(raw)
+                assert asked("POST", "/factory-reset", RESET)["ok"] and shown() == ([], "legacy", False), what
+
+
+def test_a_camera_whose_name_is_no_text_is_shown_all_the_same(tmp_path):
+    """What Windows calls a camera is the device's word, half a letter among them: it ended the capture process that said it."""
+    strange = [{"path": "cam-a", "name": "Turm\ud800\nKamera"}, {"path": "cam-\ud800", "name": "ohne Pfad"}, {"path": "", "name": "x"}]
+    with Station(tmp_path, capture={"cameras": strange}) as station:
+        assert station.ask("GET", "/cameras/scan") == (200, {"ok": True, "cameras": [{"path": "cam-a", "name": "TurmKamera"}]})
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "scene"}]})[0] == 200
+        assert len(station.stage.journal("capture", "starts")) == 1
+
+
+def test_a_fault_nobody_foresaw_is_said_in_german(tmp_path, monkeypatch):
+    with Station(tmp_path) as station:
+        monkeypatch.setattr(station.kit, "last_read", lambda: {}["nobody"])
+        assert station.ask("GET", "/status") == (500, {"ok": False, "message": texts_de.UNFORESEEN_DE})
+        station.log()
+        assert "GET /status failed (KeyError: 'nobody')" in station.files()["station.log"]
+        assert station.ask("GET", "/cameras/scan")[0] == 200
 
 
 def test_a_class_that_switches_users_shares_the_robot(tmp_path, disk):

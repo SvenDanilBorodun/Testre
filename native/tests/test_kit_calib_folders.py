@@ -344,6 +344,22 @@ def test_a_private_folder_that_cannot_be_made_is_none(tmp_path, disk):
 
 # ── the installer ────────────────────────────────────────────────────────────────────────────────────────────
 
+def aside_of(path: Path) -> list:
+    return [name for name in os.listdir(path.parent) if name.startswith(path.name + ".untrusted-")]
+
+
+def test_nobody_can_take_the_names_the_installer_moves_things_to(tmp_path, disk):
+    """Any user makes folders in %ProgramData%: with a hundred of the right names the installation of a school stopped."""
+    root = tmp_path / "EduBoticsStation" / "kit"
+    disk.account = B
+    disk.make_folder(root.parent, "")
+    for number in range(120):
+        disk.make_folder(tmp_path / f"EduBoticsStation.untrusted-{number}", "")
+    disk.account = kit_calib.ADMINISTRATORS
+    kit_calib.apply_installer_acl(root)
+    assert disk.facts(root.parent).owner == kit_calib.ADMINISTRATORS and len(aside_of(root.parent)) == 121
+
+
 def test_the_installer_makes_the_three_folders_administrators_own(kit, disk):
     for path in (kit.parent, kit, kit / "calib"):
         facts = disk.facts(path)
@@ -363,8 +379,8 @@ def test_the_installer_makes_the_kit_s_two_files(kit, disk):
 @pytest.mark.parametrize("how", ["an older one", "marked read-only", "a link", "a second name of a file of the PC", "a folder"])
 @pytest.mark.parametrize("name", ["owner.lock", "kit.json"])
 def test_the_installer_takes_over_what_stands_in_a_file_s_place(tmp_path, kit, disk, name, how):
-    """What a user made is moved aside, never repaired: its maker may hold it open. Its cameras go along; what a link or a
-    second name points at gets neither the kit's open list nor a reader."""
+    """What a user made is moved aside, never repaired: its maker may hold it open. Nothing of what it says goes along, and
+    what a link or a second name points at gets neither the kit's open list nor a reader."""
     path, victim = kit / name, tmp_path / "Passwort.txt"
     victim.write_text("geheim")
     path.unlink()
@@ -385,12 +401,12 @@ def test_the_installer_takes_over_what_stands_in_a_file_s_place(tmp_path, kit, d
     disk.account = kit_calib.ADMINISTRATORS
     kit_calib.apply_installer_acl(kit)
     assert disk.facts(path).owner == kit_calib.ADMINISTRATORS and disk.facts(path).dacl == fake_ntfs.parse(
-        kit_calib.KIT_FILE_SDDL)[1] and os.path.lexists(f"{path}.untrusted-1")
-    kept = name == "kit.json" and how in ("an older one", "marked read-only")
-    assert path.read_bytes().strip() == (b'{"wrist_camera": true}' if kept else b"")
+        kit_calib.KIT_FILE_SDDL)[1] and len(aside_of(path)) == 1
+    assert path.read_bytes() == b" " * kit_calib.KIT_FILE_MAX
     assert victim.read_text() == "geheim" and str(victim) not in disk.facts_of
+    path.write_bytes(b"ours")
     kit_calib.apply_installer_acl(kit)
-    assert path.read_bytes().strip() == (b'{"wrist_camera": true}' if kept else b""), "an update keeps what it finds"
+    assert path.read_bytes() == b"ours" and len(aside_of(path)) == 1, "an update keeps what is ours"
 
 
 @pytest.mark.parametrize("which", ["kit", "calib", "owner.lock"])
@@ -474,8 +490,7 @@ def test_the_installer_never_repairs_a_folder_a_user_made_first(tmp_path, disk, 
     kit_calib.apply_installer_acl(root)
     assert disk.facts(squatted).owner == kit_calib.ADMINISTRATORS and not fake_ntfs.is_link(squatted)
     assert not (squatted / "forged").exists() and not (tmp_path / "elsewhere" / "kit").exists()
-    aside = [name for name in os.listdir(squatted.parent) if name.startswith(squatted.name + ".untrusted-")]
-    assert len(aside) == 1
+    assert len(aside_of(squatted)) == 1
 
 
 @pytest.mark.skipif(os.name == "posix" and os.getuid() == 0, reason="root is an administrator")

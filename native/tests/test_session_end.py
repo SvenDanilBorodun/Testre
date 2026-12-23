@@ -280,7 +280,7 @@ def test_a_killed_station_leaves_nothing_running(tmp_path, record_property):
 
 def test_a_refused_data_root_says_why_and_ends_with_the_german_sentence(tmp_path):
     """The host shows the last line; the one before it is for the IT."""
-    station = StationProcess(tmp_path, {"REFUSED": ["Bitte die IT ansprechen.", "D:\\x: owner S-1-5-18; S-1-1-0 may 0x1f01ff"]})
+    station = StationProcess(tmp_path, {"REFUSED": ["Bitte die\nIT ansprechen.", "D:\\x: owner S-1-5-18; S-1-1-0 may 0x1f01ff"]})
     try:
         assert station.ended() == 4
         assert station.output == ["edubotics_station: D:\\x: owner S-1-5-18; S-1-1-0 may 0x1f01ff", "Bitte die IT ansprechen."]

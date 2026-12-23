@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import ast
+import collections
 import ctypes
 from pathlib import Path, PureWindowsPath
+import random
 import sys
 
 import pytest
@@ -18,6 +20,7 @@ sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import fake_dll  # noqa: E402
 import fake_ntfs  # noqa: E402
+import hostile  # noqa: E402
 from edubotics_proc import kit_calib  # noqa: E402
 from edubotics_station import policy, texts_de  # noqa: E402
 
@@ -230,6 +233,25 @@ def test_what_windows_says_about_a_disk(monkeypatch):
     assert policy.volume_of(Known(r"C:\Users\m\OneDrive\max")).synced
     assert policy.volume_of(Known(r"D:\max")) == policy.Volume(2, "exFAT", False)
     assert policy.volume_of(Known(r"Q:\max")).kind == 1
+
+
+def test_any_value_of_the_registry_is_a_policy_or_a_german_refusal(private):
+    """Only an administrator writes there, and a typing error of his is a sentence, never a crash of the start."""
+    dice = random.Random(25)
+    texts = [*hostile.TEXTS, r"D:\EduBotics\%USERSID%", r"D:\%USERNAME%\x", r"%USERSID%", r"D:%USERSID%", r"\\?\D:\%USERSID%", r"D:\..\%USERSID%",
+             "D:\\%USERSID%\\" + "x" * 40_000, "D:\\a\nb\\%USERSID%", "D:\\\ud800\\%USERSID%", r"D:\%USERSID%\con<>|", 7, None, b"D:\\x", ["a", "b"], 1, 0]
+    met = collections.Counter()
+    for _ in range(2_000):
+        keys = {name: dice.choice(texts) if dice.random() < 0.8 else hostile.junk(dice) for name in policy.NAMES if dice.random() < 0.8}
+        try:
+            decided = read(**keys)
+        except policy.Refused as refusal:
+            assert "EduBotics kann nicht starten" in str(refusal) and "IT" in str(refusal), keys
+            met["refused"] += 1
+        else:
+            assert (decided.lan_mode, decided.update_mode in ("self", "managed")) == (keys.get("LanMode") == 1, True), keys
+            met["decided"] += 1
+    assert min(met.values()) > 200
 
 
 def test_no_module_of_the_app_can_write_a_policy():

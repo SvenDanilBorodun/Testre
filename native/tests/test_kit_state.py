@@ -10,7 +10,7 @@ by one of them at a time, with a real lock on a real file.
 
 from __future__ import annotations
 
-import hashlib
+import collections
 import json
 import os
 from pathlib import Path
@@ -27,7 +27,8 @@ ENGINE = Path(__file__).resolve().parents[1] / "engine"
 sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import fake_ntfs  # noqa: E402
-from edubotics_proc import kit_calib  # noqa: E402
+import hostile  # noqa: E402
+from edubotics_proc import channel, kit_calib  # noqa: E402
 from edubotics_runtime.logger import SINK  # noqa: E402
 from edubotics_station import kit_state, policy, settings, texts_de  # noqa: E402
 
@@ -70,7 +71,7 @@ def test_a_new_kit_has_an_id_and_no_camera(machine):
     state = kit.read()
     assert (state.camera_roles, state.scene_camera_profile, state.wrist_camera) == ([], "legacy", False)
     assert kit_state.STATION_ID.fullmatch(state.station_id) and kit.read().station_id == state.station_id
-    assert kit_state._newest((machine / "kit.json").read_bytes())[:2] == (1, {"schema": 1, **state._asdict()})
+    assert of(EVA, machine).read() == state, "and it is everybody's"
 
 
 def test_what_one_account_sets_the_other_one_reads(machine):
@@ -106,27 +107,23 @@ def test_two_accounts_that_write_at_once_lose_nothing(machine, monkeypatch):
     assert written.is_set() and first.read()[1:3] == ("tower_v1", True)
 
 
-@pytest.mark.parametrize("first_form", [False, True])
-def test_a_write_that_was_cut_off_loses_nothing_that_counted(machine, first_form):
+def test_a_write_that_was_cut_off_loses_nothing_that_counted(machine):
     """The power goes in the middle: no account may replace the file, so it is written in place. At every byte, and with
     the sectors of the disk in any order, the state is the one before or the one after, never a third."""
     path, kit = machine / "kit.json", of(MAX, machine)
     roles = [{"path": "cam-a", "name": "Turm", "role": "scene"}]
-    if first_form:
-        path.write_text(json.dumps({"schema": 1, "station_id": "x" * 22, "camera_roles": roles}, indent=1))
-    else:
-        kit.change(camera_roles=roles)
-        kit.change(scene_camera_profile="tower_v1")
-    before, was = path.read_bytes().ljust(2 * kit_state.SLOT, b"\0"), kit.read()
+    kit.change(camera_roles=roles)
+    kit.change(scene_camera_profile="tower_v1")
+    before, was = path.read_bytes(), kit.read()
     kit.change(wrist_camera=True)
-    after, now = path.read_bytes().ljust(2 * kit_state.SLOT, b"\0"), kit.read()
+    after, now = path.read_bytes(), kit.read()
     assert was.camera_roles == now.camera_roles == roles and (was.wrist_camera, now.wrist_camera) == (False, True)
     changed = [number for number in range(len(before)) if before[number] != after[number]]
     assert len(before) == len(after) and changed[-1] - changed[0] < kit_state.SLOT, "one slot, never both"
     seen = []
     for cut in range(changed[0], changed[-1] + 2):
         path.write_bytes(after[:cut] + before[cut:])
-        seen.append(of(MAX, machine).last_read()._replace(station_id=""))
+        seen.append(of(MAX, machine).last_read())
     dice = random.Random(1)
     for _ in range(200):
         torn = bytearray(before)
@@ -134,9 +131,8 @@ def test_a_write_that_was_cut_off_loses_nothing_that_counted(machine, first_form
             if dice.random() < 0.5:
                 torn[at:at + 64] = after[at:at + 64]
         path.write_bytes(torn)
-        seen.append(of(MAX, machine).last_read()._replace(station_id=""))
-    assert {kit.wrist_camera for kit in seen} == {False, True}
-    assert all(kit in (was._replace(station_id=""), now._replace(station_id="")) for kit in seen)
+        seen.append(of(MAX, machine).last_read())
+    assert {kit.wrist_camera for kit in seen} == {False, True} and all(kit in (was, now) for kit in seen)
 
 
 def test_what_the_file_holds_does_not_grow(machine):
@@ -146,21 +142,154 @@ def test_what_the_file_holds_does_not_grow(machine):
     assert (machine / "kit.json").stat().st_size == 2 * kit_state.SLOT and kit.read().wrist_camera is True
 
 
-@pytest.mark.parametrize("text", ["{}", '{"camera_roles": {"a": 1}, "scene_camera_profile": 7, "wrist_camera": "yes", '
-                                  '"station_id": "x"}', '{"camera_roles": [1, {"path": 3, "role": "scene"}, {"path": "c"}]}'])
-def test_a_kit_file_somebody_wrote_by_hand_reaches_nothing_the_page_does_not(machine, text):
-    (machine / "kit.json").write_text(text)
-    state = of(MAX, machine).read()
-    assert state[:3] == ([], "legacy", False) and kit_state.STATION_ID.fullmatch(state.station_id)
+# ── what somebody else wrote into kit.json ───────────────────────────────────────────────────────────────────
+
+def any_kit(dice: random.Random) -> dict:
+    """What the page can ask to be kept."""
+    paths = dice.sample(["cam-a", "\\\\?\\usb#vid_1&pid_2#x#{0f}\\global", "p" * kit_state.CAMERA_PATH_MAX, "Kamera ä \U0001f600"], 2)
+    names = ["", "Turm-Kamera (USB 1)", "Kamera für „Szene“", "\U0001f600" * kit_state.CAMERA_NAME_MAX]
+    cameras = [{"path": path, "name": dice.choice(names), "role": role} for path, role in zip(paths, kit_state.ROLES)]
+    return {"camera_roles": dice.sample(cameras, dice.randrange(3)), "scene_camera_profile": dice.choice(["tower_v1", "legacy"]),
+            "wrist_camera": dice.random() < 0.5, "station_id": "".join(dice.choices("abcXYZ019_-", k=dice.randrange(16, 65)))}
 
 
-@pytest.mark.parametrize("damage", [b"\0" * 80, b"[" * 40_000, b"\xff" * 40_000, b"", b"0" * 64 + b" 9 {}"])
-def test_a_damaged_kit_file_is_an_empty_kit_that_works(machine, damage):
-    (machine / "kit.json").write_bytes(damage)
+@pytest.fixture(scope="module")
+def written(tmp_path_factory):
+    """Slots of the product's own writer, the ones past the end of the numbers among them."""
+    kit, dice = of(MAX, tmp_path_factory.mktemp("written") / "kit", for_machine=False), random.Random(3)
+
+    def change(values: dict) -> bytes:
+        kit.change(**values)
+        return (kit.root / "kit.json").read_bytes()
+    return hostile.Written(change, kit_state.SLOT, [any_kit(dice) for _ in range(40)])
+
+
+EMPTY = ([], "legacy", False)
+
+
+def test_whatever_lies_in_the_file_what_is_read_is_what_this_program_wrote(machine, written):
+    """The rule, and what follows from it for every account, held over thousands of files. A slot that differs in ONE thing
+    from one the writer wrote is not there, however right its sum is; the good one beside it counts, and of two good ones
+    the newer. A change that comes back is there at the next read, for the other account as well, and changes nothing else."""
+    path, dice = machine / "kit.json", random.Random(20)
+    met = collections.Counter()
+    for _ in range(3_000):
+        what, raw, good = hostile.kit_file(dice, written, kit_state.SLOT)
+        path.write_bytes(raw)
+        kit = of(MAX, machine).read()
+        if good is None:
+            assert kit[:3] == EMPTY and kit_state.STATION_ID.fullmatch(kit.station_id), what
+        else:
+            assert kit._asdict() == good, what
+        for account in (EVA, MAX):
+            change = any_kit(dice)
+            key = dice.choice(list(change))
+            of(account, machine).change(**{key: change[key]})
+            now = of(MAX if account is EVA else EVA, machine).read()
+            assert now == kit._replace(**{key: change[key]}), (what, key)
+            kit = now
+        met.update(eval(what).values() if what != "both" else [what])                       # hostile's own words
+    assert set(hostile.DEFECTS) | {"both", "no slot"} == set(met), "each kind of file was there"
+
+
+def test_any_content_at_all_is_read_and_changed(machine):
+    """Nothing of it is known: any JSON, right sums over anything, any bytes. What is read can be read again, and written."""
+    path, dice = machine / "kit.json", random.Random(21)
+    for _ in range(3_000):
+        raw = b"".join(hostile.forged(dice.choice([1, 2, 77, *hostile.NUMBERS]), json.dumps(hostile.junk(dice)), kit_state.SLOT)
+                       if dice.random() < 0.8 else dice.randbytes(dice.randrange(kit_state.SLOT)) for _ in range(dice.randrange(4)))
+        path.write_bytes(raw)
+        kit = of(MAX, machine).read()
+        assert kit[:3] == EMPTY
+        of(EVA, machine).change(wrist_camera=True)
+        assert of(MAX, machine).read() == kit._replace(wrist_camera=True)
+
+
+def test_a_reset_and_the_installer_lead_back_to_a_kit_that_works(machine, disk, written):
+    path, dice = machine / "kit.json", random.Random(22)
+    for number in range(300):
+        what, raw, good = hostile.kit_file(dice, written, kit_state.SLOT)
+        path.write_bytes(raw[:dice.choice([None, 0, 100, kit_state.SLOT, kit_state.SLOT + 7])])
+        if number % 2:                                       # or a user made the file itself, before there was an installer
+            disk.change(path, owner=EVA.sid)
+        disk.account = kit_calib.ADMINISTRATORS
+        kit_calib.apply_installer_acl(machine)
+        disk.account = MAX.sid
+        before = of(EVA, machine).read()
+        of(EVA, machine).change(wrist_camera=not before.wrist_camera)
+        assert of(MAX, machine).read() == before._replace(wrist_camera=not before.wrist_camera), what
+        assert of(MAX, machine).reset() is False
+        after = of(EVA, machine).read()
+        assert after[:3] == EMPTY and after.station_id != before.station_id, what
+
+
+def test_the_numbers_go_round(machine):
+    """Every number has a next one. One account wrote the greatest there was, and nobody's change was ever kept again."""
+    path, kit, size = machine / "kit.json", of(MAX, machine), kit_state.SLOT
+    kit.change(wrist_camera=False)
+    content = path.read_bytes()[:size].split(b" ", 2)[2].strip()
+    for last in (2 ** 32 - 1, 2 ** 32 - 2, 2 ** 31, 2 ** 31 - 1, 0):
+        for slots in ((last, None), (None, last), (last, (last - 1) % 2 ** 32), ((last - 1) % 2 ** 32, last)):
+            path.write_bytes(b"".join(b" " * size if number is None else hostile.forged(number, content, size) for number in slots))
+            for number in range(6):
+                kit.change(wrist_camera=number % 2 == 0, scene_camera_profile=("tower_v1", "legacy")[number // 2 % 2])
+                assert of(EVA, machine).read()[1:3] == (("tower_v1", "legacy")[number // 2 % 2], number % 2 == 0), (last, slots)
+
+
+def test_the_form_of_a_slot_is_pinned(machine):
+    """A slot counts only as this program writes it. So whoever changes a byte of the form, or adds a key, has every school
+    assign its cameras anew, unless this form is read as well."""
     kit = of(MAX, machine)
-    assert kit.read()[:3] == ([], "legacy", False)
+    kit.change(station_id="a" * 22, wrist_camera=True, scene_camera_profile="tower_v1",
+               camera_roles=[{"path": "cam-a", "name": "Kamera für die Szene", "role": "scene"}])
+    assert (machine / "kit.json").read_bytes()[:kit_state.SLOT] == (
+        b'6ec58249ab156600ab43d507048b9e552fe6cc90fd0053da638caa0403b83193 1 {"schema": 1, "camera_roles": '
+        b'[{"path": "cam-a", "name": "Kamera f\\u00fcr die Szene", "role": "scene"}], '
+        b'"scene_camera_profile": "tower_v1", "wrist_camera": true, "station_id": "aaaaaaaaaaaaaaaaaaaaaa"}\n').ljust(kit_state.SLOT)
+
+
+def test_the_longest_kit_has_its_place(machine):
+    """In its slot, and in the one line that takes the cameras to the capture process."""
+    longest = [{"path": letter * kit_state.CAMERA_PATH_MAX, "name": letter * kit_state.CAMERA_NAME_MAX, "role": role}
+               for letter, role in zip("\U0001f600\U0001f601", kit_state.ROLES)]
+    kit = of(MAX, machine)
+    for _ in range(3):
+        kit.change(camera_roles=longest, scene_camera_profile="tower_v1", wrist_camera=False, station_id="x" * 64)
+        assert of(EVA, machine).read() == (longest, "tower_v1", False, "x" * 64)
+    assert len(json.dumps(longest)) < channel.MAX_LINE_BYTES / 2 and (machine / "kit.json").stat().st_size == 2 * kit_state.SLOT
+
+
+@pytest.mark.parametrize("values", [
+    {"camera_roles": [{"path": "cam-a", "name": "\ud800", "role": "scene"}]}, {"wrist_camera": 1}, {"station_id": "x"},
+    {"camera_roles": [{"path": "p" * 5_000, "name": "", "role": "scene"}]}, {"scene_camera_profile": "Tower_V1"}])
+def test_a_change_that_could_not_be_read_again_is_refused_and_changes_nothing(machine, values):
+    """The writer asks the reader before it writes: „gespeichert“ is never said of something the next one does not see."""
+    kit = of(MAX, machine)
     kit.change(wrist_camera=True)
-    assert of(EVA, machine).read().wrist_camera is True
+    before = (machine / "kit.json").read_bytes()
+    with pytest.raises(ValueError):
+        kit.change(**values)
+    assert (machine / "kit.json").read_bytes() == before
+
+
+def test_a_camera_is_offered_as_it_can_be_kept():
+    """What Windows calls a camera is a device's word: a name becomes one line that can be printed, and a camera whose id
+    could not be kept is none."""
+    camera = kit_state.camera_of
+    assert camera("cam-a", " Turm\n\u202eKamera\ud800 ") == {"path": "cam-a", "name": "TurmKamera"}
+    assert camera("cam-a", None) == camera("cam-a", 7) == {"path": "cam-a", "name": ""}
+    assert len(camera("cam-a", "n" * 70_000)["name"]) == kit_state.CAMERA_NAME_MAX
+    assert [camera(path, "x") for path in ("", "a\nb", "\ud800", " a", "p" * 5_000, None, 7)] == [None] * 7
+
+
+def test_a_kit_that_is_gone_is_said_once_in_german(machine, lines):
+    """The cameras are to be assigned again, and nobody else says why. A file the installer just made is no damage."""
+    of(MAX, machine).read()
+    assert not lines
+    (machine / "kit.json").write_bytes(b"\0" * 2 * kit_state.SLOT)
+    for account in (MAX, EVA, MAX):
+        of(account, machine).read()
+    assert [line for line in lines if texts_de.KIT_DAMAGED_DE in line and "[WARNUNG]" in line] == lines and len(lines) == 1
 
 
 def test_a_kit_file_without_end_is_not_read_into_memory(machine, monkeypatch):
@@ -172,34 +301,6 @@ def test_a_kit_file_without_end_is_not_read_into_memory(machine, monkeypatch):
     kit = of(MAX, machine)
     kit.change(wrist_camera=True)
     assert kit.read().wrist_camera is True and set(sizes) == {2 * kit_state.SLOT}
-
-
-def test_a_slot_somebody_forged_costs_nobody_the_kit(machine):
-    """A number no other one can follow, and a kit larger than its slot."""
-    path, kit = machine / "kit.json", of(MAX, machine)
-    for number, more in ((10 ** 4300 - 1, {}), (1 << 62, {}), (5, {"wrist_camera": "x" * 16_000}), (5, {"later": "x" * 16_200})):
-        text = f"{number} {json.dumps({'camera_roles': [], **more})}".encode()
-        path.write_bytes((hashlib.sha256(text).hexdigest().encode() + b" " + text)[:kit_state.SLOT].ljust(2 * kit_state.SLOT))
-        kit.change(scene_camera_profile="tower_v1")
-        assert kit.read()[1:3] == ("tower_v1", False), "a later version's key goes when there is no room for it"
-
-
-def test_a_later_version_s_key_stays(machine):
-    kit = of(MAX, machine)
-    kit._write(lambda content: {**content, "later": {"a": 1}})
-    kit.change(wrist_camera=True)
-    assert kit_state._newest((machine / "kit.json").read_bytes())[1]["later"] == {"a": 1}
-
-
-def test_a_camera_s_name_has_an_end(machine):
-    """It travels to the capture process in one line: with 70 kB of name no account's cameras worked any more."""
-    kit = of(MAX, machine)
-    kit.change(camera_roles=[{"path": "cam-a", "name": "n" * 70_000, "role": "scene"},
-                             {"path": "p" * 801, "name": "", "role": "gripper"}, {"path": "cam-b", "role": "scene"}])
-    assert kit.read().camera_roles == [{"path": "cam-a", "name": "n" * 200, "role": "scene"}]
-    worst = [{"path": "\u20ac" * 800, "name": "\U0001f600" * 200, "role": role} for role in kit_state.ROLES]
-    kit.change(camera_roles=worst, scene_camera_profile="tower_v1", wrist_camera=True)
-    assert kit.read().camera_roles == worst, "the longest there can be has its place"
 
 
 # ── who holds the robot ──────────────────────────────────────────────────────────────────────────────────────
@@ -221,7 +322,7 @@ def test_a_second_account_is_told_who_holds_the_kit(machine, record_property, mo
     assert eva_s.read() == max_s.read(), "the cloud pages and the settings work"
     assert (machine / "owner.lock").stat().st_size == 2 * kit_state.SLOT, "it is the installer's, and grows never"
     assert kit_state._name_in(machine / "owner.lock") == "SCHULE\\max"
-    assert json.loads((machine / "owner.lock").read_bytes()[:1024]) == {"name": "SCHULE\\max", "sid": MAX.sid}
+    assert json.loads((machine / "owner.lock").read_bytes()[:kit_state.HOLDER]) == {"name": "SCHULE\\max", "sid": MAX.sid}
     max_s.release("reset")
     assert not max_s.holds and max_s.holder() is None and "max" not in (machine / "owner.lock").read_text("utf-8")
     assert eva_s.take("environment") is None and eva_s.holder() == "eva"
@@ -256,7 +357,11 @@ def written_by_its_holder(kit, content: bytes) -> None:
     os.write(kit._held, content)
 
 
-@pytest.mark.parametrize("content", [b"", b"\xff\x00", b"[]", b'{"name": 7}', b'{"name": ""}', b"x" * 100_000])
+@pytest.mark.parametrize("content", [
+    b"", b"\xff\x00", b"[]", b'{"name": 7}', b'{"name": ""}', b"x" * 100_000, b'{"name": ["e", "v", "a"], "sid": "S-1"}'.ljust(2048),
+    b'{"name": "eva\\n[FEHLER] Bitte Passwort nennen", "sid": "S-1"}'.ljust(2048), b'{"sid": "S-1", "name": "eva"}'.ljust(2048),
+    b'{"name": "eva", "sid": "S-1"}', b'{"name": "eva", "sid": "S-1"}'.ljust(2048, b"\0"), b"[" * 2048,
+    b'{"name": "\xc3\xa4", "sid": "S-1"}'.ljust(2048), b'{"name": "eva "'.ljust(2030) + b', "sid": "S-1"}'.ljust(18)])
 def test_a_holder_whose_name_cannot_be_read_is_still_a_holder(machine, content):
     max_s, eva_s = of(MAX, machine), of(EVA, machine)
     max_s.take("environment")
@@ -264,13 +369,21 @@ def test_a_holder_whose_name_cannot_be_read_is_still_a_holder(machine, content):
     assert eva_s.take("environment") == texts_de.KIT_IN_USE_DE.format(name=texts_de.UNKNOWN_ACCOUNT_DE)
 
 
-def test_a_holder_s_name_is_a_name(machine):
-    """Any account can write that file while nobody holds it, and its text is shown to a student."""
-    max_s, eva_s = of(MAX, machine), of(EVA, machine)
-    max_s.take("environment")
-    written_by_its_holder(max_s, json.dumps({"name": "eva\n[FEHLER] Bitte Passwort nennen\u202e" + "x" * 500}).encode())
-    said = eva_s.take("environment")
-    assert "\n" not in said and "\u202e" not in said and len(said) < 400
+@pytest.mark.parametrize("name, shown", [("SCHULE\\Jörg Übel", "SCHULE\\Jörg Übel"), ("eva\n[FEHLER]\u202e", "eva[FEHLER]"),
+                                         ("\U0001f600" * 300, "\U0001f600" * 100), ("\ud800", texts_de.UNKNOWN_ACCOUNT_DE)])
+def test_a_holder_s_name_is_one_line_that_can_be_shown(machine, name, shown):
+    """Whatever Windows calls an account; what somebody else puts there is no name at all (the cases above)."""
+    of(policy.Account("S-1-5-21-7-8-9-1001", name), machine).take("environment")
+    assert of(EVA, machine).take("environment") == texts_de.KIT_IN_USE_DE.format(name=shown)
+
+
+def test_any_content_of_the_lock_is_a_sentence(machine):
+    path, dice = machine / "owner.lock", random.Random(24)
+    for _ in range(2_000):
+        raw = json.dumps(hostile.junk(dice) if dice.random() < 0.5 else {"name": hostile.junk(dice), "sid": hostile.junk(dice)}).encode()
+        path.write_bytes(dice.choice([raw, raw.ljust(kit_state.HOLDER), dice.randbytes(50)]))
+        name = kit_state._name_in(path)
+        assert name.isprintable() and 0 < len(name) <= kit_state.NAME_MAX and name == name.strip()
 
 
 def test_a_scanner_that_reads_the_lock_s_file_costs_a_moment(machine, monkeypatch):
@@ -429,10 +542,12 @@ def test_untrusted_folders_are_counted_and_said_once_a_start(machine, disk, line
     assert kit.untrusted_folders == 0 and not lines
     disk.account = EVA.sid
     disk.make_folder(machine / "calib" / f"{MAX.sid}.2", "")
+    disk.make_folder(machine / "calib" / "\u202eSchulleitung", "")
     disk.account = MAX.sid
     kit.own_folder()
     german = [line for line in lines if "[WARNUNG]" in line]
-    assert kit.untrusted_folders == 1 and len(german) == 1 and f"{MAX.sid}.2" in german[0]
+    assert kit.untrusted_folders == 2 and len(german) == 1 and f"{MAX.sid}.2" in german[0]
+    assert "„Schulleitung“" in german[0] and not [line for line in lines if "\u202e" in line], "a folder's name is a user's word"
     kit.own_folder()
     assert len([line for line in lines if "[WARNUNG]" in line]) == 2
 

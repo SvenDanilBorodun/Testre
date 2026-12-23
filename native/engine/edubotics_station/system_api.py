@@ -56,8 +56,7 @@ _LOGGER = Logger("edubotics_station")
 
 
 def _json(status: int, content: dict) -> web.Response:
-    return web.json_response(content, status=status, headers={"Cache-Control": "no-store"},
-                             dumps=lambda value: json.dumps(value, ensure_ascii=False))
+    return web.json_response(content, status=status, headers={"Cache-Control": "no-store"})
 
 
 def _refused(status: int, message: str, **more) -> web.Response:
@@ -117,6 +116,9 @@ class SystemApi:
             return _refused(500, texts_de.FILE_FAILED_DE)
         except kit_state.Untrusted as refusal:
             return _refused(409, str(refusal))
+        except Exception as error:   # noqa: BLE001 - the last answer is German as well
+            _LOGGER.error(f"{request.method} {path} failed ({type(error).__name__}: {error})")
+            return _refused(500, texts_de.UNFORESEEN_DE)
 
     # ── what is so ─────────────────────────────────────────────────────────
 
@@ -306,7 +308,7 @@ class SystemApi:
         answer = await self._ask_capture("scan", "scan_result")
         if not isinstance(answer, dict):
             return self._no_answer(answer)
-        cameras = [{"path": camera["path"], "name": camera["name"]} for camera in answer["cameras"]]
+        cameras = list(filter(None, (kit_state.camera_of(camera["path"], camera["name"]) for camera in answer["cameras"])))
         self._cameras = {camera["path"]: camera["name"] for camera in cameras}
         return _json(200, {"ok": True, "cameras": cameras})
 

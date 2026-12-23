@@ -144,6 +144,7 @@ def test_nothing_replaces_a_dataset_by_the_older_one_on_the_hub(hub, dataset, lo
         assert isinstance(reads['the recorder'], (FileNotFoundError, NotADirectoryError)), reads
     for who in ('the Start', 'the download'):
         assert isinstance(reads[who], (FileNotFoundError, NotADirectoryError)), (who, reads.get(who))
+        assert 'download' not in str(reads[who]), 'it says what is missing, not what LeRobot wanted to do about it'
 
 
 def test_everything_that_opens_a_dataset_takes_lerobots_class_from_the_one_place():

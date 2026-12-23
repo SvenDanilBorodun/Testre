@@ -168,6 +168,27 @@ def test_a_follower_hears_every_change_in_its_order(memory):
     assert heard == [LENA, MAX, None]
 
 
+def test_two_changes_at_once_are_told_in_the_order_they_were_made(memory):
+    """Else the last a child hears could be the student who has just signed out."""
+    heard, telling, go_on = [], threading.Event(), threading.Event()
+
+    def push(token):
+        if token == LENA:
+            telling.set()
+            go_on.wait(STARTS_S)
+        heard.append(token)
+    store.follow(push)
+    changes = [threading.Thread(target=store.write, args=(token,), daemon=True) for token in (LENA, MAX)]
+    changes[0].start()
+    assert telling.wait(STARTS_S)
+    changes[1].start()
+    changes[1].join(0.2)
+    assert heard == []                                    # the second waits for the first
+    go_on.set()
+    [change.join(STARTS_S) for change in changes]
+    assert heard == [LENA, MAX] and store.read() == MAX
+
+
 @pytest.mark.parametrize('line, holds', [(LENA, LENA), (LENA + '\r\n', LENA), ('\n', None), ('', None), (None, None),
                                          ('hf_x', None), ('Bearer ' + LENA, None)])
 def test_a_child_holds_what_it_was_handed_and_nothing_else(memory, line, holds):
@@ -499,9 +520,8 @@ def worker_module(monkeypatch):
 
 def node_side(W):
     """The node's half of the worker, its process never started."""
-    ours = W.HfApiWorker.__new__(W.HfApiWorker)
-    ours.input_queue, ours.is_alive = queue.Queue(), lambda: True
-    ours.stall_watch = W.UploadStallWatch(0.0)
+    ours = W.HfApiWorker()
+    ours.input_queue, ours.process = queue.Queue(), types.SimpleNamespace(is_alive=lambda: True)
     return ours
 
 
@@ -513,7 +533,8 @@ def test_the_worker_holds_the_token_only_while_it_works_for_it(memory, worker_mo
     ask = {'mode': 'upload', 'repo_id': REPO, 'repo_type': 'dataset', 'local_dir': '/d', 'private': True}
     for token in (LENA, MAX, None):
         store.write(token) if token else store.clear()
-        assert ours.send_request(ask)
+        assert ours.send_request(ask) and ours.is_busy()
+        ours.is_processing = False                        # as when its result is read
     assert ours.current_task == ask, 'what the node keeps and shows names no token'
     handed, answers = list(ours.input_queue.queue), queue.Queue()
     assert [r['hf_token'] for r in handed] == [LENA, MAX, None]

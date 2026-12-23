@@ -64,6 +64,8 @@ class Watcher:
                 for process in [self._tier, *self._tier.children(recursive=True)]:
                     with contextlib.suppress(psutil.Error, OSError):
                         command, environment = " ".join(process.cmdline()), process.environ()
+                        if not environment:               # it is just starting: nothing to read yet
+                            continue
                         kinds = [kind for kind, mark in KINDS.items() if mark in command]
                         self.seen.update((kind, environment.get("HF_HUB_DISABLE_IMPLICIT_TOKEN")) for kind in kinds)
                         text = command + json.dumps(environment)
@@ -171,8 +173,7 @@ def _workers(tier) -> list:
 
 
 def _rested(tier) -> None:
-    """Until the idle Hugging Face worker has been shut down: an upload asked for in that very second is lost
-    (docs/KNOWN-ISSUES.md), and this story is about another thing."""
+    """Until the idle Hugging Face worker has been shut down, so that the next one is the only one."""
     end = time.monotonic() + STEP_S
     while _workers(tier) and time.monotonic() < end:
         time.sleep(LOOK_S)
@@ -223,8 +224,7 @@ def story(tmp_path_factory, product_python):  # noqa: F811
             digest = page.library()["local"][0]["meta_digest"]
             job = page.daten("edit", op="delete", dataset=DATASET, meta_digest=digest, episodes=[1])["job_id"]
             told.edit = page.ends(job)
-            _rested(tier)
-            since = page.now()
+            since = page.now()                    # the idle worker is being shut down just now: nothing may be lost
             page.daten("upload", dataset=DATASET, private=True, expected_hub_sha=head)
             told.upload = page.until("/huggingface/status", lambda s: s["status"] in ("Success", "Failed"), since)
             told.head_after = hub.store.load_refs(DATASET)["main"]

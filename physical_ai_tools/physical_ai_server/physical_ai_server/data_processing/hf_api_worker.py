@@ -74,6 +74,7 @@ import logging
 import multiprocessing
 import os
 import queue
+import threading
 import time
 from typing import List, Optional
 
@@ -173,6 +174,8 @@ class HfApiWorker:
         self.output_queue = _MP_CTX.Queue()
         self.progress_queue = _MP_CTX.Queue()
         self.process = None
+        self._taking = threading.Lock()           # a task is taken or the worker retires: never both at once
+        self._retired = False
         self.logger = logging.getLogger('HfApiWorker')
 
         # Task state management
@@ -208,6 +211,7 @@ class HfApiWorker:
 
         try:
             self.logger.info('Starting HF API worker process...')
+            self._retired = False
 
             self.process = _MP_CTX.Process(
                 target=self._worker_process_loop,
@@ -229,6 +233,8 @@ class HfApiWorker:
             return False
 
     def stop(self, timeout=3.0):
+        with self._taking:
+            self._retired = True                  # a task put behind the shutdown signal would never be worked on
         if not self.is_alive():
             self.logger.info('HF API worker process is not running or already stopped.')
             return
@@ -265,8 +271,17 @@ class HfApiWorker:
     def is_alive(self):
         return self.process and self.process.is_alive()
 
+    def retire(self):
+        """True: this idle worker takes no task any more and can be stopped. False: it has one."""
+        with self._taking:
+            self._retired = self._retired or not self.is_processing
+            return self._retired
+
     def send_request(self, request_data):
-        if self.is_alive():
+        with self._taking:
+            if self._retired or self.is_processing or not self.is_alive():
+                self.logger.error('Cannot send request: the HF API worker is busy, being stopped or not running.')
+                return False
             if hf_token_store.in_memory():        # with the request, so none is worked on as somebody else
                 self.input_queue.put({**request_data, 'hf_token': hf_token_store.read()})
             else:
@@ -278,9 +293,6 @@ class HfApiWorker:
             self.task_started_mono = time.monotonic()
             self.stall_watch.reset(self.task_started_mono)
             return True
-        else:
-            self.logger.error('Cannot send request, HF API worker process is not running.')
-            return False
 
     def get_result(self, block=False, timeout=0.1):
         try:
@@ -379,8 +391,8 @@ class HfApiWorker:
                 # sentence; the English wrapper goes to the log only (Rule §1).
                 if status == 'success':
                     self.logger.info(f'HF API task completed successfully:\n{message}')
-                    self.is_processing = False
                     self.current_task = None
+                    self.is_processing = False    # last: the next task may come now
 
                     result['operation'] = mode
                     result['status'] = 'Success'
@@ -388,8 +400,8 @@ class HfApiWorker:
                     return result
                 elif status == 'error':
                     self.logger.error(f'HF API task failed:\n{message}')
-                    self.is_processing = False
                     self.current_task = None
+                    self.is_processing = False    # last: the next task may come now
 
                     result['operation'] = mode
                     result['status'] = 'Failed'

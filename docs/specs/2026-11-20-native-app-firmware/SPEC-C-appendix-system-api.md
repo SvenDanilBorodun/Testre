@@ -441,7 +441,8 @@ rule are the station's alone, B2), `utils/rosConnectionManager.js`, the three st
   one is never trusted. In the per-user install the station creates the same tree under
   `%LOCALAPPDATA%\EduBoticsStation\kit\` (the profile's own ACL keeps other accounts out; there is one
   `<sid>` folder).
-- **One station holds the kit at a time**: `owner.lock` is opened with `FILE_SHARE_READ` only (no write or delete
+- **One station holds the kit at a time, while something of it runs or looks for the arms** (decided 2026-12-23, C4-08a: held for
+  the life of the app, it stayed with whoever locked the screen first in a class that switches users): `owner.lock` is opened with `FILE_SHARE_READ` only (no write or delete
   sharing) and its content is the holding account's name and SID (revision 7: „without sharing" would make the second
   account's open fail with a sharing violation, so `KIT_IN_USE_DE` could not read the name); a second account's station runs without the kit (B1.4, `KIT_IN_USE_DE`).
 - **`kit.json` stays ONE shared file (owner R8).** Every account may set the camera roles, the
@@ -500,8 +501,7 @@ rule are the station's alone, B2), `utils/rosConnectionManager.js`, the three st
     stays trusted — the SID is what is compared — and is shown as „unbekanntes Konto (…-<RID>)". A
     folder named with THIS account's SID but owned by someone else (a squatted name) is untrusted like
     any other; the station then creates and uses `<sid>.2` (… `.9`); when all nine are taken it
-    refuses „Umgebung starten" with `KIT_CALIB_FOLDER_BLOCKED_DE` („Der Kalibrier-Ordner dieses Kontos
-    ist auf diesem PC blockiert. Bitte die IT ansprechen."). Its OWN folder with a loosened ACL is
+    refuses „Umgebung starten" with `KIT_CALIB_FOLDER_BLOCKED_DE` (it names the folder). Its OWN folder with a loosened ACL is
     repaired by the station (the owner may) and re-judged.
   - **Which arm check — or skip's camera-only record — the kit uses** (since OQ-C4 a skip acts KIT-WIDE; revision 7,
     owner answers 2026-12-06):

@@ -25,6 +25,7 @@ verifier found (MAJOR-A).
 from __future__ import annotations
 
 import ast
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -331,7 +332,10 @@ class Tier:
         return time.monotonic() - since
 
     def kill(self) -> None:
-        if self.process.poll() is None:
+        if self.process.poll() is None:              # a test went red: killed at once, it leaves its worker behind here
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                self.parent.send("shutdown")
+                self.process.wait(10)
             self.process.kill()
             self.process.wait(CHILD_TIMEOUT_S)
         for reader in self._readers:

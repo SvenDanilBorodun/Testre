@@ -8,6 +8,7 @@ is ended when the ``with`` ends, on every way out."""
 from __future__ import annotations
 
 from concurrent.futures import Future
+import contextlib
 import os
 from pathlib import Path
 import subprocess
@@ -91,6 +92,7 @@ class Rig:
             capture=station_children.Capture(self.stage.folder) if has_capture else None,
             tier=tier or station_children.tier_argv(self.stage.folder))
         self.processes: dict = {}
+        self._real_tier = tier is not None
         self._newest: dict = {}                  # of each kind, known when it is started: it writes its own line later
         spawned = self.supervisor._spawn
 
@@ -114,6 +116,10 @@ class Rig:
 
     def __exit__(self, *exc) -> None:
         school_proxy.SCHOOL_PROXY.look_up = self._look_up
+        if exc[0] is not None and self._real_tier:                # killed, it leaves its worker behind where there is no job
+            self.supervisor.leave()
+            with contextlib.suppress(TimeoutError):
+                self.supervisor.done.result(WITHIN_S)
         self.supervisor.leave(session_end=True)
         for process in list(self.processes.values()):
             process.kill()

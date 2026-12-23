@@ -63,7 +63,8 @@ def spawn_child(argv, *, inherit_handles=(), stdin_lines=(), env=None, kill_on_c
     pipes the caller must read). ``env`` is the child's whole environment (``None``: this process's).
     ``low_priority``: Windows' class below normal, every thread of the child in it from its first instruction; on
     POSIX the caller's ``argv`` starts with ``nice`` instead. ``keep_stdin``: ``child.stdin`` stays open after
-    ``stdin_lines``; the caller writes to it and closes it."""
+    ``stdin_lines``; the caller writes to it and closes it, and the child waits on it through a stream of its own
+    (``platform_compat.own_stdin``), or Windows stops its libraries while they load."""
     lines = [line.encode("utf-8") + b"\n" for line in stdin_lines]
     if any(line.count(b"\n") != 1 for line in lines):
         raise ValueError("a stdin line must not contain a newline")

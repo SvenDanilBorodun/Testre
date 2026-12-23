@@ -53,6 +53,7 @@ MAX_PATH_CHARS = 240 if WINDOWS else None
 IDLE_PRIORITY_CLASS = 0x00000040
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 WER_FAULT_REPORTING_FLAG_NOHEAP = 1
+STD_INPUT_HANDLE = 0xFFFFFFF6              # (DWORD)-10
 
 DATA_ROOT_ENV = 'EDUBOTICS_DATA_ROOT'
 
@@ -224,6 +225,30 @@ def keep_out_of_crash_reports():
     if WINDOWS:
         import ctypes
         ctypes.WinDLL('kernel32').WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP)
+
+
+def own_stdin():
+    """What the parent writes to this process, as a text stream nothing else here can reach; descriptor 0 and Windows'
+    standard handle are empty from now on. Call it before anything is read.
+
+    For a process that waits for its parent's next line on one thread and works on the others. While a read waits on a
+    pipe, Windows holds back every other question about that pipe, and libraries ask what stdin is while they load:
+    the Daten sidecar stood still in its imports for good (GitHub's Windows leg, 2026-12-23). A child started without a
+    stdin of its own would inherit the same. ``sys.stdin`` without a descriptor (none, a test's) is answered as it is."""
+    try:
+        number = sys.stdin.fileno()
+    except (AttributeError, OSError, ValueError):
+        return sys.stdin
+    lines = os.fdopen(os.dup(number), 'r', encoding='utf-8')
+    empty = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(empty, number)
+    os.close(empty)
+    if WINDOWS:
+        import ctypes
+        import msvcrt
+        ctypes.WinDLL('kernel32').SetStdHandle(ctypes.c_uint32(STD_INPUT_HANDLE),
+                                               ctypes.c_void_p(msvcrt.get_osfhandle(number)))
+    return lines
 
 
 # ── folders ────────────────────────────────────────────────────────────────────

@@ -501,11 +501,11 @@ def make_server(host='0.0.0.0', port=C.HTTP_PORT, *, library=None, hub=None, sec
     return Server((host, port), sidecar, max_connections=max_connections)
 
 
-def _follow_the_token():
+def _follow_the_token(stdin):
     """Every later line of stdin is the robot tier's token now; at its end the tier is gone, and the token with it."""
     line = 'unread'
     while line:
-        line = sys.stdin.readline()
+        line = stdin.readline()
         _token_store().take(line)
 
 
@@ -533,13 +533,15 @@ def main(argv=()):
     args = parser.parse_args(list(argv))
     internal_secret = None
     if args.native:
-        line = (sys.stdin.readline() if sys.stdin is not None else '').rstrip('\r\n')
+        from physical_ai_server.utils import platform_compat
+        stdin = platform_compat.own_stdin()                 # a thread waits on it for as long as this runs
+        line = (stdin.readline() if stdin is not None else '').rstrip('\r\n')
         if not INTERNAL_SECRET_RE.fullmatch(line):
             print('[daten-sidecar] refusing to start: --native needs the internal secret as the first line of stdin '
                   '(43 to 128 characters of A-Z, a-z, 0-9, - and _)', file=sys.stderr, flush=True)
             return 2
         internal_secret = line.encode('ascii')
-        line = (sys.stdin.readline() if sys.stdin is not None else '').rstrip('\r\n')
+        line = (stdin.readline() if stdin is not None else '').rstrip('\r\n')
         try:
             link_secret = LT.secret_from_line(line)
         except ValueError:
@@ -548,7 +550,7 @@ def main(argv=()):
             return 2
         LT.use_process_secret(link_secret)
         if _token_store().in_memory():
-            _token_store().take(sys.stdin.readline())           # before anything asks the Hub
+            _token_store().take(stdin.readline())               # before anything asks the Hub
     _, hub_mod = load_modules()
     hub_mod.install_client_factory(C.HUB_CALL_TIMEOUT_S)          # G-6: every hub request bounded
     server = make_server(args.host, args.port, internal_secret=internal_secret)
@@ -556,9 +558,7 @@ def main(argv=()):
     server.sidecar.library.start_remember_worker()          # T2-1
     if args.native:
         if _token_store().in_memory():
-            # After the imports: on Windows a read that waits on stdin's pipe can hold up a library that asks for
-            # stdin while it loads (CPython 26882). A token sent meanwhile waits in the pipe.
-            threading.Thread(target=_follow_the_token, daemon=True, name='daten-token').start()
+            threading.Thread(target=_follow_the_token, args=(stdin,), daemon=True, name='daten-token').start()
         print(f'READY {server.server_address[1]}', flush=True)      # the robot tier reads this line first
     else:
         print(f'[daten-sidecar] listening on {args.host}:{args.port}', flush=True)

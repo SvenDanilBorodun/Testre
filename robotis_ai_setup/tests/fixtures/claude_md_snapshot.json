@@ -932,6 +932,7 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/daten/hub_reads.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/daten/node_service.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/utils/platform_compat.py",
+    "physical_ai_tools/physical_ai_server/test/test_platform_compat.py",
     "native/engine/edubotics_robot/bootstrap.py",
     "native/engine/edubotics_robot/sidecar.py",
     "native/tests/characterisation/transcripts.py"
@@ -950,7 +951,8 @@
     "2d4c983281503be1",
     "3168fbce58e84abe",
     "927e6c8c12dd95d1",
-    "89ee037739648909",
+    "0b842054ed87a0c5",
+    "638fc2af0acb468c",
     "85b5dc3f204a7bdb",
     "c02011e5e1f8d546",
     "04291bb0c89a1431",

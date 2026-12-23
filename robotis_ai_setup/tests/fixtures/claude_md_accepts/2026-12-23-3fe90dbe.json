@@ -1,9 +1,9 @@
 {
  "date": "2026-12-23",
- "reason": "C5-06's check and the lost upload: a task is worked on or refused; one read takes no client; the sidecar follows the token after its imports. A symbol with an underscore is read whole, which names six files their rules did not list",
+ "reason": "C5-06's check and its first Windows run: a task for the upload worker is worked on or refused; a process that waits for its parent's line has a stdin of its own; one read takes no client. A symbol with an underscore is read whole, which names six files their rules did not list",
  "changes": [
-  ".claude/rules/hf-token.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/hub_reads.py']",
-  ".claude/rules/hf-token.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/hf-token.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/hub_reads.py', 'physical_ai_tools/physical_ai_server/test/test_platform_compat.py']",
+  ".claude/rules/hf-token.md: 2 line(s) removed or changed, 3 added or changed (see git diff)",
   ".claude/rules/inference-hf-worker.md: paths added ['physical_ai_tools/physical_ai_server/test/test_hf_worker_loses_no_task.py']",
   ".claude/rules/inference-hf-worker.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
   ".claude/rules/recording-capture.md: mentions added ['robotis_ai_setup/tests/test_native_armlink_stamps.py']",

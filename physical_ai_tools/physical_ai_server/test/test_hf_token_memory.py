@@ -414,8 +414,11 @@ def sidecar(first_token):
     try:
         for line in (internal, LT.secret_line(link), first_token):
             say(line)
+        too_late = threading.Timer(STARTS_S, child.kill)     # one that never gets ready ends the test, not the run
+        too_late.start()
         ready = child.stdout.readline()
-        assert ready.startswith('READY '), child.stderr.read()
+        too_late.cancel()
+        assert ready.startswith('READY '), f'no READY within {STARTS_S:.0f} s: {child.stderr.read()}'
 
         def library():
             conn = http.client.HTTPConnection('127.0.0.1', int(ready.split()[1]), timeout=STARTS_S)

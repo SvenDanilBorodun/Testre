@@ -8,8 +8,10 @@ The same 8 s of motion twice over, once as a replay (the whole path is on the bo
 stream (only the row that plays is), each without a stall and with three stalls of the host of 100, 250 and 500 ms.
 The error is each joint's goal less its position, cycle by cycle, from the board's own memory.
 
-Proposed bars. Every run: no latch. The replay: every goal is the path's, to the tick, and the p99 error with
-stalls is at most 1.5 times the one without. The stream: while no row comes the goal rests at the last row's end
+Proposed bars. Every run, the ones without a stall too: no latch, and every joint follows its goal within what a good
+arm's servos lag (``lib/hat_bars.py``: a joint that stands still fails here, whatever the board says). The replay:
+every goal is the path's, to the tick, and the p99 error with stalls is at most 1.5 times the one without. The stream:
+every goal is its row's for that moment; while no row comes the goal rests at the last row's end
 and the arm comes to rest there without swinging back (3 ticks), and once the rows are back for ``CATCH_UP_S`` the
 p99 error is again at most 1.5 times the one without. The stream's p99 over the WHOLE run is recorded beside it
 and not judged: the rows of the stall are lost, so the arm has their way to catch up, on a perfect board too (3 to
@@ -27,7 +29,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b4_link_loss as b4  # noqa: E402
-from lib import hat_arm, hat_link  # noqa: E402
+from lib import hat_arm, hat_bars, hat_link  # noqa: E402
 from lib.hat_arm import G, N, STATE_NAME, TICK_US, BenchStop, spec  # noqa: E402
 from s13c_echo_latency import percentile  # noqa: E402
 
@@ -43,18 +45,13 @@ HIST_BIN_TICKS = 16
 HIST_BINS = 32                       # the last open-ended
 
 
-def errors(items):
-    """Per joint, |goal − position| of every snapshot, in ticks."""
-    return [[abs(f["goal"][j] - f["pos"][j]) for f in items] for j in range(N)]
-
-
 def p99(items):
-    return [percentile(sorted(e), 99) for e in errors(items)]
+    return [percentile(sorted(e), 99) for e in hat_bars.lags(items)]
 
 
 def histogram(items):
     out = []
-    for e in errors(items):
+    for e in hat_bars.lags(items):
         row = [0] * HIST_BINS
         for ticks in e:
             row[min(ticks // HIST_BIN_TICKS, HIST_BINS - 1)] += 1
@@ -96,19 +93,23 @@ def judge_stall(items, begin_us, end_us, tracker):
 
 def judge(motion, items, stalls_us, baseline, tracker=False):
     """({numbers}, [failures]) of one run; ``baseline`` is the p99 of the same motion without a stall (None: this is
-    it)."""
+    it, and it is judged by what a good arm's servos lag, like every other run)."""
     failures = []
     whole = p99(items)
     out = {"p99_ticks": whole, "cycles": len(items), "histogram": histogram(items)}
     if any(b["board_us"] - a["board_us"] > 1.5 * TICK_US for a, b in zip(items, items[1:])) or \
             len(items) < 0.95 * hat_arm.REPLAY_S * 1e6 / TICK_US:
         failures.append("the board's memory does not hold the whole run")
+    steady = [f for f in items if motion == "replay" or
+              not any(b <= f["board_us"] < e + CATCH_UP_S * 1e6 for b, e in stalls_us)]
+    numbers, found = hat_bars.follow_failures(steady, b4.speeds_of("replay"))
+    out.update(numbers)
+    failures += found
     if baseline is None:
         return out, failures
     out["p99_ratio"] = ratios(whole, baseline)
     judged = out["p99_ratio"]
     if motion == "stream":
-        steady = [f for f in items if not any(b <= f["board_us"] < e + CATCH_UP_S * 1e6 for b, e in stalls_us)]
         judged = out["p99_ratio_when_caught_up"] = ratios(p99(steady), baseline)
         out["swing_back_ticks"] = 0
         for begin, end in stalls_us:
@@ -121,9 +122,10 @@ def judge(motion, items, stalls_us, baseline, tracker=False):
 
 
 def one_run(arm, motion, stall_ms):
-    """(the motion's snapshots, the latches from its begin on, the stalls on the board's clock, its path)."""
+    """(the motion's snapshots, the latches from its begin on, the stalls on the board's clock, its path, the first of
+    its rows in ``arm.sent``)."""
     points = hat_arm.replay_points()
-    begin = arm.clock.now()
+    begin, first = arm.clock.now(), len(arm.sent)
     if motion == "replay":
         arm.start(points)
     else:
@@ -147,7 +149,7 @@ def one_run(arm, motion, stall_ms):
     latched = 0
     for f in ring:
         latched |= f["latch_mask"]
-    return items, latched, stalls, points
+    return items, latched, stalls, points, first
 
 
 def run(arm, args, started_at, ask=input, script=__file__):
@@ -162,7 +164,7 @@ def run(arm, args, started_at, ask=input, script=__file__):
 
     def one(case):
         motion, ms = case.split(":")
-        items, latched, stalls, points = one_run(arm, motion, int(ms))
+        items, latched, stalls, points, first = one_run(arm, motion, int(ms))
         if not items:
             raise BenchStop("the board's memory does not hold the motion")
         numbers, failures = judge(motion, items, stalls, None if ms == "0" else baseline[motion],
@@ -178,6 +180,10 @@ def run(arm, args, started_at, ask=input, script=__file__):
             numbers["goal_error_ticks"] = wrong
             if wrong:
                 failures.append(f"a goal lay {wrong} ticks beside the path")
+        else:
+            rows, found = b4.judge_rows(arm, items, first)
+            numbers.update(rows)
+            failures += found
         return numbers, failures, hat_arm.state_rows(case, items, arm)
 
     def between():

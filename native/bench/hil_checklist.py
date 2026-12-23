@@ -9,19 +9,26 @@ the first items and stands at HOME for the rest. ``--items`` runs some of them; 
 every item ran and passed, and three items wait for the firmware's update package (spec B, B10), so until then the
 best verdict is „no_bar“ with those three named.
 
-    python native/bench/hil_checklist.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256>
+Nothing here rests on the board's word alone. Two items have another witness for what the board reads and writes:
+``servos-asked-directly`` switches the servo bus over to this computer for a moment and reads the servos' own registers,
+and in ``one-joint-at-a-time`` you say which joint moved and which way. The rest is timed by this computer's clock and
+judged by where the arm stands (``lib/hat_bars.py``).
+
+    python native/bench/hil_checklist.py --bench --port COM5 --servo-port COM6 --arm-serial V1-0001 \\
+        --image-sha256 <app sha256>
 """
 
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b4_link_loss as b4  # noqa: E402
-from lib import hat_arm, hat_link  # noqa: E402
+from lib import bench_bus, hat_arm, hat_bars, hat_link  # noqa: E402
 from lib.hat_arm import ALL_SERVOS, G, LATCH, STATE_NAME, TICK_US, BenchStop, NotDone  # noqa: E402
 from lib.hat_arm import code_name, convert, spec  # noqa: E402
 
@@ -33,6 +40,29 @@ IDLE_US = spec.T_IDLE_TORQUE_OFF_US
 BAR_IDLE_US = 1_000_000
 GLIDE = b4.GLIDE_TARGET
 KEY_MOTIONS = ("glide", "replay", "teleop", "setpoint")
+ON_A_PATH = ("glide", "replay", "dtr")  # these brake along their path; a stream keeps its last goal
+STOP_AT_S = 1.6                      # into the motion: both paths are near their fastest
+STOP_KINDS = {"path-decel": G.STOP_KIND_PATH_DECEL, "hold-commanded": G.STOP_KIND_HOLD_COMMANDED,
+              "hold-measured": G.STOP_KIND_HOLD_MEASURED, "mode-hold": None}
+COMMAND_BAR_US = 2 * TICK_US         # the cycle a command falls into, and the one that shows it
+DTR_BAR_US = 60_000                  # three readings of the key, a cycle, and 20 ms for the line to reach the pin over USB
+# One joint at a time: the step, which way it goes, and the other way (test_native_bench_hat_arm.py derives the words from
+# the arm's URDF). The arm stands at HOME, its claw forward.
+STEP_RAD = math.radians(10)
+MOVED_WITHIN_TICKS = 24              # of the 114 of the step: twice what a resting joint may be off (hat_bars.REST_TICKS)
+WAYS = (
+    (+1, "clockwise, seen from above", "counter-clockwise, seen from above"),
+    (-1, "the claw went up", "the claw went down"),
+    (-1, "the claw went down", "the claw went up"),
+    (+1, "the claw went up", "the claw went down"),
+    (+1, "counter-clockwise, seen from the base towards the claw", "clockwise, seen from the base towards the claw"),
+    (-1, "the claw closed a little", "the claw opened a little"),
+)
+JOINT_WORDS = "1 the base, 2 the shoulder, 3 the elbow, 4 the wrist, 5 the roll of the claw, 6 the claw"
+# Every joint somewhere else, so that two that are mixed up show.
+WITNESS = tuple(h + d for h, d in zip(hat_arm.HOME, (0.10, -0.06, 0.14, -0.18, 0.22, -0.25)))
+SAME_TICKS, SAME_TEMP_C, SAME_VOLTAGE_DV = 4, 2, 3   # two readings of a still servo, seconds apart
+TURN_TICKS = 200                     # about 18 degrees: what the operator turns the limp base by, at least
 LATER = {
     "dfu-signature": "an update that is unsigned or signed by a foreign key is refused dfu_signature",
     "passthrough-idle": "unlocked, 5 s without a word, still unlocked: the monitor does not fire",
@@ -43,8 +73,9 @@ LATER = {
 class Items:
     """Each item: ``(numbers, [failures], raw rows)``; ``NotDone`` when the operator's part did not happen."""
 
-    def __init__(self, arm, ask, opener):
-        self.arm, self.ask, self.opener = arm, ask, opener
+    def __init__(self, arm, ask, opener, servo_bus=None):
+        """``servo_bus()`` opens the HAT's servo socket as a ``BenchBus`` (None: no such port was named)."""
+        self.arm, self.ask, self.opener, self.servo_bus = arm, ask, opener, servo_bus
 
     # ── helpers ────────────────────────────────────────────────────────────
     def limp(self):
@@ -54,7 +85,7 @@ class Items:
             self.arm.release(self.ask)
 
     def standing(self):
-        """The arm at HOME."""
+        """The arm at HOME, and this computer's clock laid beside the board's."""
         arm = self.arm
         arm.run(0.2)
         if arm.state()["torque_mask"] != ALL_SERVOS:
@@ -64,6 +95,7 @@ class Items:
         else:
             arm.clear_latches()
             arm.glide_home()
+        arm.compare_clocks()              # afresh: two good clocks part by tens of ms in the hour this list takes
 
     def silent(self, seconds):
         """No STATE any more within ``seconds``: the board restarted or lost its power."""
@@ -87,11 +119,17 @@ class Items:
             arm.must("MODE", mode=G.MODE_TELEOP if motion == "teleop" else G.MODE_SETPOINT, reserved=0)
             arm.rows = hat_arm.stream_rows(hat_arm.REPLAY_S, arm.clock.now(), teleop=motion == "teleop")
 
-    def judged_stop(self, part, latch):
+    def judged_stop(self, part, latch, beats=()):
+        """The stop of a motion by ``latch``: ``beats`` the board's µs it is counted from, if it is a silence."""
         self.arm.run(1.5)
         items = hat_arm.newest_motion(self.arm.ring())
-        numbers, failures = b4.judge_stop(items, (), 0, latch)
+        numbers, failures = b4.judge_stop(items, beats, self.arm.jitter_us, b4.speeds_of("glide" if part == "dtr" else part), latch,
+                                          "brake" if part in ON_A_PATH else "hold")
         return numbers, failures, hat_arm.state_rows(part, items, self.arm)
+
+    def says(self, question, wrong):
+        """The operator's own eyes and hands, asked for a yes: ``[wrong]`` for anything else."""
+        return [] if self.ask(f"{question} (y/n) ").strip().lower()[:1] == "y" else [wrong]
 
     def refused(self, name, expected, **fields):
         answer = self.arm.do(name, **fields)
@@ -118,6 +156,7 @@ class Items:
         self.arm.run(5.0)
         torqued = [f["torque_mask"] for f in self.arm.named("STATE", mark) if f["torque_mask"]]
         failures = ["a servo was torqued without a command"] if torqued or ack["torque_mask"] else []
+        failures += self.says("Take the arm in your hand: is every joint soft?", "a joint is stiff on a board that says limp")
         return {"kernel_state": STATE_NAME.get(ack["kernel_state"]), "states": len(self.arm.named("STATE", mark))}, \
             failures, []
 
@@ -225,6 +264,192 @@ class Items:
         failures = [f"{out['cycle_overruns']} cycles ran over their 10 ms"] if out["cycle_overruns"] else []
         return out, failures, []
 
+    def one_joint_at_a_time(self):
+        """Ten degrees, one joint after the other. The board's reading of THAT joint moves by them and no other's does;
+        and the operator, who is not told which joint it was, says which one moved and which way: two joints mixed up in
+        what the board writes AND reads show nowhere else."""
+        self.standing()
+        arm, out, failures = self.arm, {}, []
+        for j, (sign, way, other) in enumerate(WAYS):
+            arm.glide_home()
+            before = arm.state()
+            target = list(hat_arm.HOME)
+            target[j] += sign * STEP_RAD
+            self.ask("Look at the arm: ONE joint moves about 10 degrees. Press Enter ")
+            arm.play(arm.leg(target, 1.0))
+            arm.run(0.7)
+            after = arm.state()
+            step = after["goal"][j] - before["goal"][j]
+            moved = [b - a for a, b in zip(before["pos"], after["pos"])]
+            out[str(j + 1)] = {"step_ticks": step, "moved_ticks": moved}
+            for k, ticks in enumerate(moved):
+                if k == j and abs(ticks - step) > MOVED_WITHIN_TICKS:
+                    failures.append(f"joint {j + 1} was sent {step} ticks and its reading moved {ticks}")
+                if k != j and abs(ticks) > MOVED_WITHIN_TICKS:
+                    failures.append(f"joint {j + 1} was sent and joint {k + 1}'s reading moved {ticks} ticks")
+            seen = self.ask(f"Which joint moved? {JOINT_WORDS}; 0 none, or more than one: ").strip()[:1]
+            if seen != str(j + 1):
+                failures.append(f"the board moved joint {j + 1}, the operator saw {seen or 'nothing'} move")
+            words = sorted((way, other))
+            told = self.ask(f"Which way? a) {words[0]}  b) {words[1]}: ").strip().lower()[:1]
+            if told != "ab"[words.index(way)]:
+                failures.append(f"joint {j + 1} should have moved so: {way}; the operator says it did not")
+        return out, failures, []
+
+    def servos_asked_directly(self):
+        """The servos' own registers, read past the board while the arm holds still: the goals, the speed cap and the
+        acceleration the board WROTE, and the positions, temperatures and voltages it READS."""
+        if self.servo_bus is None:
+            raise NotDone("name the HAT's servo socket with --servo-port")
+        self.standing()
+        arm = self.arm
+        arm.play(arm.leg(WITNESS, 2.0))
+        mark = arm.mark()
+        arm.run(1.0)
+        told, health = arm.state(), arm.named("HEALTH", mark)[-1]["servos"]
+        self.ask("The arm holds still. A hand under the forearm; leave every cable in. Move the slide switch SW1 on the HAT to "
+                 "the set-up position (servo bus to the servo socket), press Enter ")
+        bus = self.servo_bus()
+        try:
+            direct = {sid: (bus.dump(sid, 40, 10), bus.feedback(sid)) for sid in hat_arm.IDS}
+        finally:
+            bus.close()
+        mark = arm.mark()
+        self.ask("Move SW1 back to the ESP32 position, press Enter ")
+        if arm.event("bus_ok", OPERATOR_S, mark) is None and arm.state()["latch_mask"] & LATCH["bus_fault"]:
+            raise BenchStop("the board does not see the servos again: is SW1 back in the ESP32 position?")
+        if not any(reading.ok for _registers, reading in direct.values()):
+            raise NotDone("no servo answered at the servo socket: SW1 was not in the set-up position, or it is another port")
+        wanted, out, failures = convert.command_ticks(WITNESS), {}, []
+        for j, sid in enumerate(hat_arm.IDS):
+            registers, reading = direct[sid]
+            if not reading.ok or None in registers:
+                failures.append(f"servo {sid} did not answer this computer")
+                continue
+            word = [registers[a - 40] | registers[a - 39] << 8 for a in (42, 44, 46, 48)]
+            position = hat_bars.near(reading.position_raw, told["pos"][j])
+            row = {"torque_enable": registers[0], "acceleration": registers[1], "goal": word[0], "goal_time": word[1],
+                   "goal_speed": word[2], "torque_limit": word[3], "position": reading.position_raw,
+                   "temperature_c": reading.temperature_c, "voltage_dv": reading.voltage_dv}
+            out[str(sid)] = dict(row, board={"goal": told["goal"][j], "position": told["pos"][j],
+                                             "temperature_c": health[j]["temp_c"], "voltage_dv": health[j]["voltage_dv"]})
+            right = {"torque_enable": 1, "acceleration": spec.ACCELERATION_MOVING, "goal": wanted[j], "goal_time": 0,
+                     "goal_speed": spec.GOAL_SPEED_CAP_STEPS, "torque_limit": spec.MAX_TORQUE_EXPECTED[j]}
+            failures += [f"servo {sid} holds {name} {row[name]}, {value} was to be written" for name, value in right.items()
+                         if row[name] != value]
+            if told["goal"][j] != wanted[j]:
+                failures.append(f"the board says goal {told['goal'][j]} for joint {j + 1}, {wanted[j]} was asked for")
+            if abs(position - told["pos"][j]) > SAME_TICKS:
+                failures.append(f"servo {sid} stands at {reading.position_raw}, the board reads {told['pos'][j]}")
+            if abs(reading.temperature_c - health[j]["temp_c"]) > SAME_TEMP_C:
+                failures.append(f"servo {sid} is at {reading.temperature_c} °C, the board reads {health[j]['temp_c']}")
+            if abs(reading.voltage_dv - health[j]["voltage_dv"]) > SAME_VOLTAGE_DV:
+                failures.append(f"servo {sid} has {reading.voltage_dv / 10} V, the board reads {health[j]['voltage_dv'] / 10}")
+        return out, failures, []
+
+    def torque_on_in_place(self):
+        """A limp joint turned by hand is held where it stands: the servos still remember the goals of before, and the
+        board writes the position over them before the torque comes on (the driver's seed)."""
+        self.standing()
+        arm = self.arm
+        before = arm.state()["goal"][0]
+        arm.release(self.ask)
+        self.ask("Turn the limp arm on its base (joint 1) by about 30 degrees to one side, leave it lying there, press Enter ")
+        arm.run(0.3)
+        lay = arm.state()["pos"]
+        if abs(lay[0] - before) < TURN_TICKS:
+            raise NotDone(f"the base was turned by {abs(lay[0] - before)} ticks only")
+        mark = arm.mark()
+        arm.energise()
+        arm.run(2.0)
+        states, moved = arm.named("STATE", mark), []
+        for j, (lo, hi) in enumerate(spec.WINDOWS):
+            # a joint that lay outside its window is pulled in to it, by the servo itself: that way is not judged
+            reach = min(lay[j], max(lo, min(hi, lay[j]))), max(lay[j], max(lo, min(hi, lay[j])))
+            moved.append(max(max(reach[0] - f["pos"][j], f["pos"][j] - reach[1], 0) for f in states))
+        failures = [f"joint {j + 1} moved {ticks} ticks at the torque-on" for j, ticks in enumerate(moved)
+                    if ticks > hat_bars.REST_TICKS]
+        return {"turned_by_ticks": lay[0] - before, "moved_ticks": moved}, failures, []
+
+    def limp_claw(self):
+        """P6: a servo that is off is never given a goal, and no motion runs without it."""
+        self.standing()
+        arm = self.arm
+        failures = self.refused("TORQUE_OFF", "ok", mask=1 << 5, reserved=0)
+        failures += self.refused("TRAJ", "torque_off", **self.standstill())
+        failures += self.refused("MODE", "torque_off", mode=G.MODE_SETPOINT, reserved=0)
+        arm.run(0.3)
+        state = arm.state()
+        if state["torque_mask"] != ALL_SERVOS & ~(1 << 5):
+            failures.append(f"torque {state['torque_mask']:#x}: the other five should hold, the claw not")
+        failures += self.says("Open and close the claw by hand: is it soft, and does the rest of the arm stand firm?",
+                              "the claw is not soft, or another joint is")
+        arm.energise()
+        return {"torque_mask": state["torque_mask"]}, failures, []
+
+    def stops(self, motion):
+        """The PC's own stop button, in all its forms, in a motion: STOP's three kinds and MODE HOLD. The arm stops at
+        once, latches nothing, and rows that still come in do not move it."""
+        self.standing()
+        arm, out, failures, rows = self.arm, {}, [], []
+        for name, kind in STOP_KINDS.items():
+            self.move(motion)
+            arm.run(STOP_AT_S)
+            asked = arm.clock.now()
+            answer = arm.do("MODE", mode=G.MODE_HOLD, reserved=0) if kind is None else \
+                arm.do("STOP", kind=kind, reserved=0)
+            arm.run(1.0)
+            arm.rows = []
+            arm.run(1.0)
+            items = hat_arm.newest_motion(arm.ring())
+            style = "measured" if name == "hold-measured" else \
+                "brake" if name == "path-decel" and motion in ON_A_PATH else "hold"
+            going = ("moving",) if motion in ON_A_PATH else (motion,)
+            at = next((i for i, f in enumerate(items) if STATE_NAME.get(f["kernel_state"]) not in going), None)
+            found = [] if answer == "ok" else [f"answered {answer}"]
+            if at is None or at < 2:
+                numbers, more = {}, ["the arm went on" if items else "the board's memory does not hold the motion"]
+            else:
+                numbers, more = b4.judge_halt(items, at, style, b4.speeds_of(motion))
+                numbers["after_command_us"] = delay = int(items[at]["board_us"] - arm.board_time(asked))
+                if not -b4.BAR_EARLY_US - arm.jitter_us <= delay <= COMMAND_BAR_US + arm.jitter_us + b4.BAR_EARLY_US:
+                    more.append(f"the arm began to stop {delay / 1000:.0f} ms after the command")
+                if any(f["latch_mask"] for f in items):
+                    more.append("a stop that was asked for latched something")
+            out[name] = numbers
+            failures += [f"{name}: {f}" for f in found + more]
+            rows += hat_arm.state_rows(f"{motion}:{name}", items, arm)
+            arm.do("MODE", mode=G.MODE_HOLD, reserved=0)      # also a board that did not stop is stopped before the next one
+            arm.clear_latches()
+            arm.glide_home()
+        return out, failures, rows
+
+    def _silence(self, motion, latch, quiet):
+        """A stream, then ``quiet()`` ends one of its two signals (and says when the last one was sent) while the other
+        goes on; its watchdog latches 1.0 s after that one arrived."""
+        self.standing()
+        arm = self.arm
+        self.move(motion)
+        arm.run(2.0)
+        last = arm.board_time(quiet())
+        arm.run(2.5)
+        arm.rows, arm.beating = [], True
+        return self.judged_stop(motion, latch, [last])
+
+    def teleop_without_rows(self):
+        """The leader's relay falls silent and the heartbeats go on: TELEOP ends 1.0 s after the last row."""
+        def quiet():
+            self.arm.rows = []
+            return self.arm.sent[-1][0]
+        return self._silence("teleop", "teleop_lost", quiet)
+
+    def rows_without_heartbeats(self):
+        """The rows go on and the heartbeats stop: SETPOINT ends 1.0 s after the last heartbeat, whatever still arrives."""
+        def quiet():
+            self.arm.beating = False
+            return self.arm.last_heartbeat
+        return self._silence("setpoint", "setpoint_lost", quiet)
+
     def reset_in_motion(self):
         """The RESET key in a glide: the servos hold, the board comes back, adopts them and moves nothing."""
         self.standing()
@@ -259,19 +484,24 @@ class Items:
             hat_arm.state_rows("reset", states, arm)
 
     def _key(self, motion, before, in_motion, let_go):
-        """The BOOT key's level pulled low in a motion (by the operator told ``before``, or by ``in_motion``) and high
-        again by ``let_go``."""
+        """The BOOT key's level pulled low in a motion (by the operator told ``before``, or by ``in_motion``, which then
+        says when) and high again by ``let_go``."""
         arm = self.arm
         self.standing()
         before()
         mark = arm.mark()
         self.move(motion)
-        in_motion()
-        if arm.event("stop_key", hat_arm.REPLAY_S, mark) is None:
+        pressed = in_motion()
+        event = arm.event("stop_key", hat_arm.REPLAY_S, mark)
+        if event is None:
             if motion == "dtr":
                 return {}, ["the board did not notice DTR alone"], []
             return self.nothing_came("press the BOOT key in the motion")
         numbers, failures, rows = self.judged_stop(motion, "stop_key")
+        if pressed is not None:
+            numbers["latched_after_us"] = delay = int(event["board_us"] - arm.board_time(pressed))
+            if delay > DTR_BAR_US + arm.jitter_us:
+                failures.append(f"the board took {delay / 1000:.0f} ms to see the line, {DTR_BAR_US / 1000:.0f} is the most")
         if not arm.state()["flags"] >> G.STATE_FLAGS_BIT_STOP_KEY_DOWN & 1:
             raise NotDone("the key was let go too early: hold it until the script says so")
         failures += self.refused("CLEAR_LATCH", "stop_key_held", mask=LATCH["stop_key"])
@@ -298,8 +528,14 @@ class Items:
         def level(low):
             ser.dtr = low
 
+        def assert_it():
+            self.arm.run(2.0)
+            now = self.arm.clock.now()
+            level(True)
+            return now
+
         try:
-            return self._key("dtr", lambda: None, lambda: (self.arm.run(2.0), level(True)), lambda: level(False))
+            return self._key("dtr", lambda: None, assert_it, lambda: level(False))
         finally:
             level(False)
 
@@ -360,6 +596,7 @@ class Items:
             failures.append(f"torque {torqued:#x} after the 12 V came back")
         if alive and not states[-1]["latch_mask"] & LATCH["servo_torque_lost"]:
             failures.append(f"latches {hat_arm.latches(states[-1]['latch_mask'])}: the lost torque is not among them")
+        failures += self.says("Take the arm in your hand: is every joint soft?", "a joint is stiff on a board that says limp")
         return {"board_survived": alive, "torque_mask": torqued,
                 "latches": hat_arm.latches(states[-1]["latch_mask"])}, failures, []
 
@@ -389,6 +626,7 @@ class Items:
         latch = arm.state()["latch_mask"]
         if ack["torque_mask"] or not latch & LATCH["idle_torque_off"]:
             failures.append(f"a returning host reads torque {ack['torque_mask']:#x}, latches {hat_arm.latches(latch)}")
+        failures += self.says("Did the arm fall limp, and is every joint soft now?", "the arm still holds")
         return {"after_us": int(after)}, failures, []
 
 
@@ -396,7 +634,11 @@ ITEMS = {
     "boot-is-limp": Items.boot_is_limp, "no-probe-ack": Items.no_probe_ack,
     "probe-while-booting": Items.probe_while_booting, "diag-unsigned": Items.diag_unsigned,
     "spare-servo": Items.spare_servo, "servo-without-torque": Items.servo_without_torque,
-    "cycle-time": Items.cycle_time, "reset-in-motion": Items.reset_in_motion,
+    "one-joint-at-a-time": Items.one_joint_at_a_time, "torque-on-in-place": Items.torque_on_in_place,
+    "limp-claw": Items.limp_claw, "cycle-time": Items.cycle_time, "servos-asked-directly": Items.servos_asked_directly,
+    **{f"stops-in-{m}": (lambda self, m=m: self.stops(m)) for m in KEY_MOTIONS},
+    "teleop-without-rows": Items.teleop_without_rows, "rows-without-heartbeats": Items.rows_without_heartbeats,
+    "reset-in-motion": Items.reset_in_motion,
     **{f"boot-key-{m}": (lambda self, m=m: self.boot_key(m)) for m in KEY_MOTIONS},
     "dtr-alone": Items.dtr_alone, "servo-cable": Items.servo_cable, "brown-out": Items.brown_out,
     "idle-torque-off": Items.idle_torque_off,
@@ -404,7 +646,7 @@ ITEMS = {
 CASES = tuple(ITEMS) + tuple(LATER)
 
 
-def run(arm, args, started_at, ask=input, script=__file__):
+def run(arm, args, started_at, ask=input, script=__file__, servo_bus=None):
     ack = arm.connect()
     arm.say(hat_link.describe_hello(ack))
     if ack["variant"] != G.VARIANT_PROD:
@@ -412,7 +654,10 @@ def run(arm, args, started_at, ask=input, script=__file__):
     arm.need_probe_ok()
     arm.compare_clocks()
     ask(hat_arm.READY_QUESTION)
-    items = Items(arm, ask, arm.opener)
+    if servo_bus is None and args.servo_port:
+        def servo_bus():
+            return bench_bus.open_bus(args.servo_port)
+    items = Items(arm, ask, arm.opener, servo_bus)
     summary, rows = hat_arm.run_cases(arm, args.items, lambda item: ITEMS[item](items), lambda: arm.state())
     for item, why in LATER.items():
         summary["not_run"][item] = f"waits for the update package (spec B, B10): {why}"
@@ -420,7 +665,10 @@ def run(arm, args, started_at, ask=input, script=__file__):
     hat_arm.write_record(
         "HIL", script, arm, args, started_at, parameters={"items": list(args.items)}, summary=summary,
         bar={"read_fail_us": READ_FAIL_US, "idle_us": IDLE_US, "idle_tolerance_us": BAR_IDLE_US,
-             "after_hold_ticks": b4.BAR_HOLD_TICKS, "a_stop_ticks_s2": spec.A_STOP_TICKS_S2, "cycle_overruns": 0},
+             "after_hold_ticks": b4.BAR_HOLD_TICKS, "a_stop_ticks_s2": spec.A_STOP_TICKS_S2, "cycle_overruns": 0,
+             "command_us": COMMAND_BAR_US, "dtr_us": DTR_BAR_US, "one_joint_within_ticks": MOVED_WITHIN_TICKS,
+             "same_reading": {"ticks": SAME_TICKS, "temperature_c": SAME_TEMP_C, "voltage_dv": SAME_VOLTAGE_DV},
+             "rest_ticks": hat_bars.REST_TICKS},
         verdict=verdict, tables={"ring": (hat_arm.STATE_HEADER, rows)})
     if arm.torque_mask:
         arm.finish_session(ask)
@@ -431,6 +679,8 @@ def main(argv=None, opener=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     hat_arm.add_arguments(ap)
     ap.add_argument("--items", type=lambda s: s.split(","), default=list(ITEMS), help=f"of {', '.join(ITEMS)}")
+    ap.add_argument("--servo-port", default=None,
+                    help="the HAT's other socket, the servo bus's (Windows: COMn), for servos-asked-directly")
     args = ap.parse_args(argv)
     if not set(args.items) <= set(ITEMS):
         ap.error(f"items are {', '.join(ITEMS)}")

@@ -15,7 +15,11 @@ programs ask for it to be taken off.
 
 What a program says about the time the board acted at rests on ``board_time``: the board's clock against this
 computer's, from the STATE frames that travelled fastest, and the PROBE round trip that travelled fastest.
-``jitter_us`` is how much slower nine in ten were; a judgement finer than that is not made.
+``jitter_us`` is how much slower nine in ten were; a judgement finer than that is not made. A board whose clock runs at
+another rate than this computer's is refused (``CLOCK_PPM``): its „one second“ would be its own.
+
+Every position is counted from its goal the short way round as it comes in (``hat_bars.near``), and after every case the
+arm must stand where the program sent it (``run_cases``), whatever the case itself looked at.
 
 An arm left without a word is held by the board (link loss: it stops and holds), and falls limp when no host has
 spoken for 300 s. So a program that fails leaves it standing and says so; only ``release``, after the operator's
@@ -27,7 +31,7 @@ from __future__ import annotations
 import math
 import time
 
-from . import bench_arm, bench_bus, driver_ast, hat_link
+from . import bench_arm, bench_bus, driver_ast, hat_bars, hat_link
 from . import record
 
 from edubotics_boardproto import _generated as G  # noqa: E402 - hat_link put the protocol on the path
@@ -42,6 +46,8 @@ N = len(spec.SERVO_IDS)
 IDS = spec.SERVO_IDS
 ALL_SERVOS = (1 << N) - 1
 RING_ITEMS = 1000               # the board's last 10 s
+CLOCK_PPM = 2_000               # 2 ms in the longest second a program judges; the board's crystal is good for 50
+CLOCK_SPAN_S = 5.0              # between two comparisons, so that the link's jitter does not look like a rate
 STATE_NAME = {getattr(G, k): k[len("KERNEL_STATE_"):].lower() for k in dir(G) if k.startswith("KERNEL_STATE_")}
 LATCH = {k[len("LATCH_BIT_"):].lower(): 1 << getattr(G, k) for k in dir(G) if k.startswith("LATCH_BIT_")}
 HOME = tuple(spec.HOME_JOINTS_RAD) + (spec.GRIPPER_OPEN_RAD,)
@@ -66,6 +72,11 @@ class WallClock:
 
 def code_name(code):
     return "ok" if code == 0 else hat_link.CODE_NAMES.get(code, code)
+
+
+def around_goals(fields):
+    """A STATE or a ring item with its positions counted from their goals."""
+    return dict(fields, pos=[hat_bars.near(p, g) for p, g in zip(fields["pos"], fields["goal"])])
 
 
 def rad_of(ticks):
@@ -97,6 +108,8 @@ class HatArm:
         self.last_heartbeat = None      # when the last one was written
         self.beating = False
         self.rows = []                  # the stream: [(due s, SETPOINT fields)], sent by ``run`` when due
+        self.sent = []                  # [(when it was written, its fields)] of the stream's rows so far
+        self._compared = None           # (boot_id, host s, offset) of the first clock comparison of this boot
         self._next_beat = 0.0
         self._cmd = 0
         self._offset_us = self._trip_us = None
@@ -161,7 +174,7 @@ class HatArm:
             while self.rows and self.rows[0][0] <= now:
                 due, fields = self.rows.pop(0)
                 if not self.rows or self.rows[0][0] > now:  # after a stall: the newest row, never the missed ones
-                    self.link.send("SETPOINT", fields)
+                    self.sent.append((self.link.send("SETPOINT", fields), fields))
             if self.beating and now >= self._next_beat:
                 self._beat()
             self._listen()
@@ -173,9 +186,10 @@ class HatArm:
     def _listen(self):
         self.link._pump()
         for name, fields, at in self.link.pending:
-            self.heard.append((at, name, fields))
             if name == "STATE":
+                fields = around_goals(fields)
                 self.torque_mask = fields["torque_mask"]
+            self.heard.append((at, name, fields))
         self.link.drain()
 
     def stall(self, seconds):
@@ -250,6 +264,14 @@ class HatArm:
         trips.sort()
         self._offset_us = min(states)
         self._trip_us = trips[0] * 1e6
+        now, boot = self.clock.now(), self.hello["boot_id"]
+        if self._compared is None or self._compared[0] != boot:
+            self._compared = (boot, now, self._offset_us)
+        elif now - self._compared[1] >= CLOCK_SPAN_S:
+            ppm = (self._offset_us - self._compared[2]) / (now - self._compared[1])
+            if abs(ppm) > CLOCK_PPM:
+                raise BenchStop(f"the board's clock runs {-ppm / 10_000:+.2f} % against this computer's: no time of its "
+                                "can be judged")
         self.jitter_us = int((trips[len(trips) * 9 // 10] - trips[0]) * 1e6)
 
     def board_time(self, host_s):
@@ -278,7 +300,14 @@ class HatArm:
             self.must("CLEAR_LATCH", mask=mask)
 
     def energise(self):
+        """ENERGISE, but never with a joint past the end of its position map: beyond the board's own margin (as beyond
+        today's driver's) nothing refuses it, and the servo would turn the long way round, half a turn."""
         self.run(3 * self.period_s)       # a motion needs a heartbeat of this session first
+        for j, tick in enumerate(self.state()["pos"]):
+            past = hat_bars.past_the_end(tick, j)
+            if past:
+                raise BenchStop(f"joint {j + 1} stands {hat_bars.degrees(past):.1f} degrees past the end of its position "
+                                "map: turn it back by hand until it stands inside its range, then start again")
         result = self.do("ENERGISE")
         self.state()
         if result != "ok":
@@ -342,6 +371,13 @@ class HatArm:
         held = self.held()
         return [(held, 0.0)] + bench_arm.quintic_leg(held, list(target), seconds)
 
+    def rest_failures(self):
+        """What the arm itself shows once a motion is over: every torqued joint within its bar of the goal it was given."""
+        state = self.state()
+        if STATE_NAME.get(state["kernel_state"]) != "hold" or state["torque_mask"] != ALL_SERVOS:
+            return []
+        return hat_bars.rest_failures(state["goal"], state["pos"])
+
     # ── the board's memory ─────────────────────────────────────────────────
     def ring(self):
         """The board's last 10 s, one snapshot a cycle, oldest first (read again when some got lost on the way)."""
@@ -350,7 +386,7 @@ class HatArm:
             mark = self.mark()
             self.must("DIAG_STATE_RING", from_index=0, count=RING_ITEMS, within_s=3.0)
             got = self.named("DIAG_STATE_RING_ITEM", mark)
-            items.update((f["board_us"], f) for f in got)
+            items.update((f["board_us"], around_goals(f)) for f in got)
             if len(got) >= self.ack["detail"]:
                 break
         return [items[t] for t in sorted(items)]
@@ -395,7 +431,8 @@ class HatArm:
 
 def run_cases(arm, cases, one, between):
     """Every case's ``one(case)`` = (numbers, failures, raw rows), then ``between()`` to be ready for the next. A
-    session that cannot go on ends the list; what was found so far is kept. (summary, rows)."""
+    session that cannot go on ends the list; what was found so far is kept. After each case the arm must stand where
+    ``between`` sent it, whatever the case itself judged. (summary, rows)."""
     summary = {"cases": {}, "failures": [], "not_run": {}}
     rows = []
     for k, case in enumerate(cases):
@@ -414,6 +451,7 @@ def run_cases(arm, cases, one, between):
                 f"  {numbers}")
         try:
             between()
+            summary["failures"] += [f"after {case}: {f}" for f in arm.rest_failures()]
         except BenchStop as exc:
             summary["failures"].append(f"after {case}: {exc}")
             summary["not_run"].update(dict.fromkeys(cases[k + 1:], "the session ended before it"))
@@ -470,14 +508,14 @@ STATE_HEADER = ["part", "t_mono_ns", "board_us", "kernel_state", "mode", "torque
 
 
 def state_rows(part, items, arm):
-    """The raw rows of snapshots (ring items or STATEs). ``t_mono_ns`` is this computer's clock at the board's
-    time, by ``compare_clocks``."""
+    """The raw rows of snapshots (ring items or STATEs): the ticks as the servos read them, 0 to 4095. ``t_mono_ns`` is
+    this computer's clock at the board's time, by ``compare_clocks``."""
     out = []
     for f in items:
         row = [part, int((f["board_us"] + arm._offset_us) * 1000), f["board_us"], STATE_NAME.get(f["kernel_state"]),
                f["mode"], f["torque_mask"], f["latch_mask"]]
         for j in range(N):
-            for ticks in (f["pos"][j], f["goal"][j]):
+            for ticks in (f["pos"][j] % spec.TICKS_PER_REV, f["goal"][j]):
                 row += [ticks, round(convert.tick_to_rad(ticks, spec.JOINT_SIGNS[j]), 5)]
         out.append(row)
     return out

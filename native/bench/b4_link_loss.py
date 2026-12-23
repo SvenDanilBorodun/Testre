@@ -9,11 +9,13 @@ unplugged, or suspended for 0.2, 0.5, 1 and 2 s; then a 30 Hz SETPOINT stream en
 for 15 s, and the host goes silent. The board cannot report while nobody listens, so what happened is read from its
 memory afterwards: the last 10 s, one snapshot a cycle (DIAG_STATE_RING).
 
-Proposed bars: the stop starts 1.0 s (± 10 ms) after the last HEARTBEAT arrived; the arm holds within the stop
-bound of appendix protocol §5.4 (T_stop = v / 5000 ticks/s², v² / (2 · 5000) ticks, one cycle more of each); it
-does not move again by itself (3 ticks); a host away for less than a second changes no goal; in the 15 s gap no
-latch and 2 ticks at most, then ``setpoint_lost`` like the others. The times are the board's own; where its
-heartbeats arrived on that clock is known to the link's jitter, which is added to the bar and recorded.
+Proposed bars: the stop starts 1.0 to 1.012 s after the last HEARTBEAT arrived (the second, and the cycle it falls
+into); the arm brakes and holds as appendix protocol §5.4 says (T_stop = v / 5000 ticks/s², neither two cycles sooner nor one
+later; v² / (2 · 5000) ticks); it does not move again by itself (3 ticks); a host away for less than a second changes
+no goal; in the 15 s gap no latch and 2 ticks at most, then ``setpoint_lost`` like the others. And the arm itself,
+whatever the board reports: every joint follows its goal and rests at it (``lib/hat_bars.py``). The times are the
+board's own; where its heartbeats arrived on that clock is known to the link's jitter, which is added to the bar and
+recorded.
 
     python native/bench/b4_link_loss.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256>
 """
@@ -29,11 +31,11 @@ import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_bus, hat_arm, hat_link  # noqa: E402
+from lib import bench_arm, bench_bus, hat_arm, hat_bars, hat_link  # noqa: E402
 from lib.hat_arm import G, LATCH, STATE_NAME, TICK_US, BenchStop, NotDone, convert, spec  # noqa: E402
 
 T_LINK_US = spec.T_LINK_US
-BAR_START_US = 10_000
+BAR_EARLY_US, BAR_LATE_US = 1_000, 12_000   # a rounding of the two clocks; a 10 ms cycle and its reads
 BAR_HOLD_TICKS = 3                   # X6: no swing-back, no creep
 BAR_GAP_TICKS = 2
 MAX_JITTER_US = 5_000                # a link less steady than this cannot judge 10 ms
@@ -54,39 +56,43 @@ def max_step(a, b):
     return max(abs(y - x) for x, y in zip(a, b))
 
 
-def judge_stop(items, beats_us, jitter_us, latch="link_lost"):
-    """``items``: the ring's snapshots from the motion's begin on; ``beats_us``: where the last heartbeat arrived on
-    the board's clock (several: which of them was the last to arrive is unknown; none: another cause stopped the arm).
-    ({numbers}, [failures])."""
-    out, failures = {"stopped": False}, []
-    at = next((i for i, f in enumerate(items) if f["latch_mask"] & LATCH[latch]), None)
-    if at is None or at < 2:
-        return out, [f"no {latch} in the board's memory: the arm did not stop"]
+def judge_halt(items, at, style, speeds):
+    """A stop from ``items[at]``, its first snapshot, on. ``style``: "brake" (PATH_DECEL: on along the path, ever
+    slower), "hold" (the last goal kept) or "measured" (each goal becomes the position). ``speeds``: the motion's peak
+    ticks/s per joint, by the program's own path. ({numbers}, [failures])."""
+    out, failures = {}, []
     if any(b["board_us"] - a["board_us"] > 1.5 * TICK_US for a, b in zip(items, items[1:])):
         return out, ["the board's memory has a hole: the run cannot be judged"]
     stop = items[at]
     dt = stop["board_us"] - items[at - 1]["board_us"]
     speed = max_step(items[at - 2]["goal"], items[at - 1]["goal"]) * 1e6 / dt   # ticks/s, the board's own rule
+    out["speed_ticks_s"] = int(speed)
+    numbers, found = hat_bars.follow_failures(items[:at], speeds)
+    out.update(numbers)
+    failures += found
     held = next((i for i in range(at, len(items)) if STATE_NAME.get(items[i]["kernel_state"]) == "hold"), None)
-    out.update(stopped=True, speed_ticks_s=int(speed))
-    if beats_us:
-        delay = min((stop["board_us"] - beat for beat in beats_us), key=lambda d: abs(d - T_LINK_US))
-        out.update(delay_us=int(delay), jitter_us=jitter_us)
-        if abs(delay - T_LINK_US) > BAR_START_US + jitter_us:
-            failures.append(f"the stop began {delay / 1e6:.4f} s after the last heartbeat")
     if held is None:
         return out, failures + ["the arm did not reach its hold"]
-    a_stop = spec.A_STOP_TICKS_S2
-    bound_us = max(TICK_US, math.ceil(speed * 1e6 / a_stop)) + TICK_US
-    bound_ticks = speed * speed / (2 * a_stop) + speed * TICK_US / 1e6 + 1
     took = items[held]["board_us"] - stop["board_us"]
     way = max_step(items[at - 1]["goal"], items[held]["goal"])
-    out.update(hold_after_us=int(took), hold_bound_us=int(bound_us), goal_travel_ticks=way,
-               goal_travel_bound_ticks=round(bound_ticks, 1))
-    if took > bound_us:
-        failures.append(f"the hold came {took / 1000:.0f} ms after the stop began, bound {bound_us / 1000:.0f} ms")
-    if way > bound_ticks:
-        failures.append(f"the goal went on for {way} ticks, bound {bound_ticks:.0f}")
+    out.update(hold_after_us=int(took), goal_travel_ticks=way)
+    if style == "brake":
+        t_stop = max(TICK_US, math.ceil(speed * 1e6 / spec.A_STOP_TICKS_S2))
+        bound_ticks = speed * speed / (2 * spec.A_STOP_TICKS_S2) + speed * TICK_US / 1e6 + 1
+        out.update(hold_bound_us=[t_stop - 2 * TICK_US, t_stop + TICK_US], goal_travel_bound_ticks=round(bound_ticks, 1))
+        if took > t_stop + TICK_US:
+            failures.append(f"the hold came {took / 1000:.0f} ms after the stop began, {t_stop / 1000:.0f} ms is right")
+        if took < t_stop - 2 * TICK_US:
+            failures.append(f"the hold came after {took / 1000:.0f} ms: no braking, {t_stop / 1000:.0f} ms is right")
+        if way > bound_ticks:
+            failures.append(f"the goal went on for {way} ticks, bound {bound_ticks:.0f}")
+    else:
+        if took > TICK_US:
+            failures.append(f"the hold came {took / 1000:.0f} ms after the stop began, not at once")
+        if style == "hold" and way:
+            failures.append(f"the goal moved {way} ticks in a stop that keeps it")
+        if style == "measured" and max_step(items[held]["goal"], items[held]["pos"]) > 1:
+            failures.append("the goal did not become the measured position")
     after = items[held:]
     if any(f["goal"] != after[0]["goal"] for f in after):
         failures.append("the goal changed after the hold")
@@ -95,13 +101,30 @@ def judge_stop(items, beats_us, jitter_us, latch="link_lost"):
         failures.append("the board's memory ends too soon after the hold")
     else:
         moved = max(max_step(rest[0]["pos"], f["pos"]) for f in rest)
-        beyond = max_step(rest[-1]["pos"], rest[-1]["goal"])
-        out.update(moved_after_hold_ticks=moved, rests_from_goal_ticks=beyond)
+        out.update(moved_after_hold_ticks=moved, rests_from_goal_ticks=max_step(rest[-1]["pos"], rest[-1]["goal"]))
         if moved > BAR_HOLD_TICKS:
             failures.append(f"the arm moved {moved} ticks after it held")
+        failures += hat_bars.rest_failures(rest[-1]["goal"], rest[-1]["pos"])
     if items[-1]["torque_mask"] != hat_arm.ALL_SERVOS:
         failures.append(f"torque mask {items[-1]['torque_mask']:#x} at the end: a servo let go")
     return out, failures
+
+
+def judge_stop(items, beats_us, jitter_us, speeds, latch="link_lost", style="brake"):
+    """``items``: the ring's snapshots from the motion's begin on; ``beats_us``: where the last heartbeat arrived on
+    the board's clock (several: which of them was the last to arrive is unknown; none: another cause stopped the arm).
+    ({numbers}, [failures])."""
+    at = next((i for i, f in enumerate(items) if f["latch_mask"] & LATCH[latch]), None)
+    if at is None or at < 2:
+        return {"stopped": False}, [f"no {latch} in the board's memory: the arm did not stop"]
+    out, failures = {"stopped": True}, []
+    if beats_us:
+        delay = min((items[at]["board_us"] - beat for beat in beats_us), key=lambda d: abs(d - T_LINK_US))
+        out.update(delay_us=int(delay), jitter_us=jitter_us)
+        if not -BAR_EARLY_US - jitter_us <= delay - T_LINK_US <= BAR_LATE_US + jitter_us:
+            failures.append(f"the stop began {delay / 1e6:.4f} s after the last heartbeat")
+    numbers, found = judge_halt(items, at, style, speeds)
+    return dict(out, **numbers), failures + found
 
 
 def path_goal(waypoints, t_us):
@@ -128,8 +151,8 @@ def judge_undisturbed(items, waypoints):
     latched = 0
     for f in items[begin:]:
         latched |= f["latch_mask"]
-    out = {"stopped": bool(latched), "goal_error_ticks": wrong}
-    failures = []
+    numbers, failures = hat_bars.follow_failures(items[begin:], hat_bars.peak_speeds(waypoints))
+    out = dict(numbers, stopped=bool(latched), goal_error_ticks=wrong)
     if latched:
         failures.append(f"a host away for less than a second latched {hat_arm.latches(latched)}")
     if wrong > 0:
@@ -154,12 +177,20 @@ def judge_gap(states):
         failures.append("the goal changed in the gap")
     if moved > BAR_GAP_TICKS:
         failures.append(f"the arm moved {moved} ticks in the gap")
-    return out, failures
+    return out, failures + hat_bars.rest_failures(states[-1]["goal"], states[-1]["pos"])
 
 
 # ── the runs ────────────────────────────────────────────────────────────────
 def motion_points(motion, arm):
     return arm.leg(GLIDE_TARGET, GLIDE_S) if motion == "glide" else hat_arm.replay_points()
+
+
+def speeds_of(motion):
+    """The peak ticks/s of a motion's joints: of the program's own path, never of what the board made of it."""
+    if motion != "glide":
+        return hat_bars.peak_speeds(ticks_of(hat_arm.replay_points()))
+    home = list(hat_arm.HOME)
+    return hat_bars.peak_speeds(ticks_of([(home, 0.0)] + bench_arm.quintic_leg(home, list(GLIDE_TARGET), GLIDE_S)))
 
 
 def ticks_of(points):
@@ -258,7 +289,7 @@ def one_case(arm, args, case, ask):
     if way.startswith("suspend") and float(way.split("-")[1]) < 1.0:
         summary, found = judge_undisturbed(items, ticks_of(points))
     else:
-        summary, found = judge_stop(items, beats, jitter)
+        summary, found = judge_stop(items, beats, jitter, speeds_of(motion))
         if summary["stopped"]:
             answer = arm.do("TRAJ", **convert.traj_frames([(0, items[-1]["goal"])])[0])
             if answer != "latched":
@@ -266,21 +297,33 @@ def one_case(arm, args, case, ask):
     return summary, failures + found, hat_arm.state_rows(case, items, arm)
 
 
+def judge_rows(arm, states, first):
+    """A stream's goals against the rows this program sent from ``arm.sent[first]`` on (not under the tracker, whose
+    goal is on its way to the row)."""
+    if arm.hello["features"] >> G.FEATURES_BIT_TRACKER & 1:
+        return {}, []
+    going = [f for f in states if STATE_NAME.get(f["kernel_state"]) in ("setpoint", "teleop")]
+    return hat_bars.rows_failures(going, [(arm.board_time(at), row) for at, row in arm.sent[first:]], arm.jitter_us)
+
+
 def setpoint_case(arm):
     """2 s of setpoints, 15 s of heartbeats alone, then a silent host."""
     arm.must("MODE", mode=G.MODE_SETPOINT, reserved=0)
     arm.rows = hat_arm.stream_rows(2.0, arm.clock.now())
-    mark = arm.mark()
+    mark, first = arm.mark(), len(arm.sent)
     arm.run(2.0 + SETTLE_S)
     gap = arm.mark()
     arm.run(GAP_S - SETTLE_S)
     summary, failures = judge_gap(arm.named("STATE", gap))
+    numbers, found = judge_rows(arm, arm.named("STATE", mark), first)
+    summary.update(numbers)
+    failures += found
     if any(name == "setpoint_refused" for name, _f in arm.events(mark)):
         failures.append("the board refused a row")
     beat = [arm.board_time(arm.last_heartbeat)]
     arm.stall(AFTER_S)
     items = arm.ring()
-    stop, found = judge_stop(items, beat, arm.jitter_us, "setpoint_lost")
+    stop, found = judge_stop(items, beat, arm.jitter_us, [0.0] * hat_arm.N, "setpoint_lost", "hold")
     return {"gap": summary, "loss": stop}, failures + found, hat_arm.state_rows("setpoint", items, arm)
 
 
@@ -308,8 +351,8 @@ def run(arm, args, started_at, ask=input, script=__file__):
     verdict = hat_arm.verdict_of(summary, CASES)
     hat_arm.write_record(
         "B4", script, arm, args, started_at, parameters=parameters(args), summary=summary,
-        bar={"stop_starts_us": T_LINK_US, "tolerance_us": BAR_START_US, "a_stop_ticks_s2": spec.A_STOP_TICKS_S2,
-             "after_hold_ticks": BAR_HOLD_TICKS, "gap_ticks": BAR_GAP_TICKS, "undisturbed_goal_error_ticks": 0},
+        bar={"stop_starts_us": T_LINK_US, "early_us": BAR_EARLY_US, "late_us": BAR_LATE_US,
+             "a_stop_ticks_s2": spec.A_STOP_TICKS_S2, "after_hold_ticks": BAR_HOLD_TICKS, "gap_ticks": BAR_GAP_TICKS, "undisturbed_goal_error_ticks": 0},
         verdict=verdict, tables={"ring": (hat_arm.STATE_HEADER, rows)})
     arm.finish_session(ask)
     return verdict

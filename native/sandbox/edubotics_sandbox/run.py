@@ -12,34 +12,18 @@ connection that is its life). Here is only what Windows does differently: a prog
 from __future__ import annotations
 
 import errno
-import importlib.util
 import logging
 import os
 import re
 import secrets
 import subprocess
-import sys
 import threading
 import time
 from typing import NamedTuple, Optional
 
 from edubotics_sandbox import run_folder, texts_de, win_limits, win_spawn
-import edubotics_sources
+from edubotics_sandbox.todays import L, supervisor
 
-
-def _load(name: str, path: str):
-    """One module of today's code by its file, under the name the others import it by."""
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-_RUNNER = edubotics_sources.abspath(edubotics_sources.CODE_RUNNER)
-L = _load("runner_limits", os.path.join(_RUNNER, "runner_limits.py"))
-supervisor = _load("supervisor", os.path.join(_RUNNER, "supervisor.py"))
-code_transport = _load("code_transport", edubotics_sources.abspath(edubotics_sources.CODE_TRANSPORT))
 
 WATCH_EVERY_S = 0.25                         # the folder is measured this often; a fast disk takes 500 MB in it
 MEMORY_GRACE_S = 1.0                         # a program that met its MemoryError has this long to end by itself
@@ -196,7 +180,7 @@ class Run(supervisor.Run):
 
     def _spawn(self, argv: list[str], *, env: dict, cwd: str, stdout, stderr, inherit=()) -> win_spawn.Contained:
         if self._refusal is not None:
-            super().send({"ev": "stdout", "lines": [self._refusal]})
+            self.send({"ev": "stdout", "lines": [self._refusal]})
             raise OSError(self._refusal)
         program = win_spawn.spawn(argv, container=self._container, job=self._job, cwd=cwd,
                                   env={**self._windows_names(), **env}, inherit=inherit,

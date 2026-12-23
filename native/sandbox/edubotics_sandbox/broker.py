@@ -42,7 +42,8 @@ from typing import Optional
 
 from edubotics_proc import channel
 from edubotics_sandbox import EXIT_UNAVAILABLE, self_test, texts_de, win_acl, win_spawn
-from edubotics_sandbox.run import Run, Runtime, code_transport, supervisor
+from edubotics_sandbox.run import Run, Runtime
+from edubotics_sandbox.todays import code_transport, supervisor
 
 CONTROL_CONNECTIONS = 8                      # at a time: a run's own, its kill, its breakpoints, and room
 RETRY_S = 0.1                                # a control pipe that has no free place

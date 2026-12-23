@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import sandbox_rig  # noqa: E402
 from sandbox_rig import WINDOWS, product  # noqa: E402
 
-from edubotics_sandbox import run_folder, texts_de  # noqa: E402
+from edubotics_sandbox import run_folder, self_test, texts_de  # noqa: E402
 
 # It walks the container's folder by the kernel's own names, reads every file and every stream of it, and asks the registry.
 # The mark is put together here, or it would find itself.
@@ -190,6 +190,8 @@ def test_what_somebody_holds_open_keeps_the_next_program_from_starting_and_is_to
     second = rig.run(SEARCH)
     assert second.said == [texts_de.NOT_CLEAN_DE] and second.end == {"ev": "exited", "code": 1}, second.story()
     assert second.events[0][0] - second.started_at < 1.5, "the robot tier waits two seconds for „started“"
+    [failure] = self_test.judge(rig.broker, ("python",)).values()
+    assert failure == ("held", texts_de.NOT_CLEAN_DE), "and at the broker's start it is no broken language"
     release()
     third = rig.run(SEARCH)
     assert third.said == ["gesucht"], third.story()
@@ -233,6 +235,7 @@ for what in (lambda: winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + r'\versuc
         print(error.winerror)
 """)
     record_property("registry", str(program.said))
+    assert sandbox_rig.CONTAINER_SAID == []
     assert program.said == ["5", "5"], program.story()
 
 

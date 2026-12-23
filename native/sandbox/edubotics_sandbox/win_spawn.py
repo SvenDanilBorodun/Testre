@@ -36,6 +36,7 @@ import weakref
 
 from edubotics_proc import jobs
 from edubotics_sandbox import CONTAINER_NAME, package_sid, win_acl, win_api, win_limits
+from edubotics_sandbox.todays import code_transport
 from edubotics_sandbox.win_api import api, check, check_hresult
 
 if sys.platform == "win32":
@@ -79,7 +80,7 @@ def open_container() -> Container:
     except OSError as error:
         if error.winerror != _ALREADY_EXISTS:
             raise
-    win_acl.take_its_registry(CONTAINER_NAME)
+    win_acl.take_its_registry(CONTAINER_NAME, code_transport.current_user_sid())
     sid, folder = package_sid(), win_api.POINTER()
     check_hresult(api().GetAppContainerFolderPath(sid, ctypes.byref(folder)), "GetAppContainerFolderPath")
     try:

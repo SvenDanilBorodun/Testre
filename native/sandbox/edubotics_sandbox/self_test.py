@@ -24,7 +24,8 @@ import threading
 from typing import NamedTuple, Optional
 
 from edubotics_sandbox import texts_de
-from edubotics_sandbox.run import L, Run, code_transport, supervisor
+from edubotics_sandbox.run import Run
+from edubotics_sandbox.todays import L, code_transport, supervisor
 
 LANGUAGES = ("python", "java")
 TRIAL_S = 60.0                               # for one of the two programs; then this PC is too slow for a lesson

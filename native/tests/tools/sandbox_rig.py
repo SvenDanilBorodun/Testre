@@ -90,6 +90,7 @@ def windows_runtime() -> Path:
 
 
 STAGE_SAID: list = []                        # why the stage as the product makes it failed (test_sandbox_windows.py)
+CONTAINER_SAID: list = []                    # and why the container's registry key could not be taken (…_next_program.py)
 
 
 def _stage(root: Path, change: str):
@@ -289,6 +290,11 @@ def rig(monkeypatch, folder: Path):
     kernel = None
     if WINDOWS:
         granted_window_station()
+        try:
+            win_spawn.open_container()
+        except OSError as error:             # its registry key cannot be taken: a red of its own, not of every other test
+            CONTAINER_SAID.append(repr(error))
+            monkeypatch.setattr(win_acl, "take_its_registry", lambda name, user: None)
         container, runtime = win_spawn.open_container(), granted_runtime()
     else:
         kernel = fake_sandbox.install(monkeypatch, product, str(

@@ -30,7 +30,7 @@ _TO_EVERYTHING_BELOW = 0x3                   # OBJECT_INHERIT_ACE | CONTAINER_IN
 _TRUSTEE_IS_SID = 0
 _WRITE_DAC = 0x40000
 _EVERYBODY = "D:(A;;FA;;;WD)"
-_USERS_ALONE = "D:P(A;OICI;KA;;;OW)(A;OICI;KA;;;SY)(A;OICI;KA;;;BA)"       # its owner, Windows, the administrators
+_USERS_ALONE = "D:P(A;OICI;KA;;;{user})(A;OICI;KA;;;SY)(A;OICI;KA;;;BA)"   # the user, Windows, the administrators
 _STORE = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage"
 _SDDL_REVISION_1 = 1
 
@@ -74,13 +74,13 @@ def let_everybody_in(path: str) -> None:
         check(api().SetFileSecurityW(path, _DACL_SECURITY_INFORMATION, descriptor), "SetFileSecurityW")
 
 
-def take_its_registry(container_name: str) -> None:
+def take_its_registry(container_name: str, user_sid: str) -> None:
     """Windows gives a container one key of the user's registry to write, which outlives every program and which nobody would
     count or empty. No program needs it, so it becomes the user's alone. Before anything runs, whenever Windows may have
     made it again."""
     import winreg
 
-    with _descriptor(_USERS_ALONE) as descriptor, contextlib.suppress(FileNotFoundError):
+    with _descriptor(_USERS_ALONE.format(user=user_sid)) as descriptor, contextlib.suppress(FileNotFoundError):
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, f"{_STORE}\\{container_name.lower()}", 0, _WRITE_DAC) as key:
             check_code(api().RegSetKeySecurity(int(key), _DACL_SECURITY_INFORMATION, descriptor), "RegSetKeySecurity")
 

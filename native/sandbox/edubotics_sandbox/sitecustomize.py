@@ -22,5 +22,6 @@ def _in_its_own_place(call):
     return named
 
 
-for _name in ("CreateNamedPipe", "CreateFile", "WaitNamedPipe"):
-    setattr(_winapi, _name, _in_its_own_place(getattr(_winapi, _name)))
+_winapi.CreateNamedPipe = _in_its_own_place(_winapi.CreateNamedPipe)
+_winapi.CreateFile = _in_its_own_place(_winapi.CreateFile)
+_winapi.WaitNamedPipe = _in_its_own_place(_winapi.WaitNamedPipe)

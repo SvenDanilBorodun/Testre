@@ -838,6 +838,9 @@ SANDBOX_SPAWN_MODULE = "native/sandbox/edubotics_sandbox/win_spawn.py"
 SANDBOX_SPAWN_USES = {"CreateProcessW", "subprocess.list2cmdline", *(f"_winapi.{name}" for name in (
     "CloseHandle", "CreateFile", "CreatePipe", "GENERIC_READ", "GENERIC_WRITE", "GetExitCodeProcess", "INFINITE", "NULL",
     "OPEN_EXISTING", "WAIT_TIMEOUT", "WaitForSingleObject"))}
+# Staged into the students' own Python (stage_sandbox.py) and imported by no native process: it renames pipes.
+SANDBOX_SITE_MODULE = "native/sandbox/edubotics_sandbox/sitecustomize.py"
+SANDBOX_SITE_USES = {f"_winapi.{name}" for name in ("CreateFile", "CreateNamedPipe", "WaitNamedPipe")}
 # Every way the standard library starts a process (a call of one of these, through any import or alias).
 # What starts a process (A4 B1.3's fence, fail closed). The modules whose purpose is a process: every name of
 # them is a start, and the module itself handed on is one, but for the few that only name a constant, a type, a
@@ -1002,7 +1005,8 @@ def test_spawn_child_is_the_only_process_start_of_the_native_processes():
             found = process_starts(path.read_text(encoding="utf-8"))
             if found:
                 starts[path.relative_to(REPO).as_posix()] = found
-    assert set(starts) == {SPAWN_MODULE, SANDBOX_SPAWN_MODULE}, starts
+    assert set(starts) == {SPAWN_MODULE, SANDBOX_SPAWN_MODULE, SANDBOX_SITE_MODULE}, starts
+    assert {line.split(": ")[1] for line in starts[SANDBOX_SITE_MODULE]} == SANDBOX_SITE_USES
     contained = [line.split(": ")[1] for line in starts[SANDBOX_SPAWN_MODULE]]
     assert set(contained) == SANDBOX_SPAWN_USES and contained.count("CreateProcessW") == 1, contained
     assert [line.split(": ")[1] for line in starts[SPAWN_MODULE]] == ["subprocess.Popen", "subprocess.Popen"]

@@ -270,6 +270,30 @@ def test_nobody_is_served_when_nothing_runs(main, monkeypatch, kind):
 
 
 @pytest.mark.depsfree
+def test_the_worst_of_two_reasons_is_the_one_told(main, monkeypatch):
+    """A wall with a hole before anything else, whatever the other language died of."""
+    monkeypatch.setattr(self_test, "LANGUAGES", ("python", "java"))
+    monkeypatch.setattr(self_test, "judge", lambda broker, languages: {"python": F("broken", "no"), "java": F("wall", "no")})
+    monkeypatch.setattr(product.win_acl, "grant_runtime", lambda sid, folder: None)
+    main.start()
+    event = main.station.receive(60.0)
+    assert (event["reason"], event["message"]) == ("wall", texts_de.NOT_SAFE_DE)
+    assert main.ends() == edubotics_sandbox.EXIT_UNAVAILABLE
+
+
+@pytest.mark.depsfree
+def test_ready_says_which_language_does_not_run(main, monkeypatch):
+    monkeypatch.setattr(self_test, "LANGUAGES", ("python", "java"))
+    failures = {"java": F("broken", "no")}
+    monkeypatch.setattr(self_test, "judge", lambda broker, languages: dict(failures))
+    monkeypatch.setattr(product.win_acl, "grant_runtime", lambda sid, folder: None)
+    main.start()
+    assert main.station.receive(60.0) == {"event": "ready", "message": self_test.outage(failures)}
+    main.station.send("shutdown")
+    assert main.ends() == 0
+
+
+@pytest.mark.depsfree
 def test_a_start_while_the_self_test_runs_is_told_to_wait(main, rig, monkeypatch):
     """„Belegt, bitte kurz warten" is true; „läuft nicht, bitte neu starten" is not, and starts the self-test over."""
     begun, goes_on = threading.Event(), threading.Event()

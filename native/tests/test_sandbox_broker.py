@@ -720,11 +720,12 @@ def test_a_program_that_asked_for_too_much_at_one_go_may_do_without(rig):
 @played
 @pytest.mark.parametrize("standing, end", [
     (FULL, {"ev": "exited", "code": 1, "kind": "memory"}),
+    (FULL, {"ev": "exited", "code": 0}),
     (fake_sandbox.NOTHING_YET, {"ev": "exited", "code": 1}),
-], ids=["its memory was full", "any other end"])
+], ids=["its memory was full", "full, and it came through", "any other end"])
 def test_a_program_that_died_of_its_memory_says_so_though_it_could_not(rig, standing, end):
     """Small objects fill the last page, and then there is no memory left to report the fault with."""
-    program = rig.start("import os, time\nprint('da')\ntime.sleep(0.4)\nos._exit(1)\n")
+    program = rig.start(f"import os, time\nprint('da')\ntime.sleep(0.4)\nos._exit({end['code']})\n")
     program.line("da")
     fake_sandbox.Job.made[-1].standing_now = standing
     program.wait()

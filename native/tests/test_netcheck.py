@@ -109,7 +109,7 @@ def test_an_answer_that_points_elsewhere_is_the_answer(monkeypatch):
 
     class Hub(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
-            seen.append((self.path, self.headers["Range"]))
+            seen.append((self.path, self.headers["Range"], self.headers["Authorization"]))
             self.send_response(302)
             self.send_header("Location", "/storage")
             self.send_header("Content-Length", "0")
@@ -125,7 +125,7 @@ def test_an_answer_that_points_elsewhere_is_the_answer(monkeypatch):
             status, headers = netcheck._ask(f"http://127.0.0.1:{hub.server_address[1]}/file")
         finally:
             hub.shutdown()
-    assert (status, headers["Location"]) == (302, "/storage") and seen == [("/file", "bytes=0-1023")]
+    assert (status, headers["Location"]) == (302, "/storage") and seen == [("/file", "bytes=0-1023", None)], "as nobody"
 
 
 def test_a_blocked_storage_is_the_hub_s_errand(monkeypatch):

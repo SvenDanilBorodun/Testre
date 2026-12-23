@@ -71,6 +71,14 @@ def rad_of(ticks):
     return [convert.tick_to_rad(t, spec.JOINT_SIGNS[j]) for j, t in enumerate(ticks)]
 
 
+def newest_motion(items):
+    """The snapshots from the begin of the newest motion (a path or a mode, out of a hold) on; [] without one."""
+    going = [STATE_NAME.get(f["kernel_state"]) in ("moving", "teleop", "setpoint") for f in items]
+    begin = max((i for i in range(1, len(items)) if going[i]
+                 and STATE_NAME.get(items[i - 1]["kernel_state"]) == "hold"), default=None)
+    return [] if begin is None else items[begin:]
+
+
 def latches(mask):
     return sorted(name for name, bit in LATCH.items() if mask & bit)
 
@@ -92,7 +100,7 @@ class HatArm:
         self._cmd = 0
         self._offset_us = self._trip_us = None
         self.jitter_us = None
-        self.energised = False
+        self.torque_mask = 0            # the last the board said
         self._driver = None
         self.geometry = driver_ast.load_geometry()
 
@@ -116,6 +124,7 @@ class HatArm:
                 self.link = hat_link.HatLink(self.ser, clock=self.clock.now)
                 if self.link.probe(attempts=5, spread=0.5) is not None:
                     self.hello = self.link.hello()
+                    self.torque_mask = self.hello["torque_mask"]
                     break
             except OSError as exc:  # the cable is not back yet
                 why = f"the port does not open: {exc}"
@@ -164,6 +173,8 @@ class HatArm:
         self.link._pump()
         for name, fields, at in self.link.pending:
             self.heard.append((at, name, fields))
+            if name == "STATE":
+                self.torque_mask = fields["torque_mask"]
         self.link.drain()
 
     def stall(self, seconds):
@@ -182,10 +193,19 @@ class HatArm:
 
     def event(self, code, seconds, since=0):
         """The first EVENT ``code`` from index ``since`` on, waited for up to ``seconds``; or None."""
-        def found():
-            return [f for name, f in self.events(since) if name == code]
-        self.run(seconds, until=found)
-        return next(iter(found()), None)
+        at, found = since, None
+
+        def look():
+            nonlocal at, found
+            while found is None and at < len(self.heard):
+                _arrival, name, fields = self.heard[at]
+                at += 1
+                if name == "EVENT" and code_name(fields["code"]) == code:
+                    found = fields
+            return found is not None
+
+        self.run(seconds, until=look)
+        return found
 
     def state(self, seconds=0.5):
         """A STATE that arrives from now on."""
@@ -259,7 +279,7 @@ class HatArm:
     def energise(self):
         self.run(3 * self.period_s)       # a motion needs a heartbeat of this session first
         result = self.do("ENERGISE")
-        self.energised = self.energised or bool(self.state()["torque_mask"])
+        self.state()
         if result != "ok":
             detail = self.ack["detail"] if self.ack else None
             raise BenchStop(f"ENERGISE was answered {result} (detail {detail}): move the named joints by hand a "
@@ -340,8 +360,7 @@ class HatArm:
         if self.state()["torque_mask"]:
             ask(bench_arm.LIMP_AT_END)
             self.do("TORQUE_OFF", mask=ALL_SERVOS, reserved=0)
-        off = self.run(1.0, until=lambda: (self.named("STATE") or [{"torque_mask": 1}])[-1]["torque_mask"] == 0)
-        self.energised = not off
+        off = self.run(1.0, until=lambda: self.torque_mask == 0)
         if not off:
             self.say(bench_arm.TORQUE_OFF_FAILED)
         return off
@@ -357,12 +376,12 @@ class HatArm:
 
     def close(self):
         """The way out of every program, also a failed one: the arm is told to hold, never to fall."""
-        if self.link is not None and self.energised:
+        if self.link is not None and self.torque_mask:
             try:
                 self.do("STOP", kind=G.STOP_KIND_HOLD_COMMANDED, reserved=0)
             except (OSError, BenchStop):
                 pass
-        if self.energised:
+        if self.torque_mask:
             self.say(HOLDS_ALONE)
         self.disconnect()
 
@@ -428,9 +447,12 @@ def replay_points():
     return [(replay_pose(i / REPLAY_FPS), i / REPLAY_FPS) for i in range(int(REPLAY_S * REPLAY_FPS) + 1)]
 
 
-def stream_rows(seconds, begin_s):
+def stream_rows(seconds, begin_s, teleop=False):
     """The first ``seconds`` of the replay as a SETPOINT stream (each row with its successor's slope, MD2), the first
-    due at ``begin_s``; the last a rest frame."""
+    due at ``begin_s``; the last a rest frame. ``teleop``: as a leader's relay sends them, 100 bare rows a second."""
+    if teleop:
+        return [(begin_s + i / 100, {"seq": i, "tick": convert.command_ticks(replay_pose(i / 100)), "v_ff": [0] * N,
+                                     "span_us": 0}) for i in range(int(seconds * 100) + 1)]
     n = int(seconds * REPLAY_FPS)
     rows = []
     for i in range(n + 1):

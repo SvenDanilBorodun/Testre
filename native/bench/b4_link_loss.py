@@ -56,7 +56,8 @@ def max_step(a, b):
 
 def judge_stop(items, beats_us, jitter_us, latch="link_lost"):
     """``items``: the ring's snapshots from the motion's begin on; ``beats_us``: where the last heartbeat arrived on
-    the board's clock (several: which of them was the last to arrive is unknown). ({numbers}, [failures])."""
+    the board's clock (several: which of them was the last to arrive is unknown; none: another cause stopped the arm).
+    ({numbers}, [failures])."""
     out, failures = {"stopped": False}, []
     at = next((i for i, f in enumerate(items) if f["latch_mask"] & LATCH[latch]), None)
     if at is None or at < 2:
@@ -64,14 +65,15 @@ def judge_stop(items, beats_us, jitter_us, latch="link_lost"):
     if any(b["board_us"] - a["board_us"] > 1.5 * TICK_US for a, b in zip(items, items[1:])):
         return out, ["the board's memory has a hole: the run cannot be judged"]
     stop = items[at]
-    delays = [stop["board_us"] - beat for beat in beats_us]
-    delay = min(delays, key=lambda d: abs(d - T_LINK_US))
     dt = stop["board_us"] - items[at - 1]["board_us"]
     speed = max_step(items[at - 2]["goal"], items[at - 1]["goal"]) * 1e6 / dt   # ticks/s, the board's own rule
     held = next((i for i in range(at, len(items)) if STATE_NAME.get(items[i]["kernel_state"]) == "hold"), None)
-    out.update(stopped=True, delay_us=int(delay), speed_ticks_s=int(speed), jitter_us=jitter_us)
-    if abs(delay - T_LINK_US) > BAR_START_US + jitter_us:
-        failures.append(f"the stop began {delay / 1e6:.4f} s after the last heartbeat")
+    out.update(stopped=True, speed_ticks_s=int(speed))
+    if beats_us:
+        delay = min((stop["board_us"] - beat for beat in beats_us), key=lambda d: abs(d - T_LINK_US))
+        out.update(delay_us=int(delay), jitter_us=jitter_us)
+        if abs(delay - T_LINK_US) > BAR_START_US + jitter_us:
+            failures.append(f"the stop began {delay / 1e6:.4f} s after the last heartbeat")
     if held is None:
         return out, failures + ["the arm did not reach its hold"]
     a_stop = spec.A_STOP_TICKS_S2
@@ -247,11 +249,9 @@ def one_case(arm, args, case, ask):
     if arm.hello["boot_id"] != boot_id:
         failures.append("the board restarted")
     items = arm.ring()
-    begin = max((i for i in range(1, len(items)) if STATE_NAME.get(items[i]["kernel_state"]) == "moving"
-                 and STATE_NAME.get(items[i - 1]["kernel_state"]) == "hold"), default=None)
-    if begin is None:
+    items = hat_arm.newest_motion(items)
+    if not items:
         raise (NotDone if way == "unplug" else BenchStop)("the board's memory (10 s) no longer holds the motion's begin")
-    items = items[begin:]
     if way == "unplug" and not any(f["latch_mask"] for f in items) and \
             items[-1]["board_us"] > beats[-1] + T_LINK_US > items[0]["board_us"] + points[-1][1] * 1e6:
         raise NotDone("the cable was pulled too late: the motion had ended a second after it")

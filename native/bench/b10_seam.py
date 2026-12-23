@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b4_link_loss as b4  # noqa: E402
 from lib import hat_arm, hat_link  # noqa: E402
-from lib.hat_arm import N, STATE_NAME, TICK_US, BenchStop, NotDone, convert, spec  # noqa: E402
+from lib.hat_arm import N, TICK_US, NotDone, convert, spec  # noqa: E402
 
 EDGE_TICK = spec.TICKS_PER_REV - spec.EDGE_REFUSE_MARGIN_TICKS   # 4056: the first the driver refuses
 CLAMP_TICK = spec.TICKS_PER_REV - 1 - spec.GOAL_EDGE_MARGIN_TICKS
@@ -64,11 +64,9 @@ def judge_edge(sid, tick, driver_refuses, answer, detail, torque_mask):
 
 def judge_path(items, waypoints, end_tick):
     """A path of joint 3 toward the edge, from the snapshots of its motion and the rest after it."""
-    begin = next((i for i, f in enumerate(items) if STATE_NAME.get(f["kernel_state"]) == "moving"), None)
-    if begin is None or items[-1]["board_us"] - items[begin]["board_us"] < waypoints[-1][0] + REST_S * 0.9e6 or \
+    if not items or items[-1]["board_us"] - items[0]["board_us"] < waypoints[-1][0] + REST_S * 0.9e6 or \
             any(b["board_us"] - a["board_us"] > 1.5 * TICK_US for a, b in zip(items, items[1:])):
         return {}, ["the board's memory does not hold the motion"]
-    items = items[begin:]
     base = items[0]["board_us"]
     farthest_goal = max(f["goal"][ELBOW] for f in items)
     farthest = max(f["pos"][ELBOW] for f in items)
@@ -123,11 +121,9 @@ def path_case(arm, case, ask):
         points = [(held, 0.0), (end, (CLAMP_RAD - held[ELBOW]) / speed)]
     arm.play(points)
     arm.run(REST_S)
-    items = arm.ring()
-    since = max((i for i in range(1, len(items)) if STATE_NAME.get(items[i]["kernel_state"]) == "moving"
-                 and STATE_NAME.get(items[i - 1]["kernel_state"]) == "hold"), default=0)
-    numbers, failures = judge_path(items[since:], b4.ticks_of(points), CLAMP_TICK)
-    return numbers, failures, hat_arm.state_rows(case, items[since:], arm)
+    items = hat_arm.newest_motion(arm.ring())
+    numbers, failures = judge_path(items, b4.ticks_of(points), CLAMP_TICK)
+    return numbers, failures, hat_arm.state_rows(case, items, arm)
 
 
 def run(arm, args, started_at, ask=input, script=__file__):

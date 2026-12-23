@@ -140,15 +140,12 @@ def one_run(arm, motion, stall_ms):
     ring = arm.ring()
     if motion == "stream":
         arm.do("MODE", mode=G.MODE_HOLD, reserved=0)
-    state = "moving" if motion == "replay" else "setpoint"
-    items = [f for f in ring if STATE_NAME.get(f["kernel_state"]) == state]
-    begun = next((i for i in range(len(items) - 1, 0, -1)
-                  if items[i]["board_us"] - items[i - 1]["board_us"] > 1.5 * TICK_US), 0)
-    items = items[begun:]
+    ring = hat_arm.newest_motion(ring)
+    end = next((i for i, f in enumerate(ring) if STATE_NAME.get(f["kernel_state"]) not in ("moving", "setpoint")), len(ring))
+    items = ring[:end]
     latched = 0
-    for f in ring if items else ():
-        if f["board_us"] >= items[0]["board_us"]:
-            latched |= f["latch_mask"]
+    for f in ring:
+        latched |= f["latch_mask"]
     return items, latched, stalls, points
 
 

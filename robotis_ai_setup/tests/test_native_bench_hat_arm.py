@@ -37,6 +37,7 @@ for _p in (os.path.join(_REPO, "native", "bench"), os.path.join(_REPO, "native",
 import b4_link_loss as b4  # noqa: E402
 import b5_stall_smoothness as b5  # noqa: E402
 import b10_seam as b10  # noqa: E402
+import hil_checklist as hil  # noqa: E402
 import hostbuild  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
@@ -516,6 +517,243 @@ class B10(BenchCase):
         self.assertIn("128 ticks past its goal", " ".join(b10.judge_path(items, path, 3967)[1]))
         items[105]["pos"][2] -= 1
         self.assertEqual(b10.judge_path(items, path, 3967)[1], [])
+
+
+class Rig:
+    """The board, its keys, its plugs and the operator's hands: a prompt sets hands to work ``after_us`` from then."""
+
+    def __init__(self, case, core=None):
+        self.case, self.core = case, core
+        self.bus = fs.v1_arm(present=HOME)
+        self.sb = case.board(self.bus, core=core)
+        self.plan = []                 # [(clock µs, what the hand does)]
+        self.rom = False               # the ROM's download mode: nobody answers
+        self.keep_down = True
+        self.sleepy = False            # an operator who does nothing
+        self.fragile, self.reset_at = False, 0
+        self.refuses_unsigned = False
+        self.wrong = fs.factory_servo(6, raw=2635)
+
+    @property
+    def clock(self):
+        return self.bus.clock
+
+    def port(self):
+        rig = self
+
+        class Port(S.SoftBoardSerial):
+            dtr = property(lambda self: rig.sb.io0_low, lambda self, low: setattr(rig.sb, "io0_low", bool(low)))
+            rts = property(lambda self: False, lambda self, on: rig.reset() if on else None)
+
+            def __init__(self):
+                object.__setattr__(self, "timeout", 0.2)
+                self.sb, self.is_open, self.port, self.baudrate = rig.sb, True, "rig", 2_000_000
+
+            def read(self, size=1):
+                self.sb = rig.sb
+                rig.work()
+                if rig.rom:
+                    rig.clock.advance(int(self.timeout * 1e6))
+                    return b""
+                return super().read(size)
+
+            def write(self, data):
+                self.sb = rig.sb
+                if rig.fragile and rig.clock.now_us - rig.reset_at < 200_000:
+                    rig.rom = True     # the image crashes when it is spoken to while it starts
+                return len(data) if rig.rom else super().write(data)
+
+        return Port()
+
+    def work(self):
+        while self.plan and self.plan[0][0] <= self.clock.now_us:
+            self.plan.pop(0)[1]()
+
+    def reset(self):
+        self.rom, self.reset_at = False, self.clock.now_us
+        self.sb.io0_low = False
+        self.sb.reset(1)
+
+    def flash(self, variant):
+        self.rom = self.refuses_unsigned and variant != S.PROD
+        self.sb = self.case.board(self.bus, core=self.core, variant=variant)
+
+    def power(self, on, ids=(1, 2, 3, 4, 5, 6)):
+        for sid in ids:
+            if on:
+                self.bus.servo(sid).power_on()
+            self.bus.set_silent(sid, not on)
+
+    def swap(self, servo):
+        """Another servo at the end of the chain (id 6 when the arm's own or a prepared one)."""
+        self.power(False)
+        self.bus.servos[-1], old = servo, self.bus.servos[-1]
+        self.power(True)
+        self.reset()
+        return old
+
+    def hand(self, prompt):
+        def later(us, act):
+            self.plan.append((self.clock.now_us + us, act))
+        if "(y/n)" in prompt:
+            return "n" if self.sleepy else "y"
+        if self.sleepy:
+            return ""
+        if "Tap the RESET key" in prompt:
+            later(1_500_000, self.reset)
+        elif "tap RESET, then let BOOT go" in prompt:
+            self.rom = True
+        elif "press the RESET key once" in prompt:
+            self.power(False)
+            self.clock.advance(100_000)
+            self.power(True)
+            self.reset()
+        elif "Press the BOOT key" in prompt:
+            later(1_500_000, lambda: setattr(self.sb, "io0_low", True))
+            if not self.keep_down:
+                later(1_700_000, lambda: setattr(self.sb, "io0_low", False))
+        elif "Let the BOOT key go" in prompt:
+            self.sb.io0_low = False
+        elif "build/diag" in prompt:
+            self.flash(hat_arm.G.VARIANT_DIAG)
+        elif "build/prod" in prompt:
+            self.flash(S.PROD)
+        elif "in the claw's place" in prompt:
+            self.own = self.swap(self.wrong)
+        elif "own servo back" in prompt:
+            self.swap(self.own)
+        elif "pull the claw's cable" in prompt:
+            later(800_000, lambda: self.power(False, (6,)))
+        elif "Plug the cable back in" in prompt:
+            self.power(True, (6,))
+        elif "it falls" in prompt:
+            self.power(False)
+            self.sb.advance(3_000_000)
+            self.power(True)
+        return ""
+
+
+class Hil(BenchCase):
+    LIMP = ("boot-is-limp", "no-probe-ack", "probe-while-booting", "diag-unsigned", "spare-servo")
+    STANDING = tuple(hil.ITEMS)[tuple(hil.ITEMS).index("cycle-time"):-1]
+
+    def run_hil(self, rig, items):
+        verdict, doc, said = self.bench(hil, rig.sb, self.args(items=list(items)), port=rig.port, answer=rig.hand)
+        self.assertNotEqual(verdict, "stopped", doc)
+        return verdict, doc["summary"], said
+
+    def check(self, rig, items):
+        verdict, summary, _said = self.run_hil(rig, items)
+        self.assertEqual(summary["failures"], [])
+        self.assertEqual(verdict, "no_bar", "three items wait for another package: no pass yet")
+        for item in items:
+            self.assertNotIn(item, summary["not_run"], summary["not_run"].get(item))
+        return summary["cases"]
+
+    def test_the_board_as_it_is_with_the_arm_limp(self):
+        self.check(Rig(self), self.LIMP)
+        rig = Rig(self)
+        rig.wrong = fs.provisioned_servo(6, 5, present=2635)
+        rig.wrong.reg[16] = rig.wrong.reg[17] = rig.wrong.eeprom[16] = rig.wrong.eeprom[17] = 0
+        self.assertEqual(self.check(rig, ["servo-without-torque"])["servo-without-torque"]["probe"], "max_torque")
+
+    def test_the_board_as_it_is_with_the_arm_standing(self):
+        cases = self.check(Rig(self), self.STANDING)
+        self.assertGreater(cases["boot-key-glide"]["speed_ticks_s"], 100)
+        self.assertLess(cases["cycle-time"]["max_cycle_us"], 5_000)
+        self.assertEqual(cases["servo-cable"]["torque_mask"], 0x1F)
+
+    EVERY_CYCLE = "    bp_exec_note(&k->exec, k->goal, k->board_us);\n"
+    # item, one planted fault (file, its text, the replacement), the failure that must be named
+    BROKEN = {
+        "it comes back without its latch": ("reset-in-motion", "kernel.c", "    if (k->torque_mask) k->latch = (uint16_t)(k->latch | L_RESTART_HOLD); /* FX-C3b */\n",
+                                            "", "not restart_hold alone"),
+        "it comes back to another goal": ("reset-in-motion", "kernel.c", EVERY_CYCLE,
+                                          EVERY_CYCLE + "    if (k->cycle == 20u) k->held[0] += 60;\n", "ticks from the last one, or changed"),
+        "it is deaf to the BOOT key": ("boot-key-glide", "kernel.c", "    if (low) {\n        k->key_high = 0;",
+                                       "    if (0 * low) {\n        k->key_high = 0;", "did not notice: press the BOOT key"),
+        "it is deaf to DTR": ("dtr-alone", "kernel.c", "    if (low) {\n        k->key_high = 0;",
+                              "    if (0 * low) {\n        k->key_high = 0;", "did not notice DTR alone"),
+        "the key latches and the path goes on": ("boot-key-replay", "kernel.c",
+            "    if (moving_state(k->state)) path_decel(k);\n    else if (mode_state(k->state)) hold(k, HOLD_COMMANDED); /*",
+            "    if (mode_state(k->state)) hold(k, HOLD_COMMANDED); /*", "did not reach its hold"),
+        "the key does not end teleop": ("boot-key-teleop", "kernel.c",
+            "    else if (mode_state(k->state)) hold(k, HOLD_COMMANDED); /* no TELEOP_LOST / SETPOINT_LOST on top */\n",
+            "\n", "did not reach its hold"),
+        "the latch clears under the finger": ("boot-key-setpoint", "kernel.c",
+            "    if ((mask & L_STOP_KEY) && (k->latch & L_STOP_KEY) && k->key_down) return BP_CODE_STOP_KEY_HELD;\n", "",
+            "CLEAR_LATCH was answered ok"),
+        "it is slow to see a silent servo": ("servo-cable", "generated/bp_arm_spec.h", "#define BP_READ_FAIL_STOP_US 1000000",
+                                             "#define BP_READ_FAIL_STOP_US 1300000", "latched after 1.3"),
+        "it believes in the servo that lost its power": ("servo-cable", "kernel.c", "    if (torque == 0) {\n",
+                                                         "    if (torque == 77) {\n", "the servo lost its power, but"),
+        "it takes the torque up again by itself": ("brown-out", "kernel.c", "        event(k, BP_CODE_BUS_OK, 0, 0, 0, 0, 0, 0);\n",
+            "        event(k, BP_CODE_BUS_OK, 0, 0, 0, 0, 0, 0);\n        k->one_shot = 0;\n        k->torque_mask = 0x3F;\n"
+            "        k->clear_bus_fault = 2;\n", "after the 12 V came back"),
+        "it energises itself after a start": ("boot-is-limp", "kernel.c", EVERY_CYCLE,
+                                              EVERY_CYCLE + "    if (k->cycle > 100u) k->torque_mask = 1;\n", "without a command"),
+        "it needs longer than a cycle now and then": ("cycle-time", "kernel.c", EVERY_CYCLE,
+            EVERY_CYCLE + "    if (k->cycle % 50u == 0u) {\n        bp_bus_reply_t r[N];\n        int n;\n"
+            "        for (n = 0; n < 12; n++) bp_bus_sync_read(k->hal, BP_REG_PRESENT_POSITION, 6, k_ids, N, r);\n    }\n",
+            "ran over their 10 ms"),
+        "it takes any servo": ("spare-servo", "probe.c", "    } else if (!r->arm.ok) {\n", "    } else if (0) {\n",
+                               "the probe says ok"),
+    }
+
+    def test_every_broken_board_fails_and_is_named(self):
+        cores = self.broken_cores([[fault] for _item, *fault, _says in self.BROKEN.values()])
+        for (name, (item, *_fault, says)), core in zip(self.BROKEN.items(), cores):
+            with self.subTest(board=name):
+                verdict, summary, _said = self.run_hil(Rig(self, core=core), [item])
+                self.assertEqual(verdict, "fail")
+                self.assertIn(says, " ".join(summary["failures"]))
+
+    def test_the_idle_torque_off(self):
+        """300 s, played in 5: the constant shortened in the board and in the program alike."""
+        def idle_of(board_s):
+            return self.broken_cores([[("generated/bp_arm_spec.h", "#define BP_T_IDLE_TORQUE_OFF_US 300000000",
+                                        f"#define BP_T_IDLE_TORQUE_OFF_US {int(board_s * 1e6)}")]])[0]
+
+        with mock.patch.object(hil, "IDLE_US", 5_000_000):
+            for board_s, says in ((5, None), (6.5, "went off after 6.5"), (60, "did not go off")):
+                with self.subTest(board_s=board_s):
+                    verdict, summary, _said = self.run_hil(Rig(self, core=idle_of(board_s)), ["idle-torque-off"])
+                    if says is None:
+                        self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+                    else:
+                        self.assertEqual(verdict, "fail")
+                        self.assertIn(says, " ".join(summary["failures"]))
+
+    def test_a_board_that_dies_when_spoken_to_while_it_starts_fails(self):
+        rig = Rig(self)
+        rig.fragile = True
+        verdict, summary, _said = self.run_hil(rig, ["probe-while-booting"])
+        self.assertEqual(verdict, "fail")
+        self.assertIn("start 1: no answer", " ".join(summary["failures"]))
+
+    def test_a_board_that_refuses_an_unsigned_image_fails(self):
+        rig = Rig(self)
+        rig.refuses_unsigned = True
+        verdict, summary, _said = self.run_hil(rig, ["diag-unsigned"])
+        self.assertEqual(verdict, "fail")
+        self.assertIn("does not run", " ".join(summary["failures"]))
+
+    def test_an_operator_who_did_nothing_is_no_failure_of_the_board(self):
+        for item in ("reset-in-motion", "boot-key-replay", "servo-cable"):
+            rig = Rig(self)
+            rig.sleepy = True
+            verdict, summary, _said = self.run_hil(rig, [item])
+            with self.subTest(item=item):
+                self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+                self.assertIn("the operator did not", summary["not_run"][item])
+        rig = Rig(self)
+        rig.keep_down = False
+        _verdict, summary, _said = self.run_hil(rig, ["boot-key-glide"])
+        self.assertIn("let go too early", summary["not_run"]["boot-key-glide"])
+
+    def test_the_three_items_of_the_update_package_are_named(self):
+        _verdict, summary, _said = self.run_hil(Rig(self), ["boot-is-limp"])
+        self.assertEqual({k for k, why in summary["not_run"].items() if "update package" in why}, set(hil.LATER))
 
 
 class Killed(BenchCase):

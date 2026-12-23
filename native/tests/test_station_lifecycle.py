@@ -353,6 +353,20 @@ def test_a_look_whose_arm_link_dies_found_no_arm(tmp_path):
         assert rig.supervisor.verdict.follower_code == "armlink_gone" and not rig.stage.journal("robot")
 
 
+def test_a_child_that_is_gone_leaves_no_thread_behind(tmp_path):
+    """Four of them serve each child: over a school day of crashes and restarts they would pile up."""
+    with Rig(tmp_path) as rig:
+        rig.up()
+        rig.kill("robot")
+        rig.wait_for(supervisor.WAITING)
+        rig.wait_for(supervisor.UP)
+        assert rig.ask("stop").outcome == supervisor.STOPPED
+        end = time.monotonic() + 10
+        while left := [thread.name for thread in threading.enumerate() if thread.name.startswith(("robot-tier-", "arm-link-"))]:
+            assert time.monotonic() < end, left
+            time.sleep(0.01)
+
+
 def test_a_robot_that_cannot_be_asked_for_is_said_at_once(tmp_path, monkeypatch):
     """Whatever goes wrong before the arm link of a look is there: the look ends, and nobody waits a minute for it."""
     with Rig(tmp_path) as rig:

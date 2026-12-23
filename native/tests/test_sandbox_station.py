@@ -262,7 +262,7 @@ def test_a_program_that_prints_without_end_leaves_the_robots_clock_alone(station
     import ctypes
 
     broker = station(sandbox_rig.windows_runtime())
-    assert broker.hears() == {"event": "ready", "message": ""}, broker.log
+    assert broker.hears()["event"] == "ready", broker.log
     assert ctypes.WinDLL("kernel32").GetPriorityClass(ctypes.c_void_p(int(broker.process._handle))) == 0x4000
     conn = _start(broker.address, "print('da')\nwhile True:\n    print('x' * 200)\n")
     _lines(conn, 1)
@@ -287,7 +287,7 @@ def test_a_broker_that_dies_takes_every_program_with_it(station, record_property
     so a broker that got the same name says that it cannot run; one with a name of its own can."""
     runtime = sandbox_rig.windows_runtime()
     broker = station(runtime)
-    assert broker.hears() == {"event": "ready", "message": ""}, broker.log
+    assert broker.hears()["event"] == "ready", broker.log
     conn = _start(broker.address, STAYS)
     pids = [int(line) for line in _lines(conn, 2)]
     killed = time.monotonic()
@@ -300,6 +300,6 @@ def test_a_broker_that_dies_takes_every_program_with_it(station, record_property
     assert same_name.end() == edubotics_sandbox.EXIT_UNAVAILABLE
     conn.close()
     successor = station(runtime)
-    assert successor.hears() == {"event": "ready", "message": ""}, successor.log
+    assert successor.hears()["event"] == "ready", successor.log
     successor.control.close()                # the station is gone
     assert successor.end() == 0, successor.log

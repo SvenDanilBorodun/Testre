@@ -45,9 +45,10 @@ def _kinds(failures: dict) -> dict:
 
 @pytest.mark.stack
 @needs_java
-def test_both_languages_run_and_leave_nothing(rig):
-    assert self_test.judge(rig.broker, ("python", "java")) == {}
-    assert rig.broker._run.run_id == "self-test-java" and rig.folder() == []
+@pytest.mark.parametrize("language", ["python", "java"])
+def test_each_language_runs_and_leaves_nothing(rig, language):
+    assert self_test.judge(rig.broker, (language,)) == {}
+    assert rig.broker._run.run_id == f"self-test-{language}" and rig.folder() == []
 
 
 @pytest.mark.depsfree

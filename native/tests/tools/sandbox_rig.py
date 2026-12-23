@@ -244,6 +244,7 @@ class Rig:
 
     def __init__(self, container, runtime: Path) -> None:
         self.container, self.runtime = container, runtime
+        self.of_before = self._moved_away()  # locked against its owner on purpose, by a test: an administrator's to remove
         self.address = "\\\\.\\pipe\\edubotics-test-" + secrets.token_hex(16)
         self.broker = product.Broker(container, product.Runtime(str(runtime)), self.address)
         self.broker.bind()
@@ -272,10 +273,13 @@ class Rig:
 
     def folder(self) -> list:
         """What a program left in the container's folder, and what was moved away and is still there."""
-        parent, name = os.path.split(os.path.dirname(self.container.folder))
         return sorted([entry for entry in os.listdir(self.container.folder)
                        if entry not in ("Temp", "INetCache", "INetCookies", "INetHistory")]     # what Windows puts there
-                      + [entry for entry in os.listdir(parent) if entry.startswith(name + "-")])
+                      + [entry for entry in self._moved_away() if entry not in self.of_before])
+
+    def _moved_away(self) -> list:
+        parent, name = os.path.split(os.path.dirname(self.container.folder))
+        return [entry for entry in os.listdir(parent) if entry.startswith(name + "-")]
 
     def close(self) -> None:
         self.broker.shutdown()

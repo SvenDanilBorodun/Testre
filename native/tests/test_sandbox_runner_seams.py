@@ -15,7 +15,6 @@ own interpreter.
 from __future__ import annotations
 
 import ast
-import importlib
 import importlib.util
 import json
 import ntpath
@@ -87,17 +86,24 @@ def test_what_windows_lacks_is_in_the_functions_the_broker_replaces():
 
 @pytest.mark.windows
 def test_the_list_of_missing_names_is_windows_own():
-    listed = {name for names in MISSING_ON_WINDOWS.values() for name in names}
-    lacking = set()
-    for _rel, _function, module, attribute in _runner_uses():
-        try:
-            loaded = importlib.import_module(module)
-        except ImportError:
-            lacking.add(module)
-            continue
-        if attribute is not None and not hasattr(loaded, attribute):
-            lacking.add(f"{module}.{attribute}")
-    assert lacking == listed
+    """Asked of an interpreter of its own: in this one another test may have put a module there that Windows has not."""
+    uses = sorted({(module, attribute or "") for _rel, _function, module, attribute in _runner_uses()})
+    code = """
+import importlib, json, sys
+lacking = set()
+for module, attribute in json.loads(sys.argv[1]):
+    try:
+        loaded = importlib.import_module(module)
+    except ImportError:
+        lacking.add(module)
+    else:
+        if attribute and not hasattr(loaded, attribute):
+            lacking.add(module + "." + attribute)
+print(json.dumps(sorted(lacking)))
+"""
+    done = subprocess.run([sys.executable, "-I", "-c", code, json.dumps(uses)], capture_output=True, text=True,
+                          timeout=CHILD_TIMEOUT_S)
+    assert set(json.loads(done.stdout)) == {name for names in MISSING_ON_WINDOWS.values() for name in names}, done.stderr
 
 
 @pytest.mark.depsfree

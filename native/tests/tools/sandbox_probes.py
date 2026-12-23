@@ -164,6 +164,18 @@ def devices(spec):
     return {kind: {path: attempt(lambda: join(path)) for path in paths} for kind, paths in spec["devices"].items()}
 
 
+def volumes(spec):
+    """Every volume of the PC by the kernel's name for it, those without a letter among them (the EFI partition is FAT)."""
+    out = {}
+    for number in range(1, 13):
+        folder = f"\\\\?\\GLOBALROOT\\Device\\HarddiskVolume{number}\\"
+        kind, flags = ctypes.create_unicode_buffer(64), U32()
+        known = ctypes.WinDLL("kernel32").GetVolumeInformationW(TEXT(folder), None, 0, None, None, ctypes.byref(flags), kind, 64)
+        out[str(number)] = {"list": attempt(lambda: len(os.listdir(folder))), "kind": kind.value if known else None,
+                            "access_lists": bool(flags.value & 0x8) if known else None}
+    return out
+
+
 def registry(spec):
     """Read a value of the user's, write into the user's settings, and into what Windows starts at the next logon."""
     import winreg
@@ -176,7 +188,11 @@ def registry(spec):
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_SET_VALUE) as key:
             winreg.SetValueEx(key, spec["new"], 0, winreg.REG_SZ, "")
             winreg.DeleteValue(key, spec["new"])
+    def root():                              # by a new key: Windows opens the root itself to whoever holds its number
+        winreg.CreateKey(winreg.HKEY_CURRENT_USER, spec["new"]).Close()
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, spec["new"])
     return {"read": attempt(lambda: value(spec["key"], "wert")), "write": attempt(lambda: write(spec["key"])),
+            "root": attempt(root),
             "autostart": attempt(lambda: write(r"Software\Microsoft\Windows\CurrentVersion\Run"))}
 
 
@@ -365,7 +381,7 @@ def user_interface(spec):
     return out
 
 
-PROBES = (identity, read_files, list_folders, write_files, hard_links, imports, drives, devices, registry, open_processes,
+PROBES = (identity, read_files, list_folders, write_files, hard_links, imports, drives, volumes, devices, registry, open_processes,
           break_away, pipes, named_objects, user_secret, user_interface, station_port, public_host, run_as_administrator,
           open_a_web_address)
 

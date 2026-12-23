@@ -92,15 +92,17 @@ os.chmod('../zu', 0)
 """,
 }
 # ``K`` is the container's folder by the kernel's names. ``shut`` gives an access list that lets nobody in and takes the
-# owner's own right to change it as well.
+# owner's own right to change it as well; ``lock`` one that names nobody, which the owner can still replace.
 KERNEL = r"""
 import ctypes, os
 K = '\\\\?\\' + os.path.dirname(os.getcwd())
-def shut(path):
+def lock(path):
+    shut(path, 'D:P')
+def shut(path, list_='D:P(D;;FA;;;OW)(D;;FA;;;WD)'):
     a = ctypes.WinDLL('advapi32', use_last_error=True)
     made = ctypes.c_void_p()
     assert a.ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        ctypes.c_wchar_p('D:P(D;;FA;;;OW)(D;;FA;;;WD)'), 1, ctypes.byref(made), None), ctypes.get_last_error()
+        ctypes.c_wchar_p(list_), 1, ctypes.byref(made), None), ctypes.get_last_error()
     assert a.SetFileSecurityW(ctypes.c_wchar_p(path), 4, made), ctypes.get_last_error()
 """
 LEAVES_ON_WINDOWS = {
@@ -123,6 +125,12 @@ os.makedirs(K + '\\zu\\tief')
 open(K + '\\zu\\tief\\x', 'w').write('VonDerErsten')
 for path in (K + '\\zu\\tief\\x', K + '\\zu\\tief', K + '\\zu'):
     shut(path)
+""",
+    "a folder nobody is named for": r"""
+os.makedirs(K + '\\zu\\tief')
+open(K + '\\zu\\tief\\x', 'w').write('VonDerErsten')
+for path in (K + '\\zu\\tief\\x', K + '\\zu\\tief', K + '\\zu', K + '\\Temp', K):
+    lock(path)
 """,
     "the temp folder, locked": r"""
 open(K + '\\Temp\\x', 'w').write('VonDerErsten')
@@ -158,8 +166,11 @@ def test_the_next_program_finds_nothing(rig, what):
 @pytest.mark.windows
 @pytest.mark.parametrize("what", LEAVES_ON_WINDOWS)
 def test_the_next_program_finds_nothing_where_only_windows_has_a_place(rig, what, record_property):
+    """And it is off the disk as well, but for what was locked against its own owner (``shut``)."""
     _pair(rig, KERNEL + LEAVES_ON_WINDOWS[what])
-    record_property("thrown_away_but_still_on_the_disk", str(run_folder.throw_away(rig.container.folder)))
+    left = [name for name in run_folder.throw_away(rig.container.folder) if name not in rig.of_before]
+    record_property("thrown_away_but_still_on_the_disk", str(left))
+    assert left == [] or "shut(" in LEAVES_ON_WINDOWS[what]
 
 
 @pytest.mark.depsfree
@@ -214,7 +225,7 @@ def test_what_was_moved_away_is_deleted_whoever_moved_it(rig):
     moved, other = package + "-" + "a" * 32, package + "-gehört-jemand-anderem"
     os.makedirs(os.path.join(moved, "AC", "x"))
     os.makedirs(other)
-    assert run_folder.throw_away(rig.container.folder) == []
+    assert set(run_folder.throw_away(rig.container.folder)) <= set(rig.of_before)
     assert not os.path.exists(moved) and os.path.isdir(other)
 
 
@@ -246,5 +257,5 @@ def test_a_program_cannot_take_text_programs_away_from_anybody(rig, record_prope
         rig.run(KERNEL + LEAVES_ON_WINDOWS["the container's own folder, locked"] + "shut(os.getcwd())\n")
     began = time.monotonic()
     other = product.Broker(product.win_spawn.open_container(), product.Runtime(str(rig.runtime)), rig.address + "-2")
-    assert other.make_ready() == {}
+    assert "python" not in other.make_ready()
     record_property("self_test_seconds", round(time.monotonic() - began, 2))

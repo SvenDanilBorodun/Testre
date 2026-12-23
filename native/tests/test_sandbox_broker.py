@@ -564,7 +564,7 @@ def test_a_pipe_whose_every_place_was_taken_is_served_again(rig):
         try:
             rig.connect().close()
             break
-        except FileNotFoundError:
+        except OSError:                      # no name yet, or a place the broker has not taken back
             assert time.monotonic() < end
             time.sleep(0.01)
     assert rig.run("print('da')\n").said == ["da"]
@@ -886,5 +886,9 @@ def test_connections_nobody_can_take_are_told_once(rig, monkeypatch, caplog):
             raise OSError(231, "All pipe instances are busy")
         return accept()
     monkeypatch.setattr(listener, "accept", fails)
-    assert rig.run("print(1)\n").said == ["1"] and len(refused) == 3
-    assert caplog.text.count("All pipe instances are busy") == 1
+    assert rig.run("print(1)\n").said == ["1"]          # the look that began before the patch may take it
+    end = time.monotonic() + 30.0
+    while len(refused) < 3:
+        assert time.monotonic() < end
+        time.sleep(0.01)
+    assert rig.run("print(2)\n").said == ["2"] and caplog.text.count("All pipe instances are busy") == 1

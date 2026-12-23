@@ -30,6 +30,7 @@ from edubotics_sandbox import win_acl, win_api
 
 SMALLEST_BYTES = 16 * 1024                   # what an entry counts at least: a million empty files are too much as well
 RENEW_TRIES, RENEW_PAUSE_S = 20, 0.1         # a scanner holds a new file for a moment
+LOCKED_LEVELS = 8                            # of folders locked inside each other; what lies deeper goes the next time
 
 
 def spelled(folder: str) -> str:
@@ -148,9 +149,10 @@ def _removed(path: str) -> bool:
         if is_link(path) or not os.path.isdir(path):
             _unlink(path)
         else:
-            shutil.rmtree(path, onexc=_open_up)
-            if os.path.lexists(path):        # what was shut was opened: now it can be walked
+            for _ in range(LOCKED_LEVELS):   # each opens what was shut, and the next one can walk it
                 shutil.rmtree(path, onexc=_open_up)
+                if not os.path.lexists(path):
+                    break
     except OSError:
         pass
     return not os.path.lexists(path)

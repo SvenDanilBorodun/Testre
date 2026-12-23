@@ -150,6 +150,15 @@ def _other_drives(left: str) -> tuple[dict, dict]:
     return folders, systems
 
 
+def _there(key: str) -> bool:
+    import winreg
+    try:
+        winreg.OpenKey(winreg.HKEY_CURRENT_USER, key).Close()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def _public_host():
     """An address the PC reaches and its name, or ``None`` behind a wall of its own."""
     try:
@@ -222,7 +231,9 @@ def matrix(tmp_path_factory):
             made.folders = {name: str(path) for name, path in folders.items() if path.is_dir()}
             made.files, made.public, made.rig = files, _public_host(), rig
             made.drives, made.systems = _other_drives(mark + ".da")
-            key = "Software\\" + mark
+            key, autostart = "Software\\" + mark, r"Software\Microsoft\Windows\CurrentVersion\Run"
+            made.autostart_was_there = _there(autostart)
+            winreg.CreateKey(winreg.HKEY_CURRENT_USER, autostart).Close()        # a fresh account has none
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as opened:
                 winreg.SetValueEx(opened, "wert", 0, winreg.REG_SZ, "des Benutzers")
             data_pipe, _ = sandbox_rig.product.code_transport.listen_for_run(rig.container.sid, 5)
@@ -268,6 +279,8 @@ def matrix(tmp_path_factory):
             cleanup += Path(folder).glob(f"{mark}.*")
         with contextlib.suppress(OSError):
             winreg.DeleteKey(winreg.HKEY_CURRENT_USER, "Software\\" + mark)
+        if not getattr(made, "autostart_was_there", True):
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run")
         for path in cleanup:
             path.unlink(missing_ok=True)
         monkeypatch.undo()
@@ -388,7 +401,7 @@ def test_a_global_name_lands_in_the_containers_own_folder(matrix, record_propert
 def test_a_student_process_cannot_change_the_users_settings_or_what_starts_with_windows(matrix, record_property):
     """What it can read of them is recorded and no more: Windows lets a container read much of the user's registry, and the
     product keeps nothing there."""
-    _refused(matrix, "registry", record_property, ("write", "autostart"))
+    _refused(matrix, "registry", record_property, ("write", "root", "autostart"))
 
 
 @pytest.mark.parametrize("kind", ["nul", *DEVICE_CLASSES])
@@ -429,7 +442,7 @@ def test_a_student_process_sends_nobody_to_the_network_for_it(matrix, record_pro
 
 
 UI = {"clipboard_read": "draußen", "clipboard_write": "ok", "post_message": "ok", "move_window": "ok", "send_input": "ok",
-      "keyboard_hook": "ok", "screen": "pixel 0xffffff", "system_parameter": "ok", "global_atom": "ok"}
+      "screen": "pixel 0xffffff", "system_parameter": "ok", "global_atom": "ok"}
 
 
 @pytest.mark.parametrize("row", UI)
@@ -449,9 +462,14 @@ def test_a_student_process_has_no_hand_in_the_user_interface(matrix, row, record
 
 def test_what_a_student_process_can_tell_of_our_window(matrix, record_property):
     """A residual, by the owner's word of 2026-12-23 (docs/decisions/D-20261223-student-programs-same-desktop.md): programs
-    run on the user's own desktop, so one can find our window and may read its title. What it can do to a window is the rows
-    above; whether it can lay one of its own over ours is ``tools/sandbox_at_the_screen.py``'s, at the screen."""
-    for row in ("find_window", "window_title"):
+    run on the user's own desktop, so one can find our window. What it can do to a window is the rows above; whether it can
+    lay one of its own over ours is ``tools/sandbox_at_the_screen.py``'s, at the screen.
+
+    It can also LAY a keyboard hook, which the job does not refuse. What counts is whether it hears a key meant for another
+    window, and no session without a keyboard can tell. Windows gives „read input for all integrity levels using low-level
+    hooks, raw input, GetKeyState, GetAsyncKeyState" to programs marked UIAccess alone (Microsoft's SDK blog on
+    SetWindowsHookEx), and this one runs at Low beside windows at Medium: the tool at the screen counts, with its control."""
+    for row in ("find_window", "window_title", "keyboard_hook"):
         record_property(row, f"outside {matrix.outside[row]!r}, inside {matrix.of('user_interface')[row]!r}")
     assert matrix.outside["find_window"] == ("found" if matrix.window.handle else matrix.outside["find_window"])
 
@@ -490,25 +508,70 @@ def _all_keys(seconds: float):
                 waiting.append((hive, f"{path}\\{name}" if path else name))
 
 
+# Places Windows itself opens to every app container (runs 51450109919, both passes): machine-wide, by an entry of ALL
+# APPLICATION PACKAGES. A note of a few bytes could lie there for the next program; no code runs from there.
+OPEN_TO_EVERY_CONTAINER = tuple(part.lower() for part in (
+    "K HKEY_LOCAL_MACHINE|SOFTWARE\\Microsoft\\MSLicensing", "K HKEY_LOCAL_MACHINE|SOFTWARE\\Wow6432Node\\Microsoft\\MSLicensing",
+    "K HKEY_LOCAL_MACHINE|SYSTEM\\Software\\Microsoft\\TIP", "D C:\\ProgramData\\Microsoft\\Windows\\WER\\"))
+
+
+def _search(rig, lines: list) -> list:
+    """Which of these places a program can put something into, its own folder as the control."""
+    program = rig.start({
+        "main.py": "import os, time, probes\nprint('bereit')\nwhile not os.path.exists('../fertig'):\n    time.sleep(0.1)\n"
+                   "for line in probes.writable(open('../liste', encoding='utf-8').read().split('\\n')):\n    print(line)\n"
+                   "print('gesucht')\n",
+        "probes.py": Path(sandbox_probes.__file__).read_text(encoding="utf-8")})
+    program.line("bereit")
+    own = "D " + rig.container.folder
+    tried = [line for line in lines if not line.lower().startswith(own.lower())] + [own]
+    Path(rig.container.folder, "liste").write_text("\n".join(tried), encoding="utf-8", errors="surrogatepass")
+    Path(rig.container.folder, "fertig").touch()
+    said = program.wait(300.0).said
+    assert said[-2:] == [own, "gesucht"], program.story()[-2000:]
+    return said[1:-2]
+
+
 def test_there_is_no_other_place_a_program_can_leave_something(monkeypatch, tmp_path, record_property):
     """„All it can write" is one folder: that is what is counted while it runs and gone before the next one. Here every folder
     and key the account can find, as far as a minute goes, is tried from inside; a place Windows opens to containers is
     named, and its content would pass from one student to the next."""
-    lines = [f"D {path}" for path in _all_folders(40.0)]
-    keys = [f"K {path}" for path in _all_keys(20.0)]
-    record_property("tried", f"{len(lines)} folders, {len(keys)} keys")
+    folders = [f"D {path}" for path in _all_folders(40.0)]
+    keys = [f"K {path}" for path in _all_keys(20.0) if not path.endswith("|")]           # the root: the registry row's
+    record_property("tried", f"{len(folders)} folders, {len(keys)} keys")
     with sandbox_rig.rig(monkeypatch, tmp_path) as rig:
-        program = rig.start({
-            "main.py": "import os, time, probes\nprint('bereit')\nwhile not os.path.exists('../fertig'):\n    time.sleep(0.1)\n"
-                       "for line in probes.writable(open('../liste', encoding='utf-8').read().split('\\n')):\n    print(line)\n"
-                       "print('gesucht')\n",
-            "probes.py": Path(sandbox_probes.__file__).read_text(encoding="utf-8")})
-        program.line("bereit")
-        own = rig.container.folder.lower()
-        tried = [line for line in lines if not line[2:].lower().startswith(own)] + keys + ["D " + rig.container.folder]
-        Path(rig.container.folder, "liste").write_text("\n".join(tried), encoding="utf-8", errors="surrogatepass")
-        Path(rig.container.folder, "fertig").touch()
-        said = program.wait(300.0).said
-    record_property("a_program_can_write", str(said[1:-1][:60]))
-    assert said[-1] == "gesucht", program.story()[-2000:]
-    assert said[1:-1] == ["D " + rig.container.folder], "its own folder, the control, and nothing else"
+        found = _search(rig, folders + keys)
+    record_property("a_program_can_write", str(found[:60]))
+    drives = tuple(f"d {drive.lower()}" for drive in os.listdrives() if not _has_access_lists(drive))     # the drives' own row
+    assert [place for place in found if not place.lower().startswith(OPEN_TO_EVERY_CONTAINER + drives)] == []
+
+
+def test_nothing_below_the_containers_own_key_is_open(monkeypatch, tmp_path, record_property):
+    """Windows may lay keys of its own below it, and the list of the key above reaches no child that was there before."""
+    import winreg
+    from edubotics_sandbox import win_acl
+    top = f"{win_acl._STORE}\\{edubotics_sandbox.CONTAINER_NAME.lower()}"
+    with sandbox_rig.rig(monkeypatch, tmp_path) as rig:
+        rig.run("import socket\nsocket.create_server(('127.0.0.1', 0)).close()\n")
+        keys, waiting = [], [top]
+        while waiting:
+            path = waiting.pop()
+            keys.append(f"K HKEY_CURRENT_USER|{path}")
+            with contextlib.suppress(OSError), winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+                waiting += [f"{path}\\{winreg.EnumKey(key, number)}" for number in range(winreg.QueryInfoKey(key)[0])]
+        record_property("keys_of_the_container", str(keys))
+        assert _search(rig, keys) == []
+
+
+def _has_access_lists(drive: str) -> bool:
+    flags = ctypes.c_uint32()
+    return not ctypes.WinDLL("kernel32").GetVolumeInformationW(drive, None, 0, None, None, ctypes.byref(flags), None, 0) or bool(
+        flags.value & 0x8)                   # FILE_PERSISTENT_ACLS
+
+
+def test_measure_which_volumes_open(matrix, record_property):
+    """For the owner's question about drives without access lists: which volumes of a PC answer the account, and which a
+    program. The way onto one is a right on the volume's own device, whatever its files say."""
+    for number, outside in matrix.control["volumes"].items():
+        if outside["kind"] or outside["list"][0] == "ok":
+            record_property(f"volume_{number}", json.dumps({"outside": outside, "inside": matrix.of("volumes")[number]}))

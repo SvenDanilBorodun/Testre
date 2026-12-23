@@ -258,7 +258,7 @@ def stage(root, variant, key_path):
     if os.path.exists(root):
         shutil.rmtree(root)
     proj = os.path.join(root, "proj")
-    skip = shutil.ignore_patterns("build", "tools", "qemu_vectors", "*.sh", "*.py", "__pycache__")
+    skip = shutil.ignore_patterns("build", "tools", "qemu_board", "qemu_vectors", "*.sh", "*.py", "__pycache__")
     shutil.copytree(os.path.join(SRC, "firmware", "hat_a"), proj, ignore=skip)
     shutil.copytree(os.path.join(SRC, "firmware", "core"), os.path.join(proj, "components", "bp_core", "core"),
                     ignore=shutil.ignore_patterns("__pycache__"))
@@ -281,6 +281,7 @@ def idf_build(root, variant, build_number, git_sha, logname):
         logname)
     return {
         "app": os.path.join(build, f"{PROJECT}.bin"),
+        "elf": os.path.join(build, f"{PROJECT}.elf"),
         "bootloader": os.path.join(build, "bootloader", "bootloader.bin"),
         "partition_table": os.path.join(build, "partition_table", "partition-table.bin"),
         "ota_data": os.path.join(build, "ota_data_initial.bin"),
@@ -290,8 +291,63 @@ def idf_build(root, variant, build_number, git_sha, logname):
     }
 
 
+# The calls of qemu_board/qemu_hooks.c in a staged copy of the project: (file, the text, what replaces it).
+HOOK_EDITS = (
+    ("main/CMakeLists.txt", '"image_desc.c"', '"image_desc.c" "qemu_hooks.c"'),
+    ("main/CMakeLists.txt", "app_update bootloader_support", "app_update bootloader_support esp_partition spi_flash"),
+    ("main/hal_bus.c", '#include "hal_esp32.h"\n', '#include "hal_esp32.h"\n#include "qemu_hooks.h"\n'),
+    ("main/hal_bus.c", "return gpio_get_level(GPIO_NUM_0) == 0;", "return qemu_io0_low();"),
+    ("main/hal_bus.c", "        bp_board_bus_tick(board);\n", "        qemu_bus_hook();\n        bp_board_bus_tick(board);\n"),
+    ("main/hal_link.c", '#include "hal_esp32.h"\n', '#include "hal_esp32.h"\n#include "qemu_hooks.h"\n'),
+    ("main/hal_link.c", "            bp_board_link_pump(board);\n",
+     "            bp_board_link_pump(board);\n            qemu_link_hook(board);\n"),
+    ("main/app_main.c", '#include "hal_esp32.h"\n', '#include "hal_esp32.h"\n#include "qemu_hooks.h"\n'),
+    ("main/app_main.c", "    hal_esp32_start();\n", "    qemu_hooks_start();\n    hal_esp32_start();\n"),
+)
+
+
+def add_hooks(proj):
+    for name in ("qemu_hooks.c", "qemu_hooks.h"):
+        shutil.copyfile(os.path.join(SRC, "firmware", "hat_a", "qemu_board", name), os.path.join(proj, "main", name))
+    for name, old, new in HOOK_EDITS:
+        path = os.path.join(proj, name)
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        if text.count(old) != 1:
+            raise SystemExit(f"[fwbuild] {name} no longer holds the one place for the QEMU hook: {old!r}")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(old, new))
+
+
+def merged_flash(build, name):
+    """The 4 MB flash QEMU starts from: the bootloader, the tables and the app at the build's own offsets."""
+    path = os.path.join("/work_qemu_board", f"{name}.bin")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    run(["esptool", "--chip", "esp32", "merge-bin", "-o", path, "--pad-to-size", "4MB", "@flash_args"],
+        f"qemu_board_merge_{name}.log", cwd=build)
+    return path
+
+
+def qemu_path():
+    return shutil.which("qemu-system-xtensa") or sorted(
+        glob.glob("/opt/esp/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa"))[-1]
+
+
+def qemu_board(variant, build_number, git_sha, key_path):
+    """The whole image under QEMU (qemu_board.py): ({scenario: problems}, {scenario: measurements})."""
+    import qemu_board as qb  # noqa: PLC0415 - only this check needs the protocol and the simulator
+    shipped = merged_flash("/work_a/build", "shipped")
+    hooked = None
+    if variant != "diag":
+        proj = stage("/work_hooked", variant, key_path)
+        add_hooks(proj)
+        idf_build("/work_hooked", variant, build_number, git_sha, "build_hooked.log")
+        hooked = merged_flash("/work_hooked/build", "hooked")
+    return qb.run_all(variant, qemu_path(), shipped, hooked, "/work_qemu_board")
+
+
 def copy_outputs(art):
-    names = {"app": f"{PROJECT}.bin", "bootloader": "bootloader.bin", "partition_table": "partition-table.bin",
+    names = {"app": f"{PROJECT}.bin", "elf": f"{PROJECT}.elf", "bootloader": "bootloader.bin", "partition_table": "partition-table.bin",
              "ota_data": "ota_data_initial.bin", "map": f"{PROJECT}.map", "sdkconfig": "sdkconfig.resolved"}
     for key, name in names.items():
         shutil.copyfile(art[key], os.path.join(OUT, name))
@@ -342,8 +398,7 @@ def qemu_vectors():
     run(["idf.py", "-C", proj, "-B", build, "build"], "qemu_build.log")
     run(["esptool", "--chip", "esp32", "merge-bin", "-o", os.path.join(root, "flash.bin"), "--fill-flash-size", "4MB",
          "@flash_args"], "qemu_merge.log", cwd=build)
-    qemu = shutil.which("qemu-system-xtensa") or sorted(
-        glob.glob("/opt/esp/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa"))[-1]
+    qemu = qemu_path()
     qlog = os.path.join(OUT, "logs", "qemu.log")
     with open(qlog, "w", encoding="utf-8") as fh:
         subprocess.run(["timeout", "900", qemu, "-nographic", "-no-reboot", "-machine", "esp32", "-drive",
@@ -383,6 +438,7 @@ def main(argv=None):
     ap.add_argument("--map-check", action="store_true")
     ap.add_argument("--check-key", action="store_true")
     ap.add_argument("--qemu-vectors", action="store_true")
+    ap.add_argument("--qemu-board", action="store_true")
     args = ap.parse_args(argv)
     os.makedirs(os.path.join(OUT, "logs"), exist_ok=True)
     key_path = "/key/verification_pub.pem"
@@ -410,6 +466,7 @@ def main(argv=None):
         "map_check": "not_checked",
         "key_check": "not_checked",
         "qemu_vectors": "not_checked",
+        "qemu_board": "not_checked",
         "key": fingerprint,
         "key_kind": args.key_kind,
     }
@@ -469,13 +526,21 @@ def main(argv=None):
         for p in problems:
             log(f"QEMU: {p}")
 
+    if args.qemu_board:
+        log("the whole image under QEMU against the simulated arm")
+        problems, told = qemu_board(args.variant, args.build_number, args.git_sha, key_path)
+        manifest["qemu_board"] = "fail" if any(problems.values()) else "pass"
+        manifest["qemu_board_scenarios"] = {name: "pass" if not found else found for name, found in problems.items()}
+        manifest["qemu_board_told"] = {name: values for name, values in told.items() if values}
+        failures += [f"qemu-board {name}: {found[0]}" for name, found in problems.items() if found]
+
     copy_outputs(art)
     shutil.copyfile(key_path, os.path.join(OUT, "verification_pub.pem"))
     with open(os.path.join(OUT, "BUILD-MANIFEST.json"), "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, indent=2, sort_keys=True)
         fh.write("\n")
     print(f"app {manifest['app_sha256']}  bootloader {manifest['bootloader_sha256']}", flush=True)
-    for key in ("repro", "map_check", "key_check", "qemu_vectors", "config_check"):
+    for key in ("repro", "map_check", "key_check", "qemu_vectors", "qemu_board", "config_check"):
         print(f"{key}: {manifest[key]}", flush=True)
     owner = os.environ.get("BP_HOST_UID"), os.environ.get("BP_HOST_GID")
     if all(owner):

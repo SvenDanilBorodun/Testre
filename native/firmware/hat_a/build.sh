@@ -10,7 +10,7 @@
 # signing key (owner Q-B3).
 #
 #   build.sh --variant prod|bench|diag [--check-repro] [--map-check] [--check-key] [--qemu-vectors]
-#            [--scratch-key | --bench-key <public key>]
+#            [--qemu-board] [--scratch-key | --bench-key <public key>]
 #
 # The verification key compiled into the image (CONFIG_SECURE_BOOT_VERIFICATION_KEY; checked on
 # update only, owner R2): prod and diag take native/firmware/keys/release_pub.pem, or, until the
@@ -32,7 +32,7 @@ die() {
 }
 usage() {
     say "usage: build.sh --variant prod|bench|diag [--check-repro] [--map-check] [--check-key] [--qemu-vectors]"
-    say "                [--scratch-key | --bench-key <public key>]"
+    say "                [--qemu-board] [--scratch-key | --bench-key <public key>]"
     exit 64
 }
 
@@ -49,7 +49,7 @@ CHECKS=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --variant) [ $# -ge 2 ] || usage; VARIANT="$2"; shift 2 ;;
-        --check-repro | --map-check | --check-key | --qemu-vectors) CHECKS+=("$1"); shift ;;
+        --check-repro | --map-check | --check-key | --qemu-vectors | --qemu-board) CHECKS+=("$1"); shift ;;
         --scratch-key) SCRATCH=1; shift ;;
         --bench-key) [ $# -ge 2 ] || usage; BENCH_KEY="$2"; shift 2 ;;
         *) usage ;;

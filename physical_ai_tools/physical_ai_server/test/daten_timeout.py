@@ -22,7 +22,7 @@ neither a timer thread nor faulthandler's ``exit=True`` would end it. So
 (``TerminateProcess``, which waits for nothing in it). Under pytest-xdist the rest of
 the run goes on: the controller reports the test as failed and starts another worker.
 That one is handed the test again (``--dist loadfile`` puts a dead worker's file back
-whole, and gives up after four dead workers per process), so it fails there at once.
+whole, and the run stops at 4 x ``-n`` dead workers), so it fails there at once.
 """
 
 import contextlib

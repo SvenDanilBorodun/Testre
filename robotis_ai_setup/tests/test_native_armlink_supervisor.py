@@ -100,6 +100,8 @@ class Rediscovery(RigCase):
         links = [state for state in rig.link_states if state[0] == "lost"]
         self.assertTrue(links, "the engine heard the follower go")
         self.assertEqual(rig.link_states[-1][0], "ok", "and come back")
+        self.assertEqual([state for state in rig.link_states if state[0] != "ok" and state[2] == "ok"], [],
+                         "an arm that is not there has its reason: the student reads it on the card")
         self.assertTrue(rig.engine.energise().ok, "the new client serves the engine")
 
 

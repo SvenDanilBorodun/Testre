@@ -287,8 +287,8 @@ def test_hand_guiding_is_over_when_the_supply_or_the_board_was_gone(today, how):
 
 
 def test_after_hand_guiding_nobody_looks_as_today():
-    """Today's ``set_torque`` holds the edge alone against a joint, and that is the board's. Whether the look belongs here too
-    is the owner's to say; his yes takes ``_in_the_hand`` out of ``Power._refusal``."""
+    """Today's ``set_torque`` holds the edge alone against a joint, and that is the board's. The owner kept it so
+    (2026-12-24)."""
     from std_srvs.srv import SetBool
 
     with rig_at(START) as rig:

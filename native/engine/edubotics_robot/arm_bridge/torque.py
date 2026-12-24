@@ -10,8 +10,8 @@
 asked. A limp arm is hands' to turn, and a servo that is switched on far outside its window turns the joint back through up
 to half a circle. Without such a reading there is no torque: what nobody sees nobody switches on, and why it cannot be seen
 is said instead. An arm that stands under power is not looked at. One torque-on of a limp arm is let through unseen: the one
-after the student's own „off“ (``_in_the_hand``). Today's product looks at every start and never there, and whether it should
-is the owner's to say. An arm that lost its power in any other way, by the 12 V, a cable, a restarted board or the board's
+after the student's own „off“ (``_in_the_hand``): today's product looks at every start and never there, and so it stays
+(owner, 2026-12-24). An arm that lost its power in any other way, by the 12 V, a cable, a restarted board or the board's
 own five minutes, is looked at again: today that needs a new start, and a start looks.
 
 **By itself the arm comes under power once, at the start a student asked for** (``asked_for``), because it sinks without. A

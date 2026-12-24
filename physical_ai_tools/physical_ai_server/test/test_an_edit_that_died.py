@@ -9,7 +9,8 @@ starts, reads the split's journal or cannot, or does not start at all; then the 
 every dataset it shows, while somebody holds the others; then the app starts twice. Death is a copy of the folder as it was
 in that moment, so nothing of ours tidies up behind it.
 
-What it found: a split was undone to a backup that was being removed (``hub_sync.remove_backup``).
+What it found: a split was undone to a backup that was being removed (``hub_sync.remove_backup``). And a dataset that was
+invisible for the moment gave its name to a new one, for which its backup went (``data_editor_v3._is_taken``).
 
 The service, the edits and the download are the real ones. Only the engine that cuts and joins the takes is a stand-in: here
 each take has a length of its own, by which it is known, and a dataset is whole while every file its tables name is there.
@@ -236,6 +237,9 @@ def _next_steps(folder, page):
             'delete_dataset', dataset=f'lena/{n}', meta_digest=folder.digest(n)), set(takes)
         yield 'the online version is loaded', name, lambda n=name: folder.load_online(n), set(takes)
         yield 'a Start asks what was cut off', name, lambda n=name: E.settle_edit(folder.ns / n) or True, set()
+    for name in {OLD, NEW} - set(page):
+        yield 'another one gets the name', OTHER, lambda n=name: folder.edit(
+            'split', OTHER, episodes=[0], new_name=n.removeprefix('omx_f_')), set()
     if len(page) > 1:
         yield 'all are merged', '*', lambda: folder.merge(sorted(page), 'alle'), set()
 

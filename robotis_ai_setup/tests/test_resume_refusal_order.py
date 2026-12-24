@@ -12,6 +12,7 @@ and D4 judges a dataset opened for reading, before anything opens it to write.
 """
 
 import json
+import os
 import sys
 import types
 import unittest
@@ -125,6 +126,19 @@ class TheOrder(S.ProvenanceCase):
                                 (ValueError('no such feature'), S.texts().dataset_damaged_de)):
             with mock.patch.object(S.CountingWrapper, 'resume', side_effect=error):
                 self.assertEqual(self.start(), (False, sentence(S.NAME)))
+
+    def test_what_does_not_answer_is_named_as_the_student_called_it(self):
+        """The folder's name is no name for a student („omx_f_wuerfel-in-die-schale“)."""
+        self.write(codec='h264')
+        real = os.open
+
+        def no_answer(path, *args, **kwargs):
+            if str(path).endswith('edubotics_record_rule.json'):
+                raise OSError(5, 'Input/output error')
+            return real(path, *args, **kwargs)
+        (self.path / 'meta' / 'edubotics_record_rule.json').write_text('{"v":1,"record_rule":"grid"}', encoding='utf-8')
+        with mock.patch('os.open', no_answer):
+            self.assertEqual(self.start(), (False, S.texts().dataset_not_now_de(S.NAME)))
 
 
 if __name__ == '__main__':

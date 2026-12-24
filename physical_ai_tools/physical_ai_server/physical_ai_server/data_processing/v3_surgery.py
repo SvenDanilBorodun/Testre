@@ -875,10 +875,14 @@ def _check_task(src, rows) -> None:
         raise SurgeryError('layout', 'a task without its text')
 
 
-def _numbers(kind) -> bool:
+def _innermost(kind):
     while pa.types.is_list(kind) or pa.types.is_large_list(kind) or pa.types.is_fixed_size_list(kind):
         kind = kind.value_type
-    return pa.types.is_floating(kind) or pa.types.is_integer(kind)
+    return kind
+
+
+def _numbers(kind) -> bool:
+    return pa.types.is_floating(_innermost(kind)) or pa.types.is_integer(_innermost(kind))
 
 
 def _frames_in(path, from_ts, to_ts) -> int:
@@ -966,11 +970,100 @@ def _known_by(row) -> tuple:
     return row['episode_index'], *(row[k] for k in sorted(row) if re.match('(data|videos)/.*(chunk|file)_index$', k))
 
 
+def _numbers_in_the_rows(root) -> set:
+    """The number of every take that has rows, whatever counts it."""
+    numbers = set()
+    for path in _parquet_below(Path(root) / 'data'):
+        try:
+            numbers.update(pq.read_table(path, columns=['episode_index'])['episode_index'].to_pylist())
+        except Exception as e:  # noqa: BLE001 — a damaged one says nothing
+            _verdict(e)
+    return numbers
+
+
+def _torn_rows(src) -> list:
+    """A row for every torn file of the episode table (2026-12-24): made again where the take's own files say all of it, else
+    only what names the take.
+
+    A full disk most often costs a take this one small file, and everything in it stands in the rows and the videos too.
+    Which files are the take's is LeRobot's own rule: a save after a Start or a checkpoint opens the next one of each kind.
+    That they are of ONE save is its order: it opens the table's file when the last video is in its place, and with a torn
+    one it opens the dataset for no further lesson. So a take without any table file stays out: its rows could be a later
+    save's than its videos. And so does each of several takes in one file: whose which part of the video is stood in the
+    rows that are torn."""
+    size = int(_setting(src.info, 'chunks_size', _DEFAULT_CHUNKS_SIZE))
+    kinds = ['meta/episodes', 'data', *(f'videos/{k}' for k in src.video_keys)]
+    table = [([row.get(f'{kind}/chunk_index', 0) * size + row.get(f'{kind}/file_index', 0) for kind in kinds], row['episode_index'])
+             for row in src.episodes]
+    rows = []
+    for name in src.skipped:
+        place = re.fullmatch(EPISODES_DIR + r'/chunk-(\d+)/file-(\d+)\.parquet', name)
+        if place is None:                                # no file of LeRobot's
+            continue
+        there = int(place[1]) * size + int(place[2])
+        before, number = max((known for known in table if known[0][0] < there), default=([-1] * len(kinds), -1))
+        steps = there - before[0]
+        row = {'episode_index': number + steps}
+        for kind, last in zip(kinds, before):
+            row[f'{kind}/chunk_index'], row[f'{kind}/file_index'] = divmod(last + steps, size)
+        try:
+            row = _row_of_the_files(src, row)
+        except SurgeryError:
+            pass
+        except Exception as e:  # noqa: BLE001 — a file is gone or damaged, or it is of several takes
+            _verdict(e)
+        rows.append(row)
+    return rows
+
+
+def _row_of_the_files(src, row) -> dict:
+    """The table row of the take in the files that ``row`` names, as LeRobot had written it. Only the pictures' statistics
+    are not the same to the last digit: LeRobot took them from the camera's pictures, here they come from the video."""
+    from lerobot.datasets.compute_stats import compute_episode_stats           # function-local (sidecar fence)
+    rows = pq.read_table(confine(src.root, DEFAULT_DATA_PATH.format(
+        chunk_index=row['data/chunk_index'], file_index=row['data/file_index'])))
+    [number] = set(rows['episode_index'].to_pylist())
+    stats = compute_episode_stats(
+        {c: np.array(rows[c].to_pylist(), dtype=_innermost(rows.schema.field(c).type).to_pandas_dtype()) for c in rows.column_names},
+        {c: {'dtype': 'number'} for c in rows.column_names})
+    row = {**row, 'episode_index': number, 'length': rows.num_rows,
+           'tasks': [src.task_by_index[i] for i in pc.unique(rows['task_index']).to_pylist()],
+           'dataset_from_index': rows['index'][0].as_py(), 'dataset_to_index': rows['index'][0].as_py() + rows.num_rows}
+    for k in src.video_keys:
+        path = confine(src.root, DEFAULT_VIDEO_PATH.format(
+            video_key=k, chunk_index=row[f'videos/{k}/chunk_index'], file_index=row[f'videos/{k}/file_index']))
+        frames, stats[k] = _seen_in(path)
+        if frames != rows.num_rows:
+            raise SurgeryError('layout', f'{k}: {frames} frames for {rows.num_rows} rows')
+        row.update({f'videos/{k}/from_timestamp': 0.0, f'videos/{k}/to_timestamp': rows.num_rows / src.fps})
+    row.update({f'stats/{k}/{name}': np.asarray(value).tolist() for k, of in stats.items() for name, value in of.items()})
+    if any(set(row) != set(other) for other in src.episodes[:1]):
+        raise SurgeryError('layout', 'not the columns of the other rows')
+    return row
+
+
+def _seen_in(path) -> tuple:
+    """How many frames a video has, and their statistics as LeRobot's encoder takes them while it records."""
+    from lerobot.datasets.compute_stats import RunningQuantileStats, auto_downsample_height_width
+    frames, seen = 0, RunningQuantileStats()
+    c = av.open(str(path))
+    try:
+        for frame in c.decode(video=0):
+            small = auto_downsample_height_width(frame.to_ndarray(format='rgb24').transpose(2, 0, 1))
+            seen.update(small.transpose(1, 2, 0).reshape(-1, len(small)))
+            frames += 1
+    finally:
+        c.close()
+    return frames, {name: value if name == 'count' else value.reshape(-1, 1, 1) / 255.0
+                    for name, value in seen.get_statistics().items()}
+
+
 def salvage(root, name='') -> 'Source':
     """What „Reparieren“ builds a damaged dataset again from: a :class:`Source`
     with every take :func:`prove` finds whole, however old it is, and ``left_out``,
-    the numbers (from 0) of the others: what ``info.json`` or the episode table still
-    counts. The videos, the rows and the table row are a take; ``stats.json`` and the
+    the numbers (from 0) of the others: what ``info.json``, the episode table or the
+    rows still count. The videos, the rows and the table row are a take, and the table
+    row alone can be made again (:func:`_torn_rows`); ``stats.json`` and the
     task table are made again from the takes, and so is ``info.json`` for the dataset of
     that ``name``. The rebuild itself proves the takes a second time (``assemble`` +
     ``verify``). Raises ``SurgeryError('broken', <what>)`` when there is nothing to
@@ -988,7 +1081,7 @@ def salvage(root, name='') -> 'Source':
         src = Source(root, salvage=True, info=info)
     except SurgeryError as e:
         raise SurgeryError('broken', f'{e.code}: {e.detail}') from e
-    src.episodes.sort(key=_known_by)
+    src.episodes = sorted(src.episodes + _torn_rows(src), key=_known_by)
     takes = {}
     for ep, row in enumerate(src.episodes):
         take = _known_by(row)
@@ -1004,8 +1097,8 @@ def salvage(root, name='') -> 'Source':
     if not any(takes.values()):
         raise SurgeryError('broken', 'no whole episode')
     counted = src.info.get('total_episodes')
-    uncounted = set(range(counted if type(counted) is int and 0 < counted < MAX_INDEX else 0)).difference(
-        take[0] for take in takes)
+    uncounted = _numbers_in_the_rows(root).union(
+        range(counted if type(counted) is int and 0 < counted < MAX_INDEX else 0)).difference(take[0] for take in takes)
     src.left_out = sorted([take[0] for take, row in takes.items() if not row] + list(uncounted))
     src.episodes = [row for row in takes.values() if row]
     return src

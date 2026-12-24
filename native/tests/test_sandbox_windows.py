@@ -58,7 +58,8 @@ FILLS_ITSELF = {
 }
 
 
-@pytest.mark.parametrize("shape", FILLS_ITSELF)
+# The last one five times: in run 51482940508 it ended without its reason, and one run of it says little.
+@pytest.mark.parametrize("shape", [*FILLS_ITSELF, *["with the robot"] * 4])
 def test_a_program_out_of_memory_never_ends_without_the_reason(rig, shape):
     """The small pieces leave no memory to report the fault with: the launcher lets go of a reserve first."""
     program = rig.run(FILLS_ITSELF[shape])

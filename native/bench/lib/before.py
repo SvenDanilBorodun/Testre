@@ -102,6 +102,8 @@ def changes(have, want):
         add("power", "off", POWER["off"])
         power = "off"
     for thing in different:
+        if thing == "near" and "nothing" not in (want[thing], have.get(thing)):       # the vise goes before the sound meter comes
+            add(thing, "nothing", THINGS[thing]["nothing"])
         add(thing, want[thing], THINGS[thing][want[thing]])
     if want.get("power") == "on" and power != "on":
         add("power", "on", POWER["on"])

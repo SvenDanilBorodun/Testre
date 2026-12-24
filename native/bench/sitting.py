@@ -788,7 +788,7 @@ class Runner:
             if not still:
                 self.say(f"{step.name}: recorded.")
                 continue
-            self.say(f"{step.name} is not complete (exit code {code}); left: {', '.join(still)}.\n  {self.what_now(step, docs)}")
+            self.say(f"{step.name} is not complete{f' (exit code {code})' if code else ''}; left: {', '.join(still)}.\n  {self.what_now(step, docs)}")
             if keyboard.choose(self.ask, "next goes on with the next step it does not hold back, r runs this one again: ", ("next", "r")) == "next":
                 self.leave_out(step)
 

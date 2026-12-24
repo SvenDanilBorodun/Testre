@@ -698,7 +698,7 @@ class Hands(SittingCase):
         moves = [s for s in steps.values() if s.before.get("bed") == "cushion"]
         self.assertGreater(len(moves), 40)
         self.assertEqual({s.name for s in moves if s.before["near"] != "nothing"}, {"blocked-2", "blocked-3", "pinch", "noise-50", "noise-254"})
-        for a, b, words in (("blocked-3", "checklist", ["clear", "esp32"]), ("pinch", "noise-50", ["esp32", "ear"]), ("noise-254", "warm-restart", ["clear"]),
+        for a, b, words in (("blocked-3", "checklist", ["clear", "esp32"]), ("pinch", "noise-50", ["esp32", "clear", "ear"]), ("noise-254", "warm-restart", ["clear"]),
                             ("stretched-100g", "checklist-rest", ["empty", "esp32"])):
             self.assertEqual({c.word for c in before.changes(dict(steps[a].before), steps[b].before)}, set(words), (a, b))
 

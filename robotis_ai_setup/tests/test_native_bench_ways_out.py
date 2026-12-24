@@ -154,7 +154,7 @@ class WaysOut(ArmCase):
         table.answers["Does anything touch"] = lambda t, _p: t.sb.advance(600_000_000) or "n"
         code = self.start(table)
         doc = self.doc()
-        self.assertEqual((code, doc["verdict_by_script"]), (1, "no_bar"), doc["summary"])
+        self.assertEqual((code, doc["verdict_by_script"]), (0, "no_bar"), doc["summary"])
         self.assertIn("5 minutes the board holds the arm", " ".join(doc["summary"]["not_run"].values()))
         self.assertEqual(doc["summary"]["failures"], [])
         self.left_as_told(table)

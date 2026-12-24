@@ -1508,6 +1508,9 @@ longer waits for it.
   `StateMask = 0`, read back with `GetProcessInformation` and logged, because Windows classifies a descendant of a
   window-owning process by that window's visibility and the arm link descends from the app's window; teleop states OFF → PREPARED → ON → LOST; `teleop_on` requires a PREPARE within
   10 s, a follower STATE and a leader sample both ≤ 50 ms old, and |follower − mapped leader| within the handover bound (C1 below)
+  (2026-12-24: every one of these ages counts from the earliest instant the reading can stem from, never from its arrival:
+  the PREPARE's from its first question, the leader's from `request_mono_ns`, the STATE's by `board_us` on the PC's clock; and
+  they are asked for once more in the lock hold that submits the MODE)
   on all six joints (claw included; a PREPARE older than 10 s → `teleop_prepare_stale`, a fresh one beyond the bound →
   `teleop_not_synced`, FX-C12); no leader → `teleop_prepare` answers `leader_absent` at once without a bus read and
   `teleop_on` refuses it (owner R6); every latch ends TELEOP with `teleop_state` LOST and that latch's code
@@ -1567,7 +1570,9 @@ longer waits for it.
     protocol §5.2 is 50, so the bound is 0.30 rad everywhere and nothing a student sees changes. E's alternative, a
     soft entry (the first 0.5 s of TELEOP written at `Acceleration` 50 — a firmware change), is the owner's choice at
     the sign-off that moves a TELEOP cell to 254 (MD5, OD-E6), not before.
-  - **C2 — the leader's stillness.** `teleop_prepare()` reads the mapped leader 20 times at the relay's 10 ms period
+  - **C2 — the leader's stillness.** (2026-12-24: "their time difference" below is the shortest the readings can be apart,
+    mean `request` of the newest three − mean `arrival` of the oldest three, so the speed is never told too low.)
+    `teleop_prepare()` reads the mapped leader 20 times at the relay's 10 ms period
     after its fingerprint reads (≈ 0.2 s; READ and SYNC_READ only, the leader-bus rule) and answers
     `TeleopPrep.leader_speed_rad_s`: per joint |mean of the newest three readings − mean of the oldest three| divided
     by their time difference (an end-to-end estimate: a leader at rest with uniform ±1-tick noise reads at most
@@ -1724,6 +1729,7 @@ longer waits for it.
      their own ≤ 120 s; the way back under 90 s is a faster `feetech_sim` (B06's follow-up). **Round 2:** both are CPU
      time (the test process's `process_time` plus its reaped children), never wall time, which read 43.7–84.6 s for the
      same logic tests with the machine's load; the RealProcess bar is 60 s CPU (8.4 s here, ≈ 29 s expected on CI).
+     **2026-12-24:** the logic budget is 320 s, twice the worst measured (Windows), as the owner's rule for bounds asks.
      **Round 3:** the wall total is reported beside them and held to a loose ceiling (`WALL_CEILING_S`, 3 × the wall
      measured here × 3.4), and a run that cannot be judged (no clock module, no clock record, a module missing) fails
      under GitHub Actions instead of skipping; the clock module runs first and the budget last (`ModuleOrder`).
@@ -2664,7 +2670,8 @@ owes") at `41d44ded`; this section is the contract B14 and spec C build on (revi
   `RuntimeError` inside one (review AL-4). (e) **O3:** a follower link whose port raised — the client's phase `failed`,
   link `lost`/`no_board`: the cable unplugged, or a write blocked past `WRITE_TIMEOUT_S` = 0.5 s — is terminal in the
   client; B14's supervisor re-runs follower discovery every 2.0 s while a follower is configured, by discovery's own
-  rules (a port that answered a PING is never pulsed; a board that reset on the way comes back under `RESTART_HOLD`,
+  rules (2026-12-24: a board whose servos are silent is taken as well, since it probes them again by itself; it passes over
+  the port the leader has at that moment; a port that answered a PING is never pulsed; a board that reset on the way comes back under `RESTART_HOLD`,
   which the student clears by activating). (f) **O4:** after `schema_mismatch` or `arm_spec_missing` the board's
   session stays open and it keeps sending STATEs; there is no end-session message, because motion needs a HEARTBEAT of
   the current session (`link_stale`), a refused client sends none, the next PROBE/HELLO replaces the session, and R5

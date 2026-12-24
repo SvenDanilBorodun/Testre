@@ -60,7 +60,7 @@ class Sound(unittest.TestCase):
                 seen = {name: int(value) for name, value in COUNTS.findall(result.stdout)}
                 # the run was not idle: every kind of traffic crossed, and a stalled link lost some
                 for name, least in (("acks", 500), ("frames", 300), ("episodes", 30), ("goals", 5000), ("items", 500),
-                                    ("sessions", 5), ("flashes", 1), ("states", 10_000)):
+                                    ("sessions", 5), ("flashes", 1), ("states", 10_000), ("updates", 5), ("chunks", 20)):
                     self.assertGreaterEqual(seen[name], least, f"{name}: {result.stdout}")
                 if stall:
                     self.assertGreater(seen["drops"], 0, result.stdout)
@@ -102,13 +102,19 @@ RULES = {
     for (volatile int i = 0; i < 2000; i++) {
     }"""),
     "a command taken without the newest facts": ("kernel.c", """        take_down(k);
-        /* a command never crosses""", """        /* a command never crosses"""),
+        if (c->leave""", """        if (c->leave"""),
     "a frame without its episode": ("kernel.c", "if (d->frame_episode == k->episode && mode_state(k->state)) {",
                                     "if (d->frame_episode != 0u && mode_state(k->state)) {"),
-    "flash beside a command under way": ("board.c", "    return waiting ? BP_KERNEL_STATE_BOOT_PROBING : state;",
+    "flash beside a command under way": ("board.c", "    return waiting && state != BP_KERNEL_STATE_UPDATE ? BP_KERNEL_STATE_BOOT_PROBING : state;",
                                          "    (void)waiting;\n    return state;"),
-    "a dropped command never counted back": ("kernel.c", "        else bp_board_drop(k->board, c->session, cmd_id_of(&c->msg));\n",
-                                             "\n"),
+    "a dropped command never counted back": ("kernel.c", "        } else {\n            bp_board_drop(k->board, c->session, cmd_id_of(&c->msg));\n",
+                                             "        } else {\n"),
+    "UPDATE told after the ACK of its DFU_BEGIN": ("kernel.c", "    publish_summary(k);\n    k->last_cmd_id = cmd_id;", """    if (k->state != S_UPDATE) publish_summary(k);
+    k->last_cmd_id = cmd_id;"""),
+    "the order to leave UPDATE dropped with its session": ("kernel.c", "        if (c->leave != BP_DFU_LEAVE_NO) {",
+                                                           "        if (c->leave != BP_DFU_LEAVE_NO && c->session == k->session) {"),
+    "the order to leave UPDATE never counted back": ("kernel.c", "            publish_summary(k);\n            bp_board_drop(k->board, c->session, 0);\n",
+                                                     "            publish_summary(k);\n"),
     "an old session's answer sent": ("board.c", "if (session != 0u && o->session == session &&",
                                      "if (session != 0u &&"),
     "STATE takes the answers' room": ("board.c", "? BP_OUT_ANSWERS + BP_OUT_EVENTS\n", "? 0u\n"),

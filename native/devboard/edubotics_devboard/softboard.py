@@ -194,6 +194,7 @@ class SoftBoard:
         self.flash, self.images, self.verify_ms = flash, dict(images or {}), verify_ms
         self.rng = rng if rng is not None else random.SystemRandom().randbytes
         self.mute = False
+        self.one_library = True          # else the trace holds more than one build of the core: it cannot be replayed
         self.lib = load_library(variant, tracker, defines, core)
         self.flash_erase_ms = flash_erase_ms
         self.io0_low = False
@@ -374,6 +375,7 @@ class SoftBoard:
         self.mute = bool(what.get("mute"))
         lib = load_library(facts["variant"], self.tracker, what.get("defines", self.defines), what.get("core", self.core))
         if lib is not self.lib:
+            self.one_library = False
             self.lib.bp_sb_free(self._sb)
             self.lib.bp_sb_monitor_free(self._monitor)
             self.lib, self.variant = lib, facts["variant"]

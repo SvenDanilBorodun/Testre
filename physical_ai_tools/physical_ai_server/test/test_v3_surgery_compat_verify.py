@@ -524,6 +524,19 @@ def test_motion_helper_is_deterministic():
     assert np.array_equal(s1, s2) and np.array_equal(a1, a2)
 
 
+def test_a_video_that_does_not_answer_makes_no_other_take(tmp_path, monkeypatch):
+    """A backup would be somebody else's for it, and a take a merge has would be there twice."""
+    whole = V.takes_of(build_dataset(tmp_path / 'whole', lengths=(20,)))
+    same = V.takes_of(shutil.copytree(whole.src.root, tmp_path / 'same'))
+
+    def silent(*args):
+        raise OSError(5, 'Input/output error')
+    with monkeypatch.context() as pc, pytest.raises(OSError):
+        pc.setattr(V, 'cut_episode_file', silent)
+        whole.where(same, 0)
+    assert whole.where(same, 0) == [0]
+
+
 def test_a_take_with_other_words_in_one_frame_is_another_take(tmp_path):
     """The episode's own list of texts is the same, and so are the rows and the pictures. A frame is trained with its text."""
     from physical_ai_server.data_processing import data_editor_v3 as E

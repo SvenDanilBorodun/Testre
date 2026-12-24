@@ -694,7 +694,8 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
 
     @functools.lru_cache(None)
     def the_rest_stands():
-        """Is what stands the rest, whatever came since? Only an edit rewrites its files, and that wrote its own record."""
+        """Is what stands the rest, whatever came since? Only an edit rewrites its files, and that wrote its own record. One
+        answer is enough: nobody asks before an undo has put the backup there."""
         return src_path.exists() and files is not None and files.items() <= S.files_manifest(src_path).items()
 
     def keep_the_rest():
@@ -715,7 +716,6 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
             shutil.rmtree(trash, ignore_errors=True)
             src_path.rename(trash)
         bak.rename(src_path)
-        the_rest_stands.cache_clear()
         if files is not None and (S.read_record(src_path) or {}).get('files') == files:
             S.update_record(src_path, S.folder_id(src_path), files=None)
         shutil.rmtree(trash, ignore_errors=True)

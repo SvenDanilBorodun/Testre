@@ -912,6 +912,13 @@ class DataEditorV3ModuleTest(_Base):
             self.assertEqual(self._what_is_there(src), {'ds': ['ds:0'], **({'ds_2': there} if there else {})})
             shutil.rmtree(src.parent)
 
+    def test_the_old_copy_of_an_online_version_goes(self):
+        """He had asked for it, and it need not share an episode with what it replaced."""
+        src = _write_tree(self.tmpdir / 'student' / 'ds', ['ds:7'])
+        _write_tree(Path(f'{src}.bak_sync'), ['ds:0', 'ds:1'])
+        self.v3.settle_edit(src)
+        self.assertEqual((self._what_is_there(src), sorted(p.name for p in src.parent.iterdir() if p.is_dir())), ({'ds': ['ds:7']}, ['ds']))
+
     def test_what_was_being_thrown_away_is_no_dataset(self):
         """The edit was done, its backup half removed, and the student deleted the dataset: the half came back as a card that
         does not open. While the swap is not done it is all there is, damaged or not: a repair begins with a damaged one."""

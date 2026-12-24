@@ -366,7 +366,12 @@ SITTINGS = {
 
 
 def open_trial(rig):
-    found = trial.note(rig.get("records_dir"))
+    """The open trial's name, or None; a note nobody can read ends the sitting with what to do (``trial.check``)."""
+    try:
+        found = trial.note(rig.get("records_dir"))
+    except (OSError, ValueError):
+        trial.check(None, rig.get("records_dir"))
+        raise
     return None if found is None else found["trial"]
 
 

@@ -128,7 +128,7 @@ def judge(leaders, followers):
 
 
 def run(link, args, started_at, ask=input, script=__file__):
-    ask(pair.READY)
+    ask(pair.BEFORE_THE_PAIR)
     link.energise()
     summary, tables, ended, why = {"relay_tick": args.relay_tick}, {}, None, "not measured"
     failures = []

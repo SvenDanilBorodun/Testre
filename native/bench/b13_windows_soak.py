@@ -60,7 +60,7 @@ def suspend_setting(runner=subprocess.run):
 
 
 def run(link, args, started_at, ask=input, script=__file__):
-    ask(pair.READY)
+    ask(pair.BEFORE_THE_PAIR)
     link.energise()
     begin = link.clock.now()
     stalls, vanished, latched, parts, ended = [], [], set(), [], None

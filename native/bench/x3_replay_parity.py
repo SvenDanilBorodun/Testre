@@ -200,7 +200,7 @@ def play(link, rows, cloud):
 
 def run(link, args, started_at, ask=input, script=__file__):
     cloud = schedule_module()
-    ask(pair.READY)
+    ask(pair.BEFORE_THE_PAIR)
     link.energise()
     taught, ended, failures = [], None, []
     episodes, facts = [], []

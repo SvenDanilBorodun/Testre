@@ -200,7 +200,7 @@ def add_arguments(parser):
     hat_link.add_rig_arguments(parser)
 
 
-READY = ("The follower energises and follows the leader. The camera tower is taken off, nobody is beside the arm, the leader rests "
+BEFORE_THE_PAIR = ("The follower energises and follows the leader. The camera tower is taken off, nobody is beside the arm, the leader rests "
          "still, a hand is near the 12 V switch. Press Enter to go on, or Ctrl+C to stop ")
 UNDER_POWER = hat_arm.UNDER_POWER
 HOLD_STILL = "Hold the leader STILL: after Enter the follower comes to it, about three seconds. Move it only when you read GO. "

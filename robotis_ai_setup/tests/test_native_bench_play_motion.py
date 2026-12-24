@@ -4,7 +4,8 @@
 # Licence Agreement; see LICENSE at the repository root.
 """Sittings 3 and 4 played whole by a simulated person, on the records of the first two, and the values and decisions drawn from
 what the real programs wrote. The records of sitting 1 and 2 are the few that these steps rest on (``seed``): their own play is
-``test_native_bench_play.py``. X8's half hours last a minute."""
+``test_native_bench_play.py``. X8's half hours last a minute, and X2's fit begins at two places instead of four
+(``test_native_bench_planner.py`` has it whole)."""
 
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ import decisions  # noqa: E402
 import proposed_values as values  # noqa: E402
 import sitting  # noqa: E402
 import x8_noise_heat as x8  # noqa: E402
-from lib import record, records, trial  # noqa: E402
+from lib import record, records, servo_model, trial  # noqa: E402
 
 LEADERS = {"LEADER_ACCEPTED_MODELS", "LEADER_VOLTAGE_RANGE_DV", "GENERATOR_GRACE_US", "H_TELE_US", "SETPOINT_V_TICKS_S", "TRACKER_VQ", "TRACKER_AQ",
            "TRACKER_JQ"}
@@ -49,12 +50,12 @@ class PlayMotion(ArmCase):
         folder = self.tmp()
         self.seed(folder)
         table = Table(self)
-        with mock.patch.object(x8, "MINUTES", 1.0), mock.patch.object(table, "drains", lambda: [(0.0, "48,5")]):
-            self.assertEqual(table.sit(3, folder), 1, "the tracker's jumps are a question for the owner: their step stays open")
-            left = [s.name for s in sitting.SITTINGS[3].steps if s.left(records.load(folder), table.runner.rig) and not s.needed(records.load(folder),
-                                                                                                                              table.runner.rig)]
-            self.assertEqual(left, [], "".join(table.said)[-1500:])
-            table.sit(4, folder)
+        with mock.patch.object(x8, "MINUTES", 1.0), mock.patch.object(table, "drains", lambda: [(0.0, "48,5")]), \
+                mock.patch.object(servo_model, "STARTS", servo_model.STARTS[:2]):
+            self.assertEqual(table.sit(3, folder), 0, "".join(table.said)[-1500:])
+            # at the far reach the simulated shoulder comes over the stop rule's line: he switches off, and goes on with the rest
+            self.assertEqual(table.sit(4, folder), 1)
+            self.assertRegex(table.said[-1], "waits for it: far-0g, far-20g, far-50g\\.")
         self.assertEqual(records.damaged(folder), [])
         self.assertIsNone(trial.note(folder))
         self.assertEqual({s.reg[21] for s in table.bus.servos}, {32}, "the servos carry what they came with")

@@ -341,6 +341,14 @@ class Runner(SittingCase):
         self.assertEqual(self.started[0][:2], ["trial_registers.py", "restore"])
         self.assertIsNone(trial.note(self.records_dir))
 
+    def test_a_trials_note_nobody_can_read_stops_the_sitting(self):
+        path = trial.write({"schema": trial.SCHEMA, "trial": "p16"}, records_dir=self.records_dir)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("{")
+        with self.assertRaisesRegex(SystemExit, "may carry a trial value"):
+            self.play(1)
+        self.assertEqual(self.started, [])
+
     def test_a_trial_that_was_not_put_back_is_put_back_before_the_next_step(self):
         self.play(1), self.play(2)
         self.started.clear()

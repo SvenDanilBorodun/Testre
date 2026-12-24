@@ -70,7 +70,7 @@ def tables(runs):
 
 
 def run(link, args, started_at, ask=input, script=__file__):
-    ask(pair.READY)
+    ask(pair.BEFORE_THE_PAIR)
     link.energise()
     runs, ended, why = [], None, []
     try:

@@ -33,7 +33,7 @@ CASES = tuple(p.name for p in moves.FIRST)
 PLACES = {p.name: p for p in moves.FIRST}
 STEPS_TICKS = (1, 2, 3, 4, 5)
 COME_TICKS = 40
-REST_S = 0.45
+AFTER_A_STEP_S = 0.45
 READINGS = 20
 MOVED_TICKS = 0.5
 SLOW_RAD_S, SLOW_RAD = 0.2, 0.3
@@ -48,7 +48,7 @@ def rest_of(arm, joint):
     return sum(readings) / len(readings)
 
 
-def to_goal(arm, joint, goal, seconds=REST_S):
+def to_goal(arm, joint, goal, seconds=AFTER_A_STEP_S):
     """The joint's goal is ``goal`` ticks from the next cycle on; the others keep theirs."""
     ticks = list(arm.state()["goal"])
     ticks[joint] = goal

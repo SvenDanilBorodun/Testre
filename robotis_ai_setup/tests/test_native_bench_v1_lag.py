@@ -259,13 +259,10 @@ class RealProcess(unittest.TestCase):
                 fh.write(text)
         with mock.patch.object(pair, "PATHS", [os.path.dirname(stub), *pair.PATHS]):
             process = pair.ArmLinkProcess(log_dir=logs)
-        states = []
-        client = ArmLinkClient.from_connection(process.connection, on_link_state=lambda *a: states.append(a))
-        result = client.connect()
-        self.assertTrue(result.ok, (result, b"".join(process.words)[-800:]))
-        with self.assertRaisesRegex(pair.BenchStop, "no follower"):
-            pair.Pair(lambda **_kw: client, say=lambda _t: None).connect()
-        client.close()
+        seat = pair.Pair(lambda **callbacks: ArmLinkClient.from_connection(process.connection, **callbacks), say=lambda _t: None)
+        with self.assertRaisesRegex(pair.BenchStop, "no follower.*The arm link says", msg=b"".join(process.words)[-800:]):
+            seat.connect()
+        seat.close()
         process.close()
         self.assertIsNotNone(process.child.returncode)
 

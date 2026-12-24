@@ -98,7 +98,7 @@ def judge(condition_results, cycles=None, period_us=10_000):
 
 
 def announcement(_args):
-    return announce.Announcement("Nothing moves by itself: the board only reads. In the second half you move the limp arm by hand.", None, announce.LIMP)
+    return announce.Announcement("Nothing moves by itself: the board only reads. In the second half your hands move the arm.", None, announce.LIMP)
 
 
 def run(link, args, started_at, ask=keyboard.ask, script=__file__):
@@ -145,7 +145,8 @@ def measure_all(link, args, ask, results):
     cmd_id = 0xB1000
     for condition in CONDITIONS:
         if condition == "moved_by_hand":
-            ask("Next: move the limp arm by hand, slowly and through its range, for the whole run. "
+            hat_link.limp_first(lambda: hat_link.seen(link), ask)
+            ask("Next: move the arm by hand, slowly and through its range, for the whole run. "
                 "Press Enter to start (Ctrl+C to stop) ")
         results[condition] = {}
         for shape in args.shapes:
@@ -175,17 +176,14 @@ def parse_args(argv=None):
 def main(argv=None):
     args = parse_args(argv)
     started_at = hat_link.utc_now()
-    ser = hat_link.open_port(args.port)
     try:
-        link = hat_link.HatLink(ser)
-        if link.probe() is None:
-            raise SystemExit("no PROBE_ACK: is the diag firmware flashed and SW1 in the ESP32 position?")
-        verdict = run(link, args, started_at)
+        with hat_link.opened(args.port) as link:
+            if link.probe() is None:
+                raise SystemExit("no PROBE_ACK: is the diag firmware flashed and SW1 in the ESP32 position?")
+            verdict = run(link, args, started_at)
     except RuntimeError as exc:
         print(f"stopped: {exc}")
         return 2
-    finally:
-        ser.close()
     return 1 if verdict == "fail" else 0
 
 

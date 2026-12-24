@@ -83,8 +83,7 @@ LEFT_ENERGISED = ("THE ARM IS STILL ENERGISED: the script left the torque on, wh
 # forearm.
 LEFT_ENERGISED_SUPPORTED = ("THE ARM IS STILL ENERGISED: the script left the torque on, where the arm would drop. "
                             "{support}, and switch the arm's 12 V supply off.")
-NOT_ANSWERING = ("No answer from servo(s) {}: if the arm's 12 V supply is still on, switch it off before touching "
-                 "the arm.")
+NOT_ANSWERING = bench_bus.NOT_ANSWERING
 
 
 @dataclass(frozen=True)
@@ -213,6 +212,7 @@ class BenchArm:
 
     def __init__(self, bus, *, time_module=None, tower_kit=False, say=print):
         self.bus = bus
+        self.bus.ends = None                    # ``close`` looks, with the words for an arm
         self.fb = bus.fb
         self.time = driver_ast.fine_time() if time_module is None else time_module
         self.driver = d = driver_ast.load_driver(self.fb, self.time)
@@ -224,7 +224,7 @@ class BenchArm:
         self.node = node_type(bus, self.time, say)
         self.period_s = 1.0 / d["LOOP_HZ"]
         self.closed = False
-        self.asked = False                      # for torque, and no torque-off confirmed since
+        self.asked = False                      # for torque, and every servo was not read off since
         self.keep_torque = True                 # until the operator has said the word (verifier finding RVQ-10)
         self.support = None                     # where a hand holds the arm left energised (None: LEFT_ENERGISED's)
 
@@ -246,11 +246,13 @@ class BenchArm:
     def torque_off(self) -> bool:
         """The driver's shutdown order: the trajectory dropped first, then ``set_torque(False)``."""
         self.node._replace_trajectory([])
-        ok = bool(self.node.set_torque(False))
-        if ok:
-            self.asked = False
-            bench_bus.POWER.off()
-        return ok
+        for _attempt in range(TORQUE_OFF_ATTEMPTS):
+            if self.node.set_torque(False) and self.seen().limp:      # one packet to all six, which nobody answers: it is read back
+                self.asked = False
+                bench_bus.POWER.off()
+                return True
+        self.node._torque_on = True             # as far as anybody knows
+        return False
 
     def halt(self):
         """No further goal: the rail emptied through the driver's single writer (``_replace_trajectory``), so
@@ -332,9 +334,13 @@ class BenchArm:
         except OSError:
             return {}
 
+    def seen(self):
+        """``bench_bus.Seen``: what the six say of their torque now."""
+        with self.node._bus_lock:
+            return self.bus.seen(self.driver["SERVO_IDS"])
+
     def torque_of_all(self):
-        """The same, asked up to ``GLIDE_READ_ATTEMPTS`` times while one does not answer: a program that was stopped in the middle of a read finds
-        the rest of that reply on the line first."""
+        """``torque_readings``, asked again while a servo does not answer."""
         for _attempt in range(GLIDE_READ_ATTEMPTS):
             torques = self.torque_readings()
             if len(torques) == len(self.driver["SERVO_IDS"]):
@@ -510,27 +516,20 @@ class BenchArm:
         """Torque off (the driver's order), then the port. ``closed`` only once a torque-off is confirmed: a
         torque-off that fails or is interrupted (a second Ctrl+C) is tried once more, a failure is said
         loudly, the port stays open and a later call (``atexit``'s) tries again; an interrupt that arrived
-        meanwhile is raised again once the torque-off is done. Without the operator's word: the port only, and, for an
-        arm the session asked for torque (also one that was stopped in between), a sentence read from the servos before the port
-        closes, never from ``_torque_on`` (a reset does not clear it): ``LEFT_ENERGISED`` (with a ``support``, ``LEFT_ENERGISED_SUPPORTED``) while one
-        reads anything but Torque_Enable 0 (verifier finding FVQ-4: 2, 128 or a corrupted byte is no proof it holds
+        meanwhile is raised again once the torque-off is done. Without the operator's word: the port only, and a sentence read from
+        the servos before the port closes, never from ``_torque_on`` (a reset does not clear it): ``LEFT_ENERGISED`` (with a ``support``,
+        ``LEFT_ENERGISED_SUPPORTED``; ``bench_bus.STANDS`` when this session never asked for torque) while one reads anything but Torque_Enable 0 (verifier finding FVQ-4: 2, 128 or a corrupted byte is no proof it holds
         nothing), ``NOT_ANSWERING`` for those that do not answer (a 12 V the operator switched off, a loose plug),
         nothing when all six read 0 (verifier finding RVQ-3: capitals the operator had already obeyed taught him to
         ignore them)."""
         if self.closed:
             return
         if self.keep_torque:
-            torques = self.torque_of_all() if self.asked else None
+            seen = self.seen()
             self.closed = True
             self.bus.close()
-            if torques is not None:
-                silent = [sid for sid in self.driver["SERVO_IDS"] if sid not in torques]
-                if any(value != 0 for value in torques.values()):
-                    bench_bus.POWER.holds(LEFT_ENERGISED if self.support is None else LEFT_ENERGISED_SUPPORTED.format(support=self.support), _capitals)
-                elif silent:
-                    bench_bus.POWER.holds(NOT_ANSWERING.format(silent), _capitals)
-                else:
-                    bench_bus.POWER.off()
+            bench_bus.POWER.look(seen, bench_bus.STANDS.format(bench_bus.named(seen.on)) if not self.asked else LEFT_ENERGISED if self.support is None
+                                 else LEFT_ENERGISED_SUPPORTED.format(support=self.support), bench_bus.capitals)
             return
         interrupt = None
         ok = False
@@ -547,7 +546,7 @@ class BenchArm:
             self.closed = True
             self.bus.close()
         else:
-            bench_bus.POWER.holds(TORQUE_OFF_FAILED, _capitals)
+            bench_bus.POWER.holds(TORQUE_OFF_FAILED, bench_bus.capitals)
         if interrupt is not None:
             raise interrupt
 
@@ -557,10 +556,6 @@ class BenchArm:
     def __exit__(self, *exc):
         self.close()
         return False
-
-
-def _capitals(sentence):
-    print(sentence, file=sys.stderr, flush=True)
 
 
 def write_then_release(arm, ask, write):

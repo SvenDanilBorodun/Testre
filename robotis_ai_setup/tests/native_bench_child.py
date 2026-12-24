@@ -13,7 +13,11 @@ when a joint under power moved, ``<<ASKED>>`` when a question waits, ``<<AT THE 
 
 ``MIDDLE`` in the environment stops the program in the middle of its work, where a person presses Ctrl+C: at the next read from its port once a joint ``moves`` or the
 arm has ``power``; at the ``reads:N``-th read, or the ``answered:N``-th since he answered a question; at the ``opens:N``-th file. ``<<MIDDLE>>`` says that it stands there, ``<<CTRL-C THERE>>`` that the
-Ctrl+C came there and nowhere else, ``<<CTRL-C AT A QUESTION>>`` the same of a question.
+Ctrl+C came there and nowhere else, ``<<CTRL-C AT A QUESTION>>`` the same of a question (``<<CLOSED AT A QUESTION>>``: the console was closed).
+``ENDS`` breaks it off there in another way: ``cable`` (every read and write of the port fails from then on) or ``defect`` (an error nobody foresaw).
+
+``STANDS``: the arm stands under power when the program begins, as the one before left it: ``driver``, today's driver over the servo socket (the board never heard
+of it, SW1 came back to it afterwards), or ``board``, the board itself (it was restarted since and has found them so).
 """
 
 from __future__ import annotations
@@ -31,7 +35,7 @@ from native_bench_arms import ArmCase, fs  # noqa: E402
 from native_bench_play import Table  # noqa: E402
 
 import sitting  # noqa: E402
-from lib import bench_bus, hat_link, keyboard  # noqa: E402
+from lib import bench_arm, bench_bus, keyboard  # noqa: E402
 
 
 class Case(ArmCase):
@@ -43,6 +47,16 @@ def told(what):
     print(f"<<{what}>>", file=sys.stderr, flush=True)
 
 
+def stand(servos, bus=None):
+    """Each holds where it is."""
+    for s in servos:
+        tick = int(s.reading()) & 0xFFFF
+        s.reg[42], s.reg[43], s.reg[40] = tick & 255, tick >> 8, 1
+        s._torque_changed()                                               # noqa: SLF001
+    if bus is not None:
+        bus.lies_at_m = None
+
+
 class Middle:
     """Where the program stands still for a Ctrl+C."""
 
@@ -50,14 +64,25 @@ class Middle:
         self.what, _colon, n = when.partition(":")
         self.after = self.left = int(n or 0)
         self.now = self.what in ("reads", "opens")       # it counts; the arm moves, or has power
+        self.ends, self.cut = os.environ.get("ENDS", "ctrl-c"), False
+        self.by = "reads"                                # the driver takes an error in a read for a read that failed: there a defect comes at a step
 
     def passes(self, what):
         """One read of the port, or one file opened."""
-        if not self.now or not self.what or what != ("opens" if self.what == "opens" else "reads"):
+        if self.cut and what == "reads":
+            raise OSError("the device was removed")
+        if not self.now or not self.what or what != ("opens" if self.what == "opens" else self.by):
             return
         self.left -= 1
         if self.left <= 0:
             self.what = ""
+            if self.ends == "cable":
+                self.cut = True
+                told("THE CABLE IS OUT")
+                raise OSError("the device was removed")
+            if self.ends == "defect":
+                told("A DEFECT")
+                raise RuntimeError("planted: an error nobody foresaw")
             try:
                 told("MIDDLE")
                 time.sleep(60)
@@ -73,13 +98,21 @@ class Middle:
     def port(self, opened):
         """``opened`` (a function that opens a port), each read of the port counted."""
         def opens(*args, **kw):
+            if self.cut:
+                raise OSError("could not open the port")
             port = opened(*args, **kw)
-            read = port.read
+            read, write = port.read, port.write
 
             def reads(*size):
                 self.passes("reads")
                 return read(*size)
+
+            def writes(data):
+                if self.cut:
+                    raise OSError("the device was removed")
+                return write(data)
             object.__setattr__(port, "read", reads)
+            object.__setattr__(port, "write", writes)
             return port
         return opens
 
@@ -87,7 +120,7 @@ class Middle:
 def main(argv):
     signal.signal(signal.SIGINT, signal.default_int_handler)             # a shell's background job ignores it
     records_dir, image, program, *own = argv
-    case, middle = Case(), Middle(os.environ.get("MIDDLE", ""))
+    case, middle, stands = Case(), Middle(os.environ.get("MIDDLE", "")), os.environ.get("STANDS", "")
     typed, opened = keyboard.KEYBOARD._typed, builtins.open               # noqa: SLF001
 
     def waits(number, poll):
@@ -98,6 +131,9 @@ def main(argv):
             return found
         except KeyboardInterrupt:
             told("CTRL-C AT A QUESTION")
+            raise
+        except EOFError:
+            told("CLOSED AT A QUESTION")
             raise
     keyboard.KEYBOARD._typed = waits                                      # noqa: SLF001
 
@@ -112,17 +148,34 @@ def main(argv):
         importlib.import_module(program[:-3].replace("/", "."))
         return runs([*own, "--records-dir", records_dir])
     if image == "leader":
-        return the_leader_alone(program, own, records_dir, middle)
+        return the_leader_alone(program, own, records_dir, middle, stands)
     if image == "pair":
-        return behind_a_leader(program, own, records_dir, middle)
+        return behind_a_leader(program, own, records_dir, middle, stands)
     table = Table(case, wall=True, terminal=True)
     if image == "usb":
         table.at = sitting.USB
         table.sw1(True)
+    elif stands == "board":
+        stand(table.bus.servos, table.bus)
+        table.flash(image)
     else:
         table.flash(image)
     if program in ("b7_goal_write_autotorque.py", "spare_number.py"):
         table.loose = fs.factory_servo(1, raw=2000)
+        if stands:
+            stand([table.loose])
+    elif stands == "driver":
+        if image != "usb":
+            table.sb.advance(2_000_000)
+            table.sw1(True)
+            table.sb.advance(1_000_000)
+        stand(table.bus.servos, table.bus)
+        if image != "usb":
+            table.sw1(False)
+            table.sb.advance(300_000)
+    if middle.ends == "defect" and middle.what == "moves" and image == "usb":
+        middle.by, step = "steps", bench_arm.BenchArm.write_step
+        bench_arm.BenchArm.write_step = lambda arm: (middle.passes("steps"), step(arm))
     look, was = table.watch.look, [False]
 
     def looks(t_us):
@@ -142,7 +195,7 @@ def main(argv):
 
     def servo_socket(*args, **kw):
         bus = servos(*args, **kw)
-        bus._ser.read = middle.port(lambda: bus._ser)().read              # noqa: SLF001
+        middle.port(lambda: bus._ser)()                                   # noqa: SLF001
         return bus
     table.servo_socket = servo_socket
     with patched():
@@ -153,9 +206,11 @@ def main(argv):
             told(f"AT THE END: {on}")
 
 
-def the_leader_alone(program, own, records_dir, middle):
+def the_leader_alone(program, own, records_dir, middle, stands):
     """LEADER-LIMP: the six servos of the leader on their own adapter."""
     sim = fs.leader_arm(state="provisioned", present=(2048, 2500, 2600, 2048, 2048, 2300))
+    if stands:
+        stand(sim.servos)
     real = bench_bus.open_bus
 
     def opens(_port, **kw):
@@ -173,7 +228,7 @@ def the_leader_alone(program, own, records_dir, middle):
         told(f"AT THE END: {[s.id for s in sim.servos if sim.torque(s.id)]}")
 
 
-def behind_a_leader(program, own, records_dir, middle):
+def behind_a_leader(program, own, records_dir, middle, stands):
     """The leader's programs on the simulated pair, whose time is its own: it stands while a question waits."""
     from native_bench_pair import SimPair, resting  # noqa: PLC0415
     from lib import pair  # noqa: PLC0415
@@ -181,6 +236,10 @@ def behind_a_leader(program, own, records_dir, middle):
 
     def session(args, run, **_kw):
         sim = SimPair(resting)
+        servos = sim.rig.sb.bus.servos
+        if stands:
+            stand(servos)
+            sim.rig.run_for(0.3)
 
         def wait(seconds, until=None):
             end = sim.now() + seconds
@@ -202,7 +261,7 @@ def behind_a_leader(program, own, records_dir, middle):
             try:
                 return run(link)
             finally:
-                told(f"AT THE END: {[k + 1 for k in range(6) if link.followers[-1].torque_mask >> k & 1]}")
+                told(f"AT THE END: {[s.id for s in servos if s.reg[40] == 1]}")
     module.pair.session = session
     return module.main([*own, "--records-dir", records_dir])
 

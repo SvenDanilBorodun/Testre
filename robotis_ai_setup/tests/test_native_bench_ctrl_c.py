@@ -3,8 +3,9 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """Ctrl+C, the key, at the first question and in the middle of EVERY program of the bench (spec B, B17): each as a process of its own behind a
-real terminal (``native_bench_child.py``). It ends in words and not in a traceback, the words say whether something is still under power, and
-that is held against the servos, not against the program. A program that is not in the table fails the module."""
+real terminal (``native_bench_child.py``), with a limp arm and with one that still stands from the program before. It ends in words and not in a
+traceback, and what the words say of the arm is held against the servos, not against the program. A program that is not in the table fails
+the module. The other ends (the console closed, the cable out, a defect) are tried for every way there is of talking to servos."""
 
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from typing import NamedTuple
 from unittest import mock
@@ -32,19 +34,24 @@ sys.path.insert(0, HERE)
 
 import native_bench_arms  # noqa: E402 - first: it puts the packages on the path
 from native_bench_pair import SimPair, pair, resting  # noqa: E402
-from native_bench_play import Table, its_arm  # noqa: E402
+from native_bench_play import Table, its_arm, seed  # noqa: E402
 from test_native_bench_keyboard import ENERGISE, WAIT_S, pty  # noqa: E402
 
 import b9_register_dump as b9  # noqa: E402
 import flash_image  # noqa: E402
 import sitting  # noqa: E402
-from lib import bench_arm, bench_bus, hat_arm, keyboard, record, trial  # noqa: E402
+from lib import bench_arm, bench_bus, hat_arm, hat_link, keyboard, record, trial  # noqa: E402
 
 BENCH = sitting.BENCH
 RIG = ["--arm-serial", "V1-TEST"]
 USB = ["--bench", "--port", "sim", *RIG]
 TERMINAL = "import fcntl, os, sys, termios; fcntl.ioctl(0, termios.TIOCSCTTY, 0); os.execv(sys.executable, sys.argv[1:])"
+MAIN = re.compile(r"""^if\s+(__name__\s*==\s*['"]__main__['"]|['"]__main__['"]\s*==\s*__name__)""", re.MULTILINE)
 WORD = re.compile(r"Type (\S+) and Enter")
+
+
+class Refused(Exception):
+    """The program ended by itself before anybody pressed a key."""
 
 
 class Row(NamedTuple):
@@ -131,9 +138,11 @@ class EveryProgram(unittest.TestCase):
         found = set()
         for path in glob.glob(os.path.join(BENCH, "**", "*.py"), recursive=True):
             with open(path, encoding="utf-8") as fh:
-                if '__name__ == "__main__"' in fh.read():
+                if MAIN.search(fh.read()):
                     found.add(os.path.relpath(path, BENCH).replace(os.sep, "/"))
         self.assertEqual(found, set(ROWS) | set(ELSEWHERE))
+        for text in ('if __name__ == "__main__":', "if __name__ == '__main__':", "if __name__=='__main__': main()", 'if "__main__" == __name__:'):
+            self.assertRegex("import sys\n" + text, MAIN)
         self.assertEqual({name for name, rows in ROWS.items() if any(row.power for row in rows)} | {"b7_goal_write_autotorque.py"},
                          set(ENERGISE) | {"leader_limp_check.py"})
 
@@ -164,12 +173,13 @@ class EveryProgram(unittest.TestCase):
                          "old": servos, "written": [1, 2, 3, 4, 5, 6]}, records_dir=records)
         return folder, records
 
-    def press(self, program, row, middle):
-        """(what stood on the screen, what the servos did, the exit code, is a trial open): Ctrl+C at the first question, or in the middle."""
+    def press(self, program, row, middle, stands="", ends="ctrl-c"):
+        """(what stood on the screen, what the servos did, the exit code, is a trial open): Ctrl+C at the first question, or in the middle.
+        ``stands``, ``ends``: as ``native_bench_child.py`` takes them; ``closed``: the console is closed at the question."""
         folder, records = self.folder(program, row)
         own = [os.path.join(folder, a) if a == "run1" else a for a in row.own]
         own += {"flash_image.py": ["--images", os.path.join(folder, "images")], "sitting.py": ["--rig", os.path.join(folder, "rig.json")]}.get(program, [])
-        env = dict(os.environ, OPENBLAS_NUM_THREADS="1", MIDDLE=row.middle if middle else "", PYTHONPATH=os.path.join(folder, "images", "esptool"))
+        env = dict(os.environ, OPENBLAS_NUM_THREADS="1", MIDDLE=row.middle if middle else "", STANDS=stands, ENDS=ends, PYTHONPATH=os.path.join(folder, "images", "esptool"))
         master, slave = pty.openpty()
         child = subprocess.Popen([sys.executable, "-c", TERMINAL, sys.executable, "-u", os.path.join(HERE, "native_bench_child.py"), records, row.image, program, *own],
                                  stdin=slave, stdout=slave, stderr=subprocess.PIPE, cwd=HERE, env=env, start_new_session=True)
@@ -194,67 +204,140 @@ class EveryProgram(unittest.TestCase):
             def seen():
                 return any(servos.count(mark) >= times for mark, times in marks)
             look(lambda: seen() or child.poll() is not None)
+            if stands and not seen() and child.poll() is not None:
+                raise Refused                    # it will not work beside an arm under power, and has said so
             self.assertTrue(seen(), (program, own, marks, bytes(screen[-900:]).decode(errors="replace"), bytes(servos[-1500:]).decode(errors="replace")))
         try:
+            stopped = {"cable": b"<<THE CABLE IS OUT>>", "defect": b"<<A DEFECT>>"}.get(ends, b"<<MIDDLE>>")
+            if stands and not row.asks:          # it may ask about the arm first
+                there((b"<<ASKED>>", 1), (stopped, 1))
+                middle = b"<<ASKED>>" not in servos
             if middle:
                 answers, asked = list(row.answers), 1
                 while row.asks:              # his answers up to the middle: the row's, and the word that a question names
-                    there((b"<<ASKED>>", asked), (b"<<MIDDLE>>", 1))
-                    if b"<<MIDDLE>>" in servos:
+                    there((b"<<ASKED>>", asked), (stopped, 1))
+                    if stopped in servos:
                         break
                     look(lambda: False, keyboard.READ_S + 0.15)
                     word = WORD.search(bytes(screen).decode(errors="replace").rsplit("\n", 1)[-1])
                     os.write(master, (word.group(1) if word else answers.pop(0) if answers else "").encode() + b"\n")
                     asked += 1
-                there((b"<<MIDDLE>>", 1))
-                mark = b"<<CTRL-C THERE>>"
+                there((stopped, 1))
+                mark = b"<<CTRL-C THERE>>" if ends == "ctrl-c" else stopped
             else:
                 there((b"<<ASKED>>", 1))
-                mark = b"<<CTRL-C AT A QUESTION>>"
-                time.sleep(0.2)
-            os.write(master, b"\x03")
+                mark = b"<<CLOSED AT A QUESTION>>" if ends == "closed" else b"<<CTRL-C AT A QUESTION>>"
+                look(lambda: False, 0.2)         # read to the end: the terminal throws away what is unread when the key comes
+            if ends == "ctrl-c":
+                os.write(master, b"\x03")
+            for _ in range(200 if ends == "closed" else 0):        # a closed console gives nothing, again and again
+                if mark in servos:
+                    break
+                os.write(master, b"\x04")
+                look(lambda: mark in servos, 0.03)
             there((mark, 1))
-            look(lambda: child.poll() is not None)
-            look(lambda: False, 0.3)
-            return bytes(screen).decode(errors="replace"), bytes(servos).decode(errors="replace"), child.poll(), records
+            asked = servos.count(b"<<ASKED>>")
+            while ends in ("cable", "defect") and look(lambda: servos.count(b"<<ASKED>>") > asked or child.poll() is not None) and child.poll() is None:
+                asked += 1                       # what he is still asked he answers
+                look(lambda: False, keyboard.READ_S + 0.15)
+                word = WORD.search(bytes(screen).decode(errors="replace").rsplit("\n", 1)[-1])
+                os.write(master, (word.group(1) if word else "").encode() + b"\n")
+            return self.over(child, look, screen, servos, records)
+        except Refused:
+            return self.over(child, look, screen, servos, records)
         finally:
             child.kill()
             child.wait()
             child.stderr.close()
             os.close(master)
 
-    def every(self, middle):
-        rows = [(program, k, row) for program, its in ROWS.items() for k, row in enumerate(its) if middle or row.asks]
-        with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            tries = {pool.submit(self.press, program, row, middle): (program, k, row) for program, k, row in rows}
-            concurrent.futures.wait(tries)
-        for found, (program, k, row) in tries.items():
-            with self.subTest(program=program, row=k):
-                screen, servos, code, records = found.result()
-                self.judge(program, row, middle, screen, servos, code, records)
-        return len(rows)
+    @staticmethod
+    def over(child, look, screen, servos, records):
+        """What there is once the program has ended, to its last word."""
+        look(lambda: child.poll() is not None)
+        look(lambda: False, 0.3)
+        if child.poll() is not None:
+            servos.extend(child.stderr.read())
+        return bytes(screen).decode(errors="replace"), bytes(servos).decode(errors="replace"), child.poll(), records
 
-    def judge(self, program, row, middle, screen, servos, code, records):
+    def every(self, tries):
+        """``tries``: [(program, which row, in the middle, how the arm begins, how it ends)]."""
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            found = {pool.submit(self.press, program, ROWS[program][k], middle, stands, ends): (program, k, middle, stands, ends)
+                     for program, k, middle, stands, ends in tries}
+            concurrent.futures.wait(found)
+        for one, (program, k, middle, stands, ends) in found.items():
+            with self.subTest(program=program, row=k, stands=stands or "no", ends=ends):
+                screen, servos, code, records = one.result()
+                self.judge(program, ROWS[program][k], middle, stands, ends, screen, servos, code, records)
+        return len(found)
+
+    def judge(self, program, row, middle, stands, ends, screen, servos, code, records):
         said = screen + servos
-        self.assertNotIn("Traceback", said)
-        self.assertNotIn("Exception ignored", said)
-        self.assertEqual(code, 1 if program == "sitting.py" else 130, said[-900:])
-        self.assertIn("The sitting stops here" if program == "sitting.py" else "Stopped by Ctrl+C", screen)
+        if ends == "defect":                 # his screen shows it, and it is no state of the arm
+            self.assertIn("planted: an error nobody foresaw", said)
+        else:
+            self.assertNotIn("Traceback", said)
+            self.assertNotIn("Exception ignored", said)
+        by_itself = stands and "CTRL-C" not in servos and "CLOSED" not in servos
+        if by_itself:
+            self.assertRegex(said, "under power|HAVE TORQUE|verdict by script: fail")
+        elif ends in ("ctrl-c", "closed"):
+            self.assertEqual(code, 1 if program == "sitting.py" else 130, said[-900:])
+            self.assertIn("The sitting stops here" if program == "sitting.py" else "Stopped by Ctrl+C" if ends == "ctrl-c" else "Stopped by a closed console", screen)
+        self.assertNotEqual(code, 0)
         if row.image != "none":
             on = json.loads(re.findall(r"<<AT THE END: (.*)>>", servos)[-1])
-            self.assertEqual(bool(on), bool(re.search("THE ARM (IS STILL|STAYS) ENERGISED", said)), (on, said[-900:]))
-            self.assertEqual(bench_bus.NOTHING in screen, not on, said[-900:])
-            if middle and program not in ("leader_limp_check.py", "rg_h1_hold_home.py"):             # these two take the torque away themselves
+            self.true_words(on, said, cable=ends == "cable")
+            if middle and not stands and ends == "ctrl-c" and program not in ("leader_limp_check.py", "rg_h1_hold_home.py"):   # these two take the torque away themselves
                 self.assertEqual(bool(on), row.power, "it was in the middle")
-        if row.trial or middle and "set" in row.own:
+            if stands and not middle and program != "leader_limp_check.py":
+                self.assertTrue(on, "it still stood")
+            if stands and program in self.TOLD_FIRST:
+                self.assertRegex(said.split("<<CTRL-C")[0], self.TOLD_FIRST[program], "before his first word")
+        if row.trial or middle and "set" in row.own and not stands:
             self.assertEqual(trial.note(records)["trial"], "p16")
-            self.assertIn("The trial „p16“ is still open", screen)
+            self.assertRegex(screen, "The trial („p16“ )?is still open")
+
+    # An arm that stands already: what he reads of it before he starts a motion, or before his hands go to it.
+    TOLD_FIRST = {**dict.fromkeys(("shoulder_load.py", "b2_power.py", "rg_h1_hold_home.py", "pf1_pinch_force.py", "x9_cycle_time.py", "x4_jumps.py", "b5_stall_smoothness.py",
+                                   "b12_teleop_lag_v1.py", "x3_replay_parity.py"), "THE ARM IS UNDER POWER ALREADY"),
+                  **dict.fromkeys(("vr_checks.py", "pull_in_check.py"), "HAVE TORQUE: the arm holds")}
+    WARNS = "ENERGISED|HAVE TORQUE|MAY STILL BE|UNDER POWER when it last|No answer from servo|SWITCH OFF THE LEADER|the arm is under power:"
+    LIMP = r"limp lies limp|torque (is|was) off\b(?!\. Press)|nothing under power|arm is limp"
+
+    def true_words(self, on, said, cable=False):
+        """What stands on the screen at the end, against the servos: with torque on one of them he is warned, and nothing says „off"."""
+        if on:
+            self.assertRegex(said, self.WARNS)
+            self.assertNotRegex(said.split("<<")[0][-700:] if cable else said, self.LIMP)
+        elif not cable:
+            self.assertNotRegex(said, "ENERGISED|HAVE TORQUE|MAY STILL BE")
 
     def test_at_its_first_question(self):
-        self.assertGreater(self.every(middle=False), 28)
+        self.assertGreater(self.every([(program, k, False, "", "ctrl-c") for program, its in ROWS.items() for k, row in enumerate(its) if row.asks]), 28)
 
     def test_in_its_middle(self):
-        self.assertGreater(self.every(middle=True), 38)
+        self.assertGreater(self.every([(program, k, True, "", "ctrl-c") for program, its in ROWS.items() for k in range(len(its))]), 38)
+
+    def test_an_arm_that_stands_from_the_program_before(self):
+        """Every program that has the servos, or the board that has them: at its first question, or in its middle when it asks nothing."""
+        tries = []
+        for program, its in ROWS.items():
+            for k, row in enumerate(its):
+                if row.image != "none":
+                    tries += [(program, k, not row.asks, stands, "ctrl-c") for stands in (("driver",) if row.image in ("usb", "leader", "pair") else ("driver", "board"))]
+        self.assertGreater(self.every(tries), 45)
+
+    # One program for every way of talking to servos: today's driver, the bare bus, a loose servo, the leader, the board, the diag image, the arm link.
+    ENDS = ("shoulder_load.py", "rg_h1_hold_home.py", "vr_checks.py", "b9_register_dump.py", "b7_goal_write_autotorque.py", "leader_limp_check.py", "x9_cycle_time.py",
+            "hil_checklist.py", "b1_bus_timing.py", "s13c_echo_latency.py", "b12_teleop_lag_v1.py")
+
+    def test_the_other_ends(self):
+        tries = [(program, 0, False, stands, "closed") for program in self.ENDS if ROWS[program][0].asks for stands in ("", "driver")]
+        for program in self.ENDS:
+            tries += [(program, 0, True, "", "defect"), *([(program, 0, True, "", "cable")] if ROWS[program][0].image != "pair" else [])]
+        self.assertGreater(self.every(tries), 35)
 
 
 class InTheTorqueOn(native_bench_arms.ArmCase):
@@ -299,7 +382,7 @@ class InTheTorqueOn(native_bench_arms.ArmCase):
                     bus._ser.read = reads                                          # noqa: SLF001
                     return bus
                 table.servo_socket = socket
-                looks = [mock.patch.object(bench_arm.BenchArm, "torque_of_all", mock.Mock(side_effect=KeyboardInterrupt))] if again else []
+                looks = [mock.patch.object(bench_arm.BenchArm, "seen", mock.Mock(side_effect=KeyboardInterrupt))] if again else []
                 code, said = self.broken_off(table, ["shoulder_load.py"], *looks)
                 self.assertEqual(self.pressed, [[1] * 6])
                 self.assertEqual(code, 130)
@@ -362,11 +445,120 @@ class InTheTorqueOn(native_bench_arms.ArmCase):
         table.sw1(True)
         kind = bench_bus.bench_bus_type
         deaf = mock.patch.object(bench_bus, "bench_bus_type", lambda fb: type("Deaf", (kind(fb),), {"torque_off_one": lambda _bus, _sid: False}))
-        waits = mock.patch.object(time, "sleep", lambda _s: self.presses("it waits for what the goal does"))
+
+        def comes_on(_s):
+            table.loose.reg[40] = 1
+            self.presses("the goal has switched it on")
+        waits = mock.patch.object(time, "sleep", comes_on)
         code, said = self.broken_off(table, ["b7_goal_write_autotorque.py"], deaf, waits, serial="loose-STS3215")
         self.assertEqual((code, len(self.pressed)), (130, 1))
-        self.assertIn("MAY STILL BE ON", said)
+        self.assertIn("SERVO(S) 1 STILL HAVE TORQUE", said)
+        self.assertNotIn("forearm", said.split("Ctrl+C: the servo")[1], "a loose servo has none")
         self.assertNotIn(bench_bus.NOTHING, said)
+
+
+class TheTorqueOffThatGetsLost(native_bench_arms.ArmCase):
+    """„Type limp" is answered, and the packet that takes the torque away is garbled on its way. Today's driver sends one to all six, and nobody answers it."""
+
+    TODAYS = {"shoulder_load.py": [], "pull_in_check.py": [], "b2_power.py": ["--profile", "blocked", "--joint", "2"], "rg_h1_hold_home.py": ["--part", "both", "--hold-s", "5"],
+              "pf1_pinch_force.py": ["--point", "claw"]}
+
+    def setUp(self):
+        self.records_dir = self.tmp()
+        seed(self, self.records_dir, third=True)
+
+    def ends(self, table, argv):
+        """(exit code, how many servos have torque, what he read)."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            try:
+                code = table.start([*argv, "--bench", "--port", "COM5", *RIG, "--records-dir", self.records_dir])
+            except SystemExit as stop:
+                table.said.append(str(stop))
+                code = 1
+        return code, sum(table.bus.torque(sid) for sid in range(1, 7)), "".join(table.said) + err.getvalue()
+
+    def judge(self, name, times, lost, code, on, said):
+        self.assertGreaterEqual(lost, min(times, 2), f"{name}: the packets were garbled")
+        if times == 1:
+            self.assertEqual((code, on), (0, 0), said[-600:])
+            self.assertNotRegex(said, "FAILED: the arm|STILL ENERGISED")
+        else:
+            self.assertEqual(on, 6)
+            self.assertNotEqual(code, 0, f"{name} ends well beside an arm that stands")
+            self.assertRegex(said, "TORQUE-OFF FAILED|STILL ENERGISED")
+
+    def test_todays_driver(self):
+        for name, own in self.TODAYS.items():
+            for times in (1, 10 ** 6):
+                with self.subTest(program=name, garbled=times):
+                    table, lost, may_go = Table(self), [0], [False]
+                    table.at = sitting.USB
+                    table.sw1(True)
+                    servos = table.servo_socket
+                    table.answers["Type limp"] = table.answers["Type fall"] = lambda _t, _p, may_go=may_go: may_go.__setitem__(0, True)
+
+                    def socket(*args, servos=servos, lost=lost, may_go=may_go, times=times, **kw):
+                        bus = servos(*args, **kw)
+                        write = bus._ser.write                                     # noqa: SLF001
+
+                        def writes(data):
+                            data = bytes(data)
+                            if may_go[0] and lost[0] < times and data[2:3] == b"\xfe" and data[4:6] == b"\x83\x28":    # a SYNC_WRITE to register 40
+                                lost[0] += 1
+                                data = data[:-1] + bytes([data[-1] ^ 4])
+                            return write(data)
+                        bus._ser.write = writes                                    # noqa: SLF001
+                        return bus
+                    table.servo_socket = socket
+                    ended = self.ends(table, [name, *own])
+                    self.judge(name, times, lost[0], *ended)
+
+    def test_the_board(self):
+        send = hat_link.HatLink.send
+        for times in (1, 10 ** 6):
+            with self.subTest(lost=times):
+                table, lost = Table(self), [0]
+                table.at = sitting.ESP32
+                table.flash("bench-254")
+
+                def sends(link, name, fields=None, lost=lost, times=times):
+                    if name == "TORQUE_OFF" and lost[0] < times:
+                        lost[0] += 1
+                        return link.clock()
+                    return send(link, name, fields)
+                with mock.patch.object(hat_link.HatLink, "send", sends):
+                    ended = self.ends(table, ["x9_cycle_time.py", "--cases", "path"])
+                self.judge("x9", times, lost[0], *ended)
+
+    def test_the_arm_link(self):
+        for times in (1, 10 ** 6):
+            with self.subTest(refused=times):
+                sim, said, lost = SimPair(resting), [], [0]
+                self.addCleanup(sim.rig.close)
+
+                def wait(seconds, until=None, sim=sim):
+                    end = sim.now() + seconds
+                    while sim.now() < end and not (until is not None and until()):
+                        sim.rig.run_for(sim.rig.quantum_s)
+                    return until is not None and until()
+
+                @bench_bus.says_why
+                def main(sim=sim, said=said, lost=lost, times=times, wait=wait):
+                    with pair.Pair(sim.make, wait=wait, clock=sim, say=said.append) as link:
+                        link.connect()
+                        link.energise()
+                        off = link.client.torque_off
+
+                        def refuses(*args):
+                            if lost[0] < times:
+                                lost[0] += 1
+                                return types.SimpleNamespace(ok=False)
+                            return off(*args)
+                        link.client.torque_off = refuses
+                        link.end(lambda _q: "limp")
+                code = main()
+                self.judge("the arm link", times, lost[0], code, sum(s.reg[40] for s in sim.rig.sb.bus.servos), "".join(said))
 
 
 if __name__ == "__main__":

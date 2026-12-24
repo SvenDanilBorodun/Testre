@@ -167,8 +167,8 @@ def stress(arm, args, ask, say):
                            "reason": "health read failed" if not stop.row[2] else "torque_enable 0",
                            "leg": len(legs) + 1, "to": list(pose),
                            "positions_rad": None if at is None else [round(q, 4) for q in at]}
-                say(f"Servo {stopped['sid']}: {stopped['reason']} at {stopped['t_s']} s — the stress stopped; the "
-                    "arm holds where it is.")
+                say(f"Servo {stopped['sid']}: {stopped['reason']} at {stopped['t_s']} s — the stress stopped, "
+                    "and nothing more is written to the arm.")
                 break
             legs.append({"t_s": round(t_now(), 3), "to": list(pose), "ok": glide.ok})
             if not glide.ok:

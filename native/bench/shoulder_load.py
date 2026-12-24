@@ -241,7 +241,8 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     if ended is not None:
         raise ended
     keyboard.go(ask, bench_arm.LIMP_AT_END)
-    arm.torque_off()
+    if not arm.torque_off():
+        raise SystemExit(bench_arm.TORQUE_OFF_FAILED)
     return summary
 
 

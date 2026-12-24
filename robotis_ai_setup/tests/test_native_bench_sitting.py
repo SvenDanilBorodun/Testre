@@ -563,7 +563,7 @@ class Runner(SittingCase):
         """Whether the arm may still stand, and what the servos carry; the note of an open trial stays."""
         self.play(1), self.play(2)
         for code, words, open_after in ((0, [], False), (130, ["it falls now: first a hand under its forearm"], False),
-                                        (130, ["within 5 minutes it falls limp", "carry the trial value „p16“"], True)):
+                                        (130, ["within 5 minutes it falls limp", "may still carry the trial value „p16“"], True)):
             with self.subTest(code=code, trial=open_after):
                 runner = sitting.Runner(3, self.rig, ask=patient(), say=self.said.append)
                 runner.have = dict(sitting.FREE_USB)

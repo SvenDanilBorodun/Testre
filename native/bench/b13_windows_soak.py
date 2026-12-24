@@ -105,11 +105,10 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
                     break
             parts.append({"part": name, "ended": link.still_on() if teleop else None})
             if teleop:
-                link.client.teleop_off()
-                link.wait(0.5)
+                link.teleop_off()
                 latches = hat_arm.latches(link.followers[-1].latch_mask)
                 if latches:
-                    link.client.clear_latch(latches)
+                    link.client.clear_latch(latches)          # one that stays is what the next ``teleop`` ends on
             teleop = not teleop
     except (KeyboardInterrupt, EOFError, pair.BenchStop) as exc:
         ended = exc

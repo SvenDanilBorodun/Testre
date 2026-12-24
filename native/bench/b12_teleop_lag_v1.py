@@ -88,8 +88,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
                 why.append(f"run {k + 1}: {link.still_on()}")
                 break
             runs.append((list(link.leaders), list(link.followers)))
-            link.client.teleop_off()
-            link.wait(0.3)
+            link.teleop_off()
             link.say(f"  run {k + 1}: {len(link.leaders)} readings of the leader, {len(link.followers)} of the follower")
     except (KeyboardInterrupt, EOFError) as exc:
         ended = exc

@@ -72,7 +72,9 @@ def asked(opener, within_s=ANSWERS_WITHIN_S):
     from lib import hat_arm  # noqa: PLC0415
     arm = hat_arm.HatArm(opener, say=lambda _text: None)
     try:
-        return arm.connect(within_s=within_s, beating=False)
+        ack = arm.connect(within_s=within_s, beating=False)
+        seen = arm.seen()
+        return dict(ack, on=() if seen is None else seen.on)
     except (hat_arm.BenchStop, RuntimeError, OSError):
         return None
     finally:
@@ -87,7 +89,7 @@ def flash(name, port, *, erase=False, images=IMAGES, opener=None, runner=subproc
     opener = opener or (lambda: hat_link.open_port(port, timeout=0.05))
     before = asked(opener, 2.0)
     if before is not None:
-        if before["torque_mask"]:
+        if before["torque_mask"] or before.get("on"):
             raise Stop("the arm is under power: let it go limp and lay it down before the board is flashed")
     esptool = [sys.executable, "-m", "esptool", "--chip", "esp32", "--port", port]
     if before is not None and not erase and not other_build(before, about):

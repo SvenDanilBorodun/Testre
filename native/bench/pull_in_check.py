@@ -123,7 +123,8 @@ def one_case(arm, name, prompt, ask, rows, args):
     out.update(verdict=verdict_of(arm, glide), glide_ok=glide.ok, message=glide.message)
     print(f"{name}: {out['verdict']}" + (f" — {glide.message}" if glide.message else ""), flush=True)
     keyboard.go(ask, bench_arm.LIMP_AT_END)
-    arm.torque_off()
+    if not arm.torque_off():
+        raise SystemExit(bench_arm.TORQUE_OFF_FAILED)        # his hands would lay it next
     return out
 
 
@@ -174,7 +175,7 @@ def main(argv=None):
     args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = record.utc_now()
-    arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_servos(args.port, bench_bus.ARM_IDS), tower_kit=True))
+    arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_servos(args.port, bench_bus.ARM_IDS, hands=True), tower_kit=True))
     with arm:
         run(arm, args, started_at)
     return 0

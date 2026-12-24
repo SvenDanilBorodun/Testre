@@ -63,7 +63,11 @@ LATCH = {k[len("LATCH_BIT_"):].lower(): 1 << getattr(G, k) for k in dir(G) if k.
 HOME = tuple(spec.HOME_JOINTS_RAD) + (spec.GRIPPER_OPEN_RAD,)
 HOLD_S = spec.T_IDLE_TORQUE_OFF_US / 1e6
 UNDER_POWER = f"(The arm is under power. Without an answer it falls limp by itself in {HOLD_S / 60:.0f} minutes.)\n"
+UNDER_POWER_UNHEARD = f"(The board does not answer. The arm was under power when it last did, and falls limp by itself within {HOLD_S / 60:.0f} minutes.)\n"
+TORQUE_OFF_ATTEMPTS = 2
 ENERGISED_WITHIN_S = 0.5            # the board says that the six servos are on, or has refused, long before that (13 ms on the simulated bus)
+UNHEARD = ("THE BOARD DOES NOT ANSWER ANY MORE, and the arm was UNDER POWER when it last did. Without a word from this computer it holds for 300 s and then "
+           "falls limp. Put a hand under the forearm and switch the arm's 12 V supply off.")
 HOLDS_ALONE = ("THE ARM IS STILL ENERGISED: it holds where it stands and falls limp 300 s after this program's last "
                "word. Put a hand under the forearm and switch the arm's 12 V supply off.")
 
@@ -223,15 +227,21 @@ class HatArm:
         def asked(question):
             if not self.torque_mask:
                 return ask(question)
-            if self.beating:
-                try:
-                    self._beat()          # the last question may have taken most of the minutes
-                except OSError:           # the cable is out: they count from the last word that went through
-                    pass
-            answer = ask(UNDER_POWER + question)
+            words = UNDER_POWER_UNHEARD
+            try:                          # when the cable is out they count from the last word that went through
+                if self.link is not None:
+                    if self.beating:
+                        self._beat()      # the last question may have taken most of the minutes
+                    if self.catch_up():
+                        if not self.state()["torque_mask"]:
+                            return ask(question)
+                        words = UNDER_POWER
+            except (OSError, BenchStop):
+                pass
+            answer = ask(words + question)
             if self.clock.now() - self.last_heartbeat >= HOLD_S:
                 raise NotDone(f"the answer took longer than the {HOLD_S / 60:.0f} minutes the board holds the arm without a "
-                              "word: it is limp")
+                              "word")
             return answer
         return asked
 
@@ -267,6 +277,24 @@ class HatArm:
         if not self.run(seconds, until=lambda: any(n == "STATE" for _a, n, _f in self.heard[mark:])):
             raise BenchStop("the board sends no STATE")
         return self.named("STATE", mark)[-1]
+
+    def catch_up(self):
+        """While a question waited nobody read the port: what lies there is as old as the question. False when the board does not answer."""
+        mark = self.mark()
+        self.link.send("PROBE")
+        return self.run(hat_link.LOOK_S, until=lambda: any(name == "PROBE_ACK" for _at, name, _fields in self.heard[mark:]))
+
+    def seen(self):
+        """``bench_bus.Seen``: what the servos say of their torque now, through the board (``hat_link.torque_said``); None when it does not tell."""
+        if not self.catch_up():
+            return None
+        since_us, mark, found = self.state()["board_us"], self.mark(), []
+
+        def told():
+            found[:] = [hat_link.torque_said(f["board_us"], f["servos"], since_us) for f in self.named("HEALTH", mark)]
+            return found and not found[-1].silent
+        self.run(hat_link.LOOK_S, until=told)
+        return found[-1] if found else None
 
     def do(self, name, *, within_s=1.0, **fields):
         """One command and its answer: the result's name ("ok", "latched", …); None when no ACK came."""
@@ -336,6 +364,10 @@ class HatArm:
         """The operator is told what will move (``announce.Announcement``) and types its word; then the arm stands at HOME."""
         self.powered(ask)
         self.need_probe_ok()
+        found = self.seen()
+        if found is not None and found.on:
+            bench_bus.POWER.stands()
+            self.say(bench_bus.ALREADY.format(bench_bus.named(found.on)))
         keyboard.go(ask, said.question())
         self.ready()
 
@@ -451,19 +483,34 @@ class HatArm:
     # ── the end ────────────────────────────────────────────────────────────
     def release(self, ask):
         """The operator is asked for the word, then the torque goes off and is read back."""
-        if self.state()["torque_mask"]:
-            try:
-                keyboard.go(ask, LIMP_AT_END)
-            except NotDone:               # the board let go before he answered
-                pass
+        if not self.state()["torque_mask"]:
+            return True                   # nothing that the board switched on
+        try:
+            keyboard.go(ask, LIMP_AT_END)
+        except NotDone:                   # the board let go before he answered
+            pass
+        return self.torque_off()
+
+    def torque_off(self):
+        """TORQUE_OFF, until the board and every servo that answers say so; said when one does not. One that says nothing is no servo that is
+        off: the last look warns of it (``close``)."""
+        for _attempt in range(TORQUE_OFF_ATTEMPTS):
             self.do("TORQUE_OFF", mask=ALL_SERVOS, reserved=0)
-        off = self.run(1.0, until=lambda: self.torque_mask == 0)
-        if off:
-            self.asked = False
-            bench_bus.POWER.off()
-        else:
-            bench_bus.POWER.holds(bench_arm.TORQUE_OFF_FAILED, self.say)
-        return off
+            seen = self.seen() if self.run(1.0, until=lambda: self.torque_mask == 0) else None
+            if seen is not None and not seen.on:
+                self.asked = False
+                if seen.limp:
+                    bench_bus.POWER.off()
+                return True
+        bench_bus.POWER.holds(bench_arm.TORQUE_OFF_FAILED, self.say)
+        return False
+
+    def limp(self, ask):
+        """No servo with torque, as they say now, before his hands go to the arm: one that holds is let go by its word, and one that the board
+        did not switch on (today's driver left it, and SW1 came back) is asked about."""
+        if self.state()["torque_mask"]:
+            self.release(ask)
+        hat_link.limp_first(self.seen, ask)
 
     def finish_session(self, ask):
         """Back to HOME and limp, when the arm still can; otherwise ``close`` leaves it holding."""
@@ -476,19 +523,21 @@ class HatArm:
 
     def close(self):
         """The way out of every program, also a failed one: the arm is told to hold, never to fall. An ENERGISE that was on its way when the program
-        was stopped is waited for: the board carries it out all the same."""
-        mark = len(self.heard)
+        was stopped is waited for: the board carries it out all the same. Then the servos are looked at (``bench_bus.Power.look``)."""
+        seen = None
         try:
-            if self.link is not None and self.asked and not self.torque_mask:
-                self.run(ENERGISED_WITHIN_S, until=lambda: self.torque_mask)
-            if self.link is not None and self.torque_mask:
-                self.do("STOP", kind=G.STOP_KIND_HOLD_COMMANDED, reserved=0)
+            if self.link is not None:
+                if self.asked and not self.torque_mask:
+                    self.run(ENERGISED_WITHIN_S, until=lambda: self.torque_mask)
+                if self.torque_mask:
+                    self.do("STOP", kind=G.STOP_KIND_HOLD_COMMANDED, reserved=0) or self.do("STOP", kind=G.STOP_KIND_HOLD_COMMANDED, reserved=0)
+                seen = self.seen()
         except (OSError, BenchStop):
             pass
-        if self.torque_mask:
-            bench_bus.POWER.holds(HOLDS_ALONE, self.say)
-        elif any(name == "STATE" for _at, name, _fields in self.heard[mark:]):
-            bench_bus.POWER.off()
+        if seen is None and self.torque_mask:
+            bench_bus.POWER.holds(UNHEARD, self.say)
+        else:
+            bench_bus.POWER.look(seen, HOLDS_ALONE, self.say)
         self.disconnect()
 
     def __enter__(self):
@@ -516,6 +565,7 @@ SAID_NOTES = 6
 def stand_again(arm, ask):
     """An answer that took too long: the arm let itself go meanwhile, and the next case needs it at HOME."""
     if not arm.state()["torque_mask"]:
+        arm.limp(ask)
         keyboard.go(ask, LIMP_MEANWHILE)
         arm.ready()
 

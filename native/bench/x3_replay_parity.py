@@ -219,8 +219,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
             if link.still_on() is not None:
                 raise pair.BenchStop(link.still_on())
             taught.append((rows_of(link.leaders, begin, args.episode_s), way_of(link.followers, begin, args.episode_s), leader_way(link.leaders)))
-            link.client.teleop_off()
-            link.wait(0.3)
+            link.teleop_off()
         keyboard.go(ask, pair.UNDER_POWER + "Let go of the leader. " + announce.again(
             f"It repeats the {len(taught)} episodes by itself, as fast as you moved, for {len(taught) * args.episode_s / 60:.0f} minutes.", "repeat"))
         for k, (rows, way, _leader) in enumerate(taught):

@@ -124,7 +124,7 @@ def check(wanted=None, records_dir=None):
     if "restore_began_at" in found:
         raise TrialOpen(f"The old values are being put back ({name}, since {found['restore_began_at']}), and that did not come to its end. Finish it "
                         f"first (SW1 in the set-up position, the arm limp and lying):\n  {RESTORE}")
-    raise TrialOpen(f"The servos still carry a trial value: register {register} = {value} ({name}, since {found['opened_at']}). "
+    raise TrialOpen(f"The servos may still carry a trial value: register {register} = {value} ({name}, since {found['opened_at']}). "
                     f"Put them back first (SW1 in the set-up position, the arm limp and lying):\n  {RESTORE}")
 
 

@@ -130,6 +130,7 @@ def run(opener, args, started_at, script=__file__):
         link = hat_link.HatLink(ser)
         if link.probe(attempts=3, spread=PROBE_WINDOW_S) is not None:
             ack = link.hello()
+            hat_link.look_at_the_end(link)
     finally:
         ser.close()
     folder = hat_link.write_record(

@@ -576,7 +576,7 @@ def ways_out(number):
     decides who holds the arm."""
     said = [(s, of_the_page(s.name)) for s in SITTINGS[number].steps]
     moving = {a.by for _s, a in said if a.claw is not None}
-    out = [PULL] if moving else ["The arm's servos have 12 V but no torque: they stay limp. One that goes stiff, "
+    out = [PULL] if moving else ["Today no program switches a servo on, but they have 12 V. One that goes stiff, "
                                "or something that smells, smokes or gets warm: pull the 12 V plug."]
     for by, where in ((announce.SERVOS, "SW1 in the set-up position, today's driver"), (announce.ASKS, "SW1 in the set-up position, today's driver"),
                       (announce.BOARD, "SW1 in the ESP32 position, the board")):
@@ -752,7 +752,7 @@ class Runner:
         name, words = open_trial(self.rig), "The sitting stops here. What is recorded is not asked again."
         if self.have and self.have.get("power") is None:
             words += f"\n{before.POWER['off'].does}." if name is None else f"\n{before.STANDS}"
-        return words + (f"\nThe servos carry the trial value „{name}“ as long as the 12 V is on. The next sitting puts the old one back first." if name else "")
+        return words + (f"\nThe servos may still carry the trial value „{name}“, as long as the 12 V is on. The next sitting puts the old one back first." if name else "")
 
     def leave_out(self, step):
         """For this sitting. A trial's run that is left out takes its „set" with it, or that one would come again and again."""

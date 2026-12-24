@@ -1094,11 +1094,11 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
             elif stopped and state.where != "limp":
                 left = "a stop rule crossed: the arm is left to the 12 V switch"
                 live.put(later(lambda: rg.left_line(arm, STOPPED_LEFT.format(support=support)),
-                               STOPPED_LEFT.format(support=support)))
+                               rg.UNREAD_AT_ALL))
             elif state.where == "unread":
                 left = "no reading of the arm at the end"
                 live.put(later(lambda: rg.left_line(arm, LEFT_UNREAD.format(support=support)),
-                               LEFT_UNREAD.format(support=support)))
+                               rg.UNREAD_AT_ALL))
             elif state.where == "away":
                 left = ("Ctrl+C away from HOME" if interrupted
                         else f"error away from HOME: {type(error).__name__}: {error}" if error is not None
@@ -1106,7 +1106,7 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
                         else f"refused away from HOME: {refused}" if refused is not None
                         else "energised away from HOME at the end")
                 live.put(later(lambda: rg.left_line(arm, LEFT_AWAY.format(support=support)),
-                               LEFT_AWAY.format(support=support)))
+                               rg.UNREAD_AT_ALL))
             take_late()
             summary.update(interrupted=interrupted, left_energised=left, reset=state.reset, refused=refused,
                            error=None if error is None else f"{type(error).__name__}: {error}")
@@ -1131,7 +1131,7 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
             late.append(exc)
             if left == "the end did not finish":
                 live.put(later(lambda: rg.left_line(arm, LEFT_UNREAD.format(support=support)),
-                               LEFT_UNREAD.format(support=support)))
+                               rg.UNREAD_AT_ALL))
         finally:
             folder = later(write)
 

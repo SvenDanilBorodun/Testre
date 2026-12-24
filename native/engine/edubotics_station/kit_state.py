@@ -139,7 +139,6 @@ class KitState:
             time.sleep(POLL_S)
         self.refused = ""
         self.untrusted_folders = len(kit_calib.untrusted_folders(self.root))
-        self._untold = False
         self._write_into_the_lock(ARM_AT, _arm_line("had_since", time.monotonic()))
         self._name_the_holder(_holder_line(line_of(self.account.name, NAME_MAX), self.account.sid))
         return None

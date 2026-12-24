@@ -16,6 +16,7 @@ from pathlib import Path
 import sys
 import threading
 import time
+import types
 
 import pytest
 
@@ -775,6 +776,33 @@ def test_a_tier_that_falls_silent_is_told_while_its_process_lives(tmp_path, monk
         rig.up()
         until(rig, arm_watch.SILENT)
         assert rig.supervisor.phase == supervisor.UP
+
+
+def test_nobody_but_the_tier_speaks_for_the_arm():
+    station = supervisor.Supervisor(None, None, None)
+    station.arm.was_left(100.0)
+    station.arm.tier_starts(1)
+    child, word = types.SimpleNamespace(number=1), {"event": "arm_state", "held": True, "torqued": True}
+    for name in (supervisor.CAPTURE, supervisor.SANDBOX):
+        station._heard(name, child, "arm_state", word)
+        assert station.arm_is_alone
+    station._heard(supervisor.ROBOT_TIER, child, "arm_state", word)
+    assert not station.arm_is_alone
+
+
+def test_a_tier_that_windows_did_not_start_let_go_of_nothing(tmp_path, monkeypatch):
+    """Its look could not say how the arm is; a program that never ran is no reason to warn of it."""
+    monkeypatch.setattr(supervisor, "RESPAWN_S", 0.05)
+    spawn = supervisor.spawn.spawn_child
+
+    def blocked(argv, **how):
+        if "robot" in argv:
+            raise OSError("a scanner")
+        return spawn(argv, **how)
+    monkeypatch.setattr(supervisor.spawn, "spawn_child", blocked)
+    with Rig(tmp_path, arm_link={"verdict": {**station_children.FOUND, "torqued": None}}) as rig:
+        assert rig.ask("start").outcome == supervisor.CRASHED
+        assert not rig.supervisor.arm_is_alone and not rig.stage.journal("robot")
 
 
 def test_a_station_that_is_busy_does_not_take_its_tier_for_silent(tmp_path, monkeypatch):

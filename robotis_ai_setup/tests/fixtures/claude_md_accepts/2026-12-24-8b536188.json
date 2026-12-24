@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-24",
+ "reason": "no tracked file names a home folder",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: paths added ['robotis_ai_setup/tests/test_no_home_folder.py']",
+  ".claude/rules/ci-guardrails.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

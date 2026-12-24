@@ -518,7 +518,8 @@ class Communicator:
             buf = np.frombuffer(msg.data, dtype=np.uint8)
             if buf.size == 0:
                 return None
-            frame = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+            # An EXIF orientation tag is ignored, as by the recorder's cv_bridge and the cloud decode.
+            frame = cv2.imdecode(buf, cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
             return frame
         except Exception as e:
             self.node.get_logger().warning(

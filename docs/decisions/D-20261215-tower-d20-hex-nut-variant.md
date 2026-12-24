@@ -5,7 +5,7 @@ status: accepted
 decided-by: owner
 title: Tower D20: an embedded hex-nut variant beside the square nut
 amends: D-20261215-tower-d19-embedded-square-nuts
-amended-by: D-20261216-tower-d21-3-mm-hex-nuts
+amended-by: D-20261216-tower-d21-3-mm-hex-nuts, D-20261221-tower-2-41-14-screws-hand-tight
 ---
 
 # Tower D20: an embedded hex-nut variant beside the square nut

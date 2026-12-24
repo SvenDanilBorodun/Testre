@@ -29,8 +29,8 @@ class TestToWslPath(unittest.TestCase):
 
     def test_already_forward_slashes(self):
         self.assertEqual(
-            _to_wsl_path("C:/Users/sven/.env"),
-            "/mnt/c/Users/sven/.env",
+            _to_wsl_path("C:/Users/max/.env"),
+            "/mnt/c/Users/max/.env",
         )
 
     def test_trailing_backslash(self):

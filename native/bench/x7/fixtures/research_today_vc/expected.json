@@ -20,10 +20,10 @@
    ],
    "claw": 0.9,
    "duration_s": 2.5,
-   "d_min_mm": 0.3536956165089908,
+   "d_min_mm": 0.3271137555847098,
    "sweep_mm": 2.432359837332558,
-   "cmd_margin_mm": 0.14471438260699188,
-   "cal_cmd_margin_mm": 11.202520348045136
+   "cmd_margin_mm": 0.07216839319303114,
+   "cal_cmd_margin_mm": 9.65543514625141
   },
   {
    "name": "OBS->HOME claw open",
@@ -45,10 +45,10 @@
    ],
    "claw": 0.9,
    "duration_s": 3.0,
-   "d_min_mm": 0.3779447248771495,
+   "d_min_mm": 0.055758030825754645,
    "sweep_mm": 1.8048162863670763,
-   "cmd_margin_mm": 0.1447143826070682,
-   "cal_cmd_margin_mm": 11.202520348045136
+   "cmd_margin_mm": 0.07216839319303114,
+   "cal_cmd_margin_mm": 9.65543514625141
   },
   {
    "name": "HOME->OBS claw holding",
@@ -72,8 +72,8 @@
    "duration_s": 2.5,
    "d_min_mm": 0.19943173070311598,
    "sweep_mm": 2.432359837332558,
-   "cmd_margin_mm": 11.88791948008322,
-   "cal_cmd_margin_mm": 25.295991228962144
+   "cmd_margin_mm": 8.793749076495779,
+   "cal_cmd_margin_mm": 23.74890602716842
   },
   {
    "name": "OBS->HOME claw holding",
@@ -97,8 +97,8 @@
    "duration_s": 3.0,
    "d_min_mm": -0.05414311522001364,
    "sweep_mm": 1.8048162863670763,
-   "cmd_margin_mm": 11.88791948008322,
-   "cal_cmd_margin_mm": 25.295991228962144
+   "cmd_margin_mm": 8.793749076495779,
+   "cal_cmd_margin_mm": 23.74890602716842
   },
   {
    "name": "HOME->OBS claw closed",
@@ -122,8 +122,8 @@
    "duration_s": 2.5,
    "d_min_mm": 0.19943173070311598,
    "sweep_mm": 2.432359837332558,
-   "cmd_margin_mm": 11.88791948008322,
-   "cal_cmd_margin_mm": 25.295991228962144
+   "cmd_margin_mm": 8.793749076495779,
+   "cal_cmd_margin_mm": 23.74890602716842
   },
   {
    "name": "OBS->HOME claw closed",
@@ -147,8 +147,8 @@
    "duration_s": 3.0,
    "d_min_mm": -0.05414311522001364,
    "sweep_mm": 1.8048162863670763,
-   "cmd_margin_mm": 11.88791948008322,
-   "cal_cmd_margin_mm": 25.295991228962144
+   "cmd_margin_mm": 8.793749076495779,
+   "cal_cmd_margin_mm": 23.74890602716842
   },
   {
    "name": "HOME->OBS",
@@ -170,10 +170,10 @@
    ],
    "claw": 0.9,
    "duration_s": 2.5,
-   "d_min_mm": 0.3536956165089908,
+   "d_min_mm": 0.3271137555847098,
    "sweep_mm": 2.432359837332558,
-   "cmd_margin_mm": 0.14471438260699188,
-   "cal_cmd_margin_mm": 11.202520348045136
+   "cmd_margin_mm": 0.07216839319303114,
+   "cal_cmd_margin_mm": 9.65543514625141
   },
   {
    "name": "OBS->hover r0.156 az+75",
@@ -195,10 +195,10 @@
    ],
    "claw": 0.9,
    "duration_s": 2.5,
-   "d_min_mm": 0.049560415308978756,
+   "d_min_mm": 0.03749205311634474,
    "sweep_mm": 2.468745111564019,
-   "cmd_margin_mm": 0.0016726058551796985,
-   "cal_cmd_margin_mm": 11.658347270704459
+   "cmd_margin_mm": 0.04746277276237304,
+   "cal_cmd_margin_mm": 10.11126206891074
   },
   {
    "name": "hover->OBS",
@@ -220,10 +220,10 @@
    ],
    "claw": 0.9,
    "duration_s": 2.5,
-   "d_min_mm": 0.1501813786301473,
+   "d_min_mm": -0.01546430990714831,
    "sweep_mm": 2.2313218226609717,
-   "cmd_margin_mm": 0.001672605855214393,
-   "cal_cmd_margin_mm": 11.658347270704459
+   "cmd_margin_mm": 0.04746277343128935,
+   "cal_cmd_margin_mm": 10.11126206891074
   },
   {
    "name": "OBS->hover r0.34 az-30",
@@ -245,10 +245,10 @@
    ],
    "claw": 0.9,
    "duration_s": 2.5,
-   "d_min_mm": -0.5850749331473768,
+   "d_min_mm": -0.6344569569174535,
    "sweep_mm": 9.396070529633556,
-   "cmd_margin_mm": 0.0035029917076143113,
-   "cal_cmd_margin_mm": 5.3169100746343
+   "cmd_margin_mm": -3.0412853881097504,
+   "cal_cmd_margin_mm": 3.7698248728405757
   },
   {
    "name": "hover->OBS",
@@ -270,10 +270,10 @@
    ],
    "claw": 0.9,
    "duration_s": 2.5,
-   "d_min_mm": 0.05599615427835658,
+   "d_min_mm": 1.3126801769173524,
    "sweep_mm": 7.696722541135768,
-   "cmd_margin_mm": 0.0035029917076143113,
-   "cal_cmd_margin_mm": 5.3169100746344595
+   "cmd_margin_mm": -3.0412853881097504,
+   "cal_cmd_margin_mm": 3.769824872840735
   },
   {
    "name": "OBS->hover r0.156 az+30",
@@ -295,10 +295,10 @@
    ],
    "claw": 0.9,
    "duration_s": 2.5,
-   "d_min_mm": 0.09407114851407022,
+   "d_min_mm": -0.013562502450215064,
    "sweep_mm": 2.380659627679642,
-   "cmd_margin_mm": 0.0043198754794485095,
-   "cal_cmd_margin_mm": 11.658347270704459
+   "cmd_margin_mm": 0.04046577443753141,
+   "cal_cmd_margin_mm": 10.11126206891074
   },
   {
    "name": "hover->OBS",
@@ -320,10 +320,10 @@
    ],
    "claw": 0.9,
    "duration_s": 2.5,
-   "d_min_mm": 0.06751197109003404,
+   "d_min_mm": 0.04214759544567126,
    "sweep_mm": 2.034991163437344,
-   "cmd_margin_mm": 0.004319875479434632,
-   "cal_cmd_margin_mm": 11.658347270704459
+   "cmd_margin_mm": 0.04046577443753141,
+   "cal_cmd_margin_mm": 10.11126206891074
   },
   {
    "name": "OBS->hover r0.11 az+15",
@@ -345,10 +345,10 @@
    ],
    "claw": 0.9,
    "duration_s": 2.5,
-   "d_min_mm": 0.0053552307668000565,
+   "d_min_mm": -0.031115933902141346,
    "sweep_mm": 2.148687655589987,
-   "cmd_margin_mm": 0.006521928851185854,
-   "cal_cmd_margin_mm": 11.658347270704459
+   "cmd_margin_mm": 0.09297031665578964,
+   "cal_cmd_margin_mm": 10.11126206891074
   },
   {
    "name": "hover->HOME",
@@ -372,8 +372,8 @@
    "duration_s": 3.0,
    "d_min_mm": 0.04112907219186446,
    "sweep_mm": 2.7894836379439476,
-   "cmd_margin_mm": 29.480813365314237,
-   "cal_cmd_margin_mm": 42.48081336531424
+   "cmd_margin_mm": 26.480813365314237,
+   "cal_cmd_margin_mm": 40.98081336531424
   },
   {
    "name": "HOME->hover r0.156 az-75",
@@ -397,8 +397,8 @@
    "duration_s": 2.5,
    "d_min_mm": 0.7991476804417447,
    "sweep_mm": 4.297525584816236,
-   "cmd_margin_mm": 0.8227637149132925,
-   "cal_cmd_margin_mm": 14.230835463792218
+   "cmd_margin_mm": -2.271406688674156,
+   "cal_cmd_margin_mm": 12.683750261998492
   },
   {
    "name": "hover->HOME",
@@ -422,8 +422,8 @@
    "duration_s": 3.0,
    "d_min_mm": -0.3440148181670655,
    "sweep_mm": 3.1020601250350803,
-   "cmd_margin_mm": 0.8227637149132925,
-   "cal_cmd_margin_mm": 14.230835463792218
+   "cmd_margin_mm": -2.271406688674156,
+   "cal_cmd_margin_mm": 12.683750261998492
   },
   {
    "name": "HOME->hover r0.11 az+90",
@@ -445,10 +445,10 @@
    ],
    "claw": 0.9,
    "duration_s": 2.5,
-   "d_min_mm": -0.24915702420905822,
+   "d_min_mm": -0.4637503399341769,
    "sweep_mm": 3.505719343109248,
-   "cmd_margin_mm": 2.496274087955247,
-   "cal_cmd_margin_mm": 15.496274087955248
+   "cmd_margin_mm": -0.289132596319637,
+   "cal_cmd_margin_mm": 13.996274087955246
   },
   {
    "name": "hover->HOME",
@@ -470,10 +470,10 @@
    ],
    "claw": 0.9,
    "duration_s": 3.0,
-   "d_min_mm": -0.012493613188037378,
+   "d_min_mm": -0.0025355028806794966,
    "sweep_mm": 2.459570610515848,
-   "cmd_margin_mm": 2.496274087955247,
-   "cal_cmd_margin_mm": 15.496274087955248
+   "cmd_margin_mm": -0.289132596319637,
+   "cal_cmd_margin_mm": 13.996274087955246
   },
   {
    "name": "HOME->hover r0.156 az-60",
@@ -497,8 +497,8 @@
    "duration_s": 2.5,
    "d_min_mm": 0.6649644420776633,
    "sweep_mm": 5.5479717821774015,
-   "cmd_margin_mm": 3.3519919108806335,
-   "cal_cmd_margin_mm": 16.76006365975956
+   "cmd_margin_mm": 0.2578215072931919,
+   "cal_cmd_margin_mm": 15.212978457965834
   },
   {
    "name": "hover->HOME",
@@ -522,8 +522,8 @@
    "duration_s": 3.0,
    "d_min_mm": -0.22976630734874992,
    "sweep_mm": 4.008019834688725,
-   "cmd_margin_mm": 3.3519919108806335,
-   "cal_cmd_margin_mm": 16.76006365975956
+   "cmd_margin_mm": 0.2578215072931919,
+   "cal_cmd_margin_mm": 15.212978457965834
   },
   {
    "name": "HOME->hover r0.248 az+90",
@@ -545,10 +545,10 @@
    ],
    "claw": 0.9,
    "duration_s": 2.5,
-   "d_min_mm": 0.28522889790828093,
+   "d_min_mm": 0.285228897908274,
    "sweep_mm": 3.4873532549681583,
-   "cmd_margin_mm": 6.340991757616584,
-   "cal_cmd_margin_mm": 19.74906350649551
+   "cmd_margin_mm": 3.246821354029143,
+   "cal_cmd_margin_mm": 18.201978304701786
   },
   {
    "name": "hover->swing start",
@@ -572,8 +572,8 @@
    "duration_s": 2.5,
    "d_min_mm": -0.037702709549260194,
    "sweep_mm": 5.242379220989966,
-   "cmd_margin_mm": 3.923467195841093,
-   "cal_cmd_margin_mm": 16.923467195841095
+   "cmd_margin_mm": 0.9234671958410906,
+   "cal_cmd_margin_mm": 15.423467195841093
   },
   {
    "name": "zone swing az-85 -> az+70 (cut corner)",
@@ -597,8 +597,8 @@
    "duration_s": 2.5,
    "d_min_mm": 0.4751278774928619,
    "sweep_mm": 4.484111700526023,
-   "cmd_margin_mm": 20.99452284945178,
-   "cal_cmd_margin_mm": 33.99452284945178
+   "cmd_margin_mm": 17.99452284945178,
+   "cal_cmd_margin_mm": 32.49452284945178
   },
   {
    "name": "zone swing az+70 -> az-85",
@@ -622,8 +622,8 @@
    "duration_s": 2.5,
    "d_min_mm": 6.639642212424857e-05,
    "sweep_mm": 4.470912250189565,
-   "cmd_margin_mm": 20.99452284945178,
-   "cal_cmd_margin_mm": 33.99452284945178
+   "cmd_margin_mm": 17.99452284945178,
+   "cal_cmd_margin_mm": 32.49452284945178
   },
   {
    "name": "HOME->OBS claw open",
@@ -645,10 +645,10 @@
    ],
    "claw": 0.9,
    "duration_s": 1.25,
-   "d_min_mm": 0.5204271565984048,
+   "d_min_mm": 0.917344740316739,
    "sweep_mm": 7.210460909437371,
-   "cmd_margin_mm": 0.14471438260699188,
-   "cal_cmd_margin_mm": 11.202520348045136
+   "cmd_margin_mm": 0.07216839319303114,
+   "cal_cmd_margin_mm": 9.65543514625141
   },
   {
    "name": "OBS->HOME claw open",
@@ -670,10 +670,10 @@
    ],
    "claw": 0.9,
    "duration_s": 1.5,
-   "d_min_mm": 0.29598458743222006,
+   "d_min_mm": -0.02558699981126955,
    "sweep_mm": 6.4511178717451045,
-   "cmd_margin_mm": 0.1447143826070682,
-   "cal_cmd_margin_mm": 11.202520348045136
+   "cmd_margin_mm": 0.07216839319303114,
+   "cal_cmd_margin_mm": 9.65543514625141
   },
   {
    "name": "HOME->OBS claw holding",
@@ -697,8 +697,8 @@
    "duration_s": 1.25,
    "d_min_mm": 1.0930229491712198,
    "sweep_mm": 7.210460909437371,
-   "cmd_margin_mm": 11.88791948008322,
-   "cal_cmd_margin_mm": 25.295991228962144
+   "cmd_margin_mm": 8.793749076495779,
+   "cal_cmd_margin_mm": 23.74890602716842
   },
   {
    "name": "OBS->HOME claw holding",
@@ -722,8 +722,8 @@
    "duration_s": 1.5,
    "d_min_mm": -0.03806156452658416,
    "sweep_mm": 6.4511178717451045,
-   "cmd_margin_mm": 11.88791948008322,
-   "cal_cmd_margin_mm": 25.295991228962144
+   "cmd_margin_mm": 8.793749076495779,
+   "cal_cmd_margin_mm": 23.74890602716842
   },
   {
    "name": "HOME->OBS claw closed",
@@ -747,8 +747,8 @@
    "duration_s": 1.25,
    "d_min_mm": 1.0930229491712198,
    "sweep_mm": 7.210460909437371,
-   "cmd_margin_mm": 11.88791948008322,
-   "cal_cmd_margin_mm": 25.295991228962144
+   "cmd_margin_mm": 8.793749076495779,
+   "cal_cmd_margin_mm": 23.74890602716842
   },
   {
    "name": "OBS->HOME claw closed",
@@ -772,8 +772,8 @@
    "duration_s": 1.5,
    "d_min_mm": -0.03806156452658416,
    "sweep_mm": 6.4511178717451045,
-   "cmd_margin_mm": 11.88791948008322,
-   "cal_cmd_margin_mm": 25.295991228962144
+   "cmd_margin_mm": 8.793749076495779,
+   "cal_cmd_margin_mm": 23.74890602716842
   },
   {
    "name": "HOME->OBS",
@@ -795,10 +795,10 @@
    ],
    "claw": 0.9,
    "duration_s": 1.25,
-   "d_min_mm": 0.5204271565984048,
+   "d_min_mm": 0.917344740316739,
    "sweep_mm": 7.210460909437371,
-   "cmd_margin_mm": 0.14471438260699188,
-   "cal_cmd_margin_mm": 11.202520348045136
+   "cmd_margin_mm": 0.07216839319303114,
+   "cal_cmd_margin_mm": 9.65543514625141
   },
   {
    "name": "OBS->hover r0.156 az+75",
@@ -820,10 +820,10 @@
    ],
    "claw": 0.9,
    "duration_s": 1.25,
-   "d_min_mm": 0.30265451133189986,
+   "d_min_mm": -0.044365866260422104,
    "sweep_mm": 7.475331680260873,
-   "cmd_margin_mm": 0.0016726058551796985,
-   "cal_cmd_margin_mm": 11.658347270704459
+   "cmd_margin_mm": 0.04746277276237304,
+   "cal_cmd_margin_mm": 10.11126206891074
   },
   {
    "name": "hover->OBS",
@@ -845,10 +845,10 @@
    ],
    "claw": 0.9,
    "duration_s": 1.25,
-   "d_min_mm": 0.061502309052226256,
+   "d_min_mm": 0.282113804806812,
    "sweep_mm": 7.454257587353506,
-   "cmd_margin_mm": 0.001672605855214393,
-   "cal_cmd_margin_mm": 11.658347270704459
+   "cmd_margin_mm": 0.04746277343128935,
+   "cal_cmd_margin_mm": 10.11126206891074
   },
   {
    "name": "OBS->hover r0.34 az-30",
@@ -870,10 +870,10 @@
    ],
    "claw": 0.9,
    "duration_s": 1.4203601285590626,
-   "d_min_mm": -1.437167119471311,
+   "d_min_mm": -1.4865491432413878,
    "sweep_mm": 24.413111741337893,
-   "cmd_margin_mm": 0.0035029917076143113,
-   "cal_cmd_margin_mm": 5.3169100746343
+   "cmd_margin_mm": -3.0412853881097504,
+   "cal_cmd_margin_mm": 3.7698248728405757
   },
   {
    "name": "hover->OBS",
@@ -895,10 +895,10 @@
    ],
    "claw": 0.9,
    "duration_s": 1.4203601285590626,
-   "d_min_mm": 0.03121929981043242,
+   "d_min_mm": 3.1724052764955104,
    "sweep_mm": 18.190266349648407,
-   "cmd_margin_mm": 0.0035029917076143113,
-   "cal_cmd_margin_mm": 5.3169100746344595
+   "cmd_margin_mm": -3.0412853881097504,
+   "cal_cmd_margin_mm": 3.769824872840735
   },
   {
    "name": "OBS->hover r0.156 az+30",
@@ -920,10 +920,10 @@
    ],
    "claw": 0.9,
    "duration_s": 1.25,
-   "d_min_mm": 0.1712337522567567,
+   "d_min_mm": 0.23294174741310403,
    "sweep_mm": 7.950281866120335,
-   "cmd_margin_mm": 0.0043198754794485095,
-   "cal_cmd_margin_mm": 11.658347270704459
+   "cmd_margin_mm": 0.04046577443753141,
+   "cal_cmd_margin_mm": 10.11126206891074
   },
   {
    "name": "hover->OBS",
@@ -945,10 +945,10 @@
    ],
    "claw": 0.9,
    "duration_s": 1.25,
-   "d_min_mm": 0.2276681983454168,
+   "d_min_mm": 0.013944946996233276,
    "sweep_mm": 5.572817071764704,
-   "cmd_margin_mm": 0.004319875479434632,
-   "cal_cmd_margin_mm": 11.658347270704459
+   "cmd_margin_mm": 0.04046577443753141,
+   "cal_cmd_margin_mm": 10.11126206891074
   },
   {
    "name": "OBS->hover r0.11 az+15",
@@ -970,10 +970,10 @@
    ],
    "claw": 0.9,
    "duration_s": 1.25,
-   "d_min_mm": 0.13707446818943259,
+   "d_min_mm": 0.045802209107111136,
    "sweep_mm": 7.062759717028314,
-   "cmd_margin_mm": 0.006521928851185854,
-   "cal_cmd_margin_mm": 11.658347270704459
+   "cmd_margin_mm": 0.09297031665578964,
+   "cal_cmd_margin_mm": 10.11126206891074
   },
   {
    "name": "hover->HOME",
@@ -997,8 +997,8 @@
    "duration_s": 1.5,
    "d_min_mm": 0.04112907219186446,
    "sweep_mm": 10.65617240900114,
-   "cmd_margin_mm": 29.480813365314237,
-   "cal_cmd_margin_mm": 42.48081336531424
+   "cmd_margin_mm": 26.480813365314237,
+   "cal_cmd_margin_mm": 40.98081336531424
   },
   {
    "name": "HOME->hover r0.156 az-75",
@@ -1020,10 +1020,10 @@
    ],
    "claw": 0.9,
    "duration_s": 1.25,
-   "d_min_mm": 2.6009814239594253,
+   "d_min_mm": 2.6009814239594324,
    "sweep_mm": 12.830010223226656,
-   "cmd_margin_mm": 0.8227637149132925,
-   "cal_cmd_margin_mm": 14.230835463792218
+   "cmd_margin_mm": -2.271406688674156,
+   "cal_cmd_margin_mm": 12.683750261998492
   },
   {
    "name": "hover->HOME",
@@ -1045,10 +1045,10 @@
    ],
    "claw": 0.9,
    "duration_s": 1.5,
-   "d_min_mm": -1.623340302961851,
+   "d_min_mm": -1.623340302961844,
    "sweep_mm": 10.17212379819617,
-   "cmd_margin_mm": 0.8227637149132925,
-   "cal_cmd_margin_mm": 14.230835463792218
+   "cmd_margin_mm": -2.271406688674156,
+   "cal_cmd_margin_mm": 12.683750261998492
   },
   {
    "name": "HOME->hover r0.11 az+90",
@@ -1070,10 +1070,10 @@
    ],
    "claw": 0.9,
    "duration_s": 1.25,
-   "d_min_mm": -0.24915702420906516,
+   "d_min_mm": -0.46375033993418385,
    "sweep_mm": 11.855670756302954,
-   "cmd_margin_mm": 2.496274087955247,
-   "cal_cmd_margin_mm": 15.496274087955248
+   "cmd_margin_mm": -0.289132596319637,
+   "cal_cmd_margin_mm": 13.996274087955246
   },
   {
    "name": "hover->HOME",
@@ -1095,10 +1095,10 @@
    ],
    "claw": 0.9,
    "duration_s": 1.5,
-   "d_min_mm": -0.012464785987001403,
+   "d_min_mm": -0.0025151174444931756,
    "sweep_mm": 9.735966775818971,
-   "cmd_margin_mm": 2.496274087955247,
-   "cal_cmd_margin_mm": 15.496274087955248
+   "cmd_margin_mm": -0.289132596319637,
+   "cal_cmd_margin_mm": 13.996274087955246
   },
   {
    "name": "HOME->hover r0.156 az-60",
@@ -1122,8 +1122,8 @@
    "duration_s": 1.25,
    "d_min_mm": 1.8677046059625835,
    "sweep_mm": 16.68235301777314,
-   "cmd_margin_mm": 3.3519919108806335,
-   "cal_cmd_margin_mm": 16.76006365975956
+   "cmd_margin_mm": 0.2578215072931919,
+   "cal_cmd_margin_mm": 15.212978457965834
   },
   {
    "name": "hover->HOME",
@@ -1147,8 +1147,8 @@
    "duration_s": 1.5,
    "d_min_mm": -1.1633639198765784,
    "sweep_mm": 13.199299048531769,
-   "cmd_margin_mm": 3.3519919108806335,
-   "cal_cmd_margin_mm": 16.76006365975956
+   "cmd_margin_mm": 0.2578215072931919,
+   "cal_cmd_margin_mm": 15.212978457965834
   },
   {
    "name": "HOME->hover r0.248 az+90",
@@ -1170,10 +1170,10 @@
    ],
    "claw": 0.9,
    "duration_s": 1.25,
-   "d_min_mm": 0.28522889790828093,
+   "d_min_mm": 0.285228897908274,
    "sweep_mm": 10.262752382485672,
-   "cmd_margin_mm": 6.340991757616584,
-   "cal_cmd_margin_mm": 19.74906350649551
+   "cmd_margin_mm": 3.246821354029143,
+   "cal_cmd_margin_mm": 18.201978304701786
   },
   {
    "name": "hover->swing start",
@@ -1197,8 +1197,8 @@
    "duration_s": 1.9884936139258313,
    "d_min_mm": -0.03767755380013754,
    "sweep_mm": 7.665080293456891,
-   "cmd_margin_mm": 3.923467195841093,
-   "cal_cmd_margin_mm": 16.923467195841095
+   "cmd_margin_mm": 0.9234671958410906,
+   "cal_cmd_margin_mm": 15.423467195841093
   },
   {
    "name": "zone swing az-85 -> az+70 (cut corner)",
@@ -1222,8 +1222,8 @@
    "duration_s": 1.7612372009057364,
    "d_min_mm": 0.4751278774928619,
    "sweep_mm": 7.86955979564595,
-   "cmd_margin_mm": 20.99452284945178,
-   "cal_cmd_margin_mm": 33.99452284945178
+   "cmd_margin_mm": 17.99452284945178,
+   "cal_cmd_margin_mm": 32.49452284945178
   },
   {
    "name": "zone swing az+70 -> az-85",
@@ -1247,8 +1247,8 @@
    "duration_s": 1.7612372009057364,
    "d_min_mm": 6.639642212424857e-05,
    "sweep_mm": 7.944427884130466,
-   "cmd_margin_mm": 20.99452284945178,
-   "cal_cmd_margin_mm": 33.99452284945178
+   "cmd_margin_mm": 17.99452284945178,
+   "cal_cmd_margin_mm": 32.49452284945178
   }
  ]
 }

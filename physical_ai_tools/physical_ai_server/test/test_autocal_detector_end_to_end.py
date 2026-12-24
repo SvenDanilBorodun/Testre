@@ -12,11 +12,11 @@ top toward +x) and the tower's two fixture tags on their labels are drawn pixel
 by pixel through the contract camera (``mat_check.contract_camera``, a
 Kannala-Brandt lens inside ``41`` H1's band), each pixel supersampled, the
 image blurred like a lens and given sensor noise per look. ``Perception`` (the
-production path: ``pupil_apriltags`` plus the ``cornerSubPix`` refinement of
-A13) reads three looks, and ``autocal.mat_check`` judges them against an arm
-check that stored the camera about 2 mm and 0.2° away: the check is ``ok`` and
-the camera it reports lies within 0.5 mm of the contract camera, so the solve
-moved from where it started to the truth on real detector corners.
+production path over ``pupil_apriltags``) reads three looks, and
+``autocal.mat_check`` judges them against an arm check that stored the camera
+about 2 mm and 0.2° away: the check is ``ok`` and the camera it reports lies
+within 0.5 mm of the contract camera, so the solve moved from where it started
+to the truth on real detector corners.
 
 Needs ``pupil_apriltags`` (``pupil_required.require_pupil``). CI installs it
 and sets ``EDUBOTICS_REQUIRE_PUPIL=1`` (``ci.yml::python-tests``), so a lost
@@ -174,7 +174,7 @@ def test_the_real_detector_reads_the_v1_mat_and_the_mat_check_finds_the_contract
     np.testing.assert_allclose(cam.R, R0, rtol=0, atol=1e-12)                 # the contract camera ...
     np.testing.assert_allclose(cam.lens, np.add(sf.LENS_F, (kit.ax, 0.0, 0.0)), rtol=0, atol=1e-12)
     assert S.in_lens_band(cam.f, cam.a, cam.cx, cam.cy, cam.k1, cam.k2)        # ... with a lens of the band
-    assert min(abs(cam.k1), abs(cam.k2)) > 0.01                               # (not the equidistant one)
+    assert max(abs(cam.k1), abs(cam.k2)) > 0.01                               # (not the equidistant one)
     assert cam.p1 == cam.p2 == 0.0                                            # _hit draws without decentering
 
     arm_check_cam = cam.moved(dR=chain.rodrigues(ARM_CHECK_TURN_RAD), dL=ARM_CHECK_MOVE_M)

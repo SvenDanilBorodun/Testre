@@ -20,8 +20,11 @@ back to HOME) and the claw changes between them — at tempo 1 and at tempo 2, a
 - ``meta.json``, and beside the two recordings ``expected.json``: every leg's endpoints and, computed by the
   research's own functions on the research's own trace, its ``d_min``, ``sweep`` and commanded margins.
 
-``test_native_bench_x7.py`` holds ``x7_analyze.py`` to ``expected.json`` (within 0.2 mm). Regenerate only when
-the research, the guard or the contract changes:
+``test_native_bench_x7.py`` holds ``x7_analyze.py`` to ``expected.json`` (within 0.2 mm). The research ranks its
+hovers by the guard's margin; the X7 program (``x7_legs.json``) fixed the eight it chose, so a regeneration keeps the
+hovers the committed ``expected.json`` names (:func:`_pinned_hovers`, 2.41.14: the tower's re-derived residuals rank
+others first) and re-derives every value with today's guard and contract. Regenerate only when the research, the
+guard or the contract changes:
 
     python -I -W ignore native/bench/x7/make_x7_fixture.py        # numpy, scipy, pyarrow (the research's)
     python -I -W ignore native/bench/x7/make_x7_fixture.py --check
@@ -62,11 +65,34 @@ def _research():
     return PP, P2, R
 
 
+def _pinned_hovers():
+    """The research hover legs the committed ``expected.json`` names (tempo 1, in order): the X7 program's."""
+    path = os.path.join(FIXTURE, "expected.json")
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as fh:
+        legs = json.load(fh)["legs"]
+    return [leg["name"] for leg in legs if leg["research"] and "->hover" in leg["name"] and leg["tempo"] == 1.0]
+
+
+def _hover_leg(PP, name):
+    """``(q0, q1, claw, base duration)`` of a research hover leg named ``'<OBS|HOME>->hover r<r> az<+az>'``, built the
+    way ``program_path2.legs`` builds it."""
+    base_name, rest = name.split("->hover r")
+    r, az = rest.split(" az")
+    q = PP.hover(float(r), float(az))
+    return (PP.OBS if base_name == "OBS" else PP.HOME), q, PP.GR["open"], 2.5
+
+
 def program(PP):
     """``[(name, q0, q1, claw, base duration, research leg)]``: the research's legs chained by the legs a program
-    takes between them."""
+    takes between them; the hovers those the committed fixture names (:func:`_pinned_hovers`)."""
     research = {name: (q0, q1, claw, dur) for name, q0, q1, claw, dur in PP.legs()}
-    hovers = [name for name in research if "->hover" in name]
+    pinned = _pinned_hovers()
+    if pinned:
+        research = {name: leg for name, leg in research.items() if "->hover" not in name}
+        research.update({name: _hover_leg(PP, name) for name in pinned})
+    hovers = [name for name in (pinned or research) if "->hover" in name]
     obs_hovers = [h for h in hovers if h.startswith("OBS")]
     home_hovers = [h for h in hovers if h.startswith("HOME")]
     swing_a = research["zone swing az-85 -> az+70 (cut corner)"]

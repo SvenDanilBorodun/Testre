@@ -20,7 +20,7 @@
  * flash write suspends both schedulers; core 0's comes back a moment earlier. A notification given in that moment parks
  * the task in the list of tasks to wake of core 0 (ESP-IDF v6.1.1, tasks.c, vTaskGenericNotifyGiveFromISR:
  * xPendingReadyList[xCurCoreID]), which core 1 never empties: the task sleeps until the next flash write, after the last
- * one until the watchdog restarts the board, or the next tick ends in an assert (seen under QEMU, 1 in some 2 000 chunks
+ * one until the watchdog restarts the board, or the next tick ends in an assert (seen in an emulator, 1 in some 2 000 chunks
  * of an update). A semaphore parks it in the list of its own core (xTaskRemoveFromEventList).
  */
 #include "hal_esp32.h"

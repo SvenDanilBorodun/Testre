@@ -402,6 +402,20 @@ class TheStartJudgesACrashMarker(_StartCase):
         self.assertTrue(self.marker.exists(), 'the Start never repairs; Daten does')
         self.assertEqual(START.dataset_sync.meta_digest(self.path), digest)
 
+    def test_the_note_of_the_dead_session_decides_before_the_gate(self):
+        """The gate would judge this PC and every old take too. An episode the hard end cost is named once."""
+        journal, texts = START.save_journal, self.texts()
+        for settled, goes_on, said in (
+                (journal.WHOLE, True, ''), (journal.KEPT, True, ''), (journal.UNDONE, True, texts.last_episode_lost_de(self.name)),
+                (journal.UNFIT, False, texts.dataset_interrupted_de(self.name))):
+            with self.subTest(settled=settled), mock.patch.object(journal, 'settle', lambda dataset: settled):
+                self.crash_marker()
+                self.dm._last_warning_message = self.dm._start_notice_de = ''
+                self.dm._lerobot_dataset, self.opened[:] = None, []
+                self.assertEqual(self.check(), goes_on)
+                self.assertEqual(self.dm._last_warning_message, said)
+                self.assertEqual((self.judged, len(self.opened), self.marker.exists()), ([], int(goes_on), not goes_on))
+
     def test_a_dataset_nobody_could_check_is_not_called_interrupted(self):
         # LeRobot's own cache has no room or no path here: „Reparieren“ would
         # not get further either (2026-12-23). When nobody knows what it is, it is

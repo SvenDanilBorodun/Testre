@@ -963,14 +963,16 @@ six (else `leader_fingerprint` / `max_torque`) and RAM `Torque_Limit` (48) = 0 o
 ASSUMPTION until LEADER-LIMP — so after provisioning 48 still holds the factory value until the leader is
 power-cycled, and a foreign RAM write shows here too); `Torque_Enable` reads 0 on all six (else `leader_torqued`).
 Three READs per servo (16 2 B, 48 2 B, 40 1 B), at every PREPARE only, never on the 100 Hz relay path; the arm link
-never writes to fix anything. **A silent servo is asked once more (2026-12-24)**, once in a whole PREPARE, its readings
-included, and in the scan of §4.2 when at least one of 11–16 answers: an answer a busy PC hands over late says nothing
-about the arm. A WRONG value is refused at its first answer. An answer does not name its question, so between a READ or a
-SYNC_READ and the same one again stands a PING (100 ms), whose answer alone has no data: once it is there, every older
-answer has gone by. Without it Max_Torque_Limit's 0, come late, passes for Torque_Limit's, and a leader that is not limp
-for one. It costs a servo at most 0.14 s in the registers and 0.24 s in a reading (simulated: the check takes 0.10 s, with all six
-second chances used up at their latest 0.71 s; PREPARE's readings take 0.2 s more, and the app waits 2.0 s). A servo silent again →
-`leader_fingerprint` / `missing` or `read_failed` with the sentence `leader_silent` (§4.3). Ids 1–6 answering on the leader port → `follower_on_leader_port`. At PREPARE the mapped
+never writes to fix anything. **A late answer is waited for, a lost one asked for again (2026-12-24).** A busy PC
+hands answers over late, several in a row, and that says nothing about the arm (a Mac at a load of 45: 37 of 14 452 later
+than 20 ms, the latest 41 ms, none lost). So a check, PREPARE's readings included, waits up to 100 ms more for one answer
+and 0.5 s more in all; a servo that then has not answered is asked once more in the whole check. A WRONG value is refused at
+its first answer. An answer does not name its question, so between a READ or a SYNC_READ and the same one again stands a
+PING, whose answer alone has no data: once it is there, every older answer has gone by. Without it Max_Torque_Limit's 0,
+come late, passes for Torque_Limit's, and a leader that is not limp for one. The scan of §4.2 has the same second chance,
+its patience from the first servo that answers. Simulated: the registers take 0.10 s, at the end of all patience 0.73 s,
+PREPARE's readings 0.2 s more; the app waits 2.0 s. A servo silent again → `leader_fingerprint` / `missing` or
+`read_failed` with the sentence `leader_silent` (§4.3). Ids 1–6 answering on the leader port → `follower_on_leader_port`. At PREPARE the mapped
 leader pose is also compared with the follower's windows, the margin first: a joint more than
 `LEADER_RANGE_MARGIN_TICKS` (114 ticks, 10°; B14, owner decision A, 2026-12-13) past its follower window in ANY of the
 PREPARE's readings → `leader_out_of_range` with that joint, and a PREPARED an earlier PREPARE left (spec C's PREPARE →

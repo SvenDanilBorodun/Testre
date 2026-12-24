@@ -116,7 +116,7 @@ def scan_feetech(bus) -> str:
     """PING ids 11–16 and 1–6 on ``bus`` (a port opened at 1 Mbaud): ``leader``, ``leader_partial``,
     ``follower_ids`` or ``silent``. One answer that comes late makes no leader a partial one (``Questions``)."""
     asked = Questions(bus)
-    leader_seen = asked.there(LEADER_IDS)
+    leader_seen = asked.there(LEADER_IDS, scan=True)
     leader_ok = [sid for sid in leader_seen if asked.read_u16(sid, REG_MODEL) in spec.LEADER_ACCEPTED_MODELS]
     follower_seen = sum(1 for sid in FOLLOWER_IDS if bus.ping(sid))
     if follower_seen:

@@ -345,6 +345,7 @@ class OneAnswerThatIsMissing(DiscoveryCase):
     def test_a_silent_port_is_asked_nothing_twice(self):
         kind, port = self.scanned(lambda n: None)
         self.assertEqual((kind, len(port.asked)), ("silent", 12))
+        self.assertLess(port.bus.clock.now_us, 400_000, "nor waited for: most ports have no leader")
 
 
 class ACableThatGoesWhileItIsAsked(DiscoveryCase):

@@ -134,7 +134,7 @@ class LeaderFingerprint(unittest.TestCase):
         self.assertEqual(sim.write_log, [])
         return verdict, port, (sim.clock.now_us - start) / 1000
 
-    def test_one_late_or_lost_answer_is_asked_for_again(self):
+    def test_one_late_answer_is_waited_for_and_a_lost_one_asked_for_again(self):
         """At every single question of the check. It cost a student „nicht korrekt eingerichtet“ for a busy PC."""
         _, port, whole_ms = self.behind_a_late_pc(lambda n: 0.0)
         questions = len(port.asked)
@@ -144,8 +144,24 @@ class LeaderFingerprint(unittest.TestCase):
                 with self.subTest(question=at, late=late):
                     verdict, port, ms = self.behind_a_late_pc(lambda n: late if n == at else 0.0)
                     self.assertEqual(verdict, L.OK)
-                    self.assertGreater(len(port.asked), questions, "it was not late at all")
-                    self.assertLess(ms, whole_ms + 140, "20 ms of silence, 100 of patience, the question again")
+                    asked_again = len(port.asked) - questions           # a PING once, a READ behind a PING
+                    self.assertEqual(asked_again, 0 if late else 1 if at < 6 else 2)
+                    self.assertLess(ms, whole_ms + 130, "20 ms, and 100 of patience")
+
+    def test_a_pc_that_is_slow_for_a_while_is_waited_for(self):
+        """Late answers come in a row, and a check asks one servo seven questions in a row."""
+        _, port, whole_ms = self.behind_a_late_pc(lambda n: 0.0)
+        for start in range(len(port.asked)):
+            for length in (2, 3, 7, 12):
+                with self.subTest(start=start, length=length):
+                    verdict, _, _ = self.behind_a_late_pc(lambda n: 0.041 if start <= n < start + length else 0.0)
+                    self.assertEqual(verdict, L.OK)
+
+    def test_the_patience_of_a_check_has_an_end(self):
+        _, port, whole_ms = self.behind_a_late_pc(lambda n: 0.0)
+        verdict, late, ms = self.behind_a_late_pc(lambda n: 0.0 if n < 6 else 0.110)
+        self.assertEqual(verdict.silent, (11,))
+        self.assertLess(ms, whole_ms + 1000 * lb.Patience.WHOLE_S + 20 * (len(late.asked) - 6))
 
     def test_no_late_answer_passes_for_the_answer_to_another_question(self):
         """A leader that is not limp stays refused however late whichever answers come: the protocol numbers nothing, so
@@ -156,7 +172,7 @@ class LeaderFingerprint(unittest.TestCase):
         its = [n for n, asked in enumerate(port.asked) if asked[2] == 13]
         for name, poke in wrong.items():
             for at in its:
-                for late in (0.021, 0.030, 0.045, 0.065, 0.100, 0.130):
+                for late in (0.021, 0.045, 0.100, 0.121, 0.130, 0.150, 0.200, 0.260):
                     for which, rule in (("one", lambda n: n == at), ("two", lambda n: n in (at, at + 1)),
                                         ("three", lambda n: at <= n < at + 3), ("every one from there", lambda n: n >= at),
                                         ("every other one", lambda n: n >= at and (n - at) % 2 == 0)):
@@ -192,12 +208,13 @@ class LeaderFingerprint(unittest.TestCase):
         for late in (None, 0.100):                              # 0.100: as late as it is waited for
             verdict, _, ms = self.behind_a_late_pc(lambda n: late if n in again else 0.0)
             self.assertEqual(verdict, L.OK)
-            self.assertLess(ms, whole_ms + 6 * 140, "beside PREPARE's 0.2 s of readings, in the app's 2.0 s")
+            self.assertLess(ms, whole_ms + 1000 * lb.Patience.WHOLE_S + 6 * 30, "PREPARE's readings take 200 more, the app waits 2000")
 
     def test_a_dead_bus_is_no_servo(self):
-        verdict, port, _ = self.behind_a_late_pc(lambda n: None)
+        verdict, port, ms = self.behind_a_late_pc(lambda n: None)
         self.assertEqual((verdict.fp_code, verdict.silent), ("missing", L.LEADER_IDS))
         self.assertEqual(len(port.asked), 12, "each id once: 11–16, then the follower's")
+        self.assertLess(ms, 1000 * lb.Patience.WHOLE_S + 12 * 30)
 
     def test_a_missing_servo(self):
         sim, bus, _clock = leader()

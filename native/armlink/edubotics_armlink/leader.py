@@ -14,8 +14,8 @@ leaves: an accepted model, mode 0, Phase bit 4 clear, the windows within ±1 tic
 three reads that make it structurally limp, servo by servo: ``Max_Torque_Limit`` (16) = 0 (else
 ``max_torque``), RAM ``Torque_Limit`` (48) = 0 (else ``torque_limit_ram``: the servo copies 16 into 48 at
 power-on, so right after provisioning 48 holds the factory value until the leader is power-cycled), and
-``Torque_Enable`` (40) = 0 (else ``leader_torqued``). A servo that does not answer is asked once more in a check
-(``Questions``); silent again it is ``missing`` or ``read_failed``, and the verdict's ``silent`` names it: its sentence is
+``Torque_Enable`` (40) = 0 (else ``leader_torqued``). In a check a late answer is waited for and a servo that
+does not answer is asked once more (``Questions``); silent again it is ``missing`` or ``read_failed``, and the verdict's ``silent`` names it: its sentence is
 about its cable, the one that sends the student to EduBotics is for wrong values alone.
 
 **Sampling** (``sample``): one SYNC_READ of ``Present_Position`` of ids 11–16, stamped before the request
@@ -35,10 +35,10 @@ from edubotics_boardproto import arm_spec_gen as spec
 from edubotics_boardproto import convert
 
 from . import clock as _clock
+from . import leader_bus as lb
 from . import mapping
 from . import teleop as T
 
-SECOND_CHANCE_S = 0.1                    # how long the question between waits: it stands in line behind the late answer
 LEADER_IDS = spec.LEADER_SERVO_IDS
 FOLLOWER_IDS = spec.SERVO_IDS
 _REG = {name: addr for name, (addr, _size) in spec.STS_REGISTERS.items()}
@@ -67,8 +67,9 @@ class LeaderSample(NamedTuple):
 
 
 class Questions:
-    """The questions of ONE check of a leader. A servo that does not answer is asked once more, once in the whole check: an
-    answer that a busy PC hands over late says nothing about the arm, and a servo that is silent again has a loose cable.
+    """The questions of ONE check of a leader. An answer that a busy PC hands over late says nothing about the arm: a servo
+    that is there is waited for (``leader_bus.Patience``). An answer that got lost is asked for once more, once for a servo
+    in the whole check; silent again, it has a loose cable.
 
     An answer does not say which question it answers. Asked twice in a row, a question can be answered by its first answer,
     late, and the second then passes for the answer to the next question of that length: Max_Torque_Limit's 0 for
@@ -78,6 +79,7 @@ class Questions:
 
     def __init__(self, bus):
         self.bus = bus
+        self._patience = lb.Patience()
         self._asked_again = set()
 
     def _once_more(self, sid: int) -> bool:
@@ -85,16 +87,17 @@ class Questions:
         self._asked_again.add(sid)
         return fresh
 
-    def there(self, ids) -> list:
-        """The servos of ``ids`` that answer. When none does, the bus is silent and no servo: nobody is asked again."""
-        there = {sid for sid in ids if self.bus.ping(sid)}
+    def there(self, ids, scan: bool = False) -> list:
+        """The servos of ``ids`` that answer. When none does, the bus is silent and no servo: nobody is asked again. A
+        ``scan`` does not know whether there is a leader at all: it has no patience before one servo has answered."""
+        there = {sid for sid in ids if self.bus.ping(sid, None if scan else self._patience)}
         return [sid for sid in ids if sid in there
-                or there and self._once_more(sid) and self.bus.ping(sid, SECOND_CHANCE_S)]
+                or there and self._once_more(sid) and self.bus.ping(sid, self._patience)]
 
     def read(self, sid: int, addr: int, size: int) -> Optional[tuple]:
-        reply = self.bus.read(sid, addr, size)
-        if reply is None and self._once_more(sid) and self.bus.ping(sid, SECOND_CHANCE_S):
-            reply = self.bus.read(sid, addr, size)
+        reply = self.bus.read(sid, addr, size, self._patience)
+        if reply is None and self._once_more(sid) and self.bus.ping(sid, self._patience):
+            reply = self.bus.read(sid, addr, size, self._patience)
         return reply
 
     def read_u16(self, sid: int, addr: int) -> Optional[int]:
@@ -106,7 +109,7 @@ class Questions:
         taken = sample(self.bus, clock)
         missing = without_answer(taken)
         if missing and all([self._once_more(sid) for sid in missing]) and all(
-                self.bus.ping(sid, SECOND_CHANCE_S) for sid in missing):
+                self.bus.ping(sid, self._patience) for sid in missing):
             taken = sample(self.bus, clock)
         return taken
 

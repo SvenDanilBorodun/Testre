@@ -56,7 +56,10 @@ def judge_swing(states, begin, end):
 
 def moves_of(case):
     """(what moves in a case, its paths)."""
-    return "every joint swings; at the fastest moment the computer falls silent", [hat_arm.replay_points()]
+    if case == "relay-stall":
+        return f"every joint swings; at the fastest moment this computer stalls for {STALL_S:g} s, and the arm catches up as fast as it can", \
+            [hat_arm.caught_up(fastest_moment(), STALL_S), hat_arm.replay_points()]
+    return "every joint swings; at the fastest moment this computer falls silent", [hat_arm.replay_points()]
 
 
 def tells(case):

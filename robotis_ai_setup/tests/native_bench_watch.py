@@ -105,7 +105,6 @@ class Watch:
         self.wrong, self.moves_said, self.falls_said, self.claw = [], False, False, None
         self.at_us = 0
         self.torque, self.rest, self.tip = (0,) * 6, None, None
-        self.far = [0.0, 0.0]                       # the farthest and the fastest of the claw since it was announced, for the reverse check
         real = self.bus._integrate                  # noqa: SLF001
 
         def integrate(t_us):
@@ -127,10 +126,14 @@ class Watch:
         self.claw_may = self.claw_may and "the line above says" in question
         self.moves_said, self.falls_said = bool(SAID_IT_MOVES.search(question)), bool(SAID_IT_FALLS.search(question))
         self.said = question
-        found = CLAW.search(question)
+        self.may(question)
+
+    def may(self, text):
+        """Where the claw may come and how fast, when ``text`` says so."""
+        found = CLAW.search(text)
         if found:
             out, _low, high, fast = found.groups()
-            self.claw, self.far = (int(out), int(high), float(fast or 0.0)), [0.0, 0.0]
+            self.claw = int(out), int(high), float(fast or 0.0)
 
     said = "(nothing was asked)"
     claw_may = False                                # a line said that the claw alone goes limp
@@ -138,8 +141,9 @@ class Watch:
     case = ""                                       # which case a program said it is in, for the note
 
     def heard(self, line):
-        if " …" in line:
+        if " …" in line:                            # the line a program writes as each of its cases begins
             self.case = line.strip()[:70]
+            self.may(line)
         self.claw_may = self.claw_may or "the claw goes limp, the rest holds" in line
 
     def note(self, what):
@@ -175,7 +179,6 @@ class Watch:
         out = 100 * math.hypot(tip[0], tip[1])
         if self.moves_said and self.tip is not None and dt <= 0.2:
             fast = math.dist(tip, self.tip) / dt
-            self.far = [max(self.far[0], out), max(self.far[1], fast)]
             most_out, most_high, most_fast = self.claw
             if out > most_out + CM or 100 * tip[2] > most_high + CM:
                 self.note(f"the claw came to {out:.0f} cm out and {100 * tip[2]:.0f} high, {most_out} and {most_high} were said")

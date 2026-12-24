@@ -607,6 +607,12 @@ def replay_points():
     return [(replay_pose(i / REPLAY_FPS), i / REPLAY_FPS) for i in range(int(REPLAY_S * REPLAY_FPS) + 1)]
 
 
+def caught_up(t, stall_s):
+    """The way of a stream's goal after a stall of the computer ``t`` seconds into the replay: the newest row counts, and the arm goes there
+    as fast as it can."""
+    return announce.jump(replay_pose(t), replay_pose(t + stall_s))
+
+
 def stream_rows(seconds, begin_s, teleop=False):
     """The first ``seconds`` of the replay as a SETPOINT stream (each row with its successor's slope, MD2), the first
     due at ``begin_s``; the last a rest frame. ``teleop``: as a leader's relay sends them, 100 bare rows a second."""

@@ -154,8 +154,13 @@ def one_run(arm, motion, stall_ms):
 
 def moves_of(case):
     """(what moves in a case, its paths)."""
-    ms = case.split(":")[1]
-    return "every joint swings" + ("" if ms == "0" else f"; this computer stalls three times for {ms} ms"), [hat_arm.replay_points()]
+    motion, ms = case.split(":")
+    if ms == "0":
+        return "every joint swings", [hat_arm.replay_points()]
+    if motion == "replay":                       # the board has the whole path
+        return f"every joint swings; this computer stalls three times for {ms} ms", [hat_arm.replay_points()]
+    return f"every joint swings; this computer stalls three times for {ms} ms, and the arm catches up as fast as it can", \
+        [*(hat_arm.caught_up(at, int(ms) / 1000) for at in STALL_AT_S), hat_arm.replay_points()]
 
 
 def tells(case):
@@ -163,7 +168,8 @@ def tells(case):
 
 
 def announcement(_args):
-    return hat_arm.announcement(f"Every joint swings at once, {len(CASES)} times for {hat_arm.REPLAY_S:.0f} s, while this computer stalls for moments.", "b5", moves_of, CASES)
+    return hat_arm.announcement(f"Every joint swings at once, {len(CASES)} times for {hat_arm.REPLAY_S:.0f} s, while this computer stalls for moments. After a stall it may "
+                                "catch up with a jerk.", "b5", moves_of, CASES)
 
 
 def run(arm, args, started_at, ask=keyboard.ask, script=__file__):

@@ -128,7 +128,7 @@ class SoundArms(Gates):
         def kept(arm, place, speed):
             states, stop, right, joint = real(arm, place, speed)
             at = [announce.fingertip([convert.tick_to_rad(t, spec.JOINT_SIGNS[j]) for j, t in enumerate(states[k]["pos"])]) for k in range(stop, len(states))]
-            seen[f"{place.name}:{speed:.0f}"] = 100 * sum(math.dist(a, b) for a, b in zip(at[::8], at[8::8]))
+            seen[f"{place.name}:{speed:.0f}"] = 100 * max(math.dist(at[0], b) for b in at)    # its way added up would count the encoder's flicker
             return states, stop, right, joint
         with mock.patch.object(x5, "held_stop", kept):
             verdict, summary = self.gate(x5, cases=["1:3", "2:3", "3:1", "5:3", "6:3"])

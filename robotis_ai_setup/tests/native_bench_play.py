@@ -271,7 +271,7 @@ class Table(Rig):
             ("go starts it", lambda: "go"), ("The board needs the image", lambda: "flash"), ("next goes on with the next step", lambda: "next"),
             ("number 6 in the claw's place", lambda: self.the_spare(prompt)),
             ("by hand to about half", lambda: self.bus.force_present(6, 2560) or ""), ("(RL) angle", lambda: "45"), ("(LF) angle", lambda: "42,6"),
-            ("by caliper", lambda: "50,4"), ("ONE loose servo alone", lambda: "servo"), ("move the limp arm by hand", lambda: ""),
+            ("by caliper", lambda: "50,4"), ("ONE loose servo alone", lambda: "servo"), ("move the arm by hand", lambda: ""),
             ("Did the arm knock", lambda: "n"), ("is that its hard stop", lambda: "y"),
             ("The meter's 12 V input current", lambda: "4,1"), ("rated current", lambda: "10"), ("temperature rise", lambda: "12"),
             ("wait 5 seconds, switch it on", self.off_and_on), ("Set the padded fixture", lambda: self.in_the_way(int(prompt.split("joint ")[1][0]), 130)),
@@ -279,7 +279,8 @@ class Table(Rig):
             ("The lever", lambda: "62"), ("The contact area", lambda: "100"), ("Claw: the arm stands at HOME", lambda: self.in_the_way(6, -120)),
             ("peak in newtons", self.pinched), ("type its level", lambda: "31,5"),
             ("Press Enter when it rests", lambda: self.lay_as_told(prompt)),
-            ("Did the arm touch the tower kit", lambda: "n"), ("Lay the ", lambda: self.lie() or ""),
+            ("Did the arm touch the tower kit", lambda: "n"), ("Move the slide switch SW1", lambda: self.hand(prompt)),
+            ("Lay the ", lambda: self.lie() or ""),
             ("(y/n)", lambda: self.hand(prompt)), ("Which", lambda: self.hand(prompt)), ("Enter", lambda: self.hand(prompt)),
         )
         word = keyboard.WORD.search(prompt)

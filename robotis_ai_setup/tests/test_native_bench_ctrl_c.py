@@ -288,7 +288,9 @@ class EveryProgram(unittest.TestCase):
         self.assertNotEqual(code, 0)
         if row.image != "none":
             on = json.loads(re.findall(r"<<AT THE END: (.*)>>", servos)[-1])
-            self.true_words(on, said, cable=ends == "cable")
+            key = {"ctrl-c": "^C", "closed": "^D"}.get(ends, "")
+            self.true_words(on, said, screen.rsplit(key, 1)[-1] + servos.rsplit("AT A QUESTION>>" if not middle else "THERE>>", 1)[-1] if key in screen and key else said,
+                            cable=ends == "cable")
             if middle and not stands and ends == "ctrl-c" and program not in ("leader_limp_check.py", "rg_h1_hold_home.py"):   # these two take the torque away themselves
                 self.assertEqual(bool(on), row.power, "it was in the middle")
             if stands and not middle and program != "leader_limp_check.py":
@@ -306,10 +308,11 @@ class EveryProgram(unittest.TestCase):
     WARNS = "ENERGISED|HAVE TORQUE|MAY STILL BE|UNDER POWER when it last|No answer from servo|SWITCH OFF THE LEADER|the arm is under power:"
     LIMP = r"limp lies limp|torque (is|was) off\b(?!\. Press)|nothing under power|arm is limp"
 
-    def true_words(self, on, said, cable=False):
-        """What stands on the screen at the end, against the servos: with torque on one of them he is warned, and nothing says „off"."""
+    def true_words(self, on, said, last, cable=False):
+        """What stands on the screen, against the servos: with torque on one of them he is warned in the ``last`` words, those after the key, and nothing
+        says „off"."""
         if on:
-            self.assertRegex(said, self.WARNS)
+            self.assertRegex(last, self.WARNS)
             self.assertNotRegex(said.split("<<")[0][-700:] if cable else said, self.LIMP)
         elif not cable:
             self.assertNotRegex(said, "ENERGISED|HAVE TORQUE|MAY STILL BE")

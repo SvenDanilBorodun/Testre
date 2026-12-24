@@ -61,10 +61,10 @@ class WaysOut(ArmCase):
     def torqued(self, table):
         return [table.bus.torque(sid) for sid in range(1, 7)]
 
-    def left_as_told(self, table, waits=False):
+    def left_as_told(self, table, waits=False, sentence=hat_arm.HOLDS_ALONE):
         """The arm stands and it was said, or it is limp; ``waits``: five minutes later it is."""
         if any(self.torqued(table)):
-            self.assertIn(hat_arm.HOLDS_ALONE, "".join(table.said))
+            self.assertIn(sentence, "".join(table.said))
             if waits:
                 table.sb.advance(301_000_000)
                 self.assertEqual(self.torqued(table), [0] * 6, "limp by itself after five minutes")
@@ -137,7 +137,7 @@ class WaysOut(ArmCase):
         self.assertIn("removed", " ".join(doc["summary"]["failures"]))
         self.assertEqual(doc["summary"]["cases"]["plus"]["failures"], [], "the case before it is measured")
         self.assertTrue(any(self.torqued(table)), "the board holds the arm by itself")
-        self.left_as_told(table, waits=True)
+        self.left_as_told(table, waits=True, sentence=hat_arm.UNHEARD)
 
     def test_the_12_v_goes(self):
         table, code = self.in_motion(lambda t: t.power(False))

@@ -239,7 +239,7 @@ DATASET_DAMAGED_DE = ('Der Datensatz „{name}“ auf dem Roboter ist beschädig
 DATASET_FOREIGN_DE = ('Der Datensatz „{name}“ hat ein Format, das hier nicht fortgesetzt werden kann. Wähle einen '
                       'anderen Aufgabennamen.')
 # … and it is known to be this PC (no room for LeRobot's cache, a path too long, a disk that does not answer).
-DATASET_NOT_NOW_DE = ('Der Datensatz „{name}“ konnte gerade nicht geöffnet werden. Er ist unverändert. Versuche es '
+DATASET_NOT_NOW_DE = ('Der Datensatz „{name}“ konnte gerade nicht geöffnet werden. Versuche es '
                       'gleich noch einmal. Hilft das nicht, prüfe im Tab Daten, ob noch genug Speicher frei ist, und '
                       'starte die Umgebung neu.')
 
@@ -477,14 +477,14 @@ UPLOAD_DAMAGED_DE = ('Nicht hochgeladen: Der Datensatz ist beschädigt. Auf Hugg
                      'Wähle im Tab Daten „Reparieren“: Alle heilen Episoden bleiben erhalten.')
 # LeRobot alone refuses it, and it is not known to be this PC.
 UPLOAD_NOT_KNOWN_DE = ('Nicht hochgeladen: Der Datensatz lässt sich nicht öffnen, und der Grund ist nicht '
-                       'bekannt. Er ist unverändert. Wähle im Tab Daten „Reparieren“.')
+                       'bekannt. Wähle im Tab Daten „Reparieren“.')
 # §E2 step 0 (audit M3): a file that was synced is not the synced one any more, and nothing here says which is right.
 UPLOAD_BROKEN_DE = ('Nicht hochgeladen: Der Datensatz auf dem Roboter ist unvollständig oder '
                     'beschädigt. Auf Hugging Face wurde nichts verändert. Lade im Tab Daten die '
                     'Online-Version, falls es eine gibt.')
 # The dataset passed our own checks, and LeRobot could not load it on this PC (its cache has no room or no path).
-UPLOAD_NOT_CHECKED_DE = ('Nicht hochgeladen: Der Datensatz konnte gerade nicht geprüft werden. Er ist '
-                         'unverändert. Versuche es gleich noch einmal. Hilft das nicht, prüfe im Tab Daten, '
+UPLOAD_NOT_CHECKED_DE = ('Nicht hochgeladen: Der Datensatz konnte gerade nicht geprüft werden. '
+                         'Versuche es gleich noch einmal. Hilft das nicht, prüfe im Tab Daten, '
                          'ob noch genug Speicher frei ist, und starte die Umgebung neu.')
 # hub_sync's local gate, by its codes.
 LOCAL_GATE_REFUSALS_DE = {

@@ -313,7 +313,7 @@ def test_the_student_reads_which_program_to_think_of():
     assert E._swap_failure_de(refusal(5, 'x')) == T.DATASET_FILE_BUSY_DE == (
         'Eine Datei des Datensatzes wird gerade von einem anderen Programm benutzt, zum Beispiel vom Virenscanner. '
         'Bitte in ein paar Sekunden erneut versuchen.')
-    assert 'wiederhergestellt' in E._swap_failure_de(OSError(errno.ENOSPC, 'full'))
+    assert 'Beim Ersetzen' in E._swap_failure_de(OSError(errno.ENOSPC, 'full'))
 
 
 def test_an_open_file_is_replaced_under_its_readers(monkeypatch, tmp_path):

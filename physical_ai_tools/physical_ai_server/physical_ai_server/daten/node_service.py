@@ -584,6 +584,42 @@ class DatenService:
                                   'finished_mono': None}
         return job_id
 
+    def _start_job(self, job, job_id, *args):
+        self._spawn(self._run_job, job, job_id, *args)
+
+    def _run_job(self, job, job_id, *args):
+        """A job in its own thread. The time to wait for a held file belongs to a thread, so the command's is not the job's;
+        and only who saw its datasets before may say afterwards that nothing was changed (``_what_it_left_de``)."""
+        with PC.patience(PC.ACTION_WAIT_S):
+            with self._lock:
+                public = self._jobs[job_id]['public']
+                paths = [self.root.joinpath(*i.split('/')) for i in dict.fromkeys(public['datasets'] + public['outputs'])]
+            before = self._contents(paths)
+            with self._lock:
+                self._jobs[job_id]['before'] = before
+            job(job_id, *args)
+
+    @staticmethod
+    def _contents(paths):
+        """``{path: what the dataset there holds, or None when there is none}``; None when nobody can say it just now."""
+        try:
+            folders = {path: DP.live_dir(path) for path in paths}
+            return {path: S.meta_digest(folder) if folder.is_dir() else None for path, folder in folders.items()}
+        except Exception:  # noqa: BLE001 — then it is said so
+            return None
+
+    def _what_it_left_de(self, message, code, before, op=None):
+        """The sentence of a failure, and what the datasets are now: looked at, never assumed. Who has an old page is told so,
+        and who cancelled has no sentence."""
+        if not message or code == 'stale':
+            return message
+        now = before and self._contents(before)
+        if not now:
+            return f'{message} {T.NOT_LOOKED_DE}'
+        if now == before:
+            return f'{message} {T.UNCHANGED_DE}'
+        return f'{message} {T.MERGED_NOT_UPLOADED_DE if op == "keep_both" else T.CHANGED_DE}'
+
     def _job_update(self, job_id, **fields):
         with self._lock:
             slot = self._jobs.get(job_id)
@@ -593,6 +629,11 @@ class DatenService:
         self.publish_state()
 
     def _job_finish(self, job_id, ok, code='', message='', result=None, **extra):
+        if not ok:
+            with self._lock:
+                slot = self._jobs.get(job_id) or {'public': {}}
+                before, op = slot.get('before'), slot['public'].get('op')
+            message = self._what_it_left_de(message, code, before, op)
         with self._lock:
             slot = self._jobs.get(job_id)
             if slot is None:
@@ -831,7 +872,7 @@ class DatenService:
             payload = {'mode': 'merge', 'merge_dataset_list': [str(p) for p in paths],
                        'output_path': str(target_path), 'display_name': display}
         self.publish_state()
-        self._spawn(self._edit_job, job_id, payload, out_keys)
+        self._start_job(self._edit_job, job_id, payload, out_keys)
         return {'job_id': job_id, 'outputs': outputs}
 
     def _edit_job(self, job_id, payload, keys, no_rebuild=None):
@@ -921,7 +962,11 @@ class DatenService:
             return {'success': False, 'message': r.message, 'code': r.code}
         self.publish_state()
         try:
-            return self.run_edit_process(payload)
+            before = self._contents([Path(p) for p in paths if isinstance(p, str) and p])
+            res = self.run_edit_process(payload)
+            if not res.get('success'):
+                res = {**res, 'message': self._what_it_left_de(res.get('message'), res.get('code'), before)}
+            return res
         finally:
             self._release(keys, slot='edit')
             self.publish_state()
@@ -955,7 +1000,7 @@ class DatenService:
                 self._jobs.pop(job_id, None)
             raise
         self.publish_state()
-        self._spawn(self._edit_job, job_id, {'mode': 'repair', 'dataset_path': str(path), 'rebuild': not short}, [key],
+        self._start_job(self._edit_job, job_id, {'mode': 'repair', 'dataset_path': str(path), 'rebuild': not short}, [key],
                     ('disk', T.disk_edit_de(*short)) if short else None)
         return {'job_id': job_id}
 
@@ -975,7 +1020,7 @@ class DatenService:
                 self._jobs.pop(job_id, None)
             raise
         self.publish_state()
-        self._spawn(self._delete_job, job_id, path, args['meta_digest'], key)
+        self._start_job(self._delete_job, job_id, path, args['meta_digest'], key)
         return {'job_id': job_id}
 
     def _delete_job(self, job_id, path, digest, key):
@@ -995,8 +1040,7 @@ class DatenService:
                 return
             self._job_update(job_id, stage='swap')
             if DP.generations_on():
-                with PC.patience(PC.ACTION_WAIT_S):
-                    HS.delete_dataset(path)
+                HS.delete_dataset(path)
             else:
                 trash = Path(f'{path}{HS.TRASH_SUFFIX}')
                 shutil.rmtree(trash, ignore_errors=True)
@@ -1008,6 +1052,9 @@ class DatenService:
             self._job_finish(job_id, True)
         except Exception as e:  # noqa: BLE001
             self._log(f'delete_dataset failed: {e!r}')
+            if self._contents([path]) == {path: None}:
+                self._job_finish(job_id, True)                 # it is gone; what lay beside it goes at the next start
+                return
             self._job_finish(job_id, False, 'internal',
                              T.DATASET_FILE_BUSY_DE if PC.is_busy(e) else T.RUN_EDIT_FAILED_DE)
         finally:
@@ -1138,7 +1185,7 @@ class DatenService:
                    'display_name': display, 'robot_type': self._robot_type(), 'token_fp': token_fp,
                    'meta_digest': digest if mode == 'replace' else None}
         self.publish_state()
-        self._spawn(self._download_job, job_id, request, [key])
+        self._start_job(self._download_job, job_id, request, [key])
         return {'job_id': job_id, 'target': target_id}
 
     def start_sync_download(self, repo_id, revision, root, token_fp):
@@ -1161,7 +1208,7 @@ class DatenService:
                 self._download_queue.append((job_id, request))
         self.publish_state()
         if start:
-            self._spawn(self._download_job, job_id, request, [])
+            self._start_job(self._download_job, job_id, request, [])
         return SyncHandle(self, job_id)
 
     def _download_job(self, job_id, request, keys):
@@ -1192,7 +1239,7 @@ class DatenService:
                         self._download_slot = nxt[0]
             self.publish_state()
             if nxt is not None:
-                self._spawn(self._download_job, nxt[0], nxt[1], [])
+                self._start_job(self._download_job, nxt[0], nxt[1], [])
 
     @staticmethod
     def _download_failure(result):
@@ -1254,7 +1301,7 @@ class DatenService:
                 self._jobs.pop(job_id, None)
             raise
         self.publish_state()
-        self._spawn(self._keep_both_job, job_id, dataset_id, path, head, token_fp)
+        self._start_job(self._keep_both_job, job_id, dataset_id, path, head, token_fp)
         return {'job_id': job_id}
 
     @staticmethod

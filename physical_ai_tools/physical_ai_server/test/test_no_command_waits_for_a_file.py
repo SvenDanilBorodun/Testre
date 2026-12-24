@@ -200,6 +200,34 @@ def test_the_walk_would_see_one(package):
     assert ('data_processing/dataset_paths.py', None, '_read_pointer') not in paths, 'a list asks the names alone'
 
 
+def _threads():
+    """``{function: where}`` of what the package runs in a thread of its own: a thread's or a timer's target, a job of the
+    service."""
+    out = {}
+    for path in PKG.rglob('*.py'):
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+            if not isinstance(node, ast.Call):
+                continue
+            target = {'Thread': [k.value for k in node.keywords if k.arg == 'target'], 'Timer': node.args[1:2],
+                      '_spawn': node.args[:1]}.get(_name(node.func), ())
+            out |= {_name(t): f'{path.name}:{node.lineno}' for t in target if _name(t)}
+    return out
+
+
+def test_every_thread_that_reads_a_dataset_has_the_time_to_wait(package):
+    """``patience`` belongs to a thread. The jobs of the service were threads without any, so that a record held for 50 ms ended
+    „Beide behalten“ behind its merge (2026-12-24)."""
+    threads = _threads()
+    assert {'_run_job', 'recover_all', '_ask', '_hint_loop', '_remember_loop'} <= set(threads), threads
+    impatient = {}
+    for name, where in sorted(threads.items()):
+        paths = package.reached(name)
+        tries = [f[:3] for f in paths if f[0] == 'utils/platform_compat.py' and f[2] == 'retry_busy']
+        if tries and not {f for f in package.given if f[2] == name}:
+            impatient[f'{name} ({where})'] = ' -> '.join((*paths[tries[0]], 'retry_busy'))
+    assert impatient == {}
+
+
 def test_everyone_who_gives_himself_time_is_known(package):
     """A new one is a decision: it runs in a process or a callback group of its own, or before the first frame."""
     assert {(file, name) for file, _, name in package.given} == {
@@ -212,7 +240,7 @@ def test_everyone_who_gives_himself_time_is_known(package):
         ('data_processing/data_manager.py', 'wrapper'),                                         # _given_time itself
         ('daten/node_service.py', 'command'),                                                   # /daten/command's group
         ('daten/node_service.py', '_recover'), ('daten/node_service.py', '_recover_held'),      # job and boot threads
-        ('daten/node_service.py', '_delete_job'), ('daten/node_service.py', 'recover_all'),
+        ('daten/node_service.py', '_run_job'), ('daten/node_service.py', 'recover_all'),        # every job of the service
         ('data_processing/hub_sync.py', 'stage_lock'),                                          # whoever holds a dataset
         *(('daten/library.py', name) for name in (                                              # the sidecar process
             'asked', 'path_of', 'folder_of', 'record_of', 'decide', 'meta_digest', 'summary', 'episode_data', 'clip',

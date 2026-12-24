@@ -48,6 +48,7 @@ from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
 from physical_ai_server.data_processing import edit_worker  # noqa: E402
 from physical_ai_server.data_processing import hub_sync as HS  # noqa: E402
 from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
+from physical_ai_server.utils import platform_compat as PC  # noqa: E402
 from test_v3_surgery_layout import build_dataset, build_real_dataset  # noqa: E402
 
 # A job is a process of its own that imports LeRobot: 2.5 s on a workstation, about 6 s on GitHub's Windows runner
@@ -161,8 +162,8 @@ def test_every_edit_leaves_one_generation_and_the_page_sees_it(service, hub, tmp
     assert set(library(hub, tmp_path)) == {'omx_f_a', 'omx_f_alles'}
 
 
-def test_keep_both_uploads_the_generation_it_made(service, hub, tmp_path):  # noqa: F811
-    pytest.importorskip('lerobot')
+def _two_versions(service, hub, tmp_path):  # noqa: F811
+    """One here, one online, and a worker that says of every upload that it went well; ``(head, what was sent)``."""
     base = build_real_dataset(tmp_path / 'src' / 'omx_f_a', sessions=((12, 13),))
     head = hub.FS.put_tree(f'{NS_NAME}/omx_f_a', base, private=False, title='seed')
     build_real_dataset(P.live_dir(dataset(hub)), sessions=((12,),), seed=7)
@@ -176,6 +177,12 @@ def test_keep_both_uploads_the_generation_it_made(service, hub, tmp_path):  # no
         return True
     worker.send_request = send
     service.node.hf_api_worker = worker
+    return head, sent
+
+
+def test_keep_both_uploads_the_generation_it_made(service, hub, tmp_path):  # noqa: F811
+    pytest.importorskip('lerobot')
+    head, sent = _two_versions(service, hub, tmp_path)
     entry, own = library(hub, tmp_path)['omx_f_a'], P.live_dir(dataset(hub)).name
     job = do(service, 'keep_both', dataset=f'{NS_NAME}/omx_f_a', expected_hub_sha=head,
              meta_digest=entry['meta_digest'])
@@ -183,6 +190,36 @@ def test_keep_both_uploads_the_generation_it_made(service, hub, tmp_path):  # no
     assert layout(hub)['omx_f_a'] != own
     assert [r['local_dir'] for r in sent] == [str(dataset(hub).resolve())]
     assert sent[0]['episodes'] == library(hub, tmp_path)['omx_f_a']['meta_digest']
+
+
+@pytest.mark.parametrize('for_s', [0.05, None], ids=['for a moment', 'for good'])
+@pytest.mark.parametrize('read', [1, 2], ids=['before the merge', 'after the merge'])
+def test_keep_both_beside_a_record_another_program_holds(service, hub, tmp_path, monkeypatch, read, for_s):  # noqa: F811
+    """The job has one try, for its thread had no patience: held for 50 ms after the merge, nothing was uploaded, and the page
+    said that nothing had been changed (2026-12-24)."""
+    pytest.importorskip('lerobot')
+    monkeypatch.setattr(PC, 'REPLACE_RETRY_S', 0.5)
+    head, sent = _two_versions(service, hub, tmp_path)
+    before = library(hub, tmp_path)['omx_f_a']
+    disk, real, reads = NtfsLike(shut=[S.record_path(dataset(hub))], for_s=for_s), S.own_record, []
+
+    def own_record(path, repo_id):
+        if threading.current_thread() is not threading.main_thread():
+            reads.append(path)
+            if len(reads) == read:
+                with disk:
+                    return real(path, repo_id)
+        return real(path, repo_id)
+    monkeypatch.setattr(NS.S, 'own_record', own_record)
+    job = do(service, 'keep_both', dataset=f'{NS_NAME}/omx_f_a', expected_hub_sha=head, meta_digest=before['meta_digest'])
+    now = library(hub, tmp_path)['omx_f_a']
+    assert disk.refused, 'nobody was refused'
+    if for_s:
+        assert (job['state'], now['total_episodes'], len(sent)) == ('done', 3, 1), job
+    else:
+        looked = NS.T.UNCHANGED_DE if read == 1 else NS.T.MERGED_NOT_UPLOADED_DE
+        assert (job['state'], len(sent), now['total_episodes']) == ('failed', 0, 1 if read == 1 else 3)
+        assert job['message'].endswith(looked) and (now['meta_digest'] == before['meta_digest']) is (read == 1), job
 
 
 def test_an_interrupted_recording_is_judged_and_a_start_writes_the_missing_pointers(service, hub):  # noqa: F811

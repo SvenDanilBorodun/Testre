@@ -828,7 +828,7 @@ def test_a_split_that_fails_at_its_first_half_leaves_nothing(ns, monkeypatch):
             raise OSError(errno.ENOSPC, 'No space left on device')
         real(path, obj)
     monkeypatch.setattr(S, 'write_json_atomic', full)
-    with pytest.raises(E.DataEditError, match='wiederhergestellt'):
+    with pytest.raises(E.DataEditError, match='Beim Ersetzen'):
         split(dataset, ns / 'part')
     assert settled(dataset, 'old') and settled(ns / 'part', None), 'both builds are gone at once'
 

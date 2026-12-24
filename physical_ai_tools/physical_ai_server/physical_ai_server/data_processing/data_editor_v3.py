@@ -130,8 +130,7 @@ def _swap_failure_de(error):
     """A swap that failed: another program holds a file (Windows), or the general one."""
     if _paths().platform_compat.is_busy(error):
         return _texts().DATASET_FILE_BUSY_DE
-    return ('Beim Ersetzen des Datensatzes ist ein Fehler aufgetreten. '
-            'Der ursprüngliche Datensatz wurde wiederhergestellt.')
+    return 'Beim Ersetzen des Datensatzes ist ein Fehler aufgetreten.'
 
 
 def _scene_provenance():

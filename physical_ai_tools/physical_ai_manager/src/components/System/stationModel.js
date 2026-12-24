@@ -29,9 +29,12 @@ export const ENVIRONMENT_DE = Object.freeze({
 });
 const AT_REST = ['down', 'looking'];
 const ON_ITS_WAY = ['preparing', 'starting', 'waiting'];
+// What the page does not know: the station has not answered yet, or does not any more.
+const ASKED = { word: '…', line: 'EduBotics wird gefragt …' };
+const SILENT = { word: 'keine Antwort', line: 'Ob die Roboter-Umgebung noch läuft, ist gerade nicht bekannt.' };
 
 export const STATION_DE = Object.freeze({
-  silent: 'EduBotics antwortet gerade nicht. Die Seite versucht es von selbst weiter.',
+  silent: 'EduBotics antwortet nicht. Bitte kurz warten. Bleibt das so, EduBotics schließen und neu öffnen.',
   unreachable: 'EduBotics antwortet gerade nicht. Bitte kurz warten und noch einmal versuchen.',
   looking: 'Die Arme werden gesucht …',
   followerFirst: 'Bitte zuerst den Follower-Arm verbinden (oder Cloud-Modus wählen).',
@@ -47,9 +50,32 @@ export const STATION_DE = Object.freeze({
 const objectOf = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
 const textOf = (value) => (typeof value === 'string' ? value : '');
 
+// The arm link's codes for „there is none", and those a cable or the power supply can be behind.
+const NOT_THERE = ['', 'not_asked', 'not_built', 'no_board', 'leader_absent'];
+const CABLES = ['no_board', 'board_bus_silent', 'port_silent', 'all_silent', 'arm_spec_missing'];
+
+/** One arm. `usable` is the one word for „it works", and the only one a sentence may be built on: an arm can be plugged in,
+ *  have a port, and be the wrong one, not set up or newer than this app. `absent`: there is none, which is no fault of one. */
 function armOf(arm, label) {
-  const { code, message } = objectOf(arm);
-  return { found: code === 'ok' || textOf(label) !== '', label: textOf(label), code: textOf(code), message: textOf(message) };
+  const { code: given, message } = objectOf(arm);
+  const code = textOf(given);
+  return { usable: code === 'ok', absent: NOT_THERE.includes(code), label: textOf(label), code, message: textOf(message) };
+}
+
+/** „Vor 5 Minuten: …": how something ended is read later than it was said. */
+function agedDe(noted) {
+  const { message, age_s: age } = objectOf(noted);
+  if (textOf(message) === '') return '';
+  const minutes = Number.isFinite(age) ? Math.floor(age / 60) : 0;
+  const [count, one, more] = minutes < 60 ? [minutes, 'einer Minute', 'Minuten'] : [Math.floor(minutes / 60), 'einer Stunde', 'Stunden'];
+  return count < 1 ? message : `Vor ${count === 1 ? one : `${count} ${more}`}: ${message}`;
+}
+
+/** Whether `/status` itself says `text`: then no page keeps it, or it would outlive what it is about. */
+export function isSaidByStation(status, text) {
+  const said = objectOf(status);
+  return [objectOf(said.arm).warning, objectOf(said.last_end).message, objectOf(said.last_reset).message, said.scene_camera_hint]
+    .includes(text);
 }
 
 /** A part that works or says why not: '' while it works or says nothing. */
@@ -85,10 +111,10 @@ function untrustedLineOf(count) {
 
 /**
  * @param {?object} status the station's /status, null before its first answer
- * @param {{starting: boolean, stopping: boolean}} asked what this page has asked for and has no answer to yet: the
- *   status it shows may be from before the click
+ * @param {{starting: boolean, stopping: boolean, silent: boolean}} here what only this page knows: what it has asked for
+ *   and has no answer to yet (the status it shows may be from before the click), and that the station does not answer
  */
-export function readStation(status, { starting = false, stopping = false } = {}) {
+export function readStation(status, { starting = false, stopping = false, silent = false } = {}) {
   const said = objectOf(status);
   const arm = objectOf(said.arm);
   const ports = objectOf(said.arms_identified);
@@ -101,7 +127,7 @@ export function readStation(status, { starting = false, stopping = false } = {})
   let phase = Object.hasOwn(ENVIRONMENT_DE, textOf(said.environment)) ? said.environment : null;
   if (stopping) phase = 'stopping';
   else if (starting && (phase === null || AT_REST.includes(phase))) phase = 'preparing';
-  const environment = ENVIRONMENT_DE[phase ?? (said.robot_tier_up ? 'up' : 'down')];
+  const environment = silent ? SILENT : status ? ENVIRONMENT_DE[phase ?? (said.robot_tier_up ? 'up' : 'down')] : ASKED;
   // Something of the environment runs, or is on its way in or out.
   const active = !!said.robot_tier_up || (phase !== null && !AT_REST.includes(phase));
 
@@ -110,12 +136,20 @@ export function readStation(status, { starting = false, stopping = false } = {})
     leader,
     looking: phase === 'looking',
     environment,
-    starting: ON_ITS_WAY.includes(phase),
-    up: phase === 'up' || (phase === null && !!said.robot_tier_up),
+    starting: !silent && ON_ITS_WAY.includes(phase),
+    up: !silent && (phase === 'up' || (phase === null && !!said.robot_tier_up)),
+    ended: starting ? '' : agedDe(said.last_end),
+    // Whoever stopped a start asked for that end.
+    endedAsAsked: objectOf(said.last_end).code === 'cancelled',
+    reset: agedDe(said.last_reset),
+    resetFailed: objectOf(said.last_reset).ok !== true,
     active,
     canStop: active || arm.torqued !== false,
-    // Another account has the robot: then no arm has to be connected, and the station's sentence names the account.
-    startNeeds: (textOf(kit.holder) && follower.message) || STATION_DE.followerFirst,
+    armWarning: textOf(arm.warning),
+    // „Connect it first" is for an arm that is not there; one that is there and not usable, or in another account's hands,
+    // has a sentence of its own.
+    startNeeds: ((textOf(kit.holder) || !follower.absent) && follower.message) || STATION_DE.followerFirst,
+    cablesHelp: CABLES.includes(follower.code),
     proxyNotes: Array.isArray(said.proxy_notes) ? said.proxy_notes.filter((line) => textOf(line) !== '') : [],
     captureLine: problemOf(said.capture, STATION_DE.capture),
     sandboxLine: problemOf(said.sandbox, STATION_DE.sandbox),
@@ -128,6 +162,7 @@ export function readStation(status, { starting = false, stopping = false } = {})
 
 /** What is known about the two arms, in the pill's words (owner R6: a leader is never needed). */
 export function armsWordsDe({ follower, leader }) {
-  if (!follower.found) return 'Nicht erkannt';
-  return leader.found ? 'Beide Arme erkannt' : 'Follower erkannt, kein Leader';
+  if (!follower.usable) return follower.absent ? 'Nicht erkannt' : 'Nicht bereit';
+  if (leader.usable) return 'Beide Arme erkannt';
+  return leader.absent ? 'Follower erkannt, kein Leader' : 'Follower erkannt, Leader nicht bereit';
 }

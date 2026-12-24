@@ -72,6 +72,8 @@ class SystemApi:
         self._cameras: dict = {}                 # id: name, of the last scan: the only ones that are ever opened
         self._resetting = False
         self._reset_running = None               # its task, which nobody else keeps
+        self._last_reset = None                  # (its answer, when): the page that asked may be gone by then
+        self._no_tower = None                    # why the probe refused the tower's profile, until another choice
         self._net = None                         # the check that runs, or the last one's answer
         self._net_at = float("-inf")
         self._routes = {
@@ -111,14 +113,8 @@ class SystemApi:
             if request.method == "GET":
                 return await handler(request, zone)
             return await handler(await _body(request))
-        except (settings.Unreadable, OSError) as error:
-            _LOGGER.error(f"a request of the System page failed on a file ({type(error).__name__})")
-            return _refused(500, texts_de.FILE_FAILED_DE)
-        except kit_state.Untrusted as refusal:
-            return _refused(409, str(refusal))
         except Exception as error:   # noqa: BLE001 - the last answer is German as well
-            _LOGGER.error(f"{request.method} {path} failed ({type(error).__name__}: {error})")
-            return _refused(500, texts_de.UNFORESEEN_DE)
+            return _refused(*_failed(f"{request.method} {path}", error))
 
     # ── what is so ─────────────────────────────────────────────────────────
 
@@ -136,7 +132,10 @@ class SystemApi:
         arm = {"follower": {"state": verdict.follower_state, "code": verdict.follower_code, "message": why_not},
                "leader": {"state": verdict.leader_state, "code": verdict.leader_code,
                           "message": "" if verdict.leader_code == "leader_absent" else verdict.leader_message},
-               "torqued": verdict.torqued, "partial_samples": verdict.partial_samples}
+               "torqued": verdict.torqued, "partial_samples": verdict.partial_samples,
+               # for whoever stands beside it, on every tab, while it is true
+               "warning": texts_de.STUCK_DE if self._supervisor.stuck
+               else texts_de.ARM_LETS_GO_DE if self._supervisor.arm_is_alone else ""}
         return _json(200, {
             "lan_ip": await _beside(_lan_ip), "hostname": socket.gethostname(), "agent_ready": True,
             "agent_version": self._version, "system_files_stale": False, "system_files_version": None, "manager_up": True,
@@ -149,10 +148,11 @@ class SystemApi:
             "robot_profiles": [{"id": robot_env.ROBOT_TYPE, "display_de": PROFILE.display_name_de,
                                 "scan_requires_leader": False, "camera_roles": _roles_of(kit)}],
             "hardware_ready": ready, "cameras": kit.camera_roles, "follower_only": True, "images": None,
-            "scene_camera_profile": kit.scene_camera_profile, "scene_camera_hint": None,
+            "scene_camera_profile": kit.scene_camera_profile, "scene_camera_hint": self._no_tower,
             # what the Pi does not say
             "host_kind": "windows", "zone": zone, "phone_supported": False, "wrist_camera": kit.wrist_camera, "arm": arm,
             "environment": self._supervisor.phase, "proxy_notes": SCHOOL_PROXY.lines,
+            "last_end": self._last_end(), "last_reset": _aged(self._last_reset),
             "lan_mode": {"enabled": self._policy.lan_mode, "url": None, "paired_clients": 0},
             "update_mode": self._policy.update_mode,
             "firmware": {"version": verdict.firmware_version, "protocol": verdict.firmware_protocol,
@@ -161,6 +161,15 @@ class SystemApi:
                     "untrusted_folders": self._kit.untrusted_folders},
             "capture": {"ok": capture_ok, "code": capture_code, "message": capture_says},
             "sandbox": {"ok": False, "message": texts_de.SANDBOX_MISSING_DE}})
+
+    def _last_end(self):
+        """How the last start, or what it brought up, came to an end nobody asked for; ``None`` from the next start on."""
+        if (ended := self._supervisor.last_end) is None:
+            return None
+        answer, at = ended
+        # That something is stuck is ``arm.warning``'s, for as long as it is; what is left of it then is that nothing runs.
+        message = texts_de.START_FAILED_DE if answer.outcome == supervisor.STUCK else _not_started(answer)[1]
+        return _aged(({"code": answer.outcome.replace(" ", "_"), "message": message}, at))
 
     def _hardware(self, holder) -> tuple:
         """Whether a start can go on now, and the German reason why not: a follower that is found, set up and speaks this
@@ -260,18 +269,13 @@ class SystemApi:
             return _json(200, {"ok": True, "message": texts_de.STARTED_DE})
         if answer.outcome == supervisor.ALREADY_UP:
             return _json(200, {"ok": True, "already_running": True, "message": texts_de.ALREADY_UP_DE})
-        return _refused(*{
-            supervisor.NOT_READY: (400, answer.message or texts_de.ARMS_NOT_ASKED_DE),
-            supervisor.NOT_PREPARED: (409, answer.message or texts_de.START_FAILED_DE),
-            supervisor.CANCELLED: (409, texts_de.CANCELLED_DE), supervisor.BUSY: (503, texts_de.BUSY_DE),
-            supervisor.CLOSING: (503, texts_de.CLOSING_DE), supervisor.STUCK: (500, texts_de.STUCK_DE),
-            supervisor.NO_READY: (500, texts_de.TIER_NOT_READY_DE),
-            supervisor.CRASHED: (500, texts_de.TIER_KEEPS_ENDING_DE)}[answer.outcome])
+        return _refused(*_not_started(answer))
 
     async def _stop(self, body: dict) -> web.Response:
         answer = await self._ask("stop", STOP_ANSWER_S)
-        if answer.outcome == supervisor.STOPPED:
-            return _json(200, {"ok": True, "message": texts_de.STOPPED_DE})
+        if answer.outcome in (supervisor.STOPPED, supervisor.NOTHING_RAN):
+            return _json(200, {"ok": True, "message": texts_de.STOPPED_DE if answer.outcome == supervisor.STOPPED
+                               else texts_de.NOTHING_RAN_DE})
         return _refused(*{supervisor.STUCK: (500, texts_de.STUCK_DE), supervisor.BUSY: (503, texts_de.BUSY_DE),
                           supervisor.CLOSING: (503, texts_de.CLOSING_DE)}[answer.outcome])
 
@@ -290,9 +294,9 @@ class SystemApi:
             return _refused(404, verdict.follower_message, notice="")
         if verdict.follower_code != "ok":
             return _refused(409, verdict.follower_message, notice="", **found)
-        both = verdict.leader_code == "ok"
-        return _json(200, {"ok": True, "notice": "", **found,
-                           "message": texts_de.ARMS_FOUND_DE if both else texts_de.FOLLOWER_FOUND_DE})
+        return _json(200, {"ok": True, "notice": "", **found, "message": {
+            "ok": texts_de.ARMS_FOUND_DE, "leader_absent": texts_de.FOLLOWER_FOUND_DE}.get(
+                verdict.leader_code, texts_de.LEADER_NOT_READY_DE.format(why=verdict.leader_message))})
 
     async def _leader(self, body: dict) -> web.Response:
         """Teleoperation is C5-02's; until then there is nothing to switch."""
@@ -375,6 +379,7 @@ class SystemApi:
         if not answer.get("reason_de"):
             return None
         await _beside(lambda: self._kit.change(camera_roles=roles, scene_camera_profile=kit_state.LEGACY))
+        self._no_tower = answer["reason_de"]
         return _refused(409, answer["reason_de"], scene_camera_profile=kit_state.LEGACY)
 
     async def _scene_camera_profile(self, body: dict) -> web.Response:
@@ -389,6 +394,7 @@ class SystemApi:
             if refusal is not None:
                 return refusal
         await _beside(lambda: self._kit.change(scene_camera_profile=wanted))
+        self._no_tower = None
         return _json(200, {"ok": True, "scene_camera_profile": wanted,
                            "message": texts_de.TOWER_ON_DE if wanted == kit_state.TOWER else texts_de.TOWER_OFF_DE})
 
@@ -425,27 +431,35 @@ class SystemApi:
             return _refused(503, texts_de.BUSY_DE)
         self._resetting = True                   # before anything is waited for: from here on nothing else starts
         self._reset_running = asyncio.create_task(self._reset())
-        return await asyncio.shield(self._reset_running)     # a page that is closed cancels its answer, not the reset
+        return _json(*await asyncio.shield(self._reset_running))     # a closed page cancels its answer, not the reset
 
-    async def _reset(self) -> web.Response:
+    async def _reset(self) -> tuple:
+        try:
+            status, message, more = await self._emptied()
+        except Exception as error:   # noqa: BLE001 - whoever asked may be gone, and the data is not
+            (status, message), more = _failed("the reset", error), {}
+        said = {"ok": status == 200, "message": message}
+        self._last_reset = said, time.monotonic()
+        return status, said | more
+
+    async def _emptied(self) -> tuple:
         """It holds the robot itself: the environment lets go of it when it stops."""
         try:
             if (held := await _beside(lambda: self._kit.take("reset"))) is not None:
-                return _refused(409, held)
+                return 409, held, {}
             answer = await self._ask("stop", STOP_ANSWER_S, for_the_reset=True)
-            if answer.outcome != supervisor.STOPPED:
-                return _refused(500, texts_de.STUCK_DE) if answer.outcome == supervisor.STUCK else _refused(
-                    503, texts_de.BUSY_DE)
+            if answer.outcome not in (supervisor.STOPPED, supervisor.NOTHING_RAN):
+                return (500, texts_de.STUCK_DE, {}) if answer.outcome == supervisor.STUCK else (503, texts_de.BUSY_DE, {})
             left, remains = await _beside(self._wipe)
         finally:
             self._resetting = False
             await _beside(lambda: self._kit.release("reset"))
         if left:
             _LOGGER.error(f"{len(left)} parts could not be deleted at the reset: {left[:5]}")
-            return _refused(500, texts_de.RESET_LEFT_DE)
+            return 500, texts_de.RESET_LEFT_DE, {}
         _LOGGER.info("[INFO] " + texts_de.RESET_DONE_DE)
-        return _json(200, {"ok": True, "kit_arm_check_remains": remains,
-                           "message": texts_de.RESET_DONE_DE + (" " + texts_de.RESET_REMAINS_DE if remains else "")})
+        return 200, texts_de.RESET_DONE_DE + (" " + texts_de.RESET_REMAINS_DE if remains else ""), {
+            "kit_arm_check_remains": remains}
 
     def _wipe(self) -> tuple:
         """``(what is still there, whether another account's arm check is)``. A link in a folder's place is taken away, and
@@ -473,6 +487,33 @@ class SystemApi:
             with contextlib.suppress(FileNotFoundError):
                 (root / "settings.json").unlink()
         return left, self._kit.reset()
+
+
+def _not_started(answer: supervisor.Answer) -> tuple:
+    """Why no environment runs: the status and the sentence."""
+    return {supervisor.NOT_READY: (400, answer.message or texts_de.ARMS_NOT_ASKED_DE),
+            supervisor.NOT_PREPARED: (409, answer.message or texts_de.START_FAILED_DE),
+            supervisor.LOST: (409, texts_de.NOT_BACK_DE.format(why=answer.message)),
+            supervisor.CANCELLED: (409, texts_de.CANCELLED_DE), supervisor.BUSY: (503, texts_de.BUSY_DE),
+            supervisor.CLOSING: (503, texts_de.CLOSING_DE), supervisor.STUCK: (500, texts_de.STUCK_DE),
+            supervisor.NO_READY: (500, texts_de.TIER_NOT_READY_DE),
+            supervisor.CRASHED: (500, texts_de.TIER_KEEPS_ENDING_DE)}[answer.outcome]
+
+
+def _aged(noted):
+    """``(what was said, when)`` as a page reads it: its clock may be another one."""
+    return None if noted is None else {**noted[0], "age_s": int(time.monotonic() - noted[1])}
+
+
+def _failed(what: str, error: Exception) -> tuple:
+    """The status and the German sentence for a request that raised."""
+    if isinstance(error, kit_state.Untrusted):
+        return 409, str(error)
+    if isinstance(error, (settings.Unreadable, OSError)):
+        _LOGGER.error(f"{what} failed on a file ({type(error).__name__})")
+        return 500, texts_de.FILE_FAILED_DE
+    _LOGGER.error(f"{what} failed ({type(error).__name__}: {error})")
+    return 500, texts_de.UNFORESEEN_DE
 
 
 def _beside(function) -> asyncio.Future:

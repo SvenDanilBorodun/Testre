@@ -22,7 +22,9 @@ import { signedOut } from '../features/session/sessionActions';
 import { moveToPage } from '../features/ui/uiSlice';
 import PageType from '../constants/pageType';
 import StudentApp from '../StudentApp';
-import { PI_PORT_BLOCKED_HINT, PiModeProvider, STATION_LINK_HINT } from '../utils/piMode';
+import { PI_PORT_BLOCKED_HINT, PiModeProvider, STATION_DOWN_HINT, STATION_LINK_HINT } from '../utils/piMode';
+import { STATION_SILENT_ARM_DE } from '../components/ArmFalls/armFallsCopy';
+import { SILENT_AFTER_MS } from '../components/ArmFalls/ArmWarning';
 import { setPageHostnameForTests } from '../utils/pageHost';
 import ANSWERS from '../pages/__tests__/stationAnswers.fixtures.json';
 
@@ -67,7 +69,7 @@ async function openTheApp({ at = STATION, link = 'disconnected', signedIn = true
   global.fetch = vi.fn(async (url) => {
     const path = String(url).split('?')[0];
     if (path === '/pi-mode.json') return json(at.marker);
-    if (path === '/api/system/status') return json(status);
+    if (path === '/api/system/status' && status !== null) return json(status);
     throw new TypeError('Failed to fetch');
   });
   store.dispatch(signedOut());
@@ -127,7 +129,7 @@ describe('while the robot\'s environment is down', () => {
   it('Start and Aufnahme send the student to the System tab', async () => {
     await openTheApp();
     await show(PageType.HOME);
-    expect(screen.getByText('Die Roboter-Umgebung läuft nicht. Starte sie im Tab „System".')).toBeInTheDocument();
+    expect(screen.getByText(STATION_DOWN_HINT)).toBeInTheDocument();
     await show(PageType.RECORD);
     expect(screen.getByText(/Die Umgebung läuft nicht\. Starte sie im Tab „System“/)).toBeInTheDocument();
   });
@@ -159,6 +161,14 @@ describe('while it runs and the page does not reach the robot\'s service', () =>
     }
   });
 
+  it('an Orange Pi keeps its own words on the screen that waits', async () => {
+    await openTheApp({ at: PI });
+    await wait(90000);
+    const cover = document.querySelector('.fixed.inset-0');
+    expect(cover.textContent).toContain(PI_PORT_BLOCKED_HINT);
+    expect(cover.textContent).not.toContain(STATION_LINK_HINT);
+  });
+
   it('an Orange Pi in the same state keeps its own words', async () => {
     ros.connected = true;
     await openTheApp({ at: PI });
@@ -169,5 +179,65 @@ describe('while it runs and the page does not reach the robot\'s service', () =>
     expect(screen.getAllByText(PI_PORT_BLOCKED_HINT)).toHaveLength(1);
     expect(screen.getByText(/Die Umgebung läuft nicht\. Starte sie im Tab „System“/)).toBeInTheDocument();
     expect(words()).not.toContain(STATION_LINK_HINT);
+  });
+});
+
+describe('an arm that may fall on a hand', () => {
+  const PAGES = [PageType.HOME, PageType.RECORD, PageType.TRAINING, PageType.INFERENCE, PageType.EDIT_DATASET, PageType.WORKSHOP,
+    PageType.SYSTEM];
+  const STUCK = ANSWERS['status: stuck'].body;
+  const ALONE = ANSWERS['status: after a stop'].body;
+  const warnings = () => screen.queryAllByTestId('arm-warning').map((bar) => bar.textContent);
+
+  it.each([['what cannot be ended', STUCK], ['nobody holds it any more', ALONE]])(
+    'is said on every tab, for as long as the station says it: %s', async (_, body) => {
+      status = body;
+      expect(body.arm.warning).toMatch(/Halte ihn fest/);
+      await openTheApp();
+      for (const page of PAGES) {
+        await show(page); // eslint-disable-line no-await-in-loop
+        expect(warnings()).toEqual([body.arm.warning]);
+      }
+      await wait(240000);
+      expect(warnings()).toEqual([body.arm.warning]);
+      status = { ...body, arm: { ...body.arm, warning: '' } };
+      await wait(16000);
+      expect(warnings()).toEqual([]);
+    });
+
+  it('and to whoever is not signed in', async () => {
+    status = STUCK;
+    await openTheApp({ signedIn: false });
+    expect(warnings()).toEqual([STUCK.arm.warning]);
+  });
+
+  it('a station that falls silent while its environment ran: the page says it, since nobody else does', async () => {
+    status = ANSWERS['status: up, torqued, proxy'].body;
+    await openTheApp();
+    status = null;
+    await wait(15000 + SILENT_AFTER_MS / 2);
+    expect(warnings()).toEqual([]);                                     // one late answer is no silence
+    await wait(SILENT_AFTER_MS);
+    for (const page of PAGES) {
+      await show(page); // eslint-disable-line no-await-in-loop
+      expect(warnings()).toEqual([STATION_SILENT_ARM_DE]);
+    }
+    status = ANSWERS['status: up, torqued, proxy'].body;
+    await wait(16000);
+    expect(warnings()).toEqual([]);
+  });
+
+  it('a silent station whose environment did not run says nothing of an arm', async () => {
+    status = ANSWERS['status: follower only'].body;
+    await openTheApp();
+    status = null;
+    await wait(60000);
+    expect(warnings()).toEqual([]);
+  });
+
+  it('an Orange Pi never has that bar', async () => {
+    status = { ...STUCK, host_kind: undefined };
+    await openTheApp({ at: PI });
+    expect(warnings()).toEqual([]);
   });
 });

@@ -83,15 +83,29 @@ describe('the page per host and zone', () => {
     expect(container.innerHTML).toMatchSnapshot('orange pi');
   });
 
+  it('an Orange Pi with everything open, each piece of text by itself', async () => {
+    // Serialised HTML joins neighbouring pieces of text; a browser places each by itself (N1 of the first check).
+    answers['POST /scan-arms'] = [409, { ok: false, message: 'Der Agent sagt Nein.' }];
+    const { container } = mount(PI, { piMode: true, stationMode: false });
+    await press('Arme scannen');
+    await press('Daten zurücksetzen');
+    expect(container).toMatchSnapshot('orange pi, first question');
+    await press('Fortfahren');
+    expect(container).toMatchSnapshot('orange pi, last question');
+  });
+
   it.each([['local', false], ['lan', true]])('a Windows PC, zone %s', (zone, piMode) => {
     const { container } = mount({ ...statusOf('both arms'), zone }, { piMode, stationMode: !piMode });
     expect(container).toMatchSnapshot();
   });
 
-  it('a Windows PC before its station has answered is no Orange Pi either', () => {
-    mount(null, { agentReachable: false });
+  it('a Windows PC before its station has answered is no Orange Pi either, and claims nothing', () => {
+    const view = mount(null, { agentReachable: null });
     expect(screen.getByText('Windows-PC')).toBeInTheDocument();
     expect(screen.queryByText('Orange Pi')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/antwortet|gestoppt|läuft\./);
+    mockPi = { ...mockPi, agentReachable: false };
+    view.rerender(<SystemPage />);
     expect(screen.getByRole('status')).toHaveTextContent(STATION_DE.silent);
   });
 });
@@ -107,7 +121,7 @@ describe('what is not said on a Windows PC', () => {
       expect(document.body.textContent).not.toMatch(words);
     }
     expect(screen.getByText('USB-Kabel und 12-V-Netzteil prüfen.')).toBeInTheDocument();
-    expect(within(card('Daten zurücksetzen')).getByText(/dieses Windows-Kontos auf diesem PC\. Danach müssen die Kameras/)).toBeInTheDocument();
+    expect(within(card('Daten zurücksetzen')).getByText(/alle EduBotics-Daten dieses Windows-Kontos\. Danach müssen die Kameras/)).toBeInTheDocument();
     expect(within(card('Aktualisierung')).getByText('Version 3.1.0')).toBeInTheDocument();
   });
 
@@ -159,6 +173,7 @@ describe('the arms', () => {
     expect(button('Umgebung starten')).toBeDisabled();
     expect(button('Umgebung starten')).toHaveAttribute('title', FOLLOWER_FIRST);
     expect(screen.getByText(FOLLOWER_FIRST)).toBeInTheDocument();
+    expect(arms().textContent).not.toContain(WITHOUT_LEADER);
   });
 
   it('no leader is no fault, whatever sentence comes with it', () => {
@@ -169,18 +184,39 @@ describe('the arms', () => {
     expect(within(arms()).getByText(WITHOUT_LEADER)).toBeInTheDocument();
   });
 
-  it('a leader that is there and not ready says why; so does a follower that needs a workshop', () => {
-    const status = statusOf('follower only');
-    status.arm.leader = { state: 'absent', code: 'leader_fingerprint', message: 'Der Leader-Arm ist nicht korrekt eingerichtet (Servo 3).' };
-    const view = mount(status);
-    expect(within(arms()).getByText(status.arm.leader.message)).toBeInTheDocument();
-    const broken = statusOf('both arms');
-    broken.hardware_ready = false;
-    broken.arm.follower = { state: 'absent', code: 'fw_note', message: 'Eine Zeile.\nNoch eine.' };
-    become(view, broken);
-    expect(within(arms()).getByText(/Eine Zeile\.\s*Noch eine\./)).toHaveClass('whitespace-pre-line');
-    expect(within(arms()).getByText('Beide Arme erkannt')).not.toHaveClass('eb-pill--success');
-  });
+  // Plugged in, with a port, and not usable: nothing on the page may be built on the first (N3, N4 of the first check).
+  it.each([['is another arm', 'leader_fingerprint', 'COM9'], ['has no name for its port', 'leader_torqued', null]])(
+    'a leader that %s is no leader to record with, and says why', (_, code, port) => {
+      const status = statusOf('up, no leader');
+      status.arms_identified = { follower: 'COM7', leader: port, both: port !== null };
+      status.arm.leader = { state: 'fault', code, message: 'An der Leader-Buchse steckt ein anderer Arm.' };
+      mount(status);
+      expect(within(arms()).getByText('Follower erkannt, Leader nicht bereit')).toHaveClass('eb-pill--success');
+      expect(within(arms()).getByText(status.arm.leader.message)).toBeInTheDocument();
+      expect(within(arms()).getByText(WITHOUT_LEADER)).toBeInTheDocument();
+      expect(document.body.textContent).not.toMatch(/Beide Arme|wechsle zur Aufnahme/);
+    });
+
+  it.each([['not set up', 'provision_fault', 'COM7'], ['newer than the app', 'app_too_old', 'COM7'],
+    ['of a code nobody knows', 'something_new', null]])(
+    'a follower that is %s: its own sentence, where the start is as well, and no word on cables', async (_, code, port) => {
+      const status = statusOf('no arm');
+      const says = 'Eine Zeile.\nNoch eine.';
+      status.arms_identified.follower = port;
+      status.arm.follower = { state: 'absent', code, message: says };
+      answers['POST /scan-arms'] = [409, { ok: false, message: says }];
+      mount(status);
+      expect(within(arms()).getByText('Nicht bereit')).toHaveClass('eb-pill--neutral');
+      expect(within(arms()).getByText(/Eine Zeile\.\s*Noch eine\./)).toHaveClass('whitespace-pre-line');
+      expect(button('Umgebung starten')).toHaveAttribute('title', says);
+      expect(within(card('Roboter-Umgebung')).getByText(/Noch eine\./)).toBeInTheDocument();
+      expect(document.body.textContent).not.toMatch(/Bitte zuerst den Follower-Arm|Ohne Leader-Arm/);
+      if (screen.queryByRole('alertdialog')) await press(ARM_FALLS_CANCEL_DE);
+      await press('Arme verbinden');
+      if (screen.queryByRole('alertdialog')) await press('Trotzdem verbinden');
+      expect(refusal()).toHaveTextContent('Noch eine.');
+      expect(screen.queryByText('Hilfe bei Problemen')).toBeNull();
+    });
 
   it('an arm that is known without a name of its port is known all the same', () => {
     const status = statusOf('follower only');
@@ -216,7 +252,7 @@ describe('a refusal of the station', () => {
 
   it.each([
     ['Arme verbinden', 'POST /scan-arms', /Schritt A/],
-    ['Kameras suchen', 'GET /cameras/scan', /Schritt C/],
+    ['Kameras suchen', 'GET /cameras/scan', /Schritt B/],
     ['Umgebung starten', 'POST /environment/start', 'Roboter-Umgebung'],
     ['Stoppen', 'POST /environment/stop', 'Roboter-Umgebung'],
     ['Netzwerk prüfen', 'GET /netzwerk-check', 'Netzwerk-Check'],
@@ -243,7 +279,7 @@ describe('a refusal of the station', () => {
     mount(statusOf('follower only'));
     await press('Kameras suchen');
     await press('Zuordnung speichern');
-    expect(within(card(/Schritt C/)).getByRole('alert')).toHaveTextContent(LONG);
+    expect(within(card(/Schritt B/)).getByRole('alert')).toHaveTextContent(LONG);
     fireEvent.click(screen.getByRole('checkbox', { name: /Turm-Kamera/ }));
     expect(refusal()).toBeNull();
     await waitFor(() => expect(refusal()).toHaveTextContent(ANSWERS['tower: no scene camera'].body.message));
@@ -289,17 +325,14 @@ describe('a refusal of the station', () => {
     expect(screen.queryByText('Hilfe bei Problemen')).toBeNull();
   });
 
-  it('of a start that was stopped is no news to whoever stopped it', async () => {
-    let refuse;
-    answers['POST /environment/start'] = new Promise((resolve) => { refuse = resolve; });
-    answers['POST /environment/stop'] = 'stop: stopped';
-    const view = mount(statusOf('follower only'));
-    await press('Umgebung starten');
-    become(view, { ...statusOf('starting') });
-    await press('Stoppen');
-    await act(async () => { refuse([409, { ok: false, message: 'Der Start wurde abgebrochen, weil „Stoppen“ geklickt wurde.' }]); });
-    expect(refusal()).toBeNull();
-    expect(mockToast.success).toHaveBeenCalledWith('Roboter-Umgebung gestoppt.');
+  it('an answer without a text breaks nothing either', async () => {
+    for (const [name, request] of [['Umgebung starten', 'POST /environment/start'], ['Arme verbinden', 'POST /scan-arms']]) {
+      answers[request] = [200, { ok: true, message: { text: 'x' } }];
+      const view = mount(statusOf('follower only'));
+      await press(name); // eslint-disable-line no-await-in-loop
+      view.unmount();
+    }
+    expect(mockToast.success.mock.calls.map(([text]) => text)).toEqual(['Roboter-Umgebung gestartet.', 'Roboterarm erkannt.']);
   });
 
   it('of a start that takes long goes once the environment runs', async () => {
@@ -310,6 +343,117 @@ describe('a refusal of the station', () => {
     expect(refusal()).toHaveTextContent(/läuft weiter/);
     become(view, statusOf('up, no leader'));
     expect(refusal()).toBeNull();
+  });
+});
+
+// ── how something ended is the station's to say, not this page's ───────────────
+
+describe('how it ended', () => {
+  const CRASHED = statusOf('three crashes, twelve minutes ago');
+  const MANY = statusOf('cancelled, tower refused, reset left something');
+  const STUCK = statusOf('stuck');
+  const env = () => card('Roboter-Umgebung');
+
+  it('stands in the card for whoever opens the page, with its age, whoever clicked and wherever', async () => {
+    const view = mount(CRASHED);
+    expect(within(env()).getByRole('alert')).toHaveTextContent(`Vor 12 Minuten: ${CRASHED.last_end.message}`);
+    view.unmount();                                                     // another tab, a reload, a second window
+    mount(CRASHED);
+    expect(within(env()).getByRole('alert')).toHaveTextContent(CRASHED.last_end.message);
+    for (const name of ['Netzwerk prüfen', 'Kameras suchen', 'Stoppen']) {
+      await press(name); // eslint-disable-line no-await-in-loop
+      expect(within(env()).getByRole('alert')).toHaveTextContent(CRASHED.last_end.message);
+    }
+  });
+
+  it('goes with the next start, from the click on, and with the station\'s word', async () => {
+    answers['POST /environment/start'] = new Promise(() => {});
+    const view = mount({ ...CRASHED, arm: { ...CRASHED.arm, torqued: false } });
+    await press('Umgebung starten');
+    expect(within(env()).queryByRole('alert')).toBeNull();
+    become(view, statusOf('up, no leader'));
+    expect(within(env()).queryByRole('alert')).toBeNull();
+  });
+
+  it.each([[0, ''], [59, ''], [60, 'Vor einer Minute: '], [3599, 'Vor 59 Minuten: '], [3600, 'Vor einer Stunde: '], [9000, 'Vor 2 Stunden: '],
+    [undefined, ''], ['alt', ''], [-5, '']])('%s s old: „%s“', (age, before) => {
+    mount({ ...CRASHED, last_end: { ...CRASHED.last_end, age_s: age } });
+    expect(within(env()).getByRole('alert').textContent).toBe(before + CRASHED.last_end.message);
+  });
+
+  it('a start that somebody cancelled is no fault, and is not said twice', async () => {
+    let refuse;
+    answers['POST /environment/start'] = new Promise((resolve) => { refuse = resolve; });
+    const view = mount(statusOf('follower only'), { refreshAgentStatus: async () => MANY });
+    await press('Umgebung starten');
+    become(view, { ...MANY, last_reset: null });
+    await act(async () => { refuse([ANSWERS['start: cancelled'].status, ANSWERS['start: cancelled'].body]); });
+    expect(screen.getAllByText(MANY.last_end.message)).toHaveLength(1);
+    expect(screen.getByText(MANY.last_end.message)).toHaveAttribute('role', 'status');
+    expect(refusal()).toBeNull();
+  });
+
+  it.each([
+    ['a start', 'Umgebung starten', 'POST /environment/start', 'start: three crashes', CRASHED, CRASHED.last_end.message],
+    ['a stop', 'Stoppen', 'POST /environment/stop', 'stop: stuck', STUCK, STUCK.arm.warning],
+  ])('%s that ended in what the station says keeps no copy here', async (_, name, request, answer, after, message) => {
+    answers[request] = answer;
+    const before = name === 'Stoppen' ? { ...statusOf('up, no leader'), robot_type: 'x' } : statusOf('follower only');
+    const view = mount(before, { refreshAgentStatus: async () => after });
+    expect(ANSWERS[answer].body.message).toBe(message);
+    await press(name);
+    await settled();
+    become(view, { ...after, last_end: null });                          // another window started it again
+    expect(refusal()).toBeNull();
+  });
+
+  it('a refusal that is no end is said here: „Ein anderer Vorgang läuft gerade“', async () => {
+    answers['POST /environment/start'] = [503, { ok: false, message: 'Ein anderer Vorgang läuft gerade.' }];
+    mount({ ...CRASHED, arm: { ...CRASHED.arm, torqued: false } }, { refreshAgentStatus: async () => CRASHED });
+    await press('Umgebung starten');
+    await settled();
+    expect(screen.getAllByRole('alert').map((box) => box.textContent)).toContain('Ein anderer Vorgang läuft gerade.');
+  });
+
+  it('of a reset that left something, and why the tower\'s switch is off', () => {
+    const view = mount(MANY);
+    expect(within(card('Daten zurücksetzen')).getByRole('alert')).toHaveTextContent(MANY.last_reset.message);
+    expect(screen.getByTestId('scene-camera-hint')).toHaveTextContent(MANY.scene_camera_hint);
+    become(view, { ...MANY, last_reset: { ok: true, message: 'Gelöscht.', age_s: 300 } });
+    expect(within(card('Daten zurücksetzen')).getByRole('status')).toHaveTextContent('Vor 5 Minuten: Gelöscht.');
+    expect(within(card('Daten zurücksetzen')).queryByRole('alert')).toBeNull();
+  });
+
+  it('and the tower\'s own refusal is not said twice', async () => {
+    answers['POST /scene-camera-profile'] = 'tower: refused';
+    const view = mount(statusOf('both arms'), { refreshAgentStatus: async () => MANY });
+    fireEvent.click(screen.getByRole('checkbox', { name: /Turm-Kamera/ }));
+    await settled();
+    become(view, { ...MANY, last_end: null, last_reset: null });
+    await settled();
+    expect(screen.getAllByText(MANY.scene_camera_hint)).toHaveLength(1);
+  });
+});
+
+// ── a station that does not answer ───────────────────────────────────────────
+
+describe('while the station is silent', () => {
+  const env = () => card('Roboter-Umgebung');
+  const silent = (name) => mount(statusOf(name), { agentReachable: false });
+
+  it.each([['up, torqued, proxy'], ['starting'], ['follower only']])('the page claims no state, last seen: %s', (name) => {
+    silent(name);
+    expect(within(env()).getByText('keine Antwort')).toBeInTheDocument();
+    expect(env().textContent).not.toMatch(/Umgebung läuft\.|gestoppt|startet|zur Aufnahme/i);
+    expect(within(card(/Schritt A/)).getByText('Unbekannt')).toHaveClass('eb-pill--neutral');
+    expect(screen.getByText(STATION_DE.silent)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/versucht es/);
+  });
+
+  it('„Stoppen“ stays open over what ran, and a second start stays shut', () => {
+    silent('up, torqued, proxy');
+    expect(button('Stoppen')).toBeEnabled();
+    expect(button('Umgebung starten')).toBeDisabled();
   });
 });
 
@@ -376,6 +520,19 @@ describe('the environment', () => {
     expect(sent('/environment/start')).toEqual([{ cloud_only: false }]);
     become(view, statusOf('starting'));
     expect(within(env()).getByText(ENVIRONMENT_DE.starting.line)).toBeInTheDocument();
+  });
+
+  it('and after a reload in the middle, when no click is known', () => {
+    mount(statusOf('starting'));
+    expect(button('Wird gestartet …')).toBeDisabled();
+  });
+
+  it('the keyboard goes on where the state is said, not at the page\'s top', async () => {
+    answers['POST /environment/start'] = new Promise(() => {});
+    mount(statusOf('follower only'));
+    button('Umgebung starten').focus();
+    await press('Umgebung starten');
+    expect(within(env()).getByText(ENVIRONMENT_DE.preparing.line)).toHaveFocus();
   });
 
   it('„Stoppen“ too', async () => {
@@ -570,7 +727,9 @@ describe('the kit', () => {
     [3, '3 Kalibrier-Ordner auf diesem PC werden nicht verwendet. Bitte die IT ansprechen.'], [0, null], ['2', null], [-1, null]])(
     'folders that are not used: %s', (count, line) => {
       mount({ ...statusOf('both arms'), kit: { untrusted_folders: count } });
-      expect(screen.queryByText(/Kalibrier-Ordner/)?.textContent ?? null).toBe(line);
+      const shown = screen.queryByText(/Kalibrier-Ordner/);
+      expect(shown?.textContent ?? null).toBe(line);
+      expect(/amber/.test(shown?.className ?? '')).toBe(line !== null);
     });
 });
 
@@ -578,7 +737,7 @@ describe('the cameras', () => {
   it('why none opens, in the station\'s words or in a neutral one', () => {
     const status = statusOf('today\'s product');
     const view = mount(status);
-    const cameras = () => card(/Schritt C/);
+    const cameras = () => card(/Schritt B/);
     expect(within(cameras()).getByText(status.capture.message)).toBeInTheDocument();
     become(view, { ...status, capture: { ok: false, code: 'something_new', message: '' } });
     expect(within(cameras()).getByText(STATION_DE.capture)).toBeInTheDocument();
@@ -610,11 +769,12 @@ describe('the cameras', () => {
 // ── whatever it says ─────────────────────────────────────────────────────────
 
 describe('a status of an older, a newer or a broken station', () => {
-  const KEYS = ['arm', 'kit', 'capture', 'sandbox', 'firmware', 'wrist_camera', 'lan_mode', 'environment', 'proxy_notes', 'zone',
+  const KEYS = ['last_end', 'last_reset', 'scene_camera_hint', 'arm', 'kit', 'capture', 'sandbox', 'firmware', 'wrist_camera', 'lan_mode', 'environment', 'proxy_notes', 'zone',
     'update_mode', 'images', 'arms_identified', 'agent_version', 'robot_profiles', 'container_status', 'phone_supported', 'cameras'];
   const JUNK = [undefined, null, true, false, 0, NaN, -7, '', 'was?', [], [null], [{}], {}, { ok: false }, { ok: 'ja', message: { a: 1 } },
     { follower: null, leader: 7 }, { follower: { code: {}, message: [], state: 1 }, leader: 'x', torqued: {} },
-    { arm_check: { present: true, kind: {}, created_utc: 5, account: {}, own: 'x' }, holder: {}, untrusted_folders: 1.5 }];
+    { code: {}, message: 'Ein Satz.', age_s: 'x', ok: {} }, { code: 'cancelled', message: { a: 1 }, age_s: NaN },
+    { warning: { a: 1 } }, { arm_check: { present: true, kind: {}, created_utc: 5, account: {}, own: 'x' }, holder: {}, untrusted_folders: 1.5 }];
 
   it.each(KEYS)('%s can be anything: the page stands and shows no raw value', (key) => {
     for (const junk of JUNK) {

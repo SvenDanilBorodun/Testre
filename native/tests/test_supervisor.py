@@ -253,6 +253,77 @@ def test_no_end_that_nobody_waits_for_is_silent():
         assert said == [(s.TOO_SLOW,)] * late + [(s.NOT_BACK,)] and table.machine.phase is s.DOWN
 
 
+def never_ready(table):
+    table("start", "a start", True)
+    table("prepared", table.machine.number, True)
+    table.wait(s.READY_S)
+    table.the_pair_ends()
+
+
+def three_ends(table):
+    table("start", "a start", True)
+    for _ in range(s.CRASHES):
+        table.pair()
+        table.the_pair_ends()
+        table.wait(s.RESPAWN_S)
+
+
+def lost(table):
+    table("start", "a start", True)
+    table.pair()
+    table.the_pair_ends()
+    table.wait(s.RESPAWN_S)
+    table("prepared", table.machine.number, False)
+
+
+def stuck_and_wanted(table):
+    table("start", "a start", True)
+    table.pair()
+    table("ended", s.ARM_LINK, table.machine.number)
+    table.wait(s.ROBOT_TIER_STOP_BUDGET_S)
+    table.wait(s.KILL_WAIT_S)
+    assert table.machine.stuck
+    table("ended", s.ROBOT_TIER, table.machine.number)
+    assert not table.machine.stuck
+
+
+ENDS = {
+    s.NOT_READY: lambda table: (table("start", "a start", False), table("looked", False)),
+    s.NOT_PREPARED: lambda table: (table("start", "a start", True), table("prepared", table.machine.number, False)),
+    s.NO_READY: never_ready, s.CRASHED: three_ends, s.LOST: lost, s.STUCK: stuck_and_wanted,
+    s.CANCELLED: lambda table: (table("start", "a start", True), table("stop", "a stop")),
+}
+
+
+@pytest.mark.parametrize("how", ENDS, ids=str)
+def test_how_it_ended_is_there_until_the_next_start(how):
+    """For whoever opens the page later, in any window: no other click takes it away, and no time (M1, N2)."""
+    table = Table()
+    table("looked", True)
+    assert table.machine.end is None
+    ENDS[how](table)
+    assert table.machine.phase is s.DOWN and table.machine.end is how
+    table("stop", "a stop at rest")
+    table.wait(3600)
+    table("look", "a look")
+    assert table.machine.end is how
+    table("looked", True)
+    assert table.machine.end is (None if how is s.NOT_READY else how), "a look alone says anew what the arms are"
+    table("start", "the next", True)
+    assert table.machine.end is None
+    table.pair()
+    table("stop", "a stop")
+    table.the_pair_ends()
+    assert table.machine.phase is s.DOWN and table.machine.end is None, "as asked: nothing to say"
+
+
+def test_a_stop_that_ends_nothing_says_so():
+    table = Table()
+    assert table("stop", "during the first look") == [(s.ANSWER, "during the first look", s.NOTHING_RAN)]
+    table("looked", True)
+    assert table("stop", "at rest") == [(s.ANSWER, "at rest", s.NOTHING_RAN)] and table.machine.phase is s.DOWN
+
+
 def test_a_logoff_in_the_middle_of_an_orderly_end_has_its_own_budget():
     table = Table(has_capture=True).up()
     table("leave", s.ORDERLY)

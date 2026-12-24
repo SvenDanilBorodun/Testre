@@ -215,10 +215,10 @@ exports[`the page per host and zone > a Windows PC, zone lan 1`] = `
                       aria-hidden="true"
                       class="su-sys-step__disc"
                     >
-                      C
+                      B
                     </span>
                     <span>
-                      Schritt C — Kameras
+                      Schritt B — Kameras
                     </span>
                   </span>
                 </h3>
@@ -235,7 +235,7 @@ exports[`the page per host and zone > a Windows PC, zone lan 1`] = `
               <p
                 class="text-sm text-[var(--ink-2)]"
               >
-                Noch keine Kameras gesucht. „Kameras suchen" klicken.
+                Noch keine Kameras gesucht. „Kameras suchen“ klicken.
               </p>
               <div
                 class="mt-4"
@@ -288,6 +288,7 @@ exports[`the page per host and zone > a Windows PC, zone lan 1`] = `
               <p
                 aria-live="polite"
                 class="text-sm text-[var(--ink-2)] mb-3"
+                tabindex="-1"
               >
                 Startet den Roboterarm und die Kameras. Voraussetzung: Follower-Arm erkannt.
               </p>
@@ -478,9 +479,7 @@ exports[`the page per host and zone > a Windows PC, zone lan 1`] = `
               <p
                 class="text-sm text-[var(--ink-2)] mb-3"
               >
-                Löscht die Datensätze, den Hugging-Face-Zwischenspeicher und die Kalibrierung dieses Windows-Kontos sowie die Einstellungen des Roboters.
-                 
-                Das kann nicht rückgängig gemacht werden.
+                Löscht die Datensätze, den Hugging-Face-Zwischenspeicher und die Kalibrierung dieses Windows-Kontos sowie die Einstellungen des Roboters. Das kann nicht rückgängig gemacht werden.
               </p>
               <div
                 class="su-sys-hazard"
@@ -752,10 +751,10 @@ exports[`the page per host and zone > a Windows PC, zone local 1`] = `
                       aria-hidden="true"
                       class="su-sys-step__disc"
                     >
-                      C
+                      B
                     </span>
                     <span>
-                      Schritt C — Kameras
+                      Schritt B — Kameras
                     </span>
                   </span>
                 </h3>
@@ -772,7 +771,7 @@ exports[`the page per host and zone > a Windows PC, zone local 1`] = `
               <p
                 class="text-sm text-[var(--ink-2)]"
               >
-                Noch keine Kameras gesucht. „Kameras suchen" klicken.
+                Noch keine Kameras gesucht. „Kameras suchen“ klicken.
               </p>
               <div
                 class="mt-4"
@@ -825,6 +824,7 @@ exports[`the page per host and zone > a Windows PC, zone local 1`] = `
               <p
                 aria-live="polite"
                 class="text-sm text-[var(--ink-2)] mb-3"
+                tabindex="-1"
               >
                 Startet den Roboterarm und die Kameras. Voraussetzung: Follower-Arm erkannt.
               </p>
@@ -1015,9 +1015,7 @@ exports[`the page per host and zone > a Windows PC, zone local 1`] = `
               <p
                 class="text-sm text-[var(--ink-2)] mb-3"
               >
-                Löscht die Datensätze, den Hugging-Face-Zwischenspeicher und die Kalibrierung dieses Windows-Kontos sowie die Einstellungen des Roboters.
-                 
-                Das kann nicht rückgängig gemacht werden.
+                Löscht die Datensätze, den Hugging-Face-Zwischenspeicher und die Kalibrierung dieses Windows-Kontos sowie die Einstellungen des Roboters. Das kann nicht rückgängig gemacht werden.
               </p>
               <div
                 class="su-sys-hazard"
@@ -1064,6 +1062,1474 @@ exports[`the page per host and zone > a Windows PC, zone local 1`] = `
                   </svg>
                   Daten zurücksetzen
                 </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`the page per host and zone > an Orange Pi with everything open, each piece of text by itself > orange pi, first question 1`] = `
+<div>
+  <div
+    class="h-full w-full overflow-y-auto"
+  >
+    <div
+      class="eb-shell"
+    >
+      <div
+        class="eb-section eb-section--md flex items-start justify-between gap-6 mb-6 md:mb-8"
+      >
+        <div
+          class="min-w-0"
+        >
+          <div
+            class="eb-section__eyebrow text-xs font-mono text-[var(--ink-3)] uppercase tracking-wider"
+          >
+            <span
+              class="su-sys-eyebrow"
+            >
+              Orange Pi
+            </span>
+          </div>
+          <h1
+            class="eb-section__title text-[28px] font-semibold tracking-tight mt-1 leading-[1.2] text-[var(--ink)]"
+          >
+            System
+          </h1>
+          <p
+            class="eb-section__desc text-[15px] text-[var(--ink-3)] mt-2"
+          >
+            Richte deinen Roboter ein: Arme und Kameras scannen, Umgebung starten, aktualisieren.
+          </p>
+        </div>
+      </div>
+      <div
+        class="mb-4 rounded-[var(--radius-sm)] bg-[var(--bg-sunk)] p-3 text-sm text-[var(--ink-2)]"
+        role="status"
+      >
+        <div
+          class="font-semibold"
+        >
+          Eine Systemdatei-Aktualisierung wurde nicht übernommen
+        </div>
+        <p
+          class="mt-1"
+        >
+          Der Pi läuft normal weiter — mit der zuletzt funktionierenden Konfiguration. Eine Änderung aus einer neueren Version konnte nicht übernommen werden; den Grund nennt das Protokoll. Beim nächsten Neustart versucht der Pi es automatisch erneut.
+        </p>
+        <p
+          class="mt-1 text-xs text-[var(--ink-3)]"
+        >
+          Die installierten Systemdateien stammen aus Version
+           
+          <span
+            class="font-mono"
+          >
+            2.41.0
+          </span>
+          .
+        </p>
+      </div>
+      <div
+        class="su-sys-grid"
+      >
+        <section
+          class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card su-sys-addr"
+        >
+          <div
+            class="eb-card__body"
+          >
+            <div
+              class="su-sys-addr__main"
+            >
+              <div
+                class="su-lab"
+              >
+                Adresse dieses Roboters
+              </div>
+              <div
+                class="su-screen su-screen--full su-sys-addr__screen"
+              >
+                <span
+                  aria-hidden="true"
+                  class="su-sys-addr__disc"
+                >
+                  <span
+                    aria-hidden="true"
+                    class="su-led su-led--sig su-led--none"
+                    style="width: 10px; height: 10px;"
+                  />
+                </span>
+                <span
+                  class="min-w-0"
+                >
+                  <span
+                    class="su-sys-addr__ip su-dot"
+                    style="--su-ip-len: 11;"
+                  >
+                    192.168.1.7
+                  </span>
+                  <span
+                    class="su-sys-addr__host"
+                  >
+                    edubotics-07
+                    .local
+                  </span>
+                </span>
+              </div>
+              <p
+                class="su-sys-addr__desc"
+              >
+                Diese Adresse steht auf dem Etikett am Gerät. Ruf sie im Browser auf, um von einem anderen PC auf den Roboter zuzugreifen.
+              </p>
+            </div>
+            <div
+              class="su-sys-addr__chips"
+            >
+              <span
+                class="eb-pill eb-pill--success inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 border rounded-full whitespace-nowrap bg-[var(--success-wash)] text-[color:var(--success)] border-transparent"
+              >
+                <span
+                  aria-hidden="true"
+                  class="su-led su-led--ok su-led--none"
+                  style="width: 7px; height: 7px;"
+                />
+                Agent bereit
+              </span>
+              <span
+                class="eb-pill eb-pill--success inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 border rounded-full whitespace-nowrap bg-[var(--success-wash)] text-[color:var(--success)] border-transparent"
+              >
+                <span
+                  aria-hidden="true"
+                  class="su-led su-led--ok su-led--none"
+                  style="width: 7px; height: 7px;"
+                />
+                Weboberfläche 
+                läuft
+              </span>
+              <span
+                class="eb-pill eb-pill--neutral inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 border rounded-full whitespace-nowrap bg-[var(--bg-sunk)] text-[var(--ink-2)] border-[var(--line)]"
+              >
+                <span
+                  aria-hidden="true"
+                  class="su-led su-led--off su-led--none"
+                  style="width: 7px; height: 7px;"
+                />
+                Roboter 
+                gestoppt
+              </span>
+            </div>
+          </div>
+        </section>
+        <div
+          class="su-sys-col su-sys-col--a"
+        >
+          <section
+            class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card"
+          >
+            <header
+              class="eb-card__head flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-[var(--line)]"
+            >
+              <div
+                class="min-w-0"
+              >
+                <h3
+                  class="eb-card__title eb-card__title--serif text-sm font-semibold text-[var(--ink)] tracking-tight"
+                >
+                  Modus
+                </h3>
+              </div>
+            </header>
+            <div
+              class="eb-card__body p-5"
+            >
+              <div
+                class="mb-4"
+              >
+                <label
+                  class="su-lab block"
+                  for="eb-robot-type"
+                >
+                  Robotertyp
+                </label>
+                <div
+                  class="su-sys-type"
+                >
+                  <select
+                    class="su-field mt-1 h-11 w-full max-w-md px-3"
+                    id="eb-robot-type"
+                  >
+                    <option
+                      value="omx_full"
+                    >
+                      OMX – Voll
+                    </option>
+                    <option
+                      value="v1_studio"
+                    >
+                      V1 – Roboter Studio
+                    </option>
+                  </select>
+                  <span
+                    class="su-sys-type__robot"
+                  >
+                    <span
+                      aria-label="OMX – Voll"
+                      class="su-robot"
+                      role="img"
+                      style="width: 72px; height: 72px;"
+                    >
+                      <img
+                        alt=""
+                        decoding="async"
+                        draggable="false"
+                        loading="lazy"
+                        src="/robots/omx_full.webp"
+                      />
+                    </span>
+                  </span>
+                </div>
+                <p
+                  class="mt-2 text-[13px] text-[var(--ink-2)]"
+                >
+                  Wähle, welcher Roboter an diesem Pi angeschlossen ist.
+                   
+                  Dieser Typ braucht beide Arme — Leader und Follower.
+                   
+                  Der Typ lässt sich nur ändern, solange die Roboter-Umgebung gestoppt ist.
+                </p>
+              </div>
+              <label
+                class="su-sys-cloud flex items-start gap-4 cursor-pointer"
+              >
+                <input
+                  class="su-switch"
+                  type="checkbox"
+                />
+                <span
+                  class="text-sm text-[var(--ink-2)]"
+                >
+                  <span
+                    class="font-medium text-[var(--ink)]"
+                  >
+                    Cloud-Modus (ohne Roboter)
+                  </span>
+                  <br />
+                  Überspringt Arme und Kameras — nur Training und Datensätze. Die Weboberfläche läuft dann trotzdem.
+                </span>
+              </label>
+            </div>
+          </section>
+          <section
+            class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card"
+          >
+            <header
+              class="eb-card__head flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-[var(--line)]"
+            >
+              <div
+                class="min-w-0"
+              >
+                <h3
+                  class="eb-card__title eb-card__title--serif text-sm font-semibold text-[var(--ink)] tracking-tight"
+                >
+                  <span
+                    class="su-sys-step"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="su-sys-step__disc"
+                    >
+                      A
+                    </span>
+                    <span>
+                      Schritt A — Arme scannen
+                    </span>
+                  </span>
+                </h3>
+              </div>
+              <span
+                class="eb-pill eb-pill--success inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 border rounded-full whitespace-nowrap bg-[var(--success-wash)] text-[color:var(--success)] border-transparent"
+              >
+                <span
+                  aria-hidden="true"
+                  class="su-led su-led--ok su-led--none"
+                  style="width: 7px; height: 7px;"
+                />
+                Beide Arme erkannt
+              </span>
+            </header>
+            <div
+              class="eb-card__body p-5"
+            >
+              <div
+                class="su-sys-scan"
+              >
+                <div
+                  aria-hidden="true"
+                  class="su-screen su-screen--full su-sys-radar"
+                >
+                  <span
+                    class="su-sys-radar__sweep"
+                  />
+                  <span
+                    class="su-sys-radar__blip su-sys-radar__blip--l"
+                  />
+                  <span
+                    class="su-sys-radar__blip su-sys-radar__blip--f"
+                  />
+                </div>
+                <div
+                  class="su-sys-scan__side"
+                >
+                  <div
+                    class="grid grid-cols-1 lg:grid-cols-1 gap-3 mb-3"
+                  >
+                    <div
+                      class="su-sys-well"
+                    >
+                      <div
+                        class="su-sys-well__lab"
+                      >
+                        Leader
+                      </div>
+                      <div
+                        class="font-mono text-sm text-[var(--ink)] break-all"
+                      >
+                        /dev/serial/by-id/l
+                      </div>
+                    </div>
+                    <div
+                      class="su-sys-well"
+                    >
+                      <div
+                        class="su-sys-well__lab"
+                      >
+                        Follower
+                      </div>
+                      <div
+                        class="font-mono text-sm text-[var(--ink)] break-all"
+                      >
+                        /dev/serial/by-id/f
+                      </div>
+                    </div>
+                  </div>
+                  <div
+                    class="flex flex-wrap items-center gap-2"
+                  >
+                    <button
+                      class="eb-btn eb-btn--primary eb-btn--md inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-10 px-4 text-sm bg-[var(--accent)] text-white hover:brightness-110 active:brightness-95 border border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      Arme scannen
+                    </button>
+                    <button
+                      class="eb-btn eb-btn--secondary eb-btn--md inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-10 px-4 text-sm bg-white text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      Vollständig neu scannen
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <p
+                class="mt-3 text-sm text-[color:var(--danger)]"
+              >
+                Der Agent sagt Nein.
+              </p>
+              <div
+                class="mt-3 rounded-[14px] bg-[var(--amber-wash)] p-3 text-sm text-[color:var(--amber)]"
+              >
+                <div
+                  class="font-medium mb-1"
+                >
+                  Hilfe bei Problemen
+                </div>
+                <ul
+                  class="list-disc pl-5 space-y-1"
+                >
+                  <li>
+                    Beide Arme über USB anschließen und einschalten (12-V-Netzteil).
+                  </li>
+                  <li>
+                    Rechte fehlen? Der Benutzer muss in den Gruppen
+                     
+                    <span
+                      class="font-mono"
+                    >
+                      dialout
+                    </span>
+                     und
+                     
+                    <span
+                      class="font-mono"
+                    >
+                      video
+                    </span>
+                     sein.
+                  </li>
+                  <li>
+                    USB-Kabel neu einstecken und erneut scannen.
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </section>
+          <section
+            class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card"
+          >
+            <header
+              class="eb-card__head flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-[var(--line)]"
+            >
+              <div
+                class="min-w-0"
+              >
+                <h3
+                  class="eb-card__title eb-card__title--serif text-sm font-semibold text-[var(--ink)] tracking-tight"
+                >
+                  <span
+                    class="su-sys-step"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="su-sys-step__disc"
+                    >
+                      C
+                    </span>
+                    <span>
+                      Schritt C — Kameras
+                    </span>
+                  </span>
+                </h3>
+              </div>
+              <button
+                class="eb-btn eb-btn--secondary eb-btn--sm inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-8 px-3 text-xs bg-white text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Kameras suchen
+              </button>
+            </header>
+            <div
+              class="eb-card__body p-5"
+            >
+              <p
+                class="text-sm text-[var(--ink-2)]"
+              >
+                Noch keine Kameras gesucht. „Kameras suchen" klicken.
+              </p>
+              <div
+                class="mt-4"
+              >
+                <label
+                  class="flex items-start gap-4 cursor-pointer"
+                >
+                  <input
+                    class="su-switch"
+                    type="checkbox"
+                  />
+                  <span
+                    class="text-sm text-[var(--ink-2)]"
+                  >
+                    <span
+                      class="font-medium text-[var(--ink)]"
+                    >
+                      Turm-Kamera (Turm-Kit)
+                    </span>
+                    <br />
+                    Die Szenen-Kamera ist die Kamera auf dem Turm (1920 × 1080 MJPEG). Gilt ab dem nächsten „Umgebung starten“.
+                  </span>
+                </label>
+              </div>
+              <div
+                class="mt-3 rounded-[14px] bg-[var(--amber-wash)] p-3 text-sm text-[color:var(--amber)]"
+                data-testid="scene-camera-hint"
+                role="status"
+              >
+                Hinweis zur Kamera.
+              </div>
+            </div>
+          </section>
+        </div>
+        <div
+          class="su-sys-col su-sys-col--b"
+        >
+          <section
+            class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card"
+          >
+            <header
+              class="eb-card__head flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-[var(--line)]"
+            >
+              <div
+                class="min-w-0"
+              >
+                <h3
+                  class="eb-card__title eb-card__title--serif text-sm font-semibold text-[var(--ink)] tracking-tight"
+                >
+                  Roboter-Umgebung
+                </h3>
+              </div>
+            </header>
+            <div
+              class="eb-card__body p-5"
+            >
+              <p
+                class="text-sm text-[var(--ink-2)] mb-3"
+              >
+                Startet Arme und Kameras. Voraussetzung: beide Arme erkannt.
+              </p>
+              <div
+                aria-hidden="true"
+                class="su-screen su-screen--full su-sys-env"
+              >
+                <span
+                  aria-hidden="true"
+                  class="su-led su-led--off su-led--none"
+                  style="width: 12px; height: 12px;"
+                />
+                <span
+                  class="su-sys-env__word su-dot"
+                >
+                  gestoppt
+                </span>
+                <span
+                  class="su-sys-env__dots"
+                >
+                  <i
+                    style="--i: 0;"
+                  />
+                  <i
+                    style="--i: 1;"
+                  />
+                  <i
+                    style="--i: 2;"
+                  />
+                  <i
+                    style="--i: 3;"
+                  />
+                  <i
+                    style="--i: 4;"
+                  />
+                  <i
+                    style="--i: 5;"
+                  />
+                  <i
+                    style="--i: 6;"
+                  />
+                  <i
+                    style="--i: 7;"
+                  />
+                </span>
+              </div>
+              <div
+                class="flex flex-wrap items-center gap-2"
+              >
+                <button
+                  class="eb-btn eb-btn--primary eb-btn--md inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-10 px-4 text-sm bg-[var(--accent)] text-white hover:brightness-110 active:brightness-95 border border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  Umgebung starten
+                </button>
+                <button
+                  class="eb-btn eb-btn--secondary eb-btn--md inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-10 px-4 text-sm bg-white text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled=""
+                >
+                  Stoppen
+                </button>
+              </div>
+            </div>
+          </section>
+          <section
+            class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card"
+          >
+            <header
+              class="eb-card__head flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-[var(--line)]"
+            >
+              <div
+                class="min-w-0"
+              >
+                <h3
+                  class="eb-card__title eb-card__title--serif text-sm font-semibold text-[var(--ink)] tracking-tight"
+                >
+                  Aktualisierung
+                </h3>
+              </div>
+              <span
+                class="text-[13px] text-[var(--ink-2)]"
+              >
+                Noch nie aktualisiert
+              </span>
+            </header>
+            <div
+              class="eb-card__body p-5"
+            >
+              <p
+                class="text-sm text-[var(--ink-2)] mb-3"
+              >
+                Lädt die neuesten Container-Images. Die Weboberfläche wird zuletzt neu gestartet — die Seite lädt sich danach kurz selbst neu.
+              </p>
+              <button
+                class="eb-btn eb-btn--secondary eb-btn--md inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-10 px-4 text-sm bg-white text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Jetzt aktualisieren
+              </button>
+            </div>
+          </section>
+          <section
+            class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card"
+          >
+            <header
+              class="eb-card__head flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-[var(--line)]"
+            >
+              <div
+                class="min-w-0"
+              >
+                <h3
+                  class="eb-card__title eb-card__title--serif text-sm font-semibold text-[var(--ink)] tracking-tight"
+                >
+                  Netzwerk-Check
+                </h3>
+              </div>
+              <button
+                class="eb-btn eb-btn--secondary eb-btn--sm inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-8 px-3 text-xs bg-white text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Netzwerk prüfen
+              </button>
+            </header>
+            <div
+              class="eb-card__body p-5"
+            >
+              <p
+                class="text-sm text-[var(--ink-2)] mb-3"
+              >
+                Prüft, ob Cloud, Registry und Hugging Face erreichbar sind und ob die Uhrzeit stimmt — die häufigsten Ursachen für Fehler im Schulnetz.
+              </p>
+              <p
+                class="text-sm text-[var(--ink-2)]"
+              >
+                Noch nicht geprüft.
+              </p>
+            </div>
+          </section>
+          <section
+            class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card"
+          >
+            <header
+              class="eb-card__head flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-[var(--line)]"
+            >
+              <div
+                class="min-w-0"
+              >
+                <h3
+                  class="eb-card__title eb-card__title--serif text-sm font-semibold text-[var(--ink)] tracking-tight"
+                >
+                  Protokoll
+                </h3>
+              </div>
+              <button
+                class="eb-btn eb-btn--secondary eb-btn--sm inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-8 px-3 text-xs bg-white text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Anzeigen
+              </button>
+            </header>
+            <div
+              class="eb-card__body p-5"
+            >
+              <p
+                class="text-sm text-[var(--ink-2)]"
+              >
+                Live-Meldungen des Roboters (mit ausgeblendeten Passwörtern).
+              </p>
+            </div>
+          </section>
+          <section
+            class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card"
+          >
+            <header
+              class="eb-card__head flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-[var(--line)]"
+            >
+              <div
+                class="min-w-0"
+              >
+                <h3
+                  class="eb-card__title eb-card__title--serif text-sm font-semibold text-[var(--ink)] tracking-tight"
+                >
+                  Daten zurücksetzen
+                </h3>
+              </div>
+            </header>
+            <div
+              class="eb-card__body p-5"
+            >
+              <p
+                class="text-sm text-[var(--ink-2)] mb-3"
+              >
+                Löscht Datensätze, den Hugging-Face-Zwischenspeicher und die Roboter-Studio-Kalibrierung. Das kann nicht rückgängig gemacht werden.
+              </p>
+              <div
+                class="rounded-[14px] bg-[var(--danger-wash)] p-3"
+              >
+                <p
+                  class="text-sm text-[color:var(--danger)] mb-2"
+                >
+                  Wirklich alle Daten löschen? Datensätze und Kalibrierung gehen verloren.
+                </p>
+                <div
+                  class="flex items-center gap-2"
+                >
+                  <button
+                    class="eb-btn eb-btn--secondary eb-btn--md inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-10 px-4 text-sm bg-white text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    Abbrechen
+                  </button>
+                  <button
+                    class="eb-btn eb-btn--danger eb-btn--md inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-10 px-4 text-sm bg-[var(--danger)] text-white hover:brightness-110 border border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    Fortfahren
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`the page per host and zone > an Orange Pi with everything open, each piece of text by itself > orange pi, last question 1`] = `
+<div>
+  <div
+    class="h-full w-full overflow-y-auto"
+  >
+    <div
+      class="eb-shell"
+    >
+      <div
+        class="eb-section eb-section--md flex items-start justify-between gap-6 mb-6 md:mb-8"
+      >
+        <div
+          class="min-w-0"
+        >
+          <div
+            class="eb-section__eyebrow text-xs font-mono text-[var(--ink-3)] uppercase tracking-wider"
+          >
+            <span
+              class="su-sys-eyebrow"
+            >
+              Orange Pi
+            </span>
+          </div>
+          <h1
+            class="eb-section__title text-[28px] font-semibold tracking-tight mt-1 leading-[1.2] text-[var(--ink)]"
+          >
+            System
+          </h1>
+          <p
+            class="eb-section__desc text-[15px] text-[var(--ink-3)] mt-2"
+          >
+            Richte deinen Roboter ein: Arme und Kameras scannen, Umgebung starten, aktualisieren.
+          </p>
+        </div>
+      </div>
+      <div
+        class="mb-4 rounded-[var(--radius-sm)] bg-[var(--bg-sunk)] p-3 text-sm text-[var(--ink-2)]"
+        role="status"
+      >
+        <div
+          class="font-semibold"
+        >
+          Eine Systemdatei-Aktualisierung wurde nicht übernommen
+        </div>
+        <p
+          class="mt-1"
+        >
+          Der Pi läuft normal weiter — mit der zuletzt funktionierenden Konfiguration. Eine Änderung aus einer neueren Version konnte nicht übernommen werden; den Grund nennt das Protokoll. Beim nächsten Neustart versucht der Pi es automatisch erneut.
+        </p>
+        <p
+          class="mt-1 text-xs text-[var(--ink-3)]"
+        >
+          Die installierten Systemdateien stammen aus Version
+           
+          <span
+            class="font-mono"
+          >
+            2.41.0
+          </span>
+          .
+        </p>
+      </div>
+      <div
+        class="su-sys-grid"
+      >
+        <section
+          class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card su-sys-addr"
+        >
+          <div
+            class="eb-card__body"
+          >
+            <div
+              class="su-sys-addr__main"
+            >
+              <div
+                class="su-lab"
+              >
+                Adresse dieses Roboters
+              </div>
+              <div
+                class="su-screen su-screen--full su-sys-addr__screen"
+              >
+                <span
+                  aria-hidden="true"
+                  class="su-sys-addr__disc"
+                >
+                  <span
+                    aria-hidden="true"
+                    class="su-led su-led--sig su-led--none"
+                    style="width: 10px; height: 10px;"
+                  />
+                </span>
+                <span
+                  class="min-w-0"
+                >
+                  <span
+                    class="su-sys-addr__ip su-dot"
+                    style="--su-ip-len: 11;"
+                  >
+                    192.168.1.7
+                  </span>
+                  <span
+                    class="su-sys-addr__host"
+                  >
+                    edubotics-07
+                    .local
+                  </span>
+                </span>
+              </div>
+              <p
+                class="su-sys-addr__desc"
+              >
+                Diese Adresse steht auf dem Etikett am Gerät. Ruf sie im Browser auf, um von einem anderen PC auf den Roboter zuzugreifen.
+              </p>
+            </div>
+            <div
+              class="su-sys-addr__chips"
+            >
+              <span
+                class="eb-pill eb-pill--success inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 border rounded-full whitespace-nowrap bg-[var(--success-wash)] text-[color:var(--success)] border-transparent"
+              >
+                <span
+                  aria-hidden="true"
+                  class="su-led su-led--ok su-led--none"
+                  style="width: 7px; height: 7px;"
+                />
+                Agent bereit
+              </span>
+              <span
+                class="eb-pill eb-pill--success inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 border rounded-full whitespace-nowrap bg-[var(--success-wash)] text-[color:var(--success)] border-transparent"
+              >
+                <span
+                  aria-hidden="true"
+                  class="su-led su-led--ok su-led--none"
+                  style="width: 7px; height: 7px;"
+                />
+                Weboberfläche 
+                läuft
+              </span>
+              <span
+                class="eb-pill eb-pill--neutral inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 border rounded-full whitespace-nowrap bg-[var(--bg-sunk)] text-[var(--ink-2)] border-[var(--line)]"
+              >
+                <span
+                  aria-hidden="true"
+                  class="su-led su-led--off su-led--none"
+                  style="width: 7px; height: 7px;"
+                />
+                Roboter 
+                gestoppt
+              </span>
+            </div>
+          </div>
+        </section>
+        <div
+          class="su-sys-col su-sys-col--a"
+        >
+          <section
+            class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card"
+          >
+            <header
+              class="eb-card__head flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-[var(--line)]"
+            >
+              <div
+                class="min-w-0"
+              >
+                <h3
+                  class="eb-card__title eb-card__title--serif text-sm font-semibold text-[var(--ink)] tracking-tight"
+                >
+                  Modus
+                </h3>
+              </div>
+            </header>
+            <div
+              class="eb-card__body p-5"
+            >
+              <div
+                class="mb-4"
+              >
+                <label
+                  class="su-lab block"
+                  for="eb-robot-type"
+                >
+                  Robotertyp
+                </label>
+                <div
+                  class="su-sys-type"
+                >
+                  <select
+                    class="su-field mt-1 h-11 w-full max-w-md px-3"
+                    id="eb-robot-type"
+                  >
+                    <option
+                      value="omx_full"
+                    >
+                      OMX – Voll
+                    </option>
+                    <option
+                      value="v1_studio"
+                    >
+                      V1 – Roboter Studio
+                    </option>
+                  </select>
+                  <span
+                    class="su-sys-type__robot"
+                  >
+                    <span
+                      aria-label="OMX – Voll"
+                      class="su-robot"
+                      role="img"
+                      style="width: 72px; height: 72px;"
+                    >
+                      <img
+                        alt=""
+                        decoding="async"
+                        draggable="false"
+                        loading="lazy"
+                        src="/robots/omx_full.webp"
+                      />
+                    </span>
+                  </span>
+                </div>
+                <p
+                  class="mt-2 text-[13px] text-[var(--ink-2)]"
+                >
+                  Wähle, welcher Roboter an diesem Pi angeschlossen ist.
+                   
+                  Dieser Typ braucht beide Arme — Leader und Follower.
+                   
+                  Der Typ lässt sich nur ändern, solange die Roboter-Umgebung gestoppt ist.
+                </p>
+              </div>
+              <label
+                class="su-sys-cloud flex items-start gap-4 cursor-pointer"
+              >
+                <input
+                  class="su-switch"
+                  type="checkbox"
+                />
+                <span
+                  class="text-sm text-[var(--ink-2)]"
+                >
+                  <span
+                    class="font-medium text-[var(--ink)]"
+                  >
+                    Cloud-Modus (ohne Roboter)
+                  </span>
+                  <br />
+                  Überspringt Arme und Kameras — nur Training und Datensätze. Die Weboberfläche läuft dann trotzdem.
+                </span>
+              </label>
+            </div>
+          </section>
+          <section
+            class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card"
+          >
+            <header
+              class="eb-card__head flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-[var(--line)]"
+            >
+              <div
+                class="min-w-0"
+              >
+                <h3
+                  class="eb-card__title eb-card__title--serif text-sm font-semibold text-[var(--ink)] tracking-tight"
+                >
+                  <span
+                    class="su-sys-step"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="su-sys-step__disc"
+                    >
+                      A
+                    </span>
+                    <span>
+                      Schritt A — Arme scannen
+                    </span>
+                  </span>
+                </h3>
+              </div>
+              <span
+                class="eb-pill eb-pill--success inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 border rounded-full whitespace-nowrap bg-[var(--success-wash)] text-[color:var(--success)] border-transparent"
+              >
+                <span
+                  aria-hidden="true"
+                  class="su-led su-led--ok su-led--none"
+                  style="width: 7px; height: 7px;"
+                />
+                Beide Arme erkannt
+              </span>
+            </header>
+            <div
+              class="eb-card__body p-5"
+            >
+              <div
+                class="su-sys-scan"
+              >
+                <div
+                  aria-hidden="true"
+                  class="su-screen su-screen--full su-sys-radar"
+                >
+                  <span
+                    class="su-sys-radar__sweep"
+                  />
+                  <span
+                    class="su-sys-radar__blip su-sys-radar__blip--l"
+                  />
+                  <span
+                    class="su-sys-radar__blip su-sys-radar__blip--f"
+                  />
+                </div>
+                <div
+                  class="su-sys-scan__side"
+                >
+                  <div
+                    class="grid grid-cols-1 lg:grid-cols-1 gap-3 mb-3"
+                  >
+                    <div
+                      class="su-sys-well"
+                    >
+                      <div
+                        class="su-sys-well__lab"
+                      >
+                        Leader
+                      </div>
+                      <div
+                        class="font-mono text-sm text-[var(--ink)] break-all"
+                      >
+                        /dev/serial/by-id/l
+                      </div>
+                    </div>
+                    <div
+                      class="su-sys-well"
+                    >
+                      <div
+                        class="su-sys-well__lab"
+                      >
+                        Follower
+                      </div>
+                      <div
+                        class="font-mono text-sm text-[var(--ink)] break-all"
+                      >
+                        /dev/serial/by-id/f
+                      </div>
+                    </div>
+                  </div>
+                  <div
+                    class="flex flex-wrap items-center gap-2"
+                  >
+                    <button
+                      class="eb-btn eb-btn--primary eb-btn--md inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-10 px-4 text-sm bg-[var(--accent)] text-white hover:brightness-110 active:brightness-95 border border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      Arme scannen
+                    </button>
+                    <button
+                      class="eb-btn eb-btn--secondary eb-btn--md inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-10 px-4 text-sm bg-white text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      Vollständig neu scannen
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <p
+                class="mt-3 text-sm text-[color:var(--danger)]"
+              >
+                Der Agent sagt Nein.
+              </p>
+              <div
+                class="mt-3 rounded-[14px] bg-[var(--amber-wash)] p-3 text-sm text-[color:var(--amber)]"
+              >
+                <div
+                  class="font-medium mb-1"
+                >
+                  Hilfe bei Problemen
+                </div>
+                <ul
+                  class="list-disc pl-5 space-y-1"
+                >
+                  <li>
+                    Beide Arme über USB anschließen und einschalten (12-V-Netzteil).
+                  </li>
+                  <li>
+                    Rechte fehlen? Der Benutzer muss in den Gruppen
+                     
+                    <span
+                      class="font-mono"
+                    >
+                      dialout
+                    </span>
+                     und
+                     
+                    <span
+                      class="font-mono"
+                    >
+                      video
+                    </span>
+                     sein.
+                  </li>
+                  <li>
+                    USB-Kabel neu einstecken und erneut scannen.
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </section>
+          <section
+            class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card"
+          >
+            <header
+              class="eb-card__head flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-[var(--line)]"
+            >
+              <div
+                class="min-w-0"
+              >
+                <h3
+                  class="eb-card__title eb-card__title--serif text-sm font-semibold text-[var(--ink)] tracking-tight"
+                >
+                  <span
+                    class="su-sys-step"
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="su-sys-step__disc"
+                    >
+                      C
+                    </span>
+                    <span>
+                      Schritt C — Kameras
+                    </span>
+                  </span>
+                </h3>
+              </div>
+              <button
+                class="eb-btn eb-btn--secondary eb-btn--sm inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-8 px-3 text-xs bg-white text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Kameras suchen
+              </button>
+            </header>
+            <div
+              class="eb-card__body p-5"
+            >
+              <p
+                class="text-sm text-[var(--ink-2)]"
+              >
+                Noch keine Kameras gesucht. „Kameras suchen" klicken.
+              </p>
+              <div
+                class="mt-4"
+              >
+                <label
+                  class="flex items-start gap-4 cursor-pointer"
+                >
+                  <input
+                    class="su-switch"
+                    type="checkbox"
+                  />
+                  <span
+                    class="text-sm text-[var(--ink-2)]"
+                  >
+                    <span
+                      class="font-medium text-[var(--ink)]"
+                    >
+                      Turm-Kamera (Turm-Kit)
+                    </span>
+                    <br />
+                    Die Szenen-Kamera ist die Kamera auf dem Turm (1920 × 1080 MJPEG). Gilt ab dem nächsten „Umgebung starten“.
+                  </span>
+                </label>
+              </div>
+              <div
+                class="mt-3 rounded-[14px] bg-[var(--amber-wash)] p-3 text-sm text-[color:var(--amber)]"
+                data-testid="scene-camera-hint"
+                role="status"
+              >
+                Hinweis zur Kamera.
+              </div>
+            </div>
+          </section>
+        </div>
+        <div
+          class="su-sys-col su-sys-col--b"
+        >
+          <section
+            class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card"
+          >
+            <header
+              class="eb-card__head flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-[var(--line)]"
+            >
+              <div
+                class="min-w-0"
+              >
+                <h3
+                  class="eb-card__title eb-card__title--serif text-sm font-semibold text-[var(--ink)] tracking-tight"
+                >
+                  Roboter-Umgebung
+                </h3>
+              </div>
+            </header>
+            <div
+              class="eb-card__body p-5"
+            >
+              <p
+                class="text-sm text-[var(--ink-2)] mb-3"
+              >
+                Startet Arme und Kameras. Voraussetzung: beide Arme erkannt.
+              </p>
+              <div
+                aria-hidden="true"
+                class="su-screen su-screen--full su-sys-env"
+              >
+                <span
+                  aria-hidden="true"
+                  class="su-led su-led--off su-led--none"
+                  style="width: 12px; height: 12px;"
+                />
+                <span
+                  class="su-sys-env__word su-dot"
+                >
+                  gestoppt
+                </span>
+                <span
+                  class="su-sys-env__dots"
+                >
+                  <i
+                    style="--i: 0;"
+                  />
+                  <i
+                    style="--i: 1;"
+                  />
+                  <i
+                    style="--i: 2;"
+                  />
+                  <i
+                    style="--i: 3;"
+                  />
+                  <i
+                    style="--i: 4;"
+                  />
+                  <i
+                    style="--i: 5;"
+                  />
+                  <i
+                    style="--i: 6;"
+                  />
+                  <i
+                    style="--i: 7;"
+                  />
+                </span>
+              </div>
+              <div
+                class="flex flex-wrap items-center gap-2"
+              >
+                <button
+                  class="eb-btn eb-btn--primary eb-btn--md inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-10 px-4 text-sm bg-[var(--accent)] text-white hover:brightness-110 active:brightness-95 border border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  Umgebung starten
+                </button>
+                <button
+                  class="eb-btn eb-btn--secondary eb-btn--md inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-10 px-4 text-sm bg-white text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled=""
+                >
+                  Stoppen
+                </button>
+              </div>
+            </div>
+          </section>
+          <section
+            class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card"
+          >
+            <header
+              class="eb-card__head flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-[var(--line)]"
+            >
+              <div
+                class="min-w-0"
+              >
+                <h3
+                  class="eb-card__title eb-card__title--serif text-sm font-semibold text-[var(--ink)] tracking-tight"
+                >
+                  Aktualisierung
+                </h3>
+              </div>
+              <span
+                class="text-[13px] text-[var(--ink-2)]"
+              >
+                Noch nie aktualisiert
+              </span>
+            </header>
+            <div
+              class="eb-card__body p-5"
+            >
+              <p
+                class="text-sm text-[var(--ink-2)] mb-3"
+              >
+                Lädt die neuesten Container-Images. Die Weboberfläche wird zuletzt neu gestartet — die Seite lädt sich danach kurz selbst neu.
+              </p>
+              <button
+                class="eb-btn eb-btn--secondary eb-btn--md inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-10 px-4 text-sm bg-white text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Jetzt aktualisieren
+              </button>
+            </div>
+          </section>
+          <section
+            class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card"
+          >
+            <header
+              class="eb-card__head flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-[var(--line)]"
+            >
+              <div
+                class="min-w-0"
+              >
+                <h3
+                  class="eb-card__title eb-card__title--serif text-sm font-semibold text-[var(--ink)] tracking-tight"
+                >
+                  Netzwerk-Check
+                </h3>
+              </div>
+              <button
+                class="eb-btn eb-btn--secondary eb-btn--sm inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-8 px-3 text-xs bg-white text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Netzwerk prüfen
+              </button>
+            </header>
+            <div
+              class="eb-card__body p-5"
+            >
+              <p
+                class="text-sm text-[var(--ink-2)] mb-3"
+              >
+                Prüft, ob Cloud, Registry und Hugging Face erreichbar sind und ob die Uhrzeit stimmt — die häufigsten Ursachen für Fehler im Schulnetz.
+              </p>
+              <p
+                class="text-sm text-[var(--ink-2)]"
+              >
+                Noch nicht geprüft.
+              </p>
+            </div>
+          </section>
+          <section
+            class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card"
+          >
+            <header
+              class="eb-card__head flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-[var(--line)]"
+            >
+              <div
+                class="min-w-0"
+              >
+                <h3
+                  class="eb-card__title eb-card__title--serif text-sm font-semibold text-[var(--ink)] tracking-tight"
+                >
+                  Protokoll
+                </h3>
+              </div>
+              <button
+                class="eb-btn eb-btn--secondary eb-btn--sm inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-8 px-3 text-xs bg-white text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Anzeigen
+              </button>
+            </header>
+            <div
+              class="eb-card__body p-5"
+            >
+              <p
+                class="text-sm text-[var(--ink-2)]"
+              >
+                Live-Meldungen des Roboters (mit ausgeblendeten Passwörtern).
+              </p>
+            </div>
+          </section>
+          <section
+            class="eb-card bg-white border border-[var(--line)] rounded-[var(--radius-lg)] shadow-soft su-sys-card"
+          >
+            <header
+              class="eb-card__head flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-[var(--line)]"
+            >
+              <div
+                class="min-w-0"
+              >
+                <h3
+                  class="eb-card__title eb-card__title--serif text-sm font-semibold text-[var(--ink)] tracking-tight"
+                >
+                  Daten zurücksetzen
+                </h3>
+              </div>
+            </header>
+            <div
+              class="eb-card__body p-5"
+            >
+              <p
+                class="text-sm text-[var(--ink-2)] mb-3"
+              >
+                Löscht Datensätze, den Hugging-Face-Zwischenspeicher und die Roboter-Studio-Kalibrierung. Das kann nicht rückgängig gemacht werden.
+              </p>
+              <div
+                class="rounded-[14px] bg-[var(--danger-wash)] p-3 shadow-[inset_0_0_0_1px_#F1C4C4]"
+              >
+                <p
+                  class="text-sm font-medium text-[color:var(--danger)] mb-2"
+                >
+                  Letzte Bestätigung: Dies löscht endgültig alle lokalen Daten. Danach ist der Roboter nicht mehr eingerichtet und braucht den neuen Einrichtungscode, den du gleich siehst.
+                </p>
+                <label
+                  class="block mb-2"
+                >
+                  <span
+                    class="text-xs text-[var(--ink-2)] block mb-1"
+                  >
+                    Zur Bestätigung „
+                    ZURÜCKSETZEN
+                    “ eintippen
+                  </span>
+                  <input
+                    aria-label="Zur Bestätigung ZURÜCKSETZEN eintippen"
+                    autocomplete="off"
+                    class="w-full h-9 px-2 bg-white border border-[var(--line)] rounded-[8px] text-sm text-[var(--ink)]"
+                    spellcheck="false"
+                    type="text"
+                    value=""
+                  />
+                </label>
+                <div
+                  class="flex items-center gap-2"
+                >
+                  <button
+                    class="eb-btn eb-btn--secondary eb-btn--md inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-10 px-4 text-sm bg-white text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    Abbrechen
+                  </button>
+                  <button
+                    class="eb-btn eb-btn--danger eb-btn--md inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-10 px-4 text-sm bg-[var(--danger)] text-white hover:brightness-110 border border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+                    disabled=""
+                  >
+                    Endgültig löschen
+                  </button>
+                </div>
               </div>
             </div>
           </section>

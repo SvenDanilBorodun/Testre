@@ -24,7 +24,7 @@ from edubotics_station import supervisor as s  # noqa: E402
 
 LOOK_LINK = "the look's arm link"
 MOST_REQUESTS = 2                      # of one kind that wait at once: „two clicks, two pages“
-MOST_STATES = 20_000                   # it has 3 884 today
+MOST_STATES = 60_000                   # it has 10 980 today
 SETTLED = (s.DOWN, s.UP, s.GONE)
 
 
@@ -44,7 +44,7 @@ class World:
         return (m.phase, m.deadline is not None, m.arm_link, m.robot_tier, m.wanted, m.killed, m.stuck, m.crashes, m.leaving,
                 m.starting is not None, len(m.stopping), len(m.looking), m.capture, m.bridge, m.capture_crashes,
                 m.capture_deadline is not None, self.alive, self.bridge == m.number if self.bridge else None,
-                tuple(sorted(kind for kind, _ in self.open)), self.wrong)
+                tuple(sorted(kind for kind, _ in self.open)), self.wrong, m.end)
 
     def request(self, kind: str) -> tuple:
         self.asked += 1
@@ -70,9 +70,24 @@ class World:
         if self.machine.wanted and not world.machine.wanted and not (
                 told or world.machine.stopping or world.machine.leaving):
             world.wrong += ("an environment that is gone and told nobody",)
+        world.wrong += tuple(self.told_wrongly(world, name))
         if self.machine.phase is s.GONE is not world.machine.phase:
             world.wrong += ("the station came back from its end",)
         return world, name
+
+    def told_wrongly(self, after: "World", event: str):
+        """What a page that opens later could not read, or would read wrongly, about how it ended (``Machine.end``)."""
+        was, now = self.machine, after.machine
+        if now.wanted and now.end is not None:
+            yield "an old end beside a new start"
+        if was.wanted and not now.wanted:
+            if event.startswith("stop"):
+                if now.end is not (None if was.starting is None else s.CANCELLED):
+                    yield "a stop that says something else than that a start was cancelled"
+            elif now.end is None and not now.leaving:
+                yield "an end nobody can read afterwards"
+        elif now.end is not was.end and not now.wanted and not (was.end is s.NOT_READY and event.startswith("looked")):
+            yield "an end that went, or changed, with an unrelated event"
 
     def did(self, actions) -> None:
         m = self.machine

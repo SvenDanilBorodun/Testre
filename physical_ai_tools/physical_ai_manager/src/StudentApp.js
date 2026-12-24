@@ -31,6 +31,7 @@ import CollisionModal from './components/CollisionModal';
 import PiUpdateGate from './components/PiUpdateGate';
 import PiClaimScreen from './components/PiClaimScreen';
 import PiLoginNotice from './components/PiLoginNotice';
+import ArmWarning from './components/ArmFalls/ArmWarning';
 import DeletionRequestNotice from './components/DeletionRequestNotice';
 import StartupGate from './components/StartupGate';
 import { Avatar, LogoMark } from './components/EbUI';
@@ -63,7 +64,7 @@ import {
 } from './features/workshop/workshopSlice';
 import { isCapabilityVisible, robotGateDecision } from './utils/navGating';
 import { studentAuthGateDecision } from './utils/authGate';
-import { usePiMode } from './utils/piMode';
+import { STATION_DOWN_HINT, usePiMode } from './utils/piMode';
 import {
   ensurePiSession,
   piLoginOf,
@@ -374,8 +375,8 @@ function StudentApp() {
     }
     // The app's window opens before anybody started the robot's environment:
     // there is nothing to wait for then.
-    if (stationMode && !agentStatus?.robot_tier_up) {
-      toast.error('Die Roboter-Umgebung läuft nicht. Starte sie im Tab „System“.', { duration: 4000 });
+    if (stationMode && agentStatus && !agentStatus.robot_tier_up) {
+      toast.error(STATION_DOWN_HINT, { duration: 4000 });
       return;
     }
     // 'wait' — identity hasn't arrived yet. It is boot-set on the server and
@@ -627,6 +628,7 @@ function StudentApp() {
                 the mobile header, both outside <main>. */}
         <main className="flex-1 flex flex-col min-h-0 min-w-0 relative overflow-hidden">
           <PiLoginNotice piMode={piMode} />
+          <ArmWarning />
           {/* An open GDPR deletion request (launch plan step 5): when, by when,
               and the withdrawal. Only once the student is through the gate. */}
           {authGate === 'app' && <DeletionRequestNotice />}

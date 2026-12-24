@@ -13,6 +13,7 @@ from __future__ import annotations
 from concurrent.futures import Future
 import os
 from pathlib import Path
+import re
 import sys
 import threading
 import time
@@ -22,7 +23,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import station_children  # noqa: E402
 import station_rig  # noqa: E402
-from station_rig import Place, Rig, order_of  # noqa: E402
+from station_rig import WITHIN_S, Place, Rig, order_of  # noqa: E402
 from test_robot_tier_boot import product_python  # noqa: E402,F401
 from edubotics_proc import internal_zone  # noqa: E402
 from edubotics_station import kit_state, policy, ports, robot_env, school_proxy, supervisor, texts_de  # noqa: E402
@@ -636,6 +637,114 @@ def test_every_child_is_started_with_no_other_handle_of_the_station(tmp_path, mo
         rig.up()
     assert given == [("capture", 1, "dshow"), ("arm-link", 1, None), ("arm-link", 1, None), ("robot", 2, None)], (
         "and each with an environment the station made, the look's arm link too; the camera's is the capture process's alone")
+
+
+def test_how_a_start_ended_is_noted_before_anybody_is_answered(tmp_path, monkeypatch):
+    """A page asks ``/status`` as soon as it has its answer: it finds there what it was told, and how old it is."""
+    reasons = []
+    given = supervisor._give
+
+    def answered(answer, value):
+        if isinstance(value, supervisor.Answer) and value.outcome == supervisor.NOT_PREPARED:
+            reasons.append((value, rig.supervisor.last_end))
+        given(answer, value)
+    monkeypatch.setattr(supervisor, "_give", answered)
+    with Rig(tmp_path) as rig:
+        assert rig.supervisor.last_end is None
+        rig.place.refuses = texts_de.FILE_FAILED_DE
+        rig.ask("start")
+        ((answer, (noted, at)),) = reasons
+        assert noted == answer == (supervisor.NOT_PREPARED, texts_de.FILE_FAILED_DE)
+        assert time.monotonic() - WITHIN_S < at <= time.monotonic()
+        assert rig.ask("stop").outcome == supervisor.NOTHING_RAN and rig.supervisor.last_end == (answer, at)
+        rig.place.refuses = None
+        rig.up()
+        assert rig.supervisor.last_end is None
+        rig.place.refuses = texts_de.KIT_FILE_BLOCKED_DE
+        rig.kill("robot")
+        rig.wait_for(supervisor.WAITING)
+        rig.wait_for(supervisor.DOWN)
+        assert rig.supervisor.last_end[0] == (supervisor.LOST, texts_de.KIT_FILE_BLOCKED_DE), "nobody clicked: it is there"
+
+
+def test_an_arm_nobody_holds_is_warned_of_until_the_board_has_let_go(tmp_path):
+    """From the end of its tier for ``ARM_HOLDS_S``, or until somebody knows better; no longer, since it is untrue then."""
+    says = {"event": "arm_state", "torqued": True}
+    with Rig(tmp_path, robot={"says": [says]}) as rig:
+        station = rig.supervisor
+        rig.stage.wait_for("arm-link", "exits")
+        rig.wait_for(supervisor.DOWN)
+        assert not station.arm_is_alone, "a limp arm"
+        rig.up()
+        assert not station.arm_is_alone, "its tier holds it"
+        rig.ask("stop")
+        assert station.arm_is_alone
+        lets_go_at = station._arm_lets_go_at
+        assert 0 <= time.monotonic() + supervisor.ARM_HOLDS_S - lets_go_at < 10
+        station._arm_lets_go_at = lets_go_at - supervisor.ARM_HOLDS_S          # that much later
+        assert not station.arm_is_alone
+        station._arm_lets_go_at = lets_go_at
+        assert station.arm_is_alone
+        assert rig.ask("look anew").outcome == supervisor.LOOKED and not station.arm_is_alone, "the board says it is limp"
+        rig.stage.order(robot={"says": [says]}, arm_link={"verdict": {**station_children.FOUND, "torqued": None}})
+        rig.up()
+        rig.kill("robot")
+        rig.wait_for(supervisor.WAITING)
+        assert station.arm_is_alone, "a crash lets go of it as well"
+        rig.wait_for(supervisor.UP)
+        assert not station.arm_is_alone
+        rig.ask("stop")
+        assert rig.ask("look anew").outcome == supervisor.LOOKED and station.arm_is_alone, "and a look that cannot say"
+
+
+def test_the_time_of_the_arm_counts_from_the_last_of_the_pair(tmp_path, monkeypatch):
+    """An arm link that hangs may have held the arm until the moment it is gone."""
+    monkeypatch.setattr(supervisor, "ARM_LINK_END_S", 0.3)
+    monkeypatch.setattr(supervisor, "KILL_WAIT_S", 0.3)
+    kill = supervisor._Child.kill
+    with Rig(tmp_path) as rig:
+        rig.stage.wait_for("arm-link", "exits")
+        rig.wait_for(supervisor.DOWN)
+        rig.stage.order(arm_link={"ignores_the_end": True})
+        monkeypatch.setattr(supervisor._Child, "kill", lambda child: None)
+        rig.up()
+        assert rig.ask("stop").outcome == supervisor.STUCK and rig.supervisor.stuck
+        rig.supervisor._arm_lets_go_at -= supervisor.ARM_HOLDS_S       # it hangs for five minutes
+        assert not rig.supervisor.arm_is_alone
+        monkeypatch.setattr(supervisor._Child, "kill", kill)
+        rig.wait_for(supervisor.DOWN)
+        assert rig.supervisor.arm_is_alone and not rig.supervisor.stuck
+
+
+@pytest.mark.parametrize("last_word, warned", [(False, False), (None, True)])
+def test_a_tier_that_let_go_of_the_arm_itself_warns_of_nothing(tmp_path, last_word, warned):
+    """The last look's „limp“ is no word about a tier that has run since: only the tier's own counts."""
+    says = [] if last_word is None else [{"event": "arm_state", "torqued": last_word}]
+    with Rig(tmp_path, robot={"says": says}) as rig:
+        rig.stage.wait_for("arm-link", "exits")
+        rig.wait_for(supervisor.DOWN)
+        assert rig.supervisor.verdict.torqued is False
+        rig.up()
+        end = time.monotonic() + 10
+        while rig.supervisor.verdict.torqued is not last_word:
+            assert time.monotonic() < end
+            time.sleep(0.005)
+        rig.ask("stop")
+        assert rig.supervisor.arm_is_alone is warned
+
+
+def test_a_station_that_starts_beside_an_arm_under_power_warns_of_it(tmp_path):
+    """The one before it is gone with everything it knew; the board is asked at the start of the app."""
+    with Rig(tmp_path, arm_link={"verdict": {**station_children.FOUND, "torqued": True}}) as rig:
+        rig.stage.wait_for("arm-link", "exits")
+        rig.wait_for(supervisor.DOWN)
+        assert rig.supervisor.last_end is None and rig.supervisor.arm_is_alone
+
+
+def test_the_arm_is_held_as_long_as_the_board_says():
+    source = (Path(__file__).resolve().parents[1] / "protocol" / "arm_spec.py").read_text("utf-8")
+    (board,) = re.findall(r"^T_IDLE_TORQUE_OFF_US = ([\d_]+)$", source, re.MULTILINE)
+    assert supervisor.ARM_HOLDS_S * 1_000_000 == int(board)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="SIGSTOP; on Windows test_supervisor's walk covers a child that hangs")

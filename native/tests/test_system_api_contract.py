@@ -275,6 +275,95 @@ def test_a_stop_is_never_told_to_wait_and_says_when_it_failed(tmp_path, monkeypa
         monkeypatch.undo()
 
 
+# ── how it ended, for every page and every window ────────────────────────────────────────────────────────────
+
+def test_the_status_says_how_a_start_ended_and_how_old_that_is(tmp_path, monkeypatch):
+    """The page that asked may be on another tab, reloaded or closed by then; and a crash is nobody's answer."""
+    monkeypatch.setattr(supervisor, "RESPAWN_S", 0.05)
+
+    def last_end():
+        return station.ask("GET", "/status")[1]["last_end"]
+    with Station(tmp_path, robot={"ready": False, "exit_code": 1}) as station:
+        assert last_end() is None
+        status, answer = station.ask("POST", "/environment/start", {})
+        assert (status, last_end()) == (500, {"code": "crashed", "message": answer["message"], "age_s": 0})
+        assert answer["message"] == texts_de.TIER_KEEPS_ENDING_DE
+        for path in ("/environment/stop", "/scan-arms", "/cameras/preview/stop"):
+            station.ask("POST", path, {})
+        ended, at = station.supervisor.last_end
+        station.supervisor.last_end = ended, at - 3600                 # an hour later
+        assert last_end() == {"code": "crashed", "message": answer["message"], "age_s": 3600}
+        station.stage.order(robot={}, arm_link={"verdict": NO_ARM})
+        monkeypatch.setattr(supervisor, "FRESH_S", 0.0)
+        assert station.ask("POST", "/environment/start", {})[1]["message"] == NO_ARM["follower_message"]
+        assert last_end() == {"code": "not_ready", "message": NO_ARM["follower_message"], "age_s": 0}
+        station.stage.order(arm_link={})
+        station.ask("POST", "/scan-arms", {"force": True})
+        assert last_end() is None, "the arms are fine now"
+        assert station.ask("POST", "/environment/start", {}) == (200, {"ok": True, "message": texts_de.STARTED_DE})
+        assert last_end() is None
+        station.ask("POST", "/environment/stop", {})
+        assert last_end() is None
+
+
+@pytest.mark.parametrize("outcome", [supervisor.NOT_READY, supervisor.NOT_PREPARED, supervisor.LOST, supervisor.CANCELLED,
+                                     supervisor.CRASHED, supervisor.NO_READY, supervisor.STUCK])
+def test_every_end_has_its_sentence_in_the_status(tmp_path, outcome):
+    with Station(tmp_path) as station:
+        station.supervisor.last_end = (supervisor.Answer(outcome, "Weil es so ist."), time.monotonic())
+        said = station.ask("GET", "/status")[1]["last_end"]
+        assert said["code"] == outcome.replace(" ", "_") and said["message"] == {
+            supervisor.NOT_READY: "Weil es so ist.", supervisor.NOT_PREPARED: "Weil es so ist.",
+            supervisor.LOST: texts_de.NOT_BACK_DE.format(why="Weil es so ist."), supervisor.CANCELLED: texts_de.CANCELLED_DE,
+            supervisor.CRASHED: texts_de.TIER_KEEPS_ENDING_DE, supervisor.NO_READY: texts_de.TIER_NOT_READY_DE,
+            supervisor.STUCK: texts_de.START_FAILED_DE}[outcome]
+
+
+def test_the_status_warns_of_an_arm_while_it_is_true(tmp_path, monkeypatch):
+    """What somebody beside the arm has to know, on every tab: first what cannot be ended, then the arm nobody holds."""
+    monkeypatch.setattr(supervisor, "ROBOT_TIER_STOP_BUDGET_S", 0.3)
+    monkeypatch.setattr(supervisor, "KILL_WAIT_S", 0.3)
+    kill = supervisor._Child.kill
+    monkeypatch.setattr(supervisor._Child, "kill", lambda child: None)
+
+    def warning():
+        return station.ask("GET", "/status")[1]["arm"]["warning"]
+    with Station(tmp_path, robot={"ignores_shutdown": True}) as station:
+        assert warning() == ""
+        station.ask("POST", "/environment/start", {})
+        assert warning() == ""
+        assert station.ask("POST", "/environment/stop", {})[1]["message"] == warning() == texts_de.STUCK_DE
+        monkeypatch.setattr(supervisor._Child, "kill", kill)
+        station.wait_for(supervisor.DOWN)
+        assert warning() == texts_de.ARM_LETS_GO_DE, "it is gone, and with it whoever held the arm"
+        monkeypatch.setattr(supervisor, "ARM_HOLDS_S", 0.0)
+        station.supervisor._tier_gone()
+        assert warning() == "", "the board has let go: that sentence is untrue now"
+
+
+def test_a_stop_at_rest_does_not_say_that_it_stopped_something(tmp_path):
+    with Station(tmp_path) as station:
+        assert station.ask("POST", "/environment/stop", {}) == (200, {"ok": True, "message": texts_de.NOTHING_RAN_DE})
+        station.ask("POST", "/environment/start", {})
+        assert station.ask("POST", "/environment/stop", {}) == (200, {"ok": True, "message": texts_de.STOPPED_DE})
+
+
+@pytest.mark.parametrize("wipe, ok, message", [
+    (lambda self: (["videos"], False), False, texts_de.RESET_LEFT_DE), (lambda self: ([], False), True, texts_de.RESET_DONE_DE),
+    (lambda self: open("/nowhere/x"), False, texts_de.FILE_FAILED_DE), (lambda self: 1 / 0, False, texts_de.UNFORESEEN_DE)])
+def test_how_a_reset_ended_is_there_for_whoever_comes_back(tmp_path, monkeypatch, wipe, ok, message):
+    """Data that is still there on a shared PC, and a student who thinks that it is gone: that answer must not be lost."""
+    monkeypatch.setattr(system_api.SystemApi, "_wipe", wipe)
+    with Station(tmp_path) as station:
+        assert station.ask("GET", "/status")[1]["last_reset"] is None
+        assert station.ask("POST", "/factory-reset", {})[0] == 400
+        assert station.ask("GET", "/status")[1]["last_reset"] is None, "one that was not confirmed is none"
+        answer = station.ask("POST", "/factory-reset", {"confirm": True, "confirm_again": True,
+                                                        "confirm_text": "ZURÜCKSETZEN"})[1]
+        assert (answer["ok"], answer["message"]) == (ok, message)
+        assert station.ask("GET", "/status")[1]["last_reset"] == {"ok": ok, "message": message, "age_s": 0}
+
+
 # ── the arms and the kit ─────────────────────────────────────────────────────────────────────────────────────
 
 def test_hardware_ready_needs_no_leader(tmp_path):
@@ -290,6 +379,17 @@ def test_hardware_ready_needs_no_leader(tmp_path):
         assert (status, answer["message"]) == (409, NO_LEADER["leader_message"]), "asked for it, the student is told"
         assert station.ask("GET", "/roboter-studio/status")[1] == {
             "follower_only": True, "ready": True, "busy": False, "has_leader": False}
+
+
+def test_a_search_says_which_arms_can_be_used(tmp_path):
+    """A leader that is plugged in and wrong is neither „both arms“ nor „no leader“."""
+    wrong = {**station_children.FOUND, "leader_code": "leader_fingerprint", "leader_message": "Dort steckt ein anderer Arm."}
+    with Station(tmp_path) as station:
+        for verdict, said in (({}, texts_de.ARMS_FOUND_DE), (NO_LEADER, texts_de.FOLLOWER_FOUND_DE),
+                              (wrong, texts_de.LEADER_NOT_READY_DE.format(why=wrong["leader_message"]))):
+            station.stage.order(arm_link={"verdict": verdict} if verdict else {})
+            status, answer = station.ask("POST", "/scan-arms", {"force": True})
+            assert (status, answer["ok"], answer["message"]) == (200, True, said)
 
 
 @pytest.mark.parametrize("code", ["provision_fault", "app_too_old", "port_busy", "board_bus_silent"])
@@ -590,7 +690,7 @@ def test_the_status_says_what_the_arm_link_said(tmp_path, monkeypatch, disk):
         disk.account = MAX.sid
         assert station.ask("POST", "/environment/start", {})[0] == 200
         _, status = station.ask("GET", "/status")
-        assert status["arm"] == {"torqued": True, "partial_samples": 4, "follower": {"state": "ok", "code": "ok", "message": ""},
+        assert status["arm"] == {"torqued": True, "partial_samples": 4, "warning": "", "follower": {"state": "ok", "code": "ok", "message": ""},
                                  "leader": {"state": "fault", "code": "leader_bus_silent", "message": "Kein Strom."}}
         assert status["firmware"]["version"] == "1.2.3" and status["firmware"]["protocol"] == 7
         assert status["kit"]["untrusted_folders"] == 1 and status["lan_ip"] == "10.1.2.3"
@@ -764,6 +864,11 @@ def test_another_scene_camera_that_is_no_tower_s_is_kept_and_the_tower_is_not(tm
             409, {"ok": False, "message": reason, "scene_camera_profile": "legacy"})
         _, status = station.ask("GET", "/status")
         assert status["scene_camera_profile"] == "legacy" and [camera["path"] for camera in status["cameras"]] == ["cam-b"]
+        assert status["scene_camera_hint"] == reason, "why the switch is off, for whoever looked away meanwhile"
+        station.ask("POST", "/environment/stop", {})
+        assert station.ask("GET", "/status")[1]["scene_camera_hint"] == reason
+        assert station.ask("POST", "/scene-camera-profile", {"profile": "legacy"})[0] == 200
+        assert station.ask("GET", "/status")[1]["scene_camera_hint"] is None
 
 
 def test_a_reset_says_whose_arm_check_still_counts(tmp_path, disk):

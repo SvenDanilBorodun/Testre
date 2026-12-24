@@ -42,7 +42,7 @@ import { useSelector } from 'react-redux';
 import { Card } from '../EbUI';
 import { Led, Readout } from '../sucher';
 import { useRosServiceCaller } from '../../hooks/useRosServiceCaller';
-import { usePiMode, PI_PORT_BLOCKED_HINT, STATION_LINK_HINT } from '../../utils/piMode';
+import { usePiMode, PI_PORT_BLOCKED_HINT, STATION_DOWN_HINT, STATION_LINK_HINT } from '../../utils/piMode';
 import { expectedCameraRoles } from '../../utils/robotIdentity';
 import {
   deriveHealth, VERDICT_LABEL_DE, OK, WARN, BAD, READY, LIMITED, NOT_READY,
@@ -62,9 +62,10 @@ const VERDICT_LED = { [READY]: 'ok', [LIMITED]: 'warn', [NOT_READY]: 'rec' };
  * utils/piMode so the two surfaces cannot drift apart.
  */
 export function disconnectedHintDe({ piMode, stationMode, robotTierUp }) {
-  if (piMode || stationMode) {
+  if (stationMode) return robotTierUp ? STATION_LINK_HINT : STATION_DOWN_HINT;
+  if (piMode) {
     return robotTierUp
-      ? (stationMode ? STATION_LINK_HINT : PI_PORT_BLOCKED_HINT)
+      ? PI_PORT_BLOCKED_HINT
       : 'Die Roboter-Umgebung läuft nicht. Starte sie im Tab „System".';
   }
   return 'Die Umgebung läuft nicht. Öffne EduBotics auf dem Desktop und klicke „Umgebung starten".';

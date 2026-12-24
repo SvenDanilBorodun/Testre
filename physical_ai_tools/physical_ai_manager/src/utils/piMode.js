@@ -158,6 +158,7 @@ export const PI_PORT_BLOCKED_HINT =
   'Verbindung zum Roboter blockiert? Netzwerk-Anleitung prüfen';
 // The same state in the native app's window: nothing lies between the page and
 // the robot's service there, so no network guide helps.
+export const STATION_DOWN_HINT = 'Die Roboter-Umgebung läuft nicht. Starte sie im Tab „System“.';
 export const STATION_LINK_HINT =
   'Die Verbindung zum Roboter-Dienst ist unterbrochen. Bitte kurz warten; hilft das nicht, die Umgebung im Tab „System“ '
   + 'stoppen und neu starten.';
@@ -261,7 +262,8 @@ export function PiModeProvider({ children }) {
   const systemHost = piMode || stationMode;
   const [piModeResolved, setPiModeResolved] = useState(false);
   const [agentStatus, setAgentStatus] = useState(null);
-  const [agentReachable, setAgentReachable] = useState(false);
+  // null until the first answer, or none, has come: nobody is silent before anybody asked.
+  const [agentReachable, setAgentReachable] = useState(null);
 
   // 1) Resolve the static marker exactly once at boot. The marker fails to
   //    non-Pi, but only a LOOPBACK page may end up non-Pi (verification round

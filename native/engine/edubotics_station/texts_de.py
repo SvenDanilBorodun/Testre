@@ -39,9 +39,18 @@ START_SLOW_DE = ("Der Start dauert ungewöhnlich lange und läuft weiter. Bitte 
                  "prüfen.")
 STUCK_DE = ("Ein Teil der Roboter-Umgebung lässt sich nicht beenden. Der Arm kann noch unter Strom stehen: Halte ihn fest "
             "und schalte sein Netzteil aus. Bitte danach den PC neu starten.")
-# Shown exactly while it is true (``Supervisor.arm_is_alone``), so it names no time that somebody would count from now.
-ARM_LETS_GO_DE = ("Die Roboter-Umgebung hält den Arm nicht mehr. Steht er noch unter Strom, wird er in den nächsten Minuten "
-                  "weich und sinkt ab: Halte ihn fest oder lege ihn ab, keine Hand darunter.")
+# What is left of a run whose parts did not all end; that one of them is stuck is STUCK_DE's, for as long as it is.
+BROKE_DE = ("Die Roboter-Umgebung hat sich unerwartet beendet und startet nicht wieder von selbst. Bitte das Protokoll "
+            "prüfen.")
+# Why nobody holds the arm (arm_watch.py), shown exactly while it is so. The board lets go of it within minutes, and each is
+# read in the first second and in the last: so none names a time.
+_MAY_FALL = (" Steht er noch unter Strom, kann er jederzeit weich werden und absinken: Halte ihn fest oder lege ihn ab, "
+             "keine Hand darunter.")
+ARM_DE = {
+    "alone": "Die Roboter-Umgebung hält den Arm nicht mehr." + _MAY_FALL,
+    "cut off": "Die Verbindung zum Arm ist unterbrochen." + _MAY_FALL,
+    "silent": "Die Roboter-Umgebung antwortet nicht mehr und hält den Arm vielleicht nicht mehr." + _MAY_FALL,
+}
 
 # The arms.
 ARM_LINK_MISSING_DE = "Diese Version von EduBotics kann noch keinen Roboterarm verbinden."

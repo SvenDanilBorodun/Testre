@@ -25,7 +25,7 @@ import fake_dll  # noqa: E402
 import station_children  # noqa: E402
 from station_rig import StationProcess, is_alive, killed_host, order_of  # noqa: E402
 from edubotics_proc import identity, log_drain, net  # noqa: E402
-from edubotics_station import supervisor  # noqa: E402
+from edubotics_station import arm_watch, supervisor, texts_de  # noqa: E402
 
 pytestmark = pytest.mark.stack
 
@@ -402,6 +402,30 @@ def test_the_mark_is_there_before_the_port_and_names_this_process(tmp_path, monk
     mark.write()
     mark.remove()
     assert os.listdir(tmp_path / "run") == []
+
+
+@pytest.mark.parametrize("written_s_ago, up_s, gone_s", [(None, 500.0, None), (20.0, 500.0, 0.0), (90_000.0, 500.0, 500.0)],
+                         ids=["it ended by itself", "a moment ago", "before the PC was started"])
+def test_a_mark_that_is_left_says_since_when_its_station_is_gone(tmp_path, monkeypatch, written_s_ago, up_s, gone_s):
+    """At least; it was written at that station's start, and nobody knows how long it ran."""
+    mark = identity.OwnMark(tmp_path / "run" / "station.lock")
+    if written_s_ago is not None:
+        mark.write()
+        os.utime(tmp_path / "run" / "station.lock", (time.time() - written_s_ago,) * 2)
+    monkeypatch.setattr(identity.time, "monotonic", lambda: up_s)
+    assert mark.left_for() == gone_s
+
+
+@pytest.mark.parametrize("killed", [True, False])
+def test_the_station_after_a_killed_one_warns_of_the_arm_it_left(tmp_path, killed):
+    """Its look cannot say whether the arm is under power, and unknown counts as yes (R1-N2)."""
+    if killed:                                                           # what one leaves that did not end by itself
+        identity.OwnMark(tmp_path / "local" / "EduBoticsStation" / "run" / "station.lock").write()
+    with StationProcess(tmp_path, arm_link={"verdict": {**station_children.FOUND, "torqued": None}}) as station:
+        page = station.click("GET", "/status", b"")
+        warning = json.loads(page.getresponse().read())["arm"]["warning"]
+        page.close()
+        assert warning == (texts_de.ARM_DE[arm_watch.ALONE] if killed else "")
 
 
 def test_a_mark_that_cannot_be_written_costs_the_mark_alone(tmp_path):

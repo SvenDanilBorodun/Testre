@@ -25,7 +25,8 @@ import station_rig  # noqa: E402
 from station_rig import WITHIN_S, Place, Rig, order_of  # noqa: E402
 from test_robot_tier_boot import product_python  # noqa: E402,F401
 from edubotics_proc import internal_zone  # noqa: E402
-from edubotics_station import kit_state, policy, ports, robot_env, school_proxy, supervisor, texts_de  # noqa: E402
+from edubotics_station import (  # noqa: E402
+    arm_watch, kit_state, policy, ports, robot_env, school_proxy, supervisor, texts_de)
 
 pytestmark = pytest.mark.stack
 
@@ -284,7 +285,7 @@ def test_what_a_tier_says_of_its_arm_is_added_to_the_last_look(tmp_path):
     under power is known while its tier lives; afterwards „Stoppen“ must not be judged by an old yes."""
     says = [{"event": "arm_state", "torqued": True, "follower_state": "holding"},
             {"event": "arm_state", "partial_samples": 3, "a word": "of a later version"}]
-    with Rig(tmp_path, robot={"says": says}) as rig:
+    with Rig(tmp_path, robot={"mute": True, "says": says}) as rig:
         rig.stage.wait_for("arm-link", "exits")
         rig.wait_for(supervisor.DOWN)
         looked = rig.supervisor.verdict
@@ -668,34 +669,85 @@ def test_how_a_start_ended_is_noted_before_anybody_is_answered(tmp_path, monkeyp
         assert rig.supervisor.last_end[0] == (supervisor.LOST, texts_de.KIT_FILE_BLOCKED_DE), "nobody clicked: it is there"
 
 
+HELD, CUT = {"torqued": True}, {"held": False, "torqued": None, "follower_state": "absent", "follower_code": "no_board"}
+
+
+def until(rig, why: str) -> None:
+    """``arm_is_alone`` says ``why``; ``""``: nothing."""
+    end = time.monotonic() + WITHIN_S
+    while rig.supervisor.arm_is_alone != why:
+        assert time.monotonic() < end, rig.supervisor.arm_is_alone
+        time.sleep(0.01)
+
+
 def test_an_arm_nobody_holds_is_warned_of_until_the_board_has_let_go(tmp_path):
-    """From the end of its tier for ``ARM_HOLDS_S``, or until somebody knows better; no longer, since it is untrue then."""
-    says = {"event": "arm_state", "torqued": True}
-    with Rig(tmp_path, robot={"says": [says]}) as rig:
+    """From the end of its tier until the board has let go, or somebody knows better; no longer, since it is untrue then."""
+    with Rig(tmp_path, robot={"arm": HELD}) as rig:
         station = rig.supervisor
         rig.stage.wait_for("arm-link", "exits")
         rig.wait_for(supervisor.DOWN)
         assert not station.arm_is_alone, "a limp arm"
         rig.up()
-        assert not station.arm_is_alone, "its tier holds it"
+        until(rig, "")
         rig.ask("stop")
-        assert station.arm_is_alone
-        lets_go_at = station._arm_lets_go_at
-        assert 0 <= time.monotonic() + supervisor.ARM_HOLDS_S - lets_go_at < 10
-        station._arm_lets_go_at = lets_go_at - supervisor.ARM_HOLDS_S          # that much later
+        assert station.arm_is_alone == arm_watch.ALONE
+        lets_go_at = station.arm.until
+        assert 0 <= time.monotonic() + arm_watch.LETS_GO_S - lets_go_at < 10
+        station.arm.until = lets_go_at - arm_watch.LETS_GO_S                   # that much later
         assert not station.arm_is_alone
-        station._arm_lets_go_at = lets_go_at
+        station.arm.until = lets_go_at
         assert station.arm_is_alone
         assert rig.ask("look anew").outcome == supervisor.LOOKED and not station.arm_is_alone, "the board says it is limp"
-        rig.stage.order(robot={"says": [says]}, arm_link={"verdict": {**station_children.FOUND, "torqued": None}})
+        rig.stage.order(robot={"arm": HELD}, arm_link={"verdict": {**station_children.FOUND, "torqued": None}})
         rig.up()
+        until(rig, "")
         rig.kill("robot")
         rig.wait_for(supervisor.WAITING)
         assert station.arm_is_alone, "a crash lets go of it as well"
         rig.wait_for(supervisor.UP)
-        assert not station.arm_is_alone
+        until(rig, "")
         rig.ask("stop")
         assert rig.ask("look anew").outcome == supervisor.LOOKED and station.arm_is_alone, "and a look that cannot say"
+
+
+def test_a_cable_that_is_pulled_in_a_lesson_is_told_and_one_that_is_back_is_not(tmp_path, monkeypatch):
+    """Its tier lives on and looks for the board; nobody but the tier can say that no heartbeat goes out (R1-M1)."""
+    monkeypatch.setattr(arm_watch, "BLIP_S", 0.3)
+    with Rig(tmp_path, robot={"arm": HELD}) as rig:
+        rig.up()
+        until(rig, "")
+        rig.stage.order(robot={"arm": CUT})
+        until(rig, arm_watch.CUT_OFF)
+        assert rig.supervisor.phase == supervisor.UP and rig.supervisor.verdict.follower_code == "no_board"
+        rig.stage.order(robot={"arm": HELD})
+        until(rig, "")
+
+
+def test_a_tier_that_falls_silent_is_told_while_its_process_lives(tmp_path, monkeypatch):
+    """It says ``ready`` and nothing more, as one that hangs, or one that was built before this contract."""
+    monkeypatch.setattr(arm_watch, "SILENT_S", 1.0)
+    with Rig(tmp_path, robot={"mute": True}, arm_link={"verdict": {**station_children.FOUND, "torqued": None}}) as rig:
+        rig.up()
+        until(rig, arm_watch.SILENT)
+        assert rig.supervisor.phase == supervisor.UP
+
+
+def test_a_station_that_is_busy_does_not_take_its_tier_for_silent(tmp_path, monkeypatch):
+    """Windows and a scanner may hold the start of a process for longer than the tier may be silent."""
+    monkeypatch.setattr(arm_watch, "SILENT_S", 1.5)
+    with Rig(tmp_path, robot={"arm": HELD, "word_s": 0.2}) as rig:
+        rig.up()
+        until(rig, "")
+        busy, free = threading.Event(), threading.Event()
+        rig.supervisor._events.put(lambda: (busy.set(), free.wait(WITHIN_S)))
+        assert busy.wait(WITHIN_S)
+        end = time.monotonic() + 3 * arm_watch.SILENT_S
+        try:
+            while time.monotonic() < end:
+                assert not rig.supervisor.arm_is_alone
+                time.sleep(0.01)
+        finally:
+            free.set()
 
 
 def test_a_look_that_cannot_be_ended_puts_no_hand_at_risk(tmp_path, monkeypatch):
@@ -708,16 +760,16 @@ def test_a_look_that_cannot_be_ended_puts_no_hand_at_risk(tmp_path, monkeypatch)
         monkeypatch.setattr(supervisor, "LOOK_S", 0.3)
         monkeypatch.setattr(supervisor, "KILL_WAIT_S", 0.3)
         monkeypatch.setattr(supervisor._Child, "kill", lambda child: None)
-        assert rig.ask("look anew").outcome == supervisor.STUCK
+        assert rig.ask("look anew").outcome == supervisor.LOOK_HUNG
         assert rig.supervisor.phase == supervisor.LOOKING and not rig.supervisor.stuck
         monkeypatch.setattr(supervisor._Child, "kill", kill)
         rig.wait_for(supervisor.DOWN)
 
 
 def test_the_time_of_the_arm_counts_from_the_last_of_the_pair(tmp_path, monkeypatch):
-    """An arm link that hangs may have held the arm until the moment it is gone."""
+    """The tier's last word was that it is held: then an arm link that hangs may have held it until it is gone."""
     kill = supervisor._Child.kill
-    with Rig(tmp_path) as rig:
+    with Rig(tmp_path, robot={"arm": {**HELD, "held": True}}) as rig:
         rig.stage.wait_for("arm-link", "exits")
         rig.wait_for(supervisor.DOWN)
         monkeypatch.setattr(supervisor, "ARM_LINK_END_S", 0.3)
@@ -726,28 +778,51 @@ def test_the_time_of_the_arm_counts_from_the_last_of_the_pair(tmp_path, monkeypa
         monkeypatch.setattr(supervisor._Child, "kill", lambda child: None)
         rig.up()
         assert rig.ask("stop").outcome == supervisor.STUCK and rig.supervisor.stuck
-        rig.supervisor._arm_lets_go_at -= supervisor.ARM_HOLDS_S       # it hangs for five minutes
+        rig.supervisor.arm.until -= arm_watch.LETS_GO_S                # it hangs for five minutes
         assert not rig.supervisor.arm_is_alone
         monkeypatch.setattr(supervisor._Child, "kill", kill)
         rig.wait_for(supervisor.DOWN)
         assert rig.supervisor.arm_is_alone and not rig.supervisor.stuck
 
 
-@pytest.mark.parametrize("last_word, warned", [(False, False), (None, True)])
-def test_a_tier_that_let_go_of_the_arm_itself_warns_of_nothing(tmp_path, last_word, warned):
-    """The last look's „limp“ is no word about a tier that has run since: only the tier's own counts."""
-    says = [] if last_word is None else [{"event": "arm_state", "torqued": last_word}]
-    with Rig(tmp_path, robot={"says": says}) as rig:
+@pytest.mark.parametrize("arm, warned", [({"torqued": False}, False), ({"torqued": None}, False), (HELD, True)],
+                         ids=["laid down", "never under power", "under power"])
+def test_an_end_warns_of_an_arm_that_somebody_put_under_power(tmp_path, arm, warned):
+    """A look found it limp, and a tier says so BEFORE it gives it power: whoever never said it, never did."""
+    with Rig(tmp_path, robot={"arm": arm}) as rig:
         rig.stage.wait_for("arm-link", "exits")
         rig.wait_for(supervisor.DOWN)
         assert rig.supervisor.verdict.torqued is False
         rig.up()
-        end = time.monotonic() + 10
-        while rig.supervisor.verdict.torqued is not last_word:
-            assert time.monotonic() < end
-            time.sleep(0.005)
+        until(rig, "")
         rig.ask("stop")
-        assert rig.supervisor.arm_is_alone is warned
+        assert bool(rig.supervisor.arm_is_alone) is warned
+
+
+@pytest.mark.parametrize("slow", [False, True], ids=["as it is", "read late"])
+def test_the_last_word_of_a_tier_counts_after_its_end(tmp_path, monkeypatch, slow):
+    """It laid the arm down and ended (C5-04): two threads see that, and the end may come first."""
+    heard = supervisor.Supervisor._heard
+
+    def late(self, name, child, said, event):
+        if event.get("torqued") is False:
+            child.process.wait(WITHIN_S)
+            time.sleep(0.2)
+        heard(self, name, child, said, event)
+    if slow:
+        monkeypatch.setattr(supervisor.Supervisor, "_heard", late)
+    with Rig(tmp_path, robot={"arm": HELD, "lays_down": True}) as rig:
+        rig.up()
+        assert rig.ask("stop").outcome == supervisor.STOPPED
+        assert not rig.supervisor.arm_is_alone and rig.supervisor.verdict.torqued is False
+
+
+def test_tiers_that_die_before_they_are_ready_warn_of_no_limp_arm(tmp_path, monkeypatch):
+    """Three of them in a row, after a look that found it limp (R1 NIT 1)."""
+    monkeypatch.setattr(supervisor, "RESPAWN_S", 0.05)
+    with Rig(tmp_path, robot={"ready": False, "exit_code": 1}) as rig:
+        assert rig.ask("start").outcome == supervisor.CRASHED
+        assert not rig.supervisor.arm_is_alone
 
 
 def test_a_station_that_starts_beside_an_arm_under_power_warns_of_it(tmp_path):
@@ -756,15 +831,9 @@ def test_a_station_that_starts_beside_an_arm_under_power_warns_of_it(tmp_path):
         rig.stage.wait_for("arm-link", "exits")
         rig.wait_for(supervisor.DOWN)
         assert rig.supervisor.last_end is None and rig.supervisor.arm_is_alone
-        lets_go_at = rig.supervisor._arm_lets_go_at
+        lets_go_at = rig.supervisor.arm.until
         assert rig.ask("look anew").outcome == supervisor.LOOKED
-        assert rig.supervisor._arm_lets_go_at == lets_go_at, "a look is no heartbeat: the board lets go when it would have"
-
-
-def test_the_arm_is_held_as_long_as_the_board_says():
-    source = (Path(__file__).resolve().parents[1] / "protocol" / "arm_spec.py").read_text("utf-8")
-    board = source.partition("\nT_IDLE_TORQUE_OFF_US = ")[2].partition("\n")[0]
-    assert supervisor.ARM_HOLDS_S * 1_000_000 == int(board)
+        assert rig.supervisor.arm.until == lets_go_at, "a look is no heartbeat: the board lets go when it would have"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="SIGSTOP; on Windows test_supervisor's walk covers a child that hangs")

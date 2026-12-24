@@ -34,7 +34,8 @@ import station_children  # noqa: E402
 from station_rig import Rig  # noqa: E402
 import system_contract_intentional as intentional  # noqa: E402
 from edubotics_proc import kit_calib  # noqa: E402
-from edubotics_station import kit_state, netcheck, policy, robot_env, settings, supervisor, system_api, texts_de  # noqa: E402
+from edubotics_station import (  # noqa: E402
+    arm_watch, kit_state, netcheck, policy, robot_env, settings, supervisor, system_api, texts_de)
 from test_front_local_zone import RunningFront  # noqa: E402
 
 pytestmark = pytest.mark.stack
@@ -313,7 +314,8 @@ def test_the_status_says_how_a_start_ended_and_how_old_that_is(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize("outcome", [supervisor.NOT_READY, supervisor.NOT_PREPARED, supervisor.LOST, supervisor.CANCELLED,
-                                     supervisor.CRASHED, supervisor.NO_READY, supervisor.STUCK])
+                                     supervisor.CRASHED, supervisor.NO_READY, supervisor.STUCK, supervisor.BROKE,
+                                     supervisor.LOOK_HUNG])
 def test_every_end_has_its_sentence_in_the_status(tmp_path, outcome):
     with Station(tmp_path) as station:
         station.supervisor.last_end = (supervisor.Answer(outcome, "Weil es so ist."), time.monotonic())
@@ -322,7 +324,48 @@ def test_every_end_has_its_sentence_in_the_status(tmp_path, outcome):
             supervisor.NOT_READY: "Weil es so ist.", supervisor.NOT_PREPARED: "Weil es so ist.",
             supervisor.LOST: texts_de.NOT_BACK_DE.format(why="Weil es so ist."), supervisor.CANCELLED: texts_de.CANCELLED_DE,
             supervisor.CRASHED: texts_de.TIER_KEEPS_ENDING_DE, supervisor.NO_READY: texts_de.TIER_NOT_READY_DE,
-            supervisor.STUCK: texts_de.START_FAILED_DE}[outcome]
+            supervisor.STUCK: texts_de.START_FAILED_DE, supervisor.BROKE: texts_de.BROKE_DE,
+            supervisor.LOOK_HUNG: texts_de.LOOK_FAILED_DE}[outcome]
+
+
+def test_a_start_whose_look_hangs_speaks_of_the_look_alone(tmp_path, monkeypatch):
+    """Nothing ran: no word of an arm under power, and one sentence for the click and for whoever comes later (R1-N3)."""
+    kill = supervisor._Child.kill
+    with Station(tmp_path) as station:
+        station.wait_for(supervisor.DOWN)
+        station.stage.order(arm_link={"look_hangs": True})
+        monkeypatch.setattr(supervisor, "FRESH_S", 0.0)
+        monkeypatch.setattr(supervisor, "LOOK_S", 0.3)
+        monkeypatch.setattr(supervisor, "KILL_WAIT_S", 0.3)
+        monkeypatch.setattr(supervisor._Child, "kill", lambda child: None)
+        assert station.ask("POST", "/environment/start", {}) == (500, {"ok": False, "message": texts_de.LOOK_FAILED_DE})
+        status = station.ask("GET", "/status")[1]
+        assert just_now(status["last_end"]) == {"code": "look_hung", "message": texts_de.LOOK_FAILED_DE}
+        assert status["arm"]["warning"] == ""
+        assert station.ask("POST", "/scan-arms", {"force": True}) == (500, {"ok": False, "message": texts_de.LOOK_FAILED_DE})
+        monkeypatch.setattr(supervisor._Child, "kill", kill)
+        station.wait_for(supervisor.DOWN)
+
+
+def test_a_run_that_broke_is_no_start_that_failed(tmp_path, monkeypatch):
+    """It ran, its tier died, and its arm link could not be ended (R1-N3)."""
+    kill = supervisor._Child.kill
+    monkeypatch.setattr(supervisor, "ARM_LINK_END_S", 0.3)
+    monkeypatch.setattr(supervisor, "KILL_WAIT_S", 0.3)
+    with Station(tmp_path) as station:
+        station.wait_for(supervisor.DOWN)
+        station.stage.order(arm_link={"ignores_the_end": True})
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        monkeypatch.setattr(supervisor._Child, "kill", lambda child: None)
+        station.kill("robot")
+        end = time.monotonic() + 30
+        while (said := station.ask("GET", "/status")[1])["last_end"] is None:
+            assert time.monotonic() < end
+            time.sleep(0.02)
+        assert just_now(said["last_end"]) == {"code": "broke", "message": texts_de.BROKE_DE}
+        assert said["arm"]["warning"] == texts_de.STUCK_DE
+        monkeypatch.setattr(supervisor._Child, "kill", kill)
+        station.wait_for(supervisor.DOWN)
 
 
 def test_the_status_warns_of_an_arm_while_it_is_true(tmp_path, monkeypatch):
@@ -334,16 +377,22 @@ def test_the_status_warns_of_an_arm_while_it_is_true(tmp_path, monkeypatch):
 
     def warning():
         return station.ask("GET", "/status")[1]["arm"]["warning"]
-    with Station(tmp_path, robot={"ignores_shutdown": True}) as station:
+    with Station(tmp_path, robot={"ignores_shutdown": True, "arm": {"torqued": True}}) as station:
         assert warning() == ""
         station.ask("POST", "/environment/start", {})
         assert warning() == ""
+        for why, sentence in texts_de.ARM_DE.items():
+            monkeypatch.setattr(station.supervisor.arm, "alone", lambda why=why: why)
+            assert warning() == sentence
+            station.supervisor.stuck = True
+            assert warning() == texts_de.STUCK_DE, "both are so, and this one says what to do: the power supply"
+            station.supervisor.stuck = False
+        monkeypatch.delattr(station.supervisor.arm, "alone")
         assert station.ask("POST", "/environment/stop", {})[1]["message"] == warning() == texts_de.STUCK_DE
         monkeypatch.setattr(supervisor._Child, "kill", kill)
         station.wait_for(supervisor.DOWN)
-        assert warning() == texts_de.ARM_LETS_GO_DE, "it is gone, and with it whoever held the arm"
-        monkeypatch.setattr(supervisor, "ARM_HOLDS_S", 0.0)
-        station.supervisor._tier_gone()
+        assert warning() == texts_de.ARM_DE[arm_watch.ALONE], "it is gone, and with it whoever held the arm"
+        station.supervisor.arm.until -= arm_watch.LETS_GO_S
         assert warning() == "", "the board has let go: that sentence is untrue now"
 
 
@@ -368,6 +417,10 @@ def test_how_a_reset_ended_is_there_for_whoever_comes_back(tmp_path, monkeypatch
                                                         "confirm_text": "ZURÜCKSETZEN"})[1]
         assert (answer["ok"], answer["message"]) == (ok, message)
         assert just_now(station.ask("GET", "/status")[1]["last_reset"]) == {"ok": ok, "message": message}
+        said, at = station.front.front.system_api._last_reset
+        for ago, there in ((3500, True), (3700, not ok)):                   # a success is no news to the next class
+            station.front.front.system_api._last_reset = said, at - ago
+            assert (station.ask("GET", "/status")[1]["last_reset"] is not None) is there
 
 
 # ── the arms and the kit ─────────────────────────────────────────────────────────────────────────────────────
@@ -692,7 +745,7 @@ def test_the_status_says_what_the_arm_link_said(tmp_path, monkeypatch, disk):
     monkeypatch.setattr(system_api, "_lan_ip", lambda: "10.1.2.3")
     verdict = {**station_children.FOUND, "leader_code": "leader_bus_silent", "leader_state": "fault", "leader_message": "Kein Strom.",
                "torqued": True, "partial_samples": 4, "firmware_version": "1.2.3", "firmware_protocol": 7}
-    with Station(tmp_path, arm_link={"verdict": verdict}) as station:
+    with Station(tmp_path, arm_link={"verdict": verdict}, robot={"arm": {"torqued": True}}) as station:
         disk.account = EVA.sid
         disk.make_folder(station.kit.root / "calib" / f"{MAX.sid}.2", "")
         disk.account = MAX.sid
@@ -875,8 +928,24 @@ def test_another_scene_camera_that_is_no_tower_s_is_kept_and_the_tower_is_not(tm
         assert status["scene_camera_hint"] == reason, "why the switch is off, for whoever looked away meanwhile"
         station.ask("POST", "/environment/stop", {})
         assert station.ask("GET", "/status")[1]["scene_camera_hint"] == reason
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "scene"}]})[0] == 200
+        assert station.ask("GET", "/status")[1]["scene_camera_hint"] is None, "it was said of cam-b"
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "role": "scene"}]})[0] == 200
+        assert station.ask("GET", "/status")[1]["scene_camera_hint"] == reason
         assert station.ask("POST", "/scene-camera-profile", {"profile": "legacy"})[0] == 200
         assert station.ask("GET", "/status")[1]["scene_camera_hint"] is None
+
+
+def test_a_reset_takes_the_tower_s_refusal_along(tmp_path):
+    """No camera is assigned any more, so „Diese Kamera …“ is about none (R1-N4)."""
+    with Station(tmp_path, capture={"reason_de": "Diese Kamera kann es nicht."}) as station:
+        station.ask("GET", "/cameras/scan")
+        station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "scene"}]})
+        assert station.ask("POST", "/scene-camera-profile", {"profile": "tower_v1"})[0] == 409
+        assert station.ask("GET", "/status")[1]["scene_camera_hint"] == "Diese Kamera kann es nicht."
+        assert station.ask("POST", "/factory-reset", {"confirm": True, "confirm_again": True, "confirm_text": "ZURÜCKSETZEN"})[0] == 200
+        status = station.ask("GET", "/status")[1]
+        assert (status["cameras"], status["scene_camera_hint"]) == ([], None)
 
 
 def test_a_reset_says_whose_arm_check_still_counts(tmp_path, disk):

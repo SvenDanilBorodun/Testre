@@ -205,6 +205,8 @@ def main(argv=None) -> int:
     front.system_api = system_api.SystemApi(supervised, kit, decided, lines, _version())
     last_resort = _LastResort()
     mark = identity.OwnMark(root / "run" / "station.lock")
+    if (gone_s := mark.left_for()) is not None:
+        supervised.arm.a_station_died(gone_s)
     try:
         mark.write()
     except OSError as error:                                 # a full disk: a station that hangs is not found by the next host

@@ -49,6 +49,7 @@ BODY_BYTES = 256 * 1024
 NET_CACHE_S = 20.0               # the Pi agent's _NETCHECK_CACHE_S
 PING_S, TAIL_S = 15.0, 0.3       # the Protokoll's stream: how often it is looked at, and a sign of life
 RESET_WORD = "ZURÜCKSETZEN"
+RESET_SAID_S = 3600                      # then it is another class
 KEPT_IN_RUN = ("station.lock", "host.lock")           # of the app that is running; host.lock is held open by it (C4-12)
 KEY_BYTES = 4096
 PROFILE = edubotics_sources.load(edubotics_sources.ROBOT_PROFILES).resolve(robot_env.ROBOT_TYPE)
@@ -73,7 +74,7 @@ class SystemApi:
         self._resetting = False
         self._reset_running = None               # its task, which nobody else keeps
         self._last_reset = None                  # (its answer, when): the page that asked may be gone by then
-        self._no_tower = None                    # why the probe refused the tower's profile, until another choice
+        self._no_tower = None                    # (the camera the probe refused for the tower's profile, its words)
         self._net = None                         # the check that runs, or the last one's answer
         self._net_at = float("-inf")
         self._routes = {
@@ -135,7 +136,8 @@ class SystemApi:
                "torqued": verdict.torqued, "partial_samples": verdict.partial_samples,
                # for whoever stands beside it, on every tab, while it is true
                "warning": texts_de.STUCK_DE if self._supervisor.stuck
-               else texts_de.ARM_LETS_GO_DE if self._supervisor.arm_is_alone else ""}
+               else texts_de.ARM_DE.get(self._supervisor.arm_is_alone, "")}
+        scene = next((camera["path"] for camera in kit.camera_roles if camera["role"] == "scene"), None)
         return _json(200, {
             "lan_ip": await _beside(_lan_ip), "hostname": socket.gethostname(), "agent_ready": True,
             "agent_version": self._version, "system_files_stale": False, "system_files_version": None, "manager_up": True,
@@ -148,11 +150,11 @@ class SystemApi:
             "robot_profiles": [{"id": robot_env.ROBOT_TYPE, "display_de": PROFILE.display_name_de,
                                 "scan_requires_leader": False, "camera_roles": _roles_of(kit)}],
             "hardware_ready": ready, "cameras": kit.camera_roles, "follower_only": True, "images": None,
-            "scene_camera_profile": kit.scene_camera_profile, "scene_camera_hint": self._no_tower,
+            "scene_camera_profile": kit.scene_camera_profile, "scene_camera_hint": self._no_tower[1] if self._no_tower and self._no_tower[0] == scene else None,
             # what the Pi does not say
             "host_kind": "windows", "zone": zone, "phone_supported": False, "wrist_camera": kit.wrist_camera, "arm": arm,
             "environment": self._supervisor.phase, "proxy_notes": SCHOOL_PROXY.lines,
-            "last_end": self._last_end(), "last_reset": _aged(self._last_reset),
+            "last_end": self._last_end(), "last_reset": self._reset_said(),
             "lan_mode": {"enabled": self._policy.lan_mode, "url": None, "paired_clients": 0},
             "update_mode": self._policy.update_mode,
             "firmware": {"version": verdict.firmware_version, "protocol": verdict.firmware_protocol,
@@ -169,8 +171,13 @@ class SystemApi:
             return None
         answer, at = ended
         # That something is stuck is ``arm.warning``'s, for as long as it is; what is left of it then is that nothing runs.
-        message = texts_de.START_FAILED_DE if answer.outcome == supervisor.STUCK else _not_started(answer)[1]
-        return _aged(({"code": answer.outcome.replace(" ", "_"), "message": message}, at))
+        message = {supervisor.STUCK: texts_de.START_FAILED_DE, supervisor.BROKE: texts_de.BROKE_DE}.get(answer.outcome)
+        return _aged(({"code": answer.outcome.replace(" ", "_"), "message": message or _not_started(answer)[1]}, at))
+
+    def _reset_said(self):
+        """How the last reset ended: a success for ``RESET_SAID_S``, data that is still there until it is gone."""
+        said = _aged(self._last_reset)
+        return None if said is None or said["ok"] and said["age_s"] > RESET_SAID_S else said
 
     def _hardware(self, holder) -> tuple:
         """Whether a start can go on now, and the German reason why not: a follower that is found, set up and speaks this
@@ -286,7 +293,7 @@ class SystemApi:
         if answer.outcome != supervisor.LOOKED:
             return _refused(*{supervisor.TIER_UP: (409, texts_de.SCAN_WHILE_RUNNING_DE),
                               supervisor.BUSY: (503, texts_de.BUSY_DE), supervisor.CLOSING: (503, texts_de.CLOSING_DE),
-                              supervisor.STUCK: (500, texts_de.LOOK_FAILED_DE)}[answer.outcome])
+                              supervisor.LOOK_HUNG: (500, texts_de.LOOK_FAILED_DE)}[answer.outcome])
         verdict = self._supervisor.verdict
         if verdict is None:                      # another account has the robot
             return _refused(409, self._supervisor.why_not, leader=None, follower=None, notice="")
@@ -380,7 +387,7 @@ class SystemApi:
         if not answer.get("reason_de"):
             return None
         await _beside(lambda: self._kit.change(camera_roles=roles, scene_camera_profile=kit_state.LEGACY))
-        self._no_tower = answer["reason_de"]
+        self._no_tower = scene, answer["reason_de"]
         return _refused(409, answer["reason_de"], scene_camera_profile=kit_state.LEGACY)
 
     async def _scene_camera_profile(self, body: dict) -> web.Response:
@@ -497,6 +504,7 @@ def _not_started(answer: supervisor.Answer) -> tuple:
             supervisor.LOST: (409, texts_de.NOT_BACK_DE.format(why=answer.message)),
             supervisor.CANCELLED: (409, texts_de.CANCELLED_DE), supervisor.BUSY: (503, texts_de.BUSY_DE),
             supervisor.CLOSING: (503, texts_de.CLOSING_DE), supervisor.STUCK: (500, texts_de.STUCK_DE),
+            supervisor.LOOK_HUNG: (500, texts_de.LOOK_FAILED_DE),
             supervisor.NO_READY: (500, texts_de.TIER_NOT_READY_DE),
             supervisor.CRASHED: (500, texts_de.TIER_KEEPS_ENDING_DE)}[answer.outcome]
 

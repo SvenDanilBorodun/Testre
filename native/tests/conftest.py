@@ -25,10 +25,12 @@ After every file ``leaves.nothing_is_left_behind`` holds what it left in the pro
 
 A test without one of these markers, or with two, stops the run before any test runs.
 
-**In ``test_sandbox_*.py`` an error in any thread turns the test red.** The broker serves every program in a thread of its own,
-in the tests' process: an error of a stand-in there ends the thread, nobody hears it, and the test was green over what never
-took place. A test that means such an error says so itself, for the one thread:
-``@pytest.mark.filterwarnings(r"ignore:Exception in thread <name>\n:pytest.PytestUnhandledThreadExceptionWarning")``.
+**An error in any thread turns the test red.** The broker serves every program in a thread of its own, the arm and the station
+have theirs, all in the tests' process: an error of a stand-in there ends the thread, nobody hears it, and the test was green
+over what never took place. A test that means such an error says so itself, for the one thread:
+``@pytest.mark.filterwarnings(r"ignore:Exception in thread <name>\n:pytest.PytestUnhandledThreadExceptionWarning")``. Only
+``SystemExit`` is no error, as for Python itself: it is how a stand-in ends a thread of the product; not in ``test_sandbox_*.py``,
+where a program's own may not get so far.
 """
 
 from __future__ import annotations
@@ -53,6 +55,8 @@ if not sys.flags.no_site:
 
 PLACEMENT_MARKERS = ("depsfree", "stack", "windows", "linux", "reference")
 _PLATFORM_OF_MARKER = {"windows": "win32", "linux": "linux"}
+THREADS = ("error::pytest.PytestUnhandledThreadExceptionWarning",)
+ENDED = r"ignore:(?s)Exception in thread .*\nSystemExit:pytest.PytestUnhandledThreadExceptionWarning"
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -74,8 +78,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         elsewhere = (os.environ.get("EDUBOTICS_REFERENCE_STACK") != "1" if placed[0] == "reference"
                      else platform is not None and sys.platform != platform)
         (drop if elsewhere else keep).append(item)
-        if item.path.name.startswith("test_sandbox_"):       # below the test's own marks, or none of them would count
-            item.add_marker(pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning"), append=False)
+        filters = THREADS if item.path.name.startswith("test_sandbox_") else (*THREADS, ENDED)
+        item.add_marker(pytest.mark.filterwarnings(*filters), append=False)              # below the test's own marks, or none would count
     if wrong:
         raise pytest.UsageError(
             "every test in native/tests carries exactly one of " + ", ".join(PLACEMENT_MARKERS) + ":\n  "

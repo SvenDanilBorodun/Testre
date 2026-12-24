@@ -22,8 +22,8 @@ from typing import NamedTuple
 import pytest
 
 THREADS, FILES = 8, 24           # what a file may keep once; the log's writer and the like
-MEMORY = 400 << 20               # the libraries a file is the first to load: 220 MB on Linux (OpenCV and its like) …
-MEMORY_OF_TORCH = 600 << 20      # … and LeRobot with torch, 460 MB
+MEMORY = 400 << 20               # the libraries a file is the first to load: 220 MB on Linux (OpenCV and torch) …
+MEMORY_OF_LEROBOT = 800 << 20    # … and LeRobot with all it brings, 660 MB
 WITHIN_S = 10.0                  # who is just about to end may do so
 
 
@@ -31,11 +31,11 @@ class Held(NamedTuple):
     threads: int
     files: int                   # 0 on Windows, which has no list of them
     memory: int
-    torch: bool                  # somebody has loaded it
+    lerobot: bool                # somebody has loaded it
 
 
 def held() -> Held:
-    return Held(threading.active_count(), _files(), _memory(), "torch" in sys.modules)
+    return Held(threading.active_count(), _files(), _memory(), "lerobot" in sys.modules)
 
 
 def _files() -> int:
@@ -44,14 +44,16 @@ def _files() -> int:
 
 
 def _memory() -> int:
-    """The bytes this process keeps from others: resident ones say nothing on macOS, which packs idle pages together."""
+    """The bytes this process keeps from others. On macOS those its C library has in use: there idle pages are packed together, so
+    what is resident says nothing, and the footprint still has what was freed long ago. Python's small objects are not among them;
+    Linux and Windows count those as well."""
     if sys.platform == "linux":
         with open("/proc/self/status", encoding="ascii") as status:
             return next(int(line.split()[1]) << 10 for line in status if line.startswith("RssAnon"))
     if sys.platform == "darwin":
-        usage = (ctypes.c_uint64 * 64)()                    # rusage_info_v4; its tenth word is ri_phys_footprint
-        assert ctypes.CDLL(None).proc_pid_rusage(os.getpid(), 4, usage) == 0
-        return usage[9]
+        statistics = (ctypes.c_size_t * 4)()                # malloc_statistics_t: its second word is size_in_use
+        ctypes.CDLL(None).malloc_zone_statistics(None, statistics)
+        return statistics[1]
     import psutil                                           # part of the native stack, the only one that runs there
 
     return psutil.Process().memory_info().private
@@ -65,7 +67,8 @@ def too_much(before: Held) -> str:
         return "; ".join(said for is_so, said in (
             (now.threads - before.threads > THREADS, f"{now.threads - before.threads} threads ({dict(names.most_common(5))})"),
             (now.files - before.files > FILES, f"{now.files - before.files} open files"),
-            (now.memory - before.memory > MEMORY + MEMORY_OF_TORCH * (now.torch and not before.torch), f"{(now.memory - before.memory) >> 20} MB")) if is_so)
+            (now.memory - before.memory > MEMORY + MEMORY_OF_LEROBOT * (now.lerobot and not before.lerobot),
+             f"{(now.memory - before.memory) >> 20} MB")) if is_so)
     if not over():
         return ""
     gc.collect()

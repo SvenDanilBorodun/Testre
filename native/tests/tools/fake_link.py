@@ -187,7 +187,7 @@ class FakeLink:
             self._latch("link_lost" if self.state == "moving" else "setpoint_lost", True)
         if self.state == "moving":
             gone = (now - self._begun) * HURRY
-            self.travelled = gone / self._path[-1][0]
+            self.travelled = gone / (self._path[-1][0] or PERIOD_S)
             for (t0, a), (t1, b) in itertools.pairwise(self._path):
                 if t0 <= gone < t1:
                     self.position = [x + (y - x) * (gone - t0) / (t1 - t0) for x, y in zip(a, b)]

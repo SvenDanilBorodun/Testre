@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -107,12 +108,11 @@ class Rig:
             arm_link=station_children.ArmLink(self.stage.folder) if has_arm_link else None,
             capture=capture_process or (station_children.Capture(self.stage.folder) if has_capture else None),
             tier=tier or station_children.tier_argv(self.stage.folder))
-        runs = self.supervisor._run
 
         def until_the_rig_is_over() -> None:                 # it answers for as long as the station lives, which here is no process
             with contextlib.suppress(SystemExit):
-                runs()
-        self.supervisor._run = until_the_rig_is_over
+                self.supervisor._run()
+        self.supervisor._thread = threading.Thread(target=until_the_rig_is_over, daemon=True, name=self.supervisor._thread.name)
         self.processes: dict = {}
         self._real_tier = tier is not None
         self._broker = broker or station_children.broker_argv(self.stage.folder)

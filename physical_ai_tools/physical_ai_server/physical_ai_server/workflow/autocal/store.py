@@ -239,7 +239,7 @@ def _read_known(path: str) -> tuple:
         except ValueError:
             data = None
         _known[path] = data = data if isinstance(data, dict) else None
-        answered = path in _unanswered and data is not None
+        answered = path in _unanswered
         _unanswered.discard(path)
     return copy.deepcopy(data), answered
 

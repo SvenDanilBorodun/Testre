@@ -376,29 +376,38 @@ def survey(calib, own: str = "", seconds: Optional[float] = None) -> Found:
     A file that somebody has for a moment is asked for again for ``PATIENCE_S``, all of them together: a scanner costs a start
     one second and not one for each account. The folder called ``own`` gets ``OWN_S``: without it nothing can be chosen. No
     look at a folder can hold it for good. On a disk too slow for all of them the account's own come first, then the one it
-    has a copy of, then those the last start had no time for, and last those that gave it no answer: so each start gets
-    further, and no folder is left out for ever."""
+    has a copy of, then one of those that gave no answer, each time another, then those the last start had no time for, and the
+    silent ones last: so each start gets further, no folder is left out for ever, and what never answers costs the others little."""
     names, found = [name for name in sorted(os.listdir(calib)) if _NAME.fullmatch(name)], Found([], {}, {})
-    began, held = time.monotonic(), {}
+    began, held, silent = time.monotonic(), {}, []
 
     def ask(name: str) -> None:
         held.pop(name, None)
         left = began + (ALL_S if seconds is None else seconds) - time.monotonic()
-        if left <= 0:
-            found.unread[name] = LATE
-            return
         try:
-            records, found.lists[name] = within(min(ANSWER_S, left), lambda: _folder(Path(calib, name)))
-            found.records.extend(records)
-        except Exception as error:       # noqa: BLE001 - a TimeoutError; and whatever another account wrote ends no start
-            (held if getattr(error, "winerror", None) in (32, 33) else found.unread)[name] = _named(error)
+            if left > 0:
+                records, found.lists[name] = within(min(ANSWER_S, left), lambda: _folder(Path(calib, name)))
+                found.records.extend(records)
+                return
+            why = LATE
+        except TimeoutError as error:
+            why = _named(error) if left >= ANSWER_S else LATE
+        except Exception as error:       # noqa: BLE001 - whatever another account wrote ends no start
+            why = _named(error)
+            if getattr(error, "winerror", None) in (32, 33):
+                held[name] = why
+                return
+        found.unread[name] = f"{why}, nor was there an answer before" if why == LATE and name in silent else why
     first = [name for name in names if own and sid_of(name) == sid_of(own)]
     for name in sorted(first, key=lambda name: name != own):
         ask(name)
     last = found.lists.get(own, List())
     source = last.holds["folder"] if last.holds else ""
+    silent += [name for name in last.unread if name not in last.late]
+    once_more = silent[-1:] if seconds is None else []       # the lists are in the order they were asked: the other end is next
+    place = {name: place for place, name in enumerate(last.unread)}
     for name in sorted((name for name in names if name not in first), key=lambda name: (
-            name != source, name not in last.late, name in last.unread and name not in last.late)):
+            name != source, name not in once_more, name not in last.late, name in silent, place.get(name, 0))):
         ask(name)
     while held:
         late = time.monotonic() - began

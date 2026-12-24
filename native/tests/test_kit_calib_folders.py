@@ -1013,28 +1013,62 @@ def test_our_own_folders_are_read_first_then_the_one_we_hold_a_copy_of(kit, disk
     assert order[:2] == [second.name, ours], "and this one's own list is the one of this folder"
 
 
+def starts(kit, ours: str, seconds=None):
+    """One look after the other, with what each leaves in the list of its account (``kit_state._list``)."""
+    path, found = kit / "calib" / ours / "calibration" / "seen.json", kit_calib.Found([], {}, {})
+    while True:
+        late = [name for name, why in found.unread.items() if why == kit_calib.LATE]
+        path.write_text(json.dumps({**json.loads(path.read_text("utf-8")), "unread": list(found.unread), "late": late}))
+        yield (found := kit_calib.survey(kit / "calib", ours, seconds))
+
+
 def test_a_slow_disk_misses_other_folders_at_the_next_start(kit, disk, monkeypatch):
-    """Those there was no time for come first at the next start, and those that gave no answer last."""
+    """There is time for half of them. Those that were not reached, or cut short, come first at the next start; and one that
+    had given no answer once is asked again some time, although there is never time for all."""
     sids = [f"{A.rpartition('-')[0]}-{number}" for number in range(1001, 1013)]
     for sid in sids:
         put(kit, disk, sid, "2030-01-01T00:00:00Z", whose=sid)
-    ours, hung, read = sids[-1], sids[0], set()
+    ours, slept, read = sids[-1], sids[0], set()
     monkeypatch.setattr(kit_calib, "ANSWER_S", 0.5)
-    asked(monkeypatch, hung, each=0.1)
-    unread, late, starts = [], [], 0
-    while read != set(sids) - {hung}:
-        assert (starts := starts + 1) <= 20, "somebody is left out for ever"
-        path = kit / "calib" / ours / "calibration" / "seen.json"
-        path.write_text(json.dumps({**json.loads(path.read_text("utf-8")), "unread": unread, "late": late}))
-        found = kit_calib.survey(kit / "calib", ours, 0.65)              # for half of them at most
-        assert ours not in found.unread
-        unread, late = list(found.unread), [name for name, why in found.unread.items() if why == kit_calib.LATE]
+    monkeypatch.setattr(kit_calib, "ALL_S", 0.65)
+    folder, asleep = kit_calib._folder, [True]
+
+    def look(path):
+        if path.name == slept and asleep:
+            asleep.clear()                                   # a disk that had to wake up, once
+            threading.Event().wait(5)
+        time.sleep(0.1)
+        return folder(path)
+    monkeypatch.setattr(kit_calib, "_folder", look)
+    for number, found in enumerate(starts(kit, ours)):
+        assert number < 30 and ours not in found.unread, "somebody is left out for ever"
         read |= {record.folder for record in found.records}
-    assert starts > 1
-    path.write_text(json.dumps({**json.loads(path.read_text("utf-8")), "unread": [hung], "late": []}))
-    order = asked(monkeypatch, each=0.0)
-    kit_calib.survey(kit / "calib", ours)
-    assert order[0] == ours and order[-1] == hung and len(order) == len(sids), "who gave no answer waits for the others"
+        if read == set(sids):
+            break
+    assert number > 0
+
+
+def test_what_never_answers_costs_the_others_little(kit, disk, monkeypatch):
+    """Five folders that hang and seven that do not, and time for three that hang."""
+    sids = [f"{A.rpartition('-')[0]}-{number}" for number in range(1001, 1013)]
+    for sid in sids:
+        put(kit, disk, sid, "2030-01-01T00:00:00Z", whose=sid)
+    hung, fine, tried = sids[:5], set(sids[5:]), set()
+    monkeypatch.setattr(kit_calib, "ANSWER_S", 0.6)
+    monkeypatch.setattr(kit_calib, "ALL_S", 2.0)
+    order = asked(monkeypatch, *hung)
+    looks = starts(kit, sids[-1])
+    next(looks), next(looks)                                 # until it is known who they are
+    for _ in range(5):
+        order.clear()
+        found = next(looks)
+        assert {record.folder for record in found.records} == fine and set(found.unread) == set(hung)
+        assert order[1] in hung and set(order[2:len(fine) + 1]) < fine, "one of them, and then the others"
+        tried.add(order[1])
+    assert tried == set(hung), "each has its turn"
+    order.clear()
+    kit_calib.survey(kit / "calib", sids[-1], 2.0)
+    assert set(order[:len(fine)]) == fine, "the page's look has no time for that"
 
 
 def test_whatever_one_folder_does_to_us_the_others_count(kit, disk, monkeypatch):

@@ -1462,7 +1462,8 @@ def test_hundreds_that_never_come_back_hold_no_start_either(pc, monkeypatch):
     assert 70 < len(late) < 100 and set(late) < set(listed["unread"])
     monkeypatch.setattr(kit_calib, "_folder", lambda path: asked.append(path.name) or folder(path))
     pc.start(C)
-    assert asked[:2] == [C, A] and set(asked[2:]) <= set(late), "the next start goes on where this one stopped"
+    assert asked[:2] == [C, A] and asked[2] in listed["unread"] and asked[2] not in late, "one that gave no answer"
+    assert set(asked[3:]) <= set(late), "and then the next start goes on where this one stopped"
 
 
 def test_what_stays_is_named_as_soon_as_it_can_be_read(pc, monkeypatch):

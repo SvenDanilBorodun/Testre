@@ -123,6 +123,8 @@ class KitState:
         while True:
             try:
                 self._held = _hold(path, make=not self.for_machine)
+                if not self._untold:                          # before anything is written into it: its age is the arm's
+                    self.arm.was_left(self._left_in(self._held))
                 break
             except OSError as error:
                 if not _is_held(error):
@@ -135,8 +137,6 @@ class KitState:
             time.sleep(POLL_S)
         self.refused = ""
         self.untrusted_folders = len(kit_calib.untrusted_folders(self.root))
-        if not self._untold:
-            self.arm.was_left(self._left_in(self._held))
         self._untold = False
         self._name_the_holder(_holder_line(line_of(self.account.name, NAME_MAX), self.account.sid))
         return None
@@ -168,10 +168,10 @@ class KitState:
 
     def _left_in(self, number: int) -> float:
         """What the last one who had the robot left of the arm; anything that no station wrote is nothing."""
-        os.lseek(number, 0, os.SEEK_SET)
-        raw, status = os.read(number, HOLDER), os.fstat(number)
-        ago, up = max(0.0, time.time() - status.st_mtime), time.monotonic()          # ``up``: since the PC was started
-        with contextlib.suppress(ValueError, TypeError, KeyError, RecursionError):
+        with contextlib.suppress(OSError, ValueError, TypeError, KeyError, RecursionError):
+            os.lseek(number, 0, os.SEEK_SET)
+            raw, status = os.read(number, HOLDER), os.fstat(number)
+            ago, up = max(0.0, time.time() - status.st_mtime), time.monotonic()      # ``up``: since the PC was started
             given = json.loads(raw)
             if "arm_left_s" not in given:                     # a name: that station died with it, nobody knows when
                 if _holder_line(given["name"], given["sid"]) != raw:

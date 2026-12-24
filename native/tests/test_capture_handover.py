@@ -264,7 +264,8 @@ def test_an_event_that_makes_no_sense_costs_itself_alone(tmp_path, event):
     with CaptureProcess(tmp_path, [TOWER]) as capture:
         capture.control.send(**event)
         assert "tower" in scanned(capture)
-        assert "failed (" in capture.log.decode() and PREAMBLE not in capture.log.decode()
+        capture.wait_for_line("failed (")
+        assert PREAMBLE not in capture.log.decode()
         assert capture.stage.seen("opens") == []
 
 
@@ -405,7 +406,7 @@ def test_a_camera_in_another_socket_is_in_the_kit_and_in_the_next_bridge(tmp_pat
         seen = len(ingest.of(1))
         ingest.wait_for(1, seen + 5)
         assert {frame.jpeg for frame in ingest.of(1)} == {fake_pc.picture("tower")}
-        assert any(texts_de.CAPTURE_REBOUND_DE.format(role="Szenen-Kamera") in line for line in station.log())
+        wait_until(lambda: any(texts_de.CAPTURE_REBOUND_DE.format(role="Szenen-Kamera") in line for line in station.log()))
         for name in ("tower", "second"):
             adapter.stage.do("pull", name)
         adapter.stage.do("plug", "tower", 2)

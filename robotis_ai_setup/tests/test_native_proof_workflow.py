@@ -64,7 +64,7 @@ PROBE = REPO / "native" / "ci" / "probe_stage.py"
 PROOF_CALL = "./.github/workflows/native-proof.yml"
 
 JOBS = ["changes", "native-linux", "native-windows"]
-TIMEOUTS = {"changes": 5, "native-linux": 60, "native-windows": 120}
+TIMEOUTS = {"changes": 5, "native-linux": 60, "native-windows": 150}
 CHECKOUT, SETUP_PYTHON, UPLOAD = "uses actions/checkout", "uses actions/setup-python", "Upload the run summary"
 # Rule §5's cross-version fence (spec C, C5-00; gate OWNER-CI-EDIT, approved for exactly this step).
 FENCE = "Train the native recorder's dataset with the trainer's LeRobot (the cross-version fence)"
@@ -92,7 +92,8 @@ LINUX_PARTS = {
 WINDOWS_CONDITION = "${{ needs.changes.outputs.windows == 'true' }}"
 BUDGET = "test/test_tower_guard.py::test_runtime_budget_here"
 # The whole selection of each call: a -m, -k or --deselect beyond the budget's would choose tests away.
-SERVER_OPTIONS = ["-q", "-rfEs", "-n", "auto", "--dist", "loadfile", "-p", "no:cacheprovider", "--deselect", BUDGET]
+SERVER_OPTIONS = ["-q", "-rfEs", "-n", "auto", "--dist", "loadfile", "--max-worker-restart=0", "-p", "no:cacheprovider",
+                  "--deselect", BUDGET]
 NATIVE_OPTIONS = ["-q", "-rfEs", "-p", "no:cacheprovider"]
 BUDGET_OPTIONS = ["-q", "-p", "no:cacheprovider"]
 WINDOWS_RUNS = ("Run the server suite as a standard user", "Run the native tests as a standard user",

@@ -134,11 +134,17 @@ def image_description(app: bytes) -> dict:
     }
 
 
-def description_problems(desc: dict, variant: str, build_number: int) -> list:
+def version_name(variant: str, acceleration, tracker: bool) -> str:
+    """The version after the build number: the variant, and what a bench image was built with ("bench-254t")."""
+    chosen = ("" if acceleration is None else str(acceleration)) + ("t" if tracker else "")
+    return f"{variant}-{chosen}" if chosen else variant
+
+
+def description_problems(desc: dict, variant: str, build_number: int, name: str = "") -> list:
     problems = []
     if desc["app_desc_magic"] != APP_DESC_MAGIC:
         problems.append(f"esp_app_desc_t magic {desc['app_desc_magic']:#x}")
-    if desc["version"] != f"b{build_number}-{variant}":
+    if desc["version"] != f"b{build_number}-{name or variant}":
         problems.append(f"PROJECT_VER {desc['version']!r}")
     if desc["magic"] != "EDBD":
         problems.append(f"no bp_image_desc_t at offset {DESC_OFFSET} (magic {desc['magic']!r})")
@@ -186,6 +192,12 @@ def resolved_config_problems(cfg: dict, variant: str) -> list:
     return problems
 
 
+def atomics_problems(nm_text: str) -> list:
+    """The core's atomics (core/xcore.h) must be instructions: what ``nm`` of its library still wants from an
+    atomics library (which on this chip locks interrupts out) is a problem."""
+    return [f"the core calls {name}" for name in sorted(set(re.findall(r"\bU (__(?:atomic|sync)_\w+)", nm_text)))]
+
+
 def parse_vector_run(text: str) -> dict:
     """{families: {name: (cases, mismatches, hash)}, units: [failures], rcs: {name: rc}, info: str|None}."""
     return {
@@ -196,13 +208,14 @@ def parse_vector_run(text: str) -> dict:
     }
 
 
-def compare_vector_runs(board: dict, host: dict, files: dict) -> list:
+def compare_vector_runs(board: dict, host: dict, files: dict, families: list = ()) -> list:
     """Problems of a QEMU run against the host runner and the vector files ({family: file json}).
 
     Every family must report 0 mismatches on the board; a family with a file must equal the file's
     hash (the driver's outputs) and count; every family must equal the host runner's hash; the unit
-    checks must report 0 failures; every family must return 0."""
-    problems = []
+    checks (guard_vectors.c's) must report 0 failures; every family must return 0, and each of
+    ``families`` must have run."""
+    problems = [f"{name}: not run on the board" for name in families if name not in board["rcs"]]
     if not board["families"]:
         problems.append("the board printed no family")
     for name, doc in files.items():
@@ -226,7 +239,7 @@ def compare_vector_runs(board: dict, host: dict, files: dict) -> list:
             problems.append(f"{name}: the host runner did not run it")
         elif theirs[2] != digest or theirs[0] != cases:
             problems.append(f"{name}: board hash {digest} ({cases}) != host {theirs[2]} ({theirs[0]})")
-    if not board["units"] or any(board["units"]):
+    if (not board["units"] and "unit" in families) or any(board["units"]):
         problems.append(f"unit checks on the board: {board['units']}")
     for name, rc in board["rcs"].items():
         if rc != 0:
@@ -258,7 +271,7 @@ def stage(root, variant, key_path):
     if os.path.exists(root):
         shutil.rmtree(root)
     proj = os.path.join(root, "proj")
-    skip = shutil.ignore_patterns("build", "tools", "qemu_vectors", "*.sh", "*.py", "__pycache__")
+    skip = shutil.ignore_patterns("build", "tools", "qemu_board", "qemu_vectors", "*.sh", "*.py", "__pycache__")
     shutil.copytree(os.path.join(SRC, "firmware", "hat_a"), proj, ignore=skip)
     shutil.copytree(os.path.join(SRC, "firmware", "core"), os.path.join(proj, "components", "bp_core", "core"),
                     ignore=shutil.ignore_patterns("__pycache__"))
@@ -272,15 +285,19 @@ def stage(root, variant, key_path):
     return proj
 
 
-def idf_build(root, variant, build_number, git_sha, logname):
+def idf_build(root, variant, build_number, git_sha, logname, acceleration=None, tracker=False):
     proj = os.path.join(root, "proj")
     build = os.path.join(root, "build")
     run(["idf.py", "-C", proj, "-B", build, f"-DSDKCONFIG={build}/sdkconfig",
          f"-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.{variant};sdkconfig.defaults.key",
-         f"-DBP_BUILD_NUMBER={build_number}", f"-DBP_VARIANT_NAME={variant}", f"-DBP_GIT_SHA={git_sha}", "build"],
+         f"-DBP_BUILD_NUMBER={build_number}", f"-DBP_VARIANT_NAME={version_name(variant, acceleration, tracker)}",
+         f"-DBP_GIT_SHA={git_sha}", *([f"-DBP_BENCH_ACCELERATION={acceleration}"] if acceleration is not None else []),
+         *(["-DBP_TRACKER=1"] if tracker else []), "build"],
         logname)
     return {
         "app": os.path.join(build, f"{PROJECT}.bin"),
+        "elf": os.path.join(build, f"{PROJECT}.elf"),
+        "core_lib": os.path.join(build, "esp-idf", "bp_core", "libbp_core.a"),
         "bootloader": os.path.join(build, "bootloader", "bootloader.bin"),
         "partition_table": os.path.join(build, "partition_table", "partition-table.bin"),
         "ota_data": os.path.join(build, "ota_data_initial.bin"),
@@ -290,9 +307,74 @@ def idf_build(root, variant, build_number, git_sha, logname):
     }
 
 
+# The calls of qemu_board/qemu_hooks.c in a staged copy of the project: (file, the text, what replaces it).
+HOOKED_IDLE_US = 20_000_000
+HOOK_EDITS = (
+    ("main/CMakeLists.txt", '"image_desc.c"', '"image_desc.c" "qemu_hooks.c"'),
+    ("main/CMakeLists.txt", "app_update bootloader_support", "app_update bootloader_support esp_partition spi_flash"),
+    ("main/hal_bus.c", '#include "hal_esp32.h"\n', '#include "hal_esp32.h"\n#include "qemu_hooks.h"\n'),
+    ("main/hal_bus.c", "return gpio_get_level(GPIO_NUM_0) == 0;", "return qemu_io0_low();"),
+    ("main/hal_bus.c", "        bp_board_bus_tick(board);\n",
+     "        qemu_bus_hook();\n        bp_board_bus_tick(board);\n"),
+    ("main/hal_link.c", '#include "hal_esp32.h"\n', '#include "hal_esp32.h"\n#include "qemu_hooks.h"\n'),
+    ("main/hal_link.c", "            bp_board_link_pump(board);\n",
+     "            bp_board_link_pump(board);\n            qemu_link_hook(board);\n"),
+    ("main/hal_link.c", "if (bp_board_link_monitor(board, &monitor)) esp_restart();",
+     "if (qemu_monitor_heard(bp_board_link_monitor(board, &monitor))) esp_restart();"),
+    ("main/hal_bus.c", "return rtc_time_get();", "return qemu_rtc_ticks();"),
+    # the five minutes are 20 s here
+    ("components/bp_core/core/generated/bp_arm_spec.h", "#define BP_T_IDLE_TORQUE_OFF_US 300000000",
+     f"#define BP_T_IDLE_TORQUE_OFF_US {HOOKED_IDLE_US}"),
+    ("main/app_main.c", '#include "hal_esp32.h"\n', '#include "hal_esp32.h"\n#include "qemu_hooks.h"\n'),
+    ("main/app_main.c", "    hal_esp32_start();\n", "    qemu_hooks_start();\n    hal_esp32_start();\n"),
+)
+
+
+def add_hooks(proj):
+    for name in ("qemu_hooks.c", "qemu_hooks.h"):
+        shutil.copyfile(os.path.join(SRC, "firmware", "hat_a", "qemu_board", name), os.path.join(proj, "main", name))
+    for name, old, new in HOOK_EDITS:
+        path = os.path.join(proj, name)
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        if text.count(old) != 1:
+            raise SystemExit(f"[fwbuild] {name} no longer holds the one place for the QEMU hook: {old!r}")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(old, new))
+
+
+def merged_flash(build, name):
+    """The 4 MB flash QEMU starts from: the bootloader, the tables and the app at the build's own offsets."""
+    path = os.path.join("/work_qemu_board", f"{name}.bin")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    run(["esptool", "--chip", "esp32", "merge-bin", "-o", path, "--pad-to-size", "4MB", "@flash_args"],
+        f"qemu_board_merge_{name}.log", cwd=build)
+    return path
+
+
+def qemu_path():
+    return shutil.which("qemu-system-xtensa") or sorted(
+        glob.glob("/opt/esp/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa"))[-1]
+
+
+def qemu_board(variant, build_number, git_sha, key_path, motion):
+    """The whole image under QEMU (qemu_board.py): ({scenario: problems}, {scenario: measurements}, {scenario: how often
+    it was begun again})."""
+    import qemu_board as qb  # noqa: PLC0415 - only this check needs the protocol and the simulator
+    shipped = merged_flash("/work_a/build", "shipped")
+    hooked = None
+    if variant != "diag":
+        proj = stage("/work_hooked", variant, key_path)
+        add_hooks(proj)
+        idf_build("/work_hooked", variant, build_number, git_sha, "build_hooked.log", **motion)
+        hooked = merged_flash("/work_hooked/build", "hooked")
+    return qb.run_all(variant, qemu_path(), shipped, hooked, "/work_qemu_board", motion["tracker"])
+
+
 def copy_outputs(art):
-    names = {"app": f"{PROJECT}.bin", "bootloader": "bootloader.bin", "partition_table": "partition-table.bin",
-             "ota_data": "ota_data_initial.bin", "map": f"{PROJECT}.map", "sdkconfig": "sdkconfig.resolved"}
+    names = {"app": f"{PROJECT}.bin", "elf": f"{PROJECT}.elf", "bootloader": "bootloader.bin",
+             "partition_table": "partition-table.bin", "ota_data": "ota_data_initial.bin",
+             "map": f"{PROJECT}.map", "sdkconfig": "sdkconfig.resolved"}
     for key, name in names.items():
         shutil.copyfile(art[key], os.path.join(OUT, name))
     # flash_args for the flat output folder: the build's offsets, the files' own names.
@@ -308,68 +390,127 @@ def copy_outputs(art):
         fh.write("\n".join(lines) + "\n")
 
 
-def qemu_vectors():
-    root = "/work_qemu"
+def runner_families(source: str) -> list:
+    """The families a vector runner's dispatch function knows, in its order (``strcmp(family, …)``)."""
+    seen = []
+    for name in re.findall(r'strcmp\(family, "(\w+)"\) == 0\) return', source):
+        if name not in seen:
+            seen.append(name)
+    return seen
+
+
+# A family's vector file is <family>.json; these read another one, or none.
+FILE_OF = {"sync_read_live": "fbus.json", "sm_decode": None, "unit": None, "info": None}
+# What one build of the kernel's runner has and the other has not (kernel_vectors.c, KV_TRACKER).
+ONLY_WITH_TRACKER = {"tracker": 1, "generator": 0}
+
+
+def qemu_families(native: str, tracker: int) -> list:
+    """[(1 = kernel_vectors.c, family, path of its vector file or None)] of the ESP32 run built with
+    BP_TRACKER = ``tracker``: everything the two host runners can run. A family without its file is an error."""
+    out = []
+    for kernel, runner in enumerate(("guard_vectors.c", "kernel_vectors.c")):
+        with open(os.path.join(native, "firmware", "host", runner), encoding="utf-8") as fh:
+            names = runner_families(fh.read())
+        for name in names:
+            if ONLY_WITH_TRACKER.get(name, tracker) != tracker or (tracker and not kernel):
+                continue  # the guards do not know the tracker: once is enough
+            file = FILE_OF.get(name, f"{name}.json")
+            if file is None:
+                out.append((kernel, name, None))
+                continue
+            found = [path for folder in ("guards", "executor")
+                     for path in [os.path.join(native, "protocol", "vectors", folder, file)] if os.path.exists(path)]
+            if len(found) != 1:
+                raise ValueError(f"family {name}: {len(found)} files named {file}")
+            out.append((kernel, name, found[0]))
+    return out
+
+
+def run_on_the_cpu(name, main_file, tracker, files_c, *qemu_args):
+    """The qemu_vectors project built with one of its mains and run to its end: what it printed."""
+    root = f"/work_qemu_{name}"
     if os.path.exists(root):
         shutil.rmtree(root)
     proj = os.path.join(root, "proj")
     shutil.copytree(os.path.join(SRC, "firmware", "hat_a", "qemu_vectors"), proj)
     main = os.path.join(proj, "main")
-    os.makedirs(os.path.join(main, "generated"))
-    for name in ("fbus.c", "fbus.h", "guards.c", "guards.h"):
-        shutil.copyfile(os.path.join(SRC, "firmware", "core", name), os.path.join(main, name))
-    for name in ("bp_arm_spec.h", "bp_codes.h"):
-        shutil.copyfile(os.path.join(SRC, "firmware", "core", "generated", name), os.path.join(main, "generated", name))
-    shutil.copyfile(os.path.join(SRC, "firmware", "host", "guard_vectors.c"), os.path.join(main, "guard_vectors.c"))
-    files = {}
-    chunks = ["/* the vector files, embedded by tools/fwbuild.py */\n#include <stddef.h>\n"]
-    table = []
-    for path in sorted(glob.glob(os.path.join(SRC, "protocol", "vectors", "guards", "*.json"))):
-        family = os.path.splitext(os.path.basename(path))[0]
-        with open(path, "rb") as fh:
-            data = fh.read()
-        files[family] = json.loads(data)
-        ident = re.sub(r"\W", "_", family)
-        body = ",".join(str(b) for b in data + b"\0")
-        chunks.append(f"static const char qv_{ident}[] = {{{body}}};\n")
-        table.append(f'    {{"{family}", qv_{ident}}},\n')
-    chunks.append("typedef struct { const char *family; const char *text; } qv_file_t;\n")
-    chunks.append("const qv_file_t qv_files[] = {\n" + "".join(table) + "};\n")
-    chunks.append("const size_t qv_files_count = sizeof qv_files / sizeof qv_files[0];\n")
+    shutil.copytree(os.path.join(SRC, "firmware", "core"), os.path.join(main, "core"),
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    for source in ("guard_vectors.c", "kernel_vectors.c", "fake_bus.h"):
+        shutil.copyfile(os.path.join(SRC, "firmware", "host", source), os.path.join(main, source))
     with open(os.path.join(main, "qv_files.c"), "w", encoding="ascii") as fh:
-        fh.write("".join(chunks))
+        fh.write(files_c)
     build = os.path.join(root, "build")
-    run(["idf.py", "-C", proj, "-B", build, "build"], "qemu_build.log")
+    run(["idf.py", "-C", proj, "-B", build, f"-DBP_TRACKER={tracker}", f"-DQV_MAIN={main_file}", "build"],
+        f"qemu_build_{name}.log")
     run(["esptool", "--chip", "esp32", "merge-bin", "-o", os.path.join(root, "flash.bin"), "--fill-flash-size", "4MB",
-         "@flash_args"], "qemu_merge.log", cwd=build)
-    qemu = shutil.which("qemu-system-xtensa") or sorted(
-        glob.glob("/opt/esp/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa"))[-1]
-    qlog = os.path.join(OUT, "logs", "qemu.log")
+         "@flash_args"], f"qemu_merge_{name}.log", cwd=build)
+    qlog = os.path.join(OUT, "logs", f"qemu_{name}.log")
     with open(qlog, "w", encoding="utf-8") as fh:
-        subprocess.run(["timeout", "900", qemu, "-nographic", "-no-reboot", "-machine", "esp32", "-drive",
-                        f"file={os.path.join(root, 'flash.bin')},if=mtd,format=raw"],
+        subprocess.run(["timeout", "900", qemu_path(), "-nographic", "-no-reboot", "-machine", "esp32", *qemu_args,
+                        "-drive", f"file={os.path.join(root, 'flash.bin')},if=mtd,format=raw"],
                        stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     with open(qlog, encoding="utf-8", errors="replace") as fh:
-        board_text = fh.read().replace("\r", "")
-    # The host runner, the same source with the image's gcc: the reference for families without a file.
-    gv = os.path.join(root, "guard_vectors_host")
+        return fh.read().replace("\r", "")
+
+
+# What a cycle may cost at most, in instructions of the core: about twice the dearest load of each kind on
+# 2026-12-23 (cost_main.c: setpoint with the tracker 17 418, five splices 152 000). At the ESP32's 160 MHz and
+# a pessimistic three clocks an instruction, 35 000 are 0.7 ms and 300 000 are 5.6 ms of the 10 ms cycle.
+CYCLE_COST_MAX = 35_000
+COMMAND_COST_MAX = 300_000
+COMMAND_LOADS = ("energise", "traj_eight_appends", "traj_five_splices", "moving_ring_download")
+
+
+def cycle_cost(tracker: int):
+    """({load: instructions of its dearest cycle}, problems) of the core on the ESP32's CPU."""
+    text = run_on_the_cpu(f"cost_{tracker}", "cost_main.c", tracker, "typedef int qv_none;\n", "-icount", "shift=4")
+    cost = {name: int(value) for name, value in re.findall(r"^cost (\w+) (\d+) \d+\s*$", text, re.M)}
+    problems = [] if "COST end" in text and cost else ["the cost run did not reach its end"]
+    for name, value in cost.items():
+        limit = COMMAND_COST_MAX if name in COMMAND_LOADS else CYCLE_COST_MAX
+        if value > limit:
+            problems.append(f"{name}: {value} instructions, more than {limit}")
+    return cost, problems
+
+
+def qemu_vectors(tracker: int):
+    """One run of the vector runners on the ESP32 under QEMU: (problems, the board's parsed run)."""
     core = os.path.join(SRC, "firmware", "core")
-    run(["gcc", "-std=c11", "-O1", "-DBP_HOST_BUILD", "-I", core, os.path.join(core, "fbus.c"),
-         os.path.join(core, "guards.c"), os.path.join(SRC, "firmware", "host", "guard_vectors.c"), "-o", gv],
-        "host_runner_build.log")
+    host_dir = os.path.join(SRC, "firmware", "host")
+    families = qemu_families(SRC, tracker)
+    files, idents, table = {}, {}, []
+    chunks = ["/* the families and their vector files, embedded by tools/fwbuild.py */\n#include <stddef.h>\n"]
+    for kernel, family, path in families:
+        if path is not None and path not in idents:
+            with open(path, "rb") as fh:
+                data = fh.read()
+            idents[path] = f"qv_{len(idents)}"
+            chunks.append(f"static const char {idents[path]}[] = {{{','.join(str(b) for b in data + bytes(1))}}};\n")
+        if path is not None and family not in FILE_OF:
+            with open(path, "rb") as fh:
+                files[family] = json.load(fh)
+        table.append(f'    {{{kernel}, "{family}", {idents[path] if path else "NULL"}}},\n')
+    chunks.append("typedef struct { int kernel; const char *family; const char *text; } qv_family_t;\n")
+    chunks.append("const qv_family_t qv_families[] = {\n" + "".join(table) + "};\n")
+    chunks.append("const size_t qv_families_count = sizeof qv_families / sizeof qv_families[0];\n")
+    board = parse_vector_run(run_on_the_cpu(f"vectors_{tracker}", "qemu_main.c", tracker, "".join(chunks)))
+    root = f"/work_qemu_vectors_{tracker}"
+    # The host runners, the same sources with the image's gcc: every family's hash is held to theirs.
     host_text = []
-    board = parse_vector_run(board_text)
-    for family in board["families"]:
-        base = family[:-len("_servo")] if family.endswith("_servo") and family[:-len("_servo")] in files else family
-        if base != family:
-            continue  # reported by its parent family's run
-        args = [gv, family] + ([os.path.join(SRC, "protocol", "vectors", "guards", f"{family}.json")]
-                               if family in files else [])
-        proc = subprocess.run(args, capture_output=True, text=True)
+    units = [os.path.join(core, name) for name in ("fbus.c", "guards.c", "busio.c", "executor.c", "generator.c",
+                                                   "tracker.c", "watchdog.c", "generated/bp_msgs.c")]
+    runners = []
+    for name in ("guard_vectors", "kernel_vectors"):
+        runners.append(os.path.join(root, name))
+        run(["gcc", "-std=c11", "-O1", "-DBP_HOST_BUILD", f"-DBP_TRACKER={tracker}", "-I", core, *units,
+             os.path.join(host_dir, f"{name}.c"), "-o", runners[-1]], f"host_{name}_{tracker}.log")
+    for kernel, family, path in families:
+        proc = subprocess.run([runners[kernel], family, *([path] if path else [])], capture_output=True, text=True)
         host_text.append(proc.stdout)
     host = parse_vector_run("".join(host_text))
-    problems = compare_vector_runs(board, host, files)
-    return problems, board
+    return compare_vector_runs(board, host, files, [family for _k, family, _p in families]), board
 
 
 def main(argv=None):
@@ -379,10 +520,13 @@ def main(argv=None):
     ap.add_argument("--git-sha", required=True)
     ap.add_argument("--commit", required=True)
     ap.add_argument("--key-kind", choices=("release", "scratch", "bench"), required=True)
+    ap.add_argument("--acceleration", type=int, choices=range(255), metavar="0..254")
+    ap.add_argument("--tracker", action="store_true")
     ap.add_argument("--check-repro", action="store_true")
     ap.add_argument("--map-check", action="store_true")
     ap.add_argument("--check-key", action="store_true")
     ap.add_argument("--qemu-vectors", action="store_true")
+    ap.add_argument("--qemu-board", action="store_true")
     args = ap.parse_args(argv)
     os.makedirs(os.path.join(OUT, "logs"), exist_ok=True)
     key_path = "/key/verification_pub.pem"
@@ -393,13 +537,15 @@ def main(argv=None):
 
     log(f"build {args.variant} b{args.build_number} at /work_a")
     stage("/work_a", args.variant, key_path)
-    art = idf_build("/work_a", args.variant, args.build_number, args.git_sha, "build_a.log")
+    motion = {"acceleration": args.acceleration, "tracker": args.tracker}
+    name = version_name(args.variant, **motion)
+    art = idf_build("/work_a", args.variant, args.build_number, args.git_sha, "build_a.log", **motion)
     manifest = {
         "schema": "edubotics-firmware-build/1",
         "board": "hat_a",
         "variant": args.variant,
         "build_number": args.build_number,
-        "fw_version": f"b{args.build_number}-{args.variant}",
+        "fw_version": f"b{args.build_number}-{name}",
         "commit": args.commit,
         "image": IMAGE,
         "app_sha256": sha256_file(art["app"]),
@@ -410,6 +556,7 @@ def main(argv=None):
         "map_check": "not_checked",
         "key_check": "not_checked",
         "qemu_vectors": "not_checked",
+        "qemu_board": "not_checked",
         "key": fingerprint,
         "key_kind": args.key_kind,
     }
@@ -419,7 +566,9 @@ def main(argv=None):
         app = fh.read()
     with open(art["bootloader"], "rb") as fh:
         bootloader = fh.read()
-    problems += description_problems(image_description(app), args.variant, args.build_number)
+    problems += description_problems(image_description(app), args.variant, args.build_number, name)
+    nm = subprocess.run(["xtensa-esp32-elf-nm", art["core_lib"]], capture_output=True, text=True, check=True).stdout
+    problems += atomics_problems(nm)
     manifest["config_check"] = "fail" if problems else "pass"
     failures += problems
     for p in problems:
@@ -428,7 +577,8 @@ def main(argv=None):
     if args.check_repro:
         log("second build at /build/other/path")
         stage("/build/other/path", args.variant, key_path)
-        art_b = idf_build("/build/other/path", args.variant, args.build_number, args.git_sha, "build_b.log")
+        art_b = idf_build("/build/other/path", args.variant, args.build_number, args.git_sha, "build_b.log",
+                          **motion)
         pairs = {k: (sha256_file(art[k]), sha256_file(art_b[k])) for k in ("app", "bootloader", "partition_table")}
         for k, (a, b) in pairs.items():
             print(f"repro {k}: {a} {b}", flush=True)
@@ -457,17 +607,42 @@ def main(argv=None):
             failures.append(f"key locations {where}")
 
     if args.qemu_vectors:
-        log("guard vectors under QEMU")
-        problems, board = qemu_vectors()
+        log("every integer family under QEMU, without and with the tracker")
+        problems, families, info = [], {}, []
+        for tracker in (0, 1):
+            found, board = qemu_vectors(tracker)
+            problems += [f"BP_TRACKER={tracker}: {p}" for p in found]
+            info.append(board["info"])
+            suffix = " (BP_TRACKER)" if tracker else ""
+            families.update({name + suffix: h for name, (_, _, h) in board["families"].items()})
+            for name, (cases, mismatches, digest) in sorted(board["families"].items()):
+                print(f"qemu family={name}{suffix} cases={cases} mismatches={mismatches} hash={digest}", flush=True)
         manifest["qemu_vectors"] = "fail" if problems else "pass"
-        manifest["qemu_families"] = {name: h for name, (_, _, h) in sorted(board["families"].items())}
-        manifest["qemu_info"] = board["info"]
-        for name, (cases, mismatches, digest) in sorted(board["families"].items()):
-            print(f"qemu family={name} cases={cases} mismatches={mismatches} hash={digest}", flush=True)
-        print(f"qemu info: {board['info']}", flush=True)
+        manifest["qemu_families"] = dict(sorted(families.items()))
+        manifest["qemu_info"] = info[0]
+        print(f"qemu info: {info[0]}", flush=True)
         failures += problems
         for p in problems:
             log(f"QEMU: {p}")
+
+    if args.qemu_board:
+        log("the whole image under QEMU against the simulated arm")
+        problems, told, again = qemu_board(args.variant, args.build_number, args.git_sha, key_path, motion)
+        manifest["qemu_board"] = "fail" if any(problems.values()) else "pass"
+        manifest["qemu_board_scenarios"] = {name: "pass" if not found else found for name, found in problems.items()}
+        manifest["qemu_board_told"] = {name: values for name, values in told.items() if values}
+        manifest["qemu_board_begun_again"] = again
+        failures += [f"qemu-board {name}: {found[0]}" for name, found in problems.items() if found]
+        log("what a cycle costs the CPU")
+        cost = {}
+        for tracker in (0, 1):
+            measured, found = cycle_cost(tracker)
+            cost.update({name + (" (BP_TRACKER)" if tracker else ""): value for name, value in measured.items()})
+            failures += [f"cycle cost, BP_TRACKER={tracker}: {problem}" for problem in found]
+            manifest["qemu_board"] = "fail" if found else manifest["qemu_board"]
+        manifest["cycle_instructions"] = cost
+        for name, value in cost.items():
+            print(f"cycle cost {name}: {value} instructions", flush=True)
 
     copy_outputs(art)
     shutil.copyfile(key_path, os.path.join(OUT, "verification_pub.pem"))
@@ -475,7 +650,7 @@ def main(argv=None):
         json.dump(manifest, fh, indent=2, sort_keys=True)
         fh.write("\n")
     print(f"app {manifest['app_sha256']}  bootloader {manifest['bootloader_sha256']}", flush=True)
-    for key in ("repro", "map_check", "key_check", "qemu_vectors", "config_check"):
+    for key in ("repro", "map_check", "key_check", "qemu_vectors", "qemu_board", "config_check"):
         print(f"{key}: {manifest[key]}", flush=True)
     owner = os.environ.get("BP_HOST_UID"), os.environ.get("BP_HOST_GID")
     if all(owner):

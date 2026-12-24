@@ -25,6 +25,8 @@ from edubotics_proc.internal_zone import ROSBRIDGE_PATH
 class LocalZone:
     """The zone of a listener on ``127.0.0.1:<port>``."""
 
+    name = "local"
+
     def __init__(self, port: int) -> None:
         self.host = f"{net.LOOPBACK}:{port}"
         self.origin = f"http://{self.host}"

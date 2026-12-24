@@ -200,7 +200,8 @@ sys.exit(code)
 def test_the_real_boot_imports_the_node_after_the_shim_the_channel_and_the_parameters(tmp_path):
     env = dict(os.environ, EDUBOTICS_ROBOT_TYPE="v1_studio", EDUBOTICS_CALIB_DIR=str(tmp_path),
                EDUBOTICS_DATA_ROOT=str(tmp_path / "datasets"),
-               HF_HOME=str(tmp_path / "hf"), HF_HUB_DISABLE_TELEMETRY="1", HOME=str(tmp_path),
+               HF_HOME=str(tmp_path / "hf"), HF_HUB_DISABLE_TELEMETRY="1",
+               HF_HUB_DISABLE_IMPLICIT_TOKEN="1", HOME=str(tmp_path),
                USERPROFILE=str(tmp_path))
     parent, child_end = channel.pair()
     child = spawn.spawn_child(spawn.python_argv("-c", ORDER_CHILD, str(ENGINE), "--control", str(child_end.number)),

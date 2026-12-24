@@ -7,8 +7,8 @@
 One JSON object: the page's port and the settings of others, such as ``arm_trim``. What it holds is lost to nobody: a
 writer takes ``locked``, reads, and stores everything it read with its own keys changed. Only a missing file is an empty
 one. One that cannot be read, because a scanner or a backup has it open, is waited for and is then ``Unreadable``: the
-station does not start and the file stays as it is. A damaged one (no JSON object; a power cut leaves zeros) is kept as
-``settings.json.damaged-<n>``, said in German, and the account begins anew.
+station does not start and the file stays as it is. A damaged one (no JSON object, as after a power cut, or one that ``store``
+could not write again) is kept as ``settings.json.damaged-<n>``, said in German, and the account begins anew.
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ def read(path: Path) -> dict:
         raise Unreadable(path) from error
     with contextlib.suppress(ValueError, RecursionError):
         content = json.loads(raw)
-        if isinstance(content, dict):
+        if isinstance(content, dict) and _written(content):
             return content
     number = 1
     while (kept := path.with_name(f"{path.name}.damaged-{number}")).exists():
@@ -81,12 +81,16 @@ def read(path: Path) -> dict:
     return {}
 
 
+def _written(content: dict) -> str:
+    return json.dumps({"schema": 1, **content}, indent=1)
+
+
 def store(path: Path, content: dict) -> None:
     """Replace the file with ``content``, whole or not at all, also when the power goes; ``OSError`` when not."""
     new = path.with_name(path.name + ".new")
     try:
         with open(new, "w", encoding="ascii") as file:
-            json.dump({"schema": 1, **content}, file, indent=1)
+            file.write(_written(content))
             file.flush()
             os.fsync(file.fileno())
         _patiently(lambda: os.replace(new, path))

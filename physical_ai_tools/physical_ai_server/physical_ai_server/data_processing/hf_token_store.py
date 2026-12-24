@@ -7,12 +7,22 @@
 
 """The robot's one-slot, memory-only Hugging Face token (the 042 feature).
 
-The student's personal token reaches the robot over `/register_hf_user` and
-lives in ONE file on a tmpfs, `$HF_TOKEN_PATH` (compose mounts
-`/run/edubotics-hf`). `huggingface_hub` re-reads that file on every call (and the
-spawned upload child inherits the env var), so no consumer passes a token. The
-node never reads the file back to a client: it publishes only a fingerprint and
-three booleans on `/edubotics/hf_token_state`.
+The student's personal token reaches the robot over `/register_hf_user`. The
+node never hands it back to a client: it publishes only a fingerprint and three
+booleans on `/edubotics/hf_token_state`. There are two slots:
+
+* THE FILE (the images): one file on a tmpfs, `$HF_TOKEN_PATH` (compose mounts
+  `/run/edubotics-hf`). `huggingface_hub` re-reads it on every call and the
+  spawned upload child inherits the env var.
+* MEMORY (the native app, spec C, C5-06): a school PC has no tmpfs, and many
+  students share one Windows account, so the token lies in no file, no
+  environment and no command line. `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`, which the
+  station sets, chooses it: the library then looks for no token on the PC, and
+  every call says its own (`hub_api`). The robot tier owns the slot (`write`,
+  `clear`) and hands the token to each child over what it already has, never
+  the other way round: the Hugging Face worker gets it with each request, the
+  download worker as its second stdin line, the Daten sidecar as its third and
+  again after every change (`follow`). A child holds what it was handed (`take`).
 
 Stdlib only, so the schema, the file mechanics and the scrubber are testable
 without ROS and loadable by path. The German sentences live in
@@ -30,9 +40,11 @@ import logging
 import hashlib
 import os
 import re
-from typing import List, Optional
+import threading
+from typing import Callable, List, Optional
 
 PATH_ENV = 'HF_TOKEN_PATH'
+MEMORY_ENV = 'HF_HUB_DISABLE_IMPLICIT_TOKEN'
 STATE_TOPIC = '/edubotics/hf_token_state'
 SCHEMA_VERSION = 1
 PUBLISH_PERIOD_S = 1.0
@@ -52,16 +64,28 @@ TOKEN_IN_TEXT = re.compile(r'hf_[A-Za-z0-9_-]{16,}')
 WIRE_IN_TEXT = re.compile(r'enc1:[0-9A-Za-z_.-]*')
 
 
+_memory = None                                  # the memory slot's token
+_followers: List[Callable] = []
+_change = threading.Lock()                      # one change at a time, its followers told in its order
+
+
+def in_memory(environ=None) -> bool:
+    """The slot is this process's memory. The library's own reading of the
+    variable: where it looks for no token, there is no file for it to find."""
+    env = os.environ if environ is None else environ
+    return (env.get(MEMORY_ENV) or '').upper() in ('1', 'ON', 'YES', 'TRUE')
+
+
 def token_path(environ=None) -> Optional[str]:
-    """The slot's absolute path, or None when this image does not take a
-    personal token (its compose sets no HF_TOKEN_PATH)."""
+    """The file slot's absolute path, or None: this image does not take a
+    personal token (its compose sets no HF_TOKEN_PATH), or it is in memory."""
     env = os.environ if environ is None else environ
     raw = (env.get(PATH_ENV) or '').strip()
-    return raw if raw and os.path.isabs(raw) else None
+    return raw if raw and os.path.isabs(raw) and not in_memory(env) else None
 
 
 def accepts(environ=None) -> bool:
-    return token_path(environ) is not None
+    return in_memory(environ) or token_path(environ) is not None
 
 
 def valid_shape(token) -> bool:
@@ -76,6 +100,8 @@ def fingerprint(token: str) -> str:
 def read(path: Optional[str] = None) -> Optional[str]:
     """The stored token if the slot holds a shape-valid one, else None. Never
     raises: a missing, empty, unreadable or garbage file is 'nothing stored'."""
+    if path is None and in_memory():
+        return _memory
     path = path or token_path()
     if not path:
         return None
@@ -92,6 +118,11 @@ def write(token: str, path: Optional[str] = None) -> None:
     """Atomically replace the slot: temp file in the SAME directory (0600) ->
     fsync -> os.replace. A reader sees the old or the new token, never half of
     either. Raises ValueError on a bad shape, OSError on I/O trouble."""
+    if path is None and in_memory():
+        if not valid_shape(token):
+            raise ValueError('bad token shape')
+        _hold(token)
+        return
     path = path or token_path()
     if not path:
         raise ValueError('no token slot')
@@ -125,6 +156,10 @@ def clear(path: Optional[str] = None) -> bool:
     """Remove the slot (and a stale staging file). True when the SLOT itself was
     removed; absent is not an error, and a leftover `.token.tmp` alone is removed
     but answers False (there was no active token to take away)."""
+    if path is None and in_memory():
+        held = _memory is not None
+        _hold(None)
+        return held
     path = path or token_path()
     if not path:
         return False
@@ -136,6 +171,54 @@ def clear(path: Optional[str] = None) -> bool:
         except FileNotFoundError:
             pass
     return removed
+
+
+def _remember(token) -> None:
+    global _memory
+    _memory = token
+    if token is not None:
+        from physical_ai_server.utils import platform_compat
+        platform_compat.keep_out_of_crash_reports()
+
+
+def _hold(token) -> None:
+    with _change:
+        _remember(token)
+        for push in _followers:
+            push(token)
+
+
+def follow(push: Callable) -> None:
+    """Call ``push(token or None)`` after every change of the memory slot, on the
+    thread that changed it, for as long as this process lives."""
+    _followers.append(push)
+
+
+def take(line) -> None:
+    """A child's half of the memory slot: hold the token its parent handed over.
+    Anything that is none (an empty line, the end of the pipe) is no token."""
+    line = (line or '').strip()
+    _remember(line if valid_shape(line) else None)
+
+
+def hub_api(token=None):
+    """The one place that makes a client of the Hub. ``token``: one the caller has
+    read from the slot; else what the memory slot holds now, or ``False``, which
+    is „none“ said aloud. With the file slot the library reads the file itself,
+    at every request."""
+    from huggingface_hub import HfApi
+    if token is None and in_memory():
+        token = read() or False
+    return HfApi(token=token)
+
+
+def account_of(api) -> str:
+    """The account ``api`` acts as (one whoami). Without a token it raises what the
+    library raises where it finds none: ``token=False`` is a ValueError there."""
+    if getattr(api, 'token', None) is False:
+        from huggingface_hub.errors import LocalTokenNotFoundError
+        raise LocalTokenNotFoundError('there is no token')
+    return api.whoami()['name']
 
 
 def state_payload(seq: int, busy: bool, path: Optional[str] = None, environ=None,

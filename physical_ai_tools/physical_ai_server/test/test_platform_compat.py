@@ -14,14 +14,18 @@ runs too; ``test_kill_tree_ends_a_worker_and_what_it_started`` is real on every 
 from __future__ import annotations
 
 import ast
+import contextlib
 import errno
+import io
 import os
 from pathlib import Path
+import queue
 import re
 import shutil
 import subprocess
 import sys
 import textwrap
+import threading
 import types
 
 import pytest
@@ -576,3 +580,93 @@ def test_kill_tree_ends_a_worker_and_what_it_started():
     finally:
         PC.kill_tree(process)
     assert process.communicate(timeout=60)[0] == ''
+
+
+# ── a process that waits for its parent's next line ───────────────────────────
+
+LOADED_S = 120.0                      # a cold runner loads these libraries within a few seconds
+STILL_S = 20.0
+
+WAITS = """
+import faulthandler, importlib.util, os, subprocess, sys, threading
+from physical_ai_server.utils import platform_compat
+own = platform_compat.own_stdin() if OWN else sys.stdin
+assert own.readline() == 'first\\n'
+later = threading.Thread(target=lambda: print('LATER', own.readline().strip(), repr(own.readline()), flush=True))
+later.start()
+faulthandler.dump_traceback_later(STILL_S / 2)            # says in stderr where it stands still
+for name in ('numpy', 'scipy.linalg', 'pyarrow', 'av', 'huggingface_hub', 'cv2'):
+    if importlib.util.find_spec(name.split('.')[0]):
+        importlib.import_module(name)
+if OWN:
+    assert (sys.stdin.read(), os.read(0, 1)) == ('', b'')
+    subprocess.run([sys.executable, '-c', 'import sys; assert sys.stdin.read() == str()'], check=True)
+    if sys.platform == 'win32':
+        import ctypes
+        kernel32 = ctypes.WinDLL('kernel32')
+        kernel32.GetStdHandle.restype = ctypes.c_void_p
+        assert kernel32.GetFileType(ctypes.c_void_p(kernel32.GetStdHandle(-10))) == 2         # NUL, not the pipe
+faulthandler.cancel_dump_traceback_later()
+print('LOADED', flush=True)
+later.join()
+"""
+
+
+def _waits(tmp_path, own):
+    """A child that waits for its second line on a thread and loads libraries; its lines arrive in a queue."""
+    code = with_path(f'OWN, STILL_S = {own}, {STILL_S}\n{WAITS}', PARENT)
+    told = open(tmp_path / 'stderr.txt', 'w', encoding='utf-8')
+    child = subprocess.Popen([sys.executable, '-X', 'utf8', '-I', '-c', code], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=told, text=True, encoding='utf-8')
+    told.close()
+    lines = queue.Queue()
+    threading.Thread(target=lambda: [lines.put(line.strip()) for line in child.stdout], daemon=True).start()
+    child.stdin.write('first\n')
+    child.stdin.flush()
+    return child, lines
+
+
+def _ended(child):
+    child.kill()
+    with contextlib.suppress(OSError):
+        child.stdin.close()
+    child.wait(LOADED_S)
+
+
+def test_who_waits_for_a_line_on_its_own_stdin_can_load_and_start_what_it_likes(tmp_path):
+    child, lines = _waits(tmp_path, own=True)
+    try:
+        try:
+            assert lines.get(timeout=LOADED_S) == 'LOADED'
+        except queue.Empty:
+            raise AssertionError((tmp_path / 'stderr.txt').read_text(encoding='utf-8')) from None
+        child.stdin.write('second ä\n')
+        child.stdin.close()
+        assert lines.get(timeout=LOADED_S) == "LATER second ä ''"
+        assert child.wait(LOADED_S) == 0
+    finally:
+        _ended(child)
+
+
+def test_without_it_windows_holds_the_process_until_the_line_comes(tmp_path):
+    """The control: elsewhere nothing waits. Should it fail on Windows one day, no library asks what stdin is any more,
+    and ``own_stdin`` may go."""
+    child, lines = _waits(tmp_path, own=False)
+    try:
+        if sys.platform == 'win32':
+            with pytest.raises(queue.Empty):
+                lines.get(timeout=STILL_S)
+            folder = os.environ.get('EDUBOTICS_PROOF_DIAGNOSTICS')
+            if folder and os.path.isdir(folder):
+                shutil.copy(tmp_path / 'stderr.txt', Path(folder) / 'who-asks-about-stdin.txt')
+            child.stdin.write('second\n')
+            child.stdin.close()                           # else the next read may wait before the library is let on
+        assert lines.get(timeout=LOADED_S) in ('LOADED', "LATER second ''"), 'the line set it free'
+    finally:
+        _ended(child)
+
+
+def test_a_process_without_a_stdin_is_answered_that(monkeypatch):
+    for nothing in (None, io.StringIO('a line')):
+        monkeypatch.setattr(sys, 'stdin', nothing)
+        assert PC.own_stdin() is nothing

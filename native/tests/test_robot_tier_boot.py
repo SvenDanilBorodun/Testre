@@ -25,6 +25,7 @@ verifier found (MAJOR-A).
 from __future__ import annotations
 
 import ast
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -205,15 +206,16 @@ def is_daten_port(event: dict) -> bool:
 
 
 def tier_environment(tmp_path: Path, **changes) -> dict:
-    """What the station hands the tier (C4-08a computes it): this environment with the V1 and the account's
-    folders, its home and its user root under ``tmp_path``. A ``None`` value drops a name."""
+    """What the station hands the tier (``robot_env``): what a child gets of this environment, with the V1 and the
+    account's folders, its home and its user root under ``tmp_path``. A ``None`` value drops a name."""
+    from edubotics_station import robot_env
+
     home = tmp_path / "home"
-    env = dict(os.environ)
+    env = robot_env.handed_on(os.environ)
     env.update({"EDUBOTICS_ROBOT_TYPE": V1, "EDUBOTICS_CALIB_DIR": str(tmp_path / "calib"),
                 "EDUBOTICS_DATA_ROOT": str(tmp_path / "datasets"), "HF_HOME": str(tmp_path / "hf"),
-                "HF_HUB_DISABLE_TELEMETRY": "1", "HOME": str(home), "USERPROFILE": str(home)})
-    for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_HUB_DISABLE_IMPLICIT_TOKEN"):
-        env.pop(name, None)
+                "HF_HUB_DISABLE_TELEMETRY": "1", "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1", "HOME": str(home),
+                "USERPROFILE": str(home)})
     for name, value in changes.items():
         if value is None:
             env.pop(name, None)
@@ -330,7 +332,10 @@ class Tier:
         return time.monotonic() - since
 
     def kill(self) -> None:
-        if self.process.poll() is None:
+        if self.process.poll() is None:              # a test went red: killed at once, it leaves its worker behind here
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                self.parent.send("shutdown")
+                self.process.wait(10)
             self.process.kill()
             self.process.wait(CHILD_TIMEOUT_S)
         for reader in self._readers:
@@ -706,7 +711,7 @@ def test_a_parameter_file_rcl_refuses_ends_the_start_at_rclpy_init(tmp_path):
 @pytest.mark.stack
 def test_a_missing_environment_name_is_refused_in_english(tmp_path, product_python):
     """The tier sets none of the names its parent must hand it, and refuses to start without them (exit 2)."""
-    env = tier_environment(tmp_path, HF_HOME=None, HF_HUB_DISABLE_TELEMETRY="0")
+    env = tier_environment(tmp_path, HF_HOME=None, HF_HUB_DISABLE_TELEMETRY="0", HF_HUB_DISABLE_IMPLICIT_TOKEN=None)
     tier = Tier(tmp_path, env=env, python=product_python)
     try:
         assert tier.process.wait(QUICK_BOUND_S) == 2
@@ -717,7 +722,8 @@ def test_a_missing_environment_name_is_refused_in_english(tmp_path, product_pyth
     assert tier.stderr == ["edubotics_robot: refusing to start: the parent did not hand over HF_HOME (the Hugging "
                            "Face cache of this account (without it the cache is the user profile's)); "
                            "HF_HUB_DISABLE_TELEMETRY (must be 1, set before any import (huggingface_hub reads it "
-                           "once, at its import))"]
+                           "once, at its import)); HF_HUB_DISABLE_IMPLICIT_TOKEN (must be 1: the student's Hugging "
+                           "Face token then lives in memory, not in a file)"]
 
 
 @pytest.mark.stack
@@ -760,7 +766,7 @@ def test_the_environment_check_names_every_absent_blank_or_wrong_value():
     from edubotics_robot import bootstrap
 
     complete = {"EDUBOTICS_ROBOT_TYPE": V1, "EDUBOTICS_CALIB_DIR": "/c", "EDUBOTICS_DATA_ROOT": "/d",
-                "HF_HOME": "/h", "HF_HUB_DISABLE_TELEMETRY": "1"}
+                "HF_HOME": "/h", "HF_HUB_DISABLE_TELEMETRY": "1", "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1"}
     assert bootstrap.missing_environment(complete) == []
     assert bootstrap.missing_environment({**complete, "HF_HOME": "  ", "HF_HUB_DISABLE_TELEMETRY": "true"}) == [
         "HF_HOME", "HF_HUB_DISABLE_TELEMETRY"]
@@ -768,8 +774,8 @@ def test_the_environment_check_names_every_absent_blank_or_wrong_value():
     # huggingface_hub 1.23.0 switches telemetry off only for ``value.upper() in {"1", "ON", "YES", "TRUE"}``
     # (``constants._is_true``, no strip): " 1" keeps it on. A required value is held exactly.
     for padded in (" 1", "1 ", "\t1", "1\n", "01"):
-        assert bootstrap.missing_environment({**complete, "HF_HUB_DISABLE_TELEMETRY": padded}) == [
-            "HF_HUB_DISABLE_TELEMETRY"], repr(padded)
+        for name in ("HF_HUB_DISABLE_TELEMETRY", "HF_HUB_DISABLE_IMPLICIT_TOKEN"):
+            assert bootstrap.missing_environment({**complete, name: padded}) == [name], repr(padded)
 
 
 INSTALL_CHILD = """

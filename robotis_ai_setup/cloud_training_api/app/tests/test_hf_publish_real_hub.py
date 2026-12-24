@@ -9,7 +9,7 @@ main`` with a canned reply in the Hub's own shape (``oid`` = git blob sha1,
 ``lfs.oid`` = sha256, ``expand=True``'s ``lastCommit``).
 
 The version is pinned: requirements.txt says ``huggingface_hub==X`` and the CI
-``python-tests`` job installs the same X into its one shared venv (the server
+``python-unit-tests`` job installs the same X into its one shared venv (the server
 image's version), so this test runs in CI against exactly what Railway
 installs. A different installed version fails here rather than proving nothing.
 """
@@ -57,12 +57,12 @@ def _requirements_pin() -> str:
 
 
 def _ci_python_tests_pin() -> str:
-    """The pin in ci.yml's python-tests job (up to the next job header)."""
+    """The pin in ci.yml's python-unit-tests job (up to the next job header)."""
     with open(CI_YML, encoding="utf-8") as fh:
         text = fh.read()
-    start = text.index("\n  python-tests:\n")
+    start = text.index("\n  python-unit-tests:\n")
     nxt = re.compile(r"\n  [a-z0-9-]+:\n").search(text, start + 1)
-    return _pin(text[start: nxt.start() if nxt else len(text)], "ci.yml python-tests")
+    return _pin(text[start: nxt.start() if nxt else len(text)], "ci.yml python-unit-tests")
 
 
 def git_blob_sha1(data: bytes) -> str:
@@ -129,7 +129,7 @@ class ReadBackAgainstTheRealLibrary(unittest.TestCase):
     def setUp(self):
         if self.hub is None:
             if os.environ.get("GITHUB_ACTIONS") == "true":
-                self.fail("huggingface_hub is not installed in CI's python-tests venv")
+                self.fail("huggingface_hub is not installed in CI's python-unit-tests venv")
             self.skipTest("huggingface_hub is not installed")
         _Hub.reply, _Hub.status, _Hub.seen = [], 200, []
         self.api = self.hub.HfApi(endpoint=self.endpoint, token="hf_" + "x" * 34)
@@ -141,7 +141,7 @@ class ReadBackAgainstTheRealLibrary(unittest.TestCase):
     def test_the_installed_version_is_the_pinned_one_and_ci_installs_it(self):
         self.assertEqual(self.hub.__version__, _requirements_pin())
         self.assertEqual(_ci_python_tests_pin(), _requirements_pin(),
-                         "ci.yml's python-tests venv must install the API's pinned huggingface_hub")
+                         "ci.yml's python-unit-tests venv must install the API's pinned huggingface_hub")
 
     def test_a_matching_reply_passes_and_the_request_has_the_hubs_shape(self):
         _Hub.reply = [_entry("model.safetensors", BIG, lfs=True), _entry("config.json", SMALL, lfs=False)]

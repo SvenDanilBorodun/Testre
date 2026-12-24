@@ -200,6 +200,9 @@ class DownloadProcess:
                                  text=True, env={**os.environ, 'HF_HUB_DISABLE_XET': '1'})
         try:
             self.p.stdin.write(json.dumps(request) + '\n')
+            if _mod('data_processing', 'hf_token_store').in_memory():
+                # Once: this process owns the slot, and run() ends the worker when it changes.
+                self.p.stdin.write((service._token() or '') + '\n')
             self.p.stdin.flush()
             self.p.stdin.close()
         except (BrokenPipeError, OSError, ValueError):

@@ -39,6 +39,9 @@ paths:
   - "robotis_ai_setup/tests/test_gui_robot_type.py"
   - "robotis_ai_setup/tests/test_robot_profile_lockstep.py"
   - "tools/export_arm_cells.py"
+# Named in this rule but governed by another one: no load from these.
+mentions:
+  - "physical_ai_tools/physical_ai_server/test/test_cloud_inference_node.py"
 ---
 
 # robot-profiles-wizard

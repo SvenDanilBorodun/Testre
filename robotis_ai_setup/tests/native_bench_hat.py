@@ -1,0 +1,186 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""What the tests of the bench programs that move the arm behind the HAT share (spec B, B09: B4, B5, B10, HIL).
+
+Each program runs whole, on simulated time, on the firmware's own core and the simulated V1: once on the board as it is,
+where it must pass, and then on boards, arms and links in which the very thing it looks for is broken
+(``hostbuild.core_with`` plants the fault in a copy of ``core/``), where it must fail and name it. A program that
+passes a broken board is worse than none. One test module per program (``test_native_bench_b4.py``, ``_b5``, ``_b10``,
+``_hil``), so that each runs in a process of its own.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+for _p in (os.path.join(REPO, "native", "bench"), os.path.join(REPO, "native", "devboard"),
+           os.path.join(REPO, "native", "protocol"), os.path.join(REPO, "native", "firmware", "host")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import hostbuild  # noqa: E402
+from edubotics_devboard import feetech_sim as fs  # noqa: E402
+from edubotics_devboard import softboard as S  # noqa: E402
+from lib import hat_arm, record  # noqa: E402
+
+
+class SimClock:
+    """The host's clock on the board's time line."""
+
+    def __init__(self, sb):
+        self._clock = sb.host_clock()
+
+    def now(self):
+        return self._clock.monotonic_ns() / 1e9
+
+    def sleep(self, seconds):
+        self._clock.sleep(seconds)
+
+
+class SlowPort(S.SoftBoardSerial):
+    """A link with a way of ``down``/``up`` µs (each a function of nothing, so it may jitter); order is kept."""
+
+    def __init__(self, sb, down, up):
+        super().__init__(sb)
+        self.down, self.up = down, up
+        self.to_board, self.to_host = [], []
+        self.out = bytearray()
+
+    def _due(self):
+        now = self.sb.clock.now_us
+        while self.to_board and self.to_board[0][0] <= now:
+            self.sb.link_rx(self.to_board.pop(0)[1])
+        if self.sb._unread:
+            data = bytes(self.sb._unread)
+            self.sb._unread.clear()
+            self.to_host.append((max([now + self.up()] + [t for t, _d in self.to_host[-1:]]), data))
+        while self.to_host and self.to_host[0][0] <= now:
+            self.out += self.to_host.pop(0)[1]
+
+    @property
+    def in_waiting(self):
+        self._due()
+        return len(self.out)
+
+    def write(self, data):
+        now = self.sb.clock.now_us
+        self.to_board.append((max([now + self.down()] + [t for t, _d in self.to_board[-1:]]), bytes(data)))
+        return len(data)
+
+    def read(self, size=1):
+        end = self.sb.clock.now_us + int(self.timeout * 1e6)
+        self._due()
+        while len(self.out) < size and self.sb.clock.now_us < end:
+            self.sb.advance(200)
+            self._due()
+        data = bytes(self.out[:size])
+        del self.out[:size]
+        return data
+
+
+class CablePort(S.SoftBoardSerial):
+    """A port whose cable is pulled when the test says so: every call fails from then on, as pyserial's do."""
+
+    def __init__(self, sb, cable):
+        super().__init__(sb)
+        self.cable = cable
+        if cable["out"]:
+            raise OSError("no such port")
+
+    def _check(self):
+        if not self.cable["out"] and self.sb.now_us >= self.cable["pull_at"]:
+            self.cable["out"] = True
+        if self.cable["out"]:
+            raise OSError("the device was removed")
+
+    def write(self, data):
+        self._check()
+        return super().write(data)
+
+    def read(self, size=1):
+        self._check()
+        return super().read(size)
+
+
+# The write of one servo's goal block (kernel.c::write_goals), whose every byte a broken board may get wrong.
+PUT = ("        bp_fbus_put_le16(&b[1], (uint16_t)tick);\n        bp_fbus_put_le16(&b[3], 0);\n"
+       "        bp_fbus_put_le16(&b[5], (uint16_t)BP_GOAL_SPEED_CAP_STEPS);\n")
+NEVER_WRITTEN = [("kernel.c", "        if (!(mask & (1u << j))) continue;\n        tick = exempt",
+                  "        if (!(mask & (1u << j)) || (j == 4u && !exempt)) {\n            k->goal[j] = goal[j];\n"
+                  "            continue;\n        }\n        tick = exempt")]
+ROW = "    return bp_div_rha((int64_t)q * MILLION + (int64_t)v_ff * age, MILLION);"
+
+
+def swapped(a, b):
+    """Two joints (0 to 5) mixed up in the goals the board writes."""
+    return [("kernel.c", PUT, PUT.replace("(uint16_t)tick)",
+                                          f"(uint16_t)(j == {a}u ? goal[{b}] : j == {b}u ? goal[{a}] : tick))"))]
+
+
+def in_the_reading_too(a, b):
+    """The same two mixed up in the positions it reads: then the board's word agrees with itself."""
+    return [*swapped(a, b), ("kernel.c", "        const bp_bus_reply_t *got = &r[j];\n",
+                             f"        const bp_bus_reply_t *got = &r[j == {a}u ? {b}u : j == {b}u ? {a}u : j];\n")]
+
+
+class BenchCase(unittest.TestCase):
+    def board(self, bus=None, *, core=None, variant=S.PROD, **kw):
+        hostbuild.need_compiler(self)
+        sb = S.SoftBoard(bus or fs.v1_arm(present=(2100, 2500, 2400, 2000, 2048, 2300)), variant=variant,
+                         core=core or hostbuild.CORE, **kw)
+        self.addCleanup(sb.close)
+        sb.advance(200_000)
+        return sb
+
+    def broken_cores(self, faults, variant=S.PROD):
+        """A copy of ``core/`` for each planted fault, built four at a time."""
+        hostbuild.need_compiler(self)
+        cores = [hostbuild.core_with(fault) for fault in faults]
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            list(pool.map(lambda core: hostbuild.build_kernel_lib(variant, core=core), cores))
+        return cores
+
+    def tmp(self):
+        folder = tempfile.mkdtemp(prefix="bench_records_")
+        self.addCleanup(shutil.rmtree, folder, True)
+        return folder
+
+    def args(self, **extra):
+        parser = argparse.ArgumentParser()
+        hat_arm.add_arguments(parser)
+        args = parser.parse_args(["--port", "soft", "--bench", "--arm-serial", "V1-TEST", "--records-dir", self.tmp()])
+        vars(args).update(extra)
+        return args
+
+    def bench(self, program, sb, args, *, port=None, answer=lambda prompt: "", **kw):
+        """The program's own run on ``sb``: (verdict, the record or None, what it said)."""
+        said, asked = [], []
+
+        def ask(prompt):
+            asked.append(prompt)
+            return answer(prompt)
+
+        arm = hat_arm.HatArm(port or (lambda: S.SoftBoardSerial(sb)), clock=SimClock(sb), say=said.append)
+        with arm:
+            try:
+                verdict = program.run(arm, args, "2026-12-23T00:00:00Z", ask=ask, **kw)
+            except hat_arm.BenchStop as stop:
+                return "stopped", str(stop), said
+        self.asked = asked
+        folders = [os.path.join(args.records_dir, n) for n in os.listdir(args.records_dir) if not n.startswith("_")]
+        self.assertEqual(len(folders), 1)
+        self.assertEqual(record.verify_record_folder(folders[0]), [])
+        with open(os.path.join(folders[0], "record.json"), encoding="utf-8") as fh:
+            doc = json.load(fh)
+        doc["folder"] = folders[0]
+        return verdict, doc, said

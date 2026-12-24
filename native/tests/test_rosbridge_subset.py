@@ -37,6 +37,8 @@ APP_ROSLIB = HERE.parents[1] / "physical_ai_tools" / "physical_ai_manager" / "no
 sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(HERE / "differential"))
 sys.path.insert(0, str(HERE / "characterisation"))
+sys.path.insert(0, str(HERE / "tools"))
+import reference_pull  # noqa: E402
 import rosbridge_transcript as transcript  # noqa: E402
 from INTENTIONAL import INTENTIONAL  # noqa: E402
 import transcripts as characterisation  # noqa: E402
@@ -45,7 +47,6 @@ NINTH_CALL_S = 0.1          # acceptance 2: answered within 100 ms; measured 2-6
 CLOSED_WITHIN_S = 1.0       # a connection's end frees what it held; measured within 0.05 s on a workstation
 DROPPED_WITHIN_S = 10.0     # a client past the send backlog is gone: 2 x rosbridge.CLOSE_S; measured 0.012 s
 SOCKET_END_S = 30.0         # the dropped socket ends once its buffered bytes are read: measured at once
-PULL_TIMEOUT_S = 1800       # the 7.2 GB image, as test_reference_drift.py
 NODE_TIMEOUT_S = 120        # the roslib check took 2.5 s on a workstation, the subset host's start included
 
 # What the subset answers where it differs from the reference on purpose (each case's entry: INTENTIONAL.py).
@@ -580,8 +581,7 @@ def test_the_reference_still_answers_the_transcript(tmp_path):
     """The recorded transcript is still what the pinned reference image answers: every case recorded again, its
     properties equal to the checked-in fixture's, the image and the ROS packages the same."""
     image = transcript.reference_image()
-    if subprocess.run(["docker", "image", "inspect", image], capture_output=True, check=False).returncode != 0:
-        subprocess.run(["docker", "pull", "--platform", "linux/amd64", image], check=True, timeout=PULL_TIMEOUT_S)
+    reference_pull.have(image)
     transcript.record(tmp_path, list(transcript.CASES), require_clean=False)
     recorded, drift = _reference(), []
     for case in sorted(transcript.CASES):

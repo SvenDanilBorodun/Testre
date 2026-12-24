@@ -16,6 +16,7 @@ real DataManager on LeRobot 0.6.1, driven by the recorder smoke's ``Session``, e
 * the dataset stored as on Windows (``--generations``, C5-05): edited by Daten's real engine, recorded on, edited
   again and recorded on once more, with every episode of the sessions and of the edits there at the end.
 
+In both that record on, LeRobot's own way to the Hub, which carries no token, is never taken (C5-06 acceptance 6).
 What x264 wrote into every MP4 is read afterwards. ``stack``; skipped on Windows until C5-08, like the smoke it uses.
 """
 
@@ -47,6 +48,9 @@ spec.loader.exec_module(smoke)
 import numpy as np
 from lerobot.datasets.dataset_metadata import LeRobotDatasetMetadata
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
+sys.path.append(os.path.join(sys.argv[3], 'test'))
+import lerobot_hub_spy as spy
+spy.install()
 
 def frame(i):
     image = np.full((48, 64, 3), (i * 37) % 200, dtype=np.uint8)
@@ -83,7 +87,7 @@ if mode == 'edited':
                       'warnings': session.warnings, 'in': dataset_paths.live_dir(dataset).name,
                       'folder': sorted(os.listdir(dataset))})
     v3_surgery.integrity(dataset_paths.live_dir(dataset))
-    print(json.dumps({'steps': steps, 'episodes': len(after)}))
+    print(json.dumps({'steps': steps, 'episodes': len(after), 'asked': spy.ASKED}))
     sys.exit(0)
 
 if mode == 'dies':
@@ -93,7 +97,7 @@ session.run_for(30)
 loaded = LeRobotDataset('smoke/omx_f_alt', root=session.dm._save_path, video_backend='pyav')
 loaded[0], loaded[loaded.num_frames - 1]
 print(json.dumps({'completed': session.completed, 'saved': session.dm._record_episode_count, 'warnings': session.warnings,
-                  'episodes': loaded.num_episodes, 'frames': loaded.num_frames}))
+                  'episodes': loaded.num_episodes, 'frames': loaded.num_frames, 'asked': spy.ASKED}))
 """
 
 
@@ -103,7 +107,7 @@ def dataset(tmp_path):
 
 
 def _child(mode, tmp_path, *flags):
-    result, _ = _run(spawn.python_argv("-c", CHILD, RECORD_SMOKE_SCRIPT, mode, *flags), tmp_path, BOUND_S,
+    result, _ = _run(spawn.python_argv("-c", CHILD, RECORD_SMOKE_SCRIPT, mode, SERVER_PARENT, *flags), tmp_path, BOUND_S,
                      EDUBOTICS_SMOKE_RUNTIME="native", EDUBOTICS_SMOKE_ROOT=str(tmp_path / "datasets"))
     return result
 
@@ -120,7 +124,7 @@ def test_a_fleet_dataset_survives_a_death_inside_the_checkpoint_and_keeps_its_qu
     after = _child("records", tmp_path)
     assert after.returncode == 0, _tails(after.stdout, after.stderr)
     report = json.loads(after.stdout.splitlines()[-1])
-    assert report == {"completed": True, "saved": 2, "warnings": [], "episodes": 5, "frames": 25 + 3 * 30}, report
+    assert report == {"completed": True, "saved": 2, "warnings": [], "episodes": 5, "frames": 25 + 3 * 30, "asked": []}, report
     assert not marker.exists()
     x264 = _x264_options()
     videos = x264.of_every_video(dataset)
@@ -167,7 +171,7 @@ def test_a_dataset_in_generations_is_edited_and_recorded_on_and_loses_nothing(da
     report = json.loads(result.stdout.splitlines()[-1])
     whole = {"edited": True, "kept": True, "new": 2, "warnings": []}
     names = [step["in"] for step in report["steps"]]
-    assert report == {"episodes": 4, "steps": [
+    assert report == {"episodes": 4, "asked": [], "steps": [
         {**whole, "in": name, "folder": ["current", name]} for name in names]}, report
     assert len(set(names)) == 2 and all(name.startswith("gen-") for name in names), "each edit makes a content of its own"
     assert (dataset.with_name(f"{NAME}.sync.json")).is_file() and not dataset.with_name(f"{NAME}.session.json").exists()

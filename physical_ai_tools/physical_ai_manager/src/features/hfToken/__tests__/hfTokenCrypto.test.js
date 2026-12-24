@@ -26,6 +26,7 @@ import {
   b64url, b64urlDecode, CONTEXT, encryptForRobot, ENC_NAME, parseRobotKey, WIRE_PREFIX,
 } from '../hfTokenCrypto';
 import { sealTokenWith } from '../hfTokenSeal';
+import { onlyEncoded, tokenTraces, tracesIn } from './tokenTraces';
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'hf-token-crypto-cases.json');
 const REGEN = process.env.EDUBOTICS_REGEN_HF_CRYPTO_CASES === '1';
@@ -210,9 +211,19 @@ describe('encryptForRobot ↔ the robot (fixture shared with Python)', () => {
     expect(a).not.toBe(b); // a new ephemeral key and iv every time
     expect(a.split('.')[1]).not.toBe(b.split('.')[1]);
     expect(a.split('.')[2]).not.toBe(b.split('.')[2]);
-    expect(a).not.toContain('hf_');
+    expect(tracesIn(a, PLAINS[0])).toEqual([]);
     expect(a).toMatch(/^enc1:[0-9a-f]{16}\.[A-Za-z0-9_-]{87}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/);
     expect(await decrypt(a, await robotFromJwk(saved.robot), saved.robot.kid)).toBe(PLAINS[0]);
+  });
+
+  it('an envelope that only encoded the token would be seen, and chance shows nothing', async () => {
+    const saved = JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
+    const wire = await encryptForRobot(PLAINS[0], { kid: saved.robot.kid, pub: saved.robot.pub });
+    expect(Math.min(...tokenTraces(PLAINS[0]).map((t) => t.length))).toBeGreaterThanOrEqual(12);
+    [0, 1, 2].forEach((before) => {
+      expect(tracesIn(onlyEncoded(wire, PLAINS[0], before), PLAINS[0])).toHaveLength(1);
+    });
+    expect(tracesIn(`${wire}.${PLAINS[0]}`, PLAINS[0])).toHaveLength(2);
   });
 
   it('a page without crypto.subtle (a Pi on plain HTTP) encrypts with the same code', async () => {

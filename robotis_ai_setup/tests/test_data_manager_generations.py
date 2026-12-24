@@ -292,7 +292,8 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
                 def do(*a, **k):
                     raise error
                 return do
-            with mock.patch.object(S.MOD, 'HfApi', lambda: types.SimpleNamespace(whoami=lambda: {'name': 'maxmuster'})), \
+            with mock.patch.object(S.MOD.hf_token_store, 'hub_api',
+                                   lambda: types.SimpleNamespace(whoami=lambda: {'name': 'maxmuster'})), \
                     mock.patch.object(self.H, 'hub_view', raises(hub_view) if hub_view else lambda *a, **k: view), \
                     mock.patch.object(S.MOD.dataset_sync, 'own_record', raises(own_record) if own_record else lambda *a: {}), \
                     mock.patch.object(S.MOD.dataset_sync, 'decide', raises(decide) if decide else lambda *a: ('current', None, None)):

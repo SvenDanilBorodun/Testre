@@ -32,6 +32,9 @@ paths:
   - "robotis_ai_setup/docker/open_manipulator/feetech_arm_node.py"
   - "robotis_ai_setup/docker/open_manipulator/scene_split.py"
   - "robotis_ai_setup/gui/app/scene_split.py"
+# Named in this rule but governed by another one: no load from these.
+mentions:
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py"
 ---
 
 # studio-perception-replay

@@ -1141,6 +1141,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         self._last_sim_stamp_ns = 0
 
         # Initialize HF API Worker
+        self._hf_worker_lock = threading.Lock()   # the worker and its timer come and go together
         self.hf_api_worker: Optional[HfApiWorker] = None
         self.hf_status_timer: Optional[TimerManager] = None
         self._init_hf_api_worker()
@@ -3408,35 +3409,46 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 self.PUB_QOS_SIZE
             )
         try:
-            self.hf_api_worker = HfApiWorker()
-            if self.hf_api_worker.start():
-                self.get_logger().info('HF API Worker started successfully')
-                # Initialize idle count
-                self._hf_idle_count = 0
-                # Initialize status monitoring timer
-                self.hf_status_timer = TimerManager(node=self)
-                self.hf_status_timer.set_timer(
-                    timer_name='hf_status',
-                    timer_frequency=2.0,
-                    callback_function=self._hf_status_timer_callback
-                )
-                self.hf_status_timer.start(timer_name='hf_status')
-            else:
-                self.get_logger().error('Failed to start HF API Worker')
+            with self._hf_worker_lock:
+                if self.hf_api_worker is not None and self.hf_api_worker.is_alive():
+                    return                        # another thread was first
+                if self.hf_api_worker is not None and self.hf_api_worker.is_busy():
+                    self._tell_hf_status(self.hf_api_worker.check_task_status())    # it died with a task
+                if self.hf_status_timer is not None:                    # its worker died
+                    self.hf_status_timer.stop(timer_name='hf_status')
+                self.hf_api_worker = HfApiWorker()
+                if self.hf_api_worker.start():
+                    self.get_logger().info('HF API Worker started successfully')
+                    # Initialize idle count
+                    self._hf_idle_count = 0
+                    # Initialize status monitoring timer
+                    self.hf_status_timer = TimerManager(node=self)
+                    self.hf_status_timer.set_timer(
+                        timer_name='hf_status',
+                        timer_frequency=2.0,
+                        callback_function=self._hf_status_timer_callback
+                    )
+                    self.hf_status_timer.start(timer_name='hf_status')
+                else:
+                    self.get_logger().error('Failed to start HF API Worker')
         except Exception as e:
             self.get_logger().error(f'Error initializing HF API Worker: {str(e)}')
 
+    def _tell_hf_status(self, status):
+        self._publish_hf_operation_status_msg(status)
+        daten = getattr(self, 'daten', None)
+        if daten is not None:
+            # „Beide behalten“'s upload stage waits for its upload's result.
+            daten.on_hf_status(status)
+
     def _hf_status_timer_callback(self):
         """Timer callback to check HF API Worker status and publish updates."""
-        if self.hf_api_worker is None:
+        worker = self.hf_api_worker
+        if worker is None:
             return
         try:
-            status = self.hf_api_worker.check_task_status()
-            self._publish_hf_operation_status_msg(status)
-            daten = getattr(self, 'daten', None)
-            if daten is not None:
-                # „Beide behalten“'s upload stage waits for its upload's result.
-                daten.on_hf_status(status)
+            status = worker.check_task_status()
+            self._tell_hf_status(status)
 
             # Log status changes (avoid spamming logs)
             last_status = self._last_hf_status.get('status', 'Unknown') \
@@ -3451,9 +3463,11 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             if status.get('status', 'Unknown') == 'Idle':
                 self._hf_idle_count = getattr(self, '_hf_idle_count', 0) + 1
                 if self._hf_idle_count >= 5:
-                    self.get_logger().info(
-                        'HF API Worker idle for 5 cycles, shutting down worker and timer.')
-                    self._cleanup_hf_api_worker()
+                    timer, idle = self._take_hf_api_worker(idle=worker)
+                    if idle is not None:          # None: a task was handed to it since
+                        self.get_logger().info(
+                            'HF API Worker idle for 5 cycles, shutting down worker and timer.')
+                        self._stop_hf_api_worker(timer, idle)
             else:
                 self._hf_idle_count = 0
         except Exception as e:
@@ -3506,19 +3520,21 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         abgeschlossen" lie to them.
         """
         try:
-            if self.hf_api_worker is None or not self.hf_api_worker.is_alive():
+            worker = self.hf_api_worker
+            if worker is None or not worker.is_alive():
                 self.get_logger().info(
                     'HF API Worker not running, restarting for auto-upload...')
                 self._init_hf_api_worker()
+                worker = self.hf_api_worker
 
-            if self.hf_api_worker is None or not self.hf_api_worker.is_alive():
+            if worker is None or not worker.is_alive():
                 self.get_logger().error(
                     f'HF API Worker failed to start; auto-upload skipped: {repo_id}')
                 self._publish_synthetic_upload_failed(
                     repo_id, record_texts_de.AUTO_UPLOAD_NO_WORKER_DE)
                 return
 
-            if self.hf_api_worker.is_busy():
+            if worker.is_busy():
                 self.get_logger().warning(
                     f'HF API Worker busy; auto-upload skipped: {repo_id}')
                 self._publish_synthetic_upload_failed(
@@ -3539,7 +3555,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             sync_base = getattr(getattr(self, 'data_manager', None), '_sync_base', SYNC_UNCHECKED)
             if sync_base != SYNC_UNCHECKED:
                 request_data['expected_hub_sha'] = sync_base
-            if self.hf_api_worker.send_request(request_data):
+            if worker.send_request(request_data):
                 self.get_logger().info(f'Auto-upload enqueued: {repo_id}')
             else:
                 self.get_logger().error(
@@ -7976,35 +7992,20 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         """
         Non-blocking cleanup of HF API Worker using threading.
 
-        This method starts a separate thread to run the existing
-        _cleanup_hf_api_worker method, preventing the main process.
-        from blocking during shutdown.
+        The node lets go of the worker first, so a request that comes while a
+        separate thread stops it starts a new one.
         """
-        import threading
-        import time
-
-        def cleanup_worker_thread():
-            """Worker thread to run _cleanup_hf_api_worker."""
-            try:
-                # Call the existing cleanup method
-                self._cleanup_hf_api_worker()
-            except Exception as e:
-                self.get_logger().error(f'Error in cleanup worker thread: {e}')
-
+        timer, worker = self._take_hf_api_worker()
         try:
-            if self.hf_status_timer is None and self.hf_api_worker is None:
+            if timer is None and worker is None:
                 self.get_logger().info('No HF API components to cleanup')
                 return
 
             self.get_logger().info('Starting non-blocking HF API Worker cleanup...')
 
             # Start cleanup thread
-            cleanup_thread = threading.Thread(target=cleanup_worker_thread, daemon=True)
+            cleanup_thread = threading.Thread(target=self._stop_hf_api_worker, args=(timer, worker), daemon=True)
             cleanup_thread.start()
-
-            # Reset references immediately (don't wait for cleanup to complete)
-            self.hf_status_timer = None
-            self.hf_api_worker = None
 
             self.get_logger().info('HF API Worker cleanup thread started')
 
@@ -8029,20 +8030,34 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 f'Error starting non-blocking HF API Worker cleanup: {str(e)}'
             )
             # Fallback to blocking cleanup if threading fails
-            self._cleanup_hf_api_worker()
+            self._stop_hf_api_worker(timer, worker)
         finally:
             self.hf_cancel_on_progress = False
 
+    def _take_hf_api_worker(self, idle=None):
+        """(timer, worker), out of the node in one step: whoever needs a worker from now on starts a new one.
+        With ``idle`` only that worker, and only while it has no task; else (None, None)."""
+        with self._hf_worker_lock:
+            if idle is not None and not (self.hf_api_worker is idle and idle.retire()):
+                return None, None
+            timer, self.hf_status_timer = self.hf_status_timer, None
+            worker, self.hf_api_worker = self.hf_api_worker, None
+            if worker is not None:
+                worker.retire(busy_too=True)      # who still holds it is refused from here on
+            return timer, worker
+
     def _cleanup_hf_api_worker(self):
         """Cleanup HF API Worker and related timers."""
-        try:
-            if self.hf_status_timer is not None:
-                self.hf_status_timer.stop(timer_name='hf_status')
-                self.hf_status_timer = None
+        self._stop_hf_api_worker(*self._take_hf_api_worker())
 
-            if self.hf_api_worker is not None:
-                self.hf_api_worker.stop()
-                self.hf_api_worker = None
+    def _stop_hf_api_worker(self, timer, worker):
+        """Stop what ``_take_hf_api_worker`` took: up to two seconds."""
+        try:
+            if timer is not None:
+                timer.stop(timer_name='hf_status')
+
+            if worker is not None:
+                worker.stop()
 
             self.get_logger().info('HF API Worker cleaned up successfully')
         except Exception as e:

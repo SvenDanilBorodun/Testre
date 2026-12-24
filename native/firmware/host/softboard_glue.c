@@ -8,7 +8,8 @@
  * The board core with the kernel attached, behind flat entry points (spec B, B08): what
  * libbpkernel exports to the soft board (native/devboard/edubotics_devboard/softboard.py, ctypes)
  * and what the trace replay runner (trace_replay.c) drives. Host only: it allocates, and its HAL
- * is the caller's function pointers (one thread: the lock is a re-entrancy check).
+ * is the caller's function pointers. One thread plays both tasks in turn: the link task's loop runs
+ * after every arrival and every bus tick, unless the caller holds it up (bp_sb_link_hold).
  */
 #include <stdlib.h>
 #include <string.h>
@@ -24,14 +25,14 @@ struct bp_sb {
     bp_hal_t hal;
     bp_kernel_io_t io;
     bp_sb_now_fn now;
-    bp_sb_write_fn link_write;
+    bp_sb_link_fn link_write;
     bp_sb_write_fn bus_send;
     bp_sb_recv_fn bus_recv;
     bp_sb_io0_fn io0;
-    int lock_depth;
-    int lock_errors;
+    bp_sb_ticks_fn ticks;
     int attached;
-    volatile uint32_t progress; /* the HAL's bus progress counter (core/busio.c; FW-3) */
+    int link_held;
+    bp_word_t progress; /* the HAL's bus progress counter (core/busio.c; FW-3) */
 };
 
 static int64_t hal_now(void *ctx)
@@ -40,10 +41,10 @@ static int64_t hal_now(void *ctx)
     return sb->now();
 }
 
-static void hal_link_write(void *ctx, const uint8_t *data, size_t n)
+static int hal_link_write(void *ctx, const uint8_t *data, size_t n)
 {
     bp_sb_t *sb = ctx;
-    sb->link_write(data, n);
+    return sb->link_write(data, n);
 }
 
 static void hal_bus_send(void *ctx, const uint8_t *data, size_t n)
@@ -61,16 +62,10 @@ static size_t hal_bus_recv(void *ctx, uint8_t *buf, size_t n, int64_t deadline_u
     return got;
 }
 
-static void hal_lock(void *ctx)
+static uint64_t hal_rtc_ticks(void *ctx)
 {
     bp_sb_t *sb = ctx;
-    if (sb->lock_depth++ != 0) sb->lock_errors++; /* the core never nests its lock */
-}
-
-static void hal_unlock(void *ctx)
-{
-    bp_sb_t *sb = ctx;
-    if (--sb->lock_depth != 0) sb->lock_errors++;
+    return sb->ticks();
 }
 
 static int io_io0(void *ctx)
@@ -89,9 +84,9 @@ void bp_sb_free(bp_sb_t *sb)
     free(sb);
 }
 
-void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_write_fn link_write, bp_sb_write_fn bus_send,
+void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_write_fn bus_send,
                 bp_sb_recv_fn bus_recv, bp_sb_io0_fn io0, uint32_t boot_id, uint32_t boot_count, uint32_t reset_reason,
-                int attach)
+                int attach, uint32_t *idle_keep, bp_sb_ticks_fn rtc_ticks, uint32_t rtc_tick_q19)
 {
     bp_boot_info_t info;
     memset(sb, 0, sizeof *sb);
@@ -105,9 +100,10 @@ void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_write_fn link_write, bp_sb_
     sb->hal.link_write = hal_link_write;
     sb->hal.bus_send = hal_bus_send;
     sb->hal.bus_recv = hal_bus_recv;
-    sb->hal.lock = hal_lock;
-    sb->hal.unlock = hal_unlock;
     sb->hal.progress = &sb->progress;
+    sb->hal.idle_keep = (bp_word_t *)idle_keep;
+    sb->hal.rtc_ticks = hal_rtc_ticks;
+    sb->ticks = rtc_ticks;
     sb->io.ctx = sb;
     sb->io.io0_low = io_io0;
     memset(&info, 0, sizeof info);
@@ -116,6 +112,7 @@ void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_write_fn link_write, bp_sb_
     info.build_number = 1;
     info.chip_rev = 301;
     info.reset_reason = (uint8_t)reset_reason;
+    info.rtc_tick_q19 = rtc_tick_q19;
     info.mac[0] = 0x02;
     info.mac[5] = 0x01;
     memcpy(info.fw_version, "b1-host", 7);
@@ -125,19 +122,23 @@ void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_write_fn link_write, bp_sb_
     if (sb->attached) bp_kernel_attach(&sb->kernel, &sb->board, &sb->io);
 }
 
+/* The link task's loop, as hal_link.c runs it: what the bus task has made goes out first. */
 void bp_sb_link_rx(bp_sb_t *sb, const uint8_t *data, size_t n)
 {
+    bp_board_link_pump(&sb->board);
     bp_board_link_rx(&sb->board, data, n);
+    bp_board_link_pump(&sb->board);
 }
 
 void bp_sb_bus_tick(bp_sb_t *sb)
 {
     bp_board_bus_tick(&sb->board);
+    if (!sb->link_held) bp_board_link_pump(&sb->board);
 }
 
-int bp_sb_lock_errors(const bp_sb_t *sb)
+void bp_sb_link_hold(bp_sb_t *sb, int held)
 {
-    return sb->lock_errors;
+    sb->link_held = held;
 }
 
 void bp_sb_view(bp_sb_t *sb, int32_t out[BP_SB_VIEW_WORDS])
@@ -163,25 +164,25 @@ void bp_sb_view(bp_sb_t *sb, int32_t out[BP_SB_VIEW_WORDS])
 
 int bp_sb_flash_request(bp_sb_t *sb)
 {
-    return sb->attached ? bp_kernel_flash_request(&sb->kernel) : 1;
+    return bp_board_flash_request(&sb->board);
 }
 
 int bp_sb_flash_poll(bp_sb_t *sb)
 {
-    return sb->attached ? bp_kernel_flash_poll(&sb->kernel) : 0;
+    return bp_board_flash_poll(&sb->board);
 }
 
 void bp_sb_flash_begin(bp_sb_t *sb)
 {
-    if (sb->attached) bp_kernel_flash_begin(&sb->kernel);
+    bp_board_flash_begin(&sb->board);
 }
 
 void bp_sb_flash_end(bp_sb_t *sb)
 {
-    if (sb->attached) bp_kernel_flash_end(&sb->kernel);
+    bp_board_flash_end(&sb->board);
 }
 
-/* The monitor rule, flat (B09's link task calls bp_monitor_should_restart on the HAT). */
+/* The monitor: the pure rule, flat, and the link task's own sample of this board. */
 bp_monitor_t *bp_sb_monitor_new(void)
 {
     bp_monitor_t *m = calloc(1, sizeof *m);
@@ -194,10 +195,15 @@ void bp_sb_monitor_free(bp_monitor_t *m)
     free(m);
 }
 
-int bp_sb_monitor_sample(bp_monitor_t *m, uint32_t bus_progress, uint32_t flash_epoch, int64_t now_us,
-                         uint32_t kernel_state)
+int bp_sb_monitor(bp_sb_t *sb, bp_monitor_t *m)
 {
-    return bp_monitor_should_restart(m, bus_progress, flash_epoch, now_us, (uint8_t)kernel_state);
+    return bp_board_link_monitor(&sb->board, m);
+}
+
+int bp_sb_monitor_sample(bp_monitor_t *m, uint32_t bus_progress, uint32_t flash_epoch, int64_t before_us,
+                         int64_t after_us, uint32_t kernel_state)
+{
+    return bp_monitor_should_restart(m, bus_progress, flash_epoch, before_us, after_us, (uint8_t)kernel_state);
 }
 
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import os
 import unittest
 from pathlib import Path
 
@@ -30,6 +31,19 @@ _FIXTURE = (_REPO / 'physical_ai_tools' / 'physical_ai_manager' / 'src' / 'featu
             / '__tests__' / 'fixtures' / 'hf-token-crypto-cases.json')
 
 TOK = 'hf_' + 'b' * 20 + '0123'
+
+
+def traces(token):
+    """What of ``token`` a text that merely encodes it still shows: the token, its tail, and the tail as base64url
+    writes it at each of its three places in a group. Each is 12 characters or more, so that no random envelope meets
+    one by chance; „hf_“ is met about once in 1 600."""
+    tail = token[-12:]
+    shows = [token, tail]
+    for before in range(3):
+        encoded = crypto.b64url(b'\0' * before + tail.encode('ascii') + b'\0' * 3)
+        shows.append(encoded[-(-before * 8 // 6):(before + len(tail)) * 8 // 6])     # what its neighbours do not touch
+    assert min(map(len, shows)) >= 12
+    return shows
 
 
 def _b64url(text: str) -> bytes:
@@ -109,8 +123,16 @@ class TestTheWire(unittest.TestCase):
         a, b = self.wire(), self.wire()
         self.assertNotEqual(a, b)
         self.assertEqual(self.key.decrypt(a), TOK)
-        self.assertNotIn('hf_', a)
+        self.assertEqual([t for t in traces(TOK) if t in a], [])
         self.assertTrue(crypto.is_wire(a))
+
+    def test_an_envelope_that_only_encodes_the_token_would_be_seen(self):
+        kid, point, iv, _ = self.wire()[len(crypto.WIRE_PREFIX):].split('.')
+        for before in range(3):
+            for body in (TOK, crypto.b64url(b'x' * before + TOK.encode('ascii')),
+                         crypto.b64url(b'x' * before + TOK.encode('ascii') + b'yz')):
+                wire = f'{crypto.WIRE_PREFIX}{kid}.{point}.{iv}.{body}'
+                self.assertTrue([t for t in traces(TOK) if t in wire], (before, body))
 
     def test_the_advertisement(self):
         ad = self.key.advertisement()
@@ -184,14 +206,13 @@ class TestScrubber(unittest.TestCase):
 
     def test_the_state_payload_advertises_only_with_a_slot(self):
         key = crypto.RobotKey.generate()
-        with_slot = store.state_payload(1, False, path='/nonexistent/token',
-                                        environ={store.PATH_ENV: '/nonexistent/token'}, key=key)
+        nowhere = os.path.abspath(os.path.join('nonexistent', 'token'))
+        with_slot = store.state_payload(1, False, path=nowhere, environ={store.PATH_ENV: nowhere}, key=key)
         self.assertEqual(list(with_slot), ['v', 'seq', 'accepts', 'present', 'fp', 'busy',
                                            'enc', 'kid', 'pub'])
         without = store.state_payload(1, False, environ={}, key=key)
         self.assertNotIn('pub', without)
-        plain = store.state_payload(1, False, path='/nonexistent/token',
-                                    environ={store.PATH_ENV: '/nonexistent/token'})
+        plain = store.state_payload(1, False, path=nowhere, environ={store.PATH_ENV: nowhere})
         self.assertEqual(list(plain), ['v', 'seq', 'accepts', 'present', 'fp', 'busy'])
 
 
@@ -212,7 +233,8 @@ class TestKeyFile(unittest.TestCase):
         self.assertTrue(crypto.write_key_file(key, self.dir))
         self.assertEqual(json.loads(self.path.read_text(encoding='ascii')),
                          {'v': crypto.KEY_FILE_SCHEMA, **key.advertisement()})
-        self.assertEqual(self.path.stat().st_mode & 0o777, 0o644)
+        if os.name == 'posix':                       # Windows keeps no such mode; it is the public half
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o644)
         # The kid is the public point's hash, as the agent and the SPA check.
         self.assertEqual(key.kid, crypto.kid_of(_b64url(key.public_b64)))
 

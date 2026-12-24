@@ -34,6 +34,7 @@ SECURITY_HEADERS = {"X-Frame-Options": "DENY", "X-Content-Type-Options": "nosnif
                     "Referrer-Policy": "strict-origin-when-cross-origin",
                     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()"}
 SECRET_PATHS = (proxy.DATEN_PREFIX, session.PATH)       # their URL holds a secret: never sent on as a Referer
+SYSTEM_PREFIX = "/api/system/"
 PI_MARKER = {"pi": False, "station": "windows"}
 STOP_S = 0.5                # at the stop aiohttp waits this long, twice, for what still runs; a picture never ends
 _LOGGER = Logger("edubotics_station")
@@ -51,6 +52,7 @@ class Front:
 
     def __init__(self, web_root: Path, key: str) -> None:
         self.hops = proxy.Hops()
+        self.system_api = None                      # ``/api/system/`` (``system_api.SystemApi``), once there is one
         self._session = session.HostSession(key)
         self._files = static.StaticFiles(web_root)
         if self._files.missing:
@@ -89,7 +91,9 @@ class Front:
             return web.Response(status=403)
         if not path.startswith("/"):
             return web.Response(status=400)
-        if path.startswith(("/api/system/", "/pair/")):
+        if path.startswith(SYSTEM_PREFIX) and self.system_api is not None:
+            return await self.system_api.answer(request, path.removeprefix(SYSTEM_PREFIX[:-1]), zone.name)
+        if path.startswith((SYSTEM_PREFIX, "/pair/")):
             return _json({"error": "not_found"}, 404)
         relay = {ROSBRIDGE_PATH: self.hops.rosbridge, STREAM_PATH: self.hops.stream}.get(path)
         if request.method != "GET" and (request.method != "HEAD" or relay is not None):

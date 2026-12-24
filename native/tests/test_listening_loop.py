@@ -35,6 +35,7 @@ HERE = Path(__file__).resolve().parent
 ENGINE = HERE.parent / "engine"
 sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(HERE / "tools"))
+from station_rig import NoChildren  # noqa: E402
 from edubotics_proc import listening_loop, net  # noqa: E402
 import emulated_iocp  # noqa: E402
 from test_front_local_zone import ANSWER_S, INDEX, Answer, RunningFront, exchange, write_web  # noqa: E402
@@ -301,9 +302,10 @@ def test_a_station_whose_listener_ended_ends_itself(tmp_path, loops, station_log
         made.append(loops[1]())
         return made[-1]
     host, end = channel.pair()
-    front = Front(write_web(tmp_path), "k" * 43)
+    front, children = Front(write_web(tmp_path), "k" * 43), NoChildren()
     running = threading.Thread(daemon=True, target=lambda: codes.append(asyncio.run(station._run(
-        channel.Channel(end._connection), front, "S-1", tmp_path / "settings.json"), loop_factory=factory)))
+        channel.Channel(end._connection), front, "S-1", tmp_path / "settings.json", children, children),
+        loop_factory=factory)))
     running.start()
     port = host.receive(ANSWER_S)["port"]
     assert host.receive(ANSWER_S) == {"event": "ready"}
@@ -317,6 +319,8 @@ def test_a_station_whose_listener_ended_ends_itself(tmp_path, loops, station_log
     running.join(ANSWER_S)
     assert not running.is_alive(), "it still says ready"
     assert codes == [station.EXIT_NOT_REACHABLE] == [5]
+    assert children.told == ["start", "arm", ("leave", False)], (
+        "nobody can stop the robot from the page any more: the station does, and is gone in time however that hangs")
     said = [line for line in station_log[0] if line.startswith("[ERROR] [edubotics_station]: the listener")]
     assert len(said) == 1, station_log[0]
     host.close()

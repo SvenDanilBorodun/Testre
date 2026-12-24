@@ -653,14 +653,16 @@ C4-10c and C6-01b.
   (`PrivilegesRequired=lowest`, into `%LOCALAPPDATA%\Programs\EduBotics Station`) and
   `EduBotics_Setup_Machine.exe` (admin, into `{autopf}\EduBotics Station`, writes the policy key's
   defaults — **always `UpdateMode = managed`**: a standard user cannot run the machine installer
-  (F-31) —, creates `%ProgramData%\EduBoticsStation\`, `kit\` and `kit\calib\` and applies the two
-  ACLs of Appendix 4 B6 by running, elevated, the staged interpreter with
-  `-I -m edubotics_proc.kit_calib --apply-installer-acl "<kit root>"` (owner R8 and **R17**: the
-  constants `KIT_ROOT_SDDL` and `KIT_CALIB_SDDL` are C4-08a's and are never restated in the installer
+  (F-31) —, creates `%ProgramData%\EduBoticsStation\`, `kit\`, `kit\calib\` and the files `kit\owner.lock` and
+  `kit\kit.json` and applies the ACLs of Appendix 4 B6 by running, elevated, the staged interpreter with
+  `-X utf8 -I -m edubotics_proc.kit_calib --apply-installer-acl "<kit root>"` (its lines are UTF-8; owner R8 and **R17**: the
+  constants `KIT_ROOT_SDDL`, `KIT_CALIB_SDDL` and `KIT_FILE_SDDL` are C4-08a's and are never restated in the installer
   script; Inno Setup's own `Permissions:` cannot say „create a sub-folder here, and only its creator
   may write in it"; the step runs on every install and upgrade, is idempotent, leaves every existing
   `calib\<sid>\` folder and its owner as they are, and a failure ABORTS the install with a German
-  message — a kit root with a wrong ACL is never left behind), grants the sandbox's package SID read and execute on the runtime directories
+  message — a kit root with a wrong ACL is never left behind. What a user made first in one of these places is moved aside,
+  also when he shut it to everybody; only what is in use cannot be moved: then the command ends with 1 and its LAST line on
+  stderr is the German sentence to show, which says what to do (`kit_calib.IN_THE_WAY_DE`), the line before it the cause), grants the sandbox's package SID read and execute on the runtime directories
   (`win_acl.grant_runtime`, C6-03), offers the task „iPad als Bildschirm erlauben"). The script runs
   in **64-bit install mode** (`ArchitecturesAllowed=x64compatible`,
   `ArchitecturesInstallIn64BitMode=x64compatible`): so `{autopf}` is `C:\Program Files` and the app's own uninstall
@@ -816,8 +818,8 @@ C4-10c and C6-01b.
   default), the unsigned installer refuses with `SAC_BLOCKS_PILOT_DE`; then, with it switched off, both installers'
   self-tests pass (owner OQ-C2, revision 7, owner answers 2026-12-06; `SCHOOL-PC`; recorded in
   `docs/NATIVE-SCHOOL-PC.md` with the PC's Smart-App-Control and AppLocker state). (15) **The kit root's ACL (owner
-  R17):** after the per-machine install `kit\` and `kit\calib\` carry exactly `KIT_ROOT_SDDL` and `KIT_CALIB_SDDL`
-  (read back as SDDL and compared with the constants of `edubotics_proc/kit_calib.py`), both owned by
+  R17):** after the per-machine install `kit\` and `kit\calib\` carry exactly `KIT_ROOT_SDDL` and `KIT_CALIB_SDDL`, `kit\owner.lock` and `kit\kit.json`
+  exactly `KIT_FILE_SDDL` (read back as SDDL and compared with the constants of `edubotics_proc/kit_calib.py`), all owned by
   Administrators; the two-account probe of C4-08a passes against the INSTALLED kit root (the build
   job runs it with two local standard users); an upgrade install keeps an existing `calib\<sid>\`
   with its owner and its arm check; `test_packaging_shape.py` finds no SDDL string and no `icacls`

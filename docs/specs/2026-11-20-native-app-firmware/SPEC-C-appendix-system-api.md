@@ -435,18 +435,22 @@ rule are the station's alone, B2), `utils/rosConnectionManager.js`, the three st
 
 - The channel is read from where the running app is installed (under `%ProgramFiles%` → machine), never
   from a setting. The machine kit root — `%ProgramData%\EduBoticsStation\`, `kit\` and `kit\calib\` —
-  is CREATED BY THE PER-MACHINE INSTALLER with the two ACLs below; the station never creates it and
+  is CREATED BY THE PER-MACHINE INSTALLER with the three ACLs below; the station never creates it and
   refuses, in German, a kit root that is a reparse point or whose owner is neither Administrators nor
   SYSTEM — any standard user can create a folder under `%ProgramData%` (spec A's D-A3), so an unowned
   one is never trusted. In the per-user install the station creates the same tree under
   `%LOCALAPPDATA%\EduBoticsStation\kit\` (the profile's own ACL keeps other accounts out; there is one
   `<sid>` folder).
-- **One station holds the kit at a time**: `owner.lock` is opened with `FILE_SHARE_READ` only (no write or delete
+- **One station holds the kit at a time, while something of it runs or looks for the arms** (decided 2026-12-23, C4-08a: held for
+  the life of the app, it stayed with whoever locked the screen first in a class that switches users): `owner.lock` is opened with `FILE_SHARE_READ` only (no write or delete
   sharing) and its content is the holding account's name and SID (revision 7: „without sharing" would make the second
   account's open fail with a sharing violation, so `KIT_IN_USE_DE` could not read the name); a second account's station runs without the kit (B1.4, `KIT_IN_USE_DE`).
 - **`kit.json` stays ONE shared file (owner R8).** Every account may set the camera roles, the
   scene-camera profile and the wrist-camera flag at the PC — the same routes any signed-in user of that
-  PC has anyway —, so a hand-edited `kit.json` reaches nothing the page does not.
+  PC has anyway —, and what somebody writes into it by hand reaches nothing the page does not: **what is read is exactly
+  what this program could have written, and everything else is as if it were not there** (C4-08a, decided 2026-12-23): a
+  slot counts only when its bytes are the ones the writer makes for the kit read out of them, and the writer asks the
+  reader before it writes. So a version that adds a key, or changes one byte of the form, reads this form as well.
 - **The arm check is one file per ACCOUNT, and nobody can alter another account's (owner R17,
   2026-11-29; it answers OQ-1 and refines R8).** The arm model and the tower guard read the stored arm
   check, so it must not be a file every account of the PC can rewrite.
@@ -454,21 +458,22 @@ rule are the station's alone, B2), `utils/rosConnectionManager.js`, the three st
     (string form, e.g. `S-1-5-21-…-1001`; an Entra account's `S-1-12-1-…` alike). It IS that account's
     `EDUBOTICS_CALIB_DIR`: the unchanged store reads and writes `calibration\arm_check.json` and its
     other files there. Nothing of the server package changes.
-  - **The two ACLs** (constants of `native/engine/edubotics_proc/kit_calib.py`, applied by the
+  - **The three ACLs** (constants of `native/engine/edubotics_proc/kit_calib.py`, applied by the
     per-machine installer, C7-01; both DACLs protected, owner Administrators):
-    `KIT_ROOT_SDDL` on `kit\` = `O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1200ab;;;BU)(A;OIIO;0x1301bf;;;BU)(A;OIIO;0x1301bf;;;OW)`
-    — Users may read, create FILES in `kit\` and modify the files there (`kit.json`, `owner.lock`), and
-    can neither delete nor rename `kit\` nor create a folder in it. **Revision 7 (PLAUSIBLE, Microsoft's ACL
-    documents; proven by the two-account probe):** the last ACE, OWNER RIGHTS (`OW`, S-1-3-4) inherited to new
-    files, gives a file's creator Modify WITHOUT the owner's implicit `WRITE_DAC` — without it a standard user could
-    delete and recreate `kit.json` or `owner.lock` (inherited Modify includes `DELETE`), become its owner and protect
-    its DACL, and every other account would lose the kit across reboots. `apply_installer_acl` also sets owner
-    Administrators and a protected DACL (Administrators / SYSTEM full, Users read) on `%ProgramData%\EduBoticsStation\`
-    itself, and the station checks that owner too: a user who pre-created the parent would own it, could grant
-    themselves `FILE_DELETE_CHILD` and rename `kit\` away. And `ensure_own_folder` creates the account's folder with
-    its owner in the CREATION security descriptor (the token's user SID) — setting it afterwards needs `WRITE_OWNER`,
-    which the CREATOR OWNER Modify ACE does not grant. The probe gains three cases: an elevated first start, a
-    recreated `kit.json` with a protected DACL, a pre-created `%ProgramData%\EduBoticsStation`;
+    `KIT_ROOT_SDDL` on `kit\` and on `%ProgramData%\EduBoticsStation\` itself = `O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)`
+    — Users may read, and make, rename and delete nothing: a user who pre-created the parent would own it and could
+    rename `kit\` away, so the installer moves whatever a user made first aside;
+    `KIT_FILE_SDDL` on `kit\owner.lock` and `kit\kit.json` = `O:BAG:BAD:PAI(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x12008b;;;BU)`
+    — **the installer makes both files (C4-08a, decided 2026-12-23 after its check)**: Users may read and write IN them
+    (`FILE_WRITE_DATA`), and can neither delete, replace, re-list nor mark them (no `DELETE`, no `WRITE_DAC`, no
+    `FILE_WRITE_ATTRIBUTES`, which `EncryptFile` asks for as well). With the right to add files, which revision 7 gave, one
+    account could put a file with its own protected list in their place (a file that is moved keeps its list) and take the
+    robot from every other account for good. `kit.json` is therefore written in place: two slots of 16 KiB, each a line
+    `<sha256> <number> <JSON>`; the numbers go round (0 to 2^32 - 1, newer is less than half a round ahead, RFC 1982), so
+    every one has a next one; a change writes the other slot, and a write that was cut off matches no sum. No lock file: a byte far behind the content is locked. An install for one account runs the same code
+    and makes the two files itself. `ensure_own_folder` creates the account's folder with its owner AND its own protected
+    list in the CREATION security descriptor (the token's user SID): setting the owner afterwards needs `WRITE_OWNER`, and
+    a list handed down from above would refuse a whole class under a school's image;
     `KIT_CALIB_SDDL` on `kit\calib\` = `O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)(A;;0x4;;;BU)(A;OICIIO;0x1301bf;;;CO)`
     — Users may READ everything below (every account must be able to read every arm check), may create
     a SUB-FOLDER in `calib\` itself (`FILE_ADD_SUBDIRECTORY`, value 4, on this folder only) and nothing
@@ -499,8 +504,7 @@ rule are the station's alone, B2), `utils/rosConnectionManager.js`, the three st
     stays trusted — the SID is what is compared — and is shown as „unbekanntes Konto (…-<RID>)". A
     folder named with THIS account's SID but owned by someone else (a squatted name) is untrusted like
     any other; the station then creates and uses `<sid>.2` (… `.9`); when all nine are taken it
-    refuses „Umgebung starten" with `KIT_CALIB_FOLDER_BLOCKED_DE` („Der Kalibrier-Ordner dieses Kontos
-    ist auf diesem PC blockiert. Bitte die IT ansprechen."). Its OWN folder with a loosened ACL is
+    refuses „Umgebung starten" with `KIT_CALIB_FOLDER_BLOCKED_DE` (it names the folder). Its OWN folder with a loosened ACL is
     repaired by the station (the owner may) and re-judged.
   - **Which arm check — or skip's camera-only record — the kit uses** (since OQ-C4 a skip acts KIT-WIDE; revision 7,
     owner answers 2026-12-06):

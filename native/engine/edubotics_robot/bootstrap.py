@@ -34,7 +34,7 @@ import secrets
 import sys
 
 import edubotics_sources
-from edubotics_robot import sidecar
+from edubotics_robot import arm_bridge, sidecar
 
 COMPAT_ROS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "compat_ros")
 NODE_NAME = "physical_ai_server"

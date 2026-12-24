@@ -104,8 +104,11 @@ class Activation:
                 return self._refuse(response, agent.MSG_BUSY)
             if (why := self._why_not()) is not None:
                 refused_de, unwell = why
+                about_power = self._number == self._about_power
                 if unwell:
                     self.fail(refused_de)
+                if about_power:
+                    self._about_power = self._number
                 return self._refuse(response, refused_de)
             self._set(agent.STATE_ACTIVATING, agent.MSG_STEP_HOME, "home")
             number = self._number

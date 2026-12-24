@@ -150,7 +150,7 @@ def test_a_board_without_all_its_servos_says_which_and_goes_on_by_itself(rig):
     assert (answer.success, answer.message, len(energised(rig))) == (False, sentence, 1)
     rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", True))
     rig.until(lambda: rig.bridge.readings.newest and rig.bridge.readings.newest.state == "hold")
-    assert len(energised(rig)) == 2
+    assert len(energised(rig)) == 2 and rig.state("idle")
 
 
 @pytest.mark.parametrize("code", ["read", "provision_fault", "not_probed", "bad_mode", "edge"])

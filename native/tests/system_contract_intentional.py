@@ -33,8 +33,10 @@ NOT_HERE = {
         None, "the station owns its children and knows their state; there is no Docker to be asked"),
 }
 
-# (method, path): the keys only the station's answer has, and why.
+# (method, path): the keys only the station's answer has, and why; „list[].key“ for one of a list's entries.
 MORE = {
+    ("GET", "/cameras/scan"): {
+        "cameras[].arrived": "since when it is plugged in: the page sends it back, and a choice is of the camera it showed"},
     ("GET", "/status"): {
         "host_kind": "the page words itself for a Windows PC", "zone": "what a page of another device may not do is locked",
         "lan_mode": "the iPad's card (C7-03)", "phone_supported": "there is no phone camera",

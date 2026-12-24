@@ -43,6 +43,7 @@ from physical_ai_server import robot_profiles as RP
 from physical_ai_server.workflow import fixture_guard as FG
 from physical_ai_server.workflow import scene_fixture as SF
 from physical_ai_server.workflow.autocal import arm_check as AC
+from physical_ai_server.workflow.autocal import handheld as HH
 from physical_ai_server.workflow.autocal import service as SV
 from physical_ai_server.workflow.autocal import store as ST
 from physical_ai_server.workflow.autocal import tags as TG
@@ -1001,6 +1002,79 @@ def _pair(x, y, a, b):
 
 
 @pytest.mark.parametrize('kind', KINDS)
+def test_a_refused_arm_check_logs_the_gate_and_its_number(kind, tmp_path):
+    """2.41.14 (WP-R1): an arm check of a camera whose true focal length lies 20 px beyond the arm check's guarded
+    band (LENS_BAND + ARM_CHECK_LENS_GUARD, fix round 2) is refused as 'lens', and ONE English line names the failing
+    gate, its reading and its limit; the passing gates are not listed."""
+    env = _Env(kind, calib_dir=tmp_path)
+    internal = []
+    env.svc._log_internal = internal.append
+    lo, hi = AC.arm_check_lens_band(kind)['f_px']
+    env.kit.cam.f = hi + 20.0
+    assert env.svc.start('arm_check')[0]
+    assert env.play() == 'finished'
+    assert env.svc.state()['code'] == 'lens'
+    lines = [x for x in internal if x.startswith('arm check refused: ')]
+    assert len(lines) == 1, internal
+    line = lines[0]
+    assert line.startswith('arm check refused: lens; failed lens_f=') and f'(limit {lo:g}..{hi:g})' in line
+    f = float(line.split('lens_f=', 1)[1].split(' ', 1)[0])
+    assert abs(f - (hi + 20.0)) < 10.0, line
+    for passing in ('rms=', 'lens_cx=', 'offsets=', 'axis='):
+        assert passing not in line, line
+
+
+def test_a_zone_outside_the_recorded_window_is_a_note_and_one_warning(tmp_path, monkeypatch):
+    """2.41.14 (WP-R3): after a PASSED arm check whose camera leaves part of the zone (at a cube's top) out of the
+    640x480 window a recording keeps, the state carries the note zone_outside_window, the stored calibration keeps
+    it, and the Protokoll gets ONE [WARNUNG] — never a refusal (data quality, not safety). The margin is the
+    stored calibration's (the geometry itself: test_autocal_arm_check's zone tests; a real kit at the window's
+    edge also loses the pose-1 target over the top of the picture, so the margin is stubbed here)."""
+    env = _Env('v1', calib_dir=tmp_path)
+    seen = []
+
+    def margin(R, t, kb, kind):
+        seen.append(kind)
+        return -1.9
+    monkeypatch.setattr(SV._ac, 'zone_in_window', margin)
+    assert env.svc.start('arm_check')[0]
+    assert env.play() == 'finished'
+    state = env.svc.state()
+    assert state['code'] == 'confirm_target_removed', state['code']
+    assert 'zone_outside_window' in state['notes']
+    assert _stored(env).data['notes'].count('zone_outside_window') == 1
+    assert env.logs.count('[WARNUNG] ' + T.ZONE_OUTSIDE_WINDOW_DE) == 1
+    assert seen == ['v1']                     # judged once, on the passed arm check's stored camera
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_a_zone_inside_the_recorded_window_gets_nothing(kind, tmp_path):
+    env = _Env(kind, calib_dir=tmp_path)
+    assert env.svc.start('arm_check')[0]
+    assert env.play() == 'finished'
+    assert env.svc.state()['code'] == 'confirm_target_removed'
+    assert 'zone_outside_window' not in env.svc.state()['notes']
+    assert not any(T.ZONE_OUTSIDE_WINDOW_DE in line for line in env.logs)
+
+
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_gate_readings_name_exactly_the_gates_that_failed(kind):
+    """Each of ``judge``'s gates passes exactly when every reading ``gate_readings`` gives for it lies in its
+    limits: a refusal's failed readings and its failed gates name the same things."""
+    kit, rng = S.sample_kit(kind, np.random.default_rng([3, 0]), QUIET), np.random.default_rng([3, 0])
+    band = AC.arm_check_lens_band(kind)                      # beyond the arm check's guarded band (fix round 2)
+    kit.cam.f, kit.cam.cy = band['f_px'][0] - 20.0, band['cy_px'][0] - 10.0   # the low side: every marker in view
+    inp = S.arm_check_inputs(kit, rng, QUIET)
+    r = AC.run(inp.records, inp.looks, profile_id=PROFILE[kind])
+    assert not r.ok and r.code == 'lens'
+    failed = {name for name, *_ in AC.failed_readings(AC.gate_readings(r.details))}
+    gates = {g for g, ok in r.details['gates'].items() if not ok}
+    assert failed == gates == {'lens_f', 'lens_cy'}, (failed, gates)
+
+
+@pytest.mark.parametrize('kind', KINDS)
 def test_guard_margin_refuses_home_to_the_observation_pose(kind, tmp_path):
     """FAILS FIRST (R4): with a guard stub that refuses HOME <-> OBS the arm check fails with guard_margin
     and writes nothing."""
@@ -1063,14 +1137,14 @@ def _nominal_calibration(kind, offsets=(0.0,) * 5):
 @pytest.mark.parametrize('kind', KINDS)
 def test_guard_margin_passes_the_nominal_arms_with_the_real_guard(kind):
     """On the nominal arm (the design envelope, the calibrated residual, the contract place) the real guard
-    passes (a), (b) and (c); the V1's 6 refused direct hovers pass via HOME (p16, WP-02 (3)); so do two kits
-    with joint zero offsets of about 1 deg."""
+    passes (a), (b) and (c); the V1's 8 refused direct hovers pass via HOME (p16, WP-02 (3): 6 before 2.41.14's
+    residuals); so do two kits with joint zero offsets of about 1 deg."""
     pid = PROFILE[kind]
     parts = _node_guard_parts(pid)
     ok, detail = SV.guard_margin(_nominal_calibration(kind), RP.ROBOT_PROFILES[pid], parts)
     assert ok, detail
     assert detail['hovers'] == 78
-    assert detail['via_home'] == (6 if kind == 'v1' else 0)
+    assert detail['via_home'] == (8 if kind == 'v1' else 0)
     for d in ((0.0, 0.017, -0.015, 0.012, 0.0), (0.0, -0.02, 0.018, -0.01, 0.0)):
         ok, detail = SV.guard_margin(_nominal_calibration(kind, d), RP.ROBOT_PROFILES[pid], parts)
         assert ok, (d, detail)
@@ -1078,7 +1152,10 @@ def test_guard_margin_passes_the_nominal_arms_with_the_real_guard(kind):
     assert guard.calibrated and guard.residual_m == SF.TOWER_RESIDUAL_SERVER_M[kind]
     assert model.tool_tip_below_ee_m == SF.FINGERTIP_BELOW_EE_M[kind]
     # the nominal arm's smallest margins (exact, dense) are at least p16's smallest over 240 kits at the design
-    # envelope: V1 HOME <-> OBS 9.4 mm, route 28.2 mm, hover ladder 3.0 mm; OMX 38.3 / 36.7 / 21.0 mm
+    # envelope: V1 HOME <-> OBS 9.4 mm, route 28.2 mm, hover ladder 3.0 mm; OMX 38.3 / 36.7 / 21.0 mm under
+    # 2.41.12's guard constants. 2.41.14's (K2: residuals +1.5 mm, the OMX's kappa 1.8 -> 2.0) move every margin
+    # by the allowance's growth at its binding, which the nominal arm measures: V1 11.20 / 30.47 / 3.85 ->
+    # 9.66 / 28.93 / 2.30 mm, OMX 38.98 / 36.66 / 21.03 -> 36.73 / 35.16 / 14.69 mm; the floors move with it.
     prof = RP.ROBOT_PROFILES[pid]
     home, obs = list(prof.home_joints_rad), list(prof.observe_pose_joints)
     g_open, g_closed = prof.gripper_open_rad, prof.gripper_closed_rad
@@ -1089,7 +1166,8 @@ def test_guard_margin_passes_the_nominal_arms_with_the_real_guard(kind):
     got = (min(margin(home, obs, g) for g in (g_open, g_closed)),
            min(margin(a, b, g_closed) for a, b in zip(route[:-1], route[1:])),
            min(max(margin(obs, h, g_open), margin(h, home, g_open)) for h in SV.guard_margin_hovers(model, pid)))
-    floors = {'v1': (0.0094, 0.0282, 0.0030), 'omx': (0.0383, 0.0367, 0.0210)}[kind]
+    floors = {'v1': (0.0094 - 0.00154, 0.0282 - 0.00154, 0.0030 - 0.00155),
+              'omx': (0.0383 - 0.00225, 0.0367 - 0.00150, 0.0210 - 0.00634)}[kind]
     assert all(m >= f - 0.0005 for m, f in zip(got, floors)), (got, floors)
 
 
@@ -1267,9 +1345,11 @@ def test_the_state_carries_s4_s_keys(tmp_path):
 
 
 def test_the_click_maps_the_outside_pixel_to_the_studio_pixel():
-    """A17: u_full = 2u + 320.5, v_full = 2v + 60.5 (from the contract's OUTSIDE window), and back."""
-    assert SV.studio_pixel(100, 200) == (520.5, 460.5)
-    assert SV.outside_pixel(520.5, 460.5) == (100.0, 200.0)
+    """A17: u_full = 2.25u + 300.625, v_full = 2.25v + 0.625 (from the contract's OUTSIDE window, 2.41.14's
+    1440x1080 at (300, 0)), and back."""
+    assert SV.studio_pixel(100, 200) == (525.625, 450.625)
+    assert SV.outside_pixel(525.625, 450.625) == (100.0, 200.0)
+    assert SV.outside_size(45, 33.75) == (20.0, 15.0)
 
 
 class _FakePerception:
@@ -1304,8 +1384,50 @@ def test_detect_tags_reports_a_region_s_tags_in_full_frame_pixels():
     assert {(c, m) for _s, c, m in p.images} == {('scene', 'apriltag')}
 
 
+class _BorderPerception:
+    """Reports tags at fixed full-frame corners (shifted back by a region's origin, as a detector of the cut-out
+    would see them)."""
+
+    def __init__(self, tags, origin=(0, 0)):
+        self.tags, self.origin = tags, origin
+
+    def detect(self, image, camera, mode):
+        ox, oy = self.origin
+        return [types.SimpleNamespace(aruco_id=tid, corners_px=[[x - ox, y - oy] for x, y in c], confidence=0.5)
+                for tid, c in self.tags.items()]
+
+
+def _square(x0, y0, side=20.0):
+    return [[x0, y0], [x0 + side, y0], [x0 + side, y0 + side], [x0, y0 + side]]
+
+
+def test_detect_tags_leaves_out_a_tag_at_the_frame_border():
+    """2.41.14 (WP-R4): a tag with a corner within tags.EDGE_MARGIN_PX (8 px) of the frame's border is left out
+    of every look (a tag cut by the border decodes with wrong corners); one 12 px in is kept; on every side."""
+    frame = np.full((1080, 1920, 3), 200, dtype=np.uint8)
+    assert TG.EDGE_MARGIN_PX == 8.0 and HH.EDGE_MARGIN_PX is TG.EDGE_MARGIN_PX
+    tags = {1: _square(4.0, 500.0), 2: _square(12.0, 500.0),                 # left
+            3: _square(900.0, 4.0), 4: _square(900.0, 12.0),                 # top
+            5: _square(1919.0 - 4.0 - 20.0, 500.0), 6: _square(1919.0 - 12.0 - 20.0, 500.0),   # right
+            7: _square(900.0, 1079.0 - 4.0 - 20.0), 8: _square(900.0, 1079.0 - 12.0 - 20.0)}   # bottom
+    got = SV.detect_tags(_BorderPerception(tags), frame)
+    assert set(got.tags) == {2, 4, 6, 8}
+
+
+def test_detect_tags_judges_the_frame_border_not_the_regions():
+    """A tag at a REGION's edge but far from the frame's border is kept; one at the frame's border inside a region
+    that touches it is left out."""
+    frame = np.full((1080, 1920, 3), 200, dtype=np.uint8)
+    roi = (500.0, 300.0, 700.0, 400.0)
+    kept = SV.detect_tags(_BorderPerception({9: _square(500.5, 310.0)}, origin=(500, 300)), frame, roi=roi)
+    assert set(kept.tags) == {9}
+    roi = (0.0, 300.0, 200.0, 400.0)
+    dropped = SV.detect_tags(_BorderPerception({9: _square(3.0, 310.0)}, origin=(0, 300)), frame, roi=roi)
+    assert dropped.tags == {}
+
+
 def test_detect_tags_with_the_real_detector_finds_a_tag_at_the_same_pixels_in_a_region():
-    """The production detector (``Perception``: pupil_apriltags + cornerSubPix) reads a printed tag36h11 tag
+    """The production detector (``Perception`` over pupil_apriltags) reads a printed tag36h11 tag
     on a full-resolution frame; looked at through a region around it, the corners land on the same full-frame
     pixels."""
     import cv2
@@ -1585,7 +1707,7 @@ def _click_node(svc, wfm):
 
 
 def test_a_click_on_the_scene_stream_is_projected_from_the_studio_pixel(tmp_path, monkeypatch):
-    """FAILS FIRST (A17): a click at (100, 200) on camera='scene' is projected from studio pixel (520.5, 460.5)
+    """FAILS FIRST (A17): a click at (100, 200) on camera='scene' is projected from studio pixel (525.625, 450.625)
     with the tower calibration onto the mat; its height is the fixture's grasp height; the Ziel is stored."""
     from physical_ai_server.workflow import projection
     cal = _tower_calibration()
@@ -1604,8 +1726,8 @@ def test_a_click_on_the_scene_stream_is_projected_from_the_studio_pixel(tmp_path
     req = types.SimpleNamespace(camera='scene', pixel_x=100, pixel_y=200, label='Ablage')
     res = node.mark_destination_callback(req, types.SimpleNamespace())
     assert res.success, res.message
-    assert calls == [(520.5, 460.5, SF.MAT_THICKNESS_M)]
-    want = real(520.5, 460.5, cal['intrinsics']['K'], cal['intrinsics']['dist'], cal['T_cam_to_w'],
+    assert calls == [(525.625, 450.625, SF.MAT_THICKNESS_M)]
+    want = real(525.625, 450.625, cal['intrinsics']['K'], cal['intrinsics']['dist'], cal['T_cam_to_w'],
                 SF.MAT_THICKNESS_M)
     assert (res.world_x, res.world_y) == pytest.approx((want[0], want[1]), abs=1e-12)
     assert res.world_z == SF.MAT_THICKNESS_M + SF.FINGERTIP_BELOW_EE_M['v1']
@@ -1712,7 +1834,7 @@ def test_the_overlay_gets_outside_pixels_from_a_tower_run():
     node.workflow_status_publisher = types.SimpleNamespace(publish=published.append)
     seen = []
     node.scene_calibration = types.SimpleNamespace(on_workflow_status=seen.append)
-    det = Detection(centroid_px=(520.5, 460.5), bbox_px=(500, 440, 40, 30), confidence=0.8, label='tag20',
+    det = Detection(centroid_px=(525.625, 450.625), bbox_px=(500, 440, 45, 33.75), confidence=0.8, label='tag20',
                     aruco_id=20)
     node._workflow_scene_camera = _STUDIO
     node._emit_workflow_status({'detections': [det]})
@@ -1721,7 +1843,7 @@ def test_the_overlay_gets_outside_pixels_from_a_tower_run():
     node._workflow_scene_camera = 'scene'
     node._emit_workflow_status({'detections': [det]})
     d = published[-1].active_detections[0]
-    assert (d.cx, d.cy, d.w, d.h) == (520, 460, 40, 30)
+    assert (d.cx, d.cy, d.w, d.h) == (525, 450, 45, 33)
     assert len(seen) == 2
 
 

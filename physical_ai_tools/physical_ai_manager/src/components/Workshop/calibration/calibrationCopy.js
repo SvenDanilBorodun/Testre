@@ -29,7 +29,9 @@ export const CALIBRATION_SENTENCES_DE = Object.freeze({
     'Auf dem Tisch liegt die Matte des anderen Roboters. Bitte die Matte für diesen Roboter '
     + 'auflegen.',
   target_attached: 'Am Greifer steckt noch das Kalibrier-Ziel. Bitte abnehmen.',
-  fixture_hidden: 'Die beiden Marker neben dem Turm sind nicht zu sehen. Bitte nichts darauf abstellen.',
+  fixture_hidden:
+    'Die beiden Marker neben dem Turm sind nicht zu sehen. Bitte nichts darauf abstellen und den Arm in '
+    + 'die Grundstellung fahren.',
   tags_hidden: 'Zu viele Marker der Matte sind verdeckt. Bitte die Matte frei räumen.',
   'needs_arm_check/none': 'Dieser Roboter ist noch nicht eingemessen. Bitte den Arm-Check starten.',
   'needs_arm_check/contract_changed':
@@ -55,6 +57,9 @@ export const CALIBRATION_SENTENCES_DE = Object.freeze({
   mat_moved: 'Matte verschoben – automatisch nachgeführt.',
   camera_followed: 'Kamera leicht verschoben – automatisch nachgeführt.',
   tag_dropped: 'Ein Marker der Matte liegt nicht flach und wurde nicht verwendet.',
+  zone_outside_window:
+    'Ein Teil des Arbeitsbereichs liegt außerhalb des Bildausschnitts, den eine Aufnahme speichert. '
+    + 'Würfel ganz am äußeren Rand sind in Aufnahmen nur teilweise zu sehen.',
   droop_above_design:
     'Dieser Arm hängt etwas stärker durch als vorgesehen. Direkt neben der ausgesparten Ecke der '
     + 'Matte kann der Roboter deshalb ein Greifen ablehnen.',
@@ -162,7 +167,7 @@ export const CALIBRATION_PREVIEW_TOPIC = '/edubotics/calibration_preview';
 
 // The codes the robot sends as NOTES beside a state (never a state's own code).
 export const CALIBRATION_NOTE_CODES = Object.freeze(['mat_moved', 'camera_followed', 'tag_dropped',
-  'droop_above_design']);
+  'droop_above_design', 'zone_outside_window']);
 export const CALIBRATION_NOTES_DE = Object.freeze(Object.fromEntries(
   CALIBRATION_NOTE_CODES.map((code) => [code, CALIBRATION_SENTENCES_DE[code]]),
 ));

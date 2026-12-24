@@ -1,0 +1,128 @@
+FIXTURE_ID = "tower_v1"
+FRAME = "F: origin on the joint-1 axis at the TABLE surface, x forward, y left, z up; metres, radians"
+LIFT_M = 0.0072                      # arm base bottom above the table (plate pocket floor), both arms (decision C4)
+MAT_THICKNESS_M = 0.00045            # laminated mat, top surface above the table (design value, decision C5)
+FINGERTIP_BELOW_EE_M = {"omx": 0.0026, "v1": 0.0}   # solver EE point above the table when the fingertips touch it, tool vertical, gripper at the opening that holds the 30 mm cube (OMX) / claw closed (V1). OMX: PROVISIONAL mesh value, replaced by the measurement of WP-M1 (decision D23)
+LENS_F = (-0.1, 0.1, 0.575)        # entrance pupil of the tower camera (decision D55, placement B)
+AIM_F = (0.08278, 0.02924, 0.0)    # the optical axis hits the table here (re-optimised for B; 52 §1)
+CAMERA_ROLL = "none"                      # image x = normalise(axis x (0,0,1)), image y (down) = axis x image_x; image top = far side of the table
+LENS_FOLLOW_MAX_M = 0.010                 # a solved lens position farther than this from LENS_F refuses real motion (decision C7)
+CAPTURE = {"width": 1920, "height": 1080, "fps": 30, "fourcc": "MJPG"}
+OUTSIDE = {"window_x0": 320, "window_y0": 60, "window_w": 1280, "window_h": 960, "width": 640, "height": 480}
+LENS_NOMINAL = {"model": "kb2", "f_px": 1037.8, "aspect": 1.0, "cx": 959.5, "cy": 539.5, "k1": 0.0, "k2": 0.0}
+LENS_BAND = {"f_px": (965.0, 1120.0), "c_px": 40.0, "k": 0.15}
+# physical tower solids at B: ORIENTED boxes (name, centre, R row by row — its COLUMNS are the box axes in F —, half extents)
+TOWER_OBB_F = (
+    ("pad", (-0.09980, 0.13325, 0.00360), ((1.000000, 0.000000, 0.000000), (0.000000, 1.000000, 0.000000), (0.000000, 0.000000, 1.000000)), (0.07290, 0.05435, 0.00360)),
+    ("socket", (-0.14550, 0.15020, 0.03200), ((1.000000, 0.000000, 0.000000), (0.000000, 1.000000, 0.000000), (0.000000, 0.000000, 1.000000)), (0.02320, 0.02250, 0.03200)),
+    ("rib_a", (-0.10660, 0.12350, 0.02250), ((0.862618, 0.505856, 0.000000), (-0.505856, 0.862618, 0.000000), (0.000000, 0.000000, 1.000000)), (0.01878, 0.00300, 0.02250)),
+    ("rib_b", (-0.07420, 0.10450, 0.01425), ((0.862618, 0.505856, 0.000000), (-0.505856, 0.862618, 0.000000), (0.000000, 0.000000, 1.000000)), (0.01878, 0.00300, 0.01425)),
+    ("column", (-0.14750, 0.14750, 0.28450), ((1.000000, 0.000000, 0.000000), (0.000000, 1.000000, 0.000000), (0.000000, 0.000000, 1.000000)), (0.01500, 0.01500, 0.28050)),
+    ("block", (-0.14550, 0.14950, 0.56500), ((1.000000, 0.000000, 0.000000), (0.000000, 1.000000, 0.000000), (0.000000, 0.000000, 1.000000)), (0.02320, 0.02320, 0.04500)),
+    ("head", (-0.10633, 0.10296, 0.59546), ((-0.361047, -0.882677, 0.300877), (-0.932548, 0.341738, -0.116488), (0.000000, -0.322639, -0.946522)), (0.01852, 0.01805, 0.02192)),
+    ("lens", (-0.10030, 0.10012, 0.57595), ((-0.361047, -0.882677, 0.300877), (-0.932548, 0.341738, -0.116488), (0.000000, -0.322639, -0.946522)), (0.00850, 0.00850, 0.00550)),   # revision 4: a Ø16 barrel + 0.5 mm (CAD v3 F7: its Ø16 dummy, which the focus collar clamps, poked 0.504 mm out of revision 3's Ø14 + 0.5 box)
+    ("bridge", (-0.11845, 0.11845, 0.59500), ((0.707107, 0.707107, 0.000000), (-0.707107, 0.707107, 0.000000), (0.000000, 0.000000, 1.000000)), (0.01609, 0.01500, 0.01500)),
+)
+TOWER_LEAN_AT_LENS_M = 0.0175     # undetected rigid lean at the lens (LENS_FOLLOW_MAX_M + the 6.6 mm solve error, / cos 18.8 deg)
+TOWER_AXIS_M = 0.0012             # column axis +-1.0 mm (41 H3) + the screws' 0.2 mm pull
+TOWER_BUILD_M = 0.0005            # printed-part tolerance
+TOWER_TOP_ROTATION_M = 0.0026     # block, head, lens, bridge turned within the 3 deg orientation gate
+TOWER_SAMPLE_M = 0.0015           # half of the <= 3 mm travel per sample (the dense count)
+TOWER_RESIDUAL_SERVER_M = {"v1": 0.0130, "omx": 0.0100}   # calibrated arm vs the tower placed by its tags 480/481 (D65): max over every guard-box corner and every accepted kit of every Monte Carlo cell (r6 p01: 12.25 / 9.35 mm)
+TOWER_RESIDUAL_UNCALIBRATED_M = {"v1": 0.0260, "omx": 0.0195}   # nominal kinematics vs the tower at its contract place: before a kit's first arm check, and the V1 driver (r6 p04: 25.4 / 19.1 mm over the design cells); re-sized only by RG-T1R (42)
+TOWER_RESIDUAL_DRIVER_M = 0.0260  # = TOWER_RESIDUAL_UNCALIBRATED_M["v1"]: WP-T1's literal twin (equal by test)
+TOWER_DROOP_DESIGN_ENV_RAD = {"v1": (0.027, 0.025, 0.010), "omx": (0.061, 0.045, 0.017)}   # joints 2..4: the envelope the arm check measures on the worst kit of the design prior; used until the kit's own (r6 p01)
+TOWER_DROOP_KAPPA = {"v1": 2.6, "omx": 1.8}   # the droop bound's factor: max over every accepted kit of every cell of true sag displacement / bound (r6 p01: 2.49 / 1.71)
+TOWER_DROOP_TAU_AC_NM = {"v1": (1.2732, 0.9747, 0.1169), "omx": (0.5241, 0.3509, 0.0518)}   # joints 2..4: largest |gravity torque| over the pinned arm-check poses, 45 g target at target_mount_ee, nominal link masses (r6 p06)
+TOWER_FIT_MAX_M = 0.0010          # RMS of the fixture-tag fit (8 corners) above which the tags are not where the tower carries them
+TOWER_TOP_PARTS = ("block", "head", "lens", "bridge")
+TOWER_T1_PARTS = ("block", "head", "lens", "bridge", "column", "socket")   # what WP-T1 judges (C11)
+PLATE_OUTLINE_F = ((-0.0596, -0.0886), (0.0544, 0.0886))   # base plate, outer rectangle (CAD)
+FIXTURE_TAGS_F = {480: (-0.09, 0.165), 481: (-0.14, 0.11)}   # tag centres on the fixture pad (481 as built)
+FIXTURE_TAG_SIZE_M = 0.025; FIXTURE_TAG_Z_M = 0.0072     # black-square edge; tag plane above the table
+MAT_TAG_SIZE_M = 0.03; MAT_CARD_M = 0.04
+MAT_NOTCH_F = {"x_max": 0.0549, "y_abs": 0.0891}   # cut-out around the plate, open to the rear edge
+TARGET = {"tag_size_m": 0.020, "pitch_m": 0.026, "grid": 3, "plate_m": 0.080}   # clip-on target: 3 x 3 tags
+TAG_FAMILY = "tag36h11"; RESERVED_TAG_IDS = (400, 586)   # no object may use an id in this closed range
+
+# ---- omx ----
+ARM_OMX = {
+    "profiles": ('omx_full', 'omx_follower'),
+    "reach_m": (0.1, 0.25), "zone_sector_deg": (-90.0, 90.0), "zone_inner_m": 0.12, "zone_outer_m": 0.25,
+    "zone_cut_knots": ((0.12, 66.0), (0.1225, 66.0), (0.245, 73.0), (0.25, 74.0)),   # D66: (r m, az deg); the printed zone ends at az <= the polyline through these knots (r6 p09b/p09c/p09d)
+    "mat_sheet_f": ((-0.025, -0.33), (0.355, 0.33)),
+    "joint1_window_deg": (-100.0, 100.0),
+    "observe_joints_rad": (0.0, -1.75, 0.0, -0.3, 0.0),
+    "link_masses": ((1, 0.0660, (0.0, 0.0006, 0.0474)), (2, 0.0872, (0.0181, 0.0003, 0.0990)), (3, 0.0838, (0.0874, 0.0004, -0.0036)), (4, 0.0300, (0.0232, 0.0001, 0.0060)), (5, 0.0680, (0.0300, 0.0, 0.0135))),   # (guard frame 1..5, kg, CoM in that frame): omx_f.urdf inertials, fingers lumped on frame 5
+    "mat_tags_f": {440: (0.0, -0.3), 441: (0.0776, -0.2898), 442: (0.15, -0.2598), 443: (0.2121, -0.2121), 444: (0.2598, -0.15), 445: (0.2898, -0.0776), 446: (0.3, 0.0), 447: (0.2898, 0.0776), 448: (0.2598, 0.15), 449: (0.2121, 0.2121), 450: (0.15, 0.2598), 451: (0.0776, 0.2898), 452: (0.0, 0.3), 453: (0.076, 0.0)},
+    "target_tag_ids": (520, 521, 522, 523, 524, 525, 526, 527, 528),   # row-major over (i, j)
+    "target_mount_ee": (
+        (-0.34202, 0.0, -0.939693, -0.07),
+        (0.0, 1.0, 0.0, 0.095),
+        (0.939693, 0.0, -0.34202, 0.0),
+        (0.0, 0.0, 0.0, 1.0),
+    ),
+    "arm_check_poses_rad": (   # PINNED (C10): the +-60 deg list screened at 0.575; never regenerated from the grid rule
+        (0.3491, -0.7073, 0.6890, 1.1890, 0.4363),
+        (0.3491, -0.2431, 0.2670, 1.5468, 0.0000),
+        (0.3491, 0.2570, -0.3624, 2.0762, -0.4363),
+        (1.0472, -0.1541, -0.2104, 2.3353, 0.0000),
+        (1.0472, -0.6093, 0.2339, 1.9462, -0.4363),
+        (0.3491, -0.6093, 0.2339, 1.5462, -0.8727),
+        (-0.3491, -0.2431, 0.2670, 1.1468, -0.4363),
+        (-0.3491, -0.1541, -0.2104, 1.5353, -0.8727),
+        (-0.3491, 0.2570, -0.3624, 1.6762, -0.8727),
+        (-1.0472, -0.2431, 0.2670, 1.9468, -0.4363),
+        (-1.0472, -0.6093, 0.2339, 1.9462, -0.4363),
+        (-1.0472, -0.7073, 0.6890, 1.5890, -0.4363),
+        (-0.3491, -0.7073, 0.6890, 1.9890, 0.0000),
+        (-0.3491, -0.6093, 0.2339, 2.3462, 0.0000),
+        (-1.0472, -0.1541, -0.2104, 1.5353, -0.4363),
+        (-1.0472, 0.2570, -0.3624, 1.2762, -0.4363),
+        (0.3491, -0.1541, -0.2104, 1.9353, 0.8727),
+        (1.0472, -0.2431, 0.2670, 1.9468, 0.4363),
+        (1.0472, -0.7073, 0.6890, 1.5890, 0.8727),
+        (1.0472, 0.2570, -0.3624, 1.2762, 0.0000),
+    ),
+}
+
+# ---- v1 ----
+ARM_V1 = {
+    "profiles": ('v1_studio',),
+    "reach_m": (0.1, 0.34), "zone_sector_deg": (-85.0, 85.0), "zone_inner_m": 0.11, "zone_outer_m": 0.34,   # 5 deg inside the joint-1 limit: a joint-1 zero offset turns the mat against the arm
+    "zone_cut_knots": ((0.11, 52.0), (0.265, 74.0), (0.297, 83.0), (0.298, 85.0)),   # D66: (r m, az deg); the printed zone ends at az <= the polyline through these knots, no cut beyond r 0.298 (r6 p09b/p09c/p09d)
+    "mat_sheet_f": ((-0.025, -0.415), (0.445, 0.415)),
+    "joint1_window_deg": (-90.0, 90.0),
+    "observe_joints_rad": (0.0, 0.1, 2.2, -1.61, 0.0),
+    "link_masses": ((1, 0.060, (0.0014, 0.0, 0.0276)), (2, 0.190, (0.1281, -0.0115, -0.0002)), (3, 0.150, (0.0, 0.1827, 0.0011)), (4, 0.085, (0.0122, 0.0510, 0.0)), (5, 0.140, (0.0, 0.0, 0.045))),   # (guard frame 1..5, kg, CoM in that frame): v1.urdf inertials as WP-T1's V1_LINK_MASSES, claw lumped on frame 5
+    "mat_tags_f": {400: (0.0, -0.39), 401: (0.1009, -0.3767), 402: (0.195, -0.3377), 403: (0.2758, -0.2758), 404: (0.3377, -0.195), 405: (0.3767, -0.1009), 406: (0.39, 0.0), 407: (0.3767, 0.1009), 408: (0.3377, 0.195), 409: (0.2758, 0.2758), 410: (0.195, 0.3377), 411: (0.1009, 0.3767), 412: (0.0, 0.39), 413: (0.076, 0.0)},
+    "target_tag_ids": (500, 501, 502, 503, 504, 505, 506, 507, 508),   # row-major over (i, j)
+    "target_mount_ee": (
+        (0.939693, 0.0, -0.34202, 0.0),
+        (0.0, -1.0, 0.0, -0.095),
+        (-0.34202, 0.0, -0.939693, -0.11),
+        (0.0, 0.0, 0.0, 1.0),
+    ),
+    "arm_check_poses_rad": (   # PINNED (C10): the screened 0.570 list, identical at 0.575; never regenerated from the grid rule; AC12 moved for D84
+        (1.0472, 1.3248, 1.2474, -1.0934, 0.4363),
+        (0.3491, 0.8936, 0.8943, -1.1715, 0.0000),
+        (0.3491, 1.3248, 1.2474, -1.4934, 0.0000),
+        (1.0472, 0.8936, 0.8943, -1.5715, -0.4363),
+        (1.0472, 0.9448, 1.2022, -1.8282, 0.4363),
+        (0.3491, 0.9448, 1.2022, -1.4282, 0.8727),
+        (0.3491, 1.3466, 1.5396, -1.7638, 0.8727),
+        (0.3491, 1.7391, 1.7097, -1.5414, 0.8727),
+        (-0.3491, 1.3466, 1.5396, -1.7638, 0.8727),
+        (-0.3491, 1.7882, 2.0447, -1.4274, 0.4363),
+        (-1.0472, 1.7391, 1.7097, -1.5414, 0.0000),
+        (-1.0472, 1.3466, 1.4523, -1.3638, -0.4363),   # AC12, D84: joint 3 -5 deg (was 1.5396), so its target lies within LENS_FIELD_MIN_RAD / 1.1 of the camera axis (0.695 rad, was 0.734)
+        (-1.0472, 0.9448, 1.2022, -1.8282, -0.4363),
+        (-0.3491, 1.3248, 1.2474, -1.4934, 0.0000),
+        (-0.3491, 0.8936, 0.8943, -1.5715, 0.4363),
+        (-1.0472, 0.8936, 0.8943, -1.5715, 0.8727),
+        (-1.0472, 1.3248, 1.2474, -1.0934, 0.4363),
+        (-1.0472, 1.7882, 2.0447, -1.8274, 0.8727),
+        (-0.3491, 1.7391, 1.7097, -1.1414, -0.4363),
+        (-0.3491, 0.9448, 1.2022, -1.8282, -0.8727),
+    ),
+}

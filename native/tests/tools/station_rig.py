@@ -262,6 +262,20 @@ def killed_host(folder: Path, values: dict, **orders) -> tuple:
         host.stdout.close()
 
 
+def a_port_of_its_own() -> int:
+    """One a station may have, that no other test's station looks for (they all derive the account's), and that no system
+    hands to a connection on its way out: Linux from 32768 on, the others from 49152."""
+    import secrets
+
+    from edubotics_proc import net
+
+    while True:
+        port = 10_000 + secrets.randbelow(15_000)
+        with contextlib.suppress(OSError):
+            net.listen_exclusive(port=port).close()
+            return port
+
+
 class StationProcess:
     """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
     is stopped, killed or left alone. ``values`` replace constants of ``supervisor``; ``HANGS``, ``REFUSED``
@@ -272,17 +286,17 @@ class StationProcess:
         import secrets
         import threading
 
-        from edubotics_proc import channel, net, spawn
+        from edubotics_proc import channel, spawn
         from test_front_local_zone import write_web
 
         self.stage = station_children.Stage(folder / "stage")
         self.stage.order(**orders)
         self.root = folder / "local" / "EduBoticsStation"
-        with net.listen_exclusive() as free:                      # a port no other station of this account looks for
-            port = free.getsockname()[1]
+        port = a_port_of_its_own()
         settings_file = Path((values or {}).get("DATA_ROOT", self.root), "settings.json")
         settings_file.parent.mkdir(parents=True, exist_ok=True)
         settings_file.write_text(json.dumps({"port": port}))
+        self._given = port
         self.channel, end = channel.pair()
         argv = spawn.python_argv("-c", STATION, str(Path(spawn.__file__).resolve().parents[1]),
                                  str(Path(__file__).resolve().parent), str(self.stage.folder), json.dumps(values or {}),
@@ -306,6 +320,7 @@ class StationProcess:
     def __enter__(self) -> "StationProcess":
         try:
             self.port = self._event("port")["port"]
+            assert self.port == self._given, "it is where another test's station may be, and is mistaken for it"
             self._event("ready")
             self.stage.wait_for("arm-link", "exits")
         except BaseException:

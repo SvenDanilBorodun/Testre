@@ -25,9 +25,11 @@ import pytest
 
 av = pytest.importorskip('av')
 pa = pytest.importorskip('pyarrow')
+pc = pytest.importorskip('pyarrow.compute')
 pq = pytest.importorskip('pyarrow.parquet')
 np = pytest.importorskip('numpy')
 
+from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
 from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
 from test_v3_surgery_layout import build_dataset, build_real_dataset, default_motion  # noqa: E402
 
@@ -499,3 +501,83 @@ def test_motion_helper_is_deterministic():
     s1, a1 = default_motion(2, 30, 6)
     s2, a2 = default_motion(2, 30, 6)
     assert np.array_equal(s1, s2) and np.array_equal(a1, a2)
+
+
+# ── a dataset of the fleet that was recorded on here ─────────────────────────
+
+FLEET = Path(__file__).resolve().parent / 'fixtures' / 'lerobot_051_dataset' / 'lena' / 'omx_f_alt'
+
+
+def _fleet_dataset(root, sessions):
+    """``sessions`` sessions of two takes as the students' robots wrote them on LeRobot 0.5.1, each with files of its own:
+    the fixture's own tables, only counted on."""
+    shutil.copytree(FLEET, root)
+    info = json.loads((root / 'meta' / 'info.json').read_text(encoding='utf-8'))
+    rows, table = (pq.read_table(root / part / 'chunk-000' / 'file-000.parquet') for part in ('data', 'meta/episodes'))
+
+    def counted_on(of, **by):
+        for name, more in by.items():
+            i = of.schema.get_field_index(name)
+            of = of.set_column(i, of.schema.field(name), pc.add(of[name], pa.scalar(more, of.schema.field(name).type)))
+        return of
+    for n in range(1, sessions):
+        takes, frames = 2 * n, rows.num_rows * n
+        pq.write_table(counted_on(rows, episode_index=takes, index=frames), root / 'data' / 'chunk-000' / f'file-{n:03d}.parquet')
+        files = {name: n for name in table.schema.names if name.endswith('/file_index')}
+        pq.write_table(counted_on(table, episode_index=takes, dataset_from_index=frames, dataset_to_index=frames, **files),
+                       root / 'meta' / 'episodes' / 'chunk-000' / f'file-{n:03d}.parquet')
+        for video in (root / 'videos').glob('*/chunk-000/file-000.mp4'):
+            shutil.copy2(video, video.with_name(f'file-{n:03d}.mp4'))
+    info.update(total_episodes=2 * sessions, total_frames=rows.num_rows * sessions, splits={'train': f'0:{2 * sessions}'})
+    (root / 'meta' / 'info.json').write_text(json.dumps(info), encoding='utf-8')
+    return root
+
+
+def _recorded_on(root, takes):
+    """A session of today's recorder behind it."""
+    from physical_ai_server.data_processing.lerobot_dataset_wrapper import LeRobotDatasetWrapper
+    dataset = LeRobotDatasetWrapper.resume(f'{root.parent.name}/{root.name}', root=str(root))
+    for take in range(takes):
+        state, action = default_motion(take, 14, 6)
+        for f in range(14):
+            picture = np.full((48, 64, 3), (40 * take + 3 * f) % 250, np.uint8)
+            dataset.add_frame({'observation.images.gripper': picture, 'observation.images.scene': picture,
+                               'observation.state': state[f], 'action': action[f], 'task': 'Lege den gelben Würfel in die blaue Schale.'})
+        dataset.save_episode()
+    dataset.finalize()
+
+
+@needs_lerobot
+@pytest.mark.parametrize('old, new', [(6, 1), (6, 12), (1, 12), (6, 0)])
+def test_a_dataset_of_the_fleet_that_was_recorded_on_can_be_edited(tmp_path, old, new):
+    """LeRobot 0.5.1 wrote the least and the greatest of a whole number as whole numbers, 0.6.1 writes them as decimals. An
+    edit writes ten rows of the episode table at a time, the first ten gave the column its kind, and the first of the
+    others ended it: „ein unerwarteter Fehler“ (2026-12-24)."""
+    from physical_ai_server.data_processing import data_editor_v3 as E
+    made = _fleet_dataset(tmp_path / 'lena' / 'omx_f_alt', old)
+    if new:
+        _recorded_on(made, new)
+    V.integrity(made)
+    source = V.Source(made)
+    whole = [V.episode_identity(source, take) for take in range(2 * old + new)]
+    assert len(source.episodes) == len(whole)
+
+    def fresh(way):
+        return Path(shutil.copytree(made, tmp_path / way / 'lena' / 'omx_f_alt'))
+
+    def takes(root):
+        out = V.integrity(P.live_dir(root))
+        return [V.episode_identity(out, take) for take in range(len(out.episodes))]
+    root = fresh('delete')
+    assert E.delete_episodes_v3(str(root), [0]) == len(whole) - 1 and takes(root) == whole[1:]
+    root = fresh('split')
+    E.split_episodes_v3(str(root), [0, 1], str(root.with_name('omx_f_neu')))
+    assert (takes(root), takes(root.with_name('omx_f_neu'))) == (whole[2:], whole[:2])
+    root = fresh('merge')
+    E.merge_datasets_v3([str(root), str(shutil.copytree(FLEET, root.with_name('omx_f_zwei')))], str(root.with_name('omx_f_beide')))
+    assert takes(root.with_name('omx_f_beide'))[:len(whole)] == whole
+    root = fresh('repair')
+    table = min((root / 'meta' / 'episodes').rglob('*.parquet'))
+    table.write_bytes(table.read_bytes()[:-8])
+    said = E.repair_dataset_v3(str(root), rebuild=True)
+    assert (said['kept'], said['left_out']) == (len(whole), []) and takes(root) == whole

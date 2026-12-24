@@ -395,7 +395,9 @@ class Source:
                 # feature names contain dots, never slashes: stats/<feature>/<stat>
                 raise SurgeryError('layout', f'unexpected stats column {col}')
             _, feat, stat = col.split('/', 2)
-            out.setdefault(feat, {})[stat] = np.array(val)
+            # LeRobot 0.5.1 wrote a whole number's least and greatest as whole numbers, 0.6.1 writes them as decimals, and one
+            # table takes one kind
+            out.setdefault(feat, {})[stat] = np.array(val, dtype=None if stat == 'count' else np.float64)
         return out
 
     def task_of(self, ep) -> str:

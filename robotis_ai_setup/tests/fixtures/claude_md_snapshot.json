@@ -1329,7 +1329,8 @@
     "native/packaging/stage_base.ps1",
     "native/spikes/windows/sandbox/winsta.py",
     "docs/KNOWN-ISSUES.md",
-    "docs/decisions/D-20261223-student-programs-same-desktop.md"
+    "docs/decisions/D-20261223-student-programs-same-desktop.md",
+    "docs/decisions/D-20261224-caught-memory-error.md"
    ],
    "lines": [
     "e3b0c44298fc1c14",
@@ -1344,6 +1345,7 @@
     "8b9205da73a848af",
     "1f9daba8f59abb8e",
     "aad2d01afdfae83e",
+    "97111ef8319a6a01",
     "5689927245719cb0",
     "8b9150f3ecf6f861",
     "fde6236167bfe15a",
@@ -1351,7 +1353,7 @@
     "0fea736735cf8080",
     "02b9df4405eb3689",
     "a668f7712178d43d",
-    "ddc3b8fe0ee90ba4",
+    "1e3631e116154d5d",
     "e3b0c44298fc1c14",
     "1e4534e51fe68ffa",
     "e3b0c44298fc1c14",
@@ -2777,7 +2779,7 @@
     "1fc1017c270272ec",
     "a61c90c084285973",
     "155ed7438c7d687b",
-    "baa4abf8a2e68358",
+    "ad0db89682597f64",
     "9a2828b89d446550",
     "a3c6301164aa4fa5",
     "2c15eab25fffd87d",

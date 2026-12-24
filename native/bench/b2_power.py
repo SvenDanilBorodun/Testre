@@ -177,7 +177,14 @@ def stress(arm, args, ask, say):
                 break
             if t_now() >= args.duration_s:
                 break
-    summary = {"stress_s": round(t_now(), 1), "legs": len(legs), "refused": refused, "stopped": stopped,
+    ran_s = t_now()
+    if stopped is None and ended is None and arm.node._torque_on:
+        try:                              # the time may be up anywhere in the cycle; before he is asked for anything, his hand goes to the plug then
+            arm.glide_home()
+        except KeyboardInterrupt as exc:
+            arm.halt()
+            ended = exc
+    summary = {"stress_s": round(ran_s, 1), "legs": len(legs), "refused": refused, "stopped": stopped,
                "servos": _per_servo(rows)}
     bar = {"servo_resets": 0, "min_voltage_dv": BAR_MIN_VOLTAGE_DV, "supply_rating_factor": BAR_SUPPLY_FACTOR,
            "supply_rating_min_a": BAR_SUPPLY_MIN_A, "connector_rise_k_max": BAR_CONNECTOR_RISE_K}
@@ -377,15 +384,8 @@ def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, say=prin
     glide = arm.glide_home()
     if not glide.ok:
         raise SystemExit(glide.message)
-    on_the_way = False
     if args.profile == "stress":
         summary, failures, bar, tables = stress(arm, args, ask, say)
-        if summary["stopped"] is None and "ended_by" not in summary and arm.node._torque_on:
-            try:
-                arm.glide_home()      # the duration may end anywhere in the cycle; never after a stop
-            except KeyboardInterrupt:
-                arm.halt()
-                on_the_way = True     # measured whole, and left where it stands
     elif args.profile == "blocked":
         summary, failures, bar, tables = blocked(arm, args, ask, say)
     else:
@@ -400,10 +400,10 @@ def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, say=prin
                                    summary=summary, proposed_bar=bar, verdict=verdict, raw_tables=tables, notes=args.notes,
                                    records_dir=args.records_dir)
 
-    folder = write() if ended or on_the_way else bench_arm.write_then_release(arm, ask, write)
+    folder = write() if ended else bench_arm.write_then_release(arm, ask, write)
     print(f"verdict by script: {verdict}" + "".join(f"\n  - {f}" for f in failures + not_read) + f"\nrecord: {folder}",
           flush=True)
-    if ended or on_the_way:
+    if ended:
         raise KeyboardInterrupt
     return verdict
 

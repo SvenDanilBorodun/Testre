@@ -124,7 +124,7 @@ class Watch:
         """He answered this one: what it said is what may happen now. The same question once more (his word was another) changes nothing."""
         if question.startswith("Nothing was done"):
             return
-        self.claw_may = False
+        self.claw_may = self.claw_may and "the line above says" in question
         self.moves_said, self.falls_said = bool(SAID_IT_MOVES.search(question)), bool(SAID_IT_FALLS.search(question))
         self.said = question
         found = CLAW.search(question)
@@ -135,11 +135,15 @@ class Watch:
     said = "(nothing was asked)"
     claw_may = False                                # a line said that the claw alone goes limp
 
+    case = ""                                       # which case a program said it is in, for the note
+
     def heard(self, line):
+        if " …" in line:
+            self.case = line.strip()[:70]
         self.claw_may = self.claw_may or "the claw goes limp, the rest holds" in line
 
     def note(self, what):
-        line = f"{what}; the last question: „{self.said.strip()[-160:]}“"
+        line = f"{what}; in {self.case}; the last question: „{self.said.strip()[-160:]}“"
         if line not in self.wrong:
             self.wrong.append(line)
 

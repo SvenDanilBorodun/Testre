@@ -564,14 +564,15 @@ def test_the_status_is_answered_while_everything_is_slow(tmp_path, record_proper
 
 def test_only_a_camera_of_the_last_scan_is_ever_named_to_the_capture_process(tmp_path):
     """The Pi's rule against a page that hands over a path or an address of its own."""
-    with Station(tmp_path) as station:
+    with Station(tmp_path, capture={"previews": ["eins"]}) as station:
         one = {"cameras": [{"path": "cam-a", "role": "scene"}]}
         assert station.ask("POST", "/cameras/roles", one)[0] == 400
         assert station.ask("GET", "/cameras/preview?device=cam-a")[0] == 400
         assert station.ask("GET", "/cameras/scan")[1]["cameras"] == [
             {"path": "cam-a", "name": "Turm-Kamera (USB 1)"}, {"path": "cam-b", "name": "Kamera (USB 2)"}]
         assert station.ask("POST", "/cameras/roles", one)[0] == 200
-        assert station.ask("GET", "/cameras/preview?device=cam-a")[0] == 503
+        assert not station.stage.journal("capture", "preview_start")
+        assert station.ask("GET", "/cameras/preview?device=cam-a")[0] == 200
         both = [{"path": "cam-a", "role": "scene"}, {"path": "cam-b", "role": "scene"}]
         assert station.ask("POST", "/cameras/roles", {"cameras": both})[1]["message"] == texts_de.CAMERA_ROLES_TWICE_DE
         assert station.ask("GET", "/status")[1]["cameras"] == [
@@ -630,12 +631,12 @@ def test_the_next_scan_is_the_one_that_counts(tmp_path):
     """A camera that was unplugged is opened by nobody."""
     with Station(tmp_path) as station:
         station.ask("GET", "/cameras/scan")
-        station.stage.order(capture={"cameras": [{"path": "cam-b", "name": "Kamera (USB 2)"}]})
+        station.stage.order(capture={"cameras": [{"path": "cam-b", "name": "Kamera (USB 2)"}], "previews": ["eins"]})
         station.kill("capture")
         station.stage.wait_for("capture", "starts", 2)
         assert [camera["path"] for camera in station.ask("GET", "/cameras/scan")[1]["cameras"]] == ["cam-b"]
         assert station.ask("GET", "/cameras/preview?device=cam-a")[0] == 400
-        assert station.ask("GET", "/cameras/preview?device=cam-b")[0] == 503
+        assert station.ask("GET", "/cameras/preview?device=cam-b")[0] == 200
 
 
 def test_a_start_that_takes_long_is_said_and_goes_on(tmp_path, monkeypatch):
@@ -784,14 +785,15 @@ def test_a_reset_says_whose_arm_check_still_counts(tmp_path, disk):
         assert not (root / "calib" / MAX.sid).exists() and (root / "calib" / EVA.sid / "calibration" / "arm_check.json").exists()
 
 
-@pytest.mark.parametrize("code", ["media_feature_pack", ""])
-def test_a_pc_that_cannot_open_a_camera_says_what_is_missing(tmp_path, code):
-    with Station(tmp_path, capture={"ok": False, "code": code, "silent": True}) as station:
+def test_a_pc_that_cannot_open_a_camera_says_what_is_missing(tmp_path):
+    """In the capture process's words, whatever they are (Appendix 2 T3)."""
+    said = {"ok": False, "code": "media_feature_pack", "message": "Windows fehlt etwas."}
+    with Station(tmp_path, capture={**said, "silent": True}) as station:
         station.stage.wait_for("capture", "starts")
         end = time.monotonic() + 10
         while (capture := station.ask("GET", "/status")[1]["capture"])["ok"]:
             assert time.monotonic() < end
-        assert capture == {"ok": False, "code": code, "message": texts_de.CAPTURE_CODES_DE.get(code, "")}
+        assert capture == said
 
 
 # ── maintenance ──────────────────────────────────────────────────────────────────────────────────────────────

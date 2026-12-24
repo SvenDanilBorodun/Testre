@@ -53,7 +53,7 @@ from typing import NamedTuple, Optional
 from edubotics_proc import channel, spawn
 from edubotics_runtime.logger import Logger
 import edubotics_sources
-from edubotics_station import school_proxy, texts_de
+from edubotics_station import camera_pictures, capture_adapter, kit_state, school_proxy, texts_de
 
 # The four budgets of a stop, each inside the next (test_stop_budget.py). The node waits this long for a recording's end:
 SHUTDOWN_FINALIZE_WAIT_S = edubotics_sources.load(edubotics_sources.RECORDING_SHUTDOWN).SHUTDOWN_FINALIZE_WAIT_S
@@ -76,7 +76,7 @@ RESPAWN_S = 2.0                          # today's launch (respawn_delay)
 CRASHES = 3
 STABLE_S = 60.0
 CAPTURE_PAUSE_S = 30.0                   # the capture process is tried for the whole session, then this seldom
-CAPTURE_ANSWER_S = 30.0                  # the tower probe opens a camera three times, seconds each; then it is hung
+CAPTURE_ANSWER_S = 30.0                  # without an answer or a sign of life (``working``): it hangs. One read takes 10 s
 FRESH_S = 10.0                           # a look at the arms this young is not repeated by a start
 UNTOLD_MAX = 64                          # orders a child has not taken; a lesson has two
 SLICE_S = 1.0                            # the longest wait of the loop; what a slice takes longer is sleep, not time
@@ -513,6 +513,11 @@ class _Child:
             self.process.kill()
 
 
+def _camera_change(event: dict) -> tuple:
+    """``(role, was, now)`` of the capture process's ``camera_moved`` or ``camera_unsure``, for ``kit_state``."""
+    return event["role"], event["was"], kit_state.camera_of(event.get("path"), event.get("name"))
+
+
 def _give(answer: Future, value) -> None:
     """Answer a request, unless whoever asked is gone (its page was closed)."""
     if answer.set_running_or_notify_cancel():
@@ -525,7 +530,7 @@ def tier_argv(control: int, arm_link: int) -> list[str]:
 
 def children() -> dict:
     """The children other packages bring, as ``Supervisor`` takes them: ``arm_link`` (C4-09) and ``capture`` (C4-10)."""
-    return {}
+    return {"capture": capture_adapter.Capture()}
 
 
 class Supervisor:
@@ -535,11 +540,12 @@ class Supervisor:
     * ``arm_link.argv(ipc_handle) -> [str]``: the arm link's command line for one end of a pre-connected pipe; it ends by
       itself when the other end is closed. ``arm_link.look(connection) -> Verdict``: ask such a process, freshly started
       on the other end, which arms are there, and end the session; it may raise, and does once the process is gone.
-    * ``capture.argv(control) -> [str]``: the capture process for its end of a control channel. It takes ``bridge_start
-      {ingest_port, preamble, roles, profile}``, ``bridge_stop``, ``shutdown`` and the end of the channel, answers
-      ``scan`` with ``scan_result`` and ``probe`` with ``probe_result``, and says ``state {ok, code}`` when that changes.
-      A line goes to it for a start, a stop or a question, never for a click: whoever takes ``UNTOLD_MAX`` lines too late
-      is ended.
+    * ``capture.argv(control, pictures) -> [str]``: the capture process for its end of a control channel and for the writing
+      end of the pipe its previews' pictures come on (``camera_pictures``). What it hears and says is in
+      ``edubotics_capture/ops.py``; ``shutdown`` and the end of the channel end it. ``working`` is its sign of life while a
+      question takes long. A camera it finds at another link, or does not know any more, is written into the kit and into
+      what the next capture process is told (``_a_camera_changed``). A line goes to it for a start, a stop, a question or a
+      camera somebody begins or ceases to look at: whoever takes ``UNTOLD_MAX`` lines too late is ended.
     * The robot tier, on its control channel:
 
       ============== ======================================= ============================================================
@@ -566,7 +572,7 @@ class Supervisor:
       tier (C5-04) take a use of their own.
 
     ``place`` is what a start needs of this PC (``robot_env.Place``): ``take(use)`` and ``let_go(use)``, ``prepare(use)``,
-    ``environment()`` and ``capture_environment()``. A ``use`` of the robot is everything from ``DOWN`` to ``DOWN``: a look,
+    ``environment()``, ``capture_environment()`` and ``camera_changed(role, was, now)``. A ``use`` of the robot is everything from ``DOWN`` to ``DOWN``: a look,
     or an environment with its restarts. In between the other accounts of the PC may have it."""
 
     def __init__(self, hops, place, protokoll, *, arm_link=None, capture=None, tier=tier_argv) -> None:
@@ -590,6 +596,7 @@ class Supervisor:
         self.why_not = ""                        # why the last look or preparation let no start go on
         self._verdict_at = float("-inf")
         self.capture_state: dict = {}
+        self.pictures = camera_pictures.Pictures(self.tell_capture)
         self._thread = threading.Thread(target=self._run, daemon=True, name="station-supervisor")
 
     # ── from any thread ────────────────────────────────────────────────────
@@ -611,6 +618,9 @@ class Supervisor:
         answer: Future = Future()
         self._events.put(lambda: self._ask_capture(event, answered_by, fields, answer))
         return answer
+
+    def tell_capture(self, event: str, **fields) -> None:
+        self._events.put(lambda: self._tell_the_capture_process(event, **fields))
 
     def leave(self, session_end: bool = False) -> None:
         """End every child; ``done`` says when."""
@@ -646,7 +656,7 @@ class Supervisor:
         now = self._clock.now()
         if self._question is not None and now >= self._question[2]:
             self._answer_question(None)
-            _LOGGER.error(f"the capture process gave no answer within {CAPTURE_ANSWER_S:g} s: it is ended")
+            _LOGGER.error(f"the capture process gave no sign of life for {CAPTURE_ANSWER_S:g} s: it is ended")
             self._step(self._machine.capture_silent, self._machine.capture_number)
         machine = self._machine
         if any(deadline is not None and now >= deadline for deadline in (machine.deadline, machine.capture_deadline)):
@@ -849,6 +859,8 @@ class Supervisor:
             except (ValueError, TypeError, KeyError):
                 _LOGGER.error(f"the {name} sent a line that is no event: it was skipped")
                 continue
+            if name == CAPTURE and said in ("camera_moved", "camera_unsure"):
+                self._keep_the_camera(event)
             self._events.put(lambda event=event, said=said: self._told(name, child, said, event))
 
     def _told(self, name: str, child: _Child, said: str, event: dict) -> None:
@@ -865,8 +877,20 @@ class Supervisor:
                     **{key: value for key, value in event.items() if key in Verdict._fields})
         elif said == "state":
             self.capture_state = event
+        elif said in ("camera_moved", "camera_unsure"):
+            self._bridge["roles"] = kit_state.with_camera_changed(self._bridge["roles"], *_camera_change(event))
+        elif said == "working" and self._question is not None:
+            self._question = (*self._question[:2], self._clock.now() + CAPTURE_ANSWER_S)
         elif self._question is not None and said == self._question[0]:
             self._answer_question(event)
+
+    def _keep_the_camera(self, event: dict) -> None:
+        """Into the kit, on the thread that reads the capture process: one change after the other, and a file somebody holds
+        keeps nobody waiting but that process's next line."""
+        try:
+            self._place.camera_changed(*_camera_change(event))
+        except Exception as error:   # noqa: BLE001 - the lesson goes on; the next start asks the kit as it is
+            _LOGGER.error(f"where a camera is now could not be stored ({type(error).__name__}: {error})")
 
     def _stop_tier(self) -> None:
         self._tell_tier("shutdown")
@@ -894,14 +918,18 @@ class Supervisor:
     def _start_capture(self) -> None:
         number = self._machine.capture_number
         control, theirs = channel.pair()
+        pictures, sink = multiprocessing.Pipe(duplex=False)
+        sink = channel.ChildEnd(sink)
         try:
-            self._spawn(CAPTURE, number, self._capture.argv(theirs.number), [theirs.number],
+            self._spawn(CAPTURE, number, self._capture.argv(theirs.number, sink.number), [theirs.number, sink.number],
                         self._place.capture_environment(), control=control)
         except Exception as error:   # noqa: BLE001 - tried again like one that ended
             _LOGGER.error(f"the capture process could not be started ({type(error).__name__})")
             self._post(self._machine.ended, CAPTURE, number)
         finally:
             theirs.close()
+            sink.close()
+        threading.Thread(target=self.pictures.read, args=(pictures,), daemon=True, name="capture-pictures").start()
 
     def _ask_capture(self, event: str, answered_by: str, fields: dict, answer: Future) -> None:
         if CAPTURE not in self._children or self._question is not None:

@@ -11,7 +11,7 @@ and open it again.
 
 The capture process hears one line when a camera is first looked at and one when nobody looks any more, never one per click.
 Its pictures come over a pipe that is read here without a pause, whatever a browser does: each view has the newest one and
-no queue. A page that is closed, reloaded or left ends its view by its connection's end."""
+no queue, and a message without a picture is a preview's end (``edubotics_capture/previews.py``). A page that is closed, reloaded or left ends its view by its connection's end."""
 
 from __future__ import annotations
 
@@ -124,6 +124,9 @@ class Pictures:
                 except (EOFError, OSError):
                     break
                 number = int.from_bytes(message[:4], "big")
+                if len(message) == 4:
+                    self.ended(number)
+                    continue
                 with self._lock:
                     views = [view for view in self._views if view.number == number]
                 for view in views:

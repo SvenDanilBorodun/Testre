@@ -113,12 +113,8 @@ SANDBOX_MISSING_DE = "Diese Version von EduBotics kann noch keine eigenen Python
 UPDATE_MISSING_DE = "Diese Version von EduBotics kann sich noch nicht selbst aktualisieren."
 STOP_FIRST_DE = "Bitte zuerst die Umgebung stoppen."
 
-CAPTURE_MISSING_DE = "Diese Version von EduBotics kann noch keine Kameras öffnen."
 CAPTURE_DOWN_DE = "Die Kameras sind gerade nicht erreichbar. Bitte kurz warten und erneut versuchen."
-CAPTURE_CODES_DE = {
-    "media_feature_pack": ("Auf diesem PC können keine Kameras geöffnet werden: Windows fehlt das „Media Feature Pack“. Bitte "
-                           "die IT bitten, es zu installieren."),
-}
+NO_PICTURE_DE = "Diese Kamera liefert gerade kein Bild. Bitte die Vorschau noch einmal starten."
 NO_CAMERA_NAMED_DE = "Es wurde keine Kamera angegeben."
 UNKNOWN_CAMERA_DE = "Diese Kamera wurde beim letzten Suchen nicht gefunden. Bitte „Kameras suchen“ noch einmal klicken."
 CAMERA_ROLES_DE = {"scene": "Szene", "gripper": "Greifer"}

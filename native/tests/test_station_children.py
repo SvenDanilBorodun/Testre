@@ -25,9 +25,10 @@ import pytest
 
 NATIVE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import capture_rig  # noqa: E402
 import station_children  # noqa: E402
 from edubotics_proc import channel, spawn  # noqa: E402  (station_children put native/engine on the path)
-from edubotics_station import robot_env, supervisor  # noqa: E402
+from edubotics_station import capture_adapter, robot_env, supervisor  # noqa: E402
 
 pytestmark = pytest.mark.stack
 START_S = 30.0           # a Python that imports the arm link says its first word 0.2 s after its start on a workstation
@@ -77,7 +78,8 @@ class SpecBsArmLink:
 
 
 ARM_LINKS = {"the stand-in": station_children.ArmLink, "spec B's, without a board": SpecBsArmLink}
-CAPTURES = {"the stand-in": station_children.Capture}
+CAPTURES = {"the stand-in": station_children.Capture, "the product": lambda folder: capture_adapter.Capture(),
+            "the product, with cameras": lambda folder: capture_rig.Adapter(capture_rig.Stage(folder, [{"name": "tower"}]))}
 
 
 class Started:
@@ -158,8 +160,12 @@ def capture(request, tmp_path):
 
 def started_capture(adapter) -> tuple:
     control, theirs = channel.pair()
-    started = Started(adapter.argv(theirs.number), [theirs.number])
+    pictures, sink = multiprocessing.Pipe(duplex=False)
+    sink = channel.ChildEnd(sink)
+    started = Started(adapter.argv(theirs.number, sink.number), [theirs.number, sink.number])
     theirs.close()
+    sink.close()
+    pictures.close()                             # the station that starts it has gone, for all its previews know
     return started, control
 
 
@@ -176,7 +182,8 @@ def test_a_capture_process_says_how_it_is_and_answers_scan_and_probe(capture):
     started, control = started_capture(capture)
     with started:
         state = answered(control, "state")
-        assert isinstance(state["ok"], bool) and isinstance(state["code"], str)
+        assert isinstance(state["ok"], bool) and all(isinstance(state[name], str) for name in ("code", "message"))
+        assert state["ok"] or state["message"], "whoever opens no camera says why"
         control.send("scan")
         cameras = answered(control, "scan_result")["cameras"]
         assert all(isinstance(camera["path"], str) and isinstance(camera["name"], str) for camera in cameras)

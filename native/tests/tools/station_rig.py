@@ -53,6 +53,10 @@ class Place:
         self.takes_s = 0.0
         self.prepared = 0
         self.uses: list = []
+        self.camera_changes: list = []
+
+    def camera_changed(self, role, was, now) -> None:
+        self.camera_changes.append((role, was, now))
 
     def take(self, use):
         self.uses.append(("take", use))
@@ -81,7 +85,7 @@ class Rig:
     behaves."""
 
     def __init__(self, folder: Path, *, has_arm_link=True, has_capture=True, place=None, hops=None, tier=None,
-                 **orders) -> None:
+                 capture_process=None, **orders) -> None:
         self.stage = station_children.Stage(folder / "stage")
         self.stage.order(**orders)
         self.place = place or Place()
@@ -90,7 +94,7 @@ class Rig:
         self.supervisor = supervisor.Supervisor(
             hops or Hops(self.stage), self.place, self.protokoll,
             arm_link=station_children.ArmLink(self.stage.folder) if has_arm_link else None,
-            capture=station_children.Capture(self.stage.folder) if has_capture else None,
+            capture=capture_process or (station_children.Capture(self.stage.folder) if has_capture else None),
             tier=tier or station_children.tier_argv(self.stage.folder))
         self.processes: dict = {}
         self._real_tier = tier is not None

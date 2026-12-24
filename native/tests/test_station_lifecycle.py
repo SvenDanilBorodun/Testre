@@ -13,6 +13,7 @@ from __future__ import annotations
 from concurrent.futures import Future
 import os
 from pathlib import Path
+import socket
 import sys
 import threading
 import time
@@ -24,7 +25,7 @@ import station_children  # noqa: E402
 import station_rig  # noqa: E402
 from station_rig import Place, Rig, order_of  # noqa: E402
 from test_robot_tier_boot import product_python  # noqa: E402,F401
-from edubotics_proc import internal_zone  # noqa: E402
+from edubotics_proc import ingest_handshake, internal_zone  # noqa: E402
 from edubotics_station import kit_state, policy, ports, robot_env, school_proxy, supervisor, texts_de  # noqa: E402
 
 pytestmark = pytest.mark.stack
@@ -634,7 +635,7 @@ def test_every_child_is_started_with_no_other_handle_of_the_station(tmp_path, mo
     monkeypatch.setattr(supervisor.spawn, "spawn_child", noted)
     with Rig(tmp_path) as rig:
         rig.up()
-    assert given == [("capture", 1, "dshow"), ("arm-link", 1, None), ("arm-link", 1, None), ("robot", 2, None)], (
+    assert given == [("capture", 2, "dshow"), ("arm-link", 1, None), ("arm-link", 1, None), ("robot", 2, None)], (
         "and each with an environment the station made, the look's arm link too; the camera's is the capture process's alone")
 
 
@@ -671,7 +672,10 @@ def test_the_real_tier_starts_and_stops(tmp_path, product_python, record_propert
         ready = rig.stage.wait_for("hops", "ready")[-1]["event"]
         assert isinstance(ready["internal_port"], int) and rig.stage.wait_for("hops", "port")[0]["event"]["name"] == "daten"
         assert (root / "run" / "robot-key" / robot_env.KEY_FILE).is_file() and (root / "datasets").is_dir()
-        assert not rig.stage.journal("capture", "bridge_start"), "it takes no pictures yet (C4-10)"
+        (bridge,) = rig.stage.wait_for("capture", "bridge_start")
+        assert 0 < bridge["ingest_port"] < 65536 and bridge["ingest_port"] != ready["internal_port"]
+        with socket.create_connection(("127.0.0.1", bridge["ingest_port"]), timeout=10) as camera:
+            ingest_handshake.greet(camera, bridge["preamble"])       # the tier has the preamble the capture process got
         stopping = time.monotonic()
         assert rig.ask("stop").outcome == supervisor.STOPPED
         record_property("stop_s", round(time.monotonic() - stopping, 2))

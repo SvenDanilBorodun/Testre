@@ -221,6 +221,10 @@ class KitState:
         read again: nothing is written then."""
         return self._write(lambda kit: kit._replace(**values))
 
+    def camera_changed(self, role: str, was: str, now: Optional[dict]) -> None:
+        """``with_camera_changed`` for the kit. A role the student gave another camera meanwhile stays as it is."""
+        self._write(lambda kit: kit._replace(camera_roles=with_camera_changed(kit.camera_roles, role, was, now)))
+
     def _write(self, edit) -> Kit:
         if not self._usable(make=True):
             self._say_the_root()
@@ -309,6 +313,13 @@ def camera_of(path, name) -> Optional[dict]:
     if not path or path != line_of(path, CAMERA_PATH_MAX):
         return None
     return {"path": path, "name": line_of(name, CAMERA_NAME_MAX)}
+
+
+def with_camera_changed(roles: list, role: str, was: str, now: Optional[dict]) -> list:
+    """``roles`` once the camera that ``role`` had under the link ``was`` is ``now`` (``camera_of``'s), or ``None``: nobody
+    can say which one it is, and the role is nobody's."""
+    changed = [{**camera, **(now or {})} if (camera["role"], camera["path"]) == (role, was) else camera for camera in roles]
+    return [camera for camera in changed if now is not None or (camera["role"], camera["path"]) != (role, was)]
 
 
 def _kit(given) -> Kit:

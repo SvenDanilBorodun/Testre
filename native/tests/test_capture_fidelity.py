@@ -1,0 +1,469 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""What the recorder gets of a camera (spec C, C4-10b (b) to (g), its acceptance 2 to 9).
+
+The product's bridge in this process, on the cameras of a simulated PC, against a listener that proves itself as the robot
+tier's does. Times are the real ones: a camera's silence is three seconds.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from pathlib import Path
+import sys
+import threading
+import time
+
+import cv2
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+from capture_rig import PREAMBLE, Ingest, wait_until  # noqa: E402
+import fake_pc  # noqa: E402
+from edubotics_capture import bridge as bridge_module  # noqa: E402  (fake_pc put native/capture on the path)
+from edubotics_capture import cameras as camera_owner  # noqa: E402
+from edubotics_capture import mf_devices, picture, roles, texts_de  # noqa: E402
+from edubotics_capture.today import capture_clock, scene_split  # noqa: E402
+
+pytestmark = pytest.mark.stack
+
+
+class Running:
+    """A bridge with its PC. ``roles_of``: ``{role: camera}``."""
+
+    def __init__(self, *cameras, profile: str = "legacy", ingest=None, **roles_of) -> None:
+        self.pc = fake_pc.PC(*cameras)
+        self.ingest = ingest or Ingest()
+        self.said: list = []
+        self.changes: list = []
+        self.states: list = []
+        self.cameras = camera_owner.Cameras(self.pc.open_source, self.pc.plugged, self.pc.why_not, lambda: False)
+        chosen = [{"role": role, "path": camera.link(), "name": mf_devices.title(
+            next(device for device in self.pc.plugged() if device.link == camera.link()))} for role, camera in roles_of.items()]
+        self.bridge = bridge_module.Bridge(self.ingest.port, PREAMBLE, chosen, profile, self.cameras, roles.Roles(),
+                                           self.changes.append, self._report, self.said.append)
+
+    def _report(self, states: list) -> None:
+        self.states.append((time.monotonic(), {state["role"]: state for state in states}))
+
+    def __enter__(self) -> "Running":
+        self.bridge.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        for camera in self.pc.cameras:
+            camera.let_go.set()
+        self.bridge.stop()
+        self.ingest.close()
+        assert self.pc.opened_twice == []
+        wait_until(lambda: not self.pc.open, why=lambda: f"{list(self.pc.open)} are still open")
+
+    def wait_for_state(self, role: str, within_s: float = 30.0, **fields) -> dict:
+        def found():
+            state = self.states[-1][1].get(role, {}) if self.states else {}
+            return state if all(state.get(name) == value for name, value in fields.items()) else None
+        return wait_until(found, within_s, lambda: f"{role} never was {fields}: {self.states[-3:]} {self.said}")
+
+
+def cut(jpeg: bytes) -> bytes:
+    return jpeg[:-300]
+
+
+def without_tables(jpeg: bytes) -> bytes:
+    """As many webcams send it: motion JPEG may leave the Huffman tables out."""
+    at, out = 2, jpeg[:2]
+    while jpeg[at + 1] != 0xDA:
+        length = int.from_bytes(jpeg[at + 2:at + 4], "big")
+        if jpeg[at + 1] != 0xC4:
+            out += jpeg[at:at + 2 + length]
+        at += 2 + length
+    return out + jpeg[at:]
+
+
+def turned(jpeg: bytes) -> bytes:
+    """With the EXIF orientation „turn by 180 degrees“."""
+    exif = b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x03\0\0\0\0\0\0"
+    return jpeg[:2] + b"\xff\xe1" + (len(exif) + 2).to_bytes(2, "big") + exif + jpeg[2:]
+
+
+def pixels(jpeg: bytes):
+    return cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+
+
+# ── the picture ──────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_640x480_mjpg_frame_reaches_the_bus_unchanged():
+    """Acceptance 2. It was decoded and encoded again: one lossy step more in every picture a policy learns from."""
+    camera = fake_pc.Camera("wrist", fake_pc.WRIST_KIND)
+    with Running(camera, gripper=camera) as running:
+        frames = running.ingest.wait_for(0, 20)
+    assert {frame.jpeg for frame in frames} == {fake_pc.picture("wrist")}
+
+
+@pytest.mark.parametrize("bad", [cut(fake_pc.picture("x")), fake_pc.picture("x", 1280, 720), b"GARBAGE!", b"", b"\xff\xd8\xff\xd9"])
+def test_a_cut_or_wrong_size_jpeg_never_reaches_the_bus(bad):
+    """Acceptance 3, on the camera's side; ``test_capture_ingest.py`` has the ingest's."""
+    good = fake_pc.picture("good")
+    camera = fake_pc.Camera("wrist", fps=50.0, frames=[good, bad, bad, good, bad, good])
+    with Running(camera, gripper=camera) as running:
+        running.ingest.wait_for(0, 10)
+        running.wait_for_state("gripper", dropped=3)
+    assert {frame.jpeg for frame in running.ingest.of(0)} == {good}
+
+
+@pytest.mark.parametrize("fourcc", ["MJPG", "YUY2"])
+def test_another_size_is_cut_to_the_recorded_shape_and_encoded_once(fourcc):
+    """1280 x 720 loses its sides, as the arm container's camera node cuts it, and is never stretched."""
+    wide = np.full((720, 1280, 3), 128, np.uint8)
+    wide[:, :160] = wide[:, -160:] = (0, 0, 255)
+    cv2.circle(wide, (640, 360), 200, (255, 255, 255), -1)
+    jpeg = cv2.imencode(".jpg", wide, [cv2.IMWRITE_JPEG_QUALITY, 98])[1].tobytes()
+    frame = jpeg if fourcc == "MJPG" else (True, None, wide)
+    camera = fake_pc.Camera("wrist", size=(1280, 720), fourcc=fourcc, fps=30.0, frames=[frame])
+    with Running(camera, gripper=camera) as running:
+        got = running.ingest.wait_for(0, 5)[-1].jpeg
+        warned = running.wait_for_state("gripper", state="streaming")["message"]
+    assert picture.is_whole(got, (640, 480))
+    image = pixels(got)
+    white = np.argwhere(image[:, :, 0] > 230)
+    height, width = np.ptp(white[:, 0]), np.ptp(white[:, 1])
+    assert abs(height - 267) < 6 and abs(width - height) < 4, "a circle stays one"
+    assert image[:, :3, 2].mean() < 170, "the red sides are gone"
+    assert warned == ("" if fourcc == "MJPG" else texts_de.CAPTURE_UNCOMPRESSED_DE.format(role="Handgelenk-Kamera"))
+
+
+def test_a_camera_that_leaves_the_huffman_tables_out_is_readable_for_everybody():
+    """Motion JPEG allows it and many webcams do it. OpenCV reads such a picture; a strict reader shows nothing. The scan's
+    bytes stay the camera's."""
+    bare = without_tables(fake_pc.picture("bare"))
+    assert b"\xff\xc4" not in bare[:700]
+    camera = fake_pc.Camera("wrist", frames=[bare])
+    with Running(camera, gripper=camera) as running:
+        got = running.ingest.wait_for(0, 3)[-1].jpeg
+    assert got.replace(picture.STANDARD_TABLES, b"") == bare
+    assert (pixels(got) == pixels(fake_pc.picture("bare"))).all()
+
+
+def test_a_picture_nobody_may_turn():
+    """The recorder and the cloud ignore an EXIF orientation, a browser follows it: the page would show another picture than
+    the dataset holds. What goes out has none, and is the picture as the sensor saw it."""
+    camera = fake_pc.Camera("wrist", frames=[turned(fake_pc.picture("oben"))])
+    with Running(camera, gripper=camera) as running:
+        got = running.ingest.wait_for(0, 3)[-1].jpeg
+    assert b"Exif" not in got
+    assert np.abs(pixels(got).astype(int) - pixels(fake_pc.picture("oben"))).mean() < 3
+
+
+@pytest.mark.parametrize("sampling, restart", [(0x211111, 0), (0x221111, 0), (0x111111, 0), (0x211111, 8)])
+def test_every_subsampling_and_restart_markers_pass_unchanged(sampling, restart):
+    """Webcams send 4:2:2, some with a restart marker every few blocks: 0xFF bytes inside the scan are no end."""
+    image = np.random.default_rng(1).integers(0, 255, (480, 640, 3), np.uint8)
+    jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 90, cv2.IMWRITE_JPEG_SAMPLING_FACTOR, sampling,
+                                        cv2.IMWRITE_JPEG_RST_INTERVAL, restart])[1].tobytes()
+    assert (b"\xff\xd3" in jpeg) == bool(restart)
+    camera = fake_pc.Camera("wrist", frames=[jpeg])
+    with Running(camera, gripper=camera) as running:
+        assert running.ingest.wait_for(0, 3)[-1].jpeg == jpeg
+
+
+# ── the time ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_the_stamp_is_the_after_read_clock(monkeypatch):
+    """Acceptance 7. Media Foundation's own time of a picture never leaves the process."""
+    stamps: list = []
+    clock = capture_clock.capture_clock_ns
+    monkeypatch.setattr(capture_clock, "capture_clock_ns", lambda: stamps.append((threading.current_thread().name, clock())) or stamps[-1][1])
+    ends: list = []
+    read = fake_pc.Source.read
+
+    def noted(self):
+        got = read(self)
+        ends.append(clock())
+        return got
+    monkeypatch.setattr(fake_pc.Source, "read", noted)
+    camera = fake_pc.Camera("wrist", fps=60.0)
+    with Running(camera, gripper=camera) as running:
+        sent = [frame.capture_ns for frame in running.ingest.wait_for(0, 30)]
+    of_the_reader = [stamp for name, stamp in stamps if name == "cam-gripper"]
+    assert set(sent) <= set(of_the_reader)
+    for stamp in sent:
+        assert min(stamp - end for end in ends if end <= stamp) < 20_000_000, "taken right after the read"
+
+
+def test_a_slow_derivation_never_delays_the_stamps(monkeypatch):
+    """Acceptance 6: 40 ms for each tower picture at 30 a second. The read thread goes on in the camera's time; what is not
+    derived is counted, and the rate falls for everybody to see."""
+    derive = scene_split.derive_outside
+
+    def slowly(frame, **how):
+        time.sleep(0.040)
+        return derive(frame, **how)
+    monkeypatch.setattr(scene_split, "derive_outside", slowly)
+    camera = fake_pc.Camera("tower", fps=30.0)
+    stamps: list = []
+    put = bridge_module.Mailbox.put
+    monkeypatch.setattr(bridge_module.Mailbox, "put", lambda self, item: stamps.append(item[2]) or put(self, item))
+    with Running(camera, profile="tower_v1", scene=camera) as running:
+        running.ingest.wait_for(1, 60)
+        state = running.wait_for_state("scene", state="streaming")
+        wait_until(lambda: running.states[-1][1]["scene"]["dropped"] > 5)
+        state = running.states[-1][1]["scene"]
+    gaps = np.diff(stamps[30:80]) / 1e6
+    assert abs(np.median(gaps) - 1000 / 30) < 1.0, gaps
+    assert 15 < state["fps"] < 27
+
+
+@pytest.mark.parametrize("reads", [{"read_s": 0.0}, {"read_s": 2.0}])
+def test_a_silent_camera_is_reopened_after_three_seconds(reads):
+    """Acceptance 5: 3.0 s and one read after its last picture, however its reads fail; it was a hundred seconds. (Media
+    Foundation's read of a silent camera takes ten; two make the same point.)"""
+    camera = fake_pc.Camera("wrist", fps=60.0, **reads)
+    with Running(camera, gripper=camera) as running:
+        running.ingest.wait_for(0, 20)
+        camera.silent = True
+        begun = time.monotonic()
+        wait_until(lambda: len(running.pc.opens) == 2)
+        took = time.monotonic() - begun
+        assert 2.9 < took < 3.0 + 2 * reads["read_s"] + 1.0, took
+        assert running.wait_for_state("gripper", state="silent")["message"] == texts_de.CAPTURE_SILENT_DE.format(
+            role="Handgelenk-Kamera")
+        camera.silent = False
+        seen = len(running.ingest.of(0))
+        running.ingest.wait_for(0, seen + 5)
+        assert running.wait_for_state("gripper", state="streaming")["message"] == ""
+        assert "[INFO] " + texts_de.CAPTURE_BACK_DE.format(role="Handgelenk-Kamera") in running.said
+
+
+@pytest.mark.parametrize("profile, cam_id", [("legacy", 1), ("tower_v1", 1)])
+def test_a_camera_that_begins_slowly_is_waited_for(profile, cam_id):
+    """Acceptance 4c, and past it: its first picture comes after 12 s, which is one failed read of OpenCV's 10 s and a second
+    one. Today's tower was opened again after the first, for ever."""
+    camera = fake_pc.Camera("tower", fps=30.0, first_s=12.0, read_s=10.0)
+    with Running(camera, profile=profile, scene=camera) as running:
+        running.ingest.wait_for(cam_id, 3)
+        assert len(running.pc.opens) == 1
+
+
+def test_a_picture_that_is_too_old_is_not_sent():
+    """The recorder would place it at another moment than it was taken (``ClockMap``). After a connection that broke, the
+    camera goes on with what is new."""
+    camera = fake_pc.Camera("wrist", fps=60.0)
+    with Running(camera, gripper=camera) as running:
+        running.ingest.wait_for(0, 5)
+        port = running.ingest.port
+        running.ingest.close()
+        time.sleep(1.5)
+        running.pc.pull(camera)                  # its last picture lies there, older and older
+        time.sleep(1.0)
+        running.ingest = again = Ingest(port=port)
+        wait_until(lambda: again.connections)
+        time.sleep(0.5)
+        assert again.frames == []
+        running.pc.plug(camera, 1)
+        frame = again.wait_for(0)[0]
+        assert capture_clock.capture_clock_ns() - frame.capture_ns < 2 * bridge_module.STALE_NS
+
+
+# ── the roles ────────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("profile", ["legacy", "tower_v1"])
+def test_a_replug_in_another_order_never_shows_a_camera_in_another_one_s_role(profile):
+    """Acceptance 4 through the whole bridge: the scene's camera goes, the wrist's moves to the first place in Windows' list,
+    and comes back as the second."""
+    tower, wrist = fake_pc.Camera("tower"), fake_pc.Camera("wrist", fake_pc.WRIST_KIND)
+    with Running(tower, wrist, profile=profile, scene=tower, gripper=wrist) as running:
+        running.ingest.wait_for(1, 5), running.ingest.wait_for(0, 5)
+        running.pc.pull(tower)
+        said = running.wait_for_state("scene", state=roles.LOST)
+        assert said["message"] == texts_de.CAPTURE_LOST_DE.format(role="Szenen-Kamera" if profile == "legacy" else "Turm-Kamera")
+        opened = len(running.pc.opens)
+        time.sleep(3.0)
+        assert len(running.pc.opens) == opened, "nothing is opened while it is away"
+        running.pc.plug(tower, 1)
+        seen = len(running.ingest.of(1))
+        running.ingest.wait_for(1, seen + 5)
+        assert {name for link, name, _ in running.pc.opens if link == tower.link()} == {"tower"}
+        names = {0: "wrist", 1: "tower"}
+        if profile == "legacy":
+            assert all(frame.jpeg == fake_pc.picture(names[frame.cam_id]) for frame in running.ingest.frames)
+        assert running.changes == []
+
+
+def test_a_list_that_changes_while_a_camera_opens_is_not_believed():
+    """The hand is faster than OpenCV: between our look and its own the first camera was pulled, and the position named the
+    wrist's."""
+    tower, wrist = fake_pc.Camera("tower"), fake_pc.Camera("wrist", fake_pc.WRIST_KIND)
+    pc = fake_pc.PC(tower, wrist)
+    link = tower.link()
+    owner = camera_owner.Cameras(pc.open_source, pc.plugged, pc.why_not, lambda: False)
+
+    def pulled() -> None:
+        if tower.socket is not None:
+            pc.pull(tower)
+    pc.while_opening = pulled
+    with pytest.raises(camera_owner.Unavailable) as refused:
+        owner.open(link, False, threading.Event())
+    assert refused.value.cause == camera_owner.ABSENT
+    assert [name for _, name, _ in pc.opens] == ["wrist"] and pc.open == {}, "it was opened, and closed unread"
+
+
+def test_a_cable_that_comes_and_goes_at_every_open_is_a_broken_cable():
+    camera = fake_pc.Camera("tower")
+    pc = fake_pc.PC(camera)
+    owner = camera_owner.Cameras(pc.open_source, pc.plugged, pc.why_not, lambda: False)
+    pc.while_opening = lambda: (pc.pull(camera), pc.plug(camera, 1))
+    with pytest.raises(camera_owner.Unavailable) as refused:
+        owner.open(camera.link(), False, threading.Event())
+    assert refused.value.cause == camera_owner.UNSTEADY and len(pc.opens) == camera_owner.LOOKS and pc.open == {}
+
+
+def test_two_that_were_swapped_send_nothing_from_that_moment_on():
+    """Acceptance 4b's second half, through the bridge: not one picture of the wrong camera, and both roles say it."""
+    one, two = fake_pc.Camera("one"), fake_pc.Camera("two")
+    with Running(one, two, scene=one, gripper=two) as running:
+        running.ingest.wait_for(1, 5), running.ingest.wait_for(0, 5)
+        with running.pc._lock:                   # quicker than any look
+            running.pc.pull(one), running.pc.pull(two), running.pc.plug(one, 2), running.pc.plug(two, 1)
+        for role in ("scene", "gripper"):
+            state = running.wait_for_state(role, state=roles.UNSURE)
+            assert "neu zuordnen" in state["message"]
+        time.sleep(1.0)
+        assert all(frame.jpeg == fake_pc.picture({1: "one", 0: "two"}[frame.cam_id]) for frame in running.ingest.frames)
+        assert sorted(change.role for change in running.changes) == ["gripper", "scene"]
+
+
+@pytest.mark.parametrize("why, state", [({"refuses": 0x80070020}, camera_owner.IN_USE),
+                                        ({"refuses": mf_devices.E_ACCESSDENIED}, camera_owner.PRIVACY)])
+@pytest.mark.parametrize("profile", ["legacy", "tower_v1"])
+def test_a_camera_that_does_not_open_says_why_and_is_tried_again(profile, why, state):
+    camera = fake_pc.Camera("tower", **why)
+    with Running(camera, profile=profile, scene=camera) as running:
+        said = running.wait_for_state("scene", state=state)
+        assert said["message"] == bridge_module.SENTENCES_DE[state].format(
+            role="Szenen-Kamera" if profile == "legacy" else "Turm-Kamera")
+        camera.refuses = 0
+        running.ingest.wait_for(1)
+        running.wait_for_state("scene", state="streaming", message="")
+
+
+def test_a_camera_that_was_never_there_is_opened_as_soon_as_it_comes():
+    camera = fake_pc.Camera("tower")
+    running = Running(camera, profile="tower_v1", scene=camera)
+    running.pc.pull(camera)
+    with running:
+        said = running.wait_for_state("scene", state=roles.LOST)
+        assert "ausgefallen" in said["message"]
+        time.sleep(6.0)                          # the tower's back-off would have grown to half a minute
+        running.pc.plug(camera, 1)
+        begun = time.monotonic()
+        running.ingest.wait_for(1)
+        assert time.monotonic() - begun < 5.0
+
+
+# ── the light ────────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("profile", ["legacy", "tower_v1"])
+def test_too_dark(profile):
+    """Acceptance 8."""
+    camera = fake_pc.Camera("tower", fps=30.0, luma=10)
+    sentence = texts_de.CAPTURE_TOO_DARK_DE.format(role="Szenen-Kamera" if profile == "legacy" else "Turm-Kamera")
+    with Running(camera, profile=profile, scene=camera) as running:
+        running.ingest.wait_for(1)
+        begun = time.monotonic()
+        assert running.wait_for_state("scene", dark=True)["message"] == sentence
+        assert time.monotonic() - begun > 2.0, "a hand in front of the lens is no darkness"
+        time.sleep(2.0)
+        assert [line for line in running.said if sentence in line] == ["[WARNUNG] " + sentence]
+        camera.luma = 120
+        assert running.wait_for_state("scene", dark=False)["message"] == ""
+
+
+@pytest.mark.parametrize("looks, dark", [([20, 20, 20], False), ([20] * 4, True), ([20, 20, 20, 90, 20, 20, 20], False),
+                                         ([20] * 4 + [90, 90, 90, 20, 90, 90, 90], True), ([20] * 4 + [90] * 4, False),
+                                         ([20] * 4 + [None] * 9, True), ([bridge_module.DARK_LUMA] * 9, False)])
+def test_the_light_is_judged_by_three_seconds_in_a_row(looks, dark):
+    light = bridge_module.Light()
+    for now, brightness in enumerate(looks):
+        light.look(brightness, float(now))
+    assert light.dark is dark
+
+
+# ── the tower ────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_the_tower_s_three_pictures_come_from_one(tmp_path):
+    """Ids 1, 16 and 17: the outside picture derived at this process's quality, the studio picture the camera's own bytes, the
+    state with the derivation's name (acceptance 11 as C5-00 changed it)."""
+    import json
+
+    camera = fake_pc.Camera("tower", fps=30.0)
+    with Running(camera, profile="tower_v1", scene=camera) as running:
+        outside = running.ingest.wait_for(1)[-1]
+        studio = running.ingest.wait_for(16)[-1]
+        state = json.loads(running.ingest.wait_for(17)[-1].jpeg)
+    assert studio.jpeg == fake_pc.picture("tower", 1920, 1080)
+    assert picture.is_whole(outside.jpeg, (640, 480))
+    derived = scene_split.derive_outside(np.frombuffer(studio.jpeg, np.uint8), passthrough=True)
+    assert outside.jpeg == picture.encoded(derived, bridge_module.CAPTURE_JPEG_QUALITY)
+    assert state["profile_id"] == scene_split.profile_id(95) and state["state"] == "streaming", state
+
+
+def test_a_bad_picture_of_the_tower_is_not_the_studio_s_either():
+    good, bad = fake_pc.picture("tower", 1920, 1080), cut(fake_pc.picture("tower", 1920, 1080))
+    camera = fake_pc.Camera("tower", fps=30.0, frames=[good] * 40 + [bad, good, bad, good])
+    with Running(camera, profile="tower_v1", scene=camera) as running:
+        running.ingest.wait_for(16, 5)
+        wait_until(lambda: running.states and running.states[-1][1]["scene"]["dropped"] >= 2)
+    assert {frame.jpeg for frame in running.ingest.of(16)} == {good}
+
+
+# ── what goes wrong inside ───────────────────────────────────────────────────────────────────────────────────
+
+def test_a_fault_in_one_picture_costs_that_picture(monkeypatch):
+    camera = fake_pc.Camera("wrist", size=(1280, 720), fps=60.0)
+    recorded, calls = picture.recorded, []
+
+    def fails_twice(*given):
+        calls.append(1)
+        if len(calls) in (3, 4):
+            raise cv2.error("no memory")
+        return recorded(*given)
+    monkeypatch.setattr(picture, "recorded", fails_twice)
+    with Running(camera, gripper=camera) as running:
+        running.ingest.wait_for(0, 10)
+        assert running.wait_for_state("gripper", state="streaming")["dropped"] >= 2
+
+
+def test_a_listener_that_does_not_know_the_preamble_gets_nothing():
+    """The tier died, and another account's program has its port: it hears 32 random bytes, again and again."""
+    import socket
+
+    from edubotics_proc import net
+
+    listener, heard = net.listen_exclusive(), []
+
+    def stranger() -> None:
+        with contextlib.suppress(OSError):
+            while True:
+                connection, _ = listener.accept()
+                with connection:
+                    connection.settimeout(1.0)
+                    got = b""
+                    with contextlib.suppress(OSError):
+                        got = connection.recv(65536)
+                        connection.sendall(b"\0" * 64)               # as if it had proved something
+                        while more := connection.recv(65536):
+                            got += more
+                    heard.append(got)
+    threading.Thread(target=stranger, daemon=True).start()
+    camera = fake_pc.Camera("wrist")
+
+    class Stranger:
+        port = listener.getsockname()[1]
+        close = staticmethod(lambda: (listener.shutdown(socket.SHUT_RDWR) if sys.platform != "darwin" else None, listener.close()))
+    with Running(camera, ingest=Stranger, gripper=camera) as running:
+        wait_until(lambda: len(heard) >= 3)
+        wait_until(lambda: running.states and running.states[-1][1]["gripper"]["state"] == "streaming")
+    assert all(len(got) == 32 for got in heard) and len(set(heard)) == len(heard)

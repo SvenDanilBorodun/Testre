@@ -155,7 +155,12 @@ class Place:
         if ignored:
             _LOGGER.warning("these variables of the PC reach nobody: " + "; ".join(
                 name + (f" ({RETIRED[name]})" if name in RETIRED else "") for name in ignored))
-        return Prepared(environment, kit.camera_roles, kit.scene_camera_profile)
+        roles = [camera for camera in kit.camera_roles if kit.wrist_camera or camera["role"] != "gripper"]
+        return Prepared(environment, roles, kit.scene_camera_profile)
+
+    def camera_changed(self, role: str, was: str, now) -> None:
+        """The capture process found a camera of the kit at another link, or knows it no more (``kit_state``)."""
+        self.kit.camera_changed(role, was, now)
 
     def capture_environment(self) -> dict:
         """The capture process's: every other child's, and what only a camera reads."""

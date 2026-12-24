@@ -8,15 +8,16 @@
 hears          with                                        does
 ============== =========================================== ===============================================================
 ``scan``       nothing                                     ``scan_result {cameras: [{path, name}]}``; opens none
-``probe``      ``device``                                  the tower's probe, ``probe_result {reason_de, log_de}``
+``probe``      ``device``                                  the tower's probe, ``probe_result {reason_de, log_de, stopped}``
 ``preview_start`` ``number``, ``device``                   that camera's pictures on the pictures' pipe, until
-``preview_stop``  ``number``                               this; ``preview_end {number, reason_de}`` when it is over
+``preview_stop``  ``number``                               this, or the camera's end
 ``bridge_start``  ``ingest_port``, ``preamble``, ``roles``, the pictures of the roles to that robot tier, in the place of an
                   ``profile``                              earlier bridge
 ``bridge_stop``   nothing                                  the end of them
 ============== =========================================== ===============================================================
 
-Besides, unasked: ``state {ok, code, message, cameras}`` when it changed and every few seconds while a bridge runs,
+Besides, unasked: ``state {opens, ok, code, message, cameras}`` when it changed and every few seconds while a bridge runs
+(``opens``: false when this process can open no camera on this PC; ``ok``: false when one of the roles' delivers nothing),
 ``working`` at every step of a question that takes long (a probe is up to a minute: a silent camera's read alone is 10 s, and
 what the station waits for is a sign of life, not the end), ``camera_moved {role, was, path, name}`` and ``camera_unsure
 {role, was}`` (``roles``: the kit is the station's to write).
@@ -57,7 +58,7 @@ class Operations:
     def __init__(self, send, cameras: _cameras.Cameras, pictures, verdict) -> None:
         self._send, self._cameras, self._verdict = send, cameras, verdict
         self._roles = _roles.Roles()
-        self.previews = Previews(cameras, pictures, self._preview_ended)
+        self.previews = Previews(cameras, pictures)
         self._bridge: Optional[bridge.Bridge] = None
         self._lock = threading.Lock()                         # the bridge that runs, and what is said of it
         self._cancel_probe = threading.Event()
@@ -86,7 +87,8 @@ class Operations:
         warned = [one for one in cameras or () if one["message"]]
         if not code and (wrong or warned):
             code, message = ((wrong or warned)[0][key] for key in ("state", "message"))
-        self._send("state", ok=not self._verdict.code and not wrong, code=code, message=message, cameras=cameras or [])
+        self._send("state", opens=not self._verdict.code, ok=not self._verdict.code and not wrong, code=code, message=message,
+                   cameras=cameras or [])
 
     def _scan(self) -> None:
         devices = [] if self._verdict.code else self._cameras.plugged()
@@ -123,35 +125,33 @@ class Operations:
             alive()
             return bridge.AsCapture(self._cameras.open(device, True, cancelled))
         self.previews.pause()
+        self._say("[INFO] " + texts_de.PROBE_STARTED_DE)
         try:
             alive()
             reason = self._verdict.message or camera_bridge.probe_scene_camera(
                 0, clock=clock, log=lines.append, sleep=sleep, open_device=open_device, new_verifier=bridge.new_verifier)
+            if cancelled.is_set():
+                raise _Cancelled
             if reason.startswith(camera_bridge.SCENE_OPEN_FAILED_DE):          # it names two causes; Windows knows which
                 cause = self._cameras.why_not(device)
                 reason = f"{_WHY_NOT_DE[cause].format(role=texts_de.ROLES_DE['tower'])} {camera_bridge._NOT_ACTIVATED_DE}"
-        except (_Cancelled, _cameras.Stopped):
+        except _Cancelled:
             reason = texts_de.PROBE_STOPPED_DE
         except Exception as error:   # noqa: BLE001 - what the setup window said of a probe that raised
             _LOGGER.error(f"the tower's probe failed ({type(error).__name__})")
             reason = camera_bridge.SCENE_PROBE_FAILED_DE
         with self._lock:
             (self.previews.stop if cancelled.is_set() or self._bridge is not None else self.previews.resume)()
-        self._send("probe_result", reason_de=reason, log_de="\n".join(lines))
+        self._send("probe_result", reason_de=reason, log_de="\n".join(lines), stopped=reason == texts_de.PROBE_STOPPED_DE)
 
     # ── previews ───────────────────────────────────────────────────────────
 
     def _preview_start(self, number: int, device: str) -> None:
         with self._lock:
             if self._verdict.code or self._bridge is not None:
-                self._preview_ended(number, self._verdict.message)
+                self.previews.refuse(number)
             else:
                 self.previews.start(number, device)
-
-    def _preview_ended(self, number: int, reason_de: str) -> None:
-        if reason_de:
-            _LOGGER.warning("[WARNUNG] " + texts_de.PREVIEW_ENDED_DE.format(why=reason_de))
-        self._send("preview_end", number=number, reason_de=reason_de)
 
     # ── the bridge ─────────────────────────────────────────────────────────
 

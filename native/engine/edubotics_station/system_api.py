@@ -35,7 +35,7 @@ from aiohttp import web
 
 from edubotics_runtime.logger import Logger
 import edubotics_sources
-from edubotics_station import kit_state, netcheck, robot_env, settings, supervisor, texts_de
+from edubotics_station import camera_pictures, kit_state, netcheck, robot_env, settings, supervisor, texts_de
 from edubotics_station.school_proxy import SCHOOL_PROXY
 
 PUBLIC, SESSION, LOCAL = "public", "session", "local"
@@ -43,7 +43,8 @@ BUSY_WAIT_S = 3.0                # the Pi agent's _LIFECYCLE_LOCK_WAIT_S
 BUSY_POLL_S = 0.1
 START_ANSWER_S = 240.0           # a look, a preparation and a start that needs all of READY_S; then the page is told it goes on
 STOP_ANSWER_S = supervisor.STATION_STOP_BUDGET_S
-CAPTURE_ANSWER_S = supervisor.CAPTURE_ANSWER_S + 5.0
+CAPTURE_ANSWER_S = 5 * supervisor.CAPTURE_ANSWER_S     # the longest probe is 70 s; one that hangs is answered after 30 s
+FIRST_PICTURE_S = 90.0           # of a preview: its camera given back (12 s), opened (12 s) and silent (20 s), twice
 BODY_S = 10.0
 BODY_BYTES = 256 * 1024
 NET_CACHE_S = 20.0               # the Pi agent's _NETCHECK_CACHE_S
@@ -173,13 +174,11 @@ class SystemApi:
         return verdict.follower_code == "ok", "" if verdict.follower_code == "ok" else verdict.follower_message
 
     def _capture(self) -> tuple:
+        """In the capture process's own words: the station holds no copy of them (Appendix 2 T3)."""
         said = self._supervisor.capture_state
-        if not self._supervisor.has_capture:
-            return False, "not_built", texts_de.CAPTURE_MISSING_DE
         if not self._supervisor.runs(supervisor.CAPTURE):
             return False, "down", texts_de.CAPTURE_DOWN_DE
-        code = str(said.get("code", ""))
-        return said.get("ok", True) is True, code, texts_de.CAPTURE_CODES_DE.get(code, "")
+        return said.get("ok", True) is True, str(said.get("code", "")), str(said.get("message", ""))
 
     async def _protokoll_stream(self, request: web.BaseRequest, zone) -> web.StreamResponse:
         """The German lines, the ones there were first, then each as it comes, as Server-Sent Events."""
@@ -313,26 +312,49 @@ class SystemApi:
         return _json(200, {"ok": True, "cameras": cameras})
 
     async def _ask_capture(self, event: str, answered_by: str, **fields):
+        """``None`` also from a process that can open no camera on this PC: ``_no_answer`` says its reason."""
         with contextlib.suppress(TimeoutError):
-            return await asyncio.wait_for(asyncio.wrap_future(
+            answer = await asyncio.wait_for(asyncio.wrap_future(
                 self._supervisor.ask_capture(event, answered_by, **fields)), CAPTURE_ANSWER_S)
+            return answer if self._supervisor.capture_state.get("opens", True) else None
         return None
 
     def _no_answer(self, answer) -> web.Response:
         return _refused(503, texts_de.BUSY_DE if answer == supervisor.BUSY else self._capture()[2] or texts_de.CAPTURE_DOWN_DE)
 
-    async def _cameras_preview(self, request: web.BaseRequest, zone) -> web.Response:
-        """The picture itself comes with the capture process (C4-10)."""
+    async def _cameras_preview(self, request: web.BaseRequest, zone) -> web.StreamResponse:
+        """The camera's pictures as they come, until the page ends the connection or there are no more. The page shows its
+        „no picture“ for an answer that is none, so nothing is said before the first one is there."""
         device = request.query.get("device", "")
         if not device:
             return _refused(400, texts_de.NO_CAMERA_NAMED_DE)
         if device not in self._cameras:
             return _refused(400, texts_de.UNKNOWN_CAMERA_DE)
-        return web.Response(status=503, text=texts_de.CAPTURE_MISSING_DE)
+        if self._supervisor.phase not in (supervisor.DOWN, supervisor.LOOKING):
+            return _refused(409, texts_de.STOP_FIRST_DE)              # the robot's environment has the cameras
+        if not self._supervisor.runs(supervisor.CAPTURE):
+            return _refused(503, texts_de.CAPTURE_DOWN_DE)
+        view = self._supervisor.pictures.open(device)
+        try:
+            try:
+                jpeg = await asyncio.wait_for(view.next(), FIRST_PICTURE_S)
+            except TimeoutError:
+                jpeg = None
+            if jpeg is None:
+                return _refused(503, self._capture()[2] or texts_de.NO_PICTURE_DE)
+            response = web.StreamResponse(headers={"Content-Type": camera_pictures.CONTENT_TYPE, "Cache-Control": "no-store"})
+            await response.prepare(request)
+            await response.write(camera_pictures.BEGIN)
+            with contextlib.suppress(ConnectionError):
+                while jpeg is not None:
+                    await response.write(camera_pictures.part(jpeg))
+                    jpeg = await view.next()
+            return response
+        finally:
+            self._supervisor.pictures.close(view)
 
     async def _cameras_preview_stop(self, body: dict) -> web.Response:
-        """There is no preview yet. C4-10's must never be a line per click to a process that may hang: a full channel
-        holds whoever writes into it, and that is the supervisor."""
+        self._supervisor.pictures.stop()
         return _json(200, {"ok": True})
 
     async def _cameras_roles(self, body: dict) -> web.Response:
@@ -374,6 +396,8 @@ class SystemApi:
             _LOGGER.info(line if line.startswith("[") else f"[INFO] {line}")
         if not answer.get("reason_de"):
             return None
+        if answer.get("stopped"):                # it was cut off, and judged nothing: everything stays as it is
+            return _refused(409, answer["reason_de"], scene_camera_profile=self._kit.seen.scene_camera_profile)
         await _beside(lambda: self._kit.change(camera_roles=roles, scene_camera_profile=kit_state.LEGACY))
         return _refused(409, answer["reason_de"], scene_camera_profile=kit_state.LEGACY)
 

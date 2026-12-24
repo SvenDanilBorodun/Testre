@@ -722,6 +722,7 @@ class ArmLink:
         if (self._rediscover is not None and client is not None and client.failed
                 and self._next_rediscover_ns is not None and now_ns >= self._next_rediscover_ns):
             self._next_rediscover_ns = now_ns + int(REDISCOVER_S * _NS_PER_S)
+            client.release_port()
             found = self._rediscover()
             if found is not None:
                 log.info("the follower is back on %s", found.device)

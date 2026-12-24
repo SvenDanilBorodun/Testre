@@ -385,6 +385,7 @@ def test_a_camera_that_works_at_its_second_try_only_is_waited_for(short, monkeyp
         assert not app.ended.is_set()
 
 
+@pytest.mark.filterwarnings(r"ignore:Exception in thread cam-scene-tower\n:pytest.PytestUnhandledThreadExceptionWarning")  # meant
 def test_a_tower_whose_worker_ends_while_it_streams_counts_no_longer(short, monkeypatch):
     """Its loop ends by an error of ours and it stays off: nobody is left who could end its try."""
     is_over, real = threading.Event(), bridge.TowerWorker._hand_over

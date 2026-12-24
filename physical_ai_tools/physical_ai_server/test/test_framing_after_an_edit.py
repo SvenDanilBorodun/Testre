@@ -200,7 +200,7 @@ def test_a_backup_that_lost_its_stamp_is_no_whole_one(ns, recorded, monkeypatch)
         E.recover_split(a)
     assert bak.exists() and S.journal_path(a).exists(), 'judged by nobody who cannot see it'
     E.recover_split(a)
-    assert _framing(a) == ('tower_v1', 'w1280x960+320+60') and not bak.exists()
+    assert _framing(a) == ('tower_v1', 'w1280x960+320+60') and not bak.exists() and not new.exists()
     assert len(V.Source(a).episodes) == 2, 'the dataset he saw'
 
 
@@ -209,7 +209,8 @@ def test_a_whole_backup_comes_back_over_a_dataset_that_lost_its_tables(ns, recor
         return
     a = _dataset(ns, recorded, 'omx_f_a', OLD)
     shutil.copytree(a, f'{a}.bak_edit')
-    S.write_json_atomic(S.journal_path(a), {'op': 'split', 'path': str(a), 'new': str(ns / 'omx_f_teil'), 'records': {}})
-    shutil.rmtree(a / 'meta')
+    S.write_json_atomic(S.journal_path(a), {'op': 'split', 'path': str(a), 'new': str(ns / 'omx_f_teil'),
+                                            'records': {'path': {'files': S.files_manifest(a)}}})
+    shutil.rmtree(a / 'meta')                             # an undo that was cut off had begun to remove it
     E.recover_split(a)
     assert _framing(a) == ('tower_v1', 'w1280x960+320+60') and len(V.Source(a).episodes) == 3

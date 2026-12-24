@@ -1277,7 +1277,19 @@ class BootRecovery(ServiceCase):
     def tree(self, path, tag):
         (path / 'meta').mkdir(parents=True, exist_ok=True)
         (path / 'meta' / 'info.json').write_text(tag)
+        (path / 'data').mkdir(exist_ok=True)
+        (path / 'data' / 'takes').write_text(tag)
         return path
+
+    def split_note(self, src, rest, new, moved):
+        """The journal of a split that wrote the folders ``rest`` and ``moved``, whose trees count as whole datasets here."""
+        files = {'path': {'v': 1, 'repo_id': f'lena/{src.name}', 'display_name': 'R', 'files': S.files_manifest(rest)},
+                 'new': {'v': 1, 'repo_id': f'lena/{new.name}', 'display_name': 'N', 'files': S.files_manifest(moved)}}
+        S.write_json_atomic(S.journal_path(src), {'op': 'split', 'path': str(src), 'new': str(new), 'records': files})
+        engine = NS._mod('data_processing', 'data_editor_v3')._load_sibling('data_processing', 'v3_surgery')
+        whole = mock.patch.object(engine, 'has_its_files', lambda root: True)
+        whole.start()
+        self.addCleanup(whole.stop)
 
     def test_every_rule(self):
         ns = self.root / 'lena'
@@ -1285,20 +1297,13 @@ class BootRecovery(ServiceCase):
         src, new = ns / 'omx_f_s', ns / 'omx_f_n'
         self.tree(src, 'rest')
         self.tree(pathlib.Path(f'{src}.bak_edit'), 'original')
-        self.tree(pathlib.Path(f'{new}.tmp_edit'), 'moved')
-        S.write_json_atomic(S.journal_path(src), {'op': 'split', 'path': str(src), 'new': str(new),
-                                                  'records': {'path': {'v': 1, 'repo_id': 'lena/omx_f_s'},
-                                                              'new': {'v': 1, 'repo_id': 'lena/omx_f_n'}}})
+        self.split_note(src, src, new, self.tree(pathlib.Path(f'{new}.tmp_edit'), 'moved'))
         # split, rolled FORWARD (both promoted)
         src2, new2 = ns / 'omx_f_s2', ns / 'omx_f_n2'
         self.tree(src2, 'rest2')
         self.tree(new2, 'moved2')
         self.tree(pathlib.Path(f'{src2}.bak_edit'), 'original2')
-        S.write_json_atomic(S.journal_path(src2), {'op': 'split', 'path': str(src2), 'new': str(new2),
-                                                   'records': {'path': {'v': 1, 'repo_id': 'lena/omx_f_s2',
-                                                                        'display_name': 'R'},
-                                                               'new': {'v': 1, 'repo_id': 'lena/omx_f_n2',
-                                                                       'display_name': 'N'}}})
+        self.split_note(src2, src2, new2, new2)
         # tmp leftovers of keep_both / downloads / a trash
         k = self.tree(ns / 'omx_f_k', 'k')
         for suf in ('.tmp_keep', '.tmp_base', '.tmp_sync', '.tmp_edit'):
@@ -1345,6 +1350,26 @@ class BootRecovery(ServiceCase):
         for journal in (S.journal_path(src), S.journal_path(src2)):
             self.assertFalse(journal.exists())
 
+    def test_a_new_dataset_under_the_name_of_one_whose_edit_died(self):
+        """Between its two renames there was no dataset of that name. The student recorded one, and the next start took it
+        for the edited one and removed the old."""
+        ns = self.root / 'lena'
+        for bak, tmp in (('.bak_edit', '.tmp_edit'), ('.bak_sync', '.tmp_sync')):
+            for swapped in (False, True):
+                with self.subTest(bak=bak, swapped=swapped):
+                    x = self.tree(ns / 'omx_f_x', 'the new one')
+                    self.tree(pathlib.Path(f'{x}{bak}'), 'the old one')
+                    if not swapped:                                   # else the new one IS the edited one
+                        self.tree(pathlib.Path(f'{x}{tmp}'), 'the edited one')
+                    S.write_json_atomic(S.record_next_path(x), {'record': {'v': 1, 'repo_id': 'lena/omx_f_x', 'hub_sha': HEAD},
+                                                                'tmp': tmp, 'bak': bak})
+                    self.svc.recover_all()
+                    there = {p.name: (p / 'meta/info.json').read_text() for p in ns.iterdir() if p.is_dir()}
+                    self.assertEqual(there, {'omx_f_x': 'the new one', **({} if swapped else {'omx_f_x_2': 'the old one'})})
+                    self.assertEqual((S.read_record(x) or {}).get('hub_sha'), HEAD if swapped else None)
+                    self.assertFalse(S.record_next_path(x).exists())
+                    shutil.rmtree(ns)
+
     def test_a_split_whose_journal_cannot_be_read_loses_neither_half(self):
         """The journal alone knows the other half. Without it that half's build was cleared away as anybody's leftover, and
         the next boot took the split for finished and removed the old copy: its episodes were nowhere."""
@@ -1355,7 +1380,7 @@ class BootRecovery(ServiceCase):
         for failures, boots in ((3, ['back']), (99, [None, 'back'])):       # over in a moment, or not before the next boot
             for folder, tag in ((src, 'rest'), (bak, 'original'), (build, 'moved')):
                 self.tree(folder, tag)
-            S.write_json_atomic(S.journal_path(src), {'op': 'split', 'path': str(src), 'new': str(new), 'records': {}})
+            self.split_note(src, src, new, build)
             for folder, tag in ((pathlib.Path(f'{ns}/omx_f_z.bak_edit'), 'cut off'), (pathlib.Path(f'{ns}/omx_f_z.tmp_edit'), 'its build')):
                 self.tree(folder, tag)                          # another dataset, whose edit ended between its two renames
             left = [failures]

@@ -231,6 +231,10 @@ class Table(Rig):
         """What he typed meanwhile, unasked: nothing."""
         return []
 
+    def passes(self, us):
+        """Time goes by while he reads: the board works on, when the servos are its."""
+        (self.clock if isinstance(self.sb.bus, NoBus) else self.sb).advance(us)
+
     def lie(self):
         for sid, tick in zip(range(1, 7), LAID_DOWN):
             if not self.bus.torque(sid):

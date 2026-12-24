@@ -85,10 +85,10 @@ class Hands(keyboard.Keyboard):
         question, self.asked_for = self.asked_for, None
         if self.hasty and question is not None and not getattr(self, "bounced", False):
             self.bounced, self.asked_for = True, question       # the second Enter of a double press: too soon to be an answer
-            self.table.clock.advance(150_000)
+            self.table.passes(150_000)
             return (keyboard.WORD.search(question) or [None, "y"])[1] + "\n"
         self.bounced = False
-        self.table.clock.advance(int(READS_S * 1e6))
+        self.table.passes(int(READS_S * 1e6))
         said = self.table.answer(question)
         if self.hasty:
             self.fingers.typed.append(said + "\n")              # and once more: it lies there for the next question

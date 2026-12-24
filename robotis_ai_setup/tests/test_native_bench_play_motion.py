@@ -33,7 +33,7 @@ class PlayMotion(ArmCase):
         for name, acceleration in (("bench-150", 150), ("bench-0", 0)):
             write("X1", {"cases": {c: {"steady": [], "failures": []} for c in x1.CASES}, "not_run": {}}, image=name, acceleration=acceleration, trial=None)
         table = Table(self, hasty=True)          # every key too early, and twice
-        table.answers["go starts it"] = lambda t, _p: "s" if "NEXT: trial-p16-run" in t.said[-1] else "go"
+        table.answers["go starts it"] = lambda t, _p: "s" if "NEXT: trial-p16-run" in next(s for s in reversed(t.said) if "NEXT: " in s) else "go"
         with mock.patch.object(servo_model, "STARTS", servo_model.STARTS[:1]), mock.patch.object(b2_power, "STRESS_S", 60.0):
             self.assertEqual(table.sit(3, folder), 1)
         self.assertRegex(table.said[-1], "waits for it: trial-p16-set, trial-p16-run\\.")

@@ -216,6 +216,17 @@ def test_whoever_takes_the_rail_ends_the_check_of_the_arrival():
         assert ended == [None]
 
 
+def test_what_stops_the_arm_while_its_glide_is_asked_for_ends_the_check_at_once():
+    with rig_at(START) as rig:
+        rig.ready()
+        rig.link.delay("trajectory", 0.3)
+        threading.Timer(0.1, rig.bridge.rail.interrupted).start()
+        generation, refusal = rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation)
+        begun = time.monotonic()
+        assert refusal is None and rig.bridge.home.arrived(generation) is None
+        assert time.monotonic() - begun < 1.0
+
+
 @ON_THE_BOARD
 @pytest.mark.parametrize("profile", ["legacy", "tower_v1"])
 def test_the_real_board_goes_home(monkeypatch, profile):

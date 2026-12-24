@@ -81,10 +81,10 @@ class Events:
                 self._rail.interrupted(texts_de.ARM_BOARD_RESTARTED_DE)
                 self._activation.fail(texts_de.ARM_BOARD_RESTARTED_DE)
             return
-        self.notice(event.code, event.sentence_de)
         if event.latch is not None:
             self._latches |= {event.latch}
             self._latched(event.latch, event.sentence_de)
+        self.notice(event.code, event.sentence_de)           # last: a node on its way out may no longer publish
 
     def on_sample(self, sample: Sample) -> None:
         new, self._latches = sample.latches - self._latches, sample.latches
@@ -116,9 +116,9 @@ class Events:
         self._changed()
 
     def _lost(self, code: str, sentence_de: str) -> None:
-        self.notice(code, sentence_de)
         self._rail.interrupted(texts_de.CLOUD_ARM_LINK_LOST_DE)
         self._activation.fail(sentence_de)
+        self.notice(code, sentence_de)
 
     def tick(self) -> None:
         since = self._mending_since

@@ -86,8 +86,9 @@ def test_a_notice_stands_in_the_protokoll_of_the_page(rig, monkeypatch):
 
     lines: list = []
     monkeypatch.setattr(events._LOGGER, "warning", lines.append)
-    for code in ("status_bits", "servo_torque_lost", "traj_aborted"):
+    for code in ("status_bits", "restart_hold", "leader_lost"):
         rig.link.say(code)
+    assert not all(texts_de.sentence(code).startswith("[") for code in ("restart_hold", "leader_lost"))
     assert len(lines) == 3 and all(line.startswith(protokoll.MARKERS) for line in lines), lines
 
 
@@ -106,9 +107,15 @@ def test_a_code_is_said_once_in_five_seconds_and_another_one_at_once(rig, monkey
 
 
 def test_before_the_node_can_speak_nothing_is_lost_but_the_notice(rig):
-    rig.server.communicator = None               # its constructor has not come that far, or its end already has
+    from edubotics_robot.arm_bridge.link_iface import Event
+
+    rig.server.communicator = None               # its constructor has not come that far
     rig.link.latch("stop_key")
     assert rig.state("failed")["message"] == texts_de.sentence("stop_key")
+    rig.server.communicator = object()           # its end already has: whatever is asked of it raises
+    with pytest.raises(AttributeError):
+        rig.bridge.events.on_event(Event("tracking_stop", "a sentence", "tracking_stop"))
+    rig.until(lambda: rig.states[-1]["message"] == "a sentence")
 
 
 # ── a board that restarts ────────────────────────────────────────────────────────────────────────────────────

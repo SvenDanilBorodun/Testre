@@ -147,11 +147,11 @@ class Rail:
         with self._lock:
             if self.generation != since:
                 return None, None
+            mine = self.generation = next(self._changes)     # before it is asked: who interrupts meanwhile is seen
             answer = self._link.trajectory(JOINT_NAMES, points, "home")
-            if answer.overtaken or not answer.ok:
-                return None, None if answer.overtaken else answer
-            self.generation = next(self._changes)
-            return self.generation, None
+            if answer.ok and not answer.overtaken:
+                return mine, None
+            return None, None if answer.overtaken else answer
 
     def interrupted(self, reason_de=None) -> None:
         """Whatever moved the arm does so no longer, by the board's word or by somebody's; from any thread. ``reason_de``:

@@ -263,6 +263,18 @@ def test_a_try_that_waited_for_the_student_s_off_is_none():
         assert energised(rig) == []
 
 
+def test_a_student_s_on_leaves_nothing_to_try():
+    from bridge_rig import Rig
+    import fake_link
+
+    with Rig(fake_link.FakeLink(START), spins=False) as rig:
+        rig.bridge.heartbeat.flows = True
+        rig.until(lambda: rig.bridge.readings.newest)
+        assert rig.bridge.power.now().ok
+        rig.bridge.power.tick()
+        assert len(energised(rig)) == 1
+
+
 def test_a_refused_energise_is_the_service_s_answer_byte_for_byte(rig):
     import fake_link
     from std_srvs.srv import SetBool
@@ -459,6 +471,14 @@ def test_an_arm_that_is_let_go_during_the_glide_is_not_pulled_back(rig):
     assert rig.state("active", 1)["message"] == agent().MSG_ACTIVE, "nobody waits for an arm in the student's hand"
     time.sleep(4.5)
     assert rig.asked() == before and rig.bridge.readings.newest.state == "limp"
+
+
+def test_an_arm_nobody_reads_at_the_end_of_its_way_is_not_active(rig):
+    rig.ready()
+    rig.activate()
+    rig.until(lambda: rig.bridge.readings.newest.state == "moving")
+    rig.link.sampling = False
+    assert rig.state("failed", 6)["message"] == agent().MSG_NO_JOINTS
 
 
 def test_an_activation_that_breaks_says_so(rig, monkeypatch):

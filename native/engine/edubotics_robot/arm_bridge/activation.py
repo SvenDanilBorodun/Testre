@@ -139,8 +139,10 @@ class Activation:
                 return
             self._power.decided()
             warning = None if glide.generation is None else self._home.arrived(glide.generation)
+            if warning == agent.MSG_NO_JOINTS:
+                self._refused(warning, number)
             # ``None``: a program has the arm, or the student does, and an activated robot is what they were given
-            if self._set(agent.STATE_ACTIVE, warning or agent.MSG_ACTIVE, number=number):
+            elif self._set(agent.STATE_ACTIVE, warning or agent.MSG_ACTIVE, number=number):
                 _LOGGER.info("the robot is activated")
         except Exception as error:   # noqa: BLE001 - the card must not say „wird aktiviert“ for ever
             _LOGGER.error(f"the activation failed ({type(error).__name__}: {error})")

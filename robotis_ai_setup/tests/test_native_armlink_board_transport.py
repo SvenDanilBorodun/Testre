@@ -103,7 +103,8 @@ class OpenRecipe(unittest.TestCase):
     def test_a_port_held_by_another_program_is_port_busy(self):
         windows = OSError("could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5)")
         posix = OSError(11, "Could not exclusively lock port /dev/ttyACM0: [Errno 11] Resource unavailable")
-        for error in (windows, posix):
+        german = OSError("could not open port 'COM7': PermissionError(13, 'Zugriff verweigert', None, 5)")
+        for error in (windows, german, posix):
             with self.subTest(error=str(error)):
                 with mock.patch.dict(sys.modules, {"serial": fake_serial_module(fail=error)}):
                     with self.assertRaises(T.PortBusy):

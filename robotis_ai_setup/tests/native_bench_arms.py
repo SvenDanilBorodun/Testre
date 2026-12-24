@@ -19,13 +19,17 @@ from __future__ import annotations
 
 import math
 import random
+from unittest import mock
 
 from native_bench_hat import BenchCase, S, SimClock, fs, hat_arm, hostbuild  # noqa: F401 - the tests take them from here
 from edubotics_boardproto import _generated as G
 from edubotics_boardproto import frame, pack, unpack
-from lib import driver_ast, hat_bars
+from lib import driver_ast, hat_bars, record, records
+import b9_register_dump
+import x2_inner_loop
 
 DT = fs.SIM_TICK_US / 1e6
+TICK = hat_arm.spec.RAD_PER_TICK
 HOME = [hat_arm.convert.rad_to_tick(q, 1) for q in hat_arm.HOME]
 
 
@@ -33,7 +37,8 @@ class ShapedServo(fs.SimServo):
     """See the module's docstring. ``shape``: a dict over ``PLAIN``."""
 
     PLAIN = {"planner": "vc", "wn": 52.0, "damping": 118.0, "kappa": 0.15, "vm": 3064.0, "am": 39000.0, "motor_lag_s": 0.003,
-             "stick": 900.0, "slide": 500.0, "sag": 1.0, "flicker": 0.08, "acceleration_share": 1.0}
+             "stick": 900.0, "slide": 500.0, "sag": 1.0, "flicker": 0.08, "acceleration_share": 1.0,
+             "stop": None}               # a reading (ticks) no force carries the joint past, upwards
 
     def __init__(self, sid, model, shape, seed):
         self.shape = dict(self.PLAIN, **shape)
@@ -113,6 +118,9 @@ class ShapedServo(fs.SimServo):
         if before * self.w < 0:                 # it stops before it turns round: the friction does not push
             self.w = 0.0
         self.p += self.w * DT
+        if s["stop"] is not None and self.reading() > s["stop"]:
+            self.p -= self.reading() - s["stop"]
+            self.w = 0.0
         return True
 
 
@@ -158,7 +166,7 @@ HEAVY = {"wn": 38.0, "damping": 110.0, "am": 9800.0}
 SHAPES = {
     "plans its goals": {},
     "plans nothing": {"planner": "none"},
-    "slow": {"wn": 37.0, "damping": 84.0, "am": 15000.0, "by": {2: {"am": 7500.0}, 3: {"am": 7500.0}}},
+    "slow": {"wn": 37.0, "damping": 84.0, "am": 15000.0, "by": {2: {"am": 9800.0}, 3: {"am": 9800.0}}},
     "heavy": {"by": {2: HEAVY, 3: HEAVY}},
     "heavy, plans nothing": {"planner": "none", "by": {2: HEAVY, 3: HEAVY}},
     "sagging, stiff gears": {"sag": 1.8, "stick": 2200.0, "slide": 1200.0, "registers": {26: 3, 27: 3}},
@@ -183,6 +191,17 @@ def v1(shape="plans its goals", present=HOME, seed=1, **bus_kw):
         servo.power_on()
         bus.add_servo(servo)
     return bus
+
+
+def loops_of(shape):
+    """What X2 finds of an arm of ``shape`` when it finds the truth, in the simulator's form."""
+    shape = dict(SHAPES[shape] if isinstance(shape, str) else shape)
+    by, out = shape.pop("by", {}), {}
+    for sid in range(1, 7):
+        s = dict(ShapedServo.PLAIN, **{**shape, **by.get(sid, {})})
+        out[str(sid)] = {"wn": s["wn"], "zeta": s["damping"] / 2 / s["wn"], "kappa": s["kappa"], "vm_rad_s": s["vm"] * TICK, "am_rad_s2": s["am"] * TICK,
+                         "db": 1.0}
+    return out
 
 
 def lying():
@@ -227,10 +246,44 @@ def image(acceleration, tracker=False):
 class ArmCase(BenchCase):
     """A bench program whole on a shaped arm behind a bench image."""
 
+    def dump(self, args, **registers):
+        """The arm's B9 record, as the sitting makes it before any motion gate."""
+        found = dict({"model": 777, "return_delay": 0, "phase": 12, "p_coefficient": 32, "maximum_acceleration": 254}, **registers)
+        return record.write_record("B9", b9_register_dump.__file__, started_at="2026-12-23T00:00:00Z", rig=record.rig(args), firmware=None,
+                                   parameters={"servos": "arm"}, summary={"servos": {str(sid): dict(found) for sid in range(1, 7)}},
+                                   proposed_bar={}, verdict="no_bar", records_dir=args.records_dir)
+
+    def loops(self, args, shape):
+        """The arm's X2 record (``test_native_bench_planner.py`` proves that X2 finds these loops)."""
+        return record.write_record("X2", x2_inner_loop.__file__, started_at="2026-12-23T00:00:00Z", rig=record.rig(args), firmware=None,
+                                   parameters={"trial": None}, summary={"simulator": loops_of(shape)}, proposed_bar={}, verdict="pass",
+                                   records_dir=args.records_dir)
+
+    def bench(self, program, sb, args, *, port=None, answer=lambda prompt: "", **kw):
+        """As ``BenchCase.bench``, among other records: the newest of the program's own gate."""
+        self.said, self.asked = [], []
+
+        def ask(prompt):
+            self.asked.append(prompt)
+            return answer(prompt)
+
+        arm = hat_arm.HatArm(port or (lambda: S.SoftBoardSerial(sb)), clock=SimClock(sb), say=self.said.append)
+        self.arm = arm
+        with arm:
+            try:
+                verdict = program.run(arm, args, "2026-12-23T00:00:00Z", ask=ask, **kw)
+            except hat_arm.BenchStop as stop:
+                return "stopped", str(stop), self.said
+        with mock.patch("lib.trial.counts", lambda *_a: True):          # a trial's run too, which counts only once it is closed
+            docs = [d for d in records.load(args.records_dir) if d["gate"] == program.GATE]
+        self.assertTrue(docs, self.said[-5:])
+        self.assertEqual(record.verify_record_folder(docs[-1]["folder"]), [])
+        return verdict, docs[-1], self.said
+
     def bench_board(self, bus, acceleration=50, tracker=False, core=None):
         return self.board(bus, variant=S.BENCH, tracker=tracker, core=core, defines=(f"BP_BENCH_ACCELERATION={acceleration}",))
 
-    def on_image(self, program, bus, acceleration=50, tracker=False, core=None, answer=lambda prompt: "", args=None, **extra):
+    def on_image(self, program, bus, acceleration=50, tracker=False, core=None, answer=lambda prompt: "", args=None, run=None, **extra):
         """``bench`` on the image of that acceleration: (verdict, the record or the sentence, what it said)."""
         sb = self.bench_board(bus, acceleration, tracker, core)
         args = args or self.args(**extra)
@@ -239,8 +292,8 @@ class ArmCase(BenchCase):
         def port():
             self.port = ImagePort(sb, image(acceleration, tracker))
             return self.port
-        return self.bench(program, sb, args, port=port, answer=answer)
+        return self.bench(program, sb, args, port=port, answer=answer, **(run or {}))
 
 
-__all__ = ["ArmCase", "BenchCase", "SHAPES", "HOME", "lying", "v1", "image", "ImagePort", "ShapedServo", "ShapedBus", "driver_ast",
+__all__ = ["ArmCase", "S", "loops_of", "BenchCase", "SHAPES", "HOME", "lying", "v1", "image", "ImagePort", "ShapedServo", "ShapedBus", "driver_ast",
            "hat_arm", "hostbuild", "SimClock"]

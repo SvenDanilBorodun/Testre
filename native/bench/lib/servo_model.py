@@ -88,8 +88,10 @@ START = {"wn": 45.0, "zeta": 1.2, "kappa": 0.3, "vm_rad_s": 5.0, "am_rad_s2": 60
 LOWER = {"wn": 8.0, "zeta": 0.2, "kappa": 0.0, "vm_rad_s": 0.8, "am_rad_s2": 5.0, "sag_share": -1.0}
 UPPER = {"wn": 250.0, "zeta": 4.0, "kappa": 1.0, "vm_rad_s": 9.0, "am_rad_s2": 400.0, "sag_share": 5.0}
 SEARCHED = tuple(START)
+STARTS = ({}, {"am_rad_s2": 30.0, "sag_share": 1.0}, {"am_rad_s2": 15.0, "sag_share": 1.0, "wn": 25.0})
 OFFSET_MOST = 80.0
 ROUNDS = 25
+STRIDE = 0.25                    # of its start: the most a value of the loop moves in one round
 DB = 1.0                         # the factory's dead zone; X10 measures it, a fit of motions cannot tell it from friction
 
 
@@ -150,16 +152,39 @@ def _slopes(parts, x, offsets, right):
     return jacobian
 
 
-def fit(parts, begin=None):
+def _step(normal, gradient, damping, most):
+    """The damped step, no value moved by more than ``most``. A motor that only just reaches its limit answers a higher limit with
+    nothing: its slope is next to none, and an unbounded step would throw that value, and the others with it, across the range."""
+    step, held = np.zeros(len(gradient)), np.zeros(len(gradient), bool)
+    damped = normal + damping * np.diag(np.maximum(np.diag(normal), 1e-9))
+    while not held.all():
+        free = ~held
+        step[free] = np.linalg.solve(damped[np.ix_(free, free)], -gradient[free] - damped[np.ix_(free, held)] @ step[held])
+        far = free & (np.abs(step) > most)
+        if not far.any():
+            break
+        step[far] = np.sign(step[far]) * most[far]
+        held |= far
+    return step
+
+
+def fit(parts):
+    """The loop that explains ``parts`` best, from several starts: a motor that is at its limit in one motion and not in the next
+    gives the misfit more than one valley."""
+    return min((_fit_from(parts, begin) for begin in STARTS), key=lambda found: found["rms_ticks"])
+
+
+def _fit_from(parts, begin):
     """The loop that explains ``parts`` best: ``{"loop": in the simulator's form, "sag_share", "offsets": ticks a part, "rms_ticks",
     "identified": {name: does the data carry it}, "se": {name: standard error}}``."""
     n = len(SEARCHED)
     lower = np.array([LOWER[k] for k in SEARCHED] + [-OFFSET_MOST] * len(parts))
     upper = np.array([UPPER[k] for k in SEARCHED] + [OFFSET_MOST] * len(parts))
-    first = dict(START, **(begin or {}))
+    first = dict(START, **begin)
     if not any(p.sag.any() for p in parts):
         lower[n - 1] = upper[n - 1] = first["sag_share"] = 0.0
     x = np.clip(np.array([first[k] for k in SEARCHED] + [p.offset(first["sag_share"]) for p in parts]), lower, upper)
+    most = np.array([STRIDE * START[k] for k in SEARCHED[:-1]] + [np.inf] * (1 + len(parts)))
     damping = 1e-2
 
     def misses(at):
@@ -172,7 +197,7 @@ def fit(parts, begin=None):
         normal, gradient = jacobian.T @ jacobian, jacobian.T @ right
         better = False
         while damping < 1e8:
-            trial = np.clip(x - np.linalg.solve(normal + damping * np.diag(np.maximum(np.diag(normal), 1e-9)), gradient), lower, upper)
+            trial = np.clip(x + _step(normal, gradient, damping, most), lower, upper)
             left = misses(trial)
             if float(left @ left) < cost:
                 better = True
@@ -182,7 +207,7 @@ def fit(parts, begin=None):
             break
         gain, x, right, cost = cost - float(left @ left), trial, left, float(left @ left)
         damping = max(damping / 5.0, 1e-7)
-        if gain < 1e-4 * cost:
+        if gain < 1e-4 * cost and damping < 1.0:
             break
     jacobian = _slopes(parts, x[:n], list(x[n:]), right)
     sigma2 = max(cost / max(1, len(right) - len(x)), 1.0 / 12.0)          # no better than the encoder's own rounding

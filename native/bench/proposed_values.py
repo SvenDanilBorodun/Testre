@@ -569,11 +569,13 @@ def return_delay(said, old):
     factory = {d["summary"]["servos"][sid]["return_delay"] for d in said.docs if d["gate"] == "B9" and d["parameters"].get("servos") == "loose"
                for sid in d["summary"]["servos"]}
     ids = (dump["record_id"],)
+    if None in values.values():
+        return Proposal(OPEN, None, "a servo did not give its register 7: run B9 again", ids)
     if set(values.values()) == {0} and factory and 0 not in factory:
         return Proposal(CHANGE, True, f"all six read the 0 that provisioning wrote, new servos read {sorted(factory)}: the register is real and may be "
                         "checked at the start", ids)
     if set(values.values()) != {0}:
-        return Proposal(KEEP, False, f"the arm's servos read {sorted(set(values.values()), key=str)}: provisioning does not stick there, checking "
+        return Proposal(KEEP, False, f"the arm's servos read {sorted(set(values.values()))}: provisioning does not stick there, checking "
                         "it would refuse a good arm", ids)
     return Proposal(OPEN, None, "no loose servo from the shop has been read: 0 may be the factory's too", ids)
 

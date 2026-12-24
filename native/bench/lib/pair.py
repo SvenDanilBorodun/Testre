@@ -24,6 +24,9 @@ from . import bench_arm, hat_arm, hat_link
 from .hat_arm import BenchStop, WallClock, convert, spec
 
 ENGINE = os.path.join(hat_link.NATIVE, "engine")
+for _p in (ENGINE, os.path.join(hat_link.NATIVE, "armlink")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 HEARTBEAT_S = 0.05
 CHILD = ("import sys; sys.path[:0] = {paths!r}; sys.argv = ['edubotics_armlink'] + sys.argv[1:]; "
          "from edubotics_armlink.__main__ import entry; entry()")
@@ -35,9 +38,6 @@ class ArmLinkProcess:
     """The arm link's process and this end of its pipe. ``follower``/``leader``: a port or „auto“."""
 
     def __init__(self, *, follower="auto", leader="auto", relay_tick="timer", log_dir=None):
-        for path in (ENGINE, os.path.join(hat_link.NATIVE, "armlink"), os.path.join(hat_link.NATIVE, "protocol")):
-            if path not in sys.path:
-                sys.path.insert(0, path)
         from edubotics_proc import spawn  # noqa: PLC0415 - only where a real pair is driven
         self.connection, theirs = multiprocessing.Pipe(duplex=True)
         paths = [os.path.join(hat_link.NATIVE, "armlink"), os.path.join(hat_link.NATIVE, "protocol")]

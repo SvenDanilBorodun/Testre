@@ -18,6 +18,7 @@ arm's teleoperation, 99.9 in 100 of them: the tracker's limits and SETPOINT's sp
 from __future__ import annotations
 
 import argparse
+import functools
 import math
 import os
 import sys
@@ -114,13 +115,20 @@ def judge(episodes):
     return {"apart_mrad": apart, "lag_teleop_ms": lags[0], "lag_replay_ms": lags[1], "lag_difference_ms": differ}, failures
 
 
+@functools.lru_cache(maxsize=1)
+def _roughness(n):
+    """(the eigenvalues, the eigenvectors) of the second difference's square over ``n`` readings."""
+    import numpy as np  # noqa: PLC0415
+    d = np.diff(np.eye(n), 2, axis=0)
+    return np.linalg.eigh(d.T @ d)
+
+
 def smooth(x):
     """The smoothest series near ``x``: least squares with the second difference held down, how strongly by generalised
     cross-validation (what a smoothing spline does, on the readings' own grid)."""
     import numpy as np  # noqa: PLC0415
     n = len(x)
-    d = np.diff(np.eye(n), 2, axis=0)
-    values, vectors = np.linalg.eigh(d.T @ d)
+    values, vectors = _roughness(n)
     turned = vectors.T @ x
     best = (math.inf, None)
     for power in np.arange(-2.0, 7.0, 0.25):

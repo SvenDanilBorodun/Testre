@@ -102,7 +102,7 @@ class PairCase(BenchCase):
             while sim.now() < end:
                 if until is not None and until():
                     return True
-                sim.rig.run_for(min(0.05, end - sim.now()))
+                sim.rig.run_for(max(sim.rig.quantum_s, min(0.05, end - sim.now())))
             return until is not None and until()
 
         with pair.Pair(client, wait=wait, clock=sim, say=say) as link:

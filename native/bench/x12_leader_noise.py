@@ -62,6 +62,18 @@ def noise(leaders):
     return out
 
 
+def slope_jitter(leaders):
+    """The largest slope (ticks/s) the relay would send for a leader that rests, by how much of the old value it keeps: today's
+    half, and three quarters."""
+    from edubotics_armlink import teleop  # noqa: PLC0415 - lib.pair puts it on the path
+    out = {}
+    for weight in (teleop.VFF_EMA, 0.75):
+        ema = teleop.SlopeEma(weight)
+        found = [max(map(abs, ema.update(pair.goal_of(s), s.arrival_mono_ns))) for s in leaders]
+        out[str(weight)] = round(max(found, default=0.0), 1)
+    return out
+
+
 def periods(leaders):
     """The relay's periods (µs) between two readings, missed reads left out."""
     return [(b.arrival_mono_ns - a.arrival_mono_ns) / 1000.0 for a, b in zip(leaders, leaders[1:]) if b.seq - a.seq == 1]
@@ -132,7 +144,7 @@ def run(link, args, started_at, ask=input, script=__file__):
             link.forget()
             link.wait(seconds)
             quiet = list(link.leaders)
-            summary[part] = dict(noise(quiet), readings=len(quiet), prepare_speed_rad_s=[round(v, 4) for v in speeds])
+            summary[part] = dict(noise(quiet), readings=len(quiet), slope_jitter_ticks_s=slope_jitter(quiet), prepare_speed_rad_s=[round(v, 4) for v in speeds])
             tables[part] = (["t_mono_ns", *(f"tick_id1{i}" for i in range(1, 7))], [[s.arrival_mono_ns, *s.leader_tick] for s in quiet])
         ask(pair.UNDER_POWER + pair.HOLD_STILL + "Press Enter, then minimise this window ")
         link.teleop()

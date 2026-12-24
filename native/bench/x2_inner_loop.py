@@ -40,7 +40,7 @@ POSES = {
     "reaching": (0.4, 1.7, 2.3, -0.8, 0.3, 0.6),
     "folded": (-0.4, 0.8, 1.1, 0.5, -0.3, 0.9),
 }
-CASES = tuple(f"{pose}:{joint + 1}" for pose in POSES for joint in range(N))
+CASES = tuple(f"{pose}:{joint + 1}" for joint in range(N) for pose in POSES)      # a joint's poses together: one fit
 # (hertz, rad) of what a swing is made of; the second one is what the fit has not seen
 SWINGS = {"first": ((0.4, 0.16), (1.1, 0.11), (2.4, 0.055)), "second": ((0.55, 0.15), (0.9, 0.12), (1.9, 0.07))}
 PHASE = {"first": 0.0, "second": 1.3}
@@ -90,13 +90,30 @@ def planner_of(args):
     return (verdict["planner"],), verdict
 
 
+def loops_of(docs, arm_serial, trial=None):
+    """{joint "1" to "6": the loop X2 found}, of the runs that did not fail."""
+    out = {}
+    for doc in records.of(docs, GATE, arm_serial):
+        if doc["parameters"].get("trial") == trial and doc["verdict_by_script"] != "fail":
+            out.update(doc["summary"].get("simulator") or {})
+    return out
+
+
+def cases_left(docs, arm_serial, trial=None):
+    """The cases of every joint without a loop: a joint is fitted from one run, so an interrupted one is asked for whole."""
+    known = loops_of(docs, arm_serial, trial)
+    return [c for c in CASES if c.split(":")[1] not in known]
+
+
 def servos_of(args, register):
     """What the stops and jumps of this arm are compared with (``stops.Servos``): X1's planner, and the loops X2 measured at the gain it
     ships with. (servos, X1's verdict)."""
     from lib import stops  # noqa: PLC0415 - numpy
+    left = cases_left(records.load(args.records_dir), args.arm_serial)
+    if left:
+        raise hat_arm.BenchStop(f"X2 has not measured this arm's servos yet: run x2_inner_loop.py --cases {','.join(left)} first")
     verdict = x1.judge_records(args)
-    mine = [d for d in records.of(records.load(args.records_dir), GATE, args.arm_serial) if not d["parameters"].get("trial")]
-    return stops.Servos(verdict, register, mine[-1]["summary"].get("simulator") if mine else None), verdict
+    return stops.Servos(verdict, register, loops_of(records.load(args.records_dir), args.arm_serial)), verdict
 
 
 def evaluate(tracks_of, acceleration, planners, bar=BAR_RMS_TICKS):

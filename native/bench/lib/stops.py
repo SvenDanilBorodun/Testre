@@ -34,11 +34,11 @@ SOUND = [servo_model.NOMINAL, servo_model.HEAVY, servo_model.SO100, servo_model.
 class Servos:
     """The servo a joint is compared with: ``planner`` ("vc" or "none"), ``acceleration`` ticks/s²."""
 
-    def __init__(self, verdict, register, own=None):
+    def __init__(self, verdict, register, own):
         """``verdict``: X1's (``x1_planner.judge``); ``register``: the image's Acceleration; ``own``: {joint "1" to "6": this arm's
         loop by X2}."""
         self.planner = verdict["planner"]
-        self.own = own or {}
+        self.own = own
         most = verdict.get("maximum_acceleration_register") or 254
         capped = verdict.get("bounded_by_register") == 85
         self.acceleration = 100.0 * (min(register or most, most) if capped else (register or most))
@@ -57,7 +57,7 @@ class Servos:
         return self._worst([servo_model.NOMINAL] + ([servo_model.HEAVY] if joint in HEAVY_JOINTS else []), goals, stop)
 
     def sound(self, joint):
-        return SOUND + [self.own[str(joint + 1)]] if str(joint + 1) in self.own else SOUND
+        return SOUND + [self.own[str(joint + 1)]]
 
     def slowest(self, joint, goals, stop):
         """The same of the slowest servo that is sound."""

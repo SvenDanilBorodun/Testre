@@ -2332,11 +2332,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                         # get_current_record_status() tick.
                         data_manager._last_warning_message = ''
                     else:
-                        error_msg = (
-                            'Der Datensatz konnte nicht angelegt oder geöffnet werden. '
-                            'Prüfe die Internetverbindung, schalte unter „Erweitert“ '
-                            'das Hochladen aus oder wähle einen anderen Aufgabennamen.'
-                        )
+                        error_msg = record_texts_de.DATASET_NOT_OPENED_DE
                     self.get_logger().info(
                         'Dataset init failed for '
                         f"{getattr(data_manager, '_save_repo_name', '?')}")

@@ -85,6 +85,7 @@ class KitState:
         self.untrusted_folders = 0
         self._taking = threading.Lock()                       # a look and a reset ask at the same moment
         self._held = None
+        self._left: Optional[int] = None                      # when the lock's file was written last, as this station left it
         self._users: set = set()
         self.refused = ""                                     # why nobody can have it, which does not pass by itself
         self._spare_id = secrets.token_urlsafe(16)            # until one is stored
@@ -139,6 +140,17 @@ class KitState:
                 self._name_the_holder(b" " * HOLDER)          # a program that has the file next is nobody's lesson
                 os.close(self._held)
                 self._held = None
+                self._left = self._written()
+
+    def was_another_s(self) -> bool:
+        """Whether another account had the robot since this one let go of it: whoever takes it writes its name."""
+        with self._taking:
+            return self._held is None and self._written() != self._left
+
+    def _written(self) -> Optional[int]:
+        with contextlib.suppress(OSError):
+            return os.stat(self.root / "owner.lock").st_mtime_ns
+        return None
 
     def holder(self) -> Optional[str]:
         """The account that has the robot at this moment, ``None`` when nobody has."""

@@ -303,6 +303,22 @@ def test_a_change_the_disk_did_not_take_is_never_called_kept(machine, monkeypatc
     assert flushed and of(EVA, machine).read().scene_camera_profile == "tower_v1", "on the disk before it is called kept"
 
 
+def test_a_robot_that_another_account_had_since_is_one_nobody_knows(machine):
+    """The arm is as that account's environment left it, and this station's „limp“ is of before."""
+    mine, theirs = of(MAX, machine), of(EVA, machine)
+    assert mine.take("a look") is None
+    mine.release("a look")
+    assert not mine.was_another_s()
+    assert mine.holder() is None and theirs.holder() is None and not mine.was_another_s(), "asking is not having"
+    time.sleep(0.02)                             # a file system's clock
+    assert theirs.take("an environment") is None and mine.was_another_s()
+    theirs.release()
+    assert mine.was_another_s()
+    assert mine.take("a look") is None and not mine.was_another_s()
+    mine.release()
+    assert not mine.was_another_s() and theirs.was_another_s()
+
+
 def test_two_stations_that_ask_at_the_same_moment_see_nobody(machine, monkeypatch):
     """Each opens the lock for itself to ask, for microseconds: that is no lesson of anybody."""
     asked, hold = [], kit_state._hold

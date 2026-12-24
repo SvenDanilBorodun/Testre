@@ -123,6 +123,7 @@ def test_who_lets_go_before_the_torque_is_asked_for_gets_no_torque(asks):
         off.join(10)
         assert (answers[0].success, answers[0].message) == (False, ours.OVERTAKEN_DE)
         assert whats(rig) == ["torque_off"] and rig.bridge.readings.newest.state == "limp"
+        assert rig.state("idle")["message"] == ours.ARM_IS_LIMP_DE, "nothing is wrong with the robot"
 
 
 def test_the_way_home_of_a_service_that_something_overtook_says_so():
@@ -209,6 +210,16 @@ def test_a_glide_that_never_reached_the_board_is_seen_at_the_arrival():
         rig.link.answer("trajectory", "busy")
         assert rig.activate().success and rig.state("active")
         assert whats(rig).count("trajectory") == 2 and abs(rig.bridge.readings.newest.position[0]) < 0.02
+
+
+def test_what_a_lost_answer_did_is_read_from_a_new_reading():
+    """The last one is from before the request."""
+    with rig_at(asked_for=False) as rig:
+        limp(rig)
+        rig.link.on_its_thread(lambda: (setattr(rig.link, "sampling", False), setattr(rig.link, "state", "hold")))
+        assert not rig.bridge.readings.newest.torqued
+        threading.Timer(0.1, lambda: setattr(rig.link, "sampling", True)).start()
+        assert rig.bridge.power._seen(lambda sample: sample.torqued)
 
 
 def test_an_off_whose_answer_is_lost_is_an_off():
@@ -454,12 +465,17 @@ def test_an_older_row_on_its_way_is_not_the_one_the_torque_waits_for():
         def send(self, _event, **fields):
             time.sleep(0.05)
             sent.append(fields["torqued"])
-    rows = events.Rows(Slow(), lambda: {"torqued": torqued[0], "number": len(sent)}, closing)
+
+    def compose() -> dict:
+        now = {"torqued": torqued[0], "number": len(sent)}
+        time.sleep(0.05)
+        return now
+    rows = events.Rows(Slow(), compose, closing)
     try:
-        for _ in range(5):
+        for moment in (0.02, 0.07) * 3:          # an older one is being written, or being sent
             torqued[0] = False
             rows.changed()
-            time.sleep(0.02)                     # this one is being sent
+            time.sleep(moment)
             torqued[0] = True
             rows.tell_now()
             assert sent[-1] is True

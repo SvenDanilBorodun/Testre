@@ -107,6 +107,19 @@ def test_the_look_is_the_driver_s_over_the_whole_map_of_every_joint(today):
     assert refused > 200
 
 
+def test_a_reading_becomes_the_register_the_driver_reads(monkeypatch):
+    """By the joint's own sign, and with the sign bit of a servo that was turned below zero."""
+    from edubotics_robot.arm_bridge import driver
+
+    assert "Gelenk steht bei -50 statt" in driver.look(with_joint(2, -50)).sentence_de
+    seen: list = []
+    monkeypatch.setattr(driver.node, "JOINT_SIGNS", (-1, 1, 1, 1, 1, 1))
+    monkeypatch.setattr(driver.node.FeetechArmNode, "probe_bus", staticmethod(lambda bus: (seen.append(
+        [bus.read_u16(sid, driver.node.fb.REG_PRESENT_POSITION) for sid in driver.node.SERVO_IDS]), (True, ""))[1]))
+    assert driver.look(with_joint(1, 2148)).code == "ok"
+    assert seen == [[1948, *ticks_of(START)[1:]]]
+
+
 @pytest.mark.parametrize("joint, tick", TURNED)
 @pytest.mark.parametrize("asked_by", ["the start", "a press", "the torque service"])
 def test_a_joint_that_was_turned_too_far_gets_no_torque_whoever_asks(today, joint, tick, asked_by):

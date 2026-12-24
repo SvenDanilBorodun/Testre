@@ -28,7 +28,7 @@ import hostbuild  # noqa: E402
 from edubotics_armlink import board_client as bc  # noqa: E402
 from edubotics_armlink import discovery as D  # noqa: E402
 from edubotics_armlink import leader as L  # noqa: E402
-from edubotics_armlink.transport import FEETECH_BAUD, LINK_BAUD  # noqa: E402
+from edubotics_armlink.transport import FEETECH_BAUD, LINK_BAUD, PortBusy  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
@@ -317,6 +317,17 @@ class LeaderRescan(DiscoveryCase):
         gaps = [b - a for a, b in zip(times, times[1:])]
         self.assertGreaterEqual(len(gaps), 2)
         self.assertTrue(all(2_000_000 <= g <= 2_200_000 for g in gaps), gaps)
+
+
+class ThePcItself(DiscoveryCase):
+    def test_a_port_belongs_to_one_opener_at_a_time(self):
+        """Its own opener included: an arm link that kept a dead port open would find itself in the way."""
+        self.world.add_board("COM5")
+        first = self.world.open("COM5", LINK_BAUD)
+        with self.assertRaises(PortBusy):
+            self.world.open("COM5", LINK_BAUD)
+        first.close()
+        self.world.open("COM5", LINK_BAUD).close()
 
 
 class BoardClientOnTheWorld(DiscoveryCase):

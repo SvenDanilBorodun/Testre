@@ -266,7 +266,7 @@ class Runner(SittingCase):
             self.assertEqual(code, 0, self.said[-3:])
             self.assertIn("complete", self.said[-1])
         ran = [a[0] for a in self.started]
-        self.assertEqual(ran.count("rg_h1_hold_home.py"), 12)
+        self.assertEqual(ran.count("rg_h1_hold_home.py"), 11, "the two hours are the hold at HOME without a payload too")
         self.started.clear()
         for number in sitting.SITTINGS:
             self.assertEqual(self.play(number), 0)

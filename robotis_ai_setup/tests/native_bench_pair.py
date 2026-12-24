@@ -75,7 +75,7 @@ class PairCase(BenchCase):
     def runTest(self):
         """So that a script can make one."""
 
-    def on_pair(self, program, *, hand=resting, answer=None, sim=None, args=None, **options):
+    def on_pair(self, program, *, hand=resting, answer=None, sim=None, args=None, starts_moving=None, **options):
         """``program.run`` on the simulated pair: (verdict or the sentence, the record's document or None, what it said)."""
         hostbuild.need_compiler(self)
         sim = sim or SimPair(hand)
@@ -88,6 +88,8 @@ class PairCase(BenchCase):
         def ask(prompt):
             said.append("? " + prompt)
             sim.began = None                  # he reads, and his hand rests
+            if starts_moving is not None and starts_moving in prompt:
+                sim.begin()
             return answer(prompt) if answer else ""
 
         def say(text):

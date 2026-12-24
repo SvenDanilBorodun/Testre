@@ -98,7 +98,8 @@ class World:
         self.tier, self.looks, self.prepares = None, False, None
         self.accounts += 1
         self.kit = kit = kit_state.KitState(Path(self._folder.name), False, policy.Account(f"S-1-5-21-1-{self.accounts}", "x"))
-        place = types.SimpleNamespace(take=kit.take, let_go=kit.release, environment=dict)
+        place = Quiet()                          # whatever else a station asks its PC is nobody's here
+        place.take, place.let_go, place.environment = kit.take, kit.release, dict
         self.station = station = s.Supervisor(Quiet(), place, Quiet(), arm=kit.arm, arm_link=object())
         station._clock, station._let_go = types.SimpleNamespace(now=lambda: self.now), kit.release
         station._DOES = {**station._DOES, s.LOOK: lambda _: setattr(self, "looks", True), s.KILL_LOOK: lambda _: None,

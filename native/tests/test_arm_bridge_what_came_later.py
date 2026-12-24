@@ -45,7 +45,7 @@ def rig_at(position=START, **how):
 
 def limp(rig):
     """The arm is there, limp, and nothing by itself changes that."""
-    rig.until(lambda: rig.bridge.readings.newest and rig.bridge.heartbeat.flows)
+    rig.until(lambda: rig.bridge.readings.newest and rig.bridge.holds())
     return rig
 
 
@@ -99,8 +99,40 @@ def test_a_student_who_lets_go_while_a_press_waits_for_the_torque_has_a_limp_arm
         threading.Timer(0.12, lambda: switch(rig, False)).start()
         rig.activate()
         time.sleep(0.6)
-        assert whats(rig) == ["energise", "torque_off"] and rig.bridge.readings.newest.state == "limp"
-        assert rig.state("idle")["message"] == ours.ARM_IS_LIMP_DE
+        assert whats(rig) == ["energise", "torque_off", "torque_off"], "the press lets go of what it was too late for"
+        assert rig.bridge.readings.newest.state == "limp" and rig.state("idle")["message"] == ours.ARM_IS_LIMP_DE
+
+
+def test_an_off_waits_for_no_torque_on_and_is_answered_while_the_node_listens():
+    """The node gives its torque service 3.0 s. An „off“ behind a torque-on whose answer got lost came after its own error
+    message; an „on“ took up to six seconds and was believed to have failed."""
+    with rig_at(asked_for=False) as rig:
+        limp(rig)
+        rig.link.delay("energise", 1.5)
+        press = threading.Thread(target=rig.activate)
+        press.start()
+        rig.until(lambda: whats(rig) == ["energise"])
+        begun = time.monotonic()
+        assert switch(rig, False).success and time.monotonic() - begun < 0.5
+        begun = time.monotonic()
+        answer = switch(rig, True)               # and this one has the press before it
+        assert (answer.success, answer.message) == (False, ours.STATION_SILENT_DE) and time.monotonic() - begun < 1.0
+        press.join(10)
+        rig.until(lambda: rig.bridge.readings.newest.state == "limp")
+        time.sleep(0.3)
+        assert rig.bridge.readings.newest.state == "limp"
+
+
+def test_an_overtaken_press_leaves_the_card_with_what_still_stands():
+    """The board stopped for something before this press, and an „off“ came before the press had freed it."""
+    with rig_at(asked_for=False) as rig:
+        limp(rig)
+        rig.link.latch("tracking_stop")
+        rig.link.delay("energise", 0.3)
+        threading.Timer(0.12, lambda: switch(rig, False)).start()
+        rig.activate()
+        time.sleep(0.6)
+        assert unwell(rig) == rig.link.latch_sentence("tracking_stop")
 
 
 @pytest.mark.parametrize("asks", ["the press", "/v1/home", "the torque service"])
@@ -218,7 +250,7 @@ def test_what_a_lost_answer_did_is_read_from_a_new_reading():
         limp(rig)
         rig.link.on_its_thread(lambda: (setattr(rig.link, "sampling", False), setattr(rig.link, "state", "hold")))
         assert not rig.bridge.readings.newest.torqued
-        threading.Timer(0.1, lambda: setattr(rig.link, "sampling", True)).start()
+        threading.Timer(0.03, lambda: setattr(rig.link, "sampling", True)).start()
         assert rig.bridge.power._seen(lambda sample: sample.torqued)
 
 
@@ -252,7 +284,49 @@ def test_a_refusal_ends_with_the_first_reading_that_shows_the_arm_under_power():
         rig.row(follower_code="wrongway")
         rig.link.on_its_thread(lambda: setattr(rig.link, "state", "hold"))
         rig.row(follower_code="ok", follower_message="", torqued=True)
-        assert rig.state("idle")["message"] == ours.ARM_IS_STIFF_DE
+        assert rig.until(lambda: rig.states[-1]["message"] == ours.ARM_IS_STIFF_DE)
+
+
+def test_a_request_the_board_never_heard_of_is_no_yes():
+    """The answer is „busy“ as well, and only the arm tells the two apart."""
+    with rig_at(asked_for=False) as rig:
+        limp(rig)
+        rig.link.latch("stop_key")
+        rig.link.answer("energise", "busy")
+        assert not rig.activate().success and unwell(rig) == fake_link.sentence("busy")
+        rig.link.answer("clear_latch", "busy")
+        assert rig.activate().success
+        rig.until(lambda: "clear_latch" in whats(rig))
+        assert unwell(rig) == fake_link.sentence("busy") and "trajectory" not in whats(rig)
+        assert rig.bridge.readings.newest.latches == {"stop_key"}
+
+
+def test_a_program_whose_answer_was_lost_has_the_arm_all_the_same():
+    """Whoever checks an arrival, or set out before it, is not the last one any more."""
+    from bridge_rig import message
+
+    with rig_at() as rig:
+        rig.ready()
+        before = rig.bridge.rail.generation
+        rig.link.lose("trajectory")
+        rig.server.rail.publish(message([(0.5, START)]))
+        rig.until(lambda: whats(rig)[-1] == "trajectory")
+        rig.until(lambda: rig.bridge.rail.generation != before)
+
+
+def test_a_row_of_a_run_that_is_not_the_node_s_any_more_goes_nowhere():
+    """The board thought about its mode while one run ended and the next began (the first check's m2)."""
+    from bridge_rig import message
+
+    with rig_at() as rig:
+        rig.ready()
+        rig.link.delay("mode", 0.3)
+        rig.server.start_a_run()
+        rig.server.rail.publish(message([(0.0, START)]))
+        rig.until(lambda: "mode" in whats(rig))
+        rig.server.start_a_run()
+        time.sleep(0.6)
+        assert "setpoint" not in whats(rig)
 
 
 # ── the rail has one user ────────────────────────────────────────────────────────────────────────────────────
@@ -339,11 +413,14 @@ def test_the_start_waits_for_the_board_and_for_the_engine_to_see_it():
     with rig_at(spins=False) as rig:
         bridge = rig.bridge
         rig.until(lambda: bridge.readings.newest)
-        assert bridge.heartbeat.flows is False, "nobody has beaten yet"
-        for follower, flows in (("ok", False), ("connecting", True), ("lost", True), ("absent", True)):
-            bridge.events.link_state, bridge.heartbeat.flows = LinkState(follower, "absent", "ok"), flows
+        bridge.power.tick()
+        assert bridge.holds() is False and "energise" not in whats(rig), "nobody has beaten yet"
+        rig.link.heartbeat(0.0)
+        rig.until(bridge.holds)
+        for follower in ("connecting", "lost", "absent"):
+            bridge.events.link_state = LinkState(follower, "absent", "ok")
             bridge.power.tick()
-            assert "energise" not in whats(rig), (follower, flows)
+            assert "energise" not in whats(rig), follower
         bridge.events.link_state = LinkState("ok", "absent", "ok")
         bridge.power.tick()
         assert whats(rig) == ["energise"]
@@ -463,7 +540,7 @@ def test_the_station_hears_of_the_torque_before_it_comes():
 def test_an_older_row_on_its_way_is_not_the_one_the_torque_waits_for():
     from edubotics_robot.arm_bridge import events
 
-    sent, torqued, closing = [], [False], threading.Event()
+    sent, torqued = [], [False]
 
     class Slow:
         def send(self, _event, **fields):
@@ -474,17 +551,17 @@ def test_an_older_row_on_its_way_is_not_the_one_the_torque_waits_for():
         now = {"torqued": torqued[0], "number": len(sent)}
         time.sleep(0.05)
         return now
-    rows = events.Rows(Slow(), compose, closing)
+    rows = events.Rows(Slow(), compose)
+    rows.start()
     try:
         for moment in (0.02, 0.07) * 3:          # an older one is being written, or being sent
             torqued[0] = False
             rows.changed()
             time.sleep(moment)
             torqued[0] = True
-            rows.tell_now()
-            assert sent[-1] is True
+            assert rows.tell_now(1.0)["torqued"] is True and sent[-1] is True
     finally:
-        closing.set()
+        rows.over = True
 
 
 def test_a_press_with_a_silent_servo_keeps_its_name_on_the_card():
@@ -541,7 +618,8 @@ def test_no_torque_comes_on_that_the_station_has_not_heard_of():
         rig.control.send = lambda *given, **fields: (listens.wait(30), send(*given, **fields))
         begun = time.monotonic()
         answer = switch(rig, True)
-        assert (answer.success, answer.message) == (False, ours.STATION_SILENT_DE) and time.monotonic() - begun < 2.5
+        assert (answer.success, answer.message) == (False, ours.STATION_SILENT_DE)
+        assert time.monotonic() - begun < 1.5, "an honest no while the node still listens"
         assert whats(rig) == ["energise", "torque_off"] and not rig.bridge.readings.newest.powered
         said = len(rig.control.rows)
         listens.set()
@@ -557,11 +635,15 @@ def test_a_start_waits_for_a_station_that_does_not_listen_yet(monkeypatch):
         listens, send = threading.Event(), rig.control.send
         rig.control.send = lambda *given, **fields: (listens.wait(30), send(*given, **fields))
         rig.until(lambda: rig.bridge.readings.newest)
-        rig.bridge.heartbeat.flows = True
+        rig.link.heartbeat(0.0)                 # nothing else beats here
+        rig.until(rig.bridge.holds)
         for _ in range(4):                       # more often than the three tries a refusal of the board has
-            rig.bridge.power.tick()
+            rig.link.heartbeat(0.0)
             time.sleep(0.35)
+            rig.bridge.power.tick()
         assert "energise" not in whats(rig)
         listens.set()
+        rig.link.heartbeat(0.0)
+        time.sleep(0.35)
         rig.bridge.power.tick()
         assert whats(rig) == ["energise"]

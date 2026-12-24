@@ -31,7 +31,7 @@ def test_a_minute_that_is_gone_is_one_heartbeat_and_a_new_activation(monkeypatch
         rig.ready()
         rig.activate()
         rig.until(lambda: rig.bridge.readings.newest.state == "moving") if moving else rig.state("active")
-        rig.until(lambda: rig.bridge.heartbeat.flows)
+        rig.until(lambda: rig.bridge.holds())
         now, now_ns = time.monotonic, time.monotonic_ns
         monkeypatch.setattr(time, "monotonic", lambda: now() + SLEPT_S)
         monkeypatch.setattr(time, "monotonic_ns", lambda: now_ns() + SLEPT_S * 1_000_000_000)

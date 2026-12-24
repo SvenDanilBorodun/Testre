@@ -129,7 +129,7 @@ def test_a_joint_that_was_turned_too_far_gets_no_torque_whoever_asks(today, join
     sentence = today.says(position)
     assert sentence and "von selbst weiter" in sentence
     with rig_at(position, asked_for=asked_by == "the start") as rig:
-        rig.until(lambda: rig.bridge.readings.newest and rig.bridge.heartbeat.flows)
+        rig.until(lambda: rig.bridge.readings.newest and rig.bridge.holds())
         if asked_by == "a press":
             answer = rig.activate()
             assert (answer.success, answer.message) == (False, sentence)
@@ -174,7 +174,7 @@ def test_after_a_refused_press_the_refusal_goes_with_the_joint_and_the_arm_stays
 
     monkeypatch.setattr(torque, "LOOK_AGAIN_S", 0.3)
     with rig_at(with_joint(3, 100), asked_for=False) as rig:
-        rig.until(lambda: rig.bridge.readings.newest and rig.bridge.heartbeat.flows)
+        rig.until(lambda: rig.bridge.readings.newest and rig.bridge.holds())
         assert not rig.activate().success
         turns(rig, START)
         rig.row(follower_code="ok", follower_message="", torqued=False)
@@ -202,7 +202,7 @@ def test_the_reading_that_is_judged_is_younger_than_the_question():
     from std_srvs.srv import SetBool
 
     with rig_at(START, asked_for=False) as rig:
-        rig.until(lambda: rig.bridge.readings.newest and rig.bridge.heartbeat.flows)
+        rig.until(lambda: rig.bridge.readings.newest and rig.bridge.holds())
         rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
         answer = rig.call(SetBool, "/v1/set_torque", data=True)
         assert not answer.success and answer.message == rig.bridge.power.refusal.sentence_de and energised(rig) == 0
@@ -212,9 +212,10 @@ def test_the_start_does_not_go_by_what_it_saw_before():
     """The arm was well when it was seen last, and nobody has seen it since. ``tick`` by hand: nothing else runs."""
     with rig_at(START, spins=False) as rig:
         rig.until(lambda: rig.bridge.readings.newest)
+        rig.link.heartbeat(0.0)                  # nothing else beats here
+        rig.until(rig.bridge.holds)
         rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
         time.sleep(0.1)
-        rig.bridge.heartbeat.flows = True
         rig.bridge.power.tick()
         assert energised(rig) == 0 and rig.bridge.power.refusal is not None
 
@@ -286,6 +287,44 @@ def test_hand_guiding_is_over_when_the_supply_or_the_board_was_gone(today, how):
         assert (answer.success, answer.message, energised(rig)) == (False, today.says(with_joint(2, 50)), 1)
 
 
+def test_hand_guiding_is_over_with_the_next_torque_on():
+    """„Off“, „on“, and then the arm loses its power for a moment: nobody let go of it this time."""
+    from std_srvs.srv import SetBool
+
+    with rig_at(START) as rig:
+        rig.ready()
+        assert rig.call(SetBool, "/v1/set_torque", data=False).success
+        assert rig.call(SetBool, "/v1/set_torque", data=True).success
+        rig.until(lambda: rig.bridge.readings.newest.torqued)
+        rig.link.on_its_thread(lambda: setattr(rig.link, "state", "limp"))
+        turns(rig, with_joint(2, 50))
+        rig.until(lambda: rig.bridge.readings.newest.position[1] < -3)
+        assert not rig.activate().success and energised(rig) == 2
+
+
+def test_an_arm_that_hangs_by_some_of_its_servos_is_looked_at():
+    """„Held“ is an arm whose six servos are under power. One that lost it may stand anywhere."""
+    from std_srvs.srv import SetBool
+
+    with rig_at(START) as rig:
+        rig.ready()
+        rig.link.on_its_thread(lambda: (setattr(rig.link, "one_lost_its_power", True),
+                                        setattr(rig.link, "position", with_joint(2, 50))))
+        rig.until(lambda: not rig.bridge.readings.newest.torqued)
+        assert not rig.call(SetBool, "/v1/set_torque", data=True).success and energised(rig) == 1
+
+
+def test_an_arm_that_was_held_at_the_start_does_not_come_on_by_itself_later():
+    from bridge_rig import Rig
+    import fake_link
+
+    with Rig(fake_link.FakeLink(START, state="hold")) as rig:
+        rig.until(lambda: not rig.bridge.power.by_itself)
+        rig.link.on_its_thread(lambda: setattr(rig.link, "state", "limp"))
+        time.sleep(1.2)
+        assert energised(rig) == 0
+
+
 def test_after_hand_guiding_nobody_looks_as_today():
     """Today's ``set_torque`` holds the edge alone against a joint, and that is the board's. The owner kept it so
     (2026-12-24)."""
@@ -319,7 +358,7 @@ def test_an_arm_that_is_held_is_not_looked_at():
 
     link = fake_link.FakeLink(with_joint(2, 50), state="hold")
     with Rig(link) as rig:
-        rig.until(lambda: rig.bridge.readings.newest and rig.bridge.heartbeat.flows)
+        rig.until(lambda: rig.bridge.readings.newest and rig.bridge.holds())
         time.sleep(0.4)
         assert energised(rig) == 0, "held since the environment before: it stays as it is"
         assert rig.call(SetBool, "/v1/set_torque", data=True).success

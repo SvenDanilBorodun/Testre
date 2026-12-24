@@ -12,6 +12,7 @@ its own sends one, and a tick that comes late sends one and not the ones that ar
 from __future__ import annotations
 
 import time
+from typing import Optional
 
 from edubotics_runtime import cospin
 from edubotics_runtime.logger import Logger
@@ -26,9 +27,8 @@ class Heartbeat:
     def __init__(self, link, server) -> None:
         """``server()``: the node called ``physical_ai_server``, or ``None``."""
         self._link, self._server = link, server
-        self.flows = False                   # one was handed over: the engine sees the arm and can act
+        self.last: Optional[float] = None    # when one was handed over: the engine saw the arm and could act
         self.lost = 0                        # handed to an arm link that is gone
-        self._last = None
 
     def attach(self, node, group) -> None:
         node.create_timer(PERIOD_S, self.beat, callback_group=group)
@@ -38,9 +38,9 @@ class Heartbeat:
         turned = getattr(server, "_sensor_alive_mono", None)
         if turned is None or now - turned >= FRESH_S:
             return
-        if self._last is not None and now - self._last > LATE_S:
-            _LOGGER.warning(f"no heartbeat for {now - self._last:.2f} s; {cospin.busy_workers(server.executor)} workers of the "
+        if self.last is not None and now - self.last > LATE_S:
+            _LOGGER.warning(f"no heartbeat for {now - self.last:.2f} s; {cospin.busy_workers(server.executor)} workers of the "
                             f"node are busy now")
-        self._last, self.flows = now, True
+        self.last = now
         if not self._link.heartbeat(now - turned):
             self.lost += 1

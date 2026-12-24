@@ -76,8 +76,10 @@ def test_the_numbers_are_the_code_s_own():
     from edubotics_robot.arm_bridge import link_iface
 
     bridge = REPO / "native" / "engine" / "edubotics_robot" / "arm_bridge"         # read: these two need the ROS names
-    assert link_iface.REQUEST_S == 2.0 and "\nTOLD_S = 1.0 " in (bridge / "events.py").read_text("utf-8")
-    assert "\nREADING_S = 0.5 " in (bridge / "torque.py").read_text("utf-8") and budget._POWER_S == 0.5 + 1.0 + 2.0 + 0.5
+    torque = (bridge / "torque.py").read_text("utf-8")
+    assert link_iface.REQUEST_S == 2.0 and "\nBEFORE_S = 1.5 " in torque and "\nSEEN_S = 0.1 " in torque
+    assert budget._POWER_S == 1.5 + link_iface.REQUEST_S + 0.1
+    assert "\nNODE_BEFORE_S = 0.5 " in torque and 0.5 + link_iface.REQUEST_S + 0.1 < 3.0 - 0.3, "the node gives it 3.0 s"
 
 
 @pytest.fixture
@@ -112,7 +114,7 @@ def beats_beside(with_the_bridge, members: dict, seconds: float) -> list:
 
     with with_the_bridge() as rig:
         rig.ready()
-        rig.until(lambda: rig.bridge.heartbeat.flows)
+        rig.until(lambda: rig.bridge.holds())
         inside, together = [], threading.Event()
 
         def member(sleeps: float):
@@ -153,7 +155,7 @@ def test_a_saturated_executor_sends_no_heartbeat(with_the_bridge):
 
     with with_the_bridge() as rig:
         rig.ready()
-        rig.until(lambda: rig.bridge.heartbeat.flows)
+        rig.until(lambda: rig.bridge.holds())
         inside, over = [], threading.Event()
 
         def stuck() -> None:

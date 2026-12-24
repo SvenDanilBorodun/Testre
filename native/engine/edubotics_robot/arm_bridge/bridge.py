@@ -34,6 +34,8 @@ NODE_NAME, SERVER_NODE = "edubotics_arm_bridge", "physical_ai_server"
 CONNECT_S = 5.0
 TICK_S = 0.05
 FIND_AGAIN_S = 5.0               # an unanswered question about the servos
+HELD_S = 1.0                     # the board's own ``T_LINK``
+HEARD_S = 2.5                    # its health line comes once a second
 COUNTED_S = 10.0                 # one line for the half readings of this long
 NOT_SEEN = Answer(False, "no_readings", driver.agent.MSG_NO_JOINTS)
 _LOGGER = Logger(NODE_NAME)
@@ -48,12 +50,12 @@ class ArmBridge:
         self.readings = Readings()
         self.heartbeat = Heartbeat(link, self._server)
         self.rail = Rail(link, self._server, lambda answer: self.events.refused(answer))
-        self.power = Power(link, self.readings, asked_for, ready=self._sees_the_arm, unseen=self._why_unseen,
-                           before=lambda: self.rows.tell_now(), changed=self._power_changed,
+        self.power = Power(link, self.readings, lambda: self.rail.generation, asked_for, held=self.holds,
+                           unseen=self._why_unseen, tell=self._tell_the_station, changed=self._power_changed,
                            stiff=lambda: _LOGGER.info(f"[INFO] {texts_de.ARM_IS_STIFF_DE}"))
         self.home = Home(link, self.readings, self.rail, self.power, self._closing)
         self.activation = Activation(link, self.home, self.readings, self._why_not, self._at_rest)
-        self.rows = Rows(control, self._row, self._closing)
+        self.rows = Rows(control, self._row)
         self.events = Events(link, self._server, self.rail, self.activation, self.readings, self.rows.changed)
         self.tower = TowerState(self.readings, self._closing)
         self._counted, self._count_at = 0, 0.0
@@ -63,6 +65,7 @@ class ArmBridge:
         link.on_sample, link.on_event, link.on_link_state = self._on_sample, self._on_event, self._on_link_state
 
     def connect(self) -> None:
+        self.rows.start()
         answer = self._link.connect(CONNECT_S)
         if answer.ok:
             return
@@ -119,7 +122,6 @@ class ArmBridge:
         if partial != self._counted and now - self._count_at >= COUNTED_S:
             _LOGGER.warning(f"{partial - self._counted} readings of the arm missed a servo")
             self._counted, self._count_at = partial, now
-        self.rows.changed()
 
     # ── what the parts ask each other ──────────────────────────────────────
     def _server(self):
@@ -134,13 +136,26 @@ class ArmBridge:
             if self._context.ok():
                 raise
 
-    def _sees_the_arm(self) -> bool:
-        state = self.events.link_state
-        return state is not None and state.follower == "ok" and self.heartbeat.flows
+    def holds(self) -> bool:
+        """Whether this tier holds the arm: its heartbeats reach the board, which else lets go of it after five minutes. The
+        board says so itself in every reading. Without one (a servo is silent) the last heartbeat that was handed over counts,
+        while the board says anything at all."""
+        state, now = self.events.link_state, time.monotonic()
+        if state is None or state.follower != "ok":
+            return False
+        if (newest := self.readings.now(HELD_S)) is not None:
+            return newest.beaten
+        beat = self.heartbeat.last
+        return beat is not None and now - beat <= HELD_S and now - self._link.heard_at() <= HEARD_S
+
+    def _tell_the_station(self, within_s: float) -> bool:
+        """``arm_watch.py``: it has heard that the torque comes, and that somebody holds the arm."""
+        row = self.rows.tell_now(within_s)
+        return row is not None and row["torqued"] is True and row["held"]
 
     def _ask_for_the_finding(self) -> None:
         """A request, so it has its place in the tick; what is no reason but worth a line is said as the driver says it."""
-        if self._found is None and self._sees_the_arm() and time.monotonic() >= self._find_at:
+        if self._found is None and self.holds() and time.monotonic() >= self._find_at:
             self._find_at = time.monotonic() + FIND_AGAIN_S
             if (found := self._link.finding()) is not None:
                 self._found = found
@@ -180,8 +195,7 @@ class ArmBridge:
         return None
 
     def _row(self) -> dict:
-        """``torqued`` is true before the arm is: a tier that dies in that moment leaves an arm that is held, and its last
-        word is what the station believes then (``Supervisor``'s docstring)."""
+        """``torqued`` is true before the arm is, and false only by a reading (``arm_watch.py`` has the table)."""
         state, verdicts, refusal = self.events.link_state, self.events.verdicts, self.power.refusal
         code, sentence_de = verdicts["follower"]
         if code == "ok" and refusal is not None:
@@ -190,6 +204,6 @@ class ArmBridge:
         return {"follower_state": state.follower if state else "connecting", "follower_code": code,
                 "follower_message": sentence_de, "leader_state": state.leader if state else "absent",
                 "leader_code": verdicts["leader"][0], "leader_message": verdicts["leader"][1],
-                "torqued": True if self.power.coming else None if newest is None else newest.powered,
+                "held": self.holds(), "torqued": True if self.power.coming else None if newest is None else newest.powered,
                 "partial_samples": self._link.partial_samples()}
 

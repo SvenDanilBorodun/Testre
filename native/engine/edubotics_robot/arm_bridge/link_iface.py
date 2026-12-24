@@ -46,6 +46,7 @@ class Sample(NamedTuple):
     state: str                       # the kernel's: ``limp``, ``hold``, ``moving``, ``setpoint``, ``provision_fault`` …
     torqued: bool                    # every servo is under power
     powered: bool                    # some servo is
+    beaten: bool                     # the board had a heartbeat within the last second, by its own clock
     latches: frozenset               # what holds the arm until somebody clears it, by ``clear_latch``'s keys
     position: tuple
     velocity: tuple
@@ -85,3 +86,4 @@ class ArmLink(Protocol):
     def finding(self) -> Optional[Finding]: ...                                 # the board's, when this session began
     def latch_sentence(self, latch: str) -> str: ...                            # when its event did not say it
     def partial_samples(self) -> int: ...                                       # readings that missed a servo, so far
+    def heard_at(self) -> float: ...                                            # when the board said anything at all

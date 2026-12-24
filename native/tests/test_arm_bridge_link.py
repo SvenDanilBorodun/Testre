@@ -13,6 +13,7 @@ from pathlib import Path
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -362,13 +363,17 @@ def test_a_reading_is_handed_on_in_names_and_seconds():
     samples: list = []
     link.on_sample = samples.append
     given = spec_b_client.FollowerSample(2_500_000, 7_250_000_000, 9, 4, wire.ENUMS["kernel_state"]["provision_fault"], 0,
-                                         0b000100, 1 << wire.BITS["latch"]["stop_key"] | 1, 0, (1.0,) * 6, (2.0,) * 6,
+                                         0b000100, 1 << wire.BITS["latch"]["stop_key"] | 1,
+                                         1 << wire.BITS["state_flags"]["link_ok"], (1.0,) * 6, (2.0,) * 6,
                                          (0.5,) * 6, (0,) * 6, (0.0,) * 6, (0,) * 6, 0, 0, 0)
     client.callbacks["on_follower"](given)
-    client.callbacks["on_follower"](given._replace(torque_mask=0x3F, kernel_state=99))
-    assert samples[0] == link_iface.Sample(7.25, 2.5, 9, "provision_fault", False, True, frozenset({"stop_key", "collision"}),
+    client.callbacks["on_follower"](given._replace(torque_mask=0x3F, kernel_state=99, flags=0xFF & ~8))
+    assert samples[0] == link_iface.Sample(7.25, 2.5, 9, "provision_fault", False, True, True, frozenset({"stop_key", "collision"}),
                                            (1.0,) * 6, (2.0,) * 6, (0.5,) * 6)
-    assert samples[1].torqued and samples[1].state == "99"
+    assert samples[1].torqued and samples[1].state == "99" and not samples[1].beaten
+    assert link.heard_at() == 7.25
+    client.callbacks["on_health"](SimpleNamespace(arrival_mono_ns=9_000_000_000))
+    assert link.heard_at() == 9.0, "it speaks while a servo is missing, too"
 
 
 def test_the_fake_says_spec_bs_words():

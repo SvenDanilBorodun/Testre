@@ -29,9 +29,9 @@ class Group(NamedTuple):
 
 # The torque service, asked by the node: 2.0 s for it to be there, 3.0 s for its answer.
 _TORQUE_S = 5.0
-# The bridge's own torque-on: 0.5 s for a reading to judge, 1.0 s to tell the station, the request, 0.5 s to see what a lost
-# answer did. It stands behind one that is on its way.
-_POWER_S = 4.0
+# The bridge's own torque-on: 1.5 s for whatever goes before it (one that is on its way, readings, the word to the station),
+# the request, 0.1 s to see what a lost answer did.
+_POWER_S = 3.6
 
 GROUPS = {
     # the node's own (the lane snapshot's names; ``own:`` is a group for one timer alone)
@@ -55,12 +55,12 @@ GROUPS = {
     # the arm bridge's: a request to the arm link is answered or given up after 2.0 s (``link_iface.REQUEST_S``)
     "bridge:hb": Group(EXCLUSIVE, 0.0, "a heartbeat is handed over, never waited for"),
     "bridge:rail": Group(EXCLUSIVE, 4.0, "a request, and before it the one of whoever has the rail"),
-    "bridge:svc": Group(REENTRANT, 2 * _POWER_S + 7.35,
-                        "the way home: the torque, behind a try that is on its way, 0.5 s for a reading, 2.25 s in which the "
+    "bridge:svc": Group(REENTRANT, _POWER_S + 7.35,
+                        "the way home: the torque, 0.5 s for a reading, 2.25 s in which the "
                         "servos pull a joint into its window, 0.6 s of judging, the rail and its request"),
-    "bridge:tick": Group(EXCLUSIVE, 2 * _POWER_S + 6.0,
+    "bridge:tick": Group(EXCLUSIVE, _POWER_S + 6.0,
                          "the board's mode as the rail's, once the question what it found on its servos, then one try to put "
-                         "the arm under power, behind the student's"),
+                         "the arm under power"),
 }
 
 # Who can block at once, by what the arm is doing: the node lets one of recording, program, hand and cloud run at a time.

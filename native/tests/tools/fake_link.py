@@ -83,6 +83,7 @@ class FakeLink:
         self._setpoint = None
         self._heartbeat_at = None
         self._was_silent = False
+        self._heard_at = float("-inf")
         self._booted = time.monotonic()
         self._thread = threading.Thread(target=self._run, daemon=True, name="fake-link-reader")
         self._stopped = threading.Event()
@@ -153,14 +154,18 @@ class FakeLink:
             if not self._session.is_set() or self.gone:
                 continue
             now = time.monotonic()
+            self._heard_at = now
             self._move(now)
             if not self.sampling:
                 self.missed += 1
             elif self.on_sample is not None:
                 on = self.state not in ("limp", "provision_fault", "boot_probing")
                 self.on_sample(Sample(now, now - self._booted, self.boot_id, self.state,
-                                      on and not self.one_lost_its_power, on, self.latches,
+                                      on and not self.one_lost_its_power, on, self._beaten(now), self.latches,
                                       tuple(self.position), (0.0,) * 6, (0.0,) * 6))
+
+    def _beaten(self, now: float) -> bool:
+        return self._heartbeat_at is not None and now - self._heartbeat_at < HEARTBEAT_LIMIT_S
 
     def _move(self, now: float) -> None:
         silent, self._was_silent = self._was_silent or now - (self._heartbeat_at or 0.0) >= HEARTBEAT_LIMIT_S, False
@@ -184,7 +189,7 @@ class FakeLink:
     def _latch(self, name: str, event: bool) -> None:
         self.latches |= {name}
         self._path, self._setpoint = [], None
-        self.state = "limp" if name in ("idle_torque_off", "runaway") else "hold"
+        self.state = "limp" if self.state == "limp" or name in ("idle_torque_off", "runaway") else "hold"
         if event:
             code = EVENT_OF.get(name, name)
             self.on_event(Event(code, sentence(code), name))
@@ -334,6 +339,9 @@ class FakeLink:
     def latch_sentence(self, latch: str) -> str:
         code = EVENT_OF.get(latch, latch)
         return sentence(code) if code not in PARAMETERS else sentence("latched")
+
+    def heard_at(self) -> float:
+        return self._heard_at
 
     def partial_samples(self) -> int:
         return self.missed

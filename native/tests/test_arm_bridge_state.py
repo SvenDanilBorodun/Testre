@@ -36,7 +36,7 @@ def readings():
             self._publish = lambda message: self.stamps.append(message.header.stamp.sec + message.header.stamp.nanosec * 1e-9)
 
         def feed(self, arrival: float, board: float, boot_id: int = 1) -> float:
-            self.on_sample(Sample(arrival, board, boot_id, "hold", True, True, frozenset(), (0.0,) * 6, (0.0,) * 6, (0.0,) * 6))
+            self.on_sample(Sample(arrival, board, boot_id, "hold", True, True, True, frozenset(), (0.0,) * 6, (0.0,) * 6, (0.0,) * 6))
             return self.stamps[-1]
 
         def link(self, follower: str) -> None:

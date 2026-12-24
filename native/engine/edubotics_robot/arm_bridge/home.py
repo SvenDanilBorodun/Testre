@@ -93,7 +93,7 @@ class Home:
 
     def begin(self, since: int):
         """``None`` with the arm under power, or the ``Answer`` why it has none."""
-        answer = self._power.now(lambda: self._still(since)) if self._power.wanted() else None
+        answer = self._power.now(since) if self._power.wanted() else None
         return None if answer is None or answer.ok else answer
 
     def glide(self, since: int, clear=lambda latches: "") -> Glide:

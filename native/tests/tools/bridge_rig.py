@@ -160,6 +160,7 @@ class Rig:
 
     def __exit__(self, *exc) -> None:
         self.context.try_shutdown()
+        self.bridge.rows.over = True
         if exc[0] is None and self.broke:
             raise self.broke[0]
         if self._spins:

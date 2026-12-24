@@ -35,8 +35,8 @@ from edubotics_runtime.logger import Logger
 
 SAID_AGAIN_S = 5.0
 MENDED_S = 2.0
-TOLD_S = 1.0                     # a station that lives takes a line within a millisecond
 ROWS_S = 0.5                     # the count of half readings can change a hundred times a second
+SAID_S = 2.0                     # the station wants a word every 5 s (``arm_watch.WORD_S``)
 FRESH_S = 1.0
 NO_LEADER = "leader_absent"
 RUN_ENDS_WITH = {"setpoint_lost": texts_de.CLOUD_ARM_LINK_LOST_DE, "restart_hold": texts_de.ARM_BOARD_RESTARTED_DE}
@@ -134,40 +134,44 @@ class Events:
 
 
 class Rows:
-    """The arm rows of the station's ``/status``: ``arm_state`` on the control channel, whole, whenever something of it is
-    new (``Supervisor``'s docstring has the table). The ports stay what the last look at the arms said."""
+    """The arm rows of the station's ``/status``, and whether somebody holds the arm: ``arm_state`` on the control channel, whole
+    (``Supervisor``'s docstring has the table, ``arm_watch.py`` what it means). What is new is said when ``changed`` says so or
+    this finds it, twice a second, and what is not new every ``SAID_S``: the station takes a tier that is silent for one that
+    holds nothing. So this goes on until the process ends, whatever the node still does."""
 
-    def __init__(self, control, compose, closing: threading.Event) -> None:
-        self._control, self._compose, self._closing = control, compose, closing
-        self._new, self._now, self._told = threading.Event(), threading.Event(), threading.Event()
-        self._sent: Optional[dict] = None
+    def __init__(self, control, compose) -> None:
+        self._control, self._compose = control, compose
+        self._look, self._told = threading.Event(), threading.Event()
+        self._row: Optional[dict] = None
+        self._said_at = float("-inf")
         self._asked = self._served = 0           # ``tell_now``, by number: a row on its way may be older
+        self.over = False                        # a test's process goes on
+
+    def start(self) -> None:
+        """Once every part of the bridge is there."""
         threading.Thread(target=self._run, daemon=True, name="arm-rows").start()
 
     def changed(self) -> None:
-        self._new.set()
+        self._look.set()
 
-    def tell_now(self) -> bool:
-        """Whether the station has the row as it is now; one that takes nothing for ``TOLD_S`` has it not."""
+    def tell_now(self, within_s: float) -> Optional[dict]:
+        """The row as it is now, once its line is on the way: before whatever is done after this. ``None``: the pipe is full, and
+        nobody has read from it for long."""
         self._asked = mine = self._asked + 1
-        self._now.set()
-        self._new.set()
-        end = time.monotonic() + TOLD_S
+        self._look.set()
+        end = time.monotonic() + within_s
         while self._served < mine and (left := end - time.monotonic()) > 0:
             self._told.wait(left)
             self._told.clear()
-        return self._served >= mine
+        return self._row if self._served >= mine else None
 
     def _run(self) -> None:
-        while not self._closing.is_set():
-            self._new.wait()
-            self._new.clear()
-            self._now.clear()
-            serves = self._asked
-            row = self._compose()
-            if row != self._sent:
-                self._sent = row
+        while not self.over:
+            self._look.clear()
+            serves, row, now = self._asked, self._compose(), time.monotonic()
+            if row != self._row or now - self._said_at >= SAID_S:
                 self._control.send("arm_state", **row)
+                self._row, self._said_at = row, now
             self._served = serves
             self._told.set()
-            self._now.wait(ROWS_S)
+            self._look.wait(ROWS_S)

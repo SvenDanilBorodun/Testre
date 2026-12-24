@@ -23,6 +23,7 @@ from edubotics_proc import board_finding
 from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState, Sample
 
 ALL_SERVOS = 0x3F
+LINK_OK = 1 << _wire.BITS["state_flags"]["link_ok"]
 CURRENT_A = 0.0065                  # one step of a servo's current reading (feetech_bus.REG_PRESENT_CURRENT)
 _KERNEL = {number: name for name, number in _wire.ENUMS["kernel_state"].items()}
 _WARNING = {number: name for name, number in _wire.ENUMS["health_warn_kind"].items()}
@@ -53,7 +54,9 @@ class LinkAdapter:
     def __init__(self, make_client) -> None:
         """``make_client(**callbacks)``: the client on this process's end of the pipe."""
         self.on_sample = self.on_event = self.on_link_state = None
-        self._client = make_client(on_follower=self._sample, on_event=self._event, on_link_state=self._link_state)
+        self._heard_at = float("-inf")
+        self._client = make_client(on_follower=self._sample, on_event=self._event, on_link_state=self._link_state,
+                                   on_health=self._health)
 
     @classmethod
     def from_handle(cls, number: int) -> "LinkAdapter":
@@ -64,12 +67,17 @@ class LinkAdapter:
         return cls(functools.partial(_client.ArmLinkClient.from_connection, connection))
 
     # ── the callbacks, on the client's reader thread ───────────────────────
+    def _health(self, given) -> None:
+        """Once a second, also while a servo is missing and no whole reading comes."""
+        self._heard_at = given.arrival_mono_ns / 1e9
+
     def _sample(self, given) -> None:
+        self._heard_at = given.arrival_mono_ns / 1e9
         if self.on_sample is not None:
             self.on_sample(Sample(
                 given.arrival_mono_ns / 1e9, given.board_us / 1e6, given.boot_id,
                 _KERNEL.get(given.kernel_state, str(given.kernel_state)), given.torque_mask == ALL_SERVOS,
-                given.torque_mask != 0, _latches(given.latch_mask), given.q_rad, given.dq_rad_s, given.load_frac))
+                given.torque_mask != 0, bool(given.flags & LINK_OK), _latches(given.latch_mask), given.q_rad, given.dq_rad_s, given.load_frac))
 
     def _event(self, given) -> None:
         if self.on_event is not None:
@@ -89,6 +97,9 @@ class LinkAdapter:
     def latch_sentence(self, latch: str) -> str:
         code = next(code for code, key in _LATCH_OF.items() if key == latch)
         return _client.sentence(code) or _client.sentence("latched")
+
+    def heard_at(self) -> float:
+        return self._heard_at
 
     def partial_samples(self) -> int:
         return self._client.stats().get("partial_samples", 0)

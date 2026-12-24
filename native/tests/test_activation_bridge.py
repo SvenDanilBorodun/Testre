@@ -240,31 +240,32 @@ def test_a_probe_that_heals_after_an_activation_leaves_the_arm_alone(rig):
 
 
 def test_the_student_s_off_is_the_last_word(rig):
-    """It comes while the board still thinks about a try by itself: that try is over before the off is sent."""
+    """It comes while a try by itself is on its way to the board, and does not wait for it. The arm link puts such a try behind
+    nothing; one that was handed over in the same moment lets go again itself."""
     from std_srvs.srv import SetBool
 
     rig.link.delay("energise", 0.3)
     rig.until(lambda: len(energised(rig)) == 1)
     assert rig.call(SetBool, "/v1/set_torque", data=False).success
     time.sleep(0.5)
-    assert rig.asked() == [("energise", ()), ("torque_off", ())] and rig.bridge.readings.newest.state == "limp"
+    assert rig.asked() == [("energise", ()), ("torque_off", ()), ("torque_off", ())]
+    assert rig.bridge.readings.newest.state == "limp"
 
 
-def test_a_try_that_waited_for_the_student_s_off_is_none():
+def test_no_try_by_itself_comes_beside_a_press_or_after_the_student_s_off():
     from bridge_rig import Rig
     import fake_link
 
     with Rig(fake_link.FakeLink(START), spins=False) as rig:
-        rig.bridge.heartbeat.flows = True
+        rig.link.heartbeat(0.0)                 # nothing else beats here
+        rig.until(rig.bridge.holds)
         rig.until(lambda: rig.bridge.readings.newest)
-        with rig.bridge.power._asking:           # the student's off is being sent
-            tick = threading.Thread(target=rig.bridge.power.tick)
-            tick.start()
-            time.sleep(0.2)
-            assert tick.is_alive()
-            rig.bridge.power.by_itself = False
-        tick.join(5)
+        with rig.bridge.power._asking:           # a press is on its way: the tick neither joins it nor waits for it
+            rig.bridge.power.tick()
         assert energised(rig) == []
+        rig.bridge.power.let_go()
+        rig.bridge.power.tick()
+        assert energised(rig) == [], "the student decided"
 
 
 def test_a_student_s_on_leaves_nothing_to_try():
@@ -272,9 +273,10 @@ def test_a_student_s_on_leaves_nothing_to_try():
     import fake_link
 
     with Rig(fake_link.FakeLink(START), spins=False) as rig:
-        rig.bridge.heartbeat.flows = True
+        rig.link.heartbeat(0.0)                 # nothing else beats here
+        rig.until(rig.bridge.holds)
         rig.until(lambda: rig.bridge.readings.newest)
-        assert rig.bridge.power.now(lambda: True).ok
+        assert rig.bridge.power.now(rig.bridge.rail.generation).ok
         rig.bridge.power.tick()
         assert len(energised(rig)) == 1
 

@@ -239,12 +239,15 @@ def test_a_station_that_reads_nothing_holds_nobody_up(rig):
     assert len(sent) >= 18 and len(rig.joints) - heard > 40
 
 
-def test_a_row_goes_out_when_something_of_it_is_new_and_only_then(rig):
+def test_a_row_goes_out_when_something_of_it_is_new_or_nothing_was_for_two_seconds(rig):
+    """The station takes a tier that is silent for one that holds nothing; and it need not read the same thing all the time."""
+    from edubotics_robot.arm_bridge import events
+
     time.sleep(0.6)
-    rows = len(rig.control.rows)
-    time.sleep(1.5)
-    assert len(rig.control.rows) == rows
-    assert all(a != b for a, b in zip(rig.control.rows, rig.control.rows[1:]))
+    rows, begun = len(rig.control.rows), time.monotonic()
+    time.sleep(5.5)
+    again = rig.control.rows[rows:]
+    assert 2 <= len(again) <= (time.monotonic() - begun) / events.SAID_S + 1 and all(row == again[0] for row in again)
 
 
 def test_what_the_bridge_serves_has_the_arm_side_s_names_and_types(monkeypatch):
@@ -281,7 +284,7 @@ def test_every_name_the_bridge_asks_for_is_one_the_board_knows():
     from edubotics_robot.arm_bridge import activation, events, link_adapter, link_iface, torque
 
     latches, states = set(wire.BITS["latch"]), set(wire.ENUMS["kernel_state"])
-    assert set(events.RUN_ENDS_WITH) | activation.NOT_OURS | torque.EXPLAINED <= latches
+    assert set(events.RUN_ENDS_WITH) | activation.NOT_OURS | torque.LEFT_ALONE <= latches
     assert torque.FAULTS | link_iface.MOVING | {"limp", "hold", "setpoint"} <= states
     assert torque.MAY_PASS | {events.NO_LEADER, "torque_off", "boot"} <= set(codes.BY_NAME)
     assert set(link_adapter._LATCH_OF.values()) == latches and set(link_adapter._LATCH_OF) <= set(codes.BY_NAME)

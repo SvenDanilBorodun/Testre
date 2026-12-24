@@ -19,6 +19,7 @@ TOOLS = Path(__file__).resolve().parent / "tools"
 sys.path.insert(0, str(TOOLS))
 import product_path  # noqa: E402,F401  (the app's roots)
 import fake_link  # noqa: E402
+import reference_paths  # noqa: E402
 from edubotics_robot import texts_de as ours  # noqa: E402
 
 pytestmark = pytest.mark.stack
@@ -54,7 +55,7 @@ def switch(rig, on: bool):
     return rig.call(SetBool, "/v1/set_torque", data=on)
 
 
-def go_home(rig):
+def sends_home(rig):
     from std_srvs.srv import Trigger
 
     return rig.call(Trigger, "/v1/home")
@@ -110,7 +111,7 @@ def test_who_lets_go_before_the_torque_is_asked_for_gets_no_torque(asks):
         rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
         time.sleep(0.05)
         answers: list = []
-        ask = {"the press": rig.activate, "/v1/home": lambda: go_home(rig), "the torque service": lambda: switch(rig, True)}[asks]
+        ask = {"the press": rig.activate, "/v1/home": lambda: sends_home(rig), "the torque service": lambda: switch(rig, True)}[asks]
         asking = threading.Thread(target=lambda: answers.append(ask()))
         asking.start()
         rig.until(rig.bridge.power._asking.locked)
@@ -128,7 +129,7 @@ def test_the_way_home_of_a_service_that_something_overtook_says_so():
     with rig_at() as rig:
         rig.ready()
         rig.link.answer("trajectory", "overtaken")
-        answer = go_home(rig)
+        answer = sends_home(rig)
         assert (answer.success, answer.message) == (False, ours.OVERTAKEN_DE)
 
 
@@ -229,7 +230,7 @@ def test_a_mode_whose_answer_is_lost_is_taken_back():
         rig.until(lambda: rig.link.state == "hold" and ("mode", ("hold",)) in rig.asked())
         rig.until(lambda: not rig.bridge.rail.in_setpoint)
         assert [reason for _, _, reason, _ in rig.server.ends] == [fake_link.sentence("busy")]
-        assert go_home(rig).success, "the rail is free again"
+        assert sends_home(rig).success, "the rail is free again"
 
 
 def test_a_refusal_ends_with_the_first_reading_that_shows_the_arm_under_power():
@@ -263,7 +264,7 @@ def test_two_that_move_the_arm_wait_for_each_other():
         rig.link.trajectory = watched
         rig.link.delay("trajectory", 0.3)
         threading.Timer(0.1, rig.server.rail.publish, [message([(0.5, START)])]).start()
-        go_home(rig)
+        sends_home(rig)
         rig.until(lambda: len(most) == 2)
         assert most == [1, 1]
 
@@ -396,7 +397,7 @@ def test_the_start_says_that_the_arm_is_stiff_as_today(capfd):
         assert rig.until(lambda: rig.states[-1]["message"] == ours.ARM_IS_STIFF_DE)
     said = capfd.readouterr().err
     assert said.count(f"[INFO] {ours.ARM_IS_STIFF_DE}") == 1 and ours.CAME_BACK_DE not in said
-    today = (product_path.REPO / "robotis_ai_setup/docker/open_manipulator/feetech_arm_node.py").read_text("utf-8")
+    today = Path(reference_paths.abspath(reference_paths.DRIVER_NODE)).read_text("utf-8")
     assert "Der Arm ist bestromt und steht still." in today.replace('"\n', "").replace('                "', "")
 
 

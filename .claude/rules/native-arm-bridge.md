@@ -51,6 +51,7 @@ _Spec C, C4-09: the arm bridge of the native app, between today's node and spec 
 
 - `link_adapter.py` is the only module of the tier that imports spec B's client; `tools/fake_link.py` is the same interface for the tests, and `test_arm_bridge_link.py` holds both to one contract, the real one with spec B's arm link and soft board. A change of the interface goes through that test first.
 - **The three callbacks come on the thread that also brings the answers.** A callback that waits for an answer, for `Rail._lock`, or for a full pipe stops everything. So `Rail.interrupted` only sets what others look at, a run ends through a timer of the server node, and the rows go to the station from a thread of their own (`events.Rows`).
+- **A reading is judged before it wakes whoever waits for it** (`ArmBridge._on_sample`): a latch whose event got lost comes with it, and so does „look again“ after a silent bus. What asks the link for an answer never runs under a lock such a callback may want (`ArmBridge._why_unseen` asks nobody).
 - `connect` once and before the node file's import: the arm link looks at the ports before it reads its pipe, so `busy` means "not yet", and a second hello is refused as a second client.
 - **The bridge's node is made inside `rclpy.init()`** (`cospin.at_init`): the rail needs its reader before the server node exists, and a node needs a context.
 

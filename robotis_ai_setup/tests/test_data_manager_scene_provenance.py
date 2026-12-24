@@ -24,6 +24,7 @@ import ast
 import hashlib
 import importlib.util
 import json
+import os
 import pathlib
 import shutil
 import sys
@@ -44,6 +45,7 @@ PROVENANCE_PATH = PKG / 'scene_provenance.py'
 REPO = 'maxmuster/omx_f_Wuerfel-in-die-Schale'
 NAME = 'Würfel in die Schale'
 STAMP = 'meta/edubotics_scene_camera.json'
+RULE_STAMP = 'meta/edubotics_record_rule.json'
 TOWER_STAMP = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"3efca10f3a05","platform":"windows"}'
 MOD = None
 
@@ -385,6 +387,28 @@ class TheFramingRule(ProvenanceCase):
         dm._record_rule = 'grid'
         self.assertFalse(self.check(dm))
         self.assertEqual(dm._last_warning_message, texts().resume_record_rule_de(NAME, 'phase', 'grid'))
+
+    def test_a_stamp_that_does_not_answer_is_not_an_unknown_one(self):
+        """„Unknown“ refuses nothing: one read error, and two framings, or two record rules, were in one dataset for good."""
+        write_complete(self.path)
+        for stamp, provider, answers in ((STAMP, tower_at(NEW_W), 0), (STAMP, tower_at(NEW_W), 1), (RULE_STAMP, legacy, 0)):
+            (self.path / STAMP).unlink(missing_ok=True)
+            (self.path / RULE_STAMP).unlink(missing_ok=True)
+            (self.path / stamp).write_bytes(tower_stamp(OLD_W) if stamp == STAMP else b'{"v":1,"record_rule":"grid"}')
+            real, asked = os.open, []
+
+            def no_answer(path, *args, **kwargs):
+                if str(path).endswith(stamp.rsplit('/', 1)[-1]):
+                    asked.append(path)
+                    if len(asked) == answers + 1:            # once: its camera, or only its window; then it answers again
+                        raise OSError(5, 'Input/output error')
+                return real(path, *args, **kwargs)
+            dm = self.dm(provider)
+            dm._record_rule = 'phase'
+            with self.subTest(stamp=stamp, answers=answers), mock.patch('os.open', no_answer):
+                self.assertFalse(self.check(dm))
+                self.assertEqual(dm._last_warning_message, texts().dataset_not_now_de(NAME))
+                self.assertEqual(Calls.total(), 0, 'LeRobot opened the dataset')
 
     def test_the_sentence(self):
         self.assertEqual(

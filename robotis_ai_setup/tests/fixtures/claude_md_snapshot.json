@@ -806,6 +806,7 @@
     "physical_ai_tools/physical_ai_server/test/test_record_rule.py",
     "physical_ai_tools/physical_ai_server/test/test_record_rule_wiring.py",
     "physical_ai_tools/physical_ai_server/test/test_scene_provenance.py",
+    "physical_ai_tools/physical_ai_server/test/test_framing_after_an_edit.py",
     "robotis_ai_setup/docker/open_manipulator/scene_split.py",
     "robotis_ai_setup/gui/app/scene_split.py",
     "robotis_ai_setup/tests/test_data_manager_record_fsm.py",
@@ -816,6 +817,7 @@
    ],
    "mentions": [
     "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/utils/platform_compat.py",
     "physical_ai_tools/physical_ai_server/test/test_record_command_dispatch.py",
     "robotis_ai_setup/tests/test_resume_refusal_order.py",
     "robotis_ai_setup/tests/test_scene_provenance_lockstep.py"
@@ -829,7 +831,7 @@
     "e9f6d08911eae0d9",
     "e3b0c44298fc1c14",
     "b68f4100d3bfb26e",
-    "bf29842a9f0d869b",
+    "736cf0ee6956c5ad",
     "d17915674229aeec",
     "e3b0c44298fc1c14"
    ]
@@ -876,7 +878,7 @@
     "3478d02c6e432068",
     "9f5d4a685b3b4e48",
     "f298ce99eb2ad49d",
-    "385202e394cf0951",
+    "3713913958e7daf5",
     "dbac101cb806c90a",
     "ac500760f553bfb8",
     "e3b0c44298fc1c14"

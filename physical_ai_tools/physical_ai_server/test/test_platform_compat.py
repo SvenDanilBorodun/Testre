@@ -362,7 +362,7 @@ def test_no_retry_can_hold_up_a_frame():
     checkpoint or before a save is tried again by the next tick (``test_data_manager_generations.py``)."""
     callers = _callers({'retry_busy', 'replace_with_retry', 'unlink_with_retry', 'fsync_tree', 'read_small'})
     assert callers.pop('data_processing/data_manager.py') == {
-        'check_lerobot_dataset', '_settle_interrupted_session',         # a START, before the first frame
+        '_open_or_create_dataset', '_settle_interrupted_session',       # a START, before the first frame
         '_create_dataset_card'}                                         # an upload, in its own process
     assert set(callers) == {'utils/platform_compat.py', 'data_processing/dataset_paths.py',
                             'data_processing/dataset_sync.py', 'data_processing/hub_sync.py',
@@ -374,8 +374,9 @@ def test_no_retry_can_hold_up_a_frame():
     # These read the pointer, or hold the dataset's lock: at a START, and where an upload answers in its own process.
     asking = _callers({'live_dir', '_with_stage_lock'})['data_processing/data_manager.py']
     assert asking == {'_folder_at_start', '_check_dataset_exists', '_settle_interrupted_session', '_ask',
-                      'check_lerobot_dataset', '_create_dataset', '_write_create_record', '_upload_info_json'}
-    opening = next(n for n in ast.walk(recorder) if isinstance(n, ast.FunctionDef) and n.name == 'check_lerobot_dataset')
+                      '_open_or_create_dataset', '_why_it_does_not_open_de', '_create_dataset', '_write_create_record',
+                      '_upload_info_json'}
+    opening = next(n for n in ast.walk(recorder) if isinstance(n, ast.FunctionDef) and n.name == '_open_or_create_dataset')
     once = next(n for n in ast.walk(opening) if isinstance(n, ast.If) and ast.unparse(n.test) == 'dataset is None')
     inside = set(ast.walk(once))
     assert not [n.lineno for n in ast.walk(opening) if isinstance(n, ast.Attribute)

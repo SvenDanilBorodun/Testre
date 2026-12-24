@@ -21,7 +21,8 @@ import re
 import sys
 from typing import Optional
 
-from edubotics_sandbox import package_sid, win_api
+from edubotics_proc.sandbox import package_sid
+from edubotics_sandbox import win_api
 from edubotics_sandbox.win_api import api, check, check_code
 
 READ_AND_EXECUTE = 0x1200A9                  # FILE_GENERIC_READ | FILE_GENERIC_EXECUTE

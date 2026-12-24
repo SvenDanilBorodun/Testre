@@ -307,7 +307,7 @@ LATER = {
 
 def shuts(names=FOLDERS, list_=NOBODY, how="itself") -> str:
     """A program that shuts them, and stays if it is to be stopped in the middle."""
-    from edubotics_sandbox import package_sid
+    from edubotics_proc.sandbox import package_sid
     text = f"NAMES, LIST = {names!r}, {list_.format(package=package_sid())!r}\n" + SHUTS
     if how == "a child":
         return f"import subprocess, sys\nsubprocess.run([sys.executable, '-u', '-c', {text!r}])\n"

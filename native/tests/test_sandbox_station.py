@@ -33,8 +33,7 @@ from sandbox_rig import RUN_S, WINDOWS, product  # noqa: E402
 from test_sandbox_next_program import ALL_IS_WELL, shuts, what_it_shut, what_the_next_ones_meet  # noqa: E402
 from test_robot_tier_boot import product_python  # noqa: E402,F401  (a fixture)
 
-from edubotics_proc import channel, spawn  # noqa: E402
-import edubotics_sandbox  # noqa: E402
+from edubotics_proc import channel, sandbox, spawn  # noqa: E402
 from edubotics_sandbox import self_test, texts_de, win_acl, win_spawn  # noqa: E402
 from edubotics_station import kit_state, policy, ports, robot_env, supervisor  # noqa: E402
 
@@ -49,7 +48,7 @@ class Station:
         self.address = address
         self.control, theirs = channel.pair()
         environment = dict(os.environ, **{product.code_transport.CONTROL_PIPE_ENV: address})
-        command = edubotics_sandbox.broker_argv(theirs.number, runtime)
+        command = sandbox.broker_argv(theirs.number, runtime)
         command[0] = str(python)             # an interpreter that knows the app's import roots, as the station's own does
         self.process = spawn.spawn_child(command, inherit_handles=[theirs.number], env=environment)
         theirs.close()
@@ -98,7 +97,7 @@ def test_a_broker_that_cannot_run_says_so_once_and_ends(station, tmp_path):
     broker = station(tmp_path)
     assert broker.hears() == {"event": "unavailable", "reason": "platform", "message": texts_de.NOT_SAFE_DE,
                               "detail": "the sandbox is Windows' own"}
-    assert broker.end() == edubotics_sandbox.EXIT_UNAVAILABLE
+    assert broker.end() == sandbox.EXIT_UNAVAILABLE
     with pytest.raises(EOFError):
         broker.control.receive(RUN_S)
 
@@ -137,7 +136,7 @@ def test_a_pc_that_gives_no_container_is_said_and_the_broker_stood_behind_the_en
 
 @pytest.mark.depsfree
 def test_the_brokers_module_is_found_by_the_command_line_the_station_uses():
-    assert edubotics_sandbox.broker_argv(7, Path("C:/app/sandbox"))[1:] == [
+    assert sandbox.broker_argv(7, Path("C:/app/sandbox"))[1:] == [
         "-X", "utf8", "-I", "-m", "edubotics_sandbox.broker", "--control", "7", "--runtime", str(Path("C:/app/sandbox"))]
 
 
@@ -145,8 +144,8 @@ def test_the_brokers_module_is_found_by_the_command_line_the_station_uses():
 def test_the_containers_sid_follows_from_its_name(monkeypatch):
     """The pair is Windows' own: what it gave the spike's container on GitHub's machine (sandbox run 48890633999). The
     robot tier gets the SID before any broker runs, so it is calculated; the escape matrix holds it to the token's."""
-    monkeypatch.setattr(edubotics_sandbox, "CONTAINER_NAME", "EduBotics.Spike.Sandbox")
-    assert edubotics_sandbox.package_sid() == (
+    monkeypatch.setattr(sandbox, "CONTAINER_NAME", "EduBotics.Spike.Sandbox")
+    assert sandbox.package_sid() == (
         "S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867")
 
 
@@ -175,10 +174,10 @@ def installed_for_all():
                  str(folder / "sandbox"))
         entries = ["*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX", "*S-1-3-4:(OI)(CI)(RX,D,DC)"]
         if granted:
-            entries.append(f"*{edubotics_sandbox.package_sid()}:(OI)(CI)RX")
+            entries.append(f"*{sandbox.package_sid()}:(OI)(CI)RX")
         _run("icacls", str(folder / "sandbox"), "/inheritance:r", "/grant:r", *entries, "/Q")
         with pytest.raises(PermissionError):
-            win_acl.grant_runtime(edubotics_sandbox.package_sid(), folder / "sandbox")
+            win_acl.grant_runtime(sandbox.package_sid(), folder / "sandbox")
         return folder / "sandbox"
     yield make
     for folder in folders:
@@ -187,7 +186,7 @@ def installed_for_all():
 
 def _start(address: str, code: str):
     """A program over the control pipe of a broker in another process; the connection that is its life."""
-    listener, pipe = product.code_transport.listen_for_run(edubotics_sandbox.package_sid(), 5)
+    listener, pipe = product.code_transport.listen_for_run(sandbox.package_sid(), 5)
     listener.close()                         # nobody plays the robot: the program says so and goes on
     conn = product.code_transport.connect(address, 10.0)
     product.supervisor.write_frame(conn, {"ev": "start", "run_id": "w1", "token": "0" * 32, "language": "python", "files":
@@ -293,7 +292,7 @@ def test_a_program_that_shuts_the_containers_folders_takes_nothing_from_the_next
     """With the broker in a process of its own, as in the app (test_sandbox_next_program.py has the whole list)."""
     broker = station(sandbox_rig.windows_runtime())
     assert broker.hears() == {"event": "ready", "message": ""}, broker.log
-    account = types.SimpleNamespace(container=win_spawn.Container(edubotics_sandbox.package_sid(), ""),
+    account = types.SimpleNamespace(container=win_spawn.Container(sandbox.package_sid(), ""),
                                     connect=lambda: product.code_transport.connect(broker.address, 10.0))
 
     def run(text: str, language: str = "python"):
@@ -343,7 +342,7 @@ def test_a_broker_that_dies_takes_every_program_with_it(station, record_property
         same_name = station(runtime, broker.address)
         event = same_name.hears()
         assert (event["event"], event.get("reason")) == ("unavailable", "control_pipe"), event
-        assert same_name.end() == edubotics_sandbox.EXIT_UNAVAILABLE
+        assert same_name.end() == sandbox.EXIT_UNAVAILABLE
     successor = station(runtime)
     assert successor.hears() == {"event": "ready", "message": ""}, successor.log
     successor.control.close()                # the station is gone
@@ -359,7 +358,7 @@ def test_the_stations_own_start_serves_every_program_and_its_stop_leaves_none(
     monkeypatch.setattr(policy, "long_paths", lambda: True)             # a test's own folder has a long name
     monkeypatch.setattr(supervisor, "SANDBOX_FOLDER", sandbox_rig.windows_runtime())
     sandbox_rig.granted_window_station()
-    environments, start, argv = [], supervisor.Supervisor._start_sandbox, edubotics_sandbox.broker_argv
+    environments, start, argv = [], supervisor.Supervisor._start_sandbox, sandbox.broker_argv
     monkeypatch.setattr(supervisor.Supervisor, "_start_sandbox",
                         lambda self, environment: (environments.append(environment), start(self, environment)))
     place = robot_env.Place(tmp_path / "root", tmp_path / "root" / "settings.json", kit_state.KitState(

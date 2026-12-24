@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import sandbox_rig  # noqa: E402
 from sandbox_rig import product  # noqa: E402
 
-import edubotics_sandbox  # noqa: E402
+from edubotics_proc import sandbox  # noqa: E402
 from edubotics_sandbox import run, run_folder, self_test, texts_de, win_acl, win_limits, win_spawn  # noqa: E402
 
 pytestmark = pytest.mark.windows
@@ -368,7 +368,7 @@ def _access(path) -> str:
 
 def test_the_folder_names_the_container_once_and_everything_in_it_inherits(rig):
     win_acl.grant_runtime(rig.container.sid, rig.runtime)
-    names = (rig.container.sid.lower(), edubotics_sandbox.CONTAINER_NAME.lower())
+    names = (rig.container.sid.lower(), sandbox.CONTAINER_NAME.lower())
     for path in (rig.runtime, rig.runtime / "python" / "Lib" / "os.py", rig.runtime / "jdk" / "bin" / "java.exe"):
         said = _access(path)
         entries = [line for line in said.lower().splitlines() if any(name in line for name in names)]

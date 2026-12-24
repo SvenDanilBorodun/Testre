@@ -116,7 +116,7 @@ def tier_argv(folder: Path):
 
 
 def broker_argv(folder: Path):
-    """A stand-in for ``edubotics_sandbox.broker_argv``."""
+    """A stand-in for ``edubotics_proc.sandbox.broker_argv``."""
     return lambda control, runtime: _argv("sandbox", folder, "--control", str(control))
 
 

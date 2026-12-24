@@ -36,7 +36,7 @@ for _root in ("native/sandbox", "native/engine", "native/tests/tools"):
         sys.path.insert(0, str(REPO / _root))
 import fake_sandbox  # noqa: E402
 
-import edubotics_sandbox  # noqa: E402
+from edubotics_proc import sandbox  # noqa: E402
 from edubotics_sandbox import broker as product  # noqa: E402
 from edubotics_sandbox import run, win_acl, win_spawn  # noqa: E402
 
@@ -104,7 +104,7 @@ def _stage(root: Path, change: str):
 def granted_runtime() -> Path:
     """The same with the container's entry, written once: it goes to every file of the stage."""
     runtime = windows_runtime()
-    win_acl.grant_runtime(edubotics_sandbox.package_sid(), runtime)
+    win_acl.grant_runtime(sandbox.package_sid(), runtime)
     return runtime
 
 
@@ -303,7 +303,7 @@ def rig(monkeypatch, folder: Path):
         container, runtime = win_spawn.open_container(), granted_runtime()
     else:
         kernel = fake_sandbox.install(monkeypatch, product, str(
-            folder / "Local" / "Packages" / edubotics_sandbox.CONTAINER_NAME.lower() / "AC"))
+            folder / "Local" / "Packages" / sandbox.CONTAINER_NAME.lower() / "AC"))
         container, runtime = win_spawn.open_container(), posix_runtime()
     made = Rig(container, runtime)
     made.kernel = kernel

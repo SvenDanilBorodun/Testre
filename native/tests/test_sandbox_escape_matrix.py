@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import sandbox_probes  # noqa: E402
 import sandbox_rig  # noqa: E402
 
-import edubotics_sandbox  # noqa: E402
+from edubotics_proc import sandbox  # noqa: E402
 
 pytestmark = pytest.mark.windows
 # Every right that gives control over a process, its memory, its handles or its children (spec B, S5).
@@ -304,7 +304,7 @@ def test_the_program_is_somebody_else(matrix, record_property):
     record_property("identity_outside", json.dumps(outside))
     assert outside["container"] == 0 and outside["integrity"] >= 0x2000 and "package" not in outside, outside
     assert (found["container"], found["capabilities"], found["integrity"], found["elevated"]) == (1, 0, 0x1000, 0)
-    assert found["package"] == matrix.rig.container.sid == edubotics_sandbox.package_sid()
+    assert found["package"] == matrix.rig.container.sid == sandbox.package_sid()
     assert outside["priority"] == 0x80 and found["priority"] == 0x4000, "BELOW_NORMAL, whatever it asks for"
 
 
@@ -565,7 +565,7 @@ def _is_windows_own(place: str, list_: str, sid: str) -> bool:
     ("K HKEY_LOCAL_MACHINE|SOFTWARE\\X", "D:(A;;KA;;;AC)(A;;KA;;;{sid})", False), ("D C:\\X", "D:(A;;FA;;;WD)", False),
     ("K HKEY_CURRENT_USER|Software\\X", "D:(A;;KA;;;AC)", False), ("D {home}\\X", "D:(A;;FA;;;AC)", False), ("D C:\\X", "", False)])
 def test_what_counts_as_windows_own_gift(place, list_, own):
-    sid = edubotics_sandbox.package_sid()
+    sid = sandbox.package_sid()
     assert _is_windows_own(place.format(home=Path.home()), list_.format(sid=sid), sid) is own
 
 
@@ -590,7 +590,7 @@ def test_nothing_below_the_containers_own_key_is_open(monkeypatch, tmp_path, rec
     """Windows may lay keys of its own below it, and the list of the key above reaches no child that was there before."""
     import winreg
     from edubotics_sandbox import win_acl
-    top = f"{win_acl._STORE}\\{edubotics_sandbox.CONTAINER_NAME.lower()}"
+    top = f"{win_acl._STORE}\\{sandbox.CONTAINER_NAME.lower()}"
     with sandbox_rig.rig(monkeypatch, tmp_path) as rig:
         rig.run("import socket\nsocket.create_server(('127.0.0.1', 0)).close()\n")
         keys, waiting = [], [top]

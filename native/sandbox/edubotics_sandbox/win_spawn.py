@@ -35,7 +35,8 @@ from typing import NamedTuple, Optional
 import weakref
 
 from edubotics_proc import jobs
-from edubotics_sandbox import CONTAINER_NAME, package_sid, win_acl, win_api, win_limits
+from edubotics_proc.sandbox import CONTAINER_NAME, package_sid
+from edubotics_sandbox import win_acl, win_api, win_limits
 from edubotics_sandbox.todays import code_transport
 from edubotics_sandbox.win_api import api, check, check_hresult
 

@@ -45,7 +45,8 @@ import threading
 from typing import Optional
 
 from edubotics_proc import channel
-from edubotics_sandbox import EXIT_UNAVAILABLE, self_test, texts_de, win_acl, win_spawn
+from edubotics_proc.sandbox import EXIT_UNAVAILABLE
+from edubotics_sandbox import self_test, texts_de, win_acl, win_spawn
 from edubotics_sandbox.run import Run, Runtime
 from edubotics_sandbox.todays import code_transport, supervisor
 

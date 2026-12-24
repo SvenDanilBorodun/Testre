@@ -26,8 +26,8 @@ from pathlib import Path
 import secrets
 import shutil
 
+from edubotics_proc import sandbox
 from edubotics_runtime.logger import Logger
-import edubotics_sandbox
 from edubotics_station import kit_state, policy, settings, texts_de
 from edubotics_station.school_proxy import SCHOOL_PROXY
 from edubotics_station.supervisor import Prepared, Refused
@@ -167,5 +167,5 @@ class Place:
             # LeRobot reads a dataset's episode table through a cache that keeps a copy per version and never reuses one:
             # it goes with the tier, as it goes with the container in the images.
             "HF_DATASETS_CACHE": str(self.root / READ_CACHE),
-            "CODE_PACKAGE_SID": edubotics_sandbox.package_sid(),
+            "CODE_PACKAGE_SID": sandbox.package_sid(),
             "CODE_CONTROL_PIPE": rf"\\.\pipe\edubotics-code-{secrets.token_urlsafe(16)}"}

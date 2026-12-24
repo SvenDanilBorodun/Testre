@@ -52,9 +52,8 @@ import threading
 import time
 from typing import NamedTuple, Optional
 
-from edubotics_proc import channel, spawn
+from edubotics_proc import channel, sandbox, spawn
 from edubotics_runtime.logger import Logger
-import edubotics_sandbox
 import edubotics_sources
 from edubotics_station import school_proxy, texts_de
 
@@ -831,7 +830,7 @@ class Supervisor:
             return
         control, theirs = channel.pair()
         try:
-            self._spawn(SANDBOX, 0, edubotics_sandbox.broker_argv(theirs.number, SANDBOX_FOLDER), [theirs.number],
+            self._spawn(SANDBOX, 0, sandbox.broker_argv(theirs.number, SANDBOX_FOLDER), [theirs.number],
                         environment, control=control)
         except Exception as error:   # noqa: BLE001 - Blockly needs none of it
             _LOGGER.error(f"the {SANDBOX} could not be started ({type(error).__name__})")
@@ -927,8 +926,8 @@ class Supervisor:
     def _tier_gone(self) -> None:
         self._hops.close()
         self._next_sandbox = None
-        if (sandbox := self._children.get(SANDBOX)) is not None:
-            sandbox.tell("shutdown")
+        if (broker := self._children.get(SANDBOX)) is not None:
+            broker.tell("shutdown")
         if self.verdict is not None:
             self.verdict = self.verdict._replace(torqued=None, partial_samples=0)       # nobody knows any more
 

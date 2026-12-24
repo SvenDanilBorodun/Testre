@@ -22,8 +22,7 @@ import fake_sandbox  # noqa: E402
 import sandbox_rig  # noqa: E402
 from sandbox_rig import WINDOWS, product  # noqa: E402
 
-from edubotics_proc import channel  # noqa: E402
-import edubotics_sandbox  # noqa: E402
+from edubotics_proc import channel, sandbox  # noqa: E402
 from edubotics_sandbox import self_test, texts_de, win_spawn  # noqa: E402
 
 needs_java = pytest.mark.skipif(not WINDOWS and sandbox_rig.java_home() is None, reason="no JDK 21 on this machine")
@@ -519,4 +518,4 @@ def test_a_broker_without_its_pipe_says_so(main, rig, monkeypatch, what):
     main.start()
     event = main.station.receive(60.0)
     assert (event["event"], event["reason"], event["message"]) == ("unavailable", "control_pipe", texts_de.NO_PIPE_DE)
-    assert main.ends() == edubotics_sandbox.EXIT_UNAVAILABLE
+    assert main.ends() == sandbox.EXIT_UNAVAILABLE

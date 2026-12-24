@@ -23,9 +23,8 @@ ENGINE = REPO / "native" / "engine"
 sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import fake_ntfs  # noqa: E402
-from edubotics_proc import kit_calib  # noqa: E402
+from edubotics_proc import kit_calib, sandbox  # noqa: E402
 from edubotics_runtime.logger import SINK  # noqa: E402
-import edubotics_sandbox  # noqa: E402
 from edubotics_station import kit_state, policy, robot_env, settings, supervisor, texts_de  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
@@ -312,7 +311,7 @@ def test_a_start_that_could_not_record_is_refused_and_says_what_the_it_can_do(pl
 def test_the_sandbox_s_names(place):
     """C6-02: the container's SID is a function of its name alone; the control pipe is new for every start."""
     first, second = place.prepare(1).environment, place.prepare(1).environment
-    assert first["CODE_PACKAGE_SID"] == second["CODE_PACKAGE_SID"] == edubotics_sandbox.package_sid()
+    assert first["CODE_PACKAGE_SID"] == second["CODE_PACKAGE_SID"] == sandbox.package_sid()
     pipes = {given["CODE_CONTROL_PIPE"] for given in (first, second)}
     assert len(pipes) == 2 and all(re.fullmatch(r"\\\\\.\\pipe\\edubotics-code-[A-Za-z0-9_-]{22,}", pipe) for pipe in pipes)
 

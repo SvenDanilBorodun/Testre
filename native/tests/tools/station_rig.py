@@ -18,9 +18,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import station_children  # noqa: E402
-from edubotics_proc import log_drain  # noqa: E402  (station_children put native/engine on the path)
+from edubotics_proc import log_drain, sandbox  # noqa: E402  (station_children put native/engine on the path)
 from edubotics_runtime.logger import SINK  # noqa: E402
-import edubotics_sandbox  # noqa: E402
 from edubotics_station import protokoll, school_proxy, supervisor  # noqa: E402
 
 KINDS = {supervisor.ARM_LINK: "arm-link", supervisor.ROBOT_TIER: "robot", supervisor.CAPTURE: "capture",
@@ -116,14 +115,14 @@ class Rig:
             self.looked_up.append(time.monotonic())
             return self._look_up()
         school_proxy.SCHOOL_PROXY.look_up = look_up
-        self._broker, edubotics_sandbox.broker_argv = edubotics_sandbox.broker_argv, self._broker
+        self._broker, sandbox.broker_argv = sandbox.broker_argv, self._broker
         self._stderr, sys.stderr = sys.stderr, self.protokoll.tee(sys.stderr, "station")          # as the station does
         self.supervisor.start()
         return self
 
     def __exit__(self, *exc) -> None:
         school_proxy.SCHOOL_PROXY.look_up = self._look_up
-        edubotics_sandbox.broker_argv = self._broker
+        sandbox.broker_argv = self._broker
         if exc[0] is not None and self._real_tier:                # killed, it leaves its worker behind where there is no job
             self.supervisor.leave()
             with contextlib.suppress(TimeoutError):

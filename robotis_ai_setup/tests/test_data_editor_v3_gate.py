@@ -99,8 +99,13 @@ class _Engine:
         self.verify_fail = set()         # output names whose verify fails
         self.incompatible = []           # failing MERGE_CHECKS ids
         self.broken = set()              # dataset names integrity() refuses
-        self.unsalvageable = set()       # dataset names salvage() refuses
-        self.salvage_keep = {}           # dataset name -> episodes salvage() proves whole
+        self.not_checked = {}            # dataset name LeRobot alone refuses -> is it known to be this PC
+        self.unreadable = set()          # dataset names Source() refuses
+        self.one_short = set()           # dataset names whose episode table holds one less than info.json counts
+        self.unsalvageable = {}          # dataset name salvage() refuses -> its code
+        self.salvage_keep = {}           # dataset name -> how many of the first episodes salvage() proves whole
+        self.damaged = {}                # dataset name -> {episode: the code prove() raises}
+        self.undecodable = {}            # output name -> source episodes whose copy verify() cannot decode
 
 
 ENGINE = _Engine()
@@ -110,31 +115,48 @@ MERGE_CHECKS = ('version', 'robot', 'fps', 'cameras', 'joints', 'video', 'stats'
 class _FakeSource:
     def __init__(self, root):
         self.root = Path(root)
+        if self.root.name in ENGINE.unreadable:
+            raise _SurgeryError('layout', 'ArrowInvalid')
         try:
             info = json.loads((self.root / 'meta' / 'info.json').read_text())
         except Exception as e:  # noqa: BLE001
             raise _SurgeryError('layout', type(e).__name__) from e
         self.info = info
         self.ids = json.loads((self.root / 'ids.json').read_text())
-        self.episodes = [{'episode_index': i} for i in range(info['total_episodes'])]
+        self.episodes = [{'episode_index': i} for i in range(info['total_episodes'] - (self.root.name in ENGINE.one_short))]
         self.video_keys = ['observation.images.gripper']
 
 
+class _NotChecked(Exception):
+    pcs = True
+
+
 def _fake_integrity(root):
+    if Path(root).name in ENGINE.not_checked:
+        error = _NotChecked('LeRobot does not load it')
+        error.pcs = ENGINE.not_checked[Path(root).name]
+        raise error
     if Path(root).name in ENGINE.broken:
         raise _SurgeryError('broken', 'fake')
     return _FakeSource(root)
 
 
-def _fake_salvage(root):
-    name = Path(root).name
+def _fake_salvage(root, name=''):
+    assert name == Path(root).name
     if name in ENGINE.unsalvageable:
-        raise _SurgeryError('broken', 'fake')
+        raise _SurgeryError(ENGINE.unsalvageable[name], 'fake')
     src = _FakeSource(root)
     keep = ENGINE.salvage_keep.get(name, len(src.episodes))
+    src.left_out = list(range(keep, len(src.episodes)))
     src.episodes, src.ids = src.episodes[:keep], src.ids[:keep]
     src.skipped = ['meta/episodes/chunk-000/file-001.parquet']
     return src
+
+
+def _fake_prove(src, ep):
+    code = ENGINE.damaged.get(src.root.name, {}).get(ep)
+    if code:
+        raise _SurgeryError(code, 'fake')
 
 
 def _fake_check_compatible(sources):
@@ -166,6 +188,11 @@ def _fake_assemble(out, parts, repo_id, *, progress=None):
 def _fake_verify_or_raise(out, parts):
     if Path(out).name in ENGINE.verify_fail:
         raise _SurgeryError('verify_failed', 'fake')
+    bad = {n for n, (_, ep) in enumerate(parts) if ep in ENGINE.undecodable.get(Path(out).name, ())}
+    if bad:
+        error = _SurgeryError('verify_failed', 'fake')
+        error.parts = bad
+        raise error
 
 
 def _install_engine_stub():
@@ -173,6 +200,7 @@ def _install_engine_stub():
     _stub('physical_ai_server.data_processing')
     eng = types.ModuleType(ENGINE_NAME)
     eng.SurgeryError = _SurgeryError
+    eng.NotChecked = _NotChecked
     eng.Source = _FakeSource
     eng.check_compatible = _fake_check_compatible
     eng.episode_identity = _fake_episode_identity
@@ -180,6 +208,7 @@ def _install_engine_stub():
     eng.verify_or_raise = _fake_verify_or_raise
     eng.integrity = _fake_integrity
     eng.salvage = _fake_salvage
+    eng.prove = _fake_prove
     eng.MERGE_CHECKS = MERGE_CHECKS
     sys.modules[ENGINE_NAME] = eng
     return eng
@@ -640,8 +669,10 @@ class DataEditorV3ModuleTest(_Base):
         src = self._crashed()
         ENGINE.broken.clear()
         files = _files(src)
+        S.write_record(src, {'v': 1, 'repo_id': 'student/ds', 'damaged': S.meta_digest(src)})
         self.assertEqual(self.v3.repair_dataset_v3(str(src)),
-                         {'intact': True, 'rebuilt': False, 'kept': 5, 'lost': 0})
+                         {'intact': True, 'rebuilt': False, 'kept': 5, 'lost': 0, 'left_out': []})
+        self.assertFalse(S.is_damaged(S.read_record(src), S.meta_digest(src)), 'and it is no longer called damaged')
         self.assertEqual(ENGINE.assemble_calls, [])
         self.assertEqual(_files(src), files)
         self.assertTrue((src / 'ORIGINAL').exists())
@@ -653,7 +684,7 @@ class DataEditorV3ModuleTest(_Base):
         S.write_record(src, {'v': 1, 'repo_id': 'student/ds', 'hub_sha': 'a' * 40, 'display_name': 'Würfel'})
         progress = []
         out = self.v3.repair_dataset_v3(str(src), progress=lambda *a: progress.append(a))
-        self.assertEqual(out, {'intact': False, 'rebuilt': True, 'kept': 3, 'lost': 2})
+        self.assertEqual(out, {'intact': False, 'rebuilt': True, 'kept': 3, 'lost': 2, 'left_out': [4, 5]})
         call = ENGINE.assemble_calls[0]
         self.assertEqual(call['out'], src.parent / 'ds.tmp_edit')
         self.assertEqual(call['repo_id'], 'student/ds')
@@ -671,13 +702,29 @@ class DataEditorV3ModuleTest(_Base):
 
     def test_repair_refuses_what_it_cannot_prove_and_touches_nothing(self):
         src = self._crashed()
-        ENGINE.unsalvageable.add('ds')
+        for code, said in (('broken', T.REPAIR_IMPOSSIBLE_DE), ('unaligned', T.REPAIR_UNALIGNED_DE)):
+            ENGINE.unsalvageable['ds'] = code
+            with self.assertRaises(self.v3.DataEditError) as ctx:
+                self.v3.repair_dataset_v3(str(src))
+            self.assertEqual((str(ctx.exception), ctx.exception.code), (said, code))
+            self.assertEqual(ENGINE.assemble_calls, [])
+            self._untouched(src, [f'ds:{i}' for i in range(5)])
+
+    def test_a_take_whose_copy_does_not_decode_is_left_out_like_the_others(self):
+        src = self._crashed(n=5, keep=4)
+        ENGINE.undecodable['ds.tmp_edit'] = {1}
+        self.assertEqual(self.v3.repair_dataset_v3(str(src)),
+                         {'intact': False, 'rebuilt': True, 'kept': 3, 'lost': 2, 'left_out': [2, 5]})
+        self.assertEqual(_ids(src), ['ds:0', 'ds:2', 'ds:3'])
+
+    def test_when_no_copy_decodes_nothing_is_touched(self):
+        src = self._crashed(n=3, keep=3)
+        ENGINE.undecodable['ds.tmp_edit'] = {0, 1, 2}
         with self.assertRaises(self.v3.DataEditError) as ctx:
             self.v3.repair_dataset_v3(str(src))
-        self.assertEqual(str(ctx.exception), T.REPAIR_IMPOSSIBLE_DE)
-        self.assertEqual(ctx.exception.code, 'broken')
-        self.assertEqual(ENGINE.assemble_calls, [])
-        self._untouched(src, [f'ds:{i}' for i in range(5)])
+        self.assertEqual(str(ctx.exception), T.VERIFY_FAILED_DE)
+        self._untouched(src, ['ds:0', 'ds:1', 'ds:2'])
+
 
     def test_a_repair_whose_result_does_not_verify_keeps_the_dataset_as_it_was(self):
         src = self._crashed()
@@ -687,15 +734,68 @@ class DataEditorV3ModuleTest(_Base):
         self.assertEqual((str(ctx.exception), ctx.exception.code), (T.VERIFY_FAILED_DE, 'verify_failed'))
         self._untouched(src, [f'ds:{i}' for i in range(5)])
 
+    def test_a_dataset_this_pc_cannot_check_is_not_rebuilt(self):
+        # A rebuild would end in the same loader, and could keep less than there is.
+        src = self._crashed()
+        ENGINE.not_checked['ds'] = True
+        for rebuild in (True, False):
+            with self.assertRaises(_NotChecked):
+                self.v3.repair_dataset_v3(str(src), rebuild=rebuild)
+        self.assertEqual(ENGINE.assemble_calls, [])
+        self._untouched(src, [f'ds:{i}' for i in range(5)])
+
+    def test_what_lerobot_alone_refuses_is_built_again(self):
+        # Nobody knows why: the takes are proven one by one, and the result by LeRobot.
+        src = self._crashed(n=5, keep=5)
+        ENGINE.not_checked['ds'] = False
+        self.assertFalse(self.v3.repair_dataset_v3(str(src), rebuild=False)['intact'])
+        self._untouched(src, [f'ds:{i}' for i in range(5)])
+        self.assertEqual(self.v3.repair_dataset_v3(str(src)),
+                         {'intact': False, 'rebuilt': True, 'kept': 5, 'lost': 0, 'left_out': []})
+
+    def test_an_edit_that_finds_the_dataset_broken_offers_its_repair(self):
+        # „… du kannst ihn ganz löschen“ was all a student read (2026-12-23).
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 5)
+        other = _make_v3_tree(self.tmpdir / 'student' / 'other', 5)
+        delete = lambda: self.v3.delete_episodes_v3(str(src), [0])                                          # noqa: E731
+        split = lambda: self.v3.split_episodes_v3(str(src), [0], str(src.with_name('new')))                 # noqa: E731
+        merge = lambda: self.v3.merge_datasets_v3([str(other), str(src)], str(src.with_name('both')))       # noqa: E731
+        for damage, edits in ((ENGINE.unreadable, (delete, split, merge)), (ENGINE.one_short, (delete, split))):
+            damage.add('ds')
+            for edit in edits:
+                with self.assertRaises(self.v3.DataEditError) as ctx:
+                    edit()
+                self.assertEqual((str(ctx.exception), ctx.exception.code), (T.LAYOUT_DE, 'layout'))
+                self.assertTrue(S.is_damaged(S.read_record(src), S.meta_digest(src)))
+                self.assertFalse(S.is_damaged(S.read_record(other), S.meta_digest(other)))
+                self.assertFalse(S.session_marker_path(src).exists(), 'nothing is locked')
+                S.update_record(src, 'student/ds', damaged=None)
+            damage.clear()
+
+    def test_an_edit_that_cannot_copy_a_take_says_whether_it_is_damaged(self):
+        # „… nicht an den Episodengrenzen geschnitten … trainieren kannst du ihn trotzdem“ about a video two frames short.
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 5)
+
+        def cannot(out, parts):
+            raise _SurgeryError('unaligned', 'fake')
+        ENGINE.on_assemble = cannot
+        for code, said in (('layout', T.LAYOUT_DE), ('unaligned', T.UNALIGNED_DE)):
+            ENGINE.damaged['ds'] = {3: code}
+            with self.assertRaises(self.v3.DataEditError) as ctx:
+                self.v3.delete_episodes_v3(str(src), [0])
+            self.assertEqual((str(ctx.exception), ctx.exception.code), (said, code))
+            self.assertEqual(S.is_damaged(S.read_record(src), S.meta_digest(src)), code == 'layout')
+            S.update_record(src, 'student/ds', damaged=None)
+
     def test_the_boot_judgement_never_rebuilds(self):
         src = self._crashed()
         self.assertEqual(self.v3.repair_dataset_v3(str(src), rebuild=False),
-                         {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None})
+                         {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None, 'left_out': None})
         self.assertEqual(ENGINE.assemble_calls, [])
         self._untouched(src, [f'ds:{i}' for i in range(5)])
         ENGINE.broken.clear()
         self.assertEqual(self.v3.repair_dataset_v3(str(src), rebuild=False),
-                         {'intact': True, 'rebuilt': False, 'kept': 5, 'lost': 0})
+                         {'intact': True, 'rebuilt': False, 'kept': 5, 'lost': 0, 'left_out': []})
         self.assertFalse(S.session_marker_path(src).exists())
         self.assertFalse((src / 'tmpab12cd_9').exists())
 

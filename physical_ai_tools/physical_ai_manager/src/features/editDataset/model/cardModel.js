@@ -13,11 +13,14 @@
 //               the robot rebuilds its last consistent state), „Online-Version
 //               laden" (only with a proven hub copy) and „Ganzen Datensatz löschen";
 //               while the robot works on it (an edit lease) its progress instead
-//   broken      incomplete / old format / unsupported: its line, delete only
 //   unreadable  the robot cannot read its files just now: its line, no action;
 //               the robot sent its name and nothing else, and the page asks again
+//   broken      incomplete: its line, „Reparieren" and delete; old format /
+//               unsupported: its line, delete only
 //   online      only on Hugging Face: „Laden und ansehen"
-//   ok          the seven sync states, with the busy overlays of daten_state
+//   ok          the seven sync states, with the busy overlays of daten_state; one
+//               that was found damaged says so and offers „Reparieren" first,
+//               beside everything it offers anyway (2026-12-23)
 //
 // A crashed or broken card carries NO sync badge (`badge: null`, V2-12): its
 // line says it cannot be uploaded, so „Hier geändert – nicht hochgeladen" or
@@ -228,8 +231,9 @@ export function cardModel(card, ctx) {
       mergePick: mergePick(COPY.card.editing),
     };
   }
+  const repair = { id: 'repair', label: COPY.card.repair, icon: 'refresh', variant: 'primary', title: COPY.card.repairTitle };
   if (phase === 'crashed') {
-    const actions = [{ id: 'repair', label: COPY.card.repair, icon: 'refresh', variant: 'primary', title: COPY.card.repairTitle }];
+    const actions = [repair];
     if (card.hub && sync.head) {
       actions.push({ id: 'load_online', label: COPY.card.loadOnline, icon: 'cloudDownload', disabled: hfOff, title: hfTitle });
     }
@@ -268,7 +272,8 @@ export function cardModel(card, ctx) {
       badge: null,
       thumb: 'none',
       hint: { kind: 'bad', text, icon: 'failed' },
-      actions: [{ id: 'delete_whole', label: COPY.card.deleteWhole, icon: 'trash', variant: 'danger' }],
+      actions: [...(local.state === 'incomplete' ? [repair] : []),
+        { id: 'delete_whole', label: COPY.card.deleteWhole, icon: 'trash', variant: 'danger' }],
       menu: menuItems({ merge: false, training: !!card.hub }),
       mergePick: mergePick(text),
     };
@@ -330,12 +335,13 @@ export function cardModel(card, ctx) {
   }
 
   // ---- an ordinary local dataset ---------------------------------------------
-  const view = { id: 'view', label: COPY.card.view, icon: 'play', variant: 'primary' };
+  const damaged = local.damaged === true;
+  const view = { id: 'view', label: COPY.card.view, icon: 'play', variant: damaged ? undefined : 'primary' };
   const partnerUpload = (label) => ({
     id: 'upload_partner', label, icon: 'cloudUpload', ariaDisabled: true,
     title: fill(COPY.card.partnerOnly, { name: ownerName }),
   });
-  const actions = [view];
+  const actions = damaged ? [repair, view] : [view];
   const actions2 = [];
   let note = null;
   switch (sync.state) {
@@ -369,6 +375,7 @@ export function cardModel(card, ctx) {
   return {
     ...base,
     kind: 'ok',
+    hint: damaged ? { kind: 'bad', text: COPY.card.damaged, icon: 'failed' } : base.hint,
     actions,
     actions2,
     note,

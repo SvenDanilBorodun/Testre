@@ -70,7 +70,7 @@ def _all_texts():
     # F1 (2026-12-11): a hard end
     out['checkpoint_failed_de'] = t.checkpoint_failed_de(3)
     out['dataset_interrupted_de'] = t.dataset_interrupted_de('Würfel')
-    out['dataset_unreadable_de'] = t.dataset_unreadable_de('Würfel')
+    out['dataset_damaged_de'] = t.dataset_damaged_de('Würfel')
     out['dataset_not_now_de'] = t.dataset_not_now_de('Würfel')
     out['interrupted_sessions_de'] = t.interrupted_sessions_de('omx_f_Wuerfel, omx_f_Becher')
     return out

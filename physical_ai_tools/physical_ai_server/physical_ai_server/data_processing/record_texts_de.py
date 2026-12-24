@@ -203,10 +203,10 @@ DATASET_INTERRUPTED_DE = ('Die letzte Aufnahme von „{name}“ wurde unterbroch
                           'Tab Daten und wähle dort „Reparieren“ – oder wähle einen anderen '
                           'Aufgabennamen.')
 
-# D-2: the Start could not open an existing dataset (LeRobot raised).
-DATASET_UNREADABLE_DE = ('Der Datensatz „{name}“ auf dem Roboter lässt sich nicht öffnen und kann '
-                         'nicht fortgesetzt werden. Sieh ihn dir im Tab Daten an oder wähle einen '
-                         'anderen Aufgabennamen.')
+# D-2: the Start could not open an existing dataset, or its episodes do not fit what it counts: Daten offers its repair.
+DATASET_DAMAGED_DE = ('Der Datensatz „{name}“ auf dem Roboter ist beschädigt und kann so nicht fortgesetzt '
+                      'werden. Öffne den Tab Daten und wähle dort „Reparieren“ – oder wähle einen anderen '
+                      'Aufgabennamen.')
 # … and it is known to be this PC (no room for LeRobot's cache, a path too long, a disk that does not answer).
 DATASET_NOT_NOW_DE = ('Der Datensatz „{name}“ konnte gerade nicht geöffnet werden. Er ist unverändert. Sieh im '
                       'Tab Daten nach, ob noch genug Speicher frei ist, und starte dann noch einmal.')
@@ -225,8 +225,10 @@ def dataset_interrupted_de(name) -> str:
     return DATASET_INTERRUPTED_DE.format(name=name)
 
 
-def dataset_unreadable_de(name) -> str:
-    return DATASET_UNREADABLE_DE.format(name=name)
+def dataset_damaged_de(name) -> str:
+    return DATASET_DAMAGED_DE.format(name=name)
+
+
 def dataset_not_now_de(name) -> str:
     return DATASET_NOT_NOW_DE.format(name=name)
 
@@ -415,13 +417,28 @@ HUB_CHANGED_SINCE_CHECK_DE = ('Auf Hugging Face hat sich der Datensatz inzwische
 # §E2 step 0 (audit M3): a crash marker — a running session, or one never finalized.
 # T1-3: both local-gate refusals happen before anything reaches the hub, also for
 # a copy that was never uploaded (no online version): neither sentence assumes one.
-UPLOAD_IN_SESSION_DE = ('Nicht hochgeladen: Die Aufnahme dieses Datensatzes wurde unterbrochen und '
-                        'nicht sauber beendet. Auf Hugging Face wurde nichts verändert. Lösche ihn im '
-                        'Tab Daten oder lade dort die Online-Version, falls es eine gibt.')
-# §E2 steps 0/5b (audit M3/m2): the local copy does not load, or a synced file changed.
+UPLOAD_IN_SESSION_DE = ('Nicht hochgeladen: Der Datensatz ist nicht vollständig gespeichert. Auf Hugging '
+                        'Face wurde nichts verändert. Wähle im Tab Daten „Reparieren“ oder lade dort die '
+                        'Online-Version, falls es eine gibt.')
+# §E2 step 5b (audit M3/m2): our own checks found damage. A repair leaves out what is not whole and names it.
+UPLOAD_DAMAGED_DE = ('Nicht hochgeladen: Der Datensatz ist beschädigt. Auf Hugging Face wurde nichts verändert. '
+                     'Wähle im Tab Daten „Reparieren“: Alle heilen Episoden bleiben erhalten.')
+# LeRobot alone refuses it, and it is not known to be this PC.
+UPLOAD_NOT_KNOWN_DE = ('Nicht hochgeladen: Der Datensatz lässt sich nicht öffnen, und der Grund ist nicht '
+                       'bekannt. Er ist unverändert. Wähle im Tab Daten „Reparieren“.')
+# §E2 step 0 (audit M3): a file that was synced is not the synced one any more, and nothing here says which is right.
 UPLOAD_BROKEN_DE = ('Nicht hochgeladen: Der Datensatz auf dem Roboter ist unvollständig oder '
-                    'beschädigt. Auf Hugging Face wurde nichts verändert. Lösche ihn im Tab Daten '
-                    'oder lade dort die Online-Version, falls es eine gibt.')
+                    'beschädigt. Auf Hugging Face wurde nichts verändert. Lade im Tab Daten die '
+                    'Online-Version, falls es eine gibt.')
+# The dataset passed our own checks, and LeRobot could not load it on this PC (its cache has no room or no path).
+UPLOAD_NOT_CHECKED_DE = ('Nicht hochgeladen: Der Datensatz konnte gerade nicht geprüft werden. Er ist '
+                         'unverändert. Sieh im Tab Daten nach, ob noch genug Speicher frei ist, und '
+                         'versuche es dann noch einmal.')
+# hub_sync's local gate, by its codes.
+LOCAL_GATE_REFUSALS_DE = {
+    'in_session': UPLOAD_IN_SESSION_DE, 'damaged': UPLOAD_DAMAGED_DE, 'not_known': UPLOAD_NOT_KNOWN_DE,
+    'not_checked': UPLOAD_NOT_CHECKED_DE, 'local_broken': UPLOAD_BROKEN_DE,
+}
 # §E2 step 6 (G-13): the commit landed but could not be read back (status Success).
 UPLOAD_UNCONFIRMED_DE = ('Hochgeladen, aber Hugging Face hat es noch nicht bestätigt. Im Tab Daten '
                          'siehst du, ob noch etwas zu tun ist.')

@@ -1961,8 +1961,13 @@ class DataManager:
         left in the dataset root go too (nothing records into it yet)."""
         marker = dataset_sync.session_marker_path(root)
         if marker.exists():
-            if not self._dataset_intact(root):
-                name = str(getattr(self._task_info, 'task_name', '') or '').strip() or repo_id
+            name = str(getattr(self._task_info, 'task_name', '') or '').strip() or repo_id
+            try:
+                intact = self._dataset_intact(root)
+            except Exception as e:
+                self._last_warning_message = self._why_it_does_not_open_de(name, e)
+                raise
+            if not intact:
                 print(f'Start refused for {repo_id}: an interrupted session left it broken',
                       file=sys.stderr, flush=True)
                 self._last_warning_message = record_texts_de.dataset_interrupted_de(name)
@@ -1978,11 +1983,14 @@ class DataManager:
     def _dataset_intact(root) -> bool:
         """The Daten integrity gate (v3_surgery.integrity: LeRobot loads the
         dataset, its totals equal its episode table, every data file reads,
-        every video holds its episodes' frames). Never raises."""
+        every video holds its episodes' frames). Raises what is no verdict: what
+        this PC cannot read just now, and what LeRobot alone refuses
+        (``NotChecked``)."""
+        engine = _sibling('v3_surgery')
         try:
-            _sibling('v3_surgery').integrity(root)
+            engine.integrity(root)
             return True
-        except Exception as e:  # noqa: BLE001 — anything that does not prove intact is broken
+        except engine.SurgeryError as e:
             print(f'Integrity check of {root}: {e!r}', file=sys.stderr, flush=True)
             return False
 
@@ -2288,11 +2296,17 @@ class DataManager:
                             self._save_repo_name,
                             self._save_path
                         )
-                    except Exception:
+                    except Exception as e:
                         # D-2 (F1): the generic „Prüfe die Internetverbindung …“
                         # was wrong for a dataset LeRobot cannot open.
-                        self._last_warning_message = record_texts_de.dataset_unreadable_de(name)
+                        self._last_warning_message = self._why_it_does_not_open_de(name, e)
                         raise
+                    if not self._episodes_fit(dataset):
+                        print(f'Resume refused for {self._save_repo_name}: its episodes do not fit its counts',
+                              file=sys.stderr, flush=True)
+                        dataset_sync.note_damage(self._save_path)
+                        self._last_warning_message = record_texts_de.dataset_damaged_de(name)
+                        return False
                     # D4 (round 5): resuming an existing dataset is checked by
                     # LeRobot's own compatibility check BEFORE the robot type is
                     # stamped — another fps, another camera/joint set or another
@@ -2352,6 +2366,23 @@ class DataManager:
             if dataset_sync.platform_compat.unreadable(e) and not self._last_warning_message:
                 self._last_warning_message = record_texts_de.dataset_not_now_de(self._save_repo_name.split('/')[-1])
             return False
+
+    @staticmethod
+    def _episodes_fit(dataset) -> bool:
+        """Does the dataset LeRobot has just loaded hold what it counts? What an old fault left (an episode's rows and
+        no row in the table, or the other way round) opens and records on, and nothing repairs both lessons together
+        afterwards. Costs nothing: every number is in memory."""
+        meta = dataset.meta
+        return len(meta.episodes or ()) == meta.total_episodes and len(dataset.hf_dataset) == meta.total_frames
+
+    def _why_it_does_not_open_de(self, name, error) -> str:
+        """LeRobot does not open the dataset: it is this PC when that is known (v3_surgery.NotChecked), else Daten offers
+        its repair, which proves every episode before it replaces anything."""
+        pcs = getattr(error, 'pcs', None)
+        if pcs if pcs is not None else _sibling('v3_surgery').NotChecked(error).pcs:
+            return record_texts_de.dataset_not_now_de(name)
+        dataset_sync.note_damage(self._save_path)
+        return record_texts_de.dataset_damaged_de(name)
 
     def _write_create_record(self):
         """Daten 2.0 (§C2): a dataset this session CREATED gets a record with
@@ -2918,8 +2949,7 @@ class DataManager:
 
     # The guarded upload's refusals (hub_sync.Refused codes), in German.
     _UPLOAD_REFUSALS_DE = {
-        'in_session': record_texts_de.UPLOAD_IN_SESSION_DE,
-        'local_broken': record_texts_de.UPLOAD_BROKEN_DE,
+        **record_texts_de.LOCAL_GATE_REFUSALS_DE,
         'namespace': record_texts_de.NAMESPACE_REFUSED_DE,
         'hub_changed': record_texts_de.HUB_CHANGED_SINCE_CHECK_DE,
         'hub_differs': record_texts_de.UPLOAD_HUB_DIFFERS_DE,

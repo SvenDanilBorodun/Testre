@@ -43,10 +43,10 @@ KEEP_BOTH_NOTHING_TO_MERGE_DE = ('Auf Hugging Face hat sich seit dem letzten Abg
 NAMESPACE_EDIT_DE = 'Der neue Datensatz kann nur in deinem eigenen Hugging-Face-Konto angelegt werden.'
 INVALID_EPISODES_DE = ('Die Auswahl der Episoden passt nicht zu diesem Datensatz. Lade die Seite neu '
                        'und wähle noch einmal.')
-INCOMPLETE_DE = ('Dieser Datensatz ist unvollständig und kann nicht bearbeitet werden. Du kannst '
-                 'ihn ganz löschen.')
-IN_SESSION_DE = ('Dieser Datensatz wird gerade aufgenommen oder die Aufnahme wurde unterbrochen. '
-                 'Bearbeiten geht erst, wenn sie sauber beendet ist.')
+INCOMPLETE_DE = ('Dieser Datensatz ist unvollständig und kann so nicht bearbeitet werden. Wähle '
+                 '„Reparieren“: Alle heilen Episoden bleiben erhalten.')
+IN_SESSION_DE = ('Dieser Datensatz wird gerade aufgenommen, oder die Aufnahme wurde unterbrochen. '
+                 'Nimmt gerade niemand auf, wähle „Reparieren“.')
 OLD_FORMAT_DE = 'Dieser Datensatz hat ein älteres Format (v2.1) und kann hier nur ganz gelöscht werden.'
 UNSUPPORTED_DE = ('Dieser Datensatz ist in einem Format gespeichert, das EduBotics nicht bearbeiten '
                   'kann. Du kannst ihn ganz löschen.')
@@ -55,8 +55,8 @@ UNAVAILABLE_DE = ('Hugging Face ist auf dem Roboter gerade nicht verfügbar. Ver
 
 # ── the edit engine's failures (§D1, SurgeryError codes) ──────────────────────
 
-LAYOUT_DE = ('Die Episodenliste dieses Datensatzes passt nicht zu seinen Daten. Er kann hier nicht '
-             'bearbeitet werden; du kannst ihn ganz löschen.')
+LAYOUT_DE = ('Dieser Datensatz ist beschädigt und kann so nicht bearbeitet werden. Wähle '
+             '„Reparieren“: Alle heilen Episoden bleiben erhalten.')
 UNALIGNED_DE = ('Die Videos dieses Datensatzes sind nicht an den Episodengrenzen geschnitten. '
                 'Bearbeiten geht hier nicht; trainieren kannst du ihn trotzdem.')
 INCOMPATIBLE_DE = 'Diese Datensätze lassen sich nicht zusammenführen: {names}.'
@@ -75,7 +75,11 @@ def failure_de(error, platform, otherwise):
     return NOT_NOW_DE if pcs else otherwise
 
 
-# F1 (2026-12-11): „Reparieren“ found nothing it can prove whole (the salvage).
+# „Reparieren“: every take is whole, and the videos of a dataset from elsewhere cannot be cut between them.
+REPAIR_UNALIGNED_DE = ('Dieser Datensatz lässt sich hier nicht reparieren: Seine Videos sind nicht an den '
+                       'Episodengrenzen geschnitten. Es wurde nichts verändert. Lade die Online-Version, '
+                       'falls es eine gibt.')
+# F1 (2026-12-11): … it found nothing it can prove whole.
 REPAIR_IMPOSSIBLE_DE = ('Dieser Datensatz lässt sich nicht sicher reparieren – zu viel davon ist '
                         'nicht mehr lesbar. Es wurde nichts verändert. Du kannst ihn ganz löschen '
                         'oder die Online-Version laden, falls es eine gibt.')

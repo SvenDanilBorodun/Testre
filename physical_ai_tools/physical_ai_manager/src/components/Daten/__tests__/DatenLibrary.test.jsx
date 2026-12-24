@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import DatenPage from '../DatenPage';
 import COPY from '../../../features/editDataset/datenCopy';
-import { fill, plural } from '../../../features/editDataset/model/format';
+import { fill } from '../../../features/editDataset/model/format';
 import {
   FP, OWN, PARTNER, hubEntry, installSidecar, local, makeCommand, makeStore, wrap,
 } from './datenHarness';
@@ -601,12 +601,22 @@ describe('„Reparieren" (F1): the crashed card asks the robot to rebuild its la
     act(() => setDaten({ busy: [{ id: K, kind: 'edit' }], jobs: [{ job_id: 'job-r', op: 'repair', state: 'running', datasets: [K], outputs: [K], stage: 'copy', done: 1, total: 3, unit: 'steps' }] }));
     expect((await screen.findByRole('dialog')).textContent).toContain(COPY.progress.repairTitle);
     world.local = [local(K, { display_name: 'Würfel', total_episodes: 3 })];
-    finish({ state: 'done', rebuilt: true, intact: false, kept: 3, lost: 2 });
+    finish({ state: 'done', rebuilt: true, intact: false, kept: 3, lost: 2, left_out: [1, 5] });
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith(
-      fill(COPY.toast.repaired, { name: 'Würfel', kept: plural(3, COPY.count.episodeOne, COPY.count.episodeMany), lost: plural(2, COPY.count.episodeOne, COPY.count.episodeMany) }),
-      expect.anything(),
+      '„Würfel“ ist repariert und hat jetzt 3 Episoden. Entfernt, weil nicht mehr vollständig: Episode 1 und 5.', expect.anything(),
     ));
     await waitFor(() => expect(cardText(K)).not.toContain(COPY.card.crashed));
+  });
+
+  it('a save the interruption cut short: its episode is named', async () => {
+    mockCommand = makeCommand({ repair: () => ({ ok: true, code: '', message: '', result: { job_id: 'job-r' } }) });
+    await crashedCard();
+    fireEvent.click(within(card(K)).getByText(COPY.card.repair));
+    await waitFor(() => expect(commandCalls('repair')).toHaveLength(1));
+    world.local = [local(K, { display_name: 'Würfel' })];
+    finish({ state: 'done', rebuilt: false, intact: true, kept: 2, lost: 1, left_out: [3] });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(
+      '„Würfel“ ist wieder in Ordnung. Nur Episode 3 fehlt: Sie wurde nicht fertig gespeichert.', expect.anything()));
   });
 
   it('an intact dataset: nothing was lost but the take that was running', async () => {

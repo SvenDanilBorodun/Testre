@@ -130,6 +130,21 @@ def test_what_the_pc_cannot_read_just_now_is_never_called_incomplete(root, lib, 
         assert state() == 'unreadable', held[0]
 
 
+def test_a_dataset_found_damaged_stays_open_and_says_so(root, lib):
+    """„Reparieren“ is offered beside everything else, for exactly the content that was found damaged."""
+    dataset, id_ = root / NS / 'omx_f_ok', f'{NS}/omx_f_ok'
+    record = S.read_record(dataset)
+    try:
+        assert by_id(lib.scan([NS]))[id_]['damaged'] is False
+        S.note_damage(dataset)
+        entry = by_id(lib.scan([NS]))[id_]
+        assert (entry['state'], entry['damaged']) == ('ok', True) and lib.summary(id_)['total_episodes'] == 3
+        S.update_record(dataset, id_, damaged='another content')
+        assert by_id(lib.scan([NS]))[id_]['damaged'] is False
+    finally:
+        S.write_record(dataset, record)
+
+
 def test_reserved_suffixes_hidden_files_records_and_symlinks_are_never_listed(lib):
     names = {e['name'] for e in lib.scan([NS])}
     assert not {n for n in names if n.endswith(C.RESERVED_SUFFIXES) or n.startswith('.')}
@@ -156,7 +171,7 @@ def test_an_ok_entry_carries_the_contract_fields(lib, root):
     assert set(e) == {'id', 'ns', 'name', 'display_name', 'state', 'meta_digest', 'codebase_version',
                       'robot_type', 'fps', 'total_episodes', 'total_frames', 'duration_s', 'size_bytes',
                       'modified_at', 'cameras', 'joints', 'stat_names', 'tasks', 'hint_episodes', 'record',
-                      'scene_camera_profile', 'record_rule'}
+                      'scene_camera_profile', 'record_rule', 'damaged'}
     assert (e['ns'], e['name'], e['display_name']) == (NS, 'omx_f_ok', 'Würfel legen')
     assert e['meta_digest'] == S.meta_digest(root / NS / 'omx_f_ok')
     assert (e['fps'], e['total_episodes'], e['total_frames']) == (30, 3, sum(LENGTHS))

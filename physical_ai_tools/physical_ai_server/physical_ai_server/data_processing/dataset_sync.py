@@ -118,6 +118,21 @@ def session_marker_path(root) -> Path:
     return root.parent / (root.name + SESSION_MARKER_SUFFIX)
 
 
+def note_damage(root) -> None:
+    """A gate, an edit or a Start found this dataset damaged, or LeRobot refuses it and nobody knows why: Daten offers
+    „Reparieren“ beside everything else. No crash marker, which is a dead session's and locks: the student can still
+    look at it and delete the take himself. The note is of the content now (``is_damaged``), so whatever changes the
+    dataset voids it. The caller holds the dataset. Never raises: without the note the next look finds the damage again."""
+    try:
+        update_record(root, folder_id(root), damaged=meta_digest(root))
+    except OSError as e:
+        print(f'{folder_id(root)} is damaged, not noted: {e!r}', file=sys.stderr, flush=True)
+
+
+def is_damaged(record, digest) -> bool:
+    return bool(record) and record.get('damaged') == digest
+
+
 def lock_path(root) -> Path:
     """``<ns>/.<name>.lock``: the per-stage lock file (R-19, G-3)."""
     root = Path(root)

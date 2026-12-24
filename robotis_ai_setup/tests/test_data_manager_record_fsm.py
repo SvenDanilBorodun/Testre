@@ -2208,9 +2208,11 @@ class SourceStopTest(_FsmTestCase):
 
 
 class _OpenedDataset:
-    def __init__(self, repo_id=None, root=None, fps=30):
+    def __init__(self, repo_id=None, root=None, fps=30, episodes=1, counted=1, with_rows=1):
         self.fps = fps
         self.robot_type = None
+        self.meta = types.SimpleNamespace(episodes=[{}] * episodes, total_episodes=counted, total_frames=30 * counted)
+        self.hf_dataset = [{}] * 30 * with_rows
 
     def set_robot_type(self, robot_type):
         self.robot_type = robot_type

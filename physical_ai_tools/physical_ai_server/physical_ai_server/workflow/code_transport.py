@@ -66,9 +66,9 @@ PIPE_PREFIX = '\\\\.\\pipe\\'
 # pipe's address, random per start, which it hands the sandbox broker too.
 PACKAGE_SID_ENV = 'CODE_PACKAGE_SID'
 CONTROL_PIPE_ENV = 'CODE_CONTROL_PIPE'
+_A_CONTAINER = re.compile(r'S-1-15-2(-[0-9]{1,10}){7}')     # S-1-15-2-1 is every container of the PC
 # O: the owner; GA: everything; 0x12019b: read and write, without the right to make instances of the
 # pipe that GRGW holds (FILE_CREATE_PIPE_INSTANCE).
-_A_CONTAINER = re.compile(r'S-1-15-2(-[0-9]{1,10}){7}')     # S-1-15-2-1 is every container of the PC
 DATA_PIPE_SDDL = 'O:{user}D:P(A;;GA;;;{user})(A;;0x12019b;;;{package})'
 CONTROL_PIPE_SDDL = 'O:{user}D:P(A;;GA;;;{user})'
 # What a pipe takes unread before a write waits (nOutBufferSize, nInBufferSize): one largest data frame.

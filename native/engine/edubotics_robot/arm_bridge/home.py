@@ -57,7 +57,7 @@ class _Reader:
         self._readings = readings
 
     def _read_positions_once(self):
-        sample = self._readings.now(READING_S)
+        sample = self._readings.after(time.monotonic(), READING_S)
         return None if sample is None else list(sample.position)
 
 
@@ -101,10 +101,13 @@ class Home:
         reading = self._readings.after(time.monotonic(), READING_S)
         if reading is None:
             return Glide(refused_de=driver.agent.MSG_NO_JOINTS)
-        pose = list(reading.position)
+        pose, unseen = list(reading.position), ""
         if driver.node.tower_check_on():
-            pose = driver.node.FeetechArmNode._reading_after_pull_in(_Reader(self._readings), pose)
-        refused = self._refusal(pose)
+            before, pose = pose, driver.node.FeetechArmNode._reading_after_pull_in(_Reader(self._readings), pose)
+            if pose is not before:               # it waited, and what it has may be from the beginning of that
+                stands = self._readings.after(time.monotonic(), READING_S)
+                pose, unseen = (pose, driver.agent.MSG_NO_JOINTS) if stands is None else (list(stands.position), "")
+        refused = self._refusal(pose) or unseen
         if not self._still(since):               # first: an arm somebody let go of is judged as well, and that is no reason
             return Glide()                       # the latch of what came after the press is a later press's to clear
         if refused:
@@ -138,7 +141,9 @@ class Home:
             while (left := end - time.monotonic()) > 0:
                 if self._closing.wait(min(left, 0.05)) or self._rail.generation != generation:
                     return None
-            reading = self._readings.now(READING_S)
+            reading = self._readings.after(time.monotonic(), READING_S)
+            if self._rail.generation != generation:
+                return None
             verdict, off = driver.node.boot_home_verify_decision(
                 None if reading is None else reading.position, target, driver.node.BOOT_HOME_VERIFY_TOL_RAD, attempt, sends)
             _LOGGER.info(f"the way home, try {attempt + 1}: {verdict}, joints {off} are off")

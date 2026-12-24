@@ -46,7 +46,7 @@ class TowerState:
     def _bus_fault(self) -> bool:
         """No whole reading for as long as the board takes to call it a fault."""
         newest = self._readings.newest
-        return newest is None or time.monotonic() - newest.arrival_s >= driver.node.READ_FAIL_STOP_S
+        return newest is None or time.monotonic() - newest.measured_s >= driver.node.READ_FAIL_STOP_S
 
     @property
     def _last_positions(self):

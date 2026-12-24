@@ -56,7 +56,7 @@ UNREAD_S = driver.node.READ_FAIL_STOP_S      # without a whole reading for this 
 READING_S = 0.5                              # they come a hundred times a second; none for this long is a fault and no luck
 BEFORE_S = 1.5                               # what a torque-on waits for before it asks: another one, readings, the station
 NODE_BEFORE_S = 0.5                          # the node gives its torque service 3.0 s, and the request alone may take 2.0
-SEEN_S = 0.1                                 # what a lost answer did, ten readings later
+SEEN_S = 0.1                                 # what a lost answer did, by a reading from after it
 OVERTAKEN = Answer(False, "overtaken", texts_de.OVERTAKEN_DE)
 NOT_NOW = Answer(False, "station_silent", texts_de.STATION_SILENT_DE)
 
@@ -95,7 +95,8 @@ class Power:
         self._next = 0.0
         self._in_the_hand = False                # limp by the student's „off“, and nothing happened to the arm since
         self.coming = False                      # the torque was asked for, and no reading shows yet what came of it
-        self._answered_at = float("inf")
+        self._asked_at = self._answered_at = float("inf")
+        self._stood_at = 0.0                     # since when ``refusal`` stands
         self._probing = False                    # the board looks for its servos, or did when the last reading came
         self._before_this = None                 # the last reading
 
@@ -126,7 +127,7 @@ class Power:
         offs, asked = self._offs, False
         answer = self._refusal(self._new_reading(by))
         if answer is None:
-            self.coming, self._answered_at = True, float("inf")
+            self._asked_at, self._answered_at, self.coming = time.monotonic(), float("inf"), True
             answer = NOT_NOW
             if self._tell(max(0.0, by - time.monotonic())):
                 answer, asked = self._look_and_ask(since, by)
@@ -172,16 +173,19 @@ class Power:
         self._offs += 1
         self.by_itself = False
         self._stands(None)
-        held = self._readings.newest
+        held, was = self._readings.now(READING_S), self._in_the_hand
+        if held is not None and held.powered:
+            self._in_the_hand = True             # before it is asked: whatever happens to the arm from here on ends it
         answer = self._link.torque_off()
         if answer.code == "busy" and self._seen(lambda sample: not sample.powered):
             answer = Answer(True)
-        if answer.ok and held is not None and held.powered:
-            self._in_the_hand = True
+        if not answer.ok:
+            self._in_the_hand = was
         return answer
 
     def _stands(self, refusal: Optional[Answer], by_the_look: bool = False) -> None:
         self._by_the_look = by_the_look
+        self._stood_at = time.monotonic()
         if refusal != self.refusal:
             self.refusal = refusal
             self._changed()
@@ -189,22 +193,29 @@ class Power:
     def on_sample(self, sample) -> None:
         """On the link's thread. A silent bus gives no whole reading, so its probe shows as a gap."""
         before, self._before_this = self._before_this, sample
-        if sample.torqued or sample.arrival_s > self._answered_at:
+        if sample.measured_s > (self._asked_at if sample.torqued else self._answered_at):
             self.coming = False
         if sample.torqued:
-            if self.refusal is not None:
+            if self.refusal is not None and sample.measured_s > self._stood_at:
                 self._stands(None)
         elif before is not None and sample.boot_id != before.boot_id:
             self._in_the_hand = False
-        if sample.state in FAULTS or before is None or sample.arrival_s - before.arrival_s >= UNREAD_S:
+        if sample.state in FAULTS or before is None or self._silent_s(before, sample) >= UNREAD_S:
             self._probing, self._in_the_hand = True, False
         elif self._probing:
             self._probing, self._next, self._left = False, 0.0, ATTEMPTS
 
+    @staticmethod
+    def _silent_s(before, sample) -> float:
+        """How long the board had no whole reading, by its own clock: readings that come late come close together."""
+        if sample.boot_id == before.boot_id:
+            return sample.board_s - before.board_s
+        return sample.arrival_s - before.arrival_s
+
     def tick(self) -> None:
         since, now = self._generation(), time.monotonic()
         by_itself = self.by_itself and self._left > 0
-        if now < self._next or not (by_itself or self._by_the_look) or not self._held():
+        if now < self._next or not (by_itself or self._by_the_look) or not self._held() or self._readings.learns:
             return
         if not self._asking.acquire(blocking=False):             # a torque-on is on its way: this comes back in a moment
             return

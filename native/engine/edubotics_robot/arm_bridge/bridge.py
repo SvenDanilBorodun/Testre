@@ -92,7 +92,7 @@ class ArmBridge:
 
     # ── on the link's thread ───────────────────────────────────────────────
     def _on_sample(self, sample: Sample) -> None:
-        was = self.readings.newest
+        was, sample = self.readings.newest, self.readings.dated(sample)
         self.power.on_sample(sample)
         self.events.on_sample(sample)
         self.readings.on_sample(sample)          # last: whoever waits for it finds what it means already so
@@ -143,7 +143,7 @@ class ArmBridge:
             return False
         if now - beat > HELD_S or now - self._link.heard_at() > HELD_S:
             return False
-        newest = self.readings.now(HELD_S)
+        newest = self.readings.shown(HELD_S)
         return newest is None or newest.beaten
 
     def _tell_the_station(self, within_s: float) -> bool:
@@ -171,7 +171,7 @@ class ArmBridge:
 
     def _at_rest(self) -> str:
         """How the arm of a robot stands that nobody activated."""
-        newest = self.readings.now(FRESH_S)
+        newest = self.readings.shown(FRESH_S)
         if newest is None or not newest.powered and self.power.by_itself:
             return driver.agent.MSG_IDLE         # nobody knows, or it is about to change
         return texts_de.ARM_IS_STIFF_DE if newest.powered else texts_de.ARM_IS_LIMP_DE
@@ -186,7 +186,7 @@ class ArmBridge:
             return state.sentence_de or driver.agent.MSG_NO_JOINTS, True
         if self.rail.in_setpoint or getattr(self._server(), "on_inference", False):
             return texts_de.RUN_IS_ON_DE, False
-        if self.readings.now(READING_S) is None:
+        if self.readings.now(READING_S) is None and not self.readings.learns:            # else the way there waits for it
             return self._why_unseen().sentence_de, True
         return None
 

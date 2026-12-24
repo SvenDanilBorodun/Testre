@@ -434,7 +434,7 @@ def test_the_start_waits_for_the_board_and_for_the_engine_to_see_it():
         bridge.power.tick()
         assert bridge.holds() is False and "energise" not in whats(rig), "nobody has beaten yet"
         rig.bridge.heartbeat.beat()
-        rig.until(bridge.holds)
+        rig.until(lambda: bridge.holds() and not bridge.readings.learns)
         for follower in ("connecting", "lost", "absent"):
             bridge.events.link_state = LinkState(follower, "absent", "ok")
             bridge.power.tick()

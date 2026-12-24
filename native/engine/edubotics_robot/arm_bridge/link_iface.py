@@ -51,6 +51,7 @@ class Sample(NamedTuple):
     position: tuple
     velocity: tuple
     load: tuple
+    measured_s: float = float("-inf")    # when it was true, on this PC's clock (``readings.BoardTime``); -inf: nobody knows
 
 
 class Event(NamedTuple):

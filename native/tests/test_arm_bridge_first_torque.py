@@ -213,7 +213,7 @@ def test_the_start_does_not_go_by_what_it_saw_before():
     with rig_at(START, spins=False) as rig:
         rig.until(lambda: rig.bridge.readings.newest)
         rig.bridge.heartbeat.beat()                  # nothing else beats here
-        rig.until(rig.bridge.holds)
+        rig.until(lambda: rig.bridge.holds() and not rig.bridge.readings.learns)
         rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
         time.sleep(0.1)
         rig.bridge.power.tick()

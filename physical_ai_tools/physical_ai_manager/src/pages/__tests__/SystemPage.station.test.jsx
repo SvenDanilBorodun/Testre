@@ -1,0 +1,565 @@
+// Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+//
+// Proprietary and confidential. Licensed under the EduBotics End-User
+// Licence Agreement; see LICENSE at the repository root.
+//
+// The System tab of the native app (spec C, C4-08b, RC-6): the page the Orange Pi
+// has, in the words of a Windows PC and over what the station says about itself.
+// Its answers are recorded from the real station (its front, supervisor and kit
+// with stand-in children); the Pi's page is held to its snapshot, which was
+// written by the page as it was before station mode existed.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import React from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import SystemPage from '../SystemPage';
+import { ENVIRONMENT_DE, STATION_DE } from '../../components/System/stationModel';
+import {
+  ARM_FALLS_CANCEL_DE, RESET_DE, STATION_ARM_DE, STATION_ARM_TITLE_DE,
+} from '../../components/ArmFalls/armFallsCopy';
+import ANSWERS from './stationAnswers.fixtures.json';
+
+let mockPi;
+vi.mock('../../utils/piMode', () => ({ __esModule: true, usePiMode: () => mockPi }));
+const mockToast = vi.hoisted(() => { const t = vi.fn(); t.success = vi.fn(); t.error = vi.fn(); return t; });
+vi.mock('react-hot-toast', () => ({ __esModule: true, default: mockToast }));
+
+const statusOf = (name) => structuredClone(ANSWERS[`status: ${name}`].body);
+const FOLLOWER_ONLY = 'Follower erkannt, kein Leader';
+const WITHOUT_LEADER =
+  'Ohne Leader-Arm funktionieren Programme, Steuern und Cloud-Inferenz. Zum Aufnehmen brauchst du einen Leader-Arm.';
+const FOLLOWER_FIRST = 'Bitte zuerst den Follower-Arm verbinden (oder Cloud-Modus wählen).';
+
+let answers;                    // {'POST /scan-arms': a recorded answer's name, a [status, body], or a promise of one}
+function mount(status, more = {}) {
+  mockPi = {
+    piMode: false, stationMode: true, systemHost: true, piModeResolved: true, agentReachable: true, agentStatus: status,
+    refreshAgentStatus: vi.fn(() => Promise.resolve(null)), ...more,
+  };
+  return render(<SystemPage />);
+}
+const become = (view, status) => { mockPi = { ...mockPi, agentStatus: status }; view.rerender(<SystemPage />); };
+const button = (name) => screen.getByRole('button', { name });
+const settled = () => act(async () => { await Promise.resolve(); });
+const press = async (name) => { fireEvent.click(button(name)); await settled(); };
+const sent = (route) => global.fetch.mock.calls.filter(([url, options]) => url === `/api/system${route}` && options.method === 'POST')
+  .map(([, options]) => JSON.parse(options.body ?? 'null'));
+// eslint-disable-next-line testing-library/no-node-access -- a card has no role of its own
+const card = (title) => screen.getByRole('heading', { name: title }).closest('section');
+const refusal = () => screen.queryByRole('alert');
+
+beforeEach(() => {
+  mockToast.mockClear();
+  mockToast.success.mockClear();
+  mockToast.error.mockClear();
+  answers = {};
+  global.fetch = vi.fn(async (url, { method = 'GET' } = {}) => {
+    const route = String(url).replace('/api/system', '').split('?')[0];
+    const given = await answers[`${method} ${route}`];
+    const [code, body] = typeof given === 'string' ? [ANSWERS[given].status, ANSWERS[given].body] : given ?? [200, { ok: true }];
+    return { ok: code < 400, status: code, json: async () => body };
+  });
+});
+
+// ── the words of the host ────────────────────────────────────────────────────
+
+describe('the page per host and zone', () => {
+  const PI = {
+    lan_ip: '192.168.1.7', hostname: 'edubotics-07', agent_ready: true, agent_version: '2.41.13', system_files_stale: true,
+    system_files_version: '2.41.0', manager_up: true, robot_tier_up: false,
+    container_status: { open_manipulator: 'exited', physical_ai_server: 'exited', physical_ai_manager: 'running' },
+    arms_identified: { leader: '/dev/serial/by-id/l', follower: '/dev/serial/by-id/f', both: true }, robot_type: 'omx_full',
+    robot_profiles: [
+      { id: 'omx_full', display_de: 'OMX – Voll', scan_requires_leader: true, camera_roles: ['gripper', 'scene'] },
+      { id: 'v1_studio', display_de: 'V1 – Roboter Studio', scan_requires_leader: false, camera_roles: ['scene'] },
+    ],
+    hardware_ready: true, cameras: [], follower_only: false, images: { age_days: null }, scene_camera_profile: 'legacy',
+    scene_camera_hint: 'Hinweis zur Kamera.',
+  };
+
+  it.each([['as its agent answers', PI], ['with the word for it', { ...PI, host_kind: 'pi' }]])('an Orange Pi, %s', (_, status) => {
+    const { container } = mount(status, { piMode: true, stationMode: false });
+    expect(container.innerHTML).toMatchSnapshot('orange pi');
+  });
+
+  it.each([['local', false], ['lan', true]])('a Windows PC, zone %s', (zone, piMode) => {
+    const { container } = mount({ ...statusOf('both arms'), zone }, { piMode, stationMode: !piMode });
+    expect(container).toMatchSnapshot();
+  });
+
+  it('a Windows PC before its station has answered is no Orange Pi either', () => {
+    mount(null, { agentReachable: false });
+    expect(screen.getByText('Windows-PC')).toBeInTheDocument();
+    expect(screen.queryByText('Orange Pi')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent(STATION_DE.silent);
+  });
+});
+
+describe('what is not said on a Windows PC', () => {
+  it('no label on a device, no Linux groups, no setup code, no container images, no Pi', async () => {
+    answers['POST /scan-arms'] = 'scan: no arm';
+    mount(statusOf('no arm'));
+    await press('Arme verbinden');
+    await press('Daten zurücksetzen');
+    await press('Fortfahren');
+    for (const words of [/Etikett/, /\.local/, /dialout|video/, /Einrichtungscode/, /Container|Registry/, /\bPi\b/, /Agent/, /Noch nie/]) {
+      expect(document.body.textContent).not.toMatch(words);
+    }
+    expect(screen.getByText('USB-Kabel und 12-V-Netzteil prüfen.')).toBeInTheDocument();
+    expect(within(card('Daten zurücksetzen')).getByText(/dieses Windows-Kontos auf diesem PC\. Danach müssen die Kameras/)).toBeInTheDocument();
+    expect(within(card('Aktualisierung')).getByText('Version 3.1.0')).toBeInTheDocument();
+  });
+
+  it('one robot type is no choice, two would be', () => {
+    const view = mount(statusOf('both arms'));
+    expect(screen.queryByLabelText('Robotertyp')).toBeNull();
+    const two = statusOf('both arms');
+    two.robot_profiles.push({ ...two.robot_profiles[0], id: 'v2', display_de: 'V2' });
+    become(view, two);
+    expect(screen.getByLabelText('Robotertyp')).toBeInTheDocument();
+    expect(document.body.textContent).toContain('an diesem PC angeschlossen');
+  });
+
+  it.each([['managed', STATION_DE.managed], ['self', STATION_DE.unmanaged], [undefined, STATION_DE.unmanaged], [7, STATION_DE.unmanaged]])(
+    'an update is offered by nothing here, and never as an image: update_mode %s', (mode, says) => {
+      mount({ ...statusOf('both arms'), update_mode: mode });
+      expect(within(card('Aktualisierung')).getByText(says)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Jetzt aktualisieren' })).toBeNull();
+    });
+});
+
+// ── the arms (owner R6) ──────────────────────────────────────────────────────
+
+describe('the arms', () => {
+  const arms = () => card(/Schritt A/);
+
+  it('a kit without a leader is whole: the pill, its line, no fault, and „Umgebung starten“', () => {
+    mount(statusOf('follower only'));
+    expect(within(arms()).getByText(FOLLOWER_ONLY)).toHaveClass('eb-pill--success');
+    expect(within(arms()).getByText(WITHOUT_LEADER)).toBeInTheDocument();
+    expect(arms().textContent).not.toMatch(/nicht gefunden|prüfen/);
+    expect(button('Umgebung starten')).toBeEnabled();
+    expect(document.body.textContent).not.toMatch(/beide Arme/i);
+  });
+
+  it('both arms', () => {
+    mount(statusOf('both arms'));
+    expect(within(arms()).getByText('Beide Arme erkannt')).toHaveClass('eb-pill--success');
+    expect(within(arms()).getByText('COM7')).toBeInTheDocument();
+    expect(within(arms()).getByText('COM9')).toBeInTheDocument();
+    expect(arms().textContent).not.toContain(WITHOUT_LEADER);
+  });
+
+  it('no arm: the arm link\'s own sentence, and both lines say what comes first', () => {
+    const status = statusOf('no arm');
+    mount(status);
+    expect(within(arms()).getByText('Nicht erkannt')).toHaveClass('eb-pill--neutral');
+    expect(within(arms()).getByText(status.arm.follower.message)).toBeInTheDocument();
+    expect(button('Umgebung starten')).toBeDisabled();
+    expect(button('Umgebung starten')).toHaveAttribute('title', FOLLOWER_FIRST);
+    expect(screen.getByText(FOLLOWER_FIRST)).toBeInTheDocument();
+  });
+
+  it('a leader that is there and not ready says why; so does a follower that needs a workshop', () => {
+    const status = statusOf('follower only');
+    status.arm.leader = { state: 'fault', code: 'leader_fingerprint', message: 'Der Leader-Arm ist nicht korrekt eingerichtet (Servo 3).' };
+    const view = mount(status);
+    expect(within(arms()).getByText(status.arm.leader.message)).toBeInTheDocument();
+    const broken = statusOf('both arms');
+    broken.hardware_ready = false;
+    broken.arm.follower = { state: 'absent', code: 'fw_note', message: 'Eine Zeile.\nNoch eine.' };
+    become(view, broken);
+    expect(within(arms()).getByText(/Eine Zeile\.\s*Noch eine\./)).toHaveClass('whitespace-pre-line');
+    expect(within(arms()).getByText('Beide Arme erkannt')).not.toHaveClass('eb-pill--success');
+  });
+
+  it('an arm that is known without a name of its port is known all the same', () => {
+    const status = statusOf('follower only');
+    status.arms_identified = { leader: null, follower: null, both: false };
+    mount(status);
+    expect(within(arms()).getByText(FOLLOWER_ONLY)).toBeInTheDocument();
+    expect(within(arms()).getByText('erkannt')).toBeInTheDocument();
+  });
+
+  it('while the arms are looked for, the page says so instead of asking for it', () => {
+    const status = { ...statusOf('no arm'), environment: 'looking' };
+    status.arm.follower = { state: 'absent', code: 'not_asked', message: 'Bitte zuerst den Follower-Arm verbinden: „Arme verbinden“ klicken.' };
+    mount(status);
+    expect(within(arms()).getByText(STATION_DE.looking)).toBeInTheDocument();
+    expect(arms().textContent).not.toContain('klicken');
+  });
+
+  it('„Arme verbinden“ sends the Pi\'s request, „Vollständig neu suchen“ with its force', async () => {
+    answers['POST /scan-arms'] = 'scan: follower only';
+    mount(statusOf('no arm'));
+    await press('Arme verbinden');
+    await press('Vollständig neu suchen');
+    expect(sent('/scan-arms')).toEqual([{}, { force: true }]);
+    expect(mockToast.success).toHaveBeenCalledWith(ANSWERS['scan: follower only'].body.message);
+  });
+});
+
+// ── a refusal is read as long as it takes ────────────────────────────────────
+
+describe('a refusal of the station', () => {
+  const LONG = 'Der Name des Ordners für die Daten dieses Windows-Kontos ist zu lang: „C:\\Users\\ein.sehr.langer.name\\AppData“. '
+    + 'Windows könnte darin keine Aufnahme speichern. Bitte die IT bitten, in Windows lange Pfade einzuschalten.';
+
+  it.each([
+    ['Arme verbinden', 'POST /scan-arms', /Schritt A/],
+    ['Kameras suchen', 'GET /cameras/scan', /Schritt C/],
+    ['Umgebung starten', 'POST /environment/start', 'Roboter-Umgebung'],
+    ['Stoppen', 'POST /environment/stop', 'Roboter-Umgebung'],
+    ['Netzwerk prüfen', 'GET /netzwerk-check', 'Netzwerk-Check'],
+  ])('to „%s“ stands whole in its own card until the next press, and in no toast', async (name, request, title) => {
+    answers[request] = [409, { ok: false, message: LONG }];
+    mount({ ...statusOf('follower only'), robot_tier_up: name === 'Stoppen', environment: name === 'Stoppen' ? 'up' : 'down', robot_type: 'x' });
+    await press(name);
+    expect(within(card(title)).getByRole('alert')).toHaveTextContent(LONG);
+    expect(mockToast.error).not.toHaveBeenCalled();
+    vi.useFakeTimers();
+    act(() => { vi.advanceTimersByTime(600000); });
+    vi.useRealTimers();
+    expect(refusal()).toHaveTextContent(LONG);
+    answers[request] = new Promise(() => {});
+    await press(name);
+    expect(refusal()).toBeNull();
+  });
+
+  it('to the tower camera, to the cameras\' places and to a reset too', async () => {
+    answers['GET /cameras/scan'] = 'cameras: scan';
+    answers['POST /cameras/roles'] = [409, { ok: false, message: LONG }];
+    answers['POST /scene-camera-profile'] = 'tower: no scene camera';
+    answers['POST /factory-reset'] = [409, { ok: false, message: LONG }];
+    mount(statusOf('follower only'));
+    await press('Kameras suchen');
+    await press('Zuordnung speichern');
+    expect(within(card(/Schritt C/)).getByRole('alert')).toHaveTextContent(LONG);
+    fireEvent.click(screen.getByRole('checkbox', { name: /Turm-Kamera/ }));
+    await waitFor(() => expect(refusal()).toHaveTextContent(ANSWERS['tower: no scene camera'].body.message));
+    await press('Daten zurücksetzen');
+    await press('Fortfahren');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'zurücksetzen' } });
+    await press('Endgültig löschen');
+    expect(within(card('Daten zurücksetzen')).getByRole('alert')).toHaveTextContent(LONG);
+    expect(mockToast.error).not.toHaveBeenCalled();
+  });
+
+  it('a station that does not answer is said in the same place', async () => {
+    global.fetch = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+    mount(statusOf('follower only'));
+    for (const name of ['Arme verbinden', 'Kameras suchen', 'Umgebung starten', 'Netzwerk prüfen']) {
+      await press(name); // eslint-disable-line no-await-in-loop
+      expect(refusal()).toHaveTextContent(STATION_DE.unreachable);
+    }
+  });
+
+  it('the sentence of a scan is not said twice, and the help is for an arm that is not found', async () => {
+    const status = statusOf('no arm');
+    answers['POST /scan-arms'] = 'scan: no arm';
+    const view = mount(status);
+    await press('Arme verbinden');
+    expect(screen.getAllByText(status.arm.follower.message)).toHaveLength(1);
+    expect(screen.getByText('Hilfe bei Problemen')).toBeInTheDocument();
+    answers['POST /scan-arms'] = 'scan: kit in use';
+    become(view, statusOf('kit in use'));
+    await press('Arme verbinden');
+    expect(screen.queryByText('Hilfe bei Problemen')).toBeNull();
+  });
+
+  it('of a start that was stopped is no news to whoever stopped it', async () => {
+    let refuse;
+    answers['POST /environment/start'] = new Promise((resolve) => { refuse = resolve; });
+    answers['POST /environment/stop'] = 'stop: stopped';
+    const view = mount(statusOf('follower only'));
+    await press('Umgebung starten');
+    become(view, { ...statusOf('starting') });
+    await press('Stoppen');
+    await act(async () => { refuse([409, { ok: false, message: 'Der Start wurde abgebrochen, weil „Stoppen“ geklickt wurde.' }]); });
+    expect(refusal()).toBeNull();
+    expect(mockToast.success).toHaveBeenCalledWith('Roboter-Umgebung gestoppt.');
+  });
+
+  it('of a start that takes long goes once the environment runs', async () => {
+    answers['POST /environment/start'] = [500, { ok: false, message: 'Der Start dauert ungewöhnlich lange und läuft weiter.' }];
+    const view = mount(statusOf('follower only'));
+    await press('Umgebung starten');
+    become(view, statusOf('starting'));
+    expect(refusal()).toHaveTextContent(/läuft weiter/);
+    become(view, statusOf('up, no leader'));
+    expect(refusal()).toBeNull();
+  });
+});
+
+// ── what the environment is doing just now ───────────────────────────────────
+
+describe('the environment', () => {
+  const env = () => card('Roboter-Umgebung');
+
+  it('the page knows every phase the station has', () => {
+    const source = fs.readFileSync(
+      path.resolve(__dirname, '../../../../../native/engine/edubotics_station/supervisor.py'), 'utf8');
+    const [, names] = /DOWN, LOOKING, [A-Z, ]+ = \(\s*([^)]+)\)/.exec(source);
+    expect(Object.keys(ENVIRONMENT_DE).sort()).toEqual(names.match(/[a-z]+/g).sort());
+  });
+
+  it.each([
+    ['preparing', 'startet', /vorbereitet/], ['starting', 'startet', /zwei Minuten/], ['stopping', 'stoppt', /beendet/],
+    ['ending', 'stoppt', /beendet/], ['waiting', 'startet neu', /unerwartet beendet/], ['leaving', 'gestoppt', /EduBotics wird gerade beendet/],
+  ])('%s: „%s“, a line that says so, no second start and a way to stop it', (phase, word, line) => {
+    mount({ ...statusOf('starting'), environment: phase });
+    expect(within(env()).getByText(word)).toBeInTheDocument();
+    expect(within(env()).getByText(line)).toBeInTheDocument();
+    expect(within(env()).getAllByRole('button')[0]).toBeDisabled();
+    expect(button('Stoppen')).toBeEnabled();
+  });
+
+  it('from the click on, before the station\'s next word', async () => {
+    answers['POST /environment/start'] = new Promise(() => {});
+    mount(statusOf('follower only'));
+    await press('Umgebung starten');
+    expect(within(env()).getByText('startet')).toBeInTheDocument();
+    expect(within(env()).getByText(ENVIRONMENT_DE.preparing.line)).toBeInTheDocument();
+    expect(button('Wird gestartet …')).toBeDisabled();
+    fireEvent.click(button('Wird gestartet …'));
+    expect(sent('/environment/start')).toEqual([{ cloud_only: false }]);
+  });
+
+  it('runs: the Aufnahme is named to whoever can record', () => {
+    const view = mount(statusOf('up, torqued, proxy'));
+    expect(within(env()).getByText('läuft')).toBeInTheDocument();
+    expect(env().textContent).toContain('Zum Aufnehmen wechsle zur Aufnahme.');
+    become(view, statusOf('up, no leader'));
+    expect(env().textContent).not.toContain('Zum Aufnehmen');
+  });
+
+  it.each(['dreaming', undefined, 7, null, ['up']])('a phase nobody knows (%s) promises nothing', (phase) => {
+    const view = mount({ ...statusOf('follower only'), environment: phase });
+    expect(within(env()).getByText('gestoppt')).toBeInTheDocument();
+    expect(button('Umgebung starten')).toBeEnabled();
+    become(view, { ...statusOf('up, no leader'), environment: phase });
+    expect(within(env()).getByText('läuft')).toBeInTheDocument();
+    expect(button('Umgebung starten')).toBeDisabled();
+  });
+
+  it('the school\'s proxy: every line of the last look-up, until the next one', () => {
+    const status = statusOf('up, torqued, proxy');
+    expect(status.proxy_notes).toHaveLength(2);
+    const view = mount(status);
+    status.proxy_notes.forEach((line) => expect(within(env()).getByText(line)).toBeInTheDocument());
+    become(view, { ...status, proxy_notes: [] });
+    expect(env().textContent).not.toContain('Proxy');
+  });
+
+  it('why own programs do not run', () => {
+    const view = mount(statusOf('follower only'));
+    expect(within(env()).getByText(statusOf('follower only').sandbox.message)).toBeInTheDocument();
+    become(view, { ...statusOf('follower only'), sandbox: { ok: true, message: '' } });
+    expect(env().textContent).not.toMatch(/Python/);
+    become(view, { ...statusOf('follower only'), sandbox: { ok: false } });
+    expect(within(env()).getByText(STATION_DE.sandbox)).toBeInTheDocument();
+  });
+
+  it('„Cloud-Modus“ needs no arm and starts nothing', async () => {
+    answers['POST /environment/start'] = [200, { ok: true, cloud_only: true, message: 'Cloud-Modus aktiv.' }];
+    mount(statusOf('no arm'));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Cloud-Modus/ }));
+    await press('Umgebung starten');
+    expect(sent('/environment/start')).toEqual([{ cloud_only: true }]);
+  });
+});
+
+// ── the arm under power ──────────────────────────────────────────────────────
+
+describe('an arm that may be under power', () => {
+  const at = (name, torqued, more = {}) => {
+    const status = { ...statusOf(name), ...more };
+    status.arm.torqued = torqued;
+    return status;
+  };
+
+  it.each([[true], [null], [undefined], ['yes']])(
+    '„Stoppen“ without a running environment, torqued %s: enabled, and again after a refusal', async (torqued) => {
+      answers['POST /environment/stop'] = [409, { ok: false, code: 'tier_dead', fall: 'back', message: 'Der Arm steht unter Strom.' }];
+      mount(at('follower only', torqued));
+      await press('Stoppen');
+      expect(refusal()).toHaveTextContent('Der Arm steht unter Strom.');
+      expect(button('Stoppen')).toBeEnabled();
+    });
+
+  it('„Stoppen“ over a limp arm and no environment has nothing to stop', () => {
+    mount(at('follower only', false));
+    expect(button('Stoppen')).toBeDisabled();
+  });
+
+  describe.each([['Umgebung starten', '/environment/start', { cloud_only: false }, 'Trotzdem starten'],
+    ['Arme verbinden', '/scan-arms', {}, 'Trotzdem verbinden']])('„%s“', (name, route, body, anyway) => {
+    it.each([[true], [null], [undefined]])('asks first at rest, torqued %s, and claims nothing that is not so', async (torqued) => {
+      mount(at('after a stop', torqued));
+      await press(name);
+      const dialog = screen.getByRole('alertdialog');
+      expect(dialog).toHaveAccessibleName(STATION_ARM_TITLE_DE);
+      expect(dialog).toHaveAccessibleDescription(STATION_ARM_DE);
+      expect(dialog.textContent).not.toMatch(/gestoppt|startet dafür neu/);
+      await press(ARM_FALLS_CANCEL_DE);
+      expect(sent(route)).toEqual([]);
+      await press(name);
+      await press(anyway);
+      expect(sent(route)).toEqual([body]);
+    });
+
+    it('does not ask over an arm that lies limp, nor where no arm is', async () => {
+      mount(at('follower only', false, { container_status: { open_manipulator: 'running' } }));
+      await press(name);
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(sent(route)).toEqual([body]);
+    });
+  });
+
+  it('„Arme verbinden“ with no arm in sight asks nothing', async () => {
+    mount(statusOf('no arm'));
+    await press('Arme verbinden');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('„Arme verbinden“ while the environment runs stops nothing: no question, the station\'s own answer', async () => {
+    answers['POST /scan-arms'] = 'scan: while it runs';
+    mount(statusOf('up, torqued, proxy'));
+    await press('Arme verbinden');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(refusal()).toHaveTextContent(ANSWERS['scan: while it runs'].body.message);
+  });
+
+  it('a reset stops the environment: said while the arm is, or may be, under power', async () => {
+    const view = mount(at('up, no leader', true));
+    await press('Daten zurücksetzen');
+    expect(screen.getByTestId('reset-arm-falls')).toHaveTextContent(RESET_DE);
+    become(view, at('up, no leader', null));
+    expect(screen.getByTestId('reset-arm-falls')).toBeInTheDocument();
+    become(view, at('up, no leader', false));
+    expect(screen.queryByTestId('reset-arm-falls')).toBeNull();
+  });
+
+  it('„Stoppen“ under the tower asks as today, but not over an arm that lies limp', async () => {
+    const tower = { scene_camera_profile: 'tower_v1' };
+    const view = mount(at('up, no leader', true, tower));
+    await press('Stoppen');
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(/Kameraturm/);
+    await press(ARM_FALLS_CANCEL_DE);
+    expect(sent('/environment/stop')).toEqual([]);
+    become(view, at('up, no leader', false, tower));
+    await press('Stoppen');
+    expect(global.fetch).toHaveBeenCalledWith('/api/system/environment/stop', expect.anything());
+  });
+});
+
+// ── the kit ──────────────────────────────────────────────────────────────────
+
+describe('the kit', () => {
+  it('another account has the robot: named where the start is, whole in the arm\'s row', () => {
+    const status = statusOf('kit in use');
+    mount(status);
+    const says = status.arm.follower.message;
+    expect(says).toContain(status.kit.holder);
+    expect(within(card(/Schritt A/)).getByText(says)).toBeInTheDocument();
+    expect(within(card('Roboter-Umgebung')).getByText(says)).toBeInTheDocument();
+    expect(button('Umgebung starten')).toHaveAttribute('title', says);
+    expect(document.body.textContent).not.toContain(FOLLOWER_FIRST);
+  });
+
+  it('our own account has it: nothing to say', () => {
+    mount(statusOf('starting'));
+    expect(document.body.textContent).not.toContain('SCHULE');
+  });
+
+  const lineOf = (check) => {
+    mount({ ...statusOf('both arms'), kit: { scope: 'machine', holder: null, arm_check: check, untrusted_folders: 0 } });
+    return screen.queryByTestId('kit-line');
+  };
+  const CHECK = { present: true, kind: 'arm_check', created_utc: '2026-12-01T10:00:00Z', account: 'SCHULE\\eva', own: false };
+  it.each([
+    ['our own', { own: true }, 'Arm-Check vom 01.12.2026 (dein Konto)'],
+    ['another\'s', {}, 'Arm-Check vom 01.12.2026, erstellt von SCHULE\\eva'],
+    ['nobody\'s any more', { account: null, sid_tail: '1001' }, 'Arm-Check vom 01.12.2026, erstellt von einem unbekannten Konto'],
+    ['skipped by us', { kind: 'camera_only', own: true }, 'Ohne Arm-Check seit 01.12.2026: nur die Kamera ist eingemessen (dein Konto).'],
+    ['skipped by another', { kind: 'camera_only' }, 'Ohne Arm-Check seit 01.12.2026: nur die Kamera ist eingemessen, übersprungen von SCHULE\\eva.'],
+    ['skipped by nobody', { kind: 'camera_only', account: null }, 'Ohne Arm-Check seit 01.12.2026: nur die Kamera ist eingemessen, übersprungen von einem unbekannten Konto.'],
+    ['of a kind nobody knows', { kind: 'laser' }, 'Für diesen Roboter ist eine Kalibrierung vom 01.12.2026 gespeichert.'],
+    ['without a date', { own: true, created_utc: 'gestern' }, 'Arm-Check (dein Konto)'],
+  ])('the arm check is %s', (_, more, line) => {
+    const shown = lineOf({ ...CHECK, ...more });
+    expect(shown).toHaveTextContent(line);
+    expect(/amber/.test(shown.className)).toBe(more.kind === 'camera_only');
+  });
+
+  it.each([[null], [undefined], [{ ...CHECK, present: false }], ['x'], [[]]])('no arm check: no line (%s)', (check) => {
+    expect(lineOf(check)).toBeNull();
+  });
+
+  it.each([[1, '1 Kalibrier-Ordner auf diesem PC wird nicht verwendet. Bitte die IT ansprechen.'],
+    [3, '3 Kalibrier-Ordner auf diesem PC werden nicht verwendet. Bitte die IT ansprechen.'], [0, null], ['2', null], [-1, null]])(
+    'folders that are not used: %s', (count, line) => {
+      mount({ ...statusOf('both arms'), kit: { untrusted_folders: count } });
+      expect(screen.queryByText(/Kalibrier-Ordner/)?.textContent ?? null).toBe(line);
+    });
+});
+
+describe('the cameras', () => {
+  it('why none opens, in the station\'s words or in a neutral one', () => {
+    const status = statusOf('today\'s product');
+    const view = mount(status);
+    const cameras = () => card(/Schritt C/);
+    expect(within(cameras()).getByText(status.capture.message)).toBeInTheDocument();
+    become(view, { ...status, capture: { ok: false, code: 'something_new', message: '' } });
+    expect(within(cameras()).getByText(STATION_DE.capture)).toBeInTheDocument();
+    become(view, { ...status, capture: { ok: true, code: '', message: '' } });
+    expect(within(cameras()).queryByText(STATION_DE.capture)).toBeNull();
+  });
+
+  it('a role is offered for the kit\'s cameras only', async () => {
+    answers['GET /cameras/scan'] = 'cameras: scan';
+    mount(statusOf('follower only'));
+    await press('Kameras suchen');
+    const [first] = screen.getAllByRole('combobox');
+    expect(within(first).getAllByRole('option').map((option) => option.textContent)).toEqual(['— Rolle —', 'Szene']);
+  });
+
+  it('a preview that does not come is no broken picture', async () => {
+    answers['GET /cameras/scan'] = 'cameras: scan';
+    mount(statusOf('follower only'));
+    await press('Kameras suchen');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Vorschau' })[0]);
+    fireEvent.error(screen.getByAltText('Kameravorschau'));
+    expect(screen.queryByAltText('Kameravorschau')).toBeNull();
+    expect(screen.getByText(STATION_DE.noPreview)).toBeInTheDocument();
+  });
+});
+
+// ── whatever it says ─────────────────────────────────────────────────────────
+
+describe('a status of an older, a newer or a broken station', () => {
+  const KEYS = ['arm', 'kit', 'capture', 'sandbox', 'firmware', 'wrist_camera', 'lan_mode', 'environment', 'proxy_notes', 'zone',
+    'update_mode', 'images', 'arms_identified', 'agent_version', 'robot_profiles', 'container_status', 'phone_supported', 'cameras'];
+  const JUNK = [undefined, null, true, false, 0, NaN, -7, '', 'was?', [], [null], [{}], {}, { ok: false }, { ok: 'ja', message: { a: 1 } },
+    { follower: null, leader: 7 }, { follower: { code: {}, message: [], state: 1 }, leader: 'x', torqued: {} },
+    { arm_check: { present: true, kind: {}, created_utc: 5, account: {}, own: 'x' }, holder: {}, untrusted_folders: 1.5 }];
+
+  it.each(KEYS)('%s can be anything: the page stands and shows no raw value', (key) => {
+    for (const junk of JUNK) {
+      const status = statusOf('up, torqued, proxy');
+      if (junk === undefined) delete status[key];
+      else status[key] = junk;
+      const view = mount(status);
+      expect(screen.getByRole('heading', { name: 'Roboter-Umgebung' })).toBeInTheDocument();
+      expect(document.body.textContent).not.toMatch(/\[object|undefined|NaN|null|Invalid Date/);
+      view.unmount();
+    }
+  });
+
+  it('a station that says nothing but its kind', () => {
+    mount({ host_kind: 'windows' });
+    expect(button('Umgebung starten')).toBeDisabled();
+    expect(button('Arme verbinden')).toBeEnabled();
+  });
+});

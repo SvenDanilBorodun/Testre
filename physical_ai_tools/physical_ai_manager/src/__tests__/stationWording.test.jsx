@@ -1,0 +1,155 @@
+// Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+//
+// Proprietary and confidential. Licensed under the EduBotics End-User
+// Licence Agreement; see LICENSE at the repository root.
+//
+// What a student reads in the native app's window (spec C, C4-08b, RC-4): no page
+// names Docker, a desktop icon, the Orange Pi or a label on a device, in any state
+// of the station; and nothing covers the System tab while the robot's environment
+// is down, since that is where it is started. The whole student app over its own
+// store; the station's answers are recorded from the station
+// (pages/__tests__/stationAnswers.fixtures.json).
+
+/* eslint-disable testing-library/no-node-access -- what is read on the whole page, tooltips included, and what covers it */
+import React from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { Provider } from 'react-redux';
+
+import { store } from '../store/store';
+import { setIsLoading, setSession } from '../features/auth/authSlice';
+import { setHeartbeatStatus, setTaskStatus } from '../features/tasks/taskSlice';
+import { signedOut } from '../features/session/sessionActions';
+import { moveToPage } from '../features/ui/uiSlice';
+import PageType from '../constants/pageType';
+import StudentApp from '../StudentApp';
+import { PiModeProvider, STATION_LINK_HINT } from '../utils/piMode';
+import { setPageHostnameForTests } from '../utils/pageHost';
+import ANSWERS from '../pages/__tests__/stationAnswers.fixtures.json';
+
+vi.mock('../components/UrdfTwin', () => ({ __esModule: true, default: () => <i /> }));
+vi.mock('../pages/InferencePage', () => ({ __esModule: true, default: () => <i /> }));
+vi.mock('../pages/TrainingPage', () => ({ __esModule: true, default: () => <i /> }));
+vi.mock('../pages/EditDatasetPage', () => ({ __esModule: true, default: () => <i /> }));
+vi.mock('../pages/WorkshopPage', () => ({ __esModule: true, default: () => <i /> }));
+vi.mock('../hooks/useMeProfile', () => ({ __esModule: true, useMeProfile: () => ({}), default: () => ({}) }));
+vi.mock('../hooks/useHfTokenSync', () => ({ __esModule: true, default: () => {} }));
+const ros = vi.hoisted(() => ({ connected: false }));
+vi.mock('../utils/rosConnectionManager', () => ({
+  __esModule: true,
+  isLocalRosbridgeUrl: () => true,
+  default: {
+    ros: null, setOnConnected: () => {}, setConnectGate: () => {}, disconnect: () => {}, resetReconnectCounter: () => {},
+    isConnected: () => ros.connected, getConnection: () => Promise.reject(new Error('no robot')), getCurrentConnection: () => null,
+  },
+}));
+vi.mock('../lib/supabaseClient', () => ({
+  supabase: { auth: {
+    getSession: () => new Promise(() => {}),
+    onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+  } },
+}));
+
+const STATUSES = Object.entries(ANSWERS).filter(([name]) => name.startsWith('status: ')).map(([name, { body }]) => [name, body]);
+const OF_ANOTHER_HOST =
+  /docker|desktop|orange|\bpi\b|etikett|einrichtungscode|container|registry|\bagent\b|dialout|\.local\b|edubotics-programm|noch nie/i;
+
+let status;
+const wait = async (ms) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+const json = (body, code = 200) => ({ ok: code < 400, status: code, json: () => Promise.resolve(body) });
+
+async function openTheApp({ link = 'disconnected', signedIn = true } = {}) {
+  setPageHostnameForTests('127.0.0.1', '29184');
+  global.fetch = vi.fn(async (url) => {
+    const path = String(url).split('?')[0];
+    if (path === '/pi-mode.json') return json({ pi: false, station: 'windows' });
+    if (path === '/api/system/status') return json(status);
+    throw new TypeError('Failed to fetch');
+  });
+  store.dispatch(signedOut());
+  store.dispatch(setIsLoading(false));
+  if (signedIn) store.dispatch(setSession({ access_token: 't', user: { id: 'u', email: 'max@schule.example' } }));
+  store.dispatch(setTaskStatus({ running: false, robotType: 'v1_studio', robotProfile: 'v1_studio', taskType: '', topicReceived: false }));
+  store.dispatch(moveToPage(PageType.HOME));
+  render(<Provider store={store}><PiModeProvider><StudentApp /></PiModeProvider></Provider>);
+  await wait(100);
+  act(() => { store.dispatch(setHeartbeatStatus(link)); });
+}
+const show = async (page, link = 'disconnected') => {
+  act(() => { store.dispatch(moveToPage(page)); store.dispatch(setHeartbeatStatus(link)); });
+  await wait(50);
+};
+/** Everything that is read on the page: its text, and what a tooltip or a screen reader says. */
+const words = () => [document.body.textContent, ...Array.from(document.querySelectorAll('[title], [aria-label], [alt]'))
+  .flatMap((el) => ['title', 'aria-label', 'alt'].map((name) => el.getAttribute(name) || ''))].join('\n');
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  ros.connected = false;
+  status = ANSWERS['status: follower only'].body;
+});
+afterEach(() => {
+  vi.useRealTimers();
+  setPageHostnameForTests(null);
+});
+
+describe('the station\'s window names nothing of another host', () => {
+  it.each(STATUSES)('%s', async (_, body) => {
+    status = body;
+    await openTheApp();
+    for (const page of [PageType.HOME, PageType.RECORD, PageType.SYSTEM]) {
+      for (const link of ['disconnected', 'connected']) {
+        await show(page, link); // eslint-disable-line no-await-in-loop
+        expect(words()).not.toMatch(OF_ANOTHER_HOST);
+      }
+    }
+  });
+});
+
+describe('while the robot\'s environment is down', () => {
+  it('no screen covers the page, the System tab is a click away and „Umgebung starten“ works', async () => {
+    await openTheApp({ signedIn: false });
+    expect(document.querySelector('.fixed.inset-0')).toBeNull();
+    await wait(120000);
+    expect(document.querySelector('.fixed.inset-0')).toBeNull();
+    fireEvent.click(screen.getByTitle('System'));
+    await wait(50);
+    expect(screen.getByRole('button', { name: 'Umgebung starten' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Umgebung starten' }));
+    await wait(0);
+    expect(global.fetch).toHaveBeenCalledWith('/api/system/environment/start', expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('Start and Aufnahme send the student to the System tab', async () => {
+    await openTheApp();
+    await show(PageType.HOME);
+    expect(screen.getByText('Die Roboter-Umgebung läuft nicht. Starte sie im Tab „System".')).toBeInTheDocument();
+    await show(PageType.RECORD);
+    expect(screen.getByText(/Die Umgebung läuft nicht\. Starte sie im Tab „System“/)).toBeInTheDocument();
+  });
+});
+
+describe('while it runs and the page does not reach the robot\'s service', () => {
+  beforeEach(() => { status = ANSWERS['status: up, no leader'].body; });
+
+  it('the wait says so after a while and leads to the System tab, which it never covers', async () => {
+    await openTheApp();
+    expect(screen.getByText('Roboter wird verbunden...')).toBeInTheDocument();
+    await wait(90000);
+    const cover = document.querySelector('.fixed.inset-0');
+    expect(cover.textContent).toContain(STATION_LINK_HINT);
+    fireEvent.click(screen.getByRole('button', { name: 'Zum System-Fenster' }));
+    await wait(0);
+    expect(document.querySelector('.fixed.inset-0')).toBeNull();
+  });
+
+  it('every place that names the cause names the station\'s, not a blocked network', async () => {
+    ros.connected = true;                     // it was connected once: the page is open, then the link is lost
+    await openTheApp();
+    await wait(4000);
+    await show(PageType.HOME);
+    expect(screen.getAllByText(STATION_LINK_HINT).length).toBeGreaterThan(0);
+    await show(PageType.RECORD);
+    expect(document.querySelector('.rec-page').textContent).toContain(STATION_LINK_HINT);
+    expect(words()).not.toMatch(/Die Umgebung läuft nicht|Netzwerk-Anleitung/);
+  });
+});

@@ -1,0 +1,1158 @@
+{
+ "status: no arm": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "not found"
+   },
+   "arms_identified": {
+    "leader": null,
+    "follower": null,
+    "both": false
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": false,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "absent",
+     "code": "no_board",
+     "message": "Es wurde kein EduBotics-Roboterarm gefunden."
+    },
+    "leader": {
+     "state": "absent",
+     "code": "leader_absent",
+     "message": ""
+    },
+    "torqued": null,
+    "partial_samples": 0
+   },
+   "environment": "down",
+   "proxy_notes": [],
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": null,
+    "protocol": null,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": null,
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+   }
+  }
+ },
+ "scan: no arm": {
+  "status": 404,
+  "body": {
+   "ok": false,
+   "message": "Es wurde kein EduBotics-Roboterarm gefunden.",
+   "notice": ""
+  }
+ },
+ "start: no arm": {
+  "status": 400,
+  "body": {
+   "ok": false,
+   "message": "Es wurde kein EduBotics-Roboterarm gefunden."
+  }
+ },
+ "status: follower only": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "not found"
+   },
+   "arms_identified": {
+    "leader": null,
+    "follower": "COM7",
+    "both": false
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "absent",
+     "code": "leader_absent",
+     "message": ""
+    },
+    "torqued": false,
+    "partial_samples": 0
+   },
+   "environment": "down",
+   "proxy_notes": [],
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": null,
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+   }
+  }
+ },
+ "scan: follower only": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "notice": "",
+   "leader": null,
+   "follower": "COM7",
+   "message": "Follower-Arm erkannt, kein Leader-Arm."
+  }
+ },
+ "status: starting": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "running",
+    "physical_ai_server": "running",
+    "code_runner": "not found"
+   },
+   "arms_identified": {
+    "leader": null,
+    "follower": "COM7",
+    "both": false
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "absent",
+     "code": "leader_absent",
+     "message": ""
+    },
+    "torqued": false,
+    "partial_samples": 0
+   },
+   "environment": "starting",
+   "proxy_notes": [],
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": "SCHULE\\max",
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+   }
+  }
+ },
+ "start: started": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "message": "Roboter-Umgebung gestartet."
+  }
+ },
+ "status: up, no leader": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": true,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "running",
+    "physical_ai_server": "running",
+    "code_runner": "not found"
+   },
+   "arms_identified": {
+    "leader": null,
+    "follower": "COM7",
+    "both": false
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "absent",
+     "code": "leader_absent",
+     "message": ""
+    },
+    "torqued": false,
+    "partial_samples": 0
+   },
+   "environment": "up",
+   "proxy_notes": [],
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": "SCHULE\\max",
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+   }
+  }
+ },
+ "scan: while it runs": {
+  "status": 409,
+  "body": {
+   "ok": false,
+   "message": "Die Umgebung läuft. Bitte zuerst „Stoppen“ klicken, dann die Arme neu verbinden."
+  }
+ },
+ "start: runs already": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "already_running": true,
+   "message": "Die Roboter-Umgebung läuft bereits."
+  }
+ },
+ "studio: no leader": {
+  "status": 200,
+  "body": {
+   "follower_only": true,
+   "ready": true,
+   "busy": false,
+   "has_leader": false
+  }
+ },
+ "status: stopping": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "running",
+    "physical_ai_server": "running",
+    "code_runner": "not found"
+   },
+   "arms_identified": {
+    "leader": null,
+    "follower": "COM7",
+    "both": false
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "absent",
+     "code": "leader_absent",
+     "message": ""
+    },
+    "torqued": false,
+    "partial_samples": 0
+   },
+   "environment": "stopping",
+   "proxy_notes": [],
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": "SCHULE\\max",
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+   }
+  }
+ },
+ "stop: stopped": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "message": "Roboter-Umgebung gestoppt."
+  }
+ },
+ "status: after a stop": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "not found"
+   },
+   "arms_identified": {
+    "leader": null,
+    "follower": "COM7",
+    "both": false
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "absent",
+     "code": "leader_absent",
+     "message": ""
+    },
+    "torqued": null,
+    "partial_samples": 0
+   },
+   "environment": "down",
+   "proxy_notes": [],
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": null,
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+   }
+  }
+ },
+ "status: both arms": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "not found"
+   },
+   "arms_identified": {
+    "leader": "COM9",
+    "follower": "COM7",
+    "both": true
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "torqued": false,
+    "partial_samples": 0
+   },
+   "environment": "down",
+   "proxy_notes": [],
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": null,
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+   }
+  }
+ },
+ "status: up, torqued, proxy": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": true,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "running",
+    "physical_ai_server": "running",
+    "code_runner": "not found"
+   },
+   "arms_identified": {
+    "leader": "COM9",
+    "follower": "COM7",
+    "both": true
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "holding",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "torqued": true,
+    "partial_samples": 0
+   },
+   "environment": "up",
+   "proxy_notes": [
+    "Proxy der Schule wird verwendet: proxy.schule.example:8080",
+    "Der Proxy der Schule (proxy.schule.example:8080) verlangt eine Anmeldung, die EduBotics nicht leisten kann. Bitte die IT bitten, diese Adressen (HTTPS, Port 443) ohne Anmeldung freizugeben: scintillating-empathy-production-1068.up.railway.app, huggingface.co, *.hf.co, svendanilborodun--edubotics-inference-cloudinference.eu-west.modal.direct. Bis dahin funktioniert auf diesem PC nicht, was EduBotics dort braucht."
+   ],
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": "SCHULE\\max",
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+   }
+  }
+ },
+ "status: comes back": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "not found"
+   },
+   "arms_identified": {
+    "leader": "COM9",
+    "follower": "COM7",
+    "both": true
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "holding",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "torqued": null,
+    "partial_samples": 0
+   },
+   "environment": "waiting",
+   "proxy_notes": [
+    "Proxy der Schule wird verwendet: proxy.schule.example:8080",
+    "Der Proxy der Schule (proxy.schule.example:8080) verlangt eine Anmeldung, die EduBotics nicht leisten kann. Bitte die IT bitten, diese Adressen (HTTPS, Port 443) ohne Anmeldung freizugeben: scintillating-empathy-production-1068.up.railway.app, huggingface.co, *.hf.co, svendanilborodun--edubotics-inference-cloudinference.eu-west.modal.direct. Bis dahin funktioniert auf diesem PC nicht, was EduBotics dort braucht."
+   ],
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": "SCHULE\\max",
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+   }
+  }
+ },
+ "stop: while it comes back": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "message": "Roboter-Umgebung gestoppt."
+  }
+ },
+ "cameras: scan": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "cameras": [
+    {
+     "path": "cam-a",
+     "name": "Turm-Kamera (USB 1)"
+    },
+    {
+     "path": "cam-b",
+     "name": "Kamera (USB 2)"
+    }
+   ]
+  }
+ },
+ "tower: no scene camera": {
+  "status": 400,
+  "body": {
+   "ok": false,
+   "message": "Bitte zuerst eine Kamera als Szenen-Kamera zuordnen."
+  }
+ },
+ "roles: set": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "cameras": [
+    {
+     "path": "cam-a",
+     "role": "scene"
+    }
+   ],
+   "message": "1 Kamera(s) zugeordnet."
+  }
+ },
+ "update: missing": {
+  "status": 409,
+  "body": {
+   "ok": false,
+   "message": "Diese Version von EduBotics kann sich noch nicht selbst aktualisieren."
+  }
+ },
+ "update: check": {
+  "status": 200,
+  "body": {
+   "update_available": false,
+   "current_version": "3.0.1",
+   "latest_version": ""
+  }
+ },
+ "reset: word missing": {
+  "status": 400,
+  "body": {
+   "ok": false,
+   "message": "Zur Bestätigung bitte das Wort „ZURÜCKSETZEN“ eintippen.",
+   "code": "confirm_text"
+  }
+ },
+ "reset: done": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "kit_arm_check_remains": false,
+   "message": "Die Daten dieses Windows-Kontos und die Einstellungen des Roboters wurden gelöscht."
+  }
+ },
+ "status: today's product": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "not found"
+   },
+   "arms_identified": {
+    "leader": null,
+    "follower": null,
+    "both": false
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": false,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "absent",
+     "code": "not_built",
+     "message": "Diese Version von EduBotics kann noch keinen Roboterarm verbinden."
+    },
+    "leader": {
+     "state": "absent",
+     "code": "leader_absent",
+     "message": ""
+    },
+    "torqued": null,
+    "partial_samples": 0
+   },
+   "environment": "down",
+   "proxy_notes": [],
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": null,
+    "protocol": null,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": null,
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": false,
+    "code": "not_built",
+    "message": "Diese Version von EduBotics kann noch keine Kameras öffnen."
+   },
+   "sandbox": {
+    "ok": false,
+    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+   }
+  }
+ },
+ "scan: today's product": {
+  "status": 409,
+  "body": {
+   "ok": false,
+   "message": "Diese Version von EduBotics kann noch keinen Roboterarm verbinden.",
+   "notice": "",
+   "leader": null,
+   "follower": null
+  }
+ },
+ "cameras: today's product": {
+  "status": 503,
+  "body": {
+   "ok": false,
+   "message": "Diese Version von EduBotics kann noch keine Kameras öffnen."
+  }
+ },
+ "status: kit in use": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "not found"
+   },
+   "arms_identified": {
+    "leader": "COM9",
+    "follower": "COM7",
+    "both": true
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": false,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": "Der Roboter wird gerade unter dem Windows-Konto „eva“ an diesem PC benutzt. Bitte dort zuerst die Umgebung stoppen oder EduBotics schließen."
+    },
+    "leader": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "torqued": false,
+    "partial_samples": 0
+   },
+   "environment": "down",
+   "proxy_notes": [],
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": "eva",
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+   }
+  }
+ },
+ "scan: kit in use": {
+  "status": 409,
+  "body": {
+   "ok": false,
+   "message": "Der Roboter wird gerade unter dem Windows-Konto „eva“ an diesem PC benutzt. Bitte dort zuerst die Umgebung stoppen oder EduBotics schließen.",
+   "leader": null,
+   "follower": null,
+   "notice": ""
+  }
+ },
+ "start: kit in use": {
+  "status": 400,
+  "body": {
+   "ok": false,
+   "message": "Der Roboter wird gerade unter dem Windows-Konto „eva“ an diesem PC benutzt. Bitte dort zuerst die Umgebung stoppen oder EduBotics schließen."
+  }
+ }
+}

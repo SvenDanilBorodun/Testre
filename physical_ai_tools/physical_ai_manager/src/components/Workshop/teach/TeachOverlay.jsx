@@ -534,13 +534,13 @@ function TeachOverlay({
   // mode an unknown leader status blocks NEW teaching only — stop, re-lock,
   // keep, discard and „Fertig" stay (useTeachSession's header). The notice
   // follows the hook's live polls: pending → unavailable wording → gone.
-  const { piMode } = usePiMode();
+  const { piMode, systemHost = piMode } = usePiMode();
   const isPendingMode = mode === 'pending';
   const leaderStatus = teachLeaderStatus({ rsBridge, caps });
   const leaderStatusUnknown = isPendingMode || leaderStatus !== 'known';
   // A pending session whose answer just arrived renders once more before
   // TeachHost remounts it: it keeps the „wird geprüft" line, never a blank.
-  const leaderStatusNotice = teachLeaderStatusNoticeDe(leaderStatus, piMode === true)
+  const leaderStatusNotice = teachLeaderStatusNoticeDe(leaderStatus, systemHost === true)
     || (isPendingMode ? DE.TEACH_LEADER_STATUS_PENDING : null);
 
   const session = useTeachSession({

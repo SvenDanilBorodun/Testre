@@ -19,7 +19,7 @@ import React, { useRef, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import clsx from 'clsx';
 import { setHeartbeatStatus } from '../features/tasks/taskSlice';
-import { usePiMode, PI_PORT_BLOCKED_HINT } from '../utils/piMode';
+import { usePiMode, PI_PORT_BLOCKED_HINT, STATION_LINK_HINT } from '../utils/piMode';
 import Led from './sucher/Led';
 
 /**
@@ -47,10 +47,11 @@ export default function HeartbeatStatus({
   // /rosbridge proxy on the Pi) is unreachable
   // from the browser, that is the VLAN-ACL / port-filter case — say so, never
   // the Windows-era „Docker prüfen" text (usePiMode returns a non-Pi default
-  // outside a Pi rig, so this is inert everywhere else).
-  const { piMode, agentStatus } = usePiMode();
+  // outside a Pi rig, so this is inert everywhere else). In the native app's
+  // window the same state is the station's own link.
+  const { piMode, stationMode, systemHost = piMode, agentStatus } = usePiMode();
   const portBlocked =
-    piMode &&
+    systemHost &&
     heartbeatStatus === 'disconnected' &&
     !!(agentStatus && agentStatus.robot_tier_up);
 
@@ -126,6 +127,7 @@ export default function HeartbeatStatus({
   }, [timeoutMs, disconnectTimeoutMs, dispatch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const statusInfo = getStatusInfo();
+  const blockedHint = portBlocked ? (stationMode ? STATION_LINK_HINT : PI_PORT_BLOCKED_HINT) : undefined;
 
   // Compute latency ms (approx — interval between now and last heartbeat time)
   const latencyMs = lastHeartbeatTime ? Math.max(0, Date.now() - lastHeartbeatTime) : null;
@@ -139,7 +141,7 @@ export default function HeartbeatStatus({
   const pill = (
     <div
       className={clsx('su-read', small ? 'su-read--sm' : 'su-read--md', 'su-hb', className)}
-      title={portBlocked ? PI_PORT_BLOCKED_HINT : undefined}
+      title={blockedHint}
     >
       <Led tone={statusInfo.led} pulse={statusInfo.pulse} size={small ? 8 : 9} />
       {showLabel && <span className="whitespace-nowrap">{statusInfo.label}</span>}
@@ -155,7 +157,7 @@ export default function HeartbeatStatus({
     <div className="inline-flex flex-col items-end gap-1">
       {pill}
       <span className="text-[10px] font-medium text-[color:var(--danger)] leading-tight text-right max-w-[240px]">
-        {PI_PORT_BLOCKED_HINT}
+        {blockedHint}
       </span>
     </div>
   );

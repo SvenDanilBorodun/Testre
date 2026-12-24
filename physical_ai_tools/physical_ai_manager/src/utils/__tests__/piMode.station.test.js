@@ -124,15 +124,19 @@ function Probe() {
 }
 const seen = () => JSON.parse(screen.getByTestId('probe').textContent);
 
-beforeEach(async () => {
-  vi.useFakeTimers();
-  // A page load begins with nothing decided; the module's answer of the test before is taken back.
+// A page load begins with nothing decided: the module's answer of the test before is taken back by a page of the old Windows.
+async function newPageLoad() {
   setPageHostnameForTests('localhost');
   marker = '404';
   network();
-  const before = render(<PiModeProvider><i /></PiModeProvider>);
+  const { unmount } = render(<PiModeProvider><i /></PiModeProvider>);
   await wait(0);
-  before.unmount();
+  unmount();
+}
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  await newPageLoad();
   marker = 'station';
   status = { robot_tier_up: false, host_kind: 'windows' };
   ros.connected = false;
@@ -205,7 +209,7 @@ describe('which host a page is', () => {
       expect(asked(':8769').length > 0).toBe(kind === WINDOWS);
       expect(asked('/api/system/roboter-studio/status').length > 0).toBe(kind === PI || kind === STATION);
       expect(asked('/api/system/status').length > 0).toBe(kind === PI || kind === STATION);
-      if (kind !== WAITS) expect(rsControlBase()).toBe(kind === WINDOWS ? 'http://localhost:8769' : '/api/system');
+      expect(rsControlBase()).toBe(kind === PI || kind === STATION ? '/api/system' : 'http://localhost:8769');
     },
   );
 });
@@ -246,9 +250,9 @@ describe('a marker that does not answer on the app\'s own address', () => {
   it('a window that is closed while it waits asks no more', async () => {
     setPageHostnameForTests('127.0.0.1', '5173');
     marker = 'network error';
-    const page = render(<PiModeProvider><Probe /></PiModeProvider>);
+    const { unmount } = render(<PiModeProvider><Probe /></PiModeProvider>);
     await wait(500);
-    page.unmount();
+    unmount();
     await wait(60000);
     expect(asked('/pi-mode.json')).toHaveLength(1);
   });

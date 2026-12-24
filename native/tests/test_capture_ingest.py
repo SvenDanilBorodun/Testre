@@ -41,7 +41,7 @@ import hashlib, json, os, sys, threading
 sys.path.insert(0, sys.argv[1])
 from edubotics_robot import bootstrap
 bootstrap.install()
-import rclpy
+import rclpy, rclpy.executors
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
 from edubotics_robot import capture_ingest
@@ -58,10 +58,12 @@ for topic in sys.argv[3:6]:
     node.create_subscription(CompressedImage, topic, picture(topic), 10)
 node.create_subscription(String, sys.argv[6], lambda msg: say(topic=sys.argv[6], text=msg.data), 10)
 ingest = capture_ingest.NativeCameraIngest(sys.argv[2])
+begun_with = set(sys.modules)
 say(port=ingest.port, bound=ingest._listener.getsockname()[0])
-def obey():
+def obey():                      # stands in a read of a standard handle: on Windows no library loads meanwhile
     while sys.stdin.readline() == "count\\n":
-        say(cameras=sum(thread.name.startswith("ingest-client") for thread in threading.enumerate()), strangers=len(ingest._strangers))
+        say(cameras=sum(thread.name.startswith("ingest-client") for thread in threading.enumerate()), strangers=len(ingest._strangers),
+            loaded_since=sorted(set(sys.modules) - begun_with))
     ingest.close()
     os._exit(0)
 threading.Thread(target=obey, daemon=True).start()
@@ -115,7 +117,8 @@ class Taker:
         return self.wait_for(lambda: self.pictures(topic) if len(self.pictures(topic)) >= count else None)
 
     def count(self) -> dict:
-        """How many threads serve a camera, and how many connections have proved nothing yet."""
+        """How many threads serve a camera, how many connections have proved nothing yet, and what was imported since the
+        ingest listens."""
         counted = len([said for said in self.said if "cameras" in said])
         self.process.stdin.write(b"count\n")
         self.process.stdin.flush()
@@ -272,6 +275,20 @@ def nobody_can_read() -> bytes:
         damaged[dice.randrange(2, 700)] = dice.randrange(256)
         if picture.is_whole(bytes(damaged), picture.SIZE) and cv2.imdecode(numpy.frombuffer(damaged, numpy.uint8), cv2.IMREAD_COLOR) is None:
             return bytes(damaged)
+
+
+def test_nothing_is_loaded_once_the_ingest_listens():
+    """The first picture loaded OpenCV and numpy, on the thread of its camera. Windows answers no question about a pipe while
+    somebody waits in a read of it, and these libraries ask about the standard handles while they load: with one thread in such
+    a read not one picture arrived, and no line said why (GitHub's Windows machine, run 51575525733: every test here that waits
+    for a picture). In the tier the node had loaded both by chance."""
+    with Taker("tower_v1") as taker, taker.camera() as camera:
+        camera.sendall(frame(255, b"\x01", 0) + frame(0, fake_pc.picture("a")) + frame(1, fake_pc.picture("b"))
+                       + frame(16, fake_pc.picture("c", 1920, 1080)) + frame(17, b'{"v":1}') + frame(1, nobody_can_read())
+                       + frame(1, fake_pc.picture("x", 800, 600)) + frame(0, fake_pc.picture("d")))
+        taker.wait_for_pictures(GRIPPER, 2), taker.wait_for_pictures(SCENE, 1), taker.wait_for_pictures(STUDIO, 1)
+        taker.wait_for_pictures(STATE, 1)
+        assert taker.count()["loaded_since"] == []
 
 
 def test_a_picture_nobody_can_read_ends_no_recording():

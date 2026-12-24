@@ -529,12 +529,14 @@ def test_the_tier_and_the_sidecar_hold_the_secret_to_one_rule():
 def test_the_secret_is_read_once_and_handed_to_the_sidecar():
     """One place reads a process's stdin: the station's ``__main__`` (its one-time key, C4-07) and the tier's, whose first
     line is the secret ``bootstrap.boot`` takes as a required keyword and hands to ``SidecarSupervisor`` - a second read
-    of it would find stdin consumed and start no sidecar - and whose second is the cameras' preamble (C4-10)."""
+    of it would find stdin consumed and start no sidecar - and whose second is the cameras' preamble (C4-10). Both read before
+    they start a thread, so nobody stands in a read of a standard handle while Windows loads a library for another thread."""
     reads = []
-    for path in sorted(ENGINE.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Attribute) and ast.unparse(node) == "sys.stdin":
-                reads.append(path.relative_to(ENGINE).as_posix())
+    for root in (ENGINE, ENGINE.parent / "capture", ENGINE.parent / "sandbox"):
+        for path in sorted(root.rglob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Attribute) and ast.unparse(node) == "sys.stdin":
+                    reads.append(path.relative_to(root).as_posix())
     assert reads == ["edubotics_robot/__main__.py"] * 2 + ["edubotics_station/__main__.py"]
     main = [node for node in ast.walk(ast.parse((ENGINE / "edubotics_robot" / "__main__.py").read_text("utf-8")))
             if isinstance(node, ast.FunctionDef) and node.name == "main"][0]

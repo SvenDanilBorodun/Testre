@@ -17,6 +17,8 @@ besides:
   recording over one picture with a damaged header: this process's own OpenCV reads it at an eighth of its size, which finds
   what the recorder's reading would (0.5 ms). Any other is dropped and counted by the node's own rule. The phone's id 2 has no
   publisher here.
+* **Every library is loaded with this module, before anybody can connect**, never at a picture: loading one asks Windows about
+  the standard handles, and it waits there for as long as any thread stands in a read of one.
 
 No executor spins it: it only publishes, from the threads of its connections, and its rates are logged from its own.
 """
@@ -30,6 +32,8 @@ import threading
 import time
 
 from camera_ingest_node import CameraIngestNode
+import cv2
+import numpy
 import scene_split
 
 from edubotics_proc import ingest_handshake, net
@@ -145,9 +149,6 @@ class NativeCameraIngest(CameraIngestNode):
 
 
 def _can_be_read(jpeg: bytes) -> bool:
-    import cv2
-    import numpy
-
     try:
         return cv2.imdecode(numpy.frombuffer(jpeg, numpy.uint8),
                             cv2.IMREAD_REDUCED_GRAYSCALE_8 | cv2.IMREAD_IGNORE_ORIENTATION) is not None

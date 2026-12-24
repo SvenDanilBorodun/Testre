@@ -274,6 +274,19 @@ def test_pictures_that_do_not_arrive_are_said(monkeypatch):
         assert said["message"] == texts_de.CAPTURE_UNSENT_DE.format(role=SCENE) and app.said[-1]["ok"] is False
 
 
+def test_pictures_nobody_takes_are_said_too(monkeypatch):
+    """The robot tier's end is there and stands still: connected, proved, and nothing is read any more."""
+    monkeypatch.setattr(bridge, "DELIVERS_S", 3.5)
+    camera = fake_pc.Camera("tower", fps=30.0)
+    with App(camera, scene=camera) as app:
+        app.lesson()
+        app.ingest.wait_for(1, 5)
+        app.ingest.takes.clear()
+        assert app.wait_for("scene", state=bridge.UNSENT)["message"] == texts_de.CAPTURE_UNSENT_DE.format(role=SCENE)
+        app.ingest.takes.set()
+        app.wait_for("scene", state=bridge.STREAMING, message="")
+
+
 # ── what Windows does not say ────────────────────────────────────────────────────────────────────────────────
 
 def test_a_list_windows_did_not_give_is_not_an_empty_one(monkeypatch):

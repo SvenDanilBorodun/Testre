@@ -31,8 +31,9 @@ from test_v3_surgery_layout import build_dataset  # noqa: E402
 
 PKG = Path(PC.__file__).resolve().parents[1]
 REAL_WINDOWS = pytest.mark.skipif(not PC.WINDOWS, reason='only Windows has a limit for a whole path')
-# The middle of each kind's five lengths, the generation's folder counted.
-LENGTHS = {'the videos': 77, 'the episode table': 96, 'the rows': 105, 'the task table': 115}
+# Of a content's folder: from the shortest one can be here to one below an account's folder of 73 characters
+# (``robot_env.ROOT_MAX``) with a long name of the account and of the dataset.
+LONGEST = 73 + len('\\datasets\\' + 'n' * 24 + '\\' + 'd' * 32 + '\\gen-00000000')
 
 
 def test_whoever_hands_the_client_a_folder_hands_it_the_extended_path():
@@ -52,19 +53,24 @@ def folder():
 
 
 @REAL_WINDOWS
-@pytest.mark.parametrize('kind', LENGTHS)
-def test_a_dataset_is_loaded_into_a_folder_of_any_length(folder, tmp_path, kind):
+def test_a_dataset_is_loaded_into_a_folder_of_any_length(folder, tmp_path):
+    from huggingface_hub import HfApi
     (tmp_path / 'hub').mkdir()
-    repo = 'lena-schmidt/omx_f_a'
-    pad = LENGTHS[kind] - len(str(folder / 'lena' / 'omx_f_a' / 'gen-00000000'))
-    target = folder / 'lena' / ('omx_f_a' + 'x' * pad)
-    assert pad >= 0 and len(str(P.new_dir(target))) == LENGTHS[kind], f'{folder} is too long for this test'
+    shortest, failed = len(str(P.new_dir(folder / 'a' / 'x'))), {}
+    assert shortest <= 74, f'{folder} is too long for this test: the first length that failed was 74'
     with loopback_hub.server(tmp_path / 'hub') as hub:
-        head = hub.store.put_tree(repo, build_dataset(tmp_path / 'made', lengths=(8, 9)))
-        from huggingface_hub import HfApi
-        done = HS.download(HfApi(endpoint=hub.endpoint, token=LENA), repo, head, target, mode='copy')
-    root = P.live_dir(target)
-    assert done['revision'] == head and (root / 'meta' / 'info.json').is_file() and not (root / '.cache').exists()
+        repo = 'lena-schmidt/omx_f_a'
+        head = hub.store.put_tree(repo, build_dataset(tmp_path / 'made', lengths=(3, 4)))
+        for length in range(shortest, LONGEST + 1):
+            target = folder / 'a' / ('x' * (1 + length - shortest))
+            assert len(str(P.new_dir(target))) == length
+            try:
+                HS.download(HfApi(endpoint=hub.endpoint, token=LENA), repo, head, target, mode='copy', disk_floor=None)
+                assert (P.live_dir(target) / 'meta' / 'info.json').is_file() and not (P.live_dir(target) / '.cache').exists()
+            except Exception as e:  # noqa: BLE001 — every length is tried
+                failed[length] = f'{type(e).__name__}: {e}'[:200]
+            PC.remove_tree(target)
+    assert not failed, f'{len(failed)} of {LONGEST + 1 - shortest} lengths: {failed}'
 
 
 @REAL_WINDOWS

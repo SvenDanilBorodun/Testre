@@ -69,6 +69,7 @@ LOOK_S = 60.0                            # up to 2.8 s a port (discovery.py) aft
 PROXY_S = 20.0                           # Windows' answer about the school's proxy; then the tier starts with what is there
 PREPARE_S = 60.0                         # the proxy, and three files or folders somebody holds (settings.PATIENCE_S each)
 ARM_LINK_END_S = 5.0                     # its client is gone: it ends by itself
+ARM_HOLDS_S = 300.0                      # after the last heartbeat the board lets go (arm_spec.T_IDLE_TORQUE_OFF_US)
 CAPTURE_END_S = 5.0
 GONE_S = 1.0                             # from the end of a child's pipe to its own: milliseconds
 KILL_WAIT_S = 10.0                       # a killed process is gone within milliseconds unless a driver holds it
@@ -77,7 +78,6 @@ CRASHES = 3
 STABLE_S = 60.0
 CAPTURE_PAUSE_S = 30.0                   # the capture process is tried for the whole session, then this seldom
 CAPTURE_ANSWER_S = 30.0                  # the tower probe opens a camera three times, seconds each; then it is hung
-ARM_HOLDS_S = 300.0                      # after the last heartbeat the board lets go (arm_spec.T_IDLE_TORQUE_OFF_US)
 FRESH_S = 10.0                           # a look at the arms this young is not repeated by a start
 UNTOLD_MAX = 64                          # orders a child has not taken; a lesson has two
 SLICE_S = 1.0                            # the longest wait of the loop; what a slice takes longer is sleep, not time
@@ -114,11 +114,11 @@ class Machine:
         self.number = 0                  # of the pair, from its preparation on: an event of an older one is nothing
         self.arm_link = self.robot_tier = False                   # alive, as far as anybody told
         self.wanted = False              # somebody started the environment and nobody stopped it
-        self.end: Optional[str] = None   # how that came to its end, until the next start; None for one that was asked for
         self.killed = False              # what this phase waits for was killed and is still there
         self.stuck = False               # it was still there ``KILL_WAIT_S`` later
         self.crashes = 0
         self.leaving: Optional[str] = None
+        self.end: Optional[str] = None   # how what somebody started came to its end, until the next start; None: as asked
         self.starting = None             # the request that waits for the start; one at a time
         self.stopping: list = []
         self.looking: list = []
@@ -926,9 +926,9 @@ class Supervisor:
             child.kill()
 
     def _tier_gone(self) -> None:
-        self._hops.close()
         if self.verdict is None or self.verdict.torqued is not False:
             self._arm_lets_go_at = time.monotonic() + ARM_HOLDS_S
+        self._hops.close()
         if self.verdict is not None:
             self.verdict = self.verdict._replace(torqued=None, partial_samples=0)       # nobody knows any more
 

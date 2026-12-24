@@ -13,7 +13,6 @@ from __future__ import annotations
 from concurrent.futures import Future
 import os
 from pathlib import Path
-import re
 import sys
 import threading
 import time
@@ -760,7 +759,7 @@ def test_a_station_that_starts_beside_an_arm_under_power_warns_of_it(tmp_path):
 
 def test_the_arm_is_held_as_long_as_the_board_says():
     source = (Path(__file__).resolve().parents[1] / "protocol" / "arm_spec.py").read_text("utf-8")
-    (board,) = re.findall(r"^T_IDLE_TORQUE_OFF_US = ([\d_]+)$", source, re.MULTILINE)
+    board = source.partition("\nT_IDLE_TORQUE_OFF_US = ")[2].partition("\n")[0]
     assert supervisor.ARM_HOLDS_S * 1_000_000 == int(board)
 
 

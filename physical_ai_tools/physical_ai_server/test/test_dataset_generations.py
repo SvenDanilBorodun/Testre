@@ -1161,14 +1161,16 @@ def test_a_refused_edit_leaves_a_plain_dataset_as_it_was(ns):
     assert inside(dataset) == ['current', 'data', 'meta', 'videos'] and content(dataset) == 'old'
 
 
-def test_a_pointer_never_finished_is_removed(ns):
-    """A process that ended while it wrote one: it kept the folder of a deleted dataset in the list."""
+@pytest.mark.parametrize('unfinished', ['.current.4711.tmp', f'.{G1}.part.4711.tmp'])
+def test_a_file_never_finished_is_removed(ns, unfinished):
+    """A process that ended while it wrote the pointer, or a split's sign: it kept the folder of a deleted dataset in the
+    list."""
     dataset = make(ns)
-    (dataset / '.current.4711.tmp').write_text('{"gen', encoding='utf-8')
+    (dataset / unfinished).write_text('{"gen', encoding='utf-8')
     assert H.leftover_datasets(ns) == {'ds'}
     H.recover(dataset)
     assert settled(dataset, 'old')
-    (dataset / '.current.4712.tmp').write_text('{"gen', encoding='utf-8')
+    (dataset / unfinished).write_text('{"gen', encoding='utf-8')
     H.delete_dataset(dataset)
     assert settled(dataset, None)
 

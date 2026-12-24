@@ -380,7 +380,8 @@ def safe_child(
 
 _GENERATION = re.compile(r'gen-[0-9a-f]{8}')
 _BESIDE = re.compile(r'(gen-[0-9a-f]{8}|plain-[0-9]+)\.(incomplete|deleted|part)')
-_UNWRITTEN = re.compile(r'\.current\.\d+\.tmp')            # a pointer whose writer ended before its replacement
+# A pointer, or a split's sign, whose writer ended before its replacement.
+_UNWRITTEN = re.compile(r'\.(current|(gen-[0-9a-f]{8}|plain-[0-9]+)\.part)\.\d+\.tmp')
 PLAIN_FOLDERS = ('meta', 'data', 'videos')
 # The longest path LeRobot opens below a generation, but for one 9 characters longer
 # that the limit's own 19 characters below MAX_PATH leave room for (a frame of images/).

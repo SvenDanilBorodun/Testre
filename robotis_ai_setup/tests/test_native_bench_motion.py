@@ -142,8 +142,8 @@ class SoundArms(Gates):
         self.assertIsNone(cases["6:3"]["claw_ran_on_cm"])
         said = "\n".join(self.said)
         self.assertIn("HOW FAR DID THE CLAW RUN ON AFTER A STOP AT FULL SPEED?", said)
-        self.assertRegex(said, r"joint 1, stopped from 3 rad/s: the claw ran on for \d+ cm \(\d+ degrees; it was 37 cm from the joint's axis\)\. Computed before: about 7 cm, up "
-                               r"to 18 for a slow but sound servo; with today's setting 25 to 35\.")
+        self.assertRegex(said, r"joint 1, stopped from 3 rad/s: the claw ran on for \d+ cm \(\d+ degrees; it was 3[56] cm from the joint's axis\)\. Computed before: about 7 cm, up "
+                               r"to 17 for a slow but sound servo; with today's setting 24 to 3[34]\.")
         self.assertIn("The numbers you know, 7 cm, up to 17, and 23 to 32 with today's setting, were for a claw 34 cm from the axis", said)
         self.assertIn("joint 5 only turns the claw on the spot (12 degrees on)", said)
         self.assertIn("it is yours to decide (D-20261224-stop-distance-after-the-bench)", said)

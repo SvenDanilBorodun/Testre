@@ -83,6 +83,16 @@ class Loop(ArmCase):
         self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
         self.assertAlmostEqual(summary["loops"]["3"]["sag_share"], 3.4, delta=0.3)
         self.assertTrue(any(hat_bars.TOWER_COUNTS_ON_LESS in n for n in summary["notes"]), summary["notes"][:3])
+        self.assertRegex("".join(summary["ill"]), r"^JOINT 3 HANGS LOW: 3\.[2-6]\d* times the tower protection's own drawing, it counts on 2\.6 at most: the tower protection counts on less")
+
+    def test_an_ill_joint_is_said_at_once(self):
+        """A shoulder that trails by 184 ms runs on for 39 cm: X2 measured it, and nobody said so until the end of the day."""
+        def fit(lag_ms, sag=1.0, rms=1.0):
+            return {"lag_ms": lag_ms, "sag_share": sag, "validation_rms_ticks": rms}
+        self.assertEqual(x2.ill({"2": fit(149.0), "3": fit(60.0, 2.6), "4": fit(300.0, 4.0, rms=9.0)}), [], "sound, or not explained by the model")
+        (said,) = x2.ill({"1": fit(40.0), "2": fit(184.0)})
+        self.assertTrue(said.startswith("JOINT 2 IS ILL: it trails its goal by 184 ms, a sound one by 150 at most"), said)
+        self.assertIn("tell the build session", said)
 
     def test_an_arm_with_another_gain_is_not_the_arm_that_ships(self):
         args = self.args(trial=None, cases=list(x2.CASES))

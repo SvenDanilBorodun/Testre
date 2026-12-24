@@ -42,9 +42,8 @@ class PlayLoad(ArmCase):
         minute.start()
         self.addCleanup(minute.stop)
         with mock.patch.object(table, "drains", lambda: [(0.0, "48,5")]):
-            # at the far reach the simulated shoulder comes over the stop rule's line: he switches off, and goes on with the rest
-            self.assertEqual(table.sit(4, folder), 1)
-        self.assertRegex(table.said[-1], "waits for it: far-0g, far-20g, far-50g\\.")
+            self.assertEqual(table.sit(4, folder), 0, table.said[-1])
+        self.assertFalse([p for p in table.prompts if "servo answers" in p])
         self.assertEqual([table.bus.torque(sid) for sid in range(1, 7)], [0] * 6)
         self.assertEqual(records.damaged(folder), [])
         docs = records.load(folder)

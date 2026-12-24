@@ -130,6 +130,19 @@ def evaluate(tracks_of, acceleration, planners, bar=BAR_RMS_TICKS):
     return out, not_judged
 
 
+def ill(loops):
+    """What he reads at once of a joint no sound servo has, and not at the end of the day (``proposed_values.py`` says STOP to both)."""
+    out = []
+    for joint, fit in sorted(loops.items()):
+        if explained(fit) and fit["lag_ms"] > 1000 * hat_bars.OWN_LAG_MOST_S:
+            out.append(f"JOINT {joint} IS ILL: it trails its goal by {fit['lag_ms']:.0f} ms, a sound one by {1000 * hat_bars.OWN_LAG_MOST_S:.0f} at most: its gain, its supply "
+                       "or its gears. After a stop it runs on far. Leave the stops, jumps and stalls out today (s), and tell the build session.")
+        if explained(fit) and fit["sag_share"] > hat_bars.SAG_FACTOR:
+            out.append(f"JOINT {joint} HANGS LOW: {fit['sag_share']} times the tower protection's own drawing, it counts on {hat_bars.SAG_FACTOR} at most: "
+                       f"{hat_bars.TOWER_COUNTS_ON_LESS}.")
+    return out
+
+
 def moves_of(case):
     """(what moves in a case, its paths)."""
     name, number = case.split(":")
@@ -213,6 +226,9 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
             unknown = [k for k, known in fit["identified"].items() if not known]
             arm.say(f"  joint {joint}: {fit['loop']}, {fit['sag_share']} of the design's sag, misses the unseen swings by {fit['validation_rms_ticks']} ticks rms"
                     + (f"; not identified: {', '.join(unknown)}" if unknown else ""))
+        summary["ill"] = [] if args.trial else ill(loops)
+        for line in summary["ill"]:
+            arm.say(f"\a{line}")
 
     def judged(summary, every_case):
         verdict_now = hat_arm.verdict_of(summary, every_case)

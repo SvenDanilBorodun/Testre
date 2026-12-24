@@ -553,9 +553,9 @@ class ArmState:
                 self.where = "unread"
             raise
 
-    def glide(self, home, target=None, from_held=False):
-        """The driver's HOME glide (``home``) or a program leg to ``target`` (``from_held``: begun at the goals the
-        servos hold, ``bench_arm.BenchArm.glide_to``'s), its start and every loop period of it
+    def glide(self, home, target=None):
+        """The driver's HOME glide (``home``) or a program leg to ``target`` (begun at the goals the servos hold, or an arm that hangs
+        would first drop by as much again: ``bench_arm.BenchArm.glide_to``), its start and every loop period of it
         watched for a reset (``_reset_watch``: a reset at the start is latched like one during it, verifier finding
         RVQ-1); not tried after one. The arm is ``away`` while it moves; a glide refused before moving left it where
         it was; one the driver stopped part-way, or after which a fresh reading does not put the arm at its goal,
@@ -567,8 +567,7 @@ class ArmState:
         try:
             _reset_watch(self.arm, -1, 0.0)
             glide = (self.arm.glide_home(on_tick=_reset_watch) if home
-                     else self.arm.glide_to(target, MOVE_DURATION_S, on_tick=_reset_watch, from_held=True) if from_held
-                     else self.arm.glide_to(target, MOVE_DURATION_S, on_tick=_reset_watch))
+                     else self.arm.glide_to(target, MOVE_DURATION_S, on_tick=_reset_watch, from_held=True))
         except ServoReset as reset:
             self.arm.halt()
             self.reset = str(reset)

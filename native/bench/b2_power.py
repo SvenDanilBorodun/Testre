@@ -155,7 +155,7 @@ def stress(arm, args, ask, say):
         for pose in STRESS_CYCLE:
             try:
                 check_all()
-                glide = arm.glide_to(pose, STRESS_LEG_S, on_tick=on_tick)
+                glide = arm.glide_to(pose, STRESS_LEG_S, on_tick=on_tick, from_held=True)
             except KeyboardInterrupt as exc:
                 arm.halt()
                 ended = exc
@@ -256,7 +256,7 @@ def blocked(arm, args, ask, say):
 
     glide = ended = None
     try:
-        glide = arm.glide_to(target, BLOCK_MOVE_S, on_tick=on_tick)
+        glide = arm.glide_to(target, BLOCK_MOVE_S, on_tick=on_tick, from_held=True)
         if glide.ok:
             arm.hold(BLOCK_OBSERVE_S, on_tick=on_tick)
     except KeyboardInterrupt as exc:
@@ -265,9 +265,10 @@ def blocked(arm, args, ask, say):
     final = arm.read_positions()
     eased = None
     if final is not None:
-        # Hold where it stopped: the goal set to the measured pose, so the joint stops pressing on the pad
-        # while the operator reads the question below.
-        eased = arm.glide_to(list(final), BLOCK_EASE_S).ok
+        # Hold where it stopped: the joint's goal set to where it is, so that it stops pressing on the pad while the operator reads the
+        # question below. The others keep their goals: at its own reading an arm that hangs would drop by as much again.
+        held = arm.held_goals()
+        eased = arm.glide_to(final if held is None else [final[k] if k == index else q for k, q in enumerate(held)], BLOCK_EASE_S, from_held=True).ok
     per = _per_servo(rows)
     mine = per[str(joint)]
     bar = {"other_servo_resets": 0, "fuse_factor": FUSE_FACTOR, "fuse_below_a": XT60_RATING_A,

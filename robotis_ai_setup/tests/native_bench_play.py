@@ -39,6 +39,7 @@ from edubotics_boardproto import _generated as G
 from edubotics_devboard.rig import HOME
 from lib import bench_arm, bench_bus, driver_ast, hat_arm, hat_link, keyboard, record
 
+COMMIT = "00" * 20                       # what the soft board names
 LAID_DOWN = (2060, 2510, 2420, 2010, 2050, 2300)
 VERSIONS = {"diag": "b1-diag", "prod": "b1-host", **{f"bench-{a}": f"b1-bench-{a}" for a in ("50", "150", "0", "254", "254t")}}
 
@@ -94,7 +95,7 @@ class Table(Rig):
         self.he_did_it = False               # the 12 V is off by his own hand
         self.hands, self.terminal = Hands(self, hasty), terminal
         self.watch = Watch(self)
-        self.commit = "00" * 20              # what the soft board names
+        self.commit = COMMIT
 
     # ── the things ──────────────────────────────────────────────────────────
     def flash(self, name):
@@ -394,7 +395,7 @@ def seed(case, folder, *, third=False):
 
     def write(gate, summary, verdict="pass", image=None, **parameters):
         record.write_record(gate, sitting.__file__, started_at="2026-12-23T00:00:00Z", rig=record.rig(args), firmware=None,
-                            parameters=dict(parameters, **({} if image is None else {"image": VERSIONS[image]})), summary=summary, proposed_bar={},
+                            parameters=dict(parameters, **({} if image is None else {"image": VERSIONS[image], "git_sha": COMMIT})), summary=summary, proposed_bar={},
                             verdict=verdict, records_dir=folder)
 
     def done(gate, cases, image, **parameters):

@@ -518,6 +518,19 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.one("BAR_CYCLE_US", built("aa", "1", 3600) + new).word, KEEP, "the build that was repaired is the one that counts")
         self.assertEqual(self.one("BAR_CYCLE_US", built("aa", "1") + built("aa", "9", 3600)).word, STOP, "two builds of one commit are two builds")
 
+    def test_a_joint_x1_has_no_answer_for_keeps_nothing(self):
+        """Whatever else a value rests on: with one joint untold, none of X1's values is kept or changed."""
+        rests = [c for c, rule in values.RULES.items() if "X1" in rule.gates]
+        self.assertIn("ACCELERATION_SETPOINT", rests)
+        for constant in rests:
+            for joint in (1, 3, 6):
+                with self.subTest(constant=constant, joint=joint):
+                    beside = [d for d in self.sound[constant] if d["gate"] not in ("X1", "B9")]
+                    self.assertIn(self.one(constant, x1s() + beside).word, (KEEP, CHANGE))
+                    found = self.one(constant, x1s(drop=(joint,)) + beside)
+                    self.assertIn(found.word, values.NO_ANSWER, found)
+                    self.assertIn(f"joint(s) {joint}", found.why)
+
     def test_a_payload_that_was_not_there_is_not_measured(self):
         """The grams of a record come from the command line; whether the bag was on, the loads say."""
         self.assertEqual(self.one("ARM_MAX_TORQUE", all_holds()).word, KEEP)

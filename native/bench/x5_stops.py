@@ -38,8 +38,9 @@ DECISION = "D-20261224-stop-distance-after-the-bench"
 STOP_MOST_CM = None
 AFTER_S = 1.6
 CASES = tuple(f"{p.name}:{v:.0f}" for p in moves.FIRST for v in SPEEDS)
-PLACES = {p.name: p for p in moves.FIRST}
-RUNS_ON_S = 0.1                  # how much longer than its goal a stopped joint may run, for what is said before
+# Joint 2 is stopped early: farther forward the arm's links come close to each other, and it runs on after the stop (test_native_bench_moves.py).
+PLACES = {p.name: p._replace(hi=1.85) if p.name == "2" else p for p in moves.FIRST}
+RUNS_ON_S = 0.12                 # how much longer than its goal a stopped joint may run, for what is said before
 
 
 def run_up(speed):

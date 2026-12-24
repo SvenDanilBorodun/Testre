@@ -633,9 +633,9 @@ class HoldSession:
             self.log.append(("glide_home", glide.ok))
             return glide
 
-        def glide_to(target, duration_s, on_tick=None):
+        def glide_to(target, duration_s, on_tick=None, **kw):
             self.log.append(("glide_to", tuple(target)))
-            return real_to(target, duration_s, on_tick)
+            return real_to(target, duration_s, on_tick, **kw)
 
         def hold(seconds, on_tick=None):
             self.log.append(("held", tuple(arm.read_positions())))
@@ -1080,13 +1080,13 @@ class HoldEndsWhereTheArmIs(_Session):
                 session = self._away()
                 real = session.arm.glide_to
 
-                def glide_to(target, duration_s, on_tick=None, at=at):
+                def glide_to(target, duration_s, on_tick=None, at=at, **kw):
                     def tick(a, k, t_s):
                         if on_tick is not None:
                             on_tick(a, k, t_s)
                         if k == at:
                             raise KeyboardInterrupt
-                    return real(target, duration_s, tick)
+                    return real(target, duration_s, tick, **kw)
 
                 session.arm.glide_to = glide_to
                 with self.assertRaises(KeyboardInterrupt):
@@ -2149,7 +2149,7 @@ class B2Power(_Session):
         state = {"fired": False, "legs_after": 0, "mark": None}
         real_glide = arm.glide_to
 
-        def glide_to(pose, duration_s, on_tick=None):
+        def glide_to(pose, duration_s, on_tick=None, **kw):
             self.stress_started = getattr(self, "stress_started", None) or self.clock.now_us / 1e6
             state["legs"] = state.get("legs", 0) + 1
             if state["fired"]:
@@ -2165,7 +2165,7 @@ class B2Power(_Session):
                     fire()
                 if on_tick is not None:
                     on_tick(a, k, t)
-            glide = real_glide(pose, duration_s, on_tick=tick)
+            glide = real_glide(pose, duration_s, on_tick=tick, **kw)
             if event is not None and between_legs and not state["fired"] and state["legs"] == 3:
                 fire()
             return glide

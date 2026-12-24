@@ -990,7 +990,7 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
                     refused = None if press.refused is None else f"close {k}: {press.refused}"
                     break
                 # The release at the level: what stops it is pushed with no more than the press just measured.
-                glide = state.glide(home=False, target=point.start, from_held=True)
+                glide = state.glide(home=False, target=point.start)
                 rest = unloaded(arm, sid, overload, press.level) if glide.ok else None
                 if glide.ok and (rest is None or abs(rest.position_raw - start_tick) > tolerance):
                     # The pressing joint, the claw too, found at the start (ArmState's 0.30 rad is the arm joints'),

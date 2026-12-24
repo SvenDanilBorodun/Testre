@@ -13,6 +13,7 @@ import contextlib
 import glob
 import io
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -193,6 +194,18 @@ class SilenceIsAQuestion(unittest.TestCase):
         said, slept = iter([{"probe_code": hat_link.codes.PROBE_ALL_SILENT}, {"probe_code": 0}]), []
         ack = hat_link.powered({"probe_code": hat_link.codes.PROBE_ALL_SILENT}, lambda: next(said), lambda q: "again" if "no result" in q else "", slept.append)
         self.assertEqual((ack["probe_code"], len(slept)), (0, 2))
+
+
+class WhatTheBenchNames(unittest.TestCase):
+    def test_every_test_it_names_exists(self):
+        """„… is held by test_native_bench_moves.py", said a program of a file nobody had ever written."""
+        here, named = os.path.dirname(os.path.abspath(__file__)), set()
+        for path in glob.glob(os.path.join(_BENCH, "**", "*.*"), recursive=True):
+            if path.endswith((".py", ".md", ".json", ".sh")) and "records" not in os.path.relpath(path, _BENCH).split(os.sep)[:1]:
+                with open(path, encoding="utf-8") as fh:
+                    named |= set(re.findall(r"\btest_[a-z0-9_]+\.py", fh.read()))
+        self.assertGreater(len(named), 10)
+        self.assertEqual([name for name in sorted(named) if not os.path.exists(os.path.join(here, name))], [])
 
 
 def ways_to_the_keyboard(text):

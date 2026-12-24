@@ -41,7 +41,7 @@ from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
 from physical_ai_server.data_processing import edit_worker, hub_sync as HS  # noqa: E402
 from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
 from physical_ai_server.utils import platform_compat as PC  # noqa: E402
-from test_v3_surgery_layout import build_dataset  # noqa: E402
+from test_v3_surgery_layout import build_dataset, default_motion  # noqa: E402
 
 TEST_TIMEOUT_S = 600.0                      # the longest, the split, took 17 s on a workstation under load (2026-12-24)
 OLD, NEW, OTHER = 'omx_f_alt', 'omx_f_neu', 'omx_f_anderer'
@@ -72,6 +72,7 @@ class Folder:
         monkeypatch.setattr(V, 'assemble', lambda out, parts, repo_id, **k: self.dataset(
             out, tuple(int(source.episodes[take]['length']) for source, take in parts)))
         monkeypatch.setattr(V, 'verify_or_raise', lambda out, parts: None)
+        monkeypatch.setattr(V, 'episode_identity', V._rows_identity)          # the length; these videos are made anew, not cut
         loader = types.ModuleType('physical_ai_server.data_processing.lerobot_local')
         loader.LeRobotDataset = lambda repo_id, root=None, **k: None
         monkeypatch.setitem(sys.modules, loader.__name__, loader)
@@ -88,7 +89,7 @@ class Folder:
         """One with takes of these lengths, each combination encoded once."""
         made = self.base / 'made' / '-'.join(map(str, lengths))
         if not made.exists():
-            build_dataset(made, lengths=lengths)
+            build_dataset(made, lengths=lengths, motion=lambda ep, n, joints: default_motion(n, n, joints))
         shutil.copytree(made, where, dirs_exist_ok=True)
         return where
 
@@ -309,6 +310,15 @@ def test_nothing_after_an_edit_that_died_costs_a_take_nobody_removed(folder, edi
     assert len(tried) > 3, 'the edit was not caught in its middle'
 
 
+def _merged(folder, name, lengths):
+    """Others merged under a name by a release that asked nobody: it built them where a dead edit had its build."""
+    root = folder.ns / name
+    shutil.rmtree(f'{root}.tmp_edit', ignore_errors=True)
+    S.record_next_path(root).unlink(missing_ok=True)
+    folder.dataset(root, lengths)
+    S.write_record(root, {'v': 1, 'repo_id': f'lena/{name}', 'files': S.files_manifest(root)})
+
+
 def _since(folder, page):
     """What a release that settles nothing first let the student do after the worker had died: ``(what, how, removes)``."""
     def then(*steps):
@@ -318,6 +328,11 @@ def _since(folder, page):
         yield f'a lesson named {name}', then(lambda n=name: folder.lesson(n, 15)), set()
         if name in page and not (name == NEW and P.generations_on()):       # there every recorder's note takes the half back
             yield f'half a lesson on {name}', then(lambda n=name: folder.lesson(n, 15, cut_off=True)), set()
+        elif not P.generations_on():                                        # there the name of a dead edit is never free
+            yield f'others merged as {name}', then(lambda n=name: _merged(folder, n, (17, 18))), set()
+            if name == NEW and OLD in page:
+                yield 'the old one and another merged as the new one', then(
+                    lambda: _merged(folder, NEW, (*folder.takes(OLD), 17))), set()
     yield 'a lesson on both', then(*(lambda n=n: folder.lesson(n, 15 + k) for k, n in enumerate((OLD, NEW)))), set()
     if NEW in page:
         gone = set(page[NEW]) - {t for name in page if name != NEW for t in page[name]}
@@ -329,7 +344,7 @@ def _since(folder, page):
 @pytest.mark.parametrize('edit', EDITS)
 def test_what_came_after_an_edit_had_died_stays(folder, edit):
     """Undoing a split put the backup over the take that had been recorded since (2026-12-24). Whoever settles a dead edit
-    may find a dataset that went on, under either name, with a whole take more or the half of one."""
+    may find a dataset that went on, or another one, under either name, with a whole take more or the half of one."""
     start, meant = EDITS[edit]
     before = folder.page()
     ever = {t for takes in before.values() for t in takes} - {before[OLD][n] for n in meant}
@@ -342,14 +357,18 @@ def test_what_came_after_an_edit_had_died_stays(folder, edit):
             files = {p.read_bytes() for p in folder.ns.rglob('file-*')}
             step()
             files = {p.read_bytes() for p in folder.ns.rglob('file-*')} - files if 'half' in what else set()
-            recorded = {t for takes in folder.page().values() for t in takes} & {15, 16}
+            saw = [t for takes in folder.page().values() for t in takes]
+            recorded = set(saw) & {15, 16, 17, 18}
             folder.service().recover_all()
             folder.service().recover_all()
             now, tried = folder.page(), tried + 1
-            gone = (ever - removes | recorded) - {t for takes in now.values() for t in takes}
+            shown = [t for takes in now.values() for t in takes]
+            gone = (ever - removes | recorded) - set(shown)
             half = files - {p.read_bytes() for p in folder.ns.rglob('file-*')}
-            if gone or half:
-                wrong.append((what, 'takes gone', gone, 'files of half a take gone', len(half), page, '->', now,
+            # With the new one deleted only the backup of both halves is left, and nothing says why.
+            double = {t for t in shown if shown.count(t) > max(1, saw.count(t))} if 'deleted' not in what else set()
+            if gone or half or double:
+                wrong.append((what, 'takes gone', gone, 'twice', double, 'files of half a take gone', len(half), page, '->', now,
                               sorted(p.name for p in moment.iterdir())))
     assert not wrong, '\n'.join(map(str, [len(wrong), *wrong[:10]]))
     assert tried > 6

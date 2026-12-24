@@ -112,6 +112,33 @@ def test_two_still_takes_with_equal_rows_but_different_video_are_two_episodes(tm
     assert V.episode_identity(a, 0) == V.episode_identity(c, 0), 'the same take is the same id'
 
 
+def test_takes_are_told_apart_by_their_rows_and_only_then_by_their_pictures(tmp_path, monkeypatch):
+    """Which backup belongs to which dataset hangs on it. A still arm writes the same rows in every take."""
+    still = dict(motion=lambda ep, n, joints: (np.zeros((n, joints), np.float32), np.zeros((n, joints), np.float32)))
+    a, b, c = (V.Takes(V.Source(build_dataset(tmp_path / name, lengths=lengths, seed=seed, **kind))) for name, lengths, seed, kind in (
+        ('a', (20, 21, 20), 0, still), ('b', (20, 25), 1, still), ('c', (30, 31), 0, {})))
+    shutil.copytree(tmp_path / 'a', tmp_path / 'copy')
+    copy = V.takes_of(tmp_path / 'copy')
+    assert [copy.where(a, ep) for ep in range(3)] == [[0], [1], [2]], 'other pictures under the same rows are another take'
+    assert copy.holds_all(a) and a.holds_all(copy) and not b.holds_all(a)
+    assert a.rows[0] == b.rows[0] == a.rows[2] and not a.where(b, 0) and not b.where(a, 0)
+    monkeypatch.setattr(V, 'cut_episode_file', lambda *args: pytest.fail('the videos of two strangers were read'))
+    c, d = V.takes_of(tmp_path / 'c'), V.takes_of(tmp_path / 'b')
+    assert not any(c.where(d, ep) for ep in d.rows)
+
+
+@pytest.mark.parametrize('gone, known, same', [
+    ('videos/observation.images.scene', 3, 0), ('data', 0, 0), ('meta/info.json', 0, 0), ('meta/tasks.parquet', 3, 3),
+    ('meta/episodes', 0, 0)])
+def test_takes_of_what_is_left_of_a_dataset(tmp_path, gone, known, same):
+    whole = V.takes_of(build_dataset(tmp_path / 'whole'))
+    shutil.copytree(tmp_path / 'whole', tmp_path / 'half')
+    path = tmp_path / 'half' / gone
+    shutil.rmtree(path) if path.is_dir() else path.unlink()
+    left = V.takes_of(tmp_path / 'half')
+    assert (len(left.rows) if left else 0, sum(bool(whole.where(left, ep)) for ep in left.rows) if left else 0) == (known, same)
+
+
 def _crash(root, *, footer=True, episodes_file=True, totals=True):
     """A second session the environment stop killed (audit M2): a data file
     without its parquet footer, its meta/episodes never written, info.json

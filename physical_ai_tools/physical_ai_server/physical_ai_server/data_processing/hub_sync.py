@@ -88,6 +88,7 @@ TOKENS = _sibling('hf_token_store')
 TMP_SUFFIXES = ('.tmp_sync', '.tmp_keep', '.tmp_base', '.tmp_edit')
 BAK_SUFFIXES = ('.bak_sync', '.bak_edit')
 TRASH_SUFFIX = '.trash_edit'
+NAME_MAX = 96                              # of a dataset's name (contract.DATASET_PART_RE)
 # = contract.TAG / TAG_RETRIES / READBACK_TRIES (lockstep-tested). LeRobot 0.5.1
 # trains at revision CODEBASE_VERSION == 'v3.0'.
 TAG = 'v3.0'
@@ -252,13 +253,60 @@ def remove_backup(bak):
     shutil.rmtree(trash, ignore_errors=True)
 
 
-def free_name(dataset):
-    """The dataset's name, or the first one beside it that nobody has."""
-    dataset, name, n = Path(dataset), Path(dataset), 1
-    while name.exists():
+def keep_under_a_name(holder, dataset, old):
+    """``holder``, a backup or a build that has takes no dataset shows, becomes a dataset: under the name of ``dataset``, or the
+    first one beside it that nobody has. ``old`` is the record of what it was: its title goes with it, numbered like the
+    name, and whether it is private. Without one nobody knows, and unknown is private: the upload dialog would offer it
+    to everybody. Nothing it says about the hub holds for another name."""
+    dataset, n = Path(dataset), 1
+    name = dataset
+    while name.exists() or (n > 1 and S.edit_was_cut_off(name)):
         n += 1
-        name = dataset.with_name(f'{dataset.name}_{n}')
+        name = dataset.with_name(f'{dataset.name[:NAME_MAX - len(str(n)) - 1]}_{n}')
+    rec = {'v': S.RECORD_VERSION, 'repo_id': S.folder_id(name), 'files': S.files_manifest(holder)}
+    if old is None or old.get('private') is not None:
+        rec['private'] = old is None or bool(old['private'])
+    if (old or {}).get('display_name'):
+        rec['display_name'] = old['display_name'] + (f' {n}' if n > 1 else '')
+    S.write_record(name, rec)
+    Path(holder).rename(name)
+    PC.fsync_folder(name.parent)
     return name
+
+
+def are_strangers(dataset, bak):
+    """Do they share no take? An edit keeps at least one, so a dataset always shares one with its own backup. None: one of
+    them says nothing."""
+    V = _sibling('v3_surgery')
+    here, before = V.takes_of(dataset), V.takes_of(bak)
+    return None if here is None or before is None else not any(before.where(here, ep) for ep in here.rows)
+
+
+def disown(dataset):
+    """A dataset recorded under the name of another one, invisible for the moment, was given that one's record. Its files and
+    its state online are not this dataset's, and the upload refused it for good."""
+    rec = S.read_record(dataset)
+    if rec and not (rec.get('files') and rec['files'].items() <= S.files_manifest(dataset).items()):
+        S.write_record(dataset, {k: v for k, v in rec.items() if k in ('v', 'repo_id', 'display_name', 'private')})
+
+
+def _build_of(bak) -> Path:
+    return bak.with_suffix(bak.suffix.replace('.bak_', '.tmp_'))
+
+
+def _is_anothers(bak, target) -> bool:
+    """Is ``bak`` no older self of the ``target`` that stands beside it? A release before 2.41.14 let the student record or
+    merge a new dataset under a name that was free for the moment, and the backup is all there is of the old one. While the
+    swap's build is there the target is not its result: it is what the build was made from, and has its takes, or it is
+    another dataset. Without one a backup that is not whole was being thrown away."""
+    V = _sibling('v3_surgery')
+    if _build_of(bak).exists():
+        here, build = V.takes_of(target), V.takes_of(_build_of(bak))
+        if here and build:
+            return not here.holds_all(build)
+    elif bak.suffix == '.bak_sync' or not V.has_its_files(bak):
+        return False                                      # the online version came, asked for: it may share none
+    return are_strangers(target, bak) is not False
 
 
 def drop_backup(bak, *new):
@@ -292,12 +340,9 @@ def recover(target, *, keep_builds=False):
     * a next record whose swap tmp is gone while ``X`` exists: the second rename
       happened → ``X`` is the verified new copy, its record is promoted and the
       crash marker removed;
-    * a next record whose tmp still exists: the swap never started → dropped. With the
-      bak it was to make AND an ``X`` it broke between the two renames, and the ``X``
-      is another dataset: a release before 2.41.14 let the student record a new one
-      under the name that was free for the moment. The bak is all there is of the old
-      one and gets a name of its own (``free_name``);
-    * ``X.bak_*`` WITH ``X``: removed; every tmp dir of ``X``: removed (LAST, so a
+    * a next record whose tmp still exists: the swap never started → dropped;
+    * ``X.bak_*`` WITH ``X``: removed, unless it is another dataset's (``_is_anothers``):
+      then it gets a name of its own; every tmp dir of ``X``: removed (LAST, so a
       caller that recovers before removing the tmp sees the true state, U-1).
 
     ``keep_builds``: the tmp dirs stay. One may be the other half of a split that is
@@ -312,22 +357,24 @@ def recover(target, *, keep_builds=False):
     target = Path(target)
     nxt = S.record_next_path(target)
     j = S.read_json(nxt)
-    baks = [Path(f'{target}{x}') for x in BAK_SUFFIXES]
-    bak = next((b for b in baks if b.exists()), None)
     swapping = j and Path(f'{target}{j.get("tmp") or ".tmp_none"}').exists()
-    if bak and not target.exists():                   # broke between the two renames: roll back
-        bak.rename(target)
-        nxt.unlink(missing_ok=True)
-    elif bak and swapping:                            # and somebody took the name
-        bak.rename(free_name(target))
-        nxt.unlink(missing_ok=True)
-    elif j and target.exists() and not swapping:
+    restored = False
+    for bak in (Path(f'{target}{x}') for x in BAK_SUFFIXES):
+        if bak.exists() and not target.exists():      # broke between the two renames: roll back
+            if j or _build_of(bak).exists() or _sibling('v3_surgery').takes_of(bak):
+                bak.rename(target)
+                restored = True
+            else:                                     # the swap was done, the dataset deleted since, and no take is left here
+                remove_backup(bak)
+        elif bak.exists() and _is_anothers(bak, target):
+            keep_under_a_name(bak, target, j.get('record') if swapping else None)
+            disown(target)
+        elif target.exists():
+            drop_backup(bak, target)
+    if j and target.exists() and not swapping and not restored:
         _promote_next(target, nxt)                    # tmp -> target happened: the new copy is true
     else:
         nxt.unlink(missing_ok=True)                   # the swap never started (or never wrote a record)
-    for b in baks:
-        if target.exists():
-            drop_backup(b, target)
     for x in () if keep_builds else TMP_SUFFIXES:
         shutil.rmtree(f'{target}{x}', ignore_errors=True)
 

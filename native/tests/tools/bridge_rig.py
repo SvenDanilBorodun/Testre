@@ -213,8 +213,8 @@ class Rig:
         return self.call(Trigger, "/edubotics/activate")
 
     def ready(self) -> "Rig":
-        """The arm is under power and stands, and the student has not pressed anything."""
-        self.until(lambda: ("energise", ()) in self.asked())
+        """The arm is under power and stands, the start's own try is over, and the student has not pressed anything."""
+        self.until(lambda: ("energise", ()) in self.asked() and not self.bridge.power._asking.locked())
         self.until(lambda: self.bridge.readings.newest and self.bridge.readings.newest.state == "hold")
         return self
 

@@ -21,11 +21,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_bus, hat_arm, hat_link, pair, record  # noqa: E402
+from lib import bench_bus, hat_arm, hat_link, keyboard, pair, record  # noqa: E402
 
 GATE = "B13"
 HOURS = 2.0
 PART_S = 600.0
+WARNING_S = 10.0                     # from the beep to the arm's motion
 LOOK_S = 5.0
 STALL_MS, LONG_STALL_MS = 100.0, 250.0
 BAR_LONG_AN_HOUR = 1.0
@@ -59,8 +60,13 @@ def suspend_setting(runner=subprocess.run):
         return f"not read: {exc}"
 
 
-def run(link, args, started_at, ask=input, script=__file__):
-    ask(pair.BEFORE_THE_PAIR)
+def announcement(_args):
+    return pair.announcement("It comes to where the leader stands and follows it for ten minutes, holds for ten, and so on for two hours. Before it moves "
+                             f"again after a rest it beeps, and waits {WARNING_S:.0f} s.")
+
+
+def run(link, args, started_at, ask=keyboard.ask, script=__file__):
+    keyboard.go(ask, announcement(args).question())
     link.energise()
     begin = link.clock.now()
     stalls, vanished, latched, parts, ended = [], [], set(), [], None
@@ -70,6 +76,9 @@ def run(link, args, started_at, ask=input, script=__file__):
         while link.clock.now() - begin < seconds:
             name = "teleoperation" if teleop else "holding"
             if teleop:
+                if parts:                  # nobody is asked in the two hours: he hears it instead
+                    link.say(f"\a\aIN {WARNING_S:.0f} SECONDS THE ARM MOVES to where the leader stands: nobody beside it, the leader still")
+                    link.wait(WARNING_S)
                 link.teleop()
             link.say(f"  {(link.clock.now() - begin) / 60:5.0f} min: {name} for {args.part_s / 60:.0f} min" +
                      ("; move the leader now and then" if teleop else ""))
@@ -123,12 +132,16 @@ def run(link, args, started_at, ask=input, script=__file__):
     return verdict
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     pair.add_arguments(ap)
     ap.add_argument("--hours", type=float, default=HOURS)
     ap.add_argument("--part-s", type=float, default=PART_S)
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = hat_link.utc_now()
     record.preflight(GATE, __file__, started_at=started_at, rig=record.rig(args, board="hat_a"), parameters={}, notes=args.notes,

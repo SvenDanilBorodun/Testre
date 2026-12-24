@@ -6,7 +6,7 @@
 
 Every joint swings at once, as in B5. At the fastest moment ``relay-stall`` lets the leader's rows stop for a quarter of a second
 and go on; ``teleop-loss`` and ``inference-loss`` let the whole computer fall silent. Bars: no joint swings back by more than 3
-ticks while nobody speaks; every joint is at rest at most 1.3 times as far on as the research's servo (``lib/stops.py``); after a
+ticks while nobody speaks; every joint is at rest at most 1.3 times as far on as this arm's own servo needs (``lib/stops.py``); after a
 silence the board latches 1.0 s after the last heartbeat, to the cycle; a stall of a quarter second latches nothing. Any image:
 prod for what ships today, then the image that is to ship.
 
@@ -23,7 +23,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b4_link_loss as b4  # noqa: E402
 import x2_inner_loop as x2  # noqa: E402
-from lib import hat_arm, hat_bars, hat_link, moves, stops  # noqa: E402
+import x5_stops as x5  # noqa: E402
+from lib import hat_arm, hat_bars, hat_link, keyboard, moves, stops  # noqa: E402
 from lib.hat_arm import G, LATCH, N, TICK_US, convert, spec  # noqa: E402
 
 GATE = "X6"
@@ -53,20 +54,32 @@ def judge_swing(states, begin, end):
     return worst
 
 
-def run(arm, args, started_at, ask=input, script=__file__):
+def moves_of(case):
+    """(what moves in a case, its paths)."""
+    return "every joint swings; at the fastest moment the computer falls silent", [hat_arm.replay_points()]
+
+
+def tells(case):
+    return hat_arm.case_line(moves_of, case)
+
+
+def announcement(args):
+    return hat_arm.announcement("Every joint swings at once for some seconds; at the fastest moment this computer falls silent, and the arm must stop by itself.", "x6", moves_of, args.cases)
+
+
+def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     ack = arm.connect()
     arm.say(hat_link.describe_hello(ack))
     register, tracker = hat_arm.acceleration_of(ack), hat_arm.tracker_of(ack)
     servos, verdict = x2.servos_of(args, register)
-    if not servos.known:
-        arm.say("X1 has no answer for this arm yet: the distances are recorded, not judged")
+    arm.bars = servos.bars
+    x5.say_unknown(arm, servos)
     arm.compare_clocks()
     if arm.jitter_us > b4.MAX_JITTER_US:
         raise hat_arm.BenchStop(f"the link jitters by {arm.jitter_us} µs: 10 ms cannot be judged on this computer")
     ask = arm.asks(ask)
-    ask(hat_arm.READY_QUESTION)
-    arm.ready()
-    at_s, beyond = fastest_moment(), []
+    arm.stand(ask, announcement(args))
+    at_s = fastest_moment()
 
     def one(case):
         teleop = case != "inference-loss"
@@ -103,23 +116,22 @@ def run(arm, args, started_at, ask=input, script=__file__):
                 numbers["latched_after_us"] = delay = int(states[at]["board_us"] - beat)
                 if not -b4.BAR_EARLY_US - arm.jitter_us <= delay - spec.T_LINK_US <= b4.BAR_LATE_US + arm.jitter_us:
                     failures.append(f"{latch} came {delay / 1e6:.4f} s after the last heartbeat")
-            numbers["went_on_ticks"], numbers["research_ticks"] = [], []
+            numbers["went_on_ticks"], numbers["own_servo_ticks"] = [], []
             swing = 0                     # judged joint by joint
             sent = [(arm.board_time(at), row) for at, row in arm.sent[first:]]
             right = stops.reference_goals(G.MODE_TELEOP if teleop else G.MODE_SETPOINT, held, sent, [f["board_us"] for f in states], tracker)
             stop = next(i for i, f in enumerate(states) if f["board_us"] > last_row)
             for j in range(N):
-                one_, found, more = stops.judge(states, j, stop, [g[j] for g in right], servos, BAR_SWING_TICKS)
+                one_, found = stops.judge(states, j, stop, [g[j] for g in right], servos, BAR_SWING_TICKS)
                 numbers["went_on_ticks"].append(one_["went_on_ticks"])
-                numbers["research_ticks"].append(one_.get("research_ticks"))
+                numbers["own_servo_ticks"].append(one_["own_servo_ticks"])
                 swing = max(swing, one_["swung_back_ticks"])
                 failures += found + stops.goals_beside(states, j, [g[j] for g in right], arm.jitter_us)
-                beyond.extend(f"{case}: {b}" for b in more)
         numbers["swung_back_ticks"] = swing
         if case == "relay-stall" and swing > BAR_SWING_TICKS:
             failures.append(f"a joint swung back by {swing} ticks while nobody spoke, {BAR_SWING_TICKS} is the most")
         going = [f for f in moves.moving(states) if f["board_us"] <= last_row]
-        numbers_, found = hat_bars.follow_failures(going, b4.speeds_of("replay"), register or 254)
+        numbers_, found = hat_bars.follow_failures(going, b4.speeds_of("replay"), register or 254, arm.bars)
         numbers.update(numbers_)
         return numbers, failures + found, moves.rows(case, states, arm)
 
@@ -128,18 +140,12 @@ def run(arm, args, started_at, ask=input, script=__file__):
         arm.glide_home()
         arm.compare_clocks()
 
-    def judged(summary, every_case):
-        word = hat_arm.verdict_of(summary, every_case)
-        return "no_bar" if word == "pass" and not servos.known else word
-
-    word, summary = hat_arm.cases_run(
-        GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, one=one, between=between, judge=judged,
-        finish=lambda summary, _rows: stops.note_beyond(summary, beyond), tables=moves.tables,
+    word, _summary = hat_arm.cases_run(
+        GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, tells=tells, one=one, between=between, tables=moves.tables,
+        finish=lambda summary, _rows: summary["not_run"].update(x5.not_judged(servos, range(N) if set(args.cases) - {"relay-stall"} else ())),
         parameters=dict(parameters(args), acceleration=register, tracker=tracker, planner=verdict["planner"]),
-        bar={"swing_back_ticks": BAR_SWING_TICKS, "distance_times_the_research": stops.FACTOR, "latch_us": spec.T_LINK_US,
+        bar={"swing_back_ticks": BAR_SWING_TICKS, "distance_times_the_own_servo": stops.FACTOR, "latch_us": spec.T_LINK_US,
              "early_us": b4.BAR_EARLY_US, "late_us": b4.BAR_LATE_US})
-    for line in summary["beyond_the_bar"]:
-        arm.say(f"  beyond the bar: {line}")
     arm.finish_session(ask)
     return word
 
@@ -161,7 +167,7 @@ def parameters(args):
     return {"cases": list(args.cases), "stall_s": STALL_S, "cycle_us": TICK_US}
 
 
-def main(argv=None, opener=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     hat_arm.add_arguments(ap)
     ap.add_argument("--cases", type=lambda s: s.split(","), default=list(CASES),
@@ -169,7 +175,11 @@ def main(argv=None, opener=None):
     args = ap.parse_args(argv)
     if not set(args.cases) <= set(CASES):
         ap.error(f"cases are {', '.join(CASES)}")
-    return hat_arm.main(run, args, GATE, __file__, parameters(args), opener)
+    return args
+
+
+def main(argv=None, opener=None):
+    return hat_arm.main(run, args := parse_args(argv), GATE, __file__, parameters(args), opener)
 
 
 if __name__ == "__main__":

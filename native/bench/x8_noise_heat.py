@@ -8,7 +8,8 @@ The gate asks for teleoperation. There is no leader arm yet, so one recorded mot
 a second, for 30 minutes: the same rows on the image 50 and on the image 254, so the speeds are equal. What that does not show: a
 student's own jerks, a grasp under load, and the noise of a real leader's readings in the goal.
 
-A sound meter (a phone's will do) stands 30 cm from the arm, at the same place in both runs. Type its level in dB(A) when the
+A sound meter (a phone's will do) stands 60 cm from the middle of the arm's base, at its side, where the claw does not come; at the
+same place in both runs. Type its level in dB(A) when the
 script asks, before the motion and three times in it; the arm goes on meanwhile. Bars: at 254 at most 3 dB(A) louder than at 50,
 the room's own noise taken off; no servo above 60 °C. The louder half of the question needs both runs; the second one judges it.
 A servo above 60 °C has answered the question: the motion ends there and the arm goes home.
@@ -27,7 +28,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b4_link_loss as b4  # noqa: E402
-from lib import bench_arm, hat_arm, hat_bars, hat_link, moves, records  # noqa: E402
+from lib import announce, hat_arm, hat_bars, hat_link, keyboard, moves, records  # noqa: E402
 from lib.hat_arm import G, N, spec  # noqa: E402
 
 GATE = "X8"
@@ -36,7 +37,7 @@ CASES = ("quiet", "motion")
 BAR_LOUDER_DB = 3.0
 BAR_TEMPERATURE_C = 60               # RG-H1's bar (rg_h1_hold_home.BAR_TEMPERATURE_C)
 READ_AT = (0.2, 0.55, 0.9)           # of the time
-MICROPHONE_CM = 30
+MICROPHONE_CM = 60                   # the claw sweeps 27 to 32 cm from the axis
 CLEAR_DB = 3.0                       # the arm must be this much louder than the room, or its own level is not known
 CURRENT_MA = 6.5
 
@@ -85,8 +86,17 @@ def servo_numbers(healths):
     return out
 
 
-def run(arm, args, started_at, ask=input, lines=None, script=__file__):
-    lines = lines or bench_arm.ScriptedLines()
+def tells(case):
+    return "the arm stands still at HOME" if case == "quiet" else f"every joint swings; {announce.claw(hat_arm.replay_points())}"
+
+
+def announcement(args):
+    return announce.Announcement(f"It stands at HOME while you read the meter; then, after a question of its own, every joint swings for {args.minutes:.0f} minutes "
+                                 f"without a break. The sound meter stands {MICROPHONE_CM} cm from the middle of the base, at the side.",
+                                 announce.claw(hat_arm.replay_points()), announce.BOARD, "x8")
+
+
+def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, script=__file__):
     ack = arm.connect()
     arm.say(hat_link.describe_hello(ack))
     hat_arm.need_image(arm)
@@ -95,15 +105,16 @@ def run(arm, args, started_at, ask=input, lines=None, script=__file__):
         raise hat_arm.BenchStop(f"X8 compares the images 50 and 254, the board runs {hat_arm.image_of(ack)}")
     arm.compare_clocks()
     ask = arm.asks(ask)
-    ask(hat_arm.READY_QUESTION)
-    arm.ready()
+    arm.stand(ask, announcement(args))
     seconds = args.minutes * 60.0
     warm_rows = []
 
     def quiet():
-        said = level(ask(f"The arm stands still. The sound meter stands {MICROPHONE_CM} cm from it: type its level in dB(A): "))
-        if said is None:
-            raise hat_arm.NotDone("no level of the quiet room")
+        question = f"The arm stands still. The sound meter stands {MICROPHONE_CM} cm from the middle of its base, at the side: type its level in dB(A): "
+        said = level(ask(question))
+        while said is None:
+            said = level(ask(f"That is no level between 10 and 130 dB(A). {question}"))
+        keyboard.go(ask, announce.again(f"Every joint swings now for {args.minutes:.0f} minutes; type the level while it moves, when you are asked.", "swing"))
         return {"room_db": said}, [], []
 
     def motion():
@@ -168,7 +179,7 @@ def run(arm, args, started_at, ask=input, lines=None, script=__file__):
         return "no_bar" if word == "pass" and isinstance(summary["noise"], str) else word
 
     word, summary = hat_arm.cases_run(
-        GATE, script, arm, args, started_at, ask, cases=CASES, every_case=CASES,
+        GATE, script, arm, args, started_at, ask, cases=CASES, every_case=CASES, tells=tells,
         one=lambda case: quiet() if case == "quiet" else motion(), between=lambda: (arm.clear_latches(), arm.glide_home()),
         finish=finish, judge=judged,
         tables=lambda _rows: {"warmth": (["acceleration", "t_s"] + [f"{what}_id{sid}" for sid in spec.SERVO_IDS
@@ -184,15 +195,18 @@ def parameters(args):
     return {"minutes": args.minutes, "microphone_cm": MICROPHONE_CM, "motion": "hat_arm.replay_pose, 100 rows a second"}
 
 
-def main(argv=None, opener=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     hat_arm.add_arguments(ap)
     ap.add_argument("--minutes", type=float, default=MINUTES)
-    args = ap.parse_args(argv)
-    # the levels are typed while the arm moves: one reader of the keyboard, also for the questions
-    lines = bench_arm.OperatorLines() if args.bench else None
-    return hat_arm.main(run if lines is None else functools.partial(run, ask=lines.ask, lines=lines), args, GATE, __file__,
-                        parameters(args), opener)
+    return ap.parse_args(argv)
+
+
+def main(argv=None, opener=None):
+    args = parse_args(argv)
+    if args.bench:
+        keyboard.KEYBOARD.listen()       # the levels are typed while the arm moves
+    return hat_arm.main(functools.partial(run, lines=keyboard.KEYBOARD), args, GATE, __file__, parameters(args), opener)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,9 @@
 
 The images lie in ``native/bench/images/<name>/`` (``images.sh`` builds them). Before anything is written every file is held
 against its build's own hashes, and the arm must be limp: while the chip is written nobody speaks to the servos. Afterwards the
-board is asked for its version. SW1 stands in the ESP32 position, the USB cable in the HAT's ESP32 socket.
+board is asked for its version and its commit. A board that names this very build already is not believed: the chip is read back and
+compared with the files (esptool's ``verify-flash``), and written unless every byte is the same; a rebuilt image has the same version, and
+one built from changed files the same commit. SW1 stands in the ESP32 position, the USB cable in the HAT's ESP32 socket.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import hat_link  # noqa: E402
+from lib import bench_bus, hat_link  # noqa: E402
 
 IMAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "images")
 MANIFEST = "BUILD-MANIFEST.json"
@@ -79,7 +81,7 @@ def asked(opener, within_s=ANSWERS_WITHIN_S):
 
 
 def flash(name, port, *, erase=False, images=IMAGES, opener=None, runner=subprocess.run, say=print):
-    """Flashes ``name`` and returns the version that answers afterwards."""
+    """Brings ``name`` onto the board, by reading it back or by writing it, and returns the version that answers afterwards."""
     files_of(name, images)
     about = manifest(name, images)
     opener = opener or (lambda: hat_link.open_port(port, timeout=0.05))
@@ -87,10 +89,14 @@ def flash(name, port, *, erase=False, images=IMAGES, opener=None, runner=subproc
     if before is not None:
         if before["torque_mask"]:
             raise Stop("the arm is under power: let it go limp and lay it down before the board is flashed")
-        if before["fw_version"] == about["fw_version"] and not erase:
-            say(f"{about['fw_version']} is on the board already")
-            return before["fw_version"]
     esptool = [sys.executable, "-m", "esptool", "--chip", "esp32", "--port", port]
+    if before is not None and not erase and not other_build(before, about):
+        say(f"the board says {about['fw_version']}: its chip is read back")
+        done = runner(esptool + ["--baud", "460800", "--before", "default-reset", "--after", "hard-reset", "verify-flash", "@flash_args"],
+                      cwd=os.path.join(images, name), timeout=FLASH_TIMEOUT_S)
+        if done.returncode == 0:
+            return answered(opener, about, say, "is on the board, every byte of it")
+        say("the chip does not hold this build: it is written")
     steps = ([esptool + ["erase-flash"]] if erase else []) + \
         [esptool + ["--baud", "460800", "--before", "default-reset", "--after", "hard-reset", "write-flash", "@flash_args"]]
     for command in steps:
@@ -98,22 +104,42 @@ def flash(name, port, *, erase=False, images=IMAGES, opener=None, runner=subproc
         if done.returncode != 0:
             raise Stop("esptool failed (its words are above). Is SW1 in the ESP32 position, is this the ESP32 socket's port, and does no "
                        "other program hold it? If it goes on: hold BOOT, tap RESET, let BOOT go, and flash again")
+    return answered(opener, about, say, "runs on the board")
+
+
+def other_build(ack, about):
+    """Why the board does not run the build of the manifest ``about``, by its own word; None when it names both the same."""
+    commit = about.get("commit", "").removesuffix("-dirty")
+    if ack["fw_version"] != about["fw_version"]:
+        return f"the board runs {ack['fw_version']}, not {about['fw_version']}"
+    if commit and bytes(ack["git_sha"]).hex() != commit:
+        return f"the board runs a build of {bytes(ack['git_sha']).hex()[:12]}, not of {commit[:12]}"
+    return None
+
+
+def answered(opener, about, say, words):
     after = asked(opener)
     if after is None:
-        raise Stop("the board does not answer after the flash: press RESET once and run this again")
-    if after["fw_version"] != about["fw_version"]:
-        raise Stop(f"the board runs {after['fw_version']}, {about['fw_version']} was flashed")
-    say(f"{after['fw_version']} runs on the board")
+        raise Stop("the board does not answer afterwards: press RESET once and run this again")
+    wrong = other_build(after, about)
+    if wrong:
+        raise Stop(wrong)
+    say(f"{after['fw_version']} {words}")
     return after["fw_version"]
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("image", help="diag, prod, bench-50, bench-150, bench-0, bench-254 or bench-254t")
     ap.add_argument("--port", required=True, help="the HAT's ESP32 port (Windows: COMn)")
     ap.add_argument("--erase", action="store_true", help="erase the whole chip first: once, on a new HAT")
     ap.add_argument("--images", default=IMAGES)
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+@bench_bus.says_why
+def main(argv=None):
+    args = parse_args(argv)
     try:
         flash(args.image, args.port, erase=args.erase, images=args.images)
     except (Stop, subprocess.TimeoutExpired) as exc:

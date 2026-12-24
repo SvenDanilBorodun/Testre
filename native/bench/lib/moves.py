@@ -65,6 +65,12 @@ def ramp_points(arm, place, end, speed):
     return [(held, 0.0), (at(place, end), abs(end - held[place.joint]) / speed)]
 
 
+def there_and_back(place, end, speed):
+    """The two paths of a joint that runs from its lower end to ``end`` and back at ``speed``."""
+    low, far, seconds = at(place, place.lo), at(place, end), abs(end - place.lo) / speed
+    return [[(low, 0.0), (far, seconds)], [(far, 0.0), (low, seconds)]]
+
+
 def ramp(arm, place, end, speed, settle_s=SETTLE_S):
     """That ramp played, and what the board saw from its begin until the arm had ``settle_s`` to arrive."""
     points = ramp_points(arm, place, end, speed)
@@ -118,11 +124,11 @@ def moving(states):
     return [f for f in states if STATE_NAME.get(f["kernel_state"]) in ("moving", "teleop", "setpoint")]
 
 
-def followed(states, joint, speed_ticks_s, acceleration):
+def followed(states, joint, speed_ticks_s, acceleration, bars=hat_bars.DEFAULT):
     """What a good arm's joints lag at this image's ``Acceleration`` (``hat_bars``): the failures."""
     speeds = [0.0] * N
     speeds[joint] = speed_ticks_s
-    _numbers, failures = hat_bars.follow_failures(states, speeds, acceleration or 254)       # 0: the servo's most
+    _numbers, failures = hat_bars.follow_failures(states, speeds, acceleration or 254, bars)       # 0: the servo's most
     return failures
 
 
@@ -151,5 +157,5 @@ def ready_at(place):
     return at(place, place.lo)
 
 
-__all__ = ["HOME", "PLACES", "FIRST", "Place", "at", "go_to", "ramp", "ramp_points", "jump", "step", "watched", "series", "latched",
+__all__ = ["HOME", "PLACES", "FIRST", "Place", "at", "go_to", "ramp", "ramp_points", "there_and_back", "jump", "step", "watched", "series", "latched",
            "moving", "followed", "rows", "tables", "HEADER", "ready_at", "TICK_S", "PER_RAD"]

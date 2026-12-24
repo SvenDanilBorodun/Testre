@@ -20,7 +20,7 @@ import os
 import sys
 import threading
 
-from . import bench_arm, hat_arm, hat_link
+from . import announce, bench_arm, hat_arm, hat_link, keyboard
 from .hat_arm import BenchStop, WallClock, convert, spec
 
 ENGINE = os.path.join(hat_link.NATIVE, "engine")
@@ -151,7 +151,7 @@ class Pair:
         """Teleoperation off, the arm limp after the operator's word."""
         self.client.teleop_off()
         self.wait(0.3)
-        ask(bench_arm.LIMP_AT_END)
+        keyboard.go(ask, LIMP)
         self.wait(0.05)
         done = self.client.torque_off()
         self.wait(0.5)
@@ -200,11 +200,16 @@ def add_arguments(parser):
     hat_link.add_rig_arguments(parser)
 
 
-BEFORE_THE_PAIR = ("The follower energises and follows the leader. The camera tower is taken off, nobody is beside the arm, the leader rests "
-         "still, a hand is near the 12 V switch. Press Enter to go on, or Ctrl+C to stop ")
 UNDER_POWER = hat_arm.UNDER_POWER
-HOLD_STILL = "Hold the leader STILL: after Enter the follower comes to it, about three seconds. Move it only when you read GO. "
+FOLLOW = ("THE ARM MOVES. It comes to where the leader stands, in about 3 s, and follows it from then on. Hold the leader STILL and move it only when "
+          "you read GO. Nobody within the 70 cm of the arm. Type follow and Enter, then minimise this window ")
+LIMP = announce.limp(announce.BOARD, "wherever the leader brought it")
 GO = "\aGO: "
+
+
+def announcement(what):
+    """Of a program with the pair: the follower comes under power where it lies and moves only after ``FOLLOW``."""
+    return announce.Announcement(what, announce.ANYWHERE, announce.BOARD, "pair", first="First it comes under power where it lies and holds there.")
 
 
 def session(args, run, *, relay_tick="timer", say=print, make=None, wait=None, clock=WallClock):

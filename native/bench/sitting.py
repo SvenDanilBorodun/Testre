@@ -5,21 +5,24 @@
 """One bench sitting, step by step (spec B, B17). The pages are ``native/bench/sittings/``.
 
     python native/bench/sitting.py rig        the first time: the arm, the ports, the supply (kept in rig.json)
-    python native/bench/sitting.py 1          sitting 1: what is done, what is next; Enter starts the next step
+    python native/bench/sitting.py 1          sitting 1: what is done, what is next; „go" starts the next step
     python native/bench/sitting.py 1 --list   only the list
     python native/bench/sitting.py 1 --page   the page to print (``sittings/1.md``)
+    python native/bench/sitting.py changed    the arm is not what it was (a servo, a cable, the supply, a printed part): measure again
 
 Every step is one of the bench's programs. This one only knows their order, starts them with the rig's own words, says which image
 belongs on the board (and flashes it) and where SW1 has to stand, and reads the records to know what is done for THIS arm and THIS
 image. So a sitting can stop after any step, or in the middle of one, and go on another day: a step's cases that are recorded
-are not run again. A step some later ones rest on holds them back while it is failed or open.
+are not run again, and one that was broken off is not done. A step some later ones rest on holds them back while it is failed or open.
 
-It never moves anything itself, and every command it starts is printed first: the page's list works without it.
+It never moves anything itself, and every command it starts is printed first: the page's list works without it. What moves, how far
+and how fast, and what Ctrl+C does, are the words of the program that does it (``announcement_of``), here and on the page.
 """
 
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import subprocess
@@ -47,10 +50,11 @@ import x8_noise_heat as x8  # noqa: E402
 import x9_cycle_time as x9  # noqa: E402
 import x10_dead_zone as x10  # noqa: E402
 import x12_leader_noise as x12  # noqa: E402
-from lib import record, records, trial  # noqa: E402
+from lib import announce, keyboard, record, records, trial  # noqa: E402
 
 RIG = os.path.join(BENCH, "rig.json")
 USB, ESP32 = "set-up position (the servo bus on the HAT's servo socket)", "ESP32 position"
+SW1_WORD = {USB: "set-up", ESP32: "esp32"}
 RIG_QUESTIONS = (
     ("arm_serial", "The arm's serial number, from its sticker (e.g. V1-0001)"),
     ("board_port", "The COM port of the HAT's ESP32 socket (Device Manager, Ports; e.g. COM5)"),
@@ -77,6 +81,7 @@ class Step(NamedTuple):
     see: str                         # what he sees when it is right
     otherwise: str                   # what to do when it is not
     holds_back: tuple = ()           # the steps that must be done before this one, of any sitting
+    hands: str = ""                  # what he plugs or takes away before it
     needed: Callable = lambda docs, rig: None     # None, or why this arm does not need it
 
 
@@ -95,14 +100,20 @@ def cases(gate, every_case, image=None, **parameters):
         version = None if image is None else rig["versions"].get(image)
         if image is not None and version is None:
             return list(every_case)
-        return records.left(records.of(docs, gate, rig["arm_serial"], version, rig["hashes"].get(image, ""), **parameters), every_case)
+        return records.left(of_build(docs, gate, rig, image, **parameters), every_case)
     return left
 
 
-def once(gate, arm=None, any_verdict=False, complete=False, **parameters):
-    """One record of the gate that did not fail (``complete``: that passed)."""
+def of_build(docs, gate, rig, image, **parameters):
+    """The gate's records of the very build that lies in the images' folder under ``image`` (None: of any)."""
+    build = (None,) if image is None else (rig["versions"].get(image), rig["hashes"].get(image, ""), rig.get("commits", {}).get(image, ""))
+    return records.of(docs, gate, rig["arm_serial"], *build, **parameters)
+
+
+def once(gate, arm=None, any_verdict=False, complete=False, image=None, **parameters):
+    """One record of the gate that came to its end (``records.whole``) and did not fail (``complete``: that passed)."""
     def left(docs, rig):
-        found = records.of(docs, gate, arm or rig["arm_serial"], **parameters)
+        found = [d for d in (of_build(docs, gate, rig, image, **parameters) if arm is None else records.of(docs, gate, arm, **parameters)) if records.whole(d)]
         wrong = () if any_verdict else ("fail", "no_bar") if complete else ("fail",)
         return [] if any(d["verdict_by_script"] not in wrong for d in found) else [gate]
     return left
@@ -112,18 +123,18 @@ def both(*several):
     return lambda docs, rig: [x for left in several for x in left(docs, rig)]
 
 
-def windows_read(docs, rig):
-    found = records.of(docs, "VR4", rig["arm_serial"])
-    return [] if any(d["summary"].get("stopped_by") is None for d in found) else ["VR4"]
+RESTART = "idle-across-restart"
 
 
-def times_recorded(gate, case, times):
-    """A case that has to be recorded several times (cold and warm)."""
-    def left(docs, rig):
-        n = sum(case in d["summary"].get("cases", {}) and case not in d["summary"]["not_run"] for d in
-                records.of(docs, gate, rig["arm_serial"]))
-        return [case] if n < times else []
-    return left
+def warm_left(docs, rig):
+    """The restart item a second time, now that the board is warm."""
+    n = sum(RESTART in d["summary"].get("cases", {}) and RESTART not in d["summary"]["not_run"] for d in of_build(docs, "HIL", rig, "prod"))
+    return [RESTART] if n < 2 else []
+
+
+def has_reboot(docs, rig):
+    return "this firmware has no REBOOT yet (it comes with the update package, B10)" if RESTART in records.not_in_firmware(
+        of_build(docs, "HIL", rig, "prod")) else None
 
 
 def weight_of(docs, rig):
@@ -173,13 +184,22 @@ def holds(pose, grams, name):
 
 FAR = "0 2.2817 2.5542 -1.8433 0"
 LIMP_ITEMS = ("probe-while-booting", "boot-is-limp", "no-probe-ack", "diag-unsigned", "spare-servo")
-# In no sitting: it wants a servo with the claw's limits and Max_Torque_Limit 0, and no tool of the repository makes one.
-NO_SITTING = ("servo-without-torque",)
 # What must hold before the board moves the arm in anything else: each joint is the one it says, and every stop stops.
 FIRST_ITEMS = ("one-joint-at-a-time", "torque-on-in-place", "limp-claw", *(i for i in hil.ITEMS if i.startswith(("stops-in-", "boot-key-"))),
                "teleop-without-rows", "rows-without-heartbeats")
-OTHER_ITEMS = tuple(i for i in hil.ITEMS if i not in LIMP_ITEMS + FIRST_ITEMS + NO_SITTING)
+OTHER_ITEMS = tuple(i for i in hil.ITEMS if i not in LIMP_ITEMS + FIRST_ITEMS)
 WRITE_DOWN = "write down what you saw and go on: the record keeps the numbers"
+
+
+OUT = "12 V off. The arm's servo cable out of the HAT, ONLY the loose {} in, lying free with nothing on its horn. 12 V on"
+BACK = "12 V off. The loose servo out, THE ARM'S SERVO CABLE BACK INTO THE HAT. 12 V on"
+
+
+def loose(model, what, minutes, words, program, own, gate, **more):
+    serial = f"loose-STS{model}"
+    return Step(f"loose-{model}-{what}", f"one loose STS{model} alone on the bus: {words}", minutes, USB, None,
+                lambda rig, left: [program, *own, "--bench", "--port", rig["servo_port"], "--arm-serial", serial],
+                once(gate, arm=serial), "a record", "exactly one servo on the bus?", hands=OUT.format(f"STS{model}"), **more)
 
 
 def chain(steps):
@@ -200,7 +220,7 @@ def with_leader(name, module, minutes, what, see, *own, **more):
     program = os.path.basename(module.__file__)
     return Step(name, what, minutes, ESP32, "prod", lambda rig, left: [program, *own, "--bench", "--port", rig["board_port"], "--leader-port",
                                                                        rig.get("leader_port") or "auto"],
-                lambda docs, rig: [] if any(d["verdict_by_script"] != "no_bar" or module is b12 and d["summary"]["runs"] == b12.RUNS
+                lambda docs, rig: [] if any(records.whole(d) and (d["verdict_by_script"] != "no_bar" or module is b12 and d["summary"]["runs"] == b12.RUNS)
                                             for d in records.of(docs, module.GATE, rig["arm_serial"], **more)) else [module.GATE],
                 see, WRITE_DOWN, holds_back=("limp", "checklist"))
 
@@ -208,44 +228,44 @@ def with_leader(name, module, minutes, what, see, *own, **more):
 SITTINGS = {
     1: Sitting("The limp arm", "Nothing moves by itself today. You learn whether this arm is built as drawn and whether the board hears its servos.", (
         "the arm, lying down, its jig, and a cushion", "a kitchen or parcel scale (1 g), a caliper, a protractor",
-        "one loose STS3215 and one loose STS3250, new from the shop, with their cables. After its two steps the STS3215 gets the number 6, alone on the "
-        "bus, for the checklist's „spare servo“: `python tools/feetech_provision.py assign-id --port COM6 --from 1 --to 6`"), (
+        "one loose STS3215 and one loose STS3250, new from the shop, with their cables"), (
         "12 V supply: into the HAT's XT60 plug, nowhere else. Its round jack and its screw terminal stay empty",
         "the arm's servo cable: into the HAT", "USB cable 1: computer to the HAT's ESP32 socket", "USB cable 2: computer to the HAT's servo socket",
         "the slide switch SW1: the program says where, only while the arm lies limp"), [
         Step("weigh", "the arm on the scale, no cable, no power", 20, None, None, lambda rig, left: ["vr_checks.py", "--manual", "C0"],
              once("C0"), "a weight between 600 and 2000 g", "above 1100 g: the falls and the payloads are left out by themselves"),
-        Step("order", "you turn each limp joint by hand: which servo moved, which way", 8, USB, None,
+        Step("order", "you turn each limp joint by hand, no key: which servo moved, which way", 8, USB, None,
              on_servos("vr_checks.py", "--gate", "VR1", "--gate", "VR3"), both(once("VR1"), once("VR3")), "VR1 pass, VR3 pass",
              "STOP. Do not energise this arm. Call the build session"),
         Step("windows", "the arm on its jig: what provisioning would write, and what is in the servos", 5, USB, None,
-             on_servos("vr_checks.py", "--gate", "VR4"), windows_read, "a record without „stopped_by“", "STOP. Call the build session"),
+             on_servos("vr_checks.py", "--gate", "VR4"), once("VR4"), "a record without „stopped_by“", "STOP. Call the build session"),
         Step("registers", "reads every register of the six servos, and the board's chip", 3, USB, None,
              lambda rig, left: ["b9_register_dump.py", "--servos", "arm", "--hat-port", rig["board_port"], "--bench", "--port", rig["servo_port"]],
              once("B9", servos="arm"), "6 servo(s) dumped", "is the 12 V on, SW1 in the set-up position?"),
         Step("measures", "caliper at joint 1's axis, protractor at the open claw", 8, USB, None,
              on_servos("vr_checks.py", "--gate", "VR9", "--gate", "VR16"), both(once("VR9"), once("VR16")), "VR9 pass, VR16 pass", WRITE_DOWN),
-        *[Step(f"loose-{model}-{what}", f"one loose STS{model} alone on the bus, nothing on its horn: {words}", 4, USB, None,
-               lambda rig, left, p=program, o=own, m=model: [p, *o, "--bench", "--port", rig["servo_port"], "--arm-serial", f"loose-STS{m}"],
-               once(gate, arm=f"loose-STS{model}"), "a record", "exactly one servo on the bus?")
-          for model in ("3215", "3250") for what, words, program, own, gate in (
-              ("registers", "its registers as the shop sends it", "b9_register_dump.py", ("--servos", "loose"), "B9"),
-              ("goal", "does a goal write switch it on by itself", "b7_goal_write_autotorque.py", (), "B7"))],
-        Step("echo", "10 000 echoes over the USB cable", 2, ESP32, "diag", on_board("s13c_echo_latency.py", bench=False), once("S13c"),
-             "none lost, p99 under 5 ms", "another USB cable, no hub; once more; then " + WRITE_DOWN),
+        *[step for model in ("3215", "3250") for step in (
+            loose(model, "registers", 5, "its registers as the shop sends it", "b9_register_dump.py", ("--servos", "loose"), "B9"),
+            loose(model, "goal", 4, "does a goal write switch it on by itself", "b7_goal_write_autotorque.py", (), "B7"),
+            *([loose(model, "number", 2, "it gets the number 6, for the checklist's „spare servo“", "spare_number.py", (), "SPARE-NUMBER",
+                     holds_back=("loose-3215-registers", "loose-3215-goal"))] if model == "3215" else []))],
+        Step("echo", "10 000 echoes over the USB cable", 3, ESP32, "diag", on_board("s13c_echo_latency.py", bench=False), once("S13c", image="diag"),
+             "none lost, p99 under 5 ms", "another USB cable, no hub; once more; then " + WRITE_DOWN, hands=BACK),
         Step("ports", "2 000 times open and close: does the board restart", 20, ESP32, "diag", on_board("b3_port_open_reset.py", bench=False),
-             once("B3"), "0 resets in „deasserted“", WRITE_DOWN),
+             once("B3", image="diag"), "0 resets in „deasserted“", WRITE_DOWN),
         Step("bus", "the servo bus's timing; the second half you move the limp arm by hand", 20, ESP32, "diag",
-             on_board("b1_bus_timing.py", bench=False), once("B1"), "missed 0, corrupt 0 or 1", "missed replies: 12 V on, every servo cable "
-             "seated? once more; then STOP: the arm must not move on a bus that loses replies"),
+             on_board("b1_bus_timing.py", bench=False), once("B1", image="diag"), "missed 0, corrupt 0 or 1", "missed replies: 12 V on, every servo cable "
+             "seated? once more; then STOP: the arm must not move on a bus that loses replies", hands="The arm's servo cable is in the HAT"),
         Step("checklist-limp", "the checklist's first items, the arm limp", 25, ESP32, "prod", on_board("hil_checklist.py", option="--items"),
-             cases("HIL", LIMP_ITEMS, "prod"), "every item ok", "a servo that is stiff on a limp board: 12 V off, call the build session"),
+             cases("HIL", LIMP_ITEMS, "prod"), "every item ok", "a servo that is stiff on a limp board: 12 V off, call the build session",
+             holds_back=("loose-3215-number",)),
     ]),
     2: Sitting("The arm moves for the first time", "Today's driver, not the board, energises the arm, holds HOME for two hours and lets it fall three times.", (
-        "the arm clamped to the table, a cushion where it falls, the camera tower taken off", "a phone on a stand that films at 60 pictures a second",
+        f"the arm clamped to the table, a flat cushion where it falls (at most {announce.CUSHION_CM} cm), the camera tower taken off, {announce.FREE_CM} cm free all "
+        "round", "a phone on a stand that films at 60 pictures a second",
         "a clock; something to read: you stay beside the arm for the two hours"), (
         "as in sitting 1; SW1 in the set-up position the whole time", "USB cable 1 may stay out today"), [
-        Step("pull-in", "energises, then the first glide to HOME, twice", 15, USB, None, on_servos("pull_in_check.py"),
+        Step("pull-in", "you lay it twice; each time it comes under power and glides to HOME", 15, USB, None, on_servos("pull_in_check.py"),
              once("PULL-IN", any_verdict=True), "two glides to HOME", "a joint more than 4 ticks outside its window: write it down; no hold today "
              "if the glide was refused twice", holds_back=("order", "windows")),
         Step("two-hours", "two hours at HOME under your eyes, then three falls", 165, USB, None,
@@ -258,7 +278,8 @@ SITTINGS = {
              "sitting ends there; call the build session", holds_back=("pull-in", "weigh")),
     ]),
     3: Sitting("The board moves the arm", "The checklist first: every stop must stop. Then short motions that show how the servos really move.", (
-        "the arm clamped to the table, the camera tower taken off, a free half metre all round",
+        f"the arm clamped to the table, a flat cushion where it falls (at most {announce.CUSHION_CM} cm), the camera tower taken off, {announce.FREE_CM} cm free all "
+        "round",
         "a padded block that joints 2 and 3 can run into", "a meter in the 12 V line that shows amperes, and an infrared thermometer",
         "a hand under the forearm whenever the program asks for it"), (
         "as in sitting 1, both USB cables", "SW1: the program says when; only beside a limp, lying arm. DO NOT GLUE IT YET"), [
@@ -287,13 +308,13 @@ SITTINGS = {
         Step("wrist", "joint 4 at 110 degrees either way: does anything touch", 3, ESP32, "prod", on_board("vr11_joint4.py"),
              lambda docs, rig: [] if not cases("VR11", vr11.CASES, "prod")(docs, rig) else ["both"], "nothing touches", WRITE_DOWN,
              holds_back=("checklist",)),
-        x_step("planner-50", x1, "bench-50", 6, "every joint alone: ramps and jumps", holds_back=("checklist",)),
+        x_step("planner-50", x1, "bench-50", 6, "every joint alone: ramps and jumps", holds_back=("checklist",), needed=light_enough),
         x_step("dead-zone", x10, "bench-50", 6, "steps of one to five ticks: you see nothing move", holds_back=("checklist",)),
-        x_step("planner-150", x1, "bench-150", 6, "the same ramps and jumps", holds_back=("planner-50",)),
-        x_step("planner-0", x1, "bench-0", 6, "the same, as hard as the servos can", holds_back=("planner-150",)),
+        x_step("planner-150", x1, "bench-150", 6, "the same ramps and jumps", holds_back=("planner-50",), needed=light_enough),
+        x_step("planner-0", x1, "bench-0", 6, "the same, as hard as the servos can", holds_back=("planner-150",), needed=light_enough),
         Step("planner-254", "the same, as hard as it may ship", 6, ESP32, "bench-254", on_board("x1_planner.py", option="--cases", every=x1.CASES),
              cases("X1", x1.CASES, "bench-254", trial=None), "at the end „planner: vc“ or „planner: none“", "„can not tell“: go on; the build session "
-             "reads the raw data", holds_back=("planner-150",)),
+             "reads the raw data", holds_back=("planner-150",), needed=light_enough),
         Step("trial-85-set", "raises the servos' own acceleration limit for a trial", 3, USB, None,
              lambda rig, left: ["trial_registers.py", "set", "acc85", "--bench", "--port", rig["servo_port"]],
              lambda docs, rig: [] if not trial_85_left(docs, rig) or open_trial(rig) == "acc85" else ["set"], "„LEAVE THE 12 V ON“",
@@ -306,8 +327,8 @@ SITTINGS = {
              "else starts before", needed=capped),
         x_step("loops", x2, "bench-254", 9, "every joint swings in three poses", holds_back=("planner-254",))._replace(
             left=lambda docs, rig: x2.cases_left(docs, rig["arm_serial"])),
-        x_step("stops-254", x5, "bench-254", 3, "stops from 1, 2 and 3 rad/s", holds_back=("loops",)),
-        x_step("jumps-254", x4, "bench-254", 4, "the stream jumps; listen for a knock", holds_back=("loops",)),
+        x_step("stops-254", x5, "bench-254", 3, "stops from 1, 2 and 3 rad/s; how far the claw runs on is yours to decide", holds_back=("loops",), needed=light_enough),
+        x_step("jumps-254", x4, "bench-254", 4, "the stream jumps; listen for a knock", holds_back=("loops",), needed=light_enough),
         x_step("stall-254", x6, "bench-254", 2, "the stream ends at full speed", holds_back=("loops",)),
         Step("trial-p16-set", "LeRobot's position gain for a trial", 3, USB, None,
              lambda rig, left: ["trial_registers.py", "set", "p16", "--bench", "--port", rig["servo_port"]],
@@ -319,14 +340,15 @@ SITTINGS = {
              lambda rig, left: ["trial_registers.py", "restore", "--bench", "--port", rig["servo_port"]],
              lambda docs, rig: ["restore"] if open_trial(rig) == "p16" else [], "„The trial is closed“", "run it again until it says so; nothing "
              "else starts before"),
-        x_step("stops-254t", x5, "bench-254t", 3, "the tracker brakes", holds_back=("loops",)),
-        x_step("jumps-254t", x4, "bench-254t", 4, "the stream jumps; listen for a knock", holds_back=("loops",)),
+        x_step("stops-254t", x5, "bench-254t", 3, "the tracker brakes; the same question", holds_back=("loops",), needed=light_enough),
+        x_step("jumps-254t", x4, "bench-254t", 4, "the stream jumps; listen for a knock", holds_back=("loops",), needed=light_enough),
         x_step("stall-254t", x6, "bench-254t", 2, "the stream ends at full speed", holds_back=("loops",)),
         x_step("cycle-254t", x9, "bench-254t", 2, "how long the board's cycle takes", holds_back=("checklist",)),
     ]),
     4: Sitting("Load, force, noise and heat", "How much the arm carries, how hard the claw presses, how loud and how warm it gets.", (
         "bags of 20, 50 and 100 g, weighed, and tape", "the force gauge in a vise in front of the claw",
-        "a sound meter (or a phone with a sound meter app) on a stand, 30 cm from the arm: it must not move between the two half hours",
+        f"a sound meter (or a phone with a sound meter app) on a stand, {x8.MICROPHONE_CM} cm from the middle of the arm's base, at its side, where the claw does "
+        "not come: it must not move between the two half hours", f"the arm clamped to the table, the flat cushion, the tower off, {announce.FREE_CM} cm free all round",
         "a quiet room for the two half hours"), (
         "as in sitting 1, both USB cables", "after this sitting, and not before, SW1 is glued in the ESP32 position"), [
         *chain([holds("home", g, f"home-{g}g") for g in (0, 20, 50, 100)]),
@@ -343,9 +365,8 @@ SITTINGS = {
         x_step("noise-254", x8, "bench-254", 33, "the same half hour, the sound meter at the same place", holds_back=("noise-50",))._replace(
             command=on_board("x8_noise_heat.py"), left=lambda docs, rig: [] if not cases("X8", x8.CASES, "bench-254")(docs, rig) else ["all"]),
         Step("warm-restart", "the five minutes across a restart, now that the board is warm", 7, ESP32, "prod",
-             on_board("hil_checklist.py", "--items", "idle-across-restart"), times_recorded("HIL", "idle-across-restart", 2),
-             "the arm falls after 5 minutes to 5 minutes 16", "it falls before 5 minutes: write the second down",
-             holds_back=("checklist-rest",)),
+             on_board("hil_checklist.py", "--items", RESTART), warm_left, "the arm falls after 5 minutes to 5 minutes 16",
+             "it falls before 5 minutes: write the second down", holds_back=("checklist-rest",), needed=has_reboot),
     ]),
     5: Sitting("With the leader arm", "Waits until the leader is built (README, section 16). Everything runs on the slowest Windows 11 laptop there is.", (
         "the follower clamped to the table, the camera tower taken off", "the leader beside it, built, its ids and limits written (README, section 16)",
@@ -428,14 +449,15 @@ def ask_rig(ask, path=RIG):
 
 
 def with_images(rig, images=flash_image.IMAGES):
-    """The rig, and what each image in the folder calls itself: ``versions`` and ``hashes`` by the image's name."""
-    out = dict(rig, versions={}, hashes={})
+    """The rig, and what each image in the folder calls itself: ``versions``, ``hashes`` and ``commits`` by the image's name."""
+    out = dict(rig, versions={}, hashes={}, commits={})
     for name in ("diag", "prod", "bench-50", "bench-150", "bench-0", "bench-254", "bench-254t"):
         try:
             about = flash_image.manifest(name, images)
         except flash_image.Stop:
             continue
         out["versions"][name], out["hashes"][name] = about["fw_version"], about["app_sha256"]
+        out["commits"][name] = about.get("commit", "").removesuffix("-dirty")
     return out
 
 
@@ -474,46 +496,93 @@ def state_of(step, docs, rig):
     return "next", ""
 
 
+def with_reserve(steps):
+    """Their minutes, and for each a fifth more, five at most: the smooth way is not the first one."""
+    return sum(s.minutes + min(5, -(-s.minutes // 5)) for s in steps)
+
+
 def overview(number, docs, rig):
     steps = SITTINGS[number].steps
-    out, minutes = [f"Sitting {number}: {SITTINGS[number].title}. Arm {rig['arm_serial']}."], 0
+    out, left = [f"Sitting {number}: {SITTINGS[number].title}. Arm {rig['arm_serial']}."], []
     for step in steps:
         word, why = state_of(step, docs, rig)
         if word in ("next", "waits"):
-            minutes += step.minutes
+            left.append(step)
         out.append(f"  {word:<10} {step.name:<20} {step.minutes:>3} min  {step.what}" + (f" ({why})" if why else ""))
+    minutes = with_reserve(left)
     out.append(f"About {minutes // 60} h {minutes % 60:02d} min are left." if minutes else "Everything of this sitting is recorded.")
     return out
 
 
-PULL = (
-    "Pull the 12 V plug (or its switch) at once when: a joint runs on after a stop, the arm comes at you, something smells or smokes, a cable is "
-    "caught, or a program says so. First a hand under the forearm, if you can: without 12 V the arm falls.",
-    "Ctrl+C ends a program and keeps its record. The arm then goes on holding for 5 minutes and falls limp by itself.",
-    "A question that begins with „(The arm is under power“ waits 5 minutes. After that the arm has fallen by itself; answer all the same.",
-    "The cable out, the lid closed, the computer dead: the arm stands for 5 minutes, then falls. Go to it with a hand under the forearm, 12 V off.",
-)
+PULL = "Pull the 12 V plug (or its switch) at once when: a joint runs on after a stop, the arm comes at you, something smells or smokes, a cable is " \
+       "caught, or a program says so. First a hand under the forearm, if you can: without 12 V the arm falls."
+WAITS = "A question that begins with „(The arm is under power“ waits 5 minutes. After that the arm has fallen by itself; answer all the same."
+WORDS = "Before the arm moves, comes under power or is let go, the screen says what happens and names a word. Only that word starts it; an Enter alone, or a key " \
+        "pressed too early, does nothing."
 BY_HAND = {"arm_serial": "V1-0001", "board_port": "COM5", "servo_port": "COM6", "leader_port": "COM7", "gauge": "your gauge", "versions": {}, "hashes": {}}
 
 
+def announcement_of(step, rig=BY_HAND, left=None):
+    """The program's own ``announce.Announcement`` for the command this step starts."""
+    argv = step.command(rig, step.left([], rig) if left is None else left)
+    program = importlib.import_module(argv[0][:-3])
+    return program.announcement(program.parse_args([*argv[1:], *([] if "--arm-serial" in argv else ["--arm-serial", rig["arm_serial"]])]))
+
+
+def ways_out(number):
+    """The lines about the 12 V, Ctrl+C and a dead computer for the programs of this sitting, which is not the same for all of them: SW1
+    decides who holds the arm."""
+    said = [(s, announcement_of(s)) for s in SITTINGS[number].steps]
+    moving = {a.by for _s, a in said if a.claw is not None}
+    out = [PULL] if moving else ["Nothing is under power today but a loose servo. Pull the 12 V plug when something smells, smokes or gets warm."]
+    for by, where in ((announce.SERVOS, "SW1 in the set-up position, today's driver"), (announce.BOARD, "SW1 in the ESP32 position, the board")):
+        if by in moving:
+            names = [s.name for s, a in said if a.claw is not None and a.by == by]
+            out.append(f"**{where}** ({', '.join(names)}): {announce.CTRL_C[by]}")
+    return out + ([WORDS] if moving else []) + ([WAITS] if announce.BOARD in moving else [])
+
+
+WAITS_FOR_B10 = (
+    f"`{RESTART}` (and with it sitting 4's `warm-restart` and the value BP_IDLE_RTC_PCT) needs a firmware with REBOOT. The program asks the board first and leaves "
+    "it out by itself; with that firmware the step comes again.",
+    "Three more items of the checklist come with the same package: " + "; ".join(f"`{name}` ({what})" for name, what in hil.LATER.items()) + ".",
+)
+YOURS = ("**One decision is yours, and it comes here.** After `stops-254` and `stops-254t` the screen says how many centimetres the claw ran on after a stop at full speed, "
+         f"beside the numbers that were computed. The program calls that neither good nor bad: you say what is all right (`{x5.DECISION}`). Tell the build session the "
+         "number, for example „12 cm are all right“. Until then the new app cannot be released.")
+
+
 def page(number):
-    """The sitting on paper (Markdown): the program's own steps, so the two never differ."""
+    """The sitting on paper (Markdown): the program's own steps and its programs' own words, so the two never differ."""
     about = SITTINGS[number]
     sure = [s for s in about.steps if s.needed is not capped]
-    minutes = sum(s.minutes for s in sure)
+    minutes = with_reserve(sure)
     out = [f"# Sitting {number}: {about.title}", "", about.about, "",
            f"**About {minutes // 60} h {minutes % 60:02d} min.** You can stop after any step, or in the middle of one, and go on another day: what is "
            "recorded is not asked again.", "", "**On the table**", ""]
     out += [f"- {line}" for line in about.table] + ["", "**Plugged in**", ""] + [f"- {line}" for line in about.plugs]
+    out += ["", "**The 12 V, and the ways out. Read this first**", ""] + [f"- {line}" for line in ways_out(number)]
     out += ["", "**Start** (in the repository's folder; the first time `python native/bench/sitting.py rig`)", "", "```",
-            f"python native/bench/sitting.py {number}", "```", "", "It names each step, says what to do with SW1 and flashes the board. Enter starts "
+            f"python native/bench/sitting.py {number}", "```", "", "It names each step, says what to do with SW1 and flashes the board. `go` starts "
             "the step, `s` leaves it out for now, `q` ends the sitting.", "", "| Step | Min | What happens | You should see | If not |",
             "|---|---|---|---|---|"]
     for s in about.steps:
-        out.append(f"| {s.name} | {s.minutes} | {s.what}{' (only if the program asks for it)' if s.needed is capped else ''} | {s.see} | {s.otherwise} |")
-    out += ["", "**The 12 V**", ""] + [f"- {line}" for line in PULL]
+        only = " (only if the program asks for it)" if s.needed is capped else ""
+        hands = f"**{s.hands}.** " if s.hands else ""
+        out.append(f"| {s.name} | {s.minutes} | {hands}{s.what}{only} | {s.see} | {s.otherwise} |")
+    moving = [(s.name, a) for s in about.steps for a in [announcement_of(s)] if a.claw is not None]
+    if moving:
+        out += ["", "**What moves, how far and how fast**", "", f"{announce.STAND} {announce.UNDER} The numbers are the claw's; the programs say them again "
+                "before they start.", ""]
+        same = {}
+        for name, a in moving:
+            same.setdefault((a.what, str(a.claw)), []).append(name)
+        out += [f"- **{', '.join(names)}**: {what} {claw[0].upper()}{claw[1:]}." for (what, claw), names in same.items()]
+    if number == 3:
+        out += ["", YOURS, "", "**What waits for the update package (B10), and is left out today**", ""] + [f"- {line}" for line in WAITS_FOR_B10]
     out += ["", "**At the end**: lay the arm down, 12 V off, every plug out. Then `python native/bench/proposed_values.py --arm-serial "
-            "V1-0001`, and send its list and the folder `native/bench/records` to the build session.", "",
+            "V1-0001`, and send its list and the folder `native/bench/records` to the build session. Was a servo, a cable, the supply or a printed part changed "
+            "since the last sitting: `python native/bench/sitting.py changed` first.", "",
             "<details><summary>The same commands by hand (your own ports and arm; add --supply, --pc-model, --os-build, --cpu, --ram-gb, --power)"
             "</summary>", "", "```"]
     last = None
@@ -525,21 +594,22 @@ def page(number):
             out.append("# only if the program asked for it:")
         if s.sw1 == USB:
             last = None
-        out.append(printable([*s.command(BY_HAND, s.left([], BY_HAND)), "--arm-serial", "V1-0001"] if "--arm-serial" not in s.command(BY_HAND, [])
-                             else s.command(BY_HAND, [])))
+        argv = s.command(BY_HAND, s.left([], BY_HAND))
+        out.append(printable(argv if "--arm-serial" in argv else [*argv, "--arm-serial", "V1-0001"]))
     return "\n".join(out + ["```", "", "</details>", ""])
 
 
 class Runner:
-    """``start(argv) -> exit code`` runs one program; ``version()`` asks the board which image it runs (None: no answer)."""
+    """``start(argv) -> exit code`` runs one program; ``board()`` asks the board what it runs: its HELLO_ACK, None without an answer."""
 
-    def __init__(self, number, rig, *, ask=input, say=print, start=None, version=None, flash=None):
+    def __init__(self, number, rig, *, ask=keyboard.ask, say=print, start=None, board=None):
         self.number, self.rig, self.ask, self.say = number, rig, ask, say
         self.steps = SITTINGS[number].steps
         self.start = start or self._start
-        self.version = version or self._version
-        self.flash = flash or (lambda image: self.start(["flash_image.py", image, "--port", rig["board_port"]]))
+        self.board = board or self._board
         self.sw1 = None               # nobody knows where it stands until it is asked for
+        self.on_chip = None           # (image, its hash) that flash_image.py read back or wrote in this sitting
+        self.hands = None             # the last work with plugs he was asked for
         self.skipped = set()
 
     def _start(self, argv):
@@ -550,10 +620,9 @@ class Runner:
             except KeyboardInterrupt:     # it is the program's: it ends itself, and this waits for it
                 continue
 
-    def _version(self):
+    def _board(self):
         from lib import hat_link  # noqa: PLC0415
-        ack = flash_image.asked(lambda: hat_link.open_port(self.rig["board_port"], timeout=0.05), 3.0)
-        return None if ack is None else ack["fw_version"]
+        return flash_image.asked(lambda: hat_link.open_port(self.rig["board_port"], timeout=0.05), 3.0)
 
     def docs(self):
         return records.load(self.rig.get("records_dir"))
@@ -566,21 +635,32 @@ class Runner:
         return None
 
     def ready(self, step):
-        """The switch and the image as the step needs them; False when they are not."""
+        """The plugs, the switch and the image as the step needs them; False when they are not."""
+        if step.hands and step.hands != self.hands:
+            self.ask(f"{step.hands}. Press Enter when that is done ")
+            self.hands = step.hands
         if step.sw1 is not None and self.sw1 != step.sw1:
-            self.ask(f"The arm lies limp? Then SW1 to the {step.sw1}. Press Enter when it stands there ")
+            keyboard.go(self.ask, f"Lies the arm limp? Then SW1 to the {step.sw1}. Type {SW1_WORD[step.sw1]} and Enter when it stands there ")
             self.sw1 = step.sw1
         if step.image is None or step.sw1 != ESP32:
             return True
-        wanted = self.rig["versions"].get(step.image)
-        if wanted is None:
+        about = {"fw_version": self.rig["versions"].get(step.image), "commit": self.rig.get("commits", {}).get(step.image, "")}
+        if about["fw_version"] is None:
             self.say(f"The image „{step.image}“ is not in native/bench/images: build it first (images.sh). This step waits.")
             return False
-        if self.version() != wanted:
-            self.ask(f"The board needs the image {step.image} for this. The arm lies limp? Press Enter to flash it (a minute) ")
-            if self.flash(step.image) != 0 or self.version() != wanted:
+        build = (step.image, self.rig["hashes"].get(step.image, ""))
+        ack = self.board()
+        if self.on_chip != build or ack is None or flash_image.other_build(ack, about):
+            new = ack is None and keyboard.yes(self.ask, "The board does not answer. Is this HAT new from the shop, never flashed by us? (y/n) ")
+            keyboard.go(self.ask, f"The board needs the image {step.image} for this; what is on it already is read back, not written again (a minute at most). Lies the "
+                        "arm limp? Type flash and Enter ")
+            code = self.start(["flash_image.py", step.image, "--port", self.rig["board_port"], *(["--erase"] if new else [])])
+            ack = self.board()
+            if code != 0 or ack is None or flash_image.other_build(ack, about):
+                self.on_chip = None
                 self.say(f"The board does not run {step.image}. Read the words above, then start the sitting again.")
                 return False
+            self.on_chip = build
         return True
 
     def put_back_first(self):
@@ -603,6 +683,7 @@ class Runner:
         """Step after step until everything is done, or the operator stops. 0 when nothing is left."""
         for folder in record.adopt_open(self.rig.get("records_dir")):
             self.say(f"An earlier run ended without a word; its record up to then: {folder}")
+        self.say("BEFORE ANYTHING ELSE:\n" + "\n".join(f"  - {line.replace('**', '')}" for line in ways_out(self.number)))
         self.put_back_first()
         while True:
             for line in overview(self.number, self.docs(), self.rig):
@@ -619,8 +700,8 @@ class Runner:
             left = step.left(self.docs(), self.rig)
             argv = command_of(step, self.rig, left)
             self.say(f"\nNEXT: {step.name}, about {step.minutes} min: {step.what}.\n  You should see: {step.see}.\n  If not: {step.otherwise}.\n"
-                     f"  {printable(argv)}")
-            said = self.ask("Enter starts it, s leaves it out for now, q ends the sitting ").strip().lower()[:1]
+                     f"  {announcement_of(step, self.rig, left).what}\n  {printable(argv)}")
+            said = keyboard.choose(self.ask, "go starts it, s leaves it out for now, q ends the sitting: ", ("go", "s", "q"))
             if said == "q":
                 self.say("The sitting stops here. Lay the arm down, 12 V off. Start it again any day: what is recorded is not asked again.")
                 return 1
@@ -628,28 +709,40 @@ class Runner:
                 self.leave_out(step)
                 continue
             code = self.start(argv)
+            if step.name == "checklist-limp":
+                self.on_chip = None       # its item „diag-unsigned" flashes the board itself
             still = step.left(self.docs(), self.rig)
             if not still:
                 self.say(f"{step.name}: recorded.")
                 continue
             self.say(f"{step.name} is not complete (exit code {code}); left: {', '.join(still)}.\n  {step.otherwise}.")
-            if self.ask("Enter goes on with the next step it does not hold back, r runs it again ").strip().lower()[:1] != "r":
+            if keyboard.choose(self.ask, "next goes on with the next step it does not hold back, r runs this one again: ", ("next", "r")) == "next":
                 self.leave_out(step)
+
+
+def note_change(ask, rig, script=__file__):
+    """The operator's word that the arm is another one: a record, and everything measured before it is „older“ (``records.changes``)."""
+    what = ask("What was changed (e.g. servo 3 replaced; a new supply)? Everything measured before is measured again. Ctrl+C: nothing was changed. ").strip()
+    while not what:
+        what = ask("In a few words, please: ").strip()
+    about = argparse.Namespace(**{key: rig.get(key, "") for key in ("arm_serial", "supply", "pc_model", "os_build", "cpu", "ram_gb", "power")})
+    return record.write_record(records.CHANGED, script, started_at=record.utc_now(), rig=record.rig(about), firmware=None, parameters={}, summary={"what": what},
+                               proposed_bar={}, verdict="no_bar", records_dir=rig.get("records_dir"))
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("what", choices=["rig", *(str(n) for n in SITTINGS)], help="rig, or the sitting's number")
+    ap.add_argument("what", choices=["rig", "changed", *(str(n) for n in SITTINGS)], help="rig, changed, or the sitting's number")
     ap.add_argument("--list", action="store_true", help="only say what is done and what is left")
     ap.add_argument("--page", action="store_true", help="print the sitting's page")
     ap.add_argument("--records-dir", default=None)
     ap.add_argument("--rig", default=RIG, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
-    if args.page and args.what != "rig":
+    if args.page and args.what.isdigit():
         print(page(int(args.what)), end="")
         return 0
     if args.what == "rig":
-        ask_rig(input, args.rig)
+        ask_rig(keyboard.ask, args.rig)
         return 0
     rig = load_rig(args.rig)
     if rig is None:
@@ -657,6 +750,9 @@ def main(argv=None):
     rig = with_images(rig)
     if args.records_dir:
         rig["records_dir"] = args.records_dir
+    if args.what == "changed":
+        print(f"noted: {note_change(keyboard.ask, rig)}")
+        return 0
     number = int(args.what)
     if args.list:
         print("\n".join(overview(number, records.load(rig.get("records_dir")), rig)))

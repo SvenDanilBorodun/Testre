@@ -21,7 +21,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import hil_checklist as hil  # noqa: E402
-from lib import hat_arm, hat_link  # noqa: E402
+from lib import hat_arm, hat_link, keyboard  # noqa: E402
 from lib.hat_arm import G  # noqa: E402
 
 GATE = "X9"
@@ -29,13 +29,25 @@ CASES = ("path", "engine-stream", "leader-stream")
 TIMES = 2
 
 
-def run(arm, args, started_at, ask=input, script=__file__):
+def moves_of(case):
+    """(what moves in a case, its paths)."""
+    return f"every joint swings for {TIMES * hat_arm.REPLAY_S:.0f} seconds", [hat_arm.replay_points()]
+
+
+def tells(case):
+    return hat_arm.case_line(moves_of, case)
+
+
+def announcement(args):
+    return hat_arm.announcement("Every joint swings at once, three times a quarter of a minute.", "x9", moves_of, args.cases)
+
+
+def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     ack = arm.connect()
     arm.say(hat_link.describe_hello(ack))
     arm.compare_clocks()
     ask = arm.asks(ask)
-    ask(hat_arm.READY_QUESTION)
-    arm.ready()
+    arm.stand(ask, announcement(args))
 
     def one(case):
         health, rows = [], []
@@ -61,7 +73,7 @@ def run(arm, args, started_at, ask=input, script=__file__):
         arm.glide_home()
 
     word, _summary = hat_arm.cases_run(
-        GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, one=one, between=between,
+        GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, tells=tells, one=one, between=between,
         tables=lambda rows: {"health": (["part", "board_us", "max_cycle_us", "cycle_overruns", "bus_missed", "bus_corrupt"], rows)},
         parameters=dict(parameters(args), tracker=hat_arm.tracker_of(ack), acceleration=hat_arm.acceleration_of(ack)),
         bar={"cycle_us": hil.BAR_CYCLE_US, "cycle_overruns": 0})
@@ -73,7 +85,7 @@ def parameters(args):
     return {"cases": list(args.cases), "seconds_a_case": TIMES * hat_arm.REPLAY_S}
 
 
-def main(argv=None, opener=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     hat_arm.add_arguments(ap)
     ap.add_argument("--cases", type=lambda s: s.split(","), default=list(CASES),
@@ -81,7 +93,11 @@ def main(argv=None, opener=None):
     args = ap.parse_args(argv)
     if not set(args.cases) <= set(CASES):
         ap.error(f"cases are {', '.join(CASES)}")
-    return hat_arm.main(run, args, GATE, __file__, parameters(args), opener)
+    return args
+
+
+def main(argv=None, opener=None):
+    return hat_arm.main(run, args := parse_args(argv), GATE, __file__, parameters(args), opener)
 
 
 if __name__ == "__main__":

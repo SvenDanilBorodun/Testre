@@ -46,7 +46,7 @@ sent to the arm (owner Q4).
 How a session ends depends on where the arm is, never on what ended it (``ArmState``; owner Q3; verifier finding
 P15-1). Energised away from HOME — any pose but HOME, a glide under way included — every way out (the end, Ctrl+C,
 an error, the end of the keyboard's input) leaves the arm energised: the session keeps every torque-off to itself
-(``BenchArm.leave_energised``), says so in capitals, writes the record and raises again; switching the torque off
+(``BenchArm.close``), says so in capitals, writes the record and raises again; switching the torque off
 there would drop the arm. Energised at HOME: the record, then the question before the torque goes off
 (``LIMP_AT_END``), which only an answer passes. A hold away from HOME ends with the driver's HOME glide, then as at
 HOME. After a servo reset (Torque_Enable 0) nothing glides or energises: the arm is left to the operator's 12 V
@@ -67,7 +67,7 @@ import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_arm, bench_bus, driver_ast, hat_bars, record  # noqa: E402
+from lib import announce, bench_arm, bench_bus, driver_ast, hat_bars, keyboard, record  # noqa: E402
 
 GATE = "RG-H1"
 HEALTH_SERVOS = (1, 2, 3, 4, 5, 6)  # every servo, the claw's included (verifier finding P15-12)
@@ -640,8 +640,9 @@ def closing_prompt(arm, glide):
     return reposition_prompt(arm, glide, limp=False) if line is None else line + LAY_DOWN
 
 
-def _to_start(state, name, pose, ask, say):
-    """The arm, energised, at ``pose`` (HOME when None): the driver's HOME glide from where it lies. A refused
+def _to_start(state, name, pose, ask, say, announced=False):
+    """The arm, energised, at ``pose`` (HOME when None): the driver's HOME glide from where it lies. A limp arm is energised only
+    after a question of its own (``again``), unless the session's first one was ``announced`` and nothing was asked since. A refused
     glide of an arm this attempt energised where it lay limp, before anything moved, switches the torque off (it
     settles where it lay) and the operator moves it (``reposition_prompt``, asked once it is limp); any other refused
     or stopped glide is returned with the arm energised where it is, and the end decides by where that is (at HOME:
@@ -651,10 +652,13 @@ def _to_start(state, name, pose, ask, say):
         resting = False
         if not arm.node._torque_on:
             resting = state.where == "limp"
+            if not announced:
+                keyboard.go(ask, announce.again(announce.FIRST_GLIDE + ("" if pose is None else f" Then it goes to „{name}“."), "home"))
+            announced = False
             energised = state.energise()
             if not energised.ok:
                 say(energised.message)
-                ask("Turn the named joint back by hand as the message says, then press Enter to try again ")
+                ask("Turn the named joint back by hand as the message says, then press Enter ")
                 continue
         glide = state.glide(home=True)
         if state.reset is not None:
@@ -663,6 +667,7 @@ def _to_start(state, name, pose, ask, say):
             say(glide.message)
             if not resting or glide.stopped:
                 return f"{name}: {glide.message}"
+            say("The torque goes off again: the arm did not move, it lies where it lay.")
             if not state.torque_off():
                 return f"{name}: the torque-off after a refused HOME glide failed"
             ask(reposition_prompt(arm, glide))
@@ -674,11 +679,12 @@ def _to_start(state, name, pose, ask, say):
     return f"{name}: no HOME glide after {GLIDE_ATTEMPTS} attempts"
 
 
-def falls(state, ask, say, fall_tables):
+def falls(state, ask, say, fall_tables, announced=False):
     arm = state.arm
     out = {}
     for name, pose in FALL_STARTS:
-        refused = _to_start(state, name, pose, ask, say)
+        refused = _to_start(state, name, pose, ask, say, announced=announced)
+        announced = False
         if refused is not None:
             out[name] = {"refused": refused}
             if state.reset is not None or state.where not in ("limp", "home"):
@@ -686,8 +692,9 @@ def falls(state, ask, say, fall_tables):
             continue
         start = arm.read_positions()
         direction = arm.driver["tower_fall"](start) if start is not None else "unknown"
-        ask(f"{name}: the driver expects the limp arm to fall {direction}. A hand near, NOT on, the arm; "
-            "nobody beside its fall direction; the 60 fps video running. Press Enter to switch the torque off ")
+        keyboard.go(ask, f"THE ARM FALLS from „{name}“. The driver expects it to fall {direction}, onto the cushion. A hand near, NOT on, the "
+                    "arm; nobody beside its fall direction; the 60 fps video running. (Ctrl+C: it holds on until you switch the 12 V off.) "
+                    "Type fall and Enter to switch the torque off ")
         rows = []
         falling = None if start is None else Falling(arm, start)
 
@@ -709,12 +716,12 @@ def falls(state, ask, say, fall_tables):
         final = arm.read_positions()
         if final is not None and falling is not None:
             final = falling.on(final)
-        touched = ask("Did the arm touch the tower kit? (y/n) ").strip().lower()[:1]
+        touched = keyboard.yes(ask, "Did the arm touch the tower kit, or anything else that is not the cushion? (y/n) ")
         fall_tables[f"fall_{name}"] = (["t_s", "sid", "tick", "rad"], rows)
         out[name] = {"start_rad": None if start is None else [round(q, 4) for q in start],
                      "expected_fall": direction, "torque_off_ok": torque_off_ok,
                      "final_rad": None if final is None else [round(q, 4) for q in final],
-                     "touched_tower_kit": {"y": True, "n": False}.get(touched)}
+                     "touched_tower_kit": touched}
         if not torque_off_ok:
             break                    # the arm may still hold at the fall's pose: nothing more glides it
         ask("Lay the arm forward on the table, clear of the tower, then press Enter ")
@@ -747,7 +754,7 @@ CAD_MASSES_HIGH = tuple((frame, high, com) for frame, _kg, high, com in CAD_LINK
 # The payload hangs from the closed fingertip, the solver's TCP (0.1086 m out along frame 5). The claw keeps its 0.90
 # opening, where the blade tips lie 23 mm nearer the wrist (v1_ik.V1IKSolver.tool_tip_rise_m): with the claw level,
 # as at both presets, no point of a blade has a longer lever, so a bag taped to one is judged a little heavy.
-FINGERTIP_IN_FRAME5_M = (0.0, 0.0, 0.1086)
+FINGERTIP_IN_FRAME5_M = announce.FINGERTIP_IN_FRAME5_M
 # The stretched pose: the upper arm upright (joint 2 at the URDF's right angle), the claw level as at HOME (joint 4 =
 # joint 2 − joint 3), the elbow bent as far as 100 g allows (the smallest joint 3 in 0.01 rad steps) while each of
 # joints 2–4 stays below 60 % of its rated torque (C1b's bound) in the worst case the repository states: every link
@@ -897,12 +904,8 @@ def self_collision_refusal(arm_rad):
 # The estimate WARNs above C1b's bound and never refuses (HOME holds its elbow at 77 % with 100 g): the stop rules
 # watch the real currents.
 ESTIMATE_WARN_PCT = 60.0
-# The one question before anything is sent to the arm, for every pose (owner Q4, 2026-12-20; verifier finding P15-11).
-CONFIRM_TYPED_POSE = ("A pose you typed: check it and its estimate above. Press Enter to go on (the arm energises, "
-                      "glides to HOME, then to the pose), or Ctrl+C to stop ")
-CONFIRM = "Press Enter to go on (the arm energises and glides to {}), or Ctrl+C to stop "
 HOLD_DONE = "Hold done: the meter's 12 V input current (A), or Enter "
-HOLD_DONE_AWAY = "Hold done: the meter's 12 V input current (A), or Enter; the arm then glides back to HOME "
+BACK_HOME = announce.again("It glides back to HOME in 3 s.", "home")
 HOLD_DONE_RESET = "Hold done (a servo reset: nothing glides back): the meter's 12 V input current (A), or Enter "
 HOLD_DONE_STOPPED = ("Hold done (a stop rule crossed: nothing moves and the torque stays on): the meter's 12 V input "
                      "current (A), or Enter ")
@@ -912,13 +915,30 @@ LEFT_UNREAD = ("THE ARM STAYS ENERGISED: no reading of the arm tells this script
                "switch the torque off. Put a hand under the forearm and switch the arm's 12 V supply off.")
 
 
-def confirm_prompt(name, part):
-    """The one question before anything is sent to the arm; a typed pose's asks to check it and its estimate."""
-    if part == "fall":
-        return CONFIRM.format("HOME for the first fall")
-    if name == "explicit":
-        return CONFIRM_TYPED_POSE
-    return CONFIRM.format("HOME" if name == "home" else f"HOME, then to the {name} pose")
+def announcement(args):
+    """The one question before anything is sent to the arm, for every pose (owner Q4, 2026-12-20; verifier finding P15-11)."""
+    name, pose = args.pose
+    claw = (bench_arm.CLAW_OPEN_RAD,)
+    home = bench_arm.HOME_ARM_RAD + claw
+    legs, what = [[(list(home), 0.0)]], []
+    if args.part in ("hold", "both"):
+        held = f"{args.hold_s / 60:.0f} minutes"
+        load = f" with {args.payload_g:g} g at its fingertip" if args.payload_g else ""
+        if name == "home":
+            what.append(f"It stands at HOME for {held}{load}.")
+        else:
+            legs += [_leg(home, pose + claw), _leg(pose + claw, home)]
+            what.append(f"From HOME it goes to {f'the pose „{name}“' if name != 'explicit' else 'the pose you typed (check it and its estimate above)'} "
+                        f"in {legs[-1][-1][1]:.1f} s, holds{load} for {held}, and comes back.")
+    if args.part in ("fall", "both"):
+        legs += [_leg(home, pose) for _name, pose in FALL_STARTS if pose is not None]
+        what.append(f"{'Then it' if what else 'It'} is let fall {len(FALL_STARTS)} times: from HOME, from the observation pose and from far out. "
+                    "Each fall and each way back up has a question of its own.")
+    return announce.Announcement(" ".join(what), announce.claw(*legs), announce.SERVOS, "fall" if args.part == "fall" else "hold")
+
+
+def _leg(begin, end):
+    return [(list(begin), 0.0)] + bench_arm.quintic_leg(list(begin), list(end), MOVE_DURATION_S)
 
 
 def _pose_block(arm, name, arm_rad, payload_g, falls=False):
@@ -968,19 +988,16 @@ def _parameters(arm, args):
             "fresh_share_min": FRESH_SHARE_MIN, "fall_record_s": FALL_RECORD_S, "port": args.port}
 
 
-def run(arm, args, started_at, ask=input, lines=None, script=__file__, out=None):
+def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, script=__file__, out=None):
     """One RG-H1 session on ``arm``; returns the verdict. The hold's pose (``pose_refusal``, a typed one also
     ``self_collision_refusal``) and the record's fixed fields are judged first, then one question
-    (``confirm_prompt``), all before anything is sent to the arm; from the probe on, the record is written however
+    (``announcement``), all before anything is sent to the arm; from the probe on, the record is written however
     the session ends. ``out``: the stream of the session's lines (default stdout).
 
-    The session keeps every torque-off to itself (``leave_energised``, before anything else) and ends by where the
-    arm is (``ArmState``), never by what ended it: away from HOME, or after a servo reset, the arm stays energised for
+    The session ends by where the arm is (``ArmState``), never by what ended it: away from HOME, or after a servo reset, the arm stays energised for
     the operator's 12 V switch, said in capitals before the record; at HOME the record, then ``LIMP_AT_END``, whose
     answer alone lets the way out switch the torque off; limp, the record. Ctrl+C or an exception is raised again
     after that."""
-    arm.leave_energised()
-    lines = lines or bench_arm.ScriptedLines()
     name, arm_rad = args.pose
     if args.part in ("hold", "both"):
         refusal = pose_refusal(arm, arm_rad)
@@ -993,7 +1010,7 @@ def run(arm, args, started_at, ask=input, lines=None, script=__file__, out=None)
     if args.part in ("hold", "both"):
         print(_pose_block(arm, name, arm_rad, args.payload_g, falls=args.part == "both" and args.payload_g > 0),
               flush=True)
-    ask(confirm_prompt(name, args.part))
+    keyboard.go(ask, announcement(args).question())
     probe = arm.probe()
     if not probe.ok:
         raise SystemExit(probe.message)
@@ -1021,7 +1038,7 @@ def _session(arm, args, started_at, script, ask, lines, live, state, probe, prot
 
     def watched(prompt):
         """``Hold done``: the hold's reads, stop rules and reset latch go on until it is answered (verifier finding
-        RVQ-9), where the keyboard can be read without stopping the loop (``OperatorLines.ask_while``)."""
+        RVQ-9), where the keyboard can be read without stopping the loop (``Keyboard.ask_while``)."""
         if ask_while is None:
             return asked(prompt)
         live.flush()
@@ -1040,7 +1057,7 @@ def _session(arm, args, started_at, script, ask, lines, live, state, probe, prot
     interrupted = False
     try:
         if holds:
-            refused = _to_start(state, name, target, asked, live.put)
+            refused = _to_start(state, name, target, asked, live.put, announced=True)
             if refused is None:
                 where = "HOME" if name == "home" else f"the {name} pose"
                 live.put(f"Holding {where}. Type the meter's 12 V input current (A) and Enter now, at 15 minutes and "
@@ -1048,10 +1065,11 @@ def _session(arm, args, started_at, script, ask, lines, live, state, probe, prot
                 interrupted = hold(arm, args, lines, watch, meter_rows)
                 if not interrupted:
                     away = state.where == "away"
-                    reading = watched(HOLD_DONE_RESET if state.reset else HOLD_DONE_STOPPED if watch.stop_rows
-                                      else HOLD_DONE_AWAY if away else HOLD_DONE).strip()
+                    reading = watched(HOLD_DONE_RESET if state.reset else HOLD_DONE_STOPPED if watch.stop_rows else HOLD_DONE).strip()
                     if reading:
                         meter_rows.append([round(watch.held_s, 3), reading])
+                    if away and state.reset is None and not watch.stop_rows:
+                        keyboard.go(watched, BACK_HOME)
                     if away and state.reset is None and watch.stop_rows:
                         # Nothing moves after a stop rule, one that crossed while the question waited included (owner
                         # OQ-FV-1, verifier finding FVQ-2): the 12 V switch ends the session (instruction 4).
@@ -1064,7 +1082,7 @@ def _session(arm, args, started_at, script, ask, lines, live, state, probe, prot
                             live.put(glide.message)
         if (args.part in ("fall", "both") and refused is None and refused_end is None and not interrupted
                 and state.reset is None and not (watch is not None and watch.stop_rows)):
-            summary["fall"] = falls(state, asked, live.put, fall_tables)
+            summary["fall"] = falls(state, asked, live.put, fall_tables, announced=not holds)
     except KeyboardInterrupt:
         interrupted = True
     except BaseException as exc:  # noqa: BLE001 - every way out ends by where the arm is, then is raised again
@@ -1217,17 +1235,17 @@ def parse_args(argv=None):
     return args
 
 
+@bench_bus.says_why
 def main(argv=None):
     args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = record.utc_now()
-    arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_bus(args.port), tower_kit=args.tower_kit,
-                                               keep_torque=True))
-    lines = bench_arm.OperatorLines()   # the one reader of stdin: every question goes through it too
+    arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_bus(args.port), tower_kit=args.tower_kit))
+    keyboard.KEYBOARD.listen()          # the meter's readings are typed while the arm holds
     try:
         with arm:
-            verdict = run(arm, args, started_at, ask=lines.ask, lines=lines)
-    except KeyboardInterrupt:
+            verdict = run(arm, args, started_at, lines=keyboard.KEYBOARD)
+    except (KeyboardInterrupt, EOFError):
         return 130
     return 0 if verdict in ("pass", "no_bar") else 1
 

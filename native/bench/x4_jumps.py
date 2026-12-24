@@ -9,8 +9,8 @@ away), ``blend`` (a running stream jumps by 0.1 rad), ``after-hold`` (rows stop 
 ``far`` (a row one radian away). Run it on the image X1 chose, without the tracker, and on bench-254t with it.
 
 Bars: the joint's peak acceleration is at most 1.3 times its bound (without the tracker the servo's register, with it the
-tracker's own limit of that joint), it passes its rest by at most 10 ticks, and you hear no knock. An overshoot that the slowest of
-the research's servos would show too is written down apart (``lib/stops.py``).
+tracker's own limit of that joint), it passes its rest by at most 10 ticks, and you hear no knock. A stream that runs is let run out
+over ``OUT_S``: one that stops dead makes the tracker's goal itself run 17 ticks past, and that is no answer of the arm to the jump.
 
 **The peak from an encoder.** A tick every 10 ms makes a bare second difference jump by 15 rad/s² on a joint that stands still.
 So the acceleration is read by a parabola over nine readings, and the bar goes through the same parabola: the ideal jump at 1.3
@@ -32,7 +32,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import x2_inner_loop as x2  # noqa: E402
-from lib import hat_arm, hat_link, moves, stops  # noqa: E402
+from lib import announce, hat_arm, hat_link, keyboard, moves, stops  # noqa: E402
 from lib.hat_arm import G, convert, spec  # noqa: E402
 
 GATE = "X4"
@@ -43,11 +43,12 @@ CASES = tuple(f"{kind}:{p.name}" for kind in KINDS for p in moves.FIRST)
 PLACES = {p.name: p for p in moves.FIRST}
 FPS = 30
 RUN_RAD_S = 0.5                      # the stream's own speed where it runs
+OUT_S = 0.5                          # and how long it takes to run out
 WAYS = {"first-row": 0.5, "blend": 0.1, "after-hold": 0.15, "far": 1.0}
 WINDOW = 9
 JUMP_AT = 12                         # readings before the jump that a judged track begins with
 FLICKER_TICKS = 0.6                  # one reading's error: the rounding and a tick of flicker now and then
-KNOCK = "Did the arm knock (a hard metal sound, not the servos' hum) in one of these six jumps? (y/n) "
+KNOCK = f"{announce.GOES_ON}Did the arm knock (a hard metal sound, not the servos' hum) in one of these six jumps? (y/n) "
 
 
 # ── the peak, read as an encoder allows ─────────────────────────────────────
@@ -98,7 +99,7 @@ def bound_of(joint, servos, tracker):
     """(ticks/s², ticks/s) that should bound a jump of ``joint``."""
     if tracker:
         return spec.TRACKER_AQ[joint] / spec.TRACKER_Q * 1e4, spec.TRACKER_VQ[joint] / spec.TRACKER_Q * 100.0
-    return servos.acceleration, float(spec.GOAL_SPEED_CAP_STEPS)
+    return servos.acceleration(joint), float(spec.GOAL_SPEED_CAP_STEPS)
 
 
 def top_speed(track, over=5):
@@ -112,9 +113,9 @@ def top_speed(track, over=5):
     return round(peak), best
 
 
-def judge(track, targets, way_ticks, bound, speed, begin_speed, sound_past=0.0):
+def judge(track, targets, way_ticks, bound, speed, begin_speed):
     """One joint's readings from just before its jump until it rests, beside where the rows wanted it (``targets``): ``({numbers},
-    [failures], [beyond the bar])``. ``sound_past``: how far the worst of the research's servos passes them."""
+    [failures])``."""
     peak = peak_acceleration(track)
     allowed = most_allowed(abs(way_ticks), bound, speed, abs(begin_speed))
     rest = sorted(track[-20:])[10]
@@ -123,14 +124,13 @@ def judge(track, targets, way_ticks, bound, speed, begin_speed, sound_past=0.0):
     past = max(0, max((x - t - (rest - targets[-1])) * side for x, t in zip(track[JUMP_AT:], targets[JUMP_AT:])))
     out = {"peak_rad_s2": round(peak * spec.RAD_PER_TICK, 1), "allowed_rad_s2": round(allowed * spec.RAD_PER_TICK, 1),
            "bound_rad_s2": round(bound * spec.RAD_PER_TICK, 1), "past_its_rest_ticks": past}
-    failures, beyond = [], []
+    failures = []
     if peak > allowed:
         failures.append(f"peak acceleration {out['peak_rad_s2']} rad/s², {out['allowed_rad_s2']} is what 1.3 times its bound of "
                         f"{out['bound_rad_s2']} would show")
     if past > BAR_PAST_TICKS:
-        (beyond if past <= stops.SWING_FACTOR * sound_past + stops.FLOOR_TICKS else failures).append(
-            f"it passed its rest by {past} ticks, {BAR_PAST_TICKS} is the most")
-    return out, failures, beyond
+        failures.append(f"it passed its rest by {past} ticks, {BAR_PAST_TICKS} is the most")
+    return out, failures
 
 
 # ── the streams ─────────────────────────────────────────────────────────────
@@ -152,21 +152,46 @@ def rows_of(kind, place, begin_s):
             run = min(t, 0.7) if kind == "after-hold" else t
             after = t - jump_at if kind == "after-hold" and t >= jump_at else 0.0
             values.append((t, begin + speed * (run + after) + (way if t >= jump_at else 0.0), True))
-        end = values[-1]
-        values += [(end[0] + k / FPS, end[1], False) for k in range(1, 20)]
+        t_end, q_end, _runs = values[-1]
+        for k in range(1, int((OUT_S + 0.3) * FPS) + 1):      # ever slower, at one braking
+            left = min(k / FPS, OUT_S)
+            values.append((t_end + k / FPS, q_end + speed * (left - left * left / (2 * OUT_S)), k / FPS < OUT_S))
     rows = []
     for i, (t, q, runs) in enumerate(values):
         here = moves.at(place, q)
         slope = None
         if runs:
             slope = [0.0] * 6
-            slope[place.joint] = speed
+            slope[place.joint] = speed if kind == "after-hold" and values[i + 1][0] - t > 1.5 / FPS else (values[i + 1][1] - q) * FPS
         f = convert.setpoint_frame(here, slope, 1.0 / FPS if runs else 0.0)
         rows.append((begin_s + t, {"seq": i, "tick": f.tick, "v_ff": f.v_ff, "span_us": f.span_us}))
     return rows, (jump_at, way, 0.0 if kind == "after-hold" else speed)
 
 
-def run(arm, args, started_at, ask=input, script=__file__):
+def moves_of(case):
+    """(what moves in a case, its paths): the rows as they are due, the jump as fast as a joint can."""
+    kind, name = case.split(":")
+    place = PLACES[name]
+    rows, (_jump_at, way, _speed) = rows_of(kind, place, 0.0)
+    begin, end = place.lo + 0.1, max(rad_of_row(row, place.joint) for _due, row in rows)
+    a, b = moves.at(place, begin), moves.at(place, end)
+    return f"joint {place.joint + 1} jumps by {way:g} rad out of a stream", [announce.jump(a, b)]
+
+
+def rad_of_row(row, joint):
+    return convert.tick_to_rad(row["tick"][joint], spec.JOINT_SIGNS[joint])
+
+
+def tells(case):
+    return hat_arm.case_line(moves_of, case)
+
+
+def announcement(args):
+    return hat_arm.announcement("One joint after the other gets a stream of goals that jumps, up to a radian, as fast as the servo can. Listen for a knock from "
+                                "where you stand.", "x4", moves_of, args.cases)
+
+
+def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     ack = arm.connect()
     arm.say(hat_link.describe_hello(ack))
     hat_arm.need_image(arm)
@@ -178,9 +203,9 @@ def run(arm, args, started_at, ask=input, script=__file__):
                 + (", and by the owner's rule the tracker goes on" if verdict["planner"] == "none" else ""))
     arm.compare_clocks()
     ask = arm.asks(ask)
-    ask(hat_arm.READY_QUESTION)
-    arm.ready()
-    notes, beyond = [], []
+    arm.stand(ask, announcement(args))
+    arm.bars = servos.bars
+    notes = []
 
     def one(case):
         kind, name = case.split(":")
@@ -206,16 +231,14 @@ def run(arm, args, started_at, ask=input, script=__file__):
         track = [f["pos"][place.joint] for f in states]
         bound, most_speed = bound_of(place.joint, servos, tracker)
         way_ticks = way * moves.PER_RAD * spec.JOINT_SIGNS[place.joint]
-        numbers, found, more = judge(track, targets, way_ticks, bound, most_speed, speed * moves.PER_RAD,
-                                     servos.past(place.joint, goals, targets, way_ticks) if servos.known else 0.0)
+        numbers, found = judge(track, targets, way_ticks, bound, most_speed, speed * moves.PER_RAD)
         if kind == "far":
             numbers["top_speed_ticks_s"], numbers["cycles_at_top_speed"] = top_speed(track)
         failures += stops.goals_beside(states, place.joint, goals, arm.jitter_us)
         if judged_here:
             failures += found
-            beyond.extend(f"{case}: {b}" for b in more)
         else:
-            numbers["not_judged"] = found + more
+            numbers["not_judged"] = found
         return numbers, failures, moves.rows(case, states, arm)
 
     heard, done = {}, []
@@ -228,28 +251,24 @@ def run(arm, args, started_at, ask=input, script=__file__):
         kind = case.split(":")[0]
         done.append(case)
         if all(c in done for c in args.cases if c.startswith(kind + ":")):
-            heard[kind] = ask(KNOCK).strip().lower()[:1]
-            if heard[kind] == "y":
+            heard[kind] = keyboard.yes(ask, KNOCK)
+            if heard[kind]:
                 (failures if judged_here else notes).append(f"the operator heard a knock at „{kind}“")
-            elif heard[kind] != "n":
-                raise hat_arm.NotDone(f"no answer to the knock at „{kind}“")
         return numbers, failures, rows
 
     def finish(summary, _rows):
-        stops.note_beyond(summary, beyond)
-        summary.update(knock=heard, notes=notes, passes=bool(judged_here and not summary["failures"] and not summary["not_run"]))
+        summary["notes"] += notes
+        summary.update(knock=heard, passes=bool(judged_here and not summary["failures"] and not summary["not_run"]))
 
     def judged(summary, every_case):
         word = hat_arm.verdict_of(summary, every_case)
         return "no_bar" if word == "pass" and not judged_here else word
 
     word, summary = hat_arm.cases_run(
-        GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, one=one_and_ask, between=between, finish=finish,
+        GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, tells=tells, one=one_and_ask, between=between, finish=finish,
         judge=judged, tables=moves.tables,
         parameters=dict(parameters(args), acceleration=register, tracker=tracker, planner=verdict["planner"]),
         bar={"peak_times_the_bound": BAR_FACTOR, "past_its_rest_ticks": BAR_PAST_TICKS, "knock": False} if judged_here else {})
-    for line in summary["beyond_the_bar"]:
-        arm.say(f"  beyond the bar: {line}")
     arm.finish_session(ask)
     return word
 
@@ -258,7 +277,7 @@ def parameters(args):
     return {"cases": list(args.cases), "ways_rad": WAYS, "rows_hz": FPS, "running_rad_s": RUN_RAD_S}
 
 
-def main(argv=None, opener=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     hat_arm.add_arguments(ap)
     ap.add_argument("--cases", type=lambda s: s.split(","), default=list(CASES),
@@ -266,7 +285,11 @@ def main(argv=None, opener=None):
     args = ap.parse_args(argv)
     if not set(args.cases) <= set(CASES):
         ap.error(f"cases are {', '.join(CASES)}")
-    return hat_arm.main(run, args, GATE, __file__, parameters(args), opener)
+    return args
+
+
+def main(argv=None, opener=None):
+    return hat_arm.main(run, args := parse_args(argv), GATE, __file__, parameters(args), opener)
 
 
 if __name__ == "__main__":

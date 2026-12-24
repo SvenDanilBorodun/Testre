@@ -25,7 +25,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_bus, hat_link, pair, record  # noqa: E402
+from lib import announce, bench_bus, hat_link, keyboard, pair, record  # noqa: E402
 from lib.hat_arm import N, spec  # noqa: E402
 
 GATE = "X3"
@@ -198,15 +198,19 @@ def play(link, rows, cloud):
     return begin, plan.facts(link.clock.now())
 
 
-def run(link, args, started_at, ask=input, script=__file__):
+def announcement(_args):
+    return pair.announcement("It follows the leader ten times, each after a question of its own. At the end it repeats all of that alone, as fast as you moved.")
+
+
+def run(link, args, started_at, ask=keyboard.ask, script=__file__):
     cloud = schedule_module()
-    ask(pair.BEFORE_THE_PAIR)
+    keyboard.go(ask, announcement(args).question())
     link.energise()
     taught, ended, failures = [], None, []
     episodes, facts = [], []
     try:
         for k in range(args.episodes):
-            ask(pair.UNDER_POWER + f"Episode {k + 1} of {args.episodes}. {pair.HOLD_STILL}Press Enter ")
+            keyboard.go(ask, pair.UNDER_POWER + f"Episode {k + 1} of {args.episodes}. {pair.FOLLOW}")
             link.teleop()
             link.say(pair.GO + f"do something with the leader for {args.episode_s:.0f} seconds, as a student would")
             link.forget()
@@ -217,8 +221,8 @@ def run(link, args, started_at, ask=input, script=__file__):
             taught.append((rows_of(link.leaders, begin, args.episode_s), way_of(link.followers, begin, args.episode_s), leader_way(link.leaders)))
             link.client.teleop_off()
             link.wait(0.3)
-        ask(pair.UNDER_POWER + f"Let go of the leader. The arm now repeats the {len(taught)} episodes by itself, {len(taught) * args.episode_s / 60:.0f} "
-            "minutes. Press Enter ")
+        keyboard.go(ask, pair.UNDER_POWER + "Let go of the leader. " + announce.again(
+            f"It repeats the {len(taught)} episodes by itself, as fast as you moved, for {len(taught) * args.episode_s / 60:.0f} minutes.", "repeat"))
         for k, (rows, way, _leader) in enumerate(taught):
             begin, said = play(link, rows, cloud)
             facts.append(said)
@@ -261,12 +265,16 @@ def leader_way(leaders):
     return [np.interp(grid, t, np.array([s.action_rad[j] for s in whole])) for j in range(N)]
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     pair.add_arguments(ap)
     ap.add_argument("--episodes", type=int, default=EPISODES)
     ap.add_argument("--episode-s", type=float, default=EPISODE_S)
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = hat_link.utc_now()
     record.preflight(GATE, __file__, started_at=started_at, rig=record.rig(args, board="hat_a"), parameters={}, notes=args.notes,

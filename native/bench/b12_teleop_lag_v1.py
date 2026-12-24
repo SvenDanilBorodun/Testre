@@ -21,7 +21,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import teleop_lag  # noqa: E402
-from lib import bench_bus, hat_link, pair, record, records  # noqa: E402
+from lib import bench_bus, hat_link, keyboard, pair, record, records  # noqa: E402
 
 GATE = "V1-LAG"
 RUNS = 3
@@ -69,13 +69,17 @@ def tables(runs):
                          follower)}
 
 
-def run(link, args, started_at, ask=input, script=__file__):
-    ask(pair.BEFORE_THE_PAIR)
+def announcement(_args):
+    return pair.announcement("It follows the leader three times for a minute, each after a question of its own.")
+
+
+def run(link, args, started_at, ask=keyboard.ask, script=__file__):
+    keyboard.go(ask, announcement(args).question())
     link.energise()
     runs, ended, why = [], None, []
     try:
         for k in range(RUNS):
-            ask(pair.UNDER_POWER + f"Run {k + 1} of {RUNS}. {pair.HOLD_STILL}Press Enter, then minimise this window ")
+            keyboard.go(ask, pair.UNDER_POWER + f"Run {k + 1} of {RUNS}. {pair.FOLLOW}")
             link.teleop()
             link.say(pair.GO + "move the leader for a minute, every joint through half a radian (30 degrees) at least")
             link.forget()
@@ -112,10 +116,14 @@ def run(link, args, started_at, ask=input, script=__file__):
     return verdict
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     pair.add_arguments(ap)
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = hat_link.utc_now()
     record.preflight(GATE, __file__, started_at=started_at, rig=record.rig(args, board="hat_a"), parameters={}, notes=args.notes,

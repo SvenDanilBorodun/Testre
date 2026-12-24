@@ -10,7 +10,8 @@ Then a slow ramp of 0.2 rad/s both ways. Positions are means of twenty readings,
 
 What comes out, per joint: the smallest step onward and the smallest step back after which every larger one moves it too; how far
 apart it rests at the SAME goal when it comes from below and from above (its hysteresis: twice the dead zone, and the gears);
-how far from its goal it rests at most; and the slow ramp's error. No bar: more than 2 ticks means the tracker's small movements
+how far from its goal it rests at most; and the slow ramp's error. (The bench's own bar for that rest is only noted here: this gate
+measures it.) No bar: more than 2 ticks means the tracker's small movements
 are lost in the servo, and the dead zone goes into the simulator (``feetech_sim``'s ``db``).
 
     python native/bench/x10_dead_zone.py --bench --port COM5 --arm-serial V1-0001     (any image)
@@ -25,7 +26,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import x1_planner as x1  # noqa: E402
-from lib import hat_arm, hat_link, moves, records  # noqa: E402
+from lib import hat_arm, hat_link, keyboard, moves, records  # noqa: E402
 from lib.hat_arm import convert, spec  # noqa: E402
 
 GATE = "X10"
@@ -111,7 +112,23 @@ def one_joint(arm, place):
     return judge(trials, rests, ramps), rows, motion
 
 
-def run(arm, args, started_at, ask=input, script=__file__):
+def moves_of(case):
+    """(what moves in a case, its paths)."""
+    place = PLACES[case]
+    middle = place.pose[place.joint]
+    a, b = moves.at(place, middle), moves.at(place, min(middle + SLOW_RAD, place.hi))
+    return f"joint {place.joint + 1} moves by a few ticks, then slowly by {SLOW_RAD:g} rad and back", [[(a, 0.0), (b, SLOW_RAD / SLOW_RAD_S)]]
+
+
+def tells(case):
+    return hat_arm.case_line(moves_of, case)
+
+
+def announcement(args):
+    return hat_arm.announcement("One joint after the other moves by steps you hardly see. Between two joints the arm goes back to HOME.", "x10", moves_of, args.cases)
+
+
+def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     ack = arm.connect()
     arm.say(hat_link.describe_hello(ack))
     dump = records.newest(records.load(args.records_dir), "B9", args.arm_serial, servos="arm")
@@ -119,8 +136,7 @@ def run(arm, args, started_at, ask=input, script=__file__):
         raise hat_arm.BenchStop(f"no register dump of {args.arm_serial} yet: run b9_register_dump.py --servos arm first")
     arm.compare_clocks()
     ask = arm.asks(ask)
-    ask(hat_arm.READY_QUESTION)
-    arm.ready()
+    arm.stand(ask, announcement(args))
     motion = []
 
     def one(case):
@@ -135,7 +151,7 @@ def run(arm, args, started_at, ask=input, script=__file__):
         arm.glide_home()
 
     word, _summary = hat_arm.cases_run(
-        GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, one=one, between=between,
+        GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, tells=tells, one=one, between=between, measures=True,
         judge=lambda summary, every: "no_bar" if hat_arm.verdict_of(summary, every) == "pass" else hat_arm.verdict_of(summary, every),
         tables=lambda rows: {"steps": (["joint", "came_from", "way", "step_ticks", "goal_tick", "rest_before_tick", "rest_after_tick"],
                                        rows), **moves.tables(motion)},
@@ -150,14 +166,18 @@ def parameters(args):
     return {"cases": list(args.cases), "steps_ticks": list(STEPS_TICKS), "slow_rad_s": SLOW_RAD_S, "rad_per_tick": spec.RAD_PER_TICK}
 
 
-def main(argv=None, opener=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     hat_arm.add_arguments(ap)
     ap.add_argument("--cases", type=lambda s: s.split(","), default=list(CASES), help=f"only these joints: {', '.join(CASES)}")
     args = ap.parse_args(argv)
     if not set(args.cases) <= set(CASES):
         ap.error(f"cases are {', '.join(CASES)}")
-    return hat_arm.main(run, args, GATE, __file__, parameters(args), opener)
+    return args
+
+
+def main(argv=None, opener=None):
+    return hat_arm.main(run, args := parse_args(argv), GATE, __file__, parameters(args), opener)
 
 
 if __name__ == "__main__":

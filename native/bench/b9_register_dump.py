@@ -30,7 +30,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_bus, record  # noqa: E402
+from lib import announce, bench_bus, record  # noqa: E402
 
 GATE = "B9"
 FIRST, LAST = 0, 86
@@ -88,6 +88,10 @@ def esptool(port, command, runner=subprocess.run):
     return done.returncode, (done.stdout or "") + (done.stderr or "")
 
 
+def announcement(_args):
+    return announce.Announcement("Nothing moves: it only reads.", None, announce.LIMP)
+
+
 def run(bus, args, started_at, ports=usb_ports, runner=subprocess.run, script=__file__):
     ids = servo_ids(bus, args.servos)
     rows, servos = [], {}
@@ -117,13 +121,18 @@ def run(bus, args, started_at, ports=usb_ports, runner=subprocess.run, script=__
     return summary
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     bench_bus.add_port_arguments(ap)
     ap.add_argument("--servos", choices=("loose", "arm"), required=True)
     ap.add_argument("--hat-port", default=None, help="the HAT's ESP32 port: esptool chip-id and flash-id")
     record.add_rig_arguments(ap)
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+@bench_bus.says_why
+def main(argv=None):
+    args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = record.utc_now()
     bus = bench_bus.open_bus(args.port)

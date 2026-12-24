@@ -30,7 +30,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_bus, driver_ast, record  # noqa: E402
+from lib import announce, bench_bus, driver_ast, keyboard, record  # noqa: E402
 
 GATE = "B7"
 SCAN_IDS = range(0, 253)          # every id but broadcast (0xFE) and 0xFD/0xFF
@@ -134,9 +134,15 @@ def auto_torque_mode(facts):
     return "off"
 
 
-def run(bus, args, started_at, ask=input, sleep=None, script=__file__):
+def announcement(_args):
+    return announce.Announcement(f"ONE loose servo alone on the bus, nothing on its horn, lying free. It may switch itself on and turn by up to "
+                                 f"{(NARROW_TICKS + OUTSIDE_TICKS) * 360 / 4096:.0f} degrees: that is the question. Fingers off the horn.", None,
+                                 "Ctrl+C: the servo goes limp and its limits are put back.", "servo")
+
+
+def run(bus, args, started_at, ask=keyboard.ask, sleep=None, script=__file__):
     sleep = sleep or __import__("time").sleep
-    ask("ONE loose servo alone on the adapter, nothing attached to its horn? Press Enter to start ")
+    keyboard.go(ask, announcement(args).question())
     driver = driver_ast.load_driver(bus.fb)
     facts = probe_goal_write(bus, driver, sleep)
     facts["goal_write_auto_torque"] = auto_torque_mode(facts)
@@ -153,11 +159,16 @@ def run(bus, args, started_at, ask=input, sleep=None, script=__file__):
     return facts
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     bench_bus.add_port_arguments(ap)
     record.add_rig_arguments(ap)
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+@bench_bus.says_why
+def main(argv=None):
+    args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = record.utc_now()
     bus = bench_bus.open_bus(args.port)

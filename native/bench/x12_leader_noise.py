@@ -31,7 +31,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_bus, hat_link, pair, record  # noqa: E402
+from lib import bench_bus, hat_link, keyboard, pair, record  # noqa: E402
 from lib.hat_arm import N  # noqa: E402
 
 GATE = "X12"
@@ -127,8 +127,13 @@ def judge(leaders, followers):
     return out, failures, None
 
 
-def run(link, args, started_at, ask=input, script=__file__):
-    ask(pair.BEFORE_THE_PAIR)
+def announcement(_args):
+    return pair.announcement("It stands while you lay the leader down and then hold it still. After a question of its own it follows the leader for ten minutes, as slowly as you "
+                             "move it.")
+
+
+def run(link, args, started_at, ask=keyboard.ask, script=__file__):
+    keyboard.go(ask, announcement(args).question())
     link.energise()
     summary, tables, ended, why = {"relay_tick": args.relay_tick}, {}, None, "not measured"
     failures = []
@@ -146,7 +151,7 @@ def run(link, args, started_at, ask=input, script=__file__):
             quiet = list(link.leaders)
             summary[part] = dict(noise(quiet), readings=len(quiet), slope_jitter_ticks_s=slope_jitter(quiet), prepare_speed_rad_s=[round(v, 4) for v in speeds])
             tables[part] = (["t_mono_ns", *(f"tick_id1{i}" for i in range(1, 7))], [[s.arrival_mono_ns, *s.leader_tick] for s in quiet])
-        ask(pair.UNDER_POWER + pair.HOLD_STILL + "Press Enter, then minimise this window ")
+        keyboard.go(ask, pair.UNDER_POWER + pair.FOLLOW)
         link.teleop()
         link.say(pair.GO + f"move the leader slowly for {args.move_s / 60:.0f} minutes and never quite stop")
         link.forget()
@@ -191,14 +196,18 @@ def which_clock(timer, state):
     return better, "NEITHER passes: this one has fewer uneven cycles; tell the owner"
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     pair.add_arguments(ap)
     ap.add_argument("--relay-tick", choices=("timer", "state"), required=True)
     ap.add_argument("--rest-s", type=float, default=REST_S)
     ap.add_argument("--hand-s", type=float, default=HAND_S)
     ap.add_argument("--move-s", type=float, default=MOVE_S)
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = hat_link.utc_now()
     record.preflight(GATE, __file__, started_at=started_at, rig=record.rig(args, board="hat_a"), parameters={}, notes=args.notes,

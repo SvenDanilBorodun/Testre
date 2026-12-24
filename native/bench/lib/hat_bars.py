@@ -17,6 +17,7 @@ compared (``HatArm`` does it as the frames come in).
 from __future__ import annotations
 
 import math
+from typing import NamedTuple
 
 from . import driver_ast, hat_link  # noqa: F401 - hat_link puts the protocol on the path
 
@@ -36,6 +37,24 @@ SAG_FACTOR = 2.0
 # slowest V1 joint the smooth-motion research simulated (feetech_sim.INNER_LOOPS with HEAVY). Twice both.
 LOOP_LAG_S = 0.066
 LAG_FACTOR = 2.0
+
+
+class Bars(NamedTuple):
+    """What a sound arm may hang and trail by. The two constants until X2 has measured this arm; after that its own numbers where they
+    are larger (``own``), or a sound arm that hangs a little more could never be measured further."""
+    sag_factor: float = SAG_FACTOR
+    lag_s: float = LOOP_LAG_S
+
+
+DEFAULT = Bars()
+# No arm sets its own bar beyond these (the tower guard's most, and a loop that is ill): there the constants stay, and it fails.
+OWN_SAG_MOST, OWN_LAG_MOST_S, OWN_ROOM = 2.6, 0.15, 1.25
+
+
+def own(sag_shares, lags_s):
+    """The bars of an arm whose joints hang ``sag_shares`` of the design's sag and trail by ``lags_s``, by X2."""
+    sag, lag = max(sag_shares, default=0.0), max(lags_s, default=0.0)
+    return Bars(max(SAG_FACTOR, OWN_ROOM * sag) if sag <= OWN_SAG_MOST else SAG_FACTOR, max(LOOP_LAG_S, lag) if lag <= OWN_LAG_MOST_S else LOOP_LAG_S)
 
 
 def near(tick, goal):
@@ -72,16 +91,16 @@ def sag_signed(goal):
     return out
 
 
-def rest_bar(goal):
+def rest_bar(goal, bars=DEFAULT):
     """Per joint, the ticks a resting joint may be from ``goal``."""
-    return [REST_TICKS + SAG_FACTOR * sag for sag in sag_ticks(goal)]
+    return [REST_TICKS + bars.sag_factor * sag for sag in sag_ticks(goal)]
 
 
-def rest_failures(goal, pos):
+def rest_failures(goal, pos, bars=DEFAULT):
     """A sentence for every joint that rests too far from its goal."""
     return [f"joint {j + 1} rests {abs(near(p, g) - g)} ticks ({degrees(abs(near(p, g) - g)):.1f} degrees) from its goal, "
             f"{bar:.0f} is a good arm's most"
-            for j, (g, p, bar) in enumerate(zip(goal, pos, rest_bar(goal))) if abs(near(p, g) - g) > bar]
+            for j, (g, p, bar) in enumerate(zip(goal, pos, rest_bar(goal, bars))) if abs(near(p, g) - g) > bar]
 
 
 def peak_speeds(waypoints):
@@ -90,11 +109,11 @@ def peak_speeds(waypoints):
             for j in range(N)]
 
 
-def follow_bar(goals, speeds, acceleration=spec.ACCELERATION_MOVING):
+def follow_bar(goals, speeds, acceleration=spec.ACCELERATION_MOVING, bars=DEFAULT):
     """Per joint, the ticks a joint may lag its goal in a motion through ``goals`` at ``speeds`` (ticks/s)."""
-    rest = [max(column) for column in zip(*(rest_bar(g) for g in goals[::25] or goals))]
+    rest = [max(column) for column in zip(*(rest_bar(g, bars) for g in goals[::25] or goals))]
     ramp = max(1, acceleration) * 100.0      # register 41: 100 steps/s² a count
-    return [r + LAG_FACTOR * (v * v / (2 * ramp) + v * LOOP_LAG_S) for r, v in zip(rest, speeds)]
+    return [r + LAG_FACTOR * (v * v / (2 * ramp) + v * bars.lag_s) for r, v in zip(rest, speeds)]
 
 
 def lags(items):
@@ -102,16 +121,16 @@ def lags(items):
     return [[abs(near(f["pos"][j], f["goal"][j]) - f["goal"][j]) for f in items] for j in range(N)]
 
 
-def follow_failures(items, speeds, acceleration=spec.ACCELERATION_MOVING):
+def follow_failures(items, speeds, acceleration=spec.ACCELERATION_MOVING, bars=DEFAULT):
     """``({numbers}, [a sentence for every joint that does not follow])`` of a motion's snapshots: 99 in 100 of a joint's
     lags lie within its bar at the image's ``acceleration``."""
     if not items:
         return {}, ["no snapshot of the motion"]
-    bars = follow_bar([f["goal"] for f in items], speeds, acceleration)
+    most = follow_bar([f["goal"] for f in items], speeds, acceleration, bars)
     p99 = [sorted(lag)[min(len(lag) - 1, math.ceil(0.99 * len(lag)) - 1)] for lag in lags(items)]
-    return {"lag_p99_ticks": p99, "lag_bar_ticks": [round(b) for b in bars]}, \
+    return {"lag_p99_ticks": p99, "lag_bar_ticks": [round(b) for b in most]}, \
         [f"joint {j + 1} lags its goal by {lag} ticks ({degrees(lag):.1f} degrees), {bar:.0f} is a good arm's most"
-         for j, (lag, bar) in enumerate(zip(p99, bars)) if lag > bar]
+         for j, (lag, bar) in enumerate(zip(p99, most)) if lag > bar]
 
 
 # A row takes effect with the board's cycle, and its arrival is known to the link's jitter: this much either way.

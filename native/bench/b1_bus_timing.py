@@ -26,7 +26,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import hat_link  # noqa: E402
+from lib import announce, bench_bus, hat_link, keyboard  # noqa: E402
 
 SHAPES = {1: "SR(56,6) ids 1-6", 2: "SR(56,15) ids 1-6", 3: "READ(62,9)+READ(40,1) one servo",
           4: "SR(56,6) + SW(41, 1 B)", 5: "SR(56,15) + SW(41, 1 B)"}
@@ -97,7 +97,11 @@ def judge(condition_results, cycles=None, period_us=10_000):
     return summary, ("pass" if not failures else "fail")
 
 
-def run(link, args, started_at, ask=input, script=__file__):
+def announcement(_args):
+    return announce.Announcement("Nothing moves by itself: the board only reads. In the second half you move the limp arm by hand.", None, announce.LIMP)
+
+
+def run(link, args, started_at, ask=keyboard.ask, script=__file__):
     ack = link.hello()
     print(hat_link.describe_hello(ack))
     if ack["variant"] not in (2, 3):
@@ -112,7 +116,7 @@ def run(link, args, started_at, ask=input, script=__file__):
     summary, verdict = judge(results, args.cycles, args.period_us)
     missing = [f"{c} shape {s}" for c in CONDITIONS for s in args.shapes if s not in results.get(c, {})]
     if ended is not None:
-        summary.update(ended_by=f"{type(ended).__name__} {ended}".strip(), not_run=missing)
+        summary.update(ended_by=f"{type(ended).__name__} {ended}".strip(), not_run={left: "the program was ended before it" for left in missing})
         if isinstance(ended, (OSError, RuntimeError)):
             summary["failures"].append(str(ended))
         verdict = "fail" if summary["failures"] else "no_bar"
@@ -125,7 +129,7 @@ def run(link, args, started_at, ask=input, script=__file__):
         "B1", script, started_at=started_at, rig=hat_link.rig_from(args, ack),
         firmware=hat_link.firmware_of(ack, args.image_sha256),
         parameters={"cycles": args.cycles, "period_us": args.period_us, "shapes": args.shapes,
-                    "conditions": list(CONDITIONS), "hist_bin_us": HIST_BIN_US, "port": args.port, "image": ack["fw_version"]},
+                    "conditions": list(CONDITIONS), "hist_bin_us": HIST_BIN_US, "port": args.port, **hat_link.image_words(ack)},
         summary=summary, proposed_bar={"shape4_p99_us": 3000, "shape5_p99_us": 4000,
                                        "corrupt_fraction_below": BAR_CORRUPT_FRACTION, "missed": 0, "clock_ppm": CLOCK_PPM},
         verdict=verdict, raw_tables={"bus_timing": (header, rows)}, notes=args.notes, records_dir=args.records_dir)
@@ -153,7 +157,7 @@ def measure_all(link, args, ask, results):
                   f"t_first_byte {list(res['t_first_byte_median_us'])}")
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", required=True, help="the HAT's ESP32 port (Windows: COMn)")
     ap.add_argument("--cycles", type=int, default=10_000)
@@ -163,6 +167,12 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if not set(args.shapes) <= set(SHAPES):
         ap.error("shapes are 1..5")
+    return args
+
+
+@bench_bus.says_why
+def main(argv=None):
+    args = parse_args(argv)
     started_at = hat_link.utc_now()
     ser = hat_link.open_port(args.port)
     try:

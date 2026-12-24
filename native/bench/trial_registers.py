@@ -29,7 +29,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_bus, record, trial  # noqa: E402
+from lib import announce, bench_bus, keyboard, record, trial  # noqa: E402
 
 GATE = "TRIAL"
 IDS = (1, 2, 3, 4, 5, 6)
@@ -111,7 +111,7 @@ def set_trial(bus, args, say=print):
         f"limp), run the trial's program with --trial {args.what}, then: {trial.RESTORE}")
 
 
-def restore(bus, args, ask=input, say=print):
+def restore(bus, args, ask=keyboard.ask, say=print):
     """Puts the open trial's old values back, lasting, and closes it once a power cycle has shown them again."""
     note = trial.note(args.records_dir)
     if note is None:
@@ -165,7 +165,11 @@ def check(bus, args, say=print):
         say("NOT all six carry the trial value (a power cycle?): run restore, then set again")
 
 
-def main(argv=None, open_bus=None, ask=input):
+def announcement(_args):
+    return announce.Announcement("Nothing moves: the arm lies limp, and one register of its six servos is written.", None, announce.LIMP)
+
+
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="do", required=True)
     for name in ("set", "restore", "check"):
@@ -174,7 +178,12 @@ def main(argv=None, open_bus=None, ask=input):
             one.add_argument("what", choices=sorted(trial.TRIALS))
         bench_bus.add_port_arguments(one)
         record.add_rig_arguments(one)
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+@bench_bus.says_why
+def main(argv=None, open_bus=None, ask=keyboard.ask):
+    args = parse_args(argv)
     if not args.bench:
         raise SystemExit(bench_bus.BENCH_FLAG_REFUSAL)
     if args.do == "set":

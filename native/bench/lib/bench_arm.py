@@ -30,15 +30,12 @@ the driver's own deps-free unit test), so the bench behaves like the product:
   makes the goal jump (``run``);
 - ``torque_off()`` is the driver's shutdown: the trajectory dropped first, then ``set_torque(False)``.
 
-A ``BenchArm`` is a context manager: leaving it any way — normally, by an exception, by Ctrl+C, by SIGTERM
-(``protect``) — switches the torque off; a torque-off that fails or is interrupted is tried once more, and one
-that still fails says, in the terminal, to switch off the 12 V supply. The one exception is a script that keeps
-every torque-off to itself (``leave_energised``: a held pose where a torque-off would drop the arm; RG-H1's whole
-session): leaving then closes the port, sends no torque-off and, while the arm is energised, says so — until the
-operator answers ``LIMP_AT_END`` (``write_then_release``, ``release_at_close``). Closing the console window is not
-covered: Windows ends the process within moments, before a torque-off can be relied on. Nothing here moves the
-arm except ``glide_home``/``glide_to``, and nothing writes the EEPROM. ``OperatorLines`` is a bench process's
-one reader of the keyboard.
+A ``BenchArm`` is a context manager, and leaving it never drops the arm: however a program ends — by an exception, by
+Ctrl+C, by SIGTERM (``protect``) —, the port closes, no torque-off is sent and, while the arm is energised, the terminal says
+so. Only the operator's word (``LIMP_AT_END``; ``write_then_release``, ``ask_then_release``, ``release_at_close``) lets the way
+out switch the torque off; a torque-off that fails or is interrupted is then tried once more, and one that still fails says
+to switch off the 12 V supply. Nobody else lets the arm go: with SW1 in the set-up position the board is not on the bus.
+Nothing here moves the arm except ``glide_home``/``glide_to``, and nothing writes the EEPROM.
 """
 
 from __future__ import annotations
@@ -47,10 +44,9 @@ import atexit
 import signal
 import sys
 import threading
-import time as _real_time
 from dataclasses import dataclass
 
-from . import driver_ast
+from . import announce, driver_ast, keyboard
 
 # The server's build_segment (workflow/trajectory_builder.py): 30 Hz points, a quintic blend, the duration
 # stretched until no joint's peak exceeds 0.6 × 4.8 rad/s (peak = 15/8 × |Δq| / T). Held equal to it by
@@ -78,8 +74,7 @@ GLIDE_READ_ATTEMPTS = 3
 # Two reads of an arm at rest differ by a tick of encoder noise; a joint the torque-on is still pulling in moves at the
 # driver's seed speed (SEED_SPEED_STEPS, 200 steps/s), 2 ticks in a generous 10 ms between two reads: 4 is twice that.
 START_AGREE_TICKS = 4
-LIMP_AT_END = ("The torque goes off next and the arm falls limp where it stands (from HOME: forward). Support it "
-               "or clear its way, then press Enter ")
+LIMP_AT_END = announce.limp(announce.SERVOS)
 TORQUE_OFF_FAILED = ("TORQUE-OFF FAILED: the arm may still be energised and can move. "
                      "Switch off the arm's 12 V supply now, before touching it.")
 LEFT_ENERGISED = ("THE ARM IS STILL ENERGISED: the script left the torque on, where the arm would drop. "
@@ -216,7 +211,7 @@ class BenchNode:
 class BenchArm:
     """Today's V1 driver on the bench's bus (see the module docstring)."""
 
-    def __init__(self, bus, *, time_module=None, tower_kit=False, say=print, keep_torque=False):
+    def __init__(self, bus, *, time_module=None, tower_kit=False, say=print):
         self.bus = bus
         self.fb = bus.fb
         self.time = driver_ast.fine_time() if time_module is None else time_module
@@ -229,7 +224,7 @@ class BenchArm:
         self.node = node_type(bus, self.time, say)
         self.period_s = 1.0 / d["LOOP_HZ"]
         self.closed = False
-        self.keep_torque = bool(keep_torque)   # as after leave_energised, from the start (verifier finding RVQ-10)
+        self.keep_torque = True                 # until the operator has said the word (verifier finding RVQ-10)
         self.support = None                     # where a hand holds the arm left energised (None: LEFT_ENERGISED's)
 
     # ── the driver's steps ──────────────────────────────────────────────────
@@ -490,23 +485,16 @@ class BenchArm:
         self.run(seconds, on_tick=on_tick)
 
     # ── leaving ─────────────────────────────────────────────────────────────
-    def leave_energised(self):
-        """Every way out from now on closes the port and sends no torque-off, until ``release_at_close``: the
-        operator supports the arm and switches the 12 V off himself (a held pose a script could not glide back
-        from, where a torque-off would drop the arm), or the script switches the torque off itself where it knows
-        the arm safe. The servos hold their last goal until then."""
-        self.keep_torque = True
-
     def release_at_close(self):
-        """Undo ``leave_energised``: leaving switches the torque off again (the operator has answered
-        ``LIMP_AT_END``)."""
+        """From now on the way out switches the torque off: the operator has said the word of ``LIMP_AT_END``. Until then every way
+        out closes the port and sends no torque-off; the servos hold their last goal."""
         self.keep_torque = False
 
     def close(self):
         """Torque off (the driver's order), then the port. ``closed`` only once a torque-off is confirmed: a
         torque-off that fails or is interrupted (a second Ctrl+C) is tried once more, a failure is said
         loudly, the port stays open and a later call (``atexit``'s) tries again; an interrupt that arrived
-        meanwhile is raised again once the torque-off is done. After ``leave_energised``: the port only, and, for an
+        meanwhile is raised again once the torque-off is done. Without the operator's word: the port only, and, for an
         arm the session energised, a sentence read from the servos before the port closes, never from ``_torque_on``
         (a reset does not clear it): ``LEFT_ENERGISED`` (with a ``support``, ``LEFT_ENERGISED_SUPPORTED``) while one
         reads anything but Torque_Enable 0 (verifier finding FVQ-4: 2, 128 or a corrupted byte is no proof it holds
@@ -557,9 +545,9 @@ class BenchArm:
 def write_then_release(arm, ask, write):
     """``write()`` (a script's record), then — while the arm still holds — the operator asked before the
     torque goes off (``LIMP_AT_END``): also when the record is refused (its data is kept by
-    ``record.write_record``), never a torque-off without the question. Only its answer releases the torque-off at
-    the way out (``release_at_close``): after ``leave_energised``, a question that gets none (end of input, Ctrl+C)
-    leaves the arm energised. Returns what ``write`` returns."""
+    ``record.write_record``), never a torque-off without the question. Only its word releases the torque-off at
+    the way out (``release_at_close``): a question that gets none (end of input, Ctrl+C) leaves the arm energised. Returns
+    what ``write`` returns."""
     try:
         return write()
     finally:
@@ -570,12 +558,12 @@ def ask_then_release(arm, ask):
     """While the arm still holds, the operator asked before the torque goes off (``LIMP_AT_END``); only an answer
     releases the torque-off at the way out (``release_at_close``)."""
     if arm.node._torque_on:
-        ask(LIMP_AT_END)
+        keyboard.go(ask, LIMP_AT_END)
         arm.release_at_close()
 
 
 def protect(arm):
-    """Torque off on every exit path of a bench process: SIGTERM (and SIGBREAK on Windows) become
+    """``close`` on every exit path of a bench process: SIGTERM (and SIGBREAK on Windows) become
     KeyboardInterrupt, so the ``with`` block's exit runs; ``atexit`` covers an interpreter that ends otherwise."""
     def _interrupt(_signum, _frame):
         raise KeyboardInterrupt
@@ -586,82 +574,3 @@ def protect(arm):
             signal.signal(sig, _interrupt)
     atexit.register(arm.close)
     return arm
-
-
-class OperatorLines:
-    """The operator's keyboard, the ONE reader of stdin in a bench process: a thread reads every line as it
-    is typed and keeps it with the run time it arrived at, so a run never waits for the keyboard.
-    ``drain()`` takes what was typed during a run (a meter reading, a plug event); ``ask(prompt)`` prints a
-    question and waits for the next line typed after it (a line typed before the question is left for
-    ``drain``, never taken as its answer); ``ask_while`` runs the caller's loop meanwhile. Before and after are
-    the ORDER in which the reader received the lines, never their times: a run time is rounded to the
-    millisecond and a clock can be coarser still, so a line read just before the question can carry the
-    question's own time. Never mix it with ``input()``: two
-    readers of one stdin race for every line. A test hands ``ScriptedLines`` instead."""
-
-    def __init__(self, stream=None, clock=_real_time.monotonic, out=None):
-        self._clock = clock
-        self._t0 = clock()
-        self._out = out
-        self._lines = []      # (arrival number, run time, text)
-        self._arrived = 0     # lines the reader has received so far
-        self._eof = False
-        self._changed = threading.Condition()
-        thread = threading.Thread(target=self._read, args=(stream or sys.stdin,), name="bench-operator",
-                                  daemon=True)
-        thread.start()
-
-    def _now(self):
-        return round(self._clock() - self._t0, 3)
-
-    def _read(self, stream):
-        for line in iter(stream.readline, ""):
-            with self._changed:
-                self._lines.append((self._arrived, self._now(), line.strip()))
-                self._arrived += 1
-                self._changed.notify_all()
-        with self._changed:
-            self._eof = True
-            self._changed.notify_all()
-
-    def drain(self):
-        """Every line not yet taken, as ``(run time, text)`` in the order typed."""
-        with self._changed:
-            out, self._lines = self._lines, []
-        return [(t, text) for _number, t, text in out]
-
-    def ask(self, prompt):
-        """``prompt`` printed, then the first line typed after it. Waits in short slices, so Ctrl+C (and the
-        SIGTERM ``protect`` turns into it) still ends the wait on Windows; EOF on stdin is ``EOFError``."""
-        return self.ask_while(prompt, None)
-
-    def ask_while(self, prompt, poll):
-        """``ask``, with ``poll()`` called while the answer is awaited instead of waiting (each call a loop period
-        of the caller's own work, as RG-H1's hold reads on while ``Hold done`` waits: verifier finding RVQ-9)."""
-        out = self._out or sys.stdout
-        with self._changed:
-            asked = self._arrived   # every line received so far was typed before the question
-        out.write(prompt)
-        out.flush()
-        while True:
-            with self._changed:
-                for i, (number, _t, text) in enumerate(self._lines):
-                    if number >= asked:
-                        del self._lines[i]
-                        return text
-                if self._eof:
-                    raise EOFError("stdin closed")
-                if poll is None:
-                    self._changed.wait(0.1)
-                    continue
-            poll()
-
-
-class ScriptedLines:
-    """``OperatorLines`` for a test: ``drain()`` hands out one prepared batch per call."""
-
-    def __init__(self, batches=()):
-        self._batches = list(batches)
-
-    def drain(self):
-        return self._batches.pop(0) if self._batches else []

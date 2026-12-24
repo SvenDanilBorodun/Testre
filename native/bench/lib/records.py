@@ -4,8 +4,8 @@
 # Licence Agreement; see LICENSE at the repository root.
 """What is already recorded: the records of this arm and this image, and which of a program's cases they hold (spec B, B17).
 
-A record counts for the arm its rig names and for the image that ran (``parameters.image``, and its hash where both sides know
-one). A case is done when its newest record holds it without a failure; one that failed or was not done is asked again.
+A record counts for the arm its rig names, as long as the arm was not changed after it, and for the build that ran
+(``same_build``). A case is done when its newest record holds it without a failure; one that failed or was not done is asked again.
 """
 
 from __future__ import annotations
@@ -16,19 +16,64 @@ from . import record, trial
 
 
 def load(records_dir=None):
-    """Every whole record that counts, the oldest first. A folder that is none (a refused one, a run still open, a trial's note)
-    begins with ``_`` or ``.``; a damaged one is left out and named by ``damaged``; a trial's run whose value was gone does not
-    count (``trial.counts``)."""
+    """Every record that counts, the oldest first. A folder that is none (a refused one, a run still open, a trial's note)
+    begins with ``_`` or ``.``; a damaged one, its raw files too, is left out and named by ``damaged``; a trial's run whose value was
+    gone does not count (``trial.counts``). ``older``: why a record says nothing of the arm as it is now (``changes``), or None."""
     root = record.phase_dir(records_dir)
     out = []
     for name in sorted(os.listdir(root)) if os.path.isdir(root) else ():
         if name[0] in "_." or not os.path.isdir(os.path.join(root, name)):
             continue
         doc = record.read_record(os.path.join(root, name))
-        if doc is not None and not record.record_problems(doc) and trial.counts(doc, records_dir):
+        if doc is not None and not record.verify_record_folder(os.path.join(root, name)) and trial.counts(doc, records_dir):
             doc["folder"] = os.path.join(root, name)
             out.append(doc)
-    return sorted(out, key=lambda d: (d["started_at"], int(d["record_id"].rsplit("-", 1)[1])))
+    return marked(sorted(out, key=_when))
+
+
+def _when(doc):
+    return doc["started_at"], int(doc["record_id"].rsplit("-", 1)[1])
+
+
+# ── what the arm was before its last change ─────────────────────────────────
+CHANGED = "CHANGED"
+# In a register dump: what changes by itself, or by what a program writes, and is no setting.
+LIVE = ("present_voltage", "acceleration", "torque_limit", "lock", "unread_registers")
+
+
+def changes(docs):
+    """{arm serial: [(when, what)]}: what the operator reported (``sitting.py changed``), and every register dump of the arm whose
+    settings are not those of the dump before it (another servo, or provisioned again)."""
+    out, before = {}, {}
+    for doc in docs:
+        arm = doc["rig"]["arm_serial"]
+        if doc["gate"] == CHANGED:
+            out.setdefault(arm, []).append((_when(doc), doc["summary"]["what"]))
+            before.pop(arm, None)
+        elif doc["gate"] == "B9" and doc["parameters"].get("servos") == "arm":
+            now = {(sid, name): value for sid, servo in doc["summary"]["servos"].items() for name, value in servo.items()
+                   if name not in LIVE and value is not None}
+            was = before.get(arm, now)
+            other = sorted({f"servo {sid} {name}" for sid, name in now.keys() & was.keys() if now[sid, name] != was[sid, name]})
+            if other:
+                out.setdefault(arm, []).append((_when(doc), f"its registers are other ones ({', '.join(other[:3])}{', …' if len(other) > 3 else ''})"))
+            before[arm] = {**was, **now}
+    return out
+
+
+def marked(docs):
+    """``docs`` (oldest first), each with ``older``."""
+    last = {arm: found[-1] for arm, found in changes(docs).items()}
+    for doc in docs:
+        when, what = last.get(doc["rig"]["arm_serial"], (None, None))
+        doc["older"] = f"measured before the arm was changed: {what}" if when is not None and _when(doc) < when else None
+    return docs
+
+
+def whole(doc):
+    """Did the run come to its end? One that Ctrl+C or a closed window ended, or that left something out, did not."""
+    summary = doc["summary"]
+    return not any(summary.get(key) for key in ("ended_by", "interrupted", "not_run", "stopped_by"))
 
 
 def damaged(records_dir=None):
@@ -38,15 +83,18 @@ def damaged(records_dir=None):
             and record.verify_record_folder(os.path.join(root, name))]
 
 
-def same_image(doc, image, sha256=""):
-    known = (doc["firmware"] or {}).get("sha256", "")
-    return doc["parameters"].get("image") == image and not (known and sha256 and known != sha256)
+def same_build(doc, image, sha256="", commit=""):
+    """Did ``doc`` run on this very build? Its version alone does not say so, a rebuilt image has the same: the hash of the file that was
+    flashed and the commit that the board named do, where both sides know them."""
+    ran, by = (doc["firmware"] or {}).get("sha256", ""), doc["parameters"].get("git_sha", "")
+    return doc["parameters"].get("image") == image and not (ran and sha256 and ran != sha256) and not (by and commit and by != commit)
 
 
-def of(docs, gate, arm_serial, image=None, sha256="", **parameters):
-    """The records of ``gate`` of this arm (and image, and with these parameters)."""
-    return [d for d in docs if d["gate"] == gate and d["rig"]["arm_serial"] == arm_serial
-            and (image is None or same_image(d, image, sha256))
+def of(docs, gate, arm_serial, image=None, sha256="", commit="", older=False, **parameters):
+    """The records of ``gate`` of this arm as it is now (``older``: also those from before its last change), of this build and with these
+    parameters."""
+    return [d for d in docs if d["gate"] == gate and d["rig"]["arm_serial"] == arm_serial and (older or not d.get("older"))
+            and (image is None or same_build(d, image, sha256, commit))
             and all(d["parameters"].get(k) == v for k, v in parameters.items())]
 
 
@@ -55,10 +103,10 @@ def newest(docs, gate, arm_serial, image=None, **parameters):
     return found[-1] if found else None
 
 
-def holds(docs, arm_serial, pose=None, payload_g=None):
+def holds(docs, arm_serial, pose=None, payload_g=None, older=False):
     """RG-H1's holds (a run of the falls alone is none), of one ``pose``: its name, or a typed pose's five joints."""
     out = []
-    for doc in of(docs, "RG-H1", arm_serial):
+    for doc in of(docs, "RG-H1", arm_serial, older=older):
         about = doc["parameters"]
         if about["part"] == "fall" or payload_g not in (None, about["payload_g"]) or pose not in (None, about["pose"]["name"], about["pose"]["arm_rad"]):
             continue
@@ -77,6 +125,16 @@ def cases(docs):
 
 
 def left(docs, every_case):
-    """The cases no record holds without a failure."""
-    done = {case for case, (numbers, _id) in cases(docs).items() if not numbers.get("failures")}
+    """The cases no record holds without a failure. What the board said it does not have (``hat_arm.NotInFirmware``) is not left: with
+    another build it is asked again."""
+    done = {case for case, (numbers, _id) in cases(docs).items() if not numbers.get("failures")} | set(not_in_firmware(docs))
     return [c for c in every_case if c not in done]
+
+
+def not_in_firmware(docs):
+    """The cases that this firmware has nothing for, by the newest record that asked."""
+    out = {}
+    for doc in docs:
+        for case in doc["summary"].get("cases", {}):
+            out[case] = case in doc["summary"].get("not_in_firmware", ())
+    return [case for case, missing in out.items() if missing]

@@ -65,6 +65,10 @@ def en_pulse(ser):
     transport.Transport(ser).en_pulse()
 
 
+class NoAnswer(RuntimeError):
+    """The board says nothing, or refuses to talk."""
+
+
 class HatLink:
     """The board protocol over a pyserial-like object (read/write/timeout)."""
 
@@ -129,12 +133,12 @@ class HatLink:
         self.send("HELLO", {"proto": 1, "host_kind": HOST_KIND_BENCH, "session_nonce": self.nonce})
         got = self.wait(lambda n, f: n == "HELLO_ACK" and f["session_nonce"] == self.nonce, timeout)
         if got is None:
-            raise RuntimeError("the board did not answer HELLO")
+            raise NoAnswer("the board did not answer HELLO")
         ack = got[1]
         if not ack["proto_accepted"]:
-            raise RuntimeError(f"HELLO refused: {CODE_NAMES.get(ack['refuse_code'], ack['refuse_code'])}")
+            raise NoAnswer(f"HELLO refused: {CODE_NAMES.get(ack['refuse_code'], ack['refuse_code'])}")
         if bytes(ack["schema_hash"]) != SCHEMA_HASH:
-            raise RuntimeError("the firmware speaks another protocol schema than this checkout (schema_mismatch)")
+            raise NoAnswer("the firmware speaks another protocol schema than this checkout (schema_mismatch)")
         return ack
 
     def ack_for(self, cmd_id, timeout):
@@ -158,6 +162,12 @@ utc_now = record.utc_now
 def firmware_of(ack, image_sha256=""):
     return {"variant": VARIANT_NAMES.get(ack["variant"], str(ack["variant"])), "build_number": ack["build_number"],
             "sha256": image_sha256}
+
+
+def image_words(ack):
+    """What the board itself says it runs, for a record's parameters: the image's version, and the commit it was built from. The version
+    of a rebuilt image is the same; the commit is not."""
+    return {"image": ack["fw_version"], "git_sha": bytes(ack["git_sha"]).hex()}
 
 
 def rig_from(args, ack=None):

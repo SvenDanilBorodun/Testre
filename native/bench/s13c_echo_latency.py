@@ -21,7 +21,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import hat_link  # noqa: E402
+from lib import announce, bench_bus, hat_link  # noqa: E402
 
 BAR_P99_MS = 5.0
 
@@ -65,6 +65,10 @@ def summarise(results):
     }
 
 
+def announcement(_args):
+    return announce.Announcement("Nothing moves: this computer and the board send each other 10 000 echoes.", None, announce.LIMP)
+
+
 def run(link, args, started_at, script=__file__):
     ack = link.hello()
     print(hat_link.describe_hello(ack))
@@ -78,7 +82,7 @@ def run(link, args, started_at, script=__file__):
     folder = hat_link.write_record(
         "S13c", script, started_at=started_at, rig=hat_link.rig_from(args, ack),
         firmware=hat_link.firmware_of(ack, args.image_sha256),
-        parameters={"count": args.count, "size": args.size, "driver": args.driver, "port": args.port},
+        parameters=dict(hat_link.image_words(ack), count=args.count, size=args.size, driver=args.driver, port=args.port),
         summary=summary, proposed_bar={"p99_ms_below": BAR_P99_MS, "lost": 0}, verdict=summary["verdict"],
         raw_tables={"echo": (["i", "rtt_us"], [[i, "" if r is None else round(r / 1000, 1)] for i, r in results])},
         notes=args.notes, records_dir=args.records_dir)
@@ -86,7 +90,7 @@ def run(link, args, started_at, script=__file__):
     return summary
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", required=True, help="the HAT's ESP32 port (Windows: COMn)")
     ap.add_argument("--count", type=int, default=10_000)
@@ -94,7 +98,12 @@ def main(argv=None):
     ap.add_argument("--driver", choices=("usbser", "CH343SER", "unknown"), default="unknown",
                     help="the driver Windows bound to the port (Device Manager → the port → Driver)")
     hat_link.add_rig_arguments(ap)
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+@bench_bus.says_why
+def main(argv=None):
+    args = parse_args(argv)
     started_at = hat_link.utc_now()
     ser = hat_link.open_port(args.port)
     try:

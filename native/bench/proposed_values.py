@@ -8,16 +8,21 @@
 
 Reads this arm's records and prints, for every entry of ``unmeasured.json``, the value of today beside the one the bench proposes,
 with the record it comes from and the reason. It changes nothing: the build session changes the constant, and the entry goes with a
-signed-off record (``unmeasured.py``). Four words:
+signed-off record (``unmeasured.py``). Four words are answers:
 
 - ``keep``    measured, and today's value is right;
 - ``change``  measured, and another value is proposed (it comes from a measurement with the margin the row names);
-- ``open``    no record yet, or it does not carry an answer;
-- ``STOP``    the arm is not what the design assumes. Do not go on with what the row names; call the build session.
+- ``STOP``    the arm is not what the design assumes. Do not go on with what the row names; call the build session;
+- ``decide``  measured, and the number is the owner's to set.
 
-``RULES`` holds one row for every entry: the gates it rests on, the field, the rule, and what happens otherwise
-(``test_native_bench_values.py`` holds the two lists to each other). A run that failed proves nothing: only cases without a
-failure are read, except where a failure is itself the answer.
+Five are none, and say why: ``missing`` (no record), ``older`` (measured before the arm, or the board's firmware, was changed),
+``failed`` (the newest record it rests on failed), ``not run`` (broken off, or this part left out), ``unanswered`` (it ran and does not
+say it: a joint that nobody can tell, a number that is not there).
+
+**„keep" is said only when the data show it.** A rule reads through ``Said``, which hands out the newest record of each joint and case
+and raises ``NoAnswer`` with one of the five words for everything else; the worst joint decides, and a joint without an answer is never
+left out. ``RULES`` holds one row for every entry: the gates it rests on, the field, the rule, and what happens otherwise
+(``test_native_bench_values.py`` holds the two lists to each other, and every rule to records that are subtly wrong).
 """
 
 from __future__ import annotations
@@ -34,14 +39,30 @@ from typing import Callable, NamedTuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import b2_power as b2  # noqa: E402
+import b4_link_loss as b4  # noqa: E402
+import hil_checklist as hil  # noqa: E402
 import unmeasured  # noqa: E402
 import x1_planner as x1  # noqa: E402
-from lib import record, records  # noqa: E402
+import x2_inner_loop as x2  # noqa: E402
+import x4_jumps as x4  # noqa: E402
+import x5_stops as x5  # noqa: E402
+import x8_noise_heat as x8  # noqa: E402
+import x9_cycle_time as x9  # noqa: E402
+import x10_dead_zone as x10  # noqa: E402
+from lib import hat_bars, record, records  # noqa: E402
 
-KEEP, CHANGE, OPEN, STOP = "keep", "change", "open", "STOP"
+KEEP, CHANGE, STOP, DECIDE = "keep", "change", "STOP", "decide"
+MISSING, OLDER, FAILED, NOT_RUN, UNANSWERED = "missing", "older", "failed", "not run", "unanswered"
+WORDS = {STOP: "STOP", CHANGE: "to change", DECIDE: "to decide", FAILED: "failed", OLDER: "older than a change", UNANSWERED: "unanswered", NOT_RUN: "not run",
+         MISSING: "without a record", KEEP: "kept"}        # in the order of the list
+NO_ANSWER = (MISSING, OLDER, FAILED, NOT_RUN, UNANSWERED)
+SERVOS = ("1", "2", "3", "4", "5", "6")
 CURRENT_MA = 6.5
 HELD_CYCLES = 8                      # a top speed kept for so long is the joint's limit
 FORCE_MOST_N = 140.0                 # a hand or a finger, quasi-static (ISO/TS 15066 Annex A, an adult's): PF-1's reference
+C1B = [(pose, g) for pose in ("home", "stretched") for g in (0, 20, 50, 100)]
+MOST_OF = 0.8                        # of the time a long run is asked to last: less does not answer for it
 
 
 class Proposal(NamedTuple):
@@ -59,117 +80,213 @@ class Rule(NamedTuple):
     compute: Callable
 
 
+class NoAnswer(Exception):
+    """The records do not carry what the rule needs: one of ``NO_ANSWER``, and why."""
+
+    def __init__(self, word, why, *ids):
+        super().__init__(why)
+        self.word, self.why, self.records = word, why, tuple(ids)
+
+
+def about(gate, parameters):
+    return gate + "".join(f", {k} {v}" for k, v in parameters.items())
+
+
+def first(sentences, n=2):
+    return "; ".join(str(s) for s in list(sentences)[:n]) or "no reason given"
+
+
 class Said:
-    """The records of one arm, asked the way the rules need them."""
+    """The records of one arm, asked the way the rules need them: everything but a good answer is a ``NoAnswer``."""
 
     def __init__(self, docs, arm_serial):
-        self.docs, self.arm = docs, arm_serial
+        """A record of an image counts for the newest build of that image which ran: one of the build before is „older"."""
+        self.arm, newest = arm_serial, {}
+        mine = [d for d in docs if d["rig"]["arm_serial"] == arm_serial]
+        for d in mine:
+            if d["parameters"].get("image"):
+                newest[d["parameters"]["image"]] = (d["parameters"].get("git_sha", ""), (d["firmware"] or {}).get("sha256", ""))
+        self.docs = []
+        for d in docs:
+            image = d["parameters"].get("image") if d["rig"]["arm_serial"] == arm_serial else None
+            commit, sha = newest.get(image, ("", ""))
+            if image and not d.get("older") and not records.same_build(d, image, sha, commit):
+                d = dict(d, older=f"measured with an older build of the image {image}")
+            self.docs.append(d)
 
     def of(self, gate, **parameters):
+        """The records that count, oldest first."""
         return records.of(self.docs, gate, self.arm, **parameters)
 
-    def good(self, gate, **parameters):
-        """The newest record of the gate that did not fail."""
-        found = [d for d in self.of(gate, **parameters) if d["verdict_by_script"] != "fail"]
-        return found[-1] if found else None
+    def _none(self, gate, **parameters):
+        older = records.of(self.docs, gate, self.arm, older=True, **parameters)
+        if older:
+            return NoAnswer(OLDER, f"{about(gate, parameters)}: {older[-1].get('older')}", older[-1]["record_id"])
+        return NoAnswer(MISSING, f"no record of {about(gate, parameters)}")
 
-    def case(self, gate, name, **parameters):
-        """(the case's numbers, its failures, the record's id) of its newest record; ({}, None, None) without one."""
-        found = records.cases(self.of(gate, **parameters)).get(name)
-        return ({}, None, None) if found is None else (found[0], found[0].get("failures", []), found[1])
+    def newest(self, gate, failed=False, **parameters):
+        """The newest record of the gate, which came to its end and (unless a failure is itself the answer: ``failed``) did not fail."""
+        found = self.of(gate, **parameters)
+        if not found:
+            raise self._none(gate, **parameters)
+        return self._good(found[-1], failed)
 
-    def loose(self, gate, prefix):
-        """Records of loose servos, whose arm serial begins with ``prefix``."""
-        return [d for d in self.docs if d["gate"] == gate and d["rig"]["arm_serial"].startswith(prefix)]
+    @staticmethod
+    def _good(doc, failed=False):
+        summary, a = doc["summary"], doc["record_id"]
+        if not records.whole(doc):
+            left = summary.get("not_run") or summary.get("ended_by") or summary.get("stopped_by") or "ended by the operator"
+            raise NoAnswer(NOT_RUN, f"{doc['gate']} did not come to its end: {first(left if isinstance(left, dict) else [left])}", a)
+        if doc["verdict_by_script"] == "fail" and not failed:
+            raise NoAnswer(FAILED, f"the newest {doc['gate']} failed: {first(summary.get('failures', ()))}", a)
+        return doc
+
+    def cases(self, gate, names, failed=False, **parameters):
+        """{case: (its numbers, its failures, the record's id)}, of every one of ``names`` the newest."""
+        docs = self.of(gate, **parameters)
+        found, out = records.cases(docs), {}
+        for name in names:
+            if name not in found:
+                why = next((d["summary"]["not_run"][name] for d in reversed(docs) if name in d["summary"].get("not_run", {})), None)
+                if why is None:
+                    raise self._none(gate, **parameters) if not docs else NoAnswer(NOT_RUN, f"{about(gate, parameters)}: {name} did not run", docs[-1]["record_id"])
+                raise NoAnswer(NOT_RUN, f"{about(gate, parameters)}, {name}: {why}", docs[-1]["record_id"])
+            numbers, a = found[name]
+            wrong = numbers.get("failures", [])
+            if wrong and not failed:
+                raise NoAnswer(FAILED, f"{about(gate, parameters)}, {name}: {first(wrong)}", a)
+            out[name] = (numbers, wrong, a)
+        return out
+
+    def hold(self, pose, grams=0.0, seconds=0.0, failed=False):
+        """The newest hold of this pose and load, held for as long as it was asked, and for ``seconds`` at least."""
+        what = f"RG-H1 at {pose} with {grams:.0f} g" + (f" for {seconds / 60:.0f} minutes" if seconds else "")
+        def of(older):
+            return [d for d in records.holds(self.docs, self.arm, pose, float(grams), older=older) if d["parameters"]["hold_s"] >= seconds]
+        found = of(False)
+        if not found:
+            older = of(True)
+            raise NoAnswer(OLDER, f"{what}: {older[-1]['older']}", older[-1]["record_id"]) if older else NoAnswer(MISSING, f"no record of {what}")
+        doc = self._good(found[-1], failed)
+        held, asked = number(doc["summary"].get("held_s"), f"{what}: how long it was held", doc["record_id"]), doc["parameters"]["hold_s"]
+        if held < max(seconds, asked):
+            raise NoAnswer(NOT_RUN, f"{what}: held for {held:.0f} of {max(seconds, asked):.0f} s", doc["record_id"])
+        return doc
+
+    def loose(self, prefix):
+        """The register dumps of loose servos whose serial begins with ``prefix``."""
+        found = [d for d in self.docs if d["gate"] == "B9" and d["rig"]["arm_serial"].startswith(prefix) and d["parameters"].get("servos") == "loose"]
+        if not found:
+            raise NoAnswer(MISSING, f"no register dump of a loose servo ({prefix}…)")
+        return found
 
 
-def nothing(*gates):
-    return Proposal(OPEN, None, f"no record of {' or '.join(gates)} yet that answers it")
+def number(value, what, *ids):
+    """``value`` when it is a number that means something."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise NoAnswer(UNANSWERED, f"{what} is not known ({value})", *ids)
+    return value
 
 
-def _all_registers(said, name):
-    dump = said.good("B9", servos="arm")
-    if dump is None:
-        return None, {}
-    return dump, {sid: s.get(name) for sid, s in dump["summary"]["servos"].items()}
+def per_servo(table, field, what, *ids):
+    """{servo: the number} of all six, none left out."""
+    return {sid: number((table.get(sid) or {}).get(field), f"servo {sid}: {what}", *ids) for sid in SERVOS}
+
+
+def _registers(said, name):
+    """(the arm's newest register dump, {servo: its register ``name``}): all six."""
+    doc = said.newest("B9", servos="arm")
+    return doc, per_servo(doc["summary"]["servos"], name, name.replace("_", " "), doc["record_id"])
 
 
 # ── the arm itself ──────────────────────────────────────────────────────────
 def joint_signs(said, old):
-    found = said.of("VR3")
-    if not found:
-        return nothing("VR3")
-    moves = found[-1]["summary"]["moves"]
-    if any(m["moved_id"] is None for m in moves) or len(moves) != 6:
-        return Proposal(OPEN, None, "a joint was not turned far enough: run VR3 again", (found[-1]["record_id"],))
-    signs = [1 if m["delta_ticks"] > 0 else -1 for m in moves]
+    doc = said.newest("VR3", failed=True)
+    moves, a = doc["summary"].get("moves", []), doc["record_id"]
+    if [m.get("joint") for m in moves] != [1, 2, 3, 4, 5, 6]:
+        raise NoAnswer(NOT_RUN, "not all six joints were turned", a)
+    turns = [number(m.get("delta_ticks"), f"how far joint {m['joint']} was turned", a) for m in moves]
+    if any(turn == 0 for turn in turns):
+        raise NoAnswer(UNANSWERED, "a joint was not turned", a)
+    wrong = [m["joint"] for m in moves if m.get("moved_id") != m["joint"]]
+    if wrong:
+        return Proposal(STOP, old, f"turning joint {wrong[0]} moved servo {moves[wrong[0] - 1].get('moved_id')}: the servos are not in their places", (a,))
+    signs = [1 if turn > 0 else -1 for turn in turns]
     if signs == list(old):
-        return Proposal(KEEP, old, "every joint's reading rose when it was turned its positive way", (found[-1]["record_id"],))
-    return Proposal(STOP, signs, "a joint runs the other way: do not energise the arm (the driver's and the board's signs both change)",
-                    (found[-1]["record_id"],))
+        return Proposal(KEEP, old, "every joint's reading rose when it was turned its positive way", (a,))
+    return Proposal(STOP, signs, "a joint runs the other way: do not energise the arm (the driver's and the board's signs both change)", (a,))
 
 
 def joint_limits(said, old):
-    plus, f_plus, a = said.case("VR11", "plus")
-    minus, f_minus, b = said.case("VR11", "minus")
-    if a is None or b is None:
-        by_hand = said.good("VR11")
-        if by_hand is not None and "contact_plus" in by_hand["summary"]:
-            return Proposal(KEEP, old, "nothing touched at either limit, seen in Roboter Studio", (by_hand["record_id"],))
-        return nothing("VR11")
-    if not f_plus and not f_minus:
-        return Proposal(KEEP, old, f"joint 4 reaches both limits and nothing touches (gap {plus.get('gap_mm')} mm at +110°)", (a, b))
+    docs = said.of("VR11")
+    if docs and "contact_plus" in docs[-1]["summary"]:                    # seen by hand, under today's product
+        doc = said.newest("VR11", failed=True)
+        touched, a = [doc["summary"].get(k) for k in ("contact_plus", "contact_minus")], doc["record_id"]
+        gap, ids = doc["summary"].get("gap_plus_mm"), (a,)
+        blocked = []
+    else:
+        found = said.cases("VR11", ("plus", "minus"), failed=True)
+        touched, ids = [n.get("contact") for n, _f, _a in found.values()], tuple(sorted({a for _n, _f, a in found.values()}))
+        gap, blocked = found["plus"][0].get("gap_mm"), [f for _n, failures, _a in found.values() for f in failures]
+    if None in touched:
+        raise NoAnswer(UNANSWERED, "nobody said whether something touches at joint 4's ends", *ids)
+    if not any(touched) and not blocked:
+        return Proposal(KEEP, old, f"joint 4 reaches both limits and nothing touches (gap {gap} mm at +110°)", ids)
     return Proposal(STOP, [*old[:3], [-1.7453, 1.7453], *old[4:]], "joint 4 touches or is blocked at a limit; safe meanwhile: 100 degrees "
-                    "either way, and no program that goes beyond", (a, b))
+                    "either way, and no program that goes beyond", ids)
 
 
 def goal_speed_cap(said, old):
-    """X4's jumps of a radian at Acceleration 254, the only motion of the bench long and hard enough to come to the cap: B10's way is too
-    short for it at 50."""
-    found = {c: (n, a) for c, (n, a) in records.cases(said.of("X4", acceleration=254, tracker=False)).items() if "top_speed_ticks_s" in n}
-    if len(found) < 6:
-        return nothing("X4's far jumps on bench-254")
-    ids = tuple(sorted({a for _n, a in found.values()}))
-    limited = {c[-1]: n["top_speed_ticks_s"] for c, (n, _a) in found.items() if n["top_speed_ticks_s"] < 0.9 * old and n["cycles_at_top_speed"] >= HELD_CYCLES}
-    short = [c[-1] for c, (n, _a) in found.items() if n["top_speed_ticks_s"] < 0.9 * old and n["cycles_at_top_speed"] < HELD_CYCLES]
+    """X4's jumps of a radian at Acceleration 254, the only motion of the bench long and hard enough to come to the cap. The slowest joint
+    answers: the claw, which carries nothing, comes to it on any arm."""
+    found = said.cases("X4", [f"far:{j}" for j in SERVOS], failed=True, acceleration=254, tracker=False)
+    ids = tuple(sorted({a for _n, _f, a in found.values()}))
+    speeds = {c[-1]: (number(n.get("top_speed_ticks_s"), f"joint {c[-1]}'s top speed", *ids), number(n.get("cycles_at_top_speed"), "how long it kept it", *ids))
+              for c, (n, _f, _a) in found.items()}
+    slow = {j: v for j, (v, _held) in speeds.items() if v < 0.9 * old}
+    limited = {j: v for j, v in slow.items() if speeds[j][1] >= HELD_CYCLES}
     if limited:
         joint = min(limited, key=limited.get)
         return Proposal(CHANGE, int(limited[joint] // 10 * 10), f"joint {joint} runs at {limited[joint]} ticks/s and no faster: a faster goal runs away "
                         "from it", ids)
-    if len(short) == len(found):
-        return Proposal(OPEN, None, "no joint came to a speed it kept: a radian is too short for these servos", ids)
-    return Proposal(KEEP, old, "the joints run at the cap" + (f"; joint(s) {', '.join(sorted(short))} still sped up after a radian" if short else ""), ids)
+    if slow:
+        raise NoAnswer(UNANSWERED, f"joint(s) {', '.join(sorted(slow))} still sped up after a radian ({min(slow.values())} ticks/s at least): whether they come to "
+                       "the cap nobody saw", *ids)
+    return Proposal(KEEP, old, f"every joint runs at the cap, the slowest at {min(v for v, _h in speeds.values())} ticks/s", ids)
 
 
 def _pull_in(said):
-    """[(the case, the servo, its row before, its row after)] of the newest PULL-IN."""
-    found = said.of("PULL-IN")
-    if not found:
-        return None, []
-    out = []
-    for name, case in found[-1]["summary"]["cases"].items():
-        for sid, before in (case.get("before") or {}).items():
-            out.append((name, sid, before, (case.get("after_pull_in") or {}).get(sid)))
-    return found[-1]["record_id"], out
+    """(the record's id, [(the case, the servo, ticks outside before, ticks outside after)]) of the newest PULL-IN."""
+    doc = said.newest("PULL-IN")
+    out, a = [], doc["record_id"]
+    for name in ("claw_closed", "joint2_back_stop"):
+        case = doc["summary"]["cases"].get(name)
+        if case is None:
+            raise NoAnswer(NOT_RUN, f"PULL-IN: {name} did not run", a)
+        if case.get("skipped"):
+            if name == "claw_closed":
+                raise NoAnswer(NOT_RUN, "PULL-IN: the claw's case was left out", a)
+            continue                             # joint 2 cannot reach its rear stop on this arm
+        if not case.get("after_pull_in"):
+            raise NoAnswer(FAILED, f"PULL-IN, {name}: {(case.get('energised') or {}).get('message') or 'no reading after the torque came on'}", a)
+        before, after = (per_servo(case[k] or {}, "excess_ticks", "how far outside its window", a) for k in ("before", "after_pull_in"))
+        out += [(name, sid, before[sid], after[sid]) for sid in SERVOS]
+    return a, out
 
 
 def seed_speed(said, old):
     a, rows = _pull_in(said)
-    after = [r for r in rows if r[3] is not None]
-    if not after:
-        return nothing("PULL-IN")
-    worst = max(after, key=lambda r: r[3]["excess_ticks"])
-    if worst[3]["excess_ticks"] <= 4:
-        return Proposal(KEEP, old, f"every joint came into its window, at most {worst[3]['excess_ticks']} ticks short of it", (a,))
-    return Proposal(STOP, old, f"servo {worst[1]} stayed {worst[3]['excess_ticks']} ticks outside its window: the tower check refuses more than 4 "
+    _case, sid, _before, worst = max(rows, key=lambda r: r[3])
+    if worst <= 4:
+        return Proposal(KEEP, old, f"every joint came into its window, at most {worst} ticks short of it" if any(r[2] > 0 for r in rows) else
+                        "no joint can rest outside its window on this arm: there is nothing to pull in", (a,))
+    return Proposal(STOP, old, f"servo {sid} stayed {worst} ticks outside its window: the tower check refuses more than 4 "
                     "(a driver rule, the owner's)", (a,))
 
 
 def boot_tolerance(said, old):
     a, rows = _pull_in(said)
-    if not rows:
-        return nothing("PULL-IN")
-    worst = max(r[2]["excess_ticks"] for r in rows)
+    worst = max(r[2] for r in rows)
     if 2 * worst <= old:
         return Proposal(KEEP, old, f"a limp joint rested at most {worst} ticks outside its window: half of the tolerance is left", (a,))
     return Proposal(STOP, old, f"a limp joint rests {worst} ticks outside its window: a wider tolerance is a safety rule, the owner's. "
@@ -177,132 +294,142 @@ def boot_tolerance(said, old):
 
 
 def edge_margin(said, old):
-    out, ids = [], []
-    for name in ("edge-2", "edge-3"):
-        numbers, failures, a = said.case("B10", name)
-        if a is None:
-            short = [d for d in said.of("B10") if "its stop lies before" in d["summary"]["not_run"].get(name, "")]
-            if not short:
-                return nothing("B10")
-            a, failures = short[-1]["record_id"], []
-        ids.append(a)
-        out += failures
-    if out:
-        return Proposal(STOP, old, "; ".join(out) + ". Do not energise a joint that stands there", tuple(ids))
-    return Proposal(KEEP, old, "both joints are refused at their stop, or their stop lies before the edge", tuple(ids))
+    found = said.cases("B10", ("edge-2", "edge-3"), failed=True)
+    ids, wrong = tuple(sorted({a for _n, _f, a in found.values()})), [f for _n, failures, _a in found.values() for f in failures]
+    if wrong:
+        return Proposal(STOP, old, "; ".join(wrong) + ". Do not energise a joint that stands there", ids)
+    for name, (n, _f, a) in found.items():
+        if not n.get("stop_before_the_edge") and n.get("answer") != "edge":
+            raise NoAnswer(UNANSWERED, f"B10, {name}: neither a refusal nor a stop before the edge", a)
+    return Proposal(KEEP, old, "both joints are refused at their stop, or their stop lies before the edge", ids)
 
 
 def goal_edge(said, old):
-    found = [said.case("B10", c) for c in ("truncated-1.0", "truncated-2.0", "truncated-4.36")]
-    if any(a is None for _n, _f, a in found):
-        return nothing("B10")
-    worst = max(0, *(n.get("overshoot_ticks", old) for n, _f, _a in found))
-    ids = tuple(sorted({a for _n, _f, a in found}))
-    if 2 * worst <= old:
-        return Proposal(KEEP, old, f"joint 3 ran at most {worst} ticks past the clamp, under half of the margin", ids)
-    if worst < old:
-        return Proposal(KEEP, old, f"joint 3 ran {worst} ticks past the clamp: inside the margin, but more than half of it is used", ids)
-    return Proposal(STOP, old, f"joint 3 ran {worst} ticks past the clamp: the margin cannot grow beyond 130. Safe meanwhile: a lower speed cap", ids)
+    found = said.cases("B10", ("truncated-1.0", "truncated-2.0", "truncated-4.36"), failed=True)
+    ids = tuple(sorted({a for _n, _f, a in found.values()}))
+    worst = max(0, *(number(n.get("overshoot_ticks"), f"B10, {c}: how far joint 3 ran on", *ids) for c, (n, _f, _a) in found.items()))
+    if worst >= old:
+        return Proposal(STOP, old, f"joint 3 ran {worst} ticks past the clamp: the margin cannot grow beyond 130. Safe meanwhile: a lower speed cap", ids)
+    wrong = [f for _n, failures, _a in found.values() for f in failures]
+    if wrong:
+        raise NoAnswer(FAILED, f"B10: {first(wrong)}", *ids)
+    return Proposal(KEEP, old, f"joint 3 ran at most {worst} ticks past the clamp, " + ("under half of the margin" if 2 * worst <= old else
+                    "inside the margin, but more than half of it is used"), ids)
 
 
 def accepted_models(said, old):
-    vr1 = said.of("VR1")
-    if not vr1:
-        return nothing("VR1")
-    models = {int(m) for m in vr1[-1]["summary"]["models"].values()}
-    ids = (vr1[-1]["record_id"],)
-    if models == set(old):
-        return Proposal(KEEP, old, f"the six servos say {sorted(models)}", ids)
-    return Proposal(STOP, sorted(models), "the arm holds another servo model than the design: do not energise it", ids)
+    doc = said.newest("VR1", failed=True)
+    a, models = doc["record_id"], doc["summary"].get("models", {})
+    found = {sid: number(models.get(sid), f"servo {sid}'s model", a) for sid in SERVOS}
+    if set(found.values()) == set(old) and doc["verdict_by_script"] == "pass":
+        return Proposal(KEEP, old, f"the six servos say {sorted(set(found.values()))}, each in its place", (a,))
+    return Proposal(STOP, sorted(set(found.values())), f"the arm is not as designed ({first(doc['summary'].get('failures', ['another servo model']))}): do not "
+                    "energise it", (a,))
 
 
 # ── torque, current, heat ───────────────────────────────────────────────────
 def _holds(said):
-    return [d for d in records.holds(said.docs, said.arm) if d["summary"].get("whole")]
+    """The eight holds of C1b and the two hours at HOME: an answer about holding needs all of them."""
+    return [said.hold(pose, g) for pose, g in C1B] + [said.hold("home", 0.0, 7200.0)]
 
 
-def _worst(holds, key):
-    """(the value, which servo and in which hold, the record) of the largest ``key`` over the holds."""
-    def where(sid, about):
-        pose = about["pose"]["name"].replace("explicit", "the far reach")
-        return f"servo {sid} (at {pose} with {about['payload_g']:.0f} g)"
-    return max(((s[key], where(sid, d["parameters"]), d["record_id"]) for d in holds for sid, s in d["summary"]["whole"].items() if s[key] is not None),
-               default=(None, None, None))
-
-
-def _hold_of(said, pose, grams):
-    found = records.holds(said.docs, said.arm, pose, grams)
-    return found[-1] if found else None
+def _worst(holds, field, what):
+    """(the largest ``field``, which servo in which hold, the record): every servo of every hold has it."""
+    def where(sid, p):
+        return f"servo {sid} (at {p['pose']['name'].replace('explicit', 'the far reach')} with {p['payload_g']:.0f} g)"
+    return max((value, where(sid, d["parameters"]), d["record_id"]) for d in holds
+               for sid, value in per_servo(d["summary"].get("whole", {}), field, what, d["record_id"]).items())
 
 
 def arm_torque(said, old):
-    needed = [(pose, g) for pose in ("home", "stretched") for g in (0, 20, 50, 100)]
-    found = {key: _hold_of(said, *key) for key in needed}
-    failed = [f"{pose} with {g} g" for (pose, g), d in found.items() if d is not None and d["verdict_by_script"] == "fail"]
-    ids = tuple(d["record_id"] for d in found.values() if d is not None)
+    found, failed = [], []
+    for pose, g in C1B:
+        doc = said.hold(pose, g, failed=True)
+        found.append(doc)
+        if doc["verdict_by_script"] == "fail":
+            failed.append(f"{pose} with {g} g")
+    ids = tuple(d["record_id"] for d in found)
     if failed:
         return Proposal(STOP, old, f"the arm did not hold {', '.join(failed)}. Safe meanwhile: nothing heavier than the last weight that passed", ids)
-    if any(d is None for d in found.values()):
-        return Proposal(OPEN, None, "C1b is not complete: " + ", ".join(f"{p} {g} g" for (p, g), d in found.items() if d is None), ids)
-    load, sid, _a = _worst(list(found.values()), "max_load_permille")
+    load, sid, _a = _worst(found, "max_load_permille", "its load")
     return Proposal(KEEP, old, f"every payload was held; the hardest worked, {sid}, gave {load} per mille of {old}", ids)
 
 
 def gripper_torque(said, old):
-    found = [d for d in said.of("PF-1") if d["summary"].get("point") == "claw" and d["summary"].get("fit")]
-    if not found:
-        return nothing("PF-1 at the claw")
-    force = found[-1]["summary"]["fit"]["at_max_torque_limit_n"]
-    ids = (found[-1]["record_id"],)
+    doc = said.newest("PF-1", point="claw")
+    fit, a = doc["summary"].get("fit"), doc["record_id"]
+    if not fit:
+        raise NoAnswer(UNANSWERED, f"PF-1: no line through the presses ({doc['summary'].get('fit_note')})", a)
+    force = number(fit.get("at_max_torque_limit_n"), "PF-1: the force at the cap", a)
+    if not fit.get("spread_ok"):
+        raise NoAnswer(UNANSWERED, "PF-1: the presses lie too close together to say what the cap gives", a)
+    if force <= 0:
+        raise NoAnswer(UNANSWERED, f"PF-1: {force} N at the cap is no force", a)
     if force <= FORCE_MOST_N:
-        return Proposal(KEEP, old, f"the claw presses {force:.0f} N at its cap; {FORCE_MOST_N:.0f} N is the figure usually quoted for a finger", ids)
-    return Proposal(CHANGE, int(old * FORCE_MOST_N / force // 10 * 10), f"the claw presses {force:.0f} N at its cap: less torque in proportion", ids)
+        return Proposal(KEEP, old, f"the claw presses {force:.0f} N at its cap; {FORCE_MOST_N:.0f} N is the figure usually quoted for a finger", (a,))
+    return Proposal(CHANGE, int(old * FORCE_MOST_N / force // 10 * 10), f"the claw presses {force:.0f} N at its cap: less torque in proportion", (a,))
 
 
 def _blocked(said):
-    found = [d for d in said.of("B2c") if d["verdict_by_script"] == "pass"]
-    return found[-1] if found else None
+    """The newest B2c of joints 2 and 3; one in which another servo reset is the answer, one that failed otherwise is none."""
+    docs = []
+    for joint in (2, 3):
+        doc = said.newest("B2c", failed=True, joint=joint)
+        wrong = doc["summary"].get("failures", [])
+        if doc["verdict_by_script"] == "fail" and not any("reset" in w for w in wrong):
+            raise NoAnswer(FAILED, f"B2c, joint {joint}: {first(wrong)}", doc["record_id"])
+        docs.append((joint, doc, [w for w in wrong if "reset" in w]))
+    return docs
 
 
 def protection_current(said, old):
-    holds, blocked = _holds(said), _blocked(said)
-    if not holds or blocked is None:
-        return nothing("RG-H1 and B2c")
-    held, sid, a = _worst(holds, "max_current_ma")
-    trip = old * CURRENT_MA
-    ids = (a, blocked["record_id"])
+    blocked, holds = _blocked(said), _holds(said)
+    held, sid, a = _worst(holds, "max_current_ma", "its current")
+    trip, ids = old * CURRENT_MA, (a, *(d["record_id"] for _j, d, _w in blocked))
+    for joint, _doc, wrong in blocked:
+        if wrong:
+            return Proposal(STOP, old, f"blocking joint {joint} reset another servo ({first(wrong)}): the supply gives way before this trip. Safe meanwhile: "
+                            "nothing the arm can run into", ids)
     if held > 0.75 * trip:
         return Proposal(STOP, old, f"{sid} needs {held:.0f} mA to hold, above three quarters of the {trip:.0f} mA it trips at. Safe "
                         "meanwhile: not that pose, and no payload", ids)
-    return Proposal(KEEP, old, f"holding needs {held:.0f} mA at most, the trip lies at {trip:.0f}; the blocked joint reset no other servo", ids)
+    return Proposal(KEEP, old, f"holding needs {held:.0f} mA at most, the trip lies at {trip:.0f}; no blocked joint reset another servo", ids)
 
 
 def overload_torque(said, old):
-    holds, blocked = _holds(said), _blocked(said)
-    if not holds or blocked is None:
-        return nothing("RG-H1 and B2c")
-    load, sid, a = _worst(holds, "max_load_permille")
-    ids = (a, blocked["record_id"])
+    blocked, holds = _blocked(said), _holds(said)
+    load, sid, a = _worst(holds, "max_load_permille", "its load")
+    ids = (a, *(d["record_id"] for _j, d, _w in blocked))
     trips_at = old * 8                # of a Max_Torque_Limit of 800 per mille
-    if not blocked["summary"]["blocked_servo"]["status_bits"]:
-        return Proposal(STOP, old, "a blocked joint raised no flag in five seconds: the servo's own protection does not act. Never leave the arm "
-                        "alone under power", ids)
+    for joint, doc, _wrong in blocked:
+        if not doc["summary"]["blocked_servo"]["status_bits"]:
+            return Proposal(STOP, old, f"joint {joint}, blocked, raised no flag in five seconds: the servo's own protection does not act. Never leave the arm "
+                            "alone under power", ids)
     if load > 0.9 * trips_at:
         return Proposal(STOP, old, f"{sid} holds with {load} per mille, it trips at {trips_at}. Safe meanwhile: not that pose, and no payload", ids)
-    return Proposal(KEEP, old, f"holding takes {load} per mille at most, the trip lies at {trips_at}; a blocked joint trips", ids)
+    return Proposal(KEEP, old, f"holding takes {load} per mille at most, the trip lies at {trips_at}; joints 2 and 3 trip when they are blocked", ids)
+
+
+def _x8(said, acceleration):
+    """X8's motion on that image, for long enough: (its numbers, the record)."""
+    doc = said.newest("X8", failed=True, acceleration=acceleration)
+    motion, a = doc["summary"]["cases"].get("motion", {}), doc["record_id"]
+    minutes = number(motion.get("minutes"), "X8: how long it ran", a)
+    if minutes < MOST_OF * x8.MINUTES and not motion.get("failures"):
+        raise NoAnswer(NOT_RUN, f"X8 at {acceleration} ran for {minutes:.0f} of {x8.MINUTES:.0f} minutes", a)
+    return motion, doc
 
 
 def warn_temperature(said, old):
-    long = [d for d in _holds(said) if d["parameters"]["hold_s"] >= 7200 and d["summary"]["held_s"] >= 7200]
-    if not long:
-        return nothing("RG-H1's two hours")
-    warm, sid, a = _worst(long, "max_temperature_c")
+    doc = said.hold("home", 0.0, 7200.0, failed=True)
+    warm, sid, a = _worst([doc], "max_temperature_c", "its temperature")
     ids = [a]
-    for d in said.of("X8"):
-        for number, s in d["summary"]["cases"].get("motion", {}).get("servos", {}).items():
-            if s["max_temperature_c"] > warm:
-                warm, sid = s["max_temperature_c"], f"servo {number} (in X8)"
-                ids.append(d["record_id"])
+    for acceleration in (50, 254):
+        motion, x = _x8(said, acceleration)
+        ids.append(x["record_id"])
+        for name, value in per_servo(motion.get("servos", {}), "max_temperature_c", "its temperature in X8", x["record_id"]).items():
+            if value > warm:
+                warm, sid = value, f"servo {name} (in X8 at {acceleration})"
     if warm + 5 <= old:
         return Proposal(KEEP, old, f"{sid} came to {warm} °C at most: a warning at {old} means something", tuple(ids))
     if warm <= 60:
@@ -311,15 +438,18 @@ def warn_temperature(said, old):
                     "then a break", tuple(ids))
 
 
-def _stress(said):
-    return said.good("B2b")
+def _stress(said, failed=False):
+    """The newest ten minutes of hard motion, nearly all of them."""
+    doc = said.newest("B2b", failed=failed)
+    seconds = number(doc["summary"].get("stress_s"), "B2b: how long it ran", doc["record_id"])
+    if seconds < MOST_OF * b2.STRESS_S and doc["verdict_by_script"] != "fail":
+        raise NoAnswer(NOT_RUN, f"B2b ran for {seconds:.0f} of {b2.STRESS_S:.0f} s", doc["record_id"])
+    return doc
 
 
 def warn_current(said, old):
-    holds, stress = _holds(said), _stress(said)
-    if not holds or stress is None:
-        return nothing("RG-H1 and B2b")
-    held, sid, a = _worst(holds, "max_current_ma")
+    stress, holds = _stress(said), _holds(said)
+    held, sid, a = _worst(holds, "max_current_ma", "its current")
     ids = (a, stress["record_id"])
     if held <= 0.9 * old * CURRENT_MA:
         return Proposal(KEEP, old, f"holding takes {held:.0f} mA at most ({sid}), the warning comes at {old * CURRENT_MA:.0f}", ids)
@@ -350,306 +480,331 @@ def longest_above(rows, limit_ma):
 
 def warn_current_time(said, old):
     stress = _stress(said)
-    if stress is None:
-        return nothing("B2b")
+    a = stress["record_id"]
     header, rows = raw_table(stress, "health")
     t, sid, ok, ma = (header.index(k) for k in ("t_s", "sid", "ok", "current_ma"))
-    seconds = longest_above([(float(r[t]), r[sid], float(r[ma])) for r in rows if r[ok] == "1"], 1500.0)
-    ids = (stress["record_id"],)
+    read = [(float(r[t]), r[sid], float(r[ma])) for r in rows if r[ok] == "1"]
+    silent = set(SERVOS) - {s for _t, s, _c in read}
+    if silent:
+        raise NoAnswer(UNANSWERED, f"B2b: the current of servo(s) {', '.join(sorted(silent))} was never read", a)
+    seconds = longest_above(read, 1500.0)
     if 2 * seconds <= old / 1e6:
-        return Proposal(KEEP, old, f"in ten minutes of hard motion no servo stayed above 1.5 A for longer than {seconds:.1f} s", ids)
-    return Proposal(CHANGE, int(math.ceil(2 * seconds) * 1e6), f"a servo stayed above 1.5 A for {seconds:.1f} s in ordinary motion: twice that", ids)
+        return Proposal(KEEP, old, f"in ten minutes of hard motion no servo stayed above 1.5 A for longer than {seconds:.1f} s", (a,))
+    return Proposal(CHANGE, int(math.ceil(2 * seconds) * 1e6), f"a servo stayed above 1.5 A for {seconds:.1f} s in ordinary motion: twice that", (a,))
 
 
 def warn_voltage(said, old):
-    stress = _stress(said)
-    if stress is None:
-        return nothing("B2b")
-    low = min(s["min_voltage_dv"] for s in stress["summary"]["servos"].values() if s["min_voltage_dv"] is not None)
-    ids = (stress["record_id"],)
-    if low >= old + 2:
-        return Proposal(KEEP, old, f"the lowest voltage in motion was {low / 10:.1f} V", ids)
-    return Proposal(STOP, old, f"a servo saw {low / 10:.1f} V in motion: a warning there would come every day. The supply, its cable or its plug "
-                    "is too weak: change it and run B2b again", ids)
+    stress = _stress(said, failed=True)
+    a = stress["record_id"]
+    low = min(per_servo(stress["summary"].get("servos", {}), "min_voltage_dv", "its voltage", a).values())
+    if low < old + 2:
+        return Proposal(STOP, old, f"a servo saw {low / 10:.1f} V in motion: a warning there would come every day. The supply, its cable or its plug "
+                        "is too weak: change it and run B2b again", (a,))
+    if stress["verdict_by_script"] == "fail":
+        raise NoAnswer(FAILED, f"the newest B2b failed: {first(stress['summary'].get('failures', ()))}", a)
+    return Proposal(KEEP, old, f"the lowest voltage in motion was {low / 10:.1f} V", (a,))
 
 
 def home_pose(said, old):
-    long = [d for d in records.holds(said.docs, said.arm, "home") if d["parameters"]["hold_s"] >= 7200]
-    if not long:
-        return nothing("RG-H1's two hours")
-    doc = long[-1]
+    doc = said.hold("home", 0.0, 7200.0, failed=True)
     if doc["verdict_by_script"] == "pass":
         return Proposal(KEEP, old, "held for two hours inside every bar", (doc["record_id"],))
-    return Proposal(STOP, old, "HOME was not held for two hours: " + "; ".join(doc["summary"].get("failures", []))
+    return Proposal(STOP, old, "HOME was not held for two hours: " + first(doc["summary"].get("failures", ()))
                     + ". Another HOME also moves the tower's distances and the arm check", (doc["record_id"],))
 
 
 def gripper_open(said, old):
-    doc = said.of("VR16")
-    if not doc:
-        return nothing("VR16")
-    ratio = doc[-1]["summary"].get("ratio")
-    ids = (doc[-1]["record_id"],)
-    if doc[-1]["verdict_by_script"] == "pass":
-        return Proposal(KEEP, old, f"the blades' ratio is {ratio:.3f}, the CAD's 0.947: 0.9 rad opens the claw as drawn", ids)
-    return Proposal(STOP, old, f"the blades' ratio is {ratio}: every width the claw is told is another one", ids)
+    doc = said.newest("VR16", failed=True)
+    ratio, a = number(doc["summary"].get("ratio"), "VR16: the blades' ratio", doc["record_id"]), doc["record_id"]
+    if doc["verdict_by_script"] == "pass":
+        return Proposal(KEEP, old, f"the blades' ratio is {ratio:.3f}, the CAD's 0.947: 0.9 rad opens the claw as drawn", (a,))
+    return Proposal(STOP, old, f"the blades' ratio is {ratio:.3f}: every width the claw is told is another one", (a,))
 
 
 # ── the motion ──────────────────────────────────────────────────────────────
 def _planner(said):
+    """(X1's verdict over the newest record of every image, the records): all four images, and an answer for every joint."""
     docs = said.of("X1")
-    dump, values = _all_registers(said, "maximum_acceleration")
-    known = [v for v in values.values() if v]
-    verdict = x1.judge(docs, min(known) if known and len(known) == 6 else None)
-    return verdict, tuple(d["record_id"] for d in docs) + ((dump["record_id"],) if dump else ())
+    if not docs:
+        raise said._none("X1")                      # noqa: SLF001
+    dump, most = _registers(said, "maximum_acceleration")
+    verdict = x1.judge(docs, min(most.values()))
+    ids = tuple(d["record_id"] for d in docs) + (dump["record_id"],)
+    if verdict["missing_images"]:
+        raise NoAnswer(NOT_RUN, f"X1 did not run on the image(s) {verdict['missing_images']}", *ids)
+    if verdict["planner"] == "can not tell":
+        raise NoAnswer(UNANSWERED, f"X1 can not tell: {verdict.get('why')}", *ids)
+    untold = [j for j, one in verdict["joints"].items() if one["says"] == "can not tell"]
+    if untold:
+        raise NoAnswer(UNANSWERED, f"X1 has no answer for joint(s) {', '.join(untold)} ({verdict['joints'][untold[0]].get('why')})", *ids)
+    return verdict, ids
 
 
-def _measured(verdict, image):
-    """The acceleration (ticks/s²) the ramps show at an image, the median of the joints."""
-    found = sorted(j["acceleration"][str(image)]["ticks_s2"] for j in verdict["joints"].values()
-                   if j.get("acceleration", {}).get(str(image), {}).get("ticks_s2"))
-    return found[len(found) // 2] if found else None
+def _slowest(verdict, ids):
+    """(the joint that brakes with the least at image 50, ticks/s²): every joint has a number."""
+    found = {j: number(((one.get("acceleration") or {}).get("50") or {}).get("ticks_s2"), f"joint {j}'s acceleration at 50", *ids)
+             for j, one in verdict["joints"].items()}
+    joint = min(found, key=found.get)
+    return joint, found[joint], found
 
 
 def write_acceleration(said, old):
     verdict, ids = _planner(said)
-    if verdict["planner"] == "can not tell" or verdict["missing_images"]:
-        return Proposal(OPEN, None, f"X1: {verdict['planner']} ({verdict.get('why')}), missing images {verdict['missing_images']}", ids)
     if verdict["planner"] == "none":
         return Proposal(KEEP, old, "the register shapes nothing in this servo: today's value does no harm", ids)
-    real = _measured(verdict, 50)
-    if real and abs(real / (old * 100.0) - 1) <= 0.2:
-        return Proposal(KEEP, old, f"{old} plans with {real} ticks/s², as the vendor's unit says", ids)
-    return Proposal(STOP, old, f"{old} plans with {real} ticks/s², not {old * 100}: every distance computed from it is wrong", ids)
+    _joint, _least, found = _slowest(verdict, ids)
+    joint = max(found, key=lambda j: abs(found[j] / (old * 100.0) - 1))
+    if abs(found[joint] / (old * 100.0) - 1) <= 0.2:
+        return Proposal(KEEP, old, f"{old} plans with {min(found.values())} to {max(found.values())} ticks/s² in the six joints, as the vendor's unit says", ids)
+    return Proposal(STOP, old, f"at joint {joint}, {old} plans with {found[joint]} ticks/s², not {old * 100}: every distance computed from it is wrong", ids)
 
 
 def moving_acceleration(said, old):
-    first = write_acceleration(said, old)
-    if first.word != KEEP:
-        return first
-    return Proposal(KEEP, old, "today's value; only X7 (programs beside the tower, on today's product) could ask for 254", first.records)
+    first_ = write_acceleration(said, old)
+    if first_.word != KEEP:
+        return first_
+    return Proposal(KEEP, old, "today's value; only X7 (programs beside the tower, on today's product) could ask for 254", first_.records)
 
 
 def stream_acceleration(said, old):
     verdict, ids = _planner(said)
     if verdict["planner"] == "none":
         return Proposal(KEEP, old, "the servo plans nothing: 254 would change nothing (owner MD5)", ids)
-    if verdict["planner"] != "vc" or verdict["missing_images"]:
-        return Proposal(OPEN, None, f"X1: {verdict['planner']} ({verdict.get('why')}), missing images {verdict['missing_images']}", ids)
-    loud = said.of("X8", acceleration=254)
-    if not loud:
-        return Proposal(OPEN, None, "X1 says 254 is worth it; X8 (noise and heat) decides", ids)
-    ids += (loud[-1]["record_id"],)
-    if loud[-1]["verdict_by_script"] == "fail":
-        return Proposal(KEEP, old, "X8 failed at 254: " + "; ".join(loud[-1]["summary"]["failures"]), ids)
-    if loud[-1]["verdict_by_script"] != "pass":
-        return Proposal(OPEN, None, f"X8 at 254 has no verdict: {loud[-1]['summary'].get('noise')}", ids)
+    _motion, quiet = _x8(said, 50)
+    _motion, loud = _x8(said, 254)
+    ids += (quiet["record_id"], loud["record_id"])
+    wrong = loud["summary"].get("failures", [])
+    if wrong and all("louder than at 50" in w or "°C" in w for w in wrong):
+        return Proposal(KEEP, old, "X8 says no to 254: " + first(wrong), ids)
+    if wrong:
+        raise NoAnswer(FAILED, f"X8 at 254: {first(wrong)}", *ids)
+    if loud["verdict_by_script"] != "pass":
+        raise NoAnswer(UNANSWERED, f"X8 at 254 has no verdict: {loud['summary'].get('noise')}", *ids)
     also = " Register 85 caps it: provisioning must raise that too (O-V4)." if verdict.get("bounded_by_register") == 85 else ""
     return Proposal(CHANGE, 254, "the servo plans with it and X8 passed (owner MD5; asked first, with the handover bound of B14's C1)." + also, ids)
 
 
 def stop_acceleration(said, old):
     verdict, ids = _planner(said)
-    if verdict["planner"] == "can not tell":
-        return Proposal(OPEN, None, "X1 has no answer", ids)
-    real = _measured(verdict, 50) if verdict["planner"] == "vc" else None
-    if real is None or real >= 0.85 * old:
-        return Proposal(KEEP, old, f"the servos brake with {real} ticks/s² at today's register" if real else "the servos follow the board's own braking", ids)
-    return Proposal(CHANGE, int(real // 100 * 100), f"the servos plan with {real} ticks/s² only: the board must not brake harder", ids)
+    if verdict["planner"] == "none":
+        return Proposal(KEEP, old, "the servos plan nothing: they follow the board's own braking", ids)
+    joint, real, _found = _slowest(verdict, ids)
+    if real >= 0.85 * old:
+        return Proposal(KEEP, old, f"the weakest, joint {joint}, brakes with {real} ticks/s² at today's register", ids)
+    return Proposal(CHANGE, int(real // 100 * 100), f"joint {joint} plans with {real} ticks/s² only: the board must not brake harder", ids)
 
 
-def _tracker_gate(said, gate):
-    docs = said.of(gate, tracker=True)
-    return docs[-1] if docs else None
+def _through_the_tracker(said, gate, cases):
+    """Every case of the gate on bench-254t: a proposal that stops, or None."""
+    found = said.cases(gate, cases, failed=True, tracker=True)
+    ids = tuple(sorted({a for _n, _f, a in found.values()}))
+    wrong = [f"{c}: {f}" for c, (_n, failures, _a) in found.items() for f in failures]
+    return ids, wrong, found
+
+
+def _stops_through_the_tracker(said):
+    ids, wrong, found = _through_the_tracker(said, "X5", x5.CASES)
+    if not wrong:
+        for case, (n, _f, a) in found.items():
+            number(n.get("own_servo_ticks"), f"X5, {case}: what this arm's own servo needs", a)
+    return ids, wrong
 
 
 def tracker_stop(said, old):
-    doc = _tracker_gate(said, "X5")
-    if doc is None:
-        return nothing("X5 on bench-254t")
-    ids = (doc["record_id"],)
-    if doc["verdict_by_script"] == "pass":
-        return Proposal(KEEP, old, "every joint braked inside the bars", ids)
-    more = doc["summary"]["failures"] + doc["summary"].get("beyond_the_bar", [])
-    return Proposal(STOP, old, f"the tracker's brake: {'; '.join(more[:3]) or 'not complete'}. Safe meanwhile: the tracker stays off", ids)
+    ids, wrong = _stops_through_the_tracker(said)
+    if wrong:
+        return Proposal(STOP, old, f"the tracker's brake: {first(wrong, 3)}. Safe meanwhile: the tracker stays off", ids)
+    return Proposal(KEEP, old, "every joint braked inside the bars", ids)
 
 
 def tracker_loop(said, old):
-    docs = [_tracker_gate(said, gate) for gate in ("X4", "X5")]
-    if None in docs:
-        return nothing("X4 and X5 on bench-254t")
-    ids = tuple(d["record_id"] for d in docs)
-    if all(d["verdict_by_script"] == "pass" for d in docs):
-        return Proposal(KEEP, old, "jumps and stops through the tracker lie inside the bars", ids)
-    return Proposal(STOP, old, "a jump or a stop through the tracker is not inside the bars: it stays off until its limits are fitted to X2's "
-                    "servo", ids)
+    ids, wrong, _found = _through_the_tracker(said, "X4", x4.CASES)
+    heard = said.of("X4", tracker=True)[-1]["summary"].get("knock", {})
+    if not wrong and any(heard.get(kind) is not False for kind in x4.KINDS):
+        raise NoAnswer(UNANSWERED, "X4: nobody said whether the arm knocked in every kind of jump", *ids)
+    more, stops_wrong = _stops_through_the_tracker(said)
+    ids = tuple(sorted({*ids, *more}))
+    if wrong or stops_wrong:
+        return Proposal(STOP, old, f"a jump or a stop through the tracker is not inside the bars ({first(wrong + stops_wrong)}): it stays off until its limits are fitted "
+                        "to X2's servo", ids)
+    return Proposal(KEEP, old, "jumps and stops through the tracker lie inside the bars", ids)
+
+
+def stop_distance(said, _old):
+    """The owner's to decide (``x5_stops.DECISION``): the farthest the claw ran on, on both images."""
+    worst, ids = [], set()
+    for tracker, words in ((False, "after a hold"), (True, "after the tracker's brake")):
+        found = said.cases("X5", x5.CASES, failed=True, tracker=tracker, acceleration=254)
+        cm = {c: number(n.get("claw_ran_on_cm"), f"X5, {c}: how far the claw ran on", a) for c, (n, _f, a) in found.items() if not c.startswith("6:")}
+        case = max(cm, key=cm.get)
+        worst.append(f"{cm[case]:.0f} cm {words} (joint {case.split(':')[0]})")
+        ids |= {a for _n, _f, a in found.values()}
+    return Proposal(DECIDE, None, f"the claw ran on for {' and '.join(worst)} at most. How many centimetres are all right is the owner's to say ({x5.DECISION}); no "
+                    "release until then", tuple(sorted(ids)))
 
 
 # ── the board and its bus ───────────────────────────────────────────────────
-def _bus(said):
-    found = said.of("B1")
-    return found[-1] if found else None
-
-
-def _shapes(doc):
-    return [row for name in ("limp", "moved_by_hand") for row in doc["summary"].get(name, {}).values()]
+def _bus(said, failed=False):
+    """(the newest B1, its ten rows: five shapes, the arm limp and moved by hand)."""
+    doc = said.newest("B1", failed=failed)
+    rows = {(c, s): (doc["summary"].get(c) or {}).get(s) for c in ("limp", "moved_by_hand") for s in "12345"}
+    gone = [f"{c} shape {s}" for (c, s), row in rows.items() if not row]
+    if gone:
+        raise NoAnswer(NOT_RUN, f"B1: {first(gone)} did not run", doc["record_id"])
+    return doc, list(rows.values())
 
 
 def reply_margin(said, old):
-    doc = _bus(said)
-    if doc is None:
-        return nothing("B1")
-    ids = (doc["record_id"],)
-    missed = sum(r["missed"] for r in _shapes(doc))
-    late = max((max(0, r["max_us"] - r["p50_us"]) for r in _shapes(doc)), default=0)
+    doc, rows = _bus(said, failed=True)
+    a = doc["record_id"]
+    missed = sum(number(r.get("missed"), "B1: the missed replies", a) for r in rows)
+    late = max(number(r.get("max_us"), "B1: the longest cycle", a) - number(r.get("p50_us"), "B1: the usual cycle", a) for r in rows)
     if missed:
         return Proposal(CHANGE, 2 * old, f"{missed} replies did not come in time: twice the window, and B1 again. With slower servos X9's bar opens "
-                        "again (owner)", ids)
-    if doc["verdict_by_script"] == "no_bar":
-        return Proposal(OPEN, None, "B1 is not complete", ids)
-    return Proposal(KEEP, old, f"no reply was missed; the latest cycle took {late} µs longer than the usual one", ids)
+                        "again (owner)", (a,))
+    if doc["verdict_by_script"] == "fail":
+        raise NoAnswer(FAILED, f"the newest B1 failed: {first(doc['summary'].get('failures', ()))}", a)
+    if 2 * late <= old:
+        return Proposal(KEEP, old, f"no reply was missed; the latest cycle took {late} µs longer than the usual one", (a,))
+    return Proposal(CHANGE, int(math.ceil(2 * late / 100) * 100), f"no reply was missed, but one cycle took {late} µs longer than the usual one, more than half of the "
+                    "window: twice that", (a,))
 
 
 def probe_timeout(said, old):
-    doc = _bus(said)
-    numbers, failures, a = said.case("HIL", "brown-out")
-    if doc is None or a is None:
-        return nothing("B1 and the checklist's brown-out")
-    first = [t for r in _shapes(doc) for t in r["t_first_byte_median_us"] if t < 65535]
-    ids = (doc["record_id"], a)
-    if failures:
-        return Proposal(STOP, old, "after the 12 V came back: " + "; ".join(failures), ids)
-    return Proposal(KEEP, old, f"a servo answers within {max(first, default=0)} µs, and all of them are found again after the 12 V came back", ids)
+    found = said.cases("HIL", ("brown-out",), failed=True)["brown-out"]
+    doc, rows = _bus(said)
+    ids = (doc["record_id"], found[2])
+    if found[1]:
+        return Proposal(STOP, old, "after the 12 V came back: " + "; ".join(found[1]), ids)
+    six = [r["t_first_byte_median_us"] for r in rows if len(r.get("t_first_byte_median_us", ())) == 6]
+    known = [[t for t in column if 0 < t < 65535] for column in zip(*six)]
+    if len(known) != 6 or not all(known):
+        raise NoAnswer(UNANSWERED, "B1: how soon a servo answers was not seen for all six", doc["record_id"])
+    slowest = max(t for column in known for t in column)
+    if 2 * slowest > old:
+        return Proposal(CHANGE, 2 * slowest, f"a servo answers only after {slowest} µs: twice that", ids)
+    return Proposal(KEEP, old, f"a servo answers within {slowest} µs, and all of them are found again after the 12 V came back", ids)
 
 
 def link_baud(said, old):
-    found = said.of("S13c")
-    if not found:
-        return nothing("S13c")
-    s, ids = found[-1]["summary"], (found[-1]["record_id"],)
-    if s["verdict"] == "pass":
-        return Proposal(KEEP, old, f"{s['round_trips']} round trips, none lost, 99 in 100 under {s['p99_ms']:.1f} ms", ids)
-    if s["lost"]:
-        return Proposal(CHANGE, old // 2, f"{s['lost']} round trips were lost: half the rate, and S13c again", ids)
-    return Proposal(STOP, old, f"99 in 100 round trips take {s['p99_ms']:.1f} ms on this computer, 5 is the most: another computer or its driver", ids)
+    doc = said.newest("S13c", failed=True)
+    s, a = doc["summary"], doc["record_id"]
+    if number(s.get("lost"), "S13c: the lost round trips", a):
+        return Proposal(CHANGE, old // 2, f"{s['lost']} round trips were lost: half the rate, and S13c again", (a,))
+    p99, n = number(s.get("p99_ms"), "S13c: its times", a), number(s.get("round_trips"), "S13c: how many", a)
+    if n < 10_000 * MOST_OF:
+        raise NoAnswer(NOT_RUN, f"S13c: {n} of 10 000 round trips", a)
+    if p99 < 5.0:
+        return Proposal(KEEP, old, f"{n} round trips, none lost, 99 in 100 under {p99:.1f} ms", (a,))
+    return Proposal(STOP, old, f"99 in 100 round trips take {p99:.1f} ms on this computer, 5 is the most: another computer or its driver", (a,))
 
 
 def flash_size(said, old):
-    docs = [d for d in said.docs if d["gate"] == "B9" and d["summary"].get("esptool", {}).get("flash-id")]
-    if not docs:
-        return nothing("B9 with --hat-port")
-    size = re.search(r"flash size:?\s*([0-9]+)\s*MB", docs[-1]["summary"]["esptool"]["flash-id"]["output"], re.IGNORECASE)
-    ids = (docs[-1]["record_id"],)
+    doc = said.newest("B9", servos="arm")
+    said_by, a = (doc["summary"].get("esptool") or {}).get("flash-id"), doc["record_id"]
+    size = re.search(r"flash size:?\s*([0-9]+)\s*MB", (said_by or {}).get("output", ""), re.IGNORECASE)
     if size is None:
-        return Proposal(OPEN, None, "esptool did not name a flash size: run B9 again with --hat-port", ids)
+        raise NoAnswer(UNANSWERED, "esptool did not name a flash size: run B9 again with --hat-port", a)
     if int(size.group(1)) >= 4:
-        return Proposal(KEEP, old, f"the chip has {size.group(1)} MB", ids)
-    return Proposal(STOP, old, f"the chip has {size.group(1)} MB: the image and its spare copy do not fit", ids)
+        return Proposal(KEEP, old, f"the chip has {size.group(1)} MB", (a,))
+    return Proposal(STOP, old, f"the chip has {size.group(1)} MB: the image and its spare copy do not fit", (a,))
 
 
 def task_watchdog(said, old):
-    found = [d for d in said.docs if d["gate"] == "P7" and "longest_flash_operation_us" in d["summary"]]
-    if not found:
-        return nothing("P7 (the update package's bench: summary.longest_flash_operation_us)")
-    longest, ids = found[-1]["summary"]["longest_flash_operation_us"], (found[-1]["record_id"],)
+    doc = said.newest("P7")
+    a = doc["record_id"]
+    longest = number(doc["summary"].get("longest_flash_operation_us"), "P7: the longest flash operation", a)
     if 2 * longest <= old * 1_000_000:
-        return Proposal(KEEP, old, f"the longest flash operation took {longest / 1000:.0f} ms", ids)
-    return Proposal(CHANGE, math.ceil(2 * longest / 1e6), f"a flash operation took {longest / 1000:.0f} ms: twice that", ids)
+        return Proposal(KEEP, old, f"the longest flash operation took {longest / 1000:.0f} ms", (a,))
+    return Proposal(CHANGE, math.ceil(2 * longest / 1e6), f"a flash operation took {longest / 1000:.0f} ms: twice that", (a,))
 
 
 def bus_baud(said, old):
-    doc = _bus(said)
-    if doc is None:
-        return nothing("B1")
-    ids = (doc["record_id"],)
-    corrupt = max((r["corrupt_fraction"] or 0.0 for r in _shapes(doc)), default=0.0)
-    if corrupt < 1e-4 and doc["verdict_by_script"] != "no_bar":
-        return Proposal(KEEP, old, f"{corrupt:.1e} of the replies were damaged at most", ids)
+    doc, rows = _bus(said, failed=True)
+    a = doc["record_id"]
+    corrupt = max(number(r.get("corrupt_fraction"), "B1: the damaged replies", a) for r in rows)
     if corrupt >= 1e-4:
         return Proposal(STOP, 500_000, f"{corrupt:.1e} of the replies were damaged: the line's edges. Half the rate doubles every cycle, so the cable "
-                        "and the pull-up come first", ids)
-    return Proposal(OPEN, None, "B1 is not complete", ids)
+                        "and the pull-up come first", (a,))
+    if doc["verdict_by_script"] == "fail":
+        raise NoAnswer(FAILED, f"the newest B1 failed: {first(doc['summary'].get('failures', ()))}", a)
+    return Proposal(KEEP, old, f"{corrupt:.1e} of the replies were damaged at most", (a,))
 
 
 def return_delay(said, old):
-    dump, values = _all_registers(said, "return_delay")
-    if dump is None:
-        return nothing("B9")
-    factory = {d["summary"]["servos"][sid]["return_delay"] for d in said.docs if d["gate"] == "B9" and d["parameters"].get("servos") == "loose"
-               for sid in d["summary"]["servos"]}
-    ids = (dump["record_id"],)
-    if None in values.values():
-        return Proposal(OPEN, None, "a servo did not give its register 7: run B9 again", ids)
-    if set(values.values()) == {0} and factory and 0 not in factory:
-        return Proposal(CHANGE, True, f"all six read the 0 that provisioning wrote, new servos read {sorted(factory)}: the register is real and may be "
-                        "checked at the start", ids)
+    doc, values = _registers(said, "return_delay")
+    a = doc["record_id"]
     if set(values.values()) != {0}:
         return Proposal(KEEP, False, f"the arm's servos read {sorted(set(values.values()))}: provisioning does not stick there, checking "
-                        "it would refuse a good arm", ids)
-    return Proposal(OPEN, None, "no loose servo from the shop has been read: 0 may be the factory's too", ids)
+                        "it would refuse a good arm", (a,))
+    dumps = said.loose("loose-")
+    factory = {number(s.get("return_delay"), "a loose servo's register 7", d["record_id"]) for d in dumps for s in d["summary"]["servos"].values()}
+    ids = (a, *(d["record_id"] for d in dumps))
+    if 0 in factory:
+        raise NoAnswer(UNANSWERED, "a servo from the shop reads 0 too: whether provisioning wrote it nobody can tell", *ids)
+    return Proposal(CHANGE, True, f"all six read the 0 that provisioning wrote, new servos read {sorted(factory)}: the register is real and may be "
+                    "checked at the start", ids)
 
 
 def phase_expected(said, old):
-    dump = said.good("B9", servos="arm")
-    if dump is None:
-        return nothing("B9")
-    by_model = {}
-    for s in dump["summary"]["servos"].values():
-        by_model.setdefault(s["model"], set()).add(s["phase"])
-    ids = (dump["record_id"],)
-    if any(None in v or len(v) != 1 for v in by_model.values()):
-        return Proposal(KEEP, old, f"servos of one model differ ({ {m: sorted(v, key=str) for m, v in by_model.items()} }): only the multi-turn bit "
-                        "stays judged", ids)
-    return Proposal(CHANGE, {m: next(iter(v)) for m, v in sorted(by_model.items())}, "what the provisioned servos read, one byte a model", ids)
+    doc, phases = _registers(said, "phase")
+    _doc, models = _registers(said, "model")
+    by_model, a = {}, doc["record_id"]
+    for sid in SERVOS:
+        by_model.setdefault(models[sid], set()).add(phases[sid])
+    if any(len(v) != 1 for v in by_model.values()):
+        return Proposal(KEEP, old, f"servos of one model differ ({ {m: sorted(v) for m, v in by_model.items()} }): only the multi-turn bit "
+                        "stays judged", (a,))
+    return Proposal(CHANGE, {m: next(iter(v)) for m, v in sorted(by_model.items())}, "what the provisioned servos read, one byte a model", (a,))
 
 
 def cycle_bar(said, old):
-    found = said.of("X9")
-    numbers = [(c, n) for d in found for c, n in d["summary"]["cases"].items() if n.get("max_cycle_us")]
-    checklist, _failures, a = said.case("HIL", "cycle-time")
-    if a is not None:
-        numbers.append(("cycle-time", checklist))
-    if not found or not numbers:
-        return nothing("X9")
-    most = max(n["max_cycle_us"] for _c, n in numbers)
-    ids = tuple(d["record_id"] for d in found) + ((a,) if a else ())
-    if most <= old:
-        return Proposal(KEEP, old, f"the longest cycle took {most / 1000:.2f} ms", ids)
-    return Proposal(STOP, old, f"a cycle took {most / 1000:.2f} ms: the servos answer more slowly than assumed. The owner's bar opens again; the "
-                    "10 ms themselves hold up to about 7", ids)
+    found = {**said.cases("X9", x9.CASES, failed=True, tracker=True), **said.cases("HIL", ("cycle-time",), failed=True)}
+    ids = tuple(sorted({a for _n, _f, a in found.values()}))
+    most = max(number(n.get("max_cycle_us"), f"{c}: its longest cycle", a) for c, (n, _f, a) in found.items())
+    if most > old:
+        return Proposal(STOP, old, f"a cycle took {most / 1000:.2f} ms: the servos answer more slowly than assumed. The owner's bar opens again; the "
+                        "10 ms themselves hold up to about 7", ids)
+    wrong = [f"{c}: {f}" for c, (_n, failures, _a) in found.items() for f in failures]
+    if wrong:
+        raise NoAnswer(FAILED, first(wrong), *ids)
+    return Proposal(KEEP, old, f"the longest cycle took {most / 1000:.2f} ms", ids)
 
 
 # ── the checklist's own ─────────────────────────────────────────────────────
 def key_debounce(said, old):
-    found = [said.case("HIL", f"boot-key-{m}") for m in ("glide", "replay", "teleop", "setpoint")]
-    if any(a is None for _n, _f, a in found):
-        return nothing("the checklist's four boot-key items")
-    ids = tuple(sorted({a for _n, _f, a in found}))
-    wrong = [f for _n, failures, _a in found for f in failures]
+    found = said.cases("HIL", [f"boot-key-{m}" for m in hil.KEY_MOTIONS], failed=True)
+    ids = tuple(sorted({a for _n, _f, a in found.values()}))
+    wrong = [f for _n, failures, _a in found.values() for f in failures]
     if not wrong:
         return Proposal(KEEP, old, "each press was one press, and seen", ids)
     if any("stop_key events" in f for f in wrong):
-        return Proposal(CHANGE, 5, f"one press was several ({'; '.join(wrong[:2])}): 50 ms, and the four items again", ids)
-    return Proposal(STOP, old, "; ".join(wrong[:2]) + ". Safe meanwhile: the 12 V switch is the stop, not the key", ids)
+        return Proposal(CHANGE, 5, f"one press was several ({first(wrong)}): 50 ms, and the four items again", ids)
+    return Proposal(STOP, old, first(wrong) + ". Safe meanwhile: the 12 V switch is the stop, not the key", ids)
 
 
 def restart_time(said, old):
-    numbers, failures, a = said.case("HIL", "probe-while-booting")
-    if a is None or failures:
-        return nothing("the checklist's probe-while-booting")
-    slowest = numbers["slowest_answer_s"]
+    numbers, _failures, a = said.cases("HIL", ("probe-while-booting",))["probe-while-booting"]
+    slowest = number(numbers.get("slowest_answer_s"), "the slowest start", a)
+    if number(numbers.get("starts"), "how many starts", a) < hil.BOOTS or slowest <= 0:
+        raise NoAnswer(NOT_RUN, f"{numbers['starts']} of {hil.BOOTS} starts", a)
     if 2 * slowest <= old:
         return Proposal(KEEP, old, f"the slowest of {numbers['starts']} starts answered after {slowest:.2f} s", (a,))
     return Proposal(CHANGE, float(math.ceil(2 * slowest)), f"a start took {slowest:.2f} s: twice that", (a,))
 
 
 def rtc_share(said, old):
-    rates = [(n["rtc_rate"], d["record_id"]) for d in said.of("HIL")
-             for c, n in d["summary"]["cases"].items() if c == "idle-across-restart" and n.get("rtc_rate")]
-    if len(rates) < 2:
-        return Proposal(OPEN, None, f"the checklist's idle-across-restart ran {len(rates)} time(s): once cold and once warm", tuple(a for _r, a in rates))
-    fast = max(r for r, _a in rates)
-    ids = tuple(a for _r, a in rates)
+    name = "idle-across-restart"
+    said.cases("HIL", (name,))                 # the newest one is good, or this says what is wrong
+    runs = [(d["summary"]["cases"][name], d["record_id"]) for d in said.of("HIL") if name in d["summary"].get("cases", {}) and name not in d["summary"]["not_run"]]
+    ids = tuple(a for _n, a in runs)
+    if len(runs) < 2:
+        raise NoAnswer(NOT_RUN, f"the checklist's {name} ran once: it is needed cold and warm", *ids)
+    if any(n["failures"] for n, _a in runs):
+        raise NoAnswer(FAILED, f"{name}: {first(f for n, _a in runs for f in n['failures'])}", *ids)
+    fast = max(number(n.get("rtc_rate"), "the oscillator's rate", *ids) for n, _a in runs)
+    if min(n["rtc_rate"] for n, _a in runs) <= 0.5:
+        raise NoAnswer(UNANSWERED, "an oscillator at half its rate is no measurement", *ids)
     if fast <= 1.02:
         return Proposal(KEEP, old, f"the oscillator runs at most {100 * (fast - 1):+.1f} % beside its own measurement; 5.2 % is allowed for", ids)
     value = math.floor(100.0 / (fast + 0.03))
@@ -659,11 +814,11 @@ def rtc_share(said, old):
 
 
 def dtr_bar(said, old):
-    numbers, _failures, a = said.case("HIL", "dtr-alone")
-    if a is None or "latched_after_us" not in numbers:
-        return nothing("the checklist's dtr-alone")
-    took = numbers["latched_after_us"]
+    numbers, failures, a = said.cases("HIL", ("dtr-alone",), failed=True)["dtr-alone"]
+    took = number(numbers.get("latched_after_us"), "how soon the board saw the line", a)
     if took <= 0.75 * old:
+        if failures:
+            raise NoAnswer(FAILED, f"dtr-alone: {first(failures)}", a)
         return Proposal(KEEP, old, f"the board saw the line after {took / 1000:.0f} ms", (a,))
     if took <= 100_000:
         return Proposal(CHANGE, int(math.ceil(1.5 * took / 10_000) * 10_000), f"the line's way took {took / 1000:.0f} ms: half as much again", (a,))
@@ -672,56 +827,75 @@ def dtr_bar(said, old):
 
 # ── the bench's own bars ────────────────────────────────────────────────────
 def rest_ticks(said, old):
-    found = {c: n for c, (n, _a) in records.cases(said.of("X10")).items()}
-    if len(found) < 6:
-        return nothing("X10 for all six joints")
-    ids = tuple(d["record_id"] for d in said.of("X10"))
-    worst = max(abs(n["rests_from_its_goal_ticks"] - abs(n["held_down_ticks"])) for n in found.values())
+    found = said.cases("X10", x10.CASES)
+    ids = tuple(sorted({a for _n, _f, a in found.values()}))
+    beside = {c: abs(number(n.get("rests_from_its_goal_ticks"), f"joint {c}: where it rests", a) - abs(number(n.get("held_down_ticks"), "what holds it down", a)))
+              for c, (n, _f, a) in found.items()}
+    joint = max(beside, key=beside.get)
+    worst = beside[joint]
     if 1.5 * worst <= old:
         return Proposal(KEEP, old, f"beside gravity a joint rests at most {worst:.1f} ticks from its goal", ids)
     if 2 * worst <= 30:
-        return Proposal(CHANGE, math.ceil(2 * worst), f"a sound joint rests {worst:.1f} ticks from its goal: twice that", ids)
-    return Proposal(STOP, old, f"a joint rests {worst:.1f} ticks from its goal, beside what gravity takes: more play than a sound servo has", ids)
+        return Proposal(CHANGE, math.ceil(2 * worst), f"joint {joint} rests {worst:.1f} ticks from its goal: twice that", ids)
+    return Proposal(STOP, old, f"joint {joint} rests {worst:.1f} ticks from its goal, beside what gravity takes: more play than a sound servo has", ids)
 
 
 def sag_factor(said, old):
-    loops = [d for d in said.of("X2") if not d["parameters"].get("trial") and d["summary"].get("loops")]
-    if not loops:
-        return nothing("X2")
-    share = max(loops[-1]["summary"]["loops"].get(j, {}).get("sag_share", 0.0) for j in ("2", "3"))
-    ids = (loops[-1]["record_id"],)
+    """Of the three joints gravity pulls at, each by its newest fit: X2 may have been broken off and finished on another day."""
+    fits = x2.fits_of(said.docs, said.arm)
+    if not said.of("X2", trial=None):
+        raise said._none("X2")                      # noqa: SLF001
+    ids = tuple(sorted({a for _fit, a in fits.values()}))
+    shares = {}
+    for joint in ("2", "3", "4"):
+        if joint not in fits:
+            raise NoAnswer(NOT_RUN, f"X2 has not measured joint {joint}", *ids)
+        fit, a = fits[joint]
+        if not x2.explained(fit):
+            raise NoAnswer(UNANSWERED, f"X2's model does not explain joint {joint} (it misses by {fit['validation_rms_ticks']} ticks)", a)
+        shares[joint] = number(fit.get("sag_share"), f"joint {joint}: how far it hangs", a)
+    joint = max(shares, key=shares.get)
+    share = shares[joint]
+    if min(shares.values()) < 0:
+        raise NoAnswer(UNANSWERED, "a joint that hangs upwards is no measurement of its sag", *ids)
     if 1.25 * share <= old:
-        return Proposal(KEEP, old, f"the arm hangs {share:.2f} of the design's sag below its goals", ids)
-    if share <= 2.6:
-        return Proposal(CHANGE, math.ceil(12.5 * share) / 10, f"the arm hangs {share:.2f} of the design's sag: a quarter above it. The tower guard allows "
+        return Proposal(KEEP, old, f"joint {joint} hangs {share:.2f} of the design's sag below its goals, the others less", ids)
+    if share <= hat_bars.OWN_SAG_MOST:
+        return Proposal(CHANGE, math.ceil(12.5 * share) / 10, f"joint {joint} hangs {share:.2f} of the design's sag: a quarter above it. The tower guard allows "
                         "2.6 of it: tell the build session", ids)
-    return Proposal(STOP, old, f"the arm hangs {share:.2f} of the design's sag, the tower guard allows 2.6: no program beside the tower", ids)
+    return Proposal(STOP, old, f"joint {joint} hangs {share:.2f} of the design's sag, the tower guard allows 2.6: no program beside the tower", ids)
 
 
 def loop_lag(said, old):
     verdict, ids = _planner(said)
-    taus = [j["tau_ms"] for j in verdict["joints"].values() if j.get("tau_ms") is not None and j["says"] != "can not tell"]
-    if len(taus) < 5:
-        return nothing("X1")
-    slow = max(taus) / 1000
+    lags = {j: number(one.get("tau_ms"), f"joint {j}: what its loop trails by", *ids) / 1000 for j, one in verdict["joints"].items()}
+    joint = max(lags, key=lags.get)
+    slow = lags[joint]
     if slow <= old:
-        return Proposal(KEEP, old, f"the slowest joint's loop trails by {slow * 1000:.0f} ms", ids)
-    if slow <= 0.15:
-        return Proposal(CHANGE, math.ceil(slow * 1000) / 1000, f"the slowest joint's loop trails by {slow * 1000:.0f} ms", ids)
-    return Proposal(STOP, old, f"a joint trails by {slow * 1000:.0f} ms: its gain, its supply or its gears", ids)
+        return Proposal(KEEP, old, f"the slowest loop, joint {joint}'s, trails by {slow * 1000:.0f} ms", ids)
+    if slow <= hat_bars.OWN_LAG_MOST_S:
+        return Proposal(CHANGE, math.ceil(slow * 1000) / 1000, f"joint {joint}'s loop trails by {slow * 1000:.0f} ms", ids)
+    return Proposal(STOP, old, f"joint {joint} trails by {slow * 1000:.0f} ms: its gain, its supply or its gears", ids)
 
 
-def _settled(said):
-    found = [(n["settled_after_us"], a) for c, (n, a) in records.cases(said.of("B4")).items() if "settled_after_us" in n]
-    gap = [(n["gap"]["settled_after_us"], a) for c, (n, a) in records.cases(said.of("B4")).items() if "settled_after_us" in n.get("gap", {})]
-    return found + gap
+STOPS = tuple(c for c in b4.CASES if not c.endswith(("suspend-0.2", "suspend-0.5")))      # the cases in which the board stops the arm
+
+
+def _stops(said):
+    """[(the case, the numbers of its stop, its failures, the record)] of B4: every one of them."""
+    out = []
+    for case, (n, failures, a) in said.cases("B4", STOPS, failed=True).items():
+        parts = [(case, n)] if case != "setpoint" else [("the gap", n.get("gap") or {}), ("setpoint", n.get("loss") or {})]
+        out += [(name, numbers, failures, a) for name, numbers in parts]
+    return out
 
 
 def settle_most(said, old):
-    found = _settled(said)
-    if len(found) < 5:
-        return nothing("B4")
-    most, a = max(found)
+    found = _stops(said)
+    for name, _n, failures, a in found:
+        if any("did not come to rest" in f for f in failures):
+            return Proposal(STOP, old, f"{name}: {first(failures)}", (a,))
+    most, a = max((number(n.get("settled_after_us"), f"{name}: when the arm stood still", a), a) for name, n, _f, a in found)
     if 2 * most <= old * 1e6:
         return Proposal(KEEP, old, f"the arm stood still {most / 1e6:.2f} s after a stop at most", (a,))
     if most <= 1.5e6:
@@ -730,9 +904,7 @@ def settle_most(said, old):
 
 
 def still_time(said, old):
-    found = [(n["moved_after_hold_ticks"], a) for n, a in records.cases(said.of("B4")).values() if "moved_after_hold_ticks" in n]
-    if len(found) < 5:
-        return nothing("B4")
+    found = [(number(n.get("moved_after_hold_ticks", n.get("moved_ticks")), f"{name}: whether the arm moved again", a), a) for name, n, _f, a in _stops(said)]
     most, a = max(found)
     if most <= 3:
         return Proposal(KEEP, old, f"an arm that stood still for {old} s moved by {most} ticks at most after it", (a,))
@@ -740,52 +912,42 @@ def still_time(said, old):
 
 
 # ── the leader ──────────────────────────────────────────────────────────────
-def _samples(said):
-    return [d for d in said.loose("B9", "C0") if d["parameters"].get("servos") == "loose"]
-
-
 def leader_models(said, old):
-    docs = _samples(said)
-    if not docs:
-        return nothing("B9 of a loose leader servo (--arm-serial C001-sample)")
-    models = sorted({s["model"] for d in docs for s in d["summary"]["servos"].values()})
+    docs = said.loose("C0")
     ids = tuple(d["record_id"] for d in docs)
+    models = sorted({number(s.get("model"), "a sample's model", *ids) for d in docs for s in d["summary"]["servos"].values()})
     if set(models) <= set(old):
         return Proposal(KEEP, old, f"the samples say {models}", ids)
     return Proposal(CHANGE, models, "what the samples say; only the type that is ordered stays in the list", ids)
 
 
 def leader_voltage(said, old):
-    docs = _samples(said)
-    values = [(s.get("min_voltage_limit"), s.get("present_voltage"), s.get("max_voltage_limit")) for d in docs for s in d["summary"]["servos"].values()]
-    if not values or any(None in v for v in values):
-        return nothing("B9 of a loose leader servo")
+    docs = said.loose("C0")
     ids = tuple(d["record_id"] for d in docs)
+    values = [tuple(number(s.get(k), f"a sample's {k.replace('_', ' ')}", *ids) for k in ("min_voltage_limit", "present_voltage", "max_voltage_limit"))
+              for d in docs for s in d["summary"]["servos"].values()]
     if all(old[0] <= now <= old[1] and low <= now <= high for low, now, high in values):
         return Proposal(KEEP, old, f"the samples read {sorted({now for _l, now, _h in values})} tenths of a volt on their supply, inside their own limits", ids)
     return Proposal(STOP, old, f"a sample reads (least, now, most) {values} tenths of a volt: the supply is not this servo's. Switch it off", ids)
 
 
-def _pair(said, gate):
-    docs = said.of(gate)
-    return docs[-1] if docs else None
+def _relay(said, field, what):
+    """The worst of the relay's two clocks, each by its newest run: either may be the one that ships."""
+    found = []
+    for tick in ("timer", "state"):
+        doc = said.newest("X12", failed=True, relay_tick=tick)
+        found.append((number((doc["summary"].get("relay") or {}).get(field), f"X12 ({tick}): {what}", doc["record_id"]), doc["record_id"]))
+    return max(v for v, _a in found), tuple(a for _v, a in found)
 
 
 def grace(said, old):
-    doc = _pair(said, "X12")
-    if doc is None:
-        return nothing("X12 (with the leader)")
-    late = doc["summary"]["relay"]["p99_9_late_us"]
-    ids = (doc["record_id"],)
+    late, ids = _relay(said, "p99_9_late_us", "how late a row comes")
     return Proposal(KEEP, old, f"a row came {late / 1000:.1f} ms late once in a thousand", ids) if late <= old else \
         Proposal(CHANGE, int(math.ceil(late / 1000) * 1000), f"a row came {late / 1000:.1f} ms late once in a thousand", ids)
 
 
 def teleop_age(said, old):
-    doc = _pair(said, "X12")
-    if doc is None:
-        return nothing("X12 (with the leader)")
-    gap, ids = doc["summary"]["relay"]["p99_9_gap_us"], (doc["record_id"],)
+    gap, ids = _relay(said, "p99_9_gap_us", "the gap between two rows")
     if gap <= old:
         return Proposal(KEEP, old, f"999 in 1000 gaps between two rows are under {gap / 1000:.1f} ms: no brake in ordinary teleoperation", ids)
     if gap <= 60_000:
@@ -795,15 +957,14 @@ def teleop_age(said, old):
 
 def _envelope(key, scale, digits=0):
     def compute(said, old):
-        doc = _pair(said, "X3")
-        if doc is None:
-            return nothing("X3 (with the leader)")
-        seen = doc["summary"]["envelope"][key]
+        doc = said.newest("X3")
+        a, seen = doc["record_id"], (doc["summary"].get("envelope") or {}).get(key) or []
+        if len(seen) != 6 or not all(number(v, f"X3: joint {j}'s {key}", a) > 0 for j, v in enumerate(seen, 1)):
+            raise NoAnswer(UNANSWERED, f"X3: a joint was not moved, or its {key.split('_')[0]} is not known", a)
         value = [min(int(round(1.25 * v * scale, digits)), cap) for v, cap in zip(seen, _CAPS[key])]
-        ids = (doc["record_id"],)
         if all(0.8 * o <= v <= 1.05 * o for v, o in zip(value, old)):
-            return Proposal(KEEP, old, "this arm's episodes lie where the public ones did (99.9 in 100, a quarter above)", ids)
-        return Proposal(CHANGE, value, "99.9 in 100 of this arm's episodes, a quarter above", ids)
+            return Proposal(KEEP, old, "this arm's episodes lie where the public ones did (99.9 in 100, a quarter above)", (a,))
+        return Proposal(CHANGE, value, "99.9 in 100 of this arm's episodes, a quarter above", (a,))
     return compute
 
 
@@ -814,7 +975,7 @@ RULES = {
                         "do not energise; call the build session", joint_signs),
     "JOINT_LIMITS_RAD": Rule(("VR11",), "summary.cases.plus/minus: contact, gap_mm, failures", "kept when joint 4 reaches both ends and nothing touches",
                              "joint 4 between ±100 degrees; call the build session", joint_limits),
-    "GOAL_SPEED_CAP_STEPS": Rule(("X4",), "summary.cases.far:*.top_speed_ticks_s, cycles_at_top_speed (image 254)", "kept when the joints run at nine tenths of "
+    "GOAL_SPEED_CAP_STEPS": Rule(("X4",), "summary.cases.far:*.top_speed_ticks_s, cycles_at_top_speed (image 254)", "kept when every joint runs at nine tenths of "
                                  "it; else the speed the slowest one keeps",
                                  "a lower cap; program moves at tempo 1", goal_speed_cap),
     "SEED_SPEED_STEPS": Rule(("PULL-IN",), "summary.cases.*.after_pull_in.*.excess_ticks", "kept when every joint comes to within 4 ticks of its window",
@@ -830,10 +991,10 @@ RULES = {
                            "nothing heavier than the last weight that passed", arm_torque),
     "GRIPPER_MAX_TORQUE": Rule(("PF-1",), "summary.fit.at_max_torque_limit_n at the claw", "kept up to 140 N, else less in proportion", "less torque",
                                gripper_torque),
-    "PROTECTION_CURRENT": Rule(("RG-H1", "B2c"), "summary.whole.*.max_current_ma; B2c's verdict", "kept when holding needs at most three quarters of it",
+    "PROTECTION_CURRENT": Rule(("RG-H1", "B2c"), "summary.whole.*.max_current_ma; B2c's verdict", "kept when holding needs at most three quarters of it and no blocked joint resets another servo",
                                "no payload; call the build session", protection_current),
     "OVERLOAD_TORQUE": Rule(("RG-H1", "B2c"), "summary.whole.*.max_load_permille; summary.blocked_servo.status_bits",
-                            "kept when holding stays under nine tenths of the trip and a blocked joint trips", "no payload, never alone", overload_torque),
+                            "kept when holding stays under nine tenths of the trip and joints 2 and 3 trip when blocked", "no payload, never alone", overload_torque),
     "LEADER_ACCEPTED_MODELS": Rule(("B9",), "summary.servos.*.model of the loose leader samples", "what the samples name", "only the ordered type",
                                    leader_models),
     "LEADER_VOLTAGE_RANGE_DV": Rule(("B9",), "summary.servos.*.present_voltage, min/max_voltage_limit of the samples",
@@ -841,14 +1002,14 @@ RULES = {
     "RETURN_DELAY_CHECKED": Rule(("B9",), "summary.servos.*.return_delay: the arm's and a loose servo's", "true when the arm reads 0 and a new servo does not",
                                  "stays off", return_delay),
     "PHASE_EXPECTED": Rule(("B9",), "summary.servos.*.phase", "the byte of each model when its servos agree", "stays empty", phase_expected),
-    "WRITE_ACCELERATION": Rule(("X1", "B9"), "every image's summary.cases.ramps:*.steady", "kept when 50 plans with 5 000 ticks/s² to a fifth, or plans nothing",
+    "WRITE_ACCELERATION": Rule(("X1", "B9"), "every image's summary.cases.ramps:*.steady", "kept when 50 plans with 5 000 ticks/s² to a fifth in every joint, or plans nothing",
                                "stop: the distances computed from it are wrong", write_acceleration),
     "ACCELERATION_MOVING": Rule(("X1", "B9"), "as WRITE_ACCELERATION", "50 stays until X7", "50", moving_acceleration),
     "ACCELERATION_TELEOP": Rule(("X1", "X8", "B9"), "X1's planner; X8's verdict at 254", "254 when the servo plans and X8 passed, else 50 (owner MD5)", "50",
                                 stream_acceleration),
     "ACCELERATION_SETPOINT": Rule(("X1", "X8", "B9"), "X1's planner; X8's verdict at 254", "254 when the servo plans and X8 passed, else 50 (owner MD5)", "50",
                                   stream_acceleration),
-    "A_STOP_TICKS_S2": Rule(("X1", "B9"), "the acceleration X1 finds at image 50", "kept when the servos plan with 0.85 of it at least, else what they plan with",
+    "A_STOP_TICKS_S2": Rule(("X1", "B9"), "the acceleration X1 finds at image 50", "kept when the weakest joint plans with 0.85 of it at least, else what that one plans with",
                             "the lower value", stop_acceleration),
     "HEALTH_WARN_TEMP_C": Rule(("RG-H1", "X8"), "summary.whole.*.max_temperature_c of the 2 hours; X8's servos", "5 above the warmest servo in ordinary use, 65 at most",
                                "ten minutes under power, then a break", warn_temperature),
@@ -866,9 +1027,9 @@ RULES = {
     "TRACKER_AQ": Rule(("X3",), "summary.envelope.acceleration_q8", "99.9 in 100 of the accelerations, times 1.25", "waits for the leader",
                        _envelope("acceleration_q8", 1.0)),
     "TRACKER_JQ": Rule(("X3",), "summary.envelope.jerk_q8", "99.9 in 100 of the jerks, times 1.25", "waits for the leader", _envelope("jerk_q8", 1.0)),
-    "TRACKER_STOP_AQ": Rule(("X5",), "the verdict on bench-254t", "kept when every stop passed", "the tracker stays off", tracker_stop),
-    "TRACKER_STOP_JQ": Rule(("X5",), "the verdict on bench-254t", "kept when every stop passed", "the tracker stays off", tracker_stop),
-    "BP_BUS_REPLY_MARGIN_US": Rule(("B1",), "summary.*.missed, max_us", "kept when no reply was missed, else twice it", "the wider window", reply_margin),
+    "TRACKER_STOP_AQ": Rule(("X5",), "summary.cases.* on bench-254t", "kept when every stop is inside its bars", "the tracker stays off", tracker_stop),
+    "TRACKER_STOP_JQ": Rule(("X5",), "summary.cases.* on bench-254t", "kept when every stop is inside its bars", "the tracker stays off", tracker_stop),
+    "BP_BUS_REPLY_MARGIN_US": Rule(("B1",), "summary.*.missed, max_us", "kept when no reply was missed and the latest cycle came within half of it, else twice", "the wider window", reply_margin),
     "BP_PROBE_TIMEOUT_US": Rule(("B1", "HIL"), "summary.*.t_first_byte_median_us; the brown-out item", "kept when all servos are found after a power cycle",
                                 "call the build session", probe_timeout),
     "LINK_BAUD": Rule(("S13c",), "summary.lost, p99_ms", "kept when nothing was lost, else half", "half the rate", link_baud),
@@ -879,11 +1040,11 @@ RULES = {
     "HOME_JOINTS_RAD": Rule(("RG-H1",), "the verdict of the two hours", "kept when it passed", "another HOME; call the build session", home_pose),
     "GRIPPER_OPEN_RAD": Rule(("VR16",), "summary.ratio", "kept when the blades' ratio is the CAD's to 0.03", "call the build session", gripper_open),
     "STOP_KEY_DEBOUNCE_CYCLES": Rule(("HIL",), "summary.cases.boot-key-*", "kept when each press was one, else 5", "the 12 V switch is the stop", key_debounce),
-    "TRACKER_NV": Rule(("X4", "X5"), "the verdicts on bench-254t", "kept when both passed", "the tracker stays off", tracker_loop),
-    "TRACKER_NLIN": Rule(("X4", "X5"), "the verdicts on bench-254t", "kept when both passed", "the tracker stays off", tracker_loop),
+    "TRACKER_NV": Rule(("X4", "X5"), "summary.cases.*, summary.knock on bench-254t", "kept when every jump and stop is inside its bars", "the tracker stays off", tracker_loop),
+    "TRACKER_NLIN": Rule(("X4", "X5"), "summary.cases.*, summary.knock on bench-254t", "kept when every jump and stop is inside its bars", "the tracker stays off", tracker_loop),
     "REST_TICKS": Rule(("X10",), "summary.cases.*.rests_from_its_goal_ticks less held_down_ticks", "kept with half as much room again, else twice the worst",
                        "call the build session", rest_ticks),
-    "SAG_FACTOR": Rule(("X2",), "summary.loops.2/3.sag_share", "kept with a quarter of room, else a quarter above the share", "no program beside the tower",
+    "SAG_FACTOR": Rule(("X2",), "summary.loops.2/3/4.sag_share, each joint's newest", "kept with a quarter of room, else a quarter above the share", "no program beside the tower",
                        sag_factor),
     "LOOP_LAG_S": Rule(("X1", "B9"), "the loop's lag of every joint (tau_ms)", "the slowest joint's, today's at least", "call the build session", loop_lag),
     "STILL_S": Rule(("B4",), "summary.cases.*.moved_after_hold_ticks", "kept when an arm that stood still stayed so (3 ticks)", "twice as long", still_time),
@@ -892,40 +1053,54 @@ RULES = {
     "RESTART_S": Rule(("HIL",), "summary.cases.probe-while-booting.slowest_answer_s", "at least twice the slowest start", "the longer time", restart_time),
     "BP_IDLE_RTC_PCT": Rule(("HIL",), "summary.cases.idle-across-restart.rtc_rate, cold and warm", "kept up to 2 % fast, else that and 3 % off",
                             "another clock source", rtc_share),
+    "STOP_MOST_CM": Rule(("X5",), "summary.cases.*.claw_ran_on_cm, on bench-254 and bench-254t", "the owner's number: this list only shows what was measured",
+                         "no release", stop_distance),
     "DTR_BAR_US": Rule(("HIL",), "summary.cases.dtr-alone.latched_after_us", "kept with a quarter of room, else half as much again", "call the build session",
                        dtr_bar),
 }
 
 
+def answer(said, constant, old):
+    """The rule's ``Proposal``, or the word for why there is none. A record that lacks what a rule reads never ends the list."""
+    try:
+        return RULES[constant].compute(said, old)
+    except NoAnswer as no:
+        return Proposal(no.word, None, no.why, no.records)
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OSError) as exc:
+        return Proposal(UNANSWERED, None, f"a record does not hold what the rule reads ({type(exc).__name__}: {exc}): tell the build session")
+
+
 def propose(docs, arm_serial, entries=None):
-    """[(the entry of ``unmeasured.json``, its rule, its proposal)]. An entry without a rule is a defect of this program: ``KeyError``.
-    A record that lacks a field a rule reads leaves that value open; it never ends the list."""
-    said, out = Said(docs, arm_serial), []
-    for entry in entries if entries is not None else unmeasured.entries():
-        rule = RULES[entry["constant"]]
-        try:
-            found = rule.compute(said, entry["value"])
-        except (KeyError, IndexError, TypeError, ValueError, OSError) as exc:
-            found = Proposal(OPEN, None, f"a record does not hold what the rule reads ({type(exc).__name__}: {exc}): tell the build session")
-        out.append((entry, rule, found))
-    return out
+    """[(the entry of ``unmeasured.json``, its rule, its proposal)]. An entry without a rule is a defect of this program: ``KeyError``."""
+    said = Said(docs, arm_serial)
+    return [(entry, RULES[entry["constant"]], answer(said, entry["constant"], entry["value"]))
+            for entry in (entries if entries is not None else unmeasured.entries())]
 
 
 def lines(found):
-    order = {STOP: 0, CHANGE: 1, OPEN: 2, KEEP: 3}
+    order = list(WORDS)
     out = []
-    for entry, rule, p in sorted(found, key=lambda row: order[row[2].word]):
-        value = "" if p.word in (OPEN, KEEP) else f" -> {json.dumps(p.value)}"
-        out.append(f"{p.word:<7} {entry['constant']} = {json.dumps(entry['value'])}{value}")
-        out.append(f"        {p.why}" + (f"  [{', '.join(p.records)}]" if p.records else ""))
-        if p.word == OPEN:
-            out.append(f"        measured by {', '.join(rule.gates)}: {rule.field}")
+    for entry, rule, p in sorted(found, key=lambda row: order.index(row[2].word)):
+        value = f" -> {json.dumps(p.value)}" if p.word in (CHANGE, STOP) else ""
+        out.append(f"{p.word:<10} {entry['constant']} = {json.dumps(entry['value'])}{value}")
+        out.append(f"           {p.why}" + (f"  [{', '.join(p.records)}]" if p.records else ""))
+        if p.word in NO_ANSWER:
+            out.append(f"           measured by {', '.join(rule.gates)}: {rule.field}")
         if p.word == STOP:
-            out.append(f"        until then: {rule.otherwise}")
+            out.append(f"           until then: {rule.otherwise}")
     count = {word: sum(p.word == word for _e, _r, p in found) for word in order}
-    out.append(f"{len(found)} values: {count[KEEP]} kept, {count[CHANGE]} to change, {count[OPEN]} open, {count[STOP]} STOP. Nothing was changed: send "
-               "this list to the build session.")
+    out.append(f"{len(found)} values: " + ", ".join(f"{count[word]} {WORDS[word]}" for word in reversed(order) if count[word] or word in (KEEP, STOP)) +
+               ". Nothing was changed: send this list to the build session.")
     return out
+
+
+def arm_named(docs, typed):
+    """The arm's serial as its records spell it, whatever the case it was typed in; ``SystemExit`` when no record is of that arm."""
+    arms = sorted({d["rig"]["arm_serial"] for d in docs})
+    found = [arm for arm in arms if arm.strip().lower() == typed.strip().lower()]
+    if not found:
+        raise SystemExit(f"no record is of an arm „{typed}“. There are records of: {', '.join(arms) or 'none'}")
+    return typed if typed in found else found[0]
 
 
 def main(argv=None):
@@ -939,7 +1114,8 @@ def main(argv=None):
     broken = records.damaged(args.records_dir)
     if broken:
         print(f"DAMAGED RECORDS, not read: {', '.join(broken)}")
-    found = propose(records.load(args.records_dir), args.arm_serial)
+    docs = records.load(args.records_dir)
+    found = propose(docs, arm_named(docs, args.arm_serial))
     if args.json:
         print(json.dumps([dict(e, word=p.word, proposed=p.value, reason=p.why, records=list(p.records)) for e, _r, p in found], indent=2))
     else:
@@ -947,7 +1123,7 @@ def main(argv=None):
     return 1 if any(p.word == STOP for _e, _r, p in found) else 0
 
 
-__all__ = ["RULES", "propose", "lines", "main"]
+__all__ = ["RULES", "answer", "propose", "lines", "main"]
 
 if __name__ == "__main__":
     sys.exit(main())

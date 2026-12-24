@@ -20,6 +20,7 @@ a simulator's ``serial_factory`` instead.
 
 from __future__ import annotations
 
+import functools
 import os
 import sys
 from dataclasses import dataclass
@@ -210,6 +211,24 @@ def require_bench(args):
     if not getattr(args, "bench", False):
         raise SystemExit(BENCH_FLAG_REFUSAL)
     trial.check(getattr(args, "trial", None), getattr(args, "records_dir", None))
+
+
+def says_why(main):
+    """An operator reads a sentence, not a traceback, when the port does not open or goes away in the run (``PortBusy`` and pyserial's
+    ``SerialException`` are ``OSError``s), or when the servos or the board do not answer."""
+    @functools.wraps(main)
+    def told(*args, **kwargs):
+        try:
+            return main(*args, **kwargs)
+        except OSError as exc:
+            print(f"STOPPED: {exc}\nIs it the right port (Device Manager, Ports), is its cable in, and is no other program using it: the app, "
+                  "another bench window?", flush=True)
+        except Exception as exc:  # noqa: BLE001 - only the two that say „nobody answers"; anything else is a defect
+            if type(exc).__name__ not in ("FeetechBusError", "NoAnswer"):
+                raise
+            print(f"STOPPED: {exc}\nIs the 12 V on, does SW1 stand where this program needs it, and is it the right port?", flush=True)
+        return 2
+    return told
 
 
 def exclusive_serial(port, baudrate, timeout_s):

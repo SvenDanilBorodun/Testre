@@ -20,7 +20,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import hat_arm, hat_bars, hat_link, moves  # noqa: E402
+from lib import announce, hat_arm, hat_bars, hat_link, keyboard, moves  # noqa: E402
 from lib.hat_arm import spec  # noqa: E402
 
 GATE = "VR11"
@@ -38,13 +38,28 @@ def gap(text):
         return None
 
 
-def run(arm, args, started_at, ask=input, script=__file__):
+def moves_of(case):
+    """(what moves in a case, its paths)."""
+    side = 1 if case == "plus" else -1
+    near, end = moves.at(PLACE, side * NEAR_RAD), moves.at(PLACE, PLACE.hi if side > 0 else PLACE.lo)
+    return f"joint 4 turns slowly to {side * 110:+d} degrees and waits there", [[(near, 0.0), (end, (PLACE.hi - NEAR_RAD) / SLOW_RAD_S)]]
+
+
+def tells(case):
+    return hat_arm.case_line(moves_of, case)
+
+
+def announcement(_args):
+    return hat_arm.announcement("The upper arm stands upright; joint 4 turns slowly to its ends. There it stands still while you go near and look; it moves on only "
+                                "after a question of its own.", "vr11", moves_of, CASES)
+
+
+def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     ack = arm.connect()
     arm.say(hat_link.describe_hello(ack))
     arm.compare_clocks()
     ask = arm.asks(ask)
-    ask(hat_arm.READY_QUESTION)
-    arm.ready()
+    arm.stand(ask, announcement(args))
 
     def one(case):
         side = 1 if case == "plus" else -1
@@ -55,11 +70,10 @@ def run(arm, args, started_at, ask=input, script=__file__):
         numbers = {"rests_from_goal_ticks": abs(states[-1]["goal"][WRIST] - states[-1]["pos"][WRIST]), "most_behind_ticks": behind,
                    "tick": states[-1]["pos"][WRIST], "load": states[-1].get("load", [None] * 6)[WRIST]}
         failures = hat_bars.rest_failures(states[-1]["goal"], states[-1]["pos"])
-        said = ask(f"Joint 4 is at {side * 110:+d} degrees. Does anything touch (link 4 and link 3, a cable, the claw)? (y/n) ")
-        numbers["contact"] = {"y": True, "n": False}.get(said.strip().lower()[:1])
+        numbers["contact"] = keyboard.yes(ask, f"Joint 4 is at {side * 110:+d} degrees and stands still: go near and look, do not touch it. Does anything touch "
+                                          "(link 4 and link 3, a cable, the claw)? (y/n) ")
         numbers["gap_mm"] = gap(ask("The smallest gap you see, in mm (a paper sheet is 0.1, the CAD says 4.2 at +110), or Enter: "))
-        if numbers["contact"] is None:
-            raise hat_arm.NotDone("no answer whether anything touches")
+        keyboard.go(ask, announce.again("Joint 4 turns back.", "back"))
         if numbers["contact"]:
             failures.append(f"something touches at {side * 110:+d} degrees")
         return numbers, failures, moves.rows(case, states, arm)
@@ -69,7 +83,7 @@ def run(arm, args, started_at, ask=input, script=__file__):
         moves.go_to(arm, moves.at(PLACE, 0.0), 2.5)
 
     word, _summary = hat_arm.cases_run(
-        GATE, script, arm, args, started_at, ask, cases=CASES, every_case=CASES, one=one, between=between, tables=moves.tables,
+        GATE, script, arm, args, started_at, ask, cases=CASES, every_case=CASES, tells=tells, one=one, between=between, tables=moves.tables,
         parameters=parameters(), bar={"contact": False, "rest_ticks": hat_bars.REST_TICKS})
     arm.finish_session(ask)
     return word
@@ -79,10 +93,14 @@ def parameters():
     return {"limits_rad": list(spec.JOINT_LIMITS_RAD[WRIST]), "speed_rad_s": SLOW_RAD_S, "by": "the board"}
 
 
-def main(argv=None, opener=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     hat_arm.add_arguments(ap)
-    return hat_arm.main(run, ap.parse_args(argv), GATE, __file__, parameters(), opener)
+    return ap.parse_args(argv)
+
+
+def main(argv=None, opener=None):
+    return hat_arm.main(run, parse_args(argv), GATE, __file__, parameters(), opener)
 
 
 if __name__ == "__main__":

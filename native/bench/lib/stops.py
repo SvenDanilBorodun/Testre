@@ -4,73 +4,63 @@
 # Licence Agreement; see LICENSE at the repository root.
 """How far a joint may go on after its goal stopped, and how it comes to rest (spec B, B17: X5, X6).
 
-The bars say „1.3 times the research's“. The research's distances belong to its own motions, so the bound here is 1.3 times what
-its servo does (``servo_model``, held to the research's table by ``test_native_bench_servo_model.py``) on the goals this program asked
-for: never on the goals the board reports, which would let a board that runs on set its own bound. Joints 2 and 3 have two
-servos in the research, the nominal and the heavy one; for them the longer distance counts. Which planner, and which
-acceleration, is what X1 found on this arm.
+A stop needs v² / 2A + v · tau: what the servo's planner brakes with, and what its loop trails by. Healthy servos differ in both, so the
+distance the research computed for one of them is no bar for another. **The bar is this arm's own servo**: 1.3 times what a servo with the
+planner X1 found and the loop X2 measured does (``servo_model``) on the goals this program asked for, never on the goals the board
+reports, which would let a board that runs on set its own bound. It finds a board or a servo that stops worse than this arm can. A joint
+whose loop X2 could not explain is recorded and not judged.
 
-**A bar can be missed by a sound arm.** The research's own servos do not all keep to it: its heavy joint swings back by 80 ticks
-from 3 rad/s when the servo plans nothing, and the SO-100 it was fitted to answers half as fast as the servo its distances were
-computed with; a jump of one radian carries the heavy joint 169 ticks past its goal at Acceleration 254. So what lies beyond a bar and
-near what the slowest of the research's servos does, or this arm's own servo as X2 measured it (1.3 times its distance, twice its
-swing: a swing is what is left of two large numbers), is written down as „beyond the bar“ — a question about the bar, and the
-run is no pass —, and only what none of them would do is a failure.
+How far the claw may run on in centimetres is another question, and the owner's (``x5_stops.STOP_MOST_CM``). For it the research's servos
+are computed beside the measured ones: the one the distances of the smooth-motion work rest on, and the slowest that is sound.
 """
 
 from __future__ import annotations
 
 import math
 
-from . import servo_model
+from . import hat_bars, servo_model
 from .hat_arm import N, spec, convert
 
 FACTOR = 1.3
-SWING_FACTOR = 2.0               # for „beyond the bar" alone
-HEAVY_JOINTS = (1, 2)            # 0-based: the shoulder and the elbow
 FLOOR_TICKS = 4                  # what two readings of a servo in its dead zone may differ by: no bar is taken finer
 REST_CYCLES = 20
 SOUND = [servo_model.NOMINAL, servo_model.HEAVY, servo_model.SO100, servo_model.SO100_HEAVY]
+TODAY = 100.0 * spec.ACCELERATION_MOVING      # ticks/s²: what the servos of today's product are told
 
 
 class Servos:
-    """The servo a joint is compared with: ``planner`` ("vc" or "none"), ``acceleration`` ticks/s²."""
+    """This arm's servos: ``planner`` ("vc" or "none"), ``acceleration(joint)`` (ticks/s² at the image's register), ``own``: {joint "1" to "6": its
+    loop by X2}, without the joints whose loop X2 could not explain; ``bars``: what this arm may hang and trail by."""
 
-    def __init__(self, verdict, register, own):
-        """``verdict``: X1's (``x1_planner.judge``); ``register``: the image's Acceleration; ``own``: {joint "1" to "6": this arm's
-        loop by X2}."""
+    def __init__(self, verdict, register, own, bars=hat_bars.DEFAULT):
+        """``verdict``: X1's (``x1_planner.judge``); ``register``: the image's Acceleration."""
         self.planner = verdict["planner"]
-        self.own = own
+        self.own, self.bars = own, bars
         most = verdict.get("maximum_acceleration_register") or 254
         capped = verdict.get("bounded_by_register") == 85
-        self.acceleration = 100.0 * (min(register or most, most) if capped else (register or most))
+        self.register = min(register or most, most) if capped else register or most
+        self.units = verdict.get("units_ticks_s2", {})
+        self.untold = {joint for joint, j in verdict.get("joints", {}).items() if j["says"] == "can not tell"}
+
+    def acceleration(self, joint):
+        return self.units.get(str(joint + 1), 100.0) * self.register
 
     @property
     def known(self):
         return self.planner in ("vc", "none")
 
-    def _worst(self, loops, goals, stop):
-        found = [servo_model.travel_after(goals, goals[0], stop, self.acceleration, self.planner, loop) for loop in loops]
-        return max(way for way, _back in found), max(back for _way, back in found)
+    def knows(self, joint):
+        return self.known and str(joint + 1) in self.own and str(joint + 1) not in self.untold
 
-    def bar(self, joint, goals, stop):
-        """(ticks from where the joint was when the goals of cycle ``stop`` were written to its rest, how far it swings back) of the
-        research's servo."""
-        return self._worst([servo_model.NOMINAL] + ([servo_model.HEAVY] if joint in HEAVY_JOINTS else []), goals, stop)
+    def needs(self, joint, goals, stop):
+        """The ticks this arm's own servo goes on for, from where the joint was when the goals of cycle ``stop`` were written to its rest."""
+        return servo_model.travel_after(goals, goals[0], stop, self.acceleration(joint), self.planner, self.own[str(joint + 1)])[0]
 
-    def sound(self, joint):
-        return SOUND + [self.own[str(joint + 1)]]
 
-    def slowest(self, joint, goals, stop):
-        """The same of the slowest servo that is sound."""
-        return self._worst(self.sound(joint), goals, stop)
-
-    def past(self, joint, goals, targets, side):
-        """How far the worst sound servo passes ``targets`` when it is given ``goals`` (ticks)."""
-        loops = self.sound(joint)
-        path = servo_model.run([[g] * len(loops) for g in goals], goals[0], loops, self.acceleration, self.planner)
-        return max(0.0, float(max((path[k] - targets[k] - (path[-1] - targets[-1])).max() if side > 0 else
-                                  (targets[k] - path[k] - (targets[-1] - path[-1])).max() for k in range(len(goals)))))
+def computed(goals, stop, acceleration, planner):
+    """(the research's servo, the slowest that is sound): how far each goes on, in ticks."""
+    ways = [servo_model.travel_after(goals, goals[0], stop, acceleration, planner, loop)[0] for loop in SOUND]
+    return ways[0], max(ways)
 
 
 def after_stop(states, joint, stop):
@@ -94,31 +84,20 @@ def goals_beside(states, joint, goals, jitter_us):
 
 
 def judge(states, joint, stop, goals, servos, swing_bar):
-    """``({numbers}, [failures], [what lies beyond a bar as a sound servo's may])``; ``goals``: what a right board writes for this
-    joint, one a state. Without X1's answer the distance is not judged."""
+    """``({numbers}, [failures])``; ``goals``: what a right board writes for this joint, one a state. The distance of a joint whose servo is
+    not known is not judged."""
     went, back, _rest = after_stop(states, joint, stop)
-    out = {"went_on_ticks": went, "swung_back_ticks": back}
-    failures, beyond = [], []
-    slow_way = slow_back = 0.0
-    if servos.known:
-        way, _ = servos.bar(joint, goals, stop)
-        slow_way, slow_back = servos.slowest(joint, goals, stop)
-        out["research_ticks"] = round(way)
+    out = {"went_on_ticks": went, "swung_back_ticks": back, "own_servo_ticks": None}
+    failures = []
+    if servos.knows(joint):
+        way = servos.needs(joint, goals, stop)
+        out["own_servo_ticks"] = round(way)
         if went > max(FACTOR * way, way + FLOOR_TICKS):
-            sentence = (f"joint {joint + 1} went on for {went} ticks ({went * 360 / 4096:.1f} degrees), {FACTOR * way:.0f} is 1.3 times the "
-                        "research's servo")
-            (beyond if went <= FACTOR * slow_way + FLOOR_TICKS else failures).append(sentence)
+            failures.append(f"joint {joint + 1} went on for {went} ticks ({went * 360 / 4096:.1f} degrees), {FACTOR * way:.0f} is {FACTOR} times what this "
+                            "arm's own servo needs")
     if back > swing_bar:
-        sentence = f"joint {joint + 1} swung back by {back} ticks, {swing_bar} is the most"
-        (beyond if back <= SWING_FACTOR * slow_back + FLOOR_TICKS else failures).append(sentence)
-    return out, failures, beyond
-
-
-def note_beyond(summary, beyond):
-    """The sentences beyond a bar into the summary, and why the run is no pass."""
-    summary["beyond_the_bar"] = beyond
-    if beyond:
-        summary["not_run"]["a bar to decide"] = f"{len(beyond)} time(s) beyond a bar, as a slow but sound servo may: the owner decides"
+        failures.append(f"joint {joint + 1} swung back by {back} ticks, {swing_bar} is the most")
+    return out, failures
 
 
 def reference_goals(mode, held, sent, times_us, tracker):
@@ -160,4 +139,4 @@ def ramp_rows(place, begin_rad, end_rad, speed, begin_s, teleop, tracker):
     return rows
 
 
-__all__ = ["FACTOR", "N", "Servos", "after_stop", "goals_beside", "judge", "note_beyond", "reference_goals", "ramp_rows"]
+__all__ = ["FACTOR", "N", "Servos", "after_stop", "computed", "goals_beside", "judge", "reference_goals", "ramp_rows"]

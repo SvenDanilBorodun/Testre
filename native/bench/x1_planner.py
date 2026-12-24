@@ -10,7 +10,8 @@ the images so far say together; the answer needs all four.
 
 **How it is answered.** Two models of the closed servo are left (``docs/specs/2026-12-02-smooth-motion/RESEARCH.md`` §2.4):
 one plans every goal with the register's acceleration (``vc``: behind a running goal it trails by v² / 2A more than its loop
-does), one does not (``none``). So the following error of a steady ramp is
+does), one does not (``none``). What a count of the register is worth, 100 steps/s², is the vendor's word; nobody has measured it. So
+the first is tried twice, with the vendor's unit and with one of the servo's own: a single factor for all images, named with its number. So the following error of a steady ramp is
 
     e = v · tau + v|v| · x(register) + friction · sign(v) + sag · gravity(pose) + offset
 
@@ -18,7 +19,7 @@ does), one does not (``none``). So the following error of a steady ramp is
 apart: 1 / (2 · 100 · register) or 0. It comes out of the DIFFERENCE between images at one speed, so
 neither the loop nor gravity nor friction can pass for it, and no number of the simulator is used. A model is taken when it
 explains every ramp to within 10 ms of lag (beside 4 ticks of play in the gears and the dead zone, which are no lag) and the other
-does not. The jumps are a second witness: under ``vc`` the half-radian
+does not. How far a joint hangs and trails is what this gate measures: the bench's own bars for it are only noted here. The jumps are a second witness: under ``vc`` the half-radian
 jump takes clearly longer at 50 than at 254. When the two disagree, or neither fits, the answer is „can not tell“.
 
 **Which register bounds it.** ``Maximum_Acceleration`` (85) may cap register 41. Its value is read from this arm's register dump
@@ -38,7 +39,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import hat_arm, hat_bars, hat_link, moves, records, trial  # noqa: E402
+from lib import announce, hat_arm, hat_bars, hat_link, keyboard, moves, records, trial  # noqa: E402
 from lib.hat_arm import N, convert, spec  # noqa: E402
 
 GATE = "X1"
@@ -53,6 +54,8 @@ STEADY_CYCLES = 8
 SPEED_WINDOW = 8                      # cycles over which a speed is read: a tick there is 12.5 ticks/s
 SPEED_SHARE, EVEN_SHARE = 0.10, 0.04   # how far from its goal's speed, and how evenly it runs
 SLOW_WITNESS, FAST_WITNESS = 1.15, 1.10   # the half-radian jump at 50 over the one at 254
+UNIT_LEAST, UNIT_MOST = 25.0, 400.0   # steps/s² a count: a factor of four about the vendor's; outside it another servo stands there
+OWN_UNIT = "vc, a unit of its own"
 CASES = tuple(f"ramps:{p.name}" for p in moves.PLACES) + tuple(f"jumps:{p.name}" for p in moves.FIRST)
 
 
@@ -119,16 +122,16 @@ class Ramp:
 
 
 def _columns(ramps, x_of, share):
-    """The regressors of ``ramps`` of one joint; ``x_of(ramp)`` gives a fixed x, or the name of a free one; ``share``: how much of
-    the design's sag this arm has, by the solution before."""
+    """The regressors of ``ramps`` of one joint; ``x_of(ramp)`` gives a fixed x, or (the name of a free factor, what it multiplies);
+    ``share``: how much of the design's sag this arm has, by the solution before."""
     import numpy as np  # noqa: PLC0415
-    free = sorted({x_of(r) for r in ramps if isinstance(x_of(r), str)})
+    free = sorted({x_of(r)[0] for r in ramps if isinstance(x_of(r), tuple)})
     rows, right = [], []
     for r in ramps:
         x, v = x_of(r), r.v + share * r.sag_rate
-        row = [v, math.copysign(1.0, v), r.sag, 1.0] + [v * abs(v) if name == x else 0.0 for name in free]
-        rows.append(row)
-        right.append(r.e - (0.0 if isinstance(x, str) else x * v * abs(v)))
+        known, (name_of, weight) = (0.0, x) if isinstance(x, tuple) else (x, (None, 0.0))
+        rows.append([v, math.copysign(1.0, v), r.sag, 1.0] + [weight * v * abs(v) if name == name_of else 0.0 for name in free])
+        right.append(r.e - known * v * abs(v))
     a = np.array(rows, float)
     keep = [k for k in range(a.shape[1]) if np.any(a[:, k])]
     scale = np.abs(a[:, keep]).max(axis=0)
@@ -164,17 +167,27 @@ def x_vc(register):
 def models(maximum):
     """{name: x of a ramp}: what the servo may be. Image 0 is left free in each: what „0“ means is itself a question. ``maximum``:
     register 85 as the arm has it (None: not known)."""
+    free = ("image 0", 1.0)
+
     def by_41(r):
-        return "image 0" if r.image == 0 else x_vc(r.image)
+        return free if r.image == 0 else x_vc(r.image)
 
     def by_85(r):
-        cap = 254 if r.trialled else maximum
-        return "image 0" if r.image == 0 else x_vc(min(r.image, cap))
+        return free if r.image == 0 else x_vc(min(r.image, 254 if r.trialled else maximum))
 
-    out = {"vc": by_41, "none": lambda r: 0.0}
+    def own(x_of):
+        return lambda r: free if r.image == 0 else ("unit", x_of(r))
+
+    out = {"vc": by_41, "none": lambda r: 0.0, OWN_UNIT: own(by_41)}
     if maximum and maximum < 254:
-        out["vc, capped by 85"] = by_85
+        out.update({"vc, capped by 85": by_85, OWN_UNIT + ", capped by 85": own(by_85)})
     return out
+
+
+def unit_of(found):
+    """Steps/s² that a count of the register is worth, by a solution with a unit of its own; None when it shows none that a servo has."""
+    share, se = found["unit"]
+    return UNIT / share if share > 3 * se and UNIT_LEAST <= UNIT / share <= UNIT_MOST else None
 
 
 def judge_joint(ramps, maximum):
@@ -183,9 +196,15 @@ def judge_joint(ramps, maximum):
     images = sorted({(r.image, r.trialled) for r in ramps})
     if 50 not in {i for i, _t in images} or 254 not in {i for i, _t in images} or len(ramps) < 12:
         return dict(out, says="can not tell", why="too few steady ramps")
+    units = {}
     for name, x_of in models(maximum).items():
-        out["misfit_ms"][name] = round(solve(ramps, x_of)[1], 1)
-    found, _misfit = solve(ramps, lambda r: f"image {r.image}" + (" trial" if r.trialled else ""))
+        solution, misfit = solve(ramps, x_of)
+        if name.startswith(OWN_UNIT):
+            units[name] = unit_of(solution)
+            if units[name] is None:
+                continue
+        out["misfit_ms"][name] = round(misfit, 1)
+    found, _misfit = solve(ramps, lambda r: (f"image {r.image}" + (" trial" if r.trialled else ""), 1.0))
     for name, (x, se) in found.items():
         if name.startswith("image"):
             # an acceleration too high to be told from „no limit": the lowest it can be
@@ -200,11 +219,10 @@ def judge_joint(ramps, maximum):
     kinds = {name.split(",")[0] for _ms, name in fits}
     if len(kinds) > 1:
         return dict(out, says="can not tell", why="the ramps do not tell the two apart")
-    # register 41 alone unless 85's cap explains the ramps clearly better
-    best = fits[0][1]
-    if best != "none" and "vc" in out["misfit_ms"] and out["misfit_ms"]["vc"] <= BAR_MS and \
-            out["misfit_ms"]["vc"] - fits[0][0] < 2.0:
-        best = "vc"
+    # the simplest that explains the ramps as well as the best does: the vendor's unit before one of its own, no cap before a cap
+    best = next(name for name in models(maximum) if out["misfit_ms"].get(name, BAR_MS + 1) <= BAR_MS and out["misfit_ms"][name] - fits[0][0] < 2.0)
+    if best != "none":
+        out["unit_ticks_s2"] = round(units.get(OWN_UNIT + (", capped by 85" if best.endswith("capped by 85") else "")) or UNIT, 1)
     return dict(out, says=best)
 
 
@@ -256,16 +274,25 @@ def judge(docs, maximum=None):
     else:
         out.update(planner=next(iter(kinds)), why="the ramps, and the jumps do not disagree")
         if out["planner"] == "vc":
-            capped = sum(s == "vc, capped by 85" for s in told)
+            capped = sum(s.endswith("capped by 85") for s in told)
+            out["units_ticks_s2"] = {joint: j["unit_ticks_s2"] for joint, j in out["joints"].items() if "unit_ticks_s2" in j}
+            out["own_unit"] = any(s.startswith(OWN_UNIT) for s in told)
             out["bounded_by_register"] = 85 if capped > len(told) // 2 else 41
             if out["bounded_by_register"] == 85 and not any(r.trialled for r in ramps):
                 out["next"] = "run the image 254 once more with --trial acc85"
     return out
 
 
+def unit(verdict, joint):
+    """What a count of the register is worth for a joint (0 to 5), as the ramps show it; the vendor's word where they do not."""
+    return verdict.get("units_ticks_s2", {}).get(str(joint + 1), UNIT)
+
+
 def sentences(verdict):
     out = [f"X1 so far: images {verdict['images']}" + (f", still missing {verdict['missing_images']}" if verdict["missing_images"] else "")]
     out.append(f"  planner: {verdict['planner']} ({verdict['why']})")
+    if verdict.get("own_unit"):
+        out.append(f"  WITH A UNIT OF ITS OWN: a count of register 41 is worth {verdict['units_ticks_s2']} steps/s² (by joint), the vendor says {UNIT:.0f}")
     if verdict.get("bounded_by_register"):
         out.append(f"  bounded by register {verdict['bounded_by_register']}")
     if verdict.get("next"):
@@ -279,9 +306,9 @@ def reach(speed):
     return speed * (speed * moves.PER_RAD / (UNIT * 50) + 0.65)
 
 
-def ramps_case(arm, place, acceleration):
+def ramps_case(arm, place, acceleration, notes):
     moves.go_to(arm, moves.ready_at(place))
-    failures, rows, found, unsteady = [], [], [], []
+    rows, found, unsteady = [], [], []
     for speed in SPEEDS:
         far = min(place.hi, place.lo + max(0.6, reach(speed)))
         for end, sign in ((far, 1), (place.lo, -1)):
@@ -289,9 +316,9 @@ def ramps_case(arm, place, acceleration):
             ticks_s = speed * moves.PER_RAD * sign * spec.JOINT_SIGNS[place.joint]
             one = steady(states, place.joint, ticks_s)
             (unsteady if one is None else found).append(sign * speed if one is None else dict(one, commanded=round(ticks_s, 1)))
-            failures += [f"at {sign * speed} rad/s: {f}" for f in moves.followed(states, place.joint, abs(ticks_s), acceleration)]
+            notes.extend(f"ramps:{place.name}: at {sign * speed} rad/s: {f}" for f in moves.followed(states, place.joint, abs(ticks_s), acceleration))
             rows += moves.rows(f"ramps:{place.name}:{sign * speed}", states, arm)
-    return {"steady": found, "never_steady_rad_s": unsteady}, failures, rows
+    return {"steady": found, "never_steady_rad_s": unsteady}, [], rows
 
 
 def jumps_case(arm, place):
@@ -327,7 +354,28 @@ def judge_records(args):
     return judge(records.of(docs, GATE, args.arm_serial), maximum_of(docs, args.arm_serial))
 
 
-def run(arm, args, started_at, ask=input, script=__file__):
+def moves_of(case):
+    """(what moves in a case, its paths)."""
+    what, name = case.split(":")
+    place = next(p for p in moves.PLACES if p.name == name)
+    if what == "ramps":
+        return (f"joint {place.joint + 1} runs there and back at {', '.join(f'{v:g}' for v in SPEEDS)} rad/s",
+                [path for v in SPEEDS for path in moves.there_and_back(place, min(place.hi, place.lo + max(0.6, reach(v))), v)])
+    middle, away = place.pose[place.joint], max(STEPS)
+    ends = [moves.at(place, min(max(middle + d, place.lo), place.hi)) for d in (0.0, away, -away)]
+    return (f"joint {place.joint + 1} jumps by up to {away:g} rad, as fast as it can",
+            [announce.jump(ends[0], ends[1]), announce.jump(ends[1], ends[0]), announce.jump(ends[0], ends[2]), announce.jump(ends[2], ends[0])])
+
+
+def tells(case):
+    return hat_arm.case_line(moves_of, case)
+
+
+def announcement(args):
+    return hat_arm.announcement("One joint after the other runs from end to end, ever faster, and jumps.", "x1", moves_of, args.cases)
+
+
+def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     ack = arm.connect()
     arm.say(hat_link.describe_hello(ack))
     hat_arm.need_image(arm, tracker=False)
@@ -340,21 +388,20 @@ def run(arm, args, started_at, ask=input, script=__file__):
                                 "set-up position, the arm limp)")
     arm.compare_clocks()
     ask = arm.asks(ask)
-    ask(hat_arm.READY_QUESTION)
-    arm.ready()
-    places = {p.name: p for p in moves.PLACES}
+    arm.stand(ask, announcement(args))
+    places, notes = {p.name: p for p in moves.PLACES}, []
 
     def one(case):
         what, name = case.split(":")
-        numbers, failures, rows = ramps_case(arm, places[name], acceleration) if what == "ramps" else jumps_case(arm, places[name])
-        return numbers, failures, rows
+        return ramps_case(arm, places[name], acceleration, notes) if what == "ramps" else jumps_case(arm, places[name])
 
     def between():
         arm.clear_latches()
         arm.glide_home()
 
     verdict, _summary = hat_arm.cases_run(
-        GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, one=one, between=between, tables=moves.tables,
+        GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, tells=tells, one=one, between=between, tables=moves.tables,
+        measures=True, finish=lambda summary, _rows: summary["notes"].extend(notes),
         parameters=dict(parameters(args), acceleration=acceleration, registers_from=dump["record_id"],
                         registers={sid: {k: v for k, v in s.items() if k in REGISTERS} for sid, s in dump["summary"]["servos"].items()}),
         bar={"lag_within_ms": BAR_MS})
@@ -374,7 +421,7 @@ def parameters(args):
     return {"cases": list(args.cases), "speeds_rad_s": list(SPEEDS), "steps_rad": list(STEPS)}
 
 
-def main(argv=None, opener=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     hat_arm.add_arguments(ap, port_required=False)
     trial.add_argument(ap)
@@ -384,11 +431,16 @@ def main(argv=None, opener=None):
     args = ap.parse_args(argv)
     if not set(args.cases) <= set(CASES):
         ap.error(f"cases are {', '.join(CASES)}")
+    if args.port is None and not args.judge:
+        ap.error("--port is required")
+    return args
+
+
+def main(argv=None, opener=None):
+    args = parse_args(argv)
     if args.judge:
         print("\n".join(sentences(judge_records(args))))
         return 0
-    if args.port is None:
-        ap.error("--port is required")
     return hat_arm.main(run, args, GATE, __file__, parameters(args), opener)
 
 

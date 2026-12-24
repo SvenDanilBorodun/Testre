@@ -31,7 +31,7 @@ import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_arm, bench_bus, hat_arm, hat_bars, hat_link  # noqa: E402
+from lib import announce, bench_arm, bench_bus, hat_arm, hat_bars, hat_link, keyboard  # noqa: E402
 from lib.hat_arm import G, LATCH, STATE_NAME, TICK_US, BenchStop, NotDone, convert, spec  # noqa: E402
 
 T_LINK_US = spec.T_LINK_US
@@ -277,7 +277,7 @@ def unplug(arm, ask):
         pass
     else:
         raise NotDone("the cable was not pulled")
-    ask("Plug the cable back in, then press Enter ")
+    ask("Plug the cable back in at this computer, then press Enter ")
     arm.clock.sleep(max(0.0, sent[-1] + AFTER_S - arm.clock.now()))
     return [arm.board_time(t) for t in sorted(set(sent))[-4:]]
 
@@ -293,7 +293,8 @@ def one_case(arm, args, case, ask):
     else:
         points = motion_points(motion, arm)
         if way == "unplug":
-            ask(f"{case}: pull the HAT's USB cable as soon as the arm moves; press Enter to start the motion ")
+            keyboard.go(ask, f"{case}: as soon as the arm moves, pull its USB cable out AT THIS COMPUTER, not at the arm. " +
+                        announce.again(tells(case)[0].upper() + tells(case)[1:] + ".", "pull"))
         arm.start(points)
         jitter = arm.jitter_us
         if way == "unplug":
@@ -324,6 +325,8 @@ def one_case(arm, args, case, ask):
             answer = arm.do("TRAJ", **convert.traj_frames([(0, items[-1]["goal"])])[0])
             if answer != "latched":
                 failures.append(f"a new motion was answered {answer} before the latch was cleared")
+    if way == "unplug":
+        keyboard.go(ask, announce.again("It glides back to HOME in 3 s.", "home"))
     return summary, failures + found, hat_arm.state_rows(case, items, arm)
 
 
@@ -357,7 +360,26 @@ def setpoint_case(arm):
     return {"gap": summary, "loss": stop}, failures + found, hat_arm.state_rows("setpoint", items, arm)
 
 
-def run(arm, args, started_at, ask=input, script=__file__):
+def moves_of(case):
+    """(what moves in a case, its paths)."""
+    motion, _colon, way = case.partition(":")
+    end = {"kill": "the program that drives it is killed", "unplug": "you pull the cable"}.get(way) or f"this computer stalls for {way[8:]} s"
+    if motion == "glide":
+        return f"it turns on its base in {GLIDE_S:.0f} s; {end}", [hat_arm.leg_path(hat_arm.HOME, GLIDE_TARGET, GLIDE_S)]
+    return (f"every joint swings; {end}" if way else "every joint swings for 2 s, then it holds for 15; at the end this computer falls silent"), \
+        [hat_arm.replay_points()]
+
+
+def tells(case):
+    return hat_arm.case_line(moves_of, case)
+
+
+def announcement(args):
+    return hat_arm.announcement("Again and again it turns on its base or swings every joint, this computer goes away meanwhile, and the arm must stop by itself. "
+                                "Twice you pull the cable.", "b4", moves_of, args.cases)
+
+
+def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     ack = arm.connect()
     arm.say(hat_link.describe_hello(ack))
     if ack["variant"] != G.VARIANT_PROD:
@@ -366,8 +388,7 @@ def run(arm, args, started_at, ask=input, script=__file__):
     if arm.jitter_us > MAX_JITTER_US:
         raise BenchStop(f"the link jitters by {arm.jitter_us} µs: 10 ms cannot be judged on this computer")
     ask = arm.asks(ask)
-    ask(hat_arm.READY_QUESTION)
-    arm.ready()
+    arm.stand(ask, announcement(args))
 
     def one(case):
         return setpoint_case(arm) if case == "setpoint" else one_case(arm, args, case, ask)
@@ -381,7 +402,7 @@ def run(arm, args, started_at, ask=input, script=__file__):
         summary["jitter_us"] = arm.jitter_us
 
     verdict, _summary = hat_arm.cases_run(
-        "B4", script, arm, args, started_at, ask, parameters=parameters(args), cases=args.cases, every_case=CASES, one=one,
+        "B4", script, arm, args, started_at, ask, parameters=parameters(args), cases=args.cases, every_case=CASES, tells=tells, one=one,
         between=between, finish=finish,
         bar={"stop_starts_us": T_LINK_US, "early_us": BAR_EARLY_US, "late_us": BAR_LATE_US,
              "a_stop_ticks_s2": spec.A_STOP_TICKS_S2, "after_hold_ticks": BAR_HOLD_TICKS, "gap_ticks": BAR_GAP_TICKS,
@@ -394,7 +415,7 @@ def parameters(args):
     return {"cases": list(args.cases), "heartbeat_s": hat_arm.HEARTBEAT_S, "away_at_s": AWAY_AT_S, "glide_s": GLIDE_S}
 
 
-def main(argv=None, opener=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     hat_arm.add_arguments(ap)
     ap.add_argument("--cases", type=lambda s: s.split(","), default=list(CASES),
@@ -403,6 +424,11 @@ def main(argv=None, opener=None):
     args = ap.parse_args(argv)
     if not set(args.cases) <= set(CASES):
         ap.error(f"cases are {', '.join(CASES)}")
+    return args
+
+
+def main(argv=None, opener=None):
+    args = parse_args(argv)
     bench_bus.require_bench(args)
     if args.child:
         return child(hat_arm.HatArm(opener or (lambda: hat_link.open_port(args.port))), args)

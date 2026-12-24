@@ -229,7 +229,7 @@ export default function SystemPage() {
   // sentence in the card named `where` (Refusal).
   const [refusal, setRefusal] = useState(null);
   const refuse = useCallback((where, text) => {
-    if (onWindows) setRefusal({ where, text });
+    if (onWindows) setRefusal({ where, text: typeof text === 'string' ? text : STATION_DE.unreachable });
     else toast.error(text);
   }, [onWindows]);
 
@@ -714,7 +714,6 @@ export default function SystemPage() {
   // On a station the arms' card shows what the arm link found, whatever the
   // profile's row says of a leader: it always offers one (owner R6).
   const armsTitle = onWindows ? 'Arme verbinden' : (scanRequiresLeader ? 'Arme scannen' : 'Arm scannen');
-  const startsNow = startingEnv || (station?.active && station.environment.word.startsWith('startet'));
   const startNeeds = station
     ? station.startNeeds
     : scanRequiresLeader
@@ -1243,7 +1242,7 @@ export default function SystemPage() {
               disabled={startingEnv || (!cloudOnly && (station ? station.active : robotTierUp)) || !canStart}
               title={!canStart ? startNeeds : undefined}
             >
-              {startsNow ? 'Wird gestartet …' : 'Umgebung starten'}
+              {startingEnv || station?.starting ? 'Wird gestartet …' : 'Umgebung starten'}
             </Btn>
             <Btn
               variant="secondary"

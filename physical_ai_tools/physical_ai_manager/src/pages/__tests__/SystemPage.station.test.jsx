@@ -161,9 +161,17 @@ describe('the arms', () => {
     expect(screen.getByText(FOLLOWER_FIRST)).toBeInTheDocument();
   });
 
+  it('no leader is no fault, whatever sentence comes with it', () => {
+    const status = statusOf('follower only');
+    status.arm.leader.message = 'Der Leader-Arm wurde nicht gefunden. Bitte sein USB-Kabel und sein 12-V-Netzteil prüfen.';
+    mount(status);
+    expect(arms().textContent).not.toContain('nicht gefunden');
+    expect(within(arms()).getByText(WITHOUT_LEADER)).toBeInTheDocument();
+  });
+
   it('a leader that is there and not ready says why; so does a follower that needs a workshop', () => {
     const status = statusOf('follower only');
-    status.arm.leader = { state: 'fault', code: 'leader_fingerprint', message: 'Der Leader-Arm ist nicht korrekt eingerichtet (Servo 3).' };
+    status.arm.leader = { state: 'absent', code: 'leader_fingerprint', message: 'Der Leader-Arm ist nicht korrekt eingerichtet (Servo 3).' };
     const view = mount(status);
     expect(within(arms()).getByText(status.arm.leader.message)).toBeInTheDocument();
     const broken = statusOf('both arms');
@@ -253,6 +261,13 @@ describe('a refusal of the station', () => {
       await press(name); // eslint-disable-line no-await-in-loop
       expect(refusal()).toHaveTextContent(STATION_DE.unreachable);
     }
+  });
+
+  it('that is no sentence breaks nothing', async () => {
+    answers['POST /environment/start'] = [500, { ok: false, message: { text: 'x' } }];
+    mount(statusOf('follower only'));
+    await press('Umgebung starten');
+    expect(refusal()).toHaveTextContent(STATION_DE.unreachable);
   });
 
   it('the sentence of a scan is not said twice, and the help is for an arm that is not found', async () => {

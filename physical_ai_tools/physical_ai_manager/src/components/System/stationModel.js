@@ -28,6 +28,7 @@ export const ENVIRONMENT_DE = Object.freeze({
   gone: { word: 'gestoppt', line: 'EduBotics wird gerade beendet.' },
 });
 const AT_REST = ['down', 'looking'];
+const ON_ITS_WAY = ['preparing', 'starting', 'waiting'];
 
 export const STATION_DE = Object.freeze({
   silent: 'EduBotics antwortet gerade nicht. Die Seite versucht es von selbst weiter.',
@@ -94,6 +95,8 @@ export function readStation(status, { starting = false, stopping = false } = {})
   const kit = objectOf(said.kit);
   const follower = armOf(arm.follower, ports.follower);
   const leader = armOf(arm.leader, ports.leader);
+  // A kit without a leader is whole: that is said in the page's words, never as a fault (owner R6).
+  if (leader.code === 'leader_absent') leader.message = '';
 
   let phase = Object.hasOwn(ENVIRONMENT_DE, textOf(said.environment)) ? said.environment : null;
   if (stopping) phase = 'stopping';
@@ -109,6 +112,7 @@ export function readStation(status, { starting = false, stopping = false } = {})
     leader,
     looking: phase === 'looking',
     environment,
+    starting: ON_ITS_WAY.includes(phase),
     up: phase === 'up' || (phase === null && !!said.robot_tier_up),
     active,
     canStop: active || arm.torqued !== false,

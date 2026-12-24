@@ -8,8 +8,8 @@ On an image without the tracker the arm is stopped the way the BOOT key and the 
 stays, the servo stops there) out of a straight path. On an image with it the stream of rows simply ends while the heartbeats
 go on, and the board brakes in place. One table shows both, so run it on both images.
 
-Bars: the joint is at rest at most 1.3 times as far on as the research's servo (``lib/stops.py``), and does not swing back by more
-than 10 ticks. The tracker's stream cannot run a joint faster than its own limit, so 3 (or 2) rad/s becomes that limit there and
+Bars: the joint is at rest at most 1.3 times as far on as the research's servo, and does not swing back by more than 10 ticks; what
+a slow but sound servo may do beyond them is written down apart (``lib/stops.py``). The tracker's stream cannot run a joint faster than its own limit, so 3 (or 2) rad/s becomes that limit there and
 the record says so.
 
     python native/bench/x5_stops.py --bench --port COM5 --arm-serial V1-0001     (the image X1 chose, then bench-254t)
@@ -23,7 +23,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import x1_planner as x1  # noqa: E402
+import x2_inner_loop as x2  # noqa: E402
 from lib import hat_arm, hat_link, moves, stops  # noqa: E402
 from lib.hat_arm import G, STATE_NAME, BenchStop, spec  # noqa: E402
 
@@ -42,19 +42,12 @@ def run_up(speed):
 
 def judge(states, joint, stop, right_goals, servos, speed_ticks_s):
     """``states[stop]`` is the first cycle whose goal no longer runs; ``right_goals``: what a right board writes, one a state."""
-    went, back, _rest = stops.after_stop(states, joint, stop)
+    numbers, failures, beyond = stops.judge(states, joint, stop, [g[joint] for g in right_goals], servos, BAR_SWING_TICKS)
     k = max(0, stop - 8)
     speed = abs(states[stop]["pos"][joint] - states[k]["pos"][joint]) / ((stop - k) * moves.TICK_S)
-    out = {"went_on_ticks": went, "went_on_mrad": round(went * spec.RAD_PER_TICK * 1000), "swung_back_ticks": back,
-           "speed_at_the_stop_ticks_s": round(speed), "asked_ticks_s": round(speed_ticks_s)}
-    failures = []
-    if servos.known:
-        bound = servos.travel(joint, [g[joint] for g in right_goals], stop)
-        out["research_ticks"] = round(bound)
-        failures += stops.judge_distance(joint, went, bound)
-    if back > BAR_SWING_TICKS:
-        failures.append(f"joint {joint + 1} swung back by {back} ticks, {BAR_SWING_TICKS} is the most")
-    return out, failures
+    numbers.update(went_on_mrad=round(numbers["went_on_ticks"] * spec.RAD_PER_TICK * 1000), speed_at_the_stop_ticks_s=round(speed),
+                   asked_ticks_s=round(speed_ticks_s))
+    return numbers, failures, beyond
 
 
 def held_stop(arm, place, speed):
@@ -104,14 +97,14 @@ def run(arm, args, started_at, ask=input, script=__file__):
     arm.say(hat_link.describe_hello(ack))
     hat_arm.need_image(arm)
     register, tracker = hat_arm.acceleration_of(ack), hat_arm.tracker_of(ack)
-    verdict = x1.judge_records(args)
-    servos = stops.Servos(verdict, register)
+    servos, verdict = x2.servos_of(args, register)
     if not servos.known:
         arm.say("X1 has no answer for this arm yet: the distances are recorded, not judged")
     arm.compare_clocks()
     ask = arm.asks(ask)
     ask(hat_arm.READY_QUESTION)
     arm.ready()
+    beyond = []
 
     def one(case):
         name, asked = case.split(":")
@@ -119,7 +112,8 @@ def run(arm, args, started_at, ask=input, script=__file__):
         speed = min(asked, 0.98 * spec.SETPOINT_V_TICKS_S[place.joint] * spec.RAD_PER_TICK) if tracker else asked
         moves.go_to(arm, moves.ready_at(place), 1.5)
         states, stop, right, joint = (stale_stream if tracker else held_stop)(arm, place, speed)
-        numbers, failures = judge(states, joint, stop, right, servos, speed * moves.PER_RAD)
+        numbers, failures, more = judge(states, joint, stop, right, servos, speed * moves.PER_RAD)
+        beyond.extend(f"{case}: {b}" for b in more)
         numbers["speed_rad_s"] = round(speed, 2)
         failures += moves.followed(states[:stop], joint, speed * moves.PER_RAD, register)
         return numbers, failures, moves.rows(case, states, arm)
@@ -133,17 +127,17 @@ def run(arm, args, started_at, ask=input, script=__file__):
 
     word, summary = hat_arm.cases_run(
         GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, one=one, between=between, judge=judged,
-        tables=moves.tables,
+        finish=lambda summary, _rows: stops.note_beyond(summary, beyond), tables=moves.tables,
         parameters=dict(parameters(args), acceleration=register, tracker=tracker, planner=verdict["planner"], stop="the tracker's brake"
                         if tracker else "hold commanded"),
         bar={"distance_times_the_research": stops.FACTOR, "swing_back_ticks": BAR_SWING_TICKS})
-    for line in table(args, summary, tracker):
+    for line in summary["beyond_the_bar"] + table(args):
         arm.say(line)
     arm.finish_session(ask)
     return word
 
 
-def table(args, _summary, _tracker):
+def table(args):
     """Both ways of stopping side by side, from this arm's newest records."""
     from lib import records  # noqa: PLC0415
     docs = records.of(records.load(args.records_dir), GATE, args.arm_serial)

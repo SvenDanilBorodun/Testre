@@ -1,2 +1,7 @@
 # A refused record's data (lib/record.py keeps it for the build session); never a record itself.
 records/*/_refused/
+# The record so far of a run that has not ended (lib/record.py Keeper).
+records/*/_open/
+# The bench computer's own: its ports and the rig (sitting.py), the images it flashes (images.sh).
+rig.json
+images/

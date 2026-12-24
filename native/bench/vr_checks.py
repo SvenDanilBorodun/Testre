@@ -20,6 +20,8 @@ On the pilot V1 on its plain adapter, the arm LIMP throughout (nothing here swit
   angles by protractor (design 18:19).
 - ``--manual VR5`` (VR6, VR7, VR8, VR10, VR12, VR13, VR14, VR15): a gate run under today's WSL product, its
   outcome and values entered and recorded (no bench hardware access; ``--port`` is not opened).
+- ``--manual C0``: the arm on a scale, unpowered (owner D-20261214-bench-c0-c1b-added): grams, and what else was weighed. Above
+  1.1 kg the limp falls and the payload holds are not run (RG-H1's far reach would load the shoulder beyond its overload line).
 - ``--manual LEADER-SAMPLES``: the turning force of the loose leader samples (appendix proofs §2), entered as the
   values and recorded the same way.
 
@@ -45,7 +47,9 @@ from lib import bench_bus, driver_ast, hat_bars, record  # noqa: E402
 
 BENCH_GATES = ("VR1", "VR3", "VR4", "VR9", "VR11", "VR16")
 LEADER_SAMPLES = "LEADER-SAMPLES"
-MANUAL_GATES = ("VR5", "VR6", "VR7", "VR8", "VR10", "VR12", "VR13", "VR14", "VR15", LEADER_SAMPLES)
+WEIGHT = "C0"
+MOST_G = 1100                        # for the falls and the payloads
+MANUAL_GATES = (WEIGHT, "VR5", "VR6", "VR7", "VR8", "VR10", "VR12", "VR13", "VR14", "VR15", LEADER_SAMPLES)
 ARM_IDS = (1, 2, 3, 4, 5, 6)
 SILENT_IDS = (7, 8)
 MOVE_MIN_TICKS = 40                  # a hand turn of ~20° moves ~230 ticks; 40 (3.5°) is the least that counts
@@ -198,7 +202,21 @@ def bench_gates(bus, args, ask):
     return out
 
 
+def weight(ask):
+    """The arm's weight in grams as the scale shows it, asked until it is a number an arm can weigh."""
+    while True:
+        grams = _number(ask("The whole arm with its base on the scale, no cable pulling, in GRAMS (without the plate and the tower): "))
+        if grams is not None and 300 <= grams <= 6000:
+            break
+        print("that is no weight of this arm in grams (300 to 6000): type it again")
+    more = ask("What else you weighed (free text, e.g. base 410 g, one STS3215 55 g, bag 20.1 g), or Enter: ").strip()
+    print("" if grams <= MOST_G else f"{grams:.0f} g is more than {MOST_G}: no falls and no payload holds; tell the build session first")
+    return {"arm_g": grams, "others": more, "falls_and_payloads": grams <= MOST_G}
+
+
 def manual_gate(gate, ask):
+    if gate == WEIGHT:
+        return weight(ask)
     if gate == LEADER_SAMPLES:
         about = f"{gate}: could the sample be turned and the force read (pass/fail): "
         values = "The force that turns it, per sample (free text, e.g. C001 0.9 N at 100 mm): "

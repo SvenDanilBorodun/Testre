@@ -26,9 +26,11 @@ STEP_S = 1e-3
 CYCLE_STEPS = 10                 # the board writes a goal every 10 ms
 WRITE_STEPS = 1                  # and it reaches the servo about a millisecond after the positions were read
 LOOP_KEYS = ("wn", "zeta", "kappa", "vm_rad_s", "am_rad_s2", "db")
-# What the research ran as the V1 (feetech_sim.INNER_LOOPS["nominal"]) and its heavy joint: held equal to the simulator's by
-# test_native_bench_servo_model.py.
+# What the research ran as the V1 (feetech_sim.INNER_LOOPS["nominal"]) and its heavy joint, and the real servos it had data of:
+# held equal to the simulator's by test_native_bench_servo_model.py.
 NOMINAL = {"wn": 55.3, "zeta": 1.16, "kappa": 0.23, "vm_rad_s": 4.7, "am_rad_s2": 60.0, "db": 1.0}
+SO100 = {"wn": 39.1, "zeta": 1.64, "kappa": 0.23, "vm_rad_s": 4.7, "am_rad_s2": 60.0, "db": 1.0}    # its fit of a real SO-100
+SO100_HEAVY = {"wn": 39.1 * 0.7, "zeta": 1.64 / 0.7, "kappa": 0.23, "vm_rad_s": 4.7, "am_rad_s2": 15.0, "db": 1.0}
 HEAVY = {"wn": 55.3 * 0.7, "zeta": 1.16 / 0.7, "kappa": 0.23, "vm_rad_s": 4.7, "am_rad_s2": 15.0, "db": 1.0}
 GOAL_SPEED = 2840.0
 

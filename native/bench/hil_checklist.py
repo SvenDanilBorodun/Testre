@@ -233,14 +233,14 @@ class Items:
         self.limp()
         arm = self.arm
         arm.disconnect()
-        self.ask("In build/diag: python -m esptool --chip esp32 --port <port> --baud 460800 write-flash @flash_args ; "
-                 "then press Enter ")
+        self.ask("In a SECOND window flash build/diag: python native/bench/flash_image.py diag --port <this port> ; then press "
+                 "Enter here ")
         try:
             variant = arm.connect(within_s=15)["variant"]
         except BenchStop:
             variant = None
         arm.disconnect()
-        self.ask("Now the same in build/prod, then press Enter ")
+        self.ask("Now the same with build/prod: python native/bench/flash_image.py prod --port <this port> ; then press Enter here ")
         back = arm.connect(within_s=15)["variant"]
         if back != G.VARIANT_PROD:
             raise BenchStop("the prod image is not back on the board")

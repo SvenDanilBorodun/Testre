@@ -37,7 +37,7 @@ JUMP_RAD = 0.25
 # Three poses of the arm, the joints' own places in them: upright, reaching out, folded back (rad).
 POSES = {
     "upright": (0.0, 1.5708, 2.0, 0.0, 0.0, 0.8),
-    "reaching": (0.4, 1.9, 2.3, -0.8, 0.3, 0.6),
+    "reaching": (0.4, 1.7, 2.3, -0.8, 0.3, 0.6),
     "folded": (-0.4, 0.8, 1.1, 0.5, -0.3, 0.9),
 }
 CASES = tuple(f"{pose}:{joint + 1}" for pose in POSES for joint in range(N))
@@ -88,6 +88,15 @@ def planner_of(args):
     if verdict["planner"] == "can not tell":
         return ("vc", "none"), verdict
     return (verdict["planner"],), verdict
+
+
+def servos_of(args, register):
+    """What the stops and jumps of this arm are compared with (``stops.Servos``): X1's planner, and the loops X2 measured at the gain it
+    ships with. (servos, X1's verdict)."""
+    from lib import stops  # noqa: PLC0415 - numpy
+    verdict = x1.judge_records(args)
+    mine = [d for d in records.of(records.load(args.records_dir), GATE, args.arm_serial) if not d["parameters"].get("trial")]
+    return stops.Servos(verdict, register, mine[-1]["summary"].get("simulator") if mine else None), verdict
 
 
 def evaluate(tracks_of, acceleration, planners, bar=BAR_RMS_TICKS):

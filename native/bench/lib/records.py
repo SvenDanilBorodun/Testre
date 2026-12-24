@@ -13,12 +13,13 @@ from __future__ import annotations
 import json
 import os
 
-from . import record
+from . import record, trial
 
 
 def load(records_dir=None):
-    """Every whole record, the oldest first. A folder that is none (a refused one, a run still open, a trial's note) begins with
-    ``_`` or ``.``; a damaged one is left out and named by ``damaged``."""
+    """Every whole record that counts, the oldest first. A folder that is none (a refused one, a run still open, a trial's note)
+    begins with ``_`` or ``.``; a damaged one is left out and named by ``damaged``; a trial's run whose value was gone does not
+    count (``trial.counts``)."""
     root = record.phase_dir(records_dir)
     out = []
     for name in sorted(os.listdir(root)) if os.path.isdir(root) else ():
@@ -29,7 +30,7 @@ def load(records_dir=None):
                 doc = json.load(fh)
         except (OSError, ValueError):
             continue
-        if not record.record_problems(doc):
+        if not record.record_problems(doc) and trial.counts(doc, records_dir):
             doc["folder"] = os.path.join(root, name)
             out.append(doc)
     return sorted(out, key=lambda d: (d["started_at"], int(d["record_id"].rsplit("-", 1)[1])))

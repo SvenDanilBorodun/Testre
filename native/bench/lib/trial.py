@@ -70,6 +70,33 @@ def close(doc, name, records_dir=None):
     return path
 
 
+def closed(records_dir=None):
+    """The notes of every trial that was closed."""
+    where, out = folder(records_dir), []
+    for name in sorted(os.listdir(where)) if os.path.isdir(where) else ():
+        if name.endswith(".json") and name != OPEN:
+            with open(os.path.join(where, name), encoding="utf-8") as fh:
+                out.append(json.load(fh))
+    return out
+
+
+def counts(doc, records_dir=None):
+    """Does a run's record count? One without a trial does. One with a trial does when the servos really carried the value: the
+    ``restore`` after it still found it in all six (a power cycle in between would have taken it), or the trial is still open."""
+    name = doc["parameters"].get("trial")
+    if name is None:
+        return True
+    value = TRIALS[name][1]
+    if any(n["trial"] == name and n["opened_at"] <= doc["started_at"] <= n["closed_at"] and
+           set(n["found_at_restore"].values()) == {value} for n in closed(records_dir)):
+        return True
+    try:
+        now = note(records_dir)
+    except ValueError:
+        return False
+    return now is not None and now["trial"] == name and now["opened_at"] <= doc["started_at"]
+
+
 RESTORE = "python native/bench/trial_registers.py restore --bench --port <the HAT's servo socket>"
 
 

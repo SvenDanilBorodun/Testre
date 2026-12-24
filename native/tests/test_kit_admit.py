@@ -1425,6 +1425,29 @@ def test_hundreds_that_never_come_back_hold_no_start_either(pc, monkeypatch):
     word = pc.start(C)
     assert time.monotonic() - began < 10 and len(word["unread"]) == 100 and pc.reads(C) == measured
     assert sum(thread.name == "kit-calib" for thread in threading.enumerate()) < 30, "nor is a thread left behind for each"
+    listed = json.loads(pc.file(C, "seen.json").read_text("utf-8"))
+    late, asked, folder = listed["late"], [], kit_calib._folder
+    assert 70 < len(late) < 100 and set(late) < set(listed["unread"])
+    monkeypatch.setattr(kit_calib, "_folder", lambda path: asked.append(path.name) or folder(path))
+    pc.start(C)
+    assert asked[:2] == [C, A] and set(asked[2:]) <= set(late), "the next start goes on where this one stopped"
+
+
+def test_what_stays_is_named_as_soon_as_it_can_be_read(pc, monkeypatch):
+    """Nothing could be chosen, and the file itself is held for one moment more: that is no „keine“."""
+    pc.start(A)
+    pc.measure(A)
+    refused, real = [], open
+
+    def busy(path, *how, **more):
+        if str(path).endswith("arm_check.json") and len(refused) < 3:
+            refused.append(path)
+            raise held(path)
+        return real(path, *how, **more)
+    monkeypatch.setattr(kit_state, "open", busy, raising=False)
+    with without(pc, monkeypatch, A):
+        word = pc.start(A)
+    assert len(refused) == 3 and (word["present"], word["kind"], word["code"]) == (True, "arm_check", "kept")
 
 
 def test_our_own_file_that_cannot_be_read_stays_as_it_is(pc, monkeypatch, lines):

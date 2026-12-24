@@ -164,11 +164,9 @@ class Record(NamedTuple):
         original's would have."""
         if self.stands_in and not other.stands_in:
             return not other.had_seen(self) and self.had_seen(other)
-        if self.had_seen(other) or not other.stands_in and other.had_seen(self):
+        if self.had_seen(other) or other.had_seen(self):
             return self.had_seen(other)
-        if other.stands_in and self.fingerprint in other.seen:
-            return not other.had_seen(self)
-        return not other.blind & {self.folder, EVERYBODY}
+        return other.stands_in and self.fingerprint in other.seen or not other.blind & {self.folder, EVERYBODY}
 
 
 class List(NamedTuple):
@@ -455,9 +453,8 @@ def _folder(path: Path) -> tuple:
             if waits and (data is None or mark in [record.fingerprint for record in records]):
                 continue                                     # the power went while it was written, or it is in its place by now
             kind = waits[1] if waits else name.removesuffix(".json")
-            copy_of = own.copies.get(mark) if own.copies.get(mark) != path.name else None
             blind = own.blind.get(mark, ()) if mark in seen else own.unread
-            records.append(Record(path.name, kind, raws[name], data, mark, seen, frozenset(blind), copy_of,
+            records.append(Record(path.name, kind, raws[name], data, mark, seen, frozenset(blind), own.copies.get(mark),
                                   waits[0] if waits else ""))
     return records, own
 

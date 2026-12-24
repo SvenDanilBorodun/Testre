@@ -148,13 +148,13 @@ class Account:
         choice = kit_calib.select(records, judge)
         shutil.rmtree(self.folder / INCOMING, ignore_errors=True)            # of a start that was cut off
         with platform_compat.patience(HELD_S):
-            aside = self._take(choice, judge, found, was)
+            self._take(choice, judge, found, was)
             shutil.rmtree(self.folder / INCOMING, ignore_errors=True)
         if found.unread:
             _LOGGER.warning("it was chosen without the calibrations of these folders, which could not be read: "
                             + ", ".join(f"{name} ({why})" for name, why in found.unread.items()))
         damaged = [record.folder for record in found.records if record.data is None and record.folder != own]
-        return self.word(bool(aside) or (self._now.code, self._now.holds) != (was.code, was.holds), [*found.unread, *damaged])
+        return self.word((self._now.code, self._now.holds) != (was.code, was.holds), [*found.unread, *damaged])
 
     def kept(self) -> dict:
         """Nothing could be chosen: what lies in this account's folder holds as it did. What is measured now counts as measured
@@ -225,8 +225,8 @@ class Account:
 
     # ── the files ──────────────────────────────────────────────────────────
 
-    def _take(self, choice, judge, found, was) -> list:
-        """Make the winner the one record of this folder; the words under which others were to be set aside.
+    def _take(self, choice, judge, found, was) -> None:
+        """Make the winner the one record of this folder.
 
         First what is new is brought in beside everything, and the list says what will lie there and which of it are copies.
         Then the places change: over a copy with one rename; what is this account's own is set aside first and comes back when
@@ -239,7 +239,7 @@ class Account:
         lies, keep = {kind: record.data for kind, record in mine.items()}, winner is not None and _is_there(winner, mine)
 
         def word_for(record) -> str:
-            return "rejected" if record is None or record.data is None or judge(record) == "none" else "superseded"
+            return "rejected" if record is None or judge(record) == "none" else "superseded"
         # what lies in a place and has to go: the word of its new name, "" for a copy, which has an original
         goes = {kind: "" if kind in mine and mine[kind].copy_of else word_for(mine.get(kind))
                 for kind in kit_calib.RECORDS if os.path.lexists(self._path(kind)) and not (keep and winner.kind == kind)}
@@ -288,7 +288,6 @@ class Account:
                 lies.pop(kind, None)
             self._store_module.remember(str(self._path(kind)), lies.get(kind), unfit)
         self._sweep({record.waits for record in own if record.waits})
-        return aside
 
     def _sweep(self, kept: set) -> None:
         """What else the store began to write and never finished, and what belongs to a step that has failed, its note last."""
@@ -362,8 +361,7 @@ class Account:
             return "contract_changed", ()
         if newer:
             return "newer_unfit", newer
-        if winner.fingerprint == before and "superseded" not in aside and was.code in ("own", "adopted", "replaced", "older",
-                                                                                        "newer_unfit"):
+        if winner.fingerprint == before and was.code in ("own", "adopted", "replaced", "older", "newer_unfit"):
             return was.code, was.newer
         if before in was.seen and winner.fingerprint in was.seen[:was.seen.index(before)]:
             return "older", ()                               # the one that held is gone, and this one had lost to it

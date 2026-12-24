@@ -158,6 +158,14 @@ def test_what_could_not_be_read_is_said_and_nothing_against_it(kit, disk, lines)
     assert texts_de.CALIBRATION_NEWEST_DE not in said["message"] and said["message"].endswith("Vielleicht liegt dort eine neuere.")
 
 
+def test_an_account_s_second_folder_is_its_own(kit, disk):
+    """The first name was somebody else's (``kit_calib.ensure_own_folder``); the page says „own“ all the same."""
+    put(kit, disk, A, {**TODAY, "created_utc": AT})
+    (kit / "calib" / A).rename(kit / "calib" / f"{A}.2")
+    assert (looked(kit)["own"], looked(kit)["code"], looked(kit)["message"]) == (True, "own", "")
+    assert heard(kit, {"folder": f"{A}.2", "code": "own"})["own"] is True and looked(kit, B)["account"] == "max"
+
+
 def test_our_copy_answers_for_a_folder_that_cannot_be_read(kit, disk, monkeypatch):
     """Else the page said that the calibration is gone, while the next start takes it from our copy."""
     record = {**TODAY, "created_utc": AT}

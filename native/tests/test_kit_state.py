@@ -390,13 +390,20 @@ class Clock:
     """``time.monotonic`` of the PC, for every station on it."""
 
     def __init__(self, monkeypatch) -> None:
-        self.now = 50_000.0
+        self.now, self.utc = 50_000.0, 1_800_000_000.0
         for module in (kit_state, arm_watch):
             monkeypatch.setattr(module, "time", self)
         self.sleep = time.sleep
 
     def monotonic(self) -> float:
         return self.now
+
+    def time(self) -> float:
+        return self.utc
+
+    def starts_anew(self, off_s: float, up_s: float) -> None:
+        """The PC was off for so long and has been up for so long."""
+        self.now, self.utc = up_s, self.utc + off_s + up_s
 
 
 @pytest.fixture
@@ -477,10 +484,31 @@ def test_a_pc_that_was_started_anew_has_another_clock(machine, clock):
     kit.take("environment")
     kit.arm.looked(True)
     kit.release("environment")
-    clock.now = 45.0                             # it was off for a moment, and the arm's supply was not
-    assert of(EVA, machine).arm_left_s() == LONGEST - 45
-    clock.now = LONGEST + 1
+    clock.starts_anew(off_s=20.0, up_s=45.0)     # it was off for a moment, and the arm's supply was not
+    assert of(EVA, machine).arm_left_s() == LONGEST - 65
+    clock.now, clock.utc = clock.now + LONGEST, clock.utc + LONGEST
     assert of(EVA, machine).arm_left_s() == 0.0
+
+
+def test_an_arm_of_yesterday_is_none_this_morning(machine, clock):
+    """The lesson ended with „Stoppen“, app and PC were closed at once; today the arm is not even plugged in."""
+    kit = of(MAX, machine)
+    kit.take("environment")
+    kit.arm.looked(True)
+    kit.release("environment")
+    clock.starts_anew(off_s=16 * 3600.0, up_s=40.0)
+    today = of(MAX, machine)
+    assert today.arm_left_s() == 0.0 and today.take("a look") is None and today.arm.alone() == ""
+
+
+def test_a_pc_whose_calendar_is_wrong_is_believed_its_own_start(machine, clock):
+    """An empty battery: after the start it is 2019. What cannot be true shortens nothing."""
+    kit = of(MAX, machine)
+    kit.take("environment")
+    kit.arm.looked(True)
+    kit.release("environment")
+    clock.now, clock.utc = 45.0, 1_560_000_000.0
+    assert of(EVA, machine).arm_left_s() == LONGEST - 45
 
 
 def test_an_arm_that_could_not_be_told_is_still_known_to_its_own_station(machine, clock, monkeypatch):
@@ -499,8 +527,10 @@ def test_an_arm_that_could_not_be_told_is_still_known_to_its_own_station(machine
     assert kit.arm_left_s() == other.arm_left_s() == 0.0
 
 
-@pytest.mark.parametrize("line", [b"", b"{", b"[1]", b"5", b'{"until": "9"}', b'{"until": NaN}', b'{"until": true}', b'{"until": 50100}',
-                                  b'{"since": 50100.0}', b'{"until": 50100.0, "x": 1}', b"\xff\xfe", b"[" * 2000], ids=range(12))
+@pytest.mark.parametrize("line", [b"", b"{", b"[1]", b"5", b'{"until": "9", "utc": 1.0}', b'{"until": NaN, "utc": 1.0}',
+                                  b'{"until": true, "utc": 1.0}', b'{"until": 50100, "utc": 1800000100.0}', b'{"until": 50100.0}',
+                                  b'{"since": 50100.0, "utc": 1800000100.0}', b'{"until": 50100.0, "utc": 1800000100.0, "x": 1}',
+                                  b"\xff\xfe", b"[" * 2000], ids=range(13))
 def test_what_anybody_may_have_written_there_is_no_arm(machine, clock, line):
     """The file is every account's to write while nobody has it."""
     with open(machine / "owner.lock", "r+b") as lock:

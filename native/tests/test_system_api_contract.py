@@ -396,7 +396,7 @@ def test_the_status_warns_of_an_arm_while_it_is_true(tmp_path, monkeypatch):
         station.let_go()
         assert warning() == texts_de.ARM_DE[arm_watch.ALONE], "nor does it need the robot for that"
         monkeypatch.setattr(kit_state, "time", types.SimpleNamespace(
-            sleep=time.sleep, monotonic=lambda: time.monotonic() + arm_watch.LETS_GO_S))
+            sleep=time.sleep, time=time.time, monotonic=lambda: time.monotonic() + arm_watch.LETS_GO_S))
         assert warning() == "", "the board has let go: that sentence is untrue now"
 
 

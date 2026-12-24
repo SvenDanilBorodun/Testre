@@ -34,7 +34,7 @@ import secrets
 import sys
 
 import edubotics_sources
-from edubotics_robot import sidecar
+from edubotics_robot import kit_state, sidecar
 
 COMPAT_ROS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "compat_ros")
 NODE_NAME = "physical_ai_server"
@@ -104,6 +104,7 @@ def boot(control, files=None, *, internal_secret) -> None:
     daten = sidecar.SidecarSupervisor(control, internal_secret, link_secret=link_secret)
     try:
         daten.start()
+        kit_state.admit_arm_check(control)
         from physical_ai_server import physical_ai_server as node_file
         node_file.main()
     finally:

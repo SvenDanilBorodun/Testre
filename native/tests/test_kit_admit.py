@@ -1181,6 +1181,55 @@ def test_the_station_hears_of_the_choice_and_of_what_is_measured_afterwards(pc, 
     assert len(control.sent) == 3
 
 
+def test_the_real_tier_takes_it_on_the_real_disk_before_the_node_is_there(tmp_path):
+    """The whole robot tier as the station starts it, over two folders of this very account with owners and lists as this disk
+    has them: what lies in the second one was measured before the first one was there."""
+    from edubotics_proc import channel, spawn
+    from edubotics_station import ports
+    from physical_ai_server.workflow.autocal import store
+
+    me = ports.user_sid()
+    (tmp_path / "kit" / "calib").mkdir(parents=True)
+    own = kit_calib.ensure_own_folder(tmp_path / "kit", me, False)
+    other = own.with_name(f"{me}.2")
+    kit_calib.SYSTEM.make_folder(other, f"O:{me}" + kit_calib.PRIVATE_SDDL.format(sid=me))
+    measured = calibrations.arm_check()
+    store.Store(str(other)).write(measured)
+    env = dict(os.environ, EDUBOTICS_ROBOT_TYPE=V1, EDUBOTICS_CALIB_DIR=str(own), EDUBOTICS_DATA_ROOT=str(tmp_path / "datasets"),
+               HF_HOME=str(tmp_path / "hf"), HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_DISABLE_IMPLICIT_TOKEN="1", HOME=str(tmp_path),
+               USERPROFILE=str(tmp_path))
+    parent, theirs = channel.pair()
+    child = spawn.spawn_child(spawn.python_argv("-c", "import sys; sys.path.insert(0, sys.argv.pop(1)); from edubotics_robot import "
+                                                "__main__ as tier; sys.exit(tier.main(sys.argv[1:]))", str(ENGINE), "--control",
+                                                str(theirs.number)),
+                              inherit_handles=[theirs.number], env=env, stdin_lines=["aB3_" + "x" * 39 + "-Z9"])
+    theirs.close()
+    output: list = []
+    readers = [threading.Thread(target=lambda stream=stream: output.extend(stream), daemon=True)
+               for stream in (child.stdout, child.stderr)]
+    for reader in readers:
+        reader.start()
+    try:
+        said, end = [], time.monotonic() + 300
+        while time.monotonic() < end and child.poll() is None and (not said or said[-1]["event"] != "ready"):
+            if (event := parent.receive(0.2)) is not None:
+                said += [event] if event["event"] != "port" else []
+        assert [event["event"] for event in said] == ["arm_check", "ready"], b"".join(output[-40:]).decode("utf-8", "replace")
+        assert (said[0]["folder"], said[0]["code"], said[0]["present"]) == (other.name, "adopted", True)
+        parent.send("shutdown")
+        assert child.wait(300) == 0
+    finally:
+        if child.poll() is None:
+            child.kill()
+        child.wait(300)
+        for reader in readers:
+            reader.join(300)
+        for stream in (child.stdout, child.stderr):
+            stream.close()
+        parent.close()
+    assert store.Store(str(own)).read(V1, SIZE).data == measured and sorted(os.listdir(own)) == ["calibration"]
+
+
 # ── no bound is written down twice ───────────────────────────────────────────────────────────────────────────
 
 NUMBERS = {

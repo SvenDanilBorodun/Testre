@@ -117,6 +117,10 @@ class Place:
     def let_go(self, use) -> None:
         self.kit.release(use)
 
+    def heard(self, word: dict) -> None:
+        """Which calibration the robot tier took, and why."""
+        self.kit.calibration.heard(word)
+
     def prepare(self, use) -> Prepared:
         """The folders and the environment of one start. After Windows was asked for the school's proxy, whose answer is
         in this process's own environment."""

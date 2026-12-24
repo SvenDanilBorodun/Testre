@@ -39,7 +39,7 @@ CHILD_TIMEOUT_S = 300   # the boot took 2.5 s on a workstation
 NODE_MODULE = "physical_ai_server.physical_ai_server"
 # The steps of ``boot`` in their order, each recognised by the call or import that is it.
 STEPS = ("install", "connect", "sidecar", "admit_arm_check", "import_node", "main")
-REQUIRED_NOW = ("install", "sidecar", "import_node", "main")
+REQUIRED_NOW = ("install", "sidecar", "admit_arm_check", "import_node", "main")
 INTERNAL = "aB3_" + "x" * 39 + "-Z9"        # an internal secret of the station's shape, on the tier's stdin
 
 

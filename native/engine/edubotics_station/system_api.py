@@ -157,7 +157,9 @@ class SystemApi:
             "update_mode": self._policy.update_mode,
             "firmware": {"version": verdict.firmware_version, "protocol": verdict.firmware_protocol,
                          "update_available": False, "embedded": False},
-            "kit": {"scope": "machine" if self._policy.for_machine else "user", "holder": holder, "arm_check": None,
+            "kit": {"scope": "machine" if self._policy.for_machine else "user", "holder": holder,
+                    # who has the robot may be measuring anew
+                    "arm_check": self._kit.calibration.said() if holder is None or self._kit.holds else None,
                     "untrusted_folders": self._kit.untrusted_folders},
             "capture": {"ok": capture_ok, "code": capture_code, "message": capture_says},
             "sandbox": {"ok": self._supervisor.sandbox.get("event") == "ready",

@@ -553,6 +553,8 @@ class Supervisor:
       ``arm_state``  any fields of ``Verdict``, by name      C4-09: when its arm link connected, and when one of them
                                                              changes. What it leaves out stays as the last look said;
                                                              ``torqued`` and ``partial_samples`` count while it lives
+      ``arm_check``  ``edubotics_robot.kit_state``'s         which calibration it took, before ``ready``, and again when
+                     ``word``                                this account measured
       ============== ======================================= ============================================================
 
       It hears ``shutdown``, and at a logoff ``session_end {budget_s}`` with a ``shutdown`` right behind it, which is what
@@ -569,8 +571,8 @@ class Supervisor:
       tier (C5-04) take a use of their own.
 
     ``place`` is what a start needs of this PC (``robot_env.Place``): ``take(use)`` and ``let_go(use)``, ``prepare(use)``,
-    ``environment()`` and ``capture_environment()``. A ``use`` of the robot is everything from ``DOWN`` to ``DOWN``: a look,
-    or an environment with its restarts. In between the other accounts of the PC may have it."""
+    ``environment()``, ``capture_environment()`` and ``heard(word)``. A ``use`` of the robot is everything from ``DOWN`` to
+    ``DOWN``: a look, or an environment with its restarts. In between the other accounts of the PC may have it."""
 
     def __init__(self, hops, place, protokoll, *, arm_link=None, capture=None, tier=tier_argv) -> None:
         self._hops, self._place, self._protokoll = hops, place, protokoll
@@ -898,6 +900,8 @@ class Supervisor:
             elif said == "arm_state":                    # its own arm link knows better than the last look
                 self.verdict = (self.verdict or Verdict("not_asked"))._replace(
                     **{key: value for key, value in event.items() if key in Verdict._fields})
+            elif said == "arm_check":
+                self._place.heard(event)
         elif name == SANDBOX:
             self.sandbox = event
         elif said == "state":

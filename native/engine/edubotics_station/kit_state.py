@@ -43,7 +43,7 @@ from typing import NamedTuple, Optional
 
 from edubotics_proc import kit_calib
 from edubotics_runtime.logger import Logger
-from edubotics_station import settings, texts_de
+from edubotics_station import calibration, settings, texts_de
 
 ROLES = ("scene", "gripper")
 TOWER, LEGACY = "tower_v1", "legacy"
@@ -83,6 +83,7 @@ class KitState:
     def __init__(self, root: Path, for_machine: bool, account) -> None:
         self.root, self.for_machine, self.account = Path(root), for_machine, account
         self.untrusted_folders = 0
+        self.calibration = calibration.Calibration(self.root, account.sid)
         self._taking = threading.Lock()                       # a look and a reset ask at the same moment
         self._held = None
         self._users: set = set()
@@ -100,12 +101,14 @@ class KitState:
     def take(self, user) -> Optional[str]:
         """Hold the robot for ``user``, a part of this station by any name, until it lets go; the German reason why not."""
         with self._taking:
-            if self._held is None:
+            if new := self._held is None:
                 refusal = self._take()
                 if refusal is not None:
                     return refusal
             self._users.add(user)
-            return None
+        if new:                                              # not under the lock: the page asks who has the robot
+            self.calibration.look()
+        return None
 
     def _take(self) -> Optional[str]:
         if not self._usable(make=True):
@@ -282,17 +285,15 @@ class KitState:
         return self.root / "calib" / self.account.sid
 
     def reset(self) -> bool:
-        """Forget the cameras, the profile, the id and this account's calibration. Whether another account's arm check is
-        still there, and so in force."""
+        """Forget the cameras, the profile, the id and this account's calibration. Whether another account's is still there, and
+        so in force."""
         calib = self.root / "calib"
         for name in (self.account.sid, *(f"{self.account.sid}.{number}" for number in kit_calib.SPARE_NAMES)):
             if kit_calib.folder_verdict(calib / name) in ("ok", "dacl"):
                 shutil.rmtree(calib / name)
         self._spare_id = secrets.token_urlsafe(16)
         self._write(lambda kit: Kit([], LEGACY, False, self._spare_id))
-        with os.scandir(calib) as entries:
-            return any(kit_calib.folder_verdict(entry.path) == "ok" and kit_calib.file_verdict(
-                Path(entry.path, "calibration", "arm_check.json"), entry.name.partition(".")[0]) == "ok" for entry in entries)
+        return self.calibration.look()
 
 
 def _is_id(value) -> bool:

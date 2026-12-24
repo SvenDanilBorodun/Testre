@@ -75,11 +75,9 @@ def test_the_numbers_are_the_code_s_own():
     assert "HUB_CHECK_TIMEOUT_S = 15.0" in data and "result_queue.get(timeout=8.0)" in data
     from edubotics_robot.arm_bridge import link_iface
 
-    from edubotics_robot.arm_bridge import events
-
-    assert link_iface.REQUEST_S == 2.0 and events.TOLD_S == 1.0
-    torque = (REPO / "native/engine/edubotics_robot/arm_bridge/torque.py").read_text("utf-8")
-    assert "READING_S = 0.5 " in torque and budget._POWER_S == 0.5 + 1.0 + 2.0 + 0.5
+    bridge = REPO / "native" / "engine" / "edubotics_robot" / "arm_bridge"         # read: these two need the ROS names
+    assert link_iface.REQUEST_S == 2.0 and "\nTOLD_S = 1.0 " in (bridge / "events.py").read_text("utf-8")
+    assert "\nREADING_S = 0.5 " in (bridge / "torque.py").read_text("utf-8") and budget._POWER_S == 0.5 + 1.0 + 2.0 + 0.5
 
 
 @pytest.fixture

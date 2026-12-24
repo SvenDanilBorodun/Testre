@@ -170,6 +170,7 @@ class ArmSpec(unittest.TestCase):
         self.assertEqual(arm_spec.COLLISION_B + arm_spec.COLLISION_C + arm_spec.COLLISION_D, (0.0,) * 15)
         self.assertEqual(arm_spec.COLLISION_THETA, (300.0,) * 5)
         self.assertEqual(arm_spec.COLLISION_OMEGA0_RAD_S, (arm_spec.COLLISION_VELOCITY_GATE_RAD_S,) * 5)
+        self.assertIn("#define BP_COLLISION_FITTED 0 ", render.render_arm_spec_all(render.load_arm_spec())["native/firmware/core/generated/bp_arm_spec.h"])
 
     def test_the_renderer_refuses_what_the_core_cannot_do(self):
         def spec_with(**changes):
@@ -189,11 +190,11 @@ class ArmSpec(unittest.TestCase):
                         {"COLLISION_TAIL_MAX_S": 1.2500005},
                         {"COLLISION_RELAX_SENDS": 0}, {"COLLISION_SETTLE_WINDOW_S": 0.5000005},
                         {"COLLISION_VELOCITY_GATE_RAD_S": 33 * arm_spec.RAD_PER_TICK},
-                        {"COLLISION_FIT_RECORD": 7}, {"GRAVITY_LINK_MASSES": arm_spec.GRAVITY_LINK_MASSES[:4]}):
+                        {"COLLISION_FIT_RECORD": 7}, {"COLLISION_SCOPE_COMPILED": ("teleop", "program")}, {"GRAVITY_LINK_MASSES": arm_spec.GRAVITY_LINK_MASSES[:4]}):
             with self.subTest(changes=list(changes)):
                 with self.assertRaises(ValueError):
                     render.render_arm_spec_all(spec_with(**changes))
-        render.render_arm_spec_all(spec_with(COLLISION_SCOPE_COMPILED=("teleop", "program")))
+        render.render_arm_spec_all(spec_with(COLLISION_SCOPE_COMPILED=("teleop", "program"), COLLISION_FIT_RECORD="B6-20270115-1"))
 
     def test_the_compiled_header_values(self):
         hostbuild.need_compiler(self)
@@ -600,6 +601,7 @@ class Mutants(unittest.TestCase):
         174: ("a link's own mass left out of its joint's torque", "gravity"),
         175: ("the torque's sign flipped", "gravity"),
         176: ("TELEOP armed only with a bit", "collision"),
+        193: ("a model nobody has fitted armed in TELEOP", "collision"),
         179: ("a joint's own missed reply restarts its count at once", "collision"),
         180: ("the restart one missed cycle early", "collision"),
         181: ("the model reads a missed joint's reply instead of its last answer", "collision"),
@@ -642,7 +644,7 @@ class Mutants(unittest.TestCase):
         self.assertNotEqual(prod.returncode, 0)
         self.assertIn("a production build needs the collision stop fitted from a B6 record", prod.stderr)
         self.assertEqual(compile_collision(CORE, 2).returncode, 0, "the bench variant builds")
-        fitted = _scratch_tree(self, "COLLISION_FIT_RECORD = None", 'COLLISION_FIT_RECORD = "B6-20270115-1"')
+        fitted = _scratch_tree(self, FIT)
         done = compile_collision(os.path.join(fitted, "native", "firmware", "core"), 1)
         self.assertEqual(done.returncode, 0, done.stderr)
 
@@ -657,13 +659,17 @@ class Mutants(unittest.TestCase):
                                            os.path.join(tmp, "x.o")], capture_output=True, text=True)
                     self.assertNotEqual(done.returncode, 0)
                     self.assertIn("BP_MUTANT is for the host mutant tests only", done.stderr)
+            done = subprocess.run([hostbuild.compiler(), "-std=c11", "-c", "-DBP_TEST_FITTED=1", "-DBP_VARIANT=1", "-DBP_TRACKER=0", "-I", CORE,
+                                   os.path.join(CORE, "kernel.c"), "-o", os.path.join(tmp, "x.o")], capture_output=True, text=True)
+            self.assertNotEqual(done.returncode, 0, "nor does anything but the arm spec say that the model is fitted")
+            self.assertIn("BP_TEST_FITTED is for the host tests only", done.stderr)
 
     def test_the_joint_signs_have_teeth_under_a_flipped_sign(self):
         """Mutants 177 (the prediction without the joint sign) and 178 (the gravity model's angles without it) change
         nothing while every sign is +1 (today). An arm spec whose joint 2 turns the other way (a new arm spec and
         re-provisioning, D-B9) renders its own vectors, which the core passes and each mutant fails."""
         hostbuild.need_compiler(self, "the scratch build of a flipped sign")
-        root = _scratch_tree(self, "JOINT_SIGNS = (1, 1, 1, 1, 1, 1)", "JOINT_SIGNS = (1, -1, 1, 1, 1, 1)",
+        root = _scratch_tree(self, ("JOINT_SIGNS = (1, 1, 1, 1, 1, 1)", "JOINT_SIGNS = (1, -1, 1, 1, 1, 1)"),
                              driver=("_DEFAULT_SIGNS = (1, 1, 1, 1, 1, 1)", "_DEFAULT_SIGNS = (1, -1, 1, 1, 1, 1)"))
         for mutant, fails in ((0, False), (177, True), (178, True)):
             with self.subTest(mutant=mutant):
@@ -737,6 +743,11 @@ def contact_cycles(case, r, since, sid=2):
 
 
 class CollisionCase(KernelCase):
+    """The stop as it works once B6 has fitted its model (``BP_TEST_FITTED``); ``Unfitted`` has the one of today."""
+
+    def energised(self, bus=None, defines=(), fitted=True, **kw):
+        return super().energised(bus, defines=(*defines, *(("BP_TEST_FITTED=1",) if fitted else ())), **kw)
+
     def held(self, mode, scope=0, settle=True, defines=()):
         """An energised rig in TELEOP (1) or SETPOINT (2) at HOME, CONFIG key 1 = ``scope`` first, streaming at 30 Hz
         until the settle window has passed."""
@@ -1054,9 +1065,14 @@ class Detector(CollisionCase):
     def test_program_scope_follows_the_compiled_constant(self):
         hostbuild.need_compiler(self, "the scratch build of the compiled scope")
         today = _scope_child(_REPO)
-        scratch = _scratch_tree(self, 'COLLISION_SCOPE_COMPILED = ("teleop",)',
-                                'COLLISION_SCOPE_COMPILED = ("teleop", "program")')
-        compiled = _scope_child(scratch)
+        fitted = _scope_child(_scratch_tree(self, FIT))
+        compiled = _scope_child(_scratch_tree(self, FIT, ('COLLISION_SCOPE_COMPILED = ("teleop",)', 'COLLISION_SCOPE_COMPILED = ("teleop", "program")')))
+        # The record's name in the arm spec arms TELEOP, and nothing else does: no switch of a build, no CONFIG, no word of the host.
+        self.assertFalse(today["teleop"]["tripped"], "a model nobody has fitted is armed in no motion by itself")
+        for build in (fitted, compiled):
+            self.assertTrue(build["teleop"]["tripped"], "fitted: armed, and nobody asked")
+            self.assertEqual(build["teleop"]["event_mask"], 0x02)
+        self.assertNotEqual(fitted["arm_spec_hash"], today["arm_spec_hash"], "the board says whether its model is fitted")
         for purpose in PURPOSES:
             with self.subTest(build="('teleop', 'program')", purpose=purpose):
                 got = compiled["moving"][purpose]
@@ -1067,6 +1083,7 @@ class Detector(CollisionCase):
                 self.assertFalse(got["traj_done"], "the path stopped")
             with self.subTest(build="('teleop',)", purpose=purpose):
                 self.assertFalse(today["moving"][purpose]["tripped"], "PROGRAM is not compiled today")
+                self.assertFalse(fitted["moving"][purpose]["tripped"], "nor by the fit alone")
                 self.assertTrue(today["moving_added"][purpose]["tripped"], "unless CONFIG added it")
         for build, result in (("('teleop', 'program')", compiled), ("('teleop',)", today)):
             with self.subTest(build=build, mode="setpoint"):
@@ -1125,11 +1142,11 @@ def moving(purpose, scope):
     r.close()
     return result
 
-def setpoint(scope):
+def streamed(mode, scope):
     r = rig()
     if scope:
         assert r.do("CONFIG", key=1, reserved=0, value=scope) == "ok"
-    assert r.do("MODE", mode=2, reserved=0) == "ok"
+    assert r.do("MODE", mode=mode, reserved=0) == "ok"
     end = r.now + 600_000
     while r.now < end:
         r.setpoint(HOME)
@@ -1148,7 +1165,7 @@ purposes = sys.argv[2].split(",")
 print(json.dumps({
     "moving": {p: moving(p, 0) for p in purposes},
     "moving_added": {p: moving(p, 2) for p in purposes},
-    "setpoint": setpoint(0), "setpoint_added": setpoint(1),
+    "teleop": streamed(1, 0), "setpoint": streamed(2, 0), "setpoint_added": streamed(2, 1),
     "arm_spec_hash": spec.ARM_SPEC_HASH.hex()}))
 """
 
@@ -1161,8 +1178,11 @@ def _scope_child(root):
     return json.loads(done.stdout.strip().splitlines()[-1])
 
 
-def _scratch_tree(case, old, new, driver=None):
-    """A scratch checkout of native/ and the reference files with ``arm_spec.py``'s ``old`` replaced by ``new`` (and,
+FIT = ("COLLISION_FIT_RECORD = None", 'COLLISION_FIT_RECORD = "B6-20270115-1"')          # the line the fit's sign-off turns
+
+
+def _scratch_tree(case, *changes, driver=None):
+    """A scratch checkout of native/ and the reference files with ``arm_spec.py`` changed ((old, new) each) (and,
     given ``driver`` = (old, new), the driver node's too: the arm spec equals the driver), rendered once (render.py,
     the arm spec's ARM_SPEC hash and every vector included)."""
     root = tempfile.mkdtemp(prefix="b16-scope-")
@@ -1178,9 +1198,11 @@ def _scratch_tree(case, old, new, driver=None):
     path = os.path.join(root, "native", "protocol", "arm_spec.py")
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
-    case.assertEqual(text.count(old), 1, old)
+    for old, new in changes:
+        case.assertEqual(text.count(old), 1, old)
+        text = text.replace(old, new)
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write(text.replace(old, new))
+        fh.write(text)
     if driver is not None:
         node = os.path.join(root, *reference_paths.DRIVER_NODE.split("/"))
         with open(node, encoding="utf-8") as fh:
@@ -1192,6 +1214,42 @@ def _scratch_tree(case, old, new, driver=None):
                           capture_output=True, text=True, timeout=600)
     case.assertEqual(done.returncode, 0, done.stderr[-3000:])
     return root
+
+
+class Unfitted(CollisionCase):
+    """Until a B6 record names the model the stop is armed only where CONFIG asks for it (coordinator's decision 2026-12-24): the design
+    values expect twice the weight, and a sound arm at rest read as a push."""
+
+    def energised(self, bus=None, defines=(), **kw):
+        return super().energised(bus, defines=defines, fitted=False, **kw)
+
+    def test_teleop_is_not_armed_whatever_config_names(self):
+        for scope in (0, *SCOPE.values(), sum(SCOPE.values())):
+            with self.subTest(scope=scope):
+                r = self.held(1, scope)
+                since = self.press(r, run_us=1_000_000)
+                self.assertFalse(any(st["flags"] & ARMED for st in r.states()), "the board never says that it is armed")
+                self.assertEqual((r.events("collision"), r.latch), ([], 0))
+                self.assertIsNotNone(contact_cycles(self, r, since)[0], "it was pressed")
+
+    def test_teleops_end_is_not_armed_either(self):
+        r = self.held(1)
+        self.assertEqual(r.do("MODE", mode=0, reserved=0), "ok")
+        self.press(r, run_us=1_000_000)
+        self.assertEqual((r.events("collision"), r.latch), ([], 0))
+
+    def test_config_arms_what_it_names(self):
+        """What B6's contact run and X11 ask for."""
+        r = self.held(2, SCOPE["setpoint"])
+        self.assertTrue(r.last_state()["flags"] & ARMED)
+        self.assertIsNotNone(contact_cycles(self, r, self.press(r))[1])
+        r = self.moving(SCOPE["program"])
+        self.assertTrue(r.last_state()["flags"] & ARMED)
+        self.assertIsNotNone(contact_cycles(self, r, self.press(r))[1])
+
+    def test_a_kernel_that_takes_it_for_fitted_is_found(self):
+        r = self.held(1, defines=("BP_MUTANT=194",))
+        self.assertTrue(r.last_state()["flags"] & ARMED, "the mutant arms it: test_teleop_is_not_armed_whatever_config_names fails on it")
 
 
 class Relax(CollisionCase):

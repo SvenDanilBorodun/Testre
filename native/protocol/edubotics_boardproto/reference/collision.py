@@ -22,8 +22,8 @@ held, and more than ``STALE`` such cycles in a row restart it (coordinator 2026-
 15 candidates of a trip still span at least 150 ms. Both speed comparisons are integer: |ω| ≤ g ⇔
 |vel| ≤ ⌊g / RAD_PER_TICK⌋ for an integer vel.
 
-``in_scope`` is the scope rule: TELEOP always (compiled), SETPOINT and PROGRAM (MOVING/STOPPING) when the
-compiled scope or CONFIG key 1 has their bit; ``event_data`` packs a trip into EVENT ``collision``'s four
+``in_scope`` is the scope rule: TELEOP always once the model is fitted (a design value's judges only what CONFIG
+names), SETPOINT and PROGRAM (MOVING/STOPPING) when the compiled scope or CONFIG key 1 has their bit; ``event_data`` packs a trip into EVENT ``collision``'s four
 words and ``event_residuals`` unpacks them.
 """
 
@@ -201,11 +201,11 @@ def compiled_scope_bits(compiled=spec.COLLISION_SCOPE_COMPILED):
     return bits
 
 
-def in_scope(kernel_state, added, compiled=spec.COLLISION_SCOPE_COMPILED):
+def in_scope(kernel_state, added, compiled=spec.COLLISION_SCOPE_COMPILED, fitted=spec.COLLISION_FIT_RECORD is not None):
     """Whether the detector is armed in ``kernel_state`` (its number) with CONFIG key 1's ``added`` bits."""
     bits = compiled_scope_bits(compiled) | added
     if kernel_state == _KERNEL_STATE["teleop"]:
-        return True
+        return fitted
     if kernel_state == _KERNEL_STATE["setpoint"]:
         return bool(bits >> SCOPE_BIT["setpoint"] & 1)
     if kernel_state in (_KERNEL_STATE["moving"], _KERNEL_STATE["stopping"]):

@@ -304,7 +304,8 @@ def scope_rows():
     rows = []
     for state in sorted(G.ENUMS["kernel_state"].values()):
         for bits in range(4):
-            rows.append([state, bits, int(C.in_scope(state, bits, compiled=("teleop",)))])
+            for fitted in (False, True):
+                rows.append([state, bits, int(fitted), int(C.in_scope(state, bits, compiled=("teleop",), fitted=fitted))])
     return rows
 
 

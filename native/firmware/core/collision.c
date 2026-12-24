@@ -13,7 +13,7 @@
 #include "gravity.h"
 
 /* Mutants exist only in the host mutant tests (-DBP_MUTANT=<n> with -DBP_HOST_BUILD); a firmware build that
- * defines BP_MUTANT does not compile. Here 160–173, 176–184, 190 and 192 (test_native_collision.py::Mutants). */
+ * defines BP_MUTANT does not compile. Here 160–173, 176–184, 190, 192 and 193 (test_native_collision.py::Mutants). */
 #if defined(BP_MUTANT) && !defined(BP_HOST_BUILD)
 #error "BP_MUTANT is for the host mutant tests only"
 #endif
@@ -210,14 +210,16 @@ void bp_collision_step(bp_collision_t *c, const bp_collision_model_t *m, const i
 #endif
 }
 
-int bp_collision_in_scope(uint8_t kernel_state, uint8_t scope_bits)
+int bp_collision_in_scope(uint8_t kernel_state, uint8_t scope_bits, int fitted)
 {
     switch (kernel_state) {
     case BP_KERNEL_STATE_TELEOP:
 #if BP_MUTANT_IS(176)
-        return (scope_bits >> BP_COLLISION_SCOPE_BIT_PROGRAM) & 1u;
+        return fitted && ((scope_bits >> BP_COLLISION_SCOPE_BIT_PROGRAM) & 1u);
+#elif BP_MUTANT_IS(193)
+        return fitted || 1;
 #else
-        return 1;
+        return fitted;
 #endif
     case BP_KERNEL_STATE_SETPOINT:
 #if BP_MUTANT_IS(172)

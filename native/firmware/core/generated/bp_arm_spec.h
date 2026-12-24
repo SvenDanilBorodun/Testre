@@ -218,11 +218,11 @@
 #define BP_TRACKER_SCALE_PCT_MAX 100
 
 /* the collision stop (B16; appendix protocol §7.4). The detector's constants and the per-joint
- * model of joints 1–5 (float32 literals; its B6 record: none, design values). Scope: TELEOP always, plus CONFIG key 1's
- * bits compiled in.
+ * model of joints 1–5 (float32 literals; its B6 record: none, design values). Scope: TELEOP once a B6 record
+ * names the model (until then only what CONFIG key 1 asks for), plus CONFIG key 1's bits compiled in.
  * Speeds compare as integers: |ω| ≤ g ⇔ |vel| ≤ ⌊g / RAD_PER_TICK⌋. */
 #define BP_COLLISION_JOINTS 5
-#define BP_COLLISION_FITTED 0 /* a production build refuses 0 (collision.c): the model must be a B6 record's */
+#define BP_COLLISION_FITTED 0 /* 0: armed only where CONFIG key 1 asks; a production build refuses it (collision.c) */
 #define BP_COLLISION_SCOPE_COMPILED_ADD 0x0u /* COLLISION_SCOPE_COMPILED teleop */
 #define BP_COLLISION_GATE_STEPS 32 /* 0.05 rad/s */
 #define BP_COLLISION_DEBOUNCE_CYCLES 15

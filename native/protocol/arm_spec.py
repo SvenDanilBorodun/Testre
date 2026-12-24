@@ -335,8 +335,10 @@ COLLISION_TAIL_REST_S = 0.3
 COLLISION_TAIL_MAX_S = 1.25
 # The residual model per joint 1–5, in load units (±1000 = full PWM): pred = a·τ + b·sign(ω)·[|ω| > ω0] + c·ω + d
 # with τ the gravity torque (N·m) and ω the speed (rad/s), both in the servo's own direction; a trip candidate is
-# |load − pred| ≥ θ at |ω| ≤ the gate. COLLISION_FIT_RECORD names the B6 record b6_fit.py fitted them from; None:
-# no bench has run, and these are design values (ASSUMPTION): a = the simulator's load per N·m (≈ 1000 / the
+# |load − pred| ≥ θ at |ω| ≤ the gate. COLLISION_FIT_RECORD names the B6 record b6_fit.py fitted them from, and with
+# it the stop is armed in its whole scope. None: no bench has run, the stop is armed only where CONFIG key 1 asks for it
+# (a sound arm of the weight calculation, which is half the URDF's masses above, tripped itself at rest in 28 % of the
+# poses), no production image builds, and these are design values (ASSUMPTION): a = the simulator's load per N·m (≈ 1000 / the
 # vendor's stall torque, STS3215 on joints 1, 4, 5 and STS3250 on 2, 3), b = c = d = 0, θ = 300 (the OMX's
 # calibration floor, 0.30 of full scale), ω0 = the gate. B6 replaces them before the stop is signed off.
 COLLISION_FIT_RECORD = None

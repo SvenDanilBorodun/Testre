@@ -1053,6 +1053,9 @@ depends on it any more. **Register 40 receives only {0, 1} in every variant** (t
   PROGRAM is MOVING/STOPPING, which every TRAJ enters whatever the arm link's `purpose` tag (`program`, `home`, the
   sync glide's), so the scope covers every rail message: programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides. A changed constant changes the `ARM_SPEC`
   hash, so the arm link and the board always agree on it.
+- **Until a B6 record names the model** (`COLLISION_FIT_RECORD` `None`) the stop is armed only in what CONFIG names, TELEOP not
+  at all, and no compiled scope but TELEOP renders (D-20261224-b16-unfitted-arms-on-config): with the URDF's masses a sound
+  arm at rest reads as a push. The record's name in `arm_spec.py` arms the whole scope, and nothing else does.
 - Trip: source frozen (setpoints ignored, queue cleared), goal := measured (torqued joints), re-captured at +0.35 s and
   +0.70 s (the OMX `RELAX_RESEND_EVERY_S`, `RELAX_SENDS` 3, without the DDS delay `RELAX_DELAY_S`, which was a ROS
   artefact), latch `COLLISION`, event `collision` (joint mask, residuals in `data`) — one name each, used by spec C

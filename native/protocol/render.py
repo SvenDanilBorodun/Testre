@@ -1993,6 +1993,8 @@ def validate_collision_spec(a):
         raise ValueError("the relax sends")
     if a.COLLISION_FIT_RECORD is not None and not isinstance(a.COLLISION_FIT_RECORD, str):
         raise ValueError("COLLISION_FIT_RECORD names a bench record id or is None")
+    if a.COLLISION_FIT_RECORD is None and tuple(a.COLLISION_SCOPE_COMPILED) != ("teleop",):
+        raise ValueError("COLLISION_SCOPE_COMPILED: a model nobody has fitted is armed in no motion by itself")
     for name in ("GRAVITY_JOINT_XYZ", "GRAVITY_JOINT_RPY", "GRAVITY_JOINT_AXES", "GRAVITY_FIXED_ROT"):
         if len(getattr(a, name)) != n:
             raise ValueError(f"arm_spec.{name}: one entry per joint 1–{n}")
@@ -2130,14 +2132,14 @@ def render_arm_spec_h(a):
     define("BP_TRACKER_SCALE_PCT_MAX", a.TRACKER_SCALE_PCT_RANGE[1])
     out.append("\n/* the collision stop (B16; appendix protocol §7.4). The detector's constants and the per-joint\n"
                " * model of joints 1–5 (float32 literals; its B6 record: "
-               f"{a.COLLISION_FIT_RECORD or 'none, design values'}). Scope: TELEOP always, plus CONFIG key 1's\n"
-               " * bits compiled in.\n"
+               f"{a.COLLISION_FIT_RECORD or 'none, design values'}). Scope: TELEOP once a B6 record\n"
+               " * names the model (until then only what CONFIG key 1 asks for), plus CONFIG key 1's bits compiled in.\n"
                " * Speeds compare as integers: |ω| ≤ g ⇔ |vel| ≤ ⌊g / RAD_PER_TICK⌋. */\n")
     scope_bits = load()["bits"]["collision_scope"]
     compiled_add = sum(1 << scope_bits[name] for name in a.COLLISION_SCOPE_COMPILED if name != "teleop")
     define("BP_COLLISION_JOINTS", a.COLLISION_JOINTS)
     define("BP_COLLISION_FITTED", 0 if a.COLLISION_FIT_RECORD is None else 1,
-           "a production build refuses 0 (collision.c): the model must be a B6 record's")
+           "0: armed only where CONFIG key 1 asks; a production build refuses it (collision.c)")
     define("BP_COLLISION_SCOPE_COMPILED_ADD", f"0x{compiled_add:X}u",
            "COLLISION_SCOPE_COMPILED " + " ".join(a.COLLISION_SCOPE_COMPILED))
     define("BP_COLLISION_GATE_STEPS", speed_steps(a.COLLISION_VELOCITY_GATE_RAD_S, a, "gate"),

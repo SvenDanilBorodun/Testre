@@ -15,7 +15,7 @@
 #include "guards.h"
 
 /* Mutants exist only in the host mutant tests (-DBP_MUTANT=<n> with -DBP_HOST_BUILD); a firmware build that
- * defines BP_MUTANT does not compile. Here 185–189 and 191 (test_native_collision.py::PathEnd and Detector). */
+ * defines BP_MUTANT does not compile. Here 185–189, 191 and 194 (test_native_collision.py::PathEnd and Detector). */
 #if defined(BP_MUTANT) && !defined(BP_HOST_BUILD)
 #error "BP_MUTANT is for the host mutant tests only"
 #endif
@@ -23,6 +23,17 @@
 #define BP_MUTANT_IS(n) (BP_MUTANT == (n))
 #else
 #define BP_MUTANT_IS(n) 0
+#endif
+
+/* Whether the collision stop's model is a B6 record's: the arm spec says it, and nothing else in a firmware build. The host
+ * tests ask how the stop behaves once it is (-DBP_TEST_FITTED). */
+#if defined(BP_TEST_FITTED) && !defined(BP_HOST_BUILD)
+#error "BP_TEST_FITTED is for the host tests only"
+#endif
+#if defined(BP_TEST_FITTED) || BP_MUTANT_IS(194)
+#define COLLISION_FITTED 1
+#else
+#define COLLISION_FITTED BP_COLLISION_FITTED
 #endif
 
 /* What the bench image may be built with, for the motion gates X1, X4, X5 and X8 (build.sh --acceleration,
@@ -981,7 +992,7 @@ static int at_rest(const bp_kernel_t *k)
 }
 
 /* The collision stop (B16; appendix protocol §7.4), before the cycle's commands (§5.2 step 4). Armed in its scope
- * — TELEOP always, SETPOINT and PROGRAM (MOVING/STOPPING) when compiled in or added by CONFIG key 1 — once the
+ * — TELEOP once its model is fitted, SETPOINT and PROGRAM (MOVING/STOPPING) when compiled in or added by CONFIG key 1 — once the
  * settle window has passed, and in the tail of each of them (owner decision 2026-12-14, TELEOP's by the
  * coordinator's): in HOLD after it, until every torqued arm joint has read |vel| within the gate for
  * BP_COLLISION_TAIL_REST_US, at most BP_COLLISION_TAIL_MAX_US after the last cycle judged there. A trip freezes
@@ -994,7 +1005,7 @@ static int at_rest(const bp_kernel_t *k)
 static void collision(bp_kernel_t *k)
 {
     const uint8_t scope = (uint8_t)(BP_COLLISION_SCOPE_COMPILED_ADD | k->collision_scope);
-    const int scoped = bp_collision_in_scope(k->state, scope);
+    const int scoped = bp_collision_in_scope(k->state, scope, COLLISION_FITTED);
     bp_collision_out_t out;
     int32_t r[BP_COLLISION_N];
     size_t j;

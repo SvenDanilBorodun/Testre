@@ -65,8 +65,10 @@ void bp_collision_step(bp_collision_t *c, const bp_collision_model_t *m, const i
                        bp_collision_out_t *out);
 
 /* 1 when the detector is armed in kernel_state with the scope bits (CONFIG key 1's bits, the compiled ones
- * included): TELEOP always, SETPOINT with its bit, MOVING and STOPPING (PROGRAM) with theirs. */
-int bp_collision_in_scope(uint8_t kernel_state, uint8_t scope_bits);
+ * included): TELEOP always once the model is fitted (BP_COLLISION_FITTED), SETPOINT with its bit, MOVING and STOPPING
+ * (PROGRAM) with theirs. A model nobody has fitted judges only where CONFIG asks for it: it does not know the arm's
+ * weight, and a sound arm at rest reads as a push. */
+int bp_collision_in_scope(uint8_t kernel_state, uint8_t scope_bits, int fitted);
 
 /* A residual as EVENT collision carries it: rounded half away from zero, held in the signed 16-bit range. */
 int32_t bp_collision_residual_word(float r);

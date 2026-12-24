@@ -1068,11 +1068,11 @@ static int kv_scope_row(const int64_t *r, int n, unsigned long index, void *ctx)
 {
     int got;
     (void)ctx;
-    if (n != 3) return 1;
-    got = bp_collision_in_scope((uint8_t)r[0], (uint8_t)r[1]);
+    if (n != 4) return 1;
+    got = bp_collision_in_scope((uint8_t)r[0], (uint8_t)r[1], (int)r[2]);
     kv_cases++;
     kv_mix((uint32_t)got);
-    if (got != r[2]) kv_report("collision", index, "the scope differs from the reference");
+    if (got != r[3]) kv_report("collision", index, "the scope differs from the reference");
     return 0;
 }
 

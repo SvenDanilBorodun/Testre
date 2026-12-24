@@ -787,7 +787,8 @@ class Latches(RigCase):
     def test_every_latch_ends_teleop(self):
         for latch in self.LATCHES:
             with self.subTest(latch=latch):
-                rig = self.rig()
+                # the collision stop is armed in TELEOP once B6 has fitted it
+                rig = self.rig(sb_kw={"defines": ("BP_TEST_FITTED=1",)} if latch == "collision" else None)
                 self.assertTrue(rig.activate_teleop().ok)
                 rig.set_leader_pose(moved(POSE, 0, 0.1))
                 rig.run_for(0.3)

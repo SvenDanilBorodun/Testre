@@ -40,6 +40,19 @@ def read_exactly(connection, length: int) -> bytes:
     return got
 
 
+def admit(connection, preamble: str) -> None:
+    """The ingest's side for one connection that is waited for. ``OSError``: it is not ours."""
+    admission = ingest_handshake.Admission(preamble)
+    connection.settimeout(ingest_handshake.WITHIN_S)
+    while not admission.is_admitted:
+        said = connection.recv(admission.wants)
+        if not said:
+            raise ingest_handshake.NotOurs("gone")
+        if answer := admission.hears(said):
+            connection.sendall(answer)
+    connection.settimeout(None)
+
+
 def wait_until(what, within_s: float = WITHIN_S, why=lambda: ""):
     end = time.monotonic() + within_s
     while not (found := what()):
@@ -102,7 +115,7 @@ class Ingest:
 
     def _take(self, connection) -> None:
         try:
-            ingest_handshake.admit(connection, self._preamble())
+            admit(connection, self._preamble())
         except OSError:
             self.refused += 1
             connection.close()
@@ -239,10 +252,10 @@ def _main() -> None:
 
     folder = Path(sys.argv[1])
     given = json.loads((folder / "pc.json").read_text("utf-8"))
-    from edubotics_capture import bridge, today
+    from edubotics_capture import bridge, ops, today, watch
 
     for name, value in given["values"].items():
-        having = [module for module in (bridge, camera_owner, today.camera_bridge, today.scene_split) if hasattr(module, name)]
+        having = [module for module in (bridge, camera_owner, ops, watch, today.camera_bridge, today.scene_split) if hasattr(module, name)]
         assert having, name
         for module in having:
             setattr(module, name, value)

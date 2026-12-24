@@ -50,8 +50,8 @@ def run(page) -> None:
 def test_a_page_gets_the_pictures_of_its_camera_and_of_no_other():
     async def page() -> None:
         table = Table().process()
-        tower, wrist = table.pictures.open("tower"), table.pictures.open("wrist")
-        assert table.told == [("preview_start", 1, "tower"), ("preview_start", 2, "wrist")]
+        tower, wrist = table.pictures.open("tower", 1), table.pictures.open("wrist", 1)
+        assert table.told == [("preview_start", 1, "tower", 1), ("preview_start", 2, "wrist", 1)]
         table.sends(2, b"w1"), table.sends(1, b"t1"), table.sends(7, b"nobody's")
         assert await tower.next() == b"t1" and await wrist.next() == b"w1"
         table.pictures.close(tower)
@@ -65,16 +65,18 @@ def test_two_pages_share_a_camera_and_the_last_one_closes_it():
     """A page that is loaded anew asks before the old one's connection has ended: the camera would be closed and opened again."""
     async def page() -> None:
         table = Table().process()
-        old, new = table.pictures.open("tower"), table.pictures.open("tower")
+        old, new = table.pictures.open("tower", 1), table.pictures.open("tower", 1)
         table.sends(1, b"t1")
         assert await old.next() == await new.next() == b"t1"
         table.pictures.close(old)
         table.pictures.close(old)
-        assert table.told == [("preview_start", 1, "tower")]
+        assert table.told == [("preview_start", 1, "tower", 1)]
         table.pictures.close(new)
         assert table.told[1:] == [("preview_stop", 1)]
-        table.pictures.open("tower")
-        assert table.told[2:] == [("preview_start", 2, "tower")], "a number is never used again: a late picture is nobody's"
+        table.pictures.open("tower", 1)
+        assert table.told[2:] == [("preview_start", 2, "tower", 1)], "a number is never used again: a late picture is nobody's"
+        table.pictures.open("tower", 2)
+        assert table.told[3:] == [("preview_start", 3, "tower", 2)], "what was plugged in there since may be another camera"
     run(page())
 
 
@@ -82,7 +84,7 @@ def test_the_oldest_page_gives_way():
     """A browser has six connections for this server; a page that only opens would take them all."""
     async def page() -> None:
         table = Table().process()
-        views = [table.pictures.open(f"camera {number}") for number in range(camera_pictures.VIEWS_MAX + 2)]
+        views = [table.pictures.open(f"camera {number}", 1) for number in range(camera_pictures.VIEWS_MAX + 2)]
         assert [told for told in table.told if told[0] == "preview_stop"] == [("preview_stop", 1), ("preview_stop", 2)]
         assert await views[0].next() is None and await views[1].next() is None
         table.sends(3, b"p")
@@ -97,7 +99,7 @@ def test_the_oldest_page_gives_way():
 def test_a_slow_page_gets_the_newest_and_holds_nobody_up():
     async def page() -> None:
         table = Table().process()
-        slow = table.pictures.open("tower")
+        slow = table.pictures.open("tower", 1)
         begun = time.monotonic()
         for number in range(400):
             await asyncio.to_thread(table.sends, 1, b"%d " % number + b"x" * 50_000)
@@ -113,24 +115,24 @@ def test_a_slow_page_gets_the_newest_and_holds_nobody_up():
 def test_the_end_of_a_preview_ends_its_pages_and_tells_nobody():
     async def page() -> None:
         table = Table().process()
-        first, second = table.pictures.open("tower"), table.pictures.open("tower")
+        first, second = table.pictures.open("tower", 1), table.pictures.open("tower", 1)
         table.sends(1)
         assert await first.next() is None and await second.next() is None
         table.pictures.close(first), table.pictures.close(second)
-        assert table.told == [("preview_start", 1, "tower")], "the capture process ended it itself"
+        assert table.told == [("preview_start", 1, "tower", 1)], "the capture process ended it itself"
     run(page())
 
 
 def test_a_capture_process_that_is_gone_ends_every_page():
     async def page() -> None:
         table = Table().process()
-        view, waiting = table.pictures.open("tower"), table.pictures.open("wrist")
+        view, waiting = table.pictures.open("tower", 1), table.pictures.open("wrist", 1)
         table.sends(1, b"t1")
         assert await view.next() == b"t1"
         await asyncio.to_thread(table.ends)
         assert await view.next() is None and await waiting.next() is None
         table.process()
-        again = table.pictures.open("tower")
+        again = table.pictures.open("tower", 1)
         table.sends(3, b"t2")
         assert await again.next() == b"t2"
     run(page())
@@ -148,7 +150,7 @@ def test_pages_that_come_and_go_while_pictures_flow_leave_nothing_behind():
         flowing = threading.Thread(target=flow, daemon=True)
         flowing.start()
         for number in range(300):
-            views = [table.pictures.open(f"camera {number % 4}") for _ in range(2)]
+            views = [table.pictures.open(f"camera {number % 4}", 1) for _ in range(2)]
             await asyncio.sleep(0)
             for view in views:
                 table.pictures.close(view)

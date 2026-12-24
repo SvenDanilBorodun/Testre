@@ -25,7 +25,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import capture_rig  # noqa: E402
 import fake_pc  # noqa: E402
-from edubotics_proc import ingest_handshake  # noqa: E402  (fake_pc put native/engine on the path)
+from edubotics_capture import picture  # noqa: E402  (fake_pc put native/capture and native/engine on the path)
+from edubotics_proc import ingest_handshake  # noqa: E402
 
 pytestmark = pytest.mark.stack
 ENGINE = Path(ingest_handshake.__file__).resolve().parents[1]
@@ -58,7 +59,12 @@ for topic in sys.argv[3:6]:
 node.create_subscription(String, sys.argv[6], lambda msg: say(topic=sys.argv[6], text=msg.data), 10)
 ingest = capture_ingest.NativeCameraIngest(sys.argv[2])
 say(port=ingest.port, bound=ingest._listener.getsockname()[0])
-threading.Thread(target=lambda: (sys.stdin.readline(), ingest.close(), os._exit(0)), daemon=True).start()
+def obey():
+    while sys.stdin.readline() == "count\\n":
+        say(cameras=sum(thread.name.startswith("ingest-client") for thread in threading.enumerate()), strangers=len(ingest._strangers))
+    ingest.close()
+    os._exit(0)
+threading.Thread(target=obey, daemon=True).start()
 rclpy.spin(node)
 """
 
@@ -106,6 +112,13 @@ class Taker:
 
     def wait_for_pictures(self, topic: str, count: int) -> list:
         return self.wait_for(lambda: self.pictures(topic) if len(self.pictures(topic)) >= count else None)
+
+    def count(self) -> dict:
+        """How many threads serve a camera, and how many connections have proved nothing yet."""
+        counted = len([said for said in self.said if "cameras" in said])
+        self.process.stdin.write(b"count\n")
+        self.process.stdin.flush()
+        return self.wait_for(lambda: [said for said in list(self.said) if "cameras" in said][counted:])[0]
 
     def connect(self) -> socket.socket:
         return socket.create_connection(("127.0.0.1", self.port), timeout=10)
@@ -188,24 +201,61 @@ def test_one_byte_at_a_time_does_not_hold_a_place_for_longer():
 
 
 def test_a_crowd_of_strangers_never_keeps_our_camera_out(record_property):
-    """Any account of the PC reaches the port. The oldest of them gives way; ours is through long before it would be."""
+    """Any account of the PC reaches the port, as often as it likes, and need not close. Each stranger had a thread, and the
+    oldest gave way by a ``shutdown`` that wakes no reader on Windows: a hundred of them were a hundred threads."""
     with Taker() as taker:
-        arrived = time.monotonic()
-        crowd = [taker.connect() for _ in range(60)]
+        crowd = [taker.connect() for _ in range(100)]
         jpeg = fake_pc.picture("ours")
         begun = time.monotonic()
         with taker.camera() as camera:
             record_property("admitted_s", round(time.monotonic() - begun, 4))
             assert time.monotonic() - begun < 2.0
-            crowd += [taker.connect() for _ in range(60)]
+            crowd += [taker.connect() for _ in range(100)]
+            time.sleep(1.0)
+            counted = taker.count()
+            record_property("counted_after_1_s", str(counted))
+            assert counted["cameras"] == 1 and 1 <= counted["strangers"] <= 64, "a thread is a camera's alone"
             camera.sendall(frame(0, jpeg))
             assert taker.wait_for_pictures(GRIPPER, 1)[0]["sha"] == sha(jpeg), "who proved itself is not one of them any more"
-            assert all(is_closed(stranger) for stranger in crowd[:-16])
-            assert time.monotonic() - arrived < ingest_handshake.WITHIN_S - 1, "they gave way, and did not only run out of time"
+            assert is_closed(crowd[0]) and is_closed(crowd[99]), "the oldest gave way"
+            taker.wait_for(lambda: taker.count()["strangers"] == 0, 2 * ingest_handshake.WITHIN_S)
+            assert all(is_closed(stranger) for stranger in crowd), "and the others' time is over"
         for stranger in crowd:
             stranger.close()
-        knocks = [line for line in taker.log if "did not know this tier's preamble" in line]
-        assert 1 <= len(knocks) <= 4, "said, and not a hundred times"
+        taker.wait_for(lambda: [line for line in taker.log if "100 connection(s) did not know" in line])
+        assert len([line for line in taker.log if "did not know this tier's preamble" in line]) == 3, "at 1, 10 and 100"
+
+
+def test_the_end_of_the_tier_closes_its_port():
+    with Taker() as taker, taker.camera(), taker.connect():
+        taker.process.stdin.write(b"end\n")
+        taker.process.stdin.flush()
+        assert taker.process.wait(WITHIN_S) == 0
+
+
+def nobody_can_read() -> bytes:
+    """A picture whole from its first to its last byte and of the right size, with a damaged header: the recorder's OpenCV
+    gives nothing for it, and the recorder ended the lesson's recording with an error."""
+    import random
+
+    import cv2
+    import numpy
+
+    dice, whole = random.Random(6), fake_pc.picture("good")
+    while True:
+        damaged = bytearray(whole)
+        damaged[dice.randrange(2, 700)] = dice.randrange(256)
+        if picture.is_whole(bytes(damaged), picture.SIZE) and cv2.imdecode(numpy.frombuffer(damaged, numpy.uint8), cv2.IMREAD_COLOR) is None:
+            return bytes(damaged)
+
+
+def test_a_picture_nobody_can_read_ends_no_recording():
+    good, damaged = fake_pc.picture("good"), nobody_can_read()
+    with Taker() as taker, taker.camera() as camera:
+        for cam_id, topic in ((0, GRIPPER), (1, SCENE)):
+            camera.sendall(frame(cam_id, damaged) + frame(cam_id, good))
+            assert [said["sha"] for said in taker.wait_for_pictures(topic, 1)] == [sha(good)]
+            taker.wait_for(lambda: any(f"cam_id={cam_id} (a JPEG nobody can read)" in line for line in taker.log))
 
 
 def test_a_client_that_is_gone_before_it_is_accepted_ends_nothing():

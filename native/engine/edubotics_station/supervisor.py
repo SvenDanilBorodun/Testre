@@ -454,11 +454,11 @@ class Verdict(NamedTuple):
 
 
 class Prepared(NamedTuple):
-    """What a start needs besides the arms: the whole environment of the pair, and the cameras' roles and profile."""
+    """What a start needs besides the arms: the whole environment of the pair, and what the capture process has to know of the
+    kit's cameras (``robot_env.cameras_of``)."""
 
     environment: dict
-    camera_roles: list
-    camera_profile: str
+    cameras: dict
 
 
 class Refused(Exception):
@@ -516,9 +516,9 @@ class _Child:
             self.process.kill()
 
 
-def _camera_change(event: dict) -> tuple:
-    """``(role, was, now)`` of the capture process's ``camera_moved`` or ``camera_unsure``, for ``kit_state``."""
-    return event["role"], event["was"], kit_state.camera_of(event.get("path"), event.get("name"))
+def _camera(event: dict) -> tuple:
+    """``(role, was, camera)`` of the capture process's ``camera_is``, for ``kit_state``."""
+    return event["role"], tuple(event["was"]), kit_state.camera_of(event["path"], event["name"], event["arrived"], event["sure"])
 
 
 def _give(answer: Future, value) -> None:
@@ -546,8 +546,8 @@ class Supervisor:
     * ``capture.argv(control, pictures) -> [str]``: the capture process for its end of a control channel and for the writing
       end of the pipe its previews' pictures come on (``camera_pictures``). What it hears and says is in
       ``edubotics_capture/ops.py``; ``shutdown`` and the end of the channel end it. ``working`` is its sign of life while a
-      question takes long. A camera it finds at another link, or does not know any more, is written into the kit and into
-      what the next capture process is told (``_keep_the_camera``). A line goes to it for a start, a stop, a question or a
+      question takes long. It hears of the kit's cameras (``roles``) when it starts and whenever the page changes them; what
+      it finds out about one is written into the kit and into what the next one is told (``_keep_the_camera``). A line goes to it for a start, a stop, a question or a
       camera somebody begins or ceases to look at: whoever takes ``UNTOLD_MAX`` lines too late is ended.
     * The robot tier, on its control channel:
 
@@ -575,7 +575,7 @@ class Supervisor:
       tier (C5-04) take a use of their own.
 
     ``place`` is what a start needs of this PC (``robot_env.Place``): ``take(use)`` and ``let_go(use)``, ``prepare(use)``,
-    ``environment()``, ``capture_environment()`` and ``camera_changed(role, was, now)``. A ``use`` of the robot is everything
+    ``environment()``, ``capture_environment()``, ``cameras()`` and ``camera_is(role, was, camera)``. A ``use`` of the robot is everything
     from ``DOWN`` to ``DOWN``: a look, or an environment with its restarts. In between the other accounts of the PC may have
     it."""
 
@@ -600,6 +600,8 @@ class Supervisor:
         self.why_not = ""                        # why the last look or preparation let no start go on
         self._verdict_at = float("-inf")
         self.capture_state: dict = {}
+        self.takes_pictures = True               # false: this tier's camera ingest did not start
+        self._reading_cameras = threading.Lock()
         self.pictures = camera_pictures.Pictures(self.tell_capture)
         self.sandbox: dict = {}                  # the broker's last word, „ready" or „unavailable", with its German message;
         #                                          it lives on after either, and „ready" can follow „unavailable"
@@ -628,6 +630,24 @@ class Supervisor:
 
     def tell_capture(self, event: str, **fields) -> None:
         self._events.put(lambda: self._tell_the_capture_process(event, **fields))
+
+    def tell_the_cameras(self) -> None:
+        """The kit's cameras are others now. Beside whoever says so: a file is read."""
+        threading.Thread(target=self._tell_the_cameras, daemon=True, name="station-cameras").start()
+
+    def _tell_the_cameras(self) -> None:
+        with self._reading_cameras:              # what is told last was read last
+            try:
+                cameras = self._place.cameras()
+            except Exception as error:   # noqa: BLE001 - a start brings them as well
+                _LOGGER.error(f"the kit's cameras could not be read ({type(error).__name__}: {error})")
+                return
+            self._events.put(lambda: self._know_the_cameras(cameras))
+
+    def _know_the_cameras(self, cameras: dict) -> None:
+        if self._bridge:                         # chosen in the moment a lesson began: the next capture process has it too
+            self._bridge["roles"] = cameras["roles"]
+        self._tell_the_capture_process("roles", **cameras)
 
     def leave(self, session_end: bool = False) -> None:
         """End every child; ``done`` says when."""
@@ -805,8 +825,7 @@ class Supervisor:
         the one would never see the other die."""
         number = self._machine.number
         secret, preamble = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-        self._bridge = {"preamble": preamble, "roles": self._prepared.camera_roles,
-                        "profile": self._prepared.camera_profile}
+        self._bridge = {"preamble": preamble, **self._prepared.cameras}
         environment = self._prepared.environment
         ends = [channel.ChildEnd(end) for end in multiprocessing.Pipe(duplex=True)]
         control, theirs = channel.pair()
@@ -895,7 +914,7 @@ class Supervisor:
             except (ValueError, TypeError, KeyError):
                 _LOGGER.error(f"the {name} sent a line that is no event: it was skipped")
                 continue
-            if name == CAPTURE and said in ("camera_moved", "camera_unsure"):
+            if name == CAPTURE and said == "camera_is":
                 self._keep_the_camera(event)
             self._events.put(lambda event=event, said=said: self._told(name, child, said, event))
 
@@ -915,8 +934,8 @@ class Supervisor:
             self.sandbox = event
         elif said == "state":
             self.capture_state = event
-        elif said in ("camera_moved", "camera_unsure"):
-            self._bridge["roles"] = kit_state.with_camera_changed(self._bridge["roles"], *_camera_change(event))
+        elif said == "camera_is" and self._bridge:
+            self._bridge["roles"] = kit_state.with_camera(self._bridge["roles"], *_camera(event))
         elif said == "working" and self._question is not None:
             self._question = (*self._question[:2], self._clock.now() + CAPTURE_ANSWER_S)
         elif self._question is not None and said == self._question[0]:
@@ -926,7 +945,7 @@ class Supervisor:
         """Into the kit, on the thread that reads the capture process: one change after the other, and a file somebody holds
         keeps nobody waiting but that process's next line."""
         try:
-            self._place.camera_changed(*_camera_change(event))
+            self._place.camera_is(*_camera(event))
         except Exception as error:   # noqa: BLE001 - the lesson goes on; the next start asks the kit as it is
             _LOGGER.error(f"where a camera is now could not be stored ({type(error).__name__}: {error})")
 
@@ -949,6 +968,7 @@ class Supervisor:
             child.kill()
 
     def _tier_gone(self) -> None:
+        self.takes_pictures = True
         self._hops.close()
         self._next_sandbox = None
         if (broker := self._children.get(SANDBOX)) is not None:
@@ -971,6 +991,7 @@ class Supervisor:
             theirs.close()
             sink.close()
         threading.Thread(target=self.pictures.read, args=(pictures,), daemon=True, name="capture-pictures").start()
+        self.tell_the_cameras()
 
     def _ask_capture(self, event: str, answered_by: str, fields: dict, answer: Future) -> None:
         if CAPTURE not in self._children or self._question is not None:
@@ -990,7 +1011,8 @@ class Supervisor:
             capture.tell(event, **fields)
 
     def _bridge_start(self) -> None:
-        if self._bridge.get("ingest_port") is None:
+        self.takes_pictures = self._bridge.get("ingest_port") is not None
+        if not self.takes_pictures:
             _LOGGER.warning("the robot tier takes no pictures: the capture process is not told to send any")
             return
         self._tell_the_capture_process("bridge_start", **self._bridge)

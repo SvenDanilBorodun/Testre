@@ -35,8 +35,8 @@ from edubotics_proc import channel, spawn  # noqa: E402
 
 FOUND = {"follower_code": "ok", "follower_port": "COM7", "follower_state": "ok", "leader_code": "ok",
          "leader_port": "COM9", "leader_state": "ok", "torqued": False, "firmware_version": "1.0.0", "firmware_protocol": 1}
-CAMERAS = [{"path": "cam-a", "name": "Turm-Kamera (USB 1)", "role": None},
-           {"path": "cam-b", "name": "Kamera (USB 2)", "role": None}]
+CAMERAS = [{"path": "cam-a", "name": "Turm-Kamera (USB 1)", "arrived": 11, "sure": "alone"},
+           {"path": "cam-b", "name": "Kamera (USB 2)", "arrived": 12, "sure": "alone"}]
 
 
 _NOTING = threading.Lock()
@@ -221,7 +221,8 @@ def _capture(stage: Stage, orders: dict, arguments) -> int:
         if orders.get("silent"):
             continue
         if event["event"] == "scan":
-            control.send("scan_result", cameras=orders.get("cameras", CAMERAS))
+            found = [{"arrived": 11, "sure": "alone", **camera} for camera in orders.get("cameras", CAMERAS)]
+            control.send("scan_result", cameras=found, message=orders.get("unlisted", ""))
         elif event["event"] == "probe":
             for _ in range(orders.get("works", 0)):
                 control.send("working")

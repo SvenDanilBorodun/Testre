@@ -366,7 +366,7 @@ def test_every_page_answers_whatever_lies_in_kit_json(tmp_path, disk):
     kit_calib.apply_installer_acl(root)
     disk.account = EVA.sid
     writer = kit_state.KitState(tmp_path / "written", False, MAX)
-    kits = [{"camera_roles": [{"path": f"cam-{number}", "name": "Kamera für „Szene“", "role": "scene"}] * (number % 3 > 0),
+    kits = [{"camera_roles": [hostile.entry(f"cam-{number}", "scene", "Kamera für „Szene“")] * (number % 3 > 0),
              "scene_camera_profile": "legacy", "wrist_camera": number % 2 == 0, "station_id": f"{number:020}"} for number in range(9)]
 
     def change(values: dict) -> bytes:
@@ -390,7 +390,7 @@ def test_every_page_answers_whatever_lies_in_kit_json(tmp_path, disk):
             with open(root / "kit.json", "r+b") as file:
                 file.write(raw)
             good = good or {"camera_roles": [], "scene_camera_profile": "legacy", "wrist_camera": False}
-            assert shown() == tuple(good[key] for key in ("camera_roles", "scene_camera_profile", "wrist_camera")), what
+            assert shown() == (kit_state.shown(good["camera_roles"]), good["scene_camera_profile"], good["wrist_camera"]), what
             assert [camera["path"] for camera in asked("GET", "/cameras/scan")["cameras"]] == ["cam-a", "cam-b"]
             path = dice.choice(["cam-a", "cam-b"])
             asked("POST", "/cameras/roles", {"cameras": [{"path": path, "role": "scene"}]})
@@ -402,7 +402,7 @@ def test_every_page_answers_whatever_lies_in_kit_json(tmp_path, disk):
                 asked("POST", "/environment/start", {})
                 starts = number // 15 + 1
                 told = station.stage.wait_for("capture", "bridge_start", starts)
-                assert len(told) == starts and told[-1]["roles"] == cameras
+                assert len(told) == starts and kit_state.shown(told[-1]["roles"]) == cameras
                 asked("POST", "/environment/stop", {})
             if number % 15 == 8:
                 with open(root / "kit.json", "r+b") as file:
@@ -750,7 +750,7 @@ def test_the_tower_s_profile_is_the_probe_s_to_decide(tmp_path):
 def test_another_scene_camera_under_the_tower_s_profile_is_tried_too(tmp_path):
     with Station(tmp_path) as station:
         station.ask("GET", "/cameras/scan")
-        station.kit.change(camera_roles=[{"path": "cam-a", "name": "", "role": "scene"}], scene_camera_profile="tower_v1")
+        station.kit.change(camera_roles=[hostile.entry("cam-a", "scene")], scene_camera_profile="tower_v1")
         same_one = {"cameras": [{"path": "cam-a", "role": "scene"}]}
         assert station.ask("POST", "/cameras/roles", same_one)[0] == 200 and not station.stage.journal("capture", "probe")
         assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "role": "scene"}]})[0] == 200
@@ -762,7 +762,7 @@ def test_another_scene_camera_that_is_no_tower_s_is_kept_and_the_tower_is_not(tm
     reason = "Die Kamera liefert nur 12 Bilder pro Sekunde."
     with Station(tmp_path, capture={"reason_de": reason}) as station:
         station.ask("GET", "/cameras/scan")
-        station.kit.change(camera_roles=[{"path": "cam-a", "name": "", "role": "scene"}], scene_camera_profile="tower_v1")
+        station.kit.change(camera_roles=[hostile.entry("cam-a", "scene")], scene_camera_profile="tower_v1")
         assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "role": "scene"}]}) == (
             409, {"ok": False, "message": reason, "scene_camera_profile": "legacy"})
         _, status = station.ask("GET", "/status")

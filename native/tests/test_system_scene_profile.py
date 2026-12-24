@@ -21,6 +21,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import capture_rig  # noqa: E402
 import fake_pc  # noqa: E402
+import hostile  # noqa: E402
 from edubotics_capture import bridge, mf_devices, ops, opencv, texts_de  # noqa: E402  (fake_pc put native/capture on the path)
 from edubotics_capture import cameras as camera_owner  # noqa: E402
 from edubotics_capture.today import camera_bridge  # noqa: E402
@@ -62,7 +63,7 @@ def test_every_probe_reason_reaches_the_page_unchanged(tmp_path):
             return answer
         station.supervisor.ask_capture = answered
         for number, reason in enumerate(answers):
-            station.kit.change(camera_roles=[{"path": "cam-a", "name": "", "role": "scene"}], scene_camera_profile=kit_state.TOWER)
+            station.kit.change(camera_roles=[hostile.entry("cam-a", "scene")], scene_camera_profile=kit_state.TOWER)
             path, body = (("/scene-camera-profile", {"profile": "tower_v1"}) if number % 2 else
                           ("/cameras/roles", {"cameras": [{"path": "cam-b", "role": "scene"}]}))
             assert station.ask("POST", path, body) == (
@@ -120,7 +121,7 @@ def test_a_probe_that_raises_is_said_as_the_setup_window_said_it(monkeypatch, tm
     _, sink = multiprocessing.Pipe(duplex=False)
     operations = ops.Operations(lambda event, **fields: said.append((event, fields)),
                                 camera_owner.Cameras(pc.open_source, pc.plugged, pc.why_not, lambda: False), sink, opencv.Verdict(""))
-    operations.do({"event": "probe", "device": "x"})
+    operations.do({"event": "probe", "device": "x", "arrived": 1})
     (_, result) = capture_rig.wait_until(lambda: next((one for one in said if one[0] == "probe_result"), None))
     assert result == {"reason_de": SENTENCES[sentence], "log_de": "", "stopped": False}
 

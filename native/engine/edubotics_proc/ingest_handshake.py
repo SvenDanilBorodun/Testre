@@ -15,7 +15,11 @@ says nothing but 32 random bytes until the listener has answered with a proof, a
     ingest -> camera    32 random bytes, HMAC-SHA256(preamble, "ingest" + both)
     camera -> ingest    HMAC-SHA256(preamble, "camera" + both), and from here on pictures
 
-It is the exchange ``multiprocessing.connection`` makes with its authkey (``deliver_challenge``, ``answer_challenge``)."""
+It is the exchange ``multiprocessing.connection`` makes with its authkey (``deliver_challenge``, ``answer_challenge``).
+
+The camera's side waits for one listener (``greet``). The listener has many to wait for, any account's program among them, so
+its side is an ``Admission`` that is told what came and waits for nothing: one thread serves them all, and nobody's end hangs
+on another thread waking up."""
 
 from __future__ import annotations
 
@@ -43,12 +47,30 @@ def greet(connection: socket.socket, preamble: str) -> None:
     connection.sendall(_proof(preamble, b"camera", ours, theirs))
 
 
-def admit(connection: socket.socket, preamble: str) -> None:
-    """The ingest's side. ``NotOurs``: whoever it is sends no pictures."""
-    theirs, ours = _read(connection, _RANDOM), secrets.token_bytes(_RANDOM)
-    connection.sendall(ours + _proof(preamble, b"ingest", theirs, ours))
-    if not hmac.compare_digest(_read(connection, _PROOF), _proof(preamble, b"camera", theirs, ours)):
-        raise NotOurs("a connection without this tier's preamble")
+class Admission:
+    """The ingest's side of one connection."""
+
+    def __init__(self, preamble: str) -> None:
+        self._preamble, self._ours, self._heard = preamble, secrets.token_bytes(_RANDOM), b""
+        self.is_admitted = False
+
+    @property
+    def wants(self) -> int:
+        """How many bytes belong to the proof still: what follows them is a picture."""
+        return _RANDOM + _PROOF - len(self._heard)
+
+    def hears(self, data: bytes) -> bytes:
+        """What is to be answered, ``b""`` for nothing. ``NotOurs``: whoever it is sends no pictures."""
+        begun = len(self._heard) >= _RANDOM
+        self._heard += data
+        theirs, proof = self._heard[:_RANDOM], self._heard[_RANDOM:]
+        if len(proof) == _PROOF:
+            if not hmac.compare_digest(proof, _proof(self._preamble, b"camera", theirs, self._ours)):
+                raise NotOurs("a connection without this tier's preamble")
+            self.is_admitted = True
+        if begun or len(theirs) < _RANDOM:
+            return b""
+        return self._ours + _proof(self._preamble, b"ingest", theirs, self._ours)
 
 
 def _proof(preamble: str, side: bytes, of_camera: bytes, of_ingest: bytes) -> bytes:

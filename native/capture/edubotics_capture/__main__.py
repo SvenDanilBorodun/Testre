@@ -9,7 +9,7 @@ B1.2). The station starts it with one end of a control channel and the writing e
 It says ``state`` once it knows whether it can open cameras (``opencv.check``), and does what ``ops`` lists. ``shutdown`` and
 the channel's end give the cameras back and end it, exit 0. It stays when it can open none: the station would only start it
 again, and the page has the German reason. Exit 2 for a bad command line, 3 for a number that is no end of a pipe, 7 when a
-call into a camera's driver did not come back in ``cameras.HUNG_S`` and no other camera is in use.
+call into a camera's driver does not come back (``cameras``) and no camera gives pictures.
 
 The process ends with ``log_drain.end_now``: a thread that hangs in a driver would hold the interpreter's own end.
 """
@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 
-from edubotics_proc import log_drain, win_timing
+from edubotics_proc import crash_report, log_drain, win_timing
 from edubotics_proc.channel import Channel, ChannelError
 from edubotics_runtime.logger import SINK, Logger
 
@@ -36,14 +36,6 @@ _LOGGER = Logger("edubotics_capture")
 def _end(code: int) -> None:
     log_drain.drain(SINK.pending, LOG_END_S)
     log_drain.end_now(code)
-
-
-def _keep_pictures_out_of_error_reports() -> None:
-    """Windows adds a program's memory to the report of a crash; this one's holds pictures of a classroom."""
-    if sys.platform == "win32":
-        import ctypes
-
-        ctypes.WinDLL("kernel32").WerSetFlags(1)             # WER_FAULT_REPORTING_FLAG_NOHEAP
 
 
 class _Station:
@@ -88,7 +80,7 @@ def main(argv=None, *, cameras=None, verdict=None) -> None:
         kind = "refusing to start" if isinstance(error, ChannelError) else "refusing to start: no pipe"
         print(f"edubotics_capture: {kind}: {error}", file=sys.stderr, flush=True)
         sys.exit(EXIT_BAD_PIPE)
-    _keep_pictures_out_of_error_reports()
+    crash_report.keep_memory_out()
     try:
         win_timing.apply()
     except OSError as error:                     # coarser waits, and pictures all the same
@@ -117,14 +109,16 @@ def _leave_when_told(station: _Station) -> None:
 
 
 def _watch_for_hangs(cameras, operations) -> None:
-    from edubotics_capture.cameras import HUNG_S, TICK_S
+    from edubotics_capture.cameras import TICK_S
 
+    was_worth_it = False
     while True:
         time.sleep(TICK_S)
         cameras.tick()
-        if operations.is_worth_ending():
-            _LOGGER.error(f"a call into a camera's driver did not come back within {HUNG_S} s: the process ends, the station "
-                          "starts the next one")
+        is_worth_it, was_worth_it = was_worth_it, operations.is_worth_ending()
+        if is_worth_it and was_worth_it:         # whoever waits for that camera had a tick to say so
+            _LOGGER.error("a call into a camera's driver does not come back and no camera gives pictures: the process ends, the "
+                          "station starts the next one")
             _end(EXIT_HUNG)
 
 

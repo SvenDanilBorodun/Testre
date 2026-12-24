@@ -23,10 +23,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import capture_rig  # noqa: E402
 import fake_pc  # noqa: E402
+from hostile import entry  # noqa: E402
 import station_children  # noqa: E402
 import station_rig  # noqa: E402
 from station_rig import Place, Rig, order_of  # noqa: E402
 from test_robot_tier_boot import product_python  # noqa: E402,F401
+from edubotics_capture import roles  # noqa: E402  (fake_pc put native/capture on the path)
 from edubotics_proc import ingest_handshake, internal_zone  # noqa: E402
 from edubotics_station import kit_state, policy, ports, robot_env, school_proxy, supervisor, texts_de  # noqa: E402
 
@@ -103,7 +105,7 @@ def test_capture_follows_a_respawned_robot_tier(tmp_path):
         assert [(entry["ingest_port"], entry["preamble"]) for entry in bridges] == [
             (entry["ingest_port"], entry["preamble"]) for entry in ready]
         assert bridges[0]["ingest_port"] != bridges[1]["ingest_port"] and bridges[0]["preamble"] != bridges[1]["preamble"]
-        assert bridges[1]["roles"] == [{"path": "cam-a", "role": "scene"}] and bridges[1]["profile"] == "legacy"
+        assert {name: bridges[1][name] for name in ("roles", "used", "profile")} == rig.place.kit
         assert order_of(rig.stage.journal(), ("capture", "bridge_start"), ("capture", "bridge_stop")) == [
             ("capture", "bridge_start"), ("capture", "bridge_stop"), ("capture", "bridge_start")]
 
@@ -213,7 +215,8 @@ def test_a_child_that_reads_nothing_holds_nobody(tmp_path):
     longer than what the pipe takes stood between a student and „Stoppen“."""
     class LongNames(Place):
         def prepare(self, use):
-            return super().prepare(use)._replace(camera_roles=[{"path": "cam-a", "name": "n" * 50_000, "role": "scene"}])
+            return super().prepare(use)._replace(cameras={
+                "roles": [entry("cam-a", "scene", "n" * 50_000)], "used": ["scene"], "profile": "legacy"})
     with Rig(tmp_path, place=LongNames(), capture={"hangs": True}) as rig:
         rig.up()
         asked = time.monotonic()
@@ -663,9 +666,11 @@ def test_a_camera_s_own_bytes_go_through_every_real_process(tmp_path, product_py
     root, account = tmp_path / "root", policy.Account(ports.user_sid(), ports.account_name())
     kit = kit_state.KitState(tmp_path / "kit", False, account)
     cameras = {"scene": fake_pc.Camera("tower"), "gripper": fake_pc.Camera("wrist", fake_pc.WRIST_KIND)}
-    fake_pc.PC(*cameras.values())
+    pc = fake_pc.PC(*cameras.values())
     kit.take("test")
-    kit.change(wrist_camera=True, camera_roles=[{"path": camera.link(), "name": "", "role": role} for role, camera in cameras.items()])
+    kit.change(wrist_camera=True, camera_roles=[
+        kit_state.camera_of(chosen["path"], chosen["name"], chosen["arrived"], chosen["sure"]) | {"role": chosen["role"]}
+        for chosen in fake_pc.entries(roles.Roles(), pc, **cameras)])
     kit.release("test")
     adapter = capture_rig.Adapter(capture_rig.Stage(tmp_path / "pc", [
         {"name": "tower", "fps": 30.0}, {"name": "wrist", "kind": fake_pc.WRIST_KIND, "fps": 30.0}]))

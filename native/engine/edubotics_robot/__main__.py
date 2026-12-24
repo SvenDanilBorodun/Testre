@@ -40,7 +40,7 @@ import os
 import sys
 import textwrap
 
-from edubotics_proc import log_drain, net_trust, win_timing
+from edubotics_proc import crash_report, log_drain, net_trust, win_timing
 from edubotics_proc.channel import ChannelError
 from edubotics_robot import bootstrap
 from edubotics_robot.control import Control
@@ -136,6 +136,7 @@ def main(argv=None) -> int:
         control = Control.from_handle(args.control)
     except ChannelError as error:
         return _refuse(EXIT_BAD_CONTROL, f"--control {args.control}: {error}")
+    crash_report.keep_memory_out()
     net_trust.trust_the_system_store()
     from edubotics_robot import internal_http             # aiohttp makes its TLS contexts when it is imported
 

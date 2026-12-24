@@ -121,6 +121,11 @@ CAMERA_ROLES_INVALID_DE = "Die Zuordnung der Kameras ist ungültig."
 CAMERA_ROLE_REFUSED_DE = "Diese Rolle gibt es an diesem Roboter nicht. Möglich ist {roles}."
 CAMERA_ROLES_TWICE_DE = "Jede Kamera und jede Rolle kann nur einmal zugeordnet werden."
 CAMERAS_SET_DE = "{count} Kamera(s) zugeordnet."
+CAMERAS_CHANGED_DE = ("Die Kameras wurden inzwischen umgesteckt. Bitte „Kameras suchen“ noch einmal klicken, die Bilder ansehen und "
+                      "dann zuordnen.")
+CAMERAS_ALIKE_DE = ("Achtung: Es gibt zwei Kameras vom gleichen Modell, und EduBotics kann sie nicht unterscheiden. Nach jedem "
+                    "Umstecken und nach jedem Neustart des PCs müssen die Rollen neu zugeordnet werden.")
+TIER_TAKES_NO_PICTURES_DE = ("Der Roboter bekommt gerade keine Kamerabilder. Bitte die Umgebung stoppen und noch einmal starten.")
 CAMERA_PROFILE_INVALID_DE = "Dieses Kameraprofil gibt es nicht."
 SCENE_CAMERA_FIRST_DE = "Bitte zuerst eine Kamera als Szenen-Kamera zuordnen."
 TOWER_ON_DE = "Turm-Kamera ausgewählt. Gilt ab dem nächsten „Umgebung starten“."

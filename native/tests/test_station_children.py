@@ -191,7 +191,7 @@ def test_a_capture_process_says_how_it_is_and_answers_scan_and_probe(capture):
         control.send("scan")
         cameras = answered(control, "scan_result")["cameras"]
         assert all(isinstance(camera["path"], str) and isinstance(camera["name"], str) for camera in cameras)
-        control.send("probe", device="cam-a")
+        control.send("probe", device="cam-a", arrived=1)
         result = answered(control, "probe_result")
         assert {type(result["reason_de"]), type(result["log_de"])} <= {str, type(None)}
 
@@ -201,7 +201,7 @@ def test_a_capture_process_takes_a_second_bridge_and_ends_when_told(capture, tmp
     started, control = started_capture(capture)
     with started:
         for port in (41001, 41002):
-            control.send("bridge_start", ingest_port=port, preamble="p" * 43, roles=[], profile="legacy")
+            control.send("bridge_start", ingest_port=port, preamble="p" * 43, roles=[], used=[], profile="legacy")
             control.send("bridge_stop")
         control.send("scan")
         answered(control, "scan_result")

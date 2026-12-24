@@ -43,8 +43,9 @@ BUSY_WAIT_S = 3.0                # the Pi agent's _LIFECYCLE_LOCK_WAIT_S
 BUSY_POLL_S = 0.1
 START_ANSWER_S = 240.0           # a look, a preparation and a start that needs all of READY_S; then the page is told it goes on
 STOP_ANSWER_S = supervisor.STATION_STOP_BUDGET_S
-CAPTURE_ANSWER_S = 5 * supervisor.CAPTURE_ANSWER_S     # the longest probe is 70 s; one that hangs is answered after 30 s
-FIRST_PICTURE_S = 90.0           # of a preview: its camera given back (12 s), opened (12 s) and silent (20 s), twice
+# Neither is what ends a wait: a capture process that gives no sign of life for supervisor.CAPTURE_ANSWER_S is ended, and with
+# it its previews. An open that takes its two minutes, tried three times, is an honest one.
+CAPTURE_ANSWER_S = FIRST_PICTURE_S = 900.0
 BODY_S = 10.0
 BODY_BYTES = 256 * 1024
 NET_CACHE_S = 20.0               # the Pi agent's _NETCHECK_CACHE_S
@@ -70,7 +71,7 @@ class SystemApi:
     def __init__(self, supervised: supervisor.Supervisor, kit: kit_state.KitState, policy, protokoll, version: str) -> None:
         self._supervisor, self._kit, self._policy = supervised, kit, policy
         self._protokoll, self._version = protokoll, version
-        self._cameras: dict = {}                 # id: name, of the last scan: the only ones that are ever opened
+        self._cameras: dict = {}                 # path: camera (kit_state), of the last scan: the only ones ever opened
         self._resetting = False
         self._reset_running = None               # its task, which nobody else keeps
         self._net = None                         # the check that runs, or the last one's answer
@@ -149,7 +150,7 @@ class SystemApi:
             "robot_type": robot_env.ROBOT_TYPE,
             "robot_profiles": [{"id": robot_env.ROBOT_TYPE, "display_de": PROFILE.display_name_de,
                                 "scan_requires_leader": False, "camera_roles": _roles_of(kit)}],
-            "hardware_ready": ready, "cameras": kit.camera_roles, "follower_only": True, "images": None,
+            "hardware_ready": ready, "cameras": kit_state.shown(kit.camera_roles), "follower_only": True, "images": None,
             "scene_camera_profile": kit.scene_camera_profile, "scene_camera_hint": None,
             # what the Pi does not say
             "host_kind": "windows", "zone": zone, "phone_supported": False, "wrist_camera": kit.wrist_camera, "arm": arm,
@@ -179,6 +180,8 @@ class SystemApi:
         said = self._supervisor.capture_state
         if not self._supervisor.runs(supervisor.CAPTURE):
             return False, "down", texts_de.CAPTURE_DOWN_DE
+        if not self._supervisor.takes_pictures:
+            return False, "no_ingest", texts_de.TIER_TAKES_NO_PICTURES_DE
         return said.get("ok", True) is True, str(said.get("code", "")), str(said.get("message", ""))
 
     async def _protokoll_stream(self, request: web.BaseRequest, zone) -> web.StreamResponse:
@@ -257,7 +260,8 @@ class SystemApi:
         except TimeoutError:
             return _refused(500, texts_de.START_SLOW_DE)
         if answer.outcome == supervisor.STARTED:
-            return _json(200, {"ok": True, "message": texts_de.STARTED_DE})
+            sees, _, why_not = self._capture()               # it runs, and nobody shall think that a camera does that does not
+            return _json(200, {"ok": True, "message": texts_de.STARTED_DE if sees else f"{texts_de.STARTED_DE} {why_not}"})
         if answer.outcome == supervisor.ALREADY_UP:
             return _json(200, {"ok": True, "already_running": True, "message": texts_de.ALREADY_UP_DE})
         return _refused(*{
@@ -308,9 +312,11 @@ class SystemApi:
         answer = await self._ask_capture("scan", "scan_result")
         if not isinstance(answer, dict):
             return self._no_answer(answer)
-        cameras = list(filter(None, (kit_state.camera_of(camera["path"], camera["name"]) for camera in answer["cameras"])))
-        self._cameras = {camera["path"]: camera["name"] for camera in cameras}
-        return _json(200, {"ok": True, "cameras": cameras})
+        if answer.get("message"):                # Windows did not say, which is not „none"
+            return _refused(503, answer["message"])
+        cameras = _cameras_in(answer)
+        self._cameras = {camera["path"]: camera for camera in cameras}
+        return _json(200, {"ok": True, "cameras": [{"path": camera["path"], "name": camera["name"]} for camera in cameras]})
 
     async def _ask_capture(self, event: str, answered_by: str, **fields):
         """``None`` also from a process that can open no camera on this PC: ``_no_answer`` says its reason."""
@@ -331,11 +337,11 @@ class SystemApi:
             return _refused(400, texts_de.NO_CAMERA_NAMED_DE)
         if device not in self._cameras:
             return _refused(400, texts_de.UNKNOWN_CAMERA_DE)
-        if self._supervisor.phase not in (supervisor.DOWN, supervisor.LOOKING):
+        if self._is_a_lesson():
             return _refused(409, texts_de.STOP_FIRST_DE)              # the robot's environment has the cameras
         if not self._supervisor.runs(supervisor.CAPTURE):
             return _refused(503, texts_de.CAPTURE_DOWN_DE)
-        view = self._supervisor.pictures.open(device)
+        view = self._supervisor.pictures.open(device, self._cameras[device]["arrived"])
         try:
             try:
                 jpeg = await asyncio.wait_for(view.next(), FIRST_PICTURE_S)
@@ -358,11 +364,18 @@ class SystemApi:
         self._supervisor.pictures.stop()
         return _json(200, {"ok": True})
 
+    def _is_a_lesson(self) -> bool:
+        return self._supervisor.phase not in (supervisor.DOWN, supervisor.LOOKING)
+
     async def _cameras_roles(self, body: dict) -> web.Response:
+        """What the student chooses is a camera they saw: the one that was plugged in at the last scan, or that the kit has. The
+        newest choice is the one that counts, and none is taken while a lesson records with the one before."""
         given, kit = body.get("cameras"), await _beside(self._kit.read)
         if not isinstance(given, list) or not all(isinstance(entry, dict) for entry in given):
             return _refused(400, texts_de.CAMERA_ROLES_INVALID_DE)
-        known = {camera["path"]: camera["name"] for camera in kit.camera_roles} | self._cameras
+        if self._is_a_lesson():
+            return _refused(409, texts_de.STOP_FIRST_DE)
+        known = {camera["path"]: camera for camera in kit.camera_roles if camera["sure"] != "nobody"} | self._cameras
         roles = []
         for entry in given:
             path, role = entry.get("path"), entry.get("role")
@@ -371,26 +384,42 @@ class SystemApi:
             if role not in _roles_of(kit):
                 return _refused(400, texts_de.CAMERA_ROLE_REFUSED_DE.format(
                     roles=" oder ".join(f"„{texts_de.CAMERA_ROLES_DE[name]}“" for name in _roles_of(kit))))
-            roles.append({"path": path, "name": known[path], "role": role})
+            roles.append({**known[path], "role": role})
         if len({camera["path"] for camera in roles}) < len(roles) or len({camera["role"] for camera in roles}) < len(roles):
             return _refused(400, texts_de.CAMERA_ROLES_TWICE_DE)
+        if any(camera["path"] in self._cameras for camera in roles):
+            answer = await self._ask_capture("scan", "scan_result")
+            if not isinstance(answer, dict) or answer.get("message"):
+                return self._no_answer(answer) if not isinstance(answer, dict) else _refused(503, answer["message"])
+            now = {camera["path"]: camera for camera in _cameras_in(answer)}
+            if any(now.get(camera["path"], {}).get("arrived") != camera["arrived"] for camera in roles
+                   if camera["path"] in self._cameras):
+                return _refused(409, texts_de.CAMERAS_CHANGED_DE)              # another one may be there by now
+            roles = [{**camera, "sure": now.get(camera["path"], camera)["sure"]} for camera in roles]
         refusal = await self._judge_the_tower(kit.scene_camera_profile, roles, kit.camera_roles)
         if refusal is not None:
             return refusal
+        if self._is_a_lesson():                  # it began while the cameras were asked
+            return _refused(409, texts_de.STOP_FIRST_DE)
         await _beside(lambda: self._kit.change(camera_roles=roles))
+        self._supervisor.tell_the_cameras()
+        message = texts_de.CAMERAS_SET_DE.format(count=len(roles))
+        if any(camera["sure"] == "twin" for camera in roles):
+            message = f"{message} {texts_de.CAMERAS_ALIKE_DE}"
+            _LOGGER.warning("[WARNUNG] " + texts_de.CAMERAS_ALIKE_DE)
         return _json(200, {"ok": True, "cameras": [{"path": camera["path"], "role": camera["role"]} for camera in roles],
-                           "message": texts_de.CAMERAS_SET_DE.format(count=len(roles))})
+                           "message": message})
 
     async def _judge_the_tower(self, profile: str, roles: list, before: list):
         """The tower's profile stands for one camera, so that camera is tried: when the profile is chosen, and when another
         camera takes the scene's place. The probe's own words are the answer, and a refused one is no tower."""
-        scene, was = (next((camera["path"] for camera in cameras if camera["role"] == "scene"), None)
-                      for cameras in (roles, before))
+        scene, was = (next(((camera["path"], camera["arrived"]) for camera in cameras
+                            if camera["role"] == "scene" and camera["sure"] != "nobody"), None) for cameras in (roles, before))
         if profile != kit_state.TOWER or scene is None or scene == was:
             return None
-        if self._supervisor.phase not in (supervisor.DOWN, supervisor.LOOKING):
-            return _refused(409, texts_de.STOP_FIRST_DE)              # the bridge has the camera the probe would open
-        answer = await self._ask_capture("probe", "probe_result", device=scene)
+        if self._is_a_lesson():                  # its bridge has the camera the probe would open
+            return _refused(409, texts_de.STOP_FIRST_DE)
+        answer = await self._ask_capture("probe", "probe_result", device=scene[0], arrived=scene[1])
         if not isinstance(answer, dict):
             return self._no_answer(answer)
         if line := answer.get("log_de"):
@@ -400,6 +429,7 @@ class SystemApi:
         if answer.get("stopped"):                # it was cut off, and judged nothing: everything stays as it is
             return _refused(409, answer["reason_de"], scene_camera_profile=self._kit.seen.scene_camera_profile)
         await _beside(lambda: self._kit.change(camera_roles=roles, scene_camera_profile=kit_state.LEGACY))
+        self._supervisor.tell_the_cameras()
         return _refused(409, answer["reason_de"], scene_camera_profile=kit_state.LEGACY)
 
     async def _scene_camera_profile(self, body: dict) -> web.Response:
@@ -408,12 +438,13 @@ class SystemApi:
             return _refused(400, texts_de.CAMERA_PROFILE_INVALID_DE)
         kit = await _beside(self._kit.read)
         if wanted == kit_state.TOWER:
-            if not any(camera["role"] == "scene" for camera in kit.camera_roles):
+            if not any(camera["role"] == "scene" for camera in kit_state.shown(kit.camera_roles)):
                 return _refused(400, texts_de.SCENE_CAMERA_FIRST_DE)
             refusal = await self._judge_the_tower(wanted, kit.camera_roles, [])
             if refusal is not None:
                 return refusal
         await _beside(lambda: self._kit.change(scene_camera_profile=wanted))
+        self._supervisor.tell_the_cameras()
         return _json(200, {"ok": True, "scene_camera_profile": wanted,
                            "message": texts_de.TOWER_ON_DE if wanted == kit_state.TOWER else texts_de.TOWER_OFF_DE})
 
@@ -421,9 +452,10 @@ class SystemApi:
         enabled = body.get("enabled")
         if not isinstance(enabled, bool):
             return _refused(400, texts_de.WRIST_CAMERA_INVALID_DE)
-        if self._supervisor.phase not in (supervisor.DOWN, supervisor.LOOKING):
+        if self._is_a_lesson():
             return _refused(409, texts_de.STOP_FIRST_DE)
         await _beside(lambda: self._kit.change(wrist_camera=enabled))
+        self._supervisor.tell_the_cameras()
         return _json(200, {"ok": True, "wrist_camera": enabled,
                            "message": texts_de.WRIST_CAMERA_ON_DE if enabled else texts_de.WRIST_CAMERA_OFF_DE})
 
@@ -462,6 +494,7 @@ class SystemApi:
                 return _refused(500, texts_de.STUCK_DE) if answer.outcome == supervisor.STUCK else _refused(
                     503, texts_de.BUSY_DE)
             left, remains = await _beside(self._wipe)
+            self._supervisor.tell_the_cameras()
         finally:
             self._resetting = False
             await _beside(lambda: self._kit.release("reset"))
@@ -522,6 +555,12 @@ def _is_link(path: Path) -> bool:
 def _long(path: Path) -> str:
     """A dataset's files lie deeper than the 260 characters Windows' ordinary paths have."""
     return f"\\\\?\\{path}" if sys.platform == "win32" else os.fspath(path)
+
+
+def _cameras_in(answer: dict) -> list:
+    """The cameras of a scan that the page can show and the kit can keep."""
+    return list(filter(None, (kit_state.camera_of(camera["path"], camera["name"], camera["arrived"], camera["sure"])
+                              for camera in answer["cameras"])))
 
 
 def _roles_of(kit: kit_state.Kit) -> list:

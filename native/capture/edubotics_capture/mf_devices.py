@@ -11,7 +11,9 @@ looks mean the position was that camera's all the time. ``arrived`` is what make
 contact went and came back in between: the links alone are the same then, and OpenCV looked in the middle.
 
 A link is the system's own text and stays the same over a restart, a new driver and another Windows account. A camera
-without a serial number has it from its socket, so in another one it has another link (``roles`` decides what follows).
+without a serial number has it from its socket, so in another one it has another link. A serial number is no more than what
+the maker wrote: some give every camera of a model the same one, and Windows then gives it to the first and the others a link
+from their socket (``roles`` decides what follows from either).
 
 ``EDUBOTICS_CAMERA_BACKEND=dshow`` finds a camera's fault with DirectShow, which counts in an order of its own
 (``videoInput::getDevice`` of OpenCV's ``cap_dshow.cpp``): the list is then in that order, under the same links.
@@ -38,19 +40,25 @@ class Device(NamedTuple):
     name: str                    # what Windows calls it, the same for two of one kind
     arrived: int = 0             # DEVPKEY_Device_LastArrivalDate, a FILETIME; 0 when Windows does not say
     place: str = ""              # "Port_#0003.Hub_#0001"
+    serial: str = ""             # what its maker wrote into it, "" for none
+
+
+def _shown(name: str) -> str:
+    """``name`` as one line, as the kit keeps it (``kit_state.line_of``): the kind read out of the kit is the PC's."""
+    return "".join(filter(str.isprintable, name))[:NAME_MAX].strip()
 
 
 def title(device: Device) -> str:
     """What the page shows and the kit keeps of a camera: its name and its socket, in German."""
-    name, place = device.name[:NAME_MAX], _PLACE.fullmatch(device.place)
+    name, place = _shown(device.name), _PLACE.fullmatch(device.place)
     return f"{name} (USB-Anschluss {int(place[1])}, Hub {int(place[2])})" if place else name
 
 
 def model(link: str, name: str) -> tuple:
     """What two cameras of one kind have in common: the maker's and the product's number out of the link, and the name out of
     ``title``. The kit keeps no third thing: both are in what it keeps anyway."""
-    numbers, shown = _MODEL.search(link.lower()), _TITLE.fullmatch(name)
-    return (numbers.groups() if numbers else None), (shown[1] if shown else name)[:NAME_MAX]
+    numbers, titled = _MODEL.search(link.lower()), _TITLE.fullmatch(name)
+    return (numbers.groups() if numbers else None), _shown(titled[1] if titled else name)
 
 
 def model_of(device: Device) -> tuple:
@@ -61,11 +69,11 @@ def plugged(dshow: bool = False) -> list:
     """Every camera Windows lists, in the order OpenCV's backend counts. ``OSError`` when Windows does not say."""
     if sys.platform != "win32":
         return []
-    listed = _each(lambda activate, link, name: Device(link, name, *_since_when_and_where(link)))
+    listed = _each(lambda activate, link, name: Device(link, name, *_known_behind(link)))
     if not dshow:
         return listed
     known = {_instance(device.link): device for device in listed}
-    return [known.get(_instance(path)) or Device(path, "", *_since_when_and_where(path)) for path in _dshow_paths()]
+    return [known.get(_instance(path)) or Device(path, "", *_known_behind(path)) for path in _dshow_paths()]
 
 
 def why_not(link: str) -> int:
@@ -184,24 +192,29 @@ _LAST_ARRIVAL = _property_key("83da6326-97a6-4088-9453-a1923f573b29", 102)      
 _LOCATION = _property_key("a45c254e-df1c-4efd-8020-67d146a850e0", 15)            # DEVPKEY_Device_LocationInfo
 
 
-def _since_when_and_where(link: str) -> tuple:
-    """``(arrived, place)`` of the device behind ``link``. The socket is the parent's for a camera with more than one part."""
+def _known_behind(link: str) -> tuple:
+    """``(arrived, place, serial)`` of the device behind ``link``."""
     manager = ctypes.WinDLL("cfgmgr32")
-    instance = _property(manager.CM_Get_Device_Interface_PropertyW, ctypes.c_wchar_p(link), _INSTANCE_ID)
-    return _known_of(manager, instance.decode("utf-16-le").rstrip("\0"))
+    instance = _text_of(_property(manager.CM_Get_Device_Interface_PropertyW, ctypes.c_wchar_p(link), _INSTANCE_ID))
+    return _known_of(manager, instance)
 
 
 def _known_of(manager, instance: str) -> tuple:
+    """The socket and the serial number are the parent's for a camera with more than one part."""
     node, parent = ctypes.c_uint32(), ctypes.c_uint32()
     if not instance or manager.CM_Locate_DevNodeW(ctypes.byref(node), ctypes.c_wchar_p(instance), 0):
-        return 0, ""
+        return 0, "", ""
     arrived = int.from_bytes(_property(manager.CM_Get_DevNode_PropertyW, node, _LAST_ARRIVAL)[:8], "little")
-    nodes = [node] if manager.CM_Get_Parent(ctypes.byref(parent), node, 0) else [node, parent]
-    for one in nodes:
-        place = _property(manager.CM_Get_DevNode_PropertyW, one, _LOCATION).decode("utf-16-le", "replace").rstrip("\0")
-        if _PLACE.fullmatch(place):
-            return arrived, place
-    return arrived, ""
+    if "&MI_" in instance.upper() and not manager.CM_Get_Parent(ctypes.byref(parent), node, 0):
+        node = parent
+        instance = _text_of(_property(manager.CM_Get_DevNode_PropertyW, node, _INSTANCE_ID))
+    place = _text_of(_property(manager.CM_Get_DevNode_PropertyW, node, _LOCATION))
+    own = instance.rpartition("\\")[2]
+    return arrived, place if _PLACE.fullmatch(place) else "", "" if "&" in own else own     # Windows' own invention has an „&“
+
+
+def _text_of(value: bytes) -> str:
+    return value.decode("utf-16-le", "replace").rstrip("\0")
 
 
 def _property(function, of, key: _PropertyKey) -> bytes:

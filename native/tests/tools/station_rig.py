@@ -54,10 +54,15 @@ class Place:
         self.takes_s = 0.0
         self.prepared = 0
         self.uses: list = []
-        self.camera_changes: list = []
+        self.known_cameras: list = []
+        self.kit = {"roles": [{"path": "cam-a", "name": "Kamera", "arrived": 11, "sure": "alone", "role": "scene"}],
+                    "used": ["scene"], "profile": "legacy"}
 
-    def camera_changed(self, role, was, now) -> None:
-        self.camera_changes.append((role, was, now))
+    def cameras(self) -> dict:
+        return self.kit
+
+    def camera_is(self, role, was, camera) -> None:
+        self.known_cameras.append((role, was, camera))
 
     def take(self, use):
         self.uses.append(("take", use))
@@ -77,7 +82,7 @@ class Place:
         self.prepared += 1
         if self.refuses:
             raise supervisor.Refused(self.refuses)
-        return supervisor.Prepared(self.environment(), [{"path": "cam-a", "role": "scene"}], "legacy")
+        return supervisor.Prepared(self.environment(), self.kit)
 
 
 

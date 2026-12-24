@@ -10,8 +10,10 @@ and ``Sender`` sends; the tower's ``TowerWorker`` is today's tower worker with i
 * **A read thread reads, stamps and checks, nothing else** (d). What costs time takes the newest picture of a one-slot
   ``Mailbox``; what it does not get to is missed and counted, instead of Media Foundation's queue of three overflowing
   without a word.
-* **A role's camera is a ``Seat``**, never a number: it is asked for by its link at each open, and a camera nobody is sure of
-  any more sends nothing from that moment on (``roles``).
+* **A role's camera is a ``Seat``**, never a number: it is asked for at each open, and a camera nobody is sure of any more
+  sends nothing from that moment on (``roles``).
+* **How a camera is, is judged by the pictures it gives** (``Bridge._judge``), whatever its thread said last: a thread that
+  hangs says nothing any more. The judge asks nobody who could hang.
 * **What a role sends is whole, of its size, and young** (c). A picture older than ``STALE_NS`` would be placed at another moment
   than it was taken (``capture_timeline.ClockMap.MAX_LAG_S``): after a connection that broke, the old one is not sent.
 * Nothing goes to a listener that has not proved itself (``ingest_handshake``).
@@ -19,13 +21,14 @@ and ``Sender`` sends; the tower's ``TowerWorker`` is today's tower worker with i
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import threading
 import time
 from typing import Optional
 
 from edubotics_capture import cameras as _cameras
-from edubotics_capture import picture, texts_de
+from edubotics_capture import picture, texts_de, watch
 from edubotics_capture import roles as _roles
 from edubotics_capture.today import camera_bridge, capture_clock, constants, scene_split
 from edubotics_proc import ingest_handshake
@@ -35,20 +38,22 @@ from edubotics_runtime.logger import Logger
 # record_profiles by test_capture_quality_follows_profile.py). A camera's own JPEG is not touched by it.
 CAPTURE_JPEG_QUALITY = 95
 STALE_NS = 500_000_000
-LOOK_S = 1.0                     # how often the plugged cameras, the light and the state are looked at
+JUDGE_S = 1.0
+DELIVERS_S = 5.0                 # a camera whose last good picture is older gives none: more than the 3 s after which it is reopened
 RETRY_S = 2.0                    # after an open that failed, as today's bridge
 CLOSING_S = 0.5                  # between a camera's release and its next open, as today's bridge
 REPORT_S = 5.0                   # the state goes to the station at least this often: its frame rates are looked at
 SAME_LINE_S = 30.0               # a cable that comes and goes says the same sentence this seldom
 DARK_LUMA = 40                   # of 255: an assumption until HC-8 (native/bench/unmeasured.json)
 DARK_S = 3.0
-OPENING, STREAMING, SILENT, DAMAGED = "opening", "streaming", "silent", "damaged"
+OPENING, STREAMING, SILENT, DAMAGED, UNSENT = "opening", "streaming", "silent", "damaged", "unsent"
 
 SENTENCES_DE = {
     _roles.ABSENT: texts_de.CAPTURE_ABSENT_DE, _roles.LOST: texts_de.CAPTURE_LOST_DE, _roles.UNSURE: texts_de.CAPTURE_REASSIGN_DE,
     _cameras.IN_USE: texts_de.CAPTURE_IN_USE_DE, _cameras.PRIVACY: texts_de.CAPTURE_PRIVACY_DE,
     _cameras.UNSTEADY: texts_de.CAPTURE_UNSTEADY_DE, _cameras.HUNG: texts_de.CAPTURE_HUNG_DE,
-    SILENT: texts_de.CAPTURE_SILENT_DE, DAMAGED: texts_de.CAPTURE_DAMAGED_DE}
+    SILENT: texts_de.CAPTURE_SILENT_DE, DAMAGED: texts_de.CAPTURE_DAMAGED_DE, OPENING: texts_de.CAPTURE_SLOW_DE,
+    UNSENT: texts_de.CAPTURE_UNSENT_DE}
 _LOGGER = Logger("edubotics_capture")
 
 
@@ -119,56 +124,62 @@ class Reading:
         if jpeg is None:
             return True                          # decoded by Windows: there is no JPEG to judge
         mode = self._camera.mode
-        return scene_split.jpeg_complete(jpeg) and scene_split.jpeg_size(jpeg) == (mode.width, mode.height)
+        return picture.is_whole(jpeg, (mode.width, mode.height))
 
 
 class Seat:
-    """The camera of one role, wherever it is plugged in, and what there is to say about it."""
+    """The camera of one role, wherever it is plugged in, and what its thread said of it last."""
 
     def __init__(self, role: str, tower: bool, cameras: _cameras.Cameras, roles: _roles.Roles, look) -> None:
         self.role, self.tower = role, tower
         self.name_de = texts_de.ROLES_DE["tower" if tower else role]
         self._cameras, self._roles, self._look = cameras, roles, look
         self.camera: Optional[_cameras.Camera] = None            # the last one that opened
+        self.is_opening = False
         self.state = OPENING
         self.sentence = ""
         self.is_compressed = True
 
     def is_(self, state: str, sentence: Optional[str] = None) -> None:
         """``sentence``: today's bridge's own, instead of the state's."""
-        if state == OPENING:                     # it is said what is wrong until it is not
-            return
         self.state = state
-        self.sentence = sentence if sentence is not None else SENTENCES_DE.get(state, "").format(role=self.name_de)
+        self.sentence = sentence if sentence is not None else self.says(state)
+
+    def says(self, state: str) -> str:
+        return SENTENCES_DE.get(state, "").format(role=self.name_de)
 
     def is_there(self) -> bool:
         """After a look now: a camera that comes back may be another one."""
-        self._look()
+        with contextlib.suppress(OSError):       # Windows did not say: what was there before stands
+            self._look()
         return self.was_there()
 
     def was_there(self) -> bool:
         """At the last look."""
-        state, _ = self._roles.of(self.role)
+        state, _ = self._roles.camera(self.role)
         if state != _roles.HERE:
             self.is_(state)
         return state == _roles.HERE
 
     def open(self, stopped: threading.Event) -> _cameras.Camera:
         """``cameras.Unavailable`` or ``cameras.Stopped``."""
-        state, link = self._roles.of(self.role)
+        state, device = self._roles.camera(self.role)
         if state != _roles.HERE:
             raise _cameras.Unavailable(state)
+        begun, self.is_opening = time.monotonic(), True
         try:
-            camera = self._cameras.open(link, self.tower, stopped)
+            camera = self._cameras.open(device, self.tower, stopped)
         except _cameras.Unavailable as why:
             self.is_(why.cause)
             raise
+        finally:
+            self.is_opening = False
         self.camera, self.is_compressed = camera, camera.mode.passthrough
-        _LOGGER.info(f"the camera of {self.role} is open: {camera.mode}")
+        _LOGGER.info(f"the camera of {self.role} is open after {time.monotonic() - begun:.1f} s: {camera.mode}")
         return camera
 
     def has(self, camera: _cameras.Camera) -> bool:
-        return self._roles.of(self.role) == (_roles.HERE, camera.link)
+        return self._roles.camera(self.role) == (_roles.HERE, camera.device)
 
 
 class RoleWorker(threading.Thread):
@@ -180,6 +191,7 @@ class RoleWorker(threading.Thread):
         self._halt = threading.Event()           # never ``_stop``: camera_bridge._CaptureWorker says why
         self.pictures = Mailbox()
         self.reading: Optional[Reading] = None
+        self.good_at = float("-inf")             # when the last good picture came
         self._refused = 0
         # what CameraBridge.status() reads
         self.fps = self.negotiated_fps = 0.0
@@ -204,7 +216,7 @@ class RoleWorker(threading.Thread):
         while not self._halt.is_set():
             try:
                 if not seat.is_there():
-                    self._halt.wait(LOOK_S)
+                    self._halt.wait(watch.LOOK_S)
                     continue
                 try:
                     camera = seat.open(self._halt)
@@ -224,6 +236,7 @@ class RoleWorker(threading.Thread):
             for got, capture_ns in self.reading:
                 if seat.state != STREAMING:
                     seat.is_(STREAMING)
+                self.good_at = time.monotonic()
                 self.pictures.put((got, capture_ns))
         finally:
             why, self._refused, self.reading = self.reading.why, self.refused, None
@@ -284,6 +297,7 @@ class TowerWorker(camera_bridge._SceneCaptureWorker):
     def __init__(self, cam_id: int, role: str, seat: Seat, log=None) -> None:
         super().__init__(cam_id, role, seat, log=log, verifier=new_verifier())
         self.pictures = Mailbox()                # what the read thread released: (now, frame, capture_ns)
+        self.good_at = float("-inf")
         self._refused_here = 0
         self._was_away = False
         self._derives = threading.Thread(target=self._derive, name=f"cam-{role}-tower-derive", daemon=True)
@@ -306,7 +320,7 @@ class TowerWorker(camera_bridge._SceneCaptureWorker):
         if self.verifier.state == scene_split.STATE_FAULT and not self.index.was_there():
             self._was_away = True
             self._note(self._clock())
-            self._halt.wait(LOOK_S)
+            self._halt.wait(watch.LOOK_S)
             return None
         if self._was_away:
             self._was_away = False
@@ -334,6 +348,7 @@ class TowerWorker(camera_bridge._SceneCaptureWorker):
             self.index.is_(state, self.last_error_de)
 
     def _hand_over(self, now, frame, capture_ns) -> None:
+        self.good_at = time.monotonic()
         self.pictures.put((now, frame, capture_ns))
 
     def _derive(self) -> None:
@@ -367,6 +382,7 @@ class Sender(camera_bridge._SenderWorker):
     def __init__(self, *given) -> None:
         super().__init__(*given)
         self.sent = self.refused = 0
+        self.sent_at = time.monotonic()          # the first one has as long as every other
 
     def _jpeg(self, item, capture_ns) -> Optional[bytes]:
         jpeg = None
@@ -380,6 +396,7 @@ class Sender(camera_bridge._SenderWorker):
             self.refused += 1
             return None
         self.sent += 1
+        self.sent_at = time.monotonic()
         return jpeg
 
 
@@ -401,20 +418,17 @@ class Light:
 
 
 class Bridge(camera_bridge.CameraBridge):
-    """The roles of one robot tier. ``changed(change)`` gets each ``roles.Moved`` and ``roles.Unsure``, ``report(cameras)`` the
-    state of every camera when it changed and every few seconds, ``log`` the German lines."""
+    """The cameras of the ``used`` roles for one robot tier. Its making asks Windows nothing. ``look`` is ``Watch.look``,
+    ``report(cameras)`` gets the state of every camera when it changed and every few seconds, ``log`` the German lines."""
 
     ROLE_WORKER, SCENE_WORKER, SENDER = RoleWorker, TowerWorker, Sender
 
-    def __init__(self, port: int, preamble: str, chosen: list, profile: str, cameras: _cameras.Cameras, roles: _roles.Roles,
-                 changed, report, log, clock=time.monotonic) -> None:
-        self._cameras, self._roles, self._clock = cameras, roles, clock
-        self._changed, self._report, self._say = changed, report, log
-        self._looking = threading.Lock()         # one look after the other, or an old list would come after a new one
-        self._tell(roles.assign(chosen, self._plugged(), clock()))
+    def __init__(self, port: int, preamble: str, used: list, profile: str, cameras: _cameras.Cameras, roles: _roles.Roles,
+                 look, report, log, clock=time.monotonic) -> None:
+        self._cameras, self._clock, self._report, self._say = cameras, clock, report, log
         tower = scene_split.normalise_profile(profile) == scene_split.PROFILE_TOWER
-        self.seats = {one["role"]: Seat(one["role"], tower and one["role"] == "scene", cameras, roles, self.look)
-                      for one in chosen if one["role"] in constants.CAMERA_BRIDGE_ROLES}
+        self.seats = {role: Seat(role, tower and role == "scene", cameras, roles, look)
+                      for role in used if role in constants.CAMERA_BRIDGE_ROLES}
         super().__init__(self.seats, host="127.0.0.1", port=port, scene_profile=profile, log=log)
         greet = functools.partial(ingest_handshake.greet, preamble=preamble)
         for sender in (*self._senders, *self._tower_senders):
@@ -423,81 +437,74 @@ class Bridge(camera_bridge.CameraBridge):
             if not worker.index.tower:           # the tower's are taken by its derivation, connected or not
                 worker.pictures.is_read = functools.partial(getattr, sender, "connected")
         self._lights = {role: Light() for role in self.seats}
-        self._watches = threading.Thread(target=self._watch, name="cam-watch", daemon=True)
+        self._judges = threading.Thread(target=self._judge, name="cam-judge", daemon=True)
 
     def start(self) -> None:
         super().start()
-        self._watches.start()
+        self._judges.start()
 
-    def _plugged(self) -> list:
-        try:
-            return self._cameras.plugged()
-        except OSError as error:
-            _LOGGER.error(f"Windows did not list the cameras ({error})")
-            return list(self._roles._last.values())
-
-    def look(self) -> None:
-        """What is plugged in now."""
-        with self._looking:
-            changes = self._roles.look(self._plugged(), self._clock())
-        self._tell(changes)
-
-    def _tell(self, changes: list) -> None:
-        for change in changes:
-            name_de = texts_de.ROLES_DE[change.role]
-            if isinstance(change, _roles.Moved):
-                self._say("[WARNUNG] " + texts_de.CAPTURE_REBOUND_DE.format(role=name_de))
-            self._changed(change)
+    def has_a_camera(self) -> bool:
+        """Whether any gives pictures, or is being opened: that takes some of them a minute."""
+        now, hung = time.monotonic(), self._cameras.hung
+        return any(now - worker.good_at < DELIVERS_S or worker.index.is_opening and worker.ident not in hung
+                   for worker in self.workers)
 
     # ── once a second ──────────────────────────────────────────────────────
 
-    def _watch(self) -> None:
+    def _judge(self) -> None:
         said: dict = {}                          # (role, sentence): when
         told: dict = {}                          # role: the last sentence
         sent = {role: 0 for role in self.seats}
         last, before, reported = self._clock(), None, float("-inf")
-        while not self._stop.wait(LOOK_S):
+        while not self._stop.wait(JUDGE_S):
             try:
-                self.look()
                 now = self._clock()
-                hung = self._cameras.hung
                 states = []
                 for worker, sender in zip(self.workers, self._senders):
-                    seat = worker.index
-                    if self._roles.of(worker.role)[1] in hung:
-                        seat.is_(_cameras.HUNG)
-                    fps = (sender.sent - sent[worker.role]) / max(now - last, 0.001)
-                    sent[worker.role] = sender.sent
-                    dark = self._lights[worker.role].look(
-                        picture.brightness(worker.newest()) if seat.state == STREAMING and fps and worker.newest() else None, now)
-                    states.append(self._state_of(seat, worker, sender, fps, dark))
-                    self._note(seat, states[-1], told, said, now)
+                    fps, sent[worker.role] = (sender.sent - sent[worker.role]) / max(now - last, 0.001), sender.sent
+                    states.append(self._state_of(worker, sender, fps, now))
+                    self._note(worker.index, states[-1], told, said, now)
                 last = now
                 key = [(state["role"], state["state"], state["message"], state["dark"]) for state in states]
                 if key != before or now - reported >= REPORT_S:
                     self._report(states)
                     before, reported = key, now
-            except Exception as error:   # noqa: BLE001 - the watch tells of the others' faults and has none of its own
-                _LOGGER.error(f"the watch over the cameras failed ({type(error).__name__}: {error})")
+            except Exception as error:   # noqa: BLE001 - the judge tells of the others' faults and has none of its own
+                _LOGGER.error(f"the judgement of the cameras failed ({type(error).__name__}: {error})")
 
-    @staticmethod
-    def _state_of(seat: Seat, worker, sender: Sender, fps: float, dark: bool) -> dict:
-        warning = ""
-        if seat.state == STREAMING:
-            warning = (texts_de.CAPTURE_TOO_DARK_DE if dark else "" if seat.is_compressed
-                       else texts_de.CAPTURE_UNCOMPRESSED_DE).format(role=seat.name_de)
-        return {"role": seat.role, "state": seat.state, "message": seat.sentence or warning, "fps": round(fps, 1),
-                "dropped": worker.refused + sender.refused + worker.pictures.missed, "dark": dark}
+    def _state_of(self, worker, sender: Sender, fps: float, now: float) -> dict:
+        seat, state, sentence, brightness = worker.index, worker.index.state, worker.index.sentence, None
+        since = time.monotonic()
+        if since - worker.good_at < DELIVERS_S:
+            state, sentence = STREAMING, ""
+            newest = worker.newest()
+            brightness = picture.brightness(newest) if newest is not None else None
+            if since - sender.sent_at >= DELIVERS_S:
+                state, sentence = UNSENT, seat.says(UNSENT)
+        elif worker.ident in self._cameras.hung:
+            state, sentence = _cameras.HUNG, seat.says(_cameras.HUNG)
+        elif seat.is_opening:
+            slow = self._cameras.seconds_in(worker.ident) >= _cameras.SLOW_OPEN_S
+            state, sentence = OPENING, seat.says(OPENING) if slow else ""
+        elif state in (STREAMING, OPENING):      # its thread's last word, and nothing has come since
+            state, sentence = (SILENT, seat.says(SILENT)) if state == STREAMING else (state, "")
+        dark = self._lights[worker.role].look(brightness, now)
+        if state == STREAMING:
+            sentence = (texts_de.CAPTURE_TOO_DARK_DE if dark else "" if seat.is_compressed
+                        else texts_de.CAPTURE_UNCOMPRESSED_DE).format(role=seat.name_de)
+        return {"role": seat.role, "state": state, "message": sentence, "fps": round(fps, 1),
+                "dropped": worker.refused + sender.refused + worker.pictures.missed, "dark": dark,
+                "brightness": None if brightness is None else round(brightness)}
 
     def _note(self, seat: Seat, state: dict, told: dict, said: dict, now: float) -> None:
-        """A new sentence goes into the Protokoll, and that a camera is back. Into the log: the rate, and how Media
+        """A new sentence goes into the Protokoll, and that a camera is back (``Cameras.tick`` says that one is slow). Into the log: the rate, the light, and how Media
         Foundation's clock runs beside ours (e), which nobody is sent."""
-        sentence, before = state["message"], told.get(seat.role, "")
+        sentence, before = "" if state["state"] == OPENING else state["message"], told.get(seat.role, "")
         told[seat.role] = sentence
         line = "[WARNUNG] " + sentence if sentence else "[INFO] " + texts_de.CAPTURE_BACK_DE.format(role=seat.name_de)
         if sentence != before and now - said.get((seat.role, line), float("-inf")) >= SAME_LINE_S:
             said[seat.role, line] = now
             self._say(line)
-        if seat.state == STREAMING and seat.camera is not None and seat.camera.sample is not None:
-            _LOGGER.info("{}: {} pictures a second, {} dropped; Media Foundation's time {:.1f} ms, ours {} ns".format(
-                seat.role, state["fps"], state["dropped"], *seat.camera.sample))
+        if state["state"] == STREAMING and seat.camera is not None and seat.camera.sample is not None:
+            _LOGGER.info("{}: {} pictures a second, {} dropped, brightness {} of 255; Media Foundation's time {:.1f} ms, ours {} ns"
+                         .format(seat.role, state["fps"], state["dropped"], state["brightness"], *seat.camera.sample))

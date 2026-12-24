@@ -53,6 +53,8 @@ ASKED_PATIENCE_S = 0.1                   # two stations that ask at the same mom
 POLL_S = 0.02
 NAME_MAX = 100                           # DOMAIN\account: 15 + 1 + 20 on Windows, 64 more for an Entra name
 CAMERA_PATH_MAX, CAMERA_NAME_MAX = 500, 100                  # Windows' own are 200 and 60; at 12 bytes a letter two fit a slot
+ARRIVED_MAX = (1 << 64) - 1              # a time of Windows (FILETIME)
+SURE = ("alone", "counted", "twin", "serial", "nobody")      # how sure it is which camera it is: edubotics_capture/roles.py
 SLOT = kit_calib.KIT_FILE_MAX // 2
 ROUND = 1 << 32                          # the numbers of the slots go round, so that every one has a next one (RFC 1982)
 HOLDER = 2048                            # the one line of owner.lock
@@ -62,7 +64,7 @@ _LOGGER = Logger("edubotics_station")
 
 
 class Kit(NamedTuple):
-    camera_roles: list                   # [{"path", "name", "role"}]
+    camera_roles: list                   # [{"path", "name", "arrived", "sure", "role"}]
     scene_camera_profile: str
     wrist_camera: bool
     station_id: str
@@ -221,9 +223,8 @@ class KitState:
         read again: nothing is written then."""
         return self._write(lambda kit: kit._replace(**values))
 
-    def camera_changed(self, role: str, was: str, now: Optional[dict]) -> None:
-        """``with_camera_changed`` for the kit. A role the student gave another camera meanwhile stays as it is."""
-        self._write(lambda kit: kit._replace(camera_roles=with_camera_changed(kit.camera_roles, role, was, now)))
+    def camera_is(self, role: str, was: tuple, camera: Optional[dict]) -> None:
+        self._write(lambda kit: kit._replace(camera_roles=with_camera(kit.camera_roles, role, was, camera)))
 
     def _write(self, edit) -> Kit:
         if not self._usable(make=True):
@@ -308,18 +309,24 @@ def line_of(given, most: int) -> str:
     return "".join(filter(str.isprintable, given))[:most].strip() if isinstance(given, str) else ""
 
 
-def camera_of(path, name) -> Optional[dict]:
+def camera_of(path, name, arrived=0, sure="alone") -> Optional[dict]:
     """A camera as the page can show and the kit can keep it, or ``None``."""
-    if not path or path != line_of(path, CAMERA_PATH_MAX):
+    if not path or path != line_of(path, CAMERA_PATH_MAX) or type(arrived) is not int or not 0 <= arrived <= ARRIVED_MAX \
+            or sure not in SURE:
         return None
-    return {"path": path, "name": line_of(name, CAMERA_NAME_MAX)}
+    return {"path": path, "name": line_of(name, CAMERA_NAME_MAX), "arrived": arrived, "sure": sure}
 
 
-def with_camera_changed(roles: list, role: str, was: str, now: Optional[dict]) -> list:
-    """``roles`` once the camera that ``role`` had under the link ``was`` is ``now`` (``camera_of``'s), or ``None``: nobody
-    can say which one it is, and the role is nobody's."""
-    changed = [{**camera, **(now or {})} if (camera["role"], camera["path"]) == (role, was) else camera for camera in roles]
-    return [camera for camera in changed if now is not None or (camera["role"], camera["path"]) != (role, was)]
+def with_camera(roles: list, role: str, was: tuple, camera: Optional[dict]) -> list:
+    """``roles`` once the capture process knows that the entry of ``role`` for the plugging-in ``was`` is ``camera``
+    (``camera_of``'s). An entry of another one is a newer word, the student's, and stays."""
+    return [{**camera, "role": role} if camera and (entry["role"], entry["path"], entry["arrived"]) == (role, *was) else entry
+            for entry in roles]
+
+
+def shown(roles: list) -> list:
+    """What the page gets of them: the ones of which it is known which camera they are."""
+    return [{"path": entry["path"], "name": entry["name"], "role": entry["role"]} for entry in roles if entry["sure"] != "nobody"]
 
 
 def _kit(given) -> Kit:
@@ -328,7 +335,8 @@ def _kit(given) -> Kit:
     roles: dict = {}
     for entry in given.get("camera_roles") if isinstance(given.get("camera_roles"), list) else []:
         entry = entry if isinstance(entry, dict) else {}
-        camera, role = camera_of(entry.get("path"), entry.get("name")), entry.get("role")
+        camera = camera_of(entry.get("path"), entry.get("name"), entry.get("arrived"), entry.get("sure"))
+        role = entry.get("role")
         if camera and role in ROLES and camera["path"] not in {taken["path"] for taken in roles.values()}:
             roles.setdefault(role, {**camera, "role": role})
     return Kit(list(roles.values()), scene_camera_profile_of(given.get("scene_camera_profile")),

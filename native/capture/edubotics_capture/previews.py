@@ -64,9 +64,9 @@ class Outbox:
 
 
 class Preview(threading.Thread):
-    def __init__(self, number: int, link: str, cameras: _cameras.Cameras, outbox: Outbox, ended) -> None:
+    def __init__(self, number: int, link: str, arrived: int, cameras: _cameras.Cameras, outbox: Outbox, ended) -> None:
         super().__init__(name=f"preview-{number}", daemon=True)
-        self.number, self.link = number, link
+        self.number, self.camera = number, (link, arrived)
         self.halt = threading.Event()
         self.shown = False
         self.pauses = False                      # it goes on after the probe: its end is nobody's news
@@ -86,7 +86,7 @@ class Preview(threading.Thread):
         self._ended(self, "" if self.halt.is_set() else why)
 
     def _show(self) -> str:
-        camera = self._cameras.open(self.link, False, self.halt)
+        camera = self._cameras.open(self._cameras.found(*self.camera), False, self.halt)
         rate = scene_split.RateLimiter(PREVIEW_HZ)
         try:
             reading = bridge.Reading(camera, self.halt)
@@ -121,10 +121,11 @@ class Previews:
         self._cameras, self._outbox = cameras, Outbox(connection)
         self._lock = threading.Lock()
         self._running: dict = {}                 # number: Preview
-        self._paused: dict = {}                  # number: link
+        self._paused: dict = {}                  # number: (link, arrived)
 
-    def start(self, number: int, link: str) -> None:
-        preview = Preview(number, link, self._cameras, self._outbox, self._ended)
+    def start(self, number: int, link: str, arrived: int) -> None:
+        """The camera the student was shown in the list, and no other one that is under its link by now."""
+        preview = Preview(number, link, arrived, self._cameras, self._outbox, self._ended)
         with self._lock:
             self._running[number] = preview
         preview.start()
@@ -151,14 +152,14 @@ class Previews:
             for preview in self._running.values():
                 if not preview.halt.is_set():
                     preview.pauses = True
-                    self._paused[preview.number] = preview.link
+                    self._paused[preview.number] = preview.camera
                     preview.halt.set()
 
     def resume(self) -> None:
         with self._lock:
             again, self._paused = self._paused, {}
-        for number, link in again.items():
-            self.start(number, link)
+        for number, camera in again.items():
+            self.start(number, *camera)
 
     def _ended(self, preview: Preview, why: str) -> None:
         with self._lock:

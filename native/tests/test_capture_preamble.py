@@ -16,8 +16,9 @@ import time
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from edubotics_proc import ingest_handshake  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import capture_rig  # noqa: E402
+from edubotics_proc import ingest_handshake  # noqa: E402  (capture_rig put native/engine on the path)
 
 pytestmark = pytest.mark.depsfree
 PREAMBLE = "kR3v-" + "p" * 38
@@ -50,7 +51,7 @@ def camera(preamble: str = PREAMBLE):
 
 
 def ingest(preamble: str = PREAMBLE):
-    return lambda connection: ingest_handshake.admit(connection, preamble)
+    return lambda connection: capture_rig.admit(connection, preamble)
 
 
 def test_two_that_know_the_same_preamble_agree():
@@ -116,7 +117,17 @@ def test_a_proof_sent_back_to_where_it_came_from_proves_nothing():
     assert isinstance(exchange(mirror, ingest())[1], ingest_handshake.NotOurs)
 
 
-@pytest.mark.parametrize("side", [camera, ingest])
+def test_one_byte_at_a_time_is_a_proof_as_well():
+    """The listener takes what came, in whatever pieces, and nothing of what follows the proof."""
+    admission, ours = ingest_handshake.Admission(PREAMBLE), b"\1" * 32
+    answers = [admission.hears(ours[at:at + 1]) for at in range(32)]
+    assert answers[:-1] == [b""] * 31 and len(answers[-1]) == 64 and admission.wants == 32
+    proof = ingest_handshake._proof(PREAMBLE, b"camera", ours, answers[-1][:32])
+    assert [admission.hears(proof[at:at + 1]) for at in range(32)] == [b""] * 32
+    assert admission.is_admitted and admission.wants == 0
+
+
+@pytest.mark.parametrize("side", [camera])
 def test_one_that_says_nothing_is_given_up_and_the_connection_s_own_patience_stays(side, monkeypatch):
     monkeypatch.setattr(ingest_handshake, "WITHIN_S", 0.3)
     ours, _theirs = socket.socketpair()

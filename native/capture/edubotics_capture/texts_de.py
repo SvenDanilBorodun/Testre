@@ -24,8 +24,14 @@ CAPTURE_HUNG_DE = ("Die {role} antwortet nicht mehr. Bitte ihr USB-Kabel einmal 
 CAPTURE_UNCOMPRESSED_DE = "Die {role} liefert kein komprimiertes Bild (MJPG) — die Bildrate kann sinken."
 CAPTURE_TOO_DARK_DE = "Die {role} sieht zu wenig Licht. Bitte den Raum heller machen."
 CAPTURE_REBOUND_DE = "Die {role} steckt jetzt an einem anderen Anschluss und wurde wieder zugeordnet."
-CAPTURE_REASSIGN_DE = ("Die {role} wurde an einem anderen Anschluss eingesteckt. Bitte auf der System-Seite die Kamera-Rollen neu "
-                       "zuordnen.")
+CAPTURE_REASSIGN_DE = ("Es ist nicht mehr sicher, welche Kamera die {role} ist. Von ihr wird deshalb nichts aufgenommen. Bitte die "
+                       "Umgebung stoppen, auf der System-Seite die Kamera-Rollen neu zuordnen und wieder starten.")
+CAPTURE_CHOOSE_DE = ("Es ist nicht sicher, welche Kamera die {role} ist. Bitte auf der System-Seite die Kameras suchen, ansehen und "
+                     "neu zuordnen.")
+CAPTURE_SLOW_DE = "Die {role} wird noch geöffnet. Bei manchen Kameras dauert das eine Minute oder länger."
+CAMERA_SLOW_DE = "Eine Kamera wird noch geöffnet. Bei manchen dauert das eine Minute oder länger."
+CAPTURE_UNSENT_DE = ("Die {role} liefert Bilder, aber sie kommen nicht beim Roboter an. Bitte die Umgebung stoppen und neu starten, "
+                     "wenn das so bleibt.")
 CAPTURE_BACK_DE = "Die {role} liefert wieder Bilder."
 
 # No camera at all.
@@ -34,9 +40,11 @@ CAPTURE_NO_MEDIA_DE = ("Auf diesem PC können keine Kameras geöffnet werden: Wi
 CAPTURE_BROKEN_DE = ("Auf diesem PC können keine Kameras geöffnet werden: Ein Teil von EduBotics fehlt oder ist beschädigt. Bitte "
                      "EduBotics neu installieren.")
 
+CAMERAS_UNLISTED_DE = "Windows nennt die Kameras gerade nicht. Bitte gleich noch einmal suchen."
+
 # A preview that ended. The page shows that there is no picture; the Protokoll says why.
 PREVIEW_ENDED_DE = "Die Kamera-Vorschau wurde beendet: {why}"
 PREVIEW_CAMERA_DE = "Kamera"
 PREVIEW_SILENT_DE = "Die Kamera liefert keine Bilder mehr. Bitte das USB-Kabel prüfen und die Vorschau noch einmal starten."
 PROBE_STOPPED_DE = "Die Prüfung der Turm-Kamera wurde abgebrochen, weil die Kameras gerade für die Roboter-Umgebung gebraucht werden."
-PROBE_STARTED_DE = "Die Turm-Kamera wird geprüft. Das kann bis zu einer Minute dauern."
+PROBE_STARTED_DE = "Die Turm-Kamera wird geprüft. Das dauert meist weniger als eine Minute."

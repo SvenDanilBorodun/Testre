@@ -4,13 +4,14 @@
 # Licence Agreement; see LICENSE at the repository root.
 """The cameras of this PC, each open once at a time (spec C, C4-10 (b), C4-10b (a)).
 
-A preview, the tower's probe and a role ask here for a camera by its link. ``open`` waits until whoever had it has let go of
-it, finds its position, opens that, and looks again: only between two equal looks was the position this camera's
-(``mf_devices``). Nobody else in the process opens a camera, so none is ever open twice.
+A preview, the tower's probe and a role ask here for a camera by its plugging-in, the link and the time (``roles``). ``open``
+waits until whoever had it has let go of it, finds its position, opens that, and looks again: only between two equal looks was
+the position this camera's (``mf_devices``). Nobody else in the process opens a camera, so none is ever open twice.
 
 **Nothing can end a call that hangs in a driver, but the end of the process.** Every such call is counted here for as long as
-it runs (``HUNG_S``, in seconds this process was awake: a PC that sleeps uses none up). The camera then counts as hung, and
-who owns the process decides when it can end without taking another camera along (``__main__``).
+it runs, in seconds this process was awake: a PC that sleeps uses none up. Past its bound (``HUNG_S``; an open has its own,
+since some cameras take most of a minute) the thread in it counts as hung, and who owns the process decides when it can end
+without taking a camera along that works (``ops``).
 """
 
 from __future__ import annotations
@@ -20,14 +21,20 @@ import threading
 import time
 from typing import Optional
 
-from edubotics_capture import mf_devices
+from edubotics_capture import mf_devices, texts_de
 from edubotics_capture.today import capture_clock, win_camera
+from edubotics_runtime.logger import Logger
 
 LOOKS = 3                        # a camera that goes and comes during each of three opens has a broken cable
-HUNG_S = 30                      # a read of a silent camera takes 10 s (OpenCV's wait), the longest open seen 12 s
-CLAIM_S = 12.0                   # whoever has it gives it back within one read
+HUNG_S = 30                      # a read of a silent camera takes 10 s (OpenCV's wait)
+OPEN_HUNG_S = 120                # users report opens of 40 s and more with Media Foundation (forum.opencv.org/t/18958, /13954)
+SLOW_OPEN_S = 10                 # from here on the student is told that it takes its time
+STOOD_STILL_S = 1.0              # between two reads: the reader did not run
+QUEUE = 3                        # OpenCV keeps so many pictures (MSMF_READER_MAX_QUEUE_SIZE): as old as the stand
 TICK_S = 1.0
 SAMPLE_S = 1.0                   # a diagnostic
+
+_LOGGER = Logger("edubotics_capture")
 
 ABSENT, IN_USE, PRIVACY, UNSTEADY, HUNG = "absent", "in_use", "privacy", "unsteady", "hung"
 
@@ -45,24 +52,36 @@ class Stopped(Exception):
 
 
 class _Call:
-    """One call into a driver, and how long it has been in there."""
+    """One call into a driver, how long it has been in there and may be, and whose thread it holds."""
 
-    def __init__(self, link: str) -> None:
-        self.link, self.seconds = link, 0
+    def __init__(self, link: str, most: float) -> None:
+        self.link, self.seconds, self.most = link, 0, most
+        self.thread = threading.get_ident()
 
 
 class Camera:
     """An open one, as its source is, until ``release``."""
 
-    def __init__(self, cameras: "Cameras", link: str, source) -> None:
-        self._cameras, self.link, self._source = cameras, link, source
+    def __init__(self, cameras: "Cameras", device: mf_devices.Device, source) -> None:
+        self._cameras, self.device, self.link, self._source = cameras, device, device.link, source
         self.mode = source.mode
         self.sample = None                       # (Media Foundation's time in ms, ours in ns) of a picture, a second old at most
         self._sampled = float("-inf")
+        self._read_at: Optional[float] = None    # the end of the last read
+        self._old = 0                            # pictures that may lie in OpenCV's queue since then
 
     def read(self) -> tuple:
-        with self._cameras.in_driver(self.link):
-            got = self._source.read()
+        """The next picture that was not taken while nobody read: after a stand still (a PC that slept) those in the queue
+        would get the stamp of now. A reader that waits in OpenCV leaves none there."""
+        while True:
+            if self._read_at is not None and time.monotonic() - self._read_at >= STOOD_STILL_S:
+                self._old = QUEUE
+            with self._cameras.in_driver(self.link):
+                got = self._source.read()
+            self._read_at = time.monotonic()
+            if not got[0] or not self._old:
+                break
+            self._old -= 1
         if got[0] and time.monotonic() - self._sampled >= SAMPLE_S:
             self._sampled = time.monotonic()
             self.sample = self._source.sample_ms(), capture_clock.capture_clock_ns()
@@ -85,7 +104,8 @@ class Cameras:
         self._given = threading.Condition()
         self._held: set = set()
         self._calls: set = set()
-        self.hung: frozenset = frozenset()       # links with a call that does not come back; "" is Windows' own list
+        self.hung: frozenset = frozenset()       # threads in a call that does not come back
+        self._hung_links: frozenset = frozenset()
 
     # ── who has which ──────────────────────────────────────────────────────
 
@@ -94,23 +114,31 @@ class Cameras:
         with self.in_driver(""):
             return self._plugged()
 
-    def open(self, link: str, tower: bool, stopped: threading.Event) -> Camera:
-        """The camera ``link``, in the tower's mode or in every other role's. ``Unavailable`` or ``Stopped``."""
-        self._claim(link, stopped)
+    def found(self, link: str, arrived: int) -> mf_devices.Device:
+        """The camera of one plugging-in, or ``Unavailable``: that one is over."""
+        found = next((device for device in self._look() if (device.link, device.arrived) == (link, arrived)), None)
+        if found is None:
+            raise Unavailable(ABSENT)
+        return found
+
+    def open(self, camera: mf_devices.Device, tower: bool, stopped: threading.Event) -> Camera:
+        """``camera``, in the tower's mode or in every other role's; what is under its link by now under another name or since
+        another time is another one. ``Unavailable`` or ``Stopped``."""
+        self._claim(camera.link, stopped)
         try:
-            source = self._opened(link, tower, stopped)
+            source = self._opened(camera, tower, stopped)
         except BaseException:
-            self.give_back(link)
+            self.give_back(camera.link)
             raise
-        return Camera(self, link, source)
+        return Camera(self, camera, source)
 
     def _claim(self, link: str, stopped: threading.Event) -> None:
-        end = time.monotonic() + CLAIM_S
+        """Whoever has it gives it back when its call comes back, and is waited for until that counts as hung."""
         with self._given:
             while link in self._held:
                 if stopped.is_set():
                     raise Stopped
-                if time.monotonic() >= end:
+                if link in self._hung_links:
                     raise Unavailable(HUNG)
                 self._given.wait(0.1)
             self._held.add(link)
@@ -127,25 +155,27 @@ class Cameras:
                 self._given.wait(0.05)
             return not self._held
 
-    def _opened(self, link: str, tower: bool, stopped: threading.Event):
+    def _opened(self, camera: mf_devices.Device, tower: bool, stopped: threading.Event):
         for _ in range(LOOKS):
             if stopped.is_set():
                 raise Stopped
             before = self._look()
-            at = next((number for number, device in enumerate(before) if device.link == link), None)
+            at = next((number for number, device in enumerate(before) if _is_the_same(device, camera)), None)
             if at is None:
                 raise Unavailable(ABSENT)
-            source = None
-            with self.in_driver(link):
-                with contextlib.suppress(Exception):         # OpenCV says no more than that it did not open
-                    source = self._open_source(at, tower)
-            if self._look() == before:
+            source, is_ours = None, False
+            try:
+                with self.in_driver(camera.link, OPEN_HUNG_S), contextlib.suppress(Exception):       # OpenCV says no more than
+                    source = self._open_source(at, tower)                                            # that it did not open
+                is_ours = self._look() == before
+            finally:
+                if source is not None and not is_ours:
+                    with self.in_driver(camera.link):
+                        source.release()
+            if is_ours:
                 if source is None:
-                    raise Unavailable(self.why_not(link))
+                    raise Unavailable(self.why_not(camera.link))
                 return source
-            if source is not None:
-                with self.in_driver(link):
-                    source.release()
         raise Unavailable(UNSTEADY)
 
     def _look(self) -> list:
@@ -166,8 +196,8 @@ class Cameras:
     # ── what hangs ─────────────────────────────────────────────────────────
 
     @contextlib.contextmanager
-    def in_driver(self, link: str):
-        call = _Call(link)
+    def in_driver(self, link: str, most: Optional[float] = None):
+        call = _Call(link, HUNG_S if most is None else most)
         with self._given:
             self._calls.add(call)
         try:
@@ -181,4 +211,18 @@ class Cameras:
         with self._given:
             for call in self._calls:
                 call.seconds += TICK_S
-            self.hung = frozenset(call.link for call in self._calls if call.seconds >= HUNG_S)
+            hung = [call for call in self._calls if call.seconds >= call.most]
+            self.hung = frozenset(call.thread for call in hung)
+            self._hung_links = frozenset(call.link for call in hung)
+            is_slow = any(call.most == OPEN_HUNG_S and call.seconds == SLOW_OPEN_S for call in self._calls)
+        if is_slow:
+            _LOGGER.info("[INFO] " + texts_de.CAMERA_SLOW_DE)
+
+    def seconds_in(self, thread: Optional[int]) -> float:
+        """How long that thread is in a driver by now, 0 for one that is in none."""
+        with self._given:
+            return max((call.seconds for call in self._calls if call.thread == thread), default=0)
+
+
+def _is_the_same(device: mf_devices.Device, camera: mf_devices.Device) -> bool:
+    return (device.link, device.arrived, mf_devices.model_of(device)) == (camera.link, camera.arrived, mf_devices.model_of(camera))

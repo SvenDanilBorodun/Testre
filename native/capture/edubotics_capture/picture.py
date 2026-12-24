@@ -11,19 +11,28 @@ itself changes:
 
 * **Tables.** Many webcams leave the Huffman tables out, as motion JPEG allows. OpenCV and today's Chromium put the
   standard's in; a reader that does not shows nothing. They are put in here.
-* **Orientation.** The recorder and the cloud ignore an EXIF orientation, a browser and Roboter Studio follow it: the page
-  would show another picture than the dataset holds. The segment it stands in (APP1) is taken out.
+* **What the camera says beside the picture.** The recorder and the cloud ignore an EXIF orientation, a browser and Roboter
+  Studio follow it: the page would show another picture than the dataset holds. Its segment (APP1) is taken out, and with it
+  every other one no decoder needs, comments included: only APP0 (JFIF) and APP14 (Adobe) say how the colours are meant.
+
+**What can be known of a damaged picture without decoding it**: that its end is missing or its size another one, and that a
+marker stands inside its only scan, as when the end of one picture was lost and the next one is glued on (20 µs). What is
+damaged so that it cannot be read at all is found where it arrives, by the recorder's own OpenCV (``capture_ingest``). A
+packet lost in the middle of the scan is neither: it decodes, with a part of it grey or shifted.
 """
 
 from __future__ import annotations
 
+import re
 from typing import NamedTuple, Optional
 
 from edubotics_capture.today import camera_bridge, constants, scene_split
 
 SIZE = (constants.CAMERA_WIDTH, constants.CAMERA_HEIGHT)
 STUDIO_SIZE = (scene_split.CAPTURE_W, scene_split.CAPTURE_H)
-_TABLES, _APP1 = frozenset((0xC4,)), frozenset((0xE1,))
+_TABLES, _FRAMES = frozenset((0xC4,)), frozenset((0xC0, 0xC1))           # C0, C1: baseline and extended, one scan as a rule
+_ASIDE = frozenset((*range(0xE1, 0xEE), 0xEF, 0xFE))
+_MARKER = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
 # ITU-T T.81, Annex K.3: the four tables motion JPEG means when it names none, as one segment.
 STANDARD_TABLES = bytes.fromhex(
     "ffc401a20000010501010101010100000000000000000102030405060708090a0b100002010303020403050504040000017d010203000411"
@@ -44,12 +53,22 @@ class Picture(NamedTuple):
 
 
 def is_whole(jpeg: bytes, size: tuple) -> bool:
-    return scene_split.jpeg_complete(jpeg) and scene_split.jpeg_size(jpeg) == size
+    return scene_split.jpeg_complete(jpeg) and scene_split.jpeg_size(jpeg) == size and _is_one_picture(jpeg)
+
+
+def _is_one_picture(jpeg: bytes) -> bool:
+    """Whether the first marker inside the scan is the end. A picture whose components lie in several scans is not judged."""
+    frame = scene_split._header_segment(jpeg, _FRAMES)
+    _, at, length = scene_split._header_segment(jpeg, frozenset())
+    if frame is None or frame[0] not in _FRAMES or jpeg[frame[1] + 7] != jpeg[at + 2]:
+        return True
+    marker = _MARKER.search(jpeg, at + length)
+    return marker is not None and marker.group() == b"\xff\xd9"
 
 
 def plain(jpeg: bytes) -> bytes:
-    """``jpeg`` itself, or without its APP1 segments, or with the standard's tables in front of its scan when it has none."""
-    while (found := scene_split._header_segment(jpeg, _APP1)) is not None and found[0] in _APP1:
+    """``jpeg`` itself, or without what stands beside the picture, or with the standard's tables when it has none."""
+    while (found := scene_split._header_segment(jpeg, _ASIDE)) is not None and found[0] in _ASIDE:
         at = found[1]                            # behind the marker, at the segment's length
         jpeg = jpeg[:at - 2] + jpeg[at + int.from_bytes(jpeg[at:at + 2], "big"):]
     found = scene_split._header_segment(jpeg, _TABLES)

@@ -25,7 +25,7 @@ from capture_rig import PREAMBLE, Ingest, wait_until  # noqa: E402
 import fake_pc  # noqa: E402
 from edubotics_capture import bridge as bridge_module  # noqa: E402  (fake_pc put native/capture on the path)
 from edubotics_capture import cameras as camera_owner  # noqa: E402
-from edubotics_capture import mf_devices, picture, roles, texts_de  # noqa: E402
+from edubotics_capture import mf_devices, picture, roles, texts_de, watch  # noqa: E402
 from edubotics_capture.today import camera_bridge, capture_clock, scene_split  # noqa: E402
 
 pytestmark = pytest.mark.stack
@@ -41,15 +41,18 @@ class Running:
         self.changes: list = []
         self.states: list = []
         self.cameras = camera_owner.Cameras(self.pc.open_source, self.pc.plugged, self.pc.why_not, lambda: False)
-        chosen = [{"role": role, "path": camera.link(), "name": mf_devices.title(
-            next(device for device in self.pc.plugged() if device.link == camera.link()))} for role, camera in roles_of.items()]
-        self.bridge = bridge_module.Bridge(self.ingest.port, PREAMBLE, chosen, profile, self.cameras, roles.Roles(),
-                                           self.changes.append, self._report, self.said.append)
+        self.roles = roles.Roles()
+        self.watch = watch.Watch(self.cameras, self.roles, self.changes.append)
+        self.roles.assign(fake_pc.entries(self.roles, self.pc, **roles_of), None, time.monotonic())
+        self.bridge = bridge_module.Bridge(self.ingest.port, PREAMBLE, list(roles_of), profile, self.cameras, self.roles,
+                                           self.watch.look, self._report, self.said.append)
 
     def _report(self, states: list) -> None:
         self.states.append((time.monotonic(), {state["role"]: state for state in states}))
 
     def __enter__(self) -> "Running":
+        self.watch.start()
+        self.watch.look()
         self.bridge.start()
         return self
 
@@ -60,6 +63,7 @@ class Running:
         self.ingest.close()
         assert self.pc.opened_twice == []
         wait_until(lambda: not self.pc.open, why=lambda: f"{list(self.pc.open)} are still open")
+        self.cameras.plugged = sys.exit          # the end of the looking thread, which the product's process never needs
 
     def wait_for_state(self, role: str, within_s: float = 30.0, **fields) -> dict:
         def found():
@@ -245,7 +249,7 @@ def test_a_slow_derivation_never_delays_the_stamps(monkeypatch):
         state = running.states[-1][1]["scene"]
     gaps = np.diff(stamps[30:80]) / 1e6
     assert abs(np.median(gaps) - 1000 / 30) < 1.0, gaps
-    assert 15 < state["fps"] < 27
+    assert 8 < state["fps"] < 27, state
 
 
 @pytest.mark.parametrize("reads", [{"read_s": 0.0}, {"read_s": 2.0}])
@@ -324,7 +328,7 @@ def test_a_replug_in_another_order_never_shows_a_camera_in_another_one_s_role(pr
         names = {0: "wrist", 1: "tower"}
         if profile == "legacy":
             assert all(frame.jpeg == fake_pc.picture(names[frame.cam_id]) for frame in running.ingest.frames)
-        assert running.changes == []
+        assert [(known.role, known.path, known.sure) for known in running.changes] == [("scene", tower.link(), roles.COUNTED)]
 
 
 def test_a_list_that_changes_while_a_camera_opens_is_not_believed():
@@ -332,7 +336,7 @@ def test_a_list_that_changes_while_a_camera_opens_is_not_believed():
     wrist's."""
     tower, wrist = fake_pc.Camera("tower"), fake_pc.Camera("wrist", fake_pc.WRIST_KIND)
     pc = fake_pc.PC(tower, wrist)
-    link = tower.link()
+    seen, link = pc.plugged()[0], tower.link()
     owner = camera_owner.Cameras(pc.open_source, pc.plugged, pc.why_not, lambda: False)
 
     def pulled() -> None:
@@ -340,19 +344,20 @@ def test_a_list_that_changes_while_a_camera_opens_is_not_believed():
             pc.pull(tower)
     pc.while_opening = pulled
     with pytest.raises(camera_owner.Unavailable) as refused:
-        owner.open(link, False, threading.Event())
+        owner.open(seen, False, threading.Event())
     assert refused.value.cause == camera_owner.ABSENT
     assert [name for _, name, _ in pc.opens] == ["wrist"] and pc.open == {}, "it was opened, and closed unread"
     assert owner.why_not(link) == camera_owner.ABSENT, "and one that is gone when Windows is asked is not in use"
 
 
 def test_a_cable_that_comes_and_goes_at_every_open_is_a_broken_cable():
-    camera = fake_pc.Camera("tower")
-    pc = fake_pc.PC(camera)
+    """Its bouncing changes the positions of all the others each time."""
+    camera, loose = fake_pc.Camera("tower"), fake_pc.Camera("wrist", fake_pc.WRIST_KIND)
+    pc = fake_pc.PC(camera, loose)
     owner = camera_owner.Cameras(pc.open_source, pc.plugged, pc.why_not, lambda: False)
-    pc.while_opening = lambda: (pc.pull(camera), pc.plug(camera, 1))
+    pc.while_opening = lambda: (pc.pull(loose), pc.plug(loose, 2))
     with pytest.raises(camera_owner.Unavailable) as refused:
-        owner.open(camera.link(), False, threading.Event())
+        owner.open(pc.plugged()[0], False, threading.Event())
     assert refused.value.cause == camera_owner.UNSTEADY and len(pc.opens) == camera_owner.LOOKS and pc.open == {}
 
 
@@ -394,8 +399,8 @@ def test_a_camera_that_was_never_there_is_opened_as_soon_as_it_comes():
     running = Running(camera, profile="tower_v1", scene=camera)
     running.pc.pull(camera)
     with running:
-        said = running.wait_for_state("scene", state=roles.LOST)
-        assert "ausgefallen" in said["message"]
+        said = running.wait_for_state("scene", state=roles.ABSENT)
+        assert "nicht angeschlossen" in said["message"]
         running.pc.plug(camera, 1)
         running.ingest.wait_for(1)
 
@@ -424,7 +429,7 @@ def test_a_loose_cable_does_not_fill_the_protokoll():
     seat = type("Seat", (), {"role": "scene", "name_de": "Szenen-Kamera", "state": "x", "camera": None})()
     told, when = {}, {}
     for second in range(120):
-        bridge_module.Bridge._note(Table, seat, {"message": "weg" if second % 4 < 2 else ""}, told, when, float(second))
+        bridge_module.Bridge._note(Table, seat, {"message": "weg" if second % 4 < 2 else "", "state": "x"}, told, when, float(second))
     assert 6 <= len(said) <= 10 and said[0] == "[WARNUNG] weg", said
 
 

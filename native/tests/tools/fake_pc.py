@@ -6,7 +6,8 @@
 put in the place of ``mf_devices.plugged`` and of ``backend.open_source``.
 
 A camera without a serial number has its link from the socket it is in, as Windows makes it: moved, it has another link;
-two of one kind that change sockets have each other's. ``plugged`` lists them in the order they were plugged in, so that a
+two of one kind that change sockets have each other's. Of two with one serial number the first has its link from it, and the
+other from its socket. ``plugged`` lists them in the order they were plugged in, so that a
 position is another camera's as soon as one is pulled. A camera opens once; whoever opens it a second time while it is open
 is written down in ``opened_twice``. Every picture says whose it is.
 """
@@ -56,12 +57,13 @@ class Camera:
         self.size = None                         # what it delivers, whatever it was asked for
         self.__dict__.update(how)
         self.socket = None
+        self.is_numbered = bool(serial)
         self.arrived = 0
         self.let_go = threading.Event()
 
     def link(self) -> str:
         vid, pid, _ = self.kind
-        return rf"\\?\usb#vid_{vid}&pid_{pid}&mi_00#{self.serial or f'7&2a5f0b2&0&{self.socket:04}'}#{{e5323777-f976-4f5b-9b55-b94699c46e44}}\global"
+        return rf"\\?\usb#vid_{vid}&pid_{pid}&mi_00#{self.serial if self.is_numbered else f'7&2a5f0b2&0&{self.socket:04}'}#{{e5323777-f976-4f5b-9b55-b94699c46e44}}\global"
 
 
 class PC:
@@ -82,6 +84,8 @@ class PC:
             assert socket not in [other.socket for other in self.cameras]
             self._clock += 1
             camera.socket, camera.arrived = socket, self._clock
+            camera.is_numbered = bool(camera.serial) and not any(
+                other.is_numbered and (other.kind[:2], other.serial) == (camera.kind[:2], camera.serial) for other in self.cameras)
             self.cameras.append(camera)
 
     def pull(self, camera: Camera) -> None:
@@ -92,7 +96,8 @@ class PC:
     def plugged(self) -> list:
         with self._lock:
             self.looks += 1
-            return [mf_devices.Device(camera.link(), camera.kind[2], camera.arrived, f"Port_#{camera.socket:04}.Hub_#0001")
+            return [mf_devices.Device(camera.link(), camera.kind[2], camera.arrived, f"Port_#{camera.socket:04}.Hub_#0001",
+                                      camera.serial if camera.is_numbered else "")
                     for camera in self.cameras]
 
     def why_not(self, link: str):
@@ -115,6 +120,12 @@ class PC:
             source = self.open[camera] = Source(self, camera, tower)
         _wait(camera, camera.open_s)
         return source
+
+
+def entries(roles, pc: PC, **chosen: Camera) -> list:
+    """What the kit holds once a student gave these roles to these cameras, by the page's own list."""
+    offered = {choice["path"]: choice for choice in roles.choices(pc.plugged())}
+    return [{**offered[camera.link()], "role": role} for role, camera in chosen.items()]
 
 
 def _wait(camera: Camera, seconds: float) -> None:

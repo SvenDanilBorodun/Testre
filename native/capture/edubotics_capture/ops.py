@@ -7,25 +7,28 @@
 ============== =========================================== ===============================================================
 hears          with                                        does
 ============== =========================================== ===============================================================
-``scan``       nothing                                     ``scan_result {cameras: [{path, name}]}``; opens none
-``probe``      ``device``                                  the tower's probe, ``probe_result {reason_de, log_de, stopped}``
-``preview_start`` ``number``, ``device``                   that camera's pictures on the pictures' pipe, until
+``roles``      ``roles``, ``used``, ``profile``            knows the kit from now on: every entry, and the roles a lesson would
+                                                           use
+``scan``       nothing                                     ``scan_result {cameras: [{path, name, arrived, sure}], message}``;
+                                                           opens none
+``probe``      ``device``, ``arrived``                     the tower's probe, ``probe_result {reason_de, log_de, stopped}``
+``preview_start`` ``number``, ``device``, ``arrived``      that camera's pictures on the pictures' pipe, until
 ``preview_stop``  ``number``                               this, or the camera's end
-``bridge_start``  ``ingest_port``, ``preamble``, ``roles``, the pictures of the roles to that robot tier, in the place of an
-                  ``profile``                              earlier bridge
+``bridge_start``  ``ingest_port``, ``preamble``, ``roles``, the pictures of the ``used`` roles to that robot tier, in the place of
+                  ``used``, ``profile``                    an earlier bridge
 ``bridge_stop``   nothing                                  the end of them
 ============== =========================================== ===============================================================
 
 Besides, unasked: ``state {opens, ok, code, message, cameras}`` when it changed and every few seconds while a bridge runs
-(``opens``: false when this process can open no camera on this PC; ``ok``: false when one of the roles' delivers nothing),
-``working`` at every step of a question that takes long (a probe is up to a minute: a silent camera's read alone is 10 s, and
-what the station waits for is a sign of life, not the end), ``camera_moved {role, was, path, name}`` and ``camera_unsure
-{role, was}`` (``roles``: the kit is the station's to write).
+(``opens``: false when this process can open no camera on this PC; ``ok``: false when one of the roles' delivers nothing, or
+nobody can say which camera it is); ``working`` once a second while a question is worked at and does not hang: what the
+station waits for is a sign of life, not the end; ``camera_is {role, was, path, name, arrived, sure}``, what the kit's entry
+should say from now on (``roles.Known``: the kit is the station's to write).
 
-**Nothing here waits for a camera.** One question at a time has a thread of its own; previews and bridges are told to end and
-their cameras are given back whenever their reads return (``cameras``): the next one to want a camera waits for exactly that
-one. The robot's environment comes first: a bridge ends every preview and a probe that is under way; a probe ends the
-previews and starts them again.
+**The thread that hears asks Windows nothing and waits for no camera.** Each question has a thread of its own; previews and
+bridges are told to end and their cameras are given back whenever their reads return (``cameras``): the next one to want a
+camera waits for exactly that one. The robot's environment comes first: a bridge ends every preview and a probe that is under
+way; a probe ends the previews and starts them again.
 """
 
 from __future__ import annotations
@@ -34,18 +37,22 @@ import threading
 import time
 from typing import Optional
 
-from edubotics_capture import bridge, mf_devices, texts_de
+from edubotics_capture import bridge, texts_de, watch
 from edubotics_capture import cameras as _cameras
 from edubotics_capture import roles as _roles
 from edubotics_capture.previews import Previews
-from edubotics_capture.today import camera_bridge
+from edubotics_capture.today import camera_bridge, scene_split
 from edubotics_runtime.logger import Logger
 
-SIGN_S = 1.0                     # „working“ at most this often
+SIGN_S = 1.0
 _LOGGER = Logger("edubotics_capture")
 _WHY_NOT_DE = {_cameras.ABSENT: texts_de.CAPTURE_ABSENT_DE, _cameras.IN_USE: texts_de.CAPTURE_IN_USE_DE,
                _cameras.PRIVACY: texts_de.CAPTURE_PRIVACY_DE, _cameras.UNSTEADY: texts_de.CAPTURE_UNSTEADY_DE,
                _cameras.HUNG: texts_de.CAPTURE_HUNG_DE}
+
+
+def _not_opened_de(cause: str) -> str:
+    return f"{_WHY_NOT_DE[cause].format(role=texts_de.ROLES_DE['tower'])} {camera_bridge._NOT_ACTIVATED_DE}"
 
 
 class _Cancelled(Exception):
@@ -58,14 +65,19 @@ class Operations:
     def __init__(self, send, cameras: _cameras.Cameras, pictures, verdict) -> None:
         self._send, self._cameras, self._verdict = send, cameras, verdict
         self._roles = _roles.Roles()
+        self._watch = watch.Watch(cameras, self._roles, self._changed)
+        self._used: list = []
+        self._tower = False
         self.previews = Previews(cameras, pictures)
         self._bridge: Optional[bridge.Bridge] = None
-        self._lock = threading.Lock()                         # the bridge that runs, and what is said of it
+        self._lock = threading.Lock()                         # which bridge runs; never held around a call that can take long
         self._cancel_probe = threading.Event()
-        self._does = {"scan": self._scan, "probe": self._probe, "preview_start": self._preview_start,
+        self._does = {"roles": self._know, "scan": self._scan, "probe": self._probe, "preview_start": self._preview_start,
                       "preview_stop": self.previews.stop, "bridge_start": self._bridge_start,
                       "bridge_stop": self._bridge_stop}
         self.tell_state()
+        if not verdict.code:
+            self._watch.start()
 
     def do(self, event: dict) -> None:
         """One event of the station, on the thread that reads them. A fault costs that event."""
@@ -83,66 +95,105 @@ class Operations:
     def tell_state(self, cameras: Optional[list] = None) -> None:
         """The first sentence that says what is wrong is the state's; without one a warning is."""
         code, message = self._verdict.code, self._verdict.message
-        wrong = [one for one in cameras or () if one["message"] and one["state"] != bridge.STREAMING]
-        warned = [one for one in cameras or () if one["message"]]
+        if cameras is None:                      # no lesson: what the next one would lack
+            cameras = [{"role": role, "state": _roles.UNSURE, "message": texts_de.CAPTURE_CHOOSE_DE.format(role=self._name_of(role))}
+                       for role in self._roles.doubts() if role in self._used]
+        wrong = [one for one in cameras if one["message"] and one["state"] != bridge.STREAMING]
+        warned = [one for one in cameras if one["message"]]
         if not code and (wrong or warned):
             code, message = ((wrong or warned)[0][key] for key in ("state", "message"))
         self._send("state", opens=not self._verdict.code, ok=not self._verdict.code and not wrong, code=code, message=message,
-                   cameras=cameras or [])
+                   cameras=cameras)
+
+    def _name_of(self, role: str) -> str:
+        return texts_de.ROLES_DE["tower" if self._tower and role == "scene" else role]
+
+    def _know(self, roles: list, used: list, profile: str) -> None:
+        """Beside a lesson the cameras alone: what it uses was settled at its start."""
+        if self._bridge is None:
+            self._used, self._tower = used, scene_split.normalise_profile(profile) == scene_split.PROFILE_TOWER
+        self._watch.assign(roles)
+        if self._bridge is None:
+            self.tell_state()
+
+    def _changed(self, known: _roles.Known) -> None:
+        """The kit's entry is not so any more."""
+        self._send("camera_is", **known._asdict())
+        name = self._name_of(known.role)
+        if known.sure == _roles.NOBODY and known.role in self._used and self._bridge is None:
+            self._say("[WARNUNG] " + texts_de.CAPTURE_CHOOSE_DE.format(role=name))
+            self.tell_state()
+        elif known.path != known.was[0] and known.role in self._used:
+            self._say("[WARNUNG] " + texts_de.CAPTURE_REBOUND_DE.format(role=name))
+
+    def _work(self, name: str, question) -> None:
+        """One question of the station, on a thread of its own, with a sign of life as long as that one does not hang."""
+        done = threading.Event()
+
+        def work() -> None:
+            try:
+                question()
+            finally:
+                done.set()
+
+        def sign() -> None:
+            while not done.wait(SIGN_S):
+                if worker.ident not in self._cameras.hung:
+                    self._send("working")
+        worker = threading.Thread(target=work, daemon=True, name=f"{name}-work")
+        worker.start()
+        threading.Thread(target=sign, daemon=True, name=f"{name}-sign").start()
 
     def _scan(self) -> None:
-        devices = [] if self._verdict.code else self._cameras.plugged()
-        self._send("scan_result", cameras=[{"path": device.link, "name": mf_devices.title(device)} for device in devices])
+        def look() -> None:
+            cameras, message = [], self._verdict.message
+            if not message:
+                try:
+                    cameras = self._roles.choices(self._watch.look())
+                except Exception as error:   # noqa: BLE001 - „none" would be another answer
+                    _LOGGER.error(f"Windows did not list the cameras ({type(error).__name__}: {error})")
+                    message = texts_de.CAMERAS_UNLISTED_DE
+            self._send("scan_result", cameras=cameras, message=message)
+        self._work("scan", look)
 
     # ── the tower's probe ──────────────────────────────────────────────────
 
-    def _probe(self, device: str) -> None:
+    def _probe(self, device: str, arrived: int) -> None:
         self._cancel_probe = cancelled = threading.Event()
         if self._bridge is not None:             # the lesson has the cameras
             cancelled.set()
-        threading.Thread(target=self._try_the_tower, args=(device, cancelled), daemon=True, name="tower-probe").start()
+        self._work("tower-probe", lambda: self._try_the_tower(device, arrived, cancelled))
 
-    def _try_the_tower(self, device: str, cancelled: threading.Event) -> None:
-        """Release 2.41.2's probe, in its own words, on the camera's link instead of a number."""
+    def _try_the_tower(self, device: str, arrived: int, cancelled: threading.Event) -> None:
+        """Release 2.41.2's probe, in its own words, on one plugging-in of a camera instead of a number."""
         lines: list = []
-        signed, cause = 0.0, _cameras.IN_USE
-
-        def alive(*_) -> None:
-            nonlocal signed
-            if cancelled.is_set():
-                raise _Cancelled
-            if time.monotonic() - signed >= SIGN_S:
-                signed = time.monotonic()
-                self._send("working")
+        cause = _cameras.IN_USE
 
         def clock() -> float:
-            alive()
+            if cancelled.is_set() or cause == _cameras.HUNG:                     # another try would wait for the same one
+                raise _Cancelled
             return time.monotonic()
-
-        def sleep(seconds: float) -> None:
-            alive()
-            cancelled.wait(seconds)
 
         def open_device(_) -> bridge.AsCapture:
             nonlocal cause
-            alive()
+            clock()
             try:
-                return bridge.AsCapture(self._cameras.open(device, True, cancelled))
+                return bridge.AsCapture(self._cameras.open(self._cameras.found(device, arrived), True, cancelled))
             except _cameras.Unavailable as why:
                 cause = why.cause
                 raise
         self.previews.pause()
         self._say("[INFO] " + texts_de.PROBE_STARTED_DE)
         try:
-            alive()
+            clock()
             reason = self._verdict.message or camera_bridge.probe_scene_camera(
-                0, clock=clock, log=lines.append, sleep=sleep, open_device=open_device, new_verifier=bridge.new_verifier)
-            if cancelled.is_set():
-                raise _Cancelled
+                0, clock=clock, log=lines.append, sleep=lambda seconds: (clock(), cancelled.wait(seconds)),
+                open_device=open_device, new_verifier=bridge.new_verifier)
+            clock()
             if reason.startswith(camera_bridge.SCENE_OPEN_FAILED_DE):          # it names two causes; Windows knows which
-                reason = f"{_WHY_NOT_DE[cause].format(role=texts_de.ROLES_DE['tower'])} {camera_bridge._NOT_ACTIVATED_DE}"
+                reason = _not_opened_de(cause)
         except _Cancelled:
-            reason = texts_de.PROBE_STOPPED_DE
+            reason = texts_de.PROBE_STOPPED_DE if cancelled.is_set() else _not_opened_de(cause)
         except Exception as error:   # noqa: BLE001 - what the setup window said of a probe that raised
             _LOGGER.error(f"the tower's probe failed ({type(error).__name__})")
             reason = camera_bridge.SCENE_PROBE_FAILED_DE
@@ -152,16 +203,16 @@ class Operations:
 
     # ── previews ───────────────────────────────────────────────────────────
 
-    def _preview_start(self, number: int, device: str) -> None:
+    def _preview_start(self, number: int, device: str, arrived: int) -> None:
         with self._lock:
             if self._verdict.code or self._bridge is not None:
                 self.previews.refuse(number)
             else:
-                self.previews.start(number, device)
+                self.previews.start(number, device, arrived)
 
     # ── the bridge ─────────────────────────────────────────────────────────
 
-    def _bridge_start(self, ingest_port: int, preamble: str, roles: list, profile: str) -> None:
+    def _bridge_start(self, ingest_port: int, preamble: str, roles: list, used: list, profile: str) -> None:
         if type(ingest_port) is not int or not 1 <= ingest_port <= 65535:
             raise ValueError("no port")                      # CameraBridge would take its own default for a falsy one
         self._cancel_probe.set()
@@ -169,15 +220,15 @@ class Operations:
         self._bridge_stop()
         if self._verdict.code:
             return
-        with self._lock:
-            this: Optional[bridge.Bridge] = None
+        self._know(roles, used, profile)
+        this: Optional[bridge.Bridge] = None
 
-            def report(cameras: list) -> None:
-                with self._lock:
-                    if self._bridge is this:
-                        self.tell_state(cameras)
-            this = self._bridge = bridge.Bridge(ingest_port, preamble, roles, profile, self._cameras, self._roles,
-                                                self._changed, report, self._say)
+        def report(cameras: list) -> None:
+            if self._bridge is this:
+                self.tell_state(cameras)
+        this = bridge.Bridge(ingest_port, preamble, used, profile, self._cameras, self._roles, self._watch.look, report, self._say)
+        with self._lock:
+            self._bridge = this
         this.start()
 
     def _bridge_stop(self) -> None:
@@ -195,9 +246,6 @@ class Operations:
         ending.start()
         return ending
 
-    def _changed(self, change) -> None:
-        self._send("camera_moved" if isinstance(change, _roles.Moved) else "camera_unsure", **change._asdict())
-
     @staticmethod
     def _say(line: str) -> None:
         """A German line for the Protokoll. Today's bridge says some without a marker."""
@@ -213,11 +261,7 @@ class Operations:
         self._cameras.all_given_back(within_s)
 
     def is_worth_ending(self) -> bool:
-        """A call hangs in a driver and no other camera delivers: only another process gets that one back. One that hangs
-        beside a camera that works waits for the end of the lesson."""
-        if not self._cameras.hung:
-            return False
-        with self._lock:
-            running = self._bridge
-        return running is None or not any(
-            seat.state == bridge.STREAMING for seat in running.seats.values())
+        """A call hangs in a driver: only another process gets that camera back. Beside one that works, or that is being
+        opened, it waits for the end of the lesson. Nothing here waits for anybody."""
+        running = self._bridge
+        return bool(self._cameras.hung) and (running is None or not running.has_a_camera())

@@ -73,15 +73,16 @@ class Pictures:
         self._lock = threading.Lock()
         self._numbers = itertools.count(1)           # never used twice: a late picture of an old preview is nobody's
         self._views: list = []                       # the oldest first
-        self._devices: dict = {}                     # number: device
+        self._devices: dict = {}                     # number: (device, arrived)
 
-    def open(self, device: str) -> View:
+    def open(self, device: str, arrived: int) -> View:
+        """The camera that was plugged in there then (``edubotics_capture/roles.py``), and no other one since."""
         with self._lock:
-            number = next((number for number, shown in self._devices.items() if shown == device), None)
+            number = next((number for number, shown in self._devices.items() if shown == (device, arrived)), None)
             if number is None:
                 number = next(self._numbers)
-                self._devices[number] = device
-                self._tell("preview_start", number=number, device=device)
+                self._devices[number] = device, arrived
+                self._tell("preview_start", number=number, device=device, arrived=arrived)
             view = View(number)
             self._views.append(view)
             older = self._views[:-VIEWS_MAX]

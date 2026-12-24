@@ -16,8 +16,11 @@ the check of the image, in the first start of the new one, or in its confirm), a
 and ``--on`` name commands that switch a relay instead; then nobody has to stand there. BOTH supplies must go: the USB cable
 and the 12 V. After each one the board must answer, run an image we know, and take the rest of the update.
 
-**Bar.** Never a board that does not answer; never an image we did not send; the failing image rolls back and is refused
-``dfu_rejected`` from then on; no chunk answered later than the arm link waits (1 s). The arm stays limp throughout. The
+**Bar.** Never a board that does not answer; never an image we did not send; never a restart nobody ordered. After a cut the
+board has to say that it was switched on, and an answer that stays away before the plug was pulled is the board's fault,
+never the cut's. The last ``TRIALS`` cuts end one good image on trial, and it has to be taken after them all the same: a
+pulled plug says nothing about an image. An older image and one with a wrong signature are refused; the image that fails
+its self-test rolls back and is refused after ``TRIALS`` times. No chunk is answered later than the arm link waits. The arm stays limp throughout. The
 record also says how long the longest flash operation stopped the board (``longest_flash_operation_us``): half of the task
 watchdog's second is the most it may be.
 """
@@ -34,7 +37,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from lib import hat_arm, hat_link, hat_update  # noqa: E402
-from lib.hat_arm import G, BenchStop, NotDone  # noqa: E402
+from lib.hat_arm import G, BenchStop, NotDone, code_name  # noqa: E402
 from lib.hat_update import RESTART_S, Sender, fwimage, image_build  # noqa: E402
 
 CUTS = 50
@@ -42,6 +45,10 @@ COPIES = 25                          # newer images: every update that got throu
 MOMENTS = (("transfer", 6), ("check", 2), ("first start", 2), ("confirm", 2))
 BACK_S = 120.0                       # the operator plugs both back in
 PENDING, ROLLED_BACK = G.OTA_STATE_PENDING_VERIFY, G.OTA_STATE_ROLLED_BACK
+TRIALS = 3                           # core/dfu.h BP_DFU_TRIALS: so many an image has to end by itself to be refused for good
+SUPPLY = (1, 9)                      # esp_reset_reason_t: switched on, or a supply that sagged while it was plugged in
+ON_TRIAL = "on trial"
+ORDER = 0x7FFF0000                   # the cmd_id of the command whose answer the cut may swallow
 
 
 class Power:
@@ -72,57 +79,101 @@ def gone(arm):
         return True
 
 
-def one_cut(arm, power, images, rng, known):
-    """(numbers, [failures]) of one update that loses its power."""
+def by_itself(arm, where):
+    """The board stopped answering and nobody had been told to pull a plug: what became of it. None: the plug came early."""
+    before = arm.hello["boot_id"]
+    try:
+        ack = arm.connect(within_s=RESTART_S)
+    except BenchStop as exc:
+        try:
+            arm.opener().close()
+        except OSError:
+            return None                             # the USB cable is out
+        return f"THE BOARD DOES NOT ANSWER any more {where}, and nobody pulled a plug: {exc}"
+    if ack["boot_id"] == before:
+        return f"no answer {where}, and the board had not restarted"
+    if ack["reset_reason"] in SUPPLY:
+        return None
+    return f"the board restarted itself {where}: {hat_update.reset_name(ack['reset_reason'])}"
+
+
+def one_cut(arm, power, images, rng, moment=None):
+    """(numbers, [failures]) of one update that loses its power, at ``moment`` or one that is drawn."""
     running = arm.hello["build_number"]
-    data = next((d for d in images if image_build(d) > running and image_build(d) not in known["refused"]), None)
+    data = next((d for d in images if image_build(d) > running), None)
     if data is None:
         raise NotDone("no newer image is left: --prepare more of them")
     build, sender = image_build(data), Sender(arm)
-    moment = rng.choices([m for m, _w in MOMENTS], [w for _m, w in MOMENTS])[0]
+    moment = moment or rng.choices([m for m, _w in MOMENTS], [w for _m, w in MOMENTS])[0]
     at = rng.randrange(0, len(data), 512) if moment == "transfer" else None
     delay = rng.random() * {"check": 1.0, "first start": 1.5, "confirm": 0.4}.get(moment, 0.0)
     told = {"moment": moment, "at_byte": at, "delay_s": round(delay, 2), "from": running, "to": build}
+    pulled = []                                     # the order to pull the plug was given
+
+    def pull(what):
+        pulled.append(what)
+        power.cut(what)
 
     def each(offset):
+        told["sent"] = offset
         if offset == at:
-            power.cut(f"at byte {offset}")
-    try:
+            pull(f"at byte {offset}")
+
+    def update():
+        """Up to the cut: the first answer that is not ``ok``, None for one that never came."""
         got = sender.begin(data)
-        if got == "ok":
-            got = sender.data(data, each)
-        if moment != "transfer" and got == "ok":
-            if moment == "check":
-                arm.link.send("DFU_END", {"cmd_id": 0x7FFF0000})
-            else:
-                got = sender.end()
-                if got == "ok" and moment == "confirm":
-                    sender.restart()
-                    arm.run(1.5)
-                    arm.link.send("DFU_CONFIRM", {"cmd_id": 0x7FFF0001, "build_number": build})
-                elif got == "ok":
-                    arm.link.send("REBOOT", {"cmd_id": 0x7FFF0002})
-            if got == "ok":
-                arm.clock.sleep(delay)
-                power.cut(moment)
-        if got not in ("ok", None):
-            return told, [f"the update to build {build} was refused before the cut: {got}"]
+        got = sender.data(data, each) if got == "ok" else got
+        if got == "ok" and moment != "check" and not pulled:
+            got = sender.end()
+        if got != "ok" or pulled:
+            return got
+        if moment in ("confirm", ON_TRIAL):
+            sender.restart()
+            arm.run(1.5)
+        if moment == ON_TRIAL:
+            pull(moment)
+            return "ok"
+        name = {"check": "DFU_END", "first start": "REBOOT", "confirm": "DFU_CONFIRM"}[moment]
+        mark = arm.mark()
+        arm.link.send(name, {"cmd_id": ORDER, **({"build_number": build} if moment == "confirm" else {})})
+        arm.run(delay)
+        for fields in arm.named("ACK", mark):
+            if fields["cmd_id"] == ORDER and fields["result"]:
+                return code_name(fields["result"])
+        pull(moment)
+        return "ok"
+    try:
+        got = update()
     except (OSError, BenchStop):
-        pass                                        # the plug came a little earlier
+        got = None
     failures = sender.late()
-    end = arm.clock.now() + BACK_S
-    while not gone(arm):
-        if arm.clock.now() > end:
-            raise NotDone("the board never lost its power: pull BOTH, the USB cable and the 12 V")
+    if not pulled:
+        if got is not None:
+            return told, [*failures, f"the update to build {build} was refused before the cut: {got}"]
+        itself = by_itself(arm, f"after byte {told.get('sent', 0)} ({moment})")
+        if itself:
+            return told, [*failures, itself]
+    else:
+        end = arm.clock.now() + BACK_S
+        while not gone(arm):
+            if arm.clock.now() > end:
+                raise NotDone("the board never lost its power: pull BOTH, the USB cable and the 12 V")
+    boot = arm.hello["boot_id"]
     arm.disconnect()
     power.back()
     try:
         ack = arm.connect(within_s=BACK_S)
     except BenchStop as exc:
         return told, failures + [f"THE BOARD DOES NOT ANSWER after a cut in the {moment}: {exc}"]
-    told.update(runs=ack["build_number"], state=ack["ota_state"], **sender.times())
+    told.update(runs=ack["build_number"], state=ack["ota_state"], reset=ack["reset_reason"], **sender.times())
+    if ack["boot_id"] == boot:
+        failures.append("the board said nothing for a second and was never switched off")
+    elif ack["reset_reason"] not in SUPPLY:
+        failures.append(f"it does not come from the cut: {hat_update.reset_name(ack['reset_reason'])}")
     if ack["build_number"] not in (running, build):
         failures.append(f"build {ack['build_number']} runs, neither the old {running} nor the new {build}")
+    if moment == ON_TRIAL and (ack["build_number"], ack["ota_state"]) != (running, ROLLED_BACK):
+        failures.append(f"switched off on trial, build {ack['build_number']} runs (state {ack['ota_state']}), not {running} rolled back")
     if ack["ota_state"] == PENDING:
         got = Sender(arm).confirm()
         if got != "ok":
@@ -132,24 +183,54 @@ def one_cut(arm, power, images, rng, known):
     return told, failures
 
 
+def taken_again(arm, images):
+    """The good image whose trial was cut off ``TRIALS`` times: (numbers, [failures])."""
+    running, sender = arm.hello["build_number"], Sender(arm)
+    data = next((d for d in images if image_build(d) > running), None)
+    if data is None:
+        raise NotDone("no newer image is left: --prepare more of them")
+    got = sender.install(data)
+    if got == "ok":
+        got = sender.confirm() if sender.restart()["build_number"] == image_build(data) else "not started"
+    return {"answer": got}, [] if got == "ok" else [f"build {image_build(data)}, cut off {TRIALS} times on trial, was answered {got} afterwards"]
+
+
+def refused_images(arm, images):
+    """An image older than the running one, and a newer one with a wrong bit in its signature: (numbers, [failures])."""
+    running, numbers, failures = arm.hello["build_number"], {}, []
+    older = next((d for d in reversed(images) if image_build(d) < running), None)
+    newer = next((d for d in images if image_build(d) > running), None)
+    if older is None or newer is None:
+        raise NotDone("an older or a newer image is missing: --prepare more of them")
+    for name, data, want in (("an older image", older, "downgrade"),
+                             ("a wrong signature", newer[:-1] + bytes([newer[-1] ^ 1]), "dfu_signature")):
+        numbers[name] = got = Sender(arm).install(data)
+        if got != want:
+            failures.append(f"{name} (build {image_build(data)} on {running}) was answered {got}, not {want}")
+    return numbers, failures
+
+
 def failing_image(arm, data):
-    """The image that refuses itself: rolled back at its first start, refused from then on."""
+    """The image that refuses itself: rolled back at its first start, taken again, and refused after ``TRIALS`` times."""
     before, sender = arm.hello["build_number"], Sender(arm)
     if image_build(data) <= before:
         raise NotDone(f"the failing image is build {image_build(data)}, the board runs {before}: build it with a higher number")
-    got = sender.install(data)
-    if got != "ok":
-        return {"install": got}, [f"the failing image was not taken: {got}"]
-    ack = sender.restart()
-    failures = []
-    if (ack["build_number"], ack["ota_state"]) != (before, ROLLED_BACK):
-        failures.append(f"after its first start build {ack['build_number']} runs (state {ack['ota_state']}), not {before} rolled back")
+    told, failures = {"after": [], "again": None}, []
+    for n in range(1, TRIALS + 1):
+        got = sender.install(data)
+        if got != "ok":
+            return dict(told, install=got), [*failures, f"the failing image was not taken the {n}. time: {got}"]
+        ack = sender.restart()
+        told["after"].append([ack["build_number"], ack["ota_state"], ack["reset_reason"]])
+        if (ack["build_number"], ack["ota_state"]) != (before, ROLLED_BACK):
+            failures.append(f"after its first start build {ack['build_number']} runs (state {ack['ota_state']}), not {before} rolled back")
+            return told, failures
     again = sender.begin(data)
     if again == "ok":                               # a bench image is judged by its first chunk
         again = sender.data(data)
     if again != "dfu_rejected":
-        failures.append(f"offered again it was answered {again}, not dfu_rejected")
-    return {"after": ack["build_number"], "state": ack["ota_state"], "again": again}, failures
+        failures.append(f"offered again after {TRIALS} failures it was answered {again}, not dfu_rejected")
+    return dict(told, again=again), failures
 
 
 def load(folder):
@@ -172,12 +253,12 @@ def run(arm, args, started_at, ask=input, script=__file__, power=None):
         raise BenchStop("the running image is on trial and cannot be confirmed")
     images, rng = load(args.images), random.Random(args.seed)
     power = power or Power(arm, ask, args.off, args.on)
-    failures, known, done, ended = [], {"refused": set()}, 0, None
+    failures, done, ended = [], 0, None
     summary = {"cuts": [], "failures": failures, "not_run": {}}
     for n in range(args.cuts):
         arm.say(f"cut {n + 1} of {args.cuts}")
         try:
-            told, wrong = one_cut(arm, power, images, rng, known)
+            told, wrong = one_cut(arm, power, images, rng, ON_TRIAL if args.cuts - n <= TRIALS < args.cuts else None)
         except NotDone as exc:
             summary["not_run"][f"cut {n + 1}"] = str(exc)
             break
@@ -190,15 +271,25 @@ def run(arm, args, started_at, ask=input, script=__file__, power=None):
         done += 1
         if arm.hello is None or any("DOES NOT ANSWER" in text for text in wrong):
             break
-    if ended is not None:
-        summary["not_run"]["failing image"] = "the operator ended the program"
-    elif args.fail_image:
+    after = [("a good image after its cuts", lambda: taken_again(arm, images)), ("refused images", lambda: refused_images(arm, images))]
+    if args.fail_image:
         with open(args.fail_image, "rb") as fh:
-            told, wrong = failing_image(arm, fh.read())
-        summary["failing_image"] = told
-        failures += wrong
+            failing = fh.read()
+        after.append(("failing image", lambda: failing_image(arm, failing)))
     else:
         summary["not_run"]["failing image"] = "name it with --fail-image"
+    for name, stage in after:
+        if ended is not None or any("DOES NOT ANSWER" in text for text in failures):
+            summary["not_run"][name] = "the operator ended the program" if ended is not None else "the board does not answer"
+            continue
+        try:
+            summary[name], wrong = stage()
+        except NotDone as exc:
+            summary["not_run"][name] = str(exc)
+        except (OSError, BenchStop) as exc:
+            failures.append(f"{name}: {by_itself(arm, 'in this part') or exc}")
+        else:
+            failures += wrong
     chunks = [c["chunk_worst_ms"] for c in summary["cuts"] if c.get("chunk_worst_ms")]
     summary["chunk_worst_ms"] = max(chunks, default=None)
     longest = hat_update.longest_flash_us(arm.heard)
@@ -207,7 +298,7 @@ def run(arm, args, started_at, ask=input, script=__file__, power=None):
     else:
         summary["longest_flash_operation_us"] = longest      # what CONFIG_ESP_TASK_WDT_TIMEOUT_S is judged by
     verdict = "fail" if failures else "pass" if done >= CUTS and not summary["not_run"] else "no_bar"
-    columns = ("moment", "at_byte", "delay_s", "from", "to", "runs", "state")
+    columns = ("moment", "at_byte", "delay_s", "from", "to", "runs", "state", "reset")
     folder = hat_link.write_record(
         "P7", script, started_at=started_at, rig=hat_link.rig_from(args, ack), firmware=hat_link.firmware_of(ack, args.image_sha256),
         parameters={"cuts": args.cuts, "seed": args.seed, "relay": bool(args.off), "port": args.port}, summary=summary,

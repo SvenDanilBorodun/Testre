@@ -23,11 +23,12 @@ import p7_ota_power_cut as p7  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard import softflash as F  # noqa: E402
+from edubotics_boardproto import frame, unpack  # noqa: E402
 from edubotics_devboard.rig import HOME  # noqa: E402
 from lib import hat_arm, hat_update  # noqa: E402
 
 PROD, BENCH = 1, 2
-TASK_WDT = 6
+SOFTWARE, PANIC, TASK_WDT = 3, 4, 6
 
 
 class Rig:
@@ -103,9 +104,12 @@ class P7(BenchCase):
         # (hal_update.c, paused()), which the soft board does not
         self.assertTrue(180_000 <= summary["longest_flash_operation_us"] <= 200_000, summary["longest_flash_operation_us"])
         self.assertEqual(len(summary["cuts"]), 50)
-        self.assertEqual({c["moment"] for c in summary["cuts"]}, {name for name, _w in p7.MOMENTS})
+        self.assertEqual({c["moment"] for c in summary["cuts"]}, {name for name, _w in p7.MOMENTS} | {p7.ON_TRIAL})
         self.assertGreater(len({c["runs"] for c in summary["cuts"]}), 3, "some updates got through")
-        self.assertEqual(summary["failing_image"]["again"], "dfu_rejected")
+        self.assertEqual(summary["failing image"]["again"], "dfu_rejected")
+        self.assertEqual([build for build, _state, _reset in summary["failing image"]["after"]], [summary["failing image"]["after"][0][0]] * 3)
+        self.assertEqual(summary["refused images"], {"an older image": "downgrade", "a wrong signature": "dfu_signature"})
+        self.assertEqual({c["reset"] for c in summary["cuts"]}, {1})
 
     def test_what_did_not_happen_is_no_pass(self):
         rig = Rig(self, variant=BENCH)
@@ -114,27 +118,162 @@ class P7(BenchCase):
         self.assertIn("failing image", summary["not_run"])
 
     def test_a_board_that_bans_nothing_fails(self):
-        (core,) = self.broken_cores([[("dfu.c", "r->rejected[0] = r->trying;", "(void)r->rejected[0];")]], variant=S.BENCH)
+        (core,) = self.broken_cores([[("dfu.c", "r->rejected[0] = r->struck;", "(void)r->rejected[0];")]], variant=S.BENCH)
         rig = Rig(self, variant=BENCH, core=core, images={900: {"crash": TASK_WDT}})
         verdict, summary = self.run_p7(rig, cuts=2, fail=900)
         self.assertEqual(verdict, "fail")
         self.assertIn("not dfu_rejected", " ".join(summary["failures"]))
 
     def test_an_erase_that_takes_too_long_fails(self):
-        verdict, summary = self.run_p7(Rig(self, variant=BENCH, erase_ms=1200), cuts=3)
+        verdict, summary = self.run_p7(Rig(self, variant=BENCH, erase_ms=2200), cuts=3)
         self.assertEqual(verdict, "fail")
-        self.assertIn("sends it again after 1000", " ".join(summary["failures"]))
+        self.assertIn("sends it again after 2000", " ".join(summary["failures"]))
+
+    def fails(self, rig, *said, cuts=8, **kw):
+        """P7 fails this board, and every text of ``said`` is among its reasons."""
+        verdict, summary = self.run_p7(rig, cuts=cuts, **kw)
+        self.assertEqual(verdict, "fail", summary)
+        for text in said:
+            self.assertIn(text, " | ".join(summary["failures"]))
+        return summary
+
+    def restarting(self, every, reason, bytes_after=0):
+        """A board that restarts itself while it writes the slot, every ``every`` chunks."""
+        rig = Rig(self, variant=BENCH)
+        write, receive, state = rig.flash.write, rig.sb.link_rx, {"writes": 0, "due": False}
+
+        def counting(data):
+            state["writes"] += 1
+            state["due"] = state["writes"] % every == 0
+            return write(data)
+
+        def receiving(data):
+            receive(data)
+            if state["due"]:
+                state["due"] = False
+                rig.sb.reset(reason)
+        rig.flash.write, rig.sb.link_rx = counting, receiving
+        return rig
+
+    def test_a_board_that_restarts_itself_in_a_transfer_fails(self):
+        for every, reason, name in ((23, TASK_WDT, "the task watchdog"), (31, SOFTWARE, "its own program"), (17, PANIC, "a panic")):
+            with self.subTest(restart=name):
+                self.fails(self.restarting(every, reason), f": {name}")
+
+    def test_a_chunk_that_is_never_answered_fails(self):
+        rig, seen, decoder = Rig(self, variant=BENCH), [], frame.StreamDecoder()
+        receive = rig.sb.link_rx
+
+        def swallowing(data):
+            for packet in decoder.feed(bytes(data)):
+                if unpack(packet)[0] == "DFU_DATA":
+                    seen.append(packet)
+                    if len(seen) % 10 == 0:
+                        return
+            receive(data)
+        rig.sb.link_rx = swallowing
+        self.fails(rig, "no answer after byte", "the board had not restarted")
+
+    def test_a_board_that_does_not_come_from_the_cut_fails(self):
+        for reason, name in ((TASK_WDT, "the task watchdog"), (SOFTWARE, "its own program")):
+            with self.subTest(came_from=name):
+                rig = Rig(self, variant=BENCH)
+                back = rig.back
+
+                def crashes_first(rig=rig, back=back, reason=reason):
+                    back()
+                    rig.sb.advance(50_000)
+                    rig.sb.reset(reason)
+                rig.back = crashes_first
+                self.fails(rig, f"it does not come from the cut: {name}")
+
+    def test_a_board_that_was_never_off_fails(self):
+        rig = Rig(self, variant=BENCH)
+        rig.back = lambda: (setattr(rig, "off", False), setattr(rig.flash, "dead", False), setattr(rig.flash, "cut_in", None))
+        self.fails(rig, "was never switched off")
+
+    def test_an_image_nobody_sent_fails(self):
+        rig = Rig(self, variant=BENCH)
+        back = rig.back
+
+        def another():
+            rig.flash.slots[rig.flash.running] = bytearray(rig.signed(700))
+            rig.flash.slots[1 - rig.flash.running] = bytearray(rig.signed(700))
+            back()
+        rig.back = another
+        self.fails(rig, "build 700 runs, neither the old", copies=5, cuts=1)
+
+    def test_a_plug_pulled_too_early_is_no_failure_of_the_board(self):
+        """By hand: before the program has said so. The port is gone, or the board is back and says that it was switched on."""
+        for name, stays_out in (("it is still out", True), ("it is in again", False)):
+            with self.subTest(plug=name):
+                rig, early = Rig(self, variant=BENCH), []
+                receive, decoder = rig.sb.link_rx, frame.StreamDecoder()
+
+                def pulled(data, rig=rig, early=early, receive=receive, decoder=decoder, stays_out=stays_out):
+                    if not early and any(unpack(p)[0] == "DFU_DATA" for p in decoder.feed(bytes(data))):
+                        early.append(True)
+                        rig.off = stays_out
+                        rig.sb.reset(1)
+                        return
+                    receive(data)
+                rig.sb.link_rx = pulled
+                verdict, summary = self.run_p7(rig, cuts=4)
+                self.assertEqual((verdict, summary["failures"], len(summary["cuts"])), ("no_bar", [], 4), summary)
+
+    def test_a_board_that_takes_what_it_should_refuse_fails(self):
+        for name, fault, want in (
+                ("wrong signatures", ("if (!d->hal->finish(ctx)) return refused(d, BP_CODE_DFU_SIGNATURE);", "(void)d->hal->finish(ctx);"),
+                 "a wrong signature"),
+                ("older images", ("if (variant == BP_VARIANT && build <= d->board->info.build_number) return BP_CODE_DOWNGRADE;\n"
+                                  "    return build >= d->record.highest[variant - 1u] ? BP_RESULT_OK : BP_CODE_DOWNGRADE;", "return BP_RESULT_OK;"),
+                 "an older image")):
+            with self.subTest(takes=name):
+                (core,) = self.broken_cores([[("dfu.c", *fault)]], variant=S.BENCH)
+                self.fails(Rig(self, variant=BENCH, core=core), want)
+
+    def test_a_power_cut_that_speaks_against_an_image_fails(self):
+        """The spec's own fault: every rollback counts."""
+        (core,) = self.broken_cores([[("dfu.c", "if (other_aborted && ended_itself(reset_reason)) strike(r);",
+                                       "(void)ended_itself; (void)reset_reason; if (other_aborted) strike(r);")]], variant=S.BENCH)
+        self.fails(Rig(self, variant=BENCH, core=core), "cut off 3 times on trial, was answered dfu_rejected")
+
+    def test_a_bootloader_without_rollback_and_a_confirm_that_only_says_so_fail(self):
+        for name in ("no rollback", "no confirm"):
+            with self.subTest(board=name):
+                rig = Rig(self, variant=BENCH, images={900: {"crash": TASK_WDT}} if name == "no confirm" else {900: {}})
+                if name == "no confirm":
+                    rig.flash.confirm = lambda: True
+                else:
+                    select = rig.flash.select
+
+                    def for_good(rig=rig, select=select):
+                        done = select()
+                        rig.flash.otadata = [None if e is None else (e[0], F.VALID if e[1] == F.NEW else e[1]) for e in rig.flash.otadata]
+                        return done
+                    rig.flash.select = for_good
+                self.fails(rig, cuts=12, fail=900)
 
     def test_the_longest_flash_operation(self):
         """In the board's own clock, whatever the line does; neither a lost STATE nor a restart is one."""
-        def states(*rows):
-            return [(at, "STATE", {"cycle": c, "board_us": us}) for at, c, us in rows]
+        number = {name: value for value, name in hat_arm.STATE_NAME.items()}
+
+        def states(*rows, kernel=("update",) * 3):
+            """``rows`` (host s, cycle, board µs) after one that says nothing yet, each with the kernel's state."""
+            at, cycle, us = rows[0]
+            rows = [(at - 0.02, cycle - 2, us - 20_000), (at - 0.01, cycle - 1, us - 10_000), *rows]
+            return [(at, "STATE", {"cycle": c, "board_us": us, "kernel_state": number[kernel[min(k, len(kernel) - 1)]]})
+                    for k, (at, c, us) in enumerate(rows)]
         for name, heard, want in (
                 ("an erase", states((1.0, 5, 50_000), (1.4, 6, 450_000), (1.41, 7, 460_000)), 400_000),
                 ("two, the longer counts", states((1.0, 5, 50_000), (1.1, 6, 150_000), (1.4, 7, 450_000)), 300_000),
                 ("the STATE before it left late", states((1.4, 5, 50_000), (1.4, 6, 450_000)), 400_000),
                 ("STATEs were lost", states((1.0, 5, 50_000), (1.4, 45, 450_000)), None),
                 ("the board began again", states((9.0, 100, 1_300_000), (15.0, 101, 2_000_000)), None),
+                ("DFU_BEGIN probed the arm", states((1.0, 5, 50_000), (1.1, 6, 150_000), kernel=("limp", "limp", "update")), None),
+                ("DFU_BEGIN after a cut in an update", [*states((1.0, 24, 530_000)), *states((9.0, 2, 180_000), (9.1, 3, 320_000))[2:]], None),
+                ("a silent arm is probed again", states((1.0, 5, 50_000), (1.3, 6, 350_000), kernel=("bus_silent",)), None),
+                ("the settings are written", states((1.0, 5, 50_000), (1.1, 6, 150_000), kernel=("limp",)), 100_000),
                 ("every cycle on time", states((1.0, 5, 50_000), (1.01, 6, 60_000), (1.03, 7, 71_000)), None),
                 ("nothing heard", [(1.0, "HEALTH", {})], None)):
             with self.subTest(run=name):
@@ -219,8 +358,10 @@ class Items(BenchCase):
         summary = self.signature()
         self.assertEqual((summary["failures"], summary["not_run"].get("dfu-signature")), ([], None))
         self.assertEqual({summary["cases"]["dfu-signature"][k] for k in ("unsigned", "zeros for a signature", "a foreign key")}, {"dfu_signature"})
-        (core,) = self.broken_cores([[("dfu.c", "if (!d->hal->finish(ctx)) return fail(d, BP_CODE_DFU_SIGNATURE);", "(void)d->hal->finish(ctx);")]])
+        (core,) = self.broken_cores([[("dfu.c", "if (!d->hal->finish(ctx)) return refused(d, BP_CODE_DFU_SIGNATURE);", "(void)d->hal->finish(ctx);")]])
         self.assertIn("not dfu_signature", " ".join(self.signature(core)["failures"]))
+        (core,) = self.broken_cores([[("dfu.c", "    if (variant == BP_VARIANT && build <= d->board->info.build_number) return BP_CODE_DOWNGRADE;\n", "")]])
+        self.assertIn("the same build again: answered", " ".join(self.signature(core)["failures"]))
 
     def test_dfu_signature_wants_the_image_the_board_runs(self):
         rig = Rig(self, variant=PROD)
@@ -237,6 +378,15 @@ class Items(BenchCase):
         self.assertEqual((summary["failures"], summary["not_run"].get("passthrough-idle")), ([], None))
         (core,) = self.broken_cores([[("passthrough.h", "#define BP_PASS_SILENCE_US 600000000", "#define BP_PASS_SILENCE_US 3000000")]])
         self.assertIn("without a word", " ".join(self.idle(core)["failures"]))
+        for name, fault, want in (
+                ("opens for any signature", ("if (!p->dfu->hal->authority_signed(b->hal->ctx, p->message, sizeof p->message, m->sig)) {",
+                                             "(void)p->dfu->hal->authority_signed(b->hal->ctx, p->message, sizeof p->message, m->sig); if (0) {"),
+                 "one wrong bit"),
+                ("lets every register through", ("            if (writable(reg) && (reg != BP_REG_TORQUE_ENABLE || packet[k] == reg40[0])) continue;",
+                                                "            (void)writable; (void)reg40; continue;"), "not passthrough_forbidden")):
+            with self.subTest(gate=name):
+                (core,) = self.broken_cores([[("passthrough.c", *fault)]])
+                self.assertIn(want, " ".join(self.idle(core)["failures"]))
 
     def test_passthrough_idle_wants_the_key(self):
         self.assertIn("--authority-key", self.run_item("passthrough-idle", Rig(self, variant=PROD))["not_run"]["passthrough-idle"])
@@ -261,6 +411,14 @@ class Items(BenchCase):
         with self.subTest(fault="a generator that is none"):
             dull = Rig(self, variant=PROD, rng=lambda n: bytes(n))
             self.assertIn("are ones", " ".join(self.run_item("prov-nonces", dull)["failures"]))
+        with self.subTest(fault="a generator that begins again"):
+            fair, given = random.Random(5), []
+            (core,) = self.broken_cores([[("passthrough.c", "        p->message[NONCE - 4u + k] ^= p->message[COUNTER_AT + k];\n", "")]])
+
+            def again(n):
+                given.append(given[len(given) - 700] if len(given) >= 700 else fair.randbytes(n))
+                return given[-1]
+            self.assertIn("came again", " ".join(self.run_item("prov-nonces", Rig(self, variant=PROD, rng=again, core=core))["failures"]))
         with self.subTest(fault="a counter that is not kept"):
             rig = Rig(self, variant=PROD)
             rig.flash.save = lambda _record: True

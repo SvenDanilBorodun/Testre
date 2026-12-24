@@ -41,6 +41,15 @@ LOCKOUT_S = 2.0                      # of the provisioning gate, after a start a
 QUIET_S = 5.0
 CHALLENGES, REBOOTS = 1_000, 20
 PROVISION = b"EDUBOTICS-PROVISION-V1"
+PING, READ, WRITE, GOAL_POSITION = 1, 2, 3, 42
+
+
+RESETS = {1: "switched on", 3: "its own program", 4: "a panic", 5: "the interrupt watchdog", 6: "the task watchdog", 7: "another watchdog",
+          9: "a weak supply"}         # esp_reset_reason_t
+
+
+def reset_name(reason: int) -> str:
+    return RESETS.get(reason, f"reset reason {reason}")
 
 
 def image_build(data: bytes) -> int:
@@ -60,6 +69,7 @@ class Sender:
         return got, self.arm.clock.now() - sent
 
     def begin(self, data):
+        self.arm.run(1.0, until=lambda: STATE_NAME[self.arm.state()["kernel_state"]] != "update")   # one just refused is left
         return self.ask("DFU_BEGIN", size=len(data), sha256=hashlib.sha256(data).digest(), build_number=image_build(data))[0]
 
     def data(self, data, each=lambda at: None):
@@ -124,23 +134,27 @@ def longest_flash_us(heard):
     """The longest flash operation in µs of the board's own clock, None when nothing shows one; from above, by less than two
     cycles: a flash write stops both cores, so the bus task's next cycle comes late by as much, and that is what the task
     watchdog sees. ``heard``: [(arrival s, name, fields)]. Two STATEs whose cycle numbers follow each other lost none
-    between them, unless the board has started again: then the moment it was switched on, as its clock tells, has moved."""
-    longest, last = None, None
+    between them, unless the board has started again: then the moment it was switched on, as its clock tells, has moved.
+    Where the board probes its arm a cycle is late as well: at DFU_BEGIN, whose STATE says ``update`` already, and every
+    second beside an arm that is not well."""
+    longest, last, settled = None, None, None        # settled: the kernel's state in two STATEs that follow each other
     for at, name, fields in heard:
         if name != "STATE":
             continue
-        began = at - fields["board_us"] / 1e6
-        if last is not None and fields["cycle"] == last["cycle"] + 1 and began - last_began < RESTART_MOVES_S:
+        began, state = at - fields["board_us"] / 1e6, fields["kernel_state"]
+        follows = last is not None and fields["cycle"] == last["cycle"] + 1 and began - last_began < RESTART_MOVES_S
+        if follows and STATE_NAME[state] in ("limp", "update") and state == settled:
             gap = fields["board_us"] - last["board_us"]
             if gap > 2 * hat_arm.TICK_US:
                 longest = max(longest or 0, gap)
+        settled = state if follows and state == last["kernel_state"] else None
         last, last_began = fields, began
     return longest
 
 
 # ── the checklist's items: (numbers, [failures], raw rows) ───────────────────
 def dfu_signature(items):
-    """What is not signed by the release key is refused, by the chip's own check, and never starts."""
+    """What is not signed by the release key is refused, by the chip's own check, and never starts; nor is an older image taken."""
     arm = items.arm
     items.limp()
     ack = arm.hello
@@ -155,11 +169,11 @@ def dfu_signature(items):
     stranger = fwimage.new_key()
     cases = {"unsigned": newer, "zeros for a signature": newer + bytes(68), "a foreign key": fwimage.signed(newer, stranger)}
     failures, numbers, sender = [], {}, Sender(arm)
-    for name, data in cases.items():
+    for name, data, want in [(name, data, "dfu_signature") for name, data in cases.items()] + [("the same build again", own, "downgrade")]:
         got = sender.install(data)
         numbers[name] = got
-        if got != "dfu_signature":
-            failures.append(f"{name}: answered {got}, not dfu_signature")
+        if got != want:
+            failures.append(f"{name}: answered {got}, not {want}")
         if STATE_NAME[arm.state()["kernel_state"]] == "update":
             failures.append(f"{name}: the board is still in its update")
     after = sender.restart()
@@ -191,7 +205,8 @@ def signature(key, told):
 
 
 def passthrough_idle(items):
-    """Unlocked and left alone for 5 s: the board neither restarts nor locks; a reset is what ends it."""
+    """A signature that is not the authority's opens nothing. Unlocked and left alone for 5 s: the board neither restarts nor
+    locks, and lets no register through that the provisioning does not write; a reset is what ends it."""
     arm = items.arm
     items.limp()
     key = getattr(items.args, "authority_key", None)
@@ -201,18 +216,37 @@ def passthrough_idle(items):
     got, told = challenge(arm)
     if got != "ok":
         return {}, [f"PROV_CHALLENGE was answered {got}"], []
+    good, failures = signature(key, told), []
+    got = arm.do("PROV_UNLOCK", within_s=ANSWER_S, sig=good[:-1] + bytes([good[-1] ^ 1]))
+    if got != "bad_signature" or STATE_NAME[arm.state()["kernel_state"]] == "passthrough":
+        failures.append(f"PROV_UNLOCK with one wrong bit in the signature was answered {got}, not bad_signature")
+    arm.run(LOCKOUT_S + 0.5)
+    got, told = challenge(arm)
+    if got != "ok":
+        return {}, [*failures, f"PROV_CHALLENGE after a wrong signature was answered {got}"], []
     got = arm.do("PROV_UNLOCK", within_s=ANSWER_S, sig=signature(key, told))
     if got != "ok":
-        return {}, [f"PROV_UNLOCK with the authority's signature was answered {got}"], []
-    failures, boot = [], arm.hello["boot_id"]
+        return {}, [*failures, f"PROV_UNLOCK with the authority's signature was answered {got}"], []
+    boot = arm.hello["boot_id"]
     arm.beating = False
     arm.run(QUIET_S)
-    ping = bytes.fromhex("ffff010201fb")
-    mark = arm.mark()
-    got = arm.do("PASSTHROUGH", timeout_ms=50, expected_replies=1, pkt=ping)
-    replies = arm.named("PASSTHROUGH_REPLY", mark)
-    if got != "ok" or not replies or replies[0]["n_replies"] != 1:
-        failures.append(f"after {QUIET_S:.0f} s without a word a PING was answered {got}, replies {replies}")
+
+    def packet(instruction, *parameters):
+        body = bytes([1, len(parameters) + 2, instruction, *parameters])
+        mark = arm.mark()
+        got = arm.do("PASSTHROUGH", timeout_ms=50, expected_replies=1, pkt=b"\xff\xff" + body + bytes([~sum(body) & 0xFF]))
+        replies = arm.named("PASSTHROUGH_REPLY", mark)
+        return got, bytes(replies[0]["bytes"]) if replies and replies[0]["n_replies"] == 1 else None
+    got, reply = packet(PING)
+    if got != "ok" or reply is None:
+        failures.append(f"after {QUIET_S:.0f} s without a word a PING was answered {got}, reply {reply}")
+    got, reply = packet(READ, GOAL_POSITION, 2)
+    if got != "ok" or reply is None or len(reply) != 8:
+        failures.append(f"servo 1's goal was not read: {got}, reply {reply}")
+    else:                                            # the goal it already has: harmless on a gate that lets it through
+        got, _reply = packet(WRITE, GOAL_POSITION, *reply[5:7])
+        if got != "passthrough_forbidden":
+            failures.append(f"a write of servo 1's goal position was answered {got}, not passthrough_forbidden")
     arm.do("PASSTHROUGH_END")
     ack = arm.connect(within_s=RESTART_S)
     if ack["boot_id"] == boot:

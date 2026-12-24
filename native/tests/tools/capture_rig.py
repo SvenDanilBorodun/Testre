@@ -150,10 +150,13 @@ class Stage:
         wait_until(lambda: self.seen("done", 0) >= self._done, why=lambda: f"{what} {given} was not done")
 
     def seen(self, what: str, otherwise=None):
-        """What the PC of the living process wrote down last."""
-        with contextlib.suppress(OSError, ValueError):
-            return json.loads((self.folder / "seen.json").read_text("utf-8")).get(what, otherwise)
-        return otherwise
+        """What the PC of the living process writes down from now on, not what it wrote a moment ago; a dead one's last word."""
+        asked, found = time.monotonic(), {}
+        while found.get("at", 0.0) < asked and time.monotonic() - asked < 2.0:
+            with contextlib.suppress(OSError, ValueError):
+                found = json.loads((self.folder / "seen.json").read_text("utf-8"))
+            time.sleep(0.005)
+        return found.get(what, otherwise)
 
 
 class Adapter:
@@ -249,7 +252,7 @@ def _main() -> None:
 
     def write() -> None:
         new = folder / "seen.new"
-        new.write_text(json.dumps({"done": done, "opens": pc.opens, "opened_twice": pc.opened_twice,
+        new.write_text(json.dumps({"at": time.monotonic(), "done": done, "opens": pc.opens, "opened_twice": pc.opened_twice,
                                    "open": [camera.name for camera in list(pc.open)]}), "utf-8")
         with contextlib.suppress(PermissionError):           # Windows, while the test reads it
             new.replace(folder / "seen.json")

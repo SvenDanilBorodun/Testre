@@ -451,7 +451,9 @@ SITTINGS = {
     ]),
     6: Sitting("The plug pulled in the middle of an update", "Any day after sitting 1; nothing waits for it but the release. The arm lies limp, or is not there: the HAT alone "
                "will do. Fifty times the board loses its power in an update, and it has to come back every time.", (
-        "the HAT with its USB cable and its 12 V supply, the plugs where your hands reach them", "the arm, lying down, or no arm at all"), [
+        "the HAT with its USB cable and its 12 V supply, the plugs where your hands reach them", "the arm, lying down, or no arm at all",
+        "on the computer the whole folder `native/bench/images/p7`: an image of its own, for this sitting alone, and its updates beside it. Every new build of the "
+        "firmware brings another one, and then this sitting is to be done again"), [
         beside_the_limp_arm(
             "power-cut", "50 updates, both plugs pulled in the middle of each", 100, "p7", on_board("p7_ota_power_cut.py", option="--cases", every=p7.CASES), cuts_left,
             "after every cut the board answers", "„THE BOARD DOES NOT ANSWER“: leave it as it is, STOP, call the build session", holds_back=("checklist-limp", "updates"))

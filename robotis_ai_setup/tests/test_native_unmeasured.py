@@ -205,7 +205,8 @@ class TheOneQuestion(unittest.TestCase):
 
     def test_a_limit_the_owner_has_not_decided_holds_the_release(self):
         """How far the claw may run on after a stop (D-20261224-stop-distance-after-the-bench): X5 measures it, he decides it. While
-        ``x5_stops.STOP_MOST_CM`` is None its entry stands, and with one entry the list is not empty, which is what the signing (B10) and the installer (C7-01) have to ask before a release."""
+        ``x5_stops.STOP_MOST_CM`` is None its entry stands, and with one entry the list is not empty, which is what the signing (B10) and
+        the installer (C7-01) have to ask before a release."""
         (entry,) = [e for e in unmeasured.entries() if e["constant"] == "STOP_MOST_CM"]
         self.assertEqual((entry["value"], entry["bench"], entry["file"]), (None, "X5", "native/bench/x5_stops.py"))
         self.assertIn("D-20261224-stop-distance-after-the-bench", entry["why"])

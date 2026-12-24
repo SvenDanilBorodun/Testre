@@ -11,7 +11,6 @@ here the procedure, its safety and its arithmetic are.
 from __future__ import annotations
 
 import argparse
-import ast
 import builtins
 import contextlib
 import csv
@@ -49,7 +48,7 @@ import rg_h1_hold_home as rg  # noqa: E402
 import vr_checks  # noqa: E402
 from edubotics_devboard import arm_cases  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
-from lib import announce, bench_arm, bench_bus, driver_ast, keyboard, record  # noqa: E402
+from lib import bench_arm, bench_bus, driver_ast, keyboard, record  # noqa: E402
 
 SIX = (1, 2, 3, 4, 5, 6)
 STARTED = "2026-12-11T09:00:00Z"
@@ -2313,7 +2312,7 @@ class B2Power(_Session):
         self.assertGreaterEqual(summary["final_error_rad"], b2_power.BLOCK_MIN_ERROR_RAD)
         self.assertEqual((verdict, summary["failures"]), ("pass", []))
         self.assertEqual(summary["fuse_proposal_a"], 15)   # the next standard fuse ≥ 1.5 × 9.6 A
-        arm.close()
+        asker.arm.close()
         self.assertEqual([sim.torque(sid) for sid in SIX], [0] * 6, "the torque goes off after the record and his word")
         torqued_prompts = [p for p, torqued in asker.asked if torqued]
         self.assertIn(bench_arm.LIMP_AT_END, torqued_prompts, "asked before the torque goes off")

@@ -28,7 +28,7 @@ from native_bench_arms import patient  # noqa: E402 - first: it puts the package
 
 import sitting  # noqa: E402
 import x2_inner_loop as x2  # noqa: E402
-from lib import announce, keyboard, record, records, trial  # noqa: E402
+from lib import keyboard, record, records, trial  # noqa: E402
 
 PAGES = os.path.join(os.path.dirname(sitting.__file__), "sittings")
 NOW = "2026-12-24T08:00:00Z"
@@ -466,9 +466,8 @@ class Runner(SittingCase):
 
         def start(argv):
             if argv[0] == "hil_checklist.py" and sitting.RESTART in ",".join(argv):
-                names = [i for i in sitting.OTHER_ITEMS if i != sitting.RESTART]
                 self.started.append(argv)
-                self.write("HIL", {"cases": {c: {"failures": []} for c in names}, "not_run": {sitting.RESTART: "no REBOOT"}, "not_in_firmware": [sitting.RESTART]},
+                self.write("HIL", {"cases": {c: {"failures": []} for c in sitting.OTHER_ITEMS}, "not_run": {sitting.RESTART: "no REBOOT"}, "not_in_firmware": [sitting.RESTART]},
                            {}, "no_bar", image="v-prod")
                 return 1
             return self.works(argv)

@@ -244,9 +244,10 @@ def test_the_student_s_off_is_the_last_word(rig):
     nothing; one that was handed over in the same moment lets go again itself."""
     from std_srvs.srv import SetBool
 
-    rig.link.delay("energise", 0.3)
-    rig.until(lambda: len(energised(rig)) == 1)
-    assert rig.call(SetBool, "/v1/set_torque", data=False).success
+    offs: list = []
+    rig.link.meanwhile("energise", lambda: offs.append(rig.call(SetBool, "/v1/set_torque", data=False)))
+    rig.until(lambda: offs)
+    assert offs[0].success
     time.sleep(0.5)
     assert rig.asked() == [("energise", ()), ("torque_off", ()), ("torque_off", ())]
     assert rig.bridge.readings.newest.state == "limp"
@@ -325,8 +326,10 @@ def test_the_card_goes_through_its_states_and_every_message_has_the_next_number(
 
 def test_three_presses_are_one_activation(rig):
     rig.ready()
-    rig.link.delay("trajectory", 0.2)
-    answers = [rig.activate() for _ in range(3)]
+    answers: list = []
+    rig.link.meanwhile("trajectory", lambda: answers.extend(rig.activate() for _ in range(2)))
+    answers.insert(0, rig.activate())
+    rig.until(lambda: len(answers) == 3)
     assert [answer.success for answer in answers] == [True, False, False]
     assert {answer.message for answer in answers[1:]} == {agent().MSG_BUSY}
     rig.state("active")

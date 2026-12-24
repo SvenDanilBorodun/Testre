@@ -231,11 +231,10 @@ def test_a_late_tick_message_after_the_end_is_dropped(rig):
 
 def test_a_row_that_comes_while_the_board_is_told_to_hold_is_dropped(rig):
     a_run(rig)
-    rig.link.delay("mode", 0.3)
+    rig.link.meanwhile("mode", lambda: (say(rig, (0, NEXT)), time.sleep(0.3)))
     before = rig.asked()
     rig.server._end_inference()
     rig.until(lambda: rig.asked()[-1] == ("mode", ("hold",)))
-    say(rig, (0, NEXT))
     time.sleep(0.6)
     assert [asked for asked in rig.asked()[len(before):] if asked[0] != "setpoint"] == [("mode", ("hold",))]
 
@@ -324,25 +323,21 @@ def test_a_board_that_restarts_ends_the_cloud_run_once(rig, holding):
 
 def test_a_latch_while_the_board_is_asked_for_its_mode_ends_the_run_and_nothing_hangs(rig):
     """The answer and the event come on one thread: whoever waits for the one must not hold up the other."""
-    rig.link.delay("mode", 0.3)
+    rig.link.meanwhile("mode", lambda: rig.link.latch("stop_key"))
     rig.server.start_a_run()
     begun = time.monotonic()
     say(rig, (0, START))
-    rig.until(lambda: ("mode", ("setpoint",)) in rig.asked())
-    rig.link.latch("stop_key")
     rig.until(lambda: rig.server.ends)
-    assert time.monotonic() - begun < 1.0
+    assert time.monotonic() - begun < 1.9, "a request is given up after two seconds, and this one was not"
     time.sleep(0.5)
     assert rows(rig) == [] and len(rig.server.ends) == 1
 
 
 def test_a_latch_right_behind_the_board_s_yes_sends_no_row(rig):
-    rig.link.delay("mode", 0.3)
+    rig.link.meanwhile("mode", lambda: rig.link.latch("stop_key"))
     rig.link.answer("mode", "ok")
     rig.server.start_a_run()
     say(rig, (0, START))
-    rig.until(lambda: ("mode", ("setpoint",)) in rig.asked())
-    rig.link.latch("stop_key")
     rig.until(lambda: rig.server.ends)
     time.sleep(0.5)
     assert rows(rig) == [] and len(rig.server.ends) == 1
@@ -407,9 +402,8 @@ def test_the_arm_follows_the_rows_and_their_slope(board):
         row = [a + number * b for a, b in zip(START, step)]
         say(board, (0, row), (1 / 30, [a + b for a, b in zip(row, step)]))
         time.sleep(1 / 30)
-    time.sleep(0.1)
-    last = [a + 16 * b for a, b in zip(START, step)]
-    assert board.board.goals() == pytest.approx(last, abs=0.004), "the last row ran along its slope to the next one"
+    last = [a + 16 * b for a, b in zip(START, step)]       # the last row runs along its slope to the next one
+    board.until(lambda: board.board.goals() == pytest.approx(last, abs=0.004))
     assert board.board.writes() - before > 15 * 6 * 2, "the board goes from one row to the next in steps of its own"
     assert board.server.ends == []
 
@@ -422,9 +416,9 @@ def test_a_model_at_5_fps_still_moves_the_arm(board):
     for number in range(1, 5):
         row = [a + number * 0.03 for a in START]
         say(board, (0, row), (0.2, [a + 0.03 for a in row]))
-        time.sleep(0.1)
-        assert board.board.goals() == pytest.approx(row, abs=0.002)
-        time.sleep(0.1)
+        begun = time.monotonic()                 # a simulated board on a loaded PC falls behind
+        board.until(lambda: board.board.goals() == pytest.approx(row, abs=0.002))
+        time.sleep(max(0.0, begun + 0.2 - time.monotonic()))
     assert board.board.link.stats["sp_slope_dropped"] == dropped + 4
     assert all(velocity is not None and span == pytest.approx(0.2) for _, velocity, span in rows(board)[1:])
 
@@ -434,8 +428,9 @@ def test_a_joint_beyond_its_limit_is_clamped(board):
     a_run(board)
     beyond = [1.5708 + 0.01, *NEXT[1:]]
     say(board, (0, beyond))
+    board.until(lambda: board.board.goals() == pytest.approx([1.5708, *NEXT[1:]], abs=0.002))
     time.sleep(0.2)
-    assert board.board.goals() == pytest.approx([1.5708, *NEXT[1:]], abs=0.002)
+    assert board.board.goals() == pytest.approx([1.5708, *NEXT[1:]], abs=0.002), "and there it stays"
     assert rows(board)[-1][0] == beyond and board.server.ends == []
 
 

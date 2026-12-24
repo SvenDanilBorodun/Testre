@@ -271,8 +271,7 @@ def test_whoever_takes_the_rail_ends_the_check_of_the_arrival():
 def test_what_stops_the_arm_while_its_glide_is_asked_for_ends_the_check_at_once():
     with rig_at(START) as rig:
         rig.ready()
-        rig.link.delay("trajectory", 0.3)
-        threading.Timer(0.1, rig.bridge.rail.interrupted).start()
+        rig.link.meanwhile("trajectory", rig.bridge.rail.interrupted)
         generation, refusal = rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation)
         begun = time.monotonic()
         assert refusal is None and rig.bridge.home.arrived(generation) is None

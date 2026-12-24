@@ -6,7 +6,8 @@
 every platform, where spec B's soft board needs a C compiler. ``test_arm_bridge_link.py`` holds it and the real one to one
 contract. It writes down every call with its time and its thread, answers as the board does (SPEC-B appendix protocol §5.1),
 and on order differently: ``answer("energise", "read", "read")`` for the next two; ``lose("mode")``: the board does the next
-one, and nobody hears of it (at once here, where the real one takes its two seconds)."""
+one, and nobody hears of it (at once here, where the real one takes its two seconds); ``meanwhile("mode", happens)``: the next
+one is on its way to the board until ``happens()`` is done."""
 
 from __future__ import annotations
 
@@ -76,6 +77,7 @@ class FakeLink:
         self._orders = collections.defaultdict(collections.deque)
         self._delay = collections.defaultdict(float)
         self._lost: collections.Counter = collections.Counter()
+        self._meanwhile: dict = {}
         self._offs = 0
         self._todo: queue.Queue = queue.Queue()
         self._session = threading.Event()
@@ -94,6 +96,9 @@ class FakeLink:
 
     def lose(self, what: str) -> None:
         self._lost[what] += 1
+
+    def meanwhile(self, what: str, happens) -> None:
+        self._meanwhile[what] = happens
 
     def delay(self, what: str, seconds: float) -> None:
         self._delay[what] = seconds
@@ -210,6 +215,7 @@ class FakeLink:
             answers.put(Answer(True, overtaken=code == "overtaken") if code in ("ok", "overtaken")
                         else Answer(False, code, sentence(code)))
         time.sleep(self._delay[what])
+        self._meanwhile.pop(what, lambda: None)()
         self._todo.put(respond)
         try:
             answer = answers.get(timeout=REQUEST_S)

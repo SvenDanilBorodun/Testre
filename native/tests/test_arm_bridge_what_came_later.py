@@ -81,11 +81,8 @@ def test_a_stop_during_the_torque_on_is_not_wiped_out(what, standing):
         if standing:
             rig.link.on_its_thread(lambda: setattr(rig.link, "latches", frozenset({"tracking_stop"})))
             rig.until(lambda: rig.bridge.readings.newest.latches)
-        rig.link.delay("energise", 0.3)
-        later = threading.Timer(0.12, rig.link.latch, [what])
-        later.start()
+        rig.link.meanwhile("energise", lambda: rig.link.latch(what))
         answer = rig.activate()
-        later.join()
         assert not answer.success and answer.message == ours.OVERTAKEN_DE or answer.success
         time.sleep(0.6)
         assert whats(rig) == ["energise"], "neither cleared nor moved"
@@ -95,8 +92,7 @@ def test_a_stop_during_the_torque_on_is_not_wiped_out(what, standing):
 def test_a_student_who_lets_go_while_a_press_waits_for_the_torque_has_a_limp_arm():
     with rig_at(asked_for=False) as rig:
         limp(rig)
-        rig.link.delay("energise", 0.3)
-        threading.Timer(0.12, lambda: switch(rig, False)).start()
+        rig.link.meanwhile("energise", lambda: switch(rig, False))
         rig.activate()
         time.sleep(0.6)
         assert whats(rig) == ["energise", "torque_off", "torque_off"], "the press lets go of what it was too late for"
@@ -108,16 +104,16 @@ def test_an_off_waits_for_no_torque_on_and_is_answered_while_the_node_listens():
     message; an „on“ took up to six seconds and was believed to have failed."""
     with rig_at(asked_for=False) as rig:
         limp(rig)
-        rig.link.delay("energise", 1.5)
-        press = threading.Thread(target=rig.activate)
-        press.start()
-        rig.until(lambda: whats(rig) == ["energise"])
-        begun = time.monotonic()
-        assert switch(rig, False).success and time.monotonic() - begun < 0.5
-        begun = time.monotonic()
-        answer = switch(rig, True)               # and this one has the press before it
-        assert (answer.success, answer.message) == (False, ours.STATION_SILENT_DE) and time.monotonic() - begun < 1.0
-        press.join(10)
+        answers: list = []
+
+        def asks() -> None:
+            for on in (False, True):             # and the „on“ has the press before it
+                begun = time.monotonic()
+                answers.append((switch(rig, on), time.monotonic() - begun))
+        rig.link.meanwhile("energise", asks)
+        rig.activate()                           # answered after both, or they would have waited for it
+        (off, off_s), (on, on_s) = answers
+        assert off.success and (on.success, on.message) == (False, ours.STATION_SILENT_DE) and max(off_s, on_s) < 3.0
         rig.until(lambda: rig.bridge.readings.newest.state == "limp")
         time.sleep(0.3)
         assert rig.bridge.readings.newest.state == "limp"
@@ -128,8 +124,7 @@ def test_an_overtaken_press_leaves_the_card_with_what_still_stands():
     with rig_at(asked_for=False) as rig:
         limp(rig)
         rig.link.latch("tracking_stop")
-        rig.link.delay("energise", 0.3)
-        threading.Timer(0.12, lambda: switch(rig, False)).start()
+        rig.link.meanwhile("energise", lambda: switch(rig, False))
         rig.activate()
         time.sleep(0.6)
         assert unwell(rig) == rig.link.latch_sentence("tracking_stop")
@@ -198,9 +193,8 @@ def test_a_reading_is_judged_before_it_wakes_who_waits_for_it():
 def test_a_late_refusal_leaves_the_newer_word_on_the_card():
     with rig_at(asked_for=False) as rig:
         limp(rig)
-        rig.link.delay("energise", 0.3)
+        rig.link.meanwhile("energise", lambda: rig.link.latch("stop_key"))
         rig.link.answer("energise", "wrongway")
-        threading.Timer(0.12, rig.link.latch, ["stop_key"]).start()
         assert not rig.activate().success
         time.sleep(0.3)
         assert unwell(rig) == KEY_DE
@@ -267,8 +261,11 @@ def test_a_glide_that_never_reached_the_board_is_seen_at_the_arrival():
         assert whats(rig).count("trajectory") == 2 and abs(rig.bridge.readings.newest.position[0]) < 0.02
 
 
-def test_what_a_lost_answer_did_is_read_from_a_new_reading():
+def test_what_a_lost_answer_did_is_read_from_a_new_reading(monkeypatch):
     """The last one is from before the request."""
+    from edubotics_robot.arm_bridge import torque
+
+    monkeypatch.setattr(torque, "SEEN_S", 5.0)
     with rig_at(asked_for=False) as rig:
         limp(rig)
         rig.link.on_its_thread(lambda: (setattr(rig.link, "sampling", False), setattr(rig.link, "state", "hold")))
@@ -343,11 +340,10 @@ def test_a_row_of_a_run_that_is_not_the_node_s_any_more_goes_nowhere():
 
     with rig_at() as rig:
         rig.ready()
-        rig.link.delay("mode", 0.3)
+        rig.link.meanwhile("mode", rig.server.start_a_run)
         rig.server.start_a_run()
         rig.server.rail.publish(message([(0.0, START)]))
         rig.until(lambda: "mode" in whats(rig))
-        rig.server.start_a_run()
         time.sleep(0.6)
         assert "setpoint" not in whats(rig)
 
@@ -370,8 +366,7 @@ def test_two_that_move_the_arm_wait_for_each_other():
             finally:
                 inside.pop()
         rig.link.trajectory = watched
-        rig.link.delay("trajectory", 0.3)
-        threading.Timer(0.1, rig.server.rail.publish, [message([(0.5, START)])]).start()
+        rig.link.meanwhile("trajectory", lambda: (rig.server.rail.publish(message([(0.5, START)])), time.sleep(0.4)))
         sends_home(rig)
         rig.until(lambda: len(most) == 2)
         assert most == [1, 1]

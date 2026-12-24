@@ -221,3 +221,26 @@ def test_a_torn_picture_costs_its_own_take_and_no_neighbour(tmp_path, how, pictu
         with pytest.raises(V.SurgeryError) as e:
             V.integrity(root)
         assert e.value.code == 'broken'
+
+
+def test_a_video_without_its_index_is_damaged_and_no_trouble_of_the_pc(tmp_path):
+    """FFmpeg says -1 when it finds no such place, PyAV makes „Operation not permitted“ of it: the repair then said „Das ging
+    gerade nicht“ for ever. A file this account may not read is another number."""
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_a', lengths=(10, 10))
+    video = root / 'videos' / 'observation.images.scene' / 'chunk-000' / 'file-000.mp4'
+    data = bytearray(video.read_bytes())
+    at = data.index(b'stss')
+    data[at:at + 340] = bytes(340)
+    video.write_bytes(data)
+    c = av.open(str(video))
+    try:
+        with pytest.raises(PermissionError) as e:
+            c.seek(0, stream=c.streams.video[0], backward=True, any_frame=False)
+    finally:
+        c.close()
+    assert not V.platform_compat.unreadable(e.value)
+    assert V.platform_compat.unreadable(PermissionError(1, 'Operation not permitted'))
+    for ep in range(2):
+        with pytest.raises(V.SurgeryError) as refused:
+            V.prove(V.Source(root), ep)
+        assert refused.value.code == 'layout'

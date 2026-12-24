@@ -43,7 +43,10 @@ def unreadable(error) -> bool:
     that it is damaged, not that it says „no“."""
     if any(isinstance(e, MemoryError) for e in _chain(error)):
         return True
-    return getattr(_os_error(error), 'errno', None) in _THE_PCS
+    error = _os_error(error)
+    if type(error).__module__ == 'av.error' and error.errno == errno.EPERM:
+        return False                    # FFmpeg's plain -1: there is no such place in the video. A forbidden file is EACCES
+    return getattr(error, 'errno', None) in _THE_PCS
 
 
 def read_small(path):

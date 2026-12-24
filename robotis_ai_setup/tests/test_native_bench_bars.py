@@ -11,7 +11,9 @@ import os
 import random
 import unittest
 
-import native_bench_hat  # noqa: F401 - the bench on the path
+from native_bench_arms import ArmCase, lying, v1  # first: the bench on the path
+
+import vr11_joint4 as vr11
 from lib import driver_ast, gravity, hat_arm, hat_bars, records
 
 BENCH = os.path.dirname(os.path.abspath(records.__file__)) + "/.."
@@ -84,6 +86,20 @@ class OneAnswer(unittest.TestCase):
                     self.assertEqual(name, "hat_arm.py", f"{node.attr}, line {node.lineno}")
                 if isinstance(node, ast.Assign) and any(isinstance(t, ast.Attribute) and t.attr == "bars" for t in node.targets):
                     self.assertEqual(name, "hat_arm.py", f"line {node.lineno}")
+
+
+class EveryRunAsksTheRecords(ArmCase):
+    def test_the_same_arm_before_x2_and_after_it(self):
+        """An arm that hangs 2.6 times the design and was measured at 1.2: before X2 the wrist's gate takes it, after it the arm has become weaker."""
+        for measured, factor, verdict in ((None, hat_bars.SAG_FACTOR, "pass"), ({"sag": 1.2}, 1.5, "fail")):
+            with self.subTest(measured=measured):
+                args = self.args()
+                if measured:
+                    self.loops(args, measured)
+                found, doc, _said = self.on_image(vr11, v1({"sag": 2.6}, present=lying()), 50, args=args, answer=lambda q: "n" if "(y/n)" in q else "")
+                self.assertAlmostEqual(self.arm.bars.sag_factor, factor)
+                self.assertEqual(found, verdict, doc["summary"]["failures"])
+                self.assertTrue(all("since X2 measured it" in f for f in doc["summary"]["failures"]), doc["summary"]["failures"])
 
 
 class WhatIsSaid(unittest.TestCase):

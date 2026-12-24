@@ -159,7 +159,7 @@ def bears(*paths_of):
 
 @functools.lru_cache(maxsize=None)
 def in_motion(module):
-    """What a program that moves asks of the shoulder, case by case."""
+    """What a program that moves asks of the shoulder, case by case; worked out once, when somebody asks."""
     return functools.lru_cache(lambda: ([shoulder_load.asked(module.moves_of(case)[1]) for case in module.CASES if module.moves_of(case)[1]], 0.0))
 
 
@@ -208,7 +208,7 @@ def holds(pose, grams):
 
 
 # The items of the checklist that come with the package of the updates, and the steps in which a person does them, beside the limp arm: that
-# package fills the list (native/bench/README.md, „A step for a later package").
+# package fills the list (test_native_bench_sitting.py::ALaterPackagesStep shows such a step from the question to „recorded").
 UPDATE_ITEMS = ("dfu-signature", "passthrough-idle", "prov-nonces")
 LIMP_ITEMS = ("probe-while-booting", "boot-is-limp", "no-probe-ack", "diag-unsigned", "spare-servo")
 # What must hold before the board moves the arm in anything else: each joint is the one it says, and every stop stops.
@@ -241,8 +241,8 @@ def x_step(name, module, image, minutes, what, **more):
 
 def with_leader(name, module, minutes, what, see, *own, **more):
     program = os.path.basename(module.__file__)
-    return Step(name, what, minutes, {**FREE_ESP32, "usb": "board", "leader": "arm"}, "prod", lambda rig, left: [program, *own, "--bench", "--port", rig["board_port"], "--leader-port",
-                                                                       rig.get("leader_port") or "auto"],
+    return Step(name, what, minutes, {**FREE_ESP32, "usb": "board", "leader": "arm"}, "prod",
+                lambda rig, left: [program, *own, "--bench", "--port", rig["board_port"], "--leader-port", rig.get("leader_port") or "auto"],
                 lambda docs, rig: [] if any(records.whole(d) and (d["verdict_by_script"] != "no_bar" or module is b12 and d["summary"]["runs"] == b12.RUNS)
                                             for d in records.of(docs, module.GATE, rig["arm_serial"], **more)) else [module.GATE],
                 see, WRITE_DOWN, holds_back=("limp", "checklist"))

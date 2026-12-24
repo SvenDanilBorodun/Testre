@@ -590,10 +590,9 @@ WAITS_FOR_UPDATES = (
     "it out by itself; with that firmware the step comes again.",
     f"The checklist's items {', '.join(f'`{name}`' for name in UPDATE_ITEMS)}, and P7: the board's updates, beside the limp arm. They become steps of sitting 1.",
 )
-HANGS = (f"**How low the arm may hang.** Gravity pulls joints 2 to 4 below their goals. Until `loops` has measured this arm, every program allows what the tower "
-         f"protection counts on and no more ({hat_bars.SAG_FACTOR} times its drawing; at HOME that is {hat_bars.SAG_FACTOR * hat_bars.sag_ticks([hat_bars.convert.rad_to_tick(q, 1) for q in hil.hat_arm.HOME])[2]:.0f} "
-         "ticks at the elbow, under 4 degrees); after it, this arm's own number. If a program says „the arm hangs low“, no stop has failed: the tower protection counts on "
-         "less than this arm needs. Tell the build session, and no program beside the tower.")
+HANGS = (f"**How low the arm may hang** below its goals: until `loops` has measured this arm, at most what the tower protection counts on ({hat_bars.SAG_FACTOR} times its "
+         f"drawing; at HOME {hat_bars.SAG_FACTOR * hat_bars.sag_ticks([hat_bars.convert.rad_to_tick(q, 1) for q in hil.hat_arm.HOME])[2]:.0f} ticks at the elbow, under 4 "
+         "degrees), after it this arm's own number. A program that says „the arm hangs low“ has found no bad stop: tell the build session, and no program beside the tower.")
 YOURS = ("**One decision is yours, and it comes here.** After `stops-254` and `stops-254t` the screen says how many centimetres the claw ran on after a stop at full speed, "
          f"beside the numbers that were computed. The program calls that neither good nor bad: you say what is all right (`{x5.DECISION}`). Tell the build session the "
          "number, like „… cm are all right“. Until then the new app cannot be released.")

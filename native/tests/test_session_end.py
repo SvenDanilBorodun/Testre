@@ -418,6 +418,27 @@ def test_the_station_after_a_killed_one_warns_of_the_arm_it_left(tmp_path, kille
         assert warning == (texts_de.ARM_DE[arm_watch.ALONE] if killed else "")
 
 
+def test_a_station_and_its_robot_s_lock_know_the_same_of_the_arm(tmp_path):
+    """What the supervisor learned of the arm stands in the lock once it let go: one watch for both, as the station is built."""
+    def status() -> dict:
+        page = station.click("GET", "/status", b"")
+        try:
+            return json.loads(page.getresponse().read())
+        finally:
+            page.close()
+    with StationProcess(tmp_path, robot={"arm": {"torqued": True}}) as station:
+        station.start_the_environment()
+        assert status()["arm"]["warning"] == ""
+        stop = station.click("POST", "/environment/stop")
+        assert stop.getresponse().status == 200
+        stop.close()
+        end, lock = time.monotonic() + 30, station.root / "kit" / "owner.lock"
+        while b'"until"' not in lock.read_bytes():
+            assert time.monotonic() < end
+            time.sleep(0.02)
+        assert status()["arm"]["warning"] == texts_de.ARM_DE[arm_watch.ALONE]
+
+
 def test_a_mark_that_cannot_be_written_costs_the_mark_alone(tmp_path):
     """A full disk, or something else in the folder's place: a lesson does not need it, only the host after a crash."""
     root = tmp_path / "local" / "EduBoticsStation"

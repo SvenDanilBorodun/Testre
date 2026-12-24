@@ -173,6 +173,20 @@ def test_the_time_of_a_tier_that_fell_silent_counts_from_its_end(clocked):
     assert clocked.after(320) == w.ALONE and clocked.after(20) == "", "of the cable nobody knows any more either"
 
 
+@pytest.mark.parametrize("quiet_s, goes_on", [(w.WORD_S, True), (w.WORD_S + 1, False)])
+def test_a_last_no_counts_no_longer_than_a_word(clocked, quiet_s, goes_on):
+    """A tier that keeps its rhythm would have said by then that it holds the arm again; one that did not may have."""
+    clocked.up()
+    for _ in range(30):
+        clocked.says(False)
+        clocked.now += w.WORD_S
+    clocked.says(False)
+    clocked.now += quiet_s
+    clocked.arm.tier_is_gone()
+    clocked.arm.pair_is_gone()
+    assert clocked.after(320 - 150 - quiet_s) == w.ALONE and (clocked.after(20) == "") is goes_on
+
+
 @pytest.mark.parametrize("last", [None, True])
 def test_a_limp_arm_is_warned_of_by_no_end(clocked, last):
     """Tiers that die before they put it under power (``None``: they said nothing), after a look that found it limp."""
@@ -215,9 +229,9 @@ def test_a_look_is_no_heartbeat(clocked):
 def test_when_the_board_has_let_go_somebody_looks_once(clocked):
     """Not while a tier lives, and not at an arm that is known to be limp."""
     clocked.up()
-    for _ in range(34):
+    for _ in range(68):
         clocked.says(False, torqued=None, follower_state="absent")
-        clocked.now += 10
+        clocked.now += w.WORD_S
     assert not clocked.arm.alone() and not clocked.arm.over()
     clocked.arm.tier_is_gone()
     assert clocked.arm.over() and not clocked.arm.over()

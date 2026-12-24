@@ -38,7 +38,8 @@ says ``held: false``, follower ``ok``               ``ALONE``               the 
 has said nothing for ``SILENT_S`` (from ``ready``   ``SILENT``              as long as it lives and is silent: it may hold
 on, if it never spoke)                                                      the arm, and nobody knows since when not
 is gone                                             ``ALONE``               until the board has let go, counted from the
-                                                                            last of the pair, or from the first ``false``
+                                                                            last of the pair; from the first ``false`` if
+                                                                            that was its last word, ``WORD_S`` ago at most
 is not there; a look finds the arm under power      ``ALONE``               ``LETS_GO_S``
 is not there; the station that had the robot        ``ALONE``               what that one left of the time (``kit_state``)
 before, any account's, left the arm so or died
@@ -149,8 +150,8 @@ class ArmWatch:
             if self._tier is None:
                 return
             now = time.monotonic()
-            knew = self.until is not None and (            # and what it knew still counts
-                self._heard is None or self._held is False and now - self._heard <= SILENT_S)
+            knew = self.until is not None and (            # and what it said last still counts
+                self._heard is None or self._held is False and now - self._heard <= WORD_S)
             self._tier, self._held, self._heard = None, None, None
             if knew:                             # since the first ``false``, or since the tier before this one
                 self._from = min(self._from, now)

@@ -426,6 +426,21 @@ def test_whoever_has_the_robot_next_knows_of_the_arm_that_was_left(machine, cloc
     assert max_s.arm_left_s() == 0.0, "and the first one learns that it is limp"
 
 
+def test_the_arm_s_line_leaves_the_rest_of_the_lock_alone(machine):
+    """Right behind the name another word may stand (C4-09's: whose robot it was)."""
+    word = b"0123456789abcdef" * 2
+    with open(machine / "owner.lock", "r+b") as lock:
+        lock.seek(kit_state.HOLDER)
+        lock.write(word)
+    kit = of(MAX, machine)
+    kit.take("environment")
+    kit.arm.looked(True)
+    kit.release("environment")
+    raw = (machine / "owner.lock").read_bytes()
+    assert kit.arm_left_s() > 0 and raw[kit_state.HOLDER:kit_state.HOLDER + len(word)] == word
+    assert len(raw) == 2 * kit_state.SLOT, "it is the installer's, and grows never"
+
+
 def test_the_arm_s_time_goes_on_from_one_station_to_the_next(machine, clock):
     """Three that cannot tell how the arm is, one after the other: none of them begins its minutes anew."""
     first = of(MAX, machine)

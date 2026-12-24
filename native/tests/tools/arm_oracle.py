@@ -70,7 +70,8 @@ class World:
         self.dice, self.faults = dice, faults
         self.now, self.board, self.log = 1000.0, Board(), collections.deque(maxlen=14)
         self.wrong: list = []
-        self.pair_over = self.woke = float("-inf")
+        self.pair_over = self.woke = self.unheard = float("-inf")
+        self.unsaid = False                      # it began to hold the arm and died before its next word was due
         self.held_s = self.alone_s = 0           # of an arm under power: without them there was nothing to judge
         self._real = s.time, arm_watch.time, s._LOGGER, arm_watch._LOGGER
         s._LOGGER = arm_watch._LOGGER = Log()
@@ -163,6 +164,8 @@ class World:
 
     def child_ends(self, name: str) -> None:
         if (child := self.station._children.pop(name, None)) is not None:
+            if name is s.ROBOT_TIER and self.tier.said:
+                self.unsaid = not self.tier.said["held"] and self.tier.last_beat > self.tier.said_at >= self.now - SAYS_EVERY_S
             if name is s.ARM_LINK and self.tier is not None:
                 self.tier.link = False
             self.pair_over = self.now
@@ -188,16 +191,17 @@ class World:
         self.held_s += held and self.board.powered
         alone_s = self.now - max(self.board.since, self.tier.last_beat if self.tier else float("-inf"))
         self.alone_s += self.board.powered and not held and alone_s > TOLD_WITHIN_S
-        if self.board.powered and not held and not says and not station.stuck and alone_s > TOLD_WITHIN_S:
+        if self.board.powered and not held and not says and not station.stuck and alone_s > TOLD_WITHIN_S and not self.unsaid:
             self.wrong.append(("SILENT", f"nobody holds the arm for {alone_s:.0f} s, it falls in "
                                          f"{self.board.let_go_at() - self.now:.0f} s, and no page says so ({station.phase})"))
         heard = self.lives() and self.tier.said is not None and self.now - self.tier.said_at <= SAYS_EVERY_S + 1
         if says and held and heard and self.tier.said["held"]:
             self.wrong.append(("FALSE", f"somebody holds the arm, and a page says {says!r} ({station.phase})"))
         if says and not self.board.powered and not self.mystery():
-            # The arm link may hold on a moment longer than its tier; a tier that slept with the PC speaks within its rhythm.
+            # The arm link may hold on a moment longer than its tier; a tier that slept with the PC speaks within its rhythm,
+            # and when nobody had heard yet that it holds nothing, nobody knows what the sleep took of the board's time.
             limp_s = self.now - max(self.board.let_go_at(), self.limp_since, self.pair_over + BOARD_LETS_GO_S,
-                                    self.woke + SAYS_EVERY_S)
+                                    self.woke + SAYS_EVERY_S, self.unheard + BOARD_LETS_GO_S)
             if limp_s > LIMP_AND_WARNED_S:
                 self.wrong.append(("LIMP", f"the arm is limp for {limp_s:.0f} s, and a page says {says!r} ({station.phase})"))
         if self.board.powered:
@@ -267,9 +271,10 @@ class World:
         elif what == "words lost" and self.lives():
             tier.mute = True
         elif what == "sleep":
+            unheard = self.lives() and tier.said and tier.said["held"] and not self.beats()
             for _ in range(dice.choice([20, 60, 200, 299, 400, 4000])):
                 self.second(asleep=True)
-            self.woke = self.now
+            self.woke, self.unheard = self.now, self.now if unheard else self.unheard
         elif what == "board restarts" and not self.beats():
             self.board.takes = LATER_AFTER_A_RESTART
         elif what == "station dies":

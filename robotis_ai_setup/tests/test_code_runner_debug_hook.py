@@ -1340,8 +1340,8 @@ class TheLauncherReportsWhatThePythonProgramDid(unittest.TestCase):
 
     _runner_copy = TheLauncherEndsARunWithTheLastValues._runner_copy
 
-    def _run(self, source, files=None):
-        runner = self._runner_copy()
+    def _run(self, source, files=None, runner=None):
+        runner = runner or self._runner_copy()
         run_dir = tempfile.mkdtemp(prefix='edu-run-')
         with open(os.path.join(run_dir, 'main.py'), 'w', encoding='utf-8') as handle:
             handle.write(source)
@@ -1358,6 +1358,53 @@ class TheLauncherReportsWhatThePythonProgramDid(unittest.TestCase):
         exits = robot_srv.of('__exit')
         self.assertEqual(len(exits), 1, (proc.returncode, proc.stderr))
         return proc, exits[0][1][0]
+
+    # What a full program meets, without filling this machine: as long as the
+    # launcher holds its reserve, the debugger's callback, which runs at every
+    # new line of the launcher too, finds no memory for its first call
+    # (run 4 of the Windows sandbox, 2026-12-24).
+    _FULL = ('''    import builtins, sys, threading
+    held, real = [], threading.current_thread
+
+    class Reserve(bytearray):
+        def __init__(self, *size):
+            super().__init__(*size)
+            self.large = len(self) > 2 ** 20
+            held.extend([1] * self.large)
+
+        def __del__(self):
+            del held[:self.large]
+
+    def current_thread():
+        asked = sys._getframe(1).f_locals.get('code')
+        if held and hasattr(builtins, 'FULL') and asked is not None and asked.co_filename.endswith('student_main.py'):
+            raise MemoryError
+        return real()
+    builtins.bytearray, threading.current_thread = Reserve, current_thread
+    return
+''')
+
+    def test_a_full_program_says_why_it_ended_whatever_ended_it(self):
+        for last, code, kind in (('raise MemoryError', 1, 'memory'), ('1 / 0', 1, 'zero_division'),
+                                 ('import sys; sys.exit(3)', 3, 'ok')):
+            with self.subTest(last=last):
+                runner = self._runner_copy()
+                limits = runner / 'runner_limits.py'
+                text = limits.read_text(encoding='utf-8')
+                off = '    return  # a test host keeps its limits\n'
+                self.assertIn(off, text)
+                limits.write_text(text.replace(off, self._FULL), encoding='utf-8')
+                proc, info = self._run(f'import builtins\nbuiltins.FULL = True\n{last}\n', runner=runner)
+                self.assertEqual((proc.returncode, info['kind']), (code, kind), proc.stderr)
+
+    def test_the_reason_stands_though_the_look_at_the_fault_finds_no_memory(self):
+        for what in ('os.path.abspath', 'edubotics_debug.project_namespaces',
+                     'edubotics_debug.project_module_namespaces', 'edubotics_debug.LiveValues.final'):
+            with self.subTest(what=what):
+                _proc, info = self._run('import os.path, edubotics_debug\n'
+                                        'def voll(*_args):\n    raise MemoryError\n'
+                                        f'{what} = voll\nraise MemoryError\n')
+                self.assertEqual((info['kind'], info['exc_type']), ('memory', 'MemoryError'))
 
     def test_input_is_refused_in_german(self):
         sm = _load_student_main()

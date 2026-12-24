@@ -108,6 +108,18 @@ class LauncherClassification(unittest.TestCase):
         self.assertEqual(java, python)
         self.assertTrue(python.startswith('Eingaben über die Tastatur gibt es hier nicht'))
 
+    def test_both_launchers_let_go_of_a_reserve_before_they_look_at_the_fault(self):
+        # A program that filled its memory leaves none to report the fault
+        # with: the student read „(Code 1)" instead of the reason.
+        java = re.search(r'\} catch \(Throwable t\) \{\s*(\S[^\n]*)', self.src).group(1)
+        self.assertEqual(java, 'reserve = null;')
+        self.assertIn('static byte[] reserve = new byte[1 << 20];', self.src)
+        # And a report that was made before, should there be too little even so.
+        self.assertIn('report(classified(unwrap(fault), sources));', self.src)
+        # Python's, held to what it does: test_code_runner_debug_hook.py::
+        # test_a_full_program_says_why_it_ended_whatever_ended_it.
+        self.assertIn('bytearray(16 * 1024 * 1024)', _STUDENT_MAIN.read_text(encoding='utf-8'))
+
     def test_the_launcher_reports_and_never_prints_a_stack_trace(self):
         self.assertNotIn('printStackTrace', self.src)
         self.assertIn('RpcClient.call("__exit", new Object[] {info}, "call")', self.src)

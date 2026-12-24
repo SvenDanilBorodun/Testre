@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-23",
+ "reason": "C6-03 after its first Windows run and the checker: the self-test proves the wall, the container's folder is made anew between two programs, limits are asked of the job, the whole Java SE",
+ "changes": [
+  ".claude/rules/native-sandbox.md: paths added ['native/tests/tools/sandbox_at_the_screen.py']",
+  ".claude/rules/native-sandbox.md: mentions added ['docs/KNOWN-ISSUES.md', 'docs/decisions/D-20261223-student-programs-same-desktop.md']",
+  ".claude/rules/native-sandbox.md: 11 line(s) removed or changed, 15 added or changed (see git diff)"
+ ]
+}

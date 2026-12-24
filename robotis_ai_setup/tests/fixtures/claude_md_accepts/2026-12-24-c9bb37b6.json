@@ -1,0 +1,11 @@
+{
+ "date": "2026-12-24",
+ "reason": "C6-03 after the checker's last look: the engine leans on no other root; a row of the matrix is green for one reason alone",
+ "changes": [
+  ".claude/rules/native-engine.md: mentions added ['native/tests/conftest.py']",
+  ".claude/rules/native-engine.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-sandbox.md: paths added ['native/tests/tools/sandbox_verdict.py']",
+  ".claude/rules/native-sandbox.md: mentions added ['native/engine/edubotics_proc/sandbox.py']",
+  ".claude/rules/native-sandbox.md: 2 line(s) removed or changed, 3 added or changed (see git diff)"
+ ]
+}

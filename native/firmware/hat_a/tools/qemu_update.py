@@ -131,7 +131,7 @@ class Life:
             fh.write(flash)
         self.board = None
         self.runs = []                       # (the flash before, the writes) of every logged run
-        self.excused, self.panicked = False, False
+        self.excused, self.own_fault, self.restarts = False, False, []
         self._nonce = 0x100
         self.resent = 0
 
@@ -150,13 +150,16 @@ class Life:
         return ack
 
     def begin_again(self):
-        """This computer was late, and nothing panicked (``qemu_board.py``)."""
-        return self.excused and not self.panicked
+        """This computer was late, and no board of this life failed by itself (``qemu_board.py``)."""
+        return self.excused and not self.own_fault
 
     def power_off(self):
         """The power goes. Nothing is asked first."""
-        self.excused |= qb.held_up(self.board, self.board.computer_worst())
-        self.panicked |= self.board.first_reason == "panic"
+        worst_s = self.board.computer_worst()
+        self.excused |= qb.held_up(self.board, worst_s)
+        self.own_fault |= qb.own_fault(self.board, worst_s)
+        if self.board.restarted_by_itself():
+            self.restarts.append(self.board.first_reason)
         self.board.close()
         self.board = None
         if self._log:
@@ -416,6 +419,8 @@ def lived(qemu, folder, flash, scenario):
         finally:
             if life.board is not None:
                 life.power_off()
+        if p and life.restarts:
+            p.append(f"the chip restarted by itself: {', '.join(map(str, life.restarts))}")
         if not p or not life.begin_again():
             break
         if again < qb.REPEATS:

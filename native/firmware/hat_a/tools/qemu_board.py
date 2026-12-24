@@ -32,8 +32,9 @@ A lost slot, like any other fault, fails its scenario; none is tolerated. A fail
 - It knows whether it answered every packet in full. If it did, a reply the board missed was held up between the two.
 - Linux counts how long QEMU's threads stood ready and did not run (/proc/<pid>/task/*/schedstat).
 
-They are not asked when the board lost a slot in whose cycle none of them speaks (``boards_own``), nor when it panicked:
-lateness brings a watchdog, never a panic. How often a scenario was begun again is in the manifest, and a failure says how
+They are not asked when the board lost a slot in whose cycle none of them speaks (``boards_own``), nor when it panicked,
+nor when the 1 s task watchdog restarted it and this computer was never late for half of that: a few milliseconds bring
+no such restart (they hid a link task that starved the idle task, 2026-12-24). How often a scenario was begun again is in the manifest, and a failure says how
 busy the computer was. Measured 2026-12-24 over 3 632 lost slots, most of them on a computer made busy: the servos late in
 that very cycle 3 579 times, QEMU's threads alone 52, neither once. What no witness sees is a virtual machine that is
 itself kept waiting: Linux inside it counts nothing then (load 3 there, 73 on the computer around it).
@@ -75,6 +76,7 @@ LATCH = {name: 1 << bit for name, bit in G.BITS["latch"].items()}
 KEY_DOWN = 1 << G.BITS["state_flags"]["stop_key_down"]
 REPEATS = 2            # of a scenario that failed while this computer held us up
 HELD_UP_S = 0.002      # three times a servo's reply window: a program held up so long answers too late
+TASK_WDT_S = 1.0       # CONFIG_ESP_TASK_WDT_TIMEOUT_S
 LATE_S = 0.0007        # just above the window: one reply missed, and with it several more (each is asked for again). On a
                        # quiet computer a program is this late about once in 5 s, so by chance in 1 of 200 cycles
 SLOT_US = 10_000
@@ -928,9 +930,15 @@ HOOKED = {
 }
 
 
+def own_fault(board, worst_s):
+    """The board failed by itself, however late this computer was besides."""
+    return bool(board.lost_itself or (not board.resets_asked and (
+        board.first_reason == "panic" or (board.first_reason == "task_wdt" and worst_s < TASK_WDT_S / 2))))
+
+
 def held_up(board, worst_s):
     """This computer, and not the board, may have failed the scenario."""
-    if board.lost_itself or (board.first_reason == "panic" and not board.resets_asked):
+    if own_fault(board, worst_s):
         return False
     missed = (any(h["bus_missed"] for h in board.named("HEALTH")) or
               any(CODE.get(a["probe_code"]) in LATE for a in board.named("HELLO_ACK")) or

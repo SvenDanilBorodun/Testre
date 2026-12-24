@@ -22,6 +22,7 @@ for _p in (os.path.join(_REPO, "native", "protocol"), os.path.join(_REPO, "nativ
         sys.path.insert(0, _p)
 
 import qemu_board as qb  # noqa: E402
+import qemu_update as qu  # noqa: E402
 
 SLOT = qb.SLOT_US
 
@@ -124,11 +125,29 @@ class BegunAgain(unittest.TestCase):
                 ("the board lost a slot by itself, whatever else", {"missed": [(9.0, 6)], "overruns": 1}, 0.05, 1, False),
                 ("a watchdog on a late computer", {"starts": 1, "reason": "int_wdt"}, 0.01, 0, True),
                 ("a watchdog on a computer on time", {"starts": 1, "reason": "task_wdt"}, 0.001, 0, False),
+                ("a second's watchdog, and a tenth of it explained", {"starts": 1, "reason": "task_wdt"}, 0.1, 0, False),
+                ("the same, and replies missed", {"starts": 1, "reason": "task_wdt", "missed": [(9.0, 6)]}, 0.1, 0, False),
+                ("a second's watchdog on a computer that stood still", {"starts": 1, "reason": "task_wdt"}, 0.8, 0, True),
                 ("a panic, however late", {"starts": 3, "reason": "panic", "missed": [(9.0, 6)]}, 0.3, 0, False)):
             with self.subTest(run=name):
                 board = Seen(**seen)
                 board.lost_itself = lost_itself
                 self.assertEqual(qb.held_up(board, worst_s), want)
+
+    def test_one_board_of_a_life_that_failed_by_itself(self):
+        """An update is several starts on one flash; an earlier one on a late computer excuses no later one's fault."""
+        for order in ((0, 1), (1, 0)):
+            life = qu.Life.__new__(qu.Life)
+            life.excused, life.own_fault, life.restarts, life._log = False, False, [], None
+            boards = (Seen(missed=[(9.0, 6)]), Seen(starts=1, reason="task_wdt"))
+            for n in order:
+                life.board = boards[n]
+                life.board.computer_worst, life.board.close = lambda: 0.05, lambda: None
+                life.power_off()
+            with self.subTest(order=order):
+                self.assertTrue(life.excused)
+                self.assertFalse(life.begin_again())
+                self.assertEqual(life.restarts, ["task_wdt"])
 
 
 class TheServosWitness(unittest.TestCase):

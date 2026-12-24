@@ -382,7 +382,7 @@ class BehindARealTerminal(unittest.TestCase):
         self.assertEqual(found | LEADERS_OWN, set(ENERGISE) | LEADERS_OWN)
 
     def test_a_double_press_at_the_sitting_does_not_reach_its_child(self):
-        """``sitting.Runner`` and a program it starts, on one terminal: „go" twice and three Enters answer nothing in the child; every line
+        """``sitting.Runner`` and a program it starts, on one terminal: „go" twice, three Enters and half a line answer nothing in the child; every line
         typed while it runs is the child's; Ctrl+C at its question ends the child alone, and one at the runner's own question the sitting: no program is started while the read that
         such a Ctrl+C leaves open would take its lines."""
         folder = tempfile.mkdtemp(prefix="bench_keyboard_")
@@ -416,7 +416,7 @@ class BehindARealTerminal(unittest.TestCase):
         try:
             self.assertTrue(look(b"go starts it: "), bytes(said))
             time.sleep(keyboard.READ_S + 0.1)
-            os.write(master, b"go\ngo\n\n\n\n")
+            os.write(master, b"go\ngo\n\n\n\nhalf a li")
             self.assertTrue(look(b"Rests it 0? "), bytes(said))
             self.assertFalse(look(b"ANSWERED", 1.5), bytes(said))
             for question, keys, then in ((b"Rests it 0? ", b"yes 0\n", b"ANSWERED 'yes 0'"), (b"Rests it 1? ", b"yes 1\n", b"ANSWERED 'yes 1'"),

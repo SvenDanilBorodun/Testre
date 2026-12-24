@@ -115,7 +115,7 @@ def parse_compose(path: Path, rel: str) -> "dict":
     """Return {service: {ENV_KEY: (value, line_no)}} for one compose file.
 
     A deliberately small indentation-aware scanner rather than PyYAML: no CI job
-    outside `python-tests` installs pyyaml, and every other `.github/scripts/*.py`
+    outside the Python suites' installs pyyaml, and every other `.github/scripts/*.py`
     is stdlib-only.
 
     The trade is that it reads ONE shape — a block sequence of `- KEY=value`

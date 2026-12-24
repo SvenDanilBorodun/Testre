@@ -576,9 +576,9 @@ def test_the_pipes_are_created_with_their_descriptor_and_their_flags(kernel):
     data, client_address = code_transport.listen_for_run(PACKAGE_SID, 5)
     _listener().close()
     first, control = kernel.created
-    assert first[0] == data.address == (
-        f'\\\\.\\pipe\\Sessions\\3\\AppContainerNamedObjects\\{PACKAGE_SID}\\' + client_address.rsplit('\\', 1)[1])
-    assert re.fullmatch(r'\\\\\.\\pipe\\LOCAL\\edubotics-rpc-[0-9a-f]{32}', client_address)
+    # Outside the container's folder, which goes with the container's last program and can be shut by one.
+    assert first[0] == data.address == client_address
+    assert re.fullmatch(r'\\\\\.\\pipe\\edubotics-rpc-[0-9a-f]{32}', client_address)
     assert first[6] == f'O:{user}D:P(A;;GA;;;{user})(A;;0x12019b;;;{PACKAGE_SID})'
     assert control[6] == f'O:{user}D:P(A;;GA;;;{user})'
     for _, open_mode, pipe_mode, max_instances, out_size, in_size, _ in (first, control):
@@ -594,16 +594,10 @@ def test_the_pipes_are_created_with_their_descriptor_and_their_flags(kernel):
         end.close()
 
 
-@only_the_model
-def test_the_session_prefix_is_added_only_where_it_is_missing(monkeypatch):
-    monkeypatch.setattr(code_transport, '_container_folder', lambda sid: rf'\Sessions\7\AppContainerNamedObjects\{sid}')
-    listener, _ = code_transport.listen_for_run(PACKAGE_SID, 1)
-    assert listener.address.startswith(rf'\\.\pipe\Sessions\7\AppContainerNamedObjects\{PACKAGE_SID}\edubotics-rpc-')
-    listener.close()
-
-
-@pytest.mark.parametrize('sid', ['', 'kein SID', 'S-1-1-0)(A;;GA;;;WD'])
-def test_what_is_no_sid_never_reaches_a_descriptor(sid, kernel):
+@pytest.mark.parametrize('sid', ['', 'kein SID', 'S-1-1-0)(A;;GA;;;WD', 'S-1-1-0', 'S-1-15-2-1', PACKAGE_SID + ')(A;;GA;;;WD',
+                                 PACKAGE_SID.replace('S-1-15-2', 'S-1-15-3')])
+def test_what_names_no_container_never_reaches_a_descriptor(sid, kernel):
+    """Everybody, every container of the PC, a capability: the pipe's name can be listed, so its list is what keeps them out."""
     with pytest.raises(OSError):
         code_transport.listen_for_run(sid, 5)
     if kernel is not None:
@@ -725,8 +719,8 @@ def _call(end, method, args, number=1):
 
 
 def _student(session):
-    """A client of the run's pipe by its real name (the container opens the same pipe as LOCAL\\…)."""
-    end = code_transport.connect(session.listener.address, JOIN_S)
+    """A client of the run's pipe, by the name the container is given."""
+    end = code_transport.connect(session.rpc_address, JOIN_S)
     assert _call(end, '__hello', [session.token])['ok'] is True
     return end
 
@@ -788,18 +782,30 @@ def test_a_held_name_fails_the_start_in_german_and_leaves_nothing(server, monkey
 
 
 def test_hundreds_of_runs_leave_no_handle_and_no_thread(server, kernel):
+    """The threads that serve a run end by themselves, a moment after ``close_run`` and with a handle or two in
+    hand until then. A baseline with one of them in it makes the last run's look like a leak, and hides a real one."""
+    others = set(threading.enumerate())
+
+    def left(at_most):
+        """What the runs still hold, once that is no thread and no handle too many, or after JOIN_S."""
+        give_up = time.monotonic() + JOIN_S
+        while True:
+            threads = [thread.name for thread in set(threading.enumerate()) - others]
+            handles = _handles(kernel)         # after the threads: what they held is given back by then
+            if (not threads and handles <= at_most) or time.monotonic() >= give_up:
+                return threads, handles
+            time.sleep(0.01)
     server.close_run(server.open_run(_ctx()))
-    before, threads = _handles(kernel), threading.active_count()
+    threads, before = left(sys.maxsize)
+    assert threads == [] and (kernel is None or before == 0)
     for _ in range(300):
         session = server.open_run(_ctx())
         end = _student(session)
         server.close_run(session)
         end.close()
-    give_up = time.monotonic() + JOIN_S
-    while threading.active_count() > threads and time.monotonic() < give_up:
-        time.sleep(0.05)
-    assert threading.active_count() <= threads
-    assert _handles(kernel) - before <= (0 if kernel else 20)
+    at_most = before + (0 if kernel else 20)
+    threads, handles = left(at_most)
+    assert threads == [] and handles <= at_most
 
 
 @pytest.mark.parametrize('sid, control', [(None, 'gut'), ('', 'gut'), (PACKAGE_SID, None), (PACKAGE_SID, ''),
@@ -1019,7 +1025,6 @@ def student(server, monkeypatch, tmp_path):
 def test_the_stub_and_the_transport_agree_on_what_a_pipe_is_called():
     stub = _stub()
     assert stub._PIPE_PREFIX == robot_api._PIPE_PREFIX == code_transport.PIPE_PREFIX == '\\\\.\\pipe\\'
-    assert code_transport.LOCAL_PREFIX.startswith(stub._PIPE_PREFIX)
     assert stub._PIPE_WAIT_S == robot_api._PIPE_WAIT_S
 
 
@@ -1059,7 +1064,7 @@ def test_a_frame_goes_out_whole_however_little_one_write_takes():
     assert taken == bytes(range(100))
 
 
-def test_a_stub_that_finds_every_instance_taken_waits_for_the_next(student):
+def test_a_stub_that_finds_every_instance_taken_waits_for_the_next(student, capsys):
     stub, _session, ctx, reachable = student
     reachable()
     opened, real = [], open
@@ -1098,9 +1103,12 @@ def test_a_stub_that_finds_every_instance_taken_waits_for_the_next(student):
             stub.log('x')
         assert str(raised.value) == stub._NO_CONNECTION_DE
         assert time.monotonic() - t0 <= most, error
+        # The student reads the sentence; Windows' reason is for the log, which reads stderr.
+        [line] = capsys.readouterr().err.splitlines()
+        assert line.startswith('the robot\'s pipe does not open: ') and str(error) in line
 
 
-@pytest.mark.parametrize('address', ['/run/edubotics/code/rpc.sock', '\\\\.\\pipe\\LOCAL\\x'])
+@pytest.mark.parametrize('address', ['/run/edubotics/code/rpc.sock', '\\\\.\\pipe\\x'])
 def test_a_program_out_of_descriptors_reads_that_not_a_lost_robot(address, monkeypatch):
     """The runner allows 64 open files: a program that used them up reads so, on either transport."""
     stub = _stub()
@@ -1242,10 +1250,10 @@ print(json.dumps(out))
 
 @only_windows
 def test_the_container_calls_the_robot_over_its_runs_pipe_and_reaches_no_other(monkeypatch, tmp_path, record_property):
-    """Acceptance (5) and (6) with the real namespace: the shipped stub in an AppContainer opens the
-    run's pipe as `LOCAL\\…` with the run's token and its calls arrive; it can make no instance of that pipe,
-    and the control pipe refuses it. Recorded, not judged: a data pipe on a GLOBAL name (the product
-    makes none), and the pipe of another run, which has the same descriptor."""
+    """Acceptance (5) and (6): the shipped stub in an AppContainer opens the run's pipe with the run's token and its
+    calls arrive; it can make no instance of that pipe, and neither the control pipe nor the pipe of another container
+    lets it in, though it can list both names. Recorded, not judged: the pipe of another run, which has the same
+    descriptor."""
     ac, job_module = _spike('appcontainer'), _spike('job')
     profile = 'EduBotics.Test.CodeTransport'
     package_sid, _ = ac.create_profile(profile)
@@ -1263,7 +1271,6 @@ def test_the_container_calls_the_robot_over_its_runs_pipe_and_reaches_no_other(m
         (Path(run_dir) / 'child.py').write_text(_CONTAINED, encoding='utf-8')
         user = code_transport.current_user_sid()
         data_sddl = code_transport.DATA_PIPE_SDDL.format(user=user, package=package_sid)
-        folder = session.listener.address.rsplit('\\', 1)[0]
 
         def serve(name, listener):
             listeners.append(listener)
@@ -1279,12 +1286,12 @@ def test_the_container_calls_the_robot_over_its_runs_pipe_and_reaches_no_other(m
             _in_thread(answer)
         control = code_transport.PipeListener(_name(), _sddl(), 4)
         serve('control', control)
-        everywhere = code_transport.PipeListener(_name(), data_sddl, 4)
-        serve('global_name', everywhere)
-        another = 'edubotics-test-' + secrets.token_hex(8)
-        serve('another_run', code_transport.PipeListener(f'{folder}\\{another}', data_sddl, 4))
-        others = {'control': control.address, 'global_name': everywhere.address,
-                  'another_run': code_transport.LOCAL_PREFIX + another}
+        foreign = code_transport.PipeListener(
+            _name(), code_transport.DATA_PIPE_SDDL.format(user=user, package=PACKAGE_SID), 4)
+        serve('another_container', foreign)
+        another = code_transport.PipeListener(_name(), data_sddl, 4)
+        serve('another_run', another)
+        others = {'control': control.address, 'another_container': foreign.address, 'another_run': another.address}
         (Path(run_dir) / 'others.json').write_text(json.dumps(others), encoding='utf-8')
         job = job_module.Job()
         try:
@@ -1300,12 +1307,12 @@ def test_the_container_calls_the_robot_over_its_runs_pipe_and_reaches_no_other(m
         lines = [line for line in done.out.splitlines() if line.startswith('{')]
         assert lines, told
         seen = json.loads(lines[-1])
-        for name in ('global_name', 'another_run'):
-            record_property(f'contained_open_{name}', str(seen[name]))
+        record_property('contained_open_another_run', str(seen['another_run']))
         assert seen['log'] is None and seen['counter'] == 1, (seen, told)
         assert 'aus dem Container: Größe' in logs
         assert str(seen['instance']).startswith('PermissionError'), seen
-        assert seen['control'].startswith('PermissionError') and 'control' not in served, (seen, served)
+        for name in ('control', 'another_container'):
+            assert seen[name].startswith('PermissionError') and name not in served, (seen, served)
         assert seen['ctypes'] is False, 'the stub needs no user32, which session 0 refuses a container'
     finally:
         server.close_run(session)

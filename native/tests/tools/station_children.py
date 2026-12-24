@@ -2,15 +2,17 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Stand-ins for the station's three children (spec C, C4-08a): real processes on the real pipes, started by the product's
+"""Stand-ins for the station's children (spec C, C4-08a): real processes on the real pipes, started by the product's
 own supervisor, that do what a test tells them and write down what happens to them.
 
 ``Stage`` is one folder: ``orders.json`` says how a child behaves (read at its start, so the next one can behave
-otherwise), ``journal`` gets one JSON line per thing that happened, in the order of the machine's one clock. ``ArmLink``
-and ``Capture`` have the interface ``Supervisor`` names and the real ones will have (C4-09, C4-10):
-``test_station_children.py`` holds both to one contract.
+otherwise), ``journal`` gets one JSON line per thing that happened, in the order of the machine's one clock. A child notes a
+thing before it says anything about it, so whoever has the station's answer to that finds the note. What a child is only
+TOLD (``bridge_start``, ``bridge_stop``, the arm link's ``hello``) no answer waits for: read it with ``wait_for`` and the
+count it has to have. ``ArmLink`` and ``Capture`` have the interface ``Supervisor`` names and the real ones will have (C4-09,
+C4-10): ``test_station_children.py`` holds both to one contract.
 
-    python station_children.py <arm-link|robot|capture> <engine> <folder> [the child's own arguments]
+    python station_children.py <arm-link|robot|capture|sandbox> <engine> <folder> [the child's own arguments]
 """
 
 from __future__ import annotations
@@ -115,6 +117,11 @@ def tier_argv(folder: Path):
     return lambda control, arm_link: _argv("robot", folder, "--control", str(control), "--arm-link", str(arm_link))
 
 
+def broker_argv(folder: Path):
+    """A stand-in for ``edubotics_proc.sandbox.broker_argv``."""
+    return lambda control, runtime: _argv("sandbox", folder, "--control", str(control))
+
+
 # ── the children ─────────────────────────────────────────────────────────────────────────────────────────────
 
 def _hang() -> None:
@@ -161,8 +168,8 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
     if orders.get("ready", True):
         time.sleep(orders.get("ready_after_s", 0.0))
         port = orders.get("ingest_port", 41000 + os.getpid() % 1000)
-        control.send("ready", internal_port=orders.get("internal_port", 40000), ingest_port=port)
         stage.note("robot", "ready", ingest_port=port, preamble=preamble, secret=secret)
+        control.send("ready", internal_port=orders.get("internal_port", 40000), ingest_port=port)
     for event in orders.get("says", ()):
         control.send(**event)
     if "exit_after_s" in orders:
@@ -225,6 +232,22 @@ def _capture(stage: Stage, orders: dict, arguments) -> int:
     return 0
 
 
+def _sandbox(stage: Stage, orders: dict, arguments) -> int:
+    """The broker of the students' programs (C6-03): its last word, and another one once the test lays ``later`` there."""
+    control = channel.Channel.from_handle(arguments.control)
+    control.send(**orders.get("says", {"event": "ready", "message": ""}))
+    if "says_later" in orders:
+        while not (stage.folder / "later").exists():
+            time.sleep(0.01)
+        control.send(**orders["says_later"])
+    for line in control.lines():
+        if json.loads(line)["event"] == "shutdown":
+            if orders.get("ignores_shutdown"):
+                _hang()
+            return 0
+    return 0
+
+
 def main() -> int:
     who, _, folder, *own = sys.argv[1:]
     parser = argparse.ArgumentParser()
@@ -241,7 +264,8 @@ def main() -> int:
         print(f"{number}: " + "x" * 1000, flush=True)
     if orders.get("hangs"):
         _hang()
-    child = {"arm-link": _arm_link, "robot": _watch_the_peer if orders.get("only_watches") else _robot, "capture": _capture}
+    child = {"arm-link": _arm_link, "robot": _watch_the_peer if orders.get("only_watches") else _robot, "capture": _capture,
+             "sandbox": _sandbox}
     code = child[who](stage, orders, arguments)
     stage.note(who, "exits", code=code)
     return code

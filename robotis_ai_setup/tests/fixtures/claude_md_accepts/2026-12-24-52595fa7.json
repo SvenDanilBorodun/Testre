@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "C6-03: what a machine happens to have decides no colour; an open gap is a strict expected failure and blocks the sign-off",
+ "changes": [
+  ".claude/rules/native-sandbox.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

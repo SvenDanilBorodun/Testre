@@ -518,6 +518,8 @@ TOLD_TO_TEACHERS = {
     "a time before 1970": ("print(datetime.datetime(1965, 5, 3).timestamp())", "OSError 22"),
     "counting days before 1970": ("print((datetime.date(2026, 12, 24) - datetime.date(1965, 5, 3)).days)", "22515"),
     "a command of Linux": ("subprocess.run(['ls'])", "FileNotFoundError 2"),
+    "a function without a name in a process": (
+        "import multiprocessing\nmultiprocessing.Process(target=lambda: None).start()", "PicklingError None"),
     "names that differ in case": ("open('Daten.txt', 'w').close()\nopen('daten.txt', 'w').close()\nprint(os.listdir())",
                                   "['Daten.txt', 'main.py']"),
     "a temporary file opened twice": ("with tempfile.NamedTemporaryFile('w') as f:\n    open(f.name)", "PermissionError 13"),
@@ -526,6 +528,24 @@ TOLD_TO_TEACHERS = {
     "German numbers": ("locale.setlocale(locale.LC_ALL, 'de_DE.UTF-8')\nprint(locale.format_string('%.2f', 1234.5, True))", "1.234,50"),
     "many threads": ("ts = [threading.Thread(target=time.sleep, args=(0.3,)) for _ in range(60)]\n[t.start() for t in ts]\nprint(len(ts))", "60"),
 }
+
+
+def test_what_teachers_are_told_of_java_is_so(rig):
+    program = rig.run("""import java.io.*; import java.nio.file.*; import java.util.concurrent.Callable; public class Main {
+  static void ask(Callable<Object> what) {
+    try { System.out.println(what.call()); } catch (Exception e) { System.out.println(e.getClass().getSimpleName()); }
+  }
+  public static void main(String[] args) throws Exception {
+    try (FileOutputStream open = new FileOutputStream("a.txt")) { ask(() -> new File("a.txt").delete()); }
+    ask(() -> new File("a.txt").delete());
+    ask(() -> Path.of("10:15.txt"));
+    ask(() -> Path.of(".").toRealPath());
+    ask(() -> File.createTempFile("abc", null));
+    ask(() -> Files.exists(Files.createTempFile("abc", null)));
+  }
+}
+""", "java")
+    assert program.said == ["false", "true", "InvalidPathException", "AccessDeniedException", "IOException", "true"], program.story()
 
 
 def test_what_teachers_are_told_is_so(rig):

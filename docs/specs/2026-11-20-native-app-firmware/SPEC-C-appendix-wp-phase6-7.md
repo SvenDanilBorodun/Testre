@@ -218,7 +218,9 @@ C4-10c and C6-01b.
   created the pipe without the prefix and the container's open found nothing; Microsoft's form is
   `\\.\pipe\Sessions\SessionNumber\AppContainerNamedObjectPath\name`)
   (`\\.\pipe\Sessions\<n>\AppContainerNamedObjects\<package SID>\edubotics-rpc-<run id>`) and opened
-  by the client as `\\.\pipe\LOCAL\edubotics-rpc-<run id>`; its security descriptor is the constant
+  by the client as `\\.\pipe\LOCAL\edubotics-rpc-<run id>` (**changed 2026-12-24**: the pipe lies OUTSIDE that
+  folder, `\\.\pipe\edubotics-rpc-<32 hex>` for both, `docs/decisions/D-20261224-run-pipe-outside-the-container.md`);
+  its security descriptor is the constant
   `DATA_PIPE_SDDL` = `D:P(A;;GA;;;<user SID>)(A;;GRGW;;;<package SID>)S:(ML;;NW;;;LW)`. The CONTROL pipe
   is created OUTSIDE that namespace with `CONTROL_PIPE_SDDL` = `D:P(A;;GA;;;<user SID>)` — the package
   SID is never on it. The package SID is a pure function of the container's name (one fixed constant, so every

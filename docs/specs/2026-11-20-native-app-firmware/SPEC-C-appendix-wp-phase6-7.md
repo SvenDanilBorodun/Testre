@@ -565,6 +565,10 @@ C4-10c and C6-01b.
 ## C6-05 — Phase 6 documentation
 - **Summary / files / acceptance** as C4-13, for Phase 6: the interim CLAUDE.md section, changelog,
   known issues (sandbox residuals, `SCHOOL-PC` results).
+  **Added 2026-12-24 (C6-03):** and `docs/NATIVE-PYTHON-JAVA.md`, the German page for teachers: what differs from today's
+  Python and Java, and that a program reads, changes and deletes files on a normal USB stick
+  (`D-20261224-usb-stick-open-to-programs`). Its text is C6-03's `FUER-LEHRKRAEFTE-python-java.md`, whose table
+  `test_sandbox_windows.py::TOLD_TO_TEACHERS` holds to Windows; the switch guide `docs/NATIVE-UMSTIEG.md` (C7-05) names it.
 - **dependsOn** C6-04 · **risk** low · **lenses** combined · **testCommands** `python .github/scripts/german_detail_lint.py`
 
 ---

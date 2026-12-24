@@ -37,7 +37,8 @@ STOPPED_S = 0.5                  # fifty cycles without a reading
 
 
 class BoardTime:
-    """The board's time on this PC's clock, for one start of the board and one connection.
+    """The board's time on this PC's clock, for one start of the board, whatever becomes of the cable: how the two clocks lie does
+    not depend on it, and a slower way than before makes a reading look older, never younger.
 
     ``arrival - board`` is what lies between the clocks and what the reading took. The least of it belongs to the reading that
     came quickest, so no reading was true later than its board time and that least, and ``ERROR_S`` is taken off for what even
@@ -87,7 +88,7 @@ class Readings:
         if state.follower != "ok":
             self._was_away = self.newest is not None
         elif self._was_away:
-            self._map, self._time, self._was_away = ClockMap(), BoardTime(), False
+            self._map, self._was_away = ClockMap(), False
 
     def dated(self, sample: Sample) -> Sample:
         """With ``measured_s``. Once for each, before anybody hears of it."""
@@ -108,10 +109,11 @@ class Readings:
             message.position, message.velocity, message.effort = sample.position, sample.velocity, sample.load
             self._publish(message)
 
-    def after(self, moment: float, within_s: float) -> Optional[Sample]:
-        """A reading of how the arm was after ``moment``, or ``None``: there was none ``within_s``."""
+    def after(self, moment: float, within_s: float, so=lambda sample: True) -> Optional[Sample]:
+        """A reading of how the arm was after ``moment``, one that is ``so``; or ``None``: there was none ``within_s``."""
         with self._came:
-            there = self._came.wait_for(lambda: self.newest is not None and self.newest.measured_s > moment, within_s)
+            there = self._came.wait_for(
+                lambda: self.newest is not None and self.newest.measured_s > moment and so(self.newest), within_s)
             return self.newest if there else None
 
     def now(self, no_older_than_s: float) -> Optional[Sample]:

@@ -373,8 +373,14 @@ def test_a_reading_is_handed_on_in_names_and_seconds():
                                            (1.0,) * 6, (2.0,) * 6, (0.5,) * 6)
     assert samples[1].torqued and samples[1].state == "99" and not samples[1].beaten
     assert link.heard_at() == 7.25
-    client.callbacks["on_health"](SimpleNamespace(arrival_mono_ns=9_000_000_000))
+    servos = [{"torque_enable": int(number == 4), "age_cycles": 2} for number in range(6)]
+    client.callbacks["on_health"](SimpleNamespace(arrival_mono_ns=9_000_000_000, board_us=2_400_000, servos=servos))
     assert link.heard_at() == 9.0, "it speaks while a servo is missing, too"
+    client.callbacks["on_follower"](given._replace(board_us=2_510_000, torque_mask=0))
+    assert samples[2].powered is None, "the board let go of it, and nobody has read the servos since"
+    client.callbacks["on_health"](SimpleNamespace(arrival_mono_ns=9_000_000_000, board_us=2_600_000, servos=servos))
+    client.callbacks["on_follower"](given._replace(board_us=2_610_000, torque_mask=0))
+    assert samples[3].powered and not samples[3].torqued, "one servo holds, and the board does not know of it"
 
 
 def test_the_fake_says_spec_bs_words():

@@ -57,7 +57,8 @@ UNREAD_S = driver.node.READ_FAIL_STOP_S      # without a whole reading for this 
 READING_S = 0.5                              # they come a hundred times a second; none for this long is a fault and no luck
 BEFORE_S = 1.5                               # what a torque-on waits for before it asks: another one, readings, the station
 NODE_BEFORE_S = 0.5                          # the node gives its torque service 3.0 s, and the request alone may take 2.0
-SEEN_S = 0.1                                 # what a lost answer did, by a reading from after it
+SEEN_S = 0.1                                 # what a lost answer did, by a reading from after it; the arm link waited 0.3 s
+#                                              for it, and in that time all six servos were read (``servo_torque``)
 OVERTAKEN = Answer(False, "overtaken", texts_de.OVERTAKEN_DE)
 NOT_NOW = Answer(False, "station_silent", texts_de.STATION_SILENT_DE)
 
@@ -179,8 +180,7 @@ class Power:
 
     def _seen(self, wanted) -> bool:
         """The answer was lost: what the arm is now."""
-        reading = self._readings.after(time.monotonic(), SEEN_S)
-        return reading is not None and wanted(reading)
+        return self._readings.after(time.monotonic(), SEEN_S, wanted) is not None
 
     def wanted(self) -> bool:
         """The arm is there, and some of its servos are without power."""
@@ -194,7 +194,7 @@ class Power:
         self._stands(None)
         happened, asked_at, held = self._happened, time.monotonic(), self._readings.now(READING_S)
         answer = self._link.torque_off()
-        if answer.code == "busy" and self._seen(lambda sample: not sample.powered):
+        if answer.code == "busy" and self._seen(lambda sample: sample.powered is False):
             answer = Answer(True)
         if answer.ok and (held is not None and held.powered or self._stiff_at > asked_at):
             self._let_go = LetGo(time.monotonic(), happened)
@@ -225,8 +225,9 @@ class Power:
             self._probing, self._next, self._left = False, 0.0, ATTEMPTS
 
     def on_link_state(self, state) -> None:
-        """On the link's thread."""
-        if state.follower != "ok":
+        """On the link's thread. ``connecting`` is no loss: the arm link shakes hands anew after each answer it did not get, and what
+        may have happened meanwhile the board's clock and its number say (``on_sample``)."""
+        if state.follower not in ("ok", "connecting"):
             self._happened += 1
 
     @staticmethod

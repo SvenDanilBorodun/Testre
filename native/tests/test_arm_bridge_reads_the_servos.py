@@ -1,0 +1,198 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The board's STATE says what it believes, the servos what is so (spec C, C4-09; ``edubotics_proc.servo_torque``). Whoever reads
+„Der Arm ist weich“ takes hold of it, so that is said only when all six were read as off. Mostly on spec B's own board, whose
+servos somebody else switches; the truth is their own register."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import time
+
+import pytest
+
+TOOLS = Path(__file__).resolve().parent / "tools"
+sys.path[:0] = [str(TOOLS), str(TOOLS.parent)]
+from test_arm_bridge_first_torque import ON_THE_BOARD, START, energised, rig_at, the_shim, today, with_joint  # noqa: E402,F401
+from test_arm_bridge_small_rules import switch  # noqa: E402
+from edubotics_proc import servo_torque  # noqa: E402
+from edubotics_robot import texts_de as ours  # noqa: E402
+
+pytestmark = pytest.mark.stack
+SOON_S = 2.0
+COMMANDS = {"ENERGISE", "TORQUE_OFF", "TRAJ", "MODE", "STOP", "CLEAR_LATCH", "SETPOINT"}
+
+
+class OnTheBoard:
+    """The bridge on spec B's arm link and board. ``said``: ``torqued`` of each row, and whether a servo held when it went out."""
+
+    def __init__(self, **how) -> None:
+        from board_rig import Board
+        from bridge_rig import Rig
+        from edubotics_robot.arm_bridge.link_adapter import LinkAdapter
+
+        self.board = Board(START)
+        adapter = LinkAdapter.from_connection(self.board.connection)
+        adapter.close = self.board.close
+        self.rig, self.said = Rig(adapter, **how), []
+        sends = self.rig.control.send
+        self.rig.control.send = lambda event, **row: (sends(event, **row), self.said.append((row["torqued"], self.board.stiff())))
+
+    def __enter__(self) -> "OnTheBoard":
+        self.rig.__enter__()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.rig.__exit__(*exc)
+
+    def stands(self):
+        """Under power by the start's own try, which is over."""
+        power = self.rig.bridge.power
+        self.rig.until(lambda: self.rig.bridge.readings.newest and self.rig.bridge.readings.newest.torqued and not power.by_itself)
+        return power
+
+    def card(self, message: str) -> None:
+        self.rig.until(lambda: self.rig.states and self.rig.states[-1]["message"] == message, SOON_S)
+
+    def commands(self) -> list:
+        with self.board.held():
+            return [name for _, name, _, _ in self.board.softboard.host_frames if name in COMMANDS]
+
+    def turn(self, joint: int, tick: int) -> None:
+        with self.board.held():
+            servo = self.board.arm.servos[joint - 1]
+            servo.p += tick - servo.reading()
+
+
+@ON_THE_BOARD
+@pytest.mark.parametrize("servos", [(), (4,)])
+def test_an_arm_that_somebody_else_switched_on_is_called_stiff_and_nothing_is_done_about_it(servos):
+    """One servo is enough: whoever lifts the arm has it in the hand."""
+    with OnTheBoard(asked_for=False) as there:
+        there.card(ours.ARM_IS_LIMP_DE)
+        there.rig.row(torqued=False)
+        there.board.behind_its_back(*servos)
+        there.card(ours.ARM_IS_STIFF_DE)
+        assert there.rig.row(torqued=True)["held"]
+        with there.board.held():
+            assert there.board.softboard.view()["torque_mask"] == 0, "the board still believes it limp"
+        since = len(there.said)
+        time.sleep(1.0)
+        assert there.commands() == [] and there.board.stiff(), "nobody asked for a torque, nor for an off"
+        assert not [torqued for torqued, _ in there.said[since:] if torqued is not True]
+
+
+@ON_THE_BOARD
+def test_limp_is_said_once_every_servo_is_off_and_soon_then():
+    """Three times on and off, once with the servos under power behind the board's back."""
+    with OnTheBoard() as there:
+        there.stands()
+        for behind in (False, True, False):
+            assert switch(there.rig, False).success
+            off = time.monotonic()
+            if behind:
+                there.rig.row(torqued=False)
+                there.board.behind_its_back()
+                there.rig.row(torqued=True)
+                assert switch(there.rig, False).success
+                off = time.monotonic()
+            there.rig.row(torqued=False)
+            assert time.monotonic() - off < SOON_S and there.rig.bridge.power.in_the_hand
+            there.card(ours.ARM_IS_LIMP_DE)
+            assert switch(there.rig, True).success
+            there.rig.row(torqued=True)
+        limp = [stiff for torqued, stiff in there.said if torqued is False]
+        assert len(limp) >= 4 and not any(limp), "a row said limp beside a servo that held"
+
+
+@ON_THE_BOARD
+def test_an_off_whose_answer_was_lost_is_confirmed_by_the_servos():
+    """… well within the 3.0 s the node gives its torque service. The arm link shakes hands anew meanwhile, and that is no reason
+    to look before the next torque-on (the owner's decision)."""
+    with OnTheBoard() as there:
+        power = there.stands()
+        there.board.lose("torque_off")
+        asked = time.monotonic()
+        assert switch(there.rig, False).success and power.in_the_hand and not there.board.stiff()
+        assert time.monotonic() - asked < 2.7
+
+
+@ON_THE_BOARD
+def test_a_torque_on_whose_answer_was_lost_is_confirmed_by_the_arm():
+    with OnTheBoard() as there:
+        there.stands()
+        assert switch(there.rig, False).success
+        there.rig.row(torqued=False)
+        there.board.lose("energise")
+        assert switch(there.rig, True).success and there.board.stiff()
+
+
+@ON_THE_BOARD
+def test_a_servo_that_refuses_the_off_keeps_the_arm_stiff():
+    with OnTheBoard() as there:
+        there.stands()
+        with there.board.held():
+            refuses = there.board.arm.ignore_writes(4, 40, count=1000)
+        assert not switch(there.rig, False).success and not there.rig.bridge.power.in_the_hand
+        time.sleep(2 * servo_torque.READ_WITHIN_S)
+        assert there.rig.control.rows[-1]["torqued"] is True and there.board.stiff()
+        with there.board.held():
+            there.board.arm.rules.remove(refuses)
+        assert switch(there.rig, False).success
+        there.rig.row(torqued=False)
+
+
+@ON_THE_BOARD
+def test_after_the_student_s_off_one_servo_under_power_ends_the_hand_guiding(today):  # noqa: F811
+    """Somebody else has had a word with the arm: the next torque-on looks. Without that it does not (the owner's decision)."""
+    with OnTheBoard() as there:
+        power = there.stands()
+        there.board.behind_its_back()
+        assert switch(there.rig, False).success
+        there.rig.row(torqued=False)
+        time.sleep(2 * servo_torque.READ_WITHIN_S)
+        assert power.in_the_hand, "it was read as stiff before the off, and that says nothing about after it"
+        there.board.behind_its_back(3)
+        there.rig.until(lambda: not power.in_the_hand, SOON_S)
+        with there.board.held():
+            there.board.arm.servos[2].reg[40] = 0
+        there.turn(2, 50)
+        there.rig.until(lambda: there.rig.bridge.readings.newest.position[1] < -3)
+        assert switch(there.rig, True).message == today.says(with_joint(2, 50))
+
+
+def test_what_was_said_of_the_arm_stands_until_somebody_has_read_it():
+    """For a moment after an „off“ nobody knows. The card says no „limp“ then, and the station hears that nobody knows."""
+    with rig_at(START) as rig:
+        rig.ready()
+        rig.until(lambda: rig.states[-1]["message"] == ours.ARM_IS_STIFF_DE)
+        rig.link.unread = True
+        assert switch(rig, False).success
+        rig.row(torqued=None)
+        time.sleep(1.2)
+        assert rig.states[-1]["message"] == ours.ARM_IS_STIFF_DE
+        rig.link.unread = False
+        rig.row(torqued=False)
+        rig.until(lambda: rig.states[-1]["message"] == ours.ARM_IS_LIMP_DE)
+
+
+def test_at_the_beginning_nothing_is_said_of_an_arm_nobody_has_read(capfd):
+    from edubotics_robot.arm_bridge import driver
+    import fake_link
+    from bridge_rig import Rig
+
+    link = fake_link.FakeLink(START)
+    link.unread = True
+    with Rig(link, asked_for=False) as rig:
+        rig.until(lambda: rig.bridge.readings.newest and rig.states)
+        time.sleep(0.3)
+        assert rig.states[-1]["message"] == driver.agent.MSG_IDLE and rig.control.rows[-1]["torqued"] is None
+        assert ours.CAME_BACK_DE not in capfd.readouterr().err
+        link.behind_its_back = True
+        rig.row(torqued=True)
+        time.sleep(0.2)
+        assert f"{ours.CAME_BACK_DE} {ours.ARM_IS_STIFF_DE}" in capfd.readouterr().err
+        assert energised(rig) == 0

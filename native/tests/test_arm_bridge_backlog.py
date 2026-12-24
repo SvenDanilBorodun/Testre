@@ -170,18 +170,19 @@ def test_readings_that_stop_before_anybody_knows_the_clock_are_none():
         assert energised(rig) == 0 and rig.bridge.readings.shown(1.0) is None
 
 
-def test_a_reconnection_teaches_the_clock_anew():
-    """The first readings after it may be a backlog too, and what was the quickest way before says nothing of the new cable."""
+def test_what_is_known_of_the_board_s_clock_outlasts_the_connection():
+    """The arm link shakes hands anew after each answer it did not get. The first readings after it may be a backlog too."""
     from edubotics_robot.arm_bridge.link_iface import LinkState
 
     with rig_at(START, asked_for=False) as rig:
         by_hand = ByHand(rig)
-        for follower in ("lost", "ok"):
+        time.sleep(0.8)
+        for follower in ("connecting", "ok", "lost", "ok"):
             rig.link.on_its_thread(lambda follower=follower: rig.link.on_link_state(LinkState(follower, "absent", "ok")))
+        by_hand.comes("limp", by_hand.stopped + 0.05)
+        assert not rig.bridge.readings.learns and rig.bridge.readings.now(0.5) is None
         by_hand.comes("limp", time.monotonic())
-        assert rig.bridge.readings.learns
-        by_hand.flow("limp", times=15)
-        assert not rig.bridge.readings.learns
+        assert rig.bridge.readings.now(0.5) is not None
 
 
 def test_the_arm_counts_as_held_only_by_the_board_s_own_word_from_the_first_reading_on():
@@ -287,6 +288,19 @@ def test_a_torque_on_whose_answer_was_lost():
         rig.link.answer("energise", "busy")
         rig.link.meanwhile("energise", lambda: threading.Timer(0.05, by_hand.comes, ("hold", by_hand.stopped + 0.05)).start())
         assert not switch(rig, True).success
+
+
+def test_a_stiff_reading_from_before_the_off_does_not_end_the_hand_guiding():
+    with rig_at(START) as rig:
+        by_hand = ByHand(rig.ready())
+        time.sleep(0.15)
+        before = time.monotonic() - 0.05
+        assert switch(rig, False).success
+        by_hand.comes("hold", before)
+        assert rig.bridge.power.in_the_hand, "it was stiff then, and came late"
+        time.sleep(0.05)
+        by_hand.flow("hold", times=3)
+        assert not rig.bridge.power.in_the_hand
 
 
 def test_a_silence_of_the_board_that_the_line_hides_ends_the_hand_guiding():

@@ -369,19 +369,20 @@ def test_a_role_that_moved_says_so_while_the_lesson_runs(monkeypatch):
         app.wait_for("scene", state=bridge.STREAMING, message="")
 
 
-@pytest.mark.parametrize("waits", ["moved", "no MJPG", "opening"])
+@pytest.mark.parametrize("waits", ["moved", "no MJPG", "opening", "dark"])
 def test_what_somebody_can_do_something_about_is_said_first_of_all_cameras(monkeypatch, waits):
     """The page has room for one sentence. „Steckt jetzt an einem anderen Anschluss“ stood there for the whole lesson, and nobody
     read that the other camera sees too little light."""
     monkeypatch.setattr(bridge, "OPENS_S", 0.5)
-    how = {"no MJPG": {"fourcc": "YUY2"}, "opening": {"open_s": 15.0}}.get(waits, {})
+    how = {"no MJPG": {"fourcc": "YUY2"}, "opening": {"open_s": 15.0}, "dark": {"luma": 10}}.get(waits, {})
     tower, wrist = fake_pc.Camera("tower", fps=30.0, **how), fake_pc.Camera("wrist", fake_pc.WRIST_KIND, fps=30.0)
     if waits == "opening":
         wrist.refuses = mf_devices.E_ACCESSDENIED
     says, first = {
         "moved": (texts_de.CAPTURE_REBOUND_DE, texts_de.CAPTURE_TOO_DARK_DE),
         "no MJPG": (texts_de.CAPTURE_UNCOMPRESSED_DE, texts_de.CAPTURE_TOO_DARK_DE),
-        "opening": (texts_de.CAPTURE_SLOW_DE, texts_de.CAPTURE_PRIVACY_DE)}[waits]
+        "opening": (texts_de.CAPTURE_SLOW_DE, texts_de.CAPTURE_PRIVACY_DE),
+        "dark": (texts_de.CAPTURE_TOO_DARK_DE, texts_de.CAPTURE_LOST_DE)}[waits]         # one that is gone before one that is dark
     with App(tower, wrist, scene=tower, gripper=wrist) as app:
         def page() -> str:
             return [said for said in app.said if said["event"] == "state"][-1]["message"]
@@ -392,6 +393,8 @@ def test_what_somebody_can_do_something_about_is_said_first_of_all_cameras(monke
         app.wait_for("scene", message=says.format(role=SCENE))
         if waits != "opening":
             wait_until(lambda: page() == says.format(role=SCENE))
+            if waits == "dark":
+                app.pc.pull(wrist)
             wrist.luma = 10
         wait_until(lambda: page() == first.format(role="Handgelenk-Kamera"))
         assert app.of("scene")["message"] == says.format(role=SCENE), "it is still so, and each camera has its own"

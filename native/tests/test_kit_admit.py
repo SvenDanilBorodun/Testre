@@ -1377,6 +1377,25 @@ def test_the_station_hears_of_the_choice_and_of_what_is_measured_afterwards(pc, 
     assert len(control.sent) == 3
 
 
+def test_nothing_is_read_while_the_store_still_writes(pc, monkeypatch):
+    """On Windows the store could not replace a file that is being read, and what was measured would be lost."""
+    from physical_ai_server.workflow.autocal import store
+
+    monkeypatch.setattr(kit_state, "WATCH_S", 0.05)
+    pc.start(A)
+    account, read, count = kit_state.Account(pc.folder(A), V1), threading.Event(), [0]
+    account.choose()
+    monkeypatch.setattr(store, "version", lambda: count[0])
+    monkeypatch.setattr(account, "_in_force", lambda: read.set())
+    threading.Thread(target=account.watch, args=(calibrations.Control(),), daemon=True).start()
+    end = time.monotonic() + 1.0
+    while time.monotonic() < end:
+        count[0] += 1
+        time.sleep(0.005)
+    assert not read.is_set()
+    assert read.wait(30), "and once it is quiet"
+
+
 def test_the_real_tier_takes_it_on_the_real_disk_before_the_node_is_there(tmp_path):
     """The whole robot tier as the station starts it, over two folders of this very account with owners and lists as this disk
     has them: what lies in the second one was measured before the first one was there."""

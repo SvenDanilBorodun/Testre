@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "native", "protocol"),
@@ -234,6 +235,46 @@ class Leader(RigCase):
         self.assertIsNone(rig.link.leader)
         prep = rig.engine.teleop_prepare()
         self.assertEqual(prep.code, "leader_absent", "no leader: PREPARE answers at once")
+
+    def test_a_leader_that_does_not_lead_is_missed_too(self):
+        """Its cable is out and in again between two lessons. Nobody read it, so the app went on showing a leader, the arm
+        link kept the dead port, and the first start of the teleoperation said „nicht gefunden“ with the cable in."""
+        rig = self.rig()
+        first, sims = rig.leader_port, []
+
+        def ports():
+            return [mock.Mock(device="leader-sim", vid=0x1A86, pid=0x55D3)] if sims else []
+
+        rig.link.set_leader_scan(D.LeaderScan(
+            owned=lambda: {"follower-sim"}, ports=ports, clock=rig.clock,
+            opener=lambda device, baud: Transport(sims[0].serial(timeout=0.01), rig.clock), leader=rig.link.leader))
+        rig.run_for(5.0)
+        self.assertEqual(rig.link_states[-1][1], "ok", "there, and asked now and then")
+        first.write = mock.Mock(side_effect=OSError("the leader's adapter was removed"))
+        rig.run_for(2.5)
+        self.assertIsNone(rig.link.leader)
+        self.assertFalse(first.is_open, "a dead port is let go")
+        self.assertNotEqual(rig.link_states[-1][1], "ok", "the app knows")
+        self.assertEqual([e.code for e in rig.events].count("leader_lost"), 1)
+        sims.append(fs.leader_arm(state="provisioned", present=TR.ticks_of(POSE), clock=TR.BoardDrivenClock(rig.sb)))
+        rig.run_for(2.5)
+        self.assertTrue(rig.engine.teleop_prepare().result.ok, "at the first try")
+
+    def test_a_leader_without_power_is_not_lost_by_that(self):
+        rig = self.rig()
+        for sid in spec.LEADER_SERVO_IDS:
+            rig.leader_bus.set_silent(sid)
+        rig.run_for(5.0)
+        self.assertIsNotNone(rig.link.leader)
+        self.assertEqual(rig.link_states[-1][1], "ok")
+
+    def test_nobody_asks_beside_the_relay(self):
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        rig.run_for(0.1)
+        before = len(rig.leader_bus.packets)
+        rig.run_for(5.0)
+        self.assertEqual({packet.instr for packet in rig.leader_bus.packets[before:]}, {fs.SYNC_READ})
 
     def test_a_leader_that_appears_is_attached_with_leader_ok(self):
         rig = self.rig(leader_pose=None)

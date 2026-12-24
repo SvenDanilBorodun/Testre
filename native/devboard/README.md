@@ -15,6 +15,7 @@ the provisioning tool's board transport (B11) and the bench tools (B02) can be p
 | `armlink_child.py` | The arm link's real `main` as a child process on a real pipe end, the soft board in it on a `PacedClock` (simulated time paced by the wall clock: a `RealClock` makes every tick look overrun) behind a thread-safe `WallPort`; reports its switch interval, open files and temp directory. B14's `RealProcess` tests. |
 | `children.py` | A module of `native/` as a real child with ends of its parent's pipes, started as the station starts one, on POSIX and on Windows. |
 | `serial_line.py`, `protocol_pipe.py` | A line the system carries with a simulated device at its far end, which any process opens by name and whose cable can be pulled and put back: a pseudo-terminal, on Windows a named pipe under pyserial's own Windows port. The docstring says what no line shows. |
+| `long_run.py` | A day in the classroom on the simulated arms, by hand, hour after hour: memory, handles, threads and punctuality of the arm link's process and the app's client, judged by their trend. `--plant` proves that the run sees a leak. |
 
 **On Windows** the soft board builds with MinGW-w64's GCC as `cc.exe` on PATH (`native/firmware/host/hostbuild.py`); the arm
 link's tests run there in the native proof (`native/tests/test_arm_link_suites.py`).

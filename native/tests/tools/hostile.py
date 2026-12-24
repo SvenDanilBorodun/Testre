@@ -47,6 +47,11 @@ def forged(number, text, size: int) -> bytes:
     return (hashlib.sha256(line).hexdigest().encode() + b" " + line + b"\n")[:size].ljust(size)
 
 
+def entry(path: str, role: str, name: str = "", arrived: int = 11, sure: str = "alone") -> dict:
+    """A camera as ``kit.json`` has it, its keys in the writer's order."""
+    return {"path": path, "name": name, "arrived": arrived, "sure": sure, "role": role}
+
+
 def _in(change):
     """A defect of the content: ``change(content, dice)`` alters the object before it is written."""
     def made(number, content, dice):
@@ -58,7 +63,7 @@ def _in(change):
 
 def _of_a_camera(**values):
     def change(content, dice):
-        content["camera_roles"] = [{"path": "cam-a", "name": "Turm", "role": "scene", **values}]
+        content["camera_roles"] = [entry("cam-a", "scene", "Turm") | values]
     return _in(change)
 
 
@@ -92,9 +97,16 @@ DEFECTS = {
     "a role that is none": _of_a_camera(role={"scene": 1}),
     "one more word about a camera": _of_a_camera(more=1),
     "a camera that is none": _set(camera_roles=[1]),
-    "a camera without a name": _set(camera_roles=[{"path": "cam-a", "role": "scene"}]),
-    "two scenes": _set(camera_roles=[{"path": path, "name": "", "role": "scene"} for path in ("cam-a", "cam-b")]),
-    "one camera twice": _set(camera_roles=[{"path": "cam-a", "name": "", "role": role} for role in ("scene", "gripper")]),
+    "a camera without a name": _set(camera_roles=[{"path": "cam-a", "arrived": 11, "sure": "alone", "role": "scene"}]),
+    "a camera of before, that nobody asked when it came": _set(camera_roles=[{"path": "cam-a", "name": "", "role": "scene"}]),
+    "a time that is none": _of_a_camera(arrived="11"),
+    "a time by word": _of_a_camera(arrived=True),
+    "a time before all time": _of_a_camera(arrived=-1),
+    "a time nobody can write": _of_a_camera(arrived=2 ** 64),
+    "a certainty nobody knows": _of_a_camera(sure="surely"),
+    "a certainty that is none": _of_a_camera(sure=["alone"]),
+    "two scenes": _set(camera_roles=[entry(path, "scene") for path in ("cam-a", "cam-b")]),
+    "one camera twice": _set(camera_roles=[entry("cam-a", role) for role in ("scene", "gripper")]),
     "cameras that are none": _set(camera_roles={"a": 1}),
     "a profile in capitals": _set(scene_camera_profile="Tower_V1"),
     "a profile nobody knows": _set(scene_camera_profile="tower_v2"),
@@ -122,9 +134,9 @@ DEFECTS = {
     "a mark in front": _written(lambda content: b"\xef\xbb\xbf" + json.dumps(content).encode()),
     "two bytes a letter": _written(lambda content: json.dumps(content).encode("utf-16")),
     "letters as they are": _written(lambda content: json.dumps(
-        {**content, "camera_roles": [{"path": "cam-a", "name": "Kamera für Szene", "role": "scene"}]}, ensure_ascii=False)),
+        {**content, "camera_roles": [entry("cam-a", "scene", "Kamera für Szene")]}, ensure_ascii=False)),
     "a wall of cameras in four bytes a letter": _written(lambda content: json.dumps({**content, "camera_roles": [
-        {"path": "\U0001f600" * 800, "name": "\U0001f600" * 200, "role": role} for role in ("scene", "gripper")]}, ensure_ascii=False)),
+        entry("\U0001f600" * 800, role, "\U0001f600" * 200) for role in ("scene", "gripper")]}, ensure_ascii=False)),
     "deeper than anybody reads": _written(lambda content: '{"schema": 1, "later": ' + deep() + "}"),
 }
 

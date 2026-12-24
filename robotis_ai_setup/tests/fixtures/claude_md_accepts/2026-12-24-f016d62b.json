@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-24",
+ "reason": "C4-10: the ingest loads every library before it listens (Windows run 51575525733)",
+ "changes": [
+  ".claude/rules/native-capture.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/utils/platform_compat.py']",
+  ".claude/rules/native-capture.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -4,7 +4,8 @@
 # Licence Agreement; see LICENSE at the repository root.
 
 """Guard G10 (spec 40 S1): under ``gui/app`` only ``win_camera.py`` sets a
-capture property, and the server package sets none.
+capture property, and the server package and the native app's capture process
+(spec C, C4-10b), which opens its cameras through ``win_camera``, set none.
 
 Decision D4 freezes the tower camera in one mode, opened by
 ``win_camera.open_scene_capture`` with the open-method constant
@@ -32,6 +33,7 @@ _SETUP = pathlib.Path(__file__).resolve().parent.parent
 _GUI_APP_DIR = _SETUP / 'gui' / 'app'
 _SERVER_PKG = (_SETUP.parent / 'physical_ai_tools' / 'physical_ai_server'
                / 'physical_ai_server')
+_CAPTURE_PROCESS = _SETUP.parent / 'native' / 'capture' / 'edubotics_capture'
 
 
 def capture_property_setters(source):
@@ -62,6 +64,10 @@ class OnlyWinCameraSetsACaptureProperty(unittest.TestCase):
     def test_the_server_package_sets_none(self):
         self.assertTrue(_SERVER_PKG.is_dir(), _SERVER_PKG)
         self.assertEqual(_setters_by_file(_SERVER_PKG), {})
+
+    def test_the_capture_process_sets_none(self):
+        self.assertTrue((_CAPTURE_PROCESS / 'backend.py').is_file(), _CAPTURE_PROCESS)
+        self.assertEqual(_setters_by_file(_CAPTURE_PROCESS), {})
 
     def test_the_mutation_is_caught(self):
         """``cap.set(cv2.CAP_PROP_EXPOSURE, 0)`` planted in a copy of gui_app.py."""
@@ -149,6 +155,22 @@ class OpenSceneCapture(unittest.TestCase):
         self.assertIsInstance(cap, win_camera.SceneCapture)
         self.assertIsInstance(cap.cap, _FakeCap)
         return (calls, cap) if want_cap else calls
+
+    def test_another_role_s_camera_is_opened_by_the_same_rules_in_its_own_mode(self):
+        """The native app's (spec C, C4-10b (c)). MSMF runs 640x480 at 30 by itself, and asking for it negotiates again:
+        ~12 s and a slower mode (open_capture's comment). DirectShow has to be asked."""
+        for backend, opened in (('msmf', [('VideoCapture', 2, 1400)]),
+                                ('dshow', [('VideoCapture', 2, 700), ('set', 3, 640), ('set', 4, 480), ('set', 5, 30),
+                                           ('set', 6, 'MJPG')])):
+            for native, passes in ((_MJPG, [('set', 16, 0)]), (_YUY2, [('set', 16, 0), ('set', 16, 1)])):
+                with self.subTest(backend=backend, native=native):
+                    calls = []
+                    with mock.patch.object(win_camera, '_import_cv2', return_value=_fake_cv2(calls, True, native)), \
+                            mock.patch.dict(os.environ, {'EDUBOTICS_CAMERA_BACKEND': backend}):
+                        cap = win_camera.open_scene_capture(2, win_camera.ROLE_OPEN_PARAMS)
+                    self.assertEqual(calls, opened + passes)
+                    self.assertIs(cap.mode.passthrough, native == _MJPG)
+        self.assertEqual(win_camera.ROLE_OPEN_PARAMS, (3, 640, 4, 480, 5, 30))
 
     def test_the_open_method_constant(self):
         self.assertEqual(list(win_camera.SCENE_OPEN_PARAMS),

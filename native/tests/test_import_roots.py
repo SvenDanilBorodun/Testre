@@ -44,10 +44,11 @@ def _venv_python(venv: Path) -> Path:
 
 @pytest.mark.depsfree
 def test_the_list_is_existing_packages_and_never_the_shim():
-    assert import_roots.ROOTS == ("native/engine", "native/sandbox")
+    assert import_roots.ROOTS == ("native/engine", "native/capture", "native/sandbox")
     assert len(set(import_roots.ROOTS)) == len(import_roots.ROOTS)
     lines = import_roots.pth_lines(REPO)
-    assert lines == [str(REPO / "native" / "engine"), str(REPO / "native" / "sandbox")]
+    assert lines == [str(REPO / "native" / "engine"), str(REPO / "native" / "capture"),
+                     str(REPO / "native" / "sandbox")]
     for line in lines:
         assert "compat_ros" not in Path(line).parts
 
@@ -60,7 +61,7 @@ def test_the_list_is_existing_packages_and_never_the_shim():
     ("/native/engine", "not a repository-relative path"),
     ("native\\engine", "not a repository-relative path"),
     (" native/engine", "not a repository-relative path"),
-    ("native/capture", "is no directory"),
+    ("native/host", "is no directory"),
     ("native/packaging", "holds no package"),
 ])
 def test_the_writer_refuses_a_root_it_must_not_write(root, reason):
@@ -162,11 +163,38 @@ def test_the_stage_writes_the_roots_after_the_product_lines_and_probes_them():
 
 
 @pytest.mark.depsfree
+def test_the_stage_gives_the_capture_process_an_interpreter_of_its_own():
+    """Its path is written down whole, and a start of it is held to exactly that; every file beside it is the base's.
+    ``test_capture_sites.py`` asks it what it loads, on the Windows leg."""
+    stage = (PACKAGING / "stage_base.ps1").read_text(encoding="utf-8-sig")
+    code = [line.strip() for line in stage.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    assert "$CaptureInterpreter = @('python.exe', 'python3.dll', 'python313.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')" in code
+    assert "$sites['capture'] = @{ lock = $CaptureLock; dir = (Join-Path $Destination 'site-capture') }" in code
+    assert "if (-not $CaptureLock) { $CaptureLock = Join-Path $Packaging 'requirements-capture.win.lock' }" in code
+    lines = next(line for line in code if line.startswith("$capturePth = "))
+    assert lines == ("$capturePth = @(('..\\{0}\\Lib' -f $pin.archive_root), ('..\\{0}\\DLLs' -f $pin.archive_root), "
+                     "'..\\site-capture') + $captureRoots")
+    assert "..\\site'" not in lines and "site-test" not in lines
+    copied = "foreach ($name in $CaptureInterpreter) { Copy-Item -LiteralPath (Join-Path $baseDir $name) -Destination $captureDir -ErrorAction Stop }"
+    held = next(line for line in code if line.startswith("if (($probe -join '|') -ne ($expected -join '|'))"))
+    assert code.index(copied) < code.index(lines) < code.index(held) and " { throw " in held
+
+
+@pytest.mark.depsfree
+def test_the_writer_prints_the_capture_process_s_lines():
+    result = subprocess.run([sys.executable, "-I", str(WRITER), "--capture-pth-lines", str(REPO)], capture_output=True,
+                            text=True, timeout=CHILD_TIMEOUT_S)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [os.path.join(str(REPO), "native", name) for name in ("engine", "capture")]
+
+
+@pytest.mark.depsfree
 def test_the_writer_prints_the_stage_lines_for_a_given_checkout():
     result = subprocess.run([sys.executable, "-I", str(WRITER), "--pth-lines", str(REPO)], capture_output=True,
                             text=True, timeout=CHILD_TIMEOUT_S)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [os.path.join(str(REPO), "native", name) for name in ("engine", "sandbox")]
+    assert result.stdout.splitlines() == [os.path.join(str(REPO), "native", name) for name in (
+        "engine", "capture", "sandbox")]
     refused = subprocess.run([sys.executable, "-I", str(WRITER), "--pth-lines", str(REPO / "native")],
                              capture_output=True, text=True, timeout=CHILD_TIMEOUT_S)
     assert refused.returncode == 1 and refused.stdout == ""
@@ -177,7 +205,10 @@ def test_the_writer_prints_the_stage_lines_for_a_given_checkout():
 
 # Who may import whom. The tests of the engine and the processes they start have the engine's root alone, on GitHub's machines;
 # in the dev venv the path file names every root, and there nobody sees what a root takes from another one.
-LEANS_ON = {"native/engine": ["native/engine"], "native/sandbox": ["native/sandbox", "native/engine"]}
+LEANS_ON = {"native/engine": ["native/engine"], "native/capture": ["native/capture", "native/engine"],
+            "native/sandbox": ["native/sandbox", "native/engine"]}
+# What only the robot tier imports, once ``bootstrap.install()`` put today's files on its path, and what it takes from there.
+AFTER_INSTALL = {"native/engine": {"edubotics_robot.capture_ingest": "camera_ingest_node"}}
 IMPORT_ALL = """
 import importlib, pkgutil, sys
 for package in sys.argv[1:]:
@@ -222,7 +253,13 @@ def test_a_root_loads_with_what_it_may_lean_on_and_nothing_else(tmp_path, root):
     alone = _asked(python, "-c", "import sys; print(sys.flags.no_site, *sys.path[-len(sys.argv[1:]):], sep=chr(10))", *LEANS_ON[root])
     assert alone.stdout.split("\n")[:-1] == ["1", *(str(REPO / one) for one in LEANS_ON[root])], alone.stderr
     loaded = _asked(python, "-c", IMPORT_ALL, *(name for name in _packages(root) if name != import_roots.SHIM))
-    assert (loaded.returncode, loaded.stdout) == (0, ""), loaded.stdout + loaded.stderr
+    later = AFTER_INSTALL.get(root, {})
+    assert (loaded.returncode, loaded.stdout.splitlines()) == (
+        0, [f"{name} No module named {taken!r}" for name, taken in later.items()]), loaded.stdout + loaded.stderr
+    if later:
+        installed = _asked(python, "-c", "import importlib, sys\nfrom edubotics_robot import bootstrap\nbootstrap.install()\n"
+                                         "for name in sys.argv[1:]: importlib.import_module(name)", *later)
+        assert installed.returncode == 0, installed.stderr
 
 
 @pytest.mark.stack
@@ -232,8 +269,9 @@ def test_the_apps_children_start_with_the_roots_the_product_stages(tmp_path, mon
     monkeypatch.syspath_prepend(str(REPO / "native" / "engine"))
     from edubotics_proc import sandbox
     from edubotics_robot import sidecar
-    from edubotics_station import supervisor
-    commands = {"robot tier": supervisor.tier_argv(0, 0), "sandbox": sandbox.broker_argv(0, "x"), "sidecar": sidecar.child_argv()}
+    from edubotics_station import capture_adapter, supervisor
+    commands = {"robot tier": supervisor.tier_argv(0, 0), "sandbox": sandbox.broker_argv(0, "x"), "sidecar": sidecar.child_argv(),
+                "capture": capture_adapter.Capture().argv(0, 0)}
     environment = {name: value for name, value in os.environ.items() if not name.startswith(("EDUBOTICS_", "CODE_", "PYTHON"))}
 
     def said(name: str) -> str:
@@ -245,6 +283,9 @@ def test_the_apps_children_start_with_the_roots_the_product_stages(tmp_path, mon
     assert "refusing to start: --native needs the internal secret" in said("sidecar")
     python = _staged_interpreter(tmp_path / "engine", [str(REPO / "native" / "engine")])
     assert "No module named" in said("sandbox") and "refusing to start" in said("robot tier"), "the control"
+    assert "No module named" in said("capture"), "the control"
+    python = _staged_interpreter(tmp_path / "capture", import_roots.pth_lines(REPO, import_roots.CAPTURE_ROOTS))
+    assert "edubotics_capture: refusing to start" in said("capture"), "its own interpreter has its own roots alone"
 
 
 def _imports_of(text: str) -> set[str]:

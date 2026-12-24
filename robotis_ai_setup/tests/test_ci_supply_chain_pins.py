@@ -30,12 +30,12 @@ Pinned here, across every workflow:
   reads its file from the default branch only, so main's file holds both: the
   WSL product's directories target ``release/2.41`` and no entry that targets
   main names them; the split entries keep their ``ignore`` lists.
-* **The real AprilTag detector (WP-18, 2026-11-20).** ``python-tests`` installs
+* **The real AprilTag detector (WP-18, 2026-11-20).** ``server-tests`` installs
   the server image's ``pupil-apriltags`` and runs the server tests with
   ``EDUBOTICS_REQUIRE_PUPIL=1``, so a lost detector fails its tests instead of
   skipping them.
 * **The native tests' own job (2026-12-11).** ``native-tests`` pins every
-  package it installs with ``==`` too, each at python-tests' version, so the
+  package it installs with ``==`` too, each at python-unit-tests' version, so the
   two halves of the deps-free suite run against one stack.
 * **The native app's packages (spec C, C4-01).** ``native/packaging`` joins the
   cloud API's pip entry on main and shares its ignore list (Rule §5's LeRobot,
@@ -74,7 +74,7 @@ API_STACK = ("fastapi", "httpx", "uvicorn", "cryptography", "boto3", "botocore",
              # 2026-11-10: the API verifies access tokens locally (services/jwt_auth.py).
              "pyjwt")
 # The ci.yml jobs that pip-install cloud API libraries by version.
-API_CI_JOBS = ("python-tests", "modal-import-validate")
+API_CI_JOBS = ("python-unit-tests", "server-tests", "modal-import-validate")
 _PIN = re.compile(r"(?<![\w.-])'?([A-Za-z][A-Za-z0-9_.-]*)(?:\[[^\]]*\])?==([0-9][0-9A-Za-z.+!-]*)")
 RELEASES_REPO_EXPR = "${{ vars.RELEASES_REPO || github.repository }}"
 RELEASES_TOKEN_EXPR = "${{ vars.RELEASES_REPO && secrets.RELEASES_REPO_TOKEN || secrets.GITHUB_TOKEN }}"
@@ -285,7 +285,8 @@ class CloudApiPinsFollowRequirements(unittest.TestCase):
         jobs = {job_id: _ci_pins(job_id) for job_id in API_CI_JOBS}
         for name in moved:
             with self.subTest(dependency=name):
-                self.assertIn(name, jobs["python-tests"], "the test suites run against the shipped version")
+                for job_id in ("python-unit-tests", "server-tests"):
+                    self.assertIn(name, jobs[job_id], "the test suites run against the shipped version")
                 for job_id, pins in jobs.items():
                     if name in pins:
                         self.assertEqual(pins[name], {shipped[name]},
@@ -293,13 +294,13 @@ class CloudApiPinsFollowRequirements(unittest.TestCase):
 
 
 SERVER_DOCKERFILE = REPO / "robotis_ai_setup" / "docker" / "physical_ai_server" / "Dockerfile"
-# ci.yml::python-tests pins its server-side test deps to the server image's
+# ci.yml::server-tests pins its server-side test deps to the server image's
 # versions (2026-11-10: unpinned, numpy and opencv had floated to 2.5.4 and
 # 5.0.0.93). CI package -> the server Dockerfile's package of the same release.
 SERVER_LOCKSTEP = {"numpy": "numpy", "opencv-contrib-python-headless": "opencv-contrib-python"}
 
 
-def _python_tests_installs(job_id: str = "python-tests") -> list[list[str]]:
+def _python_tests_installs(job_id: str) -> list[list[str]]:
     """The package arguments of every `pip install` in ci.yml::<job_id>."""
     job = _load(WF / "ci.yml")["jobs"][job_id]
     runs = "\n".join(step.get("run", "") for step in job.get("steps") or [])
@@ -313,27 +314,29 @@ def _python_tests_installs(job_id: str = "python-tests") -> list[list[str]]:
 
 
 class PythonTestsPinsEveryPackage(unittest.TestCase):
-    def test_every_package_the_job_installs_is_pinned_exactly(self):
-        installs = _python_tests_installs()
-        self.assertGreaterEqual(len(installs), 2, "pip itself, then the test stack")
-        packages = [a for args in installs for a in args]
-        pinned = {_norm(m[1]) for m in map(_PIN.fullmatch, packages) if m}
-        self.assertTrue({"pip", "pytest", "pyyaml", "numpy", "opencv-contrib-python-headless"} <= pinned, pinned)
-        for arg in packages:
-            with self.subTest(package=arg):
-                self.assertIsNotNone(_PIN.fullmatch(arg), "an exact name==version, never a bare name or a range")
+    def test_every_package_the_jobs_install_is_pinned_exactly(self):
+        for job_id in ("python-unit-tests", "server-tests"):
+            installs = _python_tests_installs(job_id)
+            self.assertGreaterEqual(len(installs), 2, "pip itself, then the test stack")
+            packages = [a for args in installs for a in args]
+            pinned = {_norm(m[1]) for m in map(_PIN.fullmatch, packages) if m}
+            self.assertTrue({"pip", "pytest", "pyyaml", "numpy", "opencv-contrib-python-headless"} <= pinned, pinned)
+            for arg in packages:
+                with self.subTest(job=job_id, package=arg):
+                    self.assertIsNotNone(_PIN.fullmatch(arg), "an exact name==version, never a bare name or a range")
 
     def test_the_server_side_test_deps_equal_the_server_image(self):
         server = {}
         for name, version in _PIN.findall(SERVER_DOCKERFILE.read_text(encoding="utf-8")):
             server.setdefault(_norm(name), set()).add(version)
-        ci = _ci_pins("python-tests")
-        for ci_name, image_name in SERVER_LOCKSTEP.items():
-            with self.subTest(package=ci_name):
-                self.assertEqual(len(server.get(image_name, set())), 1, f"the image pins {image_name} once")
-                self.assertEqual(ci.get(ci_name), server[image_name])
+        for job_id in ("python-unit-tests", "server-tests"):
+            ci = _ci_pins(job_id)
+            for ci_name, image_name in SERVER_LOCKSTEP.items():
+                with self.subTest(job=job_id, package=ci_name):
+                    self.assertEqual(len(server.get(image_name, set())), 1, f"the image pins {image_name} once")
+                    self.assertEqual(ci.get(ci_name), server[image_name])
 
-    def test_the_native_job_pins_every_package_at_python_tests_version(self):
+    def test_the_native_job_pins_every_package_at_python_unit_tests_version(self):
         """native-tests runs the other half of the deps-free suite (2026-12-11):
         the same rule, and the same versions, so neither half floats away."""
         installs = _python_tests_installs("native-tests")
@@ -342,13 +345,13 @@ class PythonTestsPinsEveryPackage(unittest.TestCase):
         for arg in packages:
             with self.subTest(package=arg):
                 self.assertIsNotNone(_PIN.fullmatch(arg), "an exact name==version, never a bare name or a range")
-        native, python = _ci_pins("native-tests"), _ci_pins("python-tests")
+        native, python = _ci_pins("native-tests"), _ci_pins("python-unit-tests")
         # pyyaml: the CI-shape tests; numpy: the rail fixture's producers; cryptography:
         # the firmware signing test; av + pyarrow: the spike probes.
         self.assertEqual(set(native), {"pip", "pyyaml", "numpy", "cryptography", "av", "pyarrow"})
         for name, versions in native.items():
             with self.subTest(package=name):
-                self.assertEqual(versions, python.get(name), "python-tests' version")
+                self.assertEqual(versions, python.get(name), "python-unit-tests' version")
 
     def test_dependabot_never_moves_the_lockstep_pins_alone(self):
         entries = _dependabot_entries("pip")
@@ -483,7 +486,7 @@ class DependabotServesBothProducts(unittest.TestCase):
 
 PUPIL_REQUIRED = REPO / "physical_ai_tools" / "physical_ai_server" / "test" / "pupil_required.py"
 # The step that runs the server suite (pytest over physical_ai_server/test/).
-_SERVER_TESTS_RUN = re.compile(r"cd physical_ai_tools/physical_ai_server\s*\n\s*python -m pytest test/")
+_SERVER_TESTS_RUN = re.compile(r"cd physical_ai_tools/physical_ai_server\s*\n\s*(?:[A-Z_]+=\S+ )*python -m pytest test/")
 
 
 def _require_env_name() -> str:
@@ -494,7 +497,7 @@ def _require_env_name() -> str:
     raise AssertionError("pupil_required.py assigns no REQUIRE_ENV")
 
 
-class PythonTestsRunTheRealDetector(unittest.TestCase):
+class ServerTestsRunTheRealDetector(unittest.TestCase):
     """WP-18: the server suite's real-detector tests (``pupil_required.require_pupil``)
     run in CI. Without the module they skip; ``EDUBOTICS_REQUIRE_PUPIL=1`` turns
     that skip into a failure (the ``EDUBOTICS_REQUIRE_JAVAC`` rule)."""
@@ -503,13 +506,13 @@ class PythonTestsRunTheRealDetector(unittest.TestCase):
         dockerfile = SERVER_DOCKERFILE.read_text(encoding="utf-8")
         image = {v for n, v in _PIN.findall(dockerfile) if _norm(n) == "pupil-apriltags"}
         self.assertEqual(len(image), 1, "the image pins pupil-apriltags once")
-        self.assertEqual(_ci_pins("python-tests").get("pupil-apriltags"), image)
+        self.assertEqual(_ci_pins("server-tests").get("pupil-apriltags"), image)
         # 1.0.4 has no wheel for Python 3.12: pip builds the sdist, whose CMakeLists asks
         # for CMake 3.1, which the CMake 4 of the isolated build refuses without the
         # image's policy floor.
         policy = re.findall(r"^ENV CMAKE_POLICY_VERSION_MINIMUM=(\S+)$", dockerfile, re.M)
         self.assertEqual(len(policy), 1, "the image sets the CMake policy floor once")
-        job = _load(WF / "ci.yml")["jobs"]["python-tests"]
+        job = _load(WF / "ci.yml")["jobs"]["server-tests"]
         runs = "\n".join(step.get("run", "") for step in job.get("steps") or [])
         lines = [line.split("#", 1)[0].strip() for line in runs.replace("\\\n", " ").splitlines()]
         installs = [line for line in lines if re.search(r"\bpip install\b", line) and "pupil-apriltags==" in line]
@@ -519,7 +522,7 @@ class PythonTestsRunTheRealDetector(unittest.TestCase):
     def test_the_server_tests_fail_on_a_lost_detector(self):
         name = _require_env_name()
         self.assertEqual(name, "EDUBOTICS_REQUIRE_PUPIL")
-        job = _load(WF / "ci.yml")["jobs"]["python-tests"]
+        job = _load(WF / "ci.yml")["jobs"]["server-tests"]
         steps = [s for s in job.get("steps") or [] if _SERVER_TESTS_RUN.search(s.get("run", ""))]
         self.assertEqual(len(steps), 1, "one step runs the server tests")
         env = {**(job.get("env") or {}), **(steps[0].get("env") or {})}
@@ -541,7 +544,7 @@ class TheGuardBudgetIsMeasuredAlone(unittest.TestCase):
     )
 
     def _server_lines(self):
-        job = _load(WF / "ci.yml")["jobs"]["python-tests"]
+        job = _load(WF / "ci.yml")["jobs"]["server-tests"]
         steps = [s for s in job.get("steps") or [] if _SERVER_TESTS_RUN.search(s.get("run", ""))]
         self.assertEqual(len(steps), 1, "one step runs the server tests")
         return [line.strip() for line in steps[0]["run"].splitlines() if "pytest" in line]

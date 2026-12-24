@@ -714,7 +714,7 @@ variables, the previous one only logs a warning when they are missing):
 
 ## 5. git push
 
-CI runs `.github/workflows/ci.yml`'s validator jobs, among them: `python-tests`, `shell-lint`, `compose-validate`, `overlay-guard`, `modal-import-validate`, `teacher-web-build-validate`, `manager-build-validate`, `tutorials-validate`, `interfaces-validate`, `nginx-validate`, `german-strings-lint`. Most catch a class of regression you'd otherwise discover in production.
+CI runs `.github/workflows/ci.yml`'s validator jobs, among them: `python-tests` (closes `python-unit-tests` and `server-tests`), `shell-lint`, `compose-validate`, `overlay-guard`, `modal-import-validate`, `teacher-web-build-validate`, `manager-build-validate`, `tutorials-validate`, `interfaces-validate`, `nginx-validate`, `german-strings-lint`. Most catch a class of regression you'd otherwise discover in production.
 
 ---
 

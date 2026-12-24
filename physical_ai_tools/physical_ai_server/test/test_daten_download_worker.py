@@ -1003,7 +1003,7 @@ def test_a_download_first_settles_an_edit_that_was_cut_off(hub, tmp_path, mode):
     head, src = seed(hub, 'omx_f_a', tmp_path)
     target = hub.root / 'lena-schmidt/omx_f_a'
     shutil.copytree(src, f'{target}.bak_edit')
-    (Path(f'{target}.bak_edit') / 'meta' / 'only here.txt').write_text('x')
+    (Path(f'{target}.bak_edit') / 'meta' / 'only here.txt').write_text('x', encoding='utf-8')
     r = run_worker(hub, request(hub, 'lena-schmidt/omx_f_a', target, mode, head, meta_digest='what the page showed' if mode == 'replace' else None))
     assert (r['ok'], r['code']) == (False, 'exists' if mode == 'new' else 'stale')
     assert (target / 'meta' / 'only here.txt').exists() and not Path(f'{target}.bak_edit').exists()

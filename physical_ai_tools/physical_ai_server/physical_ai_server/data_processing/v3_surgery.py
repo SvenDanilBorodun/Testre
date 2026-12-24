@@ -1072,7 +1072,7 @@ def _encodings(path) -> tuple:
             c.close()
     except av.error.FFmpegError as e:
         _verdict(e)
-    return found, named, sum(n for _, n in found) == pictures
+    return found, named, bool(found) and sum(n for _, n in found) == pictures
 
 
 def _takes_in_the_videos(src, key, file, takes) -> list:

@@ -161,6 +161,7 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
     if orders.get("babbles"):                    # what no event is, before the first one
         for line in (b"{", b"[]", b"\xff", b'{"port": 1}'):
             control._connection.send_bytes(line)
+    word = _speaks(stage, control, orders)
     if orders.get("sidecar_first", True):
         control.send("port", name="daten", port=orders.get("daten_port", 40001), code=None)
     if "exit_code" in orders and not orders.get("ready", True):
@@ -168,7 +169,8 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
     if orders.get("ready", True):
         time.sleep(orders.get("ready_after_s", 0.0))
         port = orders.get("ingest_port", 41000 + os.getpid() % 1000)
-        stage.note("robot", "ready", ingest_port=port, preamble=preamble, secret=secret)
+        stage.note("robot", "ready", ingest_port=port, preamble=preamble, secret=secret)     # first: what follows from it lies after it
+        word(held=True)
         control.send("ready", internal_port=orders.get("internal_port", 40000), ingest_port=port)
     for event in orders.get("says", ()):
         control.send(**event)
@@ -180,6 +182,7 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
         event = json.loads(line)
         stage.note("robot", "told", event=event)
         if event["event"] == "shutdown":
+            word(held=False)
             break
     else:
         stage.note("robot", "station gone")
@@ -190,8 +193,35 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
     except BrokenPipeError:              # Windows says the end of a pipe so (edubotics_proc.channel)
         link_gone = True
     time.sleep(orders.get("finalizes_s", 0.0))
+    if orders.get("lays_down"):
+        word(at_last={"torqued": False})
     stage.note("robot", "finalized", link_gone=link_gone)
     return 0
+
+
+def _speaks(stage: Stage, control, orders: dict):
+    """``edubotics_station/arm_watch.py``: a word at once when something changes, and one every ``orders["word_s"]`` (half a
+    second) although nothing did, until the process ends. ``arm`` in the robot's orders stands over what it says, also when
+    it is ordered later: a cable that is pulled. ``orders["mute"]``: it says nothing of its arm."""
+    now, last, speaking = {"held": False, "torqued": None, "follower_state": "ok"}, {}, threading.Lock()
+
+    def word(at_last=None, **new) -> None:
+        with speaking:
+            now.update(new)
+            last.update(at_last or {})
+            control.send("arm_state", **(now | stage.orders().get("robot", {}).get("arm", {}) | last))
+
+    def often() -> None:
+        try:
+            while True:
+                word()
+                time.sleep(orders.get("word_s", 0.5))
+        except OSError:                          # the station is gone
+            return
+    if orders.get("mute"):
+        return lambda at_last=None, **new: None
+    threading.Thread(target=often, daemon=True, name="arm-words").start()
+    return word
 
 
 def _watch_the_peer(stage: Stage, orders: dict, arguments) -> int:

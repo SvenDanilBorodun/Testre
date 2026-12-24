@@ -2,12 +2,13 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""One contract for the two children other packages bring (spec C, C4-08a; seam §1; Appendix 4 B1.2, B1.3).
+"""One contract for the children other packages bring (spec C, C4-08a; seam §1; Appendix 4 B1.2, B1.3).
 
-What ``supervisor.Supervisor`` needs of an arm link and of a capture process, each demand its own test, run against every
-implementation in ``ARM_LINKS`` and ``CAPTURES``. Today those are the stand-ins and, for the arm link, spec B's own
-process with its own client on a PC without a board, through the adapter C4-09 needs. C4-09 and C4-10 add theirs to the
-lists and change nothing else here: what passes both is what the supervisor was built on.
+What ``supervisor.Supervisor`` needs of an arm link, of a capture process and of what a robot tier says of its arm, each
+demand its own test, run against every implementation in ``ARM_LINKS``, ``CAPTURES`` and ``TIERS``. Today those are the
+stand-ins and, for the arm link, spec B's own process with its own client on a PC without a board, through the adapter C4-09
+needs. C4-09 and C4-10 add theirs to the lists and change nothing else here: what passes both is what the supervisor was
+built on.
 """
 
 from __future__ import annotations
@@ -25,11 +26,12 @@ import pytest
 
 NATIVE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import arm_words  # noqa: E402
 import capture_rig  # noqa: E402
 import station_children  # noqa: E402
 from test_robot_tier_boot import product_python  # noqa: E402,F401
 from edubotics_proc import channel, spawn  # noqa: E402  (station_children put native/engine on the path)
-from edubotics_station import capture_adapter, robot_env, supervisor  # noqa: E402
+from edubotics_station import arm_watch, capture_adapter, robot_env, supervisor  # noqa: E402
 
 pytestmark = pytest.mark.stack
 START_S = 30.0           # a Python that imports the arm link says its first word 0.2 s after its start on a workstation
@@ -81,13 +83,14 @@ class SpecBsArmLink:
 ARM_LINKS = {"the stand-in": station_children.ArmLink, "spec B's, without a board": SpecBsArmLink}
 CAPTURES = {"the stand-in": station_children.Capture, "the product": lambda folder: capture_adapter.Capture(),
             "the product, with cameras": lambda folder: capture_rig.Adapter(capture_rig.Stage(folder, [{"name": "tower"}]))}
+TIERS = {"the stand-in": lambda folder: station_children.tier_argv(folder)}
 
 
 class Started:
     """A child as the supervisor starts it, ended on every way out."""
 
-    def __init__(self, argv: list, handles: list) -> None:
-        self.process = spawn.spawn_child(argv, inherit_handles=handles, env=robot_env.handed_on(os.environ))
+    def __init__(self, argv: list, handles: list, lines=()) -> None:
+        self.process = spawn.spawn_child(argv, inherit_handles=handles, stdin_lines=lines, env=robot_env.handed_on(os.environ))
         self.said: list = []
         for stream in (self.process.stdout, self.process.stderr):
             threading.Thread(target=lambda stream=stream: self.said.extend(stream), daemon=True).start()
@@ -225,6 +228,48 @@ stage = station_children.Stage(sys.argv[3])
 for number in range(300):
     stage.note("robot", "note", number=number, padding="x" * 200)
 """
+
+
+@pytest.mark.parametrize("tier", TIERS)
+def test_a_robot_tier_speaks_of_its_arm_until_it_is_gone(tier, tmp_path):
+    """The contract in ``arm_watch.py``, on the wire: at least every ``WORD_S``, before ``ready`` and after ``shutdown``."""
+    folder = tmp_path / "stage"
+    station_children.Stage(folder).order(robot={"finalizes_s": 1.5, "word_s": 0.5 * arm_watch.WORD_S})
+    control, theirs = channel.pair()
+    link, its = multiprocessing.Pipe(duplex=True)
+    rows, ready = [], threading.Event()
+    with Started(TIERS[tier](folder)(theirs.number, its.fileno()), [theirs.number, its.fileno()], ("s" * 43, "p" * 43)) as started:
+        theirs.close()
+        its.close()
+
+        def read() -> None:
+            for line in control.lines():
+                event = json.loads(line)
+                if event["event"] == "arm_state":
+                    rows.append((time.monotonic(), event))
+                elif event["event"] == "ready":
+                    ready.set()
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        assert ready.wait(supervisor.READY_S)
+        assert rows, "whoever sees it ready knows already how the arm is"
+        time.sleep(arm_watch.WORD_S * 1.8)
+        control.send("shutdown")
+        started.process.wait(supervisor.ROBOT_TIER_STOP_BUDGET_S)
+        over = time.monotonic()
+        reader.join(START_S)
+    link.close()
+    assert len(rows) > 2 and arm_words.breaches(rows, over) == []
+
+
+def test_every_breach_of_that_contract_is_seen():
+    word = {"held": True, "torqued": True, "follower_state": "ok"}
+    limp, alone = {**word, "torqued": False}, {**word, "held": False}
+    assert arm_words.breaches([(0, limp), (4, word), (8, {**alone, "torqued": None, "follower_state": "absent"}), (12, alone)], 13) == []
+    for rows, over in (([], None), ([(0, {"held": True, "torqued": True})], None), ([(0, {**word, "held": 1})], None),
+                       ([(0, {**word, "torqued": "yes"})], None), ([(0, {**word, "follower_state": "absent"})], None),
+                       ([(0, limp), (1, alone)], None), ([(0, word), (6, word)], None), ([(0, word)], 6)):
+        assert len(arm_words.breaches(rows, over)) == 1, rows
 
 
 def test_the_stage_loses_no_line_of_many_children_at_once(tmp_path):

@@ -23,7 +23,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { usePiMode } from '../utils/piMode';
 import { useAgentUpdate } from '../hooks/useAgentUpdate';
 import { PI_AUTH_PHASE, usePiAuth } from '../features/piAuth/piAuth';
-import ArmFallsDialog, { armContainerRunning } from './ArmFalls/ArmFallsDialog';
+import ArmFallsDialog, { armMayFall } from './ArmFalls/ArmFallsDialog';
 import { UPDATE_ANYWAY_DE, UPDATE_DE, UPDATE_TITLE_DE } from './ArmFalls/armFallsCopy';
 
 // Read-only availability probe (cached agent-side with a short TTL). Same-origin
@@ -120,7 +120,7 @@ export default function PiUpdateGate() {
   // The update stops the robot tier first, which takes the arm's torque off:
   // while the arm container runs, „Jetzt aktualisieren" asks first (owner
   // REL-Q1; warning only).
-  const armRunning = armContainerRunning(agentStatus);
+  const armRunning = armMayFall(agentStatus);
   const [fallsOpen, setFallsOpen] = useState(false);
   const askUpdate = useCallback(() => (armRunning ? setFallsOpen(true) : startUpdate()),
     [armRunning, startUpdate]);

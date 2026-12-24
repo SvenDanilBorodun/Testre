@@ -552,8 +552,11 @@ C4-10c and C6-01b.
   `java.desktop` — compile in today's container product, whose runner is the full `eclipse-temurin:21-jdk-noble`, but
   not on Windows, where `jlink.ps1` keeps `java.base`, `java.compiler`, `jdk.compiler`) with a signature line each.
   **Added 2026-12-24 (C6-03):** nothing is signed while a row of `native/tests/test_sandbox_escape_matrix.py` is expected to
-  fail (`xfail`; today a drive without access lists, `docs/KNOWN-ISSUES.md`): `test_four_conditions.py` refuses one. The
-  owner's answer closes it, or makes it a residual with its own signature line. This smoke runs from a CHECKOUT; that one Python and one Java
+  fail (`xfail`, a gap nobody has answered for; none today): `test_four_conditions.py` refuses one. A gap the owner has
+  accepted has a row that is green because the program DOES get through (`open_by_decision`), and it blocks nothing: it is a
+  residual with its own signature line, and the document says that no wall holds there. Today that is one, a drive without
+  access lists (FAT, FAT32, exFAT: nearly every stick and card; `D-20261224-usb-stick-open-to-programs`). This smoke runs
+  from a CHECKOUT; that one Python and one Java
   program also run in the sandbox from the INSTALLED location, in both installers, is C7-01's
   `--selftest` (acceptance 1 and 2 there).
 - **Failing test** the job (red until C6-03) and `native/tests/test_four_conditions.py::test_condition_4_token`.
@@ -562,6 +565,10 @@ C4-10c and C6-01b.
 ## C6-05 — Phase 6 documentation
 - **Summary / files / acceptance** as C4-13, for Phase 6: the interim CLAUDE.md section, changelog,
   known issues (sandbox residuals, `SCHOOL-PC` results).
+  **Added 2026-12-24 (C6-03):** and `docs/NATIVE-PYTHON-JAVA.md`, the German page for teachers: what differs from today's
+  Python and Java, and that a program reads, changes and deletes files on a normal USB stick
+  (`D-20261224-usb-stick-open-to-programs`). Its text is C6-03's `FUER-LEHRKRAEFTE-python-java.md`, whose table
+  `test_sandbox_windows.py::TOLD_TO_TEACHERS` holds to Windows; the switch guide `docs/NATIVE-UMSTIEG.md` (C7-05) names it.
 - **dependsOn** C6-04 · **risk** low · **lenses** combined · **testCommands** `python .github/scripts/german_detail_lint.py`
 
 ---

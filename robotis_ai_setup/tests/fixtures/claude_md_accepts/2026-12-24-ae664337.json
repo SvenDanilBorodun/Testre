@@ -1,0 +1,13 @@
+{
+ "date": "2026-12-24",
+ "reason": "Merge of main (PR 217, the pages) into the cameras' branch: both sides' lines stand, the supervisor's rule and the index row with the words of both",
+ "changes": [
+  ".claude/rules/cameras.md: mentions added ['native/capture/edubotics_capture/today.py', 'native/capture/edubotics_capture/bridge.py']",
+  ".claude/rules/cameras.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-capture.md: new file",
+  ".claude/rules/native-engine.md: 3 line(s) removed or changed, 3 added or changed (see git diff)",
+  ".claude/rules/native-station-supervisor.md: 3 line(s) removed or changed, 3 added or changed (see git diff)",
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

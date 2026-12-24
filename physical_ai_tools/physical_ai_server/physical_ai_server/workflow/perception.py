@@ -40,6 +40,12 @@ import numpy as np
 # cannot polish are moved by this instead (A13).
 UNREFINED_CORNER_SHIFT_PX = -0.4
 
+# The first picture of a new detector (see Perception._init_apriltag), rows and
+# columns. 4 rows, the least AprilTag 3.1.0 reads inside its buffer, make 4
+# tasks; the list moves at the ninth. 32767 columns, the most it takes: they
+# keep it busy while its threads start, before it adds the first task.
+_EMPTY_PICTURE_SHAPE = (4, 32767)
+
 
 def _corner_centre(corners) -> tuple[float, float] | None:
     """Where the diagonals of a tag quad cross (corner 0 to 2, corner 1 to 3):
@@ -139,12 +145,12 @@ class Perception:
     # AprilTag
     # ------------------------------------------------------------------
     def _init_apriltag(self) -> None:
-        """Construct the pupil_apriltags detector. On failure (missing
-        dependency, init error) the detector stays None and
-        detect_apriltag silently returns []."""
+        """Construct the pupil_apriltags detector and let it look at one empty
+        picture. On failure (missing dependency, init error) the detector stays
+        None and detect_apriltag silently returns []."""
         try:
             from pupil_apriltags import Detector
-            self._apriltag_detector = Detector(
+            detector = Detector(
                 families='tag36h11',
                 nthreads=2,
                 quad_decimate=1.0,
@@ -153,6 +159,13 @@ class Perception:
                 decode_sharpening=0.25,
                 debug=False,
             )
+            # The C library starts its threads inside the FIRST detection and
+            # fills their task list without its lock: a real picture's list grows
+            # and moves in memory while a late thread reads it, and the process
+            # dies. The empty picture's list stays where it is, and after it both
+            # threads wait for the lock's signal before they read one.
+            detector.detect(np.zeros(_EMPTY_PICTURE_SHAPE, dtype=np.uint8))
+            self._apriltag_detector = detector
         except Exception:
             self._apriltag_detector = None
 

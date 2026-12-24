@@ -782,18 +782,30 @@ def test_a_held_name_fails_the_start_in_german_and_leaves_nothing(server, monkey
 
 
 def test_hundreds_of_runs_leave_no_handle_and_no_thread(server, kernel):
+    """The threads that serve a run end by themselves, a moment after ``close_run`` and with a handle or two in
+    hand until then. A baseline with one of them in it makes the last run's look like a leak, and hides a real one."""
+    others = set(threading.enumerate())
+
+    def left(at_most):
+        """What the runs still hold, once that is no thread and no handle too many, or after JOIN_S."""
+        give_up = time.monotonic() + JOIN_S
+        while True:
+            threads = [thread.name for thread in set(threading.enumerate()) - others]
+            handles = _handles(kernel)         # after the threads: what they held is given back by then
+            if (not threads and handles <= at_most) or time.monotonic() >= give_up:
+                return threads, handles
+            time.sleep(0.01)
     server.close_run(server.open_run(_ctx()))
-    before, threads = _handles(kernel), threading.active_count()
+    threads, before = left(sys.maxsize)
+    assert threads == [] and (kernel is None or before == 0)
     for _ in range(300):
         session = server.open_run(_ctx())
         end = _student(session)
         server.close_run(session)
         end.close()
-    give_up = time.monotonic() + JOIN_S
-    while threading.active_count() > threads and time.monotonic() < give_up:
-        time.sleep(0.05)
-    assert threading.active_count() <= threads
-    assert _handles(kernel) - before <= (0 if kernel else 20)
+    at_most = before + (0 if kernel else 20)
+    threads, handles = left(at_most)
+    assert threads == [] and handles <= at_most
 
 
 @pytest.mark.parametrize('sid, control', [(None, 'gut'), ('', 'gut'), (PACKAGE_SID, None), (PACKAGE_SID, ''),

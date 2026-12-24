@@ -2293,6 +2293,14 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   framework-dependent .NET build), which of `webview2_native.py`'s hooks map one to one, and what signing it adds. It
   decides nothing by itself: where it shows the ramp cheaper or safer than pywebview, that is a finding for the owner
   before this package is built — never a silent switch of the host.
+- **From C4-08b (2026-12-24): what the station still has to write into the page it serves.** `index.html` is one file for
+  the Pi, today's Windows page and the teacher web as well, so it changes only on its way out of the station
+  (`edubotics_station/static.py`), never in the file. (1) `crossorigin="use-credentials"` on `<link rel="manifest">`: without
+  it each load costs one 401 and one line in the log (`docs/KNOWN-ISSUES.md`, the station's front, (1)). (2) Who serves the
+  page, as a data block (`<script type="application/json">`, which no Content Security Policy counts as a script), read by
+  `utils/piMode.js` before it asks for the marker: then no page of the station can take itself for another host's, nor wait
+  for the answer. (3) A page whose marker is never answered shows „System wird gestartet...“ for ever: the crash page has to
+  come before that.
 - **Summary.** Write `native/host/edubotics_host/` and RC-8, and the Playwright run
   `native/tests/e2e/phase4.spec.mjs`. Revision 4 names the host's channel and its failure modes
   (F-14), the port rule (F-11) and the ends of a session (F-13):

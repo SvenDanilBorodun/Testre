@@ -29,6 +29,7 @@ leftover (U-1, P35).
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -245,20 +246,51 @@ def test_replace_needs_the_digest_and_refuses_a_stale_one_before_any_request(hub
     assert not HS.tmp_path_of(target, 'replace').exists()
 
 
-def test_the_online_version_replaces_a_copy_that_never_answers_and_no_other(hub, tmp_path):
+@contextlib.contextmanager
+def nobody_may_read(path):
+    """A file whose bytes, or a folder whose names, stay unknown while the path itself still works: Windows' own right to
+    read it, denied to everyone (the SID, whatever the language), and what POSIX has for it, which root does not ask."""
+    if os.name != 'nt':
+        mode = path.stat().st_mode
+        path.chmod(0o100 if path.is_dir() else 0)
+        try:
+            yield
+        finally:
+            if path.exists():
+                path.chmod(mode)
+        return
+    everyone = '*S-1-1-0'
+    subprocess.run(['icacls', str(path), '/deny', f'{everyone}:(RD)', '/Q'], check=True, capture_output=True, timeout=60)
+    try:
+        yield
+    finally:
+        if path.exists():
+            subprocess.run(['icacls', str(path), '/remove:d', everyone, '/Q'], check=True, capture_output=True, timeout=60)
+
+
+def _the_online_version_over_a_copy_nobody_could_read(hub, tmp_path):
+    """The local copy, and the download the page asks for once it was unreadable for minutes."""
     head, src = seed(hub, 'omx_f_a', tmp_path)
     target = hub.root / 'lena-schmidt/omx_f_a'
     shutil.copytree(src, target)
+    return target, request(hub, 'lena-schmidt/omx_f_a', target, 'replace', head, meta_digest=C.UNREADABLE_DIGEST)
 
-    def replace():
-        return run_worker(hub, request(hub, 'lena-schmidt/omx_f_a', target, 'replace', head, meta_digest=C.UNREADABLE_DIGEST))
-    assert replace()['code'] == 'stale'
+
+def test_the_online_version_never_replaces_a_copy_that_answers_again(hub, tmp_path):
+    target, asked = _the_online_version_over_a_copy_nobody_could_read(hub, tmp_path)
+    before = tree_digest(target)
+    assert run_worker(hub, asked)['code'] == 'stale' and tree_digest(target) == before
+
+
+@pytest.mark.skipif(hasattr(os, 'geteuid') and os.geteuid() == 0, reason='root may read every file')
+def test_the_online_version_replaces_a_copy_that_never_answers(hub, tmp_path):
+    target, asked = _the_online_version_over_a_copy_nobody_could_read(hub, tmp_path)
     stats = P.live_dir(target) / 'meta/stats.json'
-    stats.chmod(0)
-    if os.access(stats, os.R_OK):
-        pytest.skip('this account reads everything')
-    assert replace()['ok']
-    assert S.read_record(target)['hub_sha'] == head and (P.live_dir(target) / 'meta/stats.json').read_bytes()
+    with nobody_may_read(stats):
+        with pytest.raises(PermissionError):
+            stats.read_bytes()
+        assert run_worker(hub, asked)['ok']
+    assert S.read_record(target)['hub_sha'] == asked['revision'] and (P.live_dir(target) / 'meta/stats.json').read_bytes()
 
 
 # ── the modes ────────────────────────────────────────────────────────────────

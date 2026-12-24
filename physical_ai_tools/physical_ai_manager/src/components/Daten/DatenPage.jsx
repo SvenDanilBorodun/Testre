@@ -34,6 +34,7 @@ import {
 import './daten.css';
 
 import COPY from '../../features/editDataset/datenCopy';
+import { UNREADABLE_DIGEST } from '../../features/editDataset/datenContract';
 import {
   addTransfer, clearMarks, openPlayer, removeTransfer, setLibraryFilter, showLibrary,
 } from '../../features/editDataset/editDatasetSlice';
@@ -82,6 +83,9 @@ function StateBox({ icon, text, children }) {
 
 /** What a card is called: its display name, else its folder name. */
 const nameOf = (card) => (card.local && card.local.display_name) || card.name;
+
+/** What the student decides on: this content, or files the robot could not read for minutes. */
+const shownDigest = ({ local }) => (local && local.state === 'unreadable' ? UNREADABLE_DIGEST : (local && local.meta_digest) || '');
 
 /** The running job that touches dataset `id` (as source or output), if any. */
 function jobFor(payload, id) {
@@ -181,12 +185,14 @@ export default function DatenPage() {
         lib: session.lib,
         inSync,
         hubLoading: session.hubLoading,
+        neverAnswers: session.neverAnswering.includes(c.id),
         mergeMode: merge.active,
         mergeSelected: merge.ids.includes(c.id),
       });
     });
     return out;
-  }, [cards, own, group.names, busy, payload, transferRepo, uploadPct, session.lib, session.hubLoading, inSync, merge]);
+  }, [cards, own, group.names, busy, payload, transferRepo, uploadPct, session.lib, session.hubLoading,
+    session.neverAnswering, inSync, merge]);
 
   const counts = useMemo(() => ({
     all: cards.length,
@@ -234,7 +240,7 @@ export default function DatenPage() {
       target: target || card.id,
       mode,
       display_name: displayName,
-      meta_digest: mode === 'replace' && card.local ? card.local.meta_digest : '',
+      meta_digest: mode === 'replace' ? shownDigest(card) : '',
     }, { staleIds: [card.id] });
     if (!r.ok) {
       if (numbers) dropFetchNumbers(tgtKey);
@@ -306,9 +312,7 @@ export default function DatenPage() {
   }, [run, dispatch, view]);
 
   const runDeleteDataset = useCallback(async (card) => {
-    const r = await run('delete_dataset', {
-      dataset: card.id, meta_digest: card.local ? card.local.meta_digest : '',
-    }, { staleIds: [card.id] });
+    const r = await run('delete_dataset', { dataset: card.id, meta_digest: shownDigest(card) }, { staleIds: [card.id] });
     if (!r.ok) return;
     const size = card.local && knownNumber(card.local.size_bytes) !== null ? fmtBytes(card.local.size_bytes) : null;
     trackJob(r.result.job_id, {
@@ -456,9 +460,14 @@ export default function DatenPage() {
         toastWarn(fill(COPY.toast.partnerUpload, { name: (m && m.ownerName) || card.ns }));
         break;
       case 'pull': setDialog({ type: 'pull', card }); break;
-      case 'load_online': setDialog({
-        type: 'pull', card, crashed: !!(m && m.kind === 'crashed'), online: true,
-      }); break;
+      case 'load_online': {
+        const unseen = !!m && m.kind === 'unreadable'; // the robot can compare nothing: the list's numbers have to do
+        setDialog({
+          type: 'pull', card, crashed: unseen || (!!m && m.kind === 'crashed'), online: true,
+          hubState: unseen ? { hub: { ...card.hub, exists: true } } : null,
+        });
+        break;
+      }
       case 'keep_both': runKeepBoth(card, card.sync && card.sync.head ? card.sync.head : (card.hub && card.hub.head)); break;
       case 'load_view':
         runDownload(card, { mode: 'new', revision: (card.sync && card.sync.head) || (card.hub && card.hub.head), open: true });
@@ -710,6 +719,7 @@ export default function DatenPage() {
             online={!!dialog.online}
             partnerNote={c.ns !== own ? fill(COPY.card.partnerNote, { name: (m && m.ownerName) || c.ns }) : null}
             fetchHubState={session.fetchHubState}
+            hubState={dialog.hubState}
             onClose={close}
             onPull={(head) => { close(); runDownload(c, { mode: 'replace', revision: head, open: false }); }}
             onKeepBoth={(head) => { close(); runKeepBoth(c, head); }}

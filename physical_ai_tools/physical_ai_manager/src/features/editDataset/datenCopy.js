@@ -149,6 +149,8 @@ const DATEN_COPY = deepFreeze({
     old_format: 'Altes Format (v2.1) – kann hier nicht angesehen werden.',
     unsupported: 'Unbekanntes Format – kann hier nicht angesehen werden.',
     unreadable: 'Gerade nicht lesbar. Die Seite versucht es gleich noch einmal.',
+    // … for minutes: a bad block answers never
+    unreadableStill: 'Seit Minuten nicht lesbar. Starte die Umgebung neu. Hilft das nicht, kannst du den Datensatz hier löschen.',
     partnerOnly: 'Nur {name} kann diesen Datensatz hochladen.',
     partnerNote: 'Nur {name} kann diesen Datensatz hochladen: Er gehört zum Hugging-Face-Konto von {name}.',
   },
@@ -420,6 +422,8 @@ const DATEN_COPY = deepFreeze({
     deleteOnlyHere: '„{name}“ ist {only} gespeichert. Nach dem Löschen ist er endgültig weg.',
     deleteOnlyHerePartner: '„{name}“ von {owner} ist {only} gespeichert. Nach dem Löschen ist er endgültig weg.',
     onlyHere: 'nur hier',
+    deleteUnseen: 'Niemand kann gerade sehen, was in „{name}“ steht. Nach dem Löschen ist er auf diesem Roboter endgültig weg.',
+    deleteUnseenOnline: 'Die Version auf Hugging Face bleibt erhalten.',
     ack: 'Ich habe verstanden, dass es keine Kopie gibt.',
     frees: 'Gibt {size} auf dem Roboter frei.',
     deleteDatasetButton: 'Datensatz löschen',

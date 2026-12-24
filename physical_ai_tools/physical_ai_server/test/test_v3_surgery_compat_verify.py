@@ -218,6 +218,15 @@ def test_verify_loads_with_lerobot_and_decodes_the_first_and_last_frame_of_every
     assert lerobot_calls['decode'] == want
 
 
+def test_a_take_whose_copy_does_not_decode_is_named_so_that_a_repair_can_leave_it_out(tmp_path, lerobot_calls):
+    root = build_dataset(tmp_path / 'ds')
+    for call, parts in ((3, {0}), (9, {2}), (None, set())):                     # two cameras, two frames each
+        lerobot_calls.update(decode=[], decode_error_on=call, load_error=None if call else RuntimeError('does not load'))
+        with pytest.raises(V.SurgeryError) as e:
+            V.verify_or_raise(root, _self_parts(root))
+        assert (e.value.code, e.value.parts) == ('verify_failed', parts), 'none is named when it is the whole output'
+
+
 def test_a_loader_or_a_decoder_failure_is_a_problem_never_an_exception(tmp_path, lerobot_calls):
     root = build_dataset(tmp_path / 'lena' / 'omx_f_v', lengths=(20, 21))
     lerobot_calls['decode_error_on'] = 3                     # episode 0, the scene camera's first frame

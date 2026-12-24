@@ -15,11 +15,15 @@ real DataManager on LeRobot 0.6.1, driven by the recorder smoke's ``Session``, e
   metadata alone, would record into it;
 * a session killed in the middle of a take, whose leftovers another program holds open at the next Start (C5-08), which
   goes on beside them; the Start after it removes them;
+* a session killed inside a save, when half of its take is on the disk: with the note of 2026-12-23 the next Start takes that
+  half back and says so; with a marker of a release before it, it refuses, and „Reparieren“ is the way on;
+* a file that another program holds while the recorder needs it, for two seconds: the lesson goes on and loses nothing;
 * the dataset stored as on Windows (``--generations``, C5-05): edited by Daten's real engine, recorded on, edited
   again and recorded on once more, with every episode of the sessions and of the edits there at the end.
 
-In both that record on, LeRobot's own way to the Hub, which carries no token, is never taken (C5-06 acceptance 6).
-What x264 wrote into every MP4 is read afterwards. The first three run in both layouts, on Windows in its own (``stack``).
+Whatever is recorded is read back by LeRobot's own loader and compared with what was shown: every picture of both cameras,
+what the arm said and what it was told. What x264 wrote into every MP4 is read afterwards. Nobody asks the Hub (C5-06
+acceptance 6; ``conftest.py``). In both layouts, on Windows in its own (``stack``).
 """
 
 from __future__ import annotations
@@ -50,13 +54,33 @@ spec.loader.exec_module(smoke)
 import numpy as np
 from lerobot.datasets.dataset_metadata import LeRobotDatasetMetadata
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
-sys.path.append(os.path.join(sys.argv[3], 'test'))
-import lerobot_hub_spy as spy
-spy.install()
+from physical_ai_server.data_processing import data_editor_v3 as editor, dataset_paths, dataset_sync, v3_surgery
+DATASET = smoke.ROOT / 'smoke' / 'omx_f_alt'
 
 def frame(i):
-    image = np.full((48, 64, 3), (i * 37) % 200, dtype=np.uint8)
-    return {'gripper': image, 'scene': image}
+    # another one with every tick, and no picture of one camera could be one of the other
+    return {camera: np.full((48, 64, 3), grey, dtype=np.uint8)
+            for camera, grey in (('gripper', i * 37 % 100), ('scene', 120 + i * 53 % 100))}
+
+def lesson(n=2, **rest):
+    session = smoke.Session(smoke.ROOT, 'alt', warmup=0, episode=1, reset=0, n=n, frame_fn=frame, **rest)
+    record = session.dm.record                               # what the arm says and what it is told differ
+    session.dm.record = lambda images, state, action: record(images=images, state=state, action=[a + 1 for a in action])
+    return session
+
+def not_as_shown(loaded, recorded):
+    # the rows of the last ``recorded`` frames that are not what was shown and done; the arm's angle is the tick's number
+    wrong, last = [], 0
+    for n in range(loaded.num_frames - recorded, loaded.num_frames):
+        row = loaded[n]
+        says, told = row['observation.state'].numpy(), row['action'].numpy()
+        tick = round(float(says[0]) * 100)
+        off = [abs(float(row[f'observation.images.{c}'].mean()) * 255 - grey[0, 0, 0]) for c, grey in frame(tick).items()]
+        next_one = tick == last + 1 or (tick > last and int(row['frame_index']) == 0)
+        if not (next_one and max(off) < 3 and np.allclose(says, tick / 100) and np.allclose(told, 1 + tick / 100)):
+            wrong.append([n, tick, off, says.tolist(), told.tolist()])
+        last = tick
+    return wrong[:5]
 
 if mode in ('refused', 'unreadable'):
     calls = []
@@ -69,69 +93,104 @@ if mode in ('refused', 'unreadable'):
     print(json.dumps({'started': started, 'sentence': dm._last_warning_message, 'calls': calls}))
     sys.exit(0)
 
-if mode == 'edited':
-    from physical_ai_server.data_processing import data_editor_v3 as editor, dataset_paths, v3_surgery
-    dataset = smoke.ROOT / 'smoke' / 'omx_f_alt'
+if mode == 'repaired':
+    print(json.dumps(editor.repair_dataset_v3(str(DATASET))))
+    sys.exit(0)
 
+if mode == 'edited':
     def episodes():
-        source = v3_surgery.Source(dataset_paths.live_dir(dataset))
+        source = v3_surgery.Source(dataset_paths.live_dir(DATASET))
         return [v3_surgery.episode_identity(source, e) for e in range(len(source.episodes))]
 
     steps = []
     for _ in range(2):
         before = episodes()
-        editor.delete_episodes_v3(str(dataset), [0])
+        editor.delete_episodes_v3(str(DATASET), [0])
         edited = episodes()
-        session = smoke.Session(smoke.ROOT, 'alt', warmup=0, episode=1, reset=0, n=2, frame_fn=frame, record_rule='grid')
+        session = lesson(record_rule='grid')
         session.run_for(30)
         after = episodes()
         steps.append({'edited': edited == before[1:], 'kept': after[:len(edited)] == edited, 'new': len(after) - len(edited),
-                      'warnings': session.warnings, 'in': dataset_paths.live_dir(dataset).name,
-                      'folder': sorted(os.listdir(dataset))})
-    v3_surgery.integrity(dataset_paths.live_dir(dataset))
-    print(json.dumps({'steps': steps, 'episodes': len(after), 'asked': spy.ASKED}))
+                      'warnings': session.warnings, 'in': dataset_paths.live_dir(DATASET).name,
+                      'folder': sorted(os.listdir(DATASET))})
+    v3_surgery.integrity(dataset_paths.live_dir(DATASET))
+    print(json.dumps({'steps': steps, 'episodes': len(after)}))
     sys.exit(0)
 
-if mode == 'killed':
-    session = smoke.Session(smoke.ROOT, 'alt', warmup=0, episode=1, reset=0, n=5, frame_fn=frame)
-    session.run_while(lambda: session.dm._record_episode_count < 1 or session.dm._buffer_size() < 10)
+def end():
     os.kill(os.getpid(), 9)                                  # Windows' TerminateProcess
+
+if mode == 'killed':
+    session = lesson(n=5)
+    session.run_while(lambda: session.dm._record_episode_count < 1 or session.dm._buffer_size() < 10)
+    end()
+if mode == 'killed in a save':
+    from lerobot.datasets import dataset_metadata
+    session, write = lesson(n=5), dataset_metadata.write_info
+    # its rows and its videos are there, and no file counts it
+    dataset_metadata.write_info = lambda *a, **k: end() if session.dm._record_episode_count == 1 else write(*a, **k)
+    session.run_for(30)
 if mode == 'dies':
     smoke.LeRobotDatasetWrapper.reopen = lambda self: os._exit(9)
-session = smoke.Session(smoke.ROOT, 'alt', warmup=0, episode=1, reset=0, n=2, frame_fn=frame, record_rule='grid')
+
+session, held = lesson(n=3, record_rule='grid') if mode == 'held' else lesson(record_rule='grid'), {}
+if mode == 'held':
+    import base64, subprocess
+    marker = dataset_sync.session_marker_path(DATASET)
+    what, take = {'info.json': (dataset_paths.live_dir(DATASET) / 'meta' / 'info.json', 1), 'the marker': (marker, 1),
+                  'the marker at the end': (marker, 2)}[sys.argv[3]]
+    session.run_while(lambda: session.dm._record_episode_count < take or session.dm._buffer_size() < 25)
+    # Python's own open: on Windows nobody may replace or remove that file until it closes
+    program = subprocess.Popen([sys.executable, '-I', '-c', 'import sys, time; f = open(sys.argv[1]); print(); sys.stdout.flush(); '
+                                'time.sleep(2)', str(what)], stdout=subprocess.PIPE)
+    program.stdout.readline()
+    if take == 1:
+        # the second take is saved, noted and followed by a third
+        session.run_while(lambda: session.dm._record_episode_count < 2 or session.dm._buffer_size() < 1)
+        note = json.loads(marker.read_text('utf-8'))['holds']
+        held['noted'] = json.loads(base64.b64decode(note['small']['info.json']))['total_episodes']
+    else:
+        session.run_while(lambda: not session.completed)
+    held['waited'] = program.poll() is not None
 session.run_for(30)
-loaded = LeRobotDataset('smoke/omx_f_alt', root=session.dm._save_path, video_backend='pyav')
-loaded[0], loaded[loaded.num_frames - 1]
+loaded = LeRobotDataset('smoke/omx_f_alt', root=dataset_paths.live_dir(DATASET), video_backend='pyav')
 print(json.dumps({'completed': session.completed, 'saved': session.dm._record_episode_count, 'warnings': session.warnings,
-                  'episodes': loaded.num_episodes, 'frames': loaded.num_frames, 'asked': spy.ASKED}))
+                  'episodes': loaded.num_episodes, 'frames': loaded.num_frames, 'wrong': not_as_shown(loaded, session.fed), **held}))
 """
 
 
 @pytest.fixture
-def dataset(user_root):
-    return Path(shutil.copytree(FLEET, user_root / "datasets" / "smoke" / NAME))
+def dataset(student):
+    return Path(shutil.copytree(FLEET, student.datasets / "smoke" / NAME))
 
 
-def _child(mode, user_root, layout):
-    result, _ = _run(spawn.python_argv("-c", CHILD, RECORD_SMOKE_SCRIPT, mode, SERVER_PARENT, *filter(None, [layout])),
-                     user_root, BOUND_S,
-                     EDUBOTICS_SMOKE_RUNTIME="native", EDUBOTICS_SMOKE_ROOT=str(user_root / "datasets"))
-    return result
+def _child(mode, student, layout, *given):
+    return _run(spawn.python_argv("-c", CHILD, RECORD_SMOKE_SCRIPT, mode, *given, *filter(None, [layout])),
+                student.datasets, student.smoke, BOUND_S)[0]
+
+
+def _report(mode, student, layout, *given) -> dict:
+    """What a child that has to come through says at its end."""
+    result = _child(mode, student, layout, *given)
+    assert result.returncode == 0, _tails(result.stdout, result.stderr, student.datasets)
+    return json.loads(result.stdout.splitlines()[-1])
+
+
+def _went_on(episodes, frames, warnings=()) -> dict:
+    """A lesson of two takes behind what was there."""
+    return {"completed": True, "saved": 2, "warnings": list(warnings), "episodes": episodes, "frames": frames, "wrong": []}
 
 
 @pytest.mark.stack
 @IN_BOTH_LAYOUTS
-def test_a_fleet_dataset_survives_a_death_inside_the_checkpoint_and_keeps_its_quality(dataset, user_root, layout):
+def test_a_fleet_dataset_survives_a_death_inside_the_checkpoint_and_keeps_its_quality(dataset, student, layout):
     marker = dataset.with_name(f"{NAME}.session.json")
-    died = _child("dies", user_root, layout)
-    assert died.returncode == 9 and marker.is_file(), _tails(died.stdout, died.stderr, user_root)
+    died = _child("dies", student, layout)
+    assert died.returncode == 9 and marker.is_file(), _tails(died.stdout, died.stderr, student.datasets)
     # The episode the dead session had saved is there and whole.
     assert json.loads((dataset / "meta" / "info.json").read_text(encoding="utf-8"))["total_episodes"] == 3
 
-    after = _child("records", user_root, layout)
-    assert after.returncode == 0, _tails(after.stdout, after.stderr, user_root)
-    report = json.loads(after.stdout.splitlines()[-1])
-    assert report == {"completed": True, "saved": 2, "warnings": [], "episodes": 5, "frames": 25 + 3 * 30, "asked": []}, report
+    assert _report("records", student, layout) == _went_on(5, 25 + 3 * 30)
     assert not marker.exists()
     x264 = _x264_options()
     videos = x264.of_every_video(dataset)
@@ -139,42 +198,77 @@ def test_a_fleet_dataset_survives_a_death_inside_the_checkpoint_and_keeps_its_qu
 
 
 @pytest.mark.stack
-def test_a_start_goes_on_beside_leftovers_another_program_holds(dataset, user_root):
+def test_a_start_goes_on_beside_leftovers_another_program_holds(dataset, student):
     """On Windows nobody removes a file that a scanner or a player has open without sharing its deletion, as Python's
     own ``open`` does not. Elsewhere the first Start clears them."""
-    killed = _child("killed", user_root, "--generations")
+    killed = _child("killed", student, "--generations")
     left = sorted(dataset.glob("tmp*/*_streaming.mp4"))
-    assert abs(killed.returncode) == 9 and len(left) == 2, _tails(killed.stdout, killed.stderr, user_root)
+    assert abs(killed.returncode) == 9 and len(left) == 2, _tails(killed.stdout, killed.stderr, student.datasets)
     holds = [open(path, "rb") for path in left]
     for episodes, held in ((5, sys.platform == "win32"), (7, False)):
-        after = _child("records", user_root, "--generations")
-        assert after.returncode == 0, _tails(after.stdout, after.stderr, user_root)
-        report = json.loads(after.stdout.splitlines()[-1])
-        assert (report["completed"], report["warnings"], report["episodes"]) == (True, [], episodes), report
+        assert _report("records", student, "--generations") == _went_on(episodes, 25 + (episodes - 2) * 30)
         assert [path.exists() for path in left] == [held] * 2
         for program in holds:
             program.close()
     assert not dataset.with_name(f"{NAME}.session.json").exists()
 
 
-def _refusal(mode, dataset, user_root, layout) -> dict:
-    """The child's report of a Start that must refuse ``dataset``, no byte of which it may change."""
-    before = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in dataset.rglob("*") if p.is_file()}
-    result = _child(mode, user_root, layout)
-    assert result.returncode == 0, _tails(result.stdout, result.stderr, user_root)
-    after = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in dataset.rglob("*") if p.is_file()}
-    if layout:
-        after.pop(dataset / "current")                  # a dataset that came without its pointer has one now
-    assert after == before
-    return json.loads(result.stdout.splitlines()[-1])
+@pytest.mark.stack
+@IN_BOTH_LAYOUTS
+@pytest.mark.parametrize("noted", [True, False], ids=["with its note", "of a release without one"])
+def test_a_kill_inside_a_save_costs_that_take_alone(dataset, student, layout, noted):
+    """The one moment in which half a take is on the disk. Its rows and videos are, and nothing counts it."""
+    marker = dataset.with_name(f"{NAME}.session.json")
+    killed = _child("killed in a save", student, layout)
+    videos = sorted(path.name for path in dataset.glob("videos/*/*/*.mp4"))
+    assert abs(killed.returncode) == 9 and marker.is_file() and len(videos) == 2 * 3, _tails(
+        killed.stdout, killed.stderr, student.datasets)
+    lost = []
+    if noted:
+        lost = ["[WARNUNG] Eine Aufnahme wurde mitten im Speichern unterbrochen: In alt fehlt deshalb die letzte Episode, "
+                "sonst keine."]
+    else:
+        old = json.loads(marker.read_text("utf-8"))
+        assert old.pop("holds")
+        marker.write_text(json.dumps(old), "utf-8")
+        refused = _report("unreadable", student, layout)
+        assert refused["started"] is False and "wähle dort „Reparieren“" in refused["sentence"], refused
+        repaired = _report("repaired", student, layout)
+        assert (repaired["intact"], repaired["kept"], repaired["left_out"]) == (False, 3, [4]), repaired
+    assert _report("records", student, layout) == _went_on(5, 25 + 3 * 30, lost)
+    assert not marker.exists()
 
 
 @pytest.mark.stack
 @IN_BOTH_LAYOUTS
-def test_a_codec_the_recorder_cannot_write_is_refused_without_a_call_into_lerobot(dataset, user_root, layout):
+@pytest.mark.parametrize("what", ["info.json", "the marker", "the marker at the end"])
+def test_a_file_another_program_holds_for_a_moment_costs_the_lesson_nothing(dataset, student, layout, what):
+    """On Windows the recorder can neither write, replace nor remove it meanwhile. The page sees nothing of it, the next
+    take is noted as ever, and the finished lesson carries no crash marker."""
+    report = _report("held", student, layout, what)
+    assert report.pop("waited") is (sys.platform == "win32"), "somebody held it, and the recorder went on without it"
+    assert report.pop("noted", 4) == 4
+    assert report == _went_on(5, 25 + 3 * 30) | {"saved": 3}
+    assert not dataset.with_name(f"{NAME}.session.json").exists()
+
+
+def _refusal(mode, dataset, student, layout) -> dict:
+    """The child's report of a Start that must refuse ``dataset``, no byte of which it may change."""
+    before = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in dataset.rglob("*") if p.is_file()}
+    report = _report(mode, student, layout)
+    after = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in dataset.rglob("*") if p.is_file()}
+    if layout:
+        after.pop(dataset / "current")                  # a dataset that came without its pointer has one now
+    assert after == before
+    return report
+
+
+@pytest.mark.stack
+@IN_BOTH_LAYOUTS
+def test_a_codec_the_recorder_cannot_write_is_refused_without_a_call_into_lerobot(dataset, student, layout):
     info = dataset / "meta" / "info.json"
     info.write_text(info.read_text(encoding="utf-8").replace('"h264"', '"vp9"'), encoding="utf-8")
-    assert _refusal("refused", dataset, user_root, layout) == {
+    assert _refusal("refused", dataset, student, layout) == {
         "started": False, "calls": [],
         "sentence": "Der Datensatz „alt“ wurde in einem Videoformat aufgenommen, das dieser Roboter nicht aufnimmt. "
                     "Wähle einen neuen Aufgabennamen."}
@@ -182,24 +276,22 @@ def test_a_codec_the_recorder_cannot_write_is_refused_without_a_call_into_lerobo
 
 @pytest.mark.stack
 @IN_BOTH_LAYOUTS
-def test_a_dataset_whose_data_no_longer_loads_is_never_recorded_into(dataset, user_root, layout):
+def test_a_dataset_whose_data_no_longer_loads_is_never_recorded_into(dataset, student, layout):
     data = dataset / "data" / "chunk-000" / "file-000.parquet"
     data.write_bytes(data.read_bytes()[:-200])          # its footer is gone; the metadata is whole
-    report = _refusal("unreadable", dataset, user_root, layout)
+    report = _refusal("unreadable", dataset, student, layout)
     assert report["started"] is False and report["sentence"].startswith("Der Datensatz „alt“ auf dem Roboter ist "
                                                                         "beschädigt"), report
 
 
 @pytest.mark.stack
-def test_a_dataset_in_generations_is_edited_and_recorded_on_and_loses_nothing(dataset, user_root):
+def test_a_dataset_in_generations_is_edited_and_recorded_on_and_loses_nothing(dataset, student):
     """The Start of an edited dataset once found no ``meta/`` in its folder and removed every recording of it."""
     (dataset / "meta" / "edubotics_record_rule.json").write_text('{"v":1,"record_rule":"grid"}', encoding="utf-8")
-    result = _child("edited", user_root, "--generations")
-    assert result.returncode == 0, _tails(result.stdout, result.stderr, user_root)
-    report = json.loads(result.stdout.splitlines()[-1])
+    report = _report("edited", student, "--generations")
     whole = {"edited": True, "kept": True, "new": 2, "warnings": []}
     names = [step["in"] for step in report["steps"]]
-    assert report == {"episodes": 4, "asked": [], "steps": [
+    assert report == {"episodes": 4, "steps": [
         {**whole, "in": name, "folder": ["current", name]} for name in names]}, report
     assert len(set(names)) == 2 and all(name.startswith("gen-") for name in names), "each edit makes a content of its own"
     assert (dataset.with_name(f"{NAME}.sync.json")).is_file() and not dataset.with_name(f"{NAME}.session.json").exists()

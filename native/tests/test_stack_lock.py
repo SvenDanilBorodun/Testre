@@ -608,6 +608,17 @@ def test_the_windows_leg_runs_as_a_standard_user_on_the_prepared_root():
     assert root in Path(sys.executable).parents
 
 
+@pytest.mark.windows
+def test_the_windows_leg_opens_no_longer_path_than_a_school_pc(tmp_path):
+    """What the smokes prove about a long account's name rests on it (``smokes/conftest.py``)."""
+    evidence = json.loads(Path(os.environ["EDUBOTICS_WINDOWS_LEG_EVIDENCE"]).read_text(encoding="utf-8-sig"))
+    assert evidence["long_paths"] == 0
+    longest = tmp_path / ("x" * (259 - len(str(tmp_path)) - 1))
+    longest.touch()
+    with pytest.raises(FileNotFoundError):
+        longest.with_name(longest.name + "x").touch()
+
+
 # ---------------------------------------------------------------------------------------------
 # depsfree: the platform-skip registry and the server suite's conftest that applies it
 

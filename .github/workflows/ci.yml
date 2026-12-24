@@ -26,19 +26,19 @@ permissions:
   contents: read
 
 jobs:
-  python-tests:
+  python-unit-tests:
+    # Every Python suite but the server's, which has a job of its own below (2026-12-24: together
+    # they took up to 41 of the one job's 45 minutes). The check that stands for both is
+    # python-tests, after them.
     runs-on: ubuntu-26.04
-    # 45: measured p50 12.8 / p90 18.0 / max 20.2 min on 4-vCPU public runners
-    # (Sept–Nov 2026). A private repository's runners have 2 vCPU / 8 GB and the
-    # pytest suites are CPU-bound, so 25 would cut a slow run short.
-    timeout-minutes: 45
+    # 40: at least twice the 17.9 min these steps took at the most in 33 green runs of the one job
+    # on 4-vCPU public runners (2026-12-22 to 24; run 51489278734). A private repository's runners
+    # have 2 vCPU / 8 GB.
+    timeout-minutes: 40
     env:
       # test_code_insert_cases.py compiles the insertion fixture with javac
       # ($JAVA_HOME_21_X64 on this runner): a lost JDK fails, never skips.
       EDUBOTICS_REQUIRE_JAVAC: "1"
-      # The server suite's real-detector tests (test/pupil_required.py) need
-      # pupil_apriltags, installed below: a lost detector fails, never skips.
-      EDUBOTICS_REQUIRE_PUPIL: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -59,7 +59,9 @@ jobs:
           # EVERY package below is pinned (2026-11-10; tests/test_ci_supply_chain_pins.py):
           # unpinned, numpy and opencv had floated to 2.5.4 and 5.0.0.93 while the
           # server image ships 1.26.4 and 4.10.0.84, so the suites ran against a
-          # stack no robot has. pyyaml: the validator jobs below. numpy + opencv-contrib-python-headless
+          # stack no robot has. server-tests installs the same list, and the AprilTag detector
+          # (tests/test_ci_python_tests_gate.py holds them equal): a suite skips what its
+          # interpreter lacks. pyyaml: the validator jobs below. numpy + opencv-contrib-python-headless
           # + pytest: the Roboter Studio workflow/IK test suite (pure-Python, no
           # ROS — the workflow modules import pupil_apriltags/rclpy lazily;
           # calibration uses cv2.aruco which is the contrib build; headless
@@ -80,19 +82,13 @@ jobs:
           # PyJWT: the cloud API verifies access tokens locally (2026-11-10,
           # services/jwt_auth.py); its tests sign real ES256 tokens.
           # pytest-xdist (+ its execnet): the server suite runs on every core (2.41.0,
-          # owner decision D92): its tower-guard proofs made the serial step ~40 min.
+          # owner decision D92): its tower-guard proofs made the serial step ~40 min. Here for
+          # the test that a dying worker ends that run (test_ci_python_tests_gate.py).
           python -m pip install pyyaml==6.0.3 pytest==9.2.0 numpy==1.26.4 opencv-contrib-python-headless==4.10.0.84 cryptography==50.0.2 \
             pyarrow==25.0.0 av==15.1.0 huggingface_hub==1.23.0 \
             fastapi==0.115.14 httpx==0.28.1 aiohttp==3.14.1 "uvicorn[standard]==0.34.3" \
             boto3==1.43.127 botocore==1.43.127 "PyJWT[crypto]==2.15.1" \
             pytest-xdist==3.8.0 execnet==2.1.2
-          # pupil-apriltags: the real AprilTag detector of the server image (its
-          # version), for the server suite's detector tests (EDUBOTICS_REQUIRE_PUPIL
-          # above). 1.0.4 has no wheel for Python 3.12, so pip builds its sdist; the
-          # sdist's CMakeLists asks for CMake 3.1, which the CMake 4 of the isolated
-          # build refuses unless told to behave as 3.5 (the image's workaround,
-          # docker/physical_ai_server/Dockerfile).
-          CMAKE_POLICY_VERSION_MINIMUM=3.5 python -m pip install pupil-apriltags==1.0.4
       - name: Syntax-check Python modules
         # ZERO-FILE FLOOR, the repo's standing rule for scan-based guards (the
         # four ps_* guards and the three lockstep tests all carry one).
@@ -183,35 +179,6 @@ jobs:
           cd robotis_ai_setup/pi_agent
           python -m unittest discover -s tests -v
 
-      - name: Roboter Studio workflow + IK unit tests (pure-Python, no ROS)
-        # numpy + opencv + pupil_apriltags (workflow modules import ROS/onnx/pupil
-        # lazily; the real-detector tests fail without pupil, EDUBOTICS_REQUIRE_PUPIL).
-        # Covers the closed-form IK round-trip + base_yaw, the AprilTag
-        # tag-pose/yaw math (the SOLE automated guard for the orientation chain —
-        # the IK self-check is position-only), the object catalog schema, the
-        # motion/named-object grasp handlers, calibration, projection, the
-        # interpreter, and the trajectory builder. These are pytest-style
-        # (monkeypatch/tmp_path/pytest.approx fixtures), so this is a pytest run,
-        # NOT unittest discover. Previously this dir was compileall-checked only.
-        # On every core, one worker per file (owner decision D92, 2.41.0): the
-        # tower-guard and route proofs made the serial run ~40 min on this runner
-        # (19:51 on an Apple M5 Pro), which with the steps above ran past
-        # timeout-minutes. loadfile keeps each file in one process, as the suite
-        # was built and verified. The tower guard's runtime budget (D72/D98: p99 <=
-        # 75 ms of process time per leg, owner-set) is measured ALONE after the
-        # parallel run: with every core busy, process time inflates (+49 % measured
-        # on 18 saturated cores) and the test failed at p99 61.5 ms on this runner
-        # (d212c6ff) while the guard itself was unchanged; alone it read 52.4 ms
-        # against the old 50 ms (58e1c484), so the owner set 75 ms (D98). The wiring's budget
-        # (1.5 s of process time per 120 s take, both arms) is measured alone too: under -n auto
-        # it failed at 1.54 s on release/2.41 (run 48978299539). Each own run fails if its test
-        # is gone (pytest exits 4 on an unknown node id).
-        run: |
-          cd physical_ai_tools/physical_ai_server
-          python -m pytest test/ -q -n auto --dist loadfile --deselect test/test_tower_guard.py::test_runtime_budget_here --deselect test/test_tower_guard.py::test_wiring_a_replay_is_one_polyline_with_the_rules_own_verdict_within_the_budget
-          python -m pytest test/test_tower_guard.py::test_runtime_budget_here -q
-          python -m pytest test/test_tower_guard.py::test_wiring_a_replay_is_one_polyline_with_the_rules_own_verdict_within_the_budget -q
-
       - name: The Pi firewall in a real kernel (as root, SA-05)
         # VB-05 (2026-11-15): tests/test_pi_firewall_netns.py builds three
         # network namespaces and runs pi_agent/firewall.py's rules in netfilter
@@ -237,6 +204,96 @@ jobs:
           fi
           printf '%s\n' "$out" | grep -Eq '^Ran [1-9][0-9]* tests? in ' \
             || { echo "::error::test_pi_firewall_netns.py ran no test"; exit 1; }
+
+  server-tests:
+    # The robot server's suite, physical_ai_tools/physical_ai_server/test, the longest of the Python
+    # suites: a job of its own since 2026-12-24 (python-unit-tests runs the others).
+    runs-on: ubuntu-26.04
+    # 50: at least twice the 24.2 min it took at the most with its set-up in the same 33 runs (the
+    # suite alone 696 to 1 407 s; run 51188114025).
+    timeout-minutes: 50
+    env:
+      # The real-detector tests (test/pupil_required.py) need pupil_apriltags, installed below:
+      # a lost detector fails, never skips.
+      EDUBOTICS_REQUIRE_PUPIL: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"  # python-unit-tests' interpreter, for its reasons
+      - name: Install test dependencies
+        run: |
+          python -m pip install pip==26.3
+          # The very list of python-unit-tests (its comment says what each is for), and the detector.
+          python -m pip install pyyaml==6.0.3 pytest==9.2.0 numpy==1.26.4 opencv-contrib-python-headless==4.10.0.84 cryptography==50.0.2 \
+            pyarrow==25.0.0 av==15.1.0 huggingface_hub==1.23.0 \
+            fastapi==0.115.14 httpx==0.28.1 aiohttp==3.14.1 "uvicorn[standard]==0.34.3" \
+            boto3==1.43.127 botocore==1.43.127 "PyJWT[crypto]==2.15.1" \
+            pytest-xdist==3.8.0 execnet==2.1.2
+          # pupil-apriltags: the real AprilTag detector of the server image (its
+          # version), for the server suite's detector tests (EDUBOTICS_REQUIRE_PUPIL
+          # above). 1.0.4 has no wheel for Python 3.12, so pip builds its sdist; the
+          # sdist's CMakeLists asks for CMake 3.1, which the CMake 4 of the isolated
+          # build refuses unless told to behave as 3.5 (the image's workaround,
+          # docker/physical_ai_server/Dockerfile).
+          CMAKE_POLICY_VERSION_MINIMUM=3.5 python -m pip install pupil-apriltags==1.0.4
+      - name: Roboter Studio workflow + IK unit tests (pure-Python, no ROS)
+        # numpy + opencv + pupil_apriltags (workflow modules import ROS/onnx/pupil
+        # lazily; the real-detector tests fail without pupil, EDUBOTICS_REQUIRE_PUPIL).
+        # Covers the closed-form IK round-trip + base_yaw, the AprilTag
+        # tag-pose/yaw math (the SOLE automated guard for the orientation chain —
+        # the IK self-check is position-only), the object catalog schema, the
+        # motion/named-object grasp handlers, calibration, projection, the
+        # interpreter, and the trajectory builder. These are pytest-style
+        # (monkeypatch/tmp_path/pytest.approx fixtures), so this is a pytest run,
+        # NOT unittest discover. Previously this dir was compileall-checked only.
+        # On every core, one worker per file (owner decision D92, 2.41.0): the
+        # tower-guard and route proofs made the serial run ~40 min on this runner
+        # (19:51 on an Apple M5 Pro). loadfile keeps each file in one process, as the suite
+        # was built and verified. The tower guard's runtime budget (D72/D98: p99 <=
+        # 75 ms of process time per leg, owner-set) is measured ALONE after the
+        # parallel run: with every core busy, process time inflates (+49 % measured
+        # on 18 saturated cores) and the test failed at p99 61.5 ms on this runner
+        # (d212c6ff) while the guard itself was unchanged; alone it read 52.4 ms
+        # against the old 50 ms (58e1c484), so the owner set 75 ms (D98). The wiring's budget
+        # (1.5 s of process time per 120 s take, both arms) is measured alone too: under -n auto
+        # it failed at 1.54 s on release/2.41 (run 48978299539). Each own run fails if its test
+        # is gone (pytest exits 4 on an unknown node id).
+        # --max-worker-restart=0: a test that ends its own process (a segmentation fault in the
+        # AprilTag library, run 51496545916) ends the run at once, red, with its name. xdist would start
+        # another worker instead and, with loadfile, wait for ever: that run stood at 98 % for
+        # 22 minutes until the job was cut (tests/test_ci_python_tests_gate.py).
+        # OPENBLAS_NUM_THREADS=1: numpy's BLAS otherwise opens a thread per core in every worker,
+        # for matrices of 4 by 4 (the four longest files on four cores: 411 s instead of 501).
+        # Not on the two budget runs: their limits were measured without it.
+        run: |
+          cd physical_ai_tools/physical_ai_server
+          OPENBLAS_NUM_THREADS=1 python -m pytest test/ -q -n auto --dist loadfile --max-worker-restart=0 --deselect test/test_tower_guard.py::test_runtime_budget_here --deselect test/test_tower_guard.py::test_wiring_a_replay_is_one_polyline_with_the_rules_own_verdict_within_the_budget
+          python -m pytest test/test_tower_guard.py::test_runtime_budget_here -q
+          python -m pytest test/test_tower_guard.py::test_wiring_a_replay_is_one_polyline_with_the_rules_own_verdict_within_the_budget -q
+
+  python-tests:
+    # The one check that says „the Python suites are green": a ruleset asks for it by this name
+    # (release/**; main asks for none today). It must run whatever became of the parts, because
+    # GitHub counts a required check that was skipped as passed: always(), and red for every
+    # result but success (failure, cancelled, which a timeout is too, skipped).
+    # tests/test_ci_python_tests_gate.py runs this step with every combination.
+    needs: [python-unit-tests, server-tests]
+    if: ${{ always() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Both parts are green
+        env:
+          UNIT: ${{ needs.python-unit-tests.result }}
+          SERVER: ${{ needs.server-tests.result }}
+        run: |
+          red=0
+          if [ "$UNIT" != success ]; then echo "::error::python-unit-tests: ${UNIT:-no result}"; red=1; fi
+          if [ "$SERVER" != success ]; then echo "::error::server-tests: ${SERVER:-no result}"; red=1; fi
+          exit "$red"
 
   shell-lint:
     runs-on: ubuntu-26.04
@@ -503,7 +560,7 @@ jobs:
     # The four ps_* install-hardening guards, run DIRECTLY so their
     # `::error file=…,line=…` / `::warning` annotations land on the diff.
     #
-    # They are also exercised by python-tests via
+    # They are also exercised by python-unit-tests via
     # tests/test_ps_guard_scripts.py::TestGuardsCleanOnRealTree — but that path
     # runs them under subprocess.run(capture_output=True), which swallows every
     # annotation: a failure showed up only as "returncode != 0" inside a unittest
@@ -1049,7 +1106,7 @@ jobs:
         # force_reinstall= kwarg.
         #
         # training_handler.py is intentionally NOT imported: it needs supabase and
-        # huggingface_hub, which only the training images carry (python-tests
+        # huggingface_hub, which only the training images carry (python-unit-tests
         # compiles it and runs it under stubs).
         working-directory: robotis_ai_setup/modal_training
         run: |
@@ -1901,13 +1958,12 @@ jobs:
 
   native-tests:
     # The native app's deps-free tests, robotis_ai_setup/tests/test_native_*.py (C compiles,
-    # the soft board, the protocol and kernel vectors): the other part of python-tests'
+    # the soft board, the protocol and kernel vectors): the other part of python-unit-tests'
     # „Unit tests" (owner decision 2026-12-11). Run there, round 1 took that step from
     # ~10.5 to 26.6 min and the job past its 45-minute limit. ONE predicate splits the suite
     # (.github/scripts/unit_test_partition.py); tests/test_ci_unit_test_partition.py holds
     # the two parts to every module once. A branch without native modules passes the part
-    # with a notice (release/2.41's own ci.yml has no such job). At the end of the file:
-    # tests/test_pi_firewall_netns.py reads python-tests as the text up to shell-lint.
+    # with a notice (release/2.41's own ci.yml has no such job).
     runs-on: ubuntu-26.04
     # A process per module, as many at once as the runner has processors (2026-12-24: one process
     # was cut at 40 minutes, run 51469140480; main's took 32.1, run 51458070392). By those two
@@ -1922,7 +1978,7 @@ jobs:
       EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE: "1"
       # test_native_spikes_sandbox.py's Java write probe needs a JDK >= 17
       # ($JAVA_HOME_21_X64 on ubuntu-26.04); exactly 1 makes a lost JDK fail
-      # instead of skipping, as in python-tests (owner, 2026-12-12).
+      # instead of skipping, as in python-unit-tests (owner, 2026-12-12).
       EDUBOTICS_REQUIRE_JAVAC: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1930,11 +1986,11 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.12"  # python-tests' interpreter: the same suite, the same floor
+          python-version: "3.12"  # python-unit-tests' interpreter: the same suite, the same floor
       - name: Install test dependencies
         run: |
           python -m pip install pip==26.3
-          # Each at python-tests' version (tests/test_ci_supply_chain_pins.py): pyyaml (the
+          # Each at python-unit-tests' version (tests/test_ci_supply_chain_pins.py): pyyaml (the
           # CI-shape tests), numpy (the rail fixture's producers), cryptography (the firmware
           # signing test), av + pyarrow (the spike probes; without them two tests skip).
           python -m pip install pyyaml==6.0.3 numpy==1.26.4 cryptography==50.0.2 av==15.1.0 pyarrow==25.0.0

@@ -1,15 +1,15 @@
 """The cloud API's production image runs the Python version CI tests it on (2026-11-10).
 
 Until then the Railway image was `python:3.11-slim`, a floating tag, while
-ci.yml::python-tests ran the API's suite on 3.12 and W2's import probe on 3.11.
+ci.yml's Python tests ran the API's suite on 3.12 and W2's import probe on 3.11.
 Pinned here:
 
 * cloud_training_api/Dockerfile builds on `python:3.12.<patch>-slim@sha256:<64 hex>`:
   a digest, never a floating tag, and exactly one FROM.
 * W2's probe job (railway-deploy-cloud-api.yml::schema-probe) and
-  ci.yml::python-tests set up the image's minor version.
+  ci.yml::python-unit-tests set up the image's minor version.
 
-Deliberately stdlib + PyYAML (ci.yml's python-tests installs it).
+Deliberately stdlib + PyYAML (ci.yml's python-unit-tests installs it).
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ class CloudApiBaseImage(unittest.TestCase):
     def test_w2_and_the_test_job_run_the_images_minor_version(self):
         minor = PINNED.fullmatch(FROM.findall(DOCKERFILE.read_text(encoding="utf-8"))[0]).group(1)
         self.assertEqual(_setup_python("railway-deploy-cloud-api.yml", "schema-probe"), minor)
-        self.assertEqual(_setup_python("ci.yml", "python-tests"), minor)
+        self.assertEqual(_setup_python("ci.yml", "python-unit-tests"), minor)
 
 
 if __name__ == "__main__":

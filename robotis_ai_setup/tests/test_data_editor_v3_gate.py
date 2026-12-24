@@ -1052,6 +1052,17 @@ class DataEditorV3ModuleTest(_Base):
             self.v3.settle_edit(src.with_name(name))
         self.assertEqual(self._what_is_there(src), {'ds': ['x:0'], 'ds_2': ['y:0'], 'ds_3': ['ds:0', 'ds:1', 'ds:2', 'ds:3']})
 
+    def test_a_dataset_that_does_not_open_keeps_its_record(self):
+        """The note is damaged too, so nobody knows whose it is. Its state online is not cut away on a guess."""
+        src, new = self._split_until_rename(2)
+        S.write_json_atomic(S.journal_path(src), {'new': str(new)})
+        old = {'v': 1, 'repo_id': 'student/ds', 'hub_sha': 'a' * 40, 'files': {'data/chunk-000/file-000.parquet': 'before'}}
+        S.write_record(src, old)
+        ENGINE.unreadable = {'ds'}
+        self.v3.recover_split(src)
+        self.assertEqual(S.read_record(src), old)
+        self.assertEqual((_ids(src), _ids(new)), (['ds:1', 'ds:3'], ['ds:0', 'ds:2']))
+
     def test_an_upload_since_keeps_its_record(self):
         src, new = self._split_until_rename(3)
         since = {**S.read_json(S.journal_path(src))['records']['path'], 'hub_sha': 'c' * 40, 'synced_at': 'later'}

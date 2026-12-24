@@ -712,8 +712,8 @@ class ArmLink:
             found = self._rediscover()
             if found is not None:
                 log.info("the follower is back on %s", found.device)
-                client.close()
                 self.attach_follower(found.device, found.client)
+                client.close()                        # no longer ours: its last word, „absent“ without a reason, reaches nobody
                 self._next_rediscover_ns = None
         if self._leader is None and self._leader_scan is not None:
             found = self._leader_scan.poll()

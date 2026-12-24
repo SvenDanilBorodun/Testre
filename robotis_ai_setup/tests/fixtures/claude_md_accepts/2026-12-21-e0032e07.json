@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-21",
+ "reason": "fix round 2 (D-M3): LENS_BAND is the strict gate of the handheld step and the production check; the arm check widens it by ARM_CHECK_LENS_GUARD, no k2 range",
+ "changes": [
+  ".claude/rules/studio-calibration.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

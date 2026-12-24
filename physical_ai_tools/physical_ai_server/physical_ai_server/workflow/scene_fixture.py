@@ -10,7 +10,10 @@ literals plus pure rules, the single source every other layer reads.
 WHAT IT IS. The block between the two marker lines below is the spec's
 contract block BYTE FOR BYTE (its sha256 is pinned by
 ``test/test_scene_fixture.py``; revision 6 of the spec restored revision 4's
-block, decision D77; decision D84 then moved the V1's arm-check pose AC12).
+block, decision D77; decision D84 then moved the V1's arm-check pose AC12;
+revision 7: D2's tags, the lens of the rig's one camera (f the midpoint of its R1 and
+R5 calibrations, cx placed by choice), D4's window, P3's block, P9's
+far V1 mat tags and the re-derived guard constants (2.41.14)).
 It places the tower, the lens, the mats, the fixture tags and the clip-on
 target in the fixture frame F (origin on the joint-1 axis at the table
 surface, x forward, y left, z up), and carries the tower guard's allowance
@@ -57,9 +60,9 @@ AIM_F = (0.08278, 0.02924, 0.0)    # the optical axis hits the table here (re-op
 CAMERA_ROLL = "none"                      # image x = normalise(axis x (0,0,1)), image y (down) = axis x image_x; image top = far side of the table
 LENS_FOLLOW_MAX_M = 0.010                 # a solved lens position farther than this from LENS_F refuses real motion (decision C7)
 CAPTURE = {"width": 1920, "height": 1080, "fps": 30, "fourcc": "MJPG"}
-OUTSIDE = {"window_x0": 320, "window_y0": 60, "window_w": 1280, "window_h": 960, "width": 640, "height": 480}
-LENS_NOMINAL = {"model": "kb2", "f_px": 1037.8, "aspect": 1.0, "cx": 959.5, "cy": 539.5, "k1": 0.0, "k2": 0.0}
-LENS_BAND = {"f_px": (965.0, 1120.0), "c_px": 40.0, "k": 0.15}
+OUTSIDE = {"window_x0": 300, "window_y0": 0, "window_w": 1440, "window_h": 1080, "width": 640, "height": 480}   # D4: the largest 4:3 window, full height, 2.25:1 (BUILD-SPEC-2.41.13 P1: x0 300)
+LENS_NOMINAL = {"model": "kb2", "f_px": 1251.0, "aspect": 1.0, "cx": 979.5, "cy": 539.5, "k1": -0.135, "k2": -0.005}   # the rig's U20CAM R1/R4/R5 2026-12-12/13 (D29); cx between the image centre and the rig's 1003-1006
+LENS_BAND = {"f_px": (1150.0, 1300.0), "cx_px": (919.5, 1039.5), "cy_px": (499.5, 579.5), "aspect": (0.985, 1.015), "k1": (-0.20, -0.05), "k2": (-0.05, 0.05)}   # the STRICT lens gate, per axis (P4): the production check's and the Kamera-Tafel's (the arm check accepts it widened by its own arm_check.ARM_CHECK_LENS_GUARD, D-M3); P-4 holds over the whole band, P-5 and the residual constants (P-2) only on the production population (band-uniform: V1 0.342 % of kits below six field tags, the calibrated V1 residual up to 17.91 mm)
 # physical tower solids at B: ORIENTED boxes (name, centre, R row by row — its COLUMNS are the box axes in F —, half extents)
 TOWER_OBB_F = (
     ("pad", (-0.09980, 0.13325, 0.00360), ((1.000000, 0.000000, 0.000000), (0.000000, 1.000000, 0.000000), (0.000000, 0.000000, 1.000000)), (0.07290, 0.05435, 0.00360)),
@@ -67,27 +70,27 @@ TOWER_OBB_F = (
     ("rib_a", (-0.10660, 0.12350, 0.02250), ((0.862618, 0.505856, 0.000000), (-0.505856, 0.862618, 0.000000), (0.000000, 0.000000, 1.000000)), (0.01878, 0.00300, 0.02250)),
     ("rib_b", (-0.07420, 0.10450, 0.01425), ((0.862618, 0.505856, 0.000000), (-0.505856, 0.862618, 0.000000), (0.000000, 0.000000, 1.000000)), (0.01878, 0.00300, 0.01425)),
     ("column", (-0.14750, 0.14750, 0.28450), ((1.000000, 0.000000, 0.000000), (0.000000, 1.000000, 0.000000), (0.000000, 0.000000, 1.000000)), (0.01500, 0.01500, 0.28050)),
-    ("block", (-0.14550, 0.14950, 0.56500), ((1.000000, 0.000000, 0.000000), (0.000000, 1.000000, 0.000000), (0.000000, 0.000000, 1.000000)), (0.02320, 0.02320, 0.04500)),
+    ("block", (-0.14550, 0.14585, 0.56500), ((1.000000, 0.000000, 0.000000), (0.000000, 1.000000, 0.000000), (0.000000, 0.000000, 1.000000)), (0.02320, 0.02685, 0.04500)),   # P3 (2.41.14): the -y face at y 119.0 mm, the printed top part's real extent (CAD-REPORT)
     ("head", (-0.10633, 0.10296, 0.59546), ((-0.361047, -0.882677, 0.300877), (-0.932548, 0.341738, -0.116488), (0.000000, -0.322639, -0.946522)), (0.01852, 0.01805, 0.02192)),
     ("lens", (-0.10030, 0.10012, 0.57595), ((-0.361047, -0.882677, 0.300877), (-0.932548, 0.341738, -0.116488), (0.000000, -0.322639, -0.946522)), (0.00850, 0.00850, 0.00550)),   # revision 4: a Ø16 barrel + 0.5 mm (CAD v3 F7: its Ø16 dummy, which the focus collar clamps, poked 0.504 mm out of revision 3's Ø14 + 0.5 box)
     ("bridge", (-0.11845, 0.11845, 0.59500), ((0.707107, 0.707107, 0.000000), (-0.707107, 0.707107, 0.000000), (0.000000, 0.000000, 1.000000)), (0.01609, 0.01500, 0.01500)),
 )
-TOWER_LEAN_AT_LENS_M = 0.0175     # undetected rigid lean at the lens (LENS_FOLLOW_MAX_M + the 6.6 mm solve error, / cos 18.8 deg)
+TOWER_LEAN_AT_LENS_M = 0.0175     # undetected rigid lean at the lens (LENS_FOLLOW_MAX_M + the mat check's lens solve error across the axis, / cos 18.8 deg; r7 p3: 6.24 mm over 7 200 kits -> 17.15, kept 17.5; revision 2: 6.6 mm)
 TOWER_AXIS_M = 0.0012             # column axis +-1.0 mm (41 H3) + the screws' 0.2 mm pull
 TOWER_BUILD_M = 0.0005            # printed-part tolerance
 TOWER_TOP_ROTATION_M = 0.0026     # block, head, lens, bridge turned within the 3 deg orientation gate
 TOWER_SAMPLE_M = 0.0015           # half of the <= 3 mm travel per sample (the dense count)
-TOWER_RESIDUAL_SERVER_M = {"v1": 0.0130, "omx": 0.0100}   # calibrated arm vs the tower placed by its tags 480/481 (D65): max over every guard-box corner and every accepted kit of every Monte Carlo cell (r6 p01: 12.25 / 9.35 mm)
-TOWER_RESIDUAL_UNCALIBRATED_M = {"v1": 0.0260, "omx": 0.0195}   # nominal kinematics vs the tower at its contract place: before a kit's first arm check, and the V1 driver (r6 p04: 25.4 / 19.1 mm over the design cells); re-sized only by RG-T1R (42)
-TOWER_RESIDUAL_DRIVER_M = 0.0260  # = TOWER_RESIDUAL_UNCALIBRATED_M["v1"]: WP-T1's literal twin (equal by test)
+TOWER_RESIDUAL_SERVER_M = {"v1": 0.0145, "omx": 0.0115}   # calibrated arm vs the tower placed by its tags 480/481 (D65): max over every guard-box corner and every accepted kit of every Monte Carlo cell, rounded up to 0.5 mm above it (r7 p2: 14.00 / 10.98 mm with the real lens, the base re-mounted (P2) and the labels' registration (R33); with the arm check's guard band (D-M3) 14.90 / 11.57 mm, one V1 design arm and one OMX stress arm over: the rule's 15.5 / 12.5 not taken, the owner keeps 14.5 / 11.5 until his bench results, 2026-12-21; r6 p01: 12.25 / 9.35 mm)
+TOWER_RESIDUAL_UNCALIBRATED_M = {"v1": 0.0290, "omx": 0.0235}   # nominal kinematics vs the tower at its contract place: before a kit's first arm check, and the V1 driver (r7 p2: 28.29 / 22.57 mm over 300 arms × 5 design cells; r6 p04: 25.4 / 19.1 mm over 750); re-sized only by RG-T1R (42)
+TOWER_RESIDUAL_DRIVER_M = 0.0290  # = TOWER_RESIDUAL_UNCALIBRATED_M["v1"]: WP-T1's literal twin (equal by test)
 TOWER_DROOP_DESIGN_ENV_RAD = {"v1": (0.027, 0.025, 0.010), "omx": (0.061, 0.045, 0.017)}   # joints 2..4: the envelope the arm check measures on the worst kit of the design prior; used until the kit's own (r6 p01)
-TOWER_DROOP_KAPPA = {"v1": 2.6, "omx": 1.8}   # the droop bound's factor: max over every accepted kit of every cell of true sag displacement / bound (r6 p01: 2.49 / 1.71)
+TOWER_DROOP_KAPPA = {"v1": 2.6, "omx": 2.0}   # the droop bound's factor: max over every accepted kit of every cell of true sag displacement / bound, + 0.05 rounded up to 0.1 (r7 p2 sample: 2.47 / 1.92, held-out seeds up to 2.79 / 1.99, the sag left uncovered <= 0.28 / 0.03 mm; r6 p01: 2.49 / 1.71)
 TOWER_DROOP_TAU_AC_NM = {"v1": (1.2732, 0.9747, 0.1169), "omx": (0.5241, 0.3509, 0.0518)}   # joints 2..4: largest |gravity torque| over the pinned arm-check poses, 45 g target at target_mount_ee, nominal link masses (r6 p06)
 TOWER_FIT_MAX_M = 0.0010          # RMS of the fixture-tag fit (8 corners) above which the tags are not where the tower carries them
 TOWER_TOP_PARTS = ("block", "head", "lens", "bridge")
 TOWER_T1_PARTS = ("block", "head", "lens", "bridge", "column", "socket")   # what WP-T1 judges (C11)
 PLATE_OUTLINE_F = ((-0.0596, -0.0886), (0.0544, 0.0886))   # base plate, outer rectangle (CAD)
-FIXTURE_TAGS_F = {480: (-0.09, 0.165), 481: (-0.14, 0.11)}   # tag centres on the fixture pad (481 as built)
+FIXTURE_TAGS_F = {480: (-0.075, 0.1575), 481: (-0.0465, 0.121)}   # tag centres in the plate's 35.00 mm pockets (D2, plate 13b)
 FIXTURE_TAG_SIZE_M = 0.025; FIXTURE_TAG_Z_M = 0.0072     # black-square edge; tag plane above the table
 MAT_TAG_SIZE_M = 0.03; MAT_CARD_M = 0.04
 MAT_NOTCH_F = {"x_max": 0.0549, "y_abs": 0.0891}   # cut-out around the plate, open to the rear edge
@@ -144,7 +147,7 @@ ARM_V1 = {
     "joint1_window_deg": (-90.0, 90.0),
     "observe_joints_rad": (0.0, 0.1, 2.2, -1.61, 0.0),
     "link_masses": ((1, 0.060, (0.0014, 0.0, 0.0276)), (2, 0.190, (0.1281, -0.0115, -0.0002)), (3, 0.150, (0.0, 0.1827, 0.0011)), (4, 0.085, (0.0122, 0.0510, 0.0)), (5, 0.140, (0.0, 0.0, 0.045))),   # (guard frame 1..5, kg, CoM in that frame): v1.urdf inertials as WP-T1's V1_LINK_MASSES, claw lumped on frame 5
-    "mat_tags_f": {400: (0.0, -0.39), 401: (0.1009, -0.3767), 402: (0.195, -0.3377), 403: (0.2758, -0.2758), 404: (0.3377, -0.195), 405: (0.3767, -0.1009), 406: (0.39, 0.0), 407: (0.3767, 0.1009), 408: (0.3377, 0.195), 409: (0.2758, 0.2758), 410: (0.195, 0.3377), 411: (0.1009, 0.3767), 412: (0.0, 0.39), 413: (0.076, 0.0)},
+    "mat_tags_f": {400: (0.0, -0.39), 401: (0.1009, -0.3767), 402: (0.195, -0.3377), 403: (0.2758, -0.2758), 404: (0.3213, -0.1855), 405: (0.3545, -0.0949), 406: (0.365, 0.0), 407: (0.3767, 0.1009), 408: (0.3377, 0.195), 409: (0.2758, 0.2758), 410: (0.195, 0.3377), 411: (0.1009, 0.3767), 412: (0.0, 0.39), 413: (0.076, 0.0)},   # P9 (2.41.14): 404-406 nearer on their azimuths (r 0.39 before), at r 0.365 or as near as keeps the card 2 mm off the printed zone (404 r 0.371, 405 r 0.367, 406 r 0.365): with the real lens they left the picture's top (BUILD-SPEC P-5)
     "target_tag_ids": (500, 501, 502, 503, 504, 505, 506, 507, 508),   # row-major over (i, j)
     "target_mount_ee": (
         (0.939693, 0.0, -0.34202, 0.0),

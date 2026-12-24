@@ -19,7 +19,9 @@ real DataManager on LeRobot 0.6.1, driven by the recorder smoke's ``Session``, e
   half back and says so; with a marker of a release before it, it refuses, and „Reparieren“ is the way on;
 * a file that another program holds while the recorder needs it, for two seconds: the lesson goes on and loses nothing;
 * the dataset stored as on Windows (``--generations``, C5-05): edited by Daten's real engine, recorded on, edited
-  again and recorded on once more, with every episode of the sessions and of the edits there at the end.
+  again and recorded on once more, with every episode of the sessions and of the edits there at the end;
+* the dataset with the tower camera's old window in its stamp (2.41.14, P8), in both layouts: a Start with the new window
+  is refused before anything is written, also after a session of today, an edit and a repair behind it.
 
 Whatever is recorded is read back by LeRobot's own loader and compared with what was shown: every picture of both cameras,
 what the arm said and what it was told. What x264 wrote into every MP4 is read afterwards. Nobody asks the Hub (C5-06
@@ -95,6 +97,47 @@ if mode in ('refused', 'unreadable'):
 
 if mode == 'repaired':
     print(json.dumps(editor.repair_dataset_v3(str(DATASET))))
+    sys.exit(0)
+
+if mode == 'framing':
+    from physical_ai_server import scene_provenance as stamps
+    import hashlib
+    new_id, old_id, old_pi = (hashlib.sha256(stamps.FRAMING_TEMPLATES[n][1].format(q=q).encode()).hexdigest()[:12]
+                              for n, q in ((2, 80), (0, 80), (0, 95)))
+    stamps.write_stamp(dataset_paths.live_dir(DATASET), old_id, 'windows')
+
+    def robot_with(profile_id):
+        smoke.DataManager._scene_camera_profile = staticmethod(
+            lambda: {'profile': 'tower_v1', 'profile_id': profile_id, 'platform': 'windows'})
+
+    def refused():
+        robot_with(new_id)
+        def tree():                         # with generations the first Start writes the pointer, before it judges
+            return {str(p): p.read_bytes() for p in (smoke.ROOT / 'smoke').rglob('*')
+                    if p.is_file() and p.name != 'current' and '.lock' not in p.name}
+        before = tree()
+        dm = smoke.DataManager(smoke.ROOT, 'omx_f', smoke.task('alt', warmup=0, episode=1, reset=0, n=1), upload_callback=None)
+        dm._record_rule = 'grid'
+        started = dm.check_lerobot_dataset(frame(0), smoke.JOINTS)
+        return [started, 'anderen Bildausschnitt der Turm-Kamera' in dm._last_warning_message, tree() == before]
+
+    def takes():
+        return LeRobotDataset('smoke/omx_f_alt', root=dataset_paths.live_dir(DATASET), video_backend='pyav').num_episodes
+    said = {'as it came': refused()}
+    robot_with(old_pi)
+    session = lesson(record_rule='grid')
+    session.run_for(30)
+    assert session.completed and takes() == 4, session.warnings
+    said['recorded on'] = refused()
+    editor.delete_episodes_v3(str(DATASET), [0])
+    said['edited'] = refused()
+    table = max((dataset_paths.live_dir(DATASET) / 'meta' / 'episodes').rglob('*.parquet'))
+    table.write_bytes(table.read_bytes()[:20])
+    dataset_sync.session_marker_path(DATASET).write_text('{}', encoding='utf-8')
+    kept = editor.repair_dataset_v3(str(DATASET), rebuild=True)['kept']
+    said['repaired'] = refused()
+    print(json.dumps({'said': said, 'kept': kept, 'takes': takes(), 'stamp': stamps.read_stamp(dataset_paths.live_dir(DATASET)) == {
+        'v': 1, 'scene_camera_profile': 'tower_v1', 'profile_id': old_id, 'platform': 'windows'}}))
     sys.exit(0)
 
 if mode == 'edited':
@@ -297,3 +340,12 @@ def test_a_dataset_in_generations_is_edited_and_recorded_on_and_loses_nothing(da
         {**whole, "in": name, "folder": ["current", name]} for name in names]}, report
     assert len(set(names)) == 2 and all(name.startswith("gen-") for name in names), "each edit makes a content of its own"
     assert (dataset.with_name(f"{NAME}.sync.json")).is_file() and not dataset.with_name(f"{NAME}.session.json").exists()
+
+
+@pytest.mark.stack
+@IN_BOTH_LAYOUTS
+def test_the_towers_two_windows_never_meet_in_a_dataset_whatever_happened_to_it(dataset, student, layout):
+    refused = [False, True, True]           # not started, in its own words, nothing changed
+    assert _report("framing", student, layout) == {
+        "said": {when: refused for when in ("as it came", "recorded on", "edited", "repaired")},
+        "kept": 3, "takes": 3, "stamp": True}

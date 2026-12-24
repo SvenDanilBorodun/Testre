@@ -1,0 +1,556 @@
+{
+ "commit": "a66afee4c060d940825bfc9d3bb2efa84162c8a3",
+ "dirty_tree": false,
+ "python": "3.12.16",
+ "numpy": "1.26.4",
+ "tool": "run_tower_residual_mc.py",
+ "contract": "repo",
+ "contract_hash": "533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918",
+ "population": "production",
+ "remount": true,
+ "labels": true,
+ "kits": 150,
+ "seeds": [
+  4,
+  5
+ ],
+ "uncal_kits": 150,
+ "uncal_seeds": [
+  4,
+  5
+ ],
+ "cells": [
+  "base",
+  "inl02",
+  "skew02",
+  "skew04",
+  "droop3x",
+  "p14",
+  "tilt05",
+  "worst",
+  "badtower",
+  "stress",
+  "zero2x",
+  "skew04d3"
+ ],
+ "probe_sha256": "c4a1ff6da2bee62cb27d0d5a773306571c944774747391387de239b38209bfad",
+ "seconds": 3982.7,
+ "route_near_pairs": {
+  "v1": {
+   "0.0": [
+    13785,
+    34517
+   ],
+   "0.9": [
+    14106,
+    34517
+   ]
+  },
+  "omx": {
+   "-0.5": [
+    11301,
+    30891
+   ],
+   "0.8": [
+    11660,
+    30891
+   ]
+  }
+ },
+ "summary": {
+  "v1": {
+   "calibrated": {
+    "res_a_p51_max_mm": 15.124,
+    "res_a_p51_by_group_mm": {
+     "upper": 12.473,
+     "column": 14.978,
+     "base": 15.124
+    },
+    "res_a_route_max_mm": 9.056,
+    "res_a_all_max_mm": 15.124,
+    "res_w_p51_max_mm": 15.124,
+    "res_w_all_max_mm": 15.124,
+    "res_a_all_kits_p51_max_mm": 15.217,
+    "gabs_ratio_max": 2.787,
+    "gabs_ratio_max_p51": 2.787,
+    "product_ratio_max": 3.696,
+    "kappa_excess_max_mm": 0.277,
+    "lens_solve_across_max_mm": 3.981,
+    "lens_solve_across": {
+     "n": 2969,
+     "p50": 1.156,
+     "p95": 2.455,
+     "p99": 3.104,
+     "max": 3.981
+    },
+    "lens_solve_along": {
+     "n": 2969,
+     "p50": 1.987,
+     "p95": 6.458,
+     "p99": 8.123,
+     "max": 10.444
+    },
+    "lens_gate_across": {
+     "n": 2969,
+     "p50": 2.294,
+     "p95": 4.564,
+     "p99": 6.593,
+     "max": 9.97
+    },
+    "fit_rms_mm": {
+     "n": 2969,
+     "p50": 0.211,
+     "p95": 0.488,
+     "p99": 0.584,
+     "max": 0.788
+    },
+    "res_a_p51_per_kit": {
+     "n": 2969,
+     "p50": 6.922,
+     "p95": 10.562,
+     "p99": 12.33,
+     "max": 15.124
+    },
+    "worst_kit": {
+     "cell": "zero2x",
+     "trial": 33,
+     "res_a_mm": {
+      "upper": 11.36438598048291,
+      "column": 14.977917552375374,
+      "base": 15.123542077852306,
+      "route": 6.262213252146424
+     }
+    },
+    "per_cell": {
+     "base": {
+      "accepted": "300/300",
+      "res_a_p51_max_mm": 11.393,
+      "res_a_route_max_mm": 6.573,
+      "res_w_p51_max_mm": 11.393,
+      "gabs_ratio_max": 1.357,
+      "product_ratio_max": 2.141,
+      "refused": {}
+     },
+     "inl02": {
+      "accepted": "299/300",
+      "res_a_p51_max_mm": 12.889,
+      "res_a_route_max_mm": 7.739,
+      "res_w_p51_max_mm": 12.889,
+      "gabs_ratio_max": 1.951,
+      "product_ratio_max": 2.984,
+      "refused": {
+       "rms": 1
+      }
+     },
+     "skew02": {
+      "accepted": "299/300",
+      "res_a_p51_max_mm": 13.132,
+      "res_a_route_max_mm": 6.833,
+      "res_w_p51_max_mm": 13.132,
+      "gabs_ratio_max": 2.762,
+      "product_ratio_max": 3.694,
+      "refused": {
+       "rms": 1
+      }
+     },
+     "skew04": {
+      "accepted": "299/300",
+      "res_a_p51_max_mm": 13.095,
+      "res_a_route_max_mm": 6.834,
+      "res_w_p51_max_mm": 13.095,
+      "gabs_ratio_max": 2.762,
+      "product_ratio_max": 3.696,
+      "refused": {
+       "rms": 1
+      }
+     },
+     "droop3x": {
+      "accepted": "299/300",
+      "res_a_p51_max_mm": 13.059,
+      "res_a_route_max_mm": 7.118,
+      "res_w_p51_max_mm": 13.059,
+      "gabs_ratio_max": 1.425,
+      "product_ratio_max": 2.003,
+      "refused": {
+       "rms": 1
+      }
+     },
+     "p14": {
+      "accepted": "299/300",
+      "res_a_p51_max_mm": 14.038,
+      "res_a_route_max_mm": 8.848,
+      "res_w_p51_max_mm": 14.038,
+      "gabs_ratio_max": 2.787,
+      "product_ratio_max": 3.646,
+      "refused": {
+       "rms": 1
+      }
+     },
+     "tilt05": {
+      "accepted": "278/300",
+      "res_a_p51_max_mm": 13.017,
+      "res_a_route_max_mm": 6.942,
+      "res_w_p51_max_mm": 13.017,
+      "gabs_ratio_max": 2.75,
+      "product_ratio_max": 3.633,
+      "refused": {
+       "mat": 21,
+       "rms": 1
+      }
+     },
+     "worst": {
+      "accepted": "279/300",
+      "res_a_p51_max_mm": 14.154,
+      "res_a_route_max_mm": 9.056,
+      "res_w_p51_max_mm": 14.154,
+      "gabs_ratio_max": 1.82,
+      "product_ratio_max": 2.272,
+      "refused": {
+       "mat": 20,
+       "rms": 1
+      }
+     },
+     "badtower": {
+      "accepted": "28/300",
+      "res_a_p51_max_mm": 11.909,
+      "res_a_route_max_mm": 6.704,
+      "res_w_p51_max_mm": 11.909,
+      "gabs_ratio_max": 1.354,
+      "product_ratio_max": 1.644,
+      "refused": {
+       "fixture_hidden": 25,
+       "rms": 6,
+       "tags_hidden": 1,
+       "too_few_poses": 44,
+       "tower": 196
+      }
+     },
+     "stress": {
+      "accepted": "8/300",
+      "res_a_p51_max_mm": 11.488,
+      "res_a_route_max_mm": 8.522,
+      "res_w_p51_max_mm": 11.488,
+      "gabs_ratio_max": 1.153,
+      "product_ratio_max": 1.26,
+      "refused": {
+       "fixture_hidden": 10,
+       "joint": 2,
+       "rms": 3,
+       "tags_hidden": 167,
+       "too_few_poses": 79,
+       "tower": 31
+      }
+     },
+     "zero2x": {
+      "accepted": "282/300",
+      "res_a_p51_max_mm": 15.124,
+      "res_a_route_max_mm": 7.916,
+      "res_w_p51_max_mm": 15.124,
+      "gabs_ratio_max": 2.765,
+      "product_ratio_max": 3.696,
+      "refused": {
+       "joint": 12,
+       "mount": 5,
+       "rms": 1
+      }
+     },
+     "skew04d3": {
+      "accepted": "299/300",
+      "res_a_p51_max_mm": 14.814,
+      "res_a_route_max_mm": 8.202,
+      "res_w_p51_max_mm": 14.814,
+      "gabs_ratio_max": 1.412,
+      "product_ratio_max": 1.97,
+      "refused": {
+       "rms": 1
+      }
+     }
+    }
+   },
+   "uncalibrated": {
+    "design_p51_max_mm": 31.105,
+    "design_all_max_mm": 31.105,
+    "design_route_max_mm": 22.51,
+    "per_kit_p51": {
+     "n": 1500,
+     "p50": 11.892,
+     "p95": 20.423,
+     "p99": 24.174,
+     "max": 31.105
+    },
+    "per_cell": {
+     "base": {
+      "p51_max_mm": 26.102,
+      "route_max_mm": 17.965
+     },
+     "inl02": {
+      "p51_max_mm": 27.12,
+      "route_max_mm": 20.203
+     },
+     "skew02": {
+      "p51_max_mm": 29.809,
+      "route_max_mm": 20.282
+     },
+     "skew04": {
+      "p51_max_mm": 31.105,
+      "route_max_mm": 22.51
+     },
+     "backlash2x": {
+      "p51_max_mm": 30.709,
+      "route_max_mm": 21.16
+     },
+     "zero2x": {
+      "p51_max_mm": 54.097,
+      "route_max_mm": 36.766
+     }
+    }
+   }
+  },
+  "omx": {
+   "calibrated": {
+    "res_a_p51_max_mm": 10.615,
+    "res_a_p51_by_group_mm": {
+     "upper": 10.615,
+     "column": 10.363,
+     "base": 10.316
+    },
+    "res_a_route_max_mm": 7.996,
+    "res_a_all_max_mm": 10.615,
+    "res_w_p51_max_mm": 10.615,
+    "res_w_all_max_mm": 10.615,
+    "res_a_all_kits_p51_max_mm": 10.615,
+    "gabs_ratio_max": 1.99,
+    "gabs_ratio_max_p51": 1.99,
+    "product_ratio_max": 2.341,
+    "kappa_excess_max_mm": 0.022,
+    "lens_solve_across_max_mm": 3.258,
+    "lens_solve_across": {
+     "n": 2962,
+     "p50": 0.997,
+     "p95": 2.087,
+     "p99": 2.562,
+     "max": 3.258
+    },
+    "lens_solve_along": {
+     "n": 2962,
+     "p50": 2.257,
+     "p95": 7.843,
+     "p99": 10.025,
+     "max": 12.987
+    },
+    "lens_gate_across": {
+     "n": 2962,
+     "p50": 2.169,
+     "p95": 4.465,
+     "p99": 6.718,
+     "max": 9.958
+    },
+    "fit_rms_mm": {
+     "n": 2962,
+     "p50": 0.216,
+     "p95": 0.482,
+     "p99": 0.615,
+     "max": 0.836
+    },
+    "res_a_p51_per_kit": {
+     "n": 2962,
+     "p50": 4.974,
+     "p95": 7.705,
+     "p99": 8.93,
+     "max": 10.615
+    },
+    "worst_kit": {
+     "cell": "worst",
+     "trial": 52,
+     "res_a_mm": {
+      "upper": 10.614540863804732,
+      "column": 10.363291087990019,
+      "base": 9.511973960916894,
+      "route": 5.939067930843773
+     }
+    },
+    "per_cell": {
+     "base": {
+      "accepted": "300/300",
+      "res_a_p51_max_mm": 8.826,
+      "res_a_route_max_mm": 5.245,
+      "res_w_p51_max_mm": 8.826,
+      "gabs_ratio_max": 1.356,
+      "product_ratio_max": 1.892,
+      "refused": {}
+     },
+     "inl02": {
+      "accepted": "300/300",
+      "res_a_p51_max_mm": 9.018,
+      "res_a_route_max_mm": 5.921,
+      "res_w_p51_max_mm": 9.018,
+      "gabs_ratio_max": 1.648,
+      "product_ratio_max": 1.774,
+      "refused": {}
+     },
+     "skew02": {
+      "accepted": "299/300",
+      "res_a_p51_max_mm": 9.242,
+      "res_a_route_max_mm": 6.577,
+      "res_w_p51_max_mm": 9.242,
+      "gabs_ratio_max": 1.588,
+      "product_ratio_max": 1.96,
+      "refused": {
+       "rms": 1
+      }
+     },
+     "skew04": {
+      "accepted": "299/300",
+      "res_a_p51_max_mm": 9.245,
+      "res_a_route_max_mm": 6.564,
+      "res_w_p51_max_mm": 9.245,
+      "gabs_ratio_max": 1.588,
+      "product_ratio_max": 1.956,
+      "refused": {
+       "rms": 1
+      }
+     },
+     "droop3x": {
+      "accepted": "298/300",
+      "res_a_p51_max_mm": 9.507,
+      "res_a_route_max_mm": 6.518,
+      "res_w_p51_max_mm": 9.507,
+      "gabs_ratio_max": 1.482,
+      "product_ratio_max": 1.762,
+      "refused": {
+       "rms": 2
+      }
+     },
+     "p14": {
+      "accepted": "290/300",
+      "res_a_p51_max_mm": 10.091,
+      "res_a_route_max_mm": 6.968,
+      "res_w_p51_max_mm": 10.091,
+      "gabs_ratio_max": 1.857,
+      "product_ratio_max": 2.044,
+      "refused": {
+       "too_few_poses": 10
+      }
+     },
+     "tilt05": {
+      "accepted": "273/300",
+      "res_a_p51_max_mm": 9.499,
+      "res_a_route_max_mm": 6.555,
+      "res_w_p51_max_mm": 9.499,
+      "gabs_ratio_max": 1.99,
+      "product_ratio_max": 2.081,
+      "refused": {
+       "mat": 26,
+       "rms": 1
+      }
+     },
+     "worst": {
+      "accepted": "275/300",
+      "res_a_p51_max_mm": 10.615,
+      "res_a_route_max_mm": 7.06,
+      "res_w_p51_max_mm": 10.615,
+      "gabs_ratio_max": 1.689,
+      "product_ratio_max": 2.341,
+      "refused": {
+       "mat": 22,
+       "mount": 1,
+       "rms": 2
+      }
+     },
+     "badtower": {
+      "accepted": "28/300",
+      "res_a_p51_max_mm": 7.608,
+      "res_a_route_max_mm": 4.566,
+      "res_w_p51_max_mm": 7.608,
+      "gabs_ratio_max": 1.371,
+      "product_ratio_max": 1.515,
+      "refused": {
+       "fixture_hidden": 25,
+       "lens": 1,
+       "rms": 8,
+       "too_few_poses": 12,
+       "tower": 226
+      }
+     },
+     "stress": {
+      "accepted": "13/300",
+      "res_a_p51_max_mm": 8.368,
+      "res_a_route_max_mm": 5.955,
+      "res_w_p51_max_mm": 8.368,
+      "gabs_ratio_max": 1.264,
+      "product_ratio_max": 1.305,
+      "refused": {
+       "fixture_hidden": 10,
+       "rms": 2,
+       "tags_hidden": 198,
+       "too_few_poses": 23,
+       "tower": 54
+      }
+     },
+     "zero2x": {
+      "accepted": "289/300",
+      "res_a_p51_max_mm": 10.316,
+      "res_a_route_max_mm": 7.996,
+      "res_w_p51_max_mm": 10.316,
+      "gabs_ratio_max": 1.689,
+      "product_ratio_max": 1.901,
+      "refused": {
+       "joint": 9,
+       "rms": 1,
+       "tower": 1
+      }
+     },
+     "skew04d3": {
+      "accepted": "298/300",
+      "res_a_p51_max_mm": 10.125,
+      "res_a_route_max_mm": 7.076,
+      "res_w_p51_max_mm": 10.125,
+      "gabs_ratio_max": 1.464,
+      "product_ratio_max": 1.742,
+      "refused": {
+       "rms": 2
+      }
+     }
+    }
+   },
+   "uncalibrated": {
+    "design_p51_max_mm": 19.134,
+    "design_all_max_mm": 19.134,
+    "design_route_max_mm": 16.952,
+    "per_kit_p51": {
+     "n": 1500,
+     "p50": 8.821,
+     "p95": 14.62,
+     "p99": 16.301,
+     "max": 19.134
+    },
+    "per_cell": {
+     "base": {
+      "p51_max_mm": 15.914,
+      "route_max_mm": 14.247
+     },
+     "inl02": {
+      "p51_max_mm": 16.805,
+      "route_max_mm": 13.721
+     },
+     "skew02": {
+      "p51_max_mm": 16.53,
+      "route_max_mm": 14.382
+     },
+     "skew04": {
+      "p51_max_mm": 19.134,
+      "route_max_mm": 16.952
+     },
+     "backlash2x": {
+      "p51_max_mm": 17.208,
+      "route_max_mm": 15.066
+     },
+     "zero2x": {
+      "p51_max_mm": 30.551,
+      "route_max_mm": 27.117
+     }
+    }
+   }
+  }
+ }
+}

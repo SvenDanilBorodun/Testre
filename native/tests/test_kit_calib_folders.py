@@ -1048,6 +1048,17 @@ def test_a_slow_disk_misses_other_folders_at_the_next_start(kit, disk, monkeypat
     assert number > 0
 
 
+def test_our_own_folder_may_take_longer_to_answer(kit, disk, monkeypatch):
+    """Without it nothing can be chosen."""
+    for sid in (A, B):
+        put(kit, disk, sid, "2030-01-01T00:00:00Z", whose=sid)
+    monkeypatch.setattr(kit_calib, "ANSWER_S", 0.2)
+    monkeypatch.setattr(kit_calib, "OWN_S", 10.0)
+    asked(monkeypatch, each=0.6)
+    found = kit_calib.survey(kit / "calib", A)
+    assert [record.folder for record in found.records] == [A] and found.unread == {B: "TimeoutError no answer"}
+
+
 def test_what_never_answers_costs_the_others_little(kit, disk, monkeypatch):
     """Five folders that hang and seven that do not, and time for three that hang."""
     sids = [f"{A.rpartition('-')[0]}-{number}" for number in range(1001, 1013)]

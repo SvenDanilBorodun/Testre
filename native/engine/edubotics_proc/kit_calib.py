@@ -383,15 +383,15 @@ def survey(calib, own: str = "", seconds: Optional[float] = None) -> Found:
 
     def ask(name: str) -> None:
         held.pop(name, None)
-        left = began + (ALL_S if seconds is None else seconds) - time.monotonic()
+        left, whole = began + (ALL_S if seconds is None else seconds) - time.monotonic(), OWN_S if name == own else ANSWER_S
         try:
             if left > 0:
-                records, found.lists[name] = within(min(ANSWER_S, left), lambda: _folder(Path(calib, name)))
+                records, found.lists[name] = within(min(whole, left), lambda: _folder(Path(calib, name)))
                 found.records.extend(records)
                 return
             why = LATE
         except TimeoutError as error:
-            why = _named(error) if left >= ANSWER_S else LATE
+            why = _named(error) if left >= whole else LATE
         except Exception as error:       # noqa: BLE001 - whatever another account wrote ends no start
             why = _named(error)
             if getattr(error, "winerror", None) in (32, 33):

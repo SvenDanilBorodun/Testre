@@ -711,8 +711,12 @@ names it and how many degrees it is past.
 
   The failing image needs a build number above every copy (`native/firmware/hat_a/BUILD_NUMBER`, changed for this one build
   and put back). Fifty times the program says NOW: pull the USB cable AND switch the 12 V off, then plug both in when it
-  asks. A relay does it with `--off "<command>" --on "<command>"`. It fails when the board does not answer, runs an image
-  nobody sent, or answers a chunk later than 1 s. The record holds the longest answer (`chunk_worst_ms`) and, in the board's own
+  asks: **never before it says so**, for an answer that stays away earlier is the board's fault. The last three cuts end one
+  good image on trial, and it must be taken afterwards all the same. A relay does it with `--off "<command>" --on "<command>"`.
+  It fails when the board does not answer, runs an image nobody sent, restarts without a cut (it is asked for its reset reason
+  after every one), takes an older image or a wrong signature, refuses the failing image before or after its third time, or
+  answers a chunk later than the arm link waits (2 s). Should you read a panic text of the board's: the interrupt watchdog's
+  always names CPU0, whichever core it was. The record holds the longest answer (`chunk_worst_ms`) and, in the board's own
   clock, the longest time a flash operation stopped it (`longest_flash_operation_us`): **the first measurement of a real sector
   erase. `CONFIG_ESP_TASK_WDT_TIMEOUT_S` must be at least twice that, and `dfu.py`'s bound rests on the datasheet's 400 ms until
   then.** It needs no arm, only the HAT with its two plugs.

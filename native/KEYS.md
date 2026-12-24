@@ -66,11 +66,14 @@ native/firmware/hat_a/sign_release.sh --self-test   # throwaway keys only; prove
 
 ### A pilot firmware (the release key; the owner)
 
-`tools/fwsign.py` refuses with exit code 3, before the key is used, unless the image is a `prod` image built from a
-committed state with both committed public keys, passed every check of `build.sh`, and is newer than every firmware
-under `native/firmware/releases/`; and as long as `tools/pilot_gate.py` has a condition open: the owner's answer
-`OWNER-FW-CI` is on file, and no value waits for a bench any more (`native/bench/unmeasured.json` is empty). A part that
-needs a condition of its own adds one line there.
+`tools/fwsign.py` refuses with exit code 3, before the key is used, unless the image is a `prod` image with both committed
+public keys, passed every check of `build.sh`, and is newer than every firmware signed in this repository, by 100 build
+numbers at most: a board that has taken a number never goes back below it. It must have been built from the very commit
+that is checked out, with nothing under `native/` changed since, so **sign before you commit anything else**, and commit the
+SIGNED-MANIFEST.json before the next one. And it refuses as long as `tools/pilot_gate.py` has a condition open: the owner's
+answer `OWNER-FW-CI` is on file, no value waits for a bench any more (`native/bench/unmeasured.json` is empty), P7 and the HIL
+checklist are signed off, the protocol is frozen. A part that needs a condition of its own adds one line there. What is
+signed is the script's own copy, taken before anything is checked: a build in the other terminal changes nothing.
 
 ```bash
 cd native/firmware/hat_a

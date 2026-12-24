@@ -395,8 +395,14 @@ if PC.WINDOWS:
         """The page's list asks for these files in another process, whenever it likes."""
         old, new = tmp_path / 'record.json', tmp_path / 'new'
         old.write_bytes(b'0')
-        look = subprocess.Popen([sys.executable, '-I', '-c', 'import os, sys, pathlib\nold = pathlib.Path(sys.argv[1])\nprint(flush=True)\n'
-                                 'while True:\n    old.exists(), old.stat(), os.path.getmtime(old)', str(old)], stdout=subprocess.PIPE)
+        look = subprocess.Popen([sys.executable, '-I', '-c', textwrap.dedent('''
+            import contextlib, os, pathlib, sys
+            old = pathlib.Path(sys.argv[1])
+            print(flush=True)
+            while True:
+                with contextlib.suppress(OSError):
+                    old.exists(), old.stat(), os.path.getmtime(old)
+        '''), str(old)], stdout=subprocess.PIPE)
         try:
             look.stdout.readline()
             refused = 0

@@ -58,8 +58,8 @@ def grant_runtime(sid_text: str, folder) -> None:
     finally:
         api().LocalFree(new)
         api().LocalFree(descriptor)
-    # Windows hands the entry down, but did not to a file that had been moved in (run 51450109919). Such a one drops the list
-    # it brought and takes what its folder hands down.
+    # Windows hands the entry down, but not to a file with a PROTECTED list, as JDK's jar tool leaves one (runs 51450109919,
+    # 51465037725). Such a one drops its list and takes what its folder hands down.
     for shut in _unshared(sid_text, path):
         check_code(api().SetNamedSecurityInfoW(shut, _SE_FILE_OBJECT, _DACL_SECURITY_INFORMATION | _UNPROTECTED, None, None,
                                                _NOTHING_OF_ITS_OWN, None), f"SetNamedSecurityInfoW({shut})")

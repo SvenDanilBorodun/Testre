@@ -139,8 +139,8 @@ def test_the_linked_java_compiles_and_runs_the_runners_own(tmp_path, monkeypatch
             "jdk.crypto.ec", "jdk.httpserver", "jdk.localedata", "jdk.management", "jdk.net", "jdk.random", "jdk.unsupported",
             "jdk.xml.dom"} <= names
     assert not {name for name in names if "incubator" in name or name in ("jdk.jlink", "jdk.jpackage", "jdk.attach")}, names
-    assert started == ["jlink", "javac", "java"], "JDK's jar tool writes its file in the temp folder and moves it: a moved file \
-keeps the access list of where it was made, and the container cannot read it (run 51450109919)"
+    assert started == ["jlink", "javac", "java"], "JDK's jar tool leaves a protected access list on its file, \
+and the container cannot read it (runs 51450109919, 51465037725)"
     # A jar and no folder: javac looks into a folder only after it asked for its real path, which the container refuses.
     assert _files(tmp_path / "runner") == {"edubotics.jar"}
     with zipfile.ZipFile(tmp_path / "runner" / "edubotics.jar") as library:

@@ -132,8 +132,8 @@ def stage_java(jdk: Path, target: Path, library: Path) -> None:
     with tempfile.TemporaryDirectory() as classes:
         _run(jdk / "bin" / f"javac{ending}", "-Xlint:all", "-Werror", "-encoding", "UTF-8", "-d", classes,
              *sorted((RUNNER / "java").rglob("*.java")))
-        # Written where it lies. JDK's own jar tool writes into the temp folder and moves the file, which then keeps the access
-        # list of the place it was made in: the container could read everything here but this (run 51450109919).
+        # JDK's own jar tool leaves a protected access list on its file, which takes nothing from the folder's: the container
+        # could not read it.
         with zipfile.ZipFile(library, "w", zipfile.ZIP_DEFLATED) as jar:
             for path in sorted(Path(classes).rglob("*.class")):
                 jar.write(path, path.relative_to(classes).as_posix())

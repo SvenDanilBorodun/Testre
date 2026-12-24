@@ -334,20 +334,22 @@ def test_a_program_can_read_every_file_of_the_runtime(rig, record_property):
     assert program.said == [str(files)] and first is None, (first, program.story()[-3000:])
 
 
-def test_a_file_that_was_moved_into_the_runtime_is_let_in(rig, record_property):
-    """An updater, or JDK's jar tool: the file keeps the access list of where it was made. Recorded is what Windows makes of
-    it, before and after the folder's entry is written."""
+def test_a_file_that_was_moved_into_the_runtime_or_has_a_list_of_its_own_is_let_in(rig, record_property):
+    """An updater moves one in; JDK's jar tool leaves a protected list, which takes nothing from the folder's. Recorded is what
+    Windows makes of them, before and after the folder's entry is written."""
     folder, made = rig.runtime.parent / "bewegt", Path(tempfile.gettempdir(), "edubotics-bewegt.txt")
     try:
         folder.mkdir()
         (folder / "hier.txt").write_text("hier", encoding="utf-8")
         made.write_text("bewegt", encoding="utf-8")
         os.replace(made, folder / "bewegt.txt")
-        record_property("moved_before", _access(folder / "bewegt.txt"))
+        (folder / "eigen.txt").write_text("eigen", encoding="utf-8")
+        subprocess.run(["icacls", str(folder / "eigen.txt"), "/inheritance:d"], check=True, capture_output=True, timeout=60)
+        record_property("before", _access(folder / "bewegt.txt") + _access(folder / "eigen.txt"))
         win_acl.grant_runtime(rig.container.sid, folder)
-        record_property("moved_after", _access(folder / "bewegt.txt"))
-        program = rig.run(f"for name in ('hier.txt', 'bewegt.txt'):\n    print(open({str(folder)!r} + '\\\\' + name).read())\n")
-        assert program.said == ["hier", "bewegt"], program.story()
+        record_property("after", _access(folder / "bewegt.txt") + _access(folder / "eigen.txt"))
+        program = rig.run(f"for name in ('hier', 'bewegt', 'eigen'):\n    print(open({str(folder)!r} + '\\\\' + name + '.txt').read())\n")
+        assert program.said == ["hier", "bewegt", "eigen"], program.story()
     finally:
         shutil.rmtree(folder, ignore_errors=True)
         made.unlink(missing_ok=True)

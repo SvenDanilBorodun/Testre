@@ -164,7 +164,7 @@ def planted(rig):
 
 
 @pytest.mark.depsfree
-@pytest.mark.skipif(WINDOWS or os.geteuid() == 0, reason="Windows' own: test_a_file_that_was_moved_into_the_runtime_…")
+@pytest.mark.skipif(WINDOWS or os.geteuid() == 0, reason="Windows' own: test_a_file_that_was_moved_into_the_runtime_or_…")
 def test_a_file_the_container_cannot_read_is_found_at_the_start_and_let_in(rig, monkeypatch, planted, caplog):
     monkeypatch.setattr(self_test, "LANGUAGES", ("python",))
     monkeypatch.setattr(product.win_acl, "grant_runtime", lambda sid, folder: planted.chmod(0o600))

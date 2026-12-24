@@ -517,7 +517,7 @@ USER, IN = "(A;ID;FA;;;S-1-5-21-7)", "(A;{}ID;0x1200a9;;;" + SID + ")"
 
 class AclWindows:
     """Access lists as text, by path. What is written to a folder is handed down to what lies below it, but not to
-    ``passed_by``: a file that was moved in, as run 51450109919 met one."""
+    ``passed_by``: a file whose list is protected, as run 51450109919 met one."""
 
     def __init__(self, folder: Path, fail=None, passed_by=(), stays_shut=()) -> None:
         self.fail, self.calls, self.held, self._next = fail, [], {}, 0x1000

@@ -41,6 +41,7 @@ from edubotics_runtime.logger import SINK  # noqa: E402
 
 pytestmark = pytest.mark.stack
 USERS = fake_ntfs.ALIASES["BU"]
+D = A.rpartition("-")[0] + "-1004"
 SPLIT = {"arm_check": "camera_only", "camera_only": "arm_check"}
 
 
@@ -115,7 +116,9 @@ def test_a_copy_is_nobody_s_measurement(pc):
     word = pc.start(B)
     assert (word["present"], word["code"], word["changed"]) == (False, "gone", True) and pc.lies_in(B) == {}
     assert pc.aside(B) == [], "a copy is deleted, not kept"
-    assert pc.start(B)["code"] == "gone" and pc.start(C)["code"] == "none"
+    word = pc.start(B)
+    assert (word["code"], word["changed"]) == ("gone", False), "it is said once, and still to be read"
+    assert pc.start(C)["code"] == "none"
 
 
 def test_the_student_s_own_click_on_a_copy_stays(pc):
@@ -302,6 +305,34 @@ def test_what_was_put_back_from_a_backup_is_as_old_as_it_was(pc, tmp_path):
     assert pc.reads(C) == second != third, "the third is gone with its folder; the second had seen the first"
 
 
+def test_a_copy_tells_of_its_original(pc, tmp_path):
+    """The original was gone before C ever started; C had seen it all the same, in B's folder."""
+    pc.start(A)
+    pc.measure(A)
+    pc.start(B)
+    shutil.move(pc.root / "calib" / A, tmp_path / "away")
+    pc.start(C)
+    pc.now -= datetime.timedelta(days=700)
+    second = pc.measure(C)
+    shutil.move(tmp_path / "away", pc.root / "calib" / A)
+    assert pc.start(D)["folder"] == C and pc.reads(D) == second
+
+
+def test_an_account_forgets_only_what_lies_nowhere_any_more(pc):
+    """Years of records: the list does not grow for ever, and one that still lies there is never forgotten, however old."""
+    pc.start(B)
+    pc.measure(B)
+    old, gone = kit_calib.fingerprint(pc.reads(B)), [f"{number:064x}" for number in range(300)]
+    pc.start(A)
+    pc.measure(A)
+    path = pc.file(A, "seen.json")
+    path.write_text(json.dumps({**json.loads(path.read_text("utf-8")), "seen": [old, *gone]}))
+    pc.start(A)
+    seen = json.loads(path.read_text("utf-8"))["seen"]
+    assert seen == [old, *gone[-kit_state.GONE_MAX:], kit_calib.fingerprint(pc.reads(A))]
+    assert path.stat().st_size < kit_calib.FILE_MAX / 8
+
+
 def test_two_that_know_nothing_of_each_other_go_by_the_time_in_the_document(pc):
     """Only then, and never by a file's."""
     pc.start(A)
@@ -405,6 +436,7 @@ def test_a_lens_is_judged_by_the_gate_it_had_passed():
         record = calibrations.camera_only(source=source, f_px=between)
         assert record["kb"]["f"] == between and kit_state.why_not("camera_only", record, "v1") == ""
         assert "lens_f=" in kit_state.why_not("camera_only", {**record, "kb": {**record["kb"], "f": beyond}}, "v1")
+        assert "lens_field=" in kit_state.why_not("camera_only", {**record, "kb": {**record["kb"], "k2": -0.6}}, "v1")
     assert "lens_f=" in kit_state.why_not("camera_only", {**record, "lens_source": "handheld"}, "v1")
 
 
@@ -449,6 +481,30 @@ def test_an_arm_check_beyond_a_gate_is_not_taken(pc, lines, path, value):
     assert kept.startswith("arm_check.rejected-") and json.loads(pc.file(B, kept).read_text("utf-8")) == bad
 
 
+def test_behind_one_that_is_not_fit_the_order_still_counts(pc):
+    """The newest is passed over; the next is the next newest, not the one with the latest date."""
+    pc.start(A)
+    pc.measure(A)
+    pc.start(B)
+    pc.now -= datetime.timedelta(days=400)
+    second = pc.measure(B)
+    pc.start(D)
+    pc.store(D).write(changed(calibrations.arm_check(pc.utc()), "print_scale", 1.03))
+    word = pc.start(C)
+    assert (word["folder"], word["refused"]) == (B, [D]) and pc.reads(C) == second
+
+
+@pytest.mark.parametrize("path", ["camera_pose_mat.rvec.0", "camera_pose_mat.t.1", "mat_pose.2", "fixture_xy_mat.0.0", "kb.k1", "kb.f",
+                                  "mount.rvec.0", "mount.t.0", "lens_w.0", "tower_pose.0", "joint_offsets_rad.1", "tilt.0"])
+@pytest.mark.parametrize("value", [1e308, -1e308, 1.7e200])
+def test_a_number_too_large_to_be_reckoned_with_ends_nothing(pc, path, value):
+    pc.start(A)
+    good = pc.measure(A)
+    pc.start(B)
+    pc.store(B).write(changed(calibrations.arm_check(pc.utc()), path, value))
+    assert pc.start(C)["refused"] == [B] and pc.reads(C) == good
+
+
 BAD_CAMERA_ONLY = {
     "the print": ("print_scale", 1.01), "a slope": ("tilt.1", 0.001), "the tags' fit": ("tower_fit_rms_m", 0.002),
     "the mat's place": ("mat_pose.0", 0.02), "the mat's turn": ("mat_pose.2", 0.06), "the focal length": ("kb.f", 1320.0),
@@ -489,6 +545,48 @@ def test_a_camera_that_moved_with_its_whole_record_is_still_outside_the_gates():
         turned = chain.rodrigues(across * 0.07) @ chain.rodrigues(record["camera_pose_mat"]["rvec"])
         assert "axis=" in kit_state.why_not(kind, changed(record, "camera_pose_mat.rvec", list(map(float, chain.rvec_of(turned)))), "v1")
     assert arm_check.LENS_AXIAL_MAX_M < 0.03
+
+
+def moved_mat(record: dict, by) -> dict:
+    """The same picture of a mat that lies ``by`` (dx, dy, turn) further off: camera, tags and tower stay where they are, and
+    what the record says against the mat follows."""
+    import numpy as np
+    from physical_ai_server.workflow.autocal import chain, mat_check
+
+    was = mat_check.w_from_m(chain.BASE_AXIS_X["v1"], record["mat_pose"])
+    now = mat_check.w_from_m(chain.BASE_AXIS_X["v1"], pose := [a + b for a, b in zip(record["mat_pose"], by)])
+    step = np.linalg.inv(was) @ now                          # of the new mat's frame in the old one's
+    camera = np.eye(4)
+    camera[:3, :3], camera[:3, 3] = chain.rodrigues(record["camera_pose_mat"]["rvec"]), record["camera_pose_mat"]["t"]
+    camera, tags = camera @ step, np.asarray(record["fixture_xy_mat"])
+    tags = (tags - step[:2, 3]) @ step[:2, :2]
+    return {**record, "mat_pose": list(map(float, pose)), "fixture_xy_mat": tags.tolist(),
+            "camera_pose_mat": {"rvec": list(map(float, chain.rvec_of(camera[:3, :3]))), "t": camera[:3, 3].tolist()}}
+
+
+def test_a_mat_that_lies_too_far_off_is_outside_the_gates_with_everything_that_belongs_to_it():
+    from physical_ai_server.workflow import scene_fixture
+    from physical_ai_server.workflow.autocal import chain
+
+    record = calibrations.camera_only()
+    assert kit_state.why_not("camera_only", moved_mat(record, (0.004, -0.003, 0.01)), "v1") == ""
+    assert "mat_shift=" in kit_state.why_not("camera_only", moved_mat(record, (0.02, 0.0, 0.0)), "v1")
+    turned = kit_state.why_not("camera_only", moved_mat(record, (0.0, 0.0, 0.06)), "v1")
+    assert "mat_turn=" in turned and "lens_w=" not in turned and "tower_pose=" not in turned
+    assert "mat_dx=" in kit_state.why_not("arm_check", moved_mat(calibrations.arm_check(), (0.03, 0.0, 0.0)), "v1")
+    for kind, record in (("camera_only", record), ("arm_check", calibrations.arm_check())):
+        tags = [[x + (0.004 if number < 4 else 0.0), y] for number, (x, y) in enumerate(record["fixture_xy_mat"])]
+        mat = mat_of(record)
+        fit = scene_fixture.tower_pose_fit([(mat[0][0] * x + mat[0][1] * y + mat[0][3], mat[1][0] * x + mat[1][1] * y + mat[1][3])
+                                            for x, y in tags], chain.BASE_AXIS_X["v1"])
+        said = kit_state.why_not(kind, {**record, "fixture_xy_mat": tags, "tower_pose": list(fit[:3]), "tower_fit_rms_m": fit[3]}, "v1")
+        assert "fixture_fit=" in said and "tower_pose=" not in said, "two tags that do not belong together"
+
+
+def mat_of(record: dict) -> list:
+    from physical_ai_server.workflow.autocal import chain, mat_check
+
+    return mat_check.w_from_m(chain.BASE_AXIS_X["v1"], record["mat_pose"]).tolist()
 
 
 def leaves(value, path=()):
@@ -727,6 +825,7 @@ def test_a_copy_stands_in_for_the_original_that_cannot_be_read(pc, monkeypatch, 
     pc.start(A)
     pc.measure(A)
     pc.start(B)
+    pc.now -= datetime.timedelta(days=400)                   # by the clock the older one is the newer one
     second = pc.measure(B)
     pc.start(C)
     pc.store(C).set_target_removed(V1, True)
@@ -798,8 +897,8 @@ def test_hundreds_that_never_come_back_hold_no_start_either(pc, monkeypatch):
     pc.disk.held = lambda path: hold(path) if A in str(path) or C in str(path) else ever.wait(60)
     began = time.monotonic()
     word = pc.start(C)
-    ever.set()
     assert time.monotonic() - began < 10 and len(word["unread"]) == 100 and pc.reads(C) == measured
+    assert sum(thread.name == "kit-calib" for thread in threading.enumerate()) < 30, "nor is a thread left behind for each"
 
 
 def test_our_own_file_that_cannot_be_read_stays_as_it_is(pc, monkeypatch, lines):
@@ -930,6 +1029,21 @@ class PowerCut(BaseException):
     pass
 
 
+def test_the_new_one_is_on_the_disk_before_anything_points_to_it(pc, monkeypatch):
+    """A rename can reach the disk before what stands in the file does: after a power cut the calibration would be empty."""
+    pc.start(B)
+    pc.measure(B)
+    folder, done = pc.folder(A), []
+    fsync, replace = os.fsync, os.replace
+    monkeypatch.setattr(os, "fsync", lambda number: done.append(("on the disk", os.fstat(number).st_ino)) or fsync(number))
+    monkeypatch.setattr(os, "replace", lambda old, new: done.append((Path(new).name, os.stat(old).st_ino)) or replace(old, new))
+    kit_state.Account(folder, V1).choose()
+    names = [name for name, _ in done if name != "on the disk"]
+    (placed,) = [number for name, number in done if name == "arm_check.json"]
+    assert names == ["seen.json", "arm_check.json"], "and it is known for a copy before it lies there"
+    assert done.index(("on the disk", placed)) < [name for name, _ in done].index("seen.json")
+
+
 def cut(monkeypatch, at: int, lost: int = -1):
     """Every step that changes the disk, counted. The one with the number ``at`` and all after it do not happen: the process
     is gone. ``lost``: that one step never reached the disk although later ones did."""
@@ -989,9 +1103,6 @@ def test_the_power_goes_between_any_two_steps(pc, tmp_path, monkeypatch, before,
 
 
 # ── a year of a school, at random ────────────────────────────────────────────────────────────────────────────
-
-D = A.rpartition("-")[0] + "-1004"
-
 
 class School:
     """Accounts that start, measure, skip, crash and reset in any order under a clock that jumps, and an oracle that knows
@@ -1171,6 +1282,8 @@ def test_the_station_hears_of_the_choice_and_of_what_is_measured_afterwards(pc, 
     assert [(word["event"], word["folder"], word["code"], word["changed"]) for word in control.sent] == [
         ("arm_check", B, "adopted", True)]
     pc.store(A).set_target_removed(V1, True)
+    time.sleep(0.2)
+    assert len(control.sent) == 1
     measured = pc.measure(A)
     word = heard(2)
     assert (word["folder"], word["code"], word["created_utc"], word["changed"]) == (A, "own", measured["created_utc"], False)
@@ -1211,9 +1324,10 @@ def test_the_real_tier_takes_it_on_the_real_disk_before_the_node_is_there(tmp_pa
         reader.start()
     try:
         said, end = [], time.monotonic() + 300
-        while time.monotonic() < end and child.poll() is None and (not said or said[-1]["event"] != "ready"):
-            if (event := parent.receive(0.2)) is not None:
-                said += [event] if event["event"] != "port" else []
+        with contextlib.suppress(EOFError):                  # a tier that ended: the assertion shows its last lines
+            while time.monotonic() < end and (not said or said[-1]["event"] != "ready"):
+                if (event := parent.receive(0.2)) is not None:
+                    said += [event] if event["event"] != "port" else []
         assert [event["event"] for event in said] == ["arm_check", "ready"], b"".join(output[-40:]).decode("utf-8", "replace")
         assert (said[0]["folder"], said[0]["code"], said[0]["present"]) == (other.name, "adopted", True)
         parent.send("shutdown")

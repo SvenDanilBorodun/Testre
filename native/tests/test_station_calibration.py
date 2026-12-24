@@ -175,6 +175,17 @@ def test_a_name_nobody_answers_for_holds_nothing(kit, disk, monkeypatch):
     assert its.said()["own"] is True
 
 
+def test_a_look_waits_for_no_name(kit, disk, monkeypatch):
+    monkeypatch.setattr(calibration, "NAME_S", 0.1)
+    put(kit, disk, B, {**TODAY, "created_utc": AT})
+    ever = threading.Event()
+    monkeypatch.setattr(disk, "name_of", lambda sid: ever.wait(30) and "x")
+    began = time.monotonic()
+    said = looked(kit)
+    ever.set()
+    assert time.monotonic() - began < 10 and (said["present"], said["account"], said["sid_tail"]) == (True, None, "1002")
+
+
 def test_the_station_needs_no_numpy_for_it():
     """The System page comes up on a PC whose robot stack does not load."""
     code = ("import sys; sys.path.insert(0, sys.argv[1]); from edubotics_station import kit_state; "

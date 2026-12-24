@@ -897,6 +897,13 @@ def test_two_lists_that_contradict_each_other_prove_nothing(kit, disk):
     assert [folder for folder, _ in newest(kit)] == [B, A], "the time in the document"
 
 
+def test_of_two_in_one_second_the_skip_s_is_the_careful_one(kit, disk):
+    """An arm check and a skip of one session, the power gone between the store's two steps: the guard keeps its larger distance."""
+    put(kit, disk, A, "2030-01-01T00:00:00Z")
+    put(kit, disk, A, "2030-01-01T00:00:00Z", kind="camera_only")
+    assert [record.kind for record in kit_calib.originals(kit_calib.survey(kit / "calib").records)] == ["camera_only", "arm_check"]
+
+
 def test_a_ring_of_claims_ends(kit, disk):
     """Three lists of which each calls the next one older: no honest three do."""
     others = [B.replace("1002", str(number)) for number in (1003, 1004)]

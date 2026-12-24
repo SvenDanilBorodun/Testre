@@ -66,9 +66,9 @@ import traceback
 import unittest
 
 try:
-    import resource
-except ImportError:  # Windows: no RUSAGE_CHILDREN (CI runs Linux)
-    resource = None
+    from resource import RUSAGE_CHILDREN, getrusage
+except ImportError:  # Windows has none; a folder of that name on the path has nothing in it
+    getrusage = None
 
 DISCOVER_PATTERN = "test*.py"  # unittest discover's default
 NATIVE_PREFIX = "test_native_"
@@ -148,9 +148,9 @@ def suite(names: list[str]) -> unittest.TestSuite:
 # ── the clock of a run ──────────────────────────────────────────────────────
 def children_cpu_s() -> float:
     """User + system CPU of every child process reaped so far (0 where the platform has no such count)."""
-    if resource is None:
+    if getrusage is None:
         return 0.0
-    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    usage = getrusage(RUSAGE_CHILDREN)
     return usage.ru_utime + usage.ru_stime
 
 
@@ -187,6 +187,7 @@ def run_module(name: str, report: str, bound_s: float) -> int:
         verbosity=2, resultclass=lambda *a, **kw: install_clock(unittest.TextTestResult(*a, **kw))).run(suite([name]))
     with open(report, "w", encoding="utf-8") as fh:
         json.dump({"ran": result.testsRun, "skipped": len(result.skipped),
+                   "skips": {test.id(): reason for test, reason in result.skipped},
                    "failures": len(result.failures) + len(result.unexpectedSuccesses), "errors": len(result.errors),
                    "times": getattr(result, CPU_ATTR)}, fh)
     return 0 if result.wasSuccessful() else 1

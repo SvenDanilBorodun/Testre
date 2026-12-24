@@ -33,8 +33,10 @@ import sys
 import tempfile
 import textwrap
 import time
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -239,6 +241,15 @@ class ThePartsRunWhatDiscoverRuns(unittest.TestCase):
                 self.assertEqual([os.path.realpath(p) for p in path[:2]],
                                  [os.path.realpath(self.tests), os.path.realpath(self.root)])
                 self.assertEqual(path[2:], own if flags else own[1:])
+
+    def test_a_folder_called_resource_is_not_the_clock_of_the_children(self):
+        """Windows has no module ``resource``; ROS's marker folder of that name, on the native proof's path, is a package
+        with nothing in it."""
+        spec = importlib.util.spec_from_file_location("partition_beside_a_folder", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(sys.modules, {"resource": types.ModuleType("resource")}):
+            spec.loader.exec_module(module)
+        self.assertEqual(module.children_cpu_s(), 0.0)
 
     def test_a_branch_without_native_modules_passes(self):
         for name in ("test_native_beta.py", "test_native_skipped.py", "test_native_raises.py"):

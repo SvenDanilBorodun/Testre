@@ -39,7 +39,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_arm, bench_bus, record  # noqa: E402
+from lib import announce, bench_arm, bench_bus, hat_arm, keyboard, record  # noqa: E402
 
 GATES = {"stress": "B2b", "blocked": "B2c", "leader-hotplug": "B2d"}
 SIX = (1, 2, 3, 4, 5, 6)
@@ -106,21 +106,22 @@ class _Stopped(Exception):
 
 
 def _judge_supply(p999, rating, rise):
-    """The supply bars of B2b, each judged only from what the operator entered."""
-    failures = []
+    """The supply bars of B2b, each judged only from what the operator entered: (the rating needed, the failures, what nobody
+    entered — no fault of the supply)."""
+    failures, not_read = [], []
     needed = None if p999 is None else round(max(BAR_SUPPLY_MIN_A, BAR_SUPPLY_FACTOR * p999), 2)
     if p999 is None:
-        failures.append("no input-current p99.9 entered: the supply bar cannot be judged")
+        not_read.append("no input-current p99.9 entered: the supply bar cannot be judged")
     elif rating is None:
-        failures.append("no supply rating entered: the supply bar cannot be judged")
+        not_read.append("no supply rating entered: the supply bar cannot be judged")
     elif rating < needed:
         failures.append(f"supply rating {rating} A < {needed} A ({BAR_SUPPLY_FACTOR} × p99.9, at least "
                         f"{BAR_SUPPLY_MIN_A} A)")
     if rise is None:
-        failures.append("no connector temperature rise entered: its bar cannot be judged")
+        not_read.append("no connector temperature rise entered: its bar cannot be judged")
     elif rise > BAR_CONNECTOR_RISE_K:
         failures.append(f"connector rise {rise} K > {BAR_CONNECTOR_RISE_K} K")
-    return needed, failures
+    return needed, failures, not_read
 
 
 def stress(arm, args, ask, say):
@@ -149,12 +150,16 @@ def stress(arm, args, ask, say):
                 ok = sid in torques
                 raise _Stopped([round(t_now(), 3), sid, int(ok), None, None, None, None, torques.get(sid)])
 
-    refused = stopped = None
-    while t_now() < args.duration_s and refused is None and stopped is None:
+    refused = stopped = ended = None
+    while t_now() < args.duration_s and refused is None and stopped is None and ended is None:
         for pose in STRESS_CYCLE:
             try:
                 check_all()
-                glide = arm.glide_to(pose, STRESS_LEG_S, on_tick=on_tick)
+                glide = arm.glide_to(pose, STRESS_LEG_S, on_tick=on_tick, from_held=True)
+            except KeyboardInterrupt as exc:
+                arm.halt()
+                ended = exc
+                break
             except _Stopped as stop:
                 arm.halt()
                 at = arm.read_positions()
@@ -172,27 +177,52 @@ def stress(arm, args, ask, say):
                 break
             if t_now() >= args.duration_s:
                 break
-    summary = {"stress_s": round(t_now(), 1), "legs": len(legs), "refused": refused, "stopped": stopped,
+    ran_s = t_now()
+    if stopped is None and ended is None and arm.node._torque_on:
+        try:                              # the time may be up anywhere in the cycle; before he is asked for anything, his hand goes to the plug then
+            arm.glide_home()
+        except KeyboardInterrupt as exc:
+            arm.halt()
+            ended = exc
+    summary = {"stress_s": round(ran_s, 1), "legs": len(legs), "refused": refused, "stopped": stopped,
                "servos": _per_servo(rows)}
-    p999 = _number(ask("The meter's 12 V input current, p99.9 or peak (A), or Enter: "))
-    rating = _number(ask("The supply's rated current (A, its label), or Enter: "))
-    rise = _number(ask("The connector's temperature rise (K, IR thermometer), or Enter: "))
-    needed, failures = _judge_supply(p999, rating, rise)
+    bar = {"servo_resets": 0, "min_voltage_dv": BAR_MIN_VOLTAGE_DV, "supply_rating_factor": BAR_SUPPLY_FACTOR,
+           "supply_rating_min_a": BAR_SUPPLY_MIN_A, "connector_rise_k_max": BAR_CONNECTOR_RISE_K}
+    tables = {"health": (HEALTH_HEADER, rows)}
+    if ended is not None:
+        return _ended(summary, ended, {"stress": f"ended after {summary['stress_s']:.0f} of {args.duration_s:.0f} s"}), _servo_failures(summary), \
+            bar, tables
+    try:
+        p999 = _number(ask("The meter's 12 V input current, p99.9 or peak (A), or Enter: "))
+        rating = _number(ask("The supply's rated current (A, its label), or Enter: "))
+        rise = _number(ask("The connector's temperature rise (K, IR thermometer), or Enter: "))
+    except (KeyboardInterrupt, EOFError) as exc:
+        return _ended(summary, exc, {"meter": "ended before the meter's numbers were typed"}), _servo_failures(summary), bar, tables
+    needed, failures, summary["not_read"] = _judge_supply(p999, rating, rise)
     summary.update(input_current_p999_a=p999, supply_rating_a=rating, supply_rating_needed_a=needed,
                    connector_rise_k=rise)
     if refused is not None:
         failures.insert(0, f"a leg was refused: {refused}")
     if stopped is not None:
         failures.insert(0, f"stopped at {stopped['t_s']} s: servo {stopped['sid']} {stopped['reason']} (a reset?)")
+    return summary, failures + _servo_failures(summary), bar, tables
+
+
+def _ended(summary, exc, not_run):
+    """The summary of a run that Ctrl+C ended: ``run`` raises it again once the record is written."""
+    summary.update(ended_by=hat_arm.ended_by(exc), not_run=not_run)
+    return summary
+
+
+def _servo_failures(summary):
+    failures = []
     for sid, s in summary["servos"].items():
         if s["torque_off_samples"] or s["read_failures"]:
             failures.append(f"servo {sid}: {s['torque_off_samples']} Torque_Enable 0, {s['read_failures']} failed "
                             "reads (a reset?)")
         if s["min_voltage_dv"] is not None and s["min_voltage_dv"] < BAR_MIN_VOLTAGE_DV:
             failures.append(f"servo {sid}: {s['min_voltage_dv'] / 10:.1f} V < {BAR_MIN_VOLTAGE_DV / 10:.1f} V")
-    bar = {"servo_resets": 0, "min_voltage_dv": BAR_MIN_VOLTAGE_DV, "supply_rating_factor": BAR_SUPPLY_FACTOR,
-           "supply_rating_min_a": BAR_SUPPLY_MIN_A, "connector_rise_k_max": BAR_CONNECTOR_RISE_K}
-    return summary, failures, bar, {"health": (HEALTH_HEADER, rows)}
+    return failures
 
 
 def fuse_proposal(p999_a):
@@ -211,8 +241,10 @@ def blocked(arm, args, ask, say):
         return {"joint": joint, "refused": "no reading of the arm"}, ["no reading of the arm"], {}, {}
     target = list(start)
     target[index] += math.copysign(BLOCK_MOVE_RAD, args.direction)
-    ask(f"Set the padded fixture so it stops joint {joint} within {BLOCK_MOVE_RAD} rad of its "
-        f"{'positive' if args.direction > 0 else 'negative'} direction. Hand near the 12 V switch. Enter to move ")
+    announce.by_hand(ask, f"Set the padded fixture so it stops joint {joint} within {BLOCK_MOVE_RAD} rad ({math.degrees(BLOCK_MOVE_RAD):.0f} "
+                     f"degrees) of its {'positive' if args.direction > 0 else 'negative'} direction. The arm holds meanwhile.",
+                     f"Joint {joint} runs slowly into the pad ({math.degrees(BLOCK_MOVE_RAD / BLOCK_MOVE_S):.0f} degrees a second) and presses on it "
+                     f"for {BLOCK_OBSERVE_S:.0f} s.", "press")
     rows = []
     t0 = arm.time.monotonic()
 
@@ -222,19 +254,29 @@ def blocked(arm, args, ask, say):
         others = [sid for sid in SIX if sid != joint]
         rows.append(_health_row(t, a.health(others[k % len(others)])))
 
-    glide = arm.glide_to(target, BLOCK_MOVE_S, on_tick=on_tick)
-    if glide.ok:
-        arm.hold(BLOCK_OBSERVE_S, on_tick=on_tick)
+    glide = ended = None
+    try:
+        glide = arm.glide_to(target, BLOCK_MOVE_S, on_tick=on_tick, from_held=True)
+        if glide.ok:
+            arm.hold(BLOCK_OBSERVE_S, on_tick=on_tick)
+    except KeyboardInterrupt as exc:
+        arm.halt()
+        ended = exc
     final = arm.read_positions()
     eased = None
     if final is not None:
-        # Hold where it stopped: the goal set to the measured pose, so the joint stops pressing on the pad
-        # while the operator reads the question below.
-        eased = arm.glide_to(list(final), BLOCK_EASE_S).ok
-    ask(bench_arm.LIMP_AT_END)
-    arm.torque_off()
+        # Hold where it stopped: the joint's goal set to where it is, so that it stops pressing on the pad while the operator reads the
+        # question below. The others keep their goals: at its own reading an arm that hangs would drop by as much again.
+        held = arm.held_goals()
+        eased = arm.glide_to(final if held is None else [final[k] if k == index else q for k, q in enumerate(held)], BLOCK_EASE_S, from_held=True).ok
     per = _per_servo(rows)
     mine = per[str(joint)]
+    bar = {"other_servo_resets": 0, "fuse_factor": FUSE_FACTOR, "fuse_below_a": XT60_RATING_A,
+           "blocked_short_rad_min": BLOCK_MIN_ERROR_RAD}
+    tables = {"health": (HEALTH_HEADER, rows)}
+    if ended is not None:
+        return _ended({"joint": joint, "direction": args.direction, "eased_to_final": eased, "blocked_servo": mine,
+                       "others": {k: v for k, v in per.items() if k != str(joint)}}, ended, {"blocked": "ended before the joint had pressed"}), [], bar, tables
     # How far short of its target the fixture held the joint (positive: short of it, in the driven direction).
     error = None if final is None else round(args.direction * (target[index] - final[index]), 4)
     summary = {"joint": joint, "direction": args.direction, "glide": glide.ok, "refused": None if glide.ok else
@@ -253,9 +295,7 @@ def blocked(arm, args, ask, say):
             failures.append(f"servo {sid} reset or went silent while joint {joint} was blocked")
     if args.b2b_p999_a is not None:
         summary["fuse_proposal_a"] = fuse_proposal(args.b2b_p999_a)
-    bar = {"other_servo_resets": 0, "fuse_factor": FUSE_FACTOR, "fuse_below_a": XT60_RATING_A,
-           "blocked_short_rad_min": BLOCK_MIN_ERROR_RAD}
-    return summary, failures, bar, {"health": (HEALTH_HEADER, rows)}
+    return summary, failures, bar, tables
 
 
 class _Done(Exception):
@@ -279,13 +319,15 @@ def hotplug(arm, args, lines, say):
 
     say(f"Plug and unplug the leader's USB and 12 V {HOTPLUG_EVENTS // 2} times; type plug or unplug and Enter "
         "at each event.")
+    summary = {"events": events, "servos": {}}
     try:
         arm.hold(args.duration_s, on_tick=on_tick)
     except _Done:
         pass
-    summary = {"events": events, "servos": {}}
+    except KeyboardInterrupt as exc:
+        _ended(summary, exc, {"leader-hotplug": f"ended after {len(events)} of {HOTPLUG_EVENTS} events"})
     failures = []
-    if len(events) < HOTPLUG_EVENTS:
+    if len(events) < HOTPLUG_EVENTS and "ended_by" not in summary:
         failures.append(f"{len(events)} of {HOTPLUG_EVENTS} events")
     for sid in SIX:
         mine = [r for r in rows if r[1] == sid]
@@ -311,14 +353,32 @@ def _parameters(arm, args):
             "direction": args.direction, "tower_kit": arm.tower_kit, "port": args.port}
 
 
-def run(arm, args, started_at, ask=input, lines=None, say=print, script=__file__):
-    lines = lines or bench_arm.ScriptedLines()
+WHAT = {
+    "stress": "It runs from pose to pose for {minutes:.0f} minutes without a break, the claw opening and closing: HOME, over the table, far left, far "
+              "right. Read the ampere meter meanwhile; touch the plug only afterwards.",
+    "blocked": "It goes to HOME and holds there. Then you set the pad, and joint {joint} runs slowly into it after a question of its own.",
+    "leader-hotplug": "It goes to HOME and holds there for up to {minutes:.0f} minutes, while you plug the leader in and out.",
+}
+
+
+def announcement(args):
+    home = STRESS_CYCLE[-1]
+    legs = [bench_arm.quintic_leg(list(a), list(b), STRESS_LEG_S) for a, b in zip((home,) + STRESS_CYCLE, STRESS_CYCLE)] if args.profile == "stress" \
+        else [bench_arm.quintic_leg(list(home), [q + args.direction * BLOCK_MOVE_RAD * (j == args.joint - 1) for j, q in enumerate(home)], BLOCK_MOVE_S)] \
+        if args.profile == "blocked" else [[(list(home), 0.0)]]
+    return announce.Announcement(WHAT[args.profile].format(minutes=args.duration_s / 60, joint=args.joint), announce.claw(*legs), announce.SERVOS,
+                                 {"stress": "stress", "blocked": "home", "leader-hotplug": "home"}[args.profile])
+
+
+def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, say=print, script=__file__):
+    """Ctrl+C leaves the arm holding (``BenchArm.close``) and the record of what was measured."""
     gate = GATES[args.profile]
     record.preflight(gate, script, started_at=started_at, rig=record.rig(args), parameters=_parameters(arm, args),
                      notes=args.notes)
     probe = arm.probe()
     if not probe.ok:
         raise SystemExit(probe.message)
+    keyboard.go(ask, announcement(args).question())
     energised = arm.energise()
     if not energised.ok:
         raise SystemExit(energised.message)
@@ -327,24 +387,29 @@ def run(arm, args, started_at, ask=input, lines=None, say=print, script=__file__
         raise SystemExit(glide.message)
     if args.profile == "stress":
         summary, failures, bar, tables = stress(arm, args, ask, say)
-        if summary["stopped"] is None and arm.node._torque_on:
-            arm.glide_home()          # the duration may end anywhere in the cycle; never after a stop
     elif args.profile == "blocked":
         summary, failures, bar, tables = blocked(arm, args, ask, say)
     else:
         summary, failures, bar, tables = hotplug(arm, args, lines, say)
     summary["failures"] = failures
-    verdict = "fail" if failures else "pass"
-    folder = bench_arm.write_then_release(arm, ask, lambda: record.write_record(
-        gate, script, started_at=started_at, rig=record.rig(args), firmware=None,
-        parameters=_parameters(arm, args), summary=summary, proposed_bar=bar, verdict=verdict, raw_tables=tables,
-        notes=args.notes, records_dir=args.records_dir))
-    print(f"verdict by script: {verdict}" + "".join(f"\n  - {f}" for f in failures) + f"\nrecord: {folder}",
+    not_read = summary.get("not_read", [])
+    ended = "ended_by" in summary
+    verdict = "fail" if failures else "no_bar" if not_read or ended else "pass"
+
+    def write():
+        return record.write_record(gate, script, started_at=started_at, rig=record.rig(args), firmware=None, parameters=_parameters(arm, args),
+                                   summary=summary, proposed_bar=bar, verdict=verdict, raw_tables=tables, notes=args.notes,
+                                   records_dir=args.records_dir)
+
+    folder = write() if ended else bench_arm.write_then_release(arm, ask, write)
+    print(f"verdict by script: {verdict}" + "".join(f"\n  - {f}" for f in failures + not_read) + f"\nrecord: {folder}",
           flush=True)
+    if ended:
+        raise KeyboardInterrupt
     return verdict
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     bench_bus.add_port_arguments(ap)
     ap.add_argument("--profile", choices=sorted(GATES), required=True)
@@ -359,16 +424,22 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.duration_s is None:
         args.duration_s = HOTPLUG_MAX_S if args.profile == "leader-hotplug" else STRESS_S
+    return args
+
+
+@bench_bus.says_why
+def main(argv=None):
+    args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = record.utc_now()
-    arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_bus(args.port), tower_kit=args.tower_kit))
-    lines = bench_arm.OperatorLines()   # the one reader of stdin: every question goes through it too
+    arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_servos(args.port, bench_bus.ARM_IDS), tower_kit=args.tower_kit))
+    keyboard.KEYBOARD.listen()          # the plug events are typed while the arm holds
     try:
         with arm:
-            verdict = run(arm, args, started_at, ask=lines.ask, lines=lines)
-    except KeyboardInterrupt:
+            verdict = run(arm, args, started_at, lines=keyboard.KEYBOARD)
+    except (KeyboardInterrupt, EOFError):
         return 130
-    return 0 if verdict == "pass" else 1
+    return 1 if verdict == "fail" else 0
 
 
 if __name__ == "__main__":

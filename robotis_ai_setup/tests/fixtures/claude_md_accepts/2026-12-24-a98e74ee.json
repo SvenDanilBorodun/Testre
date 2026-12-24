@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "B17: RG-H1's held signals live in lib/record.py, which this rule names",
+ "changes": [
+  ".claude/rules/v1-studio-feetech.md: paths added ['native/bench/lib/record.py']"
+ ]
+}

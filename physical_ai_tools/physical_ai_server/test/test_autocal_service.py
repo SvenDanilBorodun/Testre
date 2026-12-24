@@ -40,6 +40,7 @@ import pytest
 
 import autocal_sim as S
 from physical_ai_server import robot_profiles as RP
+from physical_ai_server.utils import platform_compat
 from physical_ai_server.workflow import fixture_guard as FG
 from physical_ai_server.workflow import scene_fixture as SF
 from physical_ai_server.workflow.autocal import arm_check as AC
@@ -919,6 +920,60 @@ def test_an_arm_check_that_could_not_be_saved_never_reads_as_saved(kind, tmp_pat
     state = env.svc.state()
     assert (state['state'], state['message_de']) == ('needs_arm_check', T.STOPPED_DE)
     assert 'nichts gespeichert' in T.STOPPED_DE and _stored(env).status == 'none' and env.camera.holds == 0
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_a_cancel_while_the_arm_check_waits_for_its_file_changes_nothing_and_says_so(kind, tmp_path, monkeypatch):
+    """Windows, another program has the file: the arm check waits for it on a thread of its own. „Es wurde nichts
+    gespeichert“ would be untrue a moment later."""
+    env = _Env(kind, calib_dir=tmp_path)
+    assert env.svc.start('arm_check')[0]
+    replace, answers = os.replace, []
+
+    def waits(_seconds):
+        answers.append((env.svc.cancel(), env.svc.state()['state'], env.svc.start('mat_check')))
+
+    def held(path, new):
+        if str(new).endswith(ST.ARM_CHECK_FILE) and len(answers) < 3:
+            error = PermissionError(13, 'Zugriff verweigert', str(new))
+            error.winerror = 5
+            raise error
+        return replace(path, new)
+    monkeypatch.setattr(os, 'replace', held)
+    monkeypatch.setattr(platform_compat, 'time', types.SimpleNamespace(monotonic=time.monotonic, sleep=waits))
+    assert env.play() == 'finished'
+    assert answers == [((False, T.ARM_CHECK_ALREADY_ENDED_DE), 'arm_check_running', (False, T.ARM_CHECK_BUSY_DE))] * 3
+    assert _stored(env).status == 'ok' and env.svc.state()['state'] == 'confirm_target_removed'
+    assert env.svc.cancel() is None and env.camera.holds == 0
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_an_arm_check_nobody_let_be_saved_ends_and_a_new_one_starts_at_once(kind, tmp_path, monkeypatch):
+    """The time runs out: „Abbrechen“ is refused while it lasts, and afterwards nothing of the refusal is left."""
+    env = _Env(kind, calib_dir=tmp_path)
+    assert env.svc.start('arm_check')[0]
+    clock, during = [0.0], []
+
+    def waits(seconds):
+        clock[0] += 5.0
+        during.append(env.svc.cancel())
+
+    def held(path, new):
+        error = PermissionError(13, 'Zugriff verweigert', str(new))
+        error.winerror = 5
+        raise error
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'replace', held)
+        patch.setattr(platform_compat, 'time', types.SimpleNamespace(monotonic=lambda: clock[0], sleep=waits))
+        assert env.play() == 'finished'
+    assert len(during) >= 10 and set(during) == {(False, T.ARM_CHECK_ALREADY_ENDED_DE)}
+    state = env.svc.state()
+    assert (state['state'], state['code'], state['message_de']) == ('needs_arm_check', 'stopped', T.STOPPED_DE)
+    assert _stored(env).status == 'none' and os.listdir(tmp_path / ST.SUBDIR) == [], 'and that is true'
+    assert env.svc.cancel() is None and env.camera.holds == 0
+    env.home()
+    assert env.svc.start('arm_check')[0], 'without a wait'
+    assert env.play() == 'finished' and _stored(env).status == 'ok'
 
 
 @pytest.mark.parametrize('kind', KINDS)

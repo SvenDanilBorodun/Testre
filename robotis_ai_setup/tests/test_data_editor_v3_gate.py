@@ -579,11 +579,11 @@ class DataEditorV3ModuleTest(_Base):
         src, new = self._split_until_rename(2)
         real = Path.read_text
 
-        def read_text(path, *a, **k):
+        def unreadable(path, *a, **k):
             if path == S.journal_path(src):
                 raise OSError(24, 'Too many open files')
             return real(path, *a, **k)
-        with mock.patch.object(Path, 'read_text', read_text), self.assertRaises(OSError):
+        with mock.patch.object(Path, 'read_text', unreadable), self.assertRaises(OSError):
             self.v3.recover_split(src)
         self.assertEqual(self.v3.recover_split(src), 'back')
         self.assertEqual(_ids(src), ['ds:0', 'ds:1', 'ds:2', 'ds:3'])
@@ -596,11 +596,11 @@ class DataEditorV3ModuleTest(_Base):
         sync = self.v3._load_sibling('data_processing', 'dataset_sync')
         real = sync.read_json
 
-        def read_json(path):
+        def unreadable(path):
             if path == S.journal_path(src):
                 raise OSError(24, 'Too many open files')
             return real(path)
-        with mock.patch.object(sync, 'read_json', read_json):
+        with mock.patch.object(sync, 'read_json', unreadable):
             self.v3.split_episodes_v3(str(src), [0, 2], str(self.tmpdir / 'student' / 'neu'))
         self.assertEqual((_ids(src), S.journal_path(src).exists()), (['ds:1', 'ds:3'], False))
 

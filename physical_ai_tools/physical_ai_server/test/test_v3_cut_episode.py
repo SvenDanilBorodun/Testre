@@ -181,3 +181,43 @@ def test_a_negative_first_dts_muxes(fixtures, tmp_path):
     assert V.write_clip(src.video_file(1, key), row[f'videos/{key}/from_timestamp'],
                         row[f'videos/{key}/to_timestamp'], int(row['length']), clip) == int(row['length'])
     assert len(_decoded(clip)) == int(row['length'])
+
+
+def _harm(root, picture, how):
+    """The scene camera's video, damaged at one picture: the file ends inside it, or its bytes are others."""
+    video = root / 'videos' / 'observation.images.scene' / 'chunk-000' / 'file-000.mp4'
+    with av.open(str(video)) as c:
+        at, size = [(p.pos, p.size) for p in c.demux(video=0) if p.pts is not None][picture]
+    data = bytearray(video.read_bytes())
+    if how == 'cut':
+        del data[at + size // 2:]
+    else:
+        data[at:at + size] = bytes(255 - b for b in data[at:at + size])
+    video.write_bytes(data)
+
+
+@pytest.mark.parametrize('how', ['cut', 'other bytes'])
+@pytest.mark.parametrize('picture', [10, 19, 20, 21, 29], ids=['the first of a take', 'the last', 'the first of the last take',
+                                                               'its second', 'the last of all'])
+def test_a_torn_picture_costs_its_own_take_and_no_neighbour(tmp_path, how, picture):
+    """One torn first picture is no keyframe any more: the healthy take before it had „11 packets for 10 frames“, and the
+    repair refused the whole dataset as somebody else's recorder's. A torn last one counted as a picture (T-m1, 2026-12-24)."""
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_a', lengths=(10, 10, 10))
+    src = V.Source(root)
+    identities = [V.episode_identity(src, ep) for ep in range(3)]
+    _harm(root, picture, how)
+    src = V.Source(root)
+    hurt = picture // 10
+    gone = range(hurt, 3) if how == 'cut' else [hurt]
+    for ep in range(3):
+        if ep in gone and (how == 'cut' or picture % 10 == 0):      # other bytes inside a take: only the copy's check decodes them
+            with pytest.raises(V.SurgeryError) as e:
+                V.prove(src, ep)
+            assert e.value.code == 'layout', 'damage, and never „cannot be cut“'
+        elif ep not in gone:
+            V.prove(src, ep)
+            assert V.episode_identity(src, ep) == identities[ep]
+    if how == 'cut':
+        with pytest.raises(V.SurgeryError) as e:
+            V.integrity(root)
+        assert e.value.code == 'broken'

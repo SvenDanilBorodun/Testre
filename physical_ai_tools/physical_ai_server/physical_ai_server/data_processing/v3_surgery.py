@@ -461,40 +461,42 @@ def check_compatible(sources) -> list:
 
 # ── the ONE cutter (R-23) ───────────────────────────────────────────────────────
 
+def _pictures(container, stream):
+    """The packets that are pictures, in DECODE order. A file that ends inside one gives half of it, marked: that is
+    none, and nothing comes after it."""
+    for pkt in container.demux(stream):
+        if pkt.is_corrupt:
+            return
+        if pkt.size and pkt.dts is not None and pkt.pts is not None:
+            yield pkt
+
+
 def cut_episode(container, stream, from_ts, to_ts, length):
     """The packets of one episode, in DECODE order, by stream copy.
 
-    Boundaries are found in decode order: from the keyframe whose pts is the
-    episode's first frame up to (excluding) the next KEYFRAME at or after the
-    episode's end, or EOF (stopping at the first packet with pts >= end drops
-    trailing B-frames of an unaligned source: 5 wrong clips in P20). Refuses
-    (``SurgeryError('unaligned')``) unless the first packet is a keyframe at
-    exactly ``from_pts``, every packet's pts lies in ``[from_pts, to_pts)``, the
-    pts are distinct and there are exactly ``length`` of them. Returns
-    ``(packets, from_pts, to_pts)``."""
+    From the keyframe whose pts is the episode's first frame up to (excluding) the
+    first packet at or after the episode's end, or EOF. What is behind the end is
+    never asked for anything: a neighbour's damaged first packet is no keyframe any
+    more. Refuses (``SurgeryError('unaligned')``) unless there are exactly
+    ``length`` packets with distinct pts in ``[from_pts, to_pts)``: trailing
+    B-frames of an unaligned source come behind that end in decode order, and are
+    then missing (P20). Returns ``(packets, from_pts, to_pts)``."""
     tb = stream.time_base
     from_pts = round(from_ts / tb)
     to_pts = round(to_ts / tb)
     container.seek(from_pts, stream=stream, backward=True, any_frame=False)
     pkts = []
-    started = False
-    for pkt in container.demux(stream):
-        if pkt.dts is None or pkt.pts is None:
-            continue
-        if not started:
-            if pkt.is_keyframe and pkt.pts == from_pts:
-                started = True
-            elif pkt.pts > from_pts and pkt.is_keyframe:
+    for pkt in _pictures(container, stream):
+        if not pkts:
+            if pkt.pts > from_pts and pkt.is_keyframe:
                 break                      # passed the start without a keyframe on it
-            else:
+            if pkt.pts != from_pts or not pkt.is_keyframe:
                 continue
-        elif pkt.is_keyframe and pkt.pts >= to_pts:
+        elif pkt.pts >= to_pts:
             break
         pkts.append(pkt)
-    pts = [p.pts for p in pkts]
-    if (not pkts or not pkts[0].is_keyframe or pkts[0].pts != from_pts
-            or min(pts) < from_pts or max(pts) >= to_pts or len(set(pts)) != len(pts)
-            or len(pts) != length):
+    pts = {p.pts for p in pkts}
+    if not pkts or min(pts) < from_pts or len(pts) != len(pkts) or len(pts) != length:
         raise SurgeryError('unaligned', f'{len(pkts)} packets for {length} frames')
     return pkts, from_pts, to_pts
 
@@ -896,12 +898,23 @@ def _numbers(kind) -> bool:
     return pa.types.is_floating(_innermost(kind)) or pa.types.is_integer(_innermost(kind))
 
 
-def _frames_in(path, from_ts, to_ts) -> int:
+def _pictures_that_decode(path, from_ts, to_ts) -> int:
+    """How many pictures of that span there really are, for a take the cutter refused: one whose first packet is damaged
+    is no keyframe any more, and looks like a take of somebody else's recorder."""
     c = av.open(str(path))
+    n = 0
     try:
         s = c.streams.video[0]
         a, b = round(from_ts / s.time_base), round(to_ts / s.time_base)
-        return sum(1 for p in c.demux(s) if p.pts is not None and a <= p.pts < b)
+        c.seek(a, stream=s, backward=True, any_frame=False)
+        for pkt in _pictures(c, s):
+            if pkt.is_keyframe and pkt.pts >= b:
+                break
+            n += sum(a <= frame.pts < b for frame in pkt.decode())
+        return n + sum(a <= frame.pts < b for frame in s.codec_context.decode(None))
+    except av.error.FFmpegError as e:
+        _verdict(e)
+        return n
     finally:
         c.close()
 
@@ -927,7 +940,7 @@ def prove(src, ep) -> None:
             try:
                 cut_episode_file(*clip, length)
             except SurgeryError as e:
-                if _frames_in(*clip) < length:
+                if _pictures_that_decode(*clip) < length:
                     raise SurgeryError('layout', f'{k}: {e.detail}') from e
                 raise
     except SurgeryError:
@@ -1167,7 +1180,7 @@ def integrity(root, *, known_good=frozenset()) -> 'Source':
                 continue
             c = av.open(str(path))
             try:
-                n = sum(1 for p in c.demux(c.streams.video[0]) if p.size)
+                n = sum(1 for _ in _pictures(c, c.streams.video[0]))
             finally:
                 c.close()
             if n < frames:

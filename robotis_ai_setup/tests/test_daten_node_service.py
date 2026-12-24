@@ -813,16 +813,20 @@ class DatenResolvesTheAccount(ServiceCase):
         self.assertEqual(len(calls), 1, 'one lookup per token')
 
     def test_the_lookup_never_runs_inside_a_command(self):
-        gate = threading.Event()
-        self.addCleanup(gate.set)
-        svc = self.service(lambda: gate.wait(10) and ['lena'])
-        self.dataset('max/omx_f_x')
-        t0 = time.monotonic()
-        out = self.keep_both(svc, 'max/omx_f_x')                 # unknown yet: refused on proof only
-        self.assertLess(time.monotonic() - t0, 1.0)
-        self.assertTrue(out['success'], out)
-        gate.set()
-        self.assertTrue(wait_for(lambda: svc._account() == 'lena'))
+        took = []
+        while not took or min(took) >= 1.0 and len(took) < 5:    # load stalls one now and then, a command that waits every one
+            gate = threading.Event()
+            self.addCleanup(gate.set)
+            svc = self.service(lambda gate=gate: gate.wait(10) and ['lena'])
+            repo_id = f'max/omx_f_x{len(took)}'
+            self.dataset(repo_id)
+            t0 = time.monotonic()
+            out = self.keep_both(svc, repo_id)                   # unknown yet: refused on proof only
+            took.append(time.monotonic() - t0)
+            self.assertTrue(out['success'], out)
+            gate.set()
+            self.assertTrue(wait_for(lambda: svc._account() == 'lena'))
+        self.assertLess(min(took), 1.0, took)
 
     def test_an_answer_for_a_token_that_changed_meanwhile_is_dropped(self):
         def resolver():

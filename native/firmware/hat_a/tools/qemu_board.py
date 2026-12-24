@@ -317,8 +317,10 @@ class QemuBoard:
             self.starts += (self._rom[-5:] + data).count(b"rst:0x")
             self._rom = (self._rom + data)[-4096:]
             if self.starts > 1 and self.first_reason is None:
-                self.asleep = self._core_asleep()           # now: the next start writes over it,
-                self.first_reason = self.reset_reason()     # and those that follow end in QEMU's own crash
+                # now: the next start writes over the first, and those that follow end in QEMU's own crash
+                asleep, reason = self._core_asleep(), self.reset_reason()
+                self.asleep = asleep and reason == "int_wdt"            # in another crash's record the words mean other things
+                self.first_reason = reason
             for packet in decoder.feed(data):
                 name, fields = unpack(packet)
                 self.frames.append((self.now(), name, fields, packet.seq))

@@ -205,6 +205,19 @@ class WhereTheCoresWere(unittest.TestCase):
                 self.assertIs(self.board(memory)._core_asleep(), want)
         self.assertIs(self.board({}, symbols=False)._core_asleep(), False)
 
+    def test_only_of_the_interrupt_watchdog(self):
+        """What the reader's thread makes of a restart: another crash's record holds other things in the same place."""
+        for reason, want in (("int_wdt", True), ("task_wdt", False), ("panic", False), ("sw", False)):
+            with self.subTest(reason=reason):
+                board, (ours, line) = self.board({}), socket.socketpair()
+                board.starts, board._rom, board.first_reason, board.asleep, board.frames, board._link = 1, b"", None, False, [], line
+                board._core_asleep, board.reset_reason = lambda: True, lambda reason=reason: reason
+                ours.sendall(b"rst:0x")
+                ours.close()
+                board._read_link()
+                line.close()
+                self.assertEqual((board.first_reason, board.asleep, board.starts), (reason, want, 2))
+
 
 class TheServosWitness(unittest.TestCase):
     def test_it_sees_itself_late_with_a_packet_waiting(self):

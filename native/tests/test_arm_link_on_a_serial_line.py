@@ -5,9 +5,9 @@
 """The arm link as the app starts it, on serial ports it opens itself, with the simulated arm at the far end (spec B, B13a to
 B14; both legs of the native proof).
 
-Everywhere else the arm link is handed an object that looks like a port. Here its own process runs its own command line:
-its opener, pyserial and the system carry every byte, and a cable is pulled in the middle of it. ``serial_line`` says what
-carries the bytes on each system and what no line of it can show."""
+Everywhere else the arm link is handed an object that looks like a port. Here its own process looks for the arm itself: its
+discovery, its opener, pyserial and the system carry every byte, and a cable is pulled in the middle of it. Only the list
+of the PC's USB ports is ours. ``serial_line`` says what carries the bytes on each system and what no line can show."""
 
 from __future__ import annotations
 
@@ -31,13 +31,21 @@ WITHIN_S = 30.0
 HOLDS = 0x3F
 
 
+ARM_LINK = serial_line.SETUP + """
+from types import SimpleNamespace
+from edubotics_armlink import __main__, discovery
+vid, pid = discovery.ARMLINK_USB_IDS[0]
+discovery.list_usb_ports = lambda: [SimpleNamespace(device=port, vid=vid, pid=pid) for port in {ports!r}]
+__main__.entry()
+"""
+
+
 class Station:
     """What the app has of the arm link: its process and the engine's client, whose heartbeats a thread sends."""
 
-    def __init__(self, *args):
+    def __init__(self, ports):
         ours, theirs = multiprocessing.Pipe()
-        self.child = children.start_code(f"{serial_line.SETUP}\nfrom edubotics_armlink.__main__ import entry; entry()",
-                                         "--ipc-handle", theirs.fileno(), *args, ends=[theirs])
+        self.child = children.start_code(ARM_LINK.format(ports=ports), "--ipc-handle", theirs.fileno(), ends=[theirs])
         theirs.close()
         self.followers, self.leaders, self.events, self.links = [], [], [], []
         self.client = client.ArmLinkClient.from_connection(
@@ -84,7 +92,7 @@ class Station:
 
 @pytest.fixture
 def bench():
-    """The simulated follower and leader, each at the far end of a line; ``bench.station(…)`` starts an arm link."""
+    """The simulated follower and leader, each at the far end of a line; ``bench.station()`` starts an arm link."""
     class Bench:
         def __init__(self):
             ticks = [convert.rad_to_tick(q, sign) for q, sign in zip(POSE, convert.JOINT_SIGNS)]
@@ -96,8 +104,8 @@ def bench():
             self.leader_line = serial_line.Line(serial_line.FeetechBus(self.leader))
             self.stations = []
 
-        def station(self, *args):
-            made = Station("--follower", self.follower_line.port, *(args or ("--leader", "none")))
+        def station(self, leader=False):
+            made = Station([self.follower_line.port] + [self.leader_line.port] * leader)
             self.stations.append(made)
             return made
 
@@ -137,8 +145,9 @@ def test_a_program_moves_the_arm(bench):
 
 @pytest.mark.stack
 def test_the_leader_leads(bench):
-    station = bench.station("--leader", bench.leader_line.port)
-    assert station.links[-1] == ("ok", "ok", "ok")
+    station = bench.station(leader=True)
+    station.until(lambda: "leader_ok" in [event.code for event in station.events] or station.links[-1][1] == "ok",
+                  "the leader, looked for again every two seconds")
     assert station.client.energise().ok
     ready = station.client.teleop_prepare()
     assert ready.result.ok, ready

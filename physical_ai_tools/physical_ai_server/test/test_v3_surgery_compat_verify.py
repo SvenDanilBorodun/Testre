@@ -137,6 +137,8 @@ def test_takes_of_what_is_left_of_a_dataset(tmp_path, gone, known, same):
     shutil.rmtree(path) if path.is_dir() else path.unlink()
     left = V.takes_of(tmp_path / 'half')
     assert (len(left.rows) if left else 0, sum(bool(whole.where(left, ep)) for ep in left.rows) if left else 0) == (known, same)
+    if left and not same:
+        assert not any(left.where(left, ep) for ep in left.rows), 'with the pictures gone nobody knows whose rows they were'
 
 
 def _crash(root, *, footer=True, episodes_file=True, totals=True):

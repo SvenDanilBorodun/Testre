@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-24",
+ "reason": "C4-08b: the page in the native app's window gets a rule file of its own; the student app's rule names the second host question, the third carve-out and armMayFall",
+ "changes": [
+  ".claude/rules/react-session-pi.md: 4 line(s) removed or changed, 4 added or changed (see git diff)",
+  ".claude/rules/react-station-pages.md: new file",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -35,7 +35,7 @@ for _p in (os.path.join(NATIVE, "protocol"), os.path.join(NATIVE, "armlink")):
 from edubotics_armlink import transport  # noqa: E402
 from edubotics_boardproto import SCHEMA_HASH, codes, frame, pack, unpack  # noqa: E402
 
-from . import record  # noqa: E402
+from . import keyboard, record  # noqa: E402
 
 LINK_BAUD = transport.LINK_BAUD
 HOST_KIND_BENCH = 3
@@ -63,6 +63,10 @@ def en_pulse(ser):
     """The arm link's one EN pulse (RTS asserted 100 ms with DTR deasserted): the ESP32 restarts and boots
     normally, which also leaves a ROM download mode a foreign program's DTR/RTS sequence may have entered."""
     transport.Transport(ser).en_pulse()
+
+
+class NoAnswer(RuntimeError):
+    """The board says nothing, or refuses to talk."""
 
 
 class HatLink:
@@ -129,12 +133,12 @@ class HatLink:
         self.send("HELLO", {"proto": 1, "host_kind": HOST_KIND_BENCH, "session_nonce": self.nonce})
         got = self.wait(lambda n, f: n == "HELLO_ACK" and f["session_nonce"] == self.nonce, timeout)
         if got is None:
-            raise RuntimeError("the board did not answer HELLO")
+            raise NoAnswer("the board did not answer HELLO")
         ack = got[1]
         if not ack["proto_accepted"]:
-            raise RuntimeError(f"HELLO refused: {CODE_NAMES.get(ack['refuse_code'], ack['refuse_code'])}")
+            raise NoAnswer(f"HELLO refused: {CODE_NAMES.get(ack['refuse_code'], ack['refuse_code'])}")
         if bytes(ack["schema_hash"]) != SCHEMA_HASH:
-            raise RuntimeError("the firmware speaks another protocol schema than this checkout (schema_mismatch)")
+            raise NoAnswer("the firmware speaks another protocol schema than this checkout (schema_mismatch)")
         return ack
 
     def ack_for(self, cmd_id, timeout):
@@ -158,6 +162,27 @@ utc_now = record.utc_now
 def firmware_of(ack, image_sha256=""):
     return {"variant": VARIANT_NAMES.get(ack["variant"], str(ack["variant"])), "build_number": ack["build_number"],
             "sha256": image_sha256}
+
+
+NOBODY = ("The board answers, but not one servo answers the board. That is a question to you, and no result:\n  Is the 12 V on? Is the arm's servo cable in the "
+          "HAT's servo plug? Does SW1 stand in the ESP32 position (only beside a limp arm)?\nPut right what is not. If all of it is right: Ctrl+C, the 12 V off, "
+          "call the build session. Type again and Enter to look once more: ")
+LOOKS_AGAIN_S = 1.5              # the board probes its servos again every second while they do not answer
+
+
+def powered(ack, hello, ask, sleep=time.sleep):
+    """``ack``, or the HELLO_ACK of ``hello()`` once a servo answers the board: silence is asked about and never judged."""
+    while ack["probe_code"] == codes.PROBE_ALL_SILENT:
+        keyboard.go(ask, NOBODY)
+        sleep(LOOKS_AGAIN_S)
+        ack = hello()
+    return ack
+
+
+def image_words(ack):
+    """What the board itself says it runs, for a record's parameters: the image's version, and the commit it was built from. The version
+    of a rebuilt image is the same; the commit is not."""
+    return {"image": ack["fw_version"], "git_sha": bytes(ack["git_sha"]).hex()}
 
 
 def rig_from(args, ack=None):

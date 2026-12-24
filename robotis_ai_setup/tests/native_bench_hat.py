@@ -29,9 +29,69 @@ for _p in (os.path.join(REPO, "native", "bench"), os.path.join(REPO, "native", "
         sys.path.insert(0, _p)
 
 import hostbuild  # noqa: E402
+from edubotics_boardproto import _generated as G  # noqa: E402
+from edubotics_boardproto import frame, pack, unpack  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
-from lib import hat_arm, record  # noqa: E402
+from lib import hat_arm, keyboard, record  # noqa: E402
+
+
+def free_to_leave(question):
+    """Fails when a program asks while it holds Ctrl+C back: his way out of the question would be dead."""
+    from lib import record  # noqa: PLC0415
+    if record.HELD and "THE DISK REFUSES" not in question:
+        raise AssertionError(f"asked while signals are held back: {question}")
+
+
+def loads_of(pose, grams=0.0, times=1.0):
+    """What RG-H1 records of a hold's loads (``whole``) on an arm ``times`` as heavy as drawn, with ``grams`` really at the claw."""
+    from lib import driver_ast, gravity  # noqa: PLC0415
+    fg = driver_ast.load_geometry()
+    bare, loaded = (gravity.holding_torques(fg, pose[:5], g) for g in (0.0, grams))
+    whole = {str(sid): {"max_load_permille": 90, "mean_load_permille": 30.0, "max_current_ma": 150.0, "max_temperature_c": 38} for sid in range(1, 7)}
+    for (joint, model, _rated), a, b in zip(gravity.HOLD_SERVOS, bare, loaded):
+        load = 1000.0 * abs(times * a + b - a) / (gravity.STALL_KGF_CM[model] * gravity.KGF_CM_NM)
+        whole[str(joint)].update(max_load_permille=round(load) + 8, mean_load_permille=round(load, 1))
+    return whole
+
+
+SHOULDER = {"times_the_drawing": 1.0, "friction_permille": 10.0, "stop_line_permille": 576.0}
+
+
+def the_record(records_dir):
+    """The folder of the one record in ``records_dir``. What begins with ``_`` or ``.`` is none (a run still open, a refused one, a trial's
+    note), and a listing has no order: „the first" of it is another one on another computer."""
+    (folder,) = [os.path.join(records_dir, name) for name in os.listdir(records_dir) if name[0] not in "_."]
+    return folder
+
+
+def patient(answer=lambda prompt: ""):
+    """The person who reads a question to its end: where ``answer`` says nothing („") he types the word the question asks for, or
+    Enter where Enter will do. Nobody answers a yes-or-no question by saying nothing, and nobody is asked the same twenty times over."""
+    again = [None, 0]
+
+    def ask(prompt):
+        said = answer(prompt)
+        again[:] = [prompt, again[1] + 1 if prompt == again[0] else 0]
+        if again[1] > 20:
+            raise AssertionError(f"asked twenty times: {prompt}")
+        word = keyboard.WORD.search(prompt)
+        if said or not (word or "(y/n)" in prompt):
+            return said
+        if word:
+            return word.group(1)
+        raise AssertionError(f"nobody answers: {prompt}")
+    return ask
+
+
+class Typed:
+    """What the operator types while the arm moves: ``drain()`` hands out one prepared batch a call."""
+
+    def __init__(self, batches=()):
+        self._batches = list(batches)
+
+    def drain(self):
+        return self._batches.pop(0) if self._batches else []
 
 
 class SimClock:
@@ -121,6 +181,36 @@ NEVER_WRITTEN = [("kernel.c", "        if (!(mask & (1u << j))) continue;\n     
 ROW = "    return bp_div_rha((int64_t)q * MILLION + (int64_t)v_ff * age, MILLION);"
 
 
+class ImagePort(S.SoftBoardSerial):
+    """The board's port, its HELLO_ACK naming the image ``version`` (None: as the soft board does); the cable may be ``cut``."""
+
+    def __init__(self, sb, version):
+        super().__init__(sb)
+        self.version, self.cut = version, False
+        self.decoder, self.out = frame.StreamDecoder(), bytearray()
+
+    def _pending(self):
+        raw = bytes(self.sb._unread)
+        self.sb._unread.clear()
+        for packet in self.decoder.feed(raw):
+            if packet.type == G.TYPE_HELLO_ACK and self.version is not None:
+                name, fields = unpack(packet)
+                fields["fw_version"] = self.version
+                packet = pack(name, fields, packet.seq)
+            self.out += frame.encode_frame(packet)
+        return self.out
+
+    def write(self, data):
+        if self.cut:
+            raise OSError("the device was removed")
+        return super().write(data)
+
+    def read(self, size=1):
+        if self.cut:
+            raise OSError("the device was removed")
+        return super().read(size)
+
+
 def swapped(a, b):
     """Two joints (0 to 5) mixed up in the goals the board writes."""
     return [("kernel.c", PUT, PUT.replace("(uint16_t)tick)",
@@ -134,8 +224,24 @@ def in_the_reading_too(a, b):
 
 
 class BenchCase(unittest.TestCase):
+    swallowed = None
+
+    def hear_the_callbacks(self):
+        """The board's C calls back into the simulated bus, and what goes wrong there Python prints and forgets: the test stayed green with a servo
+        that never answered. Here it fails. (A Ctrl+C planted in the clock is meant to end there.)"""
+        if self.swallowed is None:
+            self.swallowed, real = [], sys.unraisablehook
+
+            def quiet():
+                sys.unraisablehook = real
+                self.assertEqual(self.swallowed[:3], [], "an exception in the simulated bus")
+            sys.unraisablehook = lambda gone: None if isinstance(gone.exc_value, KeyboardInterrupt) else self.swallowed.append(
+                f"{gone.exc_type.__name__}: {gone.exc_value}")
+            self.addCleanup(quiet)
+
     def board(self, bus=None, *, core=None, variant=S.PROD, **kw):
         hostbuild.need_compiler(self)
+        self.hear_the_callbacks()
         sb = S.SoftBoard(bus or fs.v1_arm(present=(2100, 2500, 2400, 2000, 2048, 2300)), variant=variant,
                          core=core or hostbuild.CORE, **kw)
         self.addCleanup(sb.close)
@@ -164,11 +270,12 @@ class BenchCase(unittest.TestCase):
 
     def bench(self, program, sb, args, *, port=None, answer=lambda prompt: "", **kw):
         """The program's own run on ``sb``: (verdict, the record or None, what it said)."""
-        said, asked = [], []
+        said, asked, answers = [], [], patient(answer)
 
         def ask(prompt):
+            free_to_leave(prompt)
             asked.append(prompt)
-            return answer(prompt)
+            return answers(prompt)
 
         arm = hat_arm.HatArm(port or (lambda: S.SoftBoardSerial(sb)), clock=SimClock(sb), say=said.append)
         with arm:
@@ -177,10 +284,9 @@ class BenchCase(unittest.TestCase):
             except hat_arm.BenchStop as stop:
                 return "stopped", str(stop), said
         self.asked = asked
-        folders = [os.path.join(args.records_dir, n) for n in os.listdir(args.records_dir) if not n.startswith("_")]
-        self.assertEqual(len(folders), 1)
-        self.assertEqual(record.verify_record_folder(folders[0]), [])
-        with open(os.path.join(folders[0], "record.json"), encoding="utf-8") as fh:
+        folder = the_record(args.records_dir)
+        self.assertEqual(record.verify_record_folder(folder), [])
+        with open(os.path.join(folder, "record.json"), encoding="utf-8") as fh:
             doc = json.load(fh)
-        doc["folder"] = folders[0]
+        doc["folder"] = folder
         return verdict, doc, said

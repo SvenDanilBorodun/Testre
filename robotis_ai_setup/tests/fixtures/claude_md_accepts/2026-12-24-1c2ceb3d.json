@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-24",
+ "reason": "B17's repair: one keyboard, nothing moves unannounced, what keep means, the stop distance's two limits, trials",
+ "changes": [
+  ".claude/rules/native-firmware.md: paths added ['native/bench/lib/hat_link.py']",
+  ".claude/rules/v1-studio-feetech.md: mentions added ['native/bench/lib/hat_arm.py']"
+ ]
+}

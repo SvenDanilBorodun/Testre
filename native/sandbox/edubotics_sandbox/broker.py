@@ -42,17 +42,19 @@ import re
 import socket
 import sys
 import threading
+import time
 from typing import Optional
 
 from edubotics_proc import channel
 from edubotics_proc.sandbox import EXIT_UNAVAILABLE
 from edubotics_sandbox import self_test, texts_de, win_acl, win_spawn
 from edubotics_sandbox.run import Run, Runtime
-from edubotics_sandbox.todays import code_transport, supervisor
+from edubotics_sandbox.todays import L, code_transport, supervisor
 
 CONTROL_CONNECTIONS = 8                      # at a time: a run's own, its kill, its breakpoints, and room
 RETRY_S = 0.1                                # a control pipe that has no free place
-CLEAN_UP_S = 10.0                            # the last run's folder, when the broker ends
+CLEAN_UP_S = 10.0                            # the last run's folder, when the broker ends or the next start waits for it
+CLAIM_EVERY_S = 0.05                         # a start that waits for its turn looks this often
 HELD_AGAIN_S = 10.0                          # after a folder somebody held; the sentence says „in einer Minute"
 _DATA_PIPE = re.compile(re.escape(code_transport.PIPE_PREFIX) + r"edubotics-rpc-[0-9a-f]{32}")
 _log = logging.getLogger("edubotics_sandbox")
@@ -64,6 +66,7 @@ class Broker(supervisor.Supervisor):
     def __init__(self, container: Optional[win_spawn.Container], runtime: Runtime, address: str) -> None:
         super().__init__("")
         self.container, self.runtime, self.address = container, runtime, address
+        self._newest: Optional[Run] = None   # the program a student sees: it runs, or waits for its turn
         self.judging = False                 # nobody is served yet, and whoever comes is told to wait
         self.off: dict = {}                  # the languages that do not run here, with the sentence that says so
 
@@ -134,10 +137,53 @@ class Broker(supervisor.Supervisor):
             return
         self._serve_run(conn, Run(conn, {**envelope, "rpc_pipe": pipe}, self))
 
+    def _claim_slot(self, run: Run) -> bool:
+        """The robot side calls a program over at its „exited" or „killed", and a student presses „Start" again. Here it is
+        over when what it left is cleared away as well, which takes as long as the disk does. A start that comes in between
+        waits for that. It is told „started" at once: the robot side waits two seconds for the word, and listens for a
+        „Stopp" from then on."""
+        end, told = time.monotonic() + L.BUSY_WAIT_S, False
+        while True:
+            with self._run_lock:
+                if self.stopping:            # ``shutdown`` says so before it looks for whom to end, under this lock
+                    return False
+                last = self._run
+                if last is None or last.finished.is_set():
+                    self._run = self._newest = run
+                    return True
+            if not told and last.process_done.is_set():
+                self._newest = run
+                run.send({"ev": "started"})
+                end, told = time.monotonic() + CLEAN_UP_S, True
+            if not self._still_there(run):
+                return False
+            if time.monotonic() >= end:
+                break
+        if told:
+            run.send({"ev": "stdout", "lines": [texts_de.STILL_CLEARING_DE]})
+            run.send({"ev": "exited", "code": 1, "kind": "refused"})
+        return False
+
+    def _still_there(self, run: Run) -> bool:
+        """Whether anybody waits for ``run`` any more, looked at for ``CLAIM_EVERY_S``. The robot side sends nothing on this
+        connection after „start" and closes it after a „Stopp"; the „Stopp" itself and new breakpoints come on others."""
+        try:
+            return supervisor.read_frame(run.conn, L.CONTROL_MAX_FRAME_BYTES, timeout_s=CLAIM_EVERY_S) is not None
+        except socket.timeout:
+            return True
+        except (supervisor.FrameError, OSError):
+            return False
+
     def _handle_request(self, conn, frame: dict) -> None:
         if self.judging and frame.get("ev") == "kill":       # a „Stopp" of before: what runs now is a trial of ours
             self._reply(conn, {"ev": "killed", "run_id": frame.get("run_id")})
             return
+        if frame.get("ev") == "breakpoints" and self._newest is not None:
+            self._reply(conn, {"ev": "breakpoints_set", "run_id": frame.get("run_id"),
+                               "applied": self._newest.set_breakpoints(frame.get("lines"))})
+            return
+        if frame.get("ev") == "kill" and self._newest is not None:
+            self._newest.kill()              # it may wait for its turn, and the robot side takes „killed" for its end
         super()._handle_request(conn, frame)
 
     # ── before anybody is served ────────────────────────────────────────────

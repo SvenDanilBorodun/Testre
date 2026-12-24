@@ -2,12 +2,13 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""One contract for the two children other packages bring (spec C, C4-08a; seam §1; Appendix 4 B1.2, B1.3).
+"""One contract for the children other packages bring (spec C, C4-08a; seam §1; Appendix 4 B1.2, B1.3).
 
-What ``supervisor.Supervisor`` needs of an arm link and of a capture process, each demand its own test, run against every
-implementation in ``ARM_LINKS`` and ``CAPTURES``. Today those are the stand-ins and, for the arm link, spec B's own
-process with its own client on a PC without a board, through the adapter C4-09 needs. C4-09 and C4-10 add theirs to the
-lists and change nothing else here: what passes both is what the supervisor was built on.
+What ``supervisor.Supervisor`` needs of an arm link, of a capture process and of what a robot tier says of its arm, each
+demand its own test, run against every implementation in ``ARM_LINKS``, ``CAPTURES`` and ``TIERS``. Today those are the
+stand-ins and, for the arm link, spec B's own process with its own client on a PC without a board, through the adapter C4-09
+needs. C4-09 and C4-10 add theirs to the lists and change nothing else here: what passes both is what the supervisor was
+built on.
 """
 
 from __future__ import annotations
@@ -25,9 +26,12 @@ import pytest
 
 NATIVE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import arm_words  # noqa: E402
+import capture_rig  # noqa: E402
 import station_children  # noqa: E402
+from test_robot_tier_boot import product_python  # noqa: E402,F401
 from edubotics_proc import channel, spawn  # noqa: E402  (station_children put native/engine on the path)
-from edubotics_station import robot_env, supervisor  # noqa: E402
+from edubotics_station import arm_watch, capture_adapter, robot_env, supervisor  # noqa: E402
 
 pytestmark = pytest.mark.stack
 START_S = 30.0           # a Python that imports the arm link says its first word 0.2 s after its start on a workstation
@@ -77,17 +81,21 @@ class SpecBsArmLink:
 
 
 ARM_LINKS = {"the stand-in": station_children.ArmLink, "spec B's, without a board": SpecBsArmLink}
-CAPTURES = {"the stand-in": station_children.Capture}
+CAPTURES = {"the stand-in": station_children.Capture, "the product": lambda folder: capture_adapter.Capture(),
+            "the product, with cameras": lambda folder: capture_rig.Adapter(capture_rig.Stage(folder, [{"name": "tower"}]))}
+TIERS = {"the stand-in": lambda folder: station_children.tier_argv(folder)}
 
 
 class Started:
     """A child as the supervisor starts it, ended on every way out."""
 
-    def __init__(self, argv: list, handles: list) -> None:
-        self.process = spawn.spawn_child(argv, inherit_handles=handles, env=robot_env.handed_on(os.environ))
+    def __init__(self, argv: list, handles: list, lines=()) -> None:
+        self.process = spawn.spawn_child(argv, inherit_handles=handles, stdin_lines=lines, env=robot_env.handed_on(os.environ))
         self.said: list = []
-        for stream in (self.process.stdout, self.process.stderr):
-            threading.Thread(target=lambda stream=stream: self.said.extend(stream), daemon=True).start()
+        self.streams = [threading.Thread(target=lambda stream=stream: self.said.extend(stream), daemon=True)
+                        for stream in (self.process.stdout, self.process.stderr)]
+        for stream in self.streams:
+            stream.start()
 
     def __enter__(self) -> "Started":
         return self
@@ -138,6 +146,18 @@ def test_an_arm_link_waits_for_a_client_that_is_slow_and_ends_with_one_that_neve
         assert started.process.wait(supervisor.ARM_LINK_END_S) == 4
 
 
+def test_an_arm_link_whose_client_died_before_it_had_loaded_ends_by_itself(arm_link):
+    """A tier that dies in the first moments of a start: nobody opened a port yet, so the pair is gone at once and comes back
+    as after any other crash. 3, spec B's code for an end that is none, or 4 when it was just fast enough."""
+    started, ours = started_arm_link(arm_link)
+    ours.close()
+    with started:
+        assert started.process.wait(START_S) in (3, 4)
+        for stream in started.streams:
+            stream.join(START_S)
+        assert not [line for line in started.said if b"Traceback" in line], started.said
+
+
 def test_a_look_at_an_arm_link_that_dies_raises(arm_link):
     """The supervisor kills one that takes too long; the thread that looks has to come back from it."""
     started, ours = started_arm_link(arm_link)
@@ -152,14 +172,21 @@ def test_a_look_at_an_arm_link_that_dies_raises(arm_link):
 
 
 @pytest.fixture(params=CAPTURES)
-def capture(request, tmp_path):
+def capture(request, tmp_path, product_python, monkeypatch):  # noqa: F811
+    """The product's runs on the interpreter staged for it, or where there is none on one whose path the product wrote."""
+    if capture_adapter.interpreter() == sys.executable:
+        monkeypatch.setattr(capture_adapter, "interpreter", lambda: str(product_python))
     return CAPTURES[request.param](tmp_path)
 
 
 def started_capture(adapter) -> tuple:
     control, theirs = channel.pair()
-    started = Started(adapter.argv(theirs.number), [theirs.number])
+    pictures, sink = multiprocessing.Pipe(duplex=False)
+    sink = channel.ChildEnd(sink)
+    started = Started(adapter.argv(theirs.number, sink.number), [theirs.number, sink.number])
     theirs.close()
+    sink.close()
+    pictures.close()                             # the station that starts it has gone, for all its previews know
     return started, control
 
 
@@ -176,11 +203,12 @@ def test_a_capture_process_says_how_it_is_and_answers_scan_and_probe(capture):
     started, control = started_capture(capture)
     with started:
         state = answered(control, "state")
-        assert isinstance(state["ok"], bool) and isinstance(state["code"], str)
+        assert isinstance(state["ok"], bool) and all(isinstance(state[name], str) for name in ("code", "message"))
+        assert state["ok"] or state["message"], "whoever opens no camera says why"
         control.send("scan")
         cameras = answered(control, "scan_result")["cameras"]
         assert all(isinstance(camera["path"], str) and isinstance(camera["name"], str) for camera in cameras)
-        control.send("probe", device="cam-a")
+        control.send("probe", device="cam-a", arrived=1)
         result = answered(control, "probe_result")
         assert {type(result["reason_de"]), type(result["log_de"])} <= {str, type(None)}
 
@@ -190,7 +218,7 @@ def test_a_capture_process_takes_a_second_bridge_and_ends_when_told(capture, tmp
     started, control = started_capture(capture)
     with started:
         for port in (41001, 41002):
-            control.send("bridge_start", ingest_port=port, preamble="p" * 43, roles=[], profile="legacy")
+            control.send("bridge_start", ingest_port=port, preamble="p" * 43, roles=[], used=[], profile="legacy")
             control.send("bridge_stop")
         control.send("scan")
         answered(control, "scan_result")
@@ -214,6 +242,48 @@ stage = station_children.Stage(sys.argv[3])
 for number in range(300):
     stage.note("robot", "note", number=number, padding="x" * 200)
 """
+
+
+@pytest.mark.parametrize("tier", TIERS)
+def test_a_robot_tier_speaks_of_its_arm_until_it_is_gone(tier, tmp_path):
+    """The contract in ``arm_watch.py``, on the wire: at least every ``WORD_S``, before ``ready`` and after ``shutdown``."""
+    folder = tmp_path / "stage"
+    station_children.Stage(folder).order(robot={"finalizes_s": 1.5, "word_s": 0.5 * arm_watch.WORD_S})
+    control, theirs = channel.pair()
+    link, its = multiprocessing.Pipe(duplex=True)
+    rows, ready = [], threading.Event()
+    with Started(TIERS[tier](folder)(theirs.number, its.fileno()), [theirs.number, its.fileno()], ("s" * 43, "p" * 43)) as started:
+        theirs.close()
+        its.close()
+
+        def read() -> None:
+            for line in control.lines():
+                event = json.loads(line)
+                if event["event"] == "arm_state":
+                    rows.append((time.monotonic(), event))
+                elif event["event"] == "ready":
+                    ready.set()
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        assert ready.wait(supervisor.READY_S)
+        assert rows, "whoever sees it ready knows already how the arm is"
+        time.sleep(arm_watch.WORD_S * 1.8)
+        control.send("shutdown")
+        started.process.wait(supervisor.ROBOT_TIER_STOP_BUDGET_S)
+        over = time.monotonic()
+        reader.join(START_S)
+    link.close()
+    assert len(rows) > 2 and arm_words.breaches(rows, over) == []
+
+
+def test_every_breach_of_that_contract_is_seen():
+    word = {"held": True, "torqued": True, "follower_state": "ok"}
+    limp, alone = {**word, "torqued": False}, {**word, "held": False}
+    assert arm_words.breaches([(0, limp), (4, word), (8, {**alone, "torqued": None, "follower_state": "absent"}), (12, alone)], 13) == []
+    for rows, over in (([], None), ([(0, {"held": True, "torqued": True})], None), ([(0, {**word, "held": 1})], None),
+                       ([(0, {**word, "torqued": "yes"})], None), ([(0, {**word, "follower_state": "absent"})], None),
+                       ([(0, limp), (1, alone)], None), ([(0, word), (6, word)], None), ([(0, word)], 6)):
+        assert len(arm_words.breaches(rows, over)) == 1, rows
 
 
 def test_the_stage_loses_no_line_of_many_children_at_once(tmp_path):

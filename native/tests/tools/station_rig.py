@@ -54,6 +54,15 @@ class Place:
         self.takes_s = 0.0
         self.prepared = 0
         self.uses: list = []
+        self.known_cameras: list = []
+        self.kit = {"roles": [{"path": "cam-a", "name": "Kamera", "arrived": 11, "sure": "alone", "role": "scene"}],
+                    "used": ["scene"], "profile": "legacy"}
+
+    def cameras(self) -> dict:
+        return self.kit
+
+    def camera_is(self, role, was, camera) -> None:
+        self.known_cameras.append((role, was, camera))
 
     def take(self, use):
         self.uses.append(("take", use))
@@ -73,7 +82,7 @@ class Place:
         self.prepared += 1
         if self.refuses:
             raise supervisor.Refused(self.refuses)
-        return supervisor.Prepared(self.environment(), [{"path": "cam-a", "role": "scene"}], "legacy")
+        return supervisor.Prepared(self.environment(), self.kit)
 
 
 
@@ -82,16 +91,16 @@ class Rig:
     behaves."""
 
     def __init__(self, folder: Path, *, has_arm_link=True, has_capture=True, place=None, hops=None, tier=None,
-                 broker=None, **orders) -> None:
+                 capture_process=None, broker=None, arm=None, **orders) -> None:
         self.stage = station_children.Stage(folder / "stage")
         self.stage.order(**orders)
         self.place = place or Place()
         self.logs = folder / "logs"
         self.protokoll = protokoll.Protokoll(self.logs)
         self.supervisor = supervisor.Supervisor(
-            hops or Hops(self.stage), self.place, self.protokoll,
+            hops or Hops(self.stage), self.place, self.protokoll, arm=arm,
             arm_link=station_children.ArmLink(self.stage.folder) if has_arm_link else None,
-            capture=station_children.Capture(self.stage.folder) if has_capture else None,
+            capture=capture_process or (station_children.Capture(self.stage.folder) if has_capture else None),
             tier=tier or station_children.tier_argv(self.stage.folder))
         self.processes: dict = {}
         self._real_tier = tier is not None
@@ -143,6 +152,15 @@ class Rig:
         assert answer.outcome == supervisor.STARTED, (answer, self.stage.journal(), self.log())
         self.stage.wait_for("arm-link", "starts", self._started["arm-link"])       # nobody waits for it: it writes when it can
         return self
+
+    def the_pair_is_connected(self) -> None:
+        """The arm link has heard its tier. A start does not wait for that, and one that is still loading ends by itself with a
+        tier that dies, whatever it was ordered to do."""
+        end = time.monotonic() + WITHIN_S
+        while not [heard for heard in self.stage.journal("arm-link", "asked")
+                   if heard["message"] == "hello" and heard["pid"] == self._newest["arm-link"].pid]:
+            assert time.monotonic() < end, self.stage.journal()
+            time.sleep(0.01)
 
     def wait_for(self, *phases, within_s: float = WITHIN_S) -> None:
         end = time.monotonic() + within_s

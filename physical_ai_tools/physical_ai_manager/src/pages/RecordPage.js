@@ -66,7 +66,7 @@ import useRecordController from '../components/Record/useRecordController';
 import { VIEW } from '../components/Record/model/phaseModel';
 import { selectRecordStatus } from '../features/tasks/recordSelectors';
 import { useRosServiceCaller } from '../hooks/useRosServiceCaller';
-import { usePiMode } from '../utils/piMode';
+import { usePiMode, STATION_LINK_HINT } from '../utils/piMode';
 import { TASK_NAME_MAX } from '../utils/recordTaskInfo';
 import { cameraRoleLabel, expectedCameraRoles, robotDisplayName } from '../utils/robotIdentity';
 import '../components/Record/record.css';
@@ -108,7 +108,7 @@ function RecordPage({ isActive = true }) {
   const c = useRecordController({ isActive });
   const copy = c.copy;
   const { view, model } = c;
-  const { piMode } = usePiMode();
+  const { piMode, stationMode, systemHost = piMode, agentStatus } = usePiMode();
   const { getImageTopicList } = useRosServiceCaller();
   const status = useSelector(selectRecordStatus, shallowEqual);
   const heartbeat = useSelector((s) => s.tasks.heartbeatStatus);
@@ -171,7 +171,13 @@ function RecordPage({ isActive = true }) {
 
   let stageCard = null;
   if (view === VIEW.OFFLINE) {
-    stageCard = { kind: 'offline', title: copy.card.offlineTitle, body: piMode ? copy.card.offlinePi : copy.card.offlineWindows };
+    // In the native app's window the environment may well run: then it is the link that is lost.
+    const offline = systemHost ? copy.card.offlinePi : copy.card.offlineWindows;
+    stageCard = {
+      kind: 'offline',
+      title: copy.card.offlineTitle,
+      body: stationMode && agentStatus?.robot_tier_up ? STATION_LINK_HINT : offline,
+    };
   } else if (view === VIEW.CONNECTING) {
     stageCard = { kind: 'connecting', title: copy.card.connecting };
   } else if (view === VIEW.INFERENCE_BUSY) {

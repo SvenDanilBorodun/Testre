@@ -29,6 +29,19 @@ export function armContainerRunning(status) {
   return status?.container_status?.open_manipulator === 'running' || !!status?.robot_tier_up;
 }
 
+// No arm of this PC: the station's words for a look that found none, and for an
+// app that cannot look yet.
+const NO_ARM_CODES = ['no_board', 'not_built'];
+
+// Whether the arm can fall. The native app's station says whether the arm is
+// under power (`arm.torqued`); „unknown" counts as yes. Its arm link's process
+// says nothing about that: it lives beside a limp arm too. Every other host is
+// asked for the arm container.
+export function armMayFall(status) {
+  if (status?.host_kind !== 'windows') return armContainerRunning(status);
+  return status.arm?.torqued !== false && !NO_ARM_CODES.includes(status.arm?.follower?.code);
+}
+
 export default function ArmFallsDialog({
   open, title, text, confirmLabel, onCancel, onConfirm, picture = null, idPrefix = 'arm-falls',
   confirmDisabled = false,

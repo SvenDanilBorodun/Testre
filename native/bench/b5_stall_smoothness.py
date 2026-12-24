@@ -29,7 +29,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b4_link_loss as b4  # noqa: E402
-from lib import hat_arm, hat_bars, hat_link  # noqa: E402
+from lib import hat_arm, hat_bars, hat_link, keyboard  # noqa: E402
 from lib.hat_arm import G, N, STATE_NAME, TICK_US, BenchStop, spec  # noqa: E402
 from s13c_echo_latency import percentile  # noqa: E402
 
@@ -91,7 +91,7 @@ def judge_stall(items, begin_us, end_us, tracker):
     return swing, failures
 
 
-def judge(motion, items, stalls_us, baseline, tracker=False):
+def judge(motion, items, stalls_us, baseline, bars, tracker=False):
     """({numbers}, [failures]) of one run; ``baseline`` is the p99 of the same motion without a stall (None: this is
     it, and it is judged by what a good arm's servos lag, like every other run)."""
     failures = []
@@ -102,7 +102,7 @@ def judge(motion, items, stalls_us, baseline, tracker=False):
         failures.append("the board's memory does not hold the whole run")
     steady = [f for f in items if motion == "replay" or
               not any(b <= f["board_us"] < e + CATCH_UP_S * 1e6 for b, e in stalls_us)]
-    numbers, found = hat_bars.follow_failures(steady, b4.speeds_of("replay"))
+    numbers, found = hat_bars.follow_failures(steady, b4.speeds_of("replay"), spec.ACCELERATION_MOVING, bars)
     out.update(numbers)
     failures += found
     if baseline is None:
@@ -152,15 +152,34 @@ def one_run(arm, motion, stall_ms):
     return items, latched, stalls, points, first
 
 
-def run(arm, args, started_at, ask=input, script=__file__):
+def moves_of(case):
+    """(what moves in a case, its paths)."""
+    motion, ms = case.split(":")
+    if ms == "0":
+        return "every joint swings", [hat_arm.replay_points()]
+    if motion == "replay":                       # the board has the whole path
+        return f"every joint swings; this computer stalls three times for {ms} ms", [hat_arm.replay_points()]
+    return f"every joint swings; this computer stalls three times for {ms} ms, and the arm catches up as fast as it can", \
+        [*(hat_arm.caught_up(at, int(ms) / 1000) for at in STALL_AT_S), hat_arm.replay_points()]
+
+
+def tells(case):
+    return hat_arm.case_line(moves_of, case)
+
+
+def announcement(_args):
+    return hat_arm.announcement(f"Every joint swings at once, {len(CASES)} times for {hat_arm.REPLAY_S:.0f} s, while this computer stalls for moments. After a stall it may "
+                                "catch up with a jerk.", "b5", moves_of, CASES)
+
+
+def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     ack = arm.connect()
     arm.say(hat_link.describe_hello(ack))
     if ack["variant"] not in (G.VARIANT_PROD, G.VARIANT_BENCH):
         raise BenchStop("B5 needs the prod or the bench image")
     arm.compare_clocks()
     ask = arm.asks(ask)
-    ask(hat_arm.READY_QUESTION)
-    arm.ready()
+    arm.stand(ask, announcement(args))
     baseline = {}
 
     def one(case):
@@ -168,7 +187,7 @@ def run(arm, args, started_at, ask=input, script=__file__):
         items, latched, stalls, points, first = one_run(arm, motion, int(ms))
         if not items:
             raise BenchStop("the board's memory does not hold the motion")
-        numbers, failures = judge(motion, items, stalls, None if ms == "0" else baseline[motion],
+        numbers, failures = judge(motion, items, stalls, None if ms == "0" else baseline[motion], arm.bars,
                                   tracker=bool(ack["features"] >> G.FEATURES_BIT_TRACKER & 1))
         if latched:
             failures.append(f"a latch: {hat_arm.latches(latched)}")
@@ -192,13 +211,10 @@ def run(arm, args, started_at, ask=input, script=__file__):
         arm.glide_home()
         arm.compare_clocks()
 
-    summary, rows = hat_arm.run_cases(arm, CASES, one, between)
-    verdict = hat_arm.verdict_of(summary, CASES)
-    hat_arm.write_record(
-        "B5", script, arm, args, started_at, parameters=PARAMETERS, summary=summary,
+    verdict, _summary = hat_arm.cases_run(
+        "B5", script, arm, args, started_at, ask, parameters=PARAMETERS, cases=CASES, every_case=CASES, tells=tells, one=one, between=between,
         bar={"p99_ratio": BAR_RATIO, "ratio_floor_ticks": FLOOR_TICKS, "swing_back_ticks": BAR_SWING_TICKS,
-             "latches": 0, "replay_goal_error_ticks": 0},
-        verdict=verdict, tables={"ring": (hat_arm.STATE_HEADER, rows)})
+             "latches": 0, "replay_goal_error_ticks": 0})
     arm.finish_session(ask)
     return verdict
 
@@ -208,11 +224,14 @@ PARAMETERS = {"stalls_ms": list(STALLS_MS), "stall_at_s": list(STALL_AT_S), "cat
               "setpoint_v_ticks_s": list(spec.SETPOINT_V_TICKS_S)}
 
 
-def main(argv=None, opener=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     hat_arm.add_arguments(ap)
-    args = ap.parse_args(argv)
-    return hat_arm.main(run, args, "B5", __file__, PARAMETERS, opener)
+    return ap.parse_args(argv)
+
+
+def main(argv=None, opener=None):
+    return hat_arm.main(run, parse_args(argv), "B5", __file__, PARAMETERS, opener)
 
 
 if __name__ == "__main__":

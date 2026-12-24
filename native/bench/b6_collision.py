@@ -48,7 +48,7 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_bus, driver_ast, hat_arm, hat_link  # noqa: E402
+from lib import bench_bus, driver_ast, hat_arm, hat_link, keyboard  # noqa: E402
 from lib.bench_arm import TORQUE_OFF_ATTEMPTS, TORQUE_OFF_FAILED  # noqa: E402
 
 import reference_paths  # noqa: E402  (native/protocol, on the path through lib)
@@ -402,7 +402,7 @@ def trip_latency_ms(states, trip_mask):
     return best
 
 
-def run_contact(board, points=CONTACT_POINTS, repeats=CONTACT_REPEATS, ask=input, say=print):
+def run_contact(board, points=CONTACT_POINTS, repeats=CONTACT_REPEATS, ask=keyboard.ask, say=print):
     if board.command("ENERGISE") != "ok":
         raise RuntimeError("ENERGISE was refused")
     board.glide(HOME, SPEEDS_RAD_S[0], (0, 0, PHASES["glide"]))

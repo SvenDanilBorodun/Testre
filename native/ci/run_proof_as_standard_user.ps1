@@ -194,6 +194,14 @@ function Wait-ProofTask([string]$Task, [datetime]$Started, [datetime]$Deadline) 
     return $null
 }
 
+function Write-BoundNotice([string]$What, [double]$Seconds, [int]$Bound) {
+    # A bound is at least twice the worst measured time (owner rule 2026-12-13). A command that took over
+    # half of it says so where a reader of the run sees it, and fails nothing.
+    if (2 * $Seconds -gt $Bound) {
+        Write-Host ("::notice title=Raise a bound::{0} took {1} s of its bound of {2} s, over half: raise the bound (native/ci/README.md, Budget)" -f $What, [math]::Ceiling($Seconds), $Bound)
+    }
+}
+
 # ---------------------------------------------------------------------------------------------
 
 if (-not (Test-Elevated)) { Write-Error 'run_proof_as_standard_user.ps1 creates a user: run it elevated (the GitHub runner is).'; exit 120 }
@@ -249,7 +257,7 @@ try {
     if ($null -eq $result) { Say "$Name passed its bound and was stopped"; $exitCode = 124 }
     elseif ($result -eq -1) { $exitCode = 126 }
     elseif ($result -eq 122) { Say "$Name did not run: $UserName cannot use the interpreter's stage (the probe's report follows)"; $exitCode = 122 }
-    else { Say "$Name ended with exit code $result"; $exitCode = [int]$result }
+    else { Say "$Name ended with exit code $result"; $exitCode = [int]$result; Write-BoundNotice $Name ((Get-Date) - $started).TotalSeconds $TimeoutSeconds }
 } catch {
     Say "setup failed: $($_.Exception.Message)"
     $exitCode = 125

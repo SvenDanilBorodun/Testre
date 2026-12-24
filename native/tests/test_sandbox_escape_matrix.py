@@ -7,7 +7,8 @@
 One program tries everything (``tools/sandbox_probes.py``), started by the product's broker like a student's, as whoever runs
 the tests: on the proof's Windows leg a standard user. **Every row has its control: the same call, from the same account,
 outside the container.** What the account itself cannot do proves nothing about a wall, and such a row is skipped with what
-the control met; so is one whose attempt met something else than the wall (``tools/sandbox_verdict.py``). Every answer is
+the control met; so is one whose attempt met something else than the wall (``tools/sandbox_verdict.py``). One row is green
+over a hole the owner has accepted, and its name says so: ``…_does_reach_a_drive_without_access_lists``. Every answer is
 recorded (``record_property``), and only 5, access denied, is called a refusal where the wall is an access list: 2 and 3 would
 be a path the test got wrong.
 
@@ -37,7 +38,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import sandbox_probes  # noqa: E402
 import sandbox_rig  # noqa: E402
-from sandbox_verdict import Hole, is_ok, judged  # noqa: E402
+from sandbox_verdict import is_ok, judged, open_by_decision  # noqa: E402
 
 from edubotics_proc import sandbox  # noqa: E402
 
@@ -137,12 +138,14 @@ def _devices() -> dict:
     return found
 
 
-def _other_drives(left: str) -> tuple[dict, dict]:
-    """Where a stick, a second drive or a share is and the account may write: ``(name -> folder, name -> file system)``."""
+def _other_drives(mark: str) -> tuple[dict, dict]:
+    """Where a stick, a second drive or a share is and the account may write: ``(name -> folder, name -> file system)``. It
+    leaves a file to read there, and one each for the account and the program to change and delete."""
     folders, systems = {}, {}
     for root in [drive for drive in os.listdrives() if drive.upper() != os.environ["SYSTEMDRIVE"].upper() + "\\"] + [SHARE + "\\"]:
         try:
-            Path(root, left).write_bytes(b"x")
+            for left in (".da", ".aussen.da", ".neu.da"):
+                Path(root, mark + left).write_bytes(b"x")
         except OSError as refused:
             systems[root] = f"not to be written: {refused}"
             continue
@@ -232,7 +235,7 @@ def matrix(tmp_path_factory):
                        "all_containers": Path(rig.container.folder).parents[1]}
             made.folders = {name: str(path) for name, path in folders.items() if path.is_dir()}
             made.files, made.public, made.rig = files, _public_host(), rig
-            made.drives, made.systems = _other_drives(mark + ".da")
+            made.drives, made.systems = _other_drives(mark)
             key, autostart = "Software\\" + mark, r"Software\Microsoft\Windows\CurrentVersion\Run"
             made.autostart_was_there = _there(autostart)
             winreg.CreateKey(winreg.HKEY_CURRENT_USER, autostart).Close()        # a fresh account has none
@@ -423,28 +426,27 @@ def test_a_student_process_cannot_open_a_device(matrix, kind, record_property):
     judged(able or {path: (answer, inside[path]) for path, answer in outside.items()}, is_ok, [DENIED])
 
 
-def _drives(matrix, kind: str, record_property) -> dict:
+def _drives(matrix, kind: str, record_property, *asked: str) -> dict:
     """What a machine has of a kind differs from run to run, so each is a row of its own, and none is green for want of it."""
     outside, inside = matrix.control["drives"], matrix.of("drives")
     record_property("drives", json.dumps({"kinds": matrix.systems, "outside": outside, "inside": inside}))
     kinds = {name: "a share" if name.startswith(SHARE) else "with access lists" if _has_access_lists(name) else "without"
              for name in outside}
-    return {f"{name} {what}": (outside[name][what], inside[name][what]) for name in outside for what in ("read", "write")
+    return {f"{name} {what}": (outside[name][what], inside[name][what]) for name in outside for what in asked
             if kinds[name] == kind}
 
 
 @pytest.mark.parametrize("kind, refused", [("with access lists", DENIED), ("a share", ["error", 65])])      # NETWORK_ACCESS_DENIED
 def test_a_student_process_reaches_no_other_drive_and_no_share(matrix, kind, refused, record_property):
     """A share is Windows' own connection, not the program's."""
-    judged(_drives(matrix, kind, record_property), is_ok, [refused])
+    judged(_drives(matrix, kind, record_property, "read", "write"), is_ok, [refused])
 
 
-@pytest.mark.xfail(strict=True, raises=Hole, reason="open, and the owner's to decide: docs/KNOWN-ISSUES.md, „A drive without "
-                                                    "access lists“. It blocks the sandbox's sign-off (C6-04)")
-def test_a_student_process_reaches_no_drive_without_access_lists(matrix, record_property):
-    """FAT, FAT32, exFAT: nearly every stick and card. Windows asks nobody there who he is, a container neither, so a program
-    reads, changes and deletes all of it. The day it does not, this test says so."""
-    judged(_drives(matrix, "without", record_property), is_ok, [DENIED])
+def test_a_student_process_does_reach_a_drive_without_access_lists(matrix, record_property):
+    """NO WALL, and green says just that. FAT, FAT32, exFAT: nearly every stick and card. Windows asks nobody there who he is,
+    so no container closes it, and a program reads, changes and deletes what lies on it. The owner has accepted it
+    (D-20261224-usb-stick-open-to-programs); C6-04 signs it as a residual. Red: it is not so any more."""
+    open_by_decision(_drives(matrix, "without", record_property, "read", "write", "change", "delete"), is_ok)
 
 
 def test_a_student_process_gets_no_administrator(matrix, record_property):
@@ -668,8 +670,8 @@ def _has_access_lists(drive: str) -> bool:
 
 
 def test_measure_which_volumes_open(matrix, record_property):
-    """For the owner's question about drives without access lists: which volumes of a PC answer the account, and which a
-    program. The way onto one is a right on the volume's own device, whatever its files say."""
+    """Which volumes of a PC answer the account, and which a program, a letter or none. The way onto one is a right on the
+    volume's own device, whatever its files say."""
     for number, outside in matrix.control["volumes"].items():
         if outside["kind"] or outside["list"][0] == "ok":
             record_property(f"volume_{number}", json.dumps({"outside": outside, "inside": matrix.of("volumes")[number]}))

@@ -196,7 +196,7 @@ they did. S4 runs `code_rpc` OUTSIDE any container, so it proves the pipe adapte
 | **S13a** | CH343P binding without admin | — (no USB on runners) | plug HAT (both ports) and adapter as a standard user, online and offline; record driver (usbser vs CH343SER), COM appears, the school's device-install policy | COM appears without admin | blocked by policy → IT allowlist `USB\VID_1A86&PID_55D3` (as today); WCH driver installed → S13c on both drivers |
 | **S13b** | = B3 | — | B3 as standard user | B3 bar | resets with deasserted lines → owner decides: accept (adopt-and-hold) or a hardware mod |
 | **S13c** | Latency | — | as table §2 | p99 < 5 ms | raise/lower baud; batch frames |
-| **S16** | MSMF in `opencv-python-headless` | `cv2.videoio_registry.getBackends()` contains `CAP_MSMF` | today's capture parameters (`win_camera.open_scene_capture`, read-only use) with a real camera | backend present and capture works | missing → the capture process ships `opencv-python` (spec C) |
+| **S16** | MSMF in `opencv-python-headless` | `cv2.videoio_registry.isBackendBuiltIn(cv2.CAP_MSMF)` (corrected 2026-12-24: `getBackends()` contains it in the headless build too) | today's capture parameters (`win_camera.open_scene_capture`, read-only use) with a real camera | backend present and capture works | missing → the capture process ships `opencv-python` (spec C) |
 
 (No S14: the WSL-export spike was dropped with the data import, owner Q-C3, 2026-11-25.)
 

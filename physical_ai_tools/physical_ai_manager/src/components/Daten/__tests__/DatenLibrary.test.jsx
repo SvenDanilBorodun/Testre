@@ -1044,6 +1044,29 @@ describe('merge mode (§D5, §G13)', () => {
     }]));
   });
 
+  it.each([
+    ['none', { episodes: 24, doubles: 0 }, '„Würfel gesamt“ ist fertig: 24 Episoden. Er liegt nur hier, bis du ihn hochlädst.'],
+    ['one', { episodes: 23, doubles: 1 }, '„Würfel gesamt“ ist fertig: 23 Episoden. 1 Episode war doppelt und ist nur einmal enthalten. Er liegt nur hier, bis du ihn hochlädst.'],
+    ['several', { episodes: 12, doubles: 12 }, '„Würfel gesamt“ ist fertig: 12 Episoden. 12 Episoden waren doppelt und sind nur einmal enthalten. Er liegt nur hier, bis du ihn hochlädst.'],
+    ['an older robot says neither', {}, '„Würfel gesamt“ ist fertig: 24 Episoden. Er liegt nur hier, bis du ihn hochlädst.'],
+  ])('a merge names the episodes that several datasets had: %s', async (_, said, sentence) => {
+    const A = `${OWN}/omx_f_a`;
+    const B = `${PARTNER}/omx_f_b`;
+    const OUT = `${OWN}/omx_f_Wuerfel-gesamt`;
+    world.local = [local(A, { display_name: 'Würfel' }), local(B)];
+    world.sync = { [A]: { state: 'local' }, [B]: { state: 'local' } };
+    await mount();
+    await waitFor(() => expect(card(A)).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: COPY.page.merge }));
+    fireEvent.click(within(card(A)).getByRole('button', { name: COPY.card.mergePick }));
+    fireEvent.click(within(card(B)).getByRole('button', { name: COPY.card.mergePick }));
+    fireEvent.click(within(screen.getByRole('region', { name: COPY.merge.title })).getByRole('button', { name: '24 Episoden zusammenführen' }));
+    await waitFor(() => expect(commandCalls('edit').length).toBe(1));
+    act(() => setDaten({ jobs: [{ job_id: 'job-1', op: 'merge', state: 'done', datasets: [A, B], outputs: [OUT], stage: null, done: 24, total: 24, unit: 'episodes', ...said }] }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    expect(toast.success.mock.calls.at(-1)[0]({ id: 't' }).props.text).toBe(sentence);
+  });
+
   it('V2-11: a dataset without a display name proposes its task part — never a doubled robot prefix', async () => {
     const D = `${OWN}/omx_f_deckel`;
     const E = `${OWN}/omx_f_deckel-2`;

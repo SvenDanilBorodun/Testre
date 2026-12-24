@@ -405,6 +405,11 @@ class Source:
         return tasks[0] if tasks else ''
 
 
+def tasks_of(src, ep) -> tuple:
+    """The texts take ``ep`` is trained with: the episode's own, and that of every frame."""
+    return src.episodes[ep]['tasks'], [src.task_by_index.get(i) for i in src.data_rows(ep)['task_index'].to_pylist()]
+
+
 def has_its_files(root) -> bool:
     """Is every file there that the dataset's own tables name, and a row for every take it counts? A folder somebody began
     to remove has lost some, or a table. Only names are looked at: 60 ms for 100 takes, whatever the videos weigh."""

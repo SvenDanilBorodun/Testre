@@ -134,7 +134,7 @@ class EditWorkerTest(unittest.TestCase):
         self.v3.is_v21_dataset = lambda p: False
         self.v3.dataset_dir_missing = lambda p: False
         self.v3.delete_episodes_v3 = mock.Mock(name='delete_episodes_v3', return_value=2)
-        self.v3.merge_datasets_v3 = mock.Mock(name='merge_datasets_v3', return_value=5)
+        self.v3.merge_datasets_v3 = mock.Mock(name='merge_datasets_v3', return_value=(5, 2))
         self.v3.split_episodes_v3 = mock.Mock(name='split_episodes_v3', return_value=(3, 2))
         self.v3.union_episodes_v3 = mock.Mock(name='union_episodes_v3',
                                               return_value={'episodes': 6, 'three_way': True})
@@ -205,7 +205,7 @@ class EditWorkerTest(unittest.TestCase):
         self.v3.is_v3_dataset = lambda p: True
         res = self._run(
             {'mode': 'merge', 'merge_dataset_list': [self.A, self.B], 'output_path': self.OUT})
-        self.assertTrue(res['success'])
+        self.assertEqual((res['success'], res['episodes'], res['doubles']), (True, 5, 2))
         self.v3.merge_datasets_v3.assert_called_once()
 
     def test_merge_mixed_versions_refused_in_german(self):

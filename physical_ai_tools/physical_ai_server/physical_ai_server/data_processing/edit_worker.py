@@ -155,11 +155,11 @@ def run_edit(
             v21_flags = [data_editor_v3.is_v21_dataset(p) for p in folders]
             if v3_flags and all(v3_flags):
                 with _stage_locks(merge_dataset_list, [output_path]):
-                    n = data_editor_v3.merge_datasets_v3(
+                    episodes, doubles = data_editor_v3.merge_datasets_v3(
                         merge_dataset_list, output_path, logger=logger, progress=progress,
                         display_name=payload.get('display_name') or None)
                 return {'success': True, 'message': 'Bearbeitung abgeschlossen.', 'code': '',
-                        'episodes': n if isinstance(n, int) else None}
+                        'episodes': episodes, 'doubles': doubles}
             if v21_flags and all(v21_flags):
                 from physical_ai_server.data_processing.data_editor import DataEditor
                 DataEditor().merge_datasets(folders, str(dataset_paths.live_dir(output_path)))

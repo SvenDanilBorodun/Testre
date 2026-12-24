@@ -439,6 +439,25 @@ class EditValidation(ServiceCase):
         self.assertIn('GB frei', out['message'])
 
 
+    def test_a_merge_is_refused_here_only_when_its_largest_part_does_not_fit(self):
+        """It writes an episode once that several datasets have, and only the worker knows which."""
+        largest = max(NS._tree_bytes(self.path), NS._tree_bytes(self.dataset('lena/omx_f_b')))
+        for free, refused in ((largest - 1, True), (largest, False)):
+            self.free = 1_000_000_000 + free
+            out = self.cmd('edit', op='merge', new_name='m m', owner_ns='lena', datasets=[
+                {'id': f'lena/omx_f_{n}', 'meta_digest': self.digest(self.root / 'lena' / f'omx_f_{n}')} for n in 'ab'])
+            self.assertEqual((out['success'], out.get('code') == 'disk'), (not refused, refused), out)
+
+    def test_a_merge_says_what_it_took_once(self):
+        self.dataset('lena/omx_f_b')
+        self.scripts['edit'] = lambda proc, payload: (proc.emit(EW.RESULT_MARKER + json.dumps(
+            {'success': True, 'code': '', 'episodes': 4, 'doubles': 2})), proc.end(0))
+        out = self.cmd('edit', op='merge', new_name='m m', owner_ns='lena', datasets=[
+            {'id': f'lena/omx_f_{n}', 'meta_digest': self.digest(self.root / 'lena' / f'omx_f_{n}')} for n in 'ab'])
+        job = self.wait_job(out['result']['job_id'])
+        self.assertEqual((job['state'], job['episodes'], job['doubles']), ('done', 4, 2))
+
+
 class EditJobs(ServiceCase):
 
     def setUp(self):

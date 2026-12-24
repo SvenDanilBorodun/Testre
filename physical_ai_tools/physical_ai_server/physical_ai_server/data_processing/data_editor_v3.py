@@ -77,6 +77,8 @@ V3_CODEBASE_VERSION = 'v3.0'
 # Path.rename is an atomic rename(2), never a copy).
 _TMP_SUFFIX = '.tmp_edit'
 _BAK_SUFFIX = '.bak_edit'
+# = signal_status.DISK_CRITICAL_FLOOR_BYTES: what must stay free after a merge.
+_DISK_FLOOR_BYTES = 1_000_000_000
 
 ProgressFn = Optional[Callable[[str, int, int], None]]
 
@@ -855,15 +857,52 @@ def _take_split_back(source) -> Optional[str]:
     return outcome
 
 
+def _each_take_once(sources) -> tuple:
+    """``(parts, doubles)`` of a merge: every take of every source in order, but one that an earlier source has. The same
+    take has the same rows, the same pictures (``v3_surgery.Takes``, the identity of „Beide behalten“) and the same task
+    in every frame: its text is trained on. One that a source has twice stays twice, as there (``dataset_sync.plan_keep_both``)."""
+    V = _load_sibling('data_processing', 'v3_surgery')
+    known, parts, doubles = [], [], 0
+    for source in sources:
+        takes = V.Takes(source)
+
+        def same(other, ep):
+            return [e for e in other.where(takes, ep) if V.tasks_of(other.src, e) == V.tasks_of(source, ep)]
+        for ep in range(len(source.episodes)):
+            earlier = max((len(same(other, ep)) for other in known), default=0)
+            if earlier and sum(e < ep for e in same(takes, ep)) < earlier:
+                doubles += 1
+            else:
+                parts.append((source, ep))
+        known.append(takes)
+    return parts, doubles
+
+
+def _room_for(parts, folder):
+    """A merge writes the takes it keeps, not its sources: refused when they do not fit, before anything is written."""
+    files_below = _paths().platform_compat.files_below
+    frames, need = {}, 0
+    for source, ep in parts:
+        kept = frames.setdefault(id(source), [source, 0])
+        kept[1] += int(source.episodes[ep]['length'])
+    for source, kept in frames.values():
+        size = sum(path.stat().st_size for path in files_below(source.root))
+        need += size * kept // max(1, sum(int(row['length']) for row in source.episodes))
+    free = _hub_sync()._disk_free(folder)
+    if free - need < _DISK_FLOOR_BYTES:
+        raise DataEditError(_texts().disk_edit_de(free, need), code='disk')
+
+
 def merge_datasets_v3(
     dataset_paths: List[str],
     output_path: str,
     logger: Optional[logging.Logger] = None,
     progress: ProgressFn = None,
     display_name: Optional[str] = None,
-) -> int:
+) -> tuple:
     """Merge v3.0 datasets, every episode in the given order, into a NEW dataset
-    at ``output_path`` (the target must not exist). Returns the episode count."""
+    at ``output_path`` (the target must not exist), a take that several of them have
+    once (:func:`_each_take_once`). Returns ``(episodes, doubles left out)``."""
     logger = logger or _default_logger()
     S = _load_sibling('data_processing', 'dataset_sync')
     if not dataset_paths or len(dataset_paths) < 2:
@@ -882,14 +921,15 @@ def merge_datasets_v3(
             raise DataEditError(f'Datensatz-Ordner nicht gefunden: {p.name}', code='not_found')
         _require_dataset(p)
     srcs = [_open_dataset(p, logger) for p in sources]
-    parts = [(s, e) for s in srcs for e in range(len(s.episodes))]
+    parts, doubles = _each_take_once(srcs)
+    _room_for(parts, out.parent)
     if there.exists():
         there.rmdir()                                          # an empty leftover directory
     tmp = _hub_sync().build_dir(out, _TMP_SUFFIX)
     _clear_stale(tmp, logger=logger)
     out.parent.mkdir(parents=True, exist_ok=True)
     _progress(progress, 'prepare', 1, 1)
-    logger.info(f'merge_datasets_v3: merging {len(sources)} datasets ({len(parts)} episodes) into {out}')
+    logger.info(f'merge_datasets_v3: merging {len(sources)} datasets ({len(parts)} episodes, {doubles} doubles left out) into {out}')
     _build(tmp, parts, _derive_repo_id(out), progress, logger)
     with _or_discarded(tmp):
         first = S.own_record(sources[0], S.folder_id(sources[0]))
@@ -897,7 +937,7 @@ def merge_datasets_v3(
                                  private=first.get('private') if first else None)
     _swap(tmp, out, rec, logger, progress=progress)
     logger.info(f'merge_datasets_v3: success ({len(parts)} episodes)')
-    return len(parts)
+    return len(parts), doubles
 
 
 def union_episodes_v3(

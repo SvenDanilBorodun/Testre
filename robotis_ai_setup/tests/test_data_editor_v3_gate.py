@@ -118,7 +118,7 @@ class _FakeSource:
             raise _SurgeryError('layout', type(e).__name__) from e
         self.info = info
         self.ids = json.loads((self.root / 'ids.json').read_text())
-        self.episodes = [{'episode_index': i} for i in range(info['total_episodes'] - (self.root.name in ENGINE.one_short))]
+        self.episodes = [{'episode_index': i, 'length': 10, 'tasks': ['Lege den Würfel ab.']} for i in range(info['total_episodes'] - (self.root.name in ENGINE.one_short))]
         self.video_keys = ['observation.images.gripper']
 
 
@@ -164,7 +164,7 @@ def _fake_episode_identity(src, ep):
 
 class _FakeTakes:
     def __init__(self, src):
-        self.rows = dict(enumerate(src.ids[:len(src.episodes)]))
+        self.src, self.rows = src, dict(enumerate(src.ids[:len(src.episodes)]))
 
     def where(self, other, ep):
         return [mine for mine, take in self.rows.items() if take == other.rows[ep]]
@@ -218,6 +218,8 @@ def _install_engine_stub():
     eng.check_compatible = _fake_check_compatible
     eng.episode_identity = _fake_episode_identity
     eng.takes_of = _fake_takes_of
+    eng.Takes = _FakeTakes
+    eng.tasks_of = lambda src, ep: src.episodes[ep]['tasks']
     eng.assemble = _fake_assemble
     eng.verify_or_raise = _fake_verify_or_raise
     eng.integrity = _fake_integrity
@@ -489,13 +491,44 @@ class DataEditorV3ModuleTest(_Base):
         b = _make_v3_tree(self.tmpdir / 'student' / 'b', 3)
         S.write_record(a, {'v': 1, 'repo_id': 'student/a', 'private': True})
         out = self.tmpdir / 'student' / 'merged'
-        n = self.v3.merge_datasets_v3([str(a), str(b)], str(out), display_name='Alles')
-        self.assertEqual(n, 5)
+        said = self.v3.merge_datasets_v3([str(a), str(b)], str(out), display_name='Alles')
+        self.assertEqual(said, (5, 0))
         self.assertEqual(_ids(out), ['a:0', 'a:1', 'b:0', 'b:1', 'b:2'])
         rec = S.read_record(out)
         self.assertEqual((rec['repo_id'], rec['display_name'], rec['private']), ('student/merged', 'Alles', True))
         self.assertEqual(rec['files'], _files(out))
         self.assertFalse((out.parent / 'merged.tmp_edit').exists())
+
+    def test_an_episode_that_several_datasets_have_is_merged_once(self):
+        """The first one keeps it, in its order. What one dataset has twice is the student's own, and stays twice."""
+        out = self.tmpdir / 'student' / 'merged'
+        for sources, merged, doubles in (
+                ((['p', 'q'], ['q', 'r'], ['r', 'p']), ['p', 'q', 'r'], 3),
+                ((['p', 'q'], ['p', 'q']), ['p', 'q'], 2),                          # all of one are doubles
+                ((['p', 'p'], ['p', 'q']), ['p', 'p', 'q'], 1),
+                ((['p'], ['q', 'p', 'p']), ['p', 'q', 'p'], 1),
+                ((['p', 'p'], ['p'], ['p', 'p', 'p']), ['p', 'p', 'p'], 3)):
+            with self.subTest(sources=sources):
+                roots = [_write_tree(self.tmpdir / 'student' / f's{n}', ids) for n, ids in enumerate(sources)]
+                self.assertEqual(self.v3.merge_datasets_v3([str(r) for r in roots], str(out)), (len(merged), doubles))
+                self.assertEqual(_ids(out), merged)
+                self.assertEqual([_ids(r) for r in roots], [list(ids) for ids in sources])
+                shutil.rmtree(self.tmpdir / 'student')
+
+    def test_a_merge_needs_the_room_of_what_it_writes(self):
+        a, b = (_write_tree(self.tmpdir / 'student' / name, ids) for name, ids in (('a', ['p', 'q']), ('b', ['q', 'r'])))
+        size = [sum(p.stat().st_size for p in root.rglob('*') if p.is_file()) for root in (a, b)]
+        need = size[0] + size[1] // 2
+        H = self.v3._load_sibling('data_processing', 'hub_sync')
+        for free, room in ((10 ** 9 + need - 1, False), (10 ** 9 + need, True)):
+            with mock.patch.object(H, '_disk_free', lambda path: free):
+                if room:
+                    self.assertEqual(self.v3.merge_datasets_v3([str(a), str(b)], str(a.with_name('m'))), (3, 1))
+                    continue
+                with self.assertRaises(self.v3.DataEditError) as e:
+                    self.v3.merge_datasets_v3([str(a), str(b)], str(a.with_name('m')))
+                self.assertEqual((e.exception.code, str(e.exception)), ('disk', T.disk_edit_de(free, need)))
+                self.assertEqual(sorted(p.name for p in a.parent.iterdir() if p.is_dir()), ['a', 'b'])
 
     def test_merge_rejects_single_source_and_an_existing_output(self):
         a = _make_v3_tree(self.tmpdir / 'student' / 'a', 2)
@@ -1141,7 +1174,7 @@ class DataEditorV3ModuleTest(_Base):
             self.assertEqual(e.exception.code, 'exists')
         self.assertEqual(self.v3.recover_split(src), 'back')
         _make_v3_tree(Path(f'{new}.tmp_edit'), 1)                          # with no split undecided it is anybody's leftover
-        self.assertEqual(self.v3.merge_datasets_v3([str(other), str(third)], str(new)), 5)
+        self.assertEqual(self.v3.merge_datasets_v3([str(other), str(third)], str(new)), (5, 0))
 
     # -- nothing old goes before the new is on the disk (T-M2, 2026-12-24) ---------------
 

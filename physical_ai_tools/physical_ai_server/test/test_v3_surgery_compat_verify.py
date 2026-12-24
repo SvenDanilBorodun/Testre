@@ -119,6 +119,8 @@ def test_takes_are_told_apart_by_their_rows_and_only_then_by_their_pictures(tmp_
         ('a', (20, 21, 20), 0, still), ('b', (20, 25), 1, still), ('c', (30, 31), 0, {})))
     shutil.copytree(tmp_path / 'a', tmp_path / 'copy')
     copy = V.takes_of(tmp_path / 'copy')
+    anew = V.takes_of(build_dataset(tmp_path / 'anew', lengths=(20, 21, 20), gop=5, **still))
+    assert anew.rows == a.rows and not any(anew.where(a, ep) for ep in range(3)), 'the same pictures, encoded anew'
     assert [copy.where(a, ep) for ep in range(3)] == [[0], [1], [2]], 'other pictures under the same rows are another take'
     assert copy.holds_all(a) and a.holds_all(copy) and not b.holds_all(a)
     assert a.rows[0] == b.rows[0] == a.rows[2] and not a.where(b, 0) and not b.where(a, 0)
@@ -608,3 +610,44 @@ def test_a_dataset_of_the_fleet_that_was_recorded_on_can_be_edited(tmp_path, old
     table.write_bytes(table.read_bytes()[:-8])
     said = E.repair_dataset_v3(str(root), rebuild=True)
     assert (said['kept'], said['left_out']) == (len(whole), []) and takes(root) == whole
+
+
+def test_a_take_with_other_words_in_one_frame_is_another_take(tmp_path):
+    """The episode's own list of texts is the same, and so are the rows and the pictures. A frame is trained with its text."""
+    from physical_ai_server.data_processing import data_editor_v3 as E
+    mine = build_dataset(tmp_path / 'mine', lengths=(20, 21), tasks=('Lege den Würfel ab.', 'Stelle den Becher hin.'))
+    theirs = shutil.copytree(mine, tmp_path / 'theirs')
+    assert E._each_take_once([V.Source(mine), V.Source(theirs)])[1] == 2
+    file = V.Source(theirs).data_file(0)
+    table = pq.read_table(file)
+    numbers = table['task_index'].to_pylist()
+    numbers[5] = next(n for n in set(numbers) if n != numbers[5])
+    column = table.schema.get_field_index('task_index')
+    pq.write_table(table.set_column(column, table.schema.field(column), pa.array(numbers, table.schema.field(column).type)), file)
+    parts, doubles = E._each_take_once([V.Source(mine), V.Source(theirs)])
+    assert ([ep for _, ep in parts], doubles) == ([0, 1, 0], 1)
+
+
+@needs_lerobot
+def test_a_take_is_merged_once_only_when_it_is_the_same_to_the_bit(tmp_path):
+    """Its rows, its pictures and its task: the text is trained on. Cut by our own engine a take is copied, and stays the
+    same; the same pictures encoded anew are another one (``test_takes_are_told_apart_…``)."""
+    from physical_ai_server.data_processing import data_editor_v3 as E
+    ns = tmp_path / 'lena'
+    first = build_real_dataset(ns / 'omx_f_a', sessions=((12, 13), (14,)))
+    E.split_episodes_v3(str(shutil.copytree(first, ns / 'omx_f_cut')), [0, 2], str(ns / 'omx_f_teil'))
+    build_real_dataset(ns / 'omx_f_text', sessions=((12, 13), (14,)), tasks={1: 'Stelle den Becher hin.'})
+    text = V.Source(ns / 'omx_f_text')
+    for key in text.video_keys:                                   # the very same pictures, whatever x264 makes of them twice
+        for ep in range(3):
+            shutil.copy2(V.Source(first).video_file(ep, key), text.video_file(ep, key))
+    build_real_dataset(ns / 'omx_f_andere_bilder', sessions=((12, 13), (14,)), seed=1)
+    whole = V.Source(first)
+    mine = [V.episode_identity(whole, ep) for ep in range(3)]
+    for others, kept, doubles in ((('omx_f_teil', 'omx_f_cut'), 0, 3), (('omx_f_text',), 1, 2), (('omx_f_andere_bilder',), 3, 0)):
+        out = ns / 'omx_f_alles'
+        assert E.merge_datasets_v3([str(first), *(str(ns / name) for name in others)], str(out)) == (3 + kept, doubles), others
+        merged = V.integrity(out)
+        assert [V.episode_identity(merged, ep) for ep in range(3)] == mine, 'the first one keeps its takes and their order'
+        assert [merged.task_of(ep) for ep in range(3 + kept)][3:] == ({1: ['Stelle den Becher hin.']}.get(kept) or [whole.task_of(0)] * kept)
+        shutil.rmtree(out)

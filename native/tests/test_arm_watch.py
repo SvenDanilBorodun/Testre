@@ -166,11 +166,11 @@ def test_the_time_of_a_cable_goes_on_over_the_end_of_its_tier(clocked):
 def test_the_time_of_a_tier_that_fell_silent_counts_from_its_end(clocked):
     """It said that it holds nothing, and then nothing any more: nobody knows whether it held the arm again meanwhile."""
     clocked.up()
-    clocked.says(False)
+    clocked.says(False, torqued=None, follower_state="absent")
     assert clocked.after(100) == w.SILENT
     clocked.arm.tier_is_gone()
     clocked.arm.pair_is_gone()
-    assert clocked.after(320) == w.ALONE and clocked.after(20) == ""
+    assert clocked.after(320) == w.ALONE and clocked.after(20) == "", "of the cable nobody knows any more either"
 
 
 @pytest.mark.parametrize("last", [None, True])
@@ -194,6 +194,7 @@ def test_a_torque_on_begins_the_board_s_time_anew(clocked):
     clocked.says(False, torqued=False)
     clocked.now += 10
     clocked.says(False)
+    assert clocked.arm.alone() == w.ALONE, "it was warned of a moment ago: no pause now"
     clocked.arm.tier_is_gone()
     assert clocked.after(320) == w.ALONE and clocked.after(20) == ""
 

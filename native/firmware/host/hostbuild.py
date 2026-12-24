@@ -244,6 +244,15 @@ def build_idle_walk(core=CORE, defines=()):
                      "-I", HERE, *_core_sources(core), os.path.join(HERE, "idle_walk.c")], core)
 
 
+def build_fuzz_passthrough(allowed, core=CORE):
+    """``fuzz_passthrough``: random packets to the servos and random replies, sanitised (``fuzz/fuzz_passthrough.c``).
+    ``allowed``: the registers a WRITE may touch, for its own judge. ``core`` may be a ``core_with`` copy."""
+    registers = ",".join(str(r) for r in sorted(allowed))
+    return _compile(("fuzz_passthrough", registers, core), "fuzz_passthrough_", "fuzz_passthrough",
+                    [*CFLAGS, *_kernel_defines(1, False, ()), f"-DALLOWED={{{registers}}}", "-I", core, "-I", HERE,
+                     *_core_sources(core), os.path.join(HERE, "fuzz", "fuzz_passthrough.c")], core)
+
+
 def build_kernel_vectors(tracker=False, extra_flags=(), defines=()):
     """The sanitised runner of the kernel's integer families (``kernel_vectors.c``)."""
     key = ("kernel_vectors", bool(tracker), tuple(extra_flags), tuple(defines))

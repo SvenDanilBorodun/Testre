@@ -7,7 +7,7 @@
 ``fwsign.py`` asks ``problems()`` after it has checked the image itself against its BUILD-MANIFEST.json, and refuses with
 exit code 3 while anything is left. Stdlib only; it reads the checkout it lies in and never sees a key.
 
-**A new condition is one line in CONDITIONS**: a name and a function that takes the repository's root and returns what is
+**A new condition is one line in PILOT_CONDITIONS**: a name and a function that takes the repository's root and returns what is
 wrong, ``[]`` when it holds. A condition that cannot be read is not met: an exception refuses too. How a value that must
 name a signed-off record asks it: ``signed_off`` and ``test_native_hat_a_signing.py::PilotGate``.
 """
@@ -64,13 +64,13 @@ def nothing_unmeasured(root):
     return [f"{len(left)} values still wait for a bench (native/bench/unmeasured.json), the first is {left[0]['constant']}"] if left else []
 
 
-CONDITIONS = (
+PILOT_CONDITIONS = (
     ("OWNER-FW-CI", owner_fw_ci),
     ("unmeasured values", nothing_unmeasured),
 )
 
 
-def problems(root=ROOT, conditions=CONDITIONS):
+def problems(root=ROOT, conditions=PILOT_CONDITIONS):
     out = []
     for name, condition in conditions:
         try:

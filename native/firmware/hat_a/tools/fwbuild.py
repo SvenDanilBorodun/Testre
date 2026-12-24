@@ -33,6 +33,7 @@ import glob
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -319,6 +320,7 @@ def idf_build(root, variant, build_number, git_sha, logname, acceleration=None, 
 
 # The calls of qemu_board/qemu_hooks.c in a staged copy of the project: (file, the text, what replaces it).
 HOOKED_IDLE_US = 20_000_000
+UPDATE_CUTS = 8         # power cuts in an update of the image under QEMU, unless --update-cuts says otherwise
 HOOK_EDITS = (
     ("main/CMakeLists.txt", '"image_desc.c"', '"image_desc.c" "qemu_hooks.c"'),
     ("main/CMakeLists.txt", "esp_app_format esp_partition", "esp_app_format esp_partition spi_flash"),
@@ -332,6 +334,8 @@ HOOK_EDITS = (
     ("main/hal_link.c", "if (bp_board_link_monitor(board, &monitor)) esp_restart();",
      "if (qemu_monitor_heard(bp_board_link_monitor(board, &monitor))) esp_restart();"),
     ("main/hal_bus.c", "return rtc_time_get();", "return qemu_rtc_ticks();"),
+    ("main/hal_update.c", '#include "hal_esp32.h"\n', '#include "hal_esp32.h"\n#include "qemu_hooks.h"\n'),
+    ("main/hal_update.c", "    open_nvs();\n", "    qemu_slow_start();\n    open_nvs();\n"),
     # the five minutes are 20 s here
     ("components/bp_core/core/generated/bp_arm_spec.h", "#define BP_T_IDLE_TORQUE_OFF_US 300000000",
      f"#define BP_T_IDLE_TORQUE_OFF_US {HOOKED_IDLE_US}"),
@@ -367,10 +371,11 @@ def qemu_path():
         glob.glob("/opt/esp/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa"))[-1]
 
 
-def qemu_board(variant, build_number, git_sha, keys, motion):
-    """The whole image under QEMU (qemu_board.py): ({scenario: problems}, {scenario: measurements}, {scenario: how often
-    it was begun again})."""
+def qemu_board(variant, build_number, git_sha, keys, motion, cuts, seed):
+    """The whole image under QEMU (qemu_board.py, and its update qemu_update.py): ({scenario: problems}, {scenario:
+    measurements}, {scenario: how often it was begun again})."""
     import qemu_board as qb  # noqa: PLC0415 - only this check needs the protocol and the simulator
+    import qemu_update as qu  # noqa: PLC0415
     shipped = merged_flash("/work_a/build", "shipped")
     hooked = None
     if variant != "diag":
@@ -378,7 +383,16 @@ def qemu_board(variant, build_number, git_sha, keys, motion):
         add_hooks(proj)
         idf_build("/work_hooked", variant, build_number, git_sha, "build_hooked.log", **motion)
         hooked = merged_flash("/work_hooked/build", "hooked")
-    return qb.run_all(variant, qemu_path(), shipped, hooked, "/work_qemu_board", motion["tracker"])
+    found = qb.run_all(variant, qemu_path(), shipped, hooked, "/work_qemu_board", motion["tracker"])
+    if variant == "diag" or motion["fail_self_test"]:   # neither takes an update of its own to the end
+        return found
+
+    def read(path):
+        with open(path, "rb") as fh:
+            return fh.read()
+    update = qu.run_all(qemu_path(), "/work_qemu_board", read(shipped), read(hooked), key_raw(read(keys[0])),
+                        key_raw(read(keys[1])), cuts, seed)
+    return tuple({**a, **b} for a, b in zip(found, update))
 
 
 def copy_outputs(art):
@@ -533,6 +547,8 @@ def main(argv=None):
     ap.add_argument("--acceleration", type=int, choices=range(255), metavar="0..254")
     ap.add_argument("--tracker", action="store_true")
     ap.add_argument("--fail-self-test", action="store_true")
+    ap.add_argument("--update-cuts", type=int, default=UPDATE_CUTS)
+    ap.add_argument("--update-seed", type=int, default=None)
     ap.add_argument("--check-repro", action="store_true")
     ap.add_argument("--map-check", action="store_true")
     ap.add_argument("--check-key", action="store_true")
@@ -646,7 +662,8 @@ def main(argv=None):
 
     if args.qemu_board:
         log("the whole image under QEMU against the simulated arm")
-        problems, told, again = qemu_board(args.variant, args.build_number, args.git_sha, keys, motion)
+        problems, told, again = qemu_board(args.variant, args.build_number, args.git_sha, keys, motion, args.update_cuts,
+                                          random.randrange(1 << 31) if args.update_seed is None else args.update_seed)
         manifest["qemu_board"] = "fail" if any(problems.values()) else "pass"
         manifest["qemu_board_scenarios"] = {name: "pass" if not found else found for name, found in problems.items()}
         manifest["qemu_board_told"] = {name: values for name, values in told.items() if values}
@@ -665,6 +682,7 @@ def main(argv=None):
 
     copy_outputs(art)
     shutil.copyfile(key_path, os.path.join(OUT, "verification_pub.pem"))
+    shutil.copyfile(authority_path, os.path.join(OUT, "authority_pub.pem"))
     with open(os.path.join(OUT, "BUILD-MANIFEST.json"), "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, indent=2, sort_keys=True)
         fh.write("\n")

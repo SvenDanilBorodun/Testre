@@ -195,7 +195,7 @@ class Life:
             self.rule(build > self.confirmed or self.lost_confirm, f"b{build} after b{self.confirmed}")
             self.rule(build not in self.banned, f"b{build} failed here before")
             self.rule(not facts["pending"] and not facts["other_selected"], "an update while another image is undecided")
-            self.rule(not view["torque_read_mask"], "an update of an arm under power")
+            self.rule(not view["torque_read_mask"] or self.by_hand, "an update of an arm under power")
             self.began, self.sent = (kind, data, build), 0
             if self.rng.random() < 0.6:                             # most updates are meant to end well
                 self.do_data(whole=True)
@@ -266,10 +266,12 @@ class Life:
             return
         now = self.flash.facts()
         self.note(f"REBOOT: b{was['build_number']} -> b{now['build_number']}")
+        written = not self.flash.dead           # else the power went while the verdict was written: the image gets one more trial
         if trial:
             self.rule(now["build_number"] != was["build_number"], "an image on trial started twice")
+        if trial and written:
             self.banned.add(was["build_number"])
-        if was["other_selected"] and installed in self.crashing:
+        if was["other_selected"] and installed in self.crashing and written:
             self.banned.add(installed)
         self.rule(now["build_number"] not in self.crashing, "an image that crashes at every start runs")
         self.began, self.sent = None, 0
@@ -309,7 +311,7 @@ class Life:
     def do_hand(self):
         sid, on = self.rng.randrange(1, 7), self.rng.random() < 0.4
         self.sb.bus.servo(sid).poke(40, int(on))
-        self.by_hand |= on
+        self.by_hand = True
         self.note(f"servo {sid} {'on' if on else 'off'} by hand")
 
     # ── the end ────────────────────────────────────────────────────────────

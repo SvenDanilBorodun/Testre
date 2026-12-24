@@ -14,7 +14,10 @@
  * TIME. A sector erase stops both cores for up to 400 ms (datasheet), and the 1 s task watchdog watches both tasks. So one
  * function erases one sector, and those that may follow another in the same pass of the link task end in PAUSE: the bus
  * task gets two of its cycles, and both watchdogs are fed. esp_ota_end reads and hashes the whole image and checks its
- * signature in one call that nobody can feed a watchdog from: see unwatched().
+ * signature in one call that nobody can feed a watchdog from: see unwatched(). Before the tasks run, the main task does
+ * its flash work at the idle task's priority: at its own it would keep core 0's idle task, which is watched too, from
+ * running for as long as damaged NVS takes to be erased, and the watchdog's reset in an image's first start is held
+ * against the image (core/dfu.h).
  */
 #include "hal_esp32.h"
 
@@ -66,7 +69,9 @@ int hal_update_boot(bp_boot_info_t *info, bp_board_t *board)
 {
     const esp_partition_t *running = esp_ota_get_running_partition();
     esp_ota_img_states_t mine, other;
-    int pending, aborted;
+    UBaseType_t priority = uxTaskPriorityGet(NULL);
+    int pending, aborted, good;
+    vTaskPrioritySet(NULL, tskIDLE_PRIORITY);
     s_board = board;
     s_slot = esp_ota_get_next_update_partition(NULL);
     open_nvs();
@@ -76,7 +81,9 @@ int hal_update_boot(bp_boot_info_t *info, bp_board_t *board)
               (other == ESP_OTA_IMG_ABORTED || other == ESP_OTA_IMG_INVALID);
     info->other_selected = esp_ota_get_boot_partition() != running;
     hal_update.slot_size = s_slot->size;
-    return bp_dfu_start(info, &hal_update, NULL, pending, aborted);
+    good = bp_dfu_start(info, &hal_update, NULL, pending, aborted);
+    vTaskPrioritySet(NULL, priority);
+    return good;
 }
 
 /* ── the link task ───────────────────────────────────────────────────────── */

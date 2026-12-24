@@ -20,6 +20,9 @@
  *
  * No update begins while the running image is on trial or another one is selected already (dfu_unconfirmed). The second
  * is more than order: the chip's bootloader checks no signature, so nothing may be written into a selected slot.
+ *
+ * What a power cut can still do: gone in the very write of the verdict „this image failed", the image may be offered once
+ * more, fails again and is judged then (test_native_dfu_walk.py).
  */
 #ifndef BP_DFU_H
 #define BP_DFU_H

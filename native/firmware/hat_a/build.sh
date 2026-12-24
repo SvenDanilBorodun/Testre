@@ -11,11 +11,14 @@
 #
 #   build.sh --variant prod|bench|diag [--check-repro] [--map-check] [--check-key] [--qemu-vectors]
 #            [--qemu-board] [--scratch-key | --bench-key <public key>] [--acceleration <0..254>] [--tracker]
-#            [--fail-self-test]
+#            [--fail-self-test] [--update-cuts <n>] [--update-seed <n>]
 #
 # --acceleration and --tracker are for the bench variant alone (the motion gates X1, X4, X5, X8): another
 # Acceleration with every goal, the target tracker switched on; so is --fail-self-test (P7): an image that refuses itself
 # on trial. The image's version names them (b1-bench-254t, b1-bench-x).
+#
+# --qemu-board also takes the image through its own update and cuts the power in it, 8 times, or --update-cuts times, at
+# writes drawn by a seed that the manifest names (--update-seed: the same cuts again).
 #
 # The verification key compiled into the image (CONFIG_SECURE_BOOT_VERIFICATION_KEY; checked on
 # update only, owner R2): prod and diag take native/firmware/keys/release_pub.pem, or, until the
@@ -23,7 +26,8 @@
 # written (it exists only in a pipe), in a temporary folder outside the repository; sign_release.sh
 # refuses such an image. bench takes --bench-key <the bench session's public key> (never committed;
 # a path inside the repository is refused). The provisioning authority's public key (the passthrough's gate, B10) goes the
-# same way: native/firmware/keys/provision_authority_pub.pem, a second scratch key, or the bench session's key. The outputs land in build/<variant>/ (gitignored):
+# same way: native/firmware/keys/provision_authority_pub.pem, a second scratch key, or the bench session's key.
+# The outputs land in build/<variant>/ (gitignored):
 # the app, bootloader, partition table, OTA data, flash_args, the resolved sdkconfig, the map, logs
 # and BUILD-MANIFEST.json, which records every check's outcome. Exit 0 only when every check asked
 # for passed.
@@ -39,7 +43,7 @@ die() {
 usage() {
     say "usage: build.sh --variant prod|bench|diag [--check-repro] [--map-check] [--check-key] [--qemu-vectors]"
     say "                [--qemu-board] [--scratch-key | --bench-key <public key>] [--acceleration <0..254>] [--tracker]"
-    say "                [--fail-self-test]"
+    say "                [--fail-self-test] [--update-cuts <n>] [--update-seed <n>]"
     exit 64
 }
 
@@ -58,6 +62,10 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --variant) [ $# -ge 2 ] || usage; VARIANT="$2"; shift 2 ;;
         --check-repro | --map-check | --check-key | --qemu-vectors | --qemu-board) CHECKS+=("$1"); shift ;;
+        --update-cuts | --update-seed)
+            [ $# -ge 2 ] || usage
+            case "$2" in '' | *[!0-9]*) usage ;; esac
+            CHECKS+=("$1" "$2"); shift 2 ;;
         --acceleration) [ $# -ge 2 ] || usage; MOTION+=("$1" "$2"); shift 2 ;;
         --tracker | --fail-self-test) MOTION+=("$1"); shift ;;
         --scratch-key) SCRATCH=1; shift ;;

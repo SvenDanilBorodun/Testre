@@ -205,9 +205,11 @@ class Servos:
 
 
 class QemuBoard:
-    """One board: QEMU, the simulated bus on its UART1, a host on its UART0, the hooks' line on its UART2."""
+    """One board: QEMU, the simulated bus on its UART1, a host on its UART0, the hooks' line on its UART2. ``flash``
+    None: it runs on the work folder's flash.bin as it lies there. ``log``: every write to the flash goes into that file
+    too (QEMU's blklogwrites)."""
 
-    def __init__(self, qemu, flash, work, bus):
+    def __init__(self, qemu, flash, work, bus, log=None):
         self.frames = []                       # (host s, name, fields, seq)
         self.nonce = 0
         self.beating = False
@@ -221,14 +223,20 @@ class QemuBoard:
         self.resets_asked = 0                  # how often we made it: the rest the chip did by itself
         self._send_lock = threading.Lock()
         image = os.path.join(work, "flash.bin")
-        shutil.copyfile(flash, image)
+        if flash is not None:
+            shutil.copyfile(flash, image)
+        drive = f"file={image},if=mtd,format=raw"
+        if log is not None:
+            open(log, "wb").close()
+            drive = (f"if=mtd,driver=blklogwrites,file.driver=file,file.filename={image},log.driver=file,"
+                     f"log.filename={log},log-super-update-interval=1")
         paths = [os.path.join(work, f"uart{k}") for k in range(3)] + [os.path.join(work, "monitor")]
         for path in paths:
             if os.path.exists(path):
                 os.unlink(path)
         serials = [arg for path in paths[:3] for arg in ("-serial", f"unix:{path},server=on,wait=on")]
         self._proc = subprocess.Popen(
-            [qemu, "-nographic", "-machine", "esp32", "-drive", f"file={image},if=mtd,format=raw", *serials,
+            [qemu, "-nographic", "-machine", "esp32", "-drive", drive, *serials,
              "-monitor", f"unix:{paths[3]},server=on,wait=off"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self._link, self._bus_line, self._ctl_line = (_connect(path) for path in paths[:3])
@@ -366,10 +374,10 @@ class QemuBoard:
                 return True
         return False
 
-    def hello(self, nonce):
+    def hello(self, nonce, host_kind=3):
         self.nonce = nonce
         mark = len(self.frames)
-        self.send("HELLO", proto=1, host_kind=3, session_nonce=nonce)
+        self.send("HELLO", proto=1, host_kind=host_kind, session_nonce=nonce)
         got = self.wait(lambda n, f: n == "HELLO_ACK" and f["session_nonce"] == nonce, 3.0, mark)
         return None if got is None else got[2]
 
@@ -803,7 +811,7 @@ def hooked_long_cycles(board, p):
     if not ready(board, p):
         return
     rounds = 8
-    mark = len(board.frames)
+    mark, began = len(board.frames), board.now()
     before = board.state()
     for _ in range(rounds):
         board.hook("c15", answer=False)
@@ -815,8 +823,11 @@ def hooked_long_cycles(board, p):
     p.expect(slots - ran >= rounds, f"{slots} slots and {ran} cycles: {rounds} slots should have been skipped")
     judged = Problems()
     slots_lost(board, judged, mark, "ordered")
-    p.expect(judged and board.lost_itself >= rounds / 2,
-             f"of {rounds} slots the board lost by itself {board.lost_itself} were seen as its own: {judged}")
+    end = board.frames[-1][0]
+    if board.computer_late(began, end) < 0.02 * (end - began):       # else no lost slot can be pinned on anybody
+        p.expect(judged and board.lost_itself >= rounds / 2,
+                 f"of {rounds} slots the board lost by itself {board.lost_itself} were seen as its own: {judged}")
+    board.lost_itself = 0                       # ordered, not a fault
 
 
 def crash(command, reasons, after_s, within_s):

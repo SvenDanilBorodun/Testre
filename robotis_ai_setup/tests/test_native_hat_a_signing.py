@@ -499,7 +499,7 @@ class PilotGate(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_a_part_adds_its_own_condition(self):
-        """How: one line in ``pilot_gate.CONDITIONS``. The example is a value that opens a lock by the name of its bench record:
+        """How: one line in ``pilot_gate.PILOT_CONDITIONS``. The example is a value that opens a lock by the name of its bench record:
         only a name the owner signed off counts, never just any text."""
         import pilot_gate
         tree = _PilotTree(self)
@@ -509,7 +509,7 @@ class PilotGate(unittest.TestCase):
                 name = json.load(fh)
             return [] if pilot_gate.signed_off(root, name) else [f"the fit names {name!r}, which is no signed-off bench record"]
 
-        conditions = pilot_gate.CONDITIONS + (("the fit", fit_is_signed_off),)
+        conditions = pilot_gate.PILOT_CONDITIONS + (("the fit", fit_is_signed_off),)
         self.assertEqual(pilot_gate.problems(tree.repo), [])
         self.assertEqual(len(pilot_gate.problems(tree.repo, conditions)), 1, "a condition that cannot be read is not met")
         tree.signoff("B6-1", dict(OWNER_FW_CI, gate="B6", record_ids=["B6-20270105-2"]))

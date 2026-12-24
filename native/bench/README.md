@@ -690,11 +690,30 @@ names it and how many degrees it is past.
   kit has it glued): a second USB cable goes into the HAT's servo socket (`--servo-port`). The arm glides to a pose and
   goes limp, a hand under the forearm; lay it down so that it rests by itself, and then you have both hands for SW1: over
   to the set-up position, Enter, and back when it asks. Leave the arm alone meanwhile. If the program ends in between, put SW1
-  back; the arm is limp. That moving SW1 with the 12 V on harms nothing is assumed, not measured. `idle-across-restart` waits
-  for the update package's REBOOT and says so; do it twice, cold and warm: it also measures the board's oscillator. `--items
+  back; the arm is limp. That moving SW1 with the 12 V on harms nothing is assumed, not measured. Do `idle-across-restart`
+  twice, cold and warm: it also measures the board's oscillator. `--items
   boot-key-glide,brown-out` runs only those; `--help` lists them. When the board noticed nothing it asks whether you did it:
-  answer honestly, `n` is „not done“, `y` is a failure of the board. Three items wait for the update package (spec B, B10),
-  so its best verdict today is `no_bar` with those three and `idle-across-restart` under `not_run`.
+  answer honestly, `n` is „not done“, `y` is a failure of the board. Three items are about updates and the provisioning gate:
+  `dfu-signature` (`--image build/prod/edubotics_hat_a.bin`, the unsigned image this board runs), `prov-nonces` (about 3
+  minutes, 19 restarts) and `passthrough-idle`, for which the owner's provisioning key must be there (`--authority-key
+  <its path on the medium>`; openssl asks for the passphrase, nothing of ours reads the key).
+- **P7 — the power cut in an update** (about 90 minutes by hand, 40 with a relay). On a `bench` image built with the
+  session's bench key; the arm lies limp and stays limp:
+
+  ```bash
+  native/firmware/hat_a/build.sh --variant bench --bench-key <bench pub>                     # flash build/bench
+  python native/bench/p7_ota_power_cut.py --prepare --image native/firmware/hat_a/build/bench/edubotics_hat_a.bin \
+      --key <medium>/bench_key.pem --images <folder>                                         # 25 newer, signed copies
+  native/firmware/hat_a/build.sh --variant bench --bench-key <bench pub> --fail-self-test    # then sign it, see KEYS.md
+  python native/bench/p7_ota_power_cut.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256> \
+      --images <folder> --fail-image <the signed failing image>
+  ```
+
+  The failing image needs a build number above every copy (`native/firmware/hat_a/BUILD_NUMBER`, changed for this one build
+  and put back). Fifty times the program says NOW: pull the USB cable AND switch the 12 V off, then plug both in when it
+  asks. A relay does it with `--off "<command>" --on "<command>"`. It fails when the board does not answer, runs an image
+  nobody sent, or answers a chunk later than 1 s; the longest answer is in the record: **it is the first measurement of a real
+  sector erase, and `dfu.py`'s bound rests on the datasheet's 400 ms until then.**
 
 **The images for X1, X2, X4, X5, X8 and X10** are `bench` images; what is compiled into one is in its version, which every
 program prints (`b1-bench-254t` = Acceleration 254, the tracker on). `<bench pub>` is the session's own public key, kept

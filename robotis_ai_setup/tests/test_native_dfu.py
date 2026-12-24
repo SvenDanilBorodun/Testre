@@ -767,7 +767,7 @@ FAULTS = {
     "a restart with a command under way": ([("kernel.c", "    if (k->waiting != 0u) return BP_CODE_BUSY;\n", "")], States,
                                            "test_a_restart_only_while_nothing_moves"),
     "any offset is taken": ([("dfu.c", "    if (m->offset != d->written) {", "    if (0) {")], Transfer, "test_offset_acks_and_resume"),
-    "the detail counts bytes": ([("dfu.c", "    if (m->offset != d->written) {\n        *detail = (uint16_t)(d->written / BP_DFU_CHUNK);",
+    "the detail counts bytes": ([("dfu.c", "    if (m->offset != d->written) {\n        *detail = waits_for(d);",
                                   "    if (m->offset != d->written) {\n        *detail = (uint16_t)d->written;")], Transfer, "test_offset_acks_and_resume"),
     "a short chunk is taken": ([("dfu.c", "if (m->len != (left < BP_DFU_CHUNK ? left : BP_DFU_CHUNK)) return BP_CODE_BAD_LENGTH;", "(void)left;")],
                                Transfer, "test_chunks_have_one_length"),

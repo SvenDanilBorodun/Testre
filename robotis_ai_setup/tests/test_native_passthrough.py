@@ -397,6 +397,34 @@ class Bytes(PassCase):
         self.assertEqual([rig.bus.torque(sid) for sid in range(1, 7)], [0] * 6)
 
 
+class Fuzz(unittest.TestCase):
+    """``fuzz_passthrough.c``: both directions under the memory checkers, judged by a rule of its own."""
+
+    def run_fuzz(self, core=None, count=300_000):
+        hostbuild.need_compiler(self)
+        binary = hostbuild.build_fuzz_passthrough(ALLOWED, core or hostbuild.CORE)
+        return hostbuild.run(binary, str(count), os.environ.get("EDUBOTICS_FUZZ_SEED", "20261224"))
+
+    def test_random_packets_and_random_replies(self):
+        done = self.run_fuzz(count=int(os.environ.get("EDUBOTICS_FUZZ_INPUTS", "300000")))
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        inputs, sent, writes, replies = (int(word) for word in done.stdout.split()[1::2])
+        self.assertGreater(min(sent, writes, replies), inputs // 100, done.stdout)
+
+    def test_it_finds_what_is_planted(self):
+        for name, old, new in (
+                ("any register", "if (writable(reg) && (reg", "if ((writable(reg) || reg < 64u) && (reg"),
+                ("torque on", "(reg != BP_REG_TORQUE_ENABLE || packet[k] == reg40[0])", "(reg40[0] == 0u)"),
+                ("the last byte is not looked at", "for (k = 6; k < n - 1u; k++) {", "for (k = 6; k < n - 2u; k++) {"),
+                ("to every servo at once", "packet[2] >= BP_FBUS_BROADCAST_ID", "packet[2] > BP_FBUS_BROADCAST_ID"),
+                ("any instruction", "    default:\n        return BP_CODE_PASSTHROUGH_FORBIDDEN;\n    }\n    *detail = 0;", "    default:\n        break;\n    }\n    *detail = 0;"),
+                ("a reply of any length", "if (buf[3] < 2u || need > cap) return 0;", "if (buf[3] < 2u || need > cap + 200u) return 0;"),
+                ("a reply nobody checked", "return bp_fbus_checksum(buf + 2, got - 3u) == buf[got - 1u] ? got : 0u;", "return got;")):
+            with self.subTest(fault=name):
+                done = self.run_fuzz(hostbuild.core_with([("passthrough.c", old, new)]), 100_000)
+                self.assertNotEqual(done.returncode, 0, "the fuzz did not notice")
+
+
 class Nonce(PassCase):
     def test_no_repeat_over_1000_challenges_and_20_resets(self):
         """The board's own numbers may be anything here: the counter alone keeps two challenges apart, across resets."""

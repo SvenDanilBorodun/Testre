@@ -681,7 +681,7 @@ class Items:
                  "limp by itself: clear its way and keep a hand near the forearm. Press Enter ")
         arm.run(0.2)
         arm.beating = False
-        quiet = arm.last_heartbeat
+        quiet, mark = arm.last_heartbeat, arm.mark()      # the item before this one ended with the same event
         arm.run(REBOOT_AT * IDLE_US / 1e6)
         answer = arm.do("REBOOT")
         if answer in ("not_in_variant", "unknown_type"):
@@ -698,7 +698,7 @@ class Items:
         arm.state()
         counted = next(at - f["board_us"] / 1e6 for at, name, f in reversed(arm.heard) if name == "STATE") - quiet
         latest = IDLE_US / 1e6 + counted * (1 - RTC_BELIEVED * (1 - RTC_OFF_MOST)) + 1.0
-        event = arm.event("idle_torque_off", latest + RESTART_S - (arm.clock.now() - quiet))
+        event = arm.event("idle_torque_off", latest + RESTART_S - (arm.clock.now() - quiet), mark)
         if event is None:
             return {}, failures + [f"the torque did not go off within {arm.clock.now() - quiet:.0f} s: the count began "
                                    "again"], []

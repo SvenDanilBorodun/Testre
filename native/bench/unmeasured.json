@@ -1,7 +1,7 @@
 [
   {"constant": "JOINT_SIGNS", "file": "native/protocol/arm_spec.py", "value": [1, 1, 1, 1, 1, 1], "why": "the design's directions; no assembled V1 has been turned joint by joint yet", "bench": "VR3"},
   {"constant": "JOINT_LIMITS_RAD", "file": "native/protocol/arm_spec.py", "value": [[-1.5708, 1.5708], [0.0, 3.1416], [0.0, 3.1416], [-1.9198, 1.9198], [-1.5708, 1.5708], [0.0, 1.5708]], "why": "CAD limits; joint 4 at 110 degrees leaves 4.2 mm between links 3 and 4 in CAD", "bench": "VR11"},
-  {"constant": "GOAL_SPEED_CAP_STEPS", "file": "native/protocol/arm_spec.py", "value": 2840, "why": "today's driver: 4.36 rad/s, 0.92 of the arm profile's speed; whether a loaded joint follows it is unknown", "bench": "B10"},
+  {"constant": "GOAL_SPEED_CAP_STEPS", "file": "native/protocol/arm_spec.py", "value": 2840, "why": "today's driver: 4.36 rad/s, 0.92 of the arm profile's speed; whether a loaded joint follows it is unknown", "bench": "X4"},
   {"constant": "SEED_SPEED_STEPS", "file": "native/protocol/arm_spec.py", "value": 200, "why": "today's driver: slow enough that a joint outside its window is pulled in without a jerk", "bench": "PULL-IN"},
   {"constant": "BOOT_POSITION_TOLERANCE_TICKS", "file": "native/protocol/arm_spec.py", "value": 400, "why": "today's driver: how far outside its window a limp arm may rest and still be energised", "bench": "PULL-IN"},
   {"constant": "EDGE_REFUSE_MARGIN_TICKS", "file": "native/protocol/arm_spec.py", "value": 40, "why": "today's driver: 3.5 degrees before the end of the servos' position map", "bench": "B10"},

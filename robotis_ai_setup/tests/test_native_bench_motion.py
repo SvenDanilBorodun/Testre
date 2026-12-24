@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from native_bench_arms import SHAPES, ArmCase, S, lying, v1  # noqa: E402
 
+import proposed_values as values  # noqa: E402
 import vr11_joint4 as vr11  # noqa: E402
 import x1_planner as x1  # noqa: E402
 import x10_dead_zone as x10  # noqa: E402
@@ -92,6 +93,16 @@ class SoundArms(Gates):
         verdict, summary = self.gate(x4, tracker=True, cases=["blend:5", "after-hold:5"])
         self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
         self.assertEqual(len(summary["beyond_the_bar"]), 2)
+
+    def test_x4_tells_a_speed_limit_from_a_short_way(self):
+        """A weak supply's top speed (2 450 ticks/s planted) is found to 5 %; a sound joint comes to the cap; a heavy one is still speeding up."""
+        for shape, joint, speed, limit in (("weak supply", "1", 2450, True), ("plans its goals", "1", 2840, True), ("slow", "3", None, False)):
+            with self.subTest(shape=shape):
+                _verdict, summary = self.gate(x4, shape, cases=[f"far:{joint}"])
+                numbers = summary["cases"][f"far:{joint}"]
+                self.assertEqual(numbers["cycles_at_top_speed"] >= values.HELD_CYCLES, limit, numbers)
+                if speed is not None:
+                    self.assertAlmostEqual(numbers["top_speed_ticks_s"], speed, delta=0.05 * speed)
 
     def test_x9_the_cycle(self):
         for tracker in (False, True):

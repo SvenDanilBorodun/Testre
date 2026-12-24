@@ -40,6 +40,7 @@ from lib import record, records  # noqa: E402
 
 KEEP, CHANGE, OPEN, STOP = "keep", "change", "open", "STOP"
 CURRENT_MA = 6.5
+HELD_CYCLES = 8                      # a top speed kept for so long is the joint's limit
 FORCE_MOST_N = 140.0                 # a hand or a finger, quasi-static (ISO/TS 15066 Annex A, an adult's): PF-1's reference
 
 
@@ -123,16 +124,21 @@ def joint_limits(said, old):
 
 
 def goal_speed_cap(said, old):
-    top, failures, a = said.case("B10", "truncated-4.36")
-    if a is None:
-        return nothing("B10")
-    reached = top.get("peak_speed_ticks_s", 0)
-    if not failures and reached >= 0.9 * old:
-        return Proposal(KEEP, old, f"joint 3 ran at {reached} ticks/s behind a goal at the cap", (a,))
-    if reached < 0.9 * old:
-        value = int(reached // 10 * 10)
-        return Proposal(CHANGE, value, f"joint 3 reaches {reached} ticks/s only: a faster goal runs away from it", (a,))
-    return Proposal(STOP, old, f"at the cap: {'; '.join(failures)}. Safe meanwhile: program moves at tempo 1", (a,))
+    """X4's jumps of a radian at Acceleration 254, the only motion of the bench long and hard enough to come to the cap: B10's way is too
+    short for it at 50."""
+    found = {c: (n, a) for c, (n, a) in records.cases(said.of("X4", acceleration=254, tracker=False)).items() if "top_speed_ticks_s" in n}
+    if len(found) < 6:
+        return nothing("X4's far jumps on bench-254")
+    ids = tuple(sorted({a for _n, a in found.values()}))
+    limited = {c[-1]: n["top_speed_ticks_s"] for c, (n, _a) in found.items() if n["top_speed_ticks_s"] < 0.9 * old and n["cycles_at_top_speed"] >= HELD_CYCLES}
+    short = [c[-1] for c, (n, _a) in found.items() if n["top_speed_ticks_s"] < 0.9 * old and n["cycles_at_top_speed"] < HELD_CYCLES]
+    if limited:
+        joint = min(limited, key=limited.get)
+        return Proposal(CHANGE, int(limited[joint] // 10 * 10), f"joint {joint} runs at {limited[joint]} ticks/s and no faster: a faster goal runs away "
+                        "from it", ids)
+    if len(short) == len(found):
+        return Proposal(OPEN, None, "no joint came to a speed it kept: a radian is too short for these servos", ids)
+    return Proposal(KEEP, old, "the joints run at the cap" + (f"; joint(s) {', '.join(sorted(short))} still sped up after a radian" if short else ""), ids)
 
 
 def _pull_in(said):
@@ -190,7 +196,7 @@ def goal_edge(said, old):
     found = [said.case("B10", c) for c in ("truncated-1.0", "truncated-2.0", "truncated-4.36")]
     if any(a is None for _n, _f, a in found):
         return nothing("B10")
-    worst = max(n.get("overshoot_ticks", old) for n, _f, _a in found)
+    worst = max(0, *(n.get("overshoot_ticks", old) for n, _f, _a in found))
     ids = tuple(sorted({a for _n, _f, a in found}))
     if 2 * worst <= old:
         return Proposal(KEEP, old, f"joint 3 ran at most {worst} ticks past the clamp, under half of the margin", ids)
@@ -216,8 +222,11 @@ def _holds(said):
 
 
 def _worst(holds, key):
-    """(the value, servo, record) of the largest ``key`` over the holds."""
-    return max(((s[key], int(sid), d["record_id"]) for d in holds for sid, s in d["summary"]["whole"].items() if s[key] is not None),
+    """(the value, which servo and in which hold, the record) of the largest ``key`` over the holds."""
+    def where(sid, about):
+        pose = about["pose"]["name"].replace("explicit", "the far reach")
+        return f"servo {sid} (at {pose} with {about['payload_g']:.0f} g)"
+    return max(((s[key], where(sid, d["parameters"]), d["record_id"]) for d in holds for sid, s in d["summary"]["whole"].items() if s[key] is not None),
                default=(None, None, None))
 
 
@@ -236,7 +245,7 @@ def arm_torque(said, old):
     if any(d is None for d in found.values()):
         return Proposal(OPEN, None, "C1b is not complete: " + ", ".join(f"{p} {g} g" for (p, g), d in found.items() if d is None), ids)
     load, sid, _a = _worst(list(found.values()), "max_load_permille")
-    return Proposal(KEEP, old, f"every payload was held; the hardest worked servo ({sid}) gave {load} per mille of {old}", ids)
+    return Proposal(KEEP, old, f"every payload was held; the hardest worked, {sid}, gave {load} per mille of {old}", ids)
 
 
 def gripper_torque(said, old):
@@ -263,8 +272,8 @@ def protection_current(said, old):
     trip = old * CURRENT_MA
     ids = (a, blocked["record_id"])
     if held > 0.75 * trip:
-        return Proposal(STOP, old, f"servo {sid} needs {held:.0f} mA to hold, above three quarters of the {trip:.0f} mA it trips at. Safe "
-                        "meanwhile: no payload", ids)
+        return Proposal(STOP, old, f"{sid} needs {held:.0f} mA to hold, above three quarters of the {trip:.0f} mA it trips at. Safe "
+                        "meanwhile: not that pose, and no payload", ids)
     return Proposal(KEEP, old, f"holding needs {held:.0f} mA at most, the trip lies at {trip:.0f}; the blocked joint reset no other servo", ids)
 
 
@@ -279,7 +288,7 @@ def overload_torque(said, old):
         return Proposal(STOP, old, "a blocked joint raised no flag in five seconds: the servo's own protection does not act. Never leave the arm "
                         "alone under power", ids)
     if load > 0.9 * trips_at:
-        return Proposal(STOP, old, f"servo {sid} holds with {load} per mille, it trips at {trips_at}. Safe meanwhile: no payload", ids)
+        return Proposal(STOP, old, f"{sid} holds with {load} per mille, it trips at {trips_at}. Safe meanwhile: not that pose, and no payload", ids)
     return Proposal(KEEP, old, f"holding takes {load} per mille at most, the trip lies at {trips_at}; a blocked joint trips", ids)
 
 
@@ -292,13 +301,13 @@ def warn_temperature(said, old):
     for d in said.of("X8"):
         for number, s in d["summary"]["cases"].get("motion", {}).get("servos", {}).items():
             if s["max_temperature_c"] > warm:
-                warm, sid = s["max_temperature_c"], int(number)
+                warm, sid = s["max_temperature_c"], f"servo {number} (in X8)"
                 ids.append(d["record_id"])
     if warm + 5 <= old:
-        return Proposal(KEEP, old, f"servo {sid} came to {warm} °C at most: a warning at {old} means something", tuple(ids))
+        return Proposal(KEEP, old, f"{sid} came to {warm} °C at most: a warning at {old} means something", tuple(ids))
     if warm <= 60:
-        return Proposal(CHANGE, min(65, warm + 5), f"servo {sid} comes to {warm} °C in ordinary use: 5 above it, under the servos' own 70", tuple(ids))
-    return Proposal(STOP, old, f"servo {sid} came to {warm} °C: HOME or the motion is too much for it. Safe meanwhile: ten minutes under power, "
+        return Proposal(CHANGE, min(65, warm + 5), f"{sid} comes to {warm} °C in ordinary use: 5 above it, under the servos' own 70", tuple(ids))
+    return Proposal(STOP, old, f"{sid} came to {warm} °C: HOME or the motion is too much for it. Safe meanwhile: ten minutes under power, "
                     "then a break", tuple(ids))
 
 
@@ -313,11 +322,11 @@ def warn_current(said, old):
     held, sid, a = _worst(holds, "max_current_ma")
     ids = (a, stress["record_id"])
     if held <= 0.9 * old * CURRENT_MA:
-        return Proposal(KEEP, old, f"holding takes {held:.0f} mA at most (servo {sid}), the warning comes at {old * CURRENT_MA:.0f}", ids)
+        return Proposal(KEEP, old, f"holding takes {held:.0f} mA at most ({sid}), the warning comes at {old * CURRENT_MA:.0f}", ids)
     value = math.ceil(1.1 * held / CURRENT_MA)
     if value * CURRENT_MA <= 1813:
-        return Proposal(CHANGE, value, f"servo {sid} holds with {held:.0f} mA: a tenth above it", ids)
-    return Proposal(STOP, old, f"servo {sid} holds with {held:.0f} mA: no warning fits between that and the trip", ids)
+        return Proposal(CHANGE, value, f"{sid} holds with {held:.0f} mA: a tenth above it", ids)
+    return Proposal(STOP, old, f"{sid} holds with {held:.0f} mA: no warning fits between that and the trip", ids)
 
 
 def raw_table(doc, name):
@@ -492,7 +501,7 @@ def reply_margin(said, old):
         return nothing("B1")
     ids = (doc["record_id"],)
     missed = sum(r["missed"] for r in _shapes(doc))
-    late = max((r["max_us"] - r["p50_us"] for r in _shapes(doc)), default=0)
+    late = max((max(0, r["max_us"] - r["p50_us"]) for r in _shapes(doc)), default=0)
     if missed:
         return Proposal(CHANGE, 2 * old, f"{missed} replies did not come in time: twice the window, and B1 again. With slower servos X9's bar opens "
                         "again (owner)", ids)
@@ -805,7 +814,8 @@ RULES = {
                         "do not energise; call the build session", joint_signs),
     "JOINT_LIMITS_RAD": Rule(("VR11",), "summary.cases.plus/minus: contact, gap_mm, failures", "kept when joint 4 reaches both ends and nothing touches",
                              "joint 4 between ±100 degrees; call the build session", joint_limits),
-    "GOAL_SPEED_CAP_STEPS": Rule(("B10",), "summary.cases.truncated-4.36.peak_speed_ticks_s", "kept when the joint runs at nine tenths of it; else what it reaches",
+    "GOAL_SPEED_CAP_STEPS": Rule(("X4",), "summary.cases.far:*.top_speed_ticks_s, cycles_at_top_speed (image 254)", "kept when the joints run at nine tenths of "
+                                 "it; else the speed the slowest one keeps",
                                  "a lower cap; program moves at tempo 1", goal_speed_cap),
     "SEED_SPEED_STEPS": Rule(("PULL-IN",), "summary.cases.*.after_pull_in.*.excess_ticks", "kept when every joint comes to within 4 ticks of its window",
                              "stop: the tower check would refuse the activation", seed_speed),

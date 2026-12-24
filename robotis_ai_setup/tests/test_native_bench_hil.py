@@ -209,6 +209,16 @@ class Hil(BenchCase):
                         self.assertEqual(verdict, "fail")
                         self.assertIn(says, " ".join(summary["failures"]))
 
+    def test_the_two_idle_items_one_after_the_other(self):
+        """As the sitting runs them, in one session: the second must not take the first one's fall for its own."""
+        shorter = ("generated/bp_arm_spec.h", "#define BP_T_IDLE_TORQUE_OFF_US 300000000", "#define BP_T_IDLE_TORQUE_OFF_US 9000000")
+        with mock.patch.object(hil, "IDLE_US", 9_000_000), mock.patch.object(hil, "RESTART_S", 0.5):
+            rig = Rig(self, core=self.broken_cores([[shorter]])[0])
+            rig.reboots = True
+            _verdict, summary, _said = self.run_hil(rig, ["idle-torque-off", "idle-across-restart"])
+        self.assertEqual(summary["failures"], [])
+        self.assertAlmostEqual(summary["cases"]["idle-across-restart"]["rtc_rate"], 1.0, delta=0.05)
+
     def test_the_idle_time_goes_on_across_a_restart(self):
         """The 300 s played in 9, on a board that has the REBOOT of the update package."""
         shorter = ("generated/bp_arm_spec.h", "#define BP_T_IDLE_TORQUE_OFF_US 300000000", "#define BP_T_IDLE_TORQUE_OFF_US 9000000")

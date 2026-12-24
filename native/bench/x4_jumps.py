@@ -101,6 +101,17 @@ def bound_of(joint, servos, tracker):
     return servos.acceleration, float(spec.GOAL_SPEED_CAP_STEPS)
 
 
+def top_speed(track, over=5):
+    """(the fastest it went, ticks/s, for how many cycles in a row it went within a twentieth of that): many cycles are a limit, a few
+    only the turn from speeding up to braking."""
+    speeds = [abs(b - a) / (over * moves.TICK_S) for a, b in zip(track, track[over:])]
+    peak, held, best = max(speeds), 0, 0
+    for v in speeds:
+        held = held + 1 if v >= 0.95 * peak else 0
+        best = max(best, held)
+    return round(peak), best
+
+
 def judge(track, targets, way_ticks, bound, speed, begin_speed, sound_past=0.0):
     """One joint's readings from just before its jump until it rests, beside where the rows wanted it (``targets``): ``({numbers},
     [failures], [beyond the bar])``. ``sound_past``: how far the worst of the research's servos passes them."""
@@ -186,16 +197,19 @@ def run(arm, args, started_at, ask=input, script=__file__):
         failures = ["the board refused a row"] if any(n == "setpoint_refused" for n, _f in arm.events(mark)) else []
         jumped = arm.board_time(next(at for at, row in arm.sent[first:] if at >= begin + jump_at - 1e-3))
         k = next(i for i, f in enumerate(states) if f["board_us"] >= jumped)
-        states = states[max(0, k - JUMP_AT):]
-        track = [f["pos"][place.joint] for f in states]
         sent = [(arm.board_time(at), row) for at, row in arm.sent[first:]]
-        times = [f["board_us"] for f in states]
-        targets, goals = ([g[place.joint] for g in stops.reference_goals(G.MODE_SETPOINT, held, sent, times, with_tracker)]
+        times = [f["board_us"] for f in states]       # from the first row on: the tracker's goal rests on all before it
+        begin_at = max(0, k - JUMP_AT)
+        targets, goals = ([g[place.joint] for g in stops.reference_goals(G.MODE_SETPOINT, held, sent, times, with_tracker)][begin_at:]
                           for with_tracker in (False, tracker))
+        states = states[begin_at:]
+        track = [f["pos"][place.joint] for f in states]
         bound, most_speed = bound_of(place.joint, servos, tracker)
         way_ticks = way * moves.PER_RAD * spec.JOINT_SIGNS[place.joint]
         numbers, found, more = judge(track, targets, way_ticks, bound, most_speed, speed * moves.PER_RAD,
                                      servos.past(place.joint, goals, targets, way_ticks) if servos.known else 0.0)
+        if kind == "far":
+            numbers["top_speed_ticks_s"], numbers["cycles_at_top_speed"] = top_speed(track)
         failures += stops.goals_beside(states, place.joint, goals, arm.jitter_us)
         if judged_here:
             failures += found

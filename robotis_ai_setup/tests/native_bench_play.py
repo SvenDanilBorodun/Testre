@@ -152,7 +152,7 @@ class Table(Rig):
         with mock.patch.object(bench_bus, "open_bus", self.servo_socket), \
                 mock.patch.object(bench_arm, "BenchArm", lambda bus, **kw: self.real["BenchArm"](bus, time_module=time_module, **kw)), \
                 mock.patch.object(bench_arm, "protect", lambda arm: arm), \
-                mock.patch.object(bench_arm, "OperatorLines", lambda: types.SimpleNamespace(ask=self.answer, drain=list)), \
+                mock.patch.object(bench_arm, "OperatorLines", lambda: types.SimpleNamespace(ask=self.answer, drain=lambda: self.drains())), \
                 mock.patch.object(hat_link, "open_port", self.board_socket), \
                 mock.patch.object(hat_link, "HatLink", lambda ser, clock=clock.now: self.real["HatLink"](ser, clock=clock)), \
                 mock.patch.object(hat_arm, "WallClock", Clock), \
@@ -193,6 +193,11 @@ class Table(Rig):
         if said is None:
             raise Lost(prompt)
         return said
+
+    @staticmethod
+    def drains():
+        """What he typed meanwhile, unasked: nothing."""
+        return []
 
     def lie(self):
         for sid, tick in zip(range(1, 7), LAID_DOWN):

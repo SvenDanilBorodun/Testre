@@ -95,8 +95,13 @@ def pull(before=0, after=0):
                                      "joint2_back_stop": {"skipped": True}}}, "no_bar")
 
 
-def seam(speed=2790, past=30, edge=()):
-    top = {"peak_speed_ticks_s": speed, "overshoot_ticks": past}
+def far(speeds=(2840,) * 6, held=20):
+    return cases("X4", parameters={"acceleration": 254, "tracker": False}, **{f"far__{j}": {"top_speed_ticks_s": v, "cycles_at_top_speed": held}
+                                                                             for j, v in enumerate(speeds, 1)})
+
+
+def seam(past=30, edge=()):
+    top = {"overshoot_ticks": past}
     return cases("B10", failures={"edge-2": list(edge)}, **{"edge-2": {}, "edge-3": {}, "truncated-1.0": dict(top, overshoot_ticks=9),
                                                             "truncated-2.0": dict(top, overshoot_ticks=15), "truncated-4.36": top})
 
@@ -159,7 +164,8 @@ TABLE = {
     "JOINT_LIMITS_RAD": [([cases("VR11", plus={"gap_mm": 4.2}, minus={})], KEEP, None),
                          ([cases("VR11", failures={"plus": ["touches"]}, plus={}, minus={})], STOP, None),
                          ([doc("VR11", {"contact_plus": False, "contact_minus": False})], KEEP, None), ([cases("VR11", plus={})], OPEN, None)],
-    "GOAL_SPEED_CAP_STEPS": [([seam()], KEEP, None), ([seam(speed=2204)], CHANGE, 2200)],
+    "GOAL_SPEED_CAP_STEPS": [([far()], KEEP, None), ([far((2840, 2304, 2204, 2840, 2840, 2840))], CHANGE, 2200),
+                             ([far((2840, 2300, 2840, 2840, 2840, 2840), held=3)], KEEP, None), ([far((2000,) * 6, held=3)], OPEN, None)],
     "SEED_SPEED_STEPS": [([pull(after=1)], KEEP, None), ([pull(after=9)], STOP, None)],
     "BOOT_POSITION_TOLERANCE_TICKS": [([pull(before=40)], KEEP, None), ([pull(before=OLD["BOOT_POSITION_TOLERANCE_TICKS"])], STOP, None)],
     "EDGE_REFUSE_MARGIN_TICKS": [([seam()], KEEP, None), ([seam(edge=["it was energised"])], STOP, None)],
@@ -293,7 +299,7 @@ class Rules(unittest.TestCase):
     def test_the_list_puts_a_stop_first_and_changes_nothing(self):
         with open(unmeasured.PATH, "rb") as fh:
             before = fh.read()
-        said = values.lines(values.propose([vr3((-230,) * 6), seam(speed=2204)], ARM))
+        said = values.lines(values.propose([vr3((-230,) * 6), far((2204,) * 6)], ARM))
         self.assertTrue(said[0].startswith("STOP    JOINT_SIGNS"))
         self.assertIn("until then: do not energise", said[2])
         self.assertTrue(any(line.startswith("change  GOAL_SPEED_CAP_STEPS = 2840 -> 2200") for line in said))

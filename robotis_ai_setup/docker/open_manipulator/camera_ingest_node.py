@@ -182,8 +182,12 @@ class CameraIngestNode(Node):
         self.create_timer(10.0, self._log_rates)
         self._last_counts = dict(self._frame_counts)
         self.get_logger().info(
-            f'camera_ingest listening on 0.0.0.0:{self.port} '
+            f'camera_ingest listening on {self._where()} '
             f'for {len(self.camera_names)} camera(s): {self.camera_names}')
+
+    def _where(self):
+        """The native app's ingest listens elsewhere (native/engine/edubotics_robot/capture_ingest.py)."""
+        return f'0.0.0.0:{self.port}'
 
     # ----- TCP server -----
     def _serve_forever(self):

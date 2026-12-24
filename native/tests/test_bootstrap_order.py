@@ -122,12 +122,12 @@ def test_the_sidecar_is_stopped_on_every_way_out_of_boot():
 @pytest.mark.depsfree
 def test_the_entry_point_checks_the_environment_then_applies_win_timing_then_boots():
     """The refusals first (the environment, the control channel, the internal secret, before which the certificate
-    store is set: reading it imports aiohttp, whose TLS contexts are made then), then ``win_timing``, then
+    store is set: reading it imports aiohttp, whose TLS contexts are made then), the cameras' preamble, then ``win_timing``, then
     the internal HTTP server (C4-06: its port goes out in ``ready``) before the boot, and its stop after it."""
     calls = []
     wanted = ("bootstrap.missing_environment", "Control.from_handle", "net_trust.trust_the_system_store",
-              "internal_http.read_secret", "win_timing.apply", "internal_http.InternalServer", "server.start", "bootstrap.boot",
-              "server.stop")
+              "internal_http.read_secret", "internal_http.read_secret", "win_timing.apply", "internal_http.InternalServer",
+              "server.start", "bootstrap.boot", "server.stop")
     for node in ast.walk(_function(ROBOT / "__main__.py", "main")):
         if isinstance(node, ast.Call):
             text = ast.unparse(node.func)

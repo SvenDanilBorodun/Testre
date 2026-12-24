@@ -23,6 +23,7 @@ ENGINE = REPO / "native" / "engine"
 sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import fake_ntfs  # noqa: E402
+from hostile import entry  # noqa: E402
 from edubotics_proc import kit_calib, sandbox  # noqa: E402
 from edubotics_runtime.logger import SINK  # noqa: E402
 from edubotics_station import kit_state, policy, robot_env, settings, supervisor, texts_de  # noqa: E402
@@ -152,12 +153,21 @@ def test_a_blocked_calibration_folder_refuses_the_start(place, tmp_path):
 
 
 def test_the_cameras_of_the_kit_reach_the_start(place):
-    roles = [{"path": "cam-a", "name": "Turm", "role": "scene"}]
+    roles = [entry("cam-a", "scene", "Turm")]
     place.kit.change(camera_roles=roles, scene_camera_profile="tower_v1", wrist_camera=True)
     prepared = place.prepare(1)
-    assert (prepared.camera_roles, prepared.camera_profile) == (roles, "tower_v1")
+    assert prepared.cameras == {"roles": roles, "used": ["scene"], "profile": "tower_v1"} == place.cameras()
     assert prepared.environment["EDUBOTICS_SCENE_CAMERA_PROFILE"] == "tower_v1"
     assert prepared.environment["EDUBOTICS_WRIST_CAMERA"] == "1"
+
+
+def test_a_wrist_camera_that_is_switched_off_is_known_and_not_used(place):
+    """Left out, it would be a camera nobody knows, and be taken for the scene's when that one is missing."""
+    roles = [entry("cam-a", "scene"), entry("cam-b", "gripper")]
+    place.kit.change(camera_roles=roles, wrist_camera=False)
+    assert place.cameras() == {"roles": roles, "used": ["scene"], "profile": "legacy"}
+    place.kit.change(wrist_camera=True)
+    assert place.cameras()["used"] == ["scene", "gripper"]
 
 
 def test_the_environment_of_the_capture_process_costs_no_file(place, monkeypatch):

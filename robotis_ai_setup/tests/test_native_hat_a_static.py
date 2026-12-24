@@ -238,7 +238,7 @@ def shared_word_problems(tree):
 
 def watchdog_problems(tree):
     """Both tasks are under the 1 s task watchdog: each subscribes once before its loop and feeds it once in every pass.
-    Only ``unwatched`` leaves it, for the one call that lasts as long as a whole image, at the idle task's priority, and it
+    Only ``unwatched`` leaves it, for the two calls that check a signature, at the idle task's priority, and it
     comes back on its only way out. And the idle tasks are watched: after every sample the link task waits until its
     core's idle task has run, however fast the host is."""
     problems = []
@@ -267,8 +267,8 @@ def watchdog_problems(tree):
                          r"ESP_ERROR_CHECK\(esp_task_wdt_add\(NULL\)\); return result; \}$", body):
             problems.append("unwatched does not come back under the watchdog and to its priority")
         users = sorted(name for name, (_path, text) in tree.functions.items() if re.search(r"\bunwatched\(", text))
-        if users != ["finish"]:
-            problems.append(f"unwatched is for the check of a whole image alone: {users}")
+        if users != ["authority_signed", "finish"]:
+            problems.append(f"unwatched is for the two calls that check a signature alone: {users}")
     boot = re.sub(r"\s+", " ", tree.functions.get("hal_update_boot", ("", ""))[1])
     if not re.search(r"int pending, aborted, good; vTaskPrioritySet\(NULL, tskIDLE_PRIORITY\); .*open_nvs\(\); .*"
                      r"vTaskPrioritySet\(NULL, priority\); return good; \}$", boot) or boot.count("return") != 1:
@@ -309,7 +309,47 @@ def idle_keep_problems(tree):
     return problems
 
 
-RULES = {"units": unit_list_problems, "bus": bus_task_problems, "flash": flash_problems, "portable": portability_problems,
+# What hal_update.c alone can get wrong, for the soft board has a flash, keys and random numbers of its own: per function what
+# it has to say, in this order (white space apart). Most of it shows under QEMU too, in minutes and only by its harm.
+UPDATE_FACTS = {
+    "hal_update_boot": (
+        "pending = esp_ota_get_state_partition(running, &mine) == ESP_OK && mine == ESP_OTA_IMG_PENDING_VERIFY;",
+        "aborted = esp_ota_get_state_partition(s_slot, &other) == ESP_OK && (other == ESP_OTA_IMG_ABORTED || other == ESP_OTA_IMG_INVALID);",
+        "info->other_selected = esp_ota_get_boot_partition() != running;", "bp_dfu_start(info, &hal_update, NULL, pending, aborted);"),
+    "save": ("result = nvs_set_blob(s_nvs, NVS_KEY, record, sizeof *record);", "if (result == ESP_OK) result = nvs_commit(s_nvs);",
+             "return paused(result);"),
+    "wipe_selection": ("== other) return -1;", "for (k = 0; k < 2; k++) {", "if (k == active) continue;", "esp_partition_erase_range(table,",
+                       "if (!paused(result)) return 0;"),
+    "begin": ("int wiped = wipe_selection();", "if (wiped != 1) return wiped;", "result = esp_ota_begin(s_slot,"),
+    "finish": ("return unwatched(end_ota) == ESP_OK;",),
+    "end_ota": ("result = esp_ota_end(s_ota);", "return result;"),
+    "wipe": ("esp_partition_erase_range(s_slot, 0, s_slot->erase_size);",),
+    "select_slot": ("result = esp_ota_set_boot_partition_skip_validate(s_slot);", "return paused(result);"),
+    "confirm": ("result = esp_ota_mark_app_valid_cancel_rollback();", "return paused(result);"),
+    "true_random": ("bootloader_random_enable();", "esp_fill_random(out, n);", "bootloader_random_disable();"),
+    "check_authority": ("{0x04, BP_AUTHORITY_KEY};", "esp_err_t result = ESP_FAIL;", "&key) != PSA_SUCCESS) return ESP_FAIL;",
+                        "if (psa_verify_message(key, PSA_ALG_ECDSA(PSA_ALG_SHA_256), s_signed.message, s_signed.n, s_signed.signature, 64) == "
+                        "PSA_SUCCESS) result = ESP_OK;", "return result;"),
+    "authority_signed": ("return unwatched(check_authority) == ESP_OK;",),
+}
+
+
+def update_problems(tree):
+    """hal_update.c says what the core takes its word for."""
+    problems = []
+    for name, facts in UPDATE_FACTS.items():
+        path, body = tree.functions.get(name, ("", ""))
+        body, at = re.sub(r"\s+", " ", body), 0
+        for fact in facts:
+            found = body.find(re.sub(r"\s+", " ", fact), at)
+            if found < 0:
+                problems.append(f"{name} no longer says, in its place: {fact}")
+                break
+            at = found + 1
+    return problems
+
+
+RULES = {"update": update_problems, "units": unit_list_problems, "bus": bus_task_problems, "flash": flash_problems, "portable": portability_problems,
          "words": shared_word_problems, "watchdog": watchdog_problems, "room": link_write_problems,
          "idle": idle_keep_problems, "wake": wake_problems}
 
@@ -337,7 +377,7 @@ class FlashOnlyFromTheLinkTask(unittest.TestCase):
 
 class TheHalsOwnRules(unittest.TestCase):
     def test_the_shared_words_the_watchdogs_the_room_and_the_kept_words(self):
-        for rule in ("words", "watchdog", "room", "idle", "wake"):
+        for rule in ("words", "watchdog", "room", "idle", "wake", "update"):
             with self.subTest(rule=rule):
                 self.assertEqual(RULES[rule](Tree(_FIRMWARE)), [])
 
@@ -414,9 +454,23 @@ class Teeth(unittest.TestCase):
             "                bp_board_link_rx(board, buf, (size_t)r);\n", "                bp_board_link_rx(board, buf, (size_t)r);\n                xSemaphoreGive(s_idled);\n")},
             "may starve the idle task"),
         "a write leaves the watchdog too": ("watchdog", {"hat_a/main/hal_update.c": (
-            "    return paused(result);\n}\n\nstatic int begin(", "    return unwatched(NULL) == ESP_OK;\n}\n\nstatic int begin(")}, "alone"),
+            "static int wipe_selection(void)\n", "static int another(void)\n{\n    return unwatched(NULL) == ESP_OK;\n}\n\nstatic int wipe_selection(void)\n")}, "alone"),
         "the link task leaves the watchdog by itself": ("watchdog", {"hat_a/main/hal_link.c": (
             "        xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS));\n", "        xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS));\n        esp_task_wdt_delete(NULL);\n")}, "hal_link.c"),
+        "the other slot's selection is not seen": ("update", {"hat_a/main/hal_update.c": (
+            "info->other_selected = esp_ota_get_boot_partition() != running;", "info->other_selected = 0;")}, "hal_update_boot"),
+        "an aborted image is not seen": ("update", {"hat_a/main/hal_update.c": (
+            "    aborted = esp_ota_get_state_partition(s_slot, &other) == ESP_OK &&", "    aborted = 0 && esp_ota_get_state_partition(s_slot, &other) == ESP_OK &&")},
+            "hal_update_boot"),
+        "the record is not committed": ("update", {"hat_a/main/hal_update.c": (
+            "    if (result == ESP_OK) result = nvs_commit(s_nvs);\n", "")}, "save"),
+        "the generator is not fed": ("update", {"hat_a/main/hal_update.c": ("    bootloader_random_enable();\n", "")}, "true_random"),
+        "the authority signs everything": ("update", {"hat_a/main/hal_update.c": (
+            "s_signed.signature, 64) == PSA_SUCCESS)", "s_signed.signature, 64) == PSA_SUCCESS || 1)")}, "check_authority"),
+        "the signature of an image is not asked": ("update", {"hat_a/main/hal_update.c": (
+            "    return unwatched(end_ota) == ESP_OK;", "    (void)unwatched(end_ota);\n    return 1;")}, "finish"),
+        "only a selection that reads right is erased": ("update", {"hat_a/main/hal_update.c": (
+            "        if (k == active) continue;\n", "        if (k == active || !bootloader_common_ota_select_valid(&entry[k])) continue;\n")}, "wipe_selection"),
         "flash hidden in a macro": ("flash", {"hat_a/main/hal_link.c": ("#define LINK_STACK 8192\n",
                                               "#define LINK_STACK 8192\n#define SAVE() nvs_commit(0)\n")}, "a macro"),
         "a platform switch in core": ("portable", {"core/diag.c": (None, "\n#ifdef ESP_PLATFORM\n#endif\n")}, "diag.c"),

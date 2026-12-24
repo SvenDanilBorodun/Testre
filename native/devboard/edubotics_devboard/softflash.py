@@ -190,10 +190,10 @@ class SoftFlash:
         active = self._active()
         if (0 if active is None else (self.otadata[active][0] - 1) % 2) != self.running:
             return -1
-        stale = [i for i in range(2) if i != active and (self.otadata[i] is not None or i in self.marginal)]
-        if not self._does("begin", len(stale)):
+        spare = [i for i in range(2) if i != active]
+        if not self._does("begin", len(spare)):
             return 0
-        for i in stale:
+        for i in spare:
             self._put(i, None)
         self._written = 0
         return 1

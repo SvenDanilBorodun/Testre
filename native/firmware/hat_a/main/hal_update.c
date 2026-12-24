@@ -88,7 +88,7 @@ int hal_update_boot(bp_boot_info_t *info, bp_board_t *board)
 
 /* ── the link task ───────────────────────────────────────────────────────── */
 /* For the two calls that check a signature (one of them reads the whole image first) and that nobody can feed a watchdog
- * from: 0.5 to 1.8 s under QEMU, unknown on the chip. The arm is limp in both (UPDATE, a closed gate). The link task leaves
+ * from: 0.5 to 1.9 s in the emulator, unknown on the chip. The arm is limp in both (UPDATE, a closed gate). The link task leaves
  * the task watchdog, and works at the idle task's priority: this core's idle task is watched as well, and a longer
  * watchdog for everybody would leave the bus task alone for that long. */
 static esp_err_t unwatched(esp_err_t (*call)(void))
@@ -124,30 +124,20 @@ static int save(void *ctx, const bp_record_t *record)
 
 /* Reads the two selection entries once and acts on that copy alone. esp_ota_begin erases the spare one only when its
  * checksum is right (erase_last_boot_app_partition); one that a power cut left half programmed can read wrong now and right
- * at a later start, and would then start whatever has been written into the slot meanwhile. One that reads blank all through
- * hides no such entry. */
-static int blank(const esp_ota_select_entry_t *entry)
-{
-    const uint8_t *p = (const uint8_t *)entry;
-    size_t k;
-    for (k = 0; k < sizeof *entry; k++)
-        if (p[k] != 0xFFu) return 0;
-    return 1;
-}
-
+ * at a later start, and would then start whatever has been written into the slot meanwhile. So it goes, whatever it reads. */
 static int wipe_selection(void)
 {
     const esp_partition_t *table = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, NULL);
-    uint32_t running = esp_ota_get_running_partition()->subtype - ESP_PARTITION_SUBTYPE_APP_OTA_MIN;
+    uint32_t other = s_slot->subtype - ESP_PARTITION_SUBTYPE_APP_OTA_MIN;
     esp_ota_select_entry_t entry[2];
     int active, k;
     for (k = 0; k < 2; k++)
         if (esp_partition_read(table, (size_t)k * table->erase_size, &entry[k], sizeof entry[k]) != ESP_OK) return 0;
     active = bootloader_common_get_active_otadata(entry);
-    if ((active < 0 ? 0u : (entry[active].ota_seq - 1u) % 2u) != running) return -1; /* without an entry slot 0 starts */
+    if ((active < 0 ? 0u : (entry[active].ota_seq - 1u) % 2u) == other) return -1; /* without an entry slot 0 starts */
     for (k = 0; k < 2; k++) {
         esp_err_t result;
-        if (k == active || blank(&entry[k])) continue;
+        if (k == active) continue;
         bp_board_flash_begin(s_board);
         result = esp_partition_erase_range(table, (size_t)k * table->erase_size, table->erase_size);
         bp_board_flash_end(s_board);

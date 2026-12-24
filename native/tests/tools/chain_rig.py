@@ -1,0 +1,231 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The app's own processes on a serial line whose far end is the emulated board, and how a step on them is judged
+(``test_whole_chain.py``).
+
+``Chain`` is one attempt: a new board, a line, and what the test starts on it, ``starts()`` the whole station with its page or
+``arm_link()`` the arm link alone with the engine's client. ``step`` runs a test on it.
+
+**Two kinds of failure.** ``Chain.fact`` is for what no slow computer can bring about: an order in the container's one clock, a
+place an arm was sent to. It is final. Everything else may be patience that ran out: the step is begun again on a new board, twice at
+most, but only when a witness speaks (``Chain.excuse``) and it is written into the report each time."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+from pathlib import Path
+import sys
+import threading
+import time
+import types
+
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
+import emulated_board  # noqa: E402
+import family  # noqa: E402
+import robot_stand  # noqa: E402
+import test_arm_link_on_a_serial_line as serial  # noqa: E402
+from edubotics_devboard import feetech_sim, serial_line  # noqa: E402
+from emulated_board import CODE, LATE, TORQUE  # noqa: E402
+from real_tier import Page  # noqa: E402
+
+LIES = (0.9, 1.3, 1.3, 0.5, 0.5, 0.3)
+ALL = 0x3F
+WITHIN_S = 60.0                  # an environment starts within 10 s on a workstation at load 40
+REPEATS = 2                      # as ``qemu_board.py``
+STARVED_S = 0.25                 # of the second the board waits for a heartbeat, for which the app has five in that time
+PRESSES = 5                      # as ``qemu_board.energised``
+
+
+class Fact(AssertionError):
+    """Wrong however slow this computer is."""
+
+
+class Starved:
+    """How long at once a thread of ours stood ready and did not run, by Linux' own count, as ``qemu_board.py`` asks it for the
+    emulator. Elsewhere nobody counts, and nothing is excused."""
+
+    def __init__(self) -> None:
+        self.worst_s = 0.0
+        self._over = threading.Event()
+        self._thread = threading.Thread(target=self._watches, daemon=True, name="starved")
+        self._thread.start()
+
+    def _watches(self) -> None:
+        before: dict = {}
+        while sys.platform == "linux" and not self._over.wait(0.1):
+            now = {}
+            for pid in [os.getpid(), *(process.pid for process in family.started_by(os.getpid()))]:
+                with contextlib.suppress(OSError):
+                    for thread in os.listdir(f"/proc/{pid}/task"):
+                        with contextlib.suppress(OSError, IndexError):
+                            now[thread] = int(Path(f"/proc/{pid}/task/{thread}/schedstat").read_text("ascii").split()[1]) / 1e9
+            self.worst_s = max([self.worst_s, *(now[thread] - before[thread] for thread in now if thread in before)])
+            before = now
+
+    def close(self) -> None:
+        self._over.set()
+        self._thread.join(WITHIN_S)
+
+
+class Chain:
+    def __init__(self, which: str, folder: Path, python: Path, torque: bool = False) -> None:
+        self._folder, self._python = folder, python
+        self.station = self.page = self.leader = None
+        self._apps: list = []
+        self._starved = Starved()
+        self.board = emulated_board.Board(which, LIES, torque)
+        self.line = serial_line.Line(self.board)
+
+    def __enter__(self) -> "Chain":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        with contextlib.ExitStack() as over:
+            over.callback(self._starved.close)
+            over.callback(self.board.close)
+            over.callback(self.line.close)
+            for app in self._apps:
+                over.push(app)
+        assert self.line.failed is None, self.line.failed
+
+    # ── the app ────────────────────────────────────────────────────────────
+    def starts(self, comes_under_power: bool = True) -> Page:
+        """A student clicks „Umgebung starten“, and the page is there. The arm comes under power by itself, but for one whose STOP
+        key is down."""
+        self._folder.mkdir(exist_ok=True)
+        code = serial.ARM_LINK.format(ports=[self.line.port], slow=None, slow_s=0.0)
+        self.station = robot_stand.Station(self._folder / "anna", types.SimpleNamespace(url=None), self._python,
+                                           shared=self._folder / "kit", ARM_LINK=code).__enter__()
+        self._apps.append(self.station)
+        self.station.start()
+        self.page = Page()
+        self._apps.append(contextlib.closing(self.page))
+        self.page.opens(f"ws://127.0.0.1:{self.station.port}/rosbridge",
+                        {"Cookie": self.station._cookie, "Origin": f"http://127.0.0.1:{self.station.port}"})
+        if comes_under_power:
+            self.until(lambda: self.state()["torque_mask"] == ALL, "the arm under power")
+        return self.page
+
+    def arm_link(self) -> None:
+        """The arm link alone, on both arms' lines, and the engine's client."""
+        present = emulated_board.ticks(LIES)
+        self.leader = feetech_sim.leader_arm(state="provisioned", present=present, clock=feetech_sim.RealClock())
+        leader_line = serial_line.Line(serial_line.FeetechBus(self.leader))
+        self._apps.append(contextlib.closing(leader_line))
+        self.link = serial.Station([self.line.port, leader_line.port])
+        self._apps.append(contextlib.closing(self.link))
+        self.link.meets()
+        self.link.until(lambda: self.link.links[-1][:2] == ("ok", "ok"), "both arms")
+
+    def process(self, module: str):
+        """The station's own child of that name; only looked at and halted, never asked."""
+        import psutil
+
+        (found,) = [process for process in family.started_by(self.station.process.pid, itself=True)
+                    if module in family.command_of(process)]
+        return psutil.Process(found.pid)
+
+    def does(self, service: str, **args) -> dict:
+        """A press on the page. A servo that answered this very press too late is no answer of the app's: it is pressed again,
+        as the card asks for."""
+        for _ in range(PRESSES):
+            before = self.board.count()["frames"]
+            said = self.page.call(service, **args)
+            if said["success"] or not self.late_since(before):
+                break
+        return said
+
+    def activates(self) -> None:
+        """The student presses „Roboter aktivieren“, and the arm is at HOME."""
+        said = self.does("/edubotics/activate")
+        assert said["success"], said
+        self.page.state("active", WITHIN_S)
+
+    def late_since(self, since: int) -> bool:
+        return any(CODE.get(answer["result"]) in LATE for _, _, answer, _ in self.board.told("frames", since, ["ACK"]))
+
+    # ── what the board says ────────────────────────────────────────────────
+    def states(self, since: int = 0) -> list:
+        """``[(container s, STATE)]``."""
+        return [(at, fields) for at, _, fields, _ in self.board.told("frames", since, ["STATE"])]
+
+    def state(self) -> dict:
+        since = self.board.count()["frames"]
+        return self.until(lambda: self.states(since), "the board says how it is")[-1][1]
+
+    def stands(self) -> list:
+        """Where the servos are, asked themselves."""
+        return [self.board.ask_servo(sid, "present") for sid in range(1, 7)]
+
+    def events(self, since: int = 0) -> list:
+        """``[(board µs, name)]``."""
+        return [(fields["board_us"], CODE.get(fields["code"])) for _, _, fields, _ in self.board.told("frames", since, ["EVENT"])]
+
+    def happens(self, event: str, since: int, within_s: float = WITHIN_S) -> int:
+        """When, by the board's clock."""
+        return self.until(lambda: [at for at, name in self.events(since) if name == event], event, within_s)[0]
+
+    def heard(self, *names, since: int = 0) -> list:
+        """``[(container s, name, fields)]`` of what the app sent, written down before the board had it."""
+        return [(at, name, fields) for at, name, fields, _ in self.board.told("heard", since, names)]
+
+    def board_us(self, at: float) -> int:
+        """The board's time before that moment of the container: of the last STATE that was there by then. What reached the board
+        after ``at`` reached it later than this."""
+        return max(fields["board_us"] for when, fields in self.states() if when < at)
+
+    def torqued_at(self) -> float:
+        """When the first servo got power, by the container's clock; it had it before that."""
+        return min(at for at, register, _, data in self.board.written(0) if register == TORQUE and bytes.fromhex(data)[0])
+
+    # ── the judge ──────────────────────────────────────────────────────────
+    def until(self, there, what: str, within_s: float = WITHIN_S):
+        end = time.monotonic() + within_s
+        while not (found := there()):
+            assert time.monotonic() < end, (what, self.told())
+            time.sleep(0.02)
+        return found
+
+    @staticmethod
+    def fact(condition, *what) -> None:
+        if not condition:
+            raise Fact(*what)
+
+    def told(self) -> str:
+        events = [name for _, name in self.events()]
+        return "\n".join([f"events {events[-12:]}", *([] if self.station is None else self.station.output[-30:])])
+
+    def excuse(self) -> str:
+        """Why this computer, and not what stands on it, may have failed the step; ``""``: it did not."""
+        if (board := self.board.excuse()):
+            return board
+        if self._starved.worst_s >= STARVED_S:
+            return f"a process of ours stood ready for {self._starved.worst_s:.2f} s and did not run"
+        return ""
+
+
+def step(which: str, **board):
+    """The test ``body(chain)`` on a board that runs ``which`` image."""
+    def of(body):
+        def test(tmp_path, product_python, record_property):
+            for attempt in range(REPEATS + 1):
+                with Chain(which, tmp_path / str(attempt), product_python, **board) as chain:
+                    try:
+                        body(chain)
+                        return
+                    except Fact:
+                        raise
+                    except Exception as failed:  # noqa: BLE001 - whatever it is, a witness decides
+                        excuse = chain.excuse()
+                        if not excuse or attempt == REPEATS:
+                            raise
+                        said = f"{type(failed).__name__}: {str(failed)[:300]}; {excuse}"
+                record_property("begun_again", said)
+                print(f"{body.__name__} is begun again: {said}", file=sys.stderr, flush=True)
+        test.__name__, test.__doc__ = body.__name__, body.__doc__
+        return test
+    return of
+

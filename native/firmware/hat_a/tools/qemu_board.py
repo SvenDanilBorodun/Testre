@@ -139,6 +139,10 @@ class Servos:
     def forget_instructions(self):
         self._call("forget")
 
+    def how_many(self):
+        """Writes so far; ``told`` hands every one of them over, which makes the next reply late."""
+        return self._call("how many")
+
     def stop(self):
         self._process.kill()
         self._process.join()
@@ -175,6 +179,8 @@ class Servos:
                     asked.send((writes, instructions, late, worst, unanswered))
                 elif kind == "forget":
                     asked.send(instructions.clear())
+                elif kind == "how many":
+                    asked.send(len(writes))
                 elif kind == "servo":
                     asked.send(getattr(bus.servo(what[0]), what[1])(*what[2:]))
                 else:
@@ -277,6 +283,10 @@ class QemuBoard:
                 name, fields = unpack(packet)
                 self.frames.append((self.now(), name, fields, packet.seq))
             self.bad_frames = decoder.bad_frames
+            self._pass_on(data)
+
+    def _pass_on(self, data):
+        """To whoever is the host instead of this script (``qemu_serve.py``); once it is written down here."""
 
     def _read_ctl(self):
         while True:

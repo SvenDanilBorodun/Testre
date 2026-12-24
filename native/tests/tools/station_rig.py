@@ -240,7 +240,7 @@ if account := values.pop("ACCOUNT", None):           # one of this PC's: its num
     kit_calib.ensure_own_folder = lambda root, sid, _: ((own := Path(root, "calib", sid)).mkdir(parents=True, exist_ok=True), own)[1]
     alone = policy.read
     policy.read = lambda *given: alone(*given)._replace(kit_root=Path(account[2]))
-board, pc = values.pop("BOARD", None), values.pop("CAMERAS", None)
+board, own_arm_link, pc = values.pop("BOARD", None), values.pop("ARM_LINK", None), values.pop("CAMERAS", None)
 if values.pop("THREADS", False):                     # which ones there are at the start of each child
     spawned = supervisor.spawn.spawn_child
     def noted(*given, **more):
@@ -252,10 +252,13 @@ for name, value in values.items():
 the_products = supervisor.children
 supervisor.children = lambda: {"arm_link": station_children.ArmLink(folder), "capture": station_children.Capture(folder),
                                "tier": station_children.tier_argv(folder)}
-if board:                                            # the product's own children, and where its board is (``robot_stand``)
+if board or own_arm_link:                            # the product's own children, and where its board is (``robot_stand``) …
+    from edubotics_proc import spawn
     from edubotics_station.armlink_adapter import ArmLink
     class AtThatPort(ArmLink):
         def argv(self, ipc_handle):
+            if own_arm_link:                         # … or how its arm link begins (``test_whole_chain``)
+                return spawn.python_argv("-c", own_arm_link, "--ipc-handle", str(ipc_handle))
             return [*super().argv(ipc_handle), "--follower", board, "--leader", "none"]
     supervisor.children = lambda: {**the_products(), "arm_link": AtThatPort(), **cameras}
     cameras = {}
@@ -336,8 +339,8 @@ def a_port_of_its_own() -> int:
 class StationProcess:
     """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
     is stopped, killed or left alone. ``values`` replace constants of ``supervisor`` or ``arm_watch``; ``HANGS``, ``REFUSED``
-    and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``, ``ACCOUNT``, ``BOARD`` and ``CAMERAS``; without ``reads`` the host lives and
-    reads nothing the station says. ``python``: the interpreter it and its children run on."""
+    and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``, ``ACCOUNT``, ``BOARD``, ``ARM_LINK`` and ``CAMERAS``; without ``reads`` the
+    host lives and reads nothing the station says. ``python``: the interpreter it and its children run on."""
 
     def __init__(self, folder: Path, values=None, reads: bool = True, python=None, **orders) -> None:
         import json

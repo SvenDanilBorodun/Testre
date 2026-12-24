@@ -352,6 +352,15 @@ def merged_flash(build, name):
     return path
 
 
+def keep_for_the_chain(*images):
+    """The flash images themselves, for ``native/tests/test_whole_chain.py``. ``hooked.bin`` is a test's: it lets go of the arm
+    after 20 s, and ``flash_args``, by which an image gets onto a board, names neither."""
+    folder = os.path.join(OUT, "qemu")
+    os.makedirs(folder, exist_ok=True)
+    for image in filter(None, images):
+        shutil.copyfile(image, os.path.join(folder, os.path.basename(image)))
+
+
 def qemu_path():
     return shutil.which("qemu-system-xtensa") or sorted(
         glob.glob("/opt/esp/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa"))[-1]
@@ -368,6 +377,7 @@ def qemu_board(variant, build_number, git_sha, key_path, motion):
         add_hooks(proj)
         idf_build("/work_hooked", variant, build_number, git_sha, "build_hooked.log", **motion)
         hooked = merged_flash("/work_hooked/build", "hooked")
+    keep_for_the_chain(shipped, hooked)
     return qb.run_all(variant, qemu_path(), shipped, hooked, "/work_qemu_board", motion["tracker"])
 
 

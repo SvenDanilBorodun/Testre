@@ -16,6 +16,7 @@ check that was SKIPPED as passed: a job with ``needs`` is skipped when one of th
 - every command of the old job runs in exactly one part, once;
 - a test that ends its own worker ends the parallel server run, red and named: without ``--max-worker-restart=0``
   pytest-xdist 3.8 waited for ever after such a crash (run 51496545916: 22 minutes at 98 %, until the job's timeout).
+  Every other place that starts that suite over several workers names the option too.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ COMMANDS = {
     "python -m unittest discover -s app/tests -v": UNIT,
     "python -m pytest tests -q": UNIT,
     "python -m unittest discover -s tests -v": UNIT,
-    "python -m pytest test/ -q -n auto --dist loadfile": SERVER,
+    "python -m pytest test/ -q -n auto --dist loadfile --max-worker-restart=0": SERVER,
     "python -m pytest test/test_tower_guard.py::test_runtime_budget_here -q": SERVER,
     "python -m pytest test/test_tower_guard.py::test_wiring_a_replay_is_one_polyline_with_the_rules_own_verdict_"
     "within_the_budget -q": SERVER,
@@ -112,7 +113,7 @@ class NothingIsLost(unittest.TestCase):
         for command, part in COMMANDS.items():
             with self.subTest(command=command):
                 where = [job_id for job_id in jobs for line in _lines(jobs[job_id]) if command in " ".join(line.split())
-                         and (command.endswith("loadfile") or line.endswith(command) or "2>&1" in line)]
+                         and ("loadfile" in command or line.endswith(command) or "2>&1" in line)]
                 self.assertEqual(where, [part])
 
     def test_both_parts_install_the_same_packages(self):
@@ -166,6 +167,20 @@ class AWorkerThatDies(unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stdout[-3000:])
         self.assertRegex(done.stdout, r"crashed while running 'test/test_part_3\.py::test_one\[9\]'")
         self.assertRegex(done.stdout, r"1 failed, \d+ passed")
+
+    def test_no_place_starts_the_suite_over_workers_without_the_option(self):
+        """Workflows (native-proof.yml's Windows leg hands its words to PowerShell), scripts and the commands the
+        documents hand out; docs/ is the record of what once ran."""
+        files = subprocess.run(["git", "grep", "-lI", "loadfile", "--", ".", ":!docs"], cwd=REPO, check=True,
+                               capture_output=True, text=True).stdout.splitlines()
+        starts = [(name, line) for name in files
+                  for line in re.sub(r"[\\`]\n", " ", (REPO / name).read_text(encoding="utf-8")).splitlines()
+                  if re.search(r"\bpytest\W+test/\W.*\bloadfile\b", line)]
+        places = [name for name, _line in starts if name.startswith(".github/")]
+        self.assertEqual(places, [".github/workflows/ci.yml"] + [".github/workflows/native-proof.yml"] * 2)
+        for name, line in starts:
+            with self.subTest(place=name):
+                self.assertRegex(line, r"--max-worker-restart=0(?!\d)", line.strip()[:200])
 
 
 if __name__ == "__main__":

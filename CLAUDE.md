@@ -152,7 +152,7 @@ cd robotis_ai_setup/pi_agent && python -m unittest discover -s tests -v   # Ran 
 # Python 3.12: pyarrow==25.0.0 av==15.1.0 huggingface_hub==1.23.0). A Python without those three still collects and runs
 # everything else: each dependent module skips through pytest.importorskip. The LeRobot-only tests skip outside the server
 # image; CI runs them inside it (docker-publish.yml::smoke-test).
-cd physical_ai_tools/physical_ai_server && python -m pytest test/ -q -n auto --dist loadfile   # pytest-xdist; serially ~20 min on an M5 Pro
+cd physical_ai_tools/physical_ai_server && python -m pytest test/ -q -n auto --dist loadfile --max-worker-restart=0   # pytest-xdist; serially ~20 min on an M5 Pro
 
 # Cloud API tests (Ran 1374, OK on 2026-11-21, Python 3.12 with CI's pins (ci.yml python-unit-tests) incl. boto3/botocore and, since
 # the local token check, "PyJWT[crypto]==2.15.1"; stubs fastapi/supabase via sys.modules). EDUBOTICS_HF_TOKEN_KEY is

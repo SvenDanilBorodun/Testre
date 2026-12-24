@@ -390,6 +390,16 @@ def scene_stamp_failed_de(name) -> str:
     return SCENE_STAMP_FAILED_DE.format(name=name)
 
 
+# 2.41.14 (P8): the same tower camera, another recorded window (framing).
+RESUME_SCENE_FRAMING_DE = ('Der Datensatz „{name}“ wurde mit einem anderen Bildausschnitt der Turm-Kamera '
+                           'aufgenommen und kann deshalb nicht fortgesetzt werden. Er bleibt erhalten – bitte '
+                           'für neue Aufnahmen einen neuen Aufgabennamen wählen.')
+
+
+def resume_scene_framing_de(name) -> str:
+    return RESUME_SCENE_FRAMING_DE.format(name=name)
+
+
 # ── the record rule of a dataset (release 2.41.6, D3/D9) ──────────────────────
 # No version number in any of them (a version in a runtime sentence is a release
 # fact only one commit can check); the release note carries it.

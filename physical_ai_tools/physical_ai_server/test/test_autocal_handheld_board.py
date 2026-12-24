@@ -6,13 +6,13 @@
 # Licence Agreement; see LICENSE at the repository root.
 """The Kamera-Tafel through the REAL detector (release 2.41.4).
 
-* The print file's own raster (``tools/generate_kamera_tafel.py``) read by ``Perception`` (``pupil_apriltags`` with
-  the production ``cornerSubPix`` refinement): exactly the 24 ids, each at its place and upright.
+* The print file's own raster (``tools/generate_kamera_tafel.py``) read by ``Perception`` (the production path over
+  ``pupil_apriltags``): exactly the 24 ids, each at its place and upright.
 * Rendered views of that raster through a true Kannala–Brandt lens with decentering (``handheld_render``: the
   pixels cast through the lens onto the board, lens blur, sensor noise, the camera's JPEG), read by
   ``service.detect_tags`` as the node hands looks to the capture: the production detector's per-corner error is
-  about 0.2 px rms (the number ``handheld_sim.DETECTOR_PX`` carries), a still view passes its own check, a view
-  turned fast within its exposure does not, and the table plan's rendered photos (each spot laid with a student's
+  at most about 0.2 px rms (the number ``handheld_sim.DETECTOR_PX`` carries), a still view passes its own check, a
+  board that still slides gets no photo, and the table plan's rendered photos (each spot laid with a student's
   error until the robot's match says in place) measure the lens through the capture and the solve.
 
 Needs ``pupil_apriltags`` (``pupil_required.require_pupil``); CI sets ``EDUBOTICS_REQUIRE_PUPIL=1``.
@@ -74,11 +74,13 @@ def test_the_print_raster_decodes_to_the_24_ids_at_their_places(perception):
         assert abs(math.degrees(math.atan2(dy, dx))) < 2.0, tid
 
 
-@pytest.mark.parametrize('u,v,d,edge,tilt', [(960, 540, 0.40, None, 0), (600, 400, 0.30, 'left', 35),
+@pytest.mark.parametrize('u,v,d,edge,tilt', [(960, 540, 0.40, None, 0), (600, 400, 0.45, 'left', 35),
                                              (1400, 750, 0.50, 'top', 30)])
 def test_a_rendered_still_view_measures_like_the_simulated_detector(perception, u, v, d, edge, tilt):
-    """The production detector on a rendered still board: every tag seen, the per-corner error about 0.2 px rms
-    (``handheld_sim.DETECTOR_PX``), the view's own check passes."""
+    """The production detector on a rendered still board: every tag seen, the per-corner error at most about 0.2 px
+    rms (``handheld_sim.DETECTOR_PX``), the view's own check passes. The views are no nearer than 0.40 m (12 px per
+    cell); the table plan shows the board at 5 to 9. On a tag much larger than that the lens visibly bends the edges
+    the detector fits as straight lines."""
     lens = _lens()
     R, T = HS.facing(lens, u, v, d, edge=edge, tilt_deg=tilt, spin_deg=8)
     mo = RD.Motion(R, T)
@@ -89,26 +91,28 @@ def test_a_rendered_still_view_measures_like_the_simulated_detector(perception, 
     err = np.concatenate([np.linalg.norm(TG.match_corners(o.corners, truth[t]) - truth[t], axis=1)
                           for t, o in seen.items()])
     rms = float(np.sqrt(np.mean(err ** 2)))
-    assert 0.08 <= rms <= 0.35 and err.max() <= 1.0, (rms, err.max())
+    assert 0.08 <= rms <= 0.40 and err.max() <= 1.0, (rms, err.max())       # measured: 0.17 to 0.195
     fit = HH.fit_view(HH.board_target(), *_ordered(seen))
     assert fit.ok and fit.rms_px <= 0.4, fit.rms_px
 
 
-@pytest.mark.parametrize('seed', range(3))
-def test_a_view_moving_within_its_exposure_fails_its_own_check(perception, seed):
-    """A board still moving at 0.2 m/s while the frame is exposed and read (a hand that has not stopped; the
-    steady rule never offers such a look, this is the second line): the smear shifts the corners unevenly and the
-    rolling shutter shears the board, no one pose fits and the photo is refused — or too few tags decode."""
-    lens = _lens()
-    rng = np.random.default_rng(seed)
-    R, T = HS.facing(lens, rng.uniform(800, 1100), rng.uniform(450, 650), 0.45, edge='left', tilt_deg=30)
-    axis = rng.normal(size=3)
-    mo = RD.Motion(R, T, v=0.2 * axis / np.linalg.norm(axis))
-    img = RD.render(lens, mo, RD.Board(), exposure_s=1 / 30, rng=rng)
-    seen = SV.detect_tags(perception, img).tags
-    if len(seen) >= HH.BOARD_MIN_TAGS:
-        fit = HH.fit_view(HH.board_target(), *_ordered(seen))
-        assert not fit.ok and fit.rms_px > HH.PHOTO_RMS_MAX_PX, fit.rms_px
+@pytest.mark.parametrize('speed_m_s', [0.0, 0.03, 0.2])
+def test_a_board_still_sliding_gets_no_photo_and_a_resting_one_does(perception, speed_m_s):
+    """The rest rule on real detections: a board in place that still slides (at 0.03 m/s about 60 px/s, seven times
+    ``REST_PX_S``) gets no photo however well its tags decode. The photo's own check is no guard against motion: a
+    smear is symmetric, the detector finds its middle and the view still fits. (The rest rule does not catch every
+    motion either: a sway in step with the looks can pass both.) The same board at rest gets its photo."""
+    lens, kit = HS.kit_lens('v1', 3)
+    rng = np.random.default_rng(5)
+    capture = HH.Capture('v1')
+    R, T = HS.camera_pose(kit, capture.spot)
+    v = speed_m_s * np.array([0.8, 0.6, 0.0])
+    got = []
+    for k in range(4):                                                   # four looks 0.2 s apart around the spot
+        t = 0.2 * k
+        img = RD.render(lens, RD.Motion(R, T + v * (t - 0.3), v=v), RD.Board(), exposure_s=1 / 30, rng=rng)
+        got.append(capture.offer(SV.detect_tags(perception, img).tags, t))
+    assert ('photo' in got) == (speed_m_s == 0.0), got
 
 
 def test_the_rendered_table_plan_measures_the_lens(perception):

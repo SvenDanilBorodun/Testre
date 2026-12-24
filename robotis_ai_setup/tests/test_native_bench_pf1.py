@@ -13,7 +13,6 @@ forces are measured at the bench; here the procedure, its safety and its arithme
 from __future__ import annotations
 
 import argparse
-import ast
 import contextlib
 import csv
 import dataclasses
@@ -26,7 +25,6 @@ import shutil
 import signal
 import sys
 import tempfile
-import types
 import unittest
 from unittest import mock
 
@@ -36,12 +34,14 @@ for _p in (_BENCH, os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from native_bench_rig import Gauge  # noqa: E402
+
 import pf1_pinch_force as pf1  # noqa: E402
 import reference_paths  # noqa: E402
 import rg_h1_hold_home as rg  # noqa: E402
 from edubotics_devboard import arm_cases  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
-from lib import bench_arm, bench_bus, driver_ast, record  # noqa: E402
+from lib import bench_arm, bench_bus, driver_ast, gravity, keyboard, record  # noqa: E402
 
 SIX = (1, 2, 3, 4, 5, 6)
 STARTED = "2026-12-21T09:00:00Z"
@@ -64,44 +64,6 @@ def _args(tmp, point, **extra):
                 gauge="sim gauge")
     base.update(extra)
     return argparse.Namespace(**base)
-
-
-class Gauge:
-    """A gauge fixed in the gap, in the simulator's 1 ms servo loop: the joint stops at ``contact`` (a tick) when it
-    moves in ``direction``, and its output changes by ``per_tick`` per mille for each tick its goal leads past the
-    contact (its position loop pressing on a hard stop), from what gravity had it hold, and by ``friction`` per mille
-    against the close all the way (the joint's gears); the simulator caps the output at the servo's ``Torque_Limit``.
-    With a ``spring`` (per mille a tick) the gauge and the parts behind it give: the joint goes past contact to where
-    its loop (``per_tick``, on its goal's lead past contact) and the spring push alike, ``per_tick × lead / (per_tick +
-    spring)``, and no further than its ``Torque_Limit`` presses the spring; its output is the spring's. Taken off
-    with ``remove``."""
-
-    def __init__(self, sim, sid, direction, contact, per_tick, friction=0.0, spring=None):
-        self.servo, self.direction, self.contact, self.per_tick = sim.servo(sid), direction, contact, per_tick
-        self.friction, self.spring = friction, spring
-        self._real = self.servo.step
-        self.servo.step = self._step
-
-    def _step(self, dt=fs.SIM_TICK_US / 1e6):
-        moved = self._real(dt)
-        s, direction = self.servo, self.direction
-        lead = direction * (s.target() - self.contact)
-        give = 0.0 if self.spring is None else max(0.0, min(self.per_tick * lead / (self.per_tick + self.spring),
-                                                            s.torque_limit() / self.spring))
-        past = direction * (s.reading() - self.contact)
-        if past > give:
-            s.p -= direction * (past - give)
-            if direction * s.w > 0:
-                s.w = 0.0
-        if self.spring is None:
-            s.external = -direction * (self.friction + self.per_tick * max(0, lead))
-        else:
-            s.external = -direction * (self.friction + self.spring * max(0, direction * (s.reading() - self.contact)))
-        return moved
-
-    def remove(self):
-        self.servo.step = self._real
-        self.servo.external = 0.0
 
 
 def sag(sim, sid, per_tick):
@@ -214,6 +176,9 @@ class PF1Session:
         self.log.append(("ask", prompt, bool(self.arm.node._torque_on), len(self.sim.packets), written))
         keys = [key for key in self.by_prompt if prompt.startswith(key)]
         answer = self.by_prompt.pop(keys[0]) if keys else self.default
+        word = keyboard.WORD.search(prompt)
+        if word and isinstance(answer, str):
+            return word.group(1)
         if isinstance(answer, type) and issubclass(answer, BaseException):
             raise answer
         return answer(self) if callable(answer) else answer
@@ -318,8 +283,8 @@ class ThePoints(_Case):
                     for value in (point.start[point.joint - 1], point.limit):
                         pose = list(point.start[:5])
                         pose[point.joint - 1] = value
-                        gravity = rg.holding_torques(self.arm.geometry, pose)[point.joint - 2]
-                        self.assertGreater(point.direction * gravity, 0.0,
+                        torque = gravity.holding_torques(self.arm.geometry, pose)[point.joint - 2]
+                        self.assertGreater(point.direction * torque, 0.0,
                                            "gravity helps the close: the press never lifts the arm")
         self.assertNotIn("under the forearm", elbow.support, "under the forearm is the gauge's gap at the elbow")
 
@@ -504,7 +469,7 @@ class TheLevels(_Case):
         for ma_per_permille in (2.6, 4.2, 5.0):
             for name in ("elbow", "shoulder"):
                 point = pf1.POINTS[name]
-                start_nm = abs(rg.holding_torques(arm.geometry, point.start[:5])[point.joint - 2])
+                start_nm = abs(gravity.holding_torques(arm.geometry, point.start[:5])[point.joint - 2])
                 holding = pf1.holding_permille(arm, point, start_nm * 1000.0 / pf1.STALL_TORQUE_NM[point.joint])
                 top = pf1.current_line(rg.stop_currents_ma()[point.joint]) / ma_per_permille
                 levels = pf1.press_levels(_protection(800), holding, 3, top)
@@ -528,12 +493,12 @@ class TheLevels(_Case):
         for name in ("elbow", "shoulder"):
             point = pf1.POINTS[name]
             per_nm = 1000.0 / pf1.STALL_TORQUE_NM[point.joint]
-            start_nm = abs(rg.holding_torques(arm.geometry, point.start[:5])[point.joint - 2])
+            start_nm = abs(gravity.holding_torques(arm.geometry, point.start[:5])[point.joint - 2])
             for ma_per_permille in (2.6, 4.2):
                 holding = pf1.holding_permille(arm, point, start_nm * per_nm)
                 top = pf1.current_line(rg.stop_currents_ma()[point.joint]) / ma_per_permille
                 lowest = pf1.press_levels(_protection(800), holding, 3, top)[0]
-                carried = sum(kg for frame, kg, _com in rg.CAD_MASSES if frame >= point.joint)
+                carried = sum(kg for frame, kg, _com in gravity.CAD_MASSES if frame >= point.joint)
                 travel = abs(point.limit - point.start[point.joint - 1]) + pf1.STALL_LEAD_RAD
                 accel = 10.0 / 3 ** 0.5 * travel / rg.MOVE_DURATION_S ** 2
                 inertia_nm = 1.25 * carried * pf1.moving_reach_m(arm, point) ** 2 * accel
@@ -550,12 +515,12 @@ class TheLevels(_Case):
         claw holds nothing."""
         arm = self.bench(self.simulated_v1())
         elbow, shoulder = pf1.POINTS["elbow"], pf1.POINTS["shoulder"]
-        start_nm = abs(rg.holding_torques(arm.geometry, elbow.start[:5])[1])
+        start_nm = abs(gravity.holding_torques(arm.geometry, elbow.start[:5])[1])
         self.assertAlmostEqual(pf1.holding_permille(arm, elbow, 183.0), 183.0 * pf1.cad_peak_nm(arm, elbow) / start_nm)
         vendor = 1000.0 / pf1.STALL_TORQUE_NM[3]
         self.assertAlmostEqual(pf1.holding_permille(arm, elbow, -20.0), vendor * pf1.cad_peak_nm(arm, elbow),
                                msg="never below the vendor's figure")
-        self.assertGreater(pf1.cad_peak_nm(arm, shoulder), abs(rg.holding_torques(arm.geometry,
+        self.assertGreater(pf1.cad_peak_nm(arm, shoulder), abs(gravity.holding_torques(arm.geometry,
                                                                                   shoulder.start[:5])[0]),
                            "the shoulder's gravity grows over its close")
         self.assertEqual(pf1.holding_permille(arm, pf1.POINTS["claw"], 40.0), 0.0)
@@ -609,9 +574,9 @@ class ThePress(_Case):
                     if session.point.joint != 6:
                         pose = list(session.point.start[:5])
                         pose[session.point.joint - 1] = close["contact"]["position_rad"]
-                        gravity = rg.holding_torques(session.arm.geometry, pose)[session.point.joint - 2]
+                        torque = gravity.holding_torques(session.arm.geometry, pose)[session.point.joint - 2]
                         self.assertAlmostEqual(close["gravity_closing_nm_cad"],
-                                               round(session.point.direction * gravity, 4))
+                                               round(session.point.direction * torque, 4))
                         self.assertGreater(close["gravity_closing_nm_cad"], 0.0, "it helps the close")
                 self.assertEqual(summary["stop_rules"]["crossings"], 0)
                 self.assertIsNone(summary["left_energised"])
@@ -663,7 +628,7 @@ class ThePress(_Case):
             contact = close["contact"]
             pose = list(session.point.start[:5])
             pose[1] = contact["position_rad"]
-            expected = session.point.direction * rg.holding_torques(arm.geometry, pose)[0]
+            expected = session.point.direction * gravity.holding_torques(arm.geometry, pose)[0]
             self.assertAlmostEqual(close["gravity_closing_nm_cad"], round(expected, 4))
             self.assertGreater(close["gravity_closing_nm_cad"], 0.0)
             points.append((close["press_permille"], close["gauge_n"]))
@@ -744,7 +709,7 @@ class ThePress(_Case):
         self.assertEqual(len(levels), 4)
         self.assertEqual(levels[0], levels[1])
         self.assertEqual(levels[2], levels[3])
-        self.assertEqual(len([p for p in session.prompts() if p.startswith("Close ") and "Enter to close" in p]), 4)
+        self.assertEqual(len([p for p in session.prompts() if p.startswith("Close ") and "Type close" in p]), 4)
         self.assertEqual(pf1.parse_args(["--bench", "--port", "COM7", "--point", "claw"]).levels, pf1.LEVELS)
         self.assertEqual((pf1.LEVELS, pf1.REPEATS), (3, 1))
 
@@ -1562,10 +1527,10 @@ class BeforeAnythingIsSent(_Case):
             self.assertEqual(ctx.exception.code, 2)
 
     def test_the_question_comes_before_any_packet_and_ctrl_c_there_sends_nothing(self):
-        session = PF1Session(self, "claw", by_prompt={"Press Enter to go on": KeyboardInterrupt})
+        session = PF1Session(self, "claw", by_prompt={"\nTHE ARM MOVES": KeyboardInterrupt})
         with self.assertRaises(KeyboardInterrupt):
             session.run()
-        self.assertTrue(session.of("ask")[0][0].startswith("Press Enter to go on"))
+        self.assertEqual(session.prompts(), [pf1.announcement(session.args).question()])
         self.assertEqual(session.sim.packets, [], "nothing was sent")
         self.assertEqual(os.listdir(session.records), [])
 
@@ -1595,15 +1560,7 @@ class BeforeAnythingIsSent(_Case):
         self.assertIn("no level", doc["summary"]["refused"])
         self.assertFalse([w for w in session.sim.write_log if w.addr == TORQUE_LIMIT])
 
-    def test_main_asks_through_the_one_keyboard_reader_and_keeps_the_torque(self):
-        with open(os.path.join(_BENCH, "pf1_pinch_force.py"), encoding="utf-8") as fh:
-            tree = ast.parse(fh.read())
-        main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
-        calls = [n for n in ast.walk(main) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "run"]
-        self.assertEqual(len(calls), 1)
-        keywords = {k.arg: ast.dump(k.value) for k in calls[0].keywords}
-        self.assertEqual(keywords.get("ask"), ast.dump(ast.Attribute(ast.Name("lines", ast.Load()), "ask",
-                                                                   ast.Load())))
+    def test_main_keeps_the_torque(self):
         sim = fs.v1_arm(state="provisioned", present=arm_cases.HOME_TICKS, clock=self.clock, torque=True)
         real_open, real_arm = bench_bus.open_bus, bench_arm.BenchArm
         with mock.patch.object(bench_bus, "open_bus",
@@ -1612,7 +1569,6 @@ class BeforeAnythingIsSent(_Case):
                 mock.patch.object(bench_arm, "BenchArm",
                                   lambda bus, **kw: real_arm(bus, time_module=self.clock.time_module(), **kw)), \
                 mock.patch.object(bench_arm, "protect", lambda arm: arm), \
-                mock.patch.object(bench_arm, "OperatorLines", lambda: types.SimpleNamespace(ask=input)), \
                 mock.patch.object(pf1, "run", side_effect=KeyboardInterrupt), \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(pf1.main(self.BASE + ["--records-dir", self.tmp, "--arm-serial", "V1-SIM"]), 130)

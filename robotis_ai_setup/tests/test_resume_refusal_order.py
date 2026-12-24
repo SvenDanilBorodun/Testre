@@ -5,8 +5,9 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """The Start's refusals of an existing dataset, in their one order (spec C, C5-00):
-D14 (busy, the hub), the scene camera (D58), the record rule, the video codec,
-D4 (LeRobot's own check). Deps-free, on the counting LeRobot of
+D14 (busy, the hub), the scene camera (D58) and its framing (which only a tower
+dataset has: test_data_manager_scene_provenance.py), the record rule, the video
+codec, D4 (LeRobot's own check). Deps-free, on the counting LeRobot of
 test_data_manager_scene_provenance.py: whatever refuses before D4 opens nothing,
 and D4 judges a dataset opened for reading, before anything opens it to write.
 """

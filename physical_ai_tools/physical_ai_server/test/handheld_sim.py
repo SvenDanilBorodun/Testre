@@ -23,8 +23,9 @@ at each corner's own row time and the smear of the exposure counts.
 
 THE DETECTOR (corner level, :func:`look`): a tag is seen when all four corners lie in the image, it is not covered
 by a finger, it does not lie flatter than 75° to the view, and it does not smear more than ``smear_max_px``
-within the exposure; its corners carry the detector's per-corner error (0.2 px rms, measured on rendered
-boards with the production ``Perception``: ``test_autocal_handheld_board.py``) plus a part of the smear.
+within the exposure; its corners carry the detector's per-corner error (0.2 px rms, the upper end of what the
+production ``Perception`` shows on rendered boards at the table plan's size, ``test_autocal_handheld_board.py``)
+plus a part of the smear.
 
 THE STUDENT (:func:`table_session`, :class:`TableStudent`): NOT an oracle. It knows only the spot table (as a
 human reads the glowing frame) and the robot's match (``Capture.progress()['match']``, the outlines' colour): per
@@ -49,7 +50,7 @@ from physical_ai_server.workflow.autocal import chain, handheld as HH
 from physical_ai_server.workflow.autocal.camera_model import radial_map, unproject_normalised
 
 W, H = S.WIDTH, S.HEIGHT
-DETECTOR_PX = 0.2          # per-corner rms of the production detector on a sharp rendered board
+DETECTOR_PX = 0.2          # per-corner rms: the production detector on a rendered board (0.11 to 0.18), rounded up
 SMEAR_MAX_PX = 6.0         # a tag smeared more than this within the exposure does not decode
 FLAT_MAX_DEG = 75.0        # a tag seen flatter than this does not decode
 BOARD_IDS = sf.handheld_board_ids()

@@ -3,8 +3,8 @@
 
 $env:TEMP / $env:TMP are NOT guaranteed to be normalized long paths. On a
 Windows account whose username contains a dot or non-ASCII characters (e.g.
-"sven.d", "müller"), the profile temp dir collapses to an 8.3 SHORT path with a
-tilde (C:\\Users\\SVEN~1.D\\AppData\\Local\\Temp). Building a path by string-
+"max.m", "müller"), the profile temp dir collapses to an 8.3 SHORT path with a
+tilde (C:\\Users\\MAX~1.M\\AppData\\Local\\Temp). Building a path by string-
 concatenating onto that raw value (`"$env:TEMP\\x"`, `Join-Path $env:TEMP ...`)
 carries the tilde/short form forward, and some downstream cmdlet bindings then
 raise a *terminating* PSArgumentException that -ErrorAction cannot suppress

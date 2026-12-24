@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "B17: X2's tests have a module of their own",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

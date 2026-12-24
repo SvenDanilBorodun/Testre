@@ -236,6 +236,28 @@ def test_a_press_goes_on_when_the_board_did_it_and_only_the_answer_is_lost(what)
         assert max(abs(a - b) for a, b in zip(rig.bridge.readings.newest.position, [0.0, 0.64, 0.64, 0.0, 0.0, 0.9])) < 0.02
 
 
+def test_an_off_ends_what_a_torque_on_was_refused_for():
+    """Whoever does without power has nothing to be told about it."""
+    with rig_at(asked_for=False) as rig:
+        limp(rig)
+        rig.link.answer("energise", "wrongway")
+        assert not switch(rig, True).success
+        rig.row(follower_code="wrongway")
+        assert switch(rig, False).success
+        rig.row(follower_code="ok", follower_message="")
+
+
+def test_a_way_home_for_an_arm_nobody_ever_saw_says_so():
+    from bridge_rig import Rig
+    from edubotics_robot.arm_bridge import driver
+
+    link = fake_link.FakeLink(START)
+    link.sampling = False
+    with Rig(link, asked_for=False) as rig:
+        answer = sends_home(rig)
+        assert (answer.success, answer.message) == (False, driver.agent.MSG_NO_JOINTS) and "trajectory" not in whats(rig)
+
+
 def test_a_glide_that_never_reached_the_board_is_seen_at_the_arrival():
     """Sent once more from where the arm stands, as the driver does with one that fell short."""
     with rig_at([0.6, *START[1:]]) as rig:

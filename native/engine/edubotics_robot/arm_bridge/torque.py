@@ -80,8 +80,8 @@ class Power:
     def __init__(self, link, readings, generation, asked_for: bool, *, held, unseen, tell, changed, stiff) -> None:
         """``generation()``: the number of whoever moved or stopped the arm last. ``asked_for``: a student's click brought this
         environment up. ``held()``: heartbeats reach the board. ``unseen()``: why there is no reading. ``tell(within_s)``: whether
-        the station has heard that the torque is ``coming`` to an arm that is held. ``changed()`` is called when ``refusal`` or
-        ``coming`` is another one, ``stiff()`` when the arm came under power by itself."""
+        the station has heard that the torque is ``coming`` to an arm that is held. ``changed()`` is called when ``refusal`` is
+        another one, ``stiff()`` when the arm came under power by itself."""
         self._link, self._readings, self._generation = link, readings, generation
         self._held, self._unseen, self._tell, self._changed, self._stiff = held, unseen, tell, changed, stiff
         self.refusal: Optional[Answer] = None    # what stands between the arm and its power
@@ -130,8 +130,7 @@ class Power:
                 answer, asked = self._look_and_ask(since, by)
             self._answered_at = time.monotonic()
             if not asked:
-                self.coming = False
-                self._changed()
+                self.coming = False              # the next row says so (``Rows`` looks twice a second)
             elif self._offs != offs:             # it was asked in the very moment of an „off“, which is the last word
                 self._link.torque_off()
                 return OVERTAKEN, True

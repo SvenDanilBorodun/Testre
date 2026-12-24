@@ -2147,8 +2147,9 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
      (Windows refuses it while any program has the old file open), counts from that moment, for every account; its own
      account's next start puts it in its place. The own folder then holds exactly ONE working record, of the winner's kind:
      - an old copy is deleted; then `seen.json` = `{"v": 1, "seen": […], "holds": {"fingerprint", "folder"} | null,
-       "code", "unread", "blind"}` is written; then what this account measured itself and is not the winner is set aside, never deleted, as
-       `<kind>.superseded-<16 hex>.json` or, unfit, `<kind>.rejected-<16 hex>.json`, the digits being its content's;
+       "code", "unread", "blind"}` is written; then what this account measured itself and is not the winner is set aside,
+       never deleted, as `<kind>.superseded-<16 hex>.json` or, unfit, `<kind>.rejected-<16 hex>.json`, the digits being its
+       content's;
        then another account's winner takes the place. The next start comes to the same record from between any two
        steps. (Changed: one file instead of two markers, and no time in a name.)
      - a record of ANOTHER CONTRACT is never the winner beside a valid one; when there is no valid one the newest of
@@ -2167,14 +2168,14 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
      `contract_changed` or `none`, `message` the German sentence for the page. Until a tier ran, the station looks itself
      with the same `select`, read-only and only while it holds the robot. (Changed: it can judge by the contract's hash
      alone, since it loads neither numpy nor the server package.) While another account has the robot the key is `null`.
-  A new arm check or skip of this account is written by the unchanged store into the own folder: its fingerprint is
+  A new arm check or skip of this account is written by the store into the own folder: its fingerprint is
   another one than `holds`', so it IS an original the moment it exists. `Store.set_target_removed` changes only the
   volatile key, so a copy stays a copy. Never candidates, never copied and never moved: `arm_check.before_skip.json`,
   `mat_check_last.json`, what was set aside, and a pending hand-held lens `intrinsics_handheld.json`, which stays its
-  account's. Under `PKG` three files changed (2026-12-24): `autocal/store.py` replaces a file only while the process reads none,
-  `autocal/service.py` gives the arm check's and the lens step's thread a minute for a file another program has and refuses a
-  cancel from then on, `data_processing/hf_token_crypto.py` puts the robot's public key in its place later when Windows refuses
-  it; on POSIX the same operations in the same order.
+  account's. Under `PKG` these changed (2026-12-24, on the conductor's word): `autocal/store.py` replaces a file only while
+  the process reads none; `autocal/service.py` gives the arm check's and the lens step's thread a minute for a file another
+  program has, and refuses a cancel from then on (one sentence in `texts_de.py`); `data_processing/hf_token_crypto.py` puts
+  the robot's public key in its place later when Windows refuses it. On POSIX the same operations in the same order.
 - **dependsOn** C4-09, C4-10, C4-10b (revision 10: T2's and T4's rows are carried by C4-10 and C4-10b) · **externalGates** `RIG-V1-HAT` + the kit (the arm check itself)
 - **layers** native-engine, 9
 - **files.may** `native/tests/test_tower_kit_inventory.py`, `native/tests/test_tower_kit_e2e.py`,

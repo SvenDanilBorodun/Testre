@@ -75,18 +75,19 @@ is still a finding for the owner (R13).
 | Bound | Worst measured | The notice comes from |
 |---|---|---|
 | `changes` 5 min | 17 s (run 51526291983) | — |
-| `native-linux` 120 min | `server` 2 039 s (run 51561740681), `native` 2 786 s (run 51545527783, the arm bridge's branch) | 3 600 s |
-| Windows, server suite 6 000 s | 2 210 s (run 51561740681) | 3 000 s |
-| Windows, native tests 9 000 s | 2 627 s (run 51575558102, the cameras' branch) | 4 500 s |
+| `native-linux` 180 min | `server` 2 301 s (run 51674203868), `native` 4 425 s (run 51654966323, the arm bridge's branch) | 5 400 s |
+| Windows, server suite 6 000 s | 2 578 s (run 51669599396) | 3 000 s |
+| Windows, native tests 9 000 s | 3 932 s (run 51671788380, the arm bridge's branch) | 4 500 s |
 | Windows, tower budget 900 s | 34 s (run 51496545916) | 450 s |
 | `native-windows` 180 min | the steps' bounds and twice the other steps: 9 464 s | — |
 
-The measured times are the worst of 2026-12-20 to 24. One run is left out: the server suite of run
-51196275383 stood at 99 % until its old bound of 4 200 s, a hang and not a slow runner. The native
-tests have room for what is being built. About 330 s of their worst run were eleven tests that waited
-30 s each in vain, repaired since. To come are the arm bridge (up to 700 s more than `main` in the
-same hour, run 51545527783), the recorder's smokes (225 s) and the code smoke (its own run 333 s,
-51585313086); the board updates and the bench programs are not measured on Windows yet.
+The measured times are the worst of 2026-12-20 to 24, GitHub's own for each step (a whole job on
+Linux). Two kinds are left out: the server suite of run 51196275383, which stood at 99 % until its old
+bound of 4 200 s, a hang and not a slow runner; and the `spike/c-*` branches, which run something else
+under a step's name (run 51652113121: the native tests, 4 822 s, as the „server suite“). The arm bridge
+is in these times. To come are the simulated arm on Windows (144 s, run 51608759306), the recorder's
+smokes (225 s) and the code smoke (its own run 333 s, 51585313086); the board updates are not measured
+on Windows yet.
 
 `-n auto` gives the Windows runner two workers for the server suite, psutil's physical cores of its
 4 vCPUs; the suite stays on them, since its timing tests (the wiring budget's 1.5 s of process time
@@ -132,9 +133,11 @@ than in the last run on `main`. The step is the leg's last one: a leg that runs 
 **The Linux leg runs in two parts since 2026-12-22**, because it came past that line: 50 min 49 s in run 51071734363
 (the server suite 28.3 minutes, `native/tests` 18.1, the fence 3.3), and between 36 and 45 in the day's other runs with
 the same tests. Nothing was dropped or thinned: each part installs the locks itself (under a minute) and runs its share
-of the same steps, and a part that fails does not stop the other. The proof's wait is then its longer part, the server
-suite's 19–28 minutes, at the cost of about one runner-minute.
+of the same steps, and a part that fails does not stop the other. The proof's wait is then its longer part, at the cost
+of about one runner-minute: the server suite's 19–28 minutes then, the native tests' up to 74 since the arm bridge
+(run 51654966323).
 
 **The Windows leg runs in the same two parts since 2026-12-24.** It took up to 79 minutes, the server suite and the
 native tests one after the other, and the native tests had reached 2 627 s of a bound of 2 700. Each part prepares and
-stages for itself (about 3 minutes), so the leg's wait is its longer part, up to about 47 minutes.
+stages for itself (about 3 minutes), so the leg's wait is its longer part, the native tests: up to 69 minutes with the
+arm bridge (run 51671788380).

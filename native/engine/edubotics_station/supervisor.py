@@ -572,8 +572,8 @@ class Supervisor:
     * Whoever talks to the board holds the robot (``place``): a firmware update (C7-02) and an arm that is lowered without a
       tier (C5-04) take a use of their own.
 
-    ``place`` is what a start needs of this PC (``robot_env.Place``): ``take(use)`` and ``let_go(use)``, ``prepare(use)``,
-    ``environment()`` and ``capture_environment()``. A ``use`` of the robot is everything from ``DOWN`` to ``DOWN``: a look,
+    ``place`` is what a start needs of this PC (``robot_env.Place``): ``take(use)`` and ``let_go(use)``, ``robot()``,
+    ``prepare(use)``, ``environment()`` and ``capture_environment()``. A ``use`` of the robot is everything from ``DOWN`` to ``DOWN``: a look,
     or an environment with its restarts. In between the other accounts of the PC may have it."""
 
     def __init__(self, hops, place, protokoll, *, arm_link=None, capture=None, tier=tier_argv) -> None:
@@ -596,6 +596,7 @@ class Supervisor:
         self.verdict: Optional[Verdict] = None
         self.why_not = ""                        # why the last look or preparation let no start go on
         self._verdict_at = float("-inf")
+        self.robot = None                        # ``place.robot()``, as ``verdict`` saw it: another account's is another one
         self.capture_state: dict = {}
         self._thread = threading.Thread(target=self._run, daemon=True, name="station-supervisor")
 
@@ -735,6 +736,8 @@ class Supervisor:
             why = verdict.follower_message if verdict.follower_code != "ok" else None
             _LOGGER.info(f"the arms: follower {verdict.follower_code}, leader {verdict.leader_code}")
         self.verdict = verdict
+        if verdict is not None:
+            self.robot = self._place.robot()     # last: until then the page takes this look for one of another robot
         self.why_not = why or ""
         self._post(self._machine.looked, why is None)
 
@@ -802,6 +805,9 @@ class Supervisor:
         self._bridge = {"preamble": preamble, "roles": self._prepared.camera_roles,
                         "profile": self._prepared.camera_profile}
         environment = self._prepared.environment
+        if (robot := self._place.robot()) != self.robot:         # another account had it since the look, which was fresh enough
+            self.robot = robot
+            self.verdict = self.verdict and self.verdict._replace(torqued=None)
         ends = [channel.ChildEnd(end) for end in multiprocessing.Pipe(duplex=True)]
         control, theirs = channel.pair()
         missing = [ARM_LINK, ROBOT_TIER]

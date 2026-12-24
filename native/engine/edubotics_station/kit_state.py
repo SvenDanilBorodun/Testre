@@ -20,6 +20,11 @@ does not lose it to whoever locked the screen first. ``owner.lock`` is open mean
 account's station cannot open it for itself but can read in it whose robot it is. Windows lets go of it when the process
 ends, however it ends. That another account HAS the file and that nobody can open it are two different things to say.
 
+Behind the name stands a word that changes exactly when the robot changes hands (``robot``): what a station saw of the arm is
+true of the robot as it was under that word, and under no other. It is drawn at random by whoever takes the robot from
+somebody else, before anything of the robot is asked or moved, and stays when the lock is let go of or its owner dies. Never
+a time: two accounts can have the robot one after the other within one tick of a file system's clock.
+
 In an install for the whole PC both files are the installer's: an account may write in them and can neither delete,
 replace, lock away nor mark them (``kit_calib.KIT_FILE_SDDL``), or one student would take the robot from all others.
 """
@@ -55,7 +60,8 @@ NAME_MAX = 100                           # DOMAIN\account: 15 + 1 + 20 on Window
 CAMERA_PATH_MAX, CAMERA_NAME_MAX = 500, 100                  # Windows' own are 200 and 60; at 12 bytes a letter two fit a slot
 SLOT = kit_calib.KIT_FILE_MAX // 2
 ROUND = 1 << 32                          # the numbers of the slots go round, so that every one has a next one (RFC 1982)
-HOLDER = 2048                            # the one line of owner.lock
+HOLDER = 2048                            # the one line of owner.lock; behind it the word
+WORD = 32
 READ, WRITE, ALL_OTHERS = 0x1, 0x2, 0x7               # FILE_READ_DATA, FILE_WRITE_DATA; the same as sharing, and deleting
 LOCK_AT = 0x7FFF_FFF0                    # the byte whose lock is the right to write: far behind what the file holds
 _LOGGER = Logger("edubotics_station")
@@ -85,7 +91,7 @@ class KitState:
         self.untrusted_folders = 0
         self._taking = threading.Lock()                       # a look and a reset ask at the same moment
         self._held = None
-        self._left: Optional[int] = None                      # when the lock's file was written last, as this station left it
+        self._robot: Optional[tuple] = None                   # ``robot()`` while this account had it last
         self._users: set = set()
         self.refused = ""                                     # why nobody can have it, which does not pass by itself
         self._spare_id = secrets.token_urlsafe(16)            # until one is stored
@@ -127,6 +133,14 @@ class KitState:
                 self.refused = ""
                 return texts_de.KIT_IN_USE_DE.format(name=_name_in(path))
             time.sleep(POLL_S)
+        try:
+            self._take_from_whoever_had_it()
+        except OSError as error:                              # a full disk: nobody else would know that the arm had moved
+            os.close(self._held)
+            self._held = None
+            self._say_blocked(path, error)
+            self.refused = texts_de.KIT_LOCK_BLOCKED_DE.format(path=path)
+            return self.refused
         self.refused = ""
         self.untrusted_folders = len(kit_calib.untrusted_folders(self.root))
         self._name_the_holder(_holder_line(line_of(self.account.name, NAME_MAX), self.account.sid))
@@ -140,17 +154,32 @@ class KitState:
                 self._name_the_holder(b" " * HOLDER)          # a program that has the file next is nobody's lesson
                 os.close(self._held)
                 self._held = None
-                self._left = self._written()
 
-    def was_another_s(self) -> bool:
-        """Whether another account had the robot since this one let go of it: whoever takes it writes its name."""
+    def robot(self) -> Optional[tuple]:
+        """The robot as it is until somebody else has it: equal to an earlier answer exactly when nobody had in between.
+        ``None``: it cannot be read, and is equal to nothing that was seen."""
         with self._taking:
-            return self._held is None and self._written() != self._left
+            if self._held is not None:
+                return self._robot
+            try:
+                number = _open_as_it_is(self.root / "owner.lock", READ, READ | WRITE, False)
+            except OSError:
+                return None
+            try:
+                return _robot_in(number)
+            except OSError:
+                return None
+            finally:
+                os.close(number)
 
-    def _written(self) -> Optional[int]:
-        with contextlib.suppress(OSError):
-            return os.stat(self.root / "owner.lock").st_mtime_ns
-        return None
+    def _take_from_whoever_had_it(self) -> None:
+        """A file that was put back from a copy is another one, whatever stands in it."""
+        if self._robot is None or _robot_in(self._held) != self._robot:
+            os.lseek(self._held, HOLDER, os.SEEK_SET)
+            word = secrets.token_hex(WORD // 2).encode("ascii")
+            if os.write(self._held, word) != WORD:
+                raise OSError(errno.ENOSPC, "the word was cut off")
+            self._robot = _robot_in(self._held)
 
     def holder(self) -> Optional[str]:
         """The account that has the robot at this moment, ``None`` when nobody has."""
@@ -363,6 +392,13 @@ def _newest(raw: bytes) -> Optional[tuple]:
     if not found:
         return None
     return found[-1] if 0 < (found[-1][0] - found[0][0]) % ROUND < ROUND // 2 else found[0]
+
+
+def _robot_in(number: int) -> tuple:
+    """``KitState.robot`` of an open lock: the file itself, and the word in it."""
+    os.lseek(number, HOLDER, os.SEEK_SET)
+    file = os.fstat(number)
+    return file.st_dev, file.st_ino, os.read(number, WORD)
 
 
 def _holder_line(name: str, sid: str) -> bytes:

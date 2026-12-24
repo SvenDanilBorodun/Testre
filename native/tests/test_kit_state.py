@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import stat
 import subprocess
 import sys
@@ -303,20 +304,174 @@ def test_a_change_the_disk_did_not_take_is_never_called_kept(machine, monkeypatc
     assert flushed and of(EVA, machine).read().scene_camera_profile == "tower_v1", "on the disk before it is called kept"
 
 
-def test_a_robot_that_another_account_had_since_is_one_nobody_knows(machine):
+def test_the_robot_is_another_one_once_another_account_had_it(machine):
     """The arm is as that account's environment left it, and this station's „limp“ is of before."""
     mine, theirs = of(MAX, machine), of(EVA, machine)
     assert mine.take("a look") is None
+    seen = mine.robot()
     mine.release("a look")
-    assert not mine.was_another_s()
-    assert mine.holder() is None and theirs.holder() is None and not mine.was_another_s(), "asking is not having"
-    time.sleep(0.02)                             # a file system's clock
-    assert theirs.take("an environment") is None and mine.was_another_s()
+    assert mine.robot() == seen is not None
+    assert mine.holder() is None and theirs.holder() is None and mine.robot() == seen, "asking is not having"
+    assert theirs.take("an environment") is None and mine.robot() != seen
     theirs.release()
-    assert mine.was_another_s()
-    assert mine.take("a look") is None and not mine.was_another_s()
+    assert mine.robot() != seen
+    assert mine.take("a reset") is None
     mine.release()
-    assert not mine.was_another_s() and theirs.was_another_s()
+    assert mine.robot() != seen, "a turn of one's own brings nothing back that was seen before theirs"
+    seen = mine.robot()
+    for _ in range(3):
+        assert mine.take("a look") is None and mine.robot() == seen
+        mine.release()
+    assert mine.robot() == seen, "nobody had it in between"
+
+
+@pytest.fixture
+def no_clock(monkeypatch):
+    """A file system whose clock stands still: whatever is written, every file keeps the one time."""
+    write = kit_state.os.write
+
+    def writes(number, data):
+        done = write(number, data)
+        os.utime(number if os.utime in os.supports_fd else os.path.realpath(f"/dev/fd/{number}"), ns=(10**18, 10**18))
+        return done
+    if sys.platform != "win32":                  # there the real clock ticks every 15.6 ms, and the loop is quicker
+        monkeypatch.setattr(kit_state.os, "write", writes)
+
+
+def test_two_accounts_in_a_tight_loop_never_have_the_same_robot(machine, no_clock):
+    """The first proof of this was a file's time. On Windows two turns fit into one tick of it, and the second account's arm
+    was taken for the limp one this station had seen (GitHub's Windows leg, 2026-12-24)."""
+    mine, theirs = of(MAX, machine), of(EVA, machine)
+    words = set()
+    for _ in range(300):
+        assert mine.take("a look") is None
+        seen = mine.robot()
+        mine.release()
+        assert mine.robot() == seen
+        assert theirs.take("an environment") is None
+        theirs.release()
+        assert mine.robot() != seen
+        words |= {seen, mine.robot()}
+    assert len(words) == 600
+
+
+def test_whatever_happens_to_the_lock_the_robot_is_the_same_only_if_nobody_else_had_it(machine, no_clock, tmp_path):
+    """Three accounts, stations that die with the robot in hand, a disk without room, a lock that is put back from a copy: 400
+    steps by dice, and beside them who really had it."""
+    dice, room = random.Random(7), [True]
+    write = kit_state.os.write
+
+    def writes(number, data):
+        if not room[0]:
+            raise OSError(errno.ENOSPC, "no space left on device")
+        return write(number, data)
+    accounts = [MAX, EVA, policy.Account(MAX.sid[:-4] + "9999", "KLASSE\\mia")]
+    stations = {account.sid: of(account, machine) for account in accounts}
+    seen: dict = {}                              # what each station saw, and the number of turns by then
+    turn = {account.sid: 0 for account in accounts}              # how often somebody ELSE has had the robot
+    copies, done = [], collections.Counter()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(kit_state.os, "write", writes)
+        for step in range(400):
+            account = dice.choice(accounts)
+            station, what = stations[account.sid], dice.choice(
+                ["take", "take", "take", "release", "release", "dies", "a full disk", "a copy", "put back"])
+            done[what] += 1
+            path = machine / "owner.lock"
+            if what in ("take", "a full disk"):
+                room[0], held = what == "take", station.holds
+                refused = station.take("a use")
+                room[0] = True
+                if refused is None and not held:
+                    for other in accounts:
+                        turn[other.sid] += other is not account
+                if refused is None:
+                    seen[account.sid] = (station.robot(), turn[account.sid])
+            elif what == "release":
+                station.release()
+            elif what == "dies" and station.holds:           # its descriptors go, and nothing is written
+                os.close(station._held)
+                stations[account.sid] = of(account, machine)
+                seen.pop(account.sid, None)
+            elif what == "a copy" and path.exists() and not any(one.holds for one in stations.values()):
+                copies.append(path.read_bytes())
+            elif what == "put back" and copies and not any(one.holds for one in stations.values()):
+                fresh = tmp_path / f"copy{step}"
+                fresh.write_bytes(dice.choice(copies))
+                os.replace(fresh, path)
+                for sid, (robot, _) in seen.items():             # nobody knows what was in between
+                    assert stations[sid].robot() != robot, step
+                seen.clear()                     # a file system may use a file's number again, for the next copy but one
+            for sid, (robot, turns) in seen.items():
+                same = stations[sid].robot() == robot
+                assert same is (turn[sid] == turns), (step, what, sid)
+    assert min(done.values()) > 20
+    for station in stations.values():
+        station.release()
+
+
+def test_a_disk_without_room_gives_nobody_the_robot(machine, monkeypatch):
+    """Whoever took it all the same would leave no trace of it, and the other account believes what it saw before."""
+    mine, theirs = of(MAX, machine), of(EVA, machine)
+    assert mine.take("a look") is None
+    seen = mine.robot()
+    mine.release()
+    write = kit_state.os.write
+
+    def full(number, data):
+        raise OSError(errno.ENOSPC, "no space left on device")
+    monkeypatch.setattr(kit_state.os, "write", full)
+    refused = theirs.take("an environment")
+    assert refused == texts_de.KIT_LOCK_BLOCKED_DE.format(path=machine / "owner.lock") and not theirs.holds
+    assert mine.robot() == seen and mine.take("a look") is None, "whoever had it last needs to write nothing"
+    mine.release()
+    monkeypatch.setattr(kit_state.os, "write", write)
+    assert theirs.take("an environment") is None and mine.robot() != seen
+
+
+def test_a_lock_that_is_put_back_from_a_copy_is_another_robot(machine, tmp_path):
+    """The copy says what this station left, and what was in between nobody knows."""
+    mine, theirs = of(MAX, machine), of(EVA, machine)
+    assert mine.take("a look") is None
+    mine.release()
+    seen, copy = mine.robot(), tmp_path / "copy"
+    copy.write_bytes((machine / "owner.lock").read_bytes())
+    assert theirs.take("an environment") is None
+    theirs.release()
+    os.replace(copy, machine / "owner.lock")
+    assert mine.robot() != seen and mine.robot()[2] == seen[2]
+    assert mine.take("a look") is None and mine.robot()[2] != seen[2]
+
+
+def test_a_word_that_was_cut_off_gives_nobody_the_robot(machine, monkeypatch):
+    mine, theirs = of(MAX, machine), of(EVA, machine)
+    assert mine.take("a look") is None
+    seen = mine.robot()
+    mine.release()
+    write = kit_state.os.write
+    monkeypatch.setattr(kit_state.os, "write", lambda number, data: write(number, data[:5]))
+    assert theirs.take("an environment") is not None and not theirs.holds and mine.robot() != seen
+
+
+def test_the_name_in_the_lock_is_read_as_before(machine):
+    """The word stands behind it, so the page of the other account says whose robot it is."""
+    mine, theirs = of(MAX, machine), of(EVA, machine)
+    assert mine.take("a look") is None
+    raw = (machine / "owner.lock").read_bytes()
+    assert raw[:kit_state.HOLDER] == kit_state._holder_line(MAX.name, MAX.sid)
+    assert re.fullmatch(rb"[0-9a-f]{32}", raw[kit_state.HOLDER:kit_state.HOLDER + kit_state.WORD])
+    assert MAX.name in theirs.take("a look") and theirs.holder() == MAX.name
+    mine.release()
+    assert (machine / "owner.lock").read_bytes()[:kit_state.HOLDER].strip() == b""
+
+
+def test_no_time_of_a_file_stands_for_an_event():
+    """The class: in the station, the tier and what they share, nobody asks when a file was written."""
+    engine = Path(kit_state.__file__).resolve().parents[1]
+    asks = [f"{path.relative_to(engine)}:{number}" for path in engine.rglob("*.py")
+            for number, line in enumerate(path.read_text("utf-8").splitlines(), 1)
+            if re.search(r"st_[mac]time|get[mac]time|st_birthtime|\.utime\(", line)]
+    assert asks == []
 
 
 def test_two_stations_that_ask_at_the_same_moment_see_nobody(machine, monkeypatch):

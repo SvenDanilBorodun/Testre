@@ -315,6 +315,19 @@ def test_a_limp_arm_is_still_limp_when_its_tier_is_gone(tmp_path, last, kept):
         assert rig.ask("stop").outcome == supervisor.STOPPED and rig.supervisor.verdict.torqued is kept
 
 
+@pytest.mark.parametrize("whose, limp", [("mine", False), ("another's", None)])
+def test_a_limp_arm_of_before_another_account_s_turn_is_none_we_know(tmp_path, whose, limp):
+    """The look is young enough for a start to go on without a new one, and in between the robot was somebody else's."""
+    place = Place()
+    with Rig(tmp_path, place=place) as rig:
+        rig.stage.wait_for("arm-link", "exits")
+        rig.wait_for(supervisor.DOWN)
+        assert rig.supervisor.verdict.torqued is False and rig.supervisor.robot == "mine"
+        place.whose = whose
+        rig.up()
+        assert rig.supervisor.robot == whose and rig.supervisor.verdict.torqued is limp
+
+
 def test_the_first_pair_alone_is_told_that_a_student_asked_for_it(tmp_path, monkeypatch):
     """On the command line, where a forgotten word means: leave a limp arm limp."""
     monkeypatch.setattr(supervisor, "RESPAWN_S", 0.05)

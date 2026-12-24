@@ -50,6 +50,7 @@ class Place:
 
     def __init__(self) -> None:
         self.in_use_by = None
+        self.whose = "mine"                      # another word: somebody else had the robot
         self.refuses = None
         self.takes_s = 0.0
         self.prepared = 0
@@ -61,6 +62,9 @@ class Place:
 
     def let_go(self, use) -> None:
         self.uses.append(("let go", use))
+
+    def robot(self):
+        return self.whose
 
     def environment(self) -> dict:
         return {**os.environ, "EDUBOTICS_ROBOT_TYPE": "v1_studio"}

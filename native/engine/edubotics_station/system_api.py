@@ -126,7 +126,7 @@ class SystemApi:
         return _json(200, {"ok": True, "agent_ready": True})
 
     async def _status(self, request, zone: str) -> web.Response:
-        kit, holder, another_s = await _beside(lambda: (self._kit.last_read(), self._kit.holder(), self._kit.was_another_s()))
+        kit, holder, robot = await _beside(lambda: (self._kit.last_read(), self._kit.holder(), self._kit.robot()))
         verdict, up = self._supervisor.verdict or supervisor.Verdict("not_asked"), self._supervisor.phase == supervisor.UP
         ready, why_not = self._hardware(holder)
 
@@ -136,7 +136,7 @@ class SystemApi:
         arm = {"follower": {"state": verdict.follower_state, "code": verdict.follower_code, "message": why_not},
                "leader": {"state": verdict.leader_state, "code": verdict.leader_code,
                           "message": "" if verdict.leader_code == "leader_absent" else verdict.leader_message},
-               "torqued": None if another_s else verdict.torqued, "partial_samples": verdict.partial_samples}
+               "torqued": verdict.torqued if robot is not None and robot == self._supervisor.robot else None, "partial_samples": verdict.partial_samples}
         return _json(200, {
             "lan_ip": await _beside(_lan_ip), "hostname": socket.gethostname(), "agent_ready": True,
             "agent_version": self._version, "system_files_stale": False, "system_files_version": None, "manager_up": True,

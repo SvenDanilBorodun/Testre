@@ -125,6 +125,10 @@ class Place:
     def let_go(self, use) -> None:
         self.kit.release(use)
 
+    def robot(self):
+        """The same for as long as nobody else had the robot."""
+        return self.kit.robot()
+
     def prepare(self, use) -> Prepared:
         """The folders and the environment of one start. After Windows was asked for the school's proxy, whose answer is
         in this process's own environment."""

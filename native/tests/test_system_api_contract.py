@@ -592,8 +592,9 @@ def test_the_status_says_what_the_arm_link_said(tmp_path, monkeypatch, disk):
         _, status = station.ask("GET", "/status")
         assert status["arm"] == {"torqued": True, "partial_samples": 4, "follower": {"state": "ok", "code": "ok", "message": ""},
                                  "leader": {"state": "fault", "code": "leader_bus_silent", "message": "Kein Strom."}}
-        monkeypatch.setattr(station.kit, "was_another_s", lambda: True)
-        assert station.ask("GET", "/status")[1]["arm"]["torqued"] is None, "another account had the robot since"
+        for robot in (("another", 1, b"word"), None):
+            monkeypatch.setattr(station.kit, "robot", lambda robot=robot: robot)
+            assert station.ask("GET", "/status")[1]["arm"]["torqued"] is None, "another account had the robot since"
         assert status["firmware"]["version"] == "1.2.3" and status["firmware"]["protocol"] == 7
         assert status["kit"]["untrusted_folders"] == 1 and status["lan_ip"] == "10.1.2.3"
         assert station.ask("GET", "/roboter-studio/status")[1]["has_leader"] is False

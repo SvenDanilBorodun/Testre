@@ -74,10 +74,16 @@ class Hil(BenchCase):
 
     def test_the_board_as_it_is_with_the_arm_limp(self):
         self.check(Rig(self), self.LIMP)
+
+    def test_a_spare_servo_without_its_number_proves_nothing(self):
+        """As the shop sends it, it is number 1: the board only misses a claw, and says nothing about its registers."""
         rig = Rig(self)
-        rig.wrong = fs.provisioned_servo(6, 5, present=2635)
-        rig.wrong.reg[16] = rig.wrong.reg[17] = rig.wrong.eeprom[16] = rig.wrong.eeprom[17] = 0
-        self.assertEqual(self.check(rig, ["servo-without-torque"])["servo-without-torque"]["probe"], "max_torque")
+        rig.wrong = fs.factory_servo(1, raw=2635)
+        rig.power = lambda on, ids=None: [(s.power_on() if on else None, rig.bus.set_silent(s.id, not on)) for s in rig.bus.servos]
+        verdict, summary, _said = self.run_hil(rig, ["spare-servo"])
+        self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+        self.assertIn("no servo answered as number 6", summary["not_run"]["spare-servo"])
+        self.assertFalse(any("THE TORQUE IS ASKED FOR" in q for q in self.asked), "nothing is asked of an arm without a claw")
 
     def test_a_slower_arm_is_a_sound_one_too(self):
         """The whole list on heavy joints whose position loop answers at 0.7 of the speed and whose motor has half the
@@ -137,7 +143,7 @@ class Hil(BenchCase):
             "    if (moving_state(k->state) || mode_state(k->state)) return BP_RESULT_OK;\n", "path-decel: the arm went on"),
         "it answers MODE HOLD and goes on": ("stops-in-teleop", "kernel.c",
             "            hold(k, HOLD_COMMANDED); /* entry and exit change no goal */\n            return BP_RESULT_OK;\n",
-            "            return BP_RESULT_OK;\n", "mode-hold: the arm began to stop 2004 ms after"),
+            "            return BP_RESULT_OK;\n", "mode-hold: the arm began to stop 200"),
         "a stop command jumps to the hold": ("stops-in-replay", "kernel.c",
             "        if (c->kind == BP_STOP_KIND_PATH_DECEL) path_decel(k);\n",
             "        if (c->kind == BP_STOP_KIND_PATH_DECEL) hold(k, HOLD_COMMANDED);\n", "path-decel: the hold came after 0 ms"),
@@ -248,7 +254,10 @@ class Hil(BenchCase):
             rig = Rig(self, core=self.broken_cores([[shorter]])[0])
             verdict, summary, _said = self.run_hil(rig, ["idle-across-restart"])
             self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
-            self.assertIn("no REBOOT yet", summary["not_run"]["idle-across-restart"])
+            self.assertIn("not needed yet: this firmware has no REBOOT", summary["not_run"]["idle-across-restart"])
+            self.assertEqual(summary["not_in_firmware"], ["idle-across-restart"])
+            self.assertLess(rig.clock.now_us, 8_000_000, "the board is asked before anybody waits for it")
+            self.assertFalse(any("THE ARM" in q for q in self.asked[1:]), "and nothing moves for it")
 
     def test_a_cycle_longer_than_3_ms_fails(self):
         for turnaround_us, says in ((100, None), (400, "a cycle took 5.0 ms, 3 is the most")):
@@ -312,7 +321,7 @@ class Hil(BenchCase):
 
     def test_an_operator_who_does_not_look_is_noticed(self):
         rig = Rig(self)
-        rig.lazy_eyes = "y"
+        rig.lazy_eyes = {"Which joint": "1", "Which way": "a"}
         verdict, summary, _said = self.run_hil(rig, ["one-joint-at-a-time"])
         self.assertEqual(verdict, "fail")
 
@@ -397,7 +406,7 @@ class Hil(BenchCase):
         rig = Rig(self)
 
         def pull(prompt, hand=rig.hand):
-            if "Tap the RESET key" in prompt:
+            if "tap the RESET key" in prompt:
                 cable["pull_at"] = rig.clock.now_us + 500_000
             return hand(prompt)
 

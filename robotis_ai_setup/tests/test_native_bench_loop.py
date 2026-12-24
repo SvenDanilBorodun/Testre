@@ -8,6 +8,7 @@ none): what is planted is found within a stated error."""
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import unittest
@@ -60,11 +61,48 @@ class Loop(ArmCase):
         self.assertEqual(set(loop), set(fs.INNER_LOOPS["nominal"]))
         self.assertTrue(all(isinstance(v, float) for v in loop.values()))
 
-    def test_a_servo_no_loop_explains_fails(self):
-        """Gears that stick and let go, 25 ticks wide."""
-        verdict, summary, _args = self.x2({"by": {5: {"stick": 90000.0, "slide": 20000.0}}}, (5,))
-        self.assertEqual(verdict, "fail")
-        self.assertIn("joint 5", " ".join(summary["failures"]))
+    def test_a_joint_its_model_does_not_explain_is_recorded_and_the_measuring_goes_on(self):
+        """Gears that stick and let go, 25 ticks wide; and a sound servo the model misses by a hair more than the bar (the SO-100's loop, heavy).
+        No pass, no failure, no other joint thrown away, and nothing that would come round again for ever."""
+        so100_heavy = {"wn": 27.4, "damping": 2 * 2.343 * 27.4, "kappa": 0.23, "am": 9800.0}
+        for shape, joint in (({"by": {5: {"stick": 90000.0, "slide": 20000.0}}}, 5), ({"by": {2: so100_heavy}}, 2)):
+            with self.subTest(shape=shape):
+                verdict, summary, args = self.x2(shape, (joint, 6))
+                self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+                docs = records.load(args.records_dir)
+                self.assertEqual({c.split(":")[1] for c in x2.cases_left(docs, args.arm_serial)}, set("123456") - {str(joint), "6"})
+                self.assertIn("6", x2.loops_of(docs, args.arm_serial))
+                missed = summary["loops"][str(joint)]["validation_rms_ticks"] > x2.BAR_RMS_TICKS
+                self.assertTrue(missed or joint == 2, summary["loops"])
+                self.assertEqual(f"joint {joint}'s loop" in summary["not_run"], missed)
+                self.assertEqual(str(joint) in x2.loops_of(docs, args.arm_serial), not missed)
+
+    def test_how_far_it_hangs_is_measured_and_not_failed(self):
+        """2.4 of the design's sag, more than the bench's own bar for a resting joint: X2 is what measures it. The bars of X4 to X6 go with it."""
+        verdict, summary, args = self.x2({"sag": 2.4}, (3,))
+        self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+        self.assertAlmostEqual(summary["loops"]["3"]["sag_share"], 2.4, delta=0.2)
+        self.assertTrue(any("joint 3 rests" in n or "joint 3 lags" in n for n in summary["notes"]), summary["notes"][:3])
+        fit = summary["loops"]["3"]
+        bars = hat_bars.own([fit["sag_share"]], [fit["lag_ms"] / 1000])
+        self.assertAlmostEqual(bars.sag_factor, 3.0, delta=0.25)
+        self.assertEqual(hat_bars.own([2.9], [0.2]), hat_bars.DEFAULT, "an ill arm sets no bar of its own")
+        self.assertEqual(hat_bars.own([0.9], [0.04]), hat_bars.DEFAULT)
+
+    def test_an_arm_with_another_gain_is_not_the_arm_that_ships(self):
+        args = self.args(trial=None, cases=list(x2.CASES))
+        folder = self.dump(args)
+        path = os.path.join(folder, "record.json")
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        doc["summary"]["servos"]["3"]["p_coefficient"] = 16
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+        with mock.patch.object(x1, "judge_records", lambda _args: {"planner": "vc", "maximum_acceleration_register": 254}):
+            verdict, why, _said = self.on_image(x2, v1(present=lying()), 254, args=args)
+        self.assertEqual(verdict, "stopped")
+        self.assertIn("other than the 32 the arm ships with: servo 3: 16", why)
+        self.assertEqual(self.asked, [], "before anything is asked or moves")
 
     def test_a_joint_three_times_as_slow_is_in_the_numbers(self):
         """No bar of X2 names it: its loop is found as it is, and the value drawn from the lag of the slowest joint moves."""

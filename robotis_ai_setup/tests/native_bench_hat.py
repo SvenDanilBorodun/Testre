@@ -33,7 +33,36 @@ from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import frame, pack, unpack  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
-from lib import hat_arm, record  # noqa: E402
+from lib import hat_arm, keyboard, record  # noqa: E402
+
+
+def patient(answer=lambda prompt: ""):
+    """The person who reads a question to its end: where ``answer`` says nothing („") he types the word the question asks for, or
+    Enter where Enter will do. Nobody answers a yes-or-no question by saying nothing, and nobody is asked the same twenty times over."""
+    again = [None, 0]
+
+    def ask(prompt):
+        said = answer(prompt)
+        again[:] = [prompt, again[1] + 1 if prompt == again[0] else 0]
+        if again[1] > 20:
+            raise AssertionError(f"asked twenty times: {prompt}")
+        word = keyboard.WORD.search(prompt)
+        if said or not (word or "(y/n)" in prompt):
+            return said
+        if word:
+            return word.group(1)
+        raise AssertionError(f"nobody answers: {prompt}")
+    return ask
+
+
+class Typed:
+    """What the operator types while the arm moves: ``drain()`` hands out one prepared batch a call."""
+
+    def __init__(self, batches=()):
+        self._batches = list(batches)
+
+    def drain(self):
+        return self._batches.pop(0) if self._batches else []
 
 
 class SimClock:
@@ -196,11 +225,11 @@ class BenchCase(unittest.TestCase):
 
     def bench(self, program, sb, args, *, port=None, answer=lambda prompt: "", **kw):
         """The program's own run on ``sb``: (verdict, the record or None, what it said)."""
-        said, asked = [], []
+        said, asked, answers = [], [], patient(answer)
 
         def ask(prompt):
             asked.append(prompt)
-            return answer(prompt)
+            return answers(prompt)
 
         arm = hat_arm.HatArm(port or (lambda: S.SoftBoardSerial(sb)), clock=SimClock(sb), say=said.append)
         with arm:

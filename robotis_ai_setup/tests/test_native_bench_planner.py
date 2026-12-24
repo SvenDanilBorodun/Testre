@@ -18,11 +18,12 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from native_bench_arms import SHAPES, ArmCase, lying, v1  # noqa: E402
+from native_bench_arms import SHAPES, ArmCase, hostbuild, lying, v1  # noqa: E402
 
-import proposed_values as values  # noqa: E402
+from test_native_bench_values import ramps as values_test_ramps  # noqa: E402
+
 import x1_planner as x1  # noqa: E402
-from lib import records  # noqa: E402
+from lib import records, stops  # noqa: E402
 
 
 class Planner(ArmCase):
@@ -58,8 +59,13 @@ class Planner(ArmCase):
                     else:
                         self.assertGreater(found["acceleration"]["50"]["at_least_ticks_s2"] or math.inf, 50000)
                 if expected == "vc":
-                    self.assertAlmostEqual(values._measured(said, 50), 5000, delta=150)
-                    self.assertAlmostEqual(values._measured(said, 254), 25400, delta=2540)
+                    for image, right, within in (("50", 5000, 150), ("254", 25400, 2540)):
+                        found = sorted(j["acceleration"][image]["ticks_s2"] for j in said["joints"].values())
+                        self.assertAlmostEqual((found[2] + found[3]) / 2, right, delta=within)
+                    for joint, unit in said["units_ticks_s2"].items():
+                        self.assertAlmostEqual(unit, 100, delta=8, msg=joint)
+                    self.assertFalse(said["own_unit"])
+                    self.assertNotIn("UNIT OF ITS OWN", "\n".join(x1.sentences(said)))
 
     def cases_of(self, joint):
         return [c for c in x1.CASES if next(p.joint for p in x1.moves.PLACES if p.name == c.split(":")[1]) == joint - 1]
@@ -84,10 +90,37 @@ class Planner(ArmCase):
         self.assertGreater(said["joints"]["5"]["acceleration"]["254 trial"]["ticks_s2"], 20000)
 
     def test_what_is_neither_planner_is_not_named(self):
-        for name, shape in (("it plans with half the vendor's unit", {"acceleration_share": 0.5}), ("it starts anew at every goal", {"planner": "restart"})):
-            with self.subTest(servo=name):
-                said, _args, _verdict = self.x1(shape, (50, 254), self.cases_of(5), sound=False)
-                self.assertEqual(said["joints"]["5"]["says"] if "half" in name else said["planner"], "can not tell", said["joints"]["5"])
+        said, _args, _verdict = self.x1({"planner": "restart"}, (50, 254), self.cases_of(5), sound=False)
+        self.assertEqual(said["planner"], "can not tell", said["joints"]["5"])
+
+    def test_a_board_that_writes_the_same_register_on_every_image(self):
+        """The ramps of 254 trail as those of 50 do: no unit of the servo's own explains that."""
+        args = self.args(trial=None, cases=self.cases_of(5))
+        self.dump(args)
+        core = hostbuild.core_with([("kernel.c", "        b[0] = accel;\n", "        b[0] = (uint8_t)(accel ? 50 : 50);\n")])
+        for image in (50, 254):
+            verdict, doc, _said = self.on_image(x1, v1(present=lying()), image, core=core, args=args)
+            self.assertNotEqual(verdict, "stopped", doc)
+        five = x1.judge_records(args)["joints"]["5"]
+        self.assertEqual(five["says"], "can not tell", five)
+
+    def test_a_servo_with_a_unit_of_its_own(self):
+        """A count of the register is worth another acceleration than the vendor says: the planner is told all the same, and the unit named."""
+        for share in (0.5, 0.8, 1.3):
+            with self.subTest(share=share):
+                said, _args, _verdict = self.x1({"acceleration_share": share}, (50, 150, 254), self.cases_of(5), sound=False)
+                five = said["joints"]["5"]
+                self.assertEqual(five["says"], x1.OWN_UNIT, five)
+                self.assertAlmostEqual(five["unit_ticks_s2"], 100 * share, delta=8 * share)
+                self.assertAlmostEqual(five["acceleration"]["50"]["ticks_s2"], 5000 * share, delta=450 * share)
+        docs = [values_test_ramps(image, unit=80.0) for image in x1.IMAGES]
+        said = x1.judge(docs, 254)
+        self.assertEqual((said["planner"], said["own_unit"], set(said["units_ticks_s2"].values())), ("vc", True, {80.0}))
+        self.assertIn("A UNIT OF ITS OWN: a count of register 41 is worth", "\n".join(x1.sentences(said)))
+        self.assertAlmostEqual(stops.Servos(said, 254, {}).acceleration(2), 80 * 254)
+        for unit in (15.0, 900.0):
+            said = x1.judge([values_test_ramps(image, unit=unit) for image in x1.IMAGES], 254)
+            self.assertNotEqual((said["planner"], said.get("own_unit")), ("vc", True), "another servo altogether")
 
     def test_too_little_data_is_no_answer(self):
         said, args, _verdict = self.x1({}, (50, 254), self.cases_of(5))

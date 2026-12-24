@@ -356,6 +356,8 @@ class Items:
             seen = keyboard.choose(self.ask, f"Which joint moved? {JOINT_WORDS}; 0 none, or more than one: ", tuple("0123456"))
             if seen != str(j + 1):
                 failures.append(f"the board moved joint {j + 1}, the operator saw {seen if seen != '0' else 'none, or more than one,'} move")
+                self.go(announce.again("The joint turns back.", "back"))
+                continue
             words = sorted((way, other))
             told = keyboard.choose(self.answer, f"{announce.GOES_ON}Which way did it go? a) {words[0]}  b) {words[1]}: ", ("a", "b"))
             self.near = False

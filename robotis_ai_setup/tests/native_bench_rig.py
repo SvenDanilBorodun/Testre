@@ -207,18 +207,18 @@ class Rig:
         if "The board noticed nothing" in prompt:
             return "n" if self.sleepy else "y"
         if "Which" in prompt or "(y/n)" in prompt:
-            return self.looks(prompt) if self.lazy_eyes is None else self.lazy_eyes
+            return self.looks(prompt) if self.lazy_eyes is None else next(says for words, says in self.lazy_eyes.items() if words in prompt)
         if self.sleepy:
             return ""
-        if "ONE joint moves" in prompt:
+        if "ONE joint turns" in prompt:
             self.seen = [self.bus.servo(sid).p for sid in range(1, 7)]
-        elif "set-up position" in prompt:
+        elif "SW1 on the HAT to the set-up position" in prompt:
             self.sw1(True)
         elif "SW1 back" in prompt:
             self.sw1(False)
-        elif "on its base" in prompt:
+        elif "Turn the limp arm on its base" in prompt:
             self.bus.move_by(1, self.turns_the_base_by)
-        elif "Tap the RESET key" in prompt:
+        elif "tap the RESET key" in prompt:
             later(1_500_000, self.reset)
         elif "tap RESET, then let BOOT go" in prompt:
             self.rom = True
@@ -233,9 +233,9 @@ class Rig:
                 later(1_700_000, lambda: setattr(self.sb, "io0_low", False))
         elif "Let the BOOT key go" in prompt:
             self.sb.io0_low = False
-        elif "build/diag" in prompt:
+        elif "flash_image.py diag" in prompt:
             self.flash(hat_arm.G.VARIANT_DIAG)
-        elif "build/prod" in prompt:
+        elif "flash_image.py prod" in prompt:
             self.flash(S.PROD)
         elif "in the claw's place" in prompt:
             self.own = self.swap(self.wrong)
@@ -243,7 +243,7 @@ class Rig:
             self.swap(self.own)
         elif "pull the claw's cable" in prompt:
             later(800_000, lambda: self.power(False, (6,)))
-        elif "pull the HAT's USB cable" in prompt:
+        elif "pull its USB cable" in prompt:
             later(1_500_000, lambda: setattr(self, "cut", True))
         elif "Plug the cable back in" in prompt:
             if self.cut:

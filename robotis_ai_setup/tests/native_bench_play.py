@@ -7,7 +7,8 @@
 ``Table`` is the table: one simulated V1, its board, SW1, the 12 V, two USB cables, two loose servos, a scale, a caliper. ``sit`` runs
 ``sitting.Runner`` on it; every program it starts is the real one, from its real command line, in this process, with only the
 two ports, the clock and the keyboard replaced. ``answer`` is the person: he reads the prompt and does with the simulated things
-what it says. A prompt he does not know ends the sitting (``Lost``), so a new question cannot slip by unanswered.
+what it says. A prompt he does not know ends the sitting (``Lost``), so a new question cannot slip by unanswered. His fingers are on the
+bench's real keyboard and somebody watches the arm meanwhile (``native_bench_watch.py``): what happens unsaid is in ``table.watch.wrong``.
 
 With ``wall=True`` the simulated time runs at this computer's pace: sitting 1 then takes a quarter of an hour, sitting 2 two hours and
 a few minutes.
@@ -16,21 +17,23 @@ a few minutes.
 from __future__ import annotations
 
 import _thread
-import builtins
 import contextlib
 import importlib
+import re
+import sys
 import time
 import types
 from unittest import mock
 
 from native_bench_hat import S, SimClock, fs
 from native_bench_rig import Gauge, NoBus, Rig
+from native_bench_watch import Hands, Watch
 
 import b4_link_loss as b4
 import sitting
 from edubotics_boardproto import _generated as G
 from edubotics_devboard.rig import HOME
-from lib import bench_arm, bench_bus, driver_ast, hat_arm, hat_link, record
+from lib import bench_arm, bench_bus, driver_ast, hat_arm, hat_link, keyboard, record
 
 LAID_DOWN = (2060, 2510, 2420, 2010, 2050, 2300)
 VERSIONS = {"diag": "b1-diag", "prod": "b1-host", **{f"bench-{a}": f"b1-bench-{a}" for a in ("50", "150", "0", "254", "254t")}}
@@ -57,18 +60,24 @@ class Lost(AssertionError):
 
 
 class Table(Rig):
-    def __init__(self, case, *, grams=940, answers=None, core=None, slip=None, wall=False):
+    def __init__(self, case, *, grams=940, answers=None, core=None, slip=None, wall=False, hasty=False, terminal=False):
+        """``terminal``: the programs talk to this process's real stdin and stdout (``native_bench_child.py``)."""
         super().__init__(case, core=core, bus=fs.v1_arm(present=LAID_DOWN, clock=PacedClock() if wall else None))
         self.grams, self.said, self.prompts = grams, [], []
+        self.turned = {}                     # {joint: how far he turns it, when it is not 230 ticks}
         self.answers = answers or {}         # {words of a prompt: what he does instead (a string, an exception, a function)}
         self.reboots = True
         self.at = None                       # where SW1 stands: nobody has looked yet
         self.flash("diag")
-        self.loose = None
+        self.loose, self.kept = None, {}     # the loose servo on the bus; the two of them
         self.programs = []                   # [(argv, exit code)]
         self.switched_off = False
         self.gauge = None                    # what a joint runs into: the padded block, the force gauge
         self.slip = slip or (lambda argv: None)
+        self.he_did_it = False               # the 12 V is off by his own hand
+        self.hands, self.terminal = Hands(self, hasty), terminal
+        self.watch = Watch(self)
+        self.commit = "00" * 20              # what the soft board names
 
     # ── the things ──────────────────────────────────────────────────────────
     def flash(self, name):
@@ -105,9 +114,9 @@ class Table(Rig):
         serial = argv[argv.index("--arm-serial") + 1]
         self.loose = None
         if serial.startswith("loose-"):
-            self.loose = fs.factory_servo(1, fs.V1_MODELS[1 if serial.endswith("3250") else 0], raw=2000)
+            self.loose = self.kept.setdefault(serial, fs.factory_servo(1, fs.V1_MODELS[1 if serial.endswith("3250") else 0], raw=2000))
         program = importlib.import_module(argv[0][:-3])
-        with self.at_the_keyboard(program), self.patched():
+        with self.patched():
             try:
                 code = program.main(list(argv[1:]))
             except SystemExit as stop:
@@ -122,20 +131,9 @@ class Table(Rig):
             self.power(True)
             self.lie()
             self.switched_off = False
+        self.watch.look(self.clock.now_us)
         self.programs.append((argv, code))
         return code
-
-    @contextlib.contextmanager
-    def at_the_keyboard(self, program):
-        """Every function of the program that asks through ``input`` unless it is told otherwise asks him."""
-        changed = [(f, f.__defaults__) for f in vars(program).values() if isinstance(f, types.FunctionType) and input in (f.__defaults__ or ())]
-        for f, defaults in changed:
-            f.__defaults__ = tuple(self.answer if d is input else d for d in defaults)
-        try:
-            yield
-        finally:
-            for f, defaults in changed:
-                f.__defaults__ = defaults
 
     @contextlib.contextmanager
     def patched(self):
@@ -148,16 +146,16 @@ class Table(Rig):
             sleep = staticmethod(lambda seconds: SimClock(table.sb).sleep(seconds))
 
         self.real = {"open_bus": bench_bus.open_bus, "BenchArm": bench_arm.BenchArm, "HatArm": hat_arm.HatArm, "HatLink": hat_link.HatLink}
-        out = types.SimpleNamespace(write=self.hears, flush=lambda: None, isatty=lambda: False)
+        out = sys.stdout if self.terminal else types.SimpleNamespace(write=self.hears, flush=lambda: None, isatty=lambda: False)
         with mock.patch.object(bench_bus, "open_bus", self.servo_socket), \
                 mock.patch.object(bench_arm, "BenchArm", lambda bus, **kw: self.real["BenchArm"](bus, time_module=time_module, **kw)), \
                 mock.patch.object(bench_arm, "protect", lambda arm: arm), \
-                mock.patch.object(bench_arm, "OperatorLines", lambda: types.SimpleNamespace(ask=self.answer, drain=lambda: self.drains())), \
+                mock.patch.object(keyboard, "KEYBOARD", keyboard.KEYBOARD if self.terminal else self.hands), \
                 mock.patch.object(hat_link, "open_port", self.board_socket), \
                 mock.patch.object(hat_link, "HatLink", lambda ser, clock=clock.now: self.real["HatLink"](ser, clock=clock)), \
                 mock.patch.object(hat_arm, "WallClock", Clock), \
                 mock.patch.object(hat_arm, "HatArm", lambda opener, **kw: self.real["HatArm"](opener, **dict(kw, clock=Clock))), \
-                mock.patch.object(builtins, "input", self.answer), mock.patch.object(b4, "kill_a_child", self.killed), \
+                mock.patch.object(b4, "kill_a_child", self.killed), \
                 contextlib.redirect_stdout(out):
             yield
 
@@ -172,15 +170,38 @@ class Table(Rig):
 
     # ── the person ──────────────────────────────────────────────────────────
     def hears(self, text):
-        """What a program writes; a stop rule makes him switch the 12 V off at once, once."""
+        """What a program writes; a stop rule makes him switch the 12 V off at once, once; and „NOW turn joint 3" makes him turn it."""
         self.said.append(text)
+        now = re.search(r"NOW turn joint (\d)", text)
+        if now:
+            self.turns(int(now.group(1)), self.turned.get(int(now.group(1)), 230))
         if "SWITCH THE 12 V OFF NOW" in text and not self.switched_off:
             self.switched_off = True
             self.power(False)
             _thread.interrupt_main()         # and Ctrl+C, as it says on the page; the line may come from the program's printer
         return len(text)
 
+    def power(self, on, ids=(1, 2, 3, 4, 5, 6)):
+        self.he_did_it = True
+        if ids == (1, 2, 3, 4, 5, 6):
+            ids = [s.id for s in self.bus.servos]
+        super().power(on, ids)
+        self.watch.look(self.clock.now_us)
+        self.he_did_it = not on
+
+    def swap(self, servo):
+        self.he_did_it = True
+        old = super().swap(servo)
+        self.he_did_it = False
+        return old
+
     def answer(self, prompt=""):
+        self.watch.look(self.clock.now_us)      # what happened until now was said by the question before this one
+        said = self.acts(prompt)
+        self.watch.answered(prompt)
+        return said
+
+    def acts(self, prompt):
         self.prompts.append(prompt)
         for words, does in reversed(self.answers.items()):          # the newest first
             if words in prompt:
@@ -209,24 +230,25 @@ class Table(Rig):
         table = (
             ("on the scale", lambda: f"{self.grams}"), ("What else you weighed", lambda: "base 410 g"),
             ("Then SW1 to the set-up", lambda: self.switch(sitting.USB)), ("Then SW1 to the ESP32", lambda: self.switch(sitting.ESP32)),
-            ("Enter starts it", lambda: ""), ("The board needs the image", lambda: ""), ("Enter goes on with the next step", lambda: ""),
+            ("go starts it", lambda: "go"), ("The board needs the image", lambda: "flash"), ("next goes on with the next step", lambda: "next"),
+            ("12 V off. The arm's servo cable out", lambda: ""), ("12 V off. The loose servo out", lambda: ""), ("servo cable is in the HAT", lambda: ""),
+            ("number 6 in the claw's place", lambda: self.the_spare(prompt)),
             ("by hand to about half", lambda: self.bus.force_present(6, 2560) or ""), ("(RL) angle", lambda: "45"), ("(LF) angle", lambda: "42,6"),
-            ("by caliper", lambda: "50,4"), ("ONE loose servo alone", lambda: ""),
-            ("turn it by hand", lambda: self.turn(prompt)), ("move the limp arm by hand", lambda: ""),
-            ("provisioned with Max_Torque_Limit 0", lambda: self.no_torque(prompt)),
+            ("by caliper", lambda: "50,4"), ("ONE loose servo alone", lambda: "servo"), ("move the limp arm by hand", lambda: ""),
+            ("Did the arm knock", lambda: "n"), ("is that its hard stop", lambda: "y"),
             ("The meter's 12 V input current", lambda: "4,1"), ("rated current", lambda: "10"), ("temperature rise", lambda: "12"),
             ("wait 5 seconds, switch it on", self.off_and_on), ("Set the padded fixture", lambda: self.in_the_way(int(prompt.split("joint ")[1][0]), 130)),
             ("+180° stop", lambda: self.to_its_stop(prompt)), ("Turn the joint back", self.back_from_its_stop),
             ("The lever", lambda: "62"), ("The contact area", lambda: "100"), ("Claw: the arm stands at HOME", lambda: self.in_the_way(6, -120)),
             ("peak in newtons", self.pinched), ("sound meter", lambda: "31,5"),
             ("Press Enter when it rests", lambda: self.lay_as_told(prompt)),
-            ("Did the arm touch the tower kit", lambda: "n"), ("torque goes off", lambda: ""), ("Lay the arm", lambda: self.lie() or ""),
-            ("Press Enter to", lambda: self.hand(prompt)), ("press Enter", lambda: self.hand(prompt)), ("Enter", lambda: self.hand(prompt)),
-            ("(y/n)", lambda: self.hand(prompt)), ("Which", lambda: self.hand(prompt)),
+            ("Did the arm touch the tower kit", lambda: "n"), ("Lay the ", lambda: self.lie() or ""),
+            ("(y/n)", lambda: self.hand(prompt)), ("Which", lambda: self.hand(prompt)), ("Enter", lambda: self.hand(prompt)),
         )
+        word = keyboard.WORD.search(prompt)
         for words, does in table:
             if words in prompt:
-                return does()
+                return does() or (word.group(1) if word else "")
         return None
 
     def switch(self, where):
@@ -236,23 +258,22 @@ class Table(Rig):
         self.sw1(where == sitting.USB)
         return ""
 
-    def turn(self, prompt):
-        """The joint it names, the way it says: what the reading does is the servo's own."""
-        joint = int(prompt.split("Joint ")[1][0])
-        self.bus.move_by(joint, 230)
-        return ""
+    def turns(self, joint, ticks=230):
+        """He turns the joint he hears, the way it says, for a second and a half: what the reading does is the servo's own."""
+        for k in range(1, 11):
+            self.plan.append((self.clock.now_us + 600_000 + k * 150_000, lambda: self.bus.move_by(joint, ticks // 10)))
+
+    def the_spare(self, prompt):
+        """The loose STS3215 as the step before left it: with the number it was given."""
+        self.wrong = self.kept.get("loose-STS3215") or self.wrong
+        self.wrong.p = 2635.0
+        return self.hand(prompt)
 
     def off_and_on(self):
         self.power(False)
         self.clock.advance(5_000_000)
         self.power(True)
         return ""
-
-    def no_torque(self, prompt):
-        """The servo without torque from the table."""
-        self.wrong = fs.provisioned_servo(6, 5, present=2635)
-        self.wrong.reg[16] = self.wrong.reg[17] = self.wrong.eeprom[16] = self.wrong.eeprom[17] = 0
-        return self.hand(prompt)
 
     def in_the_way(self, sid, ticks):
         """Something hard ``ticks`` from where the joint stands."""
@@ -289,8 +310,8 @@ class Table(Rig):
 
     def sit(self, number, records_dir):
         """The runner's exit code."""
-        self.runner = sitting.Runner(number, self.rig_words(records_dir), ask=self.answer, say=self.said.append, start=self.start,
-                                     version=lambda: VERSIONS[self.image], flash=lambda image: self.start(["flash_image.py", image]))
+        self.runner = sitting.Runner(number, self.rig_words(records_dir), ask=self.hands.ask, say=self.said.append, start=self.start,
+                                     board=lambda: {"fw_version": VERSIONS[self.image], "git_sha": bytes.fromhex(self.commit)})
         return self.runner.run()
 
 
@@ -308,8 +329,9 @@ def seed(case, folder, *, third=False):
     def done(gate, cases, image, **parameters):
         write(gate, {"cases": {c: {"failures": []} for c in cases}, "not_run": {}}, image=image, **parameters)
     write("C0", {"arm_g": 940.0, "falls_and_payloads": True})
-    for gate in ("VR1", "VR3", "PULL-IN", "B1"):
+    for gate in ("VR1", "VR3", "PULL-IN"):
         write(gate, {})
+    write("B1", {}, image="diag")
     write("VR4", {"stopped_by": None}, "no_bar")
     done("HIL", sitting.LIMP_ITEMS, "prod")
     write("RG-H1", {"held_s": 7200.0, "whole": {}}, part="both", hold_s=7200.0, payload_g=0.0, pose={"name": "home", "arm_rad": [0.0]})

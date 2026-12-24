@@ -34,7 +34,7 @@ class PlayLoad(ArmCase):
         write = seed(self, folder, third=True)
         for image in x1.IMAGES:
             made = ramps(image)
-            write("X1", made["summary"], **made["parameters"])
+            write("X1", made["summary"], image=f"bench-{image}", **{k: v for k, v in made["parameters"].items() if k != "image"})
         table = Table(self)
         with mock.patch.object(x8, "MINUTES", 1.0), mock.patch.object(table, "drains", lambda: [(0.0, "48,5")]):
             # at the far reach the simulated shoulder comes over the stop rule's line: he switches off, and goes on with the rest
@@ -49,7 +49,7 @@ class PlayLoad(ArmCase):
         self.assertEqual((found["ARM_MAX_TORQUE"].word, found["GRIPPER_MAX_TORQUE"].word), (values.KEEP, values.KEEP))
         self.assertEqual((found["ACCELERATION_TELEOP"].word, found["ACCELERATION_TELEOP"].value), (values.CHANGE, 254))
         for constant in LEADERS:
-            self.assertEqual(found[constant].word, values.OPEN, "they wait for the leader")
+            self.assertEqual(found[constant].word, values.MISSING, "they wait for the leader")
         draft = decisions.acceleration(docs, "V1-TEST")
         self.assertEqual(draft["proposed"], {"HOLD": 50, "GLIDE": 50, "REPLAY": 50, "TELEOP": 254, "SETPOINT": 254})
         self.assertEqual(decisions.problems(dict(draft, decided=dict(draft["proposed"]), decided_by="the owner", date="2027-01-08"), docs), [])

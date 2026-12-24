@@ -361,7 +361,7 @@ def gripper_torque(said, old):
     if not fit:
         raise NoAnswer(UNANSWERED, f"PF-1: no line through the presses ({doc['summary'].get('fit_note')})", a)
     force = number(fit.get("at_max_torque_limit_n"), "PF-1: the force at the cap", a)
-    if not fit.get("spread_ok"):
+    if fit.get("spread_ok") is not True:
         raise NoAnswer(UNANSWERED, "PF-1: the presses lie too close together to say what the cap gives", a)
     if force <= 0:
         raise NoAnswer(UNANSWERED, f"PF-1: {force} N at the cap is no force", a)
@@ -421,8 +421,8 @@ def _x8(said, acceleration):
 
 
 def warn_temperature(said, old):
-    doc = said.hold("home", 0.0, 7200.0, failed=True)
-    warm, sid, a = _worst([doc], "max_temperature_c", "its temperature")
+    long = said.hold("home", 0.0, 7200.0, failed=True)
+    warm, sid, a = _worst([long] + [said.hold(pose, g, failed=True) for pose, g in C1B], "max_temperature_c", "its temperature")
     ids = [a]
     for acceleration in (50, 254):
         motion, x = _x8(said, acceleration)
@@ -676,11 +676,10 @@ def probe_timeout(said, old):
     ids = (doc["record_id"], found[2])
     if found[1]:
         return Proposal(STOP, old, "after the 12 V came back: " + "; ".join(found[1]), ids)
-    six = [r["t_first_byte_median_us"] for r in rows if len(r.get("t_first_byte_median_us", ())) == 6]
-    known = [[t for t in column if 0 < t < 65535] for column in zip(*six)]
-    if len(known) != 6 or not all(known):
-        raise NoAnswer(UNANSWERED, "B1: how soon a servo answers was not seen for all six", doc["record_id"])
-    slowest = max(t for column in known for t in column)
+    first_bytes = [[number(t, "B1: how soon a servo answers", doc["record_id"]) for t in r.get("t_first_byte_median_us") or ()] for r in rows]
+    if any(len(six) != 6 or not all(0 < t < 65535 for t in six) for six in first_bytes):
+        raise NoAnswer(UNANSWERED, "B1: how soon a servo answers was not seen for all six in every shape", doc["record_id"])
+    slowest = max(t for six in first_bytes for t in six)
     if 2 * slowest > old:
         return Proposal(CHANGE, 2 * slowest, f"a servo answers only after {slowest} µs: twice that", ids)
     return Proposal(KEEP, old, f"a servo answers within {slowest} µs, and all of them are found again after the 12 V came back", ids)
@@ -843,8 +842,11 @@ def rest_ticks(said, old):
 def sag_factor(said, old):
     """Of the three joints gravity pulls at, each by its newest fit: X2 may have been broken off and finished on another day."""
     fits = x2.fits_of(said.docs, said.arm)
-    if not said.of("X2", trial=None):
+    docs = said.of("X2", trial=None)
+    if not docs:
         raise said._none("X2")                      # noqa: SLF001
+    if docs[-1]["verdict_by_script"] == "fail":
+        raise NoAnswer(FAILED, f"the newest X2 failed: {first(docs[-1]['summary'].get('failures', ()))}", docs[-1]["record_id"])
     ids = tuple(sorted({a for _fit, a in fits.values()}))
     shares = {}
     for joint in ("2", "3", "4"):
@@ -1011,7 +1013,7 @@ RULES = {
                                   stream_acceleration),
     "A_STOP_TICKS_S2": Rule(("X1", "B9"), "the acceleration X1 finds at image 50", "kept when the weakest joint plans with 0.85 of it at least, else what that one plans with",
                             "the lower value", stop_acceleration),
-    "HEALTH_WARN_TEMP_C": Rule(("RG-H1", "X8"), "summary.whole.*.max_temperature_c of the 2 hours; X8's servos", "5 above the warmest servo in ordinary use, 65 at most",
+    "HEALTH_WARN_TEMP_C": Rule(("RG-H1", "X8"), "summary.whole.*.max_temperature_c of the 2 hours and C1b's holds; X8's servos at 50 and 254", "5 above the warmest servo in ordinary use, 65 at most",
                                "ten minutes under power, then a break", warn_temperature),
     "HEALTH_WARN_CURRENT_RAW": Rule(("RG-H1", "B2b"), "summary.whole.*.max_current_ma", "kept when holding stays a tenth under it, else a tenth above holding",
                                     "call the build session", warn_current),

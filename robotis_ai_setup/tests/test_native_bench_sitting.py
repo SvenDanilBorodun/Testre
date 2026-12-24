@@ -24,11 +24,11 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import native_bench_arms  # noqa: E402,F401 - the paths
+from native_bench_arms import patient  # noqa: E402 - first: it puts the packages on the path
 
 import sitting  # noqa: E402
 import x2_inner_loop as x2  # noqa: E402
-from lib import record, records, trial  # noqa: E402
+from lib import announce, keyboard, record, records, trial  # noqa: E402
 
 PAGES = os.path.join(os.path.dirname(sitting.__file__), "sittings")
 NOW = "2026-12-24T08:00:00Z"
@@ -45,15 +45,16 @@ class SittingCase(unittest.TestCase):
         images = {s.image for one in sitting.SITTINGS.values() for s in one.steps} - {None}
         self.rig = {"arm_serial": "V1-TEST", "board_port": "COM5", "servo_port": "COM6", "supply": "12 V 10 A", "pc_model": "a b", "os_build": "t",
                     "cpu": "t", "ram_gb": 8.0, "power": "mains", "gauge": "g", "leader_port": "COM7", "records_dir": self.records_dir,
-                    "versions": {name: f"v-{name}" for name in images}, "hashes": {name: "ab" * 32 for name in images}}
+                    "versions": {name: f"v-{name}" for name in images}, "hashes": {name: "ab" * 32 for name in images},
+                    "commits": {name: "11" * 20 for name in images}}
         self.said, self.asked, self.started = [], [], []
 
-    def write(self, gate, summary, parameters=None, verdict="pass", arm="V1-TEST", image=None, sha="ab" * 32, started_at=NOW):
+    def write(self, gate, summary, parameters=None, verdict="pass", arm="V1-TEST", image=None, sha="ab" * 32, commit="11" * 20, started_at=NOW):
         args = argparse.Namespace(arm_serial=arm, supply="t", pc_model="t", os_build="t", cpu="t", ram_gb=8, power="mains", notes="",
                                   records_dir=self.records_dir)
         firmware = None if image is None else {"variant": "bench", "build_number": 1, "sha256": sha}
         return record.write_record(gate, sitting.__file__, started_at=started_at, rig=record.rig(args), firmware=firmware,
-                                   parameters=dict(parameters or {}, **({} if image is None else {"image": image, "trial": (parameters or {}).get("trial")})),
+                                   parameters=dict(parameters or {}, **({} if image is None else {"image": image, "git_sha": commit, "trial": (parameters or {}).get("trial")})),
                                    summary=summary, proposed_bar={}, verdict=verdict, records_dir=self.records_dir)
 
     def docs(self):
@@ -87,6 +88,8 @@ class SittingCase(unittest.TestCase):
                        "no_bar", arm=value("--arm-serial"))
         elif name == "b7_goal_write_autotorque.py":
             self.write("B7", {}, arm=value("--arm-serial"))
+        elif name == "spare_number.py":
+            self.write("SPARE-NUMBER", {"had": 1, "has": 6}, arm=value("--arm-serial"))
         elif name == "trial_registers.py":
             if argv[1] == "set":
                 trial.write({"schema": trial.SCHEMA, "trial": argv[2], "register": trial.TRIALS[argv[2]][0], "opened_at": NOW},
@@ -107,9 +110,10 @@ class SittingCase(unittest.TestCase):
         elif name == "leader_limp_check.py":
             self.write("LEADER-LIMP", {"servos": {str(k): {} for k in range(11, 17)}}, arm="V1L-TEST")
         elif name == "x2_inner_loop.py":
-            self.write("X2", {"simulator": {j: {} for j in "123456"}}, {"trial": value("--trial")}, image=self.rig["versions"][image])
+            self.write("X2", {"loops": {j: {"loop": {}, "validation_rms_ticks": 1.0} for j in "123456"}}, {"trial": value("--trial")}, image=self.rig["versions"][image])
         elif name in ("pull_in_check.py", "s13c_echo_latency.py", "b3_port_open_reset.py", "b1_bus_timing.py"):
-            self.write({"p": "PULL-IN", "s": "S13c", "b3": "B3", "b1": "B1"}[name[:2] if name[0] == "b" else name[0]], {})
+            self.write({"p": "PULL-IN", "s": "S13c", "b3": "B3", "b1": "B1"}[name[:2] if name[0] == "b" else name[0]], {},
+                       image=None if name[0] == "p" else self.rig["versions"]["diag"])
         else:
             gate = {"hil_checklist.py": "HIL", "b4_link_loss.py": "B4", "b5_stall_smoothness.py": "B5", "b10_seam.py": "B10"}.get(name) or \
                 importlib.import_module(name[:-3]).GATE
@@ -122,10 +126,22 @@ class SittingCase(unittest.TestCase):
 
     maximum = 254
 
+    def ack(self):
+        """What the board on the table says of itself."""
+        version = self.rig["versions"].get(self.board)
+        return None if version is None else {"fw_version": version, "git_sha": bytes.fromhex(self.rig["commits"][self.board])}
+
     def play(self, number, answers=None, start=None, board=None):
-        """The runner over ``works`` with a person who presses Enter: its exit code."""
+        """The runner over ``works`` with a person who types what he is asked for: its exit code."""
         answers = dict(answers or {})
         self.board = board or "diag"
+
+        def types(prompt):
+            for words, said in (("go starts it", "go"), ("next goes on", "next"), ("new from the shop", "n")):
+                if words in prompt:
+                    return said
+            word = keyboard.WORD.search(prompt)
+            return word.group(1) if word else ""
 
         def ask(prompt):
             self.asked.append(prompt)
@@ -138,15 +154,15 @@ class SittingCase(unittest.TestCase):
                     if isinstance(said, type):
                         raise said()
                     return said() if callable(said) else said
-            return ""
+            return types(prompt)
 
-        def flash(image):
-            self.started.append(["flash", image])
-            self.board = image
-            return 0
-        runner = sitting.Runner(number, self.rig, ask=ask, say=self.said.append, start=None, version=lambda: self.rig["versions"].get(self.board), flash=flash)
+        runner = sitting.Runner(number, self.rig, ask=ask, say=self.said.append, board=self.ack)
 
         def go(argv):
+            if argv[0] == "flash_image.py":
+                self.started.append(["flash", *argv[1:2], *(["--erase"] if "--erase" in argv else [])])
+                self.board = argv[1]
+                return 0
             return (start or self.works)(argv)
         real = sitting.command_of
 
@@ -168,8 +184,8 @@ class Pages(SittingCase):
 
     def test_no_sitting_is_longer_than_three_hours_and_a_bit(self):
         for number, one in sitting.SITTINGS.items():
-            minutes = sum(s.minutes for s in one.steps if s.needed is not sitting.capped)
-            self.assertLessEqual(minutes, 190, number)
+            minutes = sitting.with_reserve(s for s in one.steps if s.needed is not sitting.capped)
+            self.assertLessEqual(minutes, 215, number)
 
     def test_names_are_unique_and_every_hold_names_a_step(self):
         names = [s.name for one in sitting.SITTINGS.values() for s in one.steps]
@@ -207,7 +223,7 @@ class Pages(SittingCase):
 
     def test_every_item_of_the_checklist_has_its_place(self):
         from hil_checklist import ITEMS  # noqa: PLC0415
-        parts = sitting.LIMP_ITEMS + sitting.FIRST_ITEMS + sitting.OTHER_ITEMS + sitting.NO_SITTING
+        parts = sitting.LIMP_ITEMS + sitting.FIRST_ITEMS + sitting.OTHER_ITEMS
         self.assertEqual((sorted(parts), len(parts)), (sorted(ITEMS), len(set(parts))))
 
     def test_each_image_named_is_built_and_every_gate_of_a_value_is_in_a_sitting(self):
@@ -243,7 +259,9 @@ class Done(SittingCase):
         self.assertEqual(self.left("stops-254"), cases[:1], "the newest record of a case counts")
 
     def test_an_interrupted_fit_is_asked_for_whole_joints(self):
-        self.write("X2", {"simulator": {"1": {}, "2": {}}}, image=self.rig["versions"]["bench-254"])
+        """A joint its model does not explain is measured all the same: it is not asked for again and again."""
+        fit = {"loop": {}, "validation_rms_ticks": 1.0}
+        self.write("X2", {"loops": {"1": fit, "2": dict(fit, validation_rms_ticks=8.6)}}, image=self.rig["versions"]["bench-254"])
         self.assertEqual(self.left("loops"), [c for c in x2.CASES if c[-1] in "3456"])
         self.assertEqual(len(self.left("loops")) % 3, 0)
 
@@ -289,8 +307,8 @@ class Runner(SittingCase):
         self.play(1)
         moves = [a for a in self.asked if "Then SW1" in a]
         self.assertEqual(len(moves), 2, "to the set-up position, then to the board")
-        self.assertTrue(all("lies limp" in a for a in moves))
-        self.assertEqual([a[1] for a in self.started if a[0] == "flash"], ["prod"], "diag was on the board")
+        self.assertTrue(all("Lies the arm limp" in a and "Type " in a for a in moves))
+        self.assertEqual([a[1] for a in self.started if a[0] == "flash"], ["diag", "prod"], "diag was on the board: its chip is read back once all the same")
 
     def test_a_failed_first_step_holds_back_everything_that_moves(self):
         def start(argv):
@@ -327,14 +345,14 @@ class Runner(SittingCase):
                 self.cases("X5", sitting.x5.CASES[:4], "bench-254", not_run=sitting.x5.CASES[4:], verdict="no_bar")
                 return 2
             return self.works(argv)
-        self.play(3, {"not hold back": ["r", ""], "Enter starts it": [""] * 17 + ["q"]}, start=broken_off)
+        self.play(3, {"not hold back": ["r", "next"], "go starts it": ["go"] * 17 + ["q"]}, start=broken_off)
         self.started.clear()
         self.assertEqual(self.play(3), 0, self.said[-2:])
         stops = next(a for a in self.started if a[0] == "x5_stops.py")
         self.assertEqual(stops[stops.index("--cases") + 1].split(","), list(sitting.x5.CASES[4:]))
 
     def test_q_and_s(self):
-        self.assertEqual(self.play(1, {"Enter starts it": ["s", "q"]}), 1)
+        self.assertEqual(self.play(1, {"go starts it": ["s", "q"]}), 1)
         self.assertEqual(self.started, [])
         self.assertIn("Start it again any day", self.said[-1])
 
@@ -357,7 +375,7 @@ class Runner(SittingCase):
     def test_a_trial_that_was_not_put_back_is_put_back_before_the_next_step(self):
         self.play(1), self.play(2)
         self.started.clear()
-        self.assertEqual(self.play(3, {"Enter starts it": lambda: "s" if self.runner_step == "trial-p16-back" else ""}), 0, self.said[-2:])
+        self.assertEqual(self.play(3, {"go starts it": lambda: "s" if self.runner_step == "trial-p16-back" else "go"}), 0, self.said[-2:])
         ran = [a[0] if a[0] != "trial_registers.py" else a[1] for a in self.started if a[0] != "flash"]
         self.assertEqual(ran[ran.index("set"):][:4], ["set", "x2_inner_loop.py", "restore", "x5_stops.py"], ran)
 
@@ -365,7 +383,7 @@ class Runner(SittingCase):
         """The value is put back, and its „set" does not come round again."""
         self.play(1), self.play(2)
         self.started.clear()
-        self.assertEqual(self.play(3, {"Enter starts it": lambda: "s" if self.runner_step == "trial-p16-run" else ""}), 1)
+        self.assertEqual(self.play(3, {"go starts it": lambda: "s" if self.runner_step == "trial-p16-run" else "go"}), 1)
         self.assertIn("trial-p16-run", self.said[-1])
         self.assertEqual([a[1] for a in self.started if a[0] == "trial_registers.py"], ["set", "restore"])
         self.assertIsNone(trial.note(self.records_dir))
@@ -375,7 +393,8 @@ class Runner(SittingCase):
         self.assertEqual(self.play(1, board="prod"), 1)
         self.assertIn("build it first", " ".join(self.said))
         self.rig["versions"]["diag"] = "v-diag"
-        runner = sitting.Runner(1, self.rig, ask=lambda _p: "", say=self.said.append, start=self.works, version=lambda: "something else", flash=lambda _i: 2)
+        self.board = "prod"
+        runner = sitting.Runner(1, self.rig, ask=patient(), say=self.said.append, start=lambda _argv: 2, board=self.ack)
         self.assertFalse(runner.ready(self.step("echo")))
         self.assertIn("does not run diag", self.said[-1])
 
@@ -389,7 +408,7 @@ class Runner(SittingCase):
                 raise found
             return found
         with mock.patch.object(sitting.subprocess, "Popen", lambda argv: types.SimpleNamespace(wait=wait, argv=argv)):
-            runner = sitting.Runner(1, self.rig, ask=lambda _p: "", say=self.said.append)
+            runner = sitting.Runner(1, self.rig, ask=patient(), say=self.said.append)
             self.assertEqual(runner.start(["b1_bus_timing.py"]), 130)
 
 
@@ -422,6 +441,7 @@ class RigWords(SittingCase):
             self.assertEqual(sitting.main(["2", "--list", "--rig", path, "--records-dir", self.records_dir]), 0)
         self.assertRegex(out.getvalue(), r"waits +two-hours +165 min .*\(for pull-in, weigh\)")
         self.assertEqual(len(re.findall("min  ", out.getvalue())), 2)
+        self.assertIn("About 3 h 08 min are left", out.getvalue())
 
 
 if __name__ == "__main__":

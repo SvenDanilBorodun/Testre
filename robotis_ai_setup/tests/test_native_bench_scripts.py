@@ -39,6 +39,8 @@ for _p in (_BENCH, os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from native_bench_hat import Typed, patient  # noqa: E402
+
 import b2_power  # noqa: E402
 import b7_goal_write_autotorque as b7  # noqa: E402
 import b9_register_dump as b9  # noqa: E402
@@ -47,7 +49,7 @@ import rg_h1_hold_home as rg  # noqa: E402
 import vr_checks  # noqa: E402
 from edubotics_devboard import arm_cases  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
-from lib import bench_arm, bench_bus, driver_ast, record  # noqa: E402
+from lib import announce, bench_arm, bench_bus, driver_ast, keyboard, record  # noqa: E402
 
 SIX = (1, 2, 3, 4, 5, 6)
 STARTED = "2026-12-11T09:00:00Z"
@@ -97,7 +99,10 @@ class Asker:
 
     def __call__(self, prompt):
         self.asked.append((prompt, bool(self.arm.node._torque_on)))
-        return self.answers.pop(0) if self.answers else ""
+        word = keyboard.WORD.search(prompt)
+        if word:
+            return word.group(1)
+        return (self.answers.pop(0) if self.answers else "") or ("n" if "(y/n)" in prompt else "")
 
     def limp_prompts(self):
         return [torqued for prompt, torqued in self.asked if prompt == bench_arm.LIMP_AT_END]
@@ -140,10 +145,10 @@ class RgH1(_Session):
         sim = self.sim_arm(present=(2048, 2465, 3011, 2635, 2048, 2635))   # the old upright HOME: a healthy start
         arm = self.arm(sim, tower_kit=True)
         answers = []
-        lines = bench_arm.ScriptedLines([[(0.5, "1.6")], [], [(2.0, "1.7")]])
+        lines = Typed([[(0.5, "1.6")], [], [(2.0, "1.7")]])
         with self.quiet():
             verdict = rg.run(arm, _args(self.tmp, part="both", hold_s=4.0), STARTED,
-                             ask=lambda q: answers.append(q) or "n", lines=lines)
+                             ask=patient(lambda q: answers.append(q) or ("n" if "(y/n)" in q else "")), lines=lines)
         doc, folder = self.record("RG-H1")
         self.assertEqual(doc["verdict_by_script"], verdict)
         self.assertEqual(doc["gate"], "RG-H1")
@@ -220,15 +225,18 @@ class RgH1(_Session):
         asker = Asker(arm, [])
         with self.quiet():
             verdict = rg.run(arm, _args(self.tmp, part="hold", hold_s=2.0), STARTED, ask=asker,
-                             lines=bench_arm.ScriptedLines())
+                             lines=Typed())
         self.assertEqual(verdict, "fail")
         doc, _folder = self.record("RG-H1")
         self.assertEqual(doc["summary"]["refused"], f"home: no HOME glide after {rg.GLIDE_ATTEMPTS} attempts")
-        self.assertEqual(asker.asked[0], (rg.confirm_prompt("home", "hold"), False))
+        self.assertEqual(asker.asked[0], (rg.announcement(_args(self.tmp, part="hold", hold_s=2.0)).question(), False))
         self.assertEqual([torqued for _prompt, torqued in asker.asked], [False] * len(asker.asked),
                          "every prompt to move the arm by hand comes after its torque-off")
         self.assertEqual([sim.torque(sid) for sid in SIX], [0] * 6)
-        return [prompt for prompt, _torqued in asker.asked[1:]]
+        prompts = [prompt for prompt, _torqued in asker.asked[1:]]
+        self.assertEqual([bool(keyboard.WORD.search(p)) for p in prompts], [k % 2 == 1 for k in range(len(prompts))],
+                         "after his hands were at the arm the next torque-on has a question of its own")
+        return prompts[::2]
 
     def test_a_joint_left_outside_its_window_is_named(self):
         """A limp claw squeezed 300 ticks below its window, on a servo whose dead zone is 10 ticks: the torque-on
@@ -465,7 +473,7 @@ class HoldPose(_Session):
                 arm = self.arm(sim, tower_kit=tower_kit)
                 with self.assertRaises(SystemExit) as ctx, self.quiet():
                     rg.run(arm, _args(records, part=part, hold_s=2.0, pose=("explicit", pose), payload_g=20.0),
-                           STARTED, ask=lambda q: "", lines=bench_arm.ScriptedLines())
+                           STARTED, ask=patient(), lines=Typed())
                 self.assertIn(why, str(ctx.exception.code))
                 self.assertEqual(sim.packets, [], "nothing on the bus")
                 self.assertEqual(os.listdir(records), [], "no record")
@@ -546,19 +554,19 @@ class HoldPose(_Session):
         to check it. Above 60 % of a servo's rated torque the estimate says WARNING and names the joints; nothing is
         refused on torque (HOME holds its elbow at 77 % with 100 g)."""
         steep = (0.0, 1.7, 2.3, -0.6, 0.0)      # 100 g: joints 2 and 3 above 60 %; unloaded, every joint below
-        cases = ((("explicit", steep), 100.0, rg.CONFIRM_TYPED_POSE, [2, 3]),
-                 (("explicit", steep), 0.0, rg.CONFIRM_TYPED_POSE, []),
-                 (("stretched", rg.STRETCHED_ARM_RAD), 100.0, rg.confirm_prompt("stretched", "hold"), []),
-                 (("home", bench_arm.HOME_ARM_RAD), 100.0, rg.confirm_prompt("home", "hold"), [3]))
-        self.assertEqual(rg.confirm_prompt("explicit", "hold"), rg.CONFIRM_TYPED_POSE)
-        self.assertIn("then to the stretched pose", rg.confirm_prompt("stretched", "both"))
-        self.assertNotIn("then to", rg.confirm_prompt("home", "hold"))
-        self.assertIn("HOME for the first fall", rg.confirm_prompt("home", "fall"))
+        cases = ((("explicit", steep), 100.0, "the pose you typed (check it and its estimate above)", [2, 3]),
+                 (("explicit", steep), 0.0, "the pose you typed (check it and its estimate above)", []),
+                 (("stretched", rg.STRETCHED_ARM_RAD), 100.0, "the pose „stretched“ in 2.5 s, holds with 100 g at its fingertip", []),
+                 (("home", bench_arm.HOME_ARM_RAD), 100.0, "It stands at HOME for 0 minutes with 100 g", [3]))
+        fall = rg.announcement(_args(self.tmp, part="fall", hold_s=2.0))
+        self.assertEqual((fall.word, "let fall 3 times" in fall.what), ("fall", True))
         fg = driver_ast.load_geometry()
-        for pose, payload_g, question, warned in cases:
+        for pose, payload_g, words, warned in cases:
             with self.subTest(pose=pose[0], payload_g=payload_g):
                 session = HoldSession(self, pose, payload_g, answers=[""] * 4)
                 session.run()
+                question = rg.announcement(session.args).question()
+                self.assertIn(words, question)
                 asks = session.of("ask")
                 first = asks[0]
                 self.assertEqual(first[0], question)
@@ -654,6 +662,13 @@ class HoldSession:
             answer = self.by_prompt.pop(keys[0])
         else:
             answer = self.answers.pop(0) if self.answers else ""
+        word = keyboard.WORD.search(prompt)
+        if isinstance(answer, str) and word and not keys:
+            if answer:
+                self.answers.insert(0, answer)      # meant for a question that takes it
+            return word.group(1)
+        if answer == "" and "(y/n)" in prompt:
+            return "n"
         if isinstance(answer, type) and issubclass(answer, BaseException):
             raise answer
         return answer(self.sim) if callable(answer) else answer
@@ -874,8 +889,8 @@ class HoldEnd(_Session):
         before_release = [(session.sim.present(sid) - 2048) * fs.TICK_RAD for sid in SIX]
         session.leave()
         self.assertEqual(session.kinds(), [
-            ("ask", rg.confirm_prompt("stretched", "hold")), "glide_home", "glide_to", "held",
-            ("ask", rg.HOLD_DONE_AWAY), "glide_home", ("ask", bench_arm.LIMP_AT_END), "torque_off"])
+            ("ask", rg.announcement(session.args).question()), "glide_home", "glide_to", "held",
+            ("ask", rg.HOLD_DONE), ("ask", rg.BACK_HOME), "glide_home", ("ask", bench_arm.LIMP_AT_END), "torque_off"])
         self.assertEqual(session.of("glide_home"), [(True,), (True,)])
         self.assertTrue([entry for entry in session.of("ask") if entry[0] == bench_arm.LIMP_AT_END][0][1],
                         "asked while the arm still held")
@@ -890,7 +905,7 @@ class HoldEnd(_Session):
         session = HoldSession(self, ("home", bench_arm.HOME_ARM_RAD), 0.0, answers=[""] * 3)
         session.run()
         session.leave()
-        self.assertEqual(session.kinds(), [("ask", rg.confirm_prompt("home", "hold")), "glide_home", "held",
+        self.assertEqual(session.kinds(), [("ask", rg.announcement(session.args).question()), "glide_home", "held",
                                            ("ask", rg.HOLD_DONE), ("ask", bench_arm.LIMP_AT_END), "torque_off"])
         self.assertNotIn("end_glide", session.record()["summary"])
 
@@ -900,7 +915,7 @@ class HoldEnd(_Session):
         session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 0.0, end_refused=True, answers=[""] * 3)
         session.run()
         session.leave()
-        self.assertEqual(session.kinds()[1:6], ["glide_home", "glide_to", "held", ("ask", rg.HOLD_DONE_AWAY),
+        self.assertEqual(session.kinds()[1:7], ["glide_home", "glide_to", "held", ("ask", rg.HOLD_DONE), ("ask", rg.BACK_HOME),
                                                 "glide_home"])
         self.assertEqual(session.of("glide_home")[-1], (False,))
         self.assertEqual(session.of("torque_off"), [], "the script never switches the torque off")
@@ -1091,7 +1106,7 @@ class HoldEndsWhereTheArmIs(_Session):
         asker = Asker(arm, [])
         with self.quiet() as out:
             self.assertEqual(rg.run(arm, _args(self.tmp, part="hold", hold_s=2.0), STARTED, ask=asker,
-                                   lines=bench_arm.ScriptedLines()), "fail")
+                                   lines=Typed()), "fail")
         self.assertNotIn(rg.LIFT_PROMPT, [prompt for prompt, _torqued in asker.asked])
         self.assertEqual(asker.asked[-1][0], rg.LEFT_PROMPT)
         self.assertIn(rg.LEFT_AWAY_FROM_HOME, out.getvalue())
@@ -1156,7 +1171,7 @@ class HoldEndsWhereTheArmIs(_Session):
             session.run()
         kinds = [entry[0] for entry in session.log if entry[0] != "printed"]
         asks = [i for i, kind in enumerate(kinds) if kind == "ask"]
-        self.assertEqual(len(asks), 3)
+        self.assertEqual(len(asks), 4)
         self.assertTrue(all(kinds[i - 1] == "flush" for i in asks[1:]), kinds)
         self.assertNotEqual(kinds[asks[0] - 1] if asks[0] else None, "flush", "the first: no lines yet")
 
@@ -1500,7 +1515,7 @@ class HoldMutantsKilled(_Session):
 
     def test_ctrl_c_in_the_falls_after_a_good_glide_home(self):
         session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 0.0, part="both",
-                              by_prompt={"home: the driver expects": KeyboardInterrupt})
+                              by_prompt={"THE ARM FALLS from „home“": KeyboardInterrupt})
         with self.assertRaises(KeyboardInterrupt):
             session.run()
         self.assertNotIn(rg.LEFT_AWAY_FROM_HOME, session.out)
@@ -1821,7 +1836,7 @@ class RoundTwo(_Session):
                 mock.patch.object(bench_arm, "BenchArm",
                                   lambda bus, **kw: real_arm(bus, time_module=self.clock.time_module(), **kw)), \
                 mock.patch.object(bench_arm, "protect", lambda arm: arm), \
-                mock.patch.object(bench_arm, "OperatorLines", lambda: types.SimpleNamespace(ask=input, drain=list)), \
+                mock.patch.object(keyboard, "KEYBOARD", types.SimpleNamespace(listen=lambda: None, drain=list)), \
                 mock.patch.object(rg, "run", side_effect=KeyboardInterrupt), \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(rg.main(["--bench", "--port", "sim", "--part", "hold", "--records-dir", self.tmp,
@@ -2331,7 +2346,7 @@ class B2Power(_Session):
 
         with self.quiet():
             verdict = b2_power.run(arm, _args(self.tmp, profile="leader-hotplug", duration_s=30.0, joint=3,
-                                              direction=1), STARTED, ask=lambda q: "", lines=Events())
+                                              direction=1), STARTED, ask=patient(), lines=Events())
         doc, _folder = self.record("B2d")
         self.assertEqual(verdict, "fail")
         self.assertEqual(len(doc["summary"]["events"]), b2_power.HOTPLUG_EVENTS)
@@ -2363,11 +2378,12 @@ sys.exit(rg.main(["--bench", "--port", "sim", "--part", "both", "--hold-s", "2",
                   "--arm-serial", "V1-SIM"]))
 """
 # What the operator types, each only once the prompt it answers is on the screen.
-CHILD_ANSWERS = (("or Ctrl+C to stop", ""), ("Hold done", "1.2"),
-                 ("switch the torque off", ""), ("touch the tower kit", "y"), ("Lay the arm forward", ""),
-                 ("switch the torque off", ""), ("touch the tower kit", "n"), ("Lay the arm forward", ""),
-                 ("switch the torque off", ""), ("touch the tower kit", "n"), ("Lay the arm forward", ""))
+CHILD_ANSWERS = (("or press Ctrl+C to stop", "hold"), ("Hold done", "1.2"),
+                 ("to switch the torque off", "fall"), ("touch the tower kit", "y"), ("Lay the arm forward", ""), ("Type home and Enter", "home"),
+                 ("to switch the torque off", "fall"), ("touch the tower kit", "n"), ("Lay the arm forward", ""), ("Type home and Enter", "home"),
+                 ("to switch the torque off", "fall"), ("touch the tower kit", "n"), ("Lay the arm forward", ""))
 PROMPT_TIMEOUT_S = 30.0
+WAIT_S = 60.0
 
 
 class OneReaderOfTheKeyboard(_Session):
@@ -2405,6 +2421,7 @@ class OneReaderOfTheKeyboard(_Session):
                         self.fail(f"no prompt {prompt!r}; output: {bytes(out[-800:])!r}; "
                                   f"stderr: {child.stderr.read()[-800:]!r}")
                     time.sleep(0.01)
+                time.sleep(keyboard.READ_S + 0.1)        # he reads it first
                 child.stdin.write(answer.encode() + b"\n")
                 child.stdin.flush()
             code = child.wait(PROMPT_TIMEOUT_S)
@@ -2420,132 +2437,13 @@ class OneReaderOfTheKeyboard(_Session):
         meter = next(f for f in doc["raw_files"] if f["path"] == "raw/meter.csv.gz")
         self.assertGreater(meter["bytes"], 0)
 
-    def test_every_script_with_operator_lines_asks_through_them(self):
-        """A script that reads the keyboard on a thread (``OperatorLines``) hands that object's ``ask`` to
-        ``run``: a second reader of stdin (``input``) would race it for every line."""
-        found = 0
-        for name in ("rg_h1_hold_home.py", "b2_power.py"):
-            with open(os.path.join(_BENCH, name), encoding="utf-8") as fh:
-                tree = ast.parse(fh.read())
-            main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
-            calls = [n for n in ast.walk(main) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "run"]
-            self.assertEqual(len(calls), 1, name)
-            keywords = {k.arg: ast.dump(k.value) for k in calls[0].keywords}
-            self.assertIn("lines", keywords, name)
-            self.assertEqual(keywords.get("ask"), ast.dump(ast.Attribute(ast.Name("lines", ast.Load()), "ask",
-                                                                       ast.Load())), name)
-            found += 1
-        self.assertEqual(found, 2)
-
-
-WAIT_S = 60.0
-
-
-class TheOperatorLines(unittest.TestCase):
-    """``OperatorLines`` over a real pipe: lines typed during a run are drained with their time; ``ask`` takes
-    only a line typed after its question (type-ahead stays with ``drain``); end of input is ``EOFError``."""
-
-    def wait_until(self, condition, what):
-        """Each step waits for its own condition, never for a fixed time (a loaded CI host may take seconds)."""
-        deadline = time.monotonic() + WAIT_S
-        while not condition():
-            if time.monotonic() > deadline:
-                self.fail(f"waited {WAIT_S} s for {what}")
-            time.sleep(0.01)
-
-    def test_ask_and_drain(self):
-        self.type_ahead_then_ask()
-
-    def test_a_line_read_in_the_millisecond_of_the_question_is_no_answer(self):
-        # The race native-tests met on #146: the type-ahead line was read 0.5 ms before the question, and both
-        # rounded to one millisecond. The ORDER of arrival decides, never the clock: here every reading the
-        # clock gives falls into the same millisecond.
-        times = iter([0.0, 1.0000, 1.0004, 1.0008])
-        self.type_ahead_then_ask(clock=lambda: next(times, 1.0012))
-
-    def test_a_question_asked_while_the_loop_runs(self):
-        """``ask_while``: the prompt, then ``poll()`` — one loop period of the caller's work — again and again until a
-        line typed after the prompt arrives; a line typed before it stays with ``drain`` (verifier finding RVQ-9: the
-        hold's reads go on while ``Hold done`` waits). End of input is ``EOFError`` here too."""
-        read_fd, write_fd = os.pipe()
-        stream = os.fdopen(read_fd, "r", encoding="utf-8")
-        writer = os.fdopen(write_fd, "w", encoding="utf-8")
-        printed = io.StringIO()
-        lines = bench_arm.OperatorLines(stream=stream, out=printed)
-        written = threading.Lock()
-
-        def write(text):
-            with written:
-                if not writer.closed:
-                    writer.write(text)
-                    writer.flush()
-
-        # Never polled, the answer would never come: a line of its own ends the question after WAIT_S instead.
-        fallback = threading.Timer(WAIT_S, write, ("never polled\n",))
-        try:
-            write("plug\n")
-            self.wait_until(lambda: lines._lines, "the reader thread to queue the first line")
-            polls = []
-
-            def poll():
-                polls.append(printed.getvalue())
-                if len(polls) == 3:
-                    write("1.4\n")
-                time.sleep(0.005)
-
-            fallback.start()
-            self.assertEqual(lines.ask_while("Hold done? ", poll), "1.4")
-            fallback.cancel()
-            self.assertGreaterEqual(len(polls), 3)
-            self.assertEqual(polls[0], "Hold done? ", "polled only once the prompt was out")
-            self.assertEqual([text for _t, text in lines.drain()], ["plug"])
-            with written:
-                writer.close()
-            with self.assertRaises(EOFError):
-                lines.ask_while("Still there? ", lambda: time.sleep(0.005))
-        finally:
-            fallback.cancel()
-            with written:
-                if not writer.closed:
-                    writer.close()
-
-    def type_ahead_then_ask(self, **options):
-        read_fd, write_fd = os.pipe()
-        stream = os.fdopen(read_fd, "r", encoding="utf-8")
-        writer = os.fdopen(write_fd, "w", encoding="utf-8")
-        printed = io.StringIO()
-        lines = bench_arm.OperatorLines(stream=stream, out=printed, **options)
-        try:
-            writer.write("plug\n")
-            writer.flush()
-            self.wait_until(lambda: lines._lines, "the reader thread to queue the first line")
-            answers = []
-            asking = threading.Thread(target=lambda: answers.append(lines.ask("Ready? ")))
-            asking.start()
-            # The prompt is printed after the question has taken its place in the order of arrival, so a line
-            # written once the prompt is visible arrives after it — whatever the load.
-            self.wait_until(lambda: printed.getvalue(), "the question to be printed")
-            writer.write("yes\n")
-            writer.flush()
-            asking.join(WAIT_S)
-            self.assertFalse(asking.is_alive(), "ask() returned")
-            self.assertEqual(answers, ["yes"], "the line typed before the question is no answer to it")
-            self.assertEqual(printed.getvalue(), "Ready? ")
-            self.assertEqual([text for _t, text in lines.drain()], ["plug"])
-            writer.close()
-            with self.assertRaises(EOFError):
-                lines.ask("Still there? ")
-        finally:
-            if not writer.closed:
-                writer.close()
-
 
 class ValidatedBeforeTheArmMoves(_Session):
     def test_a_bad_rig_is_refused_before_anything_is_sent(self):
         sim = self.sim_arm()
         arm = self.arm(sim)
         with self.assertRaises(record.RecordRefused), self.quiet():
-            rg.run(arm, _args(self.tmp, ram_gb=-1.0, part="hold", hold_s=30.0), STARTED, ask=lambda q: "")
+            rg.run(arm, _args(self.tmp, ram_gb=-1.0, part="hold", hold_s=30.0), STARTED, ask=patient())
         self.assertEqual(sim.packets, [], "nothing on the bus")
         self.assertEqual(os.listdir(self.tmp), [])
 
@@ -2556,7 +2454,7 @@ class ValidatedBeforeTheArmMoves(_Session):
                 arm = self.arm(sim)
                 with self.assertRaises(record.RecordRefused), self.quiet():
                     b2_power.run(arm, _args(self.tmp, ram_gb=-1.0, profile=profile, duration_s=12.0, joint=3,
-                                            direction=1, b2b_p999_a=None), STARTED, ask=lambda q: "")
+                                            direction=1, b2b_p999_a=None), STARTED, ask=patient())
                 self.assertEqual(sim.packets, [], "nothing on the bus")
         self.assertEqual(os.listdir(self.tmp), [])
 
@@ -2569,7 +2467,7 @@ class ValidatedBeforeTheArmMoves(_Session):
                                lambda doc: real(doc) + (["forced at the end"] if doc["raw_files"] else [])):
             with self.assertRaises(record.RecordRefused) as ctx, self.quiet():
                 rg.run(arm, _args(self.tmp, part="hold", hold_s=2.0), STARTED, ask=asker,
-                       lines=bench_arm.ScriptedLines())
+                       lines=Typed())
         self.assertEqual(asker.limp_prompts(), [True], "asked while the arm still held")
         self.assertTrue(arm.node._torque_on, "the session's exit switches it off, after the question")
         (fallback,) = os.listdir(os.path.join(self.tmp, record.REFUSED_DIR))
@@ -2600,14 +2498,14 @@ class PullIn(_Session):
 
         def ask(prompt):
             asked.append((prompt, bool(arm.node._torque_on)))
-            if "joint 2" in prompt:
+            if "Lay joint 2 back" in prompt:
                 if skip_joint2:
                     return "s"
                 sim.force_present(2, 1950)        # laid back on its stop, 98 ticks below its window
             return ""
 
         with self.quiet():
-            pull_in_check.run(arm, _args(self.tmp), STARTED, ask=ask)
+            pull_in_check.run(arm, _args(self.tmp), STARTED, ask=patient(ask))
         doc, _folder = self.record("PULL-IN")
         return doc, asked, sim
 
@@ -2626,6 +2524,10 @@ class PullIn(_Session):
         self.assertEqual(summary["cases"]["joint2_back_stop"], {"skipped": True})
         self.assertEqual(summary["outside_after_pull_in"], [{"case": "claw_closed", "sid": 6, "excess_ticks": 1}])
         self.assertIn((bench_arm.LIMP_AT_END, True), asked, "asked before the torque goes off")
+        shut, moves = asked[0], asked[1]
+        self.assertIn("Press Enter when it rests", shut[0])
+        self.assertIn("THE ARM MOVES", moves[0], "a question of its own between his hand at the claw and the first motion")
+        self.assertFalse(moves[1], "and nothing is under power before it")
         self.assertEqual([sim.torque(sid) for sid in SIX], [0] * 6)
         self.assertFalse([w for w in sim.write_log if w.addr < 40], "no EEPROM write")
 
@@ -2674,7 +2576,7 @@ class B7(_Session):
     def test_the_record(self):
         sim = self._loose(model=fs.spec.STS3250_MODEL_NUMBER, sid=4)
         with self.quiet():
-            facts = b7.run(self.bus(sim), _args(self.tmp), STARTED, ask=lambda q: "",
+            facts = b7.run(self.bus(sim), _args(self.tmp), STARTED, ask=patient(),
                            sleep=self.clock.time_module().sleep)
         doc, _folder = self.record("B7")
         self.assertEqual((doc["summary"]["sid"], doc["summary"]["model"]), (4, fs.spec.STS3250_MODEL_NUMBER))
@@ -2718,26 +2620,37 @@ class B9(_Session):
 
 
 class VrChecks(_Session):
-    def _moving_ask(self, sim, mapping=None, sign=1):
-        calls = []
+    def turned(self, sim, gates, turns=lambda joint, _again: {joint: 230}):
+        """The gates with a person who does what he hears: ``turns(joint, how often it was asked for)`` = {servo: ticks} that move then."""
+        test, heard = self, []
 
-        def ask(question):
-            joint = len(calls) + 1
-            calls.append(question)
-            sim.move_by((mapping or {}).get(joint, joint), sign * 230)
-            return ""
-        return ask
+        class Hears(io.StringIO):
+            def write(self, text):
+                now = re.search(r"NOW turn joint (\d) by hand (.*)", text)
+                if now:
+                    joint = int(now.group(1))
+                    heard.append((joint, now.group(2)))
+                    for sid, ticks in turns(joint, sum(j == joint for j, _words in heard)).items():
+                        sim.move_by(sid, ticks)
+                if len(heard) > 40:
+                    raise AssertionError("asked without an end")
+                return super().write(text)
+        said = Hears()
+        with contextlib.redirect_stdout(said):
+            verdicts = vr_checks.run(self.bus(sim), _args(self.tmp, gate=list(gates), manual=None), STARTED, ask=test.nobody)
+        return verdicts, heard, said.getvalue()
+
+    def nobody(self, question):
+        self.fail(f"no key is pressed here: {question}")
 
     def test_the_question_says_which_way(self):
         """In words, joint by joint: what the checklist calls that way, which its own test takes from the arm's URDF."""
         import hil_checklist  # noqa: PLC0415
-        asked = []
-        with self.quiet():
-            vr_checks.run(self.bus(self.sim_arm()), _args(self.tmp, gate=["VR3"], manual=None), STARTED, ask=lambda q: asked.append(q) or "")
-        self.assertEqual(len(asked), 6)
-        for question, (sign, way, other) in zip(asked, hil_checklist.WAYS):
-            words = (way if sign > 0 else other).replace("went", "goes").replace("opened", "opens")
-            self.assertIn(f"so that {'it turns ' if 'clockwise' in words else ''}{words};", question)
+        _verdicts, heard, _said = self.turned(self.sim_arm(), ["VR3"])
+        self.assertEqual([joint for joint, _words in heard], [1, 2, 3, 4, 5, 6], "and nobody is asked twice who did it right")
+        for (_joint, words), (sign, way, other) in zip(heard, hil_checklist.WAYS):
+            right = (way if sign > 0 else other).replace("went", "goes").replace("opened", "opens")
+            self.assertIn(f"so that {'it turns ' if 'clockwise' in right else ''}{right}. Hold it there.", words)
 
     def test_the_weight(self):
         """Grams, asked until it is one; above 1 100 the falls and the payloads are out."""
@@ -2755,33 +2668,73 @@ class VrChecks(_Session):
     def test_a_turn_through_the_end_of_the_map_is_still_a_rise(self):
         """Joint 2 at tick 3990 turned 20 degrees further reads 124: it rose by 230, it did not fall by 3866."""
         sim = self.sim_arm(present=(2048, 3990, 2465, 2048, 2048, 2048))
-        with self.quiet():
-            verdicts = vr_checks.run(self.bus(sim), _args(self.tmp, gate=["VR1", "VR3"], manual=None), STARTED,
-                                     ask=self._moving_ask(sim))
-        self.assertEqual(verdicts, {"VR1": "pass", "VR3": "pass"})
+        self.assertEqual(self.turned(sim, ["VR1", "VR3"])[0], {"VR1": "pass", "VR3": "pass"})
+
+    def test_a_hand_that_slips_or_turns_too_little_is_no_fault_of_the_arm(self):
+        """Joint 3 the wrong way first, joint 4 with joint 2 slipping as far; joint 5 only 5 degrees at first, and then on: every one of
+        them is asked for again, and none is a failure."""
+        def turns(joint, again):
+            if again == 1 and joint == 3:
+                return {3: -230}
+            if again == 1 and joint == 4:
+                return {4: 230, 2: 200}
+            return {joint: 230}
+        verdicts, heard, said = self.turned(self.sim_arm(), ["VR1", "VR3"], turns)
+        self.assertEqual(verdicts, {"VR1": "pass", "VR3": "pass"}, said)
+        self.assertEqual([joint for joint, _w in heard], [1, 2, 3, 3, 4, 4, 5, 6])
+        self.assertIn("servos 4 and 2 both turned", said)
+
+    def test_it_waits_for_the_movement_and_says_so(self):
+        """Nothing turns for forty seconds, then five degrees, then twenty."""
+        sim, at = self.sim_arm(), []
+        real = vr_checks._ticks                     # noqa: SLF001
+
+        def ticks(bus):
+            now = self.clock.now_us / 1e6
+            if at and len(at) == 1 and now - at[0] > 40:
+                at.append(now)
+                sim.move_by(1, 57)
+            if len(at) == 2 and now - at[1] > 10:
+                at.append(now)
+                sim.move_by(1, 173)
+            return real(bus)
+
+        def turns(joint, _again):
+            if joint == 1:
+                at.append(self.clock.now_us / 1e6)
+                return {}
+            return {joint: 230}
+        with mock.patch.object(vr_checks, "_ticks", ticks):
+            verdicts, _heard, said = self.turned(sim, ["VR1", "VR3"], turns)
+        self.assertEqual(verdicts, {"VR1": "pass", "VR3": "pass"}, said)
+        self.assertGreaterEqual(said.count("I am waiting: turn the joint about 20 degrees"), 2)
+        self.assertIn("joint 1: servo 1 turned by 230 ticks: right", said)
+
+    def test_a_servo_that_does_not_answer_is_no_signs_that_pass(self):
+        sim = self.sim_arm()
+        sim.set_silent(4, True)
+        verdicts, heard, _said = self.turned(sim, ["VR1", "VR3"])
+        self.assertEqual((verdicts, heard), ({"VR1": "fail", "VR3": "fail"}, []))
 
     def test_order_and_signs_pass(self):
         sim = self.sim_arm()
-        with self.quiet():
-            verdicts = vr_checks.run(self.bus(sim), _args(self.tmp, gate=["VR1", "VR3"], manual=None), STARTED,
-                                     ask=self._moving_ask(sim))
-        self.assertEqual(verdicts, {"VR1": "pass", "VR3": "pass"})
+        self.assertEqual(self.turned(sim, ["VR1", "VR3"])[0], {"VR1": "pass", "VR3": "pass"})
         self.record("VR1")
         self.record("VR3")
         self.assertEqual(sim.write_log, [])
 
     def test_a_swapped_cable_and_a_flipped_sign_fail(self):
         sim = self.sim_arm()
-        with self.quiet():
-            verdicts = vr_checks.run(self.bus(sim), _args(self.tmp, gate=["VR1", "VR3"], manual=None), STARTED,
-                                     ask=self._moving_ask(sim, mapping={2: 3, 3: 2}, sign=-1))
+        verdicts, heard, said = self.turned(sim, ["VR1", "VR3"], lambda joint, _again: {{2: 3, 3: 2}.get(joint, joint): -230})
         self.assertEqual(verdicts, {"VR1": "fail", "VR3": "fail"})
+        self.assertEqual(len(heard), 12, "each of them was seen twice before it counted")
+        self.assertIn("NOT AS THE DESIGN HAS IT", said)
 
     def test_vr4_dry_run_writes_nothing(self):
         sim = self.sim_arm()
         with self.quiet():
             verdicts = vr_checks.run(self.bus(sim), _args(self.tmp, gate=["VR4"], manual=None), STARTED,
-                                     ask=lambda q: "")
+                                     ask=patient())
         doc, _folder = self.record("VR4")
         self.assertEqual(verdicts, {"VR4": "no_bar"})
         self.assertIsNone(doc["summary"]["stopped_by"])

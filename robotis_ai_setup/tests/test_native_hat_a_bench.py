@@ -163,7 +163,7 @@ class B1AgainstTheCore(_WithBoard):
         record = self.assert_record(os.path.join(tmp, os.listdir(tmp)[0]), "B1")
         self.assertEqual(record["verdict_by_script"], "no_bar")
         self.assertEqual(set(record["summary"]["limp"]), {"1", "4"})
-        self.assertEqual(record["summary"]["not_run"], ["moved_by_hand shape 1", "moved_by_hand shape 4"])
+        self.assertEqual(record["summary"]["not_run"].keys(), {"moved_by_hand shape 1", "moved_by_hand shape 4"})
 
 
 class B3AgainstTheCore(_WithBoard):

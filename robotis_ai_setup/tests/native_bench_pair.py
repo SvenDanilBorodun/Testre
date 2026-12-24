@@ -15,7 +15,7 @@ import json
 import math
 import os
 
-from native_bench_hat import BenchCase, hostbuild
+from native_bench_hat import BenchCase, hostbuild, patient
 from edubotics_devboard import teleop_rig as T
 from lib import pair, record
 
@@ -85,12 +85,14 @@ class PairCase(BenchCase):
                     power="mains", notes="", records_dir=self.tmp(), image_sha256="", trial=None)
         args = args or argparse.Namespace(**dict(base, **options))
 
+        answers = patient(answer or (lambda _prompt: ""))
+
         def ask(prompt):
             said.append("? " + prompt)
             sim.began = None                  # he reads, and his hand rests
             if starts_moving is not None and starts_moving in prompt:
                 sim.begin()
-            return answer(prompt) if answer else ""
+            return answers(prompt)
 
         def say(text):
             said.append(text)

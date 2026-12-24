@@ -256,13 +256,17 @@ class Images(ArmCase):
                 fh.write("--flash_mode dio\n0x1000 bootloader/bootloader.bin\n0x8000 partition_table.bin\n0x20000 app.bin\n")
             sums = [hashlib.sha256(files[k]).hexdigest() for k in ("app.bin", "bootloader/bootloader.bin", "partition_table.bin")]
             with open(os.path.join(folder, "BUILD-MANIFEST.json"), "w", encoding="utf-8") as fh:
-                json.dump(dict(zip(flash_image.HASHES, sums), fw_version=version), fh)
+                json.dump(dict(zip(flash_image.HASHES, sums), fw_version=version, commit="ab" * 20), fh)
         self.sb = self.bench_board(v1(present=lying()), 254)
-        self.runs, self.ran = "b1-prod", []
+        self.runs, self.commit, self.on_chip, self.ran = "b1-prod", "ab" * 20, None, []
 
     def flash(self, name, becomes=None, code=0, **kw):
+        """esptool: ``verify-flash`` finds the files that were written last, or not; the chip then names ``becomes``."""
         def runner(command, cwd, timeout):
             self.ran.append((command, cwd))
+            if "verify-flash" in command:
+                return types.SimpleNamespace(returncode=0 if self.on_chip == cwd else 2)
+            self.on_chip, self.commit = cwd, "ab" * 20
             self.runs = becomes if becomes is not None else self.runs
             return types.SimpleNamespace(returncode=code)
         self.said = []
@@ -275,16 +279,36 @@ class Images(ArmCase):
             (command, cwd), = self.ran
             self.assertEqual((command[-2:], cwd), (["write-flash", "@flash_args"], os.path.join(self.images, "bench-254")))
             self.flash("bench-254", image(254))
-            self.assertEqual(len(self.ran), 1, "it is there already")
-            with self.assertRaisesRegex(flash_image.Stop, "runs b1-bench-254, b1-prod was flashed"):
+            self.assertEqual([c[-2] for c, _cwd in self.ran], ["write-flash", "verify-flash"], "it is there already: read back, not written")
+            self.assertIn("every byte of it", self.said[-1])
+            with self.assertRaisesRegex(flash_image.Stop, "runs b1-bench-254, not b1-prod"):
                 self.flash("prod", image(254))
             with self.assertRaisesRegex(flash_image.Stop, "esptool failed"):
                 self.flash("prod", code=1)
 
+    def test_a_rebuilt_image_is_written_though_its_version_is_the_same(self):
+        """The version of a repaired image is b1 again. The board names the commit it was built from; and where that is the same too (built
+        twice from changed files), only its chip says what is on it."""
+        with mock.patch.object(flash_image, "asked", side_effect=self.asked):
+            self.runs, self.commit = image(254), "cd" * 20
+            self.flash("bench-254", image(254))
+            self.assertEqual([c[-2] for c, _cwd in self.ran], ["write-flash"], "another commit")
+            self.ran.clear()
+            self.on_chip = "what a build of an hour ago wrote"
+            self.flash("bench-254", image(254))
+            self.assertEqual([c[-2] for c, _cwd in self.ran], ["verify-flash", "write-flash"], "the same commit, other bytes")
+            self.ran.clear()
+
+            def keeps_the_old(command, cwd, timeout):
+                return types.SimpleNamespace(returncode=0)
+            self.commit = "cd" * 20
+            with self.assertRaisesRegex(flash_image.Stop, "a build of cdcdcdcdcdcd, not of abababababab"):
+                flash_image.flash("bench-254", "COM5", images=self.images, opener=None, runner=keeps_the_old, say=self.said.append)
+
     torque, silent = 0, False
 
     def asked(self, _opener, _within=0):
-        return None if self.silent else {"fw_version": self.runs, "torque_mask": self.torque}
+        return None if self.silent else {"fw_version": self.runs, "torque_mask": self.torque, "git_sha": bytes.fromhex(self.commit)}
 
     def test_never_beside_an_arm_under_power_nor_a_damaged_image(self):
         with mock.patch.object(flash_image, "asked", side_effect=self.asked):
@@ -292,7 +316,7 @@ class Images(ArmCase):
             with self.assertRaisesRegex(flash_image.Stop, "under power"):
                 self.flash("bench-254", image(254))
             self.torque, self.silent = 0, True
-            with self.assertRaisesRegex(flash_image.Stop, "does not answer after the flash"):
+            with self.assertRaisesRegex(flash_image.Stop, "does not answer afterwards"):
                 self.flash("bench-254", image(254))
             self.ran.clear()
             with open(os.path.join(self.images, "bench-254", "app.bin"), "ab") as fh:

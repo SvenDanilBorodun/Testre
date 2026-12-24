@@ -76,16 +76,18 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
         while link.clock.now() - begin < seconds:
             name = "teleoperation" if teleop else "holding"
             if teleop:
-                if parts:                  # nobody is asked in the two hours: he hears it instead
-                    link.say(f"\a\aIN {WARNING_S:.0f} SECONDS THE ARM MOVES to where the leader stands: nobody beside it, the leader still")
-                    link.wait(WARNING_S)
                 link.teleop()
             link.say(f"  {(link.clock.now() - begin) / 60:5.0f} min: {name} for {args.part_s / 60:.0f} min" +
                      ("; move the leader now and then" if teleop else ""))
             part_end = min(link.clock.now() + args.part_s, begin + seconds)
             links = len(link.link_states)
+            # nobody is asked in the two hours: he hears it instead, at the end of a rest
+            warning_at = part_end - WARNING_S if not teleop and part_end < begin + seconds else None
             while link.clock.now() < part_end:
-                link.wait(min(LOOK_S, part_end - link.clock.now()))
+                if warning_at is not None and link.clock.now() >= warning_at:
+                    link.say(f"\a\aIN {WARNING_S:.0f} SECONDS THE ARM MOVES to where the leader stands: nobody beside it, the leader still")
+                    warning_at = None
+                link.wait(min(LOOK_S, part_end - link.clock.now(), max(0.05, (warning_at or part_end) - link.clock.now())))
                 arrivals = ([last_arrival] if last_arrival else []) + [f.arrival_mono_ns for f in link.followers]
                 if arrivals:
                     offset = link.clock.now() - begin - (arrivals[-1] - arrivals[0]) / 1e9

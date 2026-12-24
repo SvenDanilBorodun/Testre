@@ -16,19 +16,20 @@ import random
 import socket
 import sys
 import threading
+import types
 import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from native_bench_hat import BenchCase, CablePort, NEVER_WRITTEN, ROW, SimClock, SlowPort, swapped  # noqa: E402
+from native_bench_hat import BenchCase, CablePort, NEVER_WRITTEN, ROW, SimClock, SlowPort, patient, swapped  # noqa: E402
 
 import b4_link_loss as b4  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard.armlink_child import PacedClock, WallPort  # noqa: E402
 from edubotics_devboard.rig import HOME  # noqa: E402
-from lib import hat_arm  # noqa: E402
+from lib import hat_arm, keyboard  # noqa: E402
 
 
 # A pyserial for ``socket://`` alone, for the processes of ``Killed``: the bench's own open runs unchanged.
@@ -232,7 +233,7 @@ class B4(BenchCase):
         arm = hat_arm.HatArm(lambda: S.SoftBoardSerial(sb), clock=clock, say=lambda _t: None)
         with arm:
             args = self.args(cases=["glide:suspend-2.0"])
-            verdict = b4.run(arm, args, "2026-12-23T00:00:00Z", ask=lambda _p: "")
+            verdict = b4.run(arm, args, "2026-12-23T00:00:00Z", ask=patient())
         with open(os.path.join(args.records_dir, os.listdir(args.records_dir)[0], "record.json"), encoding="utf-8") as fh:
             self.assertIn("ticks after it held", " ".join(json.load(fh)["summary"]["failures"]))
         self.assertEqual(verdict, "fail")
@@ -275,7 +276,7 @@ class B4(BenchCase):
         cable = {"out": False, "pull_at": 1 << 62}
 
         def answer(prompt):
-            if "pull the HAT" in prompt:
+            if "pull its USB cable" in prompt:
                 cable["pull_at"] = sb.now_us + cable["after_us"]
             elif "Plug the cable" in prompt:
                 sb.advance(2_500_000)
@@ -302,6 +303,24 @@ class B4(BenchCase):
                          ["the board's memory has a hole: the run cannot be judged"])
 
 
+class TheBoardsMemory(BenchCase):
+    def test_it_is_read_whole_across_the_wrap_of_its_index(self):
+        """The index on the wire is the cycle modulo 65 536, and it wraps every 655.36 s. Eleven minutes after a start is where a sitting is
+        in the middle of this gate."""
+        sb = self.board()
+        sb.advance(645_000_000)
+        arm = hat_arm.HatArm(lambda: S.SoftBoardSerial(sb), clock=SimClock(sb), say=lambda _text: None)
+        with arm:
+            arm.connect()
+            for at_s in (646, 650, 655, 655.4, 656, 660, 665, 667):
+                arm.run(max(0.01, at_s - sb.now_us / 1e6))
+                items = arm.ring()
+                with self.subTest(uptime_s=at_s):
+                    self.assertGreaterEqual(len(items), 995)
+                    self.assertLess(max(b["board_us"] - a["board_us"] for a, b in zip(items, items[1:])), 15_000, "no hole")
+                    self.assertLess(sb.now_us - items[-1]["board_us"], 400_000, "and up to now")
+
+
 class Killed(BenchCase):
     """B4's killed host for real: a process of its own drives the soft board over a socket, on the wall clock, and
     is killed. On a loaded computer the link jitters by tens of ms, which the program would rightly refuse to judge:
@@ -317,7 +336,7 @@ class Killed(BenchCase):
         records = self.tmp()
         path = os.pathsep.join([fake] + [p for p in [os.environ.get("PYTHONPATH")] if p])
         with mock.patch.dict(os.environ, {"PYTHONPATH": path}), mock.patch.object(sys, "path", [fake, *sys.path]), \
-                mock.patch.object(sys, "stdin", io.StringIO("\n" * 20)), \
+                mock.patch.object(keyboard, "KEYBOARD", types.SimpleNamespace(ask=patient())), \
                 mock.patch.object(b4, "MAX_JITTER_US", 10 ** 9), contextlib.redirect_stdout(io.StringIO()) as out:
             sys.modules.pop("serial", None)
             try:

@@ -4,11 +4,12 @@
 # Licence Agreement; see LICENSE at the repository root.
 """The two decisions the bench prepares and the owner takes (spec B, B17; owner MD5, OD-E4, OD-E6).
 
-    python native/bench/decisions.py --arm-serial V1-0001            prints both, writes nothing
+    python native/bench/decisions.py --arm-serial V1-0001            prints them, writes nothing
     python native/bench/decisions.py --arm-serial V1-0001 --write    writes them into native/bench/decisions/
 
 ``O8.json``: does teleoperation go through the computer, or on the board itself, and which clock does the relay ship with.
 ``ACCELERATION.json``: the servo's Acceleration in each of the board's modes.
+``STOP_DISTANCE.json``: how many centimetres the claw may run on after a stop at full speed (``x5_stops.STOP_MOST_CM``).
 
 A file holds what the records say (``measured``, ``records``), what follows from it by the written rule (``proposed``, ``why``), what
 else has to be true first (``before_it_ships``), and three empty places: ``decided``, ``decided_by``, ``date``. Only the owner fills
@@ -28,6 +29,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b12_teleop_lag_v1 as b12  # noqa: E402
 import proposed_values as values  # noqa: E402
+import x1_planner as x1  # noqa: E402
+import x5_stops as x5  # noqa: E402
 import x12_leader_noise as x12  # noqa: E402
 from lib import records  # noqa: E402
 from lib.hat_arm import spec  # noqa: E402
@@ -90,13 +93,13 @@ def acceleration(docs, arm):
     table, cited, why = {}, [], []
     for mode, constant in MODES.items():
         old = getattr(spec, constant)
-        found = values.RULES[constant].compute(said, old)
+        found = values.answer(said, constant, old)
         table[mode] = old if found.word == values.KEEP else found.value if found.word == values.CHANGE else None
         cited += found.records
         line = f"{constant}: {found.word}, {found.why}"
         if line not in why:
             why.append(line)
-    verdict, _ids = values._planner(said)
+    verdict = x1.judge(said.of("X1"), x1.maximum_of(docs, arm))
     x8 = records.newest(docs, "X8", arm, acceleration=254)
     measured = {"planner": verdict["planner"], "missing_images": verdict["missing_images"], "capped_by_register_85": verdict.get("bounded_by_register") == 85,
                 "x8_at_254": None if x8 is None else x8["verdict_by_script"], "today": {m: getattr(spec, c) for m, c in MODES.items()}}
@@ -108,7 +111,19 @@ def acceleration(docs, arm):
                   {"stays": "50 in every mode: today's, and the safe one"}, before)
 
 
-DRAFTS = {"O8": o8, "ACCELERATION": acceleration}
+def stop_distance(docs, arm):
+    """The draft of ``STOP_DISTANCE.json``: nothing is proposed, the number is the owner's (``x5_stops.DECISION``)."""
+    said = values.Said(docs, arm)
+    found = values.answer(said, "STOP_MOST_CM", None)
+    measured = {("after the tracker's brake" if tracker else "after a hold"): {
+        c: {k: n.get(k) for k in ("speed_rad_s", "claw_ran_on_cm", "went_on_degrees", "claw_from_the_axis_cm", "computed_cm", "computed_today_cm")}
+        for c, (n, _a) in records.cases(said.of("X5", tracker=tracker, acceleration=254)).items() if n.get("claw_ran_on_cm") is not None} for tracker in (False, True)}
+    return _draft("STOP_DISTANCE", "How many centimetres may the claw run on after a stop at full speed?", arm, measured, found.records, {"most_cm": None},
+                  [f"{found.word}: {found.why}"], {"until_then": "no release is signed: STOP_MOST_CM stands in unmeasured.json"},
+                  [f"the owner's word ({x5.DECISION}), as a decision of its own", "x5_stops.STOP_MOST_CM is that number"])
+
+
+DRAFTS = {"O8": o8, "ACCELERATION": acceleration, "STOP_DISTANCE": stop_distance}
 
 
 def problems(doc, docs=None):
@@ -128,6 +143,11 @@ def problems(doc, docs=None):
         if doc["decided"]["teleop"] not in (COMPUTER, BOARD) or doc["decided"]["relay_tick"] not in ("timer", "state"):
             out.append("teleop is „through the computer“ or „on the board“, relay_tick is timer or state")
         needs = {b12.GATE, "OMX-LAG", x12.GATE}
+    elif doc["decision"] == "STOP_DISTANCE":
+        most = doc["decided"]["most_cm"]
+        if isinstance(most, bool) or not isinstance(most, (int, float)) or not 0 < most < 100:
+            out.append("most_cm is a number of centimetres")
+        needs = {"X5"}
     else:
         if any(type(v) is not int or not 1 <= v <= 254 for v in doc["decided"].values()):
             out.append("an Acceleration is a whole number from 1 to 254 (0 is no limit at all)")

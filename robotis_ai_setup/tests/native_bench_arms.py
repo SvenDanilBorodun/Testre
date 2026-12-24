@@ -21,7 +21,7 @@ import math
 import random
 from unittest import mock
 
-from native_bench_hat import BenchCase, ImagePort, S, SimClock, fs, hat_arm, hostbuild  # noqa: F401 - the tests take them from here
+from native_bench_hat import BenchCase, ImagePort, S, SimClock, Typed, fs, hat_arm, hostbuild, patient  # noqa: F401 - the tests take them from here
 from lib import driver_ast, hat_bars, record, records
 import b9_register_dump
 import x2_inner_loop
@@ -223,17 +223,21 @@ class ArmCase(BenchCase):
 
     def loops(self, args, shape):
         """The arm's X2 record (``test_native_bench_loop.py`` proves that X2 finds these loops)."""
+        sag = (SHAPES[shape] if isinstance(shape, str) else shape).get("sag", 1.0)
+        fits = {joint: {"loop": loop, "validation_rms_ticks": 1.0, "sag_share": sag if joint in "234" else 0.0,
+                        "lag_ms": 2000.0 * loop["zeta"] * (1.0 - loop["kappa"]) / loop["wn"]} for joint, loop in loops_of(shape).items()}
         return record.write_record("X2", x2_inner_loop.__file__, started_at="2026-12-23T00:00:00Z", rig=record.rig(args), firmware=None,
-                                   parameters={"trial": None}, summary={"simulator": loops_of(shape)}, proposed_bar={}, verdict="pass",
+                                   parameters={"trial": None}, summary={"loops": fits, "simulator": loops_of(shape), "cases": {}, "not_run": {}},
+                                   proposed_bar={}, verdict="pass",
                                    records_dir=args.records_dir)
 
     def bench(self, program, sb, args, *, port=None, answer=lambda prompt: "", **kw):
         """As ``BenchCase.bench``, among other records: the newest of the program's own gate."""
-        self.said, self.asked = [], []
+        self.said, self.asked, answers = [], [], patient(answer)
 
         def ask(prompt):
             self.asked.append(prompt)
-            return answer(prompt)
+            return answers(prompt)
 
         arm = hat_arm.HatArm(port or (lambda: S.SoftBoardSerial(sb)), clock=SimClock(sb), say=self.said.append)
         self.arm = arm

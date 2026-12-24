@@ -41,7 +41,6 @@ import io
 import math
 import os
 import sys
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -132,10 +131,10 @@ def _joint_turn(bus, joint, sleep, clock, say):
         say(f"  servo {moved} turned by {delta} ticks. That does not fit: the same joint once more, slowly.")
 
 
-def order_and_signs(bus, driver, sleep=time.sleep, clock=time.monotonic, say=print):
+def order_and_signs(bus, driver, say=print):
     """Which servo turns when he turns a joint, and which way. The movement is waited for, not a key: a key pressed too early says
     nothing about the arm."""
-    fb = bus.fb
+    fb, sleep, clock = bus.fb, bus.fb.time.sleep, bus.fb.time.monotonic
     answered = [sid for sid in ARM_IDS + SILENT_IDS if bus.ping(sid)]
     models = {sid: bus.read_u16(sid, fb.REG_MODEL_NUMBER) for sid in ARM_IDS if sid in answered}
     moves = []
@@ -216,13 +215,13 @@ def claw_ratio(bus, driver, ask):
             "ratio": ratio}
 
 
-def bench_gates(bus, args, ask, sleep=time.sleep, clock=time.monotonic):
+def bench_gates(bus, args, ask):
     """The bench gates asked for: ``{gate: (summary, failures, bar, tables)}`` (failures None: no bar)."""
     fb = bus.fb
     driver = driver_ast.load_driver(fb)
     out = {}
     if {"VR1", "VR3"} & set(args.gate):
-        answered, models, moves = order_and_signs(bus, driver, sleep, clock)
+        answered, models, moves = order_and_signs(bus, driver)
         base = {"answered_ids": answered, "models": {str(k): v for k, v in models.items()}, "moves": moves}
         rows = [[m["joint"], m["name"], m["moved_id"], m["delta_ticks"]] for m in moves]
         table = {"moves": (["joint", "name", "moved_id", "delta_ticks"], rows)}
@@ -299,13 +298,13 @@ def announcement(_args):
     return announce.Announcement("Nothing moves by itself: the arm is limp, your hands move it.", None, announce.LIMP)
 
 
-def run(bus, args, started_at, ask=keyboard.ask, script=__file__, sleep=time.sleep, clock=time.monotonic):
+def run(bus, args, started_at, ask=keyboard.ask, script=__file__):
     verdicts = {}
     if args.manual:
         verdicts[args.manual] = write(args.manual, args, started_at, manual_gate(args.manual, ask), None, {}, {},
                                       script)
         return verdicts
-    for gate, (summary, failures, bar, tables) in bench_gates(bus, args, ask, sleep, clock).items():
+    for gate, (summary, failures, bar, tables) in bench_gates(bus, args, ask).items():
         verdicts[gate] = write(gate, args, started_at, summary, failures, bar, tables, script)
     return verdicts
 

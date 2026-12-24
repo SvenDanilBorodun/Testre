@@ -15,7 +15,7 @@ import pytest
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS / "tools"))
-from sandbox_verdict import Hole, is_ok, judged  # noqa: E402
+from sandbox_verdict import Hole, is_ok, judged, open_by_decision  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
 OK, DENIED, UNREACHABLE = ["ok", "created"], ["error", 5], ["error", 65]
@@ -40,6 +40,26 @@ def test_a_row_is_green_for_one_reason_alone(rows, refusals, wanted):
     assert got == wanted
 
 
+@pytest.mark.parametrize("rows, wanted", [
+    ({"T: read": (OK, OK), "T: delete": (OK, OK)}, "green"), ({"T: read": (OK, OK), "T: delete": (OK, DENIED)}, "red"),
+    ({"T: read": (OK, DENIED)}, "red"), ({"T: read": (OK, ["error", 2])}, "red"),
+    ({"T: read": (OK, DENIED), "U: read": (DENIED, DENIED)}, "red"), ({"T: read": (DENIED, DENIED)}, "skip"),
+    ({"T: read": (OK, OK), "U: read": (DENIED, OK)}, "skip"), ({}, "skip")])
+def test_an_accepted_gap_is_green_only_while_it_is_wide_open(rows, wanted):
+    """Green says that the program DOES get through. One answer that is anything else is red and names itself: the papers would
+    say something that is no longer so."""
+    try:
+        open_by_decision(rows, is_ok)
+        got = "green"
+    except pytest.skip.Exception:
+        got = "skip"
+    except AssertionError as closed:
+        got = "red"
+        assert not isinstance(closed, Hole) and all(str(inside) in str(closed) for outside, inside in rows.values()
+                                                    if outside == OK and inside != OK)
+    assert got == wanted
+
+
 # Tests that are judged by their own words, each with the proof that its attempt took place, or with what it is instead.
 PROVES_ITSELF = {
     "test_the_program_is_somebody_else": "the account's own token beside it",
@@ -56,24 +76,36 @@ PROVES_ITSELF = {
     "test_what_a_student_process_can_tell_of_our_window": "a written residual: recorded, not judged",
     "test_measure_which_volumes_open": "recorded, not judged",
 }
+# Rows that are green over a hole, each with the owner's decision. C6-04 signs each as a residual.
+ACCEPTED = {"test_a_student_process_does_reach_a_drive_without_access_lists": "D-20261224-usb-stick-open-to-programs"}
 
 
-def _judges(function: ast.FunctionDef) -> bool:
-    return any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("judged", "_refused")
+def _rows() -> dict[str, ast.FunctionDef]:
+    tree = ast.parse((TESTS / "test_sandbox_escape_matrix.py").read_text(encoding="utf-8"))
+    return {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")}
+
+
+def _calls(function: ast.FunctionDef, *names: str) -> bool:
+    return any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in names
                for node in ast.walk(function))
 
 
 def test_no_row_of_the_matrix_goes_round_the_judge():
     """A new one says how it is known that its attempt took place, or it goes through ``judged`` or the stricter ``_refused``."""
-    tree = ast.parse((TESTS / "test_sandbox_escape_matrix.py").read_text(encoding="utf-8"))
-    rows = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")}
-    assert {name for name, node in rows.items() if not _judges(node)} == set(PROVES_ITSELF)
+    unjudged = {name for name, row in _rows().items() if not _calls(row, "judged", "_refused")}
+    assert unjudged == set(PROVES_ITSELF) | set(ACCEPTED)
+
+
+def test_a_row_that_is_green_over_a_hole_names_the_decision():
+    """Nobody may take it for a wall: its name says that the program gets through, its text who accepted that."""
+    accepted = {name: row for name, row in _rows().items() if _calls(row, "open_by_decision")}
+    assert set(accepted) == set(ACCEPTED)
+    assert [name for name, row in accepted.items() if ACCEPTED[name] not in (ast.get_docstring(row) or "")] == []
 
 
 def test_an_open_gap_expects_the_hole_itself_and_says_when_it_is_closed():
-    """``strict``: the day the program is refused the row turns red. ``raises=Hole``: a broken probe is no gap „as expected"."""
-    tree = ast.parse((TESTS / "test_sandbox_escape_matrix.py").read_text(encoding="utf-8"))
-    marks = [mark for node in tree.body if isinstance(node, ast.FunctionDef) for mark in node.decorator_list
-             if "xfail" in ast.unparse(mark)]
-    assert marks and all({"strict=True", "raises=Hole"} <= {f"{k.arg}={ast.unparse(k.value)}" for k in mark.keywords}
-                         for mark in marks if isinstance(mark, ast.Call)) and all(isinstance(mark, ast.Call) for mark in marks)
+    """One the owner has not answered for. ``strict``: the day the program is refused the row turns red. ``raises=Hole``: a
+    broken probe is no gap „as expected". There is none today."""
+    marks = [mark for row in _rows().values() for mark in row.decorator_list if "xfail" in ast.unparse(mark)]
+    assert [ast.unparse(mark) for mark in marks if not isinstance(mark, ast.Call) or not
+            {"strict=True", "raises=Hole"} <= {f"{k.arg}={ast.unparse(k.value)}" for k in mark.keywords}] == []

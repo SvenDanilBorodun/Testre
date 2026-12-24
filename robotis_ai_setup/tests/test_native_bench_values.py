@@ -571,12 +571,17 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.one("BAR_CYCLE_US", built("aa", "1") + built("aa", "9", 3600)).word, STOP, "two builds of one commit are two builds")
 
     def test_the_maps_outlive_the_images_that_are_built_from_them(self):
-        """What the servos' loads say in 200 poses is true of the arm; the presses and the half hour are true of the image they ran on."""
+        """What the servos' loads say in 200 poses is true of the arm, and so are B6's presses, which the numbers are reckoned from; X11's are true of the image
+        they ran on."""
         def ran(one, commit, **more):
             return dict(copy.deepcopy(one), parameters=dict(one["parameters"], image="b1-bench-50", git_sha=commit, **more), firmware={"variant": "bench", "build_number": 1, "sha256": commit})
-        docs = records.marked([ran(maps(), "aa", true_of=records.THE_ARM), ran(presses(), "aa"), ran(x9()[0], "bb")])
-        self.assertEqual([bool(d["older"]) for d in docs], [False, True, False])
-        changed = records.marked([ran(maps(), "aa", true_of=records.THE_ARM), doc(records.CHANGED, {"what": "servo 3 replaced"}, "no_bar")])
+
+        def b6_says(*argv):
+            return {k: v for k, v in b6.parameters(b6.parse_args([*argv, "--port", "x", "--arm-serial", "V1-TEST"])).items() if k == "true_of"}
+        docs = records.marked([ran(maps(), "aa", **b6_says("maps")), ran(presses(), "aa", **b6_says("contact")), ran(presses(), "aa", **b6_says("contact", "--gate", "X11")),
+                               ran(x9()[0], "bb")])
+        self.assertEqual([bool(d["older"]) for d in docs], [False, False, True, False])
+        changed = records.marked([ran(maps(), "aa", **b6_says("maps")), doc(records.CHANGED, {"what": "servo 3 replaced"}, "no_bar")])
         self.assertTrue(changed[0]["older"], "but not another arm")
 
     def test_a_joint_x1_has_no_answer_for_keeps_nothing(self):

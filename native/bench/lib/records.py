@@ -38,7 +38,7 @@ def _when(doc):
 
 # ── what the arm was before its last change ─────────────────────────────────
 CHANGED = "CHANGED"
-THE_ARM = "the arm, whatever runs on the board"          # ``parameters.true_of`` of a record that another build of the firmware does not make older
+THE_ARM = "the arm, whatever runs on the board"          # ``parameters.true_of`` of a record that no other build of the firmware makes older
 # In a register dump: what changes by itself, or by what a program writes, and is no setting.
 LIVE = ("present_voltage", "acceleration", "torque_limit", "lock", "unread_registers")
 

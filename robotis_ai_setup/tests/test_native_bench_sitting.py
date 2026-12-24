@@ -116,9 +116,9 @@ class SittingCase(unittest.TestCase):
         elif name == "x2_inner_loop.py":
             self.write("X2", {"loops": {j: {"loop": {}, "validation_rms_ticks": 1.0} for j in "123456"}}, {"trial": value("--trial")}, image=self.rig["versions"][image])
         elif name == "b6_collision.py" and argv[1] == "soak":
-            self.write(gates[0], {"false_trips": 0, "failures": []}, {"run": "soak"})
+            self.write(gates[0], {"false_trips": 0, "failures": []}, {"run": "soak", "fit_record": sitting.b6.spec.COLLISION_FIT_RECORD})
         elif name == "b6_collision.py":
-            about = {"run": argv[1], **({"true_of": records.THE_ARM} if argv[1] == "maps" else {})}
+            about = sitting.b6.parameters(sitting.b6.parse_args([*argv[1:], "--arm-serial", "V1-TEST"]))
             self.write(gates[0] if gates else "B6", {"cases": {c: {"failures": []} for c in left}, "not_run": {}}, about, image=self.rig["versions"][image])
         elif name == "b6_fit.py":
             took = {run: [d["record_id"] for d in sitting.b6_fit.of_run(self.docs(), "V1-TEST", run)] for run in ("maps", "soak", "contact")}
@@ -406,11 +406,23 @@ class Done(SittingCase):
 
 class Runner(SittingCase):
     RIGHT_WEIGHTS = staticmethod(lambda: mock.patch.object(sitting.b6_fit, "not_taken_over", lambda _docs, _arm: None))
-    KNOWS_THE_ARM = staticmethod(lambda: mock.patch.object(sitting.b6.spec, "COLLISION_FIT_RECORD", "B6-20270115-1"))
+    KNOWS_THE_ARM = staticmethod(lambda named="B6-20270115-1": mock.patch.object(sitting.b6.spec, "COLLISION_FIT_RECORD", named))
 
-    def test_the_collision_stop_waits_twice_for_the_build_session(self):
-        """First the maps, which need nothing; the evaluation once the weights are the scale's; the stop itself once the images know the arm. And the maps
-        are not asked for again when new images are built from them."""
+    def fitted_from(self):
+        """What the newest evaluation's block writes into ``COLLISION_FIT_RECORD``."""
+        return ",".join(sitting.b6_fit.of_run(self.docs(), "V1-TEST", "fit")[-1]["parameters"]["records"])
+
+    def new_images(self, commit):
+        """The build session's: other firmware, on which the first sittings have been played again."""
+        self.rig["commits"] = {name: commit * 20 for name in self.rig["commits"]}
+        self.write("B4", {"cases": {}, "not_run": {}}, {}, image=self.rig["versions"]["prod"])
+
+    def ran_of_the_stop(self):
+        return [" ".join(a[1:4] if a[1] == "maps" else (a[1], a[3])) if a[0] == "b6_collision.py" else a[0] for a in self.started if a[0].startswith("b6")]
+
+    def test_the_collision_stop_waits_three_times_for_the_build_session(self):
+        """First the maps, which need nothing; the evaluation once the weights are the scale's; the stop itself once the images know the arm; and X11 once they
+        have what ships. Neither the maps nor B6's presses are asked for again when images are built from them."""
         for number in range(1, 6):
             self.assertEqual(self.play(number), 0)
         self.started.clear()
@@ -424,18 +436,26 @@ class Runner(SittingCase):
             self.assertEqual(self.play(6), 1)
             self.assertEqual([a[0] for a in self.started], ["b6_fit.py"])
             self.assertIn("for the build session: it puts the numbers of „evaluate“ into the board's images", next(line for line in reversed(self.said) if " press " in line))
-            self.rig["commits"] = {name: "22" * 20 for name in self.rig["commits"]}
-            with self.KNOWS_THE_ARM():
-                self.write("B4", {"cases": {}, "not_run": {}}, {}, image=self.rig["versions"]["prod"], commit="22" * 20)
+            self.new_images("22")
+            with self.KNOWS_THE_ARM(self.fitted_from()):
                 self.assertEqual(self.play(6), 1)
                 self.assertIn("for checklist", next(line for line in reversed(self.said) if " press " in line), "nobody stands at an arm whose stops were tested on another image")
                 for number in range(1, 6):
                     self.play(number)
                 self.started.clear()
+                self.assertEqual(self.play(6), 1)
+                self.assertEqual(self.ran_of_the_stop(), ["contact B6", "soak B6", "b6_fit.py"], "no maps again; and the evaluation once more, with both")
+                self.assertIn("for the build session: it sets what ships", next(line for line in reversed(self.said) if " press-shipping " in line))
+            self.new_images("33")
+            with self.KNOWS_THE_ARM(self.fitted_from()):
+                for number in range(1, 6):
+                    self.play(number)
+                self.started.clear()
                 self.assertEqual(self.play(6), 0, self.said[-3:])
-        self.assertEqual([a[1] for a in self.started if a[0] == "b6_collision.py"], ["contact", "soak", "contact", "soak"], "no maps again")
-        self.assertEqual(sum(a[0] == "b6_fit.py" for a in self.started), 1, "once more, with the presses and the half hour")
-        self.assertIn("--program-scope", self.started[-1])
+                self.assertEqual(self.ran_of_the_stop(), ["contact X11", "soak X11"], "what the numbers come from is not measured twice")
+                self.assertIn("--program-scope", self.started[-1])
+            with self.KNOWS_THE_ARM("B6-20270202-1"):
+                self.assertEqual(self.left("half-hour-shipping"), ["X11"], "with other numbers it is another stop")
 
     def test_nobody_believes_in_a_stop_that_is_not_there(self):
         """Every program that has the board move the arm says so in its announcement, and every page of such a sitting."""
@@ -455,21 +475,24 @@ class Runner(SittingCase):
                         self.assertIsNotNone(self.step(name).waits([], self.rig))
 
     def test_all_in_order_and_nothing_twice(self):
-        with self.RIGHT_WEIGHTS(), self.KNOWS_THE_ARM():
-            self.all_in_order()
+        for number in range(1, 6):
+            self.complete(number)
+        with self.RIGHT_WEIGHTS():
+            with self.KNOWS_THE_ARM():
+                self.assertEqual(self.play(6), 1, "what ships is still to be set")
+            with self.KNOWS_THE_ARM(self.fitted_from()):
+                self.complete(6)
+                ran = [a[0] for a in self.started]
+                self.assertEqual(ran.count("rg_h1_hold_home.py"), 11, "the two hours are the hold at HOME without a payload too")
+                self.assertEqual(ran.count("shoulder_load.py"), 1)
+                self.started.clear()
+                for number in sitting.SITTINGS:
+                    self.assertEqual(self.play(number), 0)
+                self.assertEqual(self.started, [], "everything is recorded")
 
-    def all_in_order(self):
-        for number in sitting.SITTINGS:
-            code = self.play(number)
-            self.assertEqual(code, 0, self.said[-3:])
-            self.assertIn("complete", self.said[-1])
-        ran = [a[0] for a in self.started]
-        self.assertEqual(ran.count("rg_h1_hold_home.py"), 11, "the two hours are the hold at HOME without a payload too")
-        self.assertEqual(ran.count("shoulder_load.py"), 1)
-        self.started.clear()
-        for number in sitting.SITTINGS:
-            self.assertEqual(self.play(number), 0)
-        self.assertEqual(self.started, [], "everything is recorded")
+    def complete(self, number):
+        self.assertEqual(self.play(number), 0, self.said[-3:])
+        self.assertIn("complete", self.said[-1])
 
     def test_a_capped_arm_gets_its_trial_and_loses_it_again(self):
         self.maximum = 150

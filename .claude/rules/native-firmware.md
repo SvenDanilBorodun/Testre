@@ -11,6 +11,7 @@ paths:
   - "native/bench/hil_checklist.py"
   - "native/bench/vr11_joint4.py"
   - "native/bench/x*.py"
+  - "native/bench/b6_*.py"
   - "native/bench/b12_teleop_lag_v1.py"
   - "native/bench/b13_windows_soak.py"
   - "native/bench/sitting.py"
@@ -44,10 +45,13 @@ paths:
   - "robotis_ai_setup/tests/native_bench_*.py"
   - "robotis_ai_setup/tests/test_native_bench_*.py"
   - "robotis_ai_setup/tests/test_native_unmeasured.py"
+  - "robotis_ai_setup/tests/test_native_collision*.py"
+  - "robotis_ai_setup/tests/native_collision_arms.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
   - "native/armlink/edubotics_armlink/link.py"
   - "native/bench/README.md"
+  - "native/protocol/edubotics_boardproto/arm_spec_gen.py"
   - "robotis_ai_setup/docker/open_manipulator/feetech_geometry.py"
 ---
 
@@ -105,4 +109,5 @@ _The HAT (A)'s firmware (spec B, B03, B08, B09): two tasks and what crosses betw
 - **How far a joint runs on after a stop has two limits.** Relative: 1.3 times what this arm's own servo can (v²/2A + v·τ from X1 and X2, `lib/stops.py::Servos`); beyond it X5 and X6 fail. Absolute: the owner's (`D-20261224-stop-distance-after-the-bench`), who decides it with the measured centimetres in hand; until then `x5_stops.py::STOP_MOST_CM` is None, X5 gives no pass, and its entry in `unmeasured.json` keeps the list from being empty. X1 and X2 measure and never fail an arm for what they find; the bars of the others (rest, lag) follow their two numbers within limits (`hat_bars.py::own`), and X2 names a joint that hangs or trails beyond them at once. A board that writes other goals than its own rule gives fails whatever the servo makes of them (`goals_beside`). No bar is changed in a program.
 - **The record is on the disk after every case** (`record.Keeper`), and every way out, Ctrl+C, a closed console, a defect, a pulled cable, a full disk, leaves a whole one that never says „pass" (`test_native_bench_ways_out.py`); a run that was broken off is never „done" for the sitting (`records.whole`). What was tested is what was flashed: the board names its version and its commit, and `flash_image.py` reads the chip back before it leaves an image where it is.
 - **A trial value in a servo's EEPROM is written only by `trial_registers.py`**, the old values on the disk before the first write; until `restore` has read them again after a power cycle every program that asks `bench_bus.require_bench` refuses to start. A run made with a trial counts only when the value was still there when the first `restore` began (`lib/trial.py::counts`), which is noted before its first write. `set` takes only the arm's own values for the old ones: it refuses when a servo carries the trial value already or differs from the arm's newest register dump.
+- **Nobody at the bench believes in a collision stop that is not there**: every program that has the board move the arm says in its announcement whether it is armed (`announce.COLLISION`, or its own `stop`), and the pages print it. A run that tests the stop needs the board's own word that it is armed (STATE flags), or it fails; a trip that nobody asked for fails the case it happened in (`hat_arm.trip_said`). The maps are true of the arm and outlive new images (`records.THE_ARM`); `b6_fit.py` gives no numbers for the arm spec before the scale and the corrected masses (`not_taken_over`), and X11 waits for images that carry the last evaluation's numbers.
 - **`sitting.py` holds the order of everything the owner does**, with what each step waits for; `sittings/*.md` are printed from it (`--page`), never written by hand. A step that fails holds back what rests on it, across sittings. SW1 is glued after sitting 4. A later package's steps beside the limp arm go into `BESIDE_THE_LIMP_ARM`. `test_native_bench_play.py` plays the sittings from the real command lines with a simulated person: a new prompt or a renamed field shows there.

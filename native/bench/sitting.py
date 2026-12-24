@@ -271,6 +271,13 @@ def knows_the_arm(_docs, _rig):
     return None if b6.spec.COLLISION_FIT_RECORD else "for the build session: it puts the numbers of „evaluate“ into the board's images"
 
 
+def what_ships(docs, rig):
+    """X11 proves the numbers of „evaluate-again“: the images have them when the model's record names what that evaluation took in."""
+    named = set((b6.spec.COLLISION_FIT_RECORD or "").split(","))
+    again = [d for d in b6_fit.of_run(docs, rig["arm_serial"], "fit") if d["verdict_by_script"] == "pass" and d["parameters"]["contact_records"]]
+    return None if any(named == set(d["parameters"]["records"]) for d in again) else "for the build session: it sets what ships, with the numbers of „evaluate-again“"
+
+
 def evaluated(*runs):
     """The newest evaluation that did not fail took in every B6 record of ``runs``, and of each there is one."""
     def left(docs, rig):
@@ -295,11 +302,16 @@ def evaluation(name, what, holds_back, *runs):
 
 
 def stop_step(gate, name, what, minutes, run, *own, see, **more):
-    """A test of the stop itself, on the image that ships."""
+    """A test of the stop itself. B6's are what the numbers that ship are reckoned from, on whatever numbers they ran; X11's prove these and no others."""
+    waits = what_ships if gate == "X11" else knows_the_arm
     if run == "contact":
         return Step(name, what, minutes, FREE_ESP32, "prod", on_board("b6_collision.py", "contact", "--gate", gate, *own, option="--cases", every=b6.CONTACT_CASES),
-                    cases(gate, b6.CONTACT_CASES, "prod", run="contact"), see, WRITE_DOWN, waits=knows_the_arm, **more)
-    return with_leader(name, b6, minutes, what, see, "soak", "--gate", gate, *own)._replace(left=once(gate, complete=True, run="soak"), waits=knows_the_arm, **more)
+                    cases(gate, b6.CONTACT_CASES, "prod" if gate == "X11" else None, run="contact"), see, WRITE_DOWN, waits=waits, **more)
+
+    def left(docs, rig):
+        these = {"fit_record": b6.spec.COLLISION_FIT_RECORD} if gate == "X11" else {}
+        return once(gate, complete=True, run="soak", **these)(docs, rig)
+    return with_leader(name, b6, minutes, what, see, "soak", "--gate", gate, *own)._replace(left=left, waits=waits, **more)
 
 
 SITTINGS = {

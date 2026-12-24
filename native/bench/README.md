@@ -22,8 +22,8 @@ re-typed piece, one iteration of the driver's write loop, is held byte-equal to 
 ## Start here: the sittings
 
 Everything that is still to be measured is ordered into four sittings of two and a half to three and a half hours, each of which you can
-break off after any step, and a fifth that waits
-for the leader arm. Each has a page to print, `native/bench/sittings/1.md` to `5.md`: what lies on the table, what is
+break off after any step, a fifth that waits for the leader arm, and a sixth for the collision stop, in parts, with the build session's work between
+them (section 20). Each has a page to print, `native/bench/sittings/1.md` to `6.md`: what lies on the table, what is
 plugged where, the steps with their minutes, what moves and how fast, what you should see, what to do if not, when to pull
 the 12 V, what Ctrl+C does. The sections below explain the single programs. The programs make those pages
 (`sitting.py 3 --page`): a page and a program cannot say different things.
@@ -33,7 +33,7 @@ Once, on the Docker machine: `native/bench/images.sh` builds the seven images th
 
 ```
 python native/bench/sitting.py rig        (once: the arm, the ports, the supply)
-python native/bench/sitting.py 1          (then 2, 3, 4)
+python native/bench/sitting.py 1          (then 2, 3, 4, and the first part of 6)
 ```
 
 It says which step is next, prints the command and starts it when you type `go`. Before that it asks for what your hands have to do: the 12 V,
@@ -823,74 +823,59 @@ supply (section 16). The follower comes to the leader before each part: hold the
 **What nobody has measured yet**: `python native/bench/unmeasured.py` lists every constant the firmware runs on that waits
 for one of these gates. An entry goes when you have signed its record off.
 
-## 20. B6 and X11 — the collision stop on the follower board (`b6_collision.py`, `b6_fit.py`)
+## 20. B6 and X11 — the collision stop (`b6_collision.py`, `b6_fit.py`)
 
-Phase 3 (spec B, B16): HAT (A) with the `bench` firmware built with the kernel and the collision stop (B09), the V1
-follower, for the soak the built leader on its own adapter; the wrist camera mounted if it exists (`--camera-mounted
-wrist:<model>`; B6 is repeated once it is). The camera tower is not mounted: the load-map poses are judged against the
-table, the arm itself and the servos' load only. Each run first checks that the board's ARM_SPEC is this checkout's.
-`--gate X11` records these runs as X11's re-run of B6 under the executor configuration that ships, re-run whenever that
-configuration changes; X11 itself is more (appendix proofs X11): 180 legs of every moving arm motion in seven classes
-(program contact and transit legs, jog moves, replays of recorded takes, manual home glides, activation home glides,
-sync glides) and a spring-gauge fingertip and pinch force at `Max_Torque_Limit` 800 for joints 2–3, which these tools do
-not drive. Records go to `native/bench/records/phase3/`.
+The board stops the arm when a servo carries much more, or much less, than the arm's own weight explains (spec B, B16). For that it must know this arm.
+**As long as it does not, its collision stop is not armed**: `COLLISION_FIT_RECORD` in `native/protocol/arm_spec.py` is `None`, every program that moves the
+arm says so before it starts, and so does every page. Then only you stop the arm.
+
+Sitting 6 (`python native/bench/sitting.py 6`) has the steps in their order and says what it waits for. Three times that is the build session:
+
+| | Step | Needs | What it gives |
+|---|---|---|---|
+| 1 | `load-maps-0.3`, `-0.8`, `-1.6` | nothing but the first sittings; no weights, no fit | what each servo carries in 200 poses, at rest and moving |
+| 2 | *the build session* | the scale (sitting 1, `weigh`) | the masses in the stop's model are this arm's. The drawing's are twice too heavy |
+| 3 | `evaluate` | 1 and 2 | the first numbers: a block for `arm_spec.py` |
+| 4 | *the build session* | 3 | new images with these numbers; sitting 3's checklist once more on them |
+| 5 | `press`, `half-hour` | 4; for the half hour the leader | how hard it must be pressed, and whether it ever stops for nothing |
+| 6 | `evaluate-again` | 5 | the numbers that ship, for your signature |
+| 7 | *the build session* | 6 | the images that ship |
+| 8 | `press-shipping`, `half-hour-shipping` | 7 | X11: the same two on what ships |
+
+The maps and the presses stay valid when the build session makes new images from them: they are true of the arm. They are not when a servo, the supply or a printed
+part was changed (`sitting.py changed`), and B6 is repeated once a wrist camera is mounted (`--camera-mounted wrist:<model>`).
 
 ```
 python native/bench/b6_collision.py maps --bench --port COM5 --arm-serial V1-0001
-python native/bench/b6_fit.py native/bench/records/phase3/B6-<date>-1
+python native/bench/b6_fit.py --arm-serial V1-0001
 python native/bench/b6_collision.py contact --bench --port COM5 --arm-serial V1-0001
 python native/bench/b6_collision.py soak --bench --port COM5 --leader-port COM7 --arm-serial V1-0001
-python native/bench/b6_fit.py native/bench/records/phase3/B6-<maps> native/bench/records/phase3/B6-<soak> \
-    --contact native/bench/records/phase3/B6-<contact>
 ```
 
-The order matters: until a fit exists the firmware judges with design values whose load sign and scale are guesses
-(`COLLISION_FIT_RECORD` None in `arm_spec.py`), so a wrong guess would trip the soak at rest. Maps first (the stop is
-not armed there), then the fit, then — with the fitted values in a new `bench` build — contact and soak.
+- **maps**: from HOME through five blocks of forty poses and back to HOME, at three speeds, a second in every pose. The poses are in `b6_poses.json`;
+  `b6_poses.py` wrote them (seeded) and says what it asked of every glide: 30 mm above the table, clear of the arm itself, no joint above 40 % of its
+  `Max_Torque_Limit` (a third more weight than calculated still stays under the shoulder's stop rule). A record a speed, kept after every block; what is
+  missing is asked for again, nothing else. A servo that protects itself ends the run: the arm stays where it is, and you take it. Nothing is judged here beyond
+  that: what the loads mean is the evaluation's.
+- **`b6_fit.py`** takes all of this arm's own records by itself: the maps, the soaks without a trip, the presses. It leaves out every cycle with a missed reply
+  or a status bit. For each joint it fits a and d at rest (a only where gravity acts: joints 2 to 4), then b and c in motion; every fifth block of 500 cycles
+  is held out and judged on its own. θ is 6 σ of what is left at rest, 100 at least, and a θ that does not clear the largest run of 15 cycles by 10 % fails.
+  It replays its numbers on the board's own detector: never a trip where nothing touched the arm, a trip in every press. **It gives no block for `arm_spec.py`**
+  while this arm has not been on the scale, while the model's moving links weigh more or less than any real arm's (0.6 to 1.0 kg), or while a block of the maps
+  is missing: it says which.
+- **contact**: the arm holds HOME; three points (the claw's tip, the forearm just before the wrist, the upper arm at its middle), three times each. It asks you
+  to come near, says PRESS NOW, and you press slowly until it gives way; then you type the gauge's peak. 15 N at the claw's tip is the most, and 150 ms after the
+  debounce. A stop that the board does not call armed is a failure, not a quiet pass. How much the joint still presses a second after the trip is in the record
+  (`pressed_before_and_after`), for your decision whether a tripped joint should give way as well.
+- **soak**: half an hour behind the leader. Every trip is a false one, counted, and it goes on after your word. It says „pass“ only when the board called its stop
+  armed all the time and the arm came to rest at least twice a minute: it judges an arm that rests, and one that never does proves nothing.
+- `--gate X11` names these runs X11's; `--program-scope` adds programs to what the stop guards.
 
-1. **maps** (about 25 minutes at `--poses 200`; picking the poses takes a minute or two): the arm glides between
-   seeded poses at three speeds and holds each pose for a second; nothing touches it. Every glide, the last one back
-   to HOME included, stays at least 30 mm above the table (the driver's box model), clear of the arm itself (the
-   product's box model, `workflow/arm_geometry.py`) and asks no joint for more than 60 % of its `Max_Torque_Limit` in
-   the board's model (the servo's overload protection acts above 80 %), and every held pose no more than 95 % of
-   that (the observation pose, at 479 of 480, is left out until the V1 mass update). The first glide, from where the
-   arm stands, must pass the same rules: otherwise the run refuses to start; bring the arm near HOME by hand. The
-   stop is not armed here (HOLD and MOVING without PROGRAM). The record holds every STATE (position, speed,
-   `Present_Load`, status) and every HEALTH (`Present_Current` beside it) and the residual of the board's current
-   model per joint, at rest and moving. A collision event here is a failure; a servo's protection bit (overload,
-   overcurrent, overheat) stops the run at once and torques the arm off (hold it: it falls), a failure too. Ctrl+C
-   or an error ends the run with a partial record.
-2. **The fit**: `b6_fit.py` reads the maps record (and later soak records too; a contact record is refused there) and,
-   leaving out every cycle with a missed reply or a status bit, fits each joint's a and d on the cycles at rest
-   (a only for joints 2–4, the ones with a gravity torque), then b and c on the moving ones, with ω0 the arm spec's,
-   `--omega0`, or `--scan-omega0`; every fifth block of 500 cycles is held out and judged on its own. It proposes
-   θ = max(k·σ at rest, floor) (defaults k 6, floor 100: 10 % of full scale) and fails a θ that does not clear, by
-   10 %, the largest run of 15 cycles at rest whose |residual| stays above it (what trips), on the fitted and on the
-   held-out cycles; it reports the two signs apart and the rest residual by the direction the joint last moved in
-   (stiction). It replays the proposal on the board's detector: never a trip on the maps and soak records, a trip in
-   every pressed trial of each `--contact` record. It prints the `arm_spec.py` block (with `COLLISION_FIT_RECORD`
-   naming the records) and writes its own record. Tell the build session; it moves the block
-   into `arm_spec.py` for a new `bench` build (the stop counts as signed only with your sign-off, after 3 and 4).
-3. **contact** (on the fitted build): the arm holds HOME in SETPOINT (the script adds SETPOINT to the stop's scope for
-   this run). At each of three points (the claw's tip, the forearm just before the wrist, the upper arm at its
-   middle), three times: press a spring gauge at right angles, slowly, until the arm stops; then type the gauge's
-   peak reading in newtons. The script records the force, the latency (from the first cycle of the run of candidates
-   that tripped to the trip, recomputed from the STATEs with the board's model) and the event's joints and residuals,
-   clears the latch and energises again. Proposed bars: at most 15 N at the claw's tip (the OMX baseline instead,
-   where it was measured the same way), a latency of at most 150 ms after the debounce. For the owner's decision on a
-   compliant reaction (lowering the tripped joint's `Torque_Limit` instead of holding it), the run must also measure
-   how long the arm takes to release the gauge after the trip and the gravity load the tripped joint holds then.
-4. **soak** (on the fitted build, `--minutes 30`): the script runs the arm link's own core with this script as the
-   engine and switches teleop on (PREPARE, the sync glide, TELEOP_ON). Teleoperate freely; let the arm touch nothing.
-   Every collision event is a false trip: counted, its joints and residuals recorded, teleop activated again (hold
-   the leader still then). Proposed bar: 0 false trips in 30 minutes. `--program-scope` adds PROGRAM to the scope
-   (X11's legs). A soak record can join the fit's input (its moving σ). Ctrl+C or an error ends the soak with a
-   partial record.
-5. **The fit again**, on the maps and soak records with the contact record as `--contact`: the proposal the owner
-   signs replays without a trip on everything collision-free and trips in every pressed trial.
+X11 is more than these two: 180 legs of every moving arm motion in seven classes (program contact and transit legs, jog moves, replays, the two home glides, the
+sync glide). The app itself drives them, so they wait for it; until they are done without a false trip the stop guards teleoperation alone.
 
 ## After the session
 
-Commit the records under `native/bench/records/phase1/` (phase 3's under `phase3/`). Tell the build session which
+Commit the records under `native/bench/records/phase1/`. Tell the build session which
 proposed bars
 you approve, change or reject; it writes the sign-off files from your message, quoted verbatim.

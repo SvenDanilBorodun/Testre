@@ -1376,6 +1376,7 @@
     "native/bench/hil_checklist.py",
     "native/bench/vr11_joint4.py",
     "native/bench/x*.py",
+    "native/bench/b6_*.py",
     "native/bench/b12_teleop_lag_v1.py",
     "native/bench/b13_windows_soak.py",
     "native/bench/sitting.py",
@@ -1408,11 +1409,14 @@
     "robotis_ai_setup/tests/test_native_kernel_*.py",
     "robotis_ai_setup/tests/native_bench_*.py",
     "robotis_ai_setup/tests/test_native_bench_*.py",
-    "robotis_ai_setup/tests/test_native_unmeasured.py"
+    "robotis_ai_setup/tests/test_native_unmeasured.py",
+    "robotis_ai_setup/tests/test_native_collision*.py",
+    "robotis_ai_setup/tests/native_collision_arms.py"
    ],
    "mentions": [
     "native/armlink/edubotics_armlink/link.py",
     "native/bench/README.md",
+    "native/protocol/edubotics_boardproto/arm_spec_gen.py",
     "robotis_ai_setup/docker/open_manipulator/feetech_geometry.py"
    ],
    "lines": [
@@ -1429,7 +1433,7 @@
     "5ba6b439d4e43cfa",
     "f85409256b19cf98",
     "e3b0c44298fc1c14",
-    "390664a495ae2c46",
+    "d5b1c9c8ce62b930",
     "e3b0c44298fc1c14",
     "2e1a4c7288e14603",
     "e3b0c44298fc1c14",
@@ -1471,6 +1475,7 @@
     "790897f1d7c0bfd8",
     "581ecbc25fbece8d",
     "cb8f616a91bcbc0d",
+    "14233a5161511862",
     "6ba44f57223e6988",
     "e3b0c44298fc1c14"
    ]

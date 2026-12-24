@@ -271,8 +271,9 @@ def newtons(ask):
 def one_press(arm, ask, case):
     point, _k = case.split(":")
     moves.comes_to_rest(arm)
-    ask(f"The arm holds HOME and does not move. Come near with the spring gauge, set it to zero, and hold its tip against {POINTS[point]}, at right angles, without "
-        "pressing. The other hand stays off the arm. Press Enter ")
+    keyboard.go(ask, f"The arm holds HOME and does not move. Come near with the spring gauge, set it to zero, and hold its tip against {POINTS[point]}, at right angles, "
+                     "without pressing. The other hand stays off the arm. Then wait for the words PRESS NOW: from then on THE ARM MOVES under your hand, it gives way by a "
+                     "few centimetres. Type press and Enter ")
     held = convert.waypoint_ticks(arm.held())
     arm.heard.clear()
     arm.must("MODE", mode=G.MODE_SETPOINT, reserved=0)
@@ -415,7 +416,8 @@ def parameters(args):
     armed = {"maps": "not armed", "contact": "SETPOINT, by CONFIG", "soak": "TELEOP, by its fit" + (", and PROGRAM, by CONFIG" if args.program_scope else "")}[args.run]
     return {"run": args.run, "fit_record": spec.COLLISION_FIT_RECORD, "collision_stop": armed, "camera_mounted": args.camera_mounted, "port": args.port,
             **({"cases": list(args.cases)} if args.run != "soak" else {"minutes": args.minutes, "program_scope": args.program_scope}),
-            **({"true_of": records.THE_ARM} if args.run == "maps" else {})}      # they must outlive the images that are built from them
+            # what the numbers are reckoned from outlives the images that are built with them; X11's presses prove one image
+            **({"true_of": records.THE_ARM} if args.run == "maps" or args.run == "contact" and args.gate == "B6" else {})}
 
 
 def announcement(args):

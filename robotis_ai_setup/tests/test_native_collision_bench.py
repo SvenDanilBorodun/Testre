@@ -42,7 +42,7 @@ except ImportError:
     numpy = None
 
 FITTED = "BP_TEST_FITTED=1"
-RECORD = "B6-20270115-1"
+FIT_RECORD = "B6-20270115-1"
 TRUE = model.Model(a=(340.0, 230.0, -190.0, 310.0, 340.0), b=(9.0, -14.0, 22.0, 6.0, -11.0),
                    c=(3.0, -5.0, 8.0, 1.5, -2.5), d=(-4.0, 18.0, -12.0, 6.5, 2.0), theta=(300.0,) * 5,
                    omega0_steps=(19,) * 5)                          # ω0 = 0.03 rad/s (⌊0.03 / RAD_PER_TICK⌋ = 19)
@@ -266,7 +266,7 @@ class B6Case(ArmCase):
             word = hat_arm.keyboard.WORD.search(prompt)
             return answer(prompt, bus) or (word.group(1) if word else "")
         self.sb, self.arm = sb, hat_arm.HatArm(lambda: ImagePort(sb, "b1-bench-50"), clock=SimClock(sb), say=say)
-        patched = mock.patch.object(spec, "COLLISION_FIT_RECORD", RECORD if fitted else spec.COLLISION_FIT_RECORD)
+        patched = mock.patch.object(spec, "COLLISION_FIT_RECORD", FIT_RECORD if fitted else spec.COLLISION_FIT_RECORD)
         with patched, self.arm as arm:
             try:
                 verdict = b6.run(arm, args, "2026-12-25T00:00:00Z", ask=ask)
@@ -365,7 +365,7 @@ class Presses(B6Case):
     def test_a_stop_that_knows_the_arm(self):
         verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, **self.press())
         self.assertEqual((verdict, doc["summary"]["failures"]), ("pass", []))
-        self.assertEqual((doc["parameters"]["fit_record"], doc["parameters"]["collision_stop"]), (RECORD, "SETPOINT, by CONFIG"))
+        self.assertEqual((doc["parameters"]["fit_record"], doc["parameters"]["collision_stop"]), (FIT_RECORD, "SETPOINT, by CONFIG"))
         for case, n in doc["summary"]["cases"].items():
             with self.subTest(case=case):
                 self.assertEqual((n["force_n"], n["touched"], n["joint_mask"]), (9.5, True, 1 << (self.SID[case.split(":")[0]] - 1)))
@@ -430,7 +430,7 @@ class HalfHour(PairCase):
                 step()
             sim.rig.step = sim.rig.engine._pump = pressed                       # noqa: SLF001
         program = types.SimpleNamespace(run=b6.run_soak, GATE=gate)
-        with mock.patch.object(spec, "COLLISION_FIT_RECORD", RECORD if fitted else None):
+        with mock.patch.object(spec, "COLLISION_FIT_RECORD", FIT_RECORD if fitted else None):
             return self.on_pair(program, sim=sim, args=parsed)
 
     def test_nothing_touched(self):

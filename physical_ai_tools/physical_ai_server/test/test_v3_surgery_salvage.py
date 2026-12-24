@@ -437,10 +437,10 @@ def _one_row_less(root):
     _tear(_file(root, 'meta/episodes', 2))
 
 
-def _the_last_was_never_appended(root):
+def _the_last_was_never_appended(root, before=25):
     """A session before the per-episode checkpoint has one file of each kind; its last save got no further than one camera."""
     video = _file(root, 'videos/observation.images.scene', 0)
-    V.write_clip(video, 0.0, 25 / 30, 25, video.with_name('shorter.mp4'))
+    V.write_clip(video, 0.0, before / 30, before, video.with_name('shorter.mp4'))
     os.replace(video.with_name('shorter.mp4'), video)
     _tear(_file(root, 'meta/episodes', 0))
 
@@ -450,6 +450,20 @@ def _the_video_ends_inside_a_take(root):
     V.write_clip(video, 0.0, 24 / 30, 24, video.with_name('shorter.mp4'))
     os.replace(video.with_name('shorter.mp4'), video)
     _tear(_file(root, 'meta/episodes', 0))
+
+
+def _rows_that_begin_inside_a_take(root):
+    """And the last save failed before its pictures: two takes of 12, and the video's first is not the first of the rows."""
+    rows = _file(root, 'data', 0)
+    pq.write_table(pq.read_table(rows).slice(1), rows)
+    _the_last_was_never_appended(root, 12)
+
+
+def _two_tables_and_a_video_of_the_first(root):
+    """A lesson of one take has one file of each kind, whatever became of them, so the next one's are known."""
+    _tear(_file(root, 'meta/episodes', 0))
+    _tear(_file(root, 'meta/episodes', 1))
+    _file(root, 'videos/observation.images.scene', 0).write_bytes(b'')
 
 
 def _no_text_for_its_task(root):
@@ -505,6 +519,8 @@ def _its_save_was_killed_at_the_rows(root):
     (((12,), (13,), (14,)), lambda root: _tear(_file(root, 'data', 1)), [1]),
     (((12, 13), (14, 15), (12, 13)), lambda root: (_tear(_file(root, 'meta/episodes', 1)), _tear(_file(root, 'data', 1))), [2, 3]),
     (((12, 13, 14),), _the_last_was_never_appended, [2]),
+    (((12, 12), (14,)), _rows_that_begin_inside_a_take, [0, 1]),
+    (((12,), (12,), (12,)), _two_tables_and_a_video_of_the_first, [0]),
     (((12,), (13, 14)), lambda root: (_tear(_file(root, 'meta/episodes', 1)), _tear(root / 'meta' / 'tasks.parquet')), [2]),
     (((12, 13, 14), (15,)), _the_video_ends_inside_a_take, [1, 2]),
     (((12,), (13,), (14,)), lambda root: (root / EPISODES / 'notes.parquet').write_bytes(b'x'), []),
@@ -647,6 +663,9 @@ def test_behind_a_save_that_failed_nobody_knows_whose_pictures_they_are(tmp_path
         assert _kept(root) == ({4: last}, [0, 1, 2, 3])
     else:
         assert _kept(root) == ({0: first, 4: last}, [1, 2, 3])
+        with pytest.raises(V.SurgeryError) as e:                    # deleting the hurt take would keep the wrong pairs for good
+            V.assemble(tmp_path / 'out', [(V.Source(root), n) for n in (0, 2, 3, 4)], 'lena/out')
+        assert (e.value.code, 'behind a save that failed' in str(e.value)) == ('layout', True)
 
 
 @needs_lerobot
@@ -666,6 +685,30 @@ def test_without_the_encoders_name_only_a_lesson_of_one_take_has_an_order(tmp_pa
         return
     takes, left_out = _kept(root)
     assert sorted(takes) == kept and left_out == [] and len(whole) == 2
+
+
+@needs_lerobot
+def test_a_nameless_video_as_long_as_the_first_take_is_nobodys(tmp_path):
+    """The number fits, and it is the second take's: nothing in the file says so."""
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_a', sessions=((12, 12, 12), (12,)))
+    whole = _known_identities(root)
+    for camera in ('gripper', 'scene'):
+        video = _file(root, f'videos/observation.images.{camera}', 0)
+        V.write_clip(video, 12 / 30, 24 / 30, 12, video.with_name('second.mp4'))
+        video.write_bytes(video.with_name('second.mp4').read_bytes().replace(b'x264 - core', b'h264 - name'))
+        video.with_name('second.mp4').unlink()
+    _tear(_file(root, 'meta/episodes', 0))
+    assert _kept(root) == ({3: whole[3]}, [0, 1, 2])
+
+
+@needs_lerobot
+def test_pictures_of_more_takes_than_the_rows_have_are_another_lessons(tmp_path):
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_a', sessions=((12, 12, 12), (12,)))
+    whole = _known_identities(root)
+    rows = _file(root, 'data', 0)
+    pq.write_table(pq.read_table(rows).slice(0, 24), rows)
+    _tear(_file(root, 'meta/episodes', 0))
+    assert _kept(root) == ({3: whole[3]}, [0, 1, 2])
 
 
 @needs_lerobot
@@ -695,6 +738,24 @@ def test_an_older_lessons_pictures_are_never_the_last_takes(tmp_path, monkeypatc
         os.replace(video.with_name('shorter.mp4'), video)
     _tear(_file(root, 'meta/episodes', 0))
     assert _kept(root) == ({n: whole[n] for n in (0, 1)}, [2])
+
+
+@needs_lerobot
+def test_a_row_is_made_only_when_every_picture_decodes(tmp_path):
+    """A few other bits make „the sequence ends here“ of a picture: every packet is there, the decoder says nothing, and one
+    picture is missing."""
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_a', sessions=((12, 12, 12),))
+    whole = _known_identities(root)
+    video = _file(root, 'videos/observation.images.scene', 0)
+    with av.open(str(video)) as c:
+        at, size = [(p.pos, p.size) for p in c.demux(video=0) if p.pts is not None][17]
+    data, end = bytearray(video.read_bytes()), at + size
+    while at < end:                                                 # length, then type, of every unit in the packet
+        data[at + 4] = data[at + 4] & 0xe0 | 10
+        at += 4 + int.from_bytes(data[at:at + 4], 'big')
+    video.write_bytes(data)
+    _tear(_file(root, 'meta/episodes', 0))
+    assert _kept(root) == ({n: whole[n] for n in (0, 2)}, [1])
 
 
 @needs_lerobot

@@ -736,10 +736,10 @@ class DataEditorV3ModuleTest(_Base):
                 if not names.get(os.stat(path.parent).st_ino):
                     wrong.append(f'the names in {path.parent.name}')
                 for new in (p for p in path.parent.iterdir() if p.is_dir() and p.name in self.swapped):
-                    for file in (p for p in new.rglob('*') if p.is_file()):
-                        st = file.stat()
-                        if flushed.get(st.st_ino) != (st.st_size, st.st_mtime_ns):
-                            wrong.append(file.relative_to(path.parent).as_posix())
+                    for there in (new, *new.rglob('*')):
+                        st = there.stat()
+                        if not (names.get(st.st_ino) if there.is_dir() else flushed.get(st.st_ino) == (st.st_size, st.st_mtime_ns)):
+                            wrong.append(there.relative_to(path.parent).as_posix())
             return rmtree(path, *a, **k)
         stack = contextlib.ExitStack()
         for patch in (mock.patch('os.fsync', fsync), mock.patch('os.rename', renamed), mock.patch('shutil.rmtree', removes)):

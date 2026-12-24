@@ -1055,23 +1055,24 @@ _ENCODER = b'x264 - core'
 
 def _encodings(path) -> tuple:
     """Every encoding in a video, ``[its first second, its pictures]``, whether an encoder named itself at all, and whether
-    the file holds as many pictures as its own index says."""
-    found, named = [], False
-    c = av.open(str(path))
+    the file holds as many pictures as its own index says. What is in front of a damage is as good as ever."""
+    found, named, pictures = [], False, None
     try:
-        s = c.streams.video[0]
+        c = av.open(str(path))
         try:
-            for pkt in _pictures(c, s):
-                begins = _ENCODER in bytes(pkt)
-                named = named or begins
-                if begins or not found:
-                    found.append([float(pkt.pts * s.time_base), 0])
-                found[-1][1] += 1
-        except av.error.FFmpegError as e:                 # what is in front of the damage is as good as ever
-            _verdict(e)
-        return found, named, sum(n for _, n in found) == s.frames
-    finally:
-        c.close()
+            for s in c.streams.video[:1]:
+                pictures = s.frames
+                for pkt in _pictures(c, s):
+                    begins = _ENCODER in bytes(pkt)
+                    named = named or begins
+                    if begins or not found:
+                        found.append([float(pkt.pts * s.time_base), 0])
+                    found[-1][1] += 1
+        finally:
+            c.close()
+    except av.error.FFmpegError as e:
+        _verdict(e)
+    return found, named, sum(n for _, n in found) == pictures
 
 
 def _takes_in_the_videos(src, key, file, takes) -> list:
@@ -1083,7 +1084,7 @@ def _takes_in_the_videos(src, key, file, takes) -> list:
     found = []
     while takes - len(found) >= (2 if found else 1):
         path = confine(src.root, DEFAULT_VIDEO_PATH.format(video_key=key, chunk_index=file // size, file_index=file % size))
-        here, named, whole = _encodings(path) if path.is_file() else ([], False, False)
+        here, named, whole = _encodings(path)
         if takes > 1 and not named:
             break
         found += [(file, *encoding) for encoding in here]

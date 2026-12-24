@@ -112,7 +112,8 @@ class Account:
             _LOGGER.error(f"the calibration folders cannot be read ({_named(error)}): what lies in this account's stays")
             return self.word(unread=[self.folder.name]) | {"folder": None}
         if self.folder.name in found.unread:
-            _LOGGER.error("this account's own calibration folder cannot be read: what lies there stays")
+            _LOGGER.error(f"this account's own calibration folder cannot be read ({found.unread[self.folder.name]}): what lies there "
+                          "stays")
             return self.word(unread=found.unread) | {"folder": None}
         was = found.lists[self.folder.name]
         self._holds, self._code = was.holds, was.code
@@ -135,19 +136,20 @@ class Account:
         from physical_ai_server.utils import platform_compat
 
         with platform_compat.patience(HELD_S):
-            aside = self._take(winner, mine, judge, self._seen(was, records), was)
+            aside = self._take(winner, mine, judge, self._seen(was, found), was)
         shutil.rmtree(self.folder / INCOMING, ignore_errors=True)
         if found.unread:
-            _LOGGER.warning(f"it was chosen without the calibrations of {', '.join(found.unread)}: they could not be read")
+            _LOGGER.warning("it was chosen without the calibrations of these folders, which could not be read: "
+                            + ", ".join(f"{name} ({why})" for name, why in found.unread.items()))
         changed = bool(aside) or (winner and winner.fingerprint) != (was.holds and was.holds["fingerprint"])
         return self.word(winner if verdict == "contract_changed" else None, changed, found.unread,
                          sorted(set(refused) - {self.folder.name}))
 
-    def _stand_in(self, mine: dict, was, unread: list) -> list:
+    def _stand_in(self, mine: dict, was, unread: dict) -> list:
         """Our copy, for its original that is there and cannot be read just now: it won over everything we had seen."""
         if was.holds is None or was.holds["folder"] not in unread:
             return []
-        return [record._replace(folder=was.holds["folder"], copy_of=None,
+        return [record._replace(folder=was.holds["folder"], copy_of=None, blind=frozenset(),
                                 seen={**dict.fromkeys(record.seen, -1), record.fingerprint: 0})
                 for record in mine.values() if record.copy_of is not None]
 
@@ -173,20 +175,23 @@ class Account:
         _LOGGER.warning(f"the {record.kind} of {record.folder} is not used: {why}")
         return "none"
 
-    def _seen(self, was, records: list) -> list:
+    def _seen(self, was, found) -> kit_calib.List:
         """Every record this account has seen, in the order it first saw them. What it measured itself since its last start
         goes in first: everything else that is new was made after that session had ended."""
-        there = [*reversed(list(kit_calib.originals(records))), *(record for record in records if record.copy_of is not None)]
+        there = [*reversed(list(kit_calib.originals(found.records))),
+                 *(record for record in found.records if record.copy_of is not None)]
         new = sorted((record for record in there if record.fingerprint not in was.seen),
                      key=lambda record: record.folder != self.folder.name)
         seen = [*was.seen, *dict.fromkeys(record.fingerprint for record in new)]
         lies_there = {record.fingerprint for record in there}
         forgotten = set([mark for mark in seen if mark not in lies_there][:-GONE_MAX])
-        return [mark for mark in seen if mark not in forgotten]
+        return was._replace(seen=tuple(mark for mark in seen if mark not in forgotten), unread=tuple(found.unread), blind={
+            record.fingerprint: tuple(sorted(record.blind)) for record in there
+            if record.folder == self.folder.name and record.blind and record.copy_of is None})
 
     # ── the files ──────────────────────────────────────────────────────────
 
-    def _take(self, winner, mine: dict, judge, seen: list, was) -> list:
+    def _take(self, winner, mine: dict, judge, now, was) -> list:
         """Make ``winner`` the one record of this folder; what was set aside. The module's text says why in this order."""
         from physical_ai_server.utils import platform_compat
 
@@ -204,14 +209,15 @@ class Account:
             staged = self.folder / INCOMING / kit_calib.CALIBRATION / kit_calib.RECORDS[winner.kind]
             if not self._tried("bring in the new calibration", self._stage, staged, winner.raw):
                 staged = None
-        if (tuple(seen), holds, self._code) != tuple(was) and not self._tried(
+        now = now._replace(holds=holds, code=self._code)
+        if now != was and not self._tried(
                 "write down what was seen", platform_compat.retry_busy, self._store_module._atomic_write_json,
-                str(self.calibration / kit_calib.SEEN), {"v": 1, "seen": seen, "holds": holds, "code": self._code}):
+                str(self.calibration / kit_calib.SEEN), {"v": 1, **now._asdict()}):
             staged = None                                    # a copy nobody could tell from a measurement of our own
         self._holds = holds
         self._whose |= {holds["fingerprint"]: holds["folder"]} if holds else {}
         for kind, word in aside:
-            self._tried(f"set the {kind} aside", self._set_aside, mine.get(kind), kind, word)
+            self._tried(f"set the {kind} aside", self._set_aside, kind, word)
         if staged is not None and not os.path.lexists(self._path(winner.kind)):
             self._tried("put the new calibration in its place", platform_compat.replace_with_retry, staged, self._path(winner.kind))
             self._store_module._fsync_dir(str(self.calibration))
@@ -237,12 +243,13 @@ class Account:
             file.flush()
             os.fsync(file.fileno())
 
-    def _set_aside(self, record, kind: str, word: str) -> None:
+    def _set_aside(self, kind: str, word: str) -> None:
         """Under a name of its content: the same bytes twice are one file, and nothing else is ever in its way."""
         from physical_ai_server.utils import platform_compat
 
-        raw = record.raw if record is not None else None
-        name = secrets.token_hex(8) if raw is None else hashlib.sha256(raw).hexdigest()[:16]
+        with open(self._path(kind), "rb") as file:
+            raw = file.read(kit_calib.FILE_MAX + 1)
+        name = hashlib.sha256(raw).hexdigest()[:16] if len(raw) <= kit_calib.FILE_MAX else secrets.token_hex(8)
         platform_compat.replace_with_retry(self._path(kind), self.calibration / f"{kind}.{word}-{name}.json")
         _LOGGER.warning(f"this account's {kind} was set aside as {kind}.{word}-{name}.json")
 
@@ -255,7 +262,7 @@ class Account:
             return "rejected" if "rejected" in aside else "gone" if before else was.code
         if winner.fingerprint == before and not aside and was.code:
             return was.code
-        if before in was.seen and winner.fingerprint in was.seen[:was.seen.index(before)] and before != winner.fingerprint:
+        if before in was.seen and winner.fingerprint in was.seen[:was.seen.index(before)]:
             return "older"                                   # the one that held is gone, and this one had lost to it
         if winner.folder == self.folder.name:
             return "own"
@@ -285,13 +292,16 @@ class Account:
         return got.data if got.status == "ok" else None
 
     def watch(self, control) -> None:
-        """Tell the station when this account measured: the store counts its writes."""
-        version = self._store_module.version()
+        """Tell the station when this account measured: the store counts its writes. The files are read once it has been quiet:
+        Windows replaces no file somebody reads, and a skip and an arm check are two steps."""
+        told = last = self._store_module.version()
         while True:
             time.sleep(WATCH_S)
-            if (now := self._store_module.version()) != version:
-                version, before, word = now, self._said, self.word()
-                if self._said != before:
+            now, before = self._store_module.version(), last
+            last = now
+            if now != told and now == before:
+                told, said, word = now, self._said, self.word()
+                if self._said != said:
                     control.send("arm_check", **word)
 
 

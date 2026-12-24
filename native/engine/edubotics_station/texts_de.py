@@ -89,7 +89,7 @@ CALIBRATION_DE = {
     "contract_changed": "Die gespeicherte Kalibrierung passt nicht zu dieser Version von EduBotics. Bitte neu kalibrieren.",
 }
 CALIBRATION_OF_NOBODY_DE = "einem Konto, das dieser PC nicht kennt (…-{tail})"
-CALIBRATION_UNREAD_DE = "Nicht lesbar ist gerade die Kalibrierung von {names}: Vielleicht ist sie neuer."
+CALIBRATION_UNREAD_DE = "Nicht lesbar ist gerade die Kalibrierung von {names}. Vielleicht ist sie neuer als die, die jetzt gilt."
 CALIBRATION_REFUSED_DE = "Die Kalibrierung von {names} ist beschädigt und wird nicht verwendet."
 
 # „Netzwerk prüfen“.

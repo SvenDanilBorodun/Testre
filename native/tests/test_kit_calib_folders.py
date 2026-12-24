@@ -904,6 +904,14 @@ def test_of_two_in_one_second_the_skip_s_is_the_careful_one(kit, disk):
     assert [record.kind for record in kit_calib.originals(kit_calib.survey(kit / "calib").records)] == ["camera_only", "arm_check"]
 
 
+@pytest.mark.parametrize("given", [7, None, "", "gestern", "2099-01-01T00:00:00Z" + " " * 100_000, ["2099-01-01T00:00:00Z"], {}])
+def test_a_date_that_is_none_is_the_oldest(kit, disk, given):
+    """It goes to the page as well."""
+    put(kit, disk, A, "2010-01-01T00:00:00Z")
+    put(kit, disk, B, given)
+    assert newest(kit) == [(A, "2010-01-01T00:00:00Z"), (B, "")]
+
+
 def test_a_ring_of_claims_ends(kit, disk):
     """Three lists of which each calls the next one older: no honest three do."""
     others = [B.replace("1002", str(number)) for number in (1003, 1004)]
@@ -938,7 +946,7 @@ def test_a_folder_without_calibrations_is_no_error(kit, disk):
     kit_calib.ensure_own_folder(kit, A, True)
     (kit / "calib" / "alt").mkdir()
     found = kit_calib.survey(kit / "calib")
-    assert found == kit_calib.Found([], {A: kit_calib.List()}, [])
+    assert found == kit_calib.Found([], {A: kit_calib.List()}, {})
     with pytest.raises(OSError):
         kit_calib.survey(kit / "nowhere")
 
@@ -946,7 +954,7 @@ def test_a_folder_without_calibrations_is_no_error(kit, disk):
 def test_a_folder_whose_owner_nobody_can_read_is_unread_and_not_empty(kit, disk):
     own = kit_calib.ensure_own_folder(kit, A, True)
     disk.change(own, owner=None)
-    assert kit_calib.survey(kit / "calib").unread == [A]
+    assert list(kit_calib.survey(kit / "calib").unread) == [A]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX's answers, for development")
@@ -956,8 +964,8 @@ def test_the_survey_on_the_development_s_own_disk(tmp_path):
     (folder / kit_calib.CALIBRATION).mkdir(parents=True)
     record = folder / kit_calib.CALIBRATION / "arm_check.json"
     record.write_text("{}")
-    (found, unread) = (kit_calib.survey(tmp_path / "calib"), [])
-    assert [one.data for one in found.records] == [{}] and found.unread == unread
+    found = kit_calib.survey(tmp_path / "calib")
+    assert [one.data for one in found.records] == [{}] and found.unread == {}
     assert system.name_of(me) and system.name_of("99999999") is None and system.name_of("x") is None
     record.unlink()
     os.symlink(tmp_path, record)

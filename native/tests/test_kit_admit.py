@@ -732,6 +732,30 @@ def test_what_an_elevated_app_wrote_is_its_account_s(pc):
     assert pc.start(A)["code"] == "own" and pc.reads(A) == measured
 
 
+def test_a_folder_inside_that_was_opened_by_hand_is_closed_again(pc):
+    """In Windows' own „Sicherheit“: what lies in it is judged anew, and what is measured into it counts again."""
+    pc.start(A)
+    measured = pc.measure(A)
+    inside = pc.file(A, "x").parent
+    pc.disk.grant(inside, USERS, 0x1301BF, 3)
+    assert pc.start(C)["present"] is False
+    assert pc.start(A)["code"] == "own" and pc.reads(A) == measured and pc.start(C)["folder"] == A
+    pc.disk.change(inside, owner=B)                          # one that was moved in
+    assert pc.start(A)["present"] is False and [name for name in os.listdir(inside.parent) if ".untrusted-" in name]
+    again = pc.measure(A)
+    assert pc.start(C)["folder"] == A and pc.reads(C) == again
+
+
+def test_a_file_the_survey_does_not_know_is_not_left_for_the_node(pc, monkeypatch):
+    """The folder inside could not be closed again: whoever may write in it may have written what lies there."""
+    monkeypatch.setattr(kit_calib, "_mend_inside", lambda *given: None)
+    pc.start(A)
+    pc.measure(A)
+    pc.disk.grant(pc.file(A, "x").parent, USERS, 0x1301BF, 3)
+    for _ in range(2):
+        assert pc.start(A)["present"] is False and pc.lies_in(A) == {} and len(pc.aside(A)) == 1
+
+
 def test_a_second_folder_of_one_account_is_another_folder(pc):
     """``<sid>.2``, once somebody had taken the first name: later the IT takes that away, and the account gets it back."""
     pc.disk.account = B
@@ -790,6 +814,19 @@ def test_every_account_is_told_that_the_tower_has_changed(pc):
         assert pc.start(sid)["present"] is True and pc.reads(sid) == measured
 
 
+@pytest.mark.parametrize("path, value, verdict", [
+    ("v", 2, "rejected"), ("profile_id", "omx_full", "contract_changed"), ("fixture_id", "tower_v2", "contract_changed"),
+    ("image_size", [1280, 720], "contract_changed")])
+def test_what_the_store_does_not_take_is_never_in_force(pc, path, value, verdict):
+    """Its answer over the very file counts, whatever the gates would say."""
+    pc.start(A)
+    pc.store(A)
+    pc.file(A, "x").parent.mkdir(exist_ok=True)
+    pc.file(A, "arm_check.json").write_text(text_of(changed(calibrations.arm_check(pc.utc()), path, value)))
+    word = pc.start(A)
+    assert (word["present"], word["code"]) == (False, verdict) and pc.reads(A) is None
+
+
 def test_three_hundred_stale_records_are_not_written_down_one_by_one(pc, monkeypatch):
     pc.start(A)
     of_an_older_contract(pc, A)
@@ -839,7 +876,7 @@ def test_a_copy_stands_in_for_the_original_that_cannot_be_read(pc, monkeypatch, 
     word = pc.start(C)
     assert (word["folder"], word["present"], word["changed"], word["unread"]) == (B, True, False, [B])
     assert pc.reads(C) == {**second, "target_removed": True}
-    assert [line for line in lines if f"without the calibrations of {B}" in line]
+    assert [line for line in lines if f"could not be read: {B} (PermissionError 32)" in line], "an IT is told why"
     word = pc.start(A)
     assert (word["folder"], word["unread"]) == (A, [B]), "it had never seen B's: what it has holds, and it is said"
     third = pc.measure(C)
@@ -847,9 +884,8 @@ def test_a_copy_stands_in_for_the_original_that_cannot_be_read(pc, monkeypatch, 
     assert pc.start(A)["folder"] == C and pc.reads(A) == third and pc.start(B)["folder"] == C
 
 
-def test_what_cannot_be_read_now_is_newer_than_nothing_and_older_than_nothing(pc, monkeypatch):
-    """Measured while B's could not be read: neither knows of the other, so the time in the document decides, for everybody
-    alike."""
+def test_what_was_measured_while_a_folder_could_not_be_read_is_newer_than_what_lay_in_it(pc, monkeypatch):
+    """A had not seen B's record and says so; B's account would have seen A's. No clock is asked, and this one is years behind."""
     monkeypatch.setattr(kit_calib, "PATIENCE_S", 0.1)
     pc.start(B)
     pc.measure(B)
@@ -860,11 +896,13 @@ def test_what_cannot_be_read_now_is_newer_than_nothing_and_older_than_nothing(pc
             raise held(path)
         return read(path, *how)
     pc.disk.read = busy
-    pc.start(A)
+    assert pc.start(A)["unread"] == [B]
+    pc.now -= datetime.timedelta(days=700)
     later = pc.measure(A)
     pc.disk.read = read
-    for sid in (C, A, B):
-        assert pc.start(sid)["folder"] == A and pc.reads(sid) == later
+    assert pc.start(D)["folder"] == A and pc.reads(D) == later, "before A has started again"
+    for sid in (A, C, A, B):
+        assert pc.start(sid)["folder"] == A and pc.reads(sid) == later, "and afterwards"
 
 
 def test_an_open_that_never_comes_back_holds_no_start(pc, monkeypatch):
@@ -1005,6 +1043,33 @@ def test_what_cannot_be_moved_is_not_overwritten(pc, monkeypatch, lines):
     assert pc.start(A)["folder"] == B
 
 
+def test_a_scanner_that_has_one_of_our_own_files_costs_a_moment(pc, monkeypatch):
+    """Each of the four steps, held three times."""
+    from physical_ai_server.utils import platform_compat
+
+    pc.start(C)
+    pc.skip(C)
+    pc.start(A)                                              # a copy, which goes
+    pc.start(B)
+    second = pc.measure(B)
+    counts, real = collections.Counter(), {name: getattr(os, name) for name in ("replace", "unlink")}
+
+    def busy(name):
+        def do(path, *given, **more):
+            counts[name] += 1
+            if counts[name] % 4:
+                raise held(path)
+            return real[name](path, *given, **more)
+        return do
+    folder = pc.folder(A)
+    with monkeypatch.context() as patch:
+        patch.setattr(platform_compat, "_RETRY_POLL_S", 0.01)
+        for name in real:
+            patch.setattr(os, name, busy(name))
+        assert kit_state.Account(folder, V1).choose()["folder"] == B
+    assert pc.lies_in(A) == {"arm_check": second} and counts["replace"] >= 8 and counts["unlink"] >= 4
+
+
 def test_what_is_set_aside_is_named_by_its_content(pc):
     """The same bytes twice are one file, two in one second are two, and nothing that lies there is ever in the way."""
     pc.start(A)
@@ -1129,8 +1194,26 @@ class School:
         return sorted(found, key=lambda made: made[0])
 
     def start(self) -> None:
+        """One time in five a folder of somebody else cannot be read: of what lies in it only this account's copy counts then,
+        whether its original is still there or not."""
         sid = self.dice.choice((A, B, C, D))
+        shut = self.dice.choice([other for other in (A, B, C, D) if other != sid]) if self.dice.random() < 0.2 else None
+        hold = self.pc.disk.held
+
+        def refuse(path):
+            if shut is not None and shut in str(path):
+                self.done["unread"] += 1
+                raise PermissionError(errno.EACCES, "denied", str(path))
+            return hold(path)
+        with self.patch.context() as patch:
+            patch.setattr(self.pc.disk, "held", refuse)
+            self.start_of(sid, shut)
+
+    def start_of(self, sid: str, shut) -> None:
         folder, before = self.pc.folder(sid), self.in_place()
+        copies = [self.made[kit_calib.fingerprint(record)] for record in self.pc.lies_in(sid).values()]
+        before = sorted([made for made in before if made[1] != shut] + [made for made in copies if made[1] == shut],
+                        key=lambda made: made[0])
         if self.dice.random() < 0.3:
             with self.patch.context() as patch, contextlib.suppress(PowerCut):
                 steps = cut(patch, self.dice.randrange(9))
@@ -1205,7 +1288,7 @@ def test_whatever_happens_the_last_measurement_holds(pc, monkeypatch, seed):
     for _ in range(250):
         school.one_day()
     done = school.done
-    assert min(done["start"], done["cut"], done["measure"], done["skip"], done["clock"], done["cut in the store"]) >= 5, done
+    assert min(done["start"], done["cut"], done["measure"], done["skip"], done["clock"], done["cut in the store"], done["unread"]) >= 5, done
     assert len(school.made) > 40
 
 

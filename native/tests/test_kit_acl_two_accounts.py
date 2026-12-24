@@ -63,12 +63,15 @@ def expected(a: str, b: str) -> dict:
         "a folder and a junction in their place": [True, True, "A's"], "B shuts a folder": True,
         "the installer over it": [installer] * 5, "A opens its folder": None, "A's folder once A opened it": "dacl",
         "repaired": [True, "ok"], "an elevated first start": [True, "ok"],
-        "A measures": True, "B links to A's calibration": True, "what the link brings": [a], "B measures after A": True,
+        "A measures": True, "a junction for the folder inside": True, "a junction for the folder": True,
+        "a symbolic link for the file": True, "a second name of the file": True, "what all of that brings B": [a],
+        "what all of that brings A": [a], "B measures after A": True,
         "the newest for B": [b, a], "the newest for A": [b, a], "B knows A's name": True, "B shuts its own calibration": None,
         "what A sees of a shut one": [a, "unread: " + b], "whose an elevated app's file is": installer}
 
 
-LOOKED_AT = {"it is moved by its name"}                  # why ``Windows.move`` is there; nothing depends on the answer
+# Nothing depends on these answers: why ``Windows.move`` is there; what Windows refuses a standard user of its own accord.
+LOOKED_AT = {"it is moved by its name", "B may link the file itself", "B may give the file a second name"}
 
 
 def wrong_in(said: dict, a: str, b: str) -> list:
@@ -120,7 +123,11 @@ def probed(tmp_path, monkeypatch, capsys):
         real = getattr(os, name)
         monkeypatch.setattr(kit_acl_probe.os, name, lambda old, *new, real=real: os.stat(old) and None if disk.account
                             != kit_calib.ADMINISTRATORS else real(old, *new))
-    chmod, mkdir = os.chmod, os.mkdir
+    chmod, mkdir, second_name = os.chmod, os.mkdir, os.link
+
+    def link(path, new):
+        second_name(path, new)
+        disk.facts_of[os.path.abspath(new)] = disk.facts(path)                              # one file, whatever it is called
 
     def marked(path, mode):
         if disk.account not in (kit_calib.ADMINISTRATORS, disk.facts(path).owner):
@@ -130,6 +137,7 @@ def probed(tmp_path, monkeypatch, capsys):
     def made(path, *mode):
         mkdir(path, *mode)
         disk.change(path)                                                                   # whose it is from now on
+    monkeypatch.setattr(kit_acl_probe.os, "link", link)
     monkeypatch.setattr(kit_acl_probe.os, "chmod", marked)
     monkeypatch.setattr(kit_acl_probe.os, "mkdir", made)
     monkeypatch.setattr(kit_acl_probe.shutil, "rmtree", lambda path, *how, **more: None)

@@ -77,7 +77,7 @@ _Spec C, C4-08a: the station's owner of every child process, `/api/system`, the 
 - **The zone is the accepting socket's** (`zone.name`), never the request's: what sets the PC up is `LOCAL` and answers `403 local_only` elsewhere (owner R12). A new route says its rule in `_routes`.
 - **`_beside`, never `asyncio.to_thread`**: a process waits for the executor's threads before it ends, so a network check in a network that swallows everything held a logoff. Each answer has a bound; a click beside another operation waits `system_api.BUSY_WAIT_S` for it.
 - `/status` reads `kit.last_read`: a `kit.json` somebody holds costs a start, never the page. The tower's profile is the probe's to decide (a refusal stores `legacy`). Only a camera of the last scan is ever opened.
-- The factory reset shuts every start out before it waits for anything (`_resetting`), holds the robot itself, stops the environment, goes on when its page is closed, keeps `run/station.lock` and `run/host.lock`, takes a link away and nothing behind it, and leaves another account's arm check (`kit_arm_check_remains`).
+- The factory reset shuts every start out before it waits for anything (`_resetting`), holds the robot itself, stops the environment, goes on when its page is closed, keeps `run/station.lock` and `run/host.lock`, takes a link away and nothing behind it, and leaves another account's calibration, an arm check or a skip's record (`kit_arm_check_remains`; `native-kit-calibration.md`).
 
 ## The robot, its accounts and the IT
 

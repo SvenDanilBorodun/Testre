@@ -50,13 +50,13 @@ class Calibration:
         if record is None:
             code = next((own.code for own in mine if own.holds is None and own.code), "gone" if any(
                 own.holds for own in mine) else "none")
-            word = {"present": False, "code": code, "unread": found.unread}
+            word = {"present": False, "code": code, "unread": list(found.unread)}
         else:
             own = kit_calib.sid_of(record.folder) == self._sid
             code = next((own.code for own in mine if own.holds and own.holds["fingerprint"] == record.fingerprint),
                         "own" if own else "adopted")
             word = {"present": verdict == "ok", "kind": record.kind, "created_utc": record.created_utc, "folder": record.folder,
-                    "code": code if verdict == "ok" else verdict, "unread": found.unread}
+                    "code": code if verdict == "ok" else verdict, "unread": list(found.unread)}
         self._newest = word
         self._show(word)
         return word["present"]

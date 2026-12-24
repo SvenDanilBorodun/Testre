@@ -71,7 +71,7 @@ def test_records_are_read_from_the_real_disk(tmp_path, me, record_property):
     first = put(folder_of(tmp_path, me, me), "2030-01-01T00:00:00Z")
     put(folder_of(tmp_path, f"{me}.2", me), "2020-01-01T00:00:00Z", seen=[first])
     found = kit_calib.survey(tmp_path / "calib")
-    assert found.unread == [] and [record.folder for record in kit_calib.originals(found.records)] == [f"{me}.2", me]
+    assert found.unread == {} and [record.folder for record in kit_calib.originals(found.records)] == [f"{me}.2", me]
     record_property("a_file", kit_calib.described(tmp_path / "calib" / me / kit_calib.CALIBRATION / "arm_check.json"))
 
 
@@ -99,7 +99,7 @@ def test_a_link_in_the_place_of_the_folder_inside_is_not_followed(tmp_path, me):
                    check=True, capture_output=True)
     assert (second / kit_calib.CALIBRATION / "arm_check.json").exists(), "the link leads there"
     found = kit_calib.survey(tmp_path / "calib")
-    assert [record.folder for record in found.records] == [me] and found.unread == []
+    assert [record.folder for record in found.records] == [me] and found.unread == {}
 
 
 def test_a_file_somebody_has_for_himself_is_asked_for_again(tmp_path, me, monkeypatch, record_property):
@@ -110,7 +110,7 @@ def test_a_file_somebody_has_for_himself_is_asked_for_again(tmp_path, me, monkey
     with opened(path, 0x80000000, 0):
         began = time.monotonic()
         found = kit_calib.survey(tmp_path / "calib")
-        assert found.unread == [me] and 0.3 <= time.monotonic() - began < 5
+        assert found.unread == {me: "PermissionError 32"} and 0.3 <= time.monotonic() - began < 5
         monkeypatch.setattr(kit_calib, "PATIENCE_S", 30.0)
         waiting = threading.Thread(target=lambda: found.records.extend(kit_calib.survey(tmp_path / "calib").records))
         waiting.start()
@@ -120,7 +120,7 @@ def test_a_file_somebody_has_for_himself_is_asked_for_again(tmp_path, me, monkey
     assert [record.folder for record in found.records] == [me]
     subprocess.run(["icacls", str(path), "/deny", f"*{me}:(R)"], check=True, capture_output=True)
     began = time.monotonic()
-    assert kit_calib.survey(tmp_path / "calib").unread == [me] and time.monotonic() - began < 5, "a refusal does not pass"
+    assert kit_calib.survey(tmp_path / "calib").unread == {me: "PermissionError 5"} and time.monotonic() - began < 5, "a refusal does not pass"
     record_property("denied_after_s", round(time.monotonic() - began, 3))
 
 
@@ -143,9 +143,9 @@ def test_an_open_that_waits_for_somebody_s_oplock_is_left_behind(tmp_path, me, m
         began = time.monotonic()
         found = kit_calib.survey(tmp_path / "calib")
         record_property("the_survey_took_s", round(time.monotonic() - began, 3))
-        assert found.unread == [me] and [record.folder for record in found.records] == [f"{me}.2"]
+        assert found.unread == {me: "TimeoutError no answer"} and [record.folder for record in found.records] == [f"{me}.2"]
         assert 0.5 <= time.monotonic() - began < 10
-    assert kit_calib.survey(tmp_path / "calib").unread == []
+    assert kit_calib.survey(tmp_path / "calib").unread == {}
 
 
 def test_what_a_reader_does_to_a_writer(tmp_path, record_property):

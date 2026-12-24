@@ -62,13 +62,36 @@ def as_user(name, password):
 
 
 def linked(path, target):
-    """What a standard user can put anywhere he may write: a junction; elsewhere a symbolic link."""
-    try:
-        import _winapi
-    except ImportError:
+    """What a standard user can put anywhere he may write: a junction; elsewhere a symbolic link. By Windows' own calls, which ask
+    whom this thread acts as: ``_winapi.CreateJunction`` asks for the process's token first, and a thread that acts as a standard
+    user is refused that one (WinError 5 on the leg, before anything was made)."""
+    if sys.platform != "win32":
         os.symlink(target, path, target_is_directory=True)
-    else:
-        _winapi.CreateJunction(str(target), str(path))
+        return
+    import ctypes
+    import struct
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                     wintypes.DWORD, wintypes.HANDLE)
+    kernel32.DeviceIoControl.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
+                                         wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    os.mkdir(path)
+    handle = kernel32.CreateFileW(str(path), 0x40000000, 0, None, 3, 0x02200000, None)               # GENERIC_WRITE, itself
+    if handle in (None, ctypes.c_void_p(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        real, shown = ("\\??\\" + str(target)).encode("utf-16-le"), str(target).encode("utf-16-le")
+        names = struct.pack("<4H", 0, len(real), len(real) + 2, len(shown)) + real + b"\0\0" + shown + b"\0\0"
+        data = struct.pack("<IHH", 0xA0000003, len(names), 0) + names                                # IO_REPARSE_TAG_MOUNT_POINT
+        got = wintypes.DWORD()
+        if not kernel32.DeviceIoControl(handle, 0x000900A4, data, len(data), None, 0, ctypes.byref(got), None):
+            raise ctypes.WinError(ctypes.get_last_error())                                           # FSCTL_SET_REPARSE_POINT
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def probe(parent, a, b, said):
@@ -270,12 +293,35 @@ def probe(parent, a, b, said):
         return json.dumps({"v": 1, "seen": marks, "holds": None, "code": ""})
     with as_user(a[0], a[2]):
         noted("A measures", lambda: (write(check, json.dumps(record_a)), write(list_a, seen())) and True)
+    # What lies in A's folder under B's name, by every way there is; each is shown to lead to A's calibration, or it proves nothing.
+    # Which of them Windows lets a standard user go is written down; the one it does not is gone by the administrator.
+    def spare(number, inside=True):
+        """Another folder of B's, as the product makes one; the others of the PC may read in it."""
+        path = calib / "{}.{}".format(b[1], number)
+        kit_calib.SYSTEM.make_folder(path, "O:" + b[1] + kit_calib.PRIVATE_SDDL.format(sid=b[1]) + kit_calib.OTHERS_READ_SDDL)
+        if inside:
+            os.mkdir(path / "calibration")
+        return path / "calibration"
+
+    def leads_to_a(path):
+        return json.loads(read(path)) == record_a
     with as_user(b[0], b[2]):
-        noted("B links to A's calibration", lambda: (
-            kit_calib.SYSTEM.make_folder(calib / (b[1] + ".2"), "O:" + b[1] + kit_calib.PRIVATE_SDDL.format(sid=b[1])),
-            linked(calib / (b[1] + ".2") / "calibration", own_a / "calibration"),
-            (calib / (b[1] + ".2") / "calibration" / "arm_check.json").exists())[-1])
-        noted("what the link brings", newest)
+        noted("a junction for the folder inside", lambda: (
+            linked(spare(2, inside=False), own_a / "calibration"),
+            leads_to_a(calib / (b[1] + ".2") / "calibration" / "arm_check.json"))[-1])
+        noted("a junction for the folder", lambda: (
+            linked(calib / (b[1] + ".3"), own_a), leads_to_a(calib / (b[1] + ".3") / "calibration" / "arm_check.json"))[-1])
+        noted("B may link the file itself", lambda: (os.symlink(check, spare(4) / "arm_check.json"), True)[-1])
+        noted("B may give the file a second name", lambda: (os.link(check, spare(5) / "arm_check.json"), True)[-1])
+    for number, name in ((4, "a symbolic link for the file"), (5, "a second name of the file")):
+        path = calib / "{}.{}".format(b[1], number) / "calibration" / "arm_check.json"
+        noted(name, lambda path=path, make=(os.symlink if number == 4 else os.link): (
+            None if os.path.lexists(path) else make(check, path), leads_to_a(path))[-1])
+    with as_user(b[0], b[2]):
+        noted("what all of that brings B", newest)
+    with as_user(a[0], a[2]):
+        noted("what all of that brings A", newest)
+    with as_user(b[0], b[2]):
         noted("B measures after A", lambda: (os.mkdir(inside_b), write(inside_b / "arm_check.json", json.dumps(record_b)),
                                              write(inside_b / kit_calib.SEEN, seen(kit_calib.fingerprint(record_a)))) and True)
         noted("the newest for B", newest)

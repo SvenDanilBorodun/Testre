@@ -119,6 +119,27 @@ class Rediscovery(RigCase):
         gc.collect()
         self.assertEqual([ref() for ref in gone], [None] * 3)
 
+    def test_a_pc_without_an_arm_has_an_arm_link_all_the_same(self):
+        """As it starts there: nothing found, the app says hello and hears why."""
+        arm_links_end, apps_end = ipc.in_process_pair(blocking=False)
+        core, states = K.ArmLink(arm_links_end), []
+        self.addCleanup(core.close)
+        core.attach_follower(None, None, "no_board")
+        core.attach_leader(None)
+
+        def both_go_on():
+            app.pump_io()
+            core.read_ipc()
+            core.run_requests()
+            core.flush_outbound()
+        app = C.ArmLinkClient.from_connection(apps_end, threads=False, pump=both_go_on,
+                                              on_link_state=lambda *state: states.append(state))
+        self.assertTrue(app.connect().ok)
+        both_go_on()
+        app.pump_io()
+        self.assertEqual(states, [("absent", "absent", "no_board")])
+        self.assertEqual(app.energise().code, "no_board")
+
     def test_the_failed_port_is_let_go_before_the_search(self):
         """A port belongs to one opener at a time. One that failed and is still there (a write that got stuck, an error of
         its driver) would refuse the arm link's own search for as long as the arm link had it open."""

@@ -231,7 +231,7 @@ class ArmLink:
             # board's boot event arrives.
             self._teleop_cmd_pending = self._on_cmd_id = 0
             self._latch_base = 0
-            boot = self._boot_of.get(client)
+            boot = None if client is None else self._boot_of.get(client)
             if boot is not None:
                 self._boot_id = boot.boot_id
         if boot is not None:
@@ -304,7 +304,8 @@ class ArmLink:
         self._session = True
         self._send_link_state()
         self._send_teleop_state()
-        boot = self._boot_of.get(self._client)
+        client = self._client
+        boot = None if client is None else self._boot_of.get(client)
         if boot is not None:
             self._send_boot(boot)                  # before the first sample of its boot_id (FX-A6)
 

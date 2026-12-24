@@ -420,6 +420,29 @@ class TheStartJudgesACrashMarker(_StartCase):
                 self.assertEqual(self.dm._last_warning_message, said)
                 self.assertEqual((self.judged, len(self.opened), self.marker.exists()), ([], int(goes_on), not goes_on))
 
+    def test_an_episode_the_start_took_back_is_named_though_the_start_is_then_refused(self):
+        """Its marker is gone, so no later boot or Start would name it. The refusal comes first, as the page knows it."""
+        texts, UNDONE = self.texts(), START.save_journal.UNDONE
+        lost = texts.last_episode_lost_de(self.name)
+        self.dm._resume_is_compatible = lambda *a: setattr(self.dm, '_last_warning_message', 'andere Kamera.') or False
+
+        def start():
+            self.crash_marker()
+            self.dm._last_warning_message, self.dm._lerobot_dataset = '', None
+            with mock.patch.object(START.save_journal, 'settle', lambda dataset: UNDONE):
+                started = self.check()
+            self.assertFalse(self.marker.exists())
+            return started, self.dm._last_warning_message
+        self.assertEqual(start(), (False, 'andere Kamera. ' + lost))
+        self.dm._resume_is_compatible = lambda *a: setattr(self.dm, '_last_warning_message', '') or False
+        self.assertEqual(start(), (False, texts.DATASET_NOT_OPENED_DE + ' ' + lost))         # one without a sentence of its own
+        self.dm._resume_is_compatible = lambda *a: True
+        self.dm._task_info.push_to_hub = True                       # and a session that runs without upload says both
+        self.dm._resume_against_hub = lambda *a: self.dm._upload_off('no_token', None, 'lena/x') or True
+        self.assertEqual(start(), (True, texts.UPLOAD_OFF_NO_TOKEN_DE + ' ' + lost))
+        self.dm._last_warning_message = ''
+        self.assertEqual((self.check(), self.dm._last_warning_message), (True, ''), 'named once')
+
     def test_a_dataset_nobody_could_check_is_not_called_interrupted(self):
         # LeRobot's own cache has no room or no path here: „Reparieren“ would
         # not get further either (2026-12-23). When nobody knows what it is, it is

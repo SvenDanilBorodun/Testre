@@ -243,6 +243,10 @@ DATASET_NOT_NOW_DE = ('Der Datensatz „{name}“ konnte gerade nicht geöffnet 
                       'gleich noch einmal. Hilft das nicht, prüfe im Tab Daten, ob noch genug Speicher frei ist, und '
                       'starte die Umgebung neu.')
 
+# Nothing below had a sentence of its own.
+DATASET_NOT_OPENED_DE = ('Der Datensatz konnte nicht angelegt oder geöffnet werden. Prüfe die Internetverbindung, schalte '
+                         'unter „Erweitert“ das Hochladen aus oder wähle einen anderen Aufgabennamen.')
+
 # The node's one-shot notice after a boot: datasets whose crash marker is still
 # there (the boot's integrity check cleared every intact one).
 INTERRUPTED_SESSIONS_DE = ('Eine frühere Aufnahme wurde unterbrochen und nicht sauber abgeschlossen: '

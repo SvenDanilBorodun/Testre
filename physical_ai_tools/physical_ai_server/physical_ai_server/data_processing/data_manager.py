@@ -426,14 +426,16 @@ class DataManager:
         #   _sync_download     injected by the node (DatenService.start_sync_download):
         #                      (repo_id, revision, root, token_fp) -> a handle with
         #                      poll() -> None | result dict and cancel()
-        #   _start_notice_de   a notice for the first record tick (OFFLINE_START_DE,
-        #                      an episode the last session lost)
+        #   _start_notice_de   a notice for the first record tick (OFFLINE_START_DE)
+        #   _lost_notice_de    the episode this Start took back from a dead session: said
+        #                      whether or not the Start is then refused
         self._sync_base = SYNC_UNCHECKED
         self._start_abandoned = False
         self._dataset_lease = None
         self._sync_download = None
         self._lease_logged = False
         self._start_notice_de = ''
+        self._lost_notice_de = ''
         self._cpu_checker = CPUChecker()
         self.data_converter = DataConverter()
         # Propagate the task fps into the action-duration setter so
@@ -2080,7 +2082,7 @@ class DataManager:
                 self._last_warning_message = record_texts_de.dataset_interrupted_de(name)
                 raise HubCheckRefused(repo_id)
             if settled == save_journal.UNDONE:
-                self._start_notice_de = record_texts_de.last_episode_lost_de(name)
+                self._lost_notice_de = record_texts_de.last_episode_lost_de(name)
             marker.unlink(missing_ok=True)
             print(f'Dataset {repo_id}: an interrupted session left it {settled or "intact"}, its crash marker '
                   f'is removed', flush=True)
@@ -2132,8 +2134,7 @@ class DataManager:
     def _start_offline(self, repo_id, error):
         """D14's offline class: the session records, `_sync_base` stays
         SYNC_UNCHECKED and the end-of-session upload decides by itself."""
-        self._start_notice_de = ' '.join(filter(None, (
-            getattr(self, '_start_notice_de', ''), record_texts_de.OFFLINE_START_DE)))
+        self._start_notice_de = record_texts_de.OFFLINE_START_DE
         print(f'Hub check for {repo_id}: unreachable '
               f'({hf_errors.classify_hf_error(error) if error else "timeout"}: {error!r}); '
               f'recording offline, the upload decides at the end', file=sys.stderr, flush=True)
@@ -2347,6 +2348,15 @@ class DataManager:
         meanwhile is applied by the next record(). Only the record tick calls
         this, one at a time (its own callback group).
         """
+        opened = self._open_or_create_dataset(images, joint_list)
+        lost, self._lost_notice_de = getattr(self, '_lost_notice_de', ''), ''
+        if lost:
+            said = self._last_warning_message or (
+                '' if opened or self._start_abandoned else record_texts_de.DATASET_NOT_OPENED_DE)
+            self._last_warning_message = f'{said} {lost}'.strip()
+        return opened
+
+    def _open_or_create_dataset(self, images, joint_list):
         try:
             dataset = self._lerobot_dataset
             if dataset is None:

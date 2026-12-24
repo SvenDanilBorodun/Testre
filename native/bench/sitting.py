@@ -591,6 +591,10 @@ class Runner:
             if open_trial(self.rig) is not None:
                 self.ask("The trial is still open. Read the words above, put right what they name, then press Enter ")
 
+    def leave_out(self, step):
+        """For this sitting. A trial's run that is left out takes its „set" with it, or that one would come again and again."""
+        self.skipped |= {step.name, step.name.replace("-run", "-set")}
+
     def run(self):
         """Step after step until everything is done, or the operator stops. 0 when nothing is left."""
         for folder in record.adopt_open(self.rig.get("records_dir")):
@@ -617,7 +621,7 @@ class Runner:
                 self.say("The sitting stops here. Lay the arm down, 12 V off. Start it again any day: what is recorded is not asked again.")
                 return 1
             if said == "s" or not self.ready(step):
-                self.skipped.add(step.name)
+                self.leave_out(step)
                 continue
             code = self.start(argv)
             still = step.left(self.docs(), self.rig)
@@ -626,7 +630,7 @@ class Runner:
                 continue
             self.say(f"{step.name} is not complete (exit code {code}); left: {', '.join(still)}.\n  {step.otherwise}.")
             if self.ask("Enter goes on with the next step it does not hold back, r runs it again ").strip().lower()[:1] != "r":
-                self.skipped.add(step.name)
+                self.leave_out(step)
 
 
 def main(argv=None):

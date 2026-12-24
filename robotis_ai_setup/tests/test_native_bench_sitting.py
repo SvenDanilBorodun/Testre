@@ -137,7 +137,7 @@ class SittingCase(unittest.TestCase):
                         said = said.pop(0)
                     if isinstance(said, type):
                         raise said()
-                    return said
+                    return said() if callable(said) else said
             return ""
 
         def flash(image):
@@ -357,10 +357,18 @@ class Runner(SittingCase):
     def test_a_trial_that_was_not_put_back_is_put_back_before_the_next_step(self):
         self.play(1), self.play(2)
         self.started.clear()
-        self.assertEqual(self.play(3, {"Enter starts it": [""] * 19 + ["s"]}), 0, self.said[-2:])
+        self.assertEqual(self.play(3, {"Enter starts it": lambda: "s" if self.runner_step == "trial-p16-back" else ""}), 0, self.said[-2:])
         ran = [a[0] if a[0] != "trial_registers.py" else a[1] for a in self.started if a[0] != "flash"]
-        self.assertEqual(self.asked.count("x"), 0)
         self.assertEqual(ran[ran.index("set"):][:4], ["set", "x2_inner_loop.py", "restore", "x5_stops.py"], ran)
+
+    def test_a_trials_run_left_out_ends_the_trial_once(self):
+        """The value is put back, and its „set" does not come round again."""
+        self.play(1), self.play(2)
+        self.started.clear()
+        self.assertEqual(self.play(3, {"Enter starts it": lambda: "s" if self.runner_step == "trial-p16-run" else ""}), 1)
+        self.assertIn("trial-p16-run", self.said[-1])
+        self.assertEqual([a[1] for a in self.started if a[0] == "trial_registers.py"], ["set", "restore"])
+        self.assertIsNone(trial.note(self.records_dir))
 
     def test_a_missing_image_or_a_flash_that_failed_leaves_the_step(self):
         del self.rig["versions"]["diag"]

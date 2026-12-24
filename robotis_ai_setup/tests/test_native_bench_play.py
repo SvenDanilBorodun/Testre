@@ -3,7 +3,8 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """Sittings 1 and 2 played whole by a simulated person, from the runner's own command lines (``native_bench_play.py``): the limp arm, the
-first glides, two hours at HOME, three falls. Sittings 3 and 4: ``test_native_bench_play_motion.py``."""
+first glides, two hours at HOME, three falls. Sitting 3: ``test_native_bench_play_motion.py``, sitting 4:
+``test_native_bench_play_load.py``."""
 
 from __future__ import annotations
 

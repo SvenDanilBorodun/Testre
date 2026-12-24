@@ -30,7 +30,7 @@ import b4_link_loss as b4
 import sitting
 from edubotics_boardproto import _generated as G
 from edubotics_devboard.rig import HOME
-from lib import bench_arm, bench_bus, driver_ast, hat_arm, hat_link
+from lib import bench_arm, bench_bus, driver_ast, hat_arm, hat_link, record
 
 LAID_DOWN = (2060, 2510, 2420, 2010, 2050, 2300)
 VERSIONS = {"diag": "b1-diag", "prod": "b1-host", **{f"bench-{a}": f"b1-bench-{a}" for a in ("50", "150", "0", "254", "254t")}}
@@ -294,4 +294,31 @@ class Table(Rig):
         return self.runner.run()
 
 
-__all__ = ["Lost", "Table", "VERSIONS"]
+def seed(case, folder, *, third=False):
+    """The records the later sittings' steps wait for, as a day before left them: only that they are there, not what they measured
+    (``SEEDED``: the values that rest on them alone). ``third``: sitting 3's too."""
+    args = case.args(records_dir=folder)
+    case.dump(args, model=777)
+
+    def write(gate, summary, verdict="pass", image=None, **parameters):
+        record.write_record(gate, sitting.__file__, started_at="2026-12-23T00:00:00Z", rig=record.rig(args), firmware=None,
+                            parameters=dict(parameters, **({} if image is None else {"image": VERSIONS[image]})), summary=summary, proposed_bar={},
+                            verdict=verdict, records_dir=folder)
+
+    def done(gate, cases, image, **parameters):
+        write(gate, {"cases": {c: {"failures": []} for c in cases}, "not_run": {}}, image=image, **parameters)
+    write("C0", {"arm_g": 940.0, "falls_and_payloads": True})
+    for gate in ("VR1", "VR3", "PULL-IN", "B1"):
+        write(gate, {})
+    write("VR4", {"stopped_by": None}, "no_bar")
+    done("HIL", sitting.LIMP_ITEMS, "prod")
+    write("RG-H1", {"held_s": 7200.0, "whole": {}}, part="both", hold_s=7200.0, payload_g=0.0, pose={"name": "home", "arm_rad": [0.0]})
+    if third:
+        done("HIL", sitting.FIRST_ITEMS + sitting.OTHER_ITEMS, "prod")
+    return write
+
+
+SEEDED = {"JOINT_SIGNS", "STS_ACCEPTED_MODELS", "SEED_SPEED_STEPS", "BOOT_POSITION_TOLERANCE_TICKS", "RESTART_S", "BP_BUS_REPLY_MARGIN_US",
+          "BP_PROBE_TIMEOUT_US", "BUS_BAUD", "HOME_JOINTS_RAD", "HEALTH_WARN_TEMP_C"}
+
+__all__ = ["Lost", "SEEDED", "Table", "VERSIONS", "seed"]

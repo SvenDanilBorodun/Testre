@@ -182,6 +182,45 @@ class HandoverRace(RigCase):
 
 
 class TeleopOnFreshness(RigCase):
+    def after(self, seconds, what):
+        """``teleop_on`` while the PC does not get round to ``what`` for ``seconds``; its result and how long it took."""
+        rig = prepared_rig(self)
+        setattr(rig, what, True)
+        rig.run_for(0.08)                                        # the newest reading is older than FRESH_S
+        rig.after(seconds, lambda: setattr(rig, what, False))
+        start = rig.now_s()
+        return rig, rig.engine.teleop_on(), rig.now_s() - start
+
+    def test_a_pc_that_is_slow_for_a_moment_is_waited_for(self):
+        """Measured on a busy Mac: the newest STATE up to 112 ms old, the leader's reading up to 58. The student who pressed
+        just then read „beschäftigt“, or that the leader does not answer any more."""
+        for what in ("board_paused", "relay_paused"):
+            with self.subTest(what):
+                rig, result, took_s = self.after(0.1, what)
+                self.assertTrue(result.ok, result)
+                self.assertEqual(rig.teleop_state(), ("on", "ok"))
+                self.assertLess(took_s, 0.3)
+
+    def test_the_app_hears_no_before_it_stops_listening(self):
+        """Else it would hear „beschäftigt“ and the arm would follow all the same."""
+        for what, code in (("board_paused", "busy"), ("relay_paused", "leader_lost")):
+            with self.subTest(what):
+                rig, result, took_s = self.after(60.0, what)
+                self.assertEqual((result.ok, result.code), (False, code))
+                self.assertLess(took_s, teleop.FRESH_WITHIN_S + 0.05)
+                self.assertEqual(rig.teleop_state(), ("prepared", "ok"))
+        rig = prepared_rig(self)
+        rig.board_paused = True
+        rig.run_for(0.08)
+        rig.after(0.1, lambda: setattr(rig, "board_paused", False))
+        start, waits, client = rig.now_s(), [], rig.board
+        with mock.patch.object(client, "wait", side_effect=lambda pending, seconds, wait=client.wait: (
+                waits.append((rig.now_s() - start, seconds)), wait(pending, seconds))[1]):
+            self.assertTrue(rig.engine.teleop_on().ok)
+        (waited, left), = waits
+        self.assertGreater(waited, 0.05)
+        self.assertLessEqual(waited + left, K.REQUEST_WAIT_S + 0.001)
+
     def test_a_stale_follower_state_is_busy(self):
         rig = prepared_rig(self)
         rig.board_paused = True                                  # the host reads nothing: the newest STATE ages

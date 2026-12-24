@@ -994,23 +994,32 @@ class ArmLink:
         return Reply("ok", payload=prep)
 
     def op_teleop_on(self, payload: bytes) -> Reply:
-        now = self._clock.monotonic_ns()
-        with self._lock:
-            link, prepared, state, reading = self._leader, self._prepared_at, self._state, self._leader_reading
-            gen, on, fenced = self._teleop_gen, self.teleop_state == T.ON, self._fenced()
-        if fenced:
-            return Reply("busy")
-        if on:
-            return Reply("ok")
-        if link is None:
-            return Reply("leader_absent")
-        if prepared is None or now - prepared > int(T.PREPARE_MAX_AGE_S * _NS_PER_S):
-            return Reply("teleop_prepare_stale")
-        fresh = int(T.FRESH_S * _NS_PER_S)
-        if state is None or now - state.arrival_mono_ns > fresh:
-            return Reply("busy")
-        if reading is None or reading[1] is None or now - reading[0] > fresh:
-            return Reply("leader_lost")
+        """PREPARED → ON. What it judges must be fresh at that moment; a PC that is slow for a moment is waited for, out of
+        the time the board has for its answer, so that the app is still listening when the arm begins to follow."""
+        begun, fresh = self._clock.monotonic_ns(), int(T.FRESH_S * _NS_PER_S)
+        while True:
+            now = self._clock.monotonic_ns()
+            with self._lock:
+                link, prepared, state, reading = self._leader, self._prepared_at, self._state, self._leader_reading
+                gen, on, fenced = self._teleop_gen, self.teleop_state == T.ON, self._fenced()
+            if fenced:
+                return Reply("busy")
+            if on:
+                return Reply("ok")
+            if link is None:
+                return Reply("leader_absent")
+            if prepared is None or now - prepared > int(T.PREPARE_MAX_AGE_S * _NS_PER_S):
+                return Reply("teleop_prepare_stale")
+            stale = None
+            if state is None or now - state.arrival_mono_ns > fresh:
+                stale = "busy"
+            elif reading is None or reading[1] is None or now - reading[0] > fresh:
+                stale = "leader_lost"
+            if stale is None:
+                break
+            if now - begun >= int(T.FRESH_WITHIN_S * _NS_PER_S):
+                return Reply(stale)
+            self._sleep(T.PREPARE_PERIOD_S)
         bound = self._bound()
         follower = state_q(state.fields)
         for j, (f, q) in enumerate(zip(follower, reading[1])):
@@ -1027,7 +1036,7 @@ class ArmLink:
                 return Reply("busy")
             pending = client.submit("MODE", {"mode": G.MODE_TELEOP})
             self._teleop_cmd_pending = pending.cmd_id
-        client.wait(pending, REQUEST_WAIT_S)
+        client.wait(pending, REQUEST_WAIT_S - (now - begun) / _NS_PER_S)
         reply = self._result_reply(pending.result) if pending.done else Reply("busy")
         with self._lock:
             if reply.code != "ok":

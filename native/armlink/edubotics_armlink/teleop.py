@@ -83,6 +83,7 @@ PREPARE_READS = 20                                 # C2: the reads after the fin
 PREPARE_PERIOD_S = 0.010
 PREPARE_MAX_AGE_S = 10.0                           # teleop_on refuses an older PREPARE (FX-C12)
 FRESH_S = 0.050                                    # the follower STATE and the leader sample teleop_on judges
+FRESH_WITHIN_S = 0.25                              # … and how long it waits for them: a busy Mac's oldest was 0.112 s
 STILL_WINDOW = 3                                   # C2: the newest and the oldest three readings
 # Owner decision A, 2026-12-13: the leader's end stops sit at a window end + about 3°, so a healthy leader never
 # reaches this margin; a reading beyond it is a corrupt value or a leader past its stops.

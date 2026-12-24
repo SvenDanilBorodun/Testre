@@ -32,6 +32,8 @@ NOT_ON_WINDOWS = {
     "test_native_armlink_ipc.IpcRealProcess.test_a_half_frame_ends_it_with_exit_4":
         "a Windows pipe hands over whole messages, so a frame cannot stop in its middle; what a cut-off message does there is "
         "test_a_cut_off_frame_is_a_whole_message_on_windows",
+    "test_native_armlink_board_transport.TransportOnAPort.test_an_opening_that_fails_so_too":
+        "Windows has no termios, and pyserial's own way to open a port there raises none of its errors",
     f"{partition.JUDGE}.SuiteTime.test_logic_and_real_process_budgets":
         "the budget of CPU time is judged where it was measured, in native-tests on Linux; Windows counts no children's time",
 }

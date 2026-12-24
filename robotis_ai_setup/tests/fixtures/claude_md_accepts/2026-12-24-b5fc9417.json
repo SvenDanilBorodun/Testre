@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "the first two tries of a lesson are always waited for: a camera may need the second in every process anew",
+ "changes": [
+  ".claude/rules/native-capture.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

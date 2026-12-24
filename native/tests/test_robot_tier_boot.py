@@ -32,7 +32,6 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
-import sysconfig
 import textwrap
 import threading
 import time
@@ -44,6 +43,8 @@ ENGINE = REPO / "native" / "engine"
 sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 from edubotics_proc import channel, spawn  # noqa: E402
+import family  # noqa: E402
+import product_path  # noqa: E402
 import sink_report  # noqa: E402
 
 CHILD_TIMEOUT_S = 300   # a child that imports the server package took 2.0 s on a workstation
@@ -65,13 +66,11 @@ SECRET = secrets.token_urlsafe(32)      # the internal secret the station mints 
 IMPORT_ROOTS = REPO / "native" / "packaging" / "import_roots.py"
 
 # The tier's ``main()`` with an observer on its bus (see the module docstring); options as JSON in argv.
-DRIVER = """
+DRIVER = product_path.CODE + """
 import json, os, sys, threading, time
 for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
     _stream.reconfigure(newline="\\r\\n")
-engine = sys.argv.pop(1)
 options = json.loads(sys.argv.pop(1))
-sys.path.insert(0, engine)
 MARK = %(mark)r
 def say(**fields):
     sys.stdout.write(MARK + json.dumps(fields) + "\\n")
@@ -232,20 +231,37 @@ def product_python(tmp_path_factory) -> Path:
     On the Windows leg, and on any base that runs on a ``._pth``: that base itself, whose ``._pth`` lists the
     import roots (``stage_base.ps1``'s ``python313._pth``). Elsewhere: a fresh venv whose ``.pth``
     ``make_dev_venv.sh``'s own call writes (``import_roots.py --write-pth``); the stack's packages, which
-    ``make_dev_venv.sh`` installs into the venv itself, come from this interpreter's site directory through a
-    ``.pth`` that ``site`` reads first."""
+    ``make_dev_venv.sh`` installs into the venv itself, come from this interpreter's directories of installed
+    packages through a ``.pth`` that ``site`` reads first; their own ``.pth`` files are not read."""
     if any(Path(sys.executable).parent.glob("*._pth")):     # a venv made from it would be inert (test_import_roots)
         return Path(sys.executable)
-    venv = tmp_path_factory.mktemp("product") / "venv"
+    return a_venv_with(tmp_path_factory.mktemp("product") / "venv", [path for path in sys.path if any(Path(path).glob("*.dist-info"))])
+
+
+def a_venv_with(venv: Path, stack: list) -> Path:
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True, timeout=CHILD_TIMEOUT_S)
     python = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     subprocess.run([str(python), "-I", str(IMPORT_ROOTS), "--write-pth"], check=True, timeout=CHILD_TIMEOUT_S)
     purelib = subprocess.run([str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
                              check=True, capture_output=True, text=True, timeout=CHILD_TIMEOUT_S).stdout.strip()
-    stack = sorted({sysconfig.get_path("purelib"), sysconfig.get_path("platlib")})
     (Path(purelib) / "0_test_stack.pth").write_text(
-        "".join(f"import site; site.addsitedir({path!r})\n" for path in stack), encoding="utf-8")
+        "".join(f"{path}\n" for path in stack), encoding="utf-8")
     return python
+
+
+@pytest.mark.depsfree
+@pytest.mark.skipif(sys.platform == "win32", reason="the product's own interpreter runs the tests there")
+def test_a_copy_runs_its_own_code_whoever_s_interpreter_starts_it(tmp_path):
+    """A developer's venv names its own checkout in a ``.pth``. A clean copy of another commit that ran on it had its children run
+    that checkout's engine: a whole file was red, and might as well have been green (2026-12-24)."""
+    for made in ("site/elsewhere_package.py", "another checkout/edubotics_robot/__init__.py"):
+        (tmp_path / made).parent.mkdir(parents=True)
+        (tmp_path / made).write_text("", encoding="utf-8")
+    (tmp_path / "site" / "edubotics_native.pth").write_text(f"{tmp_path / 'another checkout'}\n", encoding="utf-8")
+    python = a_venv_with(tmp_path / "venv", [str(tmp_path / "site")])
+    said = subprocess.run([str(python), "-I", "-c", "import elsewhere_package, edubotics_robot; print(edubotics_robot.__file__)"],
+                          check=True, capture_output=True, text=True, timeout=CHILD_TIMEOUT_S).stdout.strip()
+    assert Path(said).resolve() == REPO / "native" / "engine" / "edubotics_robot" / "__init__.py"
 
 
 class Tier:
@@ -262,7 +278,7 @@ class Tier:
             argv = spawn.python_argv("-m", "edubotics_robot", "--control", str(number))
             argv[0] = str(python)
         else:
-            argv = spawn.python_argv("-c", DRIVER, str(ENGINE), json.dumps(driver_options), "--control", str(number))
+            argv = spawn.python_argv("-c", DRIVER, json.dumps(driver_options), "--control", str(number))
         self.started = time.monotonic()
         self.process = spawn.spawn_child(argv, inherit_handles=[child_end.number],
                                          stdin_lines=() if secret is None else (secret,),
@@ -332,11 +348,12 @@ class Tier:
         return time.monotonic() - since
 
     def kill(self) -> None:
-        if self.process.poll() is None:              # a test went red: killed at once, it leaves its worker behind here
+        if self.process.poll() is None:              # a test went red
             with contextlib.suppress(OSError, subprocess.TimeoutExpired):
                 self.parent.send("shutdown")
                 self.process.wait(10)
-            self.process.kill()
+            if self.process.poll() is None:
+                family.end(self.process.pid)
             self.process.wait(CHILD_TIMEOUT_S)
         for reader in self._readers:
             reader.join(CHILD_TIMEOUT_S)
@@ -631,7 +648,7 @@ def test_the_test_children_write_windows_line_ends_and_no_engine_module_writes_a
         tree = ast.parse(path.read_text(encoding="utf-8"))
         (value,) = [node.value for node in tree.body if isinstance(node, ast.Assign)
                     and [getattr(t, "id", None) for t in node.targets] == [name]]
-        script = value.left.value if isinstance(value, ast.BinOp) else value.value
+        script = "".join(node.value for node in ast.walk(value) if isinstance(node, ast.Constant) and isinstance(node.value, str))
         assert WINDOWS_LINE_ENDS in script, f"{path.name}::{name} does not write Windows' line ends"
     used = set()
     for path in sorted(ENGINE.rglob("*.py")):
@@ -874,9 +891,7 @@ while SINK.pending():
 """
 
 
-DRAIN_CHILD = """
-import sys
-sys.path.insert(0, sys.argv[1])
+DRAIN_CHILD = product_path.CODE + """
 from edubotics_robot import __main__ as tier
 from edubotics_runtime.logger import Logger
 log = Logger("drain")

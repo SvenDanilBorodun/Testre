@@ -14,7 +14,8 @@ then wakes the wait.
 toward a later one (the sensor loop's ``spin_once(0.1)`` against the main executor's 33 ms record tick). So a
 deadline earlier than every target a sleeper sleeps toward gets a sleeper of its own: an idle one (they wait
 untimed for work) or a new one; when deadlines arrive in order one thread serves them all. A sleeper that wakes
-fires every due deadline, then takes the earliest one no other sleeper covers, or goes idle.
+fires every due deadline, then takes the earliest one no other sleeper covers, or goes idle. Once the context is
+shut down none stays idle: it ends, and a deadline that still comes (a node's last work) gets a new one.
 """
 
 from __future__ import annotations
@@ -51,6 +52,7 @@ class DeadlineService:
         self._idle = 0
         self._handed_over = 0                        # idle sleepers notified but not yet awake
         self._sleepers = itertools.count(1)
+        self._over = False
 
     def add(self, at_ns: int, wake) -> Deadline:
         """Call ``wake()`` once ``time.monotonic_ns()`` has reached ``at_ns`` (unless cancelled first)."""
@@ -68,8 +70,14 @@ class DeadlineService:
                                      name=f"edubotics-deadline-{self._name}-{sleeper}").start()
         return deadline
 
+    def close(self) -> None:
+        """The context is shut down."""
+        with self._cond:
+            self._over = True
+            self._cond.notify_all()
+
     def sleepers(self) -> int:
-        """How many sleeper threads this context has started (for the tests)."""
+        """How many sleeper threads this context has (for the tests)."""
         with self._cond:
             return len(self._targets)
 
@@ -90,6 +98,9 @@ class DeadlineService:
             with self._cond:
                 target = self._uncovered(sleeper)
                 while target is None:
+                    if self._over:
+                        del self._targets[sleeper]
+                        return
                     self._idle += 1
                     self._cond.wait()
                     self._idle -= 1

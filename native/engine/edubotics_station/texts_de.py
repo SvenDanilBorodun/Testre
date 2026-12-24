@@ -74,6 +74,8 @@ DATA_ROOT_NOT_PRIVATE_DE = ("EduBotics kann nicht starten: Den Ordner {path} dü
 UNKNOWN_ACCOUNT_DE = "unbekanntes Konto"
 KIT_IN_USE_DE = ("Der Roboter wird gerade unter dem Windows-Konto „{name}“ an diesem PC benutzt. Bitte dort zuerst die "
                  "Umgebung stoppen oder EduBotics schließen.")
+# For exactly as long as that account has it. The one above is also why a start or a reset came to nothing, read an hour later.
+KIT_IN_USE_NOW_DE = KIT_IN_USE_DE + " Der Arm kann unter Strom stehen."
 _FILE_BLOCKED = ("Die Datei „{path}“ lässt sich nicht öffnen, obwohl gerade niemand den Roboter benutzt. Bitte die IT "
                  "bitten, EduBotics neu zu installieren. ")
 KIT_LOCK_BLOCKED_DE = _FILE_BLOCKED + "Bis dahin kann an diesem PC niemand den Roboter starten."

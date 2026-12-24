@@ -642,6 +642,7 @@ def test_the_other_dataset_that_cannot_be_read_is_no_answer(ns):
         with pytest.raises(PermissionError):
             H.recover(part)
     assert content(part) is None and (part / G1).is_dir() and not P.is_listed(part)
+    assert H.leftover_datasets(ns) == {'part'}, 'the next start has work there'
     H.recover(part)
     assert settled(part, None) and settled(source, 'old')
 
@@ -767,6 +768,13 @@ def test_a_refused_delete_leaves_what_it_found(ns):
     assert inside(dataset) == before
     P.pointer_path(dataset).unlink()
     assert content(dataset) == 'old'
+
+
+def test_a_split_leaves_nothing_to_finish(ns):
+    """Its sign too: a backup laid over the old dataset later would hide what was recorded into the new one since."""
+    dataset, part = make(ns), ns / 'part'
+    split(dataset, part)
+    assert settled(dataset, 'rest') and settled(part, 'part')
 
 
 def test_a_split_that_cannot_move_the_old_pointer_takes_the_new_dataset_back(ns):

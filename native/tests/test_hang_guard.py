@@ -123,7 +123,7 @@ def test_under_xdist_the_run_ends_with_it_red_and_named(tmp_path):
 @pytest.mark.depsfree
 def test_a_test_within_its_limit_is_left_alone(tmp_path):
     """Its watch ends with it: the next test has a limit of its own, its module's when it names one, and what follows the
-    last one has none."""
+    last one (a run's report, its workers' end) has none."""
     code, out = _pytest(tmp_path, """
         import time, hang_guard
         def test_one():
@@ -132,8 +132,9 @@ def test_a_test_within_its_limit_is_left_alone(tmp_path):
             time.sleep(1)
             hang_guard._watchdog.kill()                 # a watchdog somebody ended is started again
             hang_guard._watchdog.wait()
-        def test_three():
+        def test_three(request):
             assert hang_guard._watchdog.poll() is None
+            request.config.add_cleanup(lambda: time.sleep(5))
     """)
     assert code == 0 and "3 passed" in out and "Timeout" not in out, f"{code}: {out[-3000:]}"
     (tmp_path / "conftest.py").unlink()
@@ -141,11 +142,9 @@ def test_a_test_within_its_limit_is_left_alone(tmp_path):
         import time
         TEST_TIMEOUT_S = 30
         def test_one():
-            time.sleep(4)
-        def test_the_last_one(request):
-            request.config.add_cleanup(lambda: time.sleep(4))
+            time.sleep(5)
     """)
-    assert code == 0 and "2 passed" in out and "Timeout" not in out, f"{code}: {out[-3000:]}"
+    assert code == 0 and "1 passed" in out and "Timeout" not in out, f"{code}: {out[-3000:]}"
 
 
 @pytest.mark.windows

@@ -113,7 +113,7 @@ class World:
         for glass in self.there():
             was, arrived, had_the_number = before[glass.socket]
             looks_the_same = was is glass or was.kind == glass.kind and not had_the_number and not glass.serial
-            if self.keeps_times and looks_the_same:
+            if (self.keeps_times or not self.gives_times) and looks_the_same:
                 glass.arrived, glass.has_the_number = arrived, had_the_number
                 kept.add(glass)
             else:
@@ -139,11 +139,20 @@ def live(seed: int, steps: int = 220, models: int = 2, twins: int = 1, one_seria
             kit = kit_state.with_camera(kit, known.role, known.was,
                                         kit_state.camera_of(known.path, known.name, known.arrived, known.sure))
 
-    def tell(app: int) -> None:
-        hear(apps[app].assign([dict(entry) for entry in kit], None, world.now))
+    def tell(app: int, chosen=()) -> None:
+        hear(apps[app].assign([dict(entry) for entry in kit], None, world.now, chosen))
 
     def look(app: int) -> None:
         hear(apps[app].look(world.devices(), world.now))
+
+    def begin(app: int) -> None:
+        """A process begins: the kit first, or a look, or a page that lists the cameras for a student who chooses nothing."""
+        order = dice.randrange(3)
+        if order:
+            look(app)
+        if order == 2:
+            apps[app].choices(world.devices())
+        tell(app)
 
     def judge() -> None:
         for role, glass in list(chosen.items()):
@@ -172,7 +181,7 @@ def live(seed: int, steps: int = 220, models: int = 2, twins: int = 1, one_seria
         world.devices()
         kit = [{**offered[world.link(glass)], "role": role} for role, glass in chosen.items()]
         story.append((round(world.now, 1), "chosen", {role: glass.name for role, glass in chosen.items()}))
-        tell(0)
+        tell(0, kit)
         met["choices"] += 1
         for role, glass in chosen.items():
             assert apps[0].of(role) == (roles.HERE, world.link(glass)), (seed, role, glass.name, "was not obeyed", *story)
@@ -195,9 +204,11 @@ def live(seed: int, steps: int = 220, models: int = 2, twins: int = 1, one_seria
         elif what < 0.56:
             apps[0] = roles.Roles()
             story.append((round(world.now, 1), "a new process"))
-            tell(0) if dice.random() < 0.5 else (look(0), tell(0))
-        elif what < 0.62:
+            begin(0)
+        elif what < 0.60:
             tell(0)
+        elif what < 0.62:
+            apps[0].choices(world.devices())     # the page lists them, and nobody chooses
         elif what < 0.66 and clock_is_set:
             world.clock_is_ahead += dice.choice((-7200, -90, -5, 5, 90, 7200, 10 ** 7))
         elif what < 0.70 and nights:
@@ -207,7 +218,7 @@ def live(seed: int, steps: int = 220, models: int = 2, twins: int = 1, one_seria
             quiet = 0.0
             if windows_starts:
                 apps = [roles.Roles() for _ in range(accounts)]
-                tell(0)
+                begin(0)
         elif what < 0.78 and world.there():
             choose()
         if gives_times and dice.random() < 0.25:
@@ -234,7 +245,8 @@ V1 = {
     "with two accounts": {"accounts": 2, "nights": True}}
 TWINS = {
     "at a desk": {}, "three of them": {"models": 1, "twins": 3}, "whose clock is set": {"clock_is_set": True, "nights": True},
-    "whose times outlive the night": {"keeps_times": True, "nights": True}, "that gives no times": {"gives_times": False},
+    "whose times outlive the night": {"keeps_times": True, "nights": True},
+    "that gives no times": {"gives_times": False, "nights": True},
     "with two accounts": {"accounts": 2}}
 WORLDS = 60                      # of each kind; about 20 ms a world
 
@@ -250,4 +262,4 @@ def test_two_of_one_model_are_asked_for_and_never_mistaken(pc):
     """``unseen`` and ``slept`` are said where the roles are given; the first is what brings a single camera back by itself."""
     met = sum((live(seed, **{"twins": 2, **TWINS[pc]}) for seed in range(WORLDS)), collections.Counter())
     assert met["choices"] > 10 * WORLDS and met["asked for"] > WORLDS, met
-    assert not met["slept"] or TWINS[pc].get("keeps_times"), met
+    assert not met["slept"] or TWINS[pc].get("keeps_times") or not TWINS[pc].get("gives_times", True), met

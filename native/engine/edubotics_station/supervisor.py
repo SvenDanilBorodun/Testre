@@ -631,23 +631,23 @@ class Supervisor:
     def tell_capture(self, event: str, **fields) -> None:
         self._events.put(lambda: self._tell_the_capture_process(event, **fields))
 
-    def tell_the_cameras(self) -> None:
-        """The kit's cameras are others now. Beside whoever says so: a file is read."""
-        threading.Thread(target=self._tell_the_cameras, daemon=True, name="station-cameras").start()
+    def tell_the_cameras(self, chosen=()) -> None:
+        """The kit's cameras are others now, ``chosen`` by the student just now. Beside whoever says so: a file is read."""
+        threading.Thread(target=self._tell_the_cameras, args=(chosen,), daemon=True, name="station-cameras").start()
 
-    def _tell_the_cameras(self) -> None:
+    def _tell_the_cameras(self, chosen) -> None:
         with self._reading_cameras:              # what is told last was read last
             try:
                 cameras = self._place.cameras()
             except Exception as error:   # noqa: BLE001 - a start brings them as well
                 _LOGGER.error(f"the kit's cameras could not be read ({type(error).__name__}: {error})")
                 return
-            self._events.put(lambda: self._know_the_cameras(cameras))
+            self._events.put(lambda: self._know_the_cameras(cameras, chosen))
 
-    def _know_the_cameras(self, cameras: dict) -> None:
+    def _know_the_cameras(self, cameras: dict, chosen) -> None:
         if self._bridge:                         # chosen in the moment a lesson began: the next capture process has it too
             self._bridge["roles"] = cameras["roles"]
-        self._tell_the_capture_process("roles", **cameras)
+        self._tell_the_capture_process("roles", **cameras, chosen=list(chosen))
 
     def leave(self, session_end: bool = False) -> None:
         """End every child; ``done`` says when."""

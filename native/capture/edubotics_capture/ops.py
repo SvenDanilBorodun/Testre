@@ -109,11 +109,11 @@ class Operations:
     def _name_of(self, role: str) -> str:
         return texts_de.ROLES_DE["tower" if self._tower and role == "scene" else role]
 
-    def _know(self, roles: list, used: list, profile: str) -> None:
+    def _know(self, roles: list, used: list, profile: str, chosen=()) -> None:
         """Beside a lesson the cameras alone: what it uses was settled at its start."""
         if self._bridge is None:
             self._used, self._tower = used, scene_split.normalise_profile(profile) == scene_split.PROFILE_TOWER
-        self._watch.assign(roles)
+        self._watch.assign(roles, chosen)
         if self._bridge is None:
             self.tell_state()
 

@@ -46,14 +46,14 @@ class Camera:
     """One camera. ``fps``; ``first_s``: until the first picture of each open; ``open_s``; ``silent``: a read waits ``read_s`` and
     fails, as Media Foundation's does; ``hangs``: a call never comes back, until ``let_go``; ``refuses``: Windows' answer to
     an open; ``frames``: what a read gives, in turn, instead of the camera's own picture; ``cuts``: every picture arrives
-    without its end."""
+    without its end; ``from_before``: until it is plugged in anew, its time of arrival is from before Windows' start."""
 
     def __init__(self, name: str, kind=TOWER_KIND, serial: str = "", **how) -> None:
         self.name, self.kind, self.serial = name, kind, serial
         self.fps, self.first_s, self.open_s, self.read_s = 200.0, 0.0, 0.0, 0.3
         self.silent = self.hangs = False
         self.refuses, self.frames, self.fourcc, self.luma = 0, None, "MJPG", 130
-        self.cuts = False
+        self.cuts = self.from_before = False
         self.size = None                         # what it delivers, whatever it was asked for
         self.__dict__.update(how)
         self.socket = None
@@ -78,6 +78,7 @@ class PC:
         self.while_opening = lambda: None        # what a student does while OpenCV opens
         for socket, camera in enumerate(cameras, 1):
             self.plug(camera, socket)
+        self._began = self._clock
 
     def plug(self, camera: Camera, socket: int) -> None:
         with self._lock:
@@ -97,7 +98,8 @@ class PC:
         with self._lock:
             self.looks += 1
             return [mf_devices.Device(camera.link(), camera.kind[2], camera.arrived, f"Port_#{camera.socket:04}.Hub_#0001",
-                                      camera.serial if camera.is_numbered else "")
+                                      camera.serial if camera.is_numbered else "",
+                                      camera.from_before and camera.arrived <= self._began)
                     for camera in self.cameras]
 
     def why_not(self, link: str):

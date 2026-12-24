@@ -488,6 +488,36 @@ def test_two_that_were_swapped_are_nobody_s_until_the_student_says_so(tmp_path):
         assert ingest.wait_for(1)[0].jpeg == fake_pc.picture("tower") and ingest.wait_for(0)[0].jpeg == fake_pc.picture("second")
 
 
+def test_two_with_old_times_are_known_to_the_process_that_heard_the_choice_and_to_no_other(tmp_path):
+    """A PC whose clock was set after its start: every time is from before. Neither the kit nor the page's list, on which nobody
+    chose, tells the next process who is who; the student does."""
+    adapter = with_cameras(tmp_path, *({"name": name, "from_before": True} for name in ("tower", "second")))
+    with Station(tmp_path, capture_process=adapter) as station, Tier(station).ingest as ingest:
+        station.kit.change(wrist_camera=True)
+        station.stage.order(robot={"ingest_port": ingest.port})
+
+        def capture() -> dict:
+            return station.ask("GET", "/status")[1]["capture"]
+
+        def a_lesson_shows_both() -> None:
+            ingest.frames.clear()
+            status, answer = station.ask("POST", "/environment/start", {})
+            assert (status, answer["message"]) == (200, station_texts.STARTED_DE)
+            assert ingest.wait_for(1)[0].jpeg == fake_pc.picture("tower") and ingest.wait_for(0)[0].jpeg == fake_pc.picture("second")
+            station.ask("POST", "/environment/stop", {})
+        for _ in range(2):
+            one, two = station.ask("GET", "/cameras/scan")[1]["cameras"]
+            assert give(station, scene=one, gripper=two)[0] == 200
+            wait_until(lambda: capture()["ok"])
+            time.sleep(1.5)                                  # a look
+            assert [entry_of(station, role)["sure"] for role in ("scene", "gripper")] == [roles.TWIN] * 2
+            a_lesson_shows_both(), a_lesson_shows_both()
+            next_capture_process(station)
+            assert len(station.ask("GET", "/cameras/scan")[1]["cameras"]) == 2
+            wait_until(lambda: capture()["code"] == roles.UNSURE)
+            assert [entry_of(station, role)["sure"] for role in ("scene", "gripper")] == [roles.NOBODY] * 2
+
+
 def test_a_choice_of_a_camera_that_was_changed_since_the_page_showed_it_is_refused(tmp_path):
     """The student saw one, and another one is under its link by the time they click."""
     adapter = with_cameras(tmp_path, TOWER, {"name": "second"})

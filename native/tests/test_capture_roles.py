@@ -423,18 +423,21 @@ def timed(pc: PC, how: str) -> list:
 @pytest.mark.parametrize("how", ["none", "from before"])
 def test_a_time_that_says_nothing_is_no_proof_but_the_student_s_choice_is(how):
     """Two of a model. This process heard the choice and saw both there ever since: they are who they are, also for a lesson that
-    starts. The next process knows a kit and no more, and asks; whether it looks first or hears of the kit first."""
+    starts. The next process knows a kit and no more, and asks; whether it looks first, hears of the kit first, or has listed
+    the cameras for a page on which nobody chose."""
     pc, one, two, _ = twins()
     rules = roles.Roles()
     rules.look(timed(pc, how), 0.0)
     offered = {choice["path"]: choice for choice in rules.choices(timed(pc, how))}
     kit = [{**offered[one.link()], "role": "scene"}, {**offered[two.link()], "role": "gripper"}]
-    for now in (1.0, 2.0):
-        assert rules.assign([dict(entry) for entry in kit], None, now) == []
+    for now, chosen in ((1.0, kit), (2.0, ())):
+        assert rules.assign([dict(entry) for entry in kit], None, now, chosen) == []
         assert rules.look(timed(pc, how), now + 0.5) == [] and rules.of("scene") == (roles.HERE, one.link())
-    for looks_first in (True, False):
+    for first in ("a look", "the kit", "a list"):
         later = roles.Roles()
-        news = later.look(timed(pc, how), 3.0) if looks_first else []
+        news = later.look(timed(pc, how), 3.0) if first != "the kit" else []
+        if first == "a list":
+            later.choices(timed(pc, how))
         news += later.assign([dict(entry) for entry in kit], None, 3.0)
         news += later.look(timed(pc, how), 4.0)
         assert later.of("scene") == later.of("gripper") == (roles.UNSURE, None)
@@ -467,7 +470,7 @@ def test_two_models_under_one_link_with_no_time_are_two_cameras():
     kit = fake_pc.entries(rules, pc, scene=tower, gripper=wrist)
     kit = [{**entry, "arrived": 0} for entry in kit]
     rules.look(timed(pc, "none"), 0.0)
-    rules.assign([dict(entry) for entry in kit], None, 0.0)
+    rules.assign([dict(entry) for entry in kit], None, 0.0, kit)
     pc.pull(tower), pc.pull(wrist)
     rules.look(timed(pc, "none"), 1.0)
     pc.plug(wrist, 2), pc.plug(tower, 1)         # the wrist's has the number now, and the link the tower's had

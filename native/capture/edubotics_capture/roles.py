@@ -11,7 +11,8 @@ change sockets come back under each other's.
 
 **What is missing proves nothing either**, and never by being equal to another missing thing. A camera Windows gives no time
 for, or one from before its start (what was changed while the PC was off, nobody saw), is known only to the process that heard
-the choice, for as long as it sees the camera there (``Roles._is_proven``). A camera without VID, PID or name has no model.
+the choice, for as long as it sees the camera there (``Roles._is_proven``). The station says which cameras were just chosen:
+neither the page's list nor the kit is a choice. A camera without VID, PID or name has no model.
 
 A camera whose plugging-in is over is looked for among those of its model (``mf_devices.model``), and one word of the entry
 says how much the model proves (``sure``):
@@ -96,7 +97,7 @@ class Roles:
         self._cameras: dict = {}                 # role: _Camera
         self._devices: Optional[list] = None     # of the last look
         self._now = float("-inf")
-        self._offered: set = set()               # what this process gave the student to choose from, while it is there
+        self._chosen: set = set()                # what this process heard a student choose, while it is there
         # every model of which two were there at once while this process ran: whether serial numbers tell them apart
         self._twins: dict = {}
 
@@ -106,14 +107,15 @@ class Roles:
         """The plugged cameras as the page offers and the kit keeps them, ``[{path, name, arrived, sure}]``."""
         with self._lock:
             self._count(devices)
-            self._offered = {(_plugged_in(device), mf_devices.model_of(device)) for device in devices}
             return [{"path": device.link, "name": mf_devices.title(device), "arrived": device.arrived,
                      "sure": {None: ALONE, False: TWIN, True: SERIAL}[self._twins.get(mf_devices.model_of(device))]}
                     for device in devices]
 
-    def assign(self, entries: list, devices: Optional[list], now: float) -> list:
-        """The kit's cameras, ``[{role, path, name, arrived, sure}]``; ``devices``: ``None`` for those of the last look."""
+    def assign(self, entries: list, devices: Optional[list], now: float, chosen=()) -> list:
+        """The kit's cameras, ``[{role, path, name, arrived, sure}]``, and those of them the student has chosen just now;
+        ``devices``: ``None`` for those of the last look."""
         with self._lock:
+            self._chosen |= {(camera.at, camera.kind) for camera in map(_Camera, chosen)}
             before, self._cameras = list(self._cameras.values()), {}
             devices = self._devices if devices is None else devices
             for entry in entries:
@@ -129,7 +131,7 @@ class Roles:
         """``device``, of its model, is ``camera``: the same plugging-in, by a time that says so, or since this process has seen it
         there from the student's choice on."""
         return _plugged_in(device) == camera.at and (
-            bool(device.arrived) and not device.is_from_before or (camera.at, camera.kind) in self._offered)
+            bool(device.arrived) and not device.is_from_before or (camera.at, camera.kind) in self._chosen)
 
     def look(self, devices: list, now: float) -> list:
         """What a look at the plugged cameras changes: a ``Known`` for each entry of the kit that is not so any more."""
@@ -163,7 +165,7 @@ class Roles:
             return []
         self._devices, self._now = devices, now
         self._count(devices)
-        self._offered &= {(_plugged_in(device), mf_devices.model_of(device)) for device in devices}
+        self._chosen &= {(_plugged_in(device), mf_devices.model_of(device)) for device in devices}
         cameras = [camera for camera in self._cameras.values() if camera.sure != NOBODY]
         for camera in cameras:                   # those that are where they were, before anybody is looked for
             there = _of_its_model(camera, devices)

@@ -402,7 +402,7 @@ class SystemApi:
         if self._is_a_lesson():                  # it began while the cameras were asked
             return _refused(409, texts_de.STOP_FIRST_DE)
         await _beside(lambda: self._kit.change(camera_roles=roles))
-        self._supervisor.tell_the_cameras()
+        self._supervisor.tell_the_cameras([camera for camera in roles if camera["path"] in self._cameras])
         message = texts_de.CAMERAS_SET_DE.format(count=len(roles))
         if any(camera["sure"] == "twin" for camera in roles):
             message = f"{message} {texts_de.CAMERAS_ALIKE_DE}"

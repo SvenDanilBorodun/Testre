@@ -62,9 +62,9 @@ class Watch:
                 raise OSError("Windows does not say which cameras are plugged in")
             return self._devices
 
-    def assign(self, entries: list) -> None:
+    def assign(self, entries: list, chosen=()) -> None:
         """The kit's cameras, judged by the last look."""
-        self._judge(lambda: self._roles.assign(entries, None, time.monotonic()))
+        self._judge(lambda: self._roles.assign(entries, None, time.monotonic(), chosen))
 
     def _judge(self, what) -> None:
         with self._judging:

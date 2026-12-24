@@ -6,6 +6,18 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-24, `release/2.41` on top of 2.41.15: the takes say whose they are
+
+The check of the repair before this one found four ways in which a dead edit still cost takes at the update, not two, and three smaller faults. „Nothing on the disk says any more that they belong together“ was not so: the takes do.
+
+- **Four ways.** Always another dataset stood under the name of the old one, or of the split's new one: two others merged under a name that was free for the moment, the rest merged with another under the new name, a new one recorded after the old one was deleted. The recovery went by names. Now it compares the takes, by the identity „Beide behalten“ has: the rows, and the pictures where the rows agree. It survives a deletion, a split, a merge and „Reparieren“, which copy; a re-encoded take is another one, and never decides that something goes.
+- **Not taken from the check's own trial:** „a build that shares one take with the dataset was never moved“. A dataset may have a take twice, a split can part the two, and the build would have gone with the others in it. It goes when all of its takes stand in the dataset.
+- **Measured** with the real 2.41.9, 2.41.12, 2.41.13 and 2.41.14 as makers, one or two killed edits and up to three more things done, 2,585 end states: after one dead edit 16 lost takes with 2.41.15's rules and none now; after two dead edits 9, as before, for the second had taken the first one's note (`docs/KNOWN-ISSUES.md`). A second start changes nothing.
+- **A start that was cut off itself** gave the same episodes two names: at 12 of 250 steps over 14 states with 2.41.15's rules, at none of 253 now. The backup goes before the build gets its name, and the dataset under the new name is known by the files in the journal: without a record it was taken for the split's own.
+- **Takes twice** became a dataset beside the one that still had them: when no name had moved yet and an episode was deleted since, and after a kill between two removals of an undo. Both are closed. What stays needs the whole backup.
+- **Privacy.** A rescued `x_2` had no record, so the upload dialog offered a private dataset to everybody. It keeps „private“ now, and unknown is private. The dataset recorded under the old name had been given the old record, with files that were not its own: its upload was refused for good.
+- **Smaller ones.** A name of 95 or 96 characters got one more and was on no page; a backup half removed came back as a card that does not open; a record newer than the journal was overwritten; two cards had one title; a damaged journal kept the episodes hidden at every start.
+
 ### 2026-12-24, release 2.41.15 (`release/2.41`): what it is
 
 **What 2.41.15 is:** 2.41.14 plus the repair of edits that died, four commits, each with its tests, red and green on this branch (the two stories below): three ports from `main` (a028017f, 6d891acb, 1441065a) and the repair that 2.41.14's own check led to. 2.41.14 was tagged and is offered to nobody; the hardware test with the tower kit is 2.41.15's, one test and not two. The tower's contract, the kit, the mats and the guard's distances are 2.41.14's, so „ab Version 2.41.14“ stays in the guides; only three sentences that asked for exactly 2.41.14 say „oder neuer“ now. The four version sites read 2.41.15. The tag and W6 are not part of it.

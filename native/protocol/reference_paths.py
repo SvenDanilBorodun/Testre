@@ -53,7 +53,9 @@ RECORD_FSM_SMOKE = ".github/scripts/record_fsm_smoke.py"
 WIN_CAMERA = "robotis_ai_setup/gui/app/win_camera.py"
 # The camera tower's guard, whose margin function bench X7 evaluates (B02; its sha256 goes into X7's record).
 FIXTURE_GUARD = SERVER_PACKAGE + "/workflow/fixture_guard.py"
-CODE_RUNNER_JAVA = "robotis_ai_setup/docker/code_runner/runner/java"    # the runner's Java tree (S-J)
+# The runner of the students' Python and Java: the native sandbox's broker runs on its files (C6-03); its Java tree (S-J).
+CODE_RUNNER = "robotis_ai_setup/docker/code_runner/runner"
+CODE_RUNNER_JAVA = CODE_RUNNER + "/java"
 
 PRODUCT_PATHS = {
     "SERVER_PACKAGE_PARENT": SERVER_PACKAGE_PARENT,
@@ -69,9 +71,10 @@ PRODUCT_PATHS = {
     "RECORD_FSM_SMOKE": RECORD_FSM_SMOKE,
     "WIN_CAMERA": WIN_CAMERA,
     "FIXTURE_GUARD": FIXTURE_GUARD,
+    "CODE_RUNNER": CODE_RUNNER,
     "CODE_RUNNER_JAVA": CODE_RUNNER_JAVA,
 }
-DIRECTORIES = frozenset({"SERVER_PACKAGE_PARENT", "SERVER_PACKAGE", "CODE_RUNNER_JAVA"})
+DIRECTORIES = frozenset({"SERVER_PACKAGE_PARENT", "SERVER_PACKAGE", "CODE_RUNNER", "CODE_RUNNER_JAVA"})
 
 
 def abspath(rel: str) -> str:

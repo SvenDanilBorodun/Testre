@@ -194,7 +194,10 @@ def finish_run(rpc, live, namespaces, info, error_type) -> None:
     with lock if lock is not None else contextlib.nullcontext():
         rpc.before_call = None
         if live is not None:
-            live.final(namespaces, (ENTRY_FILE, 0))
+            try:
+                live.final(namespaces, (ENTRY_FILE, 0))
+            except MemoryError:     # the reason is worth more than the last values
+                pass
         try:
             rpc.call('__exit', [info], 'call')
         except error_type as exc:
@@ -276,9 +279,19 @@ def main(argv: list[str]) -> int:
     # main.py's (or, after an exception, those of its traceback) — every
     # other project module is added from sys.modules at the end.
     namespaces: list = []
+    # Made before the program runs: once its memory is full there may be too
+    # little left to look at the fault.
+    full = {'kind': 'memory', 'file': '', 'line': 0, 'exc_type': 'MemoryError', 'name': '',
+            'detail_line': 'MemoryError'}
     os.chdir(run_dir)
     try:
-        namespaces = [runpy.run_path(os.path.join(run_dir, ENTRY_FILE), run_name='__main__')]
+        # The reserve beside the program lies on the interpreter's own stack,
+        # so it is gone the moment a fault leaves this line. A program that
+        # filled its memory leaves none to report it with, and `del` in the
+        # handlers came too late: the debugger's callback runs first, at every
+        # new line, and found no memory either.
+        namespaces = [bytearray(16 * 1024 * 1024), runpy.run_path(
+            os.path.join(run_dir, ENTRY_FILE), run_name='__main__')][1:]
     except edubotics_debug.StopRequested:
         info = None
     except SystemExit as exc:
@@ -294,9 +307,10 @@ def main(argv: list[str]) -> int:
             print(exc.code, flush=True)
             code = 1
     except BaseException as exc:  # noqa: BLE001 — every fault is reported
+        code = 1
+        info = full if isinstance(exc, MemoryError) else None     # never „ok", should what follows fail
         namespaces = edubotics_debug.project_namespaces(exc.__traceback__, run_dir)
         info = classify_exception(exc, run_dir, robot)
-        code = 1
         try:
             traceback.print_exc()
         except Exception:  # noqa: BLE001 — a hostile exception's own attributes (R3)
@@ -308,8 +322,11 @@ def main(argv: list[str]) -> int:
         except OSError:
             pass
         if connected and info is not None:
-            if live is not None:
-                namespaces = namespaces + edubotics_debug.project_module_namespaces(run_dir)
+            try:
+                if live is not None:
+                    namespaces = namespaces + edubotics_debug.project_module_namespaces(run_dir)
+            except MemoryError:     # the reason is worth more than the last values
+                pass
             try:
                 finish_run(robot._rpc, live, namespaces, info, robot.RobotError)
             except Exception as exc:  # noqa: BLE001 — a program that broke the library itself

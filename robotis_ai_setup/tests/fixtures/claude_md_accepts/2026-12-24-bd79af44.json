@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-24",
+ "reason": "the station starts the broker of the students' programs (C6-03's lines in C4-08a's files), on main ec215914",
+ "changes": [
+  ".claude/rules/native-station-supervisor.md: paths added ['native/tests/test_station_sandbox.py']",
+  ".claude/rules/native-station-supervisor.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

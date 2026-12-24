@@ -28,7 +28,7 @@ import time
 import unittest
 
 _JAVA_DIR = (pathlib.Path(__file__).resolve().parents[1] / 'docker' / 'code_runner' / 'runner' / 'java' / 'edubotics')
-_ADDRESS = '\\\\.\\pipe\\LOCAL\\edubotics-rpc-0123'
+_ADDRESS = '\\\\.\\pipe\\edubotics-rpc-0123'
 _TOKEN = 'a' * 32
 _JVM_TIMEOUT_S = 120
 _PROGRAM = '''
@@ -102,20 +102,34 @@ class _Robot:
 @unittest.skipUnless(_JAVAC or os.environ.get('EDUBOTICS_REQUIRE_JAVAC') == '1',
                      'no JDK >= 17 (set EDUBOTICS_JAVAC, or EDUBOTICS_REQUIRE_JAVAC=1 to fail)')
 class JavaClientOverAPipe(unittest.TestCase):
-    def test_a_java_program_calls_the_robot_over_a_pipe(self):
+    def _ran(self, folder, meanwhile=None):
+        """The program, built with the shipped client, in ``folder``."""
         self.assertIsNotNone(_JAVAC, 'EDUBOTICS_REQUIRE_JAVAC=1 but no JDK >= 17 was found')
         javac, java = _JAVAC
+        pathlib.Path(folder, 'Programm.java').write_text(_PROGRAM, encoding='utf-8')
+        sources = [str(p) for p in sorted(_JAVA_DIR.glob('*.java')) if p.name != 'SmokeMain.java']
+        built = subprocess.run([javac, '-encoding', 'UTF-8', '-d', folder, *sources, 'Programm.java'], cwd=folder,
+                               capture_output=True, text=True, timeout=_JVM_TIMEOUT_S)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        if meanwhile is not None:
+            meanwhile()
+        return subprocess.run([java, '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', folder, 'Programm'], cwd=folder,
+                              env={**os.environ, 'CODE_RPC_SOCKET': _ADDRESS, 'CODE_RUN_TOKEN': _TOKEN},
+                              capture_output=True, encoding='utf-8', timeout=_JVM_TIMEOUT_S)
+
+    def test_a_pipe_that_does_not_open_is_told_with_its_reason(self):
         with tempfile.TemporaryDirectory(prefix='edu-java-pipe-') as folder:
-            pathlib.Path(folder, 'Programm.java').write_text(_PROGRAM, encoding='utf-8')
-            sources = [str(p) for p in sorted(_JAVA_DIR.glob('*.java')) if p.name != 'SmokeMain.java']
-            built = subprocess.run([javac, '-encoding', 'UTF-8', '-d', folder, *sources, 'Programm.java'], cwd=folder,
-                                   capture_output=True, text=True, timeout=_JVM_TIMEOUT_S)
-            self.assertEqual(built.returncode, 0, built.stderr)
+            pathlib.Path(folder, _ADDRESS).symlink_to(folder)
+            ran = self._ran(folder)
+        lines = ran.stderr.splitlines()
+        self.assertTrue(lines and lines[0].startswith("the robot's pipe does not open: "), ran.stderr)
+        self.assertIn('directory', lines[0])
+        self.assertIn('Keine Verbindung zum Roboter', ran.stderr)
+
+    def test_a_java_program_calls_the_robot_over_a_pipe(self):
+        with tempfile.TemporaryDirectory(prefix='edu-java-pipe-') as folder:
             robot = _Robot(folder)
-            robot.thread.start()
-            ran = subprocess.run([java, '-Dstdout.encoding=UTF-8', '-cp', folder, 'Programm'], cwd=folder,
-                                 env={**os.environ, 'CODE_RPC_SOCKET': _ADDRESS, 'CODE_RUN_TOKEN': _TOKEN},
-                                 capture_output=True, encoding='utf-8', timeout=_JVM_TIMEOUT_S)
+            ran = self._ran(folder, robot.thread.start)
             robot.thread.join(10)
             os.close(robot.slave)
         self.assertEqual((ran.returncode, ran.stderr), (0, ''))

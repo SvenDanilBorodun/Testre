@@ -1,0 +1,12 @@
+{
+  "schema": "edubotics-jdk-pin/1",
+  "vendor": "eclipse-temurin",
+  "version": "21.0.13.1+2",
+  "file": "OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip",
+  "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip",
+  "sha256": "bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2",
+  "archive_root": "jdk-21.0.13.1+2",
+  "verify": "native/packaging/stage_sandbox.py downloads `url` and unpacks nothing unless the archive's SHA-256 equals `sha256`. When this pin moves, by hand: https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture=x64&image_type=jdk&os=windows&vendor=eclipse names the newest 21 release's zip and its checksum, and the release's own .sha256.txt must name the same one.",
+  "patch_policy": "The container's runner takes eclipse-temurin:21-jdk-noble as it stands on the day of its build; this pin moves with a Temurin 21 security release (January, April, July, October, and one out of turn), at the next app release. The release checklist that lists python.pin's releases (docs/deploy/NATIVE-RELEASE.md, C7-02; monthly while a pilot runs) looks for this one too: ask the address in `verify` and compare its version with this file's. No network data reaches this JVM: it runs in a container without a network, on the student's own source and the robot's replies.",
+  "checked": "2026-12-23: the API names this file and checksum (updated 2026-11-20). The spikes S2 and S-J ran the same bytes on GitHub's Windows machine on 2026-12-12."
+}

@@ -50,7 +50,6 @@ def pytest_configure(config: pytest.Config) -> None:
         sys.path.insert(0, str(Path(__file__).with_name("tools")))
         import hang_guard
 
-        hang_guard.LIMIT_S = 1800.0                   # over the longest bound of a child here, and what follows it
         config.pluginmanager.register(hang_guard)
     config.addinivalue_line("markers", "depsfree: stdlib and pytest only; runs on every interpreter")
     config.addinivalue_line("markers", "stack: needs the native stack (Python 3.13 with the native locks)")

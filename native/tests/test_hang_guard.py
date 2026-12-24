@@ -8,6 +8,8 @@ library that never finishes loading. Each case is a pytest of its own with a bou
 
 from __future__ import annotations
 
+import ast
+import contextlib
 import os
 from pathlib import Path
 import subprocess
@@ -17,7 +19,11 @@ import time
 
 import pytest
 
-TOOLS = Path(__file__).resolve().parent / "tools"
+REPO = Path(__file__).resolve().parents[2]
+TOOLS = REPO / "native" / "tests" / "tools"
+sys.path.insert(0, str(TOOLS))
+import hang_guard  # noqa: E402
+
 CHILD_BOUND_S = 60
 LIMIT_S, NAMED_S, ENDED_S = 1.5, 1.0, 1.0              # the stacks, the test's name, the end
 
@@ -157,3 +163,30 @@ def test_a_test_within_its_limit_is_left_alone(tmp_path):
 def test_every_test_of_this_run_is_watched(pytestconfig):
     import hang_guard
     assert pytestconfig.pluginmanager.is_registered(hang_guard) and hang_guard._watching
+
+
+def _own_bounds(path: Path) -> tuple:
+    """The guard's limit for the tests of a module, and every bound in seconds that the module sets itself."""
+    names, tree = {}, ast.parse(path.read_text("utf-8"))
+
+    def seconds(node):
+        with contextlib.suppress(Exception):
+            value = eval(compile(ast.Expression(node), str(path), "eval"), {"__builtins__": {}}, names)
+            return value if isinstance(value, (int, float)) else None
+
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and (value := seconds(node.value)) is not None:
+            names[node.targets[0].id] = value
+    given = [seconds(part.value) for part in ast.walk(tree) if isinstance(part, ast.keyword) and part.arg in ("timeout", "bound_s")]
+    return names.pop("TEST_TIMEOUT_S", hang_guard.LIMIT_S), [
+        value for value in (*given, *(names[n] for n in names if n.endswith(("BOUND_S", "TIMEOUT_S")))) if value]
+
+
+@pytest.mark.depsfree
+def test_the_guard_comes_after_every_bound_a_test_has_itself():
+    """That one ends its child alone, says what stood still and lets the run go on. (Three tests of the server suite had
+    the guard's own 600 s.)"""
+    files = [*REPO.glob("native/tests/**/test_*.py"), *REPO.glob("physical_ai_tools/physical_ai_server/test/test_*.py")]
+    bounds = {path.name: _own_bounds(path) for path in files}
+    assert sum(len(own) for _, own in bounds.values()) > 150
+    assert {name: max(own) for name, (limit, own) in bounds.items() if own and max(own) >= limit} == {}

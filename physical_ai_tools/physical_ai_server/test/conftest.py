@@ -47,7 +47,7 @@ which the native stack does not have); and when a ``must_run`` module the run wa
 no test (none today; ``test_chunk_engine_parity.py`` until C5-00): a proof that skipped proves nothing. The
 header names the detector's version.
 
-On Windows a test that never ends is ended from outside after ten minutes (``native/tests/tools/hang_guard.py``); on POSIX
+On Windows a test that never ends is ended from outside after half an hour (``native/tests/tools/hang_guard.py``); on POSIX
 the modules that wait import ``daten_timeout``'s fixture.
 
 The diagnostics (spec C, C4-01) are on only on the native stack AND where the leg names a directory in

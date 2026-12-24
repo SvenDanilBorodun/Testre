@@ -23,7 +23,8 @@ import sys
 
 import pytest
 
-LIMIT_S = 600.0                        # of a test whose module names none (``TEST_TIMEOUT_S``)
+# Of a test whose module names none (``TEST_TIMEOUT_S``): over every bound a test sets its own child, and what follows it.
+LIMIT_S = 1800.0
 DUMP_S = 5.0                           # from the stacks to the test's name
 # One line per change: [seconds, what to say], or null when the test is over. The end of the stream is the end of the tests'
 # process. The end waits for nobody: a pipe that nobody empties would hold up the words for ever. Everything is imported

@@ -1,8 +1,7 @@
 # Key custody — the owner's keys for the native arm kit
 
 The runbook for every signing key of the native product (spec B, B03; owner Q-B3, R2; D-B12, D-B13,
-D-B19). B10 adds the pilot signing steps and the passthrough's use; spec C adds the app update key's
-procedure in its own section below. English, like every bench document.
+D-B19). Spec C adds the app update key's procedure in its own section below. English, like every bench document.
 
 ## The keys
 
@@ -14,7 +13,8 @@ procedure in its own section below. English, like every bench document.
 | Bench key | ECDSA P-256 | bench images for one bench session (P7's 50 update images) | the session | never committed |
 
 The first three are the owner's, held offline. The bench key is a session key: made at the bench,
-used for that session's images, discarded after; it is never a release key and never signs a pilot.
+used for that session's images, discarded after; it is never a release key and never signs a pilot. In
+those images it is the provisioning authority too.
 
 B03 needs none of them: `diag` and `bench` images are flashed unsigned by esptool (owner R2), and
 `build.sh --scratch-key` compiles a throwaway public key whose private half is never written (it
@@ -64,13 +64,33 @@ native/firmware/hat_a/sign_release.sh --channel bench --image native/firmware/ha
 native/firmware/hat_a/sign_release.sh --self-test   # throwaway keys only; proves the path end to end
 ```
 
-The pilot channel (`--channel pilot`, release key, prod images) is added by B10 behind its gates.
+### A pilot firmware (the release key; the owner)
+
+`tools/fwsign.py` refuses with exit code 3, before the key is used, unless the image is a `prod` image built from a
+committed state with both committed public keys, passed every check of `build.sh`, and is newer than every firmware
+under `native/firmware/releases/`; and as long as `tools/pilot_gate.py` has a condition open: the owner's answer
+`OWNER-FW-CI` is on file, and no value waits for a bench any more (`native/bench/unmeasured.json` is empty). A part that
+needs a condition of its own adds one line there.
+
+```bash
+cd native/firmware/hat_a
+./build.sh --variant prod --check-repro --map-check --check-key --qemu-vectors --qemu-board
+# mount the medium
+./sign_release.sh --channel pilot --image build/prod/edubotics_hat_a.bin --key <medium>/release_key.pem
+# unmount it; commit native/firmware/releases/<n>/SIGNED-MANIFEST.json; run the upload command it printed
+./sign_release.sh --print-upload <n>      # the same command again
+./sign_release.sh --upload-done <n>       # deletes the kept file: only after the upload
+```
+
+The kept file is the only one whose signature the manifest names. The installer's build checks the download with
+`edubotics_boardproto/fwcheck.py`, the check the script has made itself.
 
 ## Rotation
 
 The verification key lives in the app only (owner R2), so a signed update can carry a new key: image
 N, signed with the old key, compiles the new public half; every image after it is signed with the
-new key. Commit the new public half in the same change that builds image N.
+new key. Commit the new public half in the same change that builds image N. `sign_release.sh` does not sign image N
+yet: it checks every signature against the key inside the image. Teaching it that one case belongs to the first rotation.
 
 ## Loss or compromise
 

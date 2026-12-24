@@ -2,7 +2,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Key custody of ``sign_release.sh`` and the DER → r‖s converter (spec B, B03 acceptance 6 and 7; D-B19).
+"""Key custody of ``sign_release.sh``, its pilot gate and the DER → r‖s converter (spec B, B03 acceptance 6 and 7, B10
+acceptance 4; D-B18, D-B19).
 
 ``Custody`` runs the script under ``bash`` on a temporary copy of the tree (its own git work
 tree), with a stub ``openssl``, ``docker``, ``cp``, ``mv`` and ``cat`` first on ``PATH`` that
@@ -30,8 +31,9 @@ import unittest
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _HAT = os.path.join(_REPO, "native", "firmware", "hat_a")
-if _HAT not in sys.path:
-    sys.path.insert(0, _HAT)
+for _p in (_HAT, os.path.join(_HAT, "tools"), os.path.join(_REPO, "native", "protocol")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 try:  # the test signs in memory; the converter itself is stdlib only
     from cryptography.hazmat.primitives import hashes, serialization
@@ -130,13 +132,15 @@ def _fingerprint(pem: bytes) -> str:
 class _Tree:
     """A temporary copy of the tree holding the script (its own git work tree), stubs and a build."""
 
+    FILES = ("sign_release.sh", "keypath.sh", "sig_der_to_raw.py", "tools/fwsign.py", "tools/fwbuild.py", "tools/pilot_gate.py")
+
     def __init__(self, test, *, pem: bytes, variant="bench", key_kind="bench", release_pem: bytes | None = None):
         self.root = tempfile.mkdtemp(prefix="signtree_")
         test.addCleanup(shutil.rmtree, self.root, True)
         self.repo = os.path.join(self.root, "repo")
         hat = os.path.join(self.repo, "native", "firmware", "hat_a")
         os.makedirs(os.path.join(hat, "tools"))
-        for name in ("sign_release.sh", "keypath.sh", "sig_der_to_raw.py", "tools/fwsign.py", "tools/fwbuild.py"):
+        for name in self.FILES:
             shutil.copy2(os.path.join(_HAT, name), os.path.join(hat, name))
         if release_pem is not None:
             keys = os.path.join(self.repo, "native", "firmware", "keys")
@@ -149,7 +153,8 @@ class _Tree:
         os.makedirs(build)
         self.image = os.path.join(build, "edubotics_hat_a.bin")
         # The image carries the compiled key as ESP-IDF's verifier reads it: the raw 64-byte X‖Y.
-        image = b"\xe9" + bytes(287) + b"EDBD" + bytes(200) + _der(pem)[-64:] + bytes(300)
+        image = (b"\xe9" + bytes(287) + b"EDBD" + bytes([7, 0, 0, 0, {"prod": 1, "bench": 2}[variant], 1, 1, 1]) + bytes(192) +
+                 _der(pem)[-64:] + bytes(300))
         with open(self.image, "wb") as fh:
             fh.write(image)
         with open(os.path.join(build, "verification_pub.pem"), "wb") as fh:
@@ -369,12 +374,235 @@ class Custody(unittest.TestCase):
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
         self.assertEqual(tree.calls(), [])
 
-    def test_the_pilot_channel_is_not_in_this_script_yet(self):
-        # B10 adds --channel pilot behind PilotGate; until then no prod image can be signed at all.
-        tree = _Tree(self, pem=_a_public_pem(), variant="prod", key_kind="release")
-        result = tree.run("--channel", "pilot", "--image", tree.image, "--key", tree.key)
-        self.assertNotEqual(result.returncode, 0)
+
+OWNER_FW_CI = {"gate": "OWNER-FW-CI", "record_ids": [], "decision": "approved", "bars": {}, "owner_text": "yes", "date": "2026-12-24"}
+BENCH = os.path.join("native", "bench")
+
+
+class _PilotTree(_Tree):
+    """A tree in which a pilot may be signed: every key committed, every check passed, nothing unmeasured."""
+
+    def __init__(self, test):
+        self.private = ec.generate_private_key(ec.SECP256R1()) if ec is not None else None
+        pem = _pem_public(self.private) if self.private else _a_public_pem()
+        super().__init__(test, pem=pem, variant="prod", key_kind="release", release_pem=pem)
+        self.pem, authority = pem, _a_public_pem()
+        self.put("native/firmware/keys/provision_authority_pub.pem", authority)
+        for name in ("lib/record.py", "schema/signoff-1.json", "unmeasured.py"):
+            with open(os.path.join(_REPO, BENCH, name), "rb") as fh:
+                self.put(f"native/bench/{name}", fh.read())
+        self.put("native/bench/unmeasured.json", b"[]")
+        self.signoff("OWNER-FW-CI-1", OWNER_FW_CI)
+        self.write_manifest(dict(self.manifest(), authority_key=_fingerprint(authority), repro="identical", map_check="pass",
+                                 config_check="pass", key_check="pass", qemu_vectors="pass", qemu_board="pass"))
+
+    def put(self, name, data):
+        path = os.path.join(self.repo, *name.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(data if isinstance(data, bytes) else json.dumps(data).encode())
+        return path
+
+    def signoff(self, name, doc):
+        return self.put(f"native/bench/signoffs/{name}.json", doc)
+
+    def sign(self):
+        der = ""
+        if self.private:
+            with open(self.image, "rb") as fh:
+                der = self.private.sign(fh.read(), ec.ECDSA(hashes.SHA256())).hex()
+        return self.run("--channel", "pilot", "--image", self.image, "--key", self.key, env_extra={"STUB_DER_HEX": der or _STUB_DER_HEX})
+
+    def releases(self):
+        path = os.path.join(self.repo, "native", "firmware", "releases")
+        return sorted(os.listdir(path)) if os.path.isdir(path) else []
+
+
+class PilotGate(unittest.TestCase):
+    """No firmware reaches a school before everything holds; a refusal is exit 3, says why, and calls nothing."""
+
+    def refused(self, tree, *names):
+        result = tree.sign()
+        said = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 3, said)
+        for name in names:
+            self.assertIn(name, said)
         self.assertEqual(tree.calls(), [])
+        self.assertEqual(tree.releases(), [])
+
+    def test_pilot_refused_without_owner_fw_ci(self):
+        tree = _PilotTree(self)
+        path = tree.signoff("OWNER-FW-CI-1", OWNER_FW_CI)
+        os.remove(path)
+        self.refused(tree, "OWNER-FW-CI")
+        for name, doc in (("no answer", dict(OWNER_FW_CI, owner_text="")), ("another gate's", dict(OWNER_FW_CI, gate="P7")),
+                          ("a field missing", {k: v for k, v in OWNER_FW_CI.items() if k != "date"}), ("no JSON", b"yes")):
+            with self.subTest(signoff=name):
+                tree.signoff("OWNER-FW-CI-1", doc)
+                self.refused(tree, "OWNER-FW-CI")
+        tree.signoff("OWNER-FW-CI-1", dict(OWNER_FW_CI, decision="rejected"))
+        self.assertEqual(tree.sign().returncode, 0, "asked, not presumed: a no is an answer")
+
+    def test_pilot_refused_while_a_value_waits_for_a_bench(self):
+        tree = _PilotTree(self)
+        entry = {"constant": "X_WAITS", "file": "a", "value": 1, "why": "nobody measured it", "bench": "X1"}
+        for name, listed in (("one left", [entry]), ("no list", {}), ("no JSON", b"")):
+            with self.subTest(listed=name):
+                tree.put("native/bench/unmeasured.json", listed)
+                self.refused(tree, "unmeasured values", *(["X_WAITS"] if name == "one left" else []))
+        os.remove(os.path.join(tree.repo, BENCH, "unmeasured.json"))
+        self.refused(tree, "unmeasured values")
+
+    def test_this_checkout_signs_no_pilot_today(self):
+        """The real list is not empty: whoever empties it changes this line, with the bench records in hand."""
+        import pilot_gate
+        self.assertTrue(any(text.startswith("unmeasured values:") for text in pilot_gate.problems(_REPO)), pilot_gate.problems(_REPO))
+
+    def test_pilot_refused_unless_repro_map_and_qemu_passed(self):
+        tree = _PilotTree(self)
+        good = tree.manifest()
+        for field, value in (("repro", "not_checked"), ("repro", "differs"), ("map_check", "fail"), ("map_check", "not_checked"),
+                             ("qemu_vectors", "not_checked"), ("qemu_vectors", "fail"), ("qemu_board", "not_checked"),
+                             ("qemu_board", "fail"), ("qemu_board", None), ("key_check", "fail"), ("config_check", "fail"),
+                             ("variant", "bench"), ("key_kind", "scratch"), ("key_kind", "bench"), ("key", "f" * 64),
+                             ("authority_key", "f" * 64), ("authority_key", None), ("app_sha256", "0" * 64),
+                             ("commit", "0" * 40 + "-dirty"), ("build_number", 8), ("build_number", "7")):
+            with self.subTest(field=field, value=value):
+                tree.write_manifest({k: v for k, v in dict(good, **{field: value}).items() if v is not None})
+                self.refused(tree)
+        tree.write_manifest(good)
+        for name in ("release_pub.pem", "provision_authority_pub.pem"):
+            with self.subTest(not_committed=name):
+                path = os.path.join(tree.repo, "native", "firmware", "keys", name)
+                with open(path, "rb") as fh:
+                    kept = fh.read()
+                os.remove(path)
+                self.refused(tree, name)
+                tree.put(f"native/firmware/keys/{name}", kept)
+        self.assertEqual(tree.sign().returncode, 0, "the same tree, whole")
+
+    def test_pilot_refused_on_a_lower_build(self):
+        for before in ("7", "8", "12"):
+            with self.subTest(released=before):
+                tree = _PilotTree(self)
+                tree.put(f"native/firmware/releases/{before}/SIGNED-MANIFEST.json", {})
+                result = tree.sign()
+                self.assertEqual((result.returncode, tree.calls()), (3, []), result.stderr)
+                self.assertIn("newer", result.stderr)
+        tree = _PilotTree(self)
+        tree.put("native/firmware/releases/6/SIGNED-MANIFEST.json", {})
+        self.assertEqual(tree.sign().returncode, 0)
+
+    def test_bench_needs_none_of_the_gates(self):
+        tree = _Tree(self, pem=_a_public_pem())
+        result = tree.run("--channel", "bench", "--image", tree.image, "--key", tree.key)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_part_adds_its_own_condition(self):
+        """How: one line in ``pilot_gate.CONDITIONS``. The example is a value that opens a lock by the name of its bench record:
+        only a name the owner signed off counts, never just any text."""
+        import pilot_gate
+        tree = _PilotTree(self)
+
+        def fit_is_signed_off(root):
+            with open(os.path.join(root, "native", "fit.json"), encoding="utf-8") as fh:
+                name = json.load(fh)
+            return [] if pilot_gate.signed_off(root, name) else [f"the fit names {name!r}, which is no signed-off bench record"]
+
+        conditions = pilot_gate.CONDITIONS + (("the fit", fit_is_signed_off),)
+        self.assertEqual(pilot_gate.problems(tree.repo), [])
+        self.assertEqual(len(pilot_gate.problems(tree.repo, conditions)), 1, "a condition that cannot be read is not met")
+        tree.signoff("B6-1", dict(OWNER_FW_CI, gate="B6", record_ids=["B6-20270105-2"]))
+        tree.signoff("B6-2", dict(OWNER_FW_CI, gate="B6", record_ids=["B6-20270106-1"], decision="rejected"))
+        for name, holds in ((None, False), ("", False), ("todo", False), ("B6-20270105-1", False), ("B6-20270106-1", False),
+                            ("B6-20270105-2", True)):
+            with self.subTest(names=name):
+                tree.put("native/fit.json", name)
+                left = pilot_gate.problems(tree.repo, conditions)
+                self.assertEqual(left == [], holds, left)
+                self.assertTrue(all(text.startswith("the fit: ") for text in left))
+
+    def test_every_condition_is_asked_by_the_script(self):
+        """The list the script reads is the list: one more line there, and it refuses."""
+        tree = _PilotTree(self)
+        path = os.path.join(tree.repo, "native", "firmware", "hat_a", "tools", "pilot_gate.py")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        line = '    ("unmeasured values", nothing_unmeasured),\n'
+        self.assertEqual(text.count(line), 1)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(line, line + '    ("one more", lambda root: ["not yet"]),\n'))
+        self.refused(tree, "one more: not yet")
+
+    def test_pilot_writes_the_manifest_C_reads(self):
+        _need_crypto(self)
+        from edubotics_boardproto import fwcheck
+        tree = _PilotTree(self)
+        result = tree.sign()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(tree.releases(), ["7"])
+        folder = os.path.join(tree.repo, "native", "firmware", "releases", "7")
+        self.assertEqual(os.listdir(folder), ["SIGNED-MANIFEST.json"])
+        with open(os.path.join(folder, "SIGNED-MANIFEST.json"), encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        self.assertEqual((manifest["release_tag"], manifest["asset_name"]), ("hat-a-fw-b7", "edubotics-hat_a-prod-b7.bin"))
+        kept = os.path.join(tree.repo, "native", "firmware", "hat_a", "build", "release", manifest["asset_name"])
+        with open(kept, "rb") as fh:
+            signed = fh.read()
+        self.assertEqual(manifest["signed_size"], os.path.getsize(tree.image) + 68)
+        self.assertEqual(fwcheck.verify_signed_image(signed, manifest, tree.pem, 1)["build_number"], 7)
+        checked = [call for call in tree.calls() if "/in/fwcheck.py" in call]
+        self.assertEqual(len(checked), 1, "the script asks the installer's check too")
+        # the owner's upload: the command, again, and the file goes only when he says so
+        self.assertIn("gh release create hat-a-fw-b7 --repo ", result.stdout)
+        self.assertNotIn(tree.key, result.stdout + result.stderr)
+        again = tree.run("--print-upload", "7")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertRegex(again.stdout, r'--latest=false --title "HAT \(A\) firmware b7" "/[^"]+/build/release/edubotics-hat_a-prod-b7\.bin"\n$')
+        self.assertEqual(tree.sign().returncode, 3, "one build number is signed once")
+        self.assertEqual(tree.run("--upload-done", "8").returncode, 3)
+        self.assertTrue(os.path.exists(kept))
+        self.assertEqual(tree.run("--upload-done", "7").returncode, 0)
+        self.assertFalse(os.path.exists(kept))
+        self.assertEqual(tree.run("--print-upload", "7").returncode, 3, "the file is gone")
+
+    def test_a_kept_file_that_changed_is_never_offered(self):
+        tree = _PilotTree(self)
+        self.assertEqual(tree.sign().returncode, 0)
+        with open(os.path.join(tree.repo, "native", "firmware", "hat_a", "build", "release", "edubotics-hat_a-prod-b7.bin"), "ab") as fh:
+            fh.write(b"x")
+        result = tree.run("--print-upload", "7")
+        self.assertEqual(result.returncode, 3, result.stdout)
+        self.assertNotIn("gh release", result.stdout)
+
+    def test_no_ci_run_signs_a_pilot(self):
+        tree = _PilotTree(self)
+        result = tree.run("--channel", "pilot", "--image", tree.image, "--key", tree.key, env_extra={"CI": "true"})
+        self.assertEqual((result.returncode, tree.calls()), (2, []))
+
+
+class ReleasesLayout(unittest.TestCase):
+    def test_every_committed_manifest(self):
+        """native/firmware/releases/ holds one SIGNED-MANIFEST.json for each number and nothing else."""
+        from edubotics_boardproto import fwcheck
+        firmware = os.path.join(_REPO, "native", "firmware")
+        folder = os.path.join(firmware, "releases")
+        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+            with self.subTest(release=name):
+                self.assertRegex(name, r"^[1-9][0-9]*$")
+                self.assertEqual(os.listdir(os.path.join(folder, name)), ["SIGNED-MANIFEST.json"])
+                with open(os.path.join(folder, name, "SIGNED-MANIFEST.json"), encoding="utf-8") as fh:
+                    manifest = json.load(fh)
+                self.assertEqual(set(manifest), fwcheck.KEYS)
+                self.assertEqual(manifest["build_number"], int(name))
+                with open(os.path.join(firmware, "keys", "release_pub.pem"), "rb") as fh:
+                    self.assertEqual(manifest["key_sha256"], fwcheck.key_sha256(fh.read()))
+
+    def test_the_two_names_are_one(self):
+        """fwsign.py derives them without the protocol package."""
+        import fwsign
+        from edubotics_boardproto import fwcheck
+        self.assertEqual((fwsign.tag(7), fwsign.asset(7)), (fwcheck.release_tag(7), fwcheck.asset_name(7)))
 
 
 class DerToRaw(unittest.TestCase):

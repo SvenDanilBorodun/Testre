@@ -1,0 +1,80 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""What must hold before the release key signs a firmware for a school, whatever image it is (spec B, B10; D-B18).
+
+``fwsign.py`` asks ``problems()`` after it has checked the image itself against its BUILD-MANIFEST.json, and refuses with
+exit code 3 while anything is left. Stdlib only; it reads the checkout it lies in and never sees a key.
+
+**A new condition is one line in CONDITIONS**: a name and a function that takes the repository's root and returns what is
+wrong, ``[]`` when it holds. A condition that cannot be read is not met: an exception refuses too. How a value that must
+name a signed-off record asks it: ``signed_off`` and ``test_native_hat_a_signing.py::PilotGate``.
+"""
+
+from __future__ import annotations
+
+import glob
+import importlib.util
+import json
+import os
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".."))
+
+
+def _module(root, *path):
+    where = os.path.join(root, *path)
+    spec = importlib.util.spec_from_file_location("bp_gate_" + os.path.splitext(path[-1])[0], where)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def signoffs(root, gate="*"):
+    """[(file name, the owner's sign-off)] of a gate; one that does not satisfy its schema raises."""
+    record = _module(root, "native", "bench", "lib", "record.py")
+    schema = record.load_schema(os.path.join(root, "native", "bench", "schema", "signoff-1.json"))
+    out = []
+    for path in sorted(glob.glob(os.path.join(root, "native", "bench", "signoffs", f"{gate}-[0-9]*.json"))):
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        wrong = record.validate(doc, schema)
+        if wrong or (gate != "*" and doc["gate"] != gate):
+            raise ValueError(f"{os.path.basename(path)} is no sign-off of {gate}: {'; '.join(wrong) or doc['gate']}")
+        out.append((os.path.basename(path), doc))
+    return out
+
+
+def signed_off(root, record_id):
+    """The owner accepted this bench record (``approved``, or ``changed``: with other bars)."""
+    return isinstance(record_id, str) and any(record_id in doc["record_ids"] and doc["decision"] != "rejected"
+                                              for _name, doc in signoffs(root))
+
+
+def owner_fw_ci(root):
+    """The owner was asked whether CI builds the firmware; any answer will do (D-B18: asked, not presumed)."""
+    return [] if signoffs(root, "OWNER-FW-CI") else [
+        "no native/bench/signoffs/OWNER-FW-CI-<n>.json: the owner's answer to „add a `native-firmware` job to `ci.yml` "
+        "before the first pilot firmware?“"]
+
+
+def nothing_unmeasured(root):
+    left = _module(root, "native", "bench", "unmeasured.py").entries(
+        os.path.join(root, "native", "bench", "unmeasured.json"))
+    return [f"{len(left)} values still wait for a bench (native/bench/unmeasured.json), the first is {left[0]['constant']}"] if left else []
+
+
+CONDITIONS = (
+    ("OWNER-FW-CI", owner_fw_ci),
+    ("unmeasured values", nothing_unmeasured),
+)
+
+
+def problems(root=ROOT, conditions=CONDITIONS):
+    out = []
+    for name, condition in conditions:
+        try:
+            out += [f"{name}: {text}" for text in condition(root)]
+        except Exception as exc:  # noqa: BLE001 - what cannot be asked is not met
+            out.append(f"{name}: {type(exc).__name__}: {exc}")
+    return out

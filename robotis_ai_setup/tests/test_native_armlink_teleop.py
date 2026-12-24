@@ -244,6 +244,120 @@ class TeleopOnFreshness(RigCase):
         self.assertEqual(rig.board_frames("MODE", since_s=t), [])
 
 
+class AfterAStandStill(RigCase):
+    """The arm link's process gets no processor for a moment. When it goes on, the ports still hold what the arms answered
+    before, with the poses of then. An age counts from the last moment a reading was certainly true, never from the moment
+    it was fetched: else such a pose passes for new, and an arm begins to follow a leader that is somewhere else."""
+
+    FAR = 0.8                                                    # rad: what the bound of 0.30 exists to refuse
+
+    def stood(self, rig):
+        self.assertEqual(rig.stood_still, 1, "the process did stand still")
+
+    def refused(self, rig, code, since_s):
+        result = rig.engine.teleop_on()
+        self.assertEqual((result.ok, result.code), (False, code))
+        rig.run_for(0.2)
+        self.assertEqual(rig.board_frames("MODE", since_s=since_s), [], "the board was not asked")
+        self.assertEqual(rig.board_frames("SETPOINT", since_s=since_s), [])
+
+    def test_a_reading_of_the_leader_from_before_starts_nothing(self):
+        rig = prepared_rig(self)
+        rig.run_for(0.1)
+        rig.after(0.05, lambda: rig.set_leader_pose(moved(POSE, 0, self.FAR)))
+        rig.stand_still_in_a_reading(0.6)
+        self.assertTrue(rig.run_until(lambda: rig.stood_still, 0.1))
+        newest, t = rig.leaders[-1], rig.now_s()
+        self.assertGreater(newest.arrival_mono_ns - newest.request_mono_ns, 600_000_000, "it lay in the port")
+        self.assertEqual(newest.ok_mask, 63)
+        self.assertAlmostEqual(newest.action_rad[0], POSE[0], delta=0.01, msg="and is whole, with the pose of before")
+        rig.board.pump()                                         # the board's reader is the first to go on
+        self.refused(rig, "teleop_not_synced", t)
+
+    def test_a_state_of_the_board_from_before_starts_nothing(self):
+        """The follower was on a glide away from the leader, and the port kept the first of its STATEs only."""
+        rig = prepared_rig(self)
+        rig.port_holds = 4096                                    # what a Windows driver keeps unless it is asked for more
+        away = [(0.8 * k / 10, moved(POSE, 0, -0.5 * k / 10)) for k in range(1, 11)]
+        self.assertTrue(rig.engine.traj(list(spec.JOINT_NAMES), away, purpose="sync_glide").ok)
+        rig.run_for(0.05)
+        rig.stand_still(0.8)
+        rig.port_holds = None
+        t = rig.now_s()
+        rig.link.relay_tick(rig.now_ns())                        # the relay is the first to go on, …
+        rig.board.pump()                                         # … then the board's reader
+        off = abs(rig.latest_state()["pos"][0] - TR.ticks_of(POSE)[0]) * spec.RAD_PER_TICK
+        self.assertLess(off, 0.29, "what it found would do for a start")
+        self.assertGreater(abs(rig.follower_q()[0] - POSE[0]), 0.35, "the arm has gone on")
+        self.refused(rig, "teleop_not_synced", t)
+
+    def test_what_was_judged_is_still_fresh_when_the_board_is_asked(self):
+        rig = prepared_rig(self)
+        rig.after(0.05, lambda: rig.set_leader_pose(moved(POSE, 0, self.FAR)))
+
+        def between():
+            if not rig.stood_still:
+                rig.stand_still(0.6)
+
+        rig.link.before_mode_teleop, t = between, rig.now_s()
+        self.refused(rig, "teleop_not_synced", t)
+        self.stood(rig)
+
+    def test_a_prepare_says_how_old_its_readings_are(self):
+        rig = prepared_rig(self)
+        rig.stand_still_in_a_reading(0.6, nth=teleop.PREPARE_READS)
+        with mock.patch.object(rig.link, "relay_tick"):          # else the relay asks one of the questions counted
+            prep = rig.engine.teleop_prepare()
+        self.stood(rig)
+        self.assertTrue(prep.result.ok, prep)
+        self.assertGreaterEqual(prep.leader_age_s, 0.6)
+
+    def test_a_prepare_says_how_old_the_follower_is(self):
+        for leader in (None, POSE):                              # without a leader it answers at once
+            with self.subTest(leader=leader):
+                rig = self.rig(leader_pose=leader)
+                rig.board_paused = True
+                rig.run_for(0.4)
+                late, seen = rig.link._state, rig.now_ns()
+                rig.link._on_board_state(rig.board, late._replace(arrival_mono_ns=seen))
+                prep = rig.engine.teleop_prepare()
+                since_s = (rig.now_ns() - seen) / 1e9
+                self.assertGreaterEqual(prep.follower_age_s, since_s + 0.39, "it was taken before the pause")
+
+    def test_the_leader_is_never_said_to_be_slower_than_it_is(self):
+        """The app plans its glide from a leader that is held still; whether it is, this number says."""
+        for nth in (1, 2, 3, 10, teleop.PREPARE_READS - 2, teleop.PREPARE_READS - 1, teleop.PREPARE_READS):
+            with self.subTest(reading=nth):
+                rig = self.rig()
+                rig.leader_bus.add_rule(LeaderScript(TR.ticks_of(POSE), 1, 0.20, noise=(0,)))
+                rig.stand_still_in_a_reading(0.3, nth=nth)
+                prep = rig.engine.teleop_prepare()
+                self.stood(rig)
+                self.assertTrue(prep.result.ok, prep)
+                self.assertGreaterEqual(prep.leader_speed_rad_s[1], 0.20 - 0.005)
+
+    def test_a_prepare_is_as_old_as_its_first_question(self):
+        rig = self.rig()
+        rig.stand_still_in_a_reading(0.4)
+        with mock.patch.object(teleop, "PREPARE_MAX_AGE_S", 0.5):
+            self.assertTrue(rig.engine.teleop_prepare().result.ok)
+            self.stood(rig)
+            self.refused(rig, "teleop_prepare_stale", rig.now_s())
+
+    def test_the_relay_says_no_higher_speed_than_the_leader_has(self):
+        rig = self.rig(tracker=True)
+        self.assertTrue(rig.activate_teleop().ok)
+        rig.leader_bus.add_rule(LeaderScript(TR.ticks_of(POSE), 0, 0.5, noise=(0,)))
+        rig.run_for(0.2)
+        t = rig.now_s()
+        rig.stand_still_in_a_reading(0.03)
+        rig.run_for(0.2)
+        self.stood(rig)
+        said = [abs(f["v_ff"][0]) * spec.RAD_PER_TICK for _t, f in rig.board_frames("SETPOINT", since_s=t)]
+        self.assertGreater(len(said), 10)
+        self.assertLess(max(said), 0.6)
+
+
 class EngineEnds(RigCase):
     """The engine's MODE HOLD, STOP, TORQUE_OFF and ``teleop_off`` end PREPARED and ON as OFF (nothing lost): the
     relay stops, and from ON the board leaves TELEOP (verification of B14, X04–X06)."""
@@ -1237,9 +1351,10 @@ class LeaderNeverWritten(RigCase):
 # ── 11 ────────────────────────────────────────────────────────────────────────
 class LeaderScript(fs.Rule):
     """Before every SYNC_READ: each leader servo at its scripted reading — joint ``joint`` moving at ``speed``
-    rad/s from its start — plus a seeded uniform integer noise of −1, 0 or +1 tick."""
+    rad/s from its start — plus a seeded uniform integer ``noise`` in ticks."""
 
-    def __init__(self, base_ticks, joint, speed, seed=7):
+    def __init__(self, base_ticks, joint, speed, seed=7, noise=(-1, 0, 1)):
+        self.noise = noise
         self.base = list(base_ticks)
         self.joint = joint
         self.speed_ticks = speed / spec.RAD_PER_TICK
@@ -1255,7 +1370,7 @@ class LeaderScript(fs.Rule):
         for index, sid in enumerate(spec.LEADER_SERVO_IDS):
             base = self.base[index] + (self.speed_ticks * dt if index == self.joint else 0.0)
             servo = sim.servo(sid)
-            servo.p = math.floor(base + 0.5) + self.rng.choice((-1, 0, 1))
+            servo.p = math.floor(base + 0.5) + self.rng.choice(self.noise)
             servo.w = 0.0
         return False
 
@@ -1283,11 +1398,23 @@ class Stillness(RigCase):
         self.assertIsNone(prep.leader_speed_rad_s)
 
     def test_the_estimator(self):
-        times = [0.01 * k for k in range(20)]
-        readings = [[0.2 * t] + [0.0] * 5 for t in times]
+        times = [(0.01 * k, 0.01 * k) for k in range(20)]
+        readings = [[0.2 * t] + [0.0] * 5 for t, _ in times]
         self.assertAlmostEqual(teleop.leader_speed_rad_s(times, readings)[0], 0.2, places=12)
         noisy = [[(k % 3 - 1) * spec.RAD_PER_TICK] * 6 for k in range(20)]
         self.assertLessEqual(max(teleop.leader_speed_rad_s(times, noisy)), 0.018)
+
+    def test_the_estimate_is_never_below_the_truth(self):
+        """Wherever in its reading each pose was true, and however long each reading took."""
+        rng = random.Random(11)
+        for _ in range(500):
+            now, times, poses = 0.0, [], []
+            for _k in range(teleop.PREPARE_READS):
+                took = rng.choice((0.0005, 0.002, 0.02, 0.6)) if rng.random() < 0.3 else 0.001
+                times.append((now, now + took))
+                poses.append([0.2 * rng.uniform(*times[-1])] * 6)
+                now += took + 0.01
+            self.assertGreaterEqual(teleop.leader_speed_rad_s(times, poses)[0], 0.2 - 1e-9)
 
 
 # ── 12 ────────────────────────────────────────────────────────────────────────

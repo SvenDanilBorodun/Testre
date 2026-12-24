@@ -24,7 +24,7 @@ the rig hooks that pump: while a request is being answered each pump also runs t
 engine's timers and pipe, the frames the arm link received, the relay, the supervisor's timers and the outbound
 queue (never the requests again, never a second board read). ``after(delay_s, fn)`` runs ``fn`` at a moment of
 simulated time, also inside such a wait; ``board_paused`` keeps the host from reading the board (its STATEs age, the
-board runs on); ``raw_request`` puts an ``I_REQUEST`` on the pipe the way the engine's client would, and
+board runs on); ``stand_still`` takes the whole process's processor away; ``raw_request`` puts an ``I_REQUEST`` on the pipe the way the engine's client would, and
 ``raw_reply`` reads its answer.
 
 What the tests read: the engine's callbacks (``followers``, ``leaders``, ``healths``, ``events``, ``link_states``,
@@ -167,6 +167,8 @@ class TeleopRig:
         self._order = itertools.count()
         self._in_others = False
         self.board_paused = False
+        self.port_holds = None                  # how much of the board's a port keeps while nobody reads (None: all)
+        self.stood_still = 0
         board = self._hook_pump(self.link.board_client_factory(Transport(self.port, self.clock)))
         result = board.connect()
         if result.code != "ok":
@@ -303,6 +305,33 @@ class TeleopRig:
         if not self.engine_paused:
             self.link.flush_outbound()                          # a paused engine's full pipe blocks the sender
             self.engine.pump_io()
+
+    def stand_still(self, seconds: float) -> None:
+        """The arm link's process gets no processor for ``seconds``. The board, the leader and the engine go on, and what
+        they say waits in the ports and in the pipe; ``port_holds`` bytes of the board's are kept, the first ones."""
+        end = self.now_ns() + int(seconds * 1e9)
+        while self.now_ns() < end:
+            self._run_scheduled()
+            self._engine_side()
+            self.sb.advance_to(self.sb.now_us + int(self.quantum_s * 1e6))
+            if self.port_holds is not None:
+                del self.sb._unread[self.port_holds:]                    # noqa: SLF001 - a full driver drops what comes
+        self.stood_still += 1
+
+    def stand_still_in_a_reading(self, seconds: float, nth: int = 1) -> None:
+        """… as the ``nth`` question for the leader's positions from now on is on the line: the servos answer at once, with
+        the pose of then, and the answer lies in the port until the process goes on."""
+        port, write, asked = self.leader_port, self.leader_port.write, []
+
+        def ask(data):
+            written = write(data)
+            asked.append(data[4] == fs.SYNC_READ)
+            if sum(asked) == nth:
+                port.write = write
+                self.stand_still(seconds)
+            return written
+
+        port.write = ask
 
     def run_until(self, done, limit_s: float = 10.0) -> bool:
         end = self.now_ns() + int(limit_s * 1e9)

@@ -220,6 +220,15 @@ def remove_backup(bak):
     shutil.rmtree(trash, ignore_errors=True)
 
 
+def free_name(dataset):
+    """The dataset's name, or the first one beside it that nobody has."""
+    dataset, name, n = Path(dataset), Path(dataset), 1
+    while name.exists():
+        n += 1
+        name = dataset.with_name(f'{dataset.name}_{n}')
+    return name
+
+
 def drop_backup(bak, *new):
     """The old copy of an edit that was cut off goes, once the disk has the ``new`` ones: who
     made them may have been a release that did not wait for it."""
@@ -251,7 +260,11 @@ def recover(target, *, keep_builds=False):
     * a next record whose swap tmp is gone while ``X`` exists: the second rename
       happened → ``X`` is the verified new copy, its record is promoted and the
       crash marker removed;
-    * a next record whose tmp still exists: the swap never started → dropped;
+    * a next record whose tmp still exists: the swap never started → dropped. With the
+      bak it was to make AND an ``X`` it broke between the two renames, and the ``X``
+      is another dataset: a release before 2.41.14 let the student record a new one
+      under the name that was free for the moment. The bak is all there is of the old
+      one and gets a name of its own (``free_name``);
     * ``X.bak_*`` WITH ``X``: removed; every tmp dir of ``X``: removed (LAST, so a
       caller that recovers before removing the tmp sees the true state, U-1).
 
@@ -262,10 +275,14 @@ def recover(target, *, keep_builds=False):
     j = S.read_json(nxt)
     baks = [Path(f'{target}{x}') for x in BAK_SUFFIXES]
     bak = next((b for b in baks if b.exists()), None)
+    swapping = j and Path(f'{target}{j.get("tmp") or ".tmp_none"}').exists()
     if bak and not target.exists():                   # broke between the two renames: roll back
         bak.rename(target)
         nxt.unlink(missing_ok=True)
-    elif j and target.exists() and not Path(f'{target}{j.get("tmp") or ".tmp_none"}').exists():
+    elif bak and swapping:                            # and somebody took the name
+        bak.rename(free_name(target))
+        nxt.unlink(missing_ok=True)
+    elif j and target.exists() and not swapping:
         _promote_next(target, nxt)                    # tmp -> target happened: the new copy is true
     else:
         nxt.unlink(missing_ok=True)                   # the swap never started (or never wrote a record)

@@ -296,13 +296,13 @@ Roboter Studio am echten Roboter braucht ab Version 2.41.0 das **Turm-Kit**
 (Kameraturm mit Turm-Kamera, Szenen-Matte, Kalibrier-Ziel). Die ganze Anleitung
 steht in [`TURM-KIT-AUFBAU.md`](TURM-KIT-AUFBAU.md); für den Pi gilt zusätzlich:
 
-1. **Erst das Update, dann der Umbau.** Bis der Pi 2.41.14 hat, bleibt die alte
-   Szenen-Kamera montiert (beim OMX nimmt sie wie bisher auf); eine ältere
+1. **Erst das Update, dann der Umbau.** Bis der Pi 2.41.14 oder neuer hat, bleibt
+   die alte Szenen-Kamera montiert (beim OMX nimmt sie wie bisher auf); eine ältere
    Version lehnt die versetzten Marker der neuen Grundplatte ab. Woran man es
    erkennt: Die Web-Oberfläche nennt die laufende Version nur, solange ein
    Update angeboten wird („Neue Version: … (aktuell: …)“): dann „Jetzt
-   aktualisieren“ drücken. Ist unklar, ob der Pi 2.41.14 hat, bei EduBotics
-   nachfragen.
+   aktualisieren“ drücken. Ist unklar, ob der Pi 2.41.14 oder neuer hat, bei
+   EduBotics nachfragen.
 2. **Umbauen**: Umgebung stoppen, alte Szenen-Kamera samt Fuß abbauen, den
    Roboter mit seinem Sockel auf die Grundplatte setzen (der Turm ist fertig
    montiert; [`TURM-KIT-AUFBAU.md`](TURM-KIT-AUFBAU.md), „Umbau“, Schritt 3 –

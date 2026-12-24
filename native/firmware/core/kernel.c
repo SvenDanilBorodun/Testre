@@ -373,11 +373,14 @@ static void push(bp_kernel_t *k, const bp_msg_t *m, uint8_t leave)
     bp_spsc_push(&k->command_pos);
 }
 
-/* REBOOT: not in a motion, nor with a command under way that may begin one. The servos keep what they hold. */
+/* REBOOT: not in a motion, nor with a command under way that may begin one. The servos keep what they hold. An image on
+ * trial is let go first: flash is written here in every state REBOOT is taken in, for nothing moves, and the restart itself
+ * leaves the arm alone for longer. */
 static uint16_t reboot(bp_kernel_t *k, uint8_t state)
 {
     if (state == S_BOOT_PROBING || moving_state(state) || mode_state(state)) return BP_CODE_BAD_MODE;
     if (k->waiting != 0u) return BP_CODE_BUSY;
+    bp_dfu_let_go(&k->dfu);
     k->board->restart = 1;
     return BP_RESULT_OK;
 }
@@ -838,12 +841,28 @@ static uint16_t cmd_config(bp_kernel_t *k, const bp_config_t *c)
     }
 }
 
-/* DFU_BEGIN: UPDATE, only with every servo off, so nothing the board guards is left to guard there. */
+/* A new probe of the arm; what it changes, the kernel takes on. The latches stay. */
+static void probe_again(bp_kernel_t *k, int64_t now)
+{
+    uint8_t was = k->state;
+    uint16_t keep = k->latch;
+    bp_board_probe(k->board);
+    k->probed_at_us = now;
+    if (k->board->probe.kernel_state != was || (k->board->probe.torque_mask & ALL) != k->torque_mask) {
+        adopt(k, now);
+        k->latch = (uint16_t)(k->latch | keep);
+    }
+}
+
+/* DFU_BEGIN: UPDATE, only with every servo off, so nothing the board guards is left to guard there. The arm is probed now:
+ * the new image's confirm compares with this moment (core/dfu.h), and a limp arm that was well is not probed again. */
 static uint16_t cmd_dfu_begin(bp_kernel_t *k)
 {
     if (k->state != S_BUS_SILENT && k->state != S_LIMP && k->state != S_PROVISION_FAULT && k->state != S_MIXED)
         return BP_CODE_DFU_STATE; /* BOOT_PROBING, HOLD (torque off first), MOVING … UPDATE */
     if ((k->torque_mask | k->torque_read_mask) & ALL) return BP_CODE_DFU_STATE;
+    probe_again(k, k->board_us);
+    if (k->torque_mask) return BP_CODE_DFU_STATE; /* it found one that reads on */
     k->before_update = k->state;
     k->state = S_UPDATE;
     return BP_RESULT_OK;
@@ -857,12 +876,13 @@ static void leave_update(bp_kernel_t *k, uint8_t leave)
     if (leave == BP_DFU_LEAVE_TELL) event(k, BP_CODE_DFU_ABORTED, 0, 0, 0, 0, 0, 0);
 }
 
-/* PROV_UNLOCK, its signature already checked: every servo that answers is asked, never the belief. */
+/* PROV_UNLOCK, its signature already checked: every servo is asked, never the belief. */
 static uint16_t cmd_unlock(bp_kernel_t *k)
 {
     uint16_t refusal = bp_pass_state_refusal(k->state, k->torque_mask);
     if (refusal != BP_RESULT_OK) return refusal;
-    if (bp_pass_any_torque(k->hal, k->board->probe.seen_ids)) return BP_CODE_NOT_LIMP;
+    refusal = bp_pass_all_limp(k->hal, k->board->probe.seen_ids);
+    if (refusal != BP_RESULT_OK) return refusal;
     k->state = S_PASSTHROUGH;
     return BP_RESULT_OK;
 }
@@ -1223,14 +1243,7 @@ static void cycle(void *ctx)
         return;
     }
     if ((k->state == S_BUS_SILENT || k->state == S_PROVISION_FAULT) && start - k->probed_at_us >= BP_PROBE_RETRY_US) {
-        uint8_t was = k->state;
-        uint16_t keep = k->latch;
-        bp_board_probe(k->board); /* re-probed every second while not ok; a fault that heals moves on */
-        k->probed_at_us = start;
-        if (k->board->probe.kernel_state != was || (k->board->probe.torque_mask & ALL) != k->torque_mask) {
-            adopt(k, start);
-            k->latch = (uint16_t)(k->latch | keep);
-        }
+        probe_again(k, start); /* every second while not ok; a fault that heals moves on */
         /* the probe took this tick's bus time: the STATE, and the rest next cycle */
         k->board_us = now_us(k);
         k->missed = k->state == S_BUS_SILENT ? ALL : k->missed;

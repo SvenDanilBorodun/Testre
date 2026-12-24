@@ -65,6 +65,12 @@ def torqued_board(rig):
     return rig.do("ENERGISE")
 
 
+def silent_arm(rig, silent):
+    """The 12 V of the arm: the board lives on its USB cable."""
+    for sid in range(1, 7):
+        rig.bus.set_silent(sid, silent)
+
+
 class NeverDowngrade(DfuCase):
     def test_lower_build_number_refused(self):
         rig = self.rig(build=7)
@@ -83,6 +89,17 @@ class NeverDowngrade(DfuCase):
         self.assertEqual(rig.restart(POWER_ON)["build_number"], 2)
         self.assertEqual(rig.begin(rig.signed(4), 4), ("downgrade", 0))
         self.assertEqual(rig.begin(rig.signed(6), 6), OK)
+
+    def test_the_kits_older_files_flashed_over_usb_lock_nothing_out(self):
+        """The counter outlives the image it came from: its own number is let in again, a lower one never."""
+        rig = self.rig(build=5)
+        rig.update(7)
+        rig.flash.slots, rig.flash.otadata = [bytearray(rig.image(5)), bytearray()], [None, None]     # esptool, without erase_flash
+        self.assertEqual(rig.restart(POWER_ON)["build_number"], 5)
+        self.assertEqual(rig.begin(rig.signed(6), 6), ("downgrade", 0))
+        rig.update(7)
+        self.assertEqual(rig.running, 7)
+        self.assertEqual(rig.begin(rig.signed(7), 7), ("downgrade", 0), "and not over itself")
 
     def test_an_empty_counter_counts_as_the_running_number(self):
         """Every kit is flashed over USB: its counter is empty. And the counter is written after the confirm."""
@@ -146,6 +163,7 @@ class States(DfuCase):
         self.assertEqual(torqued_board(rig), "ok")
         refused = {}
         refused[rig.state] = rig.begin(data, 2)
+        self.assertEqual((rig.state, rig.latch), ("hold", 0), "a refused update changed something at a held arm")
         end = [HOME[0] + 600, *HOME[1:]]
         self.assertEqual(rig.traj([(0, HOME), (2_000_000, end)]), "ok")
         rig.cycles(20)
@@ -167,6 +185,17 @@ class States(DfuCase):
         rig.cycles(8)                                                # the health round has asked every servo
         self.assertEqual(rig.state, "limp")
         self.assertEqual(rig.begin(rig.signed(2), 2), ("dfu_state", 0))
+        self.assertEqual((rig.state, rig.latch), ("limp", 0), "nothing is asked of an arm that is on already")
+
+    def test_a_servo_switched_on_a_moment_ago_does_too(self):
+        """Before the health round has come to it: the probe at DFU_BEGIN finds it."""
+        rig = self.rig()
+        for sid in range(1, 7):
+            rig.bus.servo(sid).poke_u16(40, 1)
+            self.assertEqual(rig.ask("DFU_BEGIN", cycles=1, size=6_000, sha256=bytes(32), build_number=2), ("dfu_state", 0), sid)
+            self.assertNotEqual(rig.state, "update")
+            rig.bus.servo(sid).poke_u16(40, 0)
+            rig.restart(POWER_ON)
 
     def test_nothing_but_the_update_leaves_update(self):
         """TORQUE_OFF, the BOOT key, a servo switched on by hand, every other command: UPDATE stays UPDATE."""
@@ -303,7 +332,7 @@ class Transfer(DfuCase):
         self.assertEqual(rig.install(data, 2), OK)
 
     def test_the_flash_refuses(self):
-        for operation in ("begin", "write", "save", "select"):
+        for operation in ("begin", "write", "select"):
             with self.subTest(operation=operation):
                 rig = self.rig()
                 rig.flash.broken.add(operation)
@@ -410,6 +439,49 @@ class Signature(DfuCase):
         self.assertEqual(rig.send_image(unsigned), OK)
         self.assertEqual(rig.restart(POWER_ON)["build_number"], 1, "whole and unsigned, and not started")
 
+    def test_what_was_refused_is_gone(self):
+        """A whole image without our signature is one misread selection away from its start: it does not stay in the slot."""
+        rig = self.rig()
+        for name, data, changed, want in (("a stranger's", F.sign(rig.image(2), rig.stranger), {}, "dfu_signature"),
+                                          ("not what was announced", rig.signed(2), {"sha256": bytes(32)}, "dfu_sha_mismatch")):
+            with self.subTest(image=name):
+                self.assertEqual(rig.begin(data, 2, **changed), OK)
+                self.assertEqual(rig.send_image(data), OK)
+                self.assertTrue(F.whole(rig.flash.slots[1]))
+                self.assertEqual(rig.ask("DFU_END")[0], want)
+                self.assertFalse(F.whole(rig.flash.slots[1]))
+                rig.cycles(2)
+                self.assertEqual(rig.state, "limp")
+
+    def test_a_selection_that_reads_now_one_thing_and_now_another(self):
+        """The power went inside the write of a good update's selection and left a cell half programmed (the check's F16)."""
+        started = {"refused at BEGIN": 0, "taken": 0}
+        for seed in range(40):
+            with self.subTest(seed=seed):
+                rig = self.rig(trace=False)
+                rig.replayed = False
+                self.assertEqual(rig.install(rig.signed(2), 2), OK)
+                flash = rig.flash
+                flash.marginal, flash.chance = {1: flash.otadata[1]}, random.Random(seed)
+                rig.sb.reset(POWER_ON)
+                rig.hello()
+                if rig.running == 2:
+                    continue                                         # read right at once: the good image, on trial
+                unsigned = rig.image(3)
+                got = rig.begin(unsigned, 3)
+                if got == OK:
+                    got = rig.chunk(unsigned, 0)
+                    if got == OK:
+                        self.assertEqual(rig.send_image(unsigned, 1), OK)
+                        self.assertEqual(rig.ask("DFU_END"), ("dfu_signature", 0))
+                started["taken" if got == OK else "refused at BEGIN"] += 1
+                if got != OK:
+                    self.assertEqual(got, ("dfu_unconfirmed", 0))
+                    self.assertEqual(rig.begin(unsigned, 3), ("dfu_unconfirmed", 0), "until the next start")
+                for _ in range(6):
+                    self.assertIn(rig.restart(POWER_ON)["build_number"], (1, 2), "an image nobody signed runs")
+        self.assertGreater(min(started.values()), 3, started)
+
     def test_a_start_that_fell_back_waits_for_a_restart(self):
         """The selected image does not load: the bootloader starts the old one while the other slot stays selected."""
         rig = self.rig()
@@ -462,6 +534,58 @@ class Valid(DfuCase):
         rig.silent_for(1.5)
         self.assertEqual(rig.confirm(2), OK)
 
+    def test_what_counts_is_the_arm_when_the_update_began(self):
+        """Not the last probe the old image happened to make: a limp arm is not probed again while it is well."""
+        for name, prepare, after, want in (
+                ("switched off in the morning", lambda rig: silent_arm(rig, True), lambda rig: None, "ok"),
+                ("switched off, and on again meanwhile", lambda rig: silent_arm(rig, True), lambda rig: silent_arm(rig, False), "ok"),
+                ("one servo's plug out since the start", lambda rig: rig.bus.set_silent(4, True), lambda rig: None, "ok"),
+                ("well, and switched off meanwhile", lambda rig: None, lambda rig: silent_arm(rig, True), "dfu_unconfirmed")):
+            with self.subTest(arm=name):
+                rig = self.rig()
+                rig.cycles(20)
+                prepare(rig)
+                rig.cycles(20)
+                self.assertEqual(rig.state, "limp")
+                self.assertEqual(rig.install(rig.signed(2), 2), OK)
+                after(rig)
+                rig.restart()
+                self.assertEqual(rig.confirm(2)[0], want)
+
+    def test_a_transfer_that_ends_goes_back_to_what_the_probe_found(self):
+        rig = self.rig()
+        silent_arm(rig, True)
+        self.assertEqual(rig.begin(rig.signed(2), 2), OK)
+        rig.hello()
+        rig.cycles(2)
+        self.assertEqual(rig.state, "bus_silent")
+        silent_arm(rig, False)
+        rig.silent_for(1.5)
+        self.assertEqual(rig.state, "limp")
+
+    def test_a_record_that_cannot_be_written_stops_no_update(self):
+        """Then nothing can be banned and nothing compared; the update itself goes on."""
+        for name, silent in (("a sound arm", False), ("an arm that answers worse", True)):
+            with self.subTest(arm=name):
+                rig = self.rig()
+                rig.update(2)                                        # a record with a trial's marks in it, then the last write
+                rig.flash.broken.add("save")
+                self.assertEqual(rig.install(rig.signed(3), 3), OK)
+                silent_arm(rig, silent)
+                rig.restart()
+                self.assertEqual(rig.confirm(3), OK)
+                self.assertEqual(rig.restart(POWER_ON)["build_number"], 3)
+                self.assertEqual(rig.begin(rig.signed(2), 2), ("downgrade", 0), "the running image's own number stands in")
+        rig = self.rig()
+        rig.flash.broken.add("save")
+        for _ in range(4):
+            self.assertEqual(rig.install(rig.signed(2), 2), OK)
+            rig.restart()
+            self.assertEqual(rig.restart(PANIC)["build_number"], 1)
+        self.assertEqual(rig.ask("PROV_CHALLENGE")[0], "busy", "just started")
+        rig.silent_for(2.1)
+        self.assertEqual(rig.ask("PROV_CHALLENGE"), ("dfu_flash", 0), "a nonce whose number is not kept is never given out")
+
     def test_a_fault_from_before_may_stay(self):
         bus = fs.v1_arm(present=HOME, gravity=False)
         bus.set_silent(3, True)
@@ -493,93 +617,163 @@ class Valid(DfuCase):
 
 
 class Rejected(DfuCase):
-    """Only evidence against an image bans it (notes §4): each cause of the next start by itself."""
+    """Only an image that ended its own trial three times is banned (notes §4, §6): each cause of the next start by itself."""
 
-    def after(self, reason, **images):
-        rig = self.rig(images=images or None)
-        self.assertEqual(rig.install(rig.signed(2), 2), OK)
+    def trial(self, rig, reason=None, build=2, end=None):
+        """An installed image's trial and its end: a reset for ``reason``, or what ``end`` does. The old one runs again."""
+        self.assertEqual(rig.install(rig.signed(build), build), OK)
         ack = rig.restart()
-        if not images:
-            self.assertEqual((ack["build_number"], ack["ota_state"]), (2, 1))
-            ack = rig.restart(reason)
+        self.assertEqual((ack["build_number"], ack["ota_state"]), (build, 1))
+        ack = rig.restart(reason) if end is None else end()
         self.assertEqual((ack["build_number"], ack["ota_state"]), (1, 2))
+
+    def banned(self, build=2, trials=3, **board):
+        rig = self.rig(**board)
+        for _ in range(trials):
+            self.trial(rig, PANIC, build)
         return rig
 
-    def test_rolled_back_build_is_refused_later(self):
-        for name, reason in (("panic", PANIC), ("interrupt watchdog", INT_WDT), ("task watchdog", TASK_WDT),
-                             ("another watchdog", OTHER_WDT), ("its own restart: the bus monitor, a REBOOT", SOFTWARE)):
+    def test_three_trials_that_the_image_ended(self):
+        for name, reasons in (("panic", (PANIC,) * 3), ("interrupt watchdog", (INT_WDT,) * 3), ("task watchdog", (TASK_WDT,) * 3),
+                              ("another watchdog", (OTHER_WDT,) * 3), ("the bus monitor's restart", (SOFTWARE,) * 3),
+                              ("each time another way", (PANIC, SOFTWARE, TASK_WDT))):
             with self.subTest(cause=name):
-                rig = self.after(reason)
+                rig = self.rig()
+                for k, reason in enumerate(reasons):
+                    self.assertEqual(rig.begin(rig.signed(2), 2), OK, f"after {k} trials")
+                    rig.hello()                                      # this transfer is left; the trial takes one of its own
+                    self.trial(rig, reason)
                 self.assertEqual(rig.begin(rig.signed(2), 2), ("dfu_rejected", 0))
                 rig.restart(POWER_ON)
                 self.assertEqual(rig.begin(rig.signed(2), 2), ("dfu_rejected", 0), "for good")
                 rig.update(3)
                 self.assertEqual(rig.begin(rig.signed(2), 2)[0], "dfu_rejected")
 
-    def test_a_pulled_plug_bans_nothing(self):
-        for name, reason in (("the plug, the RESET key, a port opened with DTR and RTS", POWER_ON),
-                             ("a weak supply", BROWN_OUT), ("deep sleep", DEEP_SLEEP), ("unknown", 0)):
-            with self.subTest(cause=name):
-                rig = self.after(reason)
-                for again in range(12):                              # as often as somebody pulls it
-                    self.assertEqual(rig.install(rig.signed(2), 2), OK, again)
-                    rig.restart()
-                    self.assertEqual(rig.running, 2)
-                    self.assertEqual(rig.restart(reason)["build_number"], 1)
+    def test_a_restart_somebody_asked_for_says_nothing(self):
+        """REBOOT under a trial: the arm link's when the arm answers worse, or an update-only session's, or a bench tool's."""
+        for name, kind in (("the arm link", 1), ("the provisioning tool", 2), ("a bench tool", 3), ("an update-only session", 4)):
+            with self.subTest(host=name):
+                rig = self.rig()
+                for _ in range(5):
+                    self.trial(rig, end=lambda rig=rig, kind=kind: (rig.hello(kind), rig.restart())[1])
+                    rig.hello(1)
+                rig.restart(PANIC)                                   # nor does the old image's own crash afterwards
                 rig.update(2)
                 self.assertEqual(rig.running, 2)
 
+    def test_a_restart_asked_for_in_every_state(self):
+        """Whatever the arm does meanwhile, REBOOT is no evidence; also where flash may not be written otherwise."""
+        def by_hand(rig):
+            rig.bus.servo(3).poke(40, 1)
+        for name, before, prepare, state in (
+                ("limp", None, None, "limp"), ("the arm holds", None, torqued_board, "hold"),
+                ("one servo switched on by hand", by_hand, None, "mixed_torque"),
+                ("no servo answers", None, lambda rig: silent_arm(rig, True), "limp"),
+                ("no servo answered at the start either", lambda rig: silent_arm(rig, True), None, "bus_silent")):
+            with self.subTest(arm=name):
+                rig = self.rig()
+                for _ in range(4):
+                    self.assertEqual(rig.install(rig.signed(2), 2), OK)
+                    if before:
+                        before(rig)
+                    rig.restart()
+                    if prepare:
+                        prepare(rig)
+                    rig.cycles(12)
+                    self.assertEqual(rig.state, state)
+                    self.assertEqual(rig.restart()["build_number"], 1)
+                    silent_arm(rig, False)
+                    rig.silent_for(1.5)
+                    self.assertEqual(rig.ask("TORQUE_OFF", mask=0x3F)[0], "ok")
+                    rig.cycles(12)
+                rig.update(2)
+
+    def test_a_pulled_plug_says_nothing(self):
+        for name, reason in (("the plug, the RESET key, a port opened with DTR and RTS", POWER_ON),
+                             ("a weak supply", BROWN_OUT), ("deep sleep", DEEP_SLEEP), ("unknown", 0)):
+            with self.subTest(cause=name):
+                rig = self.rig()
+                for _again in range(12):                             # as often as somebody pulls it
+                    self.trial(rig, reason)
+                rig.update(2)
+                self.assertEqual(rig.running, 2)
+
+    def test_pulled_plugs_between_do_not_forget(self):
+        rig = self.rig()
+        for reason in (PANIC, POWER_ON, PANIC, POWER_ON, BROWN_OUT):
+            self.trial(rig, reason)
+        self.assertEqual(rig.begin(rig.signed(2), 2), OK)
+        rig.hello()
+        self.trial(rig, PANIC)
+        self.assertEqual(rig.begin(rig.signed(2), 2), ("dfu_rejected", 0))
+
+    def test_a_newer_build_begins_at_nothing(self):
+        """And so does the older one after it: two trials long ago and one today are no three."""
+        rig = self.banned(2, trials=2)
+        self.trial(rig, POWER_ON, build=3)                           # installed, and the plug pulled: enough to forget build 2
+        self.trial(rig, PANIC, build=2)
+        self.assertEqual(rig.begin(rig.signed(2), 2), OK)
+        rig.hello()
+        self.trial(rig, PANIC, build=3)
+        self.assertEqual(rig.begin(rig.signed(3), 3), OK)
+        rig = self.banned(3, trials=2)
+        self.trial(rig, PANIC, build=2)                              # nor do a newer one's trials count for an older one
+        self.assertEqual(rig.begin(rig.signed(2), 2), OK)
+
     def test_an_image_that_dies_at_its_start(self):
         rig = self.rig(images={2: {"crash": PANIC}})
-        self.assertEqual(rig.install(rig.signed(2), 2), OK)
-        ack = rig.restart()
-        self.assertEqual((ack["build_number"], ack["ota_state"]), (1, 2))
+        for _ in range(3):
+            self.assertEqual(rig.install(rig.signed(2), 2), OK)
+            ack = rig.restart()
+            self.assertEqual((ack["build_number"], ack["ota_state"]), (1, 2))
         self.assertEqual(rig.begin(rig.signed(2), 2), ("dfu_rejected", 0))
 
     def test_a_self_test_that_fails(self):
-        """P7's image, built with ``--fail-self-test``: it restarts itself, the old one runs, and it is never taken again."""
+        """P7's image, built with ``--fail-self-test``: it restarts itself, the old one runs; after three times it is not taken."""
         rig = self.rig(variant=2, host_kind=3, images={2: {"defines": ("BP_BENCH_FAIL_SELF_TEST",)}})
-        self.assertEqual(rig.install(rig.signed(2, variant=2), 2), OK)
-        ack = rig.restart()
-        self.assertEqual((ack["build_number"], ack["ota_state"]), (1, 2))
-        self.assertEqual([reason for _t, reason in rig.sb.resets], [SOFTWARE, SOFTWARE])
         data = rig.signed(2, variant=2)
+        for _ in range(3):
+            self.assertEqual(rig.install(data, 2), OK)
+            ack = rig.restart()
+            self.assertEqual((ack["build_number"], ack["ota_state"]), (1, 2))
+        self.assertEqual({reason for _t, reason in rig.sb.resets}, {SOFTWARE})
         self.assertEqual(rig.begin(data, 2), OK, "a bench's session tells the variant with chunk 0")
         self.assertEqual(rig.chunk(data, 0), ("dfu_rejected", 0))
 
     def test_the_verdict_is_given_once(self):
         """The old image's own crash, any time later, is not held against the image that was rolled back."""
-        rig = self.after(POWER_ON)
-        rig.restart(PANIC)
-        rig.restart(TASK_WDT)
-        self.assertEqual(rig.install(rig.signed(2), 2), OK)
-        rig.sb.reset(POWER_ON)
-        rig.update_seen = rig.running
-        self.assertEqual(rig.update_seen, 2)
+        for reason in (POWER_ON, PANIC):
+            with self.subTest(end=reason):
+                rig = self.rig()
+                self.trial(rig, reason)
+                for _ in range(4):
+                    rig.restart(PANIC)
+                    rig.restart(TASK_WDT)
+                rig.update(2)
 
     def test_an_image_that_never_started_is_not_judged(self):
         """The old image itself dies between the record and the selection."""
         rig = self.rig()
-        rig.flash.broken.add("select")
-        self.assertEqual(rig.install(rig.signed(2), 2), ("dfu_flash", 0))
-        rig.flash.broken.clear()
-        self.assertEqual(rig.restart(PANIC)["build_number"], 1)
-        self.assertEqual(rig.install(rig.signed(2), 2), OK)
+        for _ in range(4):
+            rig.flash.broken.add("select")
+            self.assertEqual(rig.install(rig.signed(2), 2), ("dfu_flash", 0))
+            rig.flash.broken.clear()
+            self.assertEqual(rig.restart(PANIC)["build_number"], 1)
+        rig.update(2)
 
     def test_the_record_holds_eight(self):
         rig = self.rig(trace=False)
         rig.replayed = False
         for build in range(2, 12):
-            self.assertEqual(rig.install(rig.signed(build), build), OK)
-            rig.restart()
-            rig.restart(PANIC)
+            for _ in range(3):
+                self.trial(rig, PANIC, build)
         for build in range(4, 12):
             self.assertEqual(rig.begin(rig.signed(build), build)[0], "dfu_rejected", build)
         self.assertEqual(rig.begin(rig.signed(3), 3), OK, "the oldest two made room: they would only be rolled back again")
 
     def test_a_record_of_another_length(self):
         """A later firmware adds to the record's end; what an older one reads or writes stays what it means."""
-        rig = self.after(PANIC)
+        rig = self.banned()
         rig.flash.record += b"\x55" * 40
         rig.restart(POWER_ON)
         self.assertEqual(rig.begin(rig.signed(2), 2), ("dfu_rejected", 0))
@@ -742,19 +936,23 @@ class Constants(unittest.TestCase):
 # ── the planted faults ─────────────────────────────────────────────────────
 # what is planted: (file, the text, what replaces it) → the test that must go red
 FAULTS = {
-    "the counter alone": ([("dfu.c", "if (variant == BP_VARIANT && d->board->info.build_number > highest)",
-                            "if (0)")], NeverDowngrade, "test_an_empty_counter_counts_as_the_running_number"),
-    "the running number alone": ([("dfu.c", "uint32_t highest = d->record.highest[variant - 1u];", "uint32_t highest = 0;")],
-                                 NeverDowngrade, "test_the_counter_outlives_the_image_it_came_from"),
+    "the counter alone": ([('dfu.c', 'if (variant == BP_VARIANT && build <= d->board->info.build_number) return BP_CODE_DOWNGRADE;',
+         '')], NeverDowngrade,
+        "test_an_empty_counter_counts_as_the_running_number"),
+    "the running number alone": ([('dfu.c', 'return build >= d->record.highest[variant - 1u] ? BP_RESULT_OK : BP_CODE_DOWNGRADE;',
+         'return BP_RESULT_OK;')], NeverDowngrade,
+        "test_the_counter_outlives_the_image_it_came_from"),
     "the last, short chunk is asked for again": ([("dfu.c", "(d->written + BP_DFU_CHUNK - 1u) / BP_DFU_CHUNK", "d->written / BP_DFU_CHUNK")],
                                                  Transfer, "test_a_whole_image_waits_for_nothing_more"),
-    "an equal build passes": ([("dfu.c", "return build > highest ?", "return build >= highest ?")], NeverDowngrade,
-                              "test_lower_build_number_refused"),
+    "an equal build passes": ([('dfu.c', 'build <= d->board->info.build_number)',
+         'build < d->board->info.build_number)')], NeverDowngrade,
+        "test_lower_build_number_refused"),
     "the books are not finished": ([("dfu.c", "        settle(r, variant, build); /* confirmed;", "        return 0; /* confirmed;")],
                                    NeverDowngrade, "test_an_empty_counter_counts_as_the_running_number"),
     "a held arm may be updated": ([("kernel.c", "k->state != S_PROVISION_FAULT && k->state != S_MIXED)\n        return BP_CODE_DFU_STATE;",
                                     "k->state != S_PROVISION_FAULT && k->state != S_MIXED && k->state != S_HOLD)\n        return BP_CODE_DFU_STATE;"),
-                                   ("kernel.c", "if ((k->torque_mask | k->torque_read_mask) & ALL) return BP_CODE_DFU_STATE;", "")],
+                                   ("kernel.c", "if ((k->torque_mask | k->torque_read_mask) & ALL) return BP_CODE_DFU_STATE;", ""),
+                                   ("kernel.c", "    if (k->torque_mask) return BP_CODE_DFU_STATE; /* it found one that reads on */\n", "")],
                                   States, "test_refused_while_moving_or_teleop"),
     "the belief alone": ([("kernel.c", "if ((k->torque_mask | k->torque_read_mask) & ALL) return", "if (k->torque_mask & ALL) return")],
                          States, "test_a_servo_switched_on_by_hand_holds_the_update_off"),
@@ -784,8 +982,9 @@ FAULTS = {
                                                 Transfer, "test_the_flash_refuses"),
     "a duplicate is written again": ([("kernel.c", "if (known->state == 2u) bp_board_link_ack(", "if (known->state == 2u && of_the_link_side(m->type)) break;\n        if (known->state == 2u) bp_board_link_ack(")],
                                      Transfer, "test_a_command_sent_twice_is_done_once"),
-    "the signature is not asked": ([("dfu.c", "    if (!d->hal->finish(ctx)) return fail(d, BP_CODE_DFU_SIGNATURE);", "    (void)d->hal->finish(ctx);")],
-                                   Signature, "test_whatever_is_not_ours_is_refused"),
+    "the signature is not asked": ([('dfu.c', '    if (!d->hal->finish(ctx)) return refused(d, BP_CODE_DFU_SIGNATURE);',
+         '    (void)d->hal->finish(ctx);')], Signature,
+        "test_whatever_is_not_ours_is_refused"),
     "any magic": ([("dfu.c", 'if (memcmp(desc, "EDBD", 4) != 0) {', "if (0) {")], Signature, "test_an_old_signed_image_and_one_for_something_else"),
     "any board": ([("dfu.c", "} else if (desc[9] != BP_BOARD_KIND_HAT_A) {", "} else if (0) {")], Signature,
                   "test_an_old_signed_image_and_one_for_something_else"),
@@ -803,26 +1002,39 @@ FAULTS = {
                                          "test_marked_valid_only_after_confirm"),
     "any build number confirms": ([("dfu.c", "    if (build != d->board->info.build_number) return BP_CODE_DFU_STATE;", "")], Valid,
                                   "test_confirm_names_the_image_that_runs"),
-    "a worse arm is confirmed": ([("dfu.c", "if (d->record.trying_probe_ok && probe_code != BP_PROBE_OK) {", "if (0 && probe_code) {")], Valid,
-                                 "test_an_arm_that_answers_worse_is_not_confirmed"),
-    "a fault from before blocks the confirm": ([("dfu.c", "if (d->record.trying_probe_ok && probe_code", "if (probe_code")], Valid,
-                                               "test_a_fault_from_before_may_stay"),
+    "a worse arm is confirmed": ([('dfu.c', 'd->record.trying_probe_ok && probe_code != BP_PROBE_OK) {',
+         '0) {')], Valid,
+        "test_an_arm_that_answers_worse_is_not_confirmed"),
+    "a fault from before blocks the confirm": ([('dfu.c', 'd->record.trying_probe_ok && probe_code',
+         'probe_code')], Valid,
+        "test_a_fault_from_before_may_stay"),
     "flash in a motion": ([("dfu.c", "    if (!bp_board_flash_request(d->board)) return BP_CODE_BUSY;\n    if (!d->hal->confirm(ctx))",
                             "    if (!d->hal->confirm(ctx))")], Valid, "test_not_in_a_motion"),
     "HELLO_ACK stays pending": ([("dfu.c", "    d->board->info.ota_state = BP_OTA_STATE_VALID;\n", "")], Valid, "test_marked_valid_only_after_confirm"),
-    "a power cut bans": ([("dfu.c", "    if (other_aborted && image_restarted(reset_reason)) {", "    if (other_aborted) {")], Rejected,
-                         "test_a_pulled_plug_bans_nothing"),
-    "nothing bans": ([("dfu.c", "    if (other_aborted && image_restarted(reset_reason)) {", "    if (0 && other_aborted && image_restarted(reset_reason)) {")],
-                     Rejected, "test_rolled_back_build_is_refused_later"),
-    "a restart is no evidence": ([("dfu.c", "return (reset_reason >= 3u &&", "return (reset_reason >= 4u &&")], Rejected, "test_rolled_back_build_is_refused_later"),
-    "another watchdog is no evidence": ([("dfu.c", "reset_reason <= 7u)", "reset_reason <= 6u)")], Rejected, "test_rolled_back_build_is_refused_later"),
-    "deep sleep is evidence": ([("dfu.c", "reset_reason <= 7u)", "reset_reason <= 8u)")], Rejected, "test_a_pulled_plug_bans_nothing"),
-    "an image that never ran is judged": ([("dfu.c", "    if (other_aborted && image_restarted(reset_reason)) {", "    if (image_restarted(reset_reason)) {")],
-                                          Rejected, "test_an_image_that_never_started_is_not_judged"),
-    "the record is not written first": ([("dfu.c", "    if (!d->hal->save(ctx, &d->record)) return fail(d, BP_CODE_DFU_FLASH);\n", "")], Rejected,
-                                        "test_rolled_back_build_is_refused_later"),
-    "the verdict is given twice": ([("dfu.c", "        r->rejected[0] = r->trying;\n    }\n    r->trying.variant = 0;\n    r->trying.build = 0;\n    return 1;",
-                                     "        r->rejected[0] = r->trying;\n    }\n    return 1;")], Rejected, "test_the_verdict_is_given_once"),
+    "a power cut bans": ([('dfu.c', '    if (other_aborted && ended_itself(reset_reason)) strike(r);',
+         '    (void)ended_itself; (void)reset_reason; if (other_aborted) strike(r);')], Rejected,
+        "test_a_pulled_plug_says_nothing"),
+    "nothing bans": ([('dfu.c', '    if (other_aborted && ended_itself(reset_reason)) strike(r);',
+         '    (void)ended_itself; (void)strike; (void)other_aborted; (void)reset_reason;')], Rejected,
+        "test_three_trials_that_the_image_ended"),
+    "a restart is no evidence": ([('dfu.c', 'return reset_reason >= 3u &&',
+         'return reset_reason >= 4u &&')], Rejected,
+        "test_three_trials_that_the_image_ended"),
+    "another watchdog is no evidence": ([('dfu.c', 'reset_reason <= 7u;',
+         'reset_reason <= 6u;')], Rejected,
+        "test_three_trials_that_the_image_ended"),
+    "deep sleep is evidence": ([('dfu.c', 'reset_reason <= 7u;',
+         'reset_reason <= 8u;')], Rejected,
+        "test_a_pulled_plug_says_nothing"),
+    "an image that never ran is judged": ([('dfu.c', '    if (other_aborted && ended_itself(reset_reason)) strike(r);',
+         '    (void)other_aborted; if (ended_itself(reset_reason)) strike(r);')], Rejected,
+        "test_an_image_that_never_started_is_not_judged"),
+    "the record is not written first": ([('dfu.c', '    (void)d->hal->save(ctx, &d->record);\n    d->selected = 1;',
+         '    d->selected = 1;')], Rejected,
+        "test_three_trials_that_the_image_ended"),
+    "the verdict is given twice": ([('dfu.c', '    if (other_aborted && ended_itself(reset_reason)) strike(r);\n    r->trying = k_nothing;',
+         '    if (other_aborted && ended_itself(reset_reason)) strike(r);')], Rejected,
+        "test_the_verdict_is_given_once"),
     "the failed self-test runs on": ([("dfu.c", "    return !pending || bp_dfu_self_check();", "    return 1;")], Rejected, "test_a_self_test_that_fails"),
     "only the newest is remembered": ([("dfu.c", "for (k = BP_RECORD_REJECTED - 1u; k > 0u; k--) r->rejected[k] = r->rejected[k - 1u];", "k = 0; (void)k;")],
                                       Rejected, "test_the_record_holds_eight"),
@@ -848,6 +1060,54 @@ FAULTS = {
                                 Unconfirmed, "test_no_update_and_no_provisioning_under_a_trial"),
     "provisioning under a trial": ([("passthrough.c", "    if (bp_dfu_unsettled(p->dfu)) return BP_CODE_DFU_UNCONFIRMED;", "    if (0) return BP_CODE_DFU_UNCONFIRMED;")],
                                    Unconfirmed, "test_no_update_and_no_provisioning_under_a_trial"),
+    "the counter's own number is locked out": ([('dfu.c', 'return build >= d->record.highest',
+         'return build > d->record.highest')], NeverDowngrade,
+        "test_the_kits_older_files_flashed_over_usb_lock_nothing_out"),
+    "what is refused stays in the slot": ([('dfu.c', '    d->hal->wipe(d->board->hal->ctx);\n',
+         '')], Signature,
+        "test_what_was_refused_is_gone"),
+    "a selection that reads otherwise now is written over": ([('dfu.c', '        if (begun < 0) {',
+         '        if (0) {')], Signature,
+        "test_a_selection_that_reads_now_one_thing_and_now_another"),
+    "the marks of another trial are compared": ([('dfu.c', 'if (same(&d->record.trying, &running) && ',
+         'if (')], Valid,
+        "test_a_record_that_cannot_be_written_stops_no_update"),
+    "no update without a record": ([('dfu.c', '    (void)d->hal->save(ctx, &d->record);\n    d->selected = 1;',
+         '    if (!d->hal->save(ctx, &d->record)) return fail(d, BP_CODE_DFU_FLASH);\n    d->selected = 1;')], Valid,
+        "test_a_record_that_cannot_be_written_stops_no_update"),
+    "the arm of this morning": ([('kernel.c', '    probe_again(k, k->board_us);\n    if (k->torque_mask)',
+         '    if (k->torque_mask)')], Valid,
+        "test_what_counts_is_the_arm_when_the_update_began"),
+    "a restart somebody asked for counts": ([('kernel.c', '    bp_dfu_let_go(&k->dfu);\n',
+         '')], Rejected,
+        "test_a_restart_somebody_asked_for_says_nothing"),
+    "let go in memory only": ([('dfu.c', '    d->record.trying = k_nothing;\n    (void)d->hal->save(d->board->hal->ctx, &d->record);',
+         '    d->record.trying = k_nothing;')], Rejected,
+        "test_a_restart_somebody_asked_for_says_nothing"),
+    "let go only where flash is written otherwise": ([('dfu.c', '    if (!d->pending) return;\n    d->record',
+         '    if (!d->pending || !bp_board_flash_request(d->board)) return;\n    d->record')], Rejected,
+        "test_a_restart_asked_for_in_every_state"),
+    "the old image lets the waiting one go too": ([('dfu.c', '    if (!d->pending) return;\n',
+         '')], Rejected,
+        "test_three_trials_that_the_image_ended"),
+    "one trial is enough": ([('dfu.c', 'if (++r->strikes < BP_DFU_TRIALS) return;',
+         '++r->strikes;')], Rejected,
+        "test_three_trials_that_the_image_ended"),
+    "a fourth trial": ([('dfu.c', 'if (++r->strikes < BP_DFU_TRIALS) return;',
+         'if (++r->strikes <= BP_DFU_TRIALS) return;')], Rejected,
+        "test_three_trials_that_the_image_ended"),
+    "any image's trials count": ([('dfu.c', '    if (!same(&r->struck, &r->trying)) {\n        r->struck = r->trying;\n        r->strikes = 0;\n    }',
+         '    r->struck = r->trying;')], Rejected,
+        "test_a_newer_build_begins_at_nothing"),
+    "a newer build keeps the older one's count": ([('dfu.c', '        d->record.struck = k_nothing;\n        d->record.strikes = 0;\n    }\n    (void)',
+         '    }\n    (void)')], Rejected,
+        "test_a_newer_build_begins_at_nothing"),
+    "a pulled plug forgets the count": ([('dfu.c', '    if (other_aborted && ended_itself(reset_reason)) strike(r);',
+         '    if (other_aborted && ended_itself(reset_reason)) strike(r);\n    else r->strikes = 0;')], Rejected,
+        "test_pulled_plugs_between_do_not_forget"),
+    "the probe at DFU_BEGIN counts for nothing": ([('kernel.c', '    if (k->torque_mask) return BP_CODE_DFU_STATE; /* it found one that reads on */\n',
+         '')], States,
+        "test_a_servo_switched_on_a_moment_ago_does_too"),
 }
 
 

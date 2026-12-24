@@ -108,6 +108,8 @@ class SoftFlash:
         self.slot_size = slot_size
         self.slots = [bytearray(image), bytearray()]
         self.otadata = [None, None]        # (sequence number, state): what flash_args leaves is empty
+        self.marginal = {}                 # entry → what a power cut left half programmed: read as that or as nothing, by chance
+        self.chance = random.Random(0)
         self.record = b""
         self.running = 0
         self.broken = set()                # operations that fail from now on: "save", "begin", "write", "select", "confirm"
@@ -115,25 +117,35 @@ class SoftFlash:
         self._written = None
 
     # ── the bootloader ─────────────────────────────────────────────────────
+    def _read(self):
+        """The two entries as this look at them finds them."""
+        for i, entry in self.marginal.items():
+            self.otadata[i] = entry if self.chance.random() < 0.5 else None
+
+    def _put(self, i, entry):
+        self.marginal.pop(i, None)
+        self.otadata[i] = entry
+
     def _active(self):
         good = [i for i, e in enumerate(self.otadata) if e is not None and e[1] not in (INVALID, ABORTED)]
         return max(good, key=lambda i: self.otadata[i][0]) if good else None
 
     def boot(self) -> int:
         """One start of the chip: the slot whose image runs."""
+        self._read()
         for i, entry in enumerate(self.otadata):
             if entry is not None and entry[1] == PENDING:
-                self.otadata[i] = (entry[0], ABORTED)
+                self._put(i, (entry[0], ABORTED))
         active, start = self._active(), 0
         if active is not None:
             seq, state = self.otadata[active]
             start = (seq - 1) % 2
             if state == NEW:
-                self.otadata[active] = (seq, PENDING)
+                self._put(active, (seq, PENDING))
         for slot in (start, 1 - start):
             if whole(self.slots[slot]):
                 if self.otadata == [None, None]:
-                    self.otadata[0] = (slot + 1, VALID)
+                    self._put(0, (slot + 1, VALID))
                 self.running = slot
                 self._written = None
                 return slot
@@ -169,20 +181,22 @@ class SoftFlash:
         self.record = bytes(record)
         return True
 
-    def begin(self) -> bool:
+    def begin(self) -> int:
+        """hal_update.c: 1; 0 when the chip's functions refuse; -1 when the selection says the other slot now."""
         if self._state(self.running) == PENDING:
             self._does("begin")
-            return False                   # ESP_ERR_OTA_ROLLBACK_INVALID_STATE
+            return 0                       # ESP_ERR_OTA_ROLLBACK_INVALID_STATE
+        self._read()
         active = self._active()
-        inactive = None if active is None else 1 - active
-        stale = (inactive is not None and self.otadata[inactive] is not None
-                 and (self.otadata[inactive][0] - 1) % 2 != self.running)
-        if not self._does("begin", 1 if stale else 0):
-            return False
-        if stale:
-            self.otadata[inactive] = None  # esp_ota_invalidate_inactive_ota_data_slot
+        if (0 if active is None else (self.otadata[active][0] - 1) % 2) != self.running:
+            return -1
+        stale = [i for i in range(2) if i != active and (self.otadata[i] is not None or i in self.marginal)]
+        if not self._does("begin", len(stale)):
+            return 0
+        for i in stale:
+            self._put(i, None)
         self._written = 0
-        return True
+        return 1
 
     def write(self, data: bytes) -> bool:
         at, slot = self._written, self.slots[1 - self.running]
@@ -214,17 +228,27 @@ class SoftFlash:
     def abort(self) -> None:
         self._written = None
 
+    def wipe(self) -> bool:
+        if not self._does("wipe", 1):
+            return False
+        slot = self.slots[1 - self.running]
+        slot[:SECTOR] = b"\xff" * SECTOR
+        return True
+
     def select(self) -> bool:
         if not self._does("select", 1, 32):
             return False
+        self._put(*self._selecting())
+        return True
+
+    def _selecting(self):
+        """(entry, what it says) of the other slot's selection."""
         active, other = self._active(), 1 - self.running
         if active is None:
-            self.otadata[0] = (other + 1, NEW)
-        elif (self.otadata[active][0] - 1) % 2 == other:
-            self.otadata[active] = (self.otadata[active][0], NEW)
-        else:
-            self.otadata[1 - active] = (self.otadata[active][0] + 1, NEW)
-        return True
+            return 0, (other + 1, NEW)
+        if (self.otadata[active][0] - 1) % 2 == other:
+            return active, (self.otadata[active][0], NEW)
+        return 1 - active, (self.otadata[active][0] + 1, NEW)
 
     def confirm(self) -> bool:
         if not self._does("confirm", 1, 32):
@@ -232,7 +256,7 @@ class SoftFlash:
         active = self._active()
         if active is None:
             return False
-        self.otadata[active] = (self.otadata[active][0], VALID)
+        self._put(active, (self.otadata[active][0], VALID))
         return True
 
     def authority_signed(self, message: bytes, signature: bytes) -> bool:
@@ -241,12 +265,13 @@ class SoftFlash:
 
 class CutFlash(SoftFlash):
     """A flash whose ``cut_in``-th operation from now, or the next one of that name, is the last before the power is gone:
-    done in part. Until the next start nothing more is written. ``seen(name)`` is called before each; ``wrong`` keeps a call
+    done in part, and ``cut_at`` its name. Until the next start nothing more is written, whatever is still asked for. ``seen(name)`` is called before each; ``wrong`` keeps a call
     that the chip's functions would refuse."""
 
     def __init__(self, image, rng):
         super().__init__(image)
         self.rng, self.cut_in, self.dead, self.seen, self.wrong = rng, None, False, None, None
+        self.cut_at = None
 
     def write(self, data):
         if self._written is None:
@@ -260,7 +285,7 @@ class CutFlash(SoftFlash):
         if self.cut_in is not None and not self.dead:
             self.cut_in = self.cut_in - 1 if isinstance(self.cut_in, int) else self.cut_in
             if self.cut_in == name or self.cut_in == 0:
-                self.dead = True
+                self.dead, self.cut_at = True, name
                 self._tear(name)
         return super()._does(name, sectors, size) and not self.dead
 
@@ -271,8 +296,10 @@ class CutFlash(SoftFlash):
             at = self._written or 0
             for k in range(at, min(at + 512, len(slot))):
                 slot[k] &= rng.randrange(256)
-        elif name == "select" and active is not None and rng.random() < 0.7:
-            other = 1 - self.running
-            self.otadata[active if (self.otadata[active][0] - 1) % 2 == other else 1 - active] = None
+        elif name == "select" and rng.random() < 0.7:
+            i, entry = self._selecting()
+            self._put(i, None)                           # erased, not yet written; or written so far that it reads either way
+            if rng.random() < 0.5:
+                self.marginal[i] = entry
         elif name == "confirm" and active is not None and rng.random() < 0.7:
-            self.otadata[active] = None                  # erased, not yet written
+            self._put(active, None)                      # erased, not yet written

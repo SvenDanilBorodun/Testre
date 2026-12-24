@@ -13,10 +13,10 @@
  * TRIAL → DFU_CONFIRM. Until then the next start of the chip, whatever its cause, brings the old image back (ESP-IDF's
  * bootloader does that). UPDATE ends without an answer to give after 30 s without a DFU frame and at a new HELLO.
  *
- * What an unconfirmed image leaves behind is judged once, at the next start (bp_dfu_judge). Only evidence against the
- * image bans it: the chip came back from a restart the image ordered or needed (its self-test, the bus monitor, a
- * REBOOT instead of a confirm, a panic, a watchdog). A power cut, the RESET key and a port opened with DTR/RTS say
- * nothing about it, and it may be installed again.
+ * What an unconfirmed image leaves behind is judged once, at the next start (bp_dfu_judge). A build is banned here for good
+ * when it has ended BP_DFU_TRIALS trials BY ITSELF: a panic, a watchdog, the bus monitor, its self-test. Nothing else
+ * says anything about the image: not a power cut, the RESET key or a port opened with DTR/RTS, not a restart somebody
+ * asked for (bp_dfu_let_go), and so not an arm that answers worse than before either, whatever is wrong with its plugs.
  *
  * No update begins while the running image is on trial or another one is selected already (dfu_unconfirmed). The second
  * is more than order: the chip's bootloader checks no signature, so nothing may be written into a selected slot.
@@ -35,6 +35,7 @@
 #define BP_DFU_DESC_OFFSET 288u   /* bp_image_desc_t in the file: image header 24 + segment header 8 + esp_app_desc_t 256 */
 #define BP_DFU_DESC_SIZE 16u
 #define BP_DFU_SILENCE_US 30000000 /* UPDATE ends after so long without a DFU frame (FX-C13) */
+#define BP_DFU_TRIALS 3u          /* so many trials an image must have ended by itself, as Android and RAUC give it */
 #define BP_DFU_TEST_CYCLES 100u   /* the self-test's share of the bus task: so many cycles have run (FX-C16) */
 
 /* DFU_ACK detail of dfu_image: what of the image's own description does not fit. */
@@ -92,6 +93,9 @@ uint16_t bp_dfu_data(bp_dfu_t *d, const bp_dfu_data_t *m, int bench, uint16_t *d
 uint16_t bp_dfu_end(bp_dfu_t *d, uint16_t *detail);
 /* tested: the bus task has run BP_DFU_TEST_CYCLES cycles. probe_code: the arm's newest probe. */
 uint16_t bp_dfu_confirm(bp_dfu_t *d, uint32_t build, int tested, uint16_t probe_code, uint16_t *detail);
+
+/* Right before a restart a host asked for: the image on trial is let go, and the start after it says nothing about it. */
+void bp_dfu_let_go(bp_dfu_t *d);
 
 /* A HELLO ends a running update. */
 void bp_dfu_hello(bp_dfu_t *d);

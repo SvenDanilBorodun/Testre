@@ -59,13 +59,13 @@ const bp_ack_rule_t bp_ack_rules[] = {
     {BP_TYPE_CLEAR_LATCH, 2u, 0u, 100u},
     {BP_TYPE_CONFIG, 2u, 0u, 100u},
     {BP_TYPE_PROV_CHALLENGE, 1u, 0u, 1000u},
-    {BP_TYPE_PROV_UNLOCK, 1u, 0u, 1000u},
+    {BP_TYPE_PROV_UNLOCK, 1u, 0u, 3000u},
     {BP_TYPE_PASSTHROUGH, 1u, 1u, 100u},
     {BP_TYPE_PASSTHROUGH_END, 2u, 0u, 100u},
     {BP_TYPE_DFU_BEGIN, 1u, 0u, 5000u},
-    {BP_TYPE_DFU_DATA, 1u, 0u, 1000u},
+    {BP_TYPE_DFU_DATA, 1u, 0u, 2000u},
     {BP_TYPE_DFU_END, 1u, 0u, 5000u},
-    {BP_TYPE_REBOOT, 2u, 0u, 100u},
+    {BP_TYPE_REBOOT, 1u, 0u, 1000u},
     {BP_TYPE_DFU_CONFIRM, 1u, 0u, 1000u},
     {BP_TYPE_DIAG_BUS_TIMING, 2u, 0u, 100u},
     {BP_TYPE_DIAG_ECHO, 2u, 0u, 100u},
@@ -1372,13 +1372,13 @@ uint32_t bp_ack_deadline_ms(const bp_msg_t *m)
     case BP_TYPE_CLEAR_LATCH: return 100u;
     case BP_TYPE_CONFIG: return 100u;
     case BP_TYPE_PROV_CHALLENGE: return 1000u;
-    case BP_TYPE_PROV_UNLOCK: return 1000u;
+    case BP_TYPE_PROV_UNLOCK: return 3000u;
     case BP_TYPE_PASSTHROUGH: return 100u + (uint32_t)m->u.passthrough.timeout_ms;
     case BP_TYPE_PASSTHROUGH_END: return 100u;
     case BP_TYPE_DFU_BEGIN: return 5000u;
-    case BP_TYPE_DFU_DATA: return 1000u;
+    case BP_TYPE_DFU_DATA: return 2000u;
     case BP_TYPE_DFU_END: return 5000u;
-    case BP_TYPE_REBOOT: return 100u;
+    case BP_TYPE_REBOOT: return 1000u;
     case BP_TYPE_DFU_CONFIRM: return 1000u;
     case BP_TYPE_DIAG_BUS_TIMING: return 100u;
     case BP_TYPE_DIAG_ECHO: return 100u;

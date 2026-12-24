@@ -18,13 +18,17 @@ restart (``dfu_unconfirmed``). ``begin`` settles that: it confirms the image on 
 restarts the board, which starts the waiting image or brings the old one back.
 
 **When the new image is good.** ``finish`` restarts the board, connects anew, and confirms (DFU_CONFIRM) once the new
-build answers with this build's protocol and one STATE has come. The board refuses the confirm until its bus task has run
-100 cycles (``dfu_state``: asked again), and for good when its servo probe is worse than under the old image: then the
-board is restarted, unconfirmed, and the old image is back. ``Confirmer`` does the same for a board that comes on trial at
-any later connect (the PC was off, the arm link died).
+build answers with this build's protocol and a STATE has come in which it reads its whole arm (``reads_its_arm``). The board
+refuses the confirm until its bus task has run 100 cycles (``dfu_state``), and while its servos answer worse than when the
+update began (``dfu_unconfirmed``): both are asked again until ``CONFIRM_S`` is over, for a plug may be put back and a lost
+reply comes again. Only then is the board restarted, unconfirmed, and the old image is back (``fw_arm_silent``). An image that
+does not answer at all gets the EN pulse that ends its trial (``fw_silent``). Neither says anything against the image to the
+board: it can be installed again. ``Confirmer`` confirms a board that comes on trial at any later connect (the PC was off,
+the arm link died).
 
 **Time.** ``fw_update_timeout_s(size)`` bounds a whole update: twice the worst case by the flash's datasheet, which grows
-with the image. A caller should rather watch the progress: no step takes ``STEP_TIMEOUT_S``.
+with the image. ``Updater`` holds itself to it, and each step to ``STEP_S``; the engine waits a little longer for a step
+(``STEP_TIMEOUT_S``) and should rather watch the progress.
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ import logging
 from typing import Callable, NamedTuple, Optional
 
 from edubotics_boardproto import _generated as G
+from edubotics_boardproto import codes as _codes
 
 from . import clock as _clock
 
@@ -50,10 +55,12 @@ RESTART_S = 15.0                # REBOOT to a new session: 1 s; with damaged NVS
 CONFIRM_S = 10.0                # 100 cycles are 1 s
 CONFIRM_RETRY_S = 0.2
 CONFIRMER_RETRY_S = 2.0
-STEP_TIMEOUT_S = 60.0           # begin with an old update to settle first is the longest: under 2 × RESTART_S
+STEP_S = 50.0                   # finish is the longest: a restart, a pulse and another start, the confirm, the way back
+STEP_TIMEOUT_S = STEP_S + 15.0  # the last command of a step may have begun just before: DFU_END's two tries
 REBOOTS = 3
 
 _NS_PER_S = 1_000_000_000
+_MISSING = _codes.BY_NAME["missing"].value      # what the board says of an arm that does not answer whole
 
 
 class Result(NamedTuple):
@@ -74,6 +81,13 @@ def fw_update_timeout_s(size: int) -> float:
     return 2.0 * (sectors * ERASE_S + chunks * CHUNK_S + FIXED_S)
 
 
+def reads_its_arm(state) -> bool:
+    """A STATE of an image that finds its arm well and reads every servo of it; or finds it unwell, which the board judges.
+    An image whose probe is good and whose cycle reads nothing would confirm itself otherwise."""
+    fields = state.fields
+    return not fields["missed_mask"] or not fields["flags"] >> G.STATE_FLAGS_BIT_PROBE_OK & 1
+
+
 class Updater:
     """One update of the board behind ``client``, which has a session, of the usual kind or update-only.
     ``last_state()``: the newest STATE as the client received it (None: none yet). ``between()`` is called before every command, while the
@@ -88,11 +102,14 @@ class Updater:
         self._clock = clock
         self.size = self.build = 0
         self.at = 0                             # the byte the board waits for
+        self._end_ns = self._until_ns = None    # of the whole update, and of the step under way
 
     # ── the four steps ─────────────────────────────────────────────────────
     def begin(self, size: int, sha256: bytes, build_number: int) -> Result:
         """``ok`` with ``detail`` 1: this build runs and is confirmed already, nothing is left to do."""
         self.size, self.build, self.at = size, build_number, 0
+        self._end_ns = self._clock.monotonic_ns() + int(fw_update_timeout_s(size) * _NS_PER_S)
+        self._step()
         tried = set()
         while True:
             if self._client.session is None:                    # the link broke the transfer before this one
@@ -116,10 +133,15 @@ class Updater:
 
     def data(self, offset: int, piece: bytes) -> Result:
         """The bytes from ``offset`` on, chunk by chunk; pieces come in order and end on a chunk's border."""
+        self._step()
         if offset % CHUNK or offset + len(piece) > self.size or (len(piece) % CHUNK and offset + len(piece) != self.size):
             return Result("bad_length")
         end, moved_back = offset + len(piece), 0
         while self.at < end:
+            if self._late():
+                log.warning("the update has taken longer than %d bytes may: given up", self.size)
+                self._connect()                 # a new session ends it on the board too
+                return Result("dfu_aborted")
             if self.at < offset:                # the board stands before this piece: it forgot, nothing can be sent for it
                 return Result("dfu_offset", self.at // CHUNK)
             at = self.at
@@ -135,12 +157,18 @@ class Updater:
 
     def end(self) -> Result:
         """The board checks the whole image and its signature, and selects it for the next start."""
+        self._step()
         return self._ask("DFU_END")
 
     def finish(self) -> Result:
-        """The restart, and the new image's confirm. ``dfu_aborted``: the old image runs."""
+        """The restart, and the new image's confirm. ``dfu_aborted``, ``fw_silent`` and ``fw_arm_silent``: the old image runs."""
+        self._step()
         got = self.restart()
-        if not got.ok:                          # the old firmware is back, which this app cannot speak to
+        if got.code == "no_board" and not self._client.failed:
+            log.warning("build %d answers nothing; the EN pulse ends its trial", self.build)
+            self._client.pulse()                # to the chip a power-on: nothing is held against the image
+            got = Result("fw_silent") if self._old_image_is_back(self._connect()) else got
+        if not got.ok:                          # (the old firmware may be one this app cannot speak to)
             return Result("dfu_aborted") if got.code in UPDATE_ONLY_CODES else got
         ack = self._ack()
         if ack["build_number"] != self.build:
@@ -150,13 +178,18 @@ class Updater:
         if not got.ok:                          # it stays unconfirmed: the next start is the old image's
             back = self.restart()
             log.warning("build %d was not confirmed (%s %d); restarted: %s", self.build, got.code, got.detail, back.code)
+            if self._old_image_is_back(back):
+                return Result("fw_arm_silent", got.detail) if got.code == "dfu_unconfirmed" else Result("dfu_aborted")
         return got
 
     # ── what they are made of ──────────────────────────────────────────────
     def restart(self) -> Result:
         """REBOOT and a new session of the usual kind."""
         before = self._ack()
+        got = Result("busy")
         for _ in range(REBOOTS):
+            if self._late():
+                break
             got = self._ask("REBOOT")
             if got.ok or got.code != "busy":    # busy: the answer was lost with the session, or the board is not idle
                 break
@@ -168,19 +201,20 @@ class Updater:
         return self._connect(before)
 
     def confirm(self) -> Result:
-        """The image on trial, confirmed as soon as the board lets us."""
-        began = deadline = self._clock.monotonic_ns()
-        deadline += int(CONFIRM_S * _NS_PER_S)
-        got = Result("dfu_state")
+        """The image on trial, confirmed as soon as the board lets us, and asked for as long as it may still do so."""
+        began = self._clock.monotonic_ns()
+        deadline = self._within(CONFIRM_S)
         while True:
             ack, seen = self._ack(), self._last_state()
             if ack is None:
                 got = Result("busy")
             elif ack["ota_state"] != G.OTA_STATE_PENDING_VERIFY:
                 return OK
-            elif seen is not None and seen.arrival_mono_ns >= began:
+            elif seen is None or seen.arrival_mono_ns < began or not reads_its_arm(seen):
+                got = Result("dfu_unconfirmed", _MISSING)
+            else:
                 got = self._ask("DFU_CONFIRM", build_number=ack["build_number"])
-                if got.code not in ("dfu_state", "busy"):
+                if got.code not in ("dfu_state", "busy", "dfu_unconfirmed"):
                     if got.ok:
                         settle_ack(self._client)
                     return got
@@ -211,7 +245,7 @@ class Updater:
 
     def _connect(self, before=None) -> Result:
         """A new session of the usual kind; with ``before`` (a HELLO_ACK) one of a later start than that."""
-        deadline = self._clock.monotonic_ns() + int(RESTART_S * _NS_PER_S)
+        deadline = self._within(RESTART_S)
         while True:
             got = self._client.connect()
             if got.code == "ok" and (before is None or got.hello_ack["boot_id"] != before["boot_id"]):
@@ -219,6 +253,23 @@ class Updater:
             if got.code not in ("ok", "no_board") or self._client.failed or self._clock.monotonic_ns() >= deadline:
                 return Result(got.code if got.code != "ok" else "dfu_aborted")
             self._pause(CONFIRM_RETRY_S)
+
+    def _old_image_is_back(self, got: Result) -> bool:
+        """After a restart that ended the new image's trial: ``got`` is what the connect said."""
+        return got.code in UPDATE_ONLY_CODES or got.ok and self._ack()["build_number"] != self.build
+
+    # ── time ───────────────────────────────────────────────────────────────
+    def _step(self) -> None:
+        self._until_ns = self._clock.monotonic_ns() + int(STEP_S * _NS_PER_S)
+        if self._end_ns is not None:
+            self._until_ns = min(self._until_ns, self._end_ns)
+
+    def _within(self, seconds: float) -> int:
+        deadline = self._clock.monotonic_ns() + int(seconds * _NS_PER_S)
+        return deadline if self._until_ns is None else min(deadline, self._until_ns)
+
+    def _late(self) -> bool:
+        return self._until_ns is not None and self._clock.monotonic_ns() >= self._until_ns
 
     def _pause(self, seconds: float) -> None:
         """The client's world goes on meanwhile: its reader thread, or the pumping of a client without one."""
@@ -230,7 +281,8 @@ class Updater:
 
     def _runs_confirmed(self, build) -> bool:
         ack = self._ack()
-        return ack is not None and ack["build_number"] == build and ack["ota_state"] != G.OTA_STATE_PENDING_VERIFY
+        return (ack is not None and ack["build_number"] == build and ack["variant"] == G.VARIANT_PROD
+                and ack["ota_state"] != G.OTA_STATE_PENDING_VERIFY)
 
     def _ask(self, name, **fields) -> Result:
         self._between()
@@ -273,7 +325,8 @@ class Confirmer:
                 log.warning("build %d is not confirmed: %s %d", pending.fields["build_number"], *self._told)
             return
         if (session is None or session.update_only or session.hello_ack["ota_state"] != G.OTA_STATE_PENDING_VERIFY
-                or last_state is None or last_state.arrival_mono_ns < self._since_ns or now < self._next_ns):
+                or last_state is None or last_state.arrival_mono_ns < self._since_ns or not reads_its_arm(last_state)
+                or now < self._next_ns):
             return
         self._next_ns = now + int(CONFIRMER_RETRY_S * _NS_PER_S)
         self._pending = client.submit("DFU_CONFIRM", {"build_number": session.hello_ack["build_number"]})

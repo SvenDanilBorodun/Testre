@@ -94,13 +94,13 @@ _TICKS = ctypes.CFUNCTYPE(ctypes.c_uint64)
 _OUT = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.POINTER(ctypes.c_uint8))
 _SIGNED = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint8))
 _DONE = ctypes.CFUNCTYPE(None)
-RECORD_SIZE = 4 * (1 + 3 + 2 * 8 + 2 + 1)      # bp_hal.h bp_record_t, all 32-bit words
+RECORD_SIZE = 4 * (1 + 3 + 2 * 8 + 2 + 1 + 2 + 1)      # bp_hal.h bp_record_t, all 32-bit words
 
 
 class _Update(ctypes.Structure):
     """softboard_glue.h ``bp_sb_update_t``."""
     _fields_ = [("save", _LINK), ("begin", _IO0), ("write", _LINK), ("digest", _OUT), ("finish", _IO0), ("abort", _DONE),
-                ("select", _IO0), ("confirm", _IO0), ("random", _WRITE), ("authority_signed", _SIGNED),
+                ("wipe", _DONE), ("select", _IO0), ("confirm", _IO0), ("random", _WRITE), ("authority_signed", _SIGNED),
                 ("slot_size", ctypes.c_uint32), ("build_number", ctypes.c_uint32), ("pending", ctypes.c_uint8),
                 ("other_aborted", ctypes.c_uint8), ("other_selected", ctypes.c_uint8),
                 ("record", ctypes.c_uint8 * RECORD_SIZE)]
@@ -231,7 +231,7 @@ class SoftBoard:
         self._ticks = _TICKS(self._hal_rtc_ticks)
         self._update = None if flash is None else _Update(
             _LINK(self._up_save), _IO0(self._up_begin), _LINK(self._up_write), _OUT(self._up_digest),
-            _IO0(self._up_finish), _DONE(self._up_abort), _IO0(self._up_select), _IO0(self._up_confirm),
+            _IO0(self._up_finish), _DONE(self._up_abort), _DONE(self._up_wipe), _IO0(self._up_select), _IO0(self._up_confirm),
             _WRITE(self._up_random), _SIGNED(self._up_signed), 0 if flash is None else flash.slot_size)
         self._epoch = 0
         self._next_tick = 0
@@ -348,6 +348,9 @@ class SoftBoard:
     def _up_abort(self):
         self.flash.abort()
         self._rec("U", "abort", "-", 1, "-")
+
+    def _up_wipe(self):
+        self._flashed("wipe", b"", self.flash.wipe)
 
     def _up_select(self):
         self.clock.advance(int(self.verify_ms * 1000))
@@ -720,8 +723,18 @@ class SoftBoardSerial:
         self.is_open = True
         self.port = "softboard"
         self.baudrate = 2_000_000
-        self.dtr = False
-        self.rts = False
+        self.dtr = self._rts = False
+
+    @property
+    def rts(self):
+        return self._rts
+
+    @rts.setter
+    def rts(self, value):
+        """Released with DTR deasserted: the EN pulse, a power-on to the chip."""
+        was, self._rts = self._rts, bool(value)
+        if was and not self._rts and not self.dtr:
+            self.sb.reset(1)
 
     def _pending(self) -> bytearray:
         """The bytes ready for the host."""

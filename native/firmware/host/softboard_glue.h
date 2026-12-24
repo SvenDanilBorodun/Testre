@@ -31,6 +31,7 @@ typedef struct {
     int (*digest)(uint8_t *sha256);
     int (*finish)(void);
     void (*abort)(void);
+    void (*wipe)(void);
     int (*select)(void);
     int (*confirm)(void);
     void (*random)(uint8_t *out, size_t n);

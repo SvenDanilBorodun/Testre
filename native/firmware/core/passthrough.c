@@ -69,7 +69,7 @@ uint16_t bp_pass_challenge(bp_pass_t *p, uint32_t cmd_id, uint8_t state, uint8_t
     }
     memcpy(p->message + DOMAIN_AT, k_domain, sizeof k_domain - 1u);
     p->live = 1;
-    p->issued_us = p->frame_us = now_us(p);
+    p->issued_us = now_us(p);
     p->challenge_session = bp_board_link_session(b);
     out->cmd_id = cmd_id;
     memcpy(out->nonce, p->message, NONCE);
@@ -99,6 +99,7 @@ uint16_t bp_pass_unlock(bp_pass_t *p, const bp_prov_unlock_t *m, uint8_t state, 
 void bp_pass_asked(bp_pass_t *p, uint32_t cmd_id)
 {
     p->unlock_id = cmd_id;
+    p->frame_us = now_us(p); /* the ten minutes begin here, should nobody read the answer */
 }
 
 void bp_pass_answered(bp_pass_t *p, uint32_t cmd_id, uint16_t result)
@@ -137,18 +138,19 @@ int bp_pass_poll(const bp_pass_t *p, uint8_t state)
 }
 
 /* ── the bus task: every byte that goes out ──────────────────────────────── */
-int bp_pass_any_torque(const bp_hal_t *hal, uint32_t seen)
+uint16_t bp_pass_all_limp(const bp_hal_t *hal, uint32_t seen)
 {
     uint8_t id;
     for (id = 1; id <= BP_PROBE_PING_IDS; id++) {
         bp_bus_reply_t reply;
-        int attempt, got = -1;
+        int attempt, got = -1; /* asked as patiently as the probe asks: a servo fresh from the shop answers late */
         if (!(seen & (1u << (id - 1u)))) continue;
         for (attempt = 0; attempt < 2 && got != 0; attempt++)
-            got = bp_bus_read(hal, id, BP_REG_TORQUE_ENABLE, 1, BP_BUS_REPLY_WINDOW_US(1), &reply);
-        if (got == 0 && reply.data[0] != 0u) return 1;
+            got = bp_bus_read(hal, id, BP_REG_TORQUE_ENABLE, 1, BP_PROBE_TIMEOUT_US, &reply);
+        if (got != 0) return BP_CODE_READ;
+        if (reply.data[0] != 0u) return BP_CODE_NOT_LIMP;
     }
-    return 0;
+    return BP_RESULT_OK;
 }
 
 static int writable(uint32_t reg)

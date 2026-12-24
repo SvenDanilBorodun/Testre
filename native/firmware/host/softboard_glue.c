@@ -85,6 +85,7 @@ static int up_write(void *ctx, const uint8_t *data, size_t n) { return ((bp_sb_t
 static int up_digest(void *ctx, uint8_t sha256[32]) { return ((bp_sb_t *)ctx)->up.digest(sha256); }
 static int up_finish(void *ctx) { return ((bp_sb_t *)ctx)->up.finish(); }
 static void up_abort(void *ctx) { ((bp_sb_t *)ctx)->up.abort(); }
+static void up_wipe(void *ctx) { ((bp_sb_t *)ctx)->up.wipe(); }
 static int up_select(void *ctx) { return ((bp_sb_t *)ctx)->up.select(); }
 static int up_confirm(void *ctx) { return ((bp_sb_t *)ctx)->up.confirm(); }
 static void up_random(void *ctx, uint8_t *out, size_t n) { ((bp_sb_t *)ctx)->up.random(out, n); }
@@ -120,7 +121,7 @@ void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_w
 {
     static const bp_update_hal_t update = {
         .save = up_save, .begin = up_begin, .write = up_write, .digest = up_digest, .finish = up_finish, .abort = up_abort,
-        .select = up_select, .confirm = up_confirm, .random = up_random, .authority_signed = up_signed};
+        .wipe = up_wipe, .select = up_select, .confirm = up_confirm, .random = up_random, .authority_signed = up_signed};
     bp_boot_info_t info;
     bp_sb_update_t up = sb->up;
     int updates = sb->updates;

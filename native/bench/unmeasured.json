@@ -51,5 +51,7 @@
   {"constant": "BAR_CYCLE_US", "file": "native/bench/hil_checklist.py", "value": 3000, "why": "D-20261223-bench-bars-cycle-and-stream: the wire's 2.0 to 2.6 ms at 20 to 100 us of turnaround, and the CPU", "bench": "X9, B1"},
   {"constant": "RESTART_S", "file": "native/bench/hil_checklist.py", "value": 3.0, "why": "what a restart takes at most; 0.4 s under QEMU", "bench": "HIL"},
   {"constant": "BP_IDLE_RTC_PCT", "file": "native/firmware/core/watchdog.h", "value": 95, "why": "how much of the RTC's 150 kHz oscillator the idle time believes across a restart: it is measured at each start, its drift with the temperature is not known, and more than 5.2 % fast lets the arm fall early", "bench": "HIL"},
-  {"constant": "DTR_BAR_US", "file": "native/bench/hil_checklist.py", "value": 60000, "why": "30 ms of debounce, a cycle, and 20 ms assumed for the line's way over USB", "bench": "HIL"}
+  {"constant": "DTR_BAR_US", "file": "native/bench/hil_checklist.py", "value": 60000, "why": "30 ms of debounce, a cycle, and 20 ms assumed for the line's way over USB", "bench": "HIL"},
+  {"constant": "END_DEADLINE_MS", "file": "native/protocol/bp_schema.py", "value": 5000, "why": "twice the 1.9 s that the check of a whole image took under QEMU on a busy computer; the chip has not been timed", "bench": "P7"},
+  {"constant": "UNLOCK_DEADLINE_MS", "file": "native/protocol/bp_schema.py", "value": 3000, "why": "four times the 0.7 s that one signature check took under QEMU; the chip has not been timed", "bench": "HIL"}
 ]

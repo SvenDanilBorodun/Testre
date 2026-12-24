@@ -96,6 +96,8 @@ CODES = (
     Code(72, "leader_out_of_range", "armlink", True, "leader_out_of_range"),
     Code(73, "port_silent", "armlink", True, "port_silent"),
     Code(74, "arm_spec_missing", "armlink", True, "arm_spec_missing"),
+    Code(75, "fw_silent", "armlink", True, "fw_silent"),
+    Code(76, "fw_arm_silent", "armlink", True, "fw_arm_silent"),
     Code(100, "boot", "event", False, None),
     Code(101, "traj_done", "event", False, None),
     Code(102, "stop_done", "event", False, None),
@@ -211,6 +213,8 @@ TRAJ_TOO_LARGE = 71
 LEADER_OUT_OF_RANGE = 72
 PORT_SILENT = 73
 ARM_SPEC_MISSING = 74
+FW_SILENT = 75
+FW_ARM_SILENT = 76
 BOOT = 100
 TRAJ_DONE = 101
 STOP_DONE = 102

@@ -455,6 +455,15 @@ class BoardClient:
         with self._lock:
             return dict(self._stats)
 
+    def pulse(self) -> None:
+        """The board's RESET key (``Transport.en_pulse``): for a firmware that answers nothing. The session is gone with it."""
+        with self._lock:
+            self._drop_session()
+        try:
+            self._transport.en_pulse()
+        except OSError as exc:
+            self._on_transport_error(exc)
+
     def close(self) -> None:
         """End the session's use: every pending command ``busy``, the reader stopped, the port closed."""
         with self._lock:

@@ -11,7 +11,7 @@
  * The link task keeps the gate (bp_pass_t): PROV_CHALLENGE answers a nonce that never comes twice, PROV_UNLOCK must
  * bring the provisioning authority's signature over it, once, within a minute; a wrong one locks the gate for 2 s, and
  * so does every start of the board, so that a reset never shortens that. The unlock belongs to the session that asked.
- * The bus task opens it only while every servo that answers reads Torque_Enable 0, and it alone judges and sends each
+ * The bus task opens it only while every servo the last probe heard reads Torque_Enable 0, and it alone judges and sends each
  * packet (bp_pass_run): PING, READ and WRITE of one servo, a WRITE only inside the registers the provisioning tool
  * writes, register 40 only with 0. Whatever a host sends, nothing else reaches the servo bus. The way out is a restart
  * of the board: PASSTHROUGH_END, REBOOT, or 10 min without a frame.
@@ -61,8 +61,9 @@ int bp_pass_poll(const bp_pass_t *p, uint8_t state);
 uint16_t bp_pass_state_refusal(uint8_t state, uint8_t torque_mask);
 
 /* ── the bus task ── */
-/* 1 when a servo that answers (bit n − 1 of seen: id n) reads Torque_Enable other than 0. */
-int bp_pass_any_torque(const bp_hal_t *hal, uint32_t seen);
+/* BP_RESULT_OK when every servo the last probe heard (bit n − 1 of seen: id n) reads Torque_Enable 0 now; not_limp when one
+ * does not, read when one says nothing any more, asked twice: unknown is not off. */
+uint16_t bp_pass_all_limp(const bp_hal_t *hal, uint32_t seen);
 /* May these bytes go onto the servo bus? BP_RESULT_OK or passthrough_forbidden with *detail. */
 uint16_t bp_pass_judge(const uint8_t *packet, size_t n, uint16_t *detail);
 /* Judges one packet, sends it and collects its reply: BP_RESULT_OK with *reply filled (n_replies 0: none came that

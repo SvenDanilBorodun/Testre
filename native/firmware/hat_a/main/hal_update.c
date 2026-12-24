@@ -13,8 +13,7 @@
  *
  * TIME. A sector erase stops both cores for up to 400 ms (datasheet), and the 1 s task watchdog watches both tasks. So one
  * function erases one sector, and those that may follow another in the same pass of the link task end in PAUSE: the bus
- * task gets two of its cycles, and both watchdogs are fed. esp_ota_end reads and hashes the whole image and checks its
- * signature in one call that nobody can feed a watchdog from: see unwatched(). Before the tasks run, the main task does
+ * task gets two of its cycles, and both watchdogs are fed. The two calls that check a signature: see unwatched(). Before the tasks run, the main task does
  * its flash work at the idle task's priority: at its own it would keep core 0's idle task, which is watched too, from
  * running for as long as damaged NVS takes to be erased, and the watchdog's reset in an image's first start is held
  * against the image (core/dfu.h).
@@ -24,6 +23,7 @@
 #include <string.h>
 
 #include "authority_key.h"
+#include "bootloader_common.h"
 #include "bootloader_random.h"
 #include "esp_check.h"
 #include "esp_ota_ops.h"
@@ -87,7 +87,8 @@ int hal_update_boot(bp_boot_info_t *info, bp_board_t *board)
 }
 
 /* ── the link task ───────────────────────────────────────────────────────── */
-/* For a call that takes as long as the whole image does and that nobody can feed a watchdog from. The link task leaves
+/* For the two calls that check a signature (one of them reads the whole image first) and that nobody can feed a watchdog
+ * from: 0.5 to 1.8 s under QEMU, unknown on the chip. The arm is limp in both (UPDATE, a closed gate). The link task leaves
  * the task watchdog, and works at the idle task's priority: this core's idle task is watched as well, and a longer
  * watchdog for everybody would leave the bus task alone for that long. */
 static esp_err_t unwatched(esp_err_t (*call)(void))
@@ -121,14 +122,50 @@ static int save(void *ctx, const bp_record_t *record)
     return paused(result);
 }
 
+/* Reads the two selection entries once and acts on that copy alone. esp_ota_begin erases the spare one only when its
+ * checksum is right (erase_last_boot_app_partition); one that a power cut left half programmed can read wrong now and right
+ * at a later start, and would then start whatever has been written into the slot meanwhile. One that reads blank all through
+ * hides no such entry. */
+static int blank(const esp_ota_select_entry_t *entry)
+{
+    const uint8_t *p = (const uint8_t *)entry;
+    size_t k;
+    for (k = 0; k < sizeof *entry; k++)
+        if (p[k] != 0xFFu) return 0;
+    return 1;
+}
+
+static int wipe_selection(void)
+{
+    const esp_partition_t *table = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, NULL);
+    uint32_t running = esp_ota_get_running_partition()->subtype - ESP_PARTITION_SUBTYPE_APP_OTA_MIN;
+    esp_ota_select_entry_t entry[2];
+    int active, k;
+    for (k = 0; k < 2; k++)
+        if (esp_partition_read(table, (size_t)k * table->erase_size, &entry[k], sizeof entry[k]) != ESP_OK) return 0;
+    active = bootloader_common_get_active_otadata(entry);
+    if ((active < 0 ? 0u : (entry[active].ota_seq - 1u) % 2u) != running) return -1; /* without an entry slot 0 starts */
+    for (k = 0; k < 2; k++) {
+        esp_err_t result;
+        if (k == active || blank(&entry[k])) continue;
+        bp_board_flash_begin(s_board);
+        result = esp_partition_erase_range(table, (size_t)k * table->erase_size, table->erase_size);
+        bp_board_flash_end(s_board);
+        if (!paused(result)) return 0;
+    }
+    return 1;
+}
+
 static int begin(void *ctx)
 {
+    int wiped = wipe_selection();
     esp_err_t result;
     (void)ctx;
+    if (wiped != 1) return wiped;
     psa_hash_abort(&s_hash);
     if (psa_hash_setup(&s_hash, PSA_ALG_SHA_256) != PSA_SUCCESS) return 0;
     bp_board_flash_begin(s_board);
-    result = esp_ota_begin(s_slot, OTA_WITH_SEQUENTIAL_WRITES, &s_ota); /* erases the selection entry of the slot */
+    result = esp_ota_begin(s_slot, OTA_WITH_SEQUENTIAL_WRITES, &s_ota);
     bp_board_flash_end(s_board);
     return paused(result);
 }
@@ -175,6 +212,16 @@ static void abort_ota(void *ctx)
     bp_board_flash_end(s_board);
 }
 
+static void wipe(void *ctx)
+{
+    esp_err_t result;
+    (void)ctx;
+    bp_board_flash_begin(s_board);
+    result = esp_partition_erase_range(s_slot, 0, s_slot->erase_size);
+    bp_board_flash_end(s_board);
+    (void)paused(result);
+}
+
 /* Without a second look at the image: finish() has just read it whole, and nothing has written into the slot since. */
 static int select_slot(void *ctx)
 {
@@ -205,22 +252,35 @@ static void true_random(void *ctx, uint8_t *out, size_t n)
     bootloader_random_disable();
 }
 
-static int authority_signed(void *ctx, const uint8_t *message, size_t n, const uint8_t signature[64])
+static struct {
+    const uint8_t *message, *signature;
+    size_t n;
+} s_signed;
+
+static esp_err_t check_authority(void)
 {
     static const uint8_t point[65] = {0x04, BP_AUTHORITY_KEY};
     psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
     psa_key_id_t key;
-    int good;
-    (void)ctx;
+    esp_err_t result = ESP_FAIL;
     psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_VERIFY_MESSAGE);
     psa_set_key_algorithm(&attributes, PSA_ALG_ECDSA(PSA_ALG_SHA_256));
     psa_set_key_type(&attributes, PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1));
     psa_set_key_bits(&attributes, 256);
-    if (psa_import_key(&attributes, point, sizeof point, &key) != PSA_SUCCESS) return 0;
-    good = psa_verify_message(key, PSA_ALG_ECDSA(PSA_ALG_SHA_256), message, n, signature, 64) == PSA_SUCCESS;
+    if (psa_import_key(&attributes, point, sizeof point, &key) != PSA_SUCCESS) return ESP_FAIL;
+    if (psa_verify_message(key, PSA_ALG_ECDSA(PSA_ALG_SHA_256), s_signed.message, s_signed.n, s_signed.signature, 64) == PSA_SUCCESS)
+        result = ESP_OK;
     psa_destroy_key(key);
-    esp_task_wdt_reset();
-    return good;
+    return result;
+}
+
+static int authority_signed(void *ctx, const uint8_t *message, size_t n, const uint8_t signature[64])
+{
+    (void)ctx;
+    s_signed.message = message;
+    s_signed.n = n;
+    s_signed.signature = signature;
+    return unwatched(check_authority) == ESP_OK;
 }
 
 bp_update_hal_t hal_update = {
@@ -230,6 +290,7 @@ bp_update_hal_t hal_update = {
     .digest = digest,
     .finish = finish,
     .abort = abort_ota,
+    .wipe = wipe,
     .select = select_slot,
     .confirm = confirm,
     .random = true_random,

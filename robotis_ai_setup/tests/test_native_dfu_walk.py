@@ -6,10 +6,15 @@
 here without looking at it.
 
 A life is a few hundred steps, each drawn by a seed: commands of the update in and out of order, twice, with a wrong offset or
-length; images of every bad kind; two hosts that take the session from each other; the arm switched on, off and by hand; the
-BOOT key; time, up to beyond the update's 30 s; a restart for any reason, and a power cut in the middle of any flash
-operation, which leaves it done in part. After every step ``Rules`` must hold. Every life ends with what a teacher can do:
+length; images of every bad kind; two hosts that take the session from each other; the arm switched on, off and by hand, its
+plugs and its 12 V pulled and put back; the BOOT key; time, up to beyond the update's 30 s; a restart for any reason, and a
+power cut in the middle of any flash operation, which leaves it done in part, or reading now one way and now another. After
+every step ``Rules`` must hold. Every life ends with what a teacher can do:
 switch it off and on, and update again; that must always work.
+
+Until 2026-12-24 this walk took two things for granted, and so walked past a release banned for ever by a pulled plug: that a
+REBOOT under a trial speaks against the image, and that the arm always answers. A rule here is only as good as the question
+who caused what; ``strike`` asks it.
 
 ``EDUBOTICS_UPDATE_LIVES=<n>`` runs that many lives (``EDUBOTICS_UPDATE_SEED``: the first one's seed). A failure names its
 seed and its last steps.
@@ -39,8 +44,14 @@ SEED = int(os.environ.get("EDUBOTICS_UPDATE_SEED", "1"))
 STEPS = 160
 SIZE = 3_000                # small images: six chunks
 POWERON, SW, PANIC, TASK_WDT, BROWNOUT = 1, 3, 4, 6, 9
-OF_THE_IMAGE = {SW, PANIC, TASK_WDT}                     # a restart that speaks against the image on trial
+OF_THE_IMAGE = {SW, PANIC, TASK_WDT}                     # with nobody asking for it, the image has ended its trial itself
+TRIALS = 3
 FLASH_STATES = {"update", "passthrough", "limp", "hold", "bus_silent", "provision_fault", "boot_probing", "mixed_torque"}
+
+
+def death(rng):
+    """How an image dies at its start."""
+    return rng.choice((PANIC, TASK_WDT, SW))
 
 
 class Life:
@@ -62,6 +73,9 @@ class Life:
         self.images = self.sb.images
         # the rules' own memory
         self.confirmed, self.banned, self.began, self.sent = 1, set(), None, 0
+        self.struck = (None, 0)                             # the image that ended its last trial itself, and how many
+        self.flash.chance = rng
+        self.arm_was_well = True                            # when the update that is on trial began
         self.hits = {}
         self.flash.seen = self.flash_rule
         self.rig.hello(1)
@@ -103,26 +117,33 @@ class Life:
         self.rule(build == self.confirmed or facts["pending"] or build < self.confirmed and self.lost_confirm,
                   f"build {build} runs confirmed; the last confirm was of {self.confirmed}")
 
+    def strike(self, build):
+        """An image has ended its trial by itself."""
+        self.struck = (build, self.struck[1] + 1 if self.struck[0] == build else 1)
+        if self.struck[1] == TRIALS:
+            self.banned.add(build)
+            self.struck = (None, 0)
+
     lost_confirm = False
-    by_hand = False         # a servo was switched on beside the board, which has not begun an update since it could see that
+    by_hand = False         # a servo was switched on beside the board since the update began
 
     # ── restarts ───────────────────────────────────────────────────────────
     def restart(self, reason, why):
         was, trial = self.flash.facts(), self.pending()
         torn, self.flash.dead, self.flash.cut_in = self.flash.dead, False, None
+        starts = len(self.sb.resets)
         self.sb.reset(reason)
         now = self.flash.facts()
         self.note(f"restart {why}: b{was['build_number']}{' on trial' if trial else ''} -> b{now['build_number']}"
                   f"{' on trial' if now['pending'] else ''}")
         if trial and not torn:
             self.rule(now["build_number"] != was["build_number"], "an image on trial started twice")
-        if trial and reason in OF_THE_IMAGE and not torn:
-            self.banned.add(was["build_number"])
+        if trial and reason in OF_THE_IMAGE and not self.flash.dead:
+            self.strike(was["build_number"])
         if now["build_number"] in self.crashing:
             self.fail(f"b{now['build_number']} crashes at every start, and it runs")
-        for build in self.crashing:                         # started by this very restart, and gone again
-            if was["other_selected"] and self.installed == build and not torn:
-                self.banned.add(build)
+        if len(self.sb.resets) > starts + 1 and not self.flash.dead:
+            self.strike(self.installed)                     # started by this very restart, and gone again
         if now["build_number"] < self.confirmed:
             self.rule(torn or self.lost_confirm, f"fell back from the confirmed b{self.confirmed} to b{now['build_number']}")
             self.lost_confirm = True
@@ -140,12 +161,12 @@ class Life:
     def step(self):
         self.steps += 1
         rng = self.rng
-        name = rng.choices(("begin", "data", "end", "confirm", "reboot", "hello", "arm", "time", "restart", "cut", "key", "hand"),
-                           (10, 40, 9, 9, 5, 4, 6, 9, 4, 5, 1, 2))[0]
+        name = rng.choices(("begin", "data", "end", "confirm", "reboot", "hello", "arm", "time", "restart", "cut", "key", "hand", "plug", "insist"),
+                           (10, 40, 9, 9, 5, 4, 6, 9, 4, 5, 1, 2, 3, 1))[0]
         getattr(self, "do_" + name)()
         if self.flash.dead:
-            self.hit("cut in " + self.flash.log[-1][0])
-            self.restart(POWERON, f"after a cut in {self.flash.log[-1][0]}")
+            self.hit("cut in " + self.flash.cut_at)
+            self.restart(POWERON, f"after a cut in {self.flash.cut_at}")
         self.after()
 
     def ask(self, name, **fields):
@@ -160,15 +181,16 @@ class Life:
         rng = self.rng
         nxt = max([self.confirmed, *self.good, *self.crashing]) + 1 if rng.random() < 0.5 else self.confirmed + 1
         kind = rng.choices(("good", "old", "unsigned", "stranger", "flipped", "bench", "board", "lie", "crash", "again"),
-                           (12, 2, 2, 1, 2, 2, 2, 1, 3, 3))[0]
+                           (12, 2, 2, 1, 2, 2, 2, 1, 3, 9 if self.struck[0] else 3))[0]
         if kind == "good" and nxt not in self.crashing:
             return kind, self.signed(nxt), nxt
         if kind == "crash" and nxt not in self.good:
             self.crashing.add(nxt)
-            self.images[nxt] = {"crash": rng.choice((PANIC, TASK_WDT))}
+            self.images[nxt] = {"crash": death(rng)}
             return kind, F.sign(self.image(nxt), self.key), nxt
-        if kind == "again" and (self.banned or self.crashing):
-            build = rng.choice(sorted(self.banned | self.crashing))
+        if kind == "again" and (self.banned or self.crashing or self.struck[0]):
+            build = self.struck[0] if self.struck[0] and (rng.random() < 0.8 or not self.banned | self.crashing) else rng.choice(
+                sorted(self.banned | self.crashing))
             return kind, self.good.get(build) or F.sign(self.image(build), self.key), build
         if kind == "old":
             build = rng.randrange(1, self.confirmed + 1)
@@ -183,8 +205,24 @@ class Life:
             data[rng.randrange(400, len(data))] ^= 1 << rng.randrange(8)
         return kind if kind in ("flipped", "bench", "board", "lie") else "lie", bytes(data), nxt + (kind not in ("flipped", "bench", "board"))
 
-    def do_begin(self):
-        kind, data, build = self.candidate()
+    def do_insist(self):
+        """An app that offers the same bad image again and again."""
+        build = self.struck[0] or max([self.confirmed, *self.good, *self.crashing]) + 1
+        if build not in self.good and build not in self.crashing:
+            self.crashing.add(build)
+            self.images[build] = {"crash": death(self.rng)}
+        data = self.good.get(build) or F.sign(self.image(build), self.key)
+        for _ in range(4):
+            self.do_begin(("again", data, build))
+            if self.began and not self.flash.dead:
+                self.do_data(whole=True)
+            if self.flash.dead:
+                return
+            if self.flash.facts()["other_selected"] or self.pending():
+                self.do_reboot()
+
+    def do_begin(self, candidate=None):
+        kind, data, build = candidate or self.candidate()
         view, facts = self.sb.view(), self.flash.facts()
         got = self.rig.begin(data, build)
         self.note(f"DFU_BEGIN {kind} b{build} in {view['state_name']}: {got}")
@@ -195,12 +233,15 @@ class Life:
             self.rule(build > self.confirmed or self.lost_confirm, f"b{build} after b{self.confirmed}")
             self.rule(build not in self.banned, f"b{build} failed here before")
             self.rule(not facts["pending"] and not facts["other_selected"], "an update while another image is undecided")
-            self.rule(not view["torque_read_mask"] or self.by_hand, "an update of an arm under power")
+            on = [sid for sid in range(1, 7) if sid not in self.unplugged and self.sb.bus.torque(sid)]
+            self.rule(not on, f"an update of an arm under power: servos {on}")
+            self.by_hand = False
             self.began, self.sent = (kind, data, build), 0
+            self.well_at_begin = not self.unplugged
             if self.rng.random() < 0.6:                             # most updates are meant to end well
                 self.do_data(whole=True)
         elif got[0] == "dfu_rejected" and not self.flash.dead:
-            self.rule(build in self.banned, f"b{build} is banned, and nothing spoke against it")
+            self.rule(build in self.banned, f"b{build} is banned, and it has not ended {TRIALS} trials by itself")
 
     def do_data(self, whole=False):
         if self.began is None:
@@ -234,12 +275,16 @@ class Life:
     def do_end(self):
         began, sent = self.began, self.sent
         got = self.ask("DFU_END")
+        if self.flash.dead and self.flash.cut_at == "select":
+            self.on_trial(began[2])                         # the selection was cut: it may be readable all the same
         if got is None or self.flash.dead:
             return
         if got[0] == "ok":
             self.rule(began is not None and sent == -(-len(began[1]) // CHUNK), "an image that is not there whole")
             self.rule(began[0] in ("good", "crash", "again"), f"an image nobody may start: {began[0]}")
-            self.installed = began[2]
+            self.on_trial(began[2])
+            if self.rng.random() < 0.2:
+                self.do_plug()
             if self.rng.random() < 0.7:
                 self.do_reboot() if self.rng.random() < 0.6 else self.do_restart()
                 if self.pending() and self.rng.random() < 0.5:
@@ -248,31 +293,39 @@ class Life:
         elif got[0] not in ("dfu_offset", "busy", "dfu_state"):
             self.began, self.sent = None, 0
 
+    def on_trial(self, build):
+        self.installed, self.arm_was_well = build, self.well_at_begin
+        if self.struck[0] is not None and build > self.struck[0]:
+            self.struck = (None, 0)                          # a newer build: the older one begins at nothing
+
     def do_confirm(self):
         facts, pending = self.flash.facts(), self.pending()
         build = facts["build_number"] if self.rng.random() < 0.9 else facts["build_number"] + 1
         cycles = self.sb.view()["cycle"]
         got = self.ask("DFU_CONFIRM", build_number=build)
         # cut in the save that follows it, the confirm itself is done: the next start writes the record
-        if got is not None and got[0] == "ok" and (not self.flash.dead or self.flash.log[-1][0] == "save"):
+        if got is not None and got[0] == "ok" and (not self.flash.dead or self.flash.cut_at == "save"):
             self.rule(build == facts["build_number"], "a confirm of another build")
             self.rule(not pending or cycles + 2 >= 100, f"confirmed after {cycles} cycles")
             self.confirmed, self.lost_confirm = max(self.confirmed, build), False if pending else self.lost_confirm
+            if pending:
+                self.struck = (None, 0)
+        if got is not None and got[0] == "dfu_unconfirmed":
+            self.rule(self.arm_was_well and (self.unplugged or self.plugged_in_us > self.sb.clock.now_us - 1_500_000),
+                      "not confirmed, and the arm answers no worse than when the update began")
 
     def do_reboot(self):
-        trial, was, installed = self.pending(), self.flash.facts(), self.installed
+        trial, was, starts = self.pending(), self.flash.facts(), len(self.sb.resets)
         got = self.ask("REBOOT")
         if got is None or got[0] != "ok":
             return
         now = self.flash.facts()
         self.note(f"REBOOT: b{was['build_number']} -> b{now['build_number']}")
-        written = not self.flash.dead           # else the power went while the verdict was written: the image gets one more trial
         if trial:
             self.rule(now["build_number"] != was["build_number"], "an image on trial started twice")
-        if trial and written:
-            self.banned.add(was["build_number"])
-        if was["other_selected"] and installed in self.crashing and written:
-            self.banned.add(installed)
+        # else the power went while the verdict was written: the image gets one more trial
+        if len(self.sb.resets) > starts + 1 and not self.flash.dead:
+            self.strike(self.installed)
         self.rule(now["build_number"] not in self.crashing, "an image that crashes at every start runs")
         self.began, self.sent = None, 0
 
@@ -292,7 +345,6 @@ class Life:
             self.rig.h.heartbeat()
         self.sb.run_cycles(cycles)
         self.note(f"{cycles} cycles")
-        self.by_hand &= cycles < 50 or self.sb.view()["state_name"] == "update"
         if cycles > 3_000:
             self.began, self.sent = None, 0                 # its 30 s are over
 
@@ -302,7 +354,7 @@ class Life:
         self.rig.hello(1)
 
     def do_cut(self):
-        self.flash.cut_in = self.rng.choice((1, 2, 5, "begin", "save", "select", "confirm", "finish"))
+        self.flash.cut_in = self.rng.choice((1, 2, 5, "begin", "save", "select", "confirm", "finish", "wipe"))
 
     def do_key(self):
         self.sb.io0_low = not self.sb.io0_low
@@ -310,9 +362,27 @@ class Life:
 
     def do_hand(self):
         sid, on = self.rng.randrange(1, 7), self.rng.random() < 0.4
+        if sid in self.unplugged:
+            return
         self.sb.bus.servo(sid).poke(40, int(on))
         self.by_hand = True
         self.note(f"servo {sid} {'on' if on else 'off'} by hand")
+
+    unplugged = frozenset()
+    plugged_in_us = -10_000_000
+
+    def do_plug(self):
+        """One servo's plug, or the arm's 12 V; out, or everything in again. The board lives on its USB cable. The one cable
+        carries the supply too: a servo that was out comes back switched off."""
+        out = self.rng.choice((set(), set(), {self.rng.randrange(1, 7)}, set(range(1, 7))))
+        for sid in range(1, 7):
+            self.sb.bus.set_silent(sid, sid in out)
+            if sid in out:
+                self.sb.bus.servo(sid).poke(40, 0)
+        if self.unplugged and not out:
+            self.plugged_in_us = self.sb.clock.now_us
+        self.unplugged = frozenset(out)
+        self.note(f"unplugged: {sorted(out) or 'nothing'}")
 
     # ── the end ────────────────────────────────────────────────────────────
     def rescued(self):
@@ -320,6 +390,7 @@ class Life:
         rig, self.sb.io0_low, self.flash.cut_in = self.rig, False, None
         for sid in range(1, 7):
             self.sb.bus.servo(sid).poke(40, 0)
+            self.sb.bus.set_silent(sid, False)
         self.restart(POWERON, "the teacher's")
         rig.hello(1)
         self.sb.run_cycles(200)
@@ -335,6 +406,15 @@ class Life:
                 self.rule(rig.confirm(self.flash.facts()["build_number"]) == ("ok", 0), "the last confirm")
         build = max([self.confirmed, *self.good, *self.crashing]) + 1
         got = rig.install(self.signed(build), build)
+        for _ in range(12):                                 # a selection that reads now one way and now another
+            if got[0] != "dfu_unconfirmed":
+                break
+            self.restart(POWERON, "and once more")
+            rig.hello(1)
+            self.sb.run_cycles(200)
+            if self.pending():
+                self.rule(rig.confirm(self.flash.facts()["build_number"]) == ("ok", 0), "the last confirm")
+            got = rig.install(self.signed(build), build)
         self.rule(got == ("ok", 0), f"the board takes no update any more: {got}")
         rig.restart()
         self.rule(rig.confirm(build) == ("ok", 0) and rig.running == build, f"b{build} does not run")
@@ -373,7 +453,8 @@ class Walk(unittest.TestCase):
         for name in ("BEGIN ok", "BEGIN downgrade", "BEGIN dfu_rejected", "BEGIN dfu_unconfirmed", "BEGIN dfu_state", "DFU_DATA ok",
                      "DFU_DATA dfu_offset", "DFU_DATA dfu_image", "DFU_DATA wrong_variant", "DFU_DATA bad_length", "DFU_END ok",
                      "DFU_END dfu_signature", "DFU_CONFIRM ok", "DFU_CONFIRM dfu_state", "REBOOT ok", "cut in write", "cut in save",
-                     "cut in select", "cut in confirm", "cut in begin"):
+                     "cut in select", "cut in confirm", "cut in begin", "DFU_CONFIRM dfu_unconfirmed",
+                     *(("cut in wipe",) if LIVES >= 500 else ())):
             self.assertGreater(hits.get(name, 0), 0, f"no life came to: {name}")
 
 

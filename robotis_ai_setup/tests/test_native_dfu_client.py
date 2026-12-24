@@ -18,6 +18,7 @@ import threading
 import time
 import types
 import unittest
+from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 for _p in (os.path.join(_REPO, "native", "protocol"), os.path.join(_REPO, "native", "devboard"),
@@ -25,6 +26,7 @@ for _p in (os.path.join(_REPO, "native", "protocol"), os.path.join(_REPO, "nativ
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import hostbuild  # noqa: E402
 from edubotics_armlink import dfu, discovery, ipc  # noqa: E402
 from edubotics_armlink.client import REQUEST_TIMEOUT_S, ArmLinkClient  # noqa: E402
 from edubotics_armlink.discovery import FollowerLink  # noqa: E402
@@ -102,12 +104,17 @@ class Client(Base):
         self.assertEqual(lost, [], "the engine heard of a lost arm")
         beats = [s for s, _f in rig.board_frames("HEARTBEAT", began)]
         self.assertLess(max(b - a for a, b in zip(beats, beats[1:])), 0.6, "an erase is 0.4 s; the board's own limit is 1 s")
+        again = rig.now_s()                                          # and with a selection to erase before the first sector
+        self.assertTrue(rig.update(rig.signed(3), 3).ok)
+        self.assertEqual(rig.board.stats()["resends"], 0)
+        self.assertEqual([s for s in rig.link_states if s[0] in ("lost", "absent")], [], again)
 
     def test_no_update_of_an_arm_that_holds_or_teleoperates(self):
         rig = self.rig(energise=True)
         got = rig.update(rig.signed(2), 2)
         self.assertEqual(got.code, "dfu_state")
-        self.assertIn("stromlos", got.sentence_de)
+        self.assertIn("weich", got.sentence_de)
+        self.assertIn("Netzteil bleibt dabei eingeschaltet", got.sentence_de)
         self.assertEqual(len(rig.sent("DFU_BEGIN")), 3, "the arm may be put down meanwhile; more than three tries it is not")
         self.assertTrue(rig.engine.teleop_prepare().result.ok)
         before = len(rig.sent("DFU_BEGIN"))
@@ -190,7 +197,7 @@ class Lost(Base):
                         if len(seen) % 7 == 3 and chunk:
                             return None
                         if len(seen) % 7 == 3:
-                            rig.sb.answer_late("DFU_DATA", 1_200_000)
+                            rig.sb.answer_late("DFU_DATA", 1_200 * G.ACK_RULES["DFU_DATA"]["deadline_ms"])
                     return fields
                 rig.port.host_filter = lose
                 self.assertUpdated(rig, rig.update(rig.signed(2), 2), 2)
@@ -252,6 +259,22 @@ class Lost(Base):
         self.assertEqual((info.build_number, info.ota_state), (2, G.OTA_STATE_VALID))
 
 
+    def test_nothing_else_touches_the_port_while_an_update_runs(self):
+        """The slow duties pulse a silent board's reset: in the new image's first start that would roll a good image back."""
+        looked = []
+        rig = self.rig(rediscover=lambda _rig: looked.append(rig.now_s()))
+        rig.link._leader_scan = types.SimpleNamespace(poll=lambda: looked.append(rig.now_s()))     # noqa: SLF001
+        rig.link._leader = None                                      # noqa: SLF001
+        data = rig.signed(2)
+        self.assertEqual(rig.engine._request("fw_update_begin", ipc.encode_fw_begin(len(data), hashlib.sha256(data).digest(), 2))[0], "ok")  # noqa: SLF001
+        looked.clear()
+        rig.port.failed = True
+        rig.run_for(dfu.STEP_TIMEOUT_S - 5)
+        self.assertEqual(looked, [])
+        rig.run_for(15)
+        self.assertGreater(len(looked), 2, "the engine left its update: the arm is looked for again")
+
+
 class Unsettled(Base):
     """An earlier image nobody has decided on, and one that is no good."""
 
@@ -290,23 +313,150 @@ class Unsettled(Base):
         self.assertEqual(rig.running, 1)
         self.assertUpdated(rig, rig.update(rig.signed(3), 3), 3)
 
-    def test_an_image_that_crashes_leaves_the_old_one_and_is_refused_from_then_on(self):
+    def test_an_image_that_crashes_leaves_the_old_one_and_is_refused_after_three_times(self):
         rig = self.rig(images={2: {"crash": TASK_WDT}})
+        for _ in range(3):
+            got = rig.update(rig.signed(2), 2)
+            self.assertEqual((got.code, rig.running), ("dfu_aborted", 1))
+            self.assertIn("bisherigen Firmware", got.sentence_de)
         got = rig.update(rig.signed(2), 2)
-        self.assertEqual((got.code, rig.running), ("dfu_aborted", 1))
-        self.assertIn("bisherigen Firmware", got.sentence_de)
-        self.assertEqual(rig.update(rig.signed(2), 2).code, "dfu_rejected")
+        self.assertEqual(got.code, "dfu_rejected")
+        self.assertIn("App aktualisieren", got.sentence_de, "a way out")
         self.assertUpdated(rig, rig.update(rig.signed(3), 3), 3)
 
-    def test_an_image_under_which_the_servos_are_worse_goes_back(self):
+    def test_a_deaf_image_is_ended_by_the_pulse(self):
+        """It answers nothing, and its port is well: nobody is sent to look for a cable that is in."""
+        rig = self.rig(images={2: {"mute": True}})
+        for _ in range(4):
+            began = rig.now_s()
+            got = rig.update(rig.signed(2), 2)
+            self.assertEqual((got.code, rig.running), ("fw_silent", 1))
+            self.assertNotIn("USB", got.sentence_de)
+            self.assertLess(rig.now_s() - began, dfu.STEP_TIMEOUT_S)
+        rig.run_for(0.5)
+        self.assertEqual(rig.engine.firmware_info().build_number, 1, "the old firmware answers again, and nobody pulled a plug")
+        self.assertUpdated(rig, rig.update(rig.signed(3), 3), 3)
+
+    def test_an_image_that_does_not_read_its_arm_is_not_confirmed(self):
+        """Its probe is good, and its cycle hears no servo (the check's F5)."""
+        core = hostbuild.core_with([
+            ("kernel.c", "bp_bus_sync_read(k->hal, BP_REG_PRESENT_POSITION, 6, k_ids, N, r);",
+             "bp_bus_sync_read(k->hal, BP_REG_PRESENT_POSITION, 6, k_ids, 0, r); memset(r, 0, sizeof r); "
+             "for (j = 0; j < N; j++) r[j].outcome = BP_BUS_REPLY_MISSING;"),
+            ("kernel.c", "bp_bus_read(k->hal, k_ids[j], BP_REG_PRESENT_POSITION, 6, BP_BUS_REPLY_WINDOW_US(6), &one);",
+             "one.outcome = BP_BUS_REPLY_MISSING;")])
+        rig = self.rig(images={2: {"core": core}})
+        self.assertEqual((rig.update(rig.signed(2), 2).code, rig.running), ("fw_arm_silent", 1))
+        self.assertEqual(rig.sent("DFU_CONFIRM"), [], "nor asked for")
+        self.half_updated(rig, 2, restart=True)                     # and the confirm at a later connect asks the same
+        rig.run_for(6.0)
+        self.assertEqual((rig.engine.firmware_info().ota_state, rig.sent("DFU_CONFIRM")), (G.OTA_STATE_PENDING_VERIFY, []))
+
+    def test_a_bench_image_of_the_same_number_is_not_this_one(self):
+        """After a lost connection the arm link asks what runs: a workshop's image with that number is no finished update."""
+        for variant, state, build, want in ((G.VARIANT_PROD, G.OTA_STATE_VALID, 2, True), (G.VARIANT_PROD + 1, G.OTA_STATE_VALID, 2, False),
+                                            (G.VARIANT_PROD, G.OTA_STATE_PENDING_VERIFY, 2, False), (G.VARIANT_PROD, G.OTA_STATE_VALID, 1, False)):
+            with self.subTest(variant=variant, state=state, build=build):
+                session = types.SimpleNamespace(hello_ack={"build_number": build, "variant": variant, "ota_state": state})
+                updater = dfu.Updater(types.SimpleNamespace(session=session), last_state=lambda: None)
+                self.assertIs(bool(updater._runs_confirmed(2)), want)  # noqa: SLF001
+
+    def test_the_confirmer_leaves_a_board_it_cannot_judge(self):
+        """An update-only session: this app does not know what that image's STATE means."""
+        for update_only, want in ((False, 1), (True, 0)):
+            with self.subTest(update_only=update_only):
+                asked = []
+                session = types.SimpleNamespace(update_only=update_only, hello_ack={"ota_state": G.OTA_STATE_PENDING_VERIFY, "build_number": 2})
+                client = types.SimpleNamespace(session=session, submit=lambda name, fields, asked=asked: asked.append(name) or
+                                               types.SimpleNamespace(done=False))
+                clock = types.SimpleNamespace(monotonic_ns=lambda: 5)
+                state = types.SimpleNamespace(arrival_mono_ns=9, fields={"missed_mask": 0, "flags": 0})
+                dfu.Confirmer(clock).step(client, state)
+                self.assertEqual(len(asked), want)
+
+
+class Arm(Base):
+    """What happens to the ARM in the minute of an update says nothing about the image: whatever it was, the same release goes
+    on once everything is plugged in again (the check's F1)."""
+
+    def after(self, rig, back):
+        """Everything in again, and the same good release."""
+        back()
+        rig.run_for(3.0)
+        self.assertUpdated(rig, rig.update(rig.signed(2), 2), 2)
+
+    def arm(self, rig, out):
+        for sid in range(1, 7):
+            rig.sb.bus.set_silent(sid, sid in out)
+
+    def test_a_supply_or_a_plug_that_goes_during_the_update(self):
+        for name, at, out in (("12 V, in the transfer", "DFU_END", range(1, 7)), ("one plug, in the transfer", "DFU_END", (4,)),
+                              ("12 V, at the restart", "REBOOT", range(1, 7)), ("one plug, at the restart", "REBOOT", (3,)),
+                              ("12 V, at the confirm", "DFU_CONFIRM", range(1, 7))):
+            with self.subTest(what=name):
+                rig, gone = self.rig(), []
+
+                def pull(kind, fields, rig=rig, gone=gone, at=at, out=out):
+                    if kind == at and not gone:
+                        gone.append(rig.now_s())
+                        self.arm(rig, out)
+                    return fields
+                rig.port.host_filter = pull
+                got = rig.update(rig.signed(2), 2)
+                self.assertIn((got.code, rig.running), (("fw_arm_silent", 1), ("ok", 2)))
+                if not got.ok:
+                    self.assertIn("eingeschaltet lassen", got.sentence_de)
+                    self.assertNotIn("wartet noch", got.sentence_de, "nothing waits any more")
+                    self.after(rig, lambda rig=rig: self.arm(rig, ()))
+
+    def test_an_arm_that_was_off_before_is_no_reason_to_refuse(self):
+        for name, out in (("12 V off since the morning", range(1, 7)), ("one plug out", (2,))):
+            with self.subTest(what=name):
+                rig = self.rig()
+                self.arm(rig, out)
+                rig.run_for(3.0)
+                self.assertUpdated(rig, rig.update(rig.signed(2), 2), 2)
+
+    def test_one_lost_reply_is_no_worse_arm(self):
+        for register in (3, 9, 16, 40, 56):
+            with self.subTest(register=register):
+                rig = self.rig()
+                boot, planted = rig.flash.boot, []
+
+                def lose(rig=rig, boot=boot, planted=planted, register=register):
+                    slot = boot()
+                    if rig.running == 2 and not planted:
+                        planted.append(rig.sb.bus.drop_replies(3, 1, register))
+                    return slot
+                rig.flash.boot = lose
+                self.assertUpdated(rig, rig.update(rig.signed(2), 2), 2)
+                self.assertEqual(len(planted), 1)
+
+    def test_a_plug_put_back_in_time_is_enough(self):
         rig = self.rig()
-        def silence(kind, fields):
-            if kind == "REBOOT" and rig.running == 1:
-                rig.sb.bus.set_silent(3, True)                      # to the new image servo 3 is not there
+
+        def slip(kind, fields):
+            if kind == "REBOOT":
+                self.arm(rig, (5,))
+                rig.after(6.0, lambda: self.arm(rig, ()))
             return fields
-        rig.port.host_filter = silence
-        got = rig.update(rig.signed(2), 2)
-        self.assertEqual((got.code, rig.running), ("dfu_unconfirmed", 1))
+        rig.port.host_filter = slip
+        self.assertUpdated(rig, rig.update(rig.signed(2), 2), 2)
+        self.assertGreater(len(rig.sent("DFU_CONFIRM")), 5, "asked again meanwhile")
+
+    def test_an_image_left_on_trial_beside_a_dead_arm(self):
+        """``begin`` has to settle it: the confirm is refused until its time is over, the board restarted, the new one taken."""
+        rig = self.rig()
+        updater = dfu.Updater(rig.board, last_state=lambda: None, clock=rig.clock)
+        data = rig.signed(2)
+        self.assertTrue(updater.begin(len(data), hashlib.sha256(data).digest(), 2).ok)
+        self.assertTrue(updater.data(0, data).ok)
+        self.assertTrue(updater.end().ok)
+        self.arm(rig, range(1, 7))
+        self.assertTrue(updater.restart().ok)
+        began = rig.now_s()
+        self.assertUpdated(rig, rig.update(data, 2), 2)
+        self.assertLess(rig.now_s() - began, dfu.STEP_TIMEOUT_S)
 
 
 class Pieces(unittest.TestCase):
@@ -361,6 +511,56 @@ class Timing(Base):
         self.assertEqual(rig.sb.monitor_restarts, [])
         self.assertGreater(took, 80 * 0.4)
         self.assertLess(took, dfu.fw_update_timeout_s(len(data)) / 2, "twice the worst case is the bound")
+
+    def test_the_arm_link_holds_itself_to_the_bound(self):
+        """A board that answers each chunk just in time: never late for its ACK, and 10 minutes for an image that has 3."""
+        rig = self.rig()
+        data = rig.signed(2, size=327_600)
+        slow = rig.port.host_filter
+
+        def late(kind, fields):
+            if kind == "DFU_DATA":
+                rig.sb.answer_late("DFU_DATA", 900_000)
+            return fields if slow is None else slow(kind, fields)
+        rig.port.host_filter = late
+        began, bound = rig.now_s(), dfu.fw_update_timeout_s(len(data))
+        got = rig.update(data, 2)
+        self.assertEqual((got.code, rig.running), ("dfu_aborted", 1))
+        self.assertTrue(bound <= rig.now_s() - began < bound + 5, (rig.now_s() - began, bound))
+        self.assertEqual(rig.sent("DFU_BEGIN"), ["DFU_BEGIN"], "given up, and not begun again")
+        rig.port.host_filter = slow
+        rig.run_for(0.2)
+        self.assertTrue(rig.engine.energise().ok, "the board was left in its update")
+
+    def test_no_step_outlasts_what_the_engine_waits(self):
+        """The longest there are, on a board that takes a start's worst time (damaged settings to erase)."""
+        self.assertGreater(dfu.STEP_TIMEOUT_S - dfu.STEP_S, 2 * G.ACK_RULES["DFU_END"]["deadline_ms"] / 1000)
+        for name, kw, out in (("a deaf image", {"images": {2: {"mute": True}}}, ()), ("a dead arm", {}, range(1, 7))):
+            with self.subTest(update=name):
+                rig, steps = self.rig(**kw), []
+                step = rig.link._update_step                         # noqa: SLF001
+
+                def timed(do, ends, rig=rig, steps=steps, step=step):
+                    began = rig.now_s()
+                    reply = step(do, ends)
+                    steps.append(rig.now_s() - began)
+                    return reply
+                rig.link._update_step = timed                        # noqa: SLF001
+
+                def pull(kind, fields, rig=rig, out=out):
+                    if kind == "REBOOT":
+                        for sid in out:
+                            rig.sb.bus.set_silent(sid, True)
+                    return fields
+                rig.port.host_filter = pull
+                self.assertFalse(rig.update(rig.signed(2), 2).ok)
+                self.assertLess(max(steps), dfu.STEP_S + 1)
+                if out:
+                    continue                                         # an arm that is off before the update is no worse after it
+                steps.clear()
+                with mock.patch.object(dfu, "STEP_S", 6.0):          # and it is the bound that holds, not the sum of the waits
+                    self.assertFalse(rig.update(rig.signed(2), 2).ok)
+                self.assertTrue(4 < max(steps) < 8, max(steps))
 
     def test_the_bound_grows_with_the_image(self):
         self.assertAlmostEqual(dfu.fw_update_timeout_s(327_668), 2 * (80 * 0.4 + 640 * dfu.CHUNK_S + dfu.FIXED_S))

@@ -223,7 +223,7 @@ _SENTENCES = {
     "provision_fault": _provision_fault,
     "not_probed": ("Die Steuerplatine prüft gerade noch die Servos. Bitte einen Moment warten und es erneut "
                    "versuchen."),
-    "not_limp": "Das geht nur, solange der Arm stromlos ist. Bitte zuerst das Drehmoment ausschalten.",
+    "not_limp": "Das geht nur, solange der Arm weich ist. Bitte zuerst das Drehmoment ausschalten.",
     "not_unlocked": ("Die Einrichtungsfunktion der Steuerplatine ist nicht freigeschaltet. Bitte EduBotics "
                      "kontaktieren."),
     "bad_signature": "Diese Firmware ist nicht von EduBotics signiert und wird nicht aufgespielt.",
@@ -234,8 +234,9 @@ _SENTENCES = {
     "config_loosen": "Diese Einstellung kann während einer Sitzung nur strenger werden, nicht lockerer.",
     "bad_length": SUPPORT_DE,
     "unknown_type": SUPPORT_DE,
-    "dfu_state": ("Die Firmware kann nur aktualisiert werden, wenn der Arm stromlos ist und ruht. Bitte den "
-                  "Arm ablegen und es erneut versuchen."),
+    "dfu_state": ("Die Firmware kann nur aktualisiert werden, wenn der Arm abgelegt und weich ist. Bitte den Arm "
+                  "ablegen, das Drehmoment ausschalten und es erneut versuchen. Das 12-V-Netzteil bleibt dabei "
+                  "eingeschaltet."),
     "dfu_sha_mismatch": ("Die Firmware ist bei der Übertragung beschädigt worden und wurde nicht aufgespielt. "
                          "Bitte die Aktualisierung erneut starten."),
     "dfu_signature": "Die Signatur der Firmware ist ungültig; die Firmware wurde nicht aufgespielt.",
@@ -252,8 +253,10 @@ _SENTENCES = {
     "stop_key_held": ("Die Stopptaste (BOOT) auf der Steuerplatine ist noch gedrückt. Bitte die Taste "
                       "loslassen. Wenn sie nicht gedrückt ist: das USB-Kabel des Arms einmal aus- und wieder "
                       "einstecken."),
-    "dfu_rejected": ("Diese Firmware-Version ist auf diesem Arm schon einmal fehlgeschlagen und wird nicht "
-                     "erneut aufgespielt. Bitte auf die nächste Version warten."),
+    "dfu_rejected": ("Diese Firmware-Version ist auf diesem Arm dreimal von selbst abgestürzt und wird nicht erneut "
+                     "aufgespielt. Der Arm arbeitet mit der bisherigen Firmware weiter. Bitte die EduBotics-App "
+                     "aktualisieren, sie bringt eine neuere Firmware mit. Gibt es noch keine neuere App, bitte "
+                     "EduBotics kontaktieren."),
     "wrong_variant": SUPPORT_DE,
     "update_only_session": SUPPORT_DE,
     "challenge_expired": SUPPORT_DE,
@@ -301,6 +304,12 @@ _SENTENCES = {
     "leader_out_of_range": lambda joint: (
         f"Der Leader-Arm steht außerhalb des Bereichs, den der Follower-Arm erreichen kann (Gelenk {joint}). "
         "Bitte den Leader-Arm in eine normale Stellung bringen und die Teleoperation erneut starten."),
+    "fw_silent": ("Die neue Firmware hat sich nach dem Neustart nicht gemeldet. Auf dem Arm läuft wieder die bisherige. "
+                  "Bitte die Aktualisierung später noch einmal versuchen. Kommt diese Meldung wieder, bitte "
+                  "EduBotics kontaktieren."),
+    "fw_arm_silent": ("Unter der neuen Firmware haben die Motoren des Arms nicht alle geantwortet. Auf dem Arm läuft "
+                      "deshalb wieder die bisherige. Bitte das 12-V-Netzteil einschalten und eingeschaltet lassen, die "
+                      "Kabel der Motoren prüfen und die Aktualisierung noch einmal starten."),
     "port_silent": ("Ein USB-Kabel am Roboterarm steckt in einer Buchse, die nicht antwortet. Bitte an der "
                     "Steuerplatine die andere USB-C-Buchse verwenden und das 12-V-Netzteil prüfen."),
     # events 100–199

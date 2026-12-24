@@ -128,6 +128,23 @@ class Gate(PassCase):
         rig.bus.servo(6).poke_u16(40, 1)                             # by hand, behind the board's back
         self.assertEqual(rig.ask("PROV_UNLOCK", sig=self.signature(rig, told)), ("not_limp", 0), "every servo is asked")
         self.assertEqual(rig.state, "limp")
+        for lost, on, want in ((1, True, "not_limp"), (2, True, "read"), (1, False, "ok"), (2, False, "read")):
+            with self.subTest(answers_lost=lost, torque=on):         # unknown is not off; and one lost answer is asked for again
+                rig = self.rig()
+                rig.silent_for(2.1)
+                _got, told = self.challenge(rig)
+                rig.bus.servo(2).poke_u16(40, int(on))
+                rig.bus.drop_replies(2, lost, 40)
+                good = self.signature(rig, told)
+                rig.bus.drop_replies(2, lost, 40)
+                self.assertEqual(rig.ask("PROV_UNLOCK", cycles=1, sig=good), (want, 0))
+                self.assertEqual(rig.state, "passthrough" if want == "ok" else "limp")
+        fresh = fs.v1_arm(present=HOME, gravity=False)                # a swapped servo answers late (Return_Delay as shipped)
+        fresh.servo(4).poke(7, 250)
+        rig = self.rig(fresh)
+        rig.silent_for(2.1)
+        rig.bus.servo(4).poke_u16(40, 1)
+        self.assertEqual(rig.ask("PROV_UNLOCK", cycles=1, sig=self.signature(rig, self.challenge(rig)[1])), ("not_limp", 0))
         faulty = fs.v1_arm(present=HOME, torque=True, gravity=False)
         faulty.servo(3).poke_u16(16, 1000)
         rig = self.rig(faulty)
@@ -201,8 +218,10 @@ class Gate(PassCase):
         self.assertEqual(self.packet(rig, read)[0], OK, "a frame begins them anew")
         rig.run_us(599_000_000)
         self.assertEqual((rig.state, rig.sb.resets), ("passthrough", []))
-        rig.run_us(2_000_000)
-        self.assertEqual([reason for _t, reason in rig.sb.resets], [3], "heartbeats do not count")
+        rig.run_us(500_000)
+        self.assertEqual(self.challenge(rig)[0], OK, "anybody may ask for a challenge, and it keeps nothing open")
+        rig.run_us(1_500_000)
+        self.assertEqual([reason for _t, reason in rig.sb.resets], [3], "heartbeats do not count, nor do challenges")
 
     def test_a_host_that_goes_away_inside_the_unlock(self):
         """The HELLO comes before the unlock's answer: nobody holds the open gate, and it still closes by itself."""
@@ -552,8 +571,9 @@ FAULTS = {
                                   Gate, "test_a_reset_never_shortens_the_lock_out"),
     "a held arm may be unlocked": ([("passthrough.c", "    case BP_KERNEL_STATE_HOLD: return BP_CODE_NOT_LIMP;\n", "    case BP_KERNEL_STATE_HOLD: return BP_RESULT_OK;\n")],
                                    Gate, "test_refused_with_a_torqued_servo"),
-    "the belief about the torque": ([("kernel.c", "    if (bp_pass_any_torque(k->hal, k->board->probe.seen_ids)) return BP_CODE_NOT_LIMP;\n", "")],
-                                    Gate, "test_refused_with_a_torqued_servo"),
+    "the belief about the torque": ([('kernel.c', '    refusal = bp_pass_all_limp(k->hal, k->board->probe.seen_ids);\n',
+         '    refusal = BP_RESULT_OK;\n')], Gate,
+        "test_refused_with_a_torqued_servo"),
     "a torqued fault may be unlocked": ([("passthrough.c", "return torque_mask ? BP_CODE_NOT_LIMP : BP_RESULT_OK;", "(void)torque_mask;\n        return BP_RESULT_OK;")],
                                         Gate, "test_refused_with_a_torqued_servo"),
     "only from LIMP": ([("passthrough.c", "    case BP_KERNEL_STATE_LIMP:\n    case BP_KERNEL_STATE_PROVISION_FAULT:", "    case BP_KERNEL_STATE_LIMP:")],
@@ -586,6 +606,18 @@ FAULTS = {
                                            "test_no_repeat_over_1000_challenges_and_20_resets"),
     "the counter is kept in memory": ([("passthrough.c", "    if (!p->dfu->hal->save(ctx, &p->dfu->record)) return BP_CODE_DFU_FLASH;\n", "    (void)ctx;\n")],
                                       Nonce, "test_no_repeat_over_1000_challenges_and_20_resets"),
+    "a servo that says nothing counts as off": ([('passthrough.c', '        if (got != 0) return BP_CODE_READ;\n        if (reply.data[0]',
+         '        if (got == 0 && reply.data[0]')], Gate,
+        "test_refused_with_a_torqued_servo"),
+    "a servo is asked once": ([('passthrough.c', 'attempt < 2 && got != 0',
+         'attempt < 1 && got != 0')], Gate,
+        "test_refused_with_a_torqued_servo"),
+    "a challenge keeps an open gate open": ([('passthrough.c', '    p->issued_us = now_us(p);\n',
+         '    p->issued_us = p->frame_us = now_us(p);\n')], Gate,
+        "test_ten_minutes_without_a_frame"),
+    "a late answer is none": ([('passthrough.c', 'BP_REG_TORQUE_ENABLE, 1, BP_PROBE_TIMEOUT_US, &reply);',
+         'BP_REG_TORQUE_ENABLE, 1, BP_BUS_REPLY_WINDOW_US(1), &reply);')], Gate,
+        "test_refused_with_a_torqued_servo"),
 }
 
 

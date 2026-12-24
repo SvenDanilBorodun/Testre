@@ -155,6 +155,7 @@ static int up_write(const uint8_t *data, size_t n) { return hal_up("write", data
 static int up_digest(uint8_t *sha256) { return hal_up("digest", g_none, 0, sha256, 32); }
 static int up_finish(void) { return hal_up("finish", g_none, 0, g_none, 0); }
 static void up_abort(void) { (void)hal_up("abort", g_none, 0, g_none, 0); }
+static void up_wipe(void) { (void)hal_up("wipe", g_none, 0, g_none, 0); }
 static int up_select(void) { return hal_up("select", g_none, 0, g_none, 0); }
 static int up_confirm(void) { return hal_up("confirm", g_none, 0, g_none, 0); }
 static void up_random(uint8_t *out, size_t n) { (void)hal_up("random", g_none, 0, out, n); }
@@ -215,7 +216,7 @@ int main(int argc, char **argv)
             unsigned updates, pending, aborted, selected;
             int at = 0;
             bp_sb_update_t up = {.save = up_save, .begin = up_begin, .write = up_write, .digest = up_digest,
-                                 .finish = up_finish, .abort = up_abort, .select = up_select, .confirm = up_confirm,
+                                 .finish = up_finish, .abort = up_abort, .wipe = up_wipe, .select = up_select, .confirm = up_confirm,
                                  .random = up_random, .authority_signed = up_signed};
             if (sscanf(r->rest, "%llu %llu %llu %llu %" SCNu32 " %" SCNu32 " %" SCNu32 " %u %" SCNu32 " %" SCNu32
                        " %u %u %u %n", &bid, &count, &reason, &attach, &keep[0], &keep[1], &tick, &updates, &slot, &build,

@@ -214,10 +214,10 @@ def read_small(path):
 def replace(src, dst):
     """``os.replace``, one try: ``dst`` is the old file or the new one, never missing. (Windows'
     ``ReplaceFile`` is not that: its failure 1176 leaves no file at ``dst``.) Windows refuses it
-    while anybody has ``dst`` open, however he shares it, were it only to ask whether it is
-    there, as ``Path.exists`` does. Then the rename with POSIX semantics, as Rust's
-    ``fs::rename`` does it: whoever has the old file open keeps it. Refused is what is left:
-    he shares no deletion (Python's own ``open``)."""
+    while anybody has ``dst`` open, however he shares it, were it only for its attributes. Then
+    the rename with POSIX semantics, as Rust's ``fs::rename`` does it: whoever has the old file
+    open keeps it. Refused is what is left: he shares no deletion (Python's own ``open``, but not
+    ``open_to_read``)."""
     try:
         os.replace(src, dst)
     except OSError as e:

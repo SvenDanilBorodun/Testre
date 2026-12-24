@@ -321,7 +321,7 @@ def test_the_student_reads_which_program_to_think_of():
 
 
 def test_an_open_file_is_replaced_under_its_readers(monkeypatch, tmp_path):
-    """Windows' ``MoveFileExW`` refuses it (error 5) even while somebody only asks for its attributes, as our own ``exists`` does."""
+    """Windows' ``MoveFileExW`` refuses it (error 5) even while somebody has it open for its attributes alone."""
     import ctypes
     import struct
     new, old = tmp_path / 'jörg.new', tmp_path / 'jörg.json'
@@ -650,13 +650,13 @@ REPLACES_BY_HIMSELF = {
     'record_rule.py': 'the same',
     'data_processing/hub_sync.py': 'a new name (``_sign``): the next file is tried when one is held',
     'data_processing/hf_token_store.py': "the image's slot; the native app keeps the token in memory",
-    'data_processing/hf_token_crypto.py': 'C4-11a: a thread of its own goes on trying',
-    'workflow/autocal/store.py': 'C4-11a: its readers and its writer take turns',
+    'data_processing/hf_token_crypto.py': 'one try and an error, until C4-11a comes: there a thread of its own goes on trying',
+    'workflow/autocal/store.py': 'one try and an error, until C4-11a comes: there its readers and its writer take turns',
 }
 
 
 def test_a_file_is_replaced_in_one_place():
-    """Windows refuses it while anybody has the old one open, our own look at it included (``platform_compat.replace``)."""
+    """Windows refuses it while anybody has the old one open, however he shares it (``platform_compat.replace``)."""
     by_himself = {}
     for path in sorted(PKG.rglob('*.py')):
         calls = [node for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))) if isinstance(node, ast.Attribute)

@@ -6,7 +6,7 @@
 shipped).
 
     python -m edubotics_devboard.armlink_child --ipc-handle <fd> [--no-leader] [--report <path>]
-                                               [--relay-tick timer|state] [--update-key <hex>] [--erase-ms <ms>]
+                                               [--relay-tick timer|state] [--update-key <hex>] [--erase-ms <ms>] [--verify-ms <ms>]
 
 The arm link's own ``__main__.main`` runs exactly as the station starts it; only discovery is replaced: the follower
 is the soft board (the firmware core with the kernel) on the simulated V1 on the WALL clock behind a thread-safe
@@ -16,7 +16,7 @@ link is up — its switch interval, the open file descriptors before ``main`` an
 it is: its ``/proc/self/fd`` target on Linux, else its kind), and whether any listener, bound socket or FIFO was
 created (``bind``/``listen``/``mkfifo`` are watched) — and a second one when it ends. What the harness itself holds
 is taken before that baseline: its library build and libffi's closure set-up (``_set_up_libffi``). With ``--update-key`` (the raw public half, X‖Y, of a key the test
-keeps) the board runs build 1 and takes updates signed with it; an erase takes ``--erase-ms``. Used by the
+keeps) the board runs build 1 and takes updates signed with it; an erase takes ``--erase-ms``, the check of the image ``--verify-ms``. Used by the
 ``RealProcess`` classes of ``test_native_armlink_*.py``; their bounds are loose (FX-E3).
 """
 
@@ -128,6 +128,60 @@ class WallPort:
         self.is_open = False
 
 
+class DeafPort(WallPort):
+    """A ``WallPort`` whose board lives on a thread of its own, as a real one does: while it erases a sector it neither
+    hears nor answers, and the host's reads and writes go on meanwhile."""
+
+    def __init__(self, sb, timeout: float = 0.01):
+        super().__init__(sb, timeout)
+        self._wires = threading.Lock()
+        self._to_board, self._to_host = bytearray(), bytearray()
+        threading.Thread(target=self._board, name="soft-board", daemon=True).start()
+
+    def _board(self) -> None:
+        while self.is_open:
+            with self._wires:
+                heard, self._to_board = bytes(self._to_board), bytearray()
+            with self.lock:
+                if heard:
+                    self.sb.link_rx(heard)
+                self._run_due()
+                said = bytes(self.sb._unread)                 # noqa: SLF001 - the board's outgoing bytes
+                self.sb._unread.clear()                       # noqa: SLF001
+            with self._wires:
+                self._to_host += said
+            time.sleep(POLL_S)
+
+    @property
+    def in_waiting(self) -> int:
+        self._check()
+        with self._wires:
+            return len(self._to_host)
+
+    def write(self, data) -> int:
+        self._check()
+        with self._wires:
+            self._to_board += bytes(data)
+        return len(data)
+
+    def read(self, size: int = 1) -> bytes:
+        deadline = time.monotonic() + (self.timeout or 0.0)
+        while True:
+            self._check()
+            with self._wires:
+                if len(self._to_host) >= max(1, size) or (self._to_host and time.monotonic() >= deadline):
+                    out = bytes(self._to_host[:size])
+                    del self._to_host[:size]
+                    return out
+            if time.monotonic() >= deadline:
+                return b""
+            time.sleep(POLL_S)
+
+    def reset_input_buffer(self) -> None:
+        with self._wires:
+            self._to_host.clear()
+
+
 def _fds() -> list:
     try:
         return sorted(int(n) for n in os.listdir("/dev/fd"))
@@ -206,6 +260,7 @@ def main(argv=None) -> int:
     parser.add_argument("--relay-tick", default=None)
     parser.add_argument("--update-key", type=bytes.fromhex, default=None)
     parser.add_argument("--erase-ms", type=int, default=0)
+    parser.add_argument("--verify-ms", type=int, default=0)
     args = parser.parse_args(argv)
     from edubotics_devboard import softboard as S  # noqa: PLC0415
 
@@ -238,10 +293,11 @@ def main(argv=None) -> int:
         if args.update_key is not None:
             from edubotics_devboard import softflash  # noqa: PLC0415
 
-            flash = {"flash": softflash.SoftFlash(softflash.make_image(1, update_key=args.update_key)), "flash_erase_ms": args.erase_ms}
+            flash = {"flash": softflash.SoftFlash(softflash.make_image(1, update_key=args.update_key)),
+                     "flash_erase_ms": args.erase_ms, "verify_ms": args.verify_ms}
         sb = S.SoftBoard(fs.v1_arm(present=ticks, clock=PacedClock()), **flash)
         keep["sb"] = sb
-        port = WallPort(sb)
+        port = WallPort(sb) if args.update_key is None else DeafPort(sb)
         client = core.board_client_factory(Transport(port))
         result = client.connect()
         if result.code != "ok":

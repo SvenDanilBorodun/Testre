@@ -15,6 +15,8 @@ import os
 import subprocess
 import sys
 import threading
+import time
+import types
 import unittest
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -24,7 +26,7 @@ for _p in (os.path.join(_REPO, "native", "protocol"), os.path.join(_REPO, "nativ
         sys.path.insert(0, _p)
 
 from edubotics_armlink import dfu, discovery, ipc  # noqa: E402
-from edubotics_armlink.client import ArmLinkClient  # noqa: E402
+from edubotics_armlink.client import REQUEST_TIMEOUT_S, ArmLinkClient  # noqa: E402
 from edubotics_armlink.discovery import FollowerLink  # noqa: E402
 from edubotics_armlink.transport import READ_TIMEOUT_S, Transport  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
@@ -153,13 +155,14 @@ class Stop(Base):
         for op, payload in (("stop", ipc.encode_op_fields("stop", {"value": 0})),
                             ("torque_off", ipc.encode_op_fields("torque_off", {"value": 0x3F}))):
             with self.subTest(op=op):
-                rig = self.rig(erase_ms=400)
-                for k in range(12):                                 # some fall into an erase, whatever its phase
-                    rig.after(1.0 + 0.37 * k, lambda k=k: rig.raw_request(9000 + k, op, payload))
+                rig, answers = self.rig(erase_ms=400), []
+                for k in range(12):
+                    rig.after(1.0 + 0.37 * k, lambda k=k, rig=rig: rig.raw_request(9000 + k, op, payload))
+                    rig.after(2.0 + 0.37 * k, lambda k=k, rig=rig: answers.append(rig.raw_reply(9000 + k)))
                 result = rig.update(rig.signed(2, size=60_000), 2)
                 rig.run_for(0.5)
-                answers = [rig.raw_reply(9000 + k) for k in range(12)]
-                self.assertNotIn(None, answers, "a stop without an answer")
+                self.assertEqual(len(answers), 12)
+                self.assertNotIn(None, answers, "a stop not answered within 1 s: the next chunk did not take it along")
                 self.assertNotIn("busy", [code for code, _detail in answers], "a stop that never reached the board")
                 self.assertEqual(len(rig.sent("STOP" if op == "stop" else "TORQUE_OFF")), 12)
                 self.assertEqual(rig.sent("DFU_BEGIN"), ["DFU_BEGIN"], "the stop broke the update")
@@ -306,6 +309,46 @@ class Unsettled(Base):
         self.assertEqual((got.code, rig.running), ("dfu_unconfirmed", 1))
 
 
+class Pieces(unittest.TestCase):
+    """``Updater.data`` against a board that answers what it is told to: where the transfer goes on."""
+
+    def sent(self, answers, pieces=1):
+        """The offsets of the chunks sent for ``pieces`` sectors, and how it ended."""
+        offsets, answers = [], iter(answers)
+
+        def command(_name, fields):
+            offsets.append(fields["offset"] // 512)
+            code, detail = next(answers, ("ok", 0))
+            return types.SimpleNamespace(code=code, detail=detail)
+        updater = dfu.Updater(types.SimpleNamespace(command=command), last_state=lambda: None)
+        updater.size = pieces * 4096
+        for k in range(pieces):
+            got = updater.data(k * 4096, bytes(4096))
+            if not got.ok:
+                break
+        return offsets, got
+
+    def test_it_goes_on_where_the_board_stands(self):
+        ok = ("ok", 0)
+        for name, answers, want in (
+                ("all well", [], [0, 1, 2, 3, 4, 5, 6, 7]),
+                ("the board is ahead: the ACK was lost", [ok, ok, ("dfu_offset", 3)], [0, 1, 2, 3, 4, 5, 6, 7]),
+                ("two ahead", [ok, ok, ("dfu_offset", 4)], [0, 1, 2, 4, 5, 6, 7]),
+                ("behind: a chunk was lost", [ok, ok, ok, ("dfu_offset", 1)], [0, 1, 2, 3, 1, 2, 3, 4, 5, 6, 7])):
+            with self.subTest(board=name):
+                self.assertEqual(self.sent(answers), (want, dfu.OK))
+
+    def test_a_board_that_goes_in_circles_ends_it(self):
+        offsets, got = self.sent([("ok", 0), ("dfu_offset", 0)] * 50)
+        self.assertEqual(got.code, "dfu_offset")
+        self.assertLess(len(offsets), 12)
+        self.assertEqual(self.sent([("dfu_offset", 0)])[1].code, "dfu_offset", "the same chunk is not sent again and again")
+
+    def test_a_board_behind_the_piece_at_hand_ends_it(self):
+        offsets, got = self.sent([("ok", 0)] * 9 + [("dfu_offset", 2)], pieces=2)
+        self.assertEqual((offsets[-1], got), (9, dfu.Result("dfu_offset", 2)))
+
+
 class Timing(Base):
     def test_update_completes_with_400_ms_erases(self):
         """An image as long as today's: every ACK inside its own deadline, the whole inside the bound, the monitor quiet."""
@@ -409,12 +452,13 @@ class RealProcess(unittest.TestCase):
         path = os.pathsep.join(os.path.join(_REPO, "native", name) for name in ("devboard", "armlink", "protocol"))
         process = subprocess.Popen(
             [sys.executable, "-m", "edubotics_devboard.armlink_child", "--ipc-handle", str(child_end.fileno()), "--no-leader",
-             "--update-key", softflash.raw_public(key).hex(), "--erase-ms", "100"],
+             "--update-key", softflash.raw_public(key).hex(), "--erase-ms", "400",
+             "--verify-ms", "2500"],                                 # longer than a usual request waits
             pass_fds=(child_end.fileno(),), env=dict(os.environ, PYTHONPATH=path), stdout=subprocess.DEVNULL)
         self.addCleanup(process.wait, 30)
         self.addCleanup(process.kill)
         child_end.close()
-        lost, answers, progress = [], [], []
+        lost, answers, progress, size = [], [], [], 60_068
         engine = ArmLinkClient.from_connection(ours, on_link_state=lambda *a: a[0] in ("lost", "absent") and lost.append(a))
         self.addCleanup(engine.close)
         self.assertTrue(engine.connect(timeout_s=60.0).ok)
@@ -425,8 +469,9 @@ class RealProcess(unittest.TestCase):
                 engine.heartbeat()
 
         def stop():
-            while not done.wait(0.4):
-                answers.append(engine.stop("hold").code)
+            while not done.wait(0.15):                              # most of them fall into an erase
+                sent, asked = len(progress), time.monotonic()
+                answers.append((sent * 4096 < size - 4096, engine.stop("hold").code, time.monotonic() - asked))
         threads = [threading.Thread(target=work, daemon=True) for work in (beat, stop)]
         for thread in threads:
             thread.start()
@@ -441,9 +486,14 @@ class RealProcess(unittest.TestCase):
         self.assertEqual((progress, progress[-1]), (sorted(progress), len(data)))
         info = engine.firmware_info()
         self.assertEqual((info.build_number, info.ota_state), (2, G.OTA_STATE_VALID))
-        self.assertGreater(len(answers), 1)
-        self.assertNotIn("armlink_gone", answers)
-        self.assertEqual(lost, [])
+        self.assertEqual(len(data), size)
+        during = [code for transfer, code, _took in answers if transfer]
+        self.assertGreater(len(during), 5)
+        self.assertNotIn("busy", during, "a stop never reached the board; while it checks the image or restarts it may say so")
+        self.assertNotIn("armlink_gone", [code for _transfer, code, _took in answers])
+        self.assertEqual(engine.stats().get("requests_timed_out", 0), sum(took >= REQUEST_TIMEOUT_S for _t, _c, took in answers),
+                         "a step of the update was given up after a usual request's time")
+        self.assertEqual(lost, [], "a stop broke the session")
         self.assertTrue(engine.shutdown().ok)
         self.assertEqual(process.wait(30), 0)
 

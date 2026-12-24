@@ -195,6 +195,17 @@ def test_the_reading_that_is_judged_is_younger_than_the_question():
         assert not answer.success and answer.message == rig.bridge.power.refusal.sentence_de and energised(rig) == 0
 
 
+def test_the_start_does_not_go_by_what_it_saw_before():
+    """The arm was well when it was seen last, and nobody has seen it since. ``tick`` by hand: nothing else runs."""
+    with rig_at(START, spins=False) as rig:
+        rig.until(lambda: rig.bridge.readings.newest)
+        rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
+        time.sleep(0.1)
+        rig.bridge.heartbeat.flows = True
+        rig.bridge.power.tick()
+        assert energised(rig) == 0 and rig.bridge.power.refusal is not None
+
+
 def test_the_torque_follows_its_look_within_moments():
     """How far a hand comes in between is what no look on this side can see; the board's own can (its package has it)."""
     from edubotics_robot.arm_bridge import torque

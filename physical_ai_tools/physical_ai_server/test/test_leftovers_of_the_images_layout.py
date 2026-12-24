@@ -108,11 +108,9 @@ KINDS = [*(f'X{suffix}' for suffix in S.RESERVED_SUFFIXES), 'the new one\'s buil
 SAME_FILE = [{k for k in KINDS if 'journal' in k}, {k for k in KINDS if 'crash marker' in k}]
 
 
-@pytest.mark.parametrize('plain', [False, True], ids=['in a generation', 'plain, as it was copied'])
-@pytest.mark.parametrize('stands', STANDS)
+@pytest.mark.parametrize('stands, plain', [*((s, False) for s in STANDS), *((s, True) for s in STANDS if s != 'none')], ids=[
+    *(f'{s} in a generation' for s in STANDS), *(f'{s} plain, as it was copied' for s in STANDS if s != 'none')])
 def test_a_start_beside_any_leftover_changes_no_dataset(folder, stands, plain):
-    if plain and stands == 'none':
-        return
     assert set(_leftovers(folder)) == set(KINDS)
     pairs = [(k,) for k in KINDS] + [p for p in itertools.combinations(KINDS, 2) if not any(set(p) <= s for s in SAME_FILE)]
     wrong = []

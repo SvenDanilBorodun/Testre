@@ -684,20 +684,58 @@ def _is_whole(bak: Path, rest: Path) -> bool:
     return {n for n in named if n.endswith('.json')} <= set(os.listdir(bak / 'meta'))
 
 
+def _takes(root) -> Optional[set]:
+    """The takes of a dataset by what they are (rows and pictures), None when it does not open."""
+    V = _load_sibling('data_processing', 'v3_surgery')
+    try:
+        src = V.Source(root)
+        return {V.episode_identity(src, ep) for ep in range(len(src.episodes))}
+    except V.SurgeryError:
+        return None
+
+
+def _has_more(rest, files, bak) -> bool:
+    """Was anything put into ``rest`` since the split wrote it? ``files``: the hashes of what it wrote, from the journal. A
+    file that is gone is no more: an undo that was cut off had begun to remove it. Without the journal the takes say it; a
+    dataset that does not open may hold the half of one, and that counts."""
+    if files is not None:
+        now = _load_sibling('data_processing', 'dataset_sync').files_manifest(rest)
+        return any(files.get(path) != sha for path, sha in now.items())
+    here, before = _takes(rest), _takes(bak)
+    return here is None or before is None or not here <= before
+
+
+def _is_the_other_half(new, record, bak) -> bool:
+    """Is what stands under the new name the split's, whatever was done with it since? An edit writes every file anew, so
+    the takes say it. A download or a merge may have taken the name of a split that died before its last rename."""
+    there = _load_sibling('data_processing', 'dataset_sync').read_record(new)
+    if there is None or not record or there.get('files') == record.get('files') or not bak.exists():
+        return True
+    here, before = _takes(new), _takes(bak)
+    return here is None or before is None or bool(here & before)
+
+
 def recover_split(dataset_path, note=None) -> Optional[str]:
-    """Finish or undo a split from its journal (R-19, §D3): once the new
-    output is promoted the split is rolled FORWARD (both records promoted, the bak
-    removed); until then it is rolled BACK (the original restored from
+    """Finish or undo a split from its journal (R-19, §D3). Once the new
+    output is promoted it is rolled FORWARD (both records promoted, the bak
+    removed). Until then it is rolled BACK (the original restored from
     ``.bak_edit``, both tmps removed, the prepared records dropped), also when the
     new output is nowhere or the journal is damaged: then only the bak is known to
-    have its episodes. Never to half a bak while the dataset stands: a bak goes once
-    the split is done, and releases before 2.41.14 removed it under its own name
-    (``hub_sync.remove_backup``). The journal is removed either way. Returns ``'back'``,
-    ``'forward'`` or None (no journal). ``note``: what the journal says, for the
-    split that wrote it. One that is there and cannot be read just now raises and
-    stays: it knows where the moved episodes are. Caller holds the lock. With
-    generations a split has no journal (``_promote_split``)."""
-    S = _load_sibling('data_processing', 'dataset_sync')
+    have its episodes.
+
+    Never back over a dataset that has something the bak has not (2026-12-24). In a
+    release before 2.41.14 the student went on with it after the worker had died, and
+    the take he had recorded since went with the undo. What stands stays then, and
+    what holds the moved episodes, the split's own build or else the whole bak, gets
+    the new dataset's name (``'forward'``), or a free one beside it. Nor back to half
+    a bak: those releases removed it under its own name (``hub_sync.remove_backup``).
+
+    The journal is removed either way. Returns ``'back'``, ``'forward'`` or None (no
+    journal). ``note``: what the journal says, for the split that wrote it. One that
+    is there and cannot be read just now raises and stays: it knows where the moved
+    episodes are. Caller holds the lock. With generations a split has no journal
+    (``_promote_split``); one that is there came with a copy of the images' layout."""
+    S, H = _load_sibling('data_processing', 'dataset_sync'), _hub_sync()
     src_path = Path(dataset_path)
     journal = S.journal_path(src_path)
     bak = src_path.parent / (src_path.name + _BAK_SUFFIX)
@@ -708,29 +746,56 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
         journal.unlink(missing_ok=True)
         return None
     j = j or {}
+    records = j.get('records') or {}
+    rest, moved = records.get('path') or {}, records.get('new') or {}
+    files = rest.get('files')
     new_path = Path(j['new']) if j.get('new') else None
     tmp_rest = src_path.parent / (src_path.name + _TMP_SUFFIX)
     tmp_new = new_path and new_path.parent / (new_path.name + _TMP_SUFFIX)
-    if new_path and new_path.exists() and not tmp_new.exists():        # roll forward
-        records = j.get('records') or {}
-        if records.get('path') and src_path.exists():
-            S.write_record(src_path, records['path'])
-        if records.get('new') and S.read_record(new_path) is None:      # it may have been used since
-            S.write_record(new_path, records['new'])
-        _load_sibling('data_processing', 'hub_sync').drop_backup(bak, src_path, new_path)
+
+    def bak_is_whole():
+        """One that is not was being thrown away."""
+        return bak.exists() and _is_whole(bak, tmp_rest if tmp_rest.exists() else src_path)
+
+    def keep_the_rest():
+        """What stands is the rest, with what came since. An edit since wrote its own record: that one stays."""
+        if files is not None and src_path.exists() and (
+                note is not None or files.items() <= S.files_manifest(src_path).items()):
+            S.write_record(src_path, rest)
+    if new_path and new_path.exists() and not tmp_new.exists() and _is_the_other_half(new_path, moved, bak):
+        keep_the_rest()                                                 # roll forward
+        if moved and S.read_record(new_path) is None:                   # it may have been used since
+            S.write_record(new_path, moved)
+        H.drop_backup(bak, src_path, new_path)
         outcome = 'forward'
-    elif src_path.exists() and not any(build and build.exists() for build in (tmp_rest, tmp_new)) and not (
-            bak.exists() and _is_whole(bak, src_path)):
-        _load_sibling('data_processing', 'hub_sync').drop_backup(bak, src_path)   # it was done, and the new one deleted since
-        outcome = 'forward'
-    else:                                                               # roll back
-        if bak.exists():
-            if src_path.exists():
-                shutil.rmtree(src_path, ignore_errors=True)
-            bak.rename(src_path)
-        for build in filter(None, (tmp_rest, tmp_new)):
-            shutil.rmtree(build, ignore_errors=True)
+    elif src_path.exists() and not bak.exists() and tmp_rest.exists() and files in (None, S.files_manifest(tmp_rest)):
+        outcome = 'back'                                                # no name had moved
+    elif bak.exists() and (not src_path.exists() or (bak_is_whole() and not _has_more(src_path, files, bak))):
+        trash = src_path.with_name(src_path.name + H.TRASH_SUFFIX)      # roll back, in two renames: never half a dataset
+        if src_path.exists():
+            shutil.rmtree(trash, ignore_errors=True)
+            src_path.rename(trash)
+        bak.rename(src_path)
+        if files is not None and (S.read_record(src_path) or {}).get('files') == files:
+            S.update_record(src_path, S.folder_id(src_path), files=None)
+        shutil.rmtree(trash, ignore_errors=True)
         outcome = 'back'
+    else:
+        keep_the_rest()
+        half = build = tmp_new if tmp_new and tmp_new.exists() else None
+        # With the rest still a build, what stands is another dataset, made under the name that was free for the moment.
+        if (build is None or tmp_rest.exists() or not _load_sibling('data_processing', 'v3_surgery').has_its_files(build)
+                ) and bak_is_whole():
+            half = bak
+        name = H.free_name(new_path or src_path)
+        if half is not None:
+            S.write_record(name, _record_with_files(name, moved, S.files_manifest(half), private=moved.get('private'),
+                                                    display_name=moved.get('display_name')))
+            half.rename(name)
+        H.drop_backup(bak, *{d for d in (src_path, name) if d.exists()})
+        outcome = 'forward'
+    for build in filter(None, (tmp_rest, tmp_new)):
+        shutil.rmtree(build, ignore_errors=True)
     journal.unlink(missing_ok=True)
     return outcome
 

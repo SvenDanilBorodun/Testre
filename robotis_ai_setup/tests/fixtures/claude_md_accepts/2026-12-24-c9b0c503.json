@@ -1,0 +1,10 @@
+{
+ "date": "2026-12-24",
+ "reason": "C5-08 round two beside the tower's framing rule and the dead split of 2.41.15: the smokes are a school's student started by the station, a hang guard for every test, one place that replaces a file, a split with generations is one rename, the crash marker goes before the upload",
+ "changes": [
+  ".claude/rules/dataset-generations.md: 2 line(s) removed or changed, 4 added or changed (see git diff)",
+  ".claude/rules/dataset-repair.md: 2 line(s) removed or changed, 3 added or changed (see git diff)",
+  ".claude/rules/recording-session.md: 2 line(s) removed or changed, 3 added or changed (see git diff)",
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

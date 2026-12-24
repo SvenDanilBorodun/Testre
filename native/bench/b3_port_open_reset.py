@@ -30,7 +30,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import announce, bench_bus, hat_link  # noqa: E402
+from lib import announce, bench_bus, hat_link, keyboard  # noqa: E402
 
 PHASES = (("deasserted", True), ("pyserial_defaults", False))
 PROBE_WINDOW_S = 1.2   # three PROBEs: a board that just reset needs ROM + bootloader + its ≈ 0.2 s probe
@@ -96,7 +96,11 @@ def announcement(_args):
     return announce.Announcement("Nothing moves: the port is opened and closed 2 000 times.", None, announce.LIMP)
 
 
-def run(opener, args, started_at, script=__file__):
+def run(opener, args, started_at, ask=keyboard.ask, script=__file__):
+    with hat_link.opened(opener(True)) as link:
+        if link.probe(attempts=3, spread=PROBE_WINDOW_S) is not None:
+            link.hello()
+            hat_link.limp_first(lambda: hat_link.seen(link), ask, hands=False)
     phases = {}
     rows_out = []
     ack = ended = None
@@ -125,13 +129,9 @@ def run(opener, args, started_at, script=__file__):
     verdict = "fail" if not shows or not clean(phases["deasserted"]) else "pass" if whole else "no_bar"
     print(f"verdict by script: {verdict} (bar: 0 resets with DTR/RTS deasserted; defaults recorded: "
           f"{phases['pyserial_defaults']['resets']} resets)")
-    ser = opener(True)
-    try:
-        link = hat_link.HatLink(ser)
+    with hat_link.opened(opener(True)) as link:
         if link.probe(attempts=3, spread=PROBE_WINDOW_S) is not None:
             ack = link.hello()
-    finally:
-        ser.close()
     folder = hat_link.write_record(
         "B3", script, started_at=started_at, rig=hat_link.rig_from(args, ack),
         firmware=hat_link.firmware_of(ack, args.image_sha256) if ack else None,
@@ -160,11 +160,7 @@ def parse_args(argv=None):
 def main(argv=None):
     args = parse_args(argv)
     started_at = hat_link.utc_now()
-    try:
-        verdict = run(lambda deasserted: hat_link.open_port(args.port, deasserted=deasserted), args, started_at)
-    except KeyboardInterrupt:
-        print("stopped by Ctrl+C")
-        return 2
+    verdict = run(lambda deasserted: hat_link.open_port(args.port, deasserted=deasserted), args, started_at)
     return 1 if verdict == "fail" else 0
 
 

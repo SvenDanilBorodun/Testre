@@ -13,7 +13,7 @@ in the design. Every finding of `REVIEW-CRITIC-2.md` is folded or declined with 
 Abbreviations: `PKG` = `physical_ai_tools/physical_ai_server/physical_ai_server`, `SRV` =
 `physical_ai_tools/physical_ai_server`, `RAS` = `robotis_ai_setup`, `MGR` = `physical_ai_tools/physical_ai_manager/src`,
 `PLAN` = `docs/specs/2026-11-30-dataset-fidelity`, `SCR` = the probe folder
-`/private/tmp/claude-501/-Users-svenborodun-Desktop-eduboticscode-Testre/1b35773c-86bf-4bdf-b0cc-737fdf101a3a/scratchpad/spec-2.41.6/`
+`<scratchpad>/spec-2.41.6/`
 (throwaway; the probes' numbers are copied into this file). Labels: **CONFIRMED** (observed; the probe or line is
 named), **PLAUSIBLE** (argued or modelled), **ASSUMPTION** (not checked; said so where a coder sees it).
 

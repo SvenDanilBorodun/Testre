@@ -64,6 +64,7 @@ import math
 import os
 import sys
 import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -343,8 +344,9 @@ class LivePrinter:
                     self._changed.notify_all()
 
     def flush(self):
-        with self._changed:
-            self._changed.wait_for(lambda: not self._lines and not self._writing, LIVE_CLOSE_S)
+        end = time.monotonic() + LIVE_CLOSE_S
+        while (self._lines or self._writing) and time.monotonic() < end:
+            time.sleep(0.005)            # never a wait on the condition here: a Ctrl+C in the middle of one is a RuntimeError
 
     def close(self):
         """The lines still waiting are written, for at most ``LIVE_CLOSE_S``."""
@@ -596,6 +598,7 @@ LIFT_PROMPT = "The arm is limp now: lift it a little (lay it forward, clear of t
 # The arm left energised (verifier finding P15-9): the 12 V goes off first, never a hand against a servo.
 LEFT_PROMPT = ("The arm is still energised: a hand under the forearm, switch its 12 V supply off, then lay it down "
                "forward on the table, clear of the tower, and press Enter ")
+UNREAD_AT_ALL = bench_bus.MAYBE + bench_bus.OF_THE_ARM         # the reading itself failed
 # What the end says, and asks last, when no servo reads Torque_Enable 1 (verifier finding RVQ-3).
 ALL_LIMP = "Every servo reads its torque off: the arm is limp."
 LAY_DOWN = " Then lay the arm down forward on the table, clear of the tower, and press Enter "
@@ -1080,17 +1083,17 @@ def _session(arm, args, started_at, script, ask, lines, live, state, probe, prot
                 live.put(RESET_LEFT.format(state.reset))
             elif stopped and state.where != "limp":
                 left = "a stop rule crossed: the arm is left to the 12 V switch"
-                live.put(later(lambda: left_line(arm, STOPPED_LEFT), STOPPED_LEFT))
+                live.put(later(lambda: left_line(arm, STOPPED_LEFT), UNREAD_AT_ALL))
             elif state.where == "unread":
                 left = "no reading of the arm at the end"
-                live.put(later(lambda: left_line(arm, LEFT_UNREAD), LEFT_UNREAD))
+                live.put(later(lambda: left_line(arm, LEFT_UNREAD), UNREAD_AT_ALL))
             elif state.where == "away":
                 left = ("Ctrl+C away from HOME" if interrupted
                         else f"error away from HOME: {type(error).__name__}: {error}" if error is not None
                         else "the glide back to HOME was refused" if refused_end is not None
                         else f"refused away from HOME: {refused}" if refused is not None
                         else "energised away from HOME at the end")
-                live.put(later(lambda: left_line(arm, LEFT_AWAY_FROM_HOME), LEFT_AWAY_FROM_HOME))
+                live.put(later(lambda: left_line(arm, LEFT_AWAY_FROM_HOME), UNREAD_AT_ALL))
             take_late()
             summary.update(interrupted=interrupted, left_energised=left, reset=state.reset,
                            error=None if error is None else f"{type(error).__name__}: {error}")
@@ -1131,7 +1134,7 @@ def _session(arm, args, started_at, script, ask, lines, live, state, probe, prot
         except BaseException as exc:  # noqa: BLE001 - a step that failed outside ``later``: the record all the same
             late.append(exc)
             if left == "the end did not finish":
-                live.put(later(lambda: left_line(arm, LEFT_UNREAD), LEFT_UNREAD))
+                live.put(later(lambda: left_line(arm, LEFT_UNREAD), UNREAD_AT_ALL))
         finally:
             folder = later(write)
 
@@ -1187,11 +1190,8 @@ def main(argv=None):
     started_at = record.utc_now()
     arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_servos(args.port, bench_bus.ARM_IDS), tower_kit=args.tower_kit))
     keyboard.KEYBOARD.listen()          # the meter's readings are typed while the arm holds
-    try:
-        with arm:
-            verdict = run(arm, args, started_at, lines=keyboard.KEYBOARD)
-    except (KeyboardInterrupt, EOFError):
-        return 130
+    with arm:
+        verdict = run(arm, args, started_at, lines=keyboard.KEYBOARD)
     return 0 if verdict in ("pass", "no_bar") else 1
 
 

@@ -1,6 +1,6 @@
 # Critic review of PROPOSAL.md (Fable 5.2, effort xhigh, zero trust, 2026-11-30)
 
-Reviewed: `PROPOSAL.md` in this folder (Opus 5.5 architect). Probes: `/private/tmp/claude-501/-Users-svenborodun-Desktop-eduboticscode-Testre/1b35773c-86bf-4bdf-b0cc-737fdf101a3a/scratchpad/dataset-fidelity-critic/probes/` (each `.py` with its `.out`).
+Reviewed: `PROPOSAL.md` in this folder (Opus 5.5 architect). Probes: `<scratchpad>/dataset-fidelity-critic/probes/` (each `.py` with its `.out`).
 Conductor spot-checks after the review: Blocker 1's `Drive Mode 4`, `Profile Velocity 50`, `Profile Acceleration 25` are in `robotis_ai_setup/docker/open_manipulator/overlays/omx_f.ros2_control.xacro` (CONFIRMED); Major 6's `rosbag_recorder` / `service_bag_recorder` is started by `physical_ai_server/launch/physical_ai_server_bringup.launch.py` and `physical_ai_tools/rosbag_recorder/` exists (CONFIRMED).
 
 ## 1. Verdict

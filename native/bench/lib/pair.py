@@ -20,7 +20,7 @@ import os
 import sys
 import threading
 
-from . import announce, bench_arm, hat_arm, hat_link, keyboard
+from . import announce, bench_arm, bench_bus, hat_arm, hat_link, keyboard
 from .hat_arm import BenchStop, WallClock, convert, spec
 
 ENGINE = os.path.join(hat_link.NATIVE, "engine")
@@ -92,7 +92,7 @@ class Pair:
 
     def must(self, what, result):
         if not result.ok:
-            raise BenchStop(f"{what}: {result.code} ({result.sentence_de})")
+            raise BenchStop(f"{what}: {result.code}")
         return result
 
     def connect(self):
@@ -101,11 +101,16 @@ class Pair:
         if not self.followers:
             raise BenchStop("no follower: is the HAT's ESP32 socket plugged in, SW1 in the ESP32 position, the 12 V on? "
                             + (f"The arm link says {self.link_states[-1][1:]}" if self.link_states else ""))
+        seen = self.seen()
+        if seen is not None and seen.on:
+            bench_bus.POWER.stands()
+            self.say(bench_bus.ALREADY.format(bench_bus.named(seen.on)))
 
     def energise(self):
         latches = hat_arm.latches(self.followers[-1].latch_mask)
         if latches:
             self.must("the latches", self.client.clear_latch(latches))
+        bench_bus.POWER.asked()
         self.must("ENERGISE", self.client.energise())
         self.wait(0.3)
 
@@ -136,7 +141,7 @@ class Pair:
             if on.code != "teleop_not_synced":
                 break
             self.say("The leader moved meanwhile: hold it still")
-        raise BenchStop(f"teleoperation does not begin: {on.code} ({on.sentence_de})")
+        raise BenchStop(f"teleoperation does not begin: {on.code}")
 
     def still_on(self):
         """Why teleoperation ended, or None."""
@@ -149,19 +154,45 @@ class Pair:
 
     def end(self, ask):
         """Teleoperation off, the arm limp after the operator's word."""
-        self.client.teleop_off()
-        self.wait(0.3)
+        self.teleop_off()
         keyboard.go(ask, LIMP)
         self.wait(0.05)
-        done = self.client.torque_off()
-        self.wait(0.5)
-        if not done.ok or self.followers[-1].torque_mask:
-            self.say(bench_arm.TORQUE_OFF_FAILED)
+        for _attempt in range(hat_arm.TORQUE_OFF_ATTEMPTS):
+            seen = self.seen() if self.client.torque_off().ok else None
+            if seen is not None and not seen.on:
+                if seen.limp:
+                    bench_bus.POWER.off()
+                return
+        bench_bus.POWER.holds(bench_arm.TORQUE_OFF_FAILED, self.say)
+
+    def teleop_off(self):
+        """The follower follows no more: the arm link says so, or the program ends here."""
+        self.must("teleoperation off", self.client.teleop_off())
+        self.wait(0.3)
+
+    def seen(self):
+        """``bench_bus.Seen``: what the follower's servos say of their torque now (``hat_link.torque_said``); None when nobody tells."""
+        heard = len(self.followers)
+        if not self.wait(hat_link.LOOK_S, until=lambda: len(self.followers) > heard):
+            return None
+        since_us, mark, found = self.followers[-1].board_us, len(self.healths), []
+
+        def told():
+            found[:] = [hat_link.torque_said(health.board_us, health.servos, since_us) for health in self.healths[mark:]]
+            return found and not found[-1].silent
+        self.wait(hat_link.LOOK_S, until=told)
+        return found[-1] if found else None
 
     def close(self):
-        """Every way out: the arm link hears no more; the board holds, and lets go after five minutes without a word."""
-        if self.followers and self.followers[-1].torque_mask:
-            self.say(hat_arm.HOLDS_ALONE)
+        """Every way out: the arm link hears no more; the board holds, and lets go after five minutes without a word. An ENERGISE that was on its way
+        when the program was stopped is waited for. Then the servos are looked at (``bench_bus.Power.look``)."""
+        if bench_bus.POWER.on and self.followers and not self.followers[-1].torque_mask:
+            self.wait(hat_arm.ENERGISED_WITHIN_S, until=lambda: self.followers[-1].torque_mask)
+        seen = self.seen()
+        if seen is None and self.followers and self.followers[-1].torque_mask:
+            bench_bus.POWER.holds(hat_arm.UNHEARD, self.say)
+        else:
+            bench_bus.POWER.look(seen, hat_arm.HOLDS_ALONE, self.say)
         self.client.close()
 
     def __enter__(self):

@@ -61,10 +61,10 @@ class WaysOut(ArmCase):
     def torqued(self, table):
         return [table.bus.torque(sid) for sid in range(1, 7)]
 
-    def left_as_told(self, table, waits=False):
+    def left_as_told(self, table, waits=False, sentence=hat_arm.HOLDS_ALONE):
         """The arm stands and it was said, or it is limp; ``waits``: five minutes later it is."""
         if any(self.torqued(table)):
-            self.assertIn(hat_arm.HOLDS_ALONE, "".join(table.said))
+            self.assertIn(sentence, "".join(table.said))
             if waits:
                 table.sb.advance(301_000_000)
                 self.assertEqual(self.torqued(table), [0] * 6, "limp by itself after five minutes")
@@ -93,7 +93,7 @@ class WaysOut(ArmCase):
                     if k == 0:
                         self.assertIsNone(doc, "nothing had moved")
                     elif k < len(whole.prompts) - 1:
-                        self.assertEqual((doc["verdict_by_script"], code), ("no_bar", 2))
+                        self.assertEqual((doc["verdict_by_script"], code), ("no_bar", 130))
                         self.assertEqual(doc["summary"]["ended_by"], "Ctrl+C" if how is KeyboardInterrupt else doc["summary"]["ended_by"])
                     else:
                         self.assertEqual(doc["verdict_by_script"], "pass", "only the last question was left")
@@ -104,7 +104,7 @@ class WaysOut(ArmCase):
         table.answers["Joint 4 turns back"] = lambda t, _p: t.plan.append((t.clock.now_us + 900_000, self.interrupt)) or "back"
         code = self.start(table)
         doc = self.doc()
-        self.assertEqual((code, doc["verdict_by_script"]), (2, "no_bar"))
+        self.assertEqual((code, doc["verdict_by_script"]), (130, "no_bar"))
         self.assertIn("minus", doc["summary"]["not_run"])
         self.left_as_told(table)
 
@@ -116,7 +116,7 @@ class WaysOut(ArmCase):
         table.answers["Type limp"] = KeyboardInterrupt
         code = self.start(table, ["x2_inner_loop.py", "--cases", "upright:6,reaching:6,folded:6", *WORDS])
         (doc,) = [d for d in records.load(self.records_dir) if d["gate"] == "X2"]
-        self.assertEqual((code, list(doc["summary"]["loops"])), (2, ["6"]))
+        self.assertEqual((code, list(doc["summary"]["loops"])), (130, ["6"]))
         self.assertEqual(sum("Type limp" in p for p in table.prompts), 1)
         self.left_as_told(table, waits=True)
 
@@ -137,7 +137,7 @@ class WaysOut(ArmCase):
         self.assertIn("removed", " ".join(doc["summary"]["failures"]))
         self.assertEqual(doc["summary"]["cases"]["plus"]["failures"], [], "the case before it is measured")
         self.assertTrue(any(self.torqued(table)), "the board holds the arm by itself")
-        self.left_as_told(table, waits=True)
+        self.left_as_told(table, waits=True, sentence=hat_arm.UNHEARD)
 
     def test_the_12_v_goes(self):
         table, code = self.in_motion(lambda t: t.power(False))

@@ -33,12 +33,12 @@ from typing import Any
 import cv2
 import numpy as np
 
-# pupil_apriltags reports its corners and centre about +0.4 px off OpenCV's
-# pixel convention (pixel centres on the integers): about +0.3 ... +0.5 px per
-# axis, with the blur and the tag size. cornerSubPix-refined corners are
-# unbiased on average (mean -0.003, +0.004 px); raw corners the refinement
-# cannot polish are moved by this instead (A13).
-UNREFINED_CORNER_SHIFT_PX = -0.4
+# pupil_apriltags counts a pixel's centre at i + 0.5, OpenCV (and with it every
+# projection here) at i: exactly half a pixel, whatever the blur, the tag's
+# size or the picture's quality. One reading scatters by up to about 0.2 px
+# around it: the detector samples across an edge in quarter pixels, so an
+# upright tag whose edges lie on pixel borders reads +0.3 ... +0.5 px.
+DETECTOR_TO_OPENCV_PX = -0.5
 
 # The first picture of a new detector (see Perception._init_apriltag), rows and
 # columns. 4 rows, the least AprilTag 3.1.0 reads inside its buffer, make 4
@@ -87,8 +87,8 @@ class Detection:
     # The two ROS-wire consumers in physical_ai_server.py already coerce at their
     # own call site (det.cx = int(cx) for the int32 Detection.msg field, float(cx)
     # for the verify-point projection), so they are unaffected by construction.
-    # In OpenCV's pixel convention (A13): the intersection of the diagonals of
-    # the refined corners, not pupil's raw centre (see _corner_centre).
+    # In OpenCV's pixel convention (DETECTOR_TO_OPENCV_PX): the intersection of
+    # the diagonals of corners_px (see _corner_centre).
     centroid_px: tuple[float, float]
     bbox_px: tuple[int, int, int, int]   # x, y, w, h
     confidence: float
@@ -97,7 +97,7 @@ class Detection:
     world_xyz_m: tuple[float, float, float] | None = None
     # AprilTag only: the 4 tag corners in image pixels as a float (4, 2) ndarray,
     # in pupil_apriltags' native counter-clockwise order and in OpenCV's pixel
-    # convention (refined, or shifted by UNREFINED_CORNER_SHIFT_PX). Kept as
+    # convention (DETECTOR_TO_OPENCV_PX). Kept as
     # float (the detector also computes an int-cast copy for the bbox) because the
     # downstream tag-pose solvePnP (workflow/tag_pose.py) needs sub-pixel
     # corners — an int cast measurably degrades the recovered yaw of a ~24 mm tag.
@@ -169,46 +169,6 @@ class Perception:
         except Exception:
             self._apriltag_detector = None
 
-    # Sub-pixel corner refinement criteria/window for the AprilTag corners.
-    _SUBPIX_CRITERIA = (
-        cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.01,
-    )
-    _SUBPIX_WIN = (5, 5)
-    _SUBPIX_ZERO_ZONE = (-1, -1)
-
-    @staticmethod
-    def _refine_corners_subpix(gray: np.ndarray, corners_f: np.ndarray) -> np.ndarray:
-        """Polish the float tag corners with ``cv2.cornerSubPix`` on the gray
-        image. Returns the refined (4, 2) float64 corners in the SAME order;
-        falls back to the raw corners on any failure or when the search window
-        can't fit (tiny / image-edge tags), moved by
-        ``UNREFINED_CORNER_SHIFT_PX`` onto OpenCV's convention (A13)."""
-        try:
-            pts = np.asarray(corners_f, dtype=np.float64).reshape(-1, 2)
-            unrefined = pts + UNREFINED_CORNER_SHIFT_PX
-            if pts.shape[0] < 1 or not np.all(np.isfinite(pts)):
-                return unrefined
-            h, w = gray.shape[:2]
-            win_x, win_y = Perception._SUBPIX_WIN
-            # cornerSubPix reads a (2*win+1) neighbourhood around each point; if
-            # any corner sits within that margin of the image border the call
-            # raises — bail to the raw corners rather than crash detection.
-            margin_x, margin_y = win_x + 1, win_y + 1
-            if (pts[:, 0].min() < margin_x or pts[:, 0].max() > w - 1 - margin_x
-                    or pts[:, 1].min() < margin_y or pts[:, 1].max() > h - 1 - margin_y):
-                return unrefined
-            corners32 = pts.astype(np.float32).reshape(-1, 1, 2)
-            refined = cv2.cornerSubPix(
-                gray, corners32, Perception._SUBPIX_WIN,
-                Perception._SUBPIX_ZERO_ZONE, Perception._SUBPIX_CRITERIA,
-            )
-            out = np.asarray(refined, dtype=np.float64).reshape(-1, 2)
-            if out.shape != pts.shape or not np.all(np.isfinite(out)):
-                return unrefined
-            return out
-        except Exception:
-            return np.asarray(corners_f, dtype=np.float64) + UNREFINED_CORNER_SHIFT_PX
-
     def _detect_apriltag(self, bgr: np.ndarray, aruco_id: int | None) -> list[Detection]:
         if self._apriltag_detector is None:
             return []
@@ -222,29 +182,29 @@ class Perception:
         for r in results:
             if aruco_id is not None and r.tag_id != aruco_id:
                 continue
-            # Sub-pixel float corners (pupil's native CCW order) for the
-            # downstream tag-pose math; a separate int-cast copy drives the
-            # bbox so the existing overlay/bbox path is byte-unchanged.
-            corners_f = np.asarray(r.corners, dtype=np.float64)
-            # Sub-pixel corner polish. pupil already runs refine_edges=True, but
-            # a cv2.cornerSubPix pass on the gray image squeezes the corners to
-            # the local intensity-gradient saddle — yaw error scales as
-            # pixel_noise / tag_edge_pixels, so a fraction-of-a-pixel corner
-            # improvement directly tightens the recovered wrist roll. cornerSubPix
-            # PRESERVES the input point order (it refines each point in place), so
-            # pupil's CCW winding is kept. Guard tags too small / against the image
-            # edge where the (5,5) search window can't fit — fall back to the raw
-            # detector corners, moved onto OpenCV's convention, on any failure.
-            corners_f = self._refine_corners_subpix(gray, corners_f)
+            # The detector's own sub-pixel corners (pupil's native CCW order), on
+            # OpenCV's convention; a separate int-cast copy drives the bbox.
+            # refine_edges fits each side of the black square along its whole
+            # length and a corner is where two sides meet. No corner search
+            # (cv2.cornerSubPix) goes on top: at the tower camera's 4 to 9 px
+            # per cell its window also holds the tag's inner cells and the rim
+            # of the label's white margin and pulls single corners towards
+            # them, which turns and shifts the grasp
+            # (test_perception_corner_accuracy.py). Past about 10 px per cell
+            # the lens bends an edge visibly and the straight fit is the worse
+            # one: measure again before the camera or its height changes. Only
+            # a Kamera-Tafel printed larger than A4 gets there (A3: 13.8), and
+            # it still measures the lens better than an A4 sheet.
+            corners_f = np.asarray(r.corners, dtype=np.float64) + DETECTOR_TO_OPENCV_PX
             # Sub-pixel float centre — NOT int(). See Detection.centroid_px for the
             # measurement: the int cast truncated (never rounded), biasing every
             # grasp point by ~1.4 mm mean / 2.7 mm max in the same direction.
-            # The centre is where the corners' diagonals cross (A13); pupil's own
-            # centre, moved like raw corners, only when they give none.
+            # The centre is where the corners' diagonals cross; pupil's own
+            # centre, moved like the corners, only when they give none.
             centre = _corner_centre(corners_f)
             if centre is None:
-                centre = (float(r.center[0]) + UNREFINED_CORNER_SHIFT_PX,
-                          float(r.center[1]) + UNREFINED_CORNER_SHIFT_PX)
+                centre = (float(r.center[0]) + DETECTOR_TO_OPENCV_PX,
+                          float(r.center[1]) + DETECTOR_TO_OPENCV_PX)
             cx, cy = centre
             corners_i = corners_f.astype(int)
             xs, ys = corners_i[:, 0], corners_i[:, 1]

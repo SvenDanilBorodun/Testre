@@ -28,7 +28,8 @@ TOO_DARK_DE = 'Das Kamerabild ist zu dunkel. Bitte das Licht einschalten.'
 WRONG_MAT_DE = ('Auf dem Tisch liegt die Matte des anderen Roboters. '
                 'Bitte die Matte für diesen Roboter auflegen.')
 TARGET_ATTACHED_DE = 'Am Greifer steckt noch das Kalibrier-Ziel. Bitte abnehmen.'
-FIXTURE_HIDDEN_DE = 'Die beiden Marker neben dem Turm sind nicht zu sehen. Bitte nichts darauf abstellen.'
+FIXTURE_HIDDEN_DE = ('Die beiden Marker neben dem Turm sind nicht zu sehen. Bitte nichts darauf abstellen und den '
+                     'Arm in die Grundstellung fahren.')
 TAGS_HIDDEN_DE = 'Zu viele Marker der Matte sind verdeckt. Bitte die Matte frei räumen.'
 NEEDS_ARM_CHECK_NONE_DE = 'Dieser Roboter ist noch nicht eingemessen. Bitte den Arm-Check starten.'
 NEEDS_ARM_CHECK_CONTRACT_CHANGED_DE = ('Die gespeicherte Kalibrierung passt nicht mehr zu dieser Version. '
@@ -48,6 +49,9 @@ TOWER_DISPLACED_DE = ('Die Kamera sitzt nicht mehr an ihrem Platz am Turm oder i
 MAT_MOVED_DE = 'Matte verschoben – automatisch nachgeführt.'
 CAMERA_FOLLOWED_DE = 'Kamera leicht verschoben – automatisch nachgeführt.'
 TAG_DROPPED_DE = 'Ein Marker der Matte liegt nicht flach und wurde nicht verwendet.'
+# 2.41.14 (WP-R3): a note after an arm check or a skip, never a refusal (data quality, not safety).
+ZONE_OUTSIDE_WINDOW_DE = ('Ein Teil des Arbeitsbereichs liegt außerhalb des Bildausschnitts, den eine Aufnahme '
+                          'speichert. Würfel ganz am äußeren Rand sind in Aufnahmen nur teilweise zu sehen.')
 
 ARM_CHECK_RUNNING_DE = 'Arm-Check läuft: Pose {i} von {n}.'
 TARGET_NOT_SEEN_DE = ('Das Kalibrier-Ziel ist nicht zu sehen. Bitte das Ziel auf den Greifer klipsen und '
@@ -216,6 +220,7 @@ BY_CODE = {
     'camera_followed': CAMERA_FOLLOWED_DE,
     'tag_dropped': TAG_DROPPED_DE,
     'droop_above_design': DROOP_ABOVE_DESIGN_DE,
+    'zone_outside_window': ZONE_OUTSIDE_WINDOW_DE,
     'too_few_poses': TOO_FEW_POSES_DE,
     'lens': GATE_LENS_DE,
     'rms': GATE_LENS_DE,

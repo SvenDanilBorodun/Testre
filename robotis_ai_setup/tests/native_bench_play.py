@@ -27,6 +27,7 @@ from unittest import mock
 
 from native_bench_hat import SHOULDER, S, SimClock, fs, loads_of
 from native_bench_rig import Gauge, NoBus, Rig
+from native_bench_said import unlisted
 from native_bench_watch import Hands, Watch
 
 import native_bench_arms as arms
@@ -153,8 +154,6 @@ class Table(Rig):
             except SystemExit as stop:
                 self.said.append(str(stop))
                 code = 2
-            except KeyboardInterrupt:
-                code = 130
         if not self.sits:                    # in a sitting it stands there until his hands take it away
             self.clear()
         if self.switched_off:                # the arm lies, the cause is gone; in a sitting the 12 V comes on again by its word
@@ -269,11 +268,11 @@ class Table(Rig):
         table = (
             (" and Enter when that is so ", lambda: self.prepares(prompt)),
             ("on the scale", lambda: f"{self.grams}"), ("What else you weighed", lambda: "base 410 g"),
-            ("servo answers", lambda: self.power(True) or ""),
+            ("Has the 12 V stayed on", lambda: "y" if self.has_power and self.plugged and not self.cut else "n"), ("servo answers", lambda: self.power(True) or ""),
             ("go starts it", lambda: "go"), ("The board needs the image", lambda: "flash"), ("next goes on with the next step", lambda: "next"),
             ("number 6 in the claw's place", lambda: self.the_spare(prompt)),
             ("by hand to about half", lambda: self.bus.force_present(6, 2560) or ""), ("(RL) angle", lambda: "45"), ("(LF) angle", lambda: "42,6"),
-            ("by caliper", lambda: "50,4"), ("ONE loose servo alone", lambda: "servo"), ("move the limp arm by hand", lambda: ""),
+            ("by caliper", lambda: "50,4"), ("ONE loose servo alone", lambda: "servo"), ("move the arm by hand", lambda: ""),
             ("Did the arm knock", lambda: "n"), ("is that its hard stop", lambda: "y"),
             ("The meter's 12 V input current", lambda: "4,1"), ("rated current", lambda: "10"), ("temperature rise", lambda: "12"),
             ("wait 5 seconds, switch it on", self.off_and_on), ("Set the padded fixture", lambda: self.in_the_way(int(prompt.split("joint ")[1][0]), 130)),
@@ -281,7 +280,8 @@ class Table(Rig):
             ("The lever", lambda: "62"), ("The contact area", lambda: "100"), ("Claw: the arm stands at HOME", lambda: self.in_the_way(6, -120)),
             ("peak in newtons", self.pinched), ("type its level", lambda: "31,5"),
             ("Press Enter when it rests", lambda: self.lay_as_told(prompt)),
-            ("Did the arm touch the tower kit", lambda: "n"), ("Lay the ", lambda: self.lie() or ""),
+            ("Did the arm touch the tower kit", lambda: "n"), ("Move the slide switch SW1", lambda: self.hand(prompt)),
+            ("Lay the ", lambda: self.lie() or ""),
             ("(y/n)", lambda: self.hand(prompt)), ("Which", lambda: self.hand(prompt)), ("Enter", lambda: self.hand(prompt)),
         )
         word = keyboard.WORD.search(prompt)
@@ -390,7 +390,9 @@ class Table(Rig):
         self.lie()
         self.runner = sitting.Runner(number, self.rig_words(records_dir), ask=self.hands.ask, say=self.said.append, start=self.start,
                                      board=lambda: {"fw_version": VERSIONS[self.image], "git_sha": bytes.fromhex(self.commit)})
-        return self.runner.run()
+        code = self.runner.run()
+        self.case.assertEqual(unlisted("\n".join(self.said)), [], "said of the arm, and in no program's list of sentences")
+        return code
 
 
 def seed(case, folder, *, third=False):

@@ -82,6 +82,7 @@ class FakeLink:
         self._path, self._begun = [], 0.0
         self._setpoint = None
         self._heartbeat_at = None
+        self._was_silent = False
         self._booted = time.monotonic()
         self._thread = threading.Thread(target=self._run, daemon=True, name="fake-link-reader")
         self._stopped = threading.Event()
@@ -162,7 +163,8 @@ class FakeLink:
                                       tuple(self.position), (0.0,) * 6, (0.0,) * 6))
 
     def _move(self, now: float) -> None:
-        if self.state in ("moving", "setpoint") and now - (self._heartbeat_at or 0.0) >= HEARTBEAT_LIMIT_S:
+        silent, self._was_silent = self._was_silent or now - (self._heartbeat_at or 0.0) >= HEARTBEAT_LIMIT_S, False
+        if self.state in ("moving", "setpoint") and silent:
             self._latch("link_lost" if self.state == "moving" else "setpoint_lost", True)
         if self.state == "moving":
             gone = now - self._begun
@@ -234,7 +236,10 @@ class FakeLink:
 
     def heartbeat(self, sensor_age_s: float) -> bool:
         self._note("heartbeat", sensor_age_s)
-        self._heartbeat_at = time.monotonic()
+        now, before = time.monotonic(), self._heartbeat_at
+        if before is not None and now - before >= HEARTBEAT_LIMIT_S:
+            self._was_silent = True              # the board counted it, however soon after the gap this one comes
+        self._heartbeat_at = now
         return not self.gone
 
     def setpoint(self, position, velocity=None, span_s: float = 0.0) -> bool:

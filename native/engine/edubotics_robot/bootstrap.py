@@ -94,7 +94,8 @@ def ros_arguments(files) -> list[str]:
 
 def boot(control, files=None, *, internal_secret, arm_link=None, asked_for=False) -> None:
     """The one bootstrap order (module docstring), the Daten sidecar with ``internal_secret`` and the arm bridge over
-    ``arm_link``, the inherited end of its pipe (``asked_for``: by a student's click); returns when the node's ``main()`` returned and the sidecar is stopped."""
+    ``arm_link``, the inherited end of its pipe (``asked_for``: a student's click brought this tier up); returns when the
+    node's ``main()`` returned and the sidecar is stopped."""
     install()
     sys.argv = [sys.argv[0], *ros_arguments(parameter_files() if files is None else files)]
     control.attach(NODE_NAME)

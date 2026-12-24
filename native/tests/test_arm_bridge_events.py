@@ -271,7 +271,7 @@ def test_only_the_adapter_knows_spec_b_s_client():
     who = {path.relative_to(engine).as_posix() for path in engine.rglob("*.py")
            for node in ast.walk(ast.parse(path.read_text("utf-8"))) if isinstance(node, (ast.Import, ast.ImportFrom))
            if "edubotics_armlink" in ast.unparse(node)}
-    assert who == {"edubotics_robot/arm_bridge/link_adapter.py", "edubotics_proc/board_finding.py", "edubotics_station/arm_fallback.py",
+    assert who == {"edubotics_proc/board_finding.py", "edubotics_robot/arm_bridge/link_adapter.py", "edubotics_station/arm_fallback.py",
                    "edubotics_station/armlink_adapter.py"}
 
 

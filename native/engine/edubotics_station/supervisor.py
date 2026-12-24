@@ -69,7 +69,7 @@ LOOK_S = 60.0                            # up to 2.8 s a port (discovery.py) aft
 PROXY_S = 20.0                           # Windows' answer about the school's proxy; then the tier starts with what is there
 PREPARE_S = 60.0                         # the proxy, and three files or folders somebody holds (settings.PATIENCE_S each)
 ARM_LINK_END_S = 5.0                     # its client is gone: it ends by itself
-LET_GO_S = 310.0                         # after a tier the board has let go of the arm by then (arm_spec.T_IDLE_TORQUE_OFF_US)
+LET_GO_S = 310.0                         # the board has let go of the arm by then (arm_spec.T_IDLE_TORQUE_OFF_US)
 CAPTURE_END_S = 5.0
 GONE_S = 1.0                             # from the end of a child's pipe to its own: milliseconds
 KILL_WAIT_S = 10.0                       # a killed process is gone within milliseconds unless a driver holds it
@@ -816,8 +816,8 @@ class Supervisor:
             self._spawn(ARM_LINK, number, self._arm_link.argv(ends[0].number), [ends[0].number], environment)
             missing.remove(ARM_LINK)
             self._hops.open(secret)
-            self._spawn(ROBOT_TIER, number, self._tier(theirs.number, ends[1].number, asked_for), [theirs.number, ends[1].number],
-                        environment, (secret, preamble), control)
+            self._spawn(ROBOT_TIER, number, self._tier(theirs.number, ends[1].number, asked_for),
+                        [theirs.number, ends[1].number], environment, (secret, preamble), control)
             missing.remove(ROBOT_TIER)
         except Exception as error:   # noqa: BLE001 - the kind alone: a message may quote the secret
             _LOGGER.error(f"the {missing[0]} could not be started ({type(error).__name__})")

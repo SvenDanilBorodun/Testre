@@ -30,7 +30,7 @@ def of(firmware) -> Finding:
     known = codes.BY_VALUE.get(firmware.probe_code)
     if firmware.probe_code == NOT_PROBED_YET or known is not None and known.name == "ok":
         return Finding(notes_de=_notes(firmware.servos))
-    from edubotics_armlink import client, link          # the arm link's whole core: only a board that found something needs it
+    from edubotics_armlink import client, link   # its whole core: only a board that found something needs it
 
     params = link.probe_params(firmware.probe_code, {"servos": firmware.servos})
     params = {name: value for name, value in params.items() if value != []}      # ``FirmwareInfo`` has no ids beyond the six

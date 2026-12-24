@@ -72,7 +72,7 @@ class Session:
         return self._client.firmware_info()
 
     def reading(self):
-        """One new reading of all six servos (spec B's ``FollowerSample``), or ``None``: the board gives none that is whole."""
+        """One new reading of all six servos (spec B's ``FollowerSample``), or ``None``: no whole one comes."""
         with self._came:
             before = self._reading
             self._came.wait_for(lambda: self._reading is not before, READING_S)

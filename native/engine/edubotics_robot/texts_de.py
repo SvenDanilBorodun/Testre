@@ -13,8 +13,8 @@ CLOUD_BAD_ACTION_DE = ("Die Cloud-Inferenz wurde beendet, weil eine Aktion nicht
 ARM_BOARD_RESTARTED_DE = ("Die Steuerplatine des Roboterarms wurde neu gestartet. Bitte aktiviere den Roboter erneut.")
 ARM_IS_STIFF_DE = ("Der Arm ist bestromt und steht still. Er fährt erst in die Grundstellung, wenn du auf der Startseite auf "
                    "„Roboter aktivieren“ drückst.")
-ARM_IS_LIMP_DE = ("Der Arm ist weich und bleibt es, bis du auf der Startseite auf „Roboter aktivieren“ drückst. Dann wird er fest "
-                  "und fährt in die Grundstellung.")
+ARM_IS_LIMP_DE = ("Der Arm ist weich und bleibt es, bis du auf der Startseite auf „Roboter aktivieren“ drückst. Dann wird er "
+                  "fest und fährt in die Grundstellung.")
 CAME_BACK_DE = "Die Roboter-Umgebung ist nach einem Fehler von selbst neu gestartet."
 OVERTAKEN_DE = ("Der Arm wurde inzwischen angehalten, losgelassen oder von etwas anderem bewegt. Bitte versuche es noch "
                 "einmal, wenn er ruhig steht.")

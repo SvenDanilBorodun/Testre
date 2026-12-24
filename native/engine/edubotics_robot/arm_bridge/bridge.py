@@ -180,8 +180,8 @@ class ArmBridge:
         return None
 
     def _row(self) -> dict:
-        """``torqued`` is true before the arm is: a tier that dies in that moment leaves an arm that is held, and its last word
-        is what the station believes then (``Supervisor``'s docstring)."""
+        """``torqued`` is true before the arm is: a tier that dies in that moment leaves an arm that is held, and its last
+        word is what the station believes then (``Supervisor``'s docstring)."""
         state, verdicts, refusal = self.events.link_state, self.events.verdicts, self.power.refusal
         code, sentence_de = verdicts["follower"]
         if code == "ok" and refusal is not None:

@@ -542,10 +542,10 @@ def test_the_secret_is_read_once_and_handed_to_the_sidecar():
             if isinstance(node, ast.FunctionDef) and node.name == "main"][0]
     calls = {ast.unparse(node) for node in ast.walk(main) if isinstance(node, ast.Call)}
     assert "internal_http.read_secret(sys.stdin.buffer)" in calls
-    assert "bootstrap.boot(control, internal_secret=secret, arm_link=args.arm_link)" in calls
+    assert "bootstrap.boot(control, internal_secret=secret, arm_link=args.arm_link, asked_for=args.asked_for)" in calls
     boot = [node for node in ast.parse((ENGINE / "edubotics_robot" / "bootstrap.py").read_text("utf-8")).body
             if isinstance(node, ast.FunctionDef) and node.name == "boot"][0]
-    assert [a.arg for a in boot.args.kwonlyargs] == ["internal_secret", "arm_link"] and boot.args.kw_defaults[0] is None
+    assert [a.arg for a in boot.args.kwonlyargs] == ["internal_secret", "arm_link", "asked_for"] and boot.args.kw_defaults[0] is None
     made = [ast.unparse(node) for node in ast.walk(boot) if isinstance(node, ast.Call)
             and ast.unparse(node.func) == "sidecar.SidecarSupervisor"]
     assert made == ["sidecar.SidecarSupervisor(control, internal_secret, link_secret=link_secret)"]

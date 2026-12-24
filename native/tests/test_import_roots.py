@@ -110,9 +110,9 @@ def test_the_arm_link_is_a_command_of_the_product_s_python(tmp_path):
         assert child.returncode == code, child.stderr
 
 
-# A child's source that runs, or loads, the entry point of one of the app's processes.
+# A child's source that loads the entry point of one of the app's processes, or a part that leans on another root.
 RUNS_THE_APP = re.compile(r"import edubotics_(?:station|robot|armlink)\.__main__|from edubotics_(?:station|robot|armlink)"
-                          r"(?:\.__main__ import| import [^\n]*__main__)")
+                          r"(?:\.__main__ import| import [^\n]*__main__)|(?:import|from) edubotics_[^\n]*(?:arm_bridge|board_finding)")
 
 
 def children_with_a_list_of_their_own(source: str) -> list:
@@ -150,6 +150,7 @@ def test_a_child_that_runs_the_app_takes_its_path_from_the_one_list():
     ('X = """\nimport sys\nsys.path.insert(0, sys.argv[1])\nfrom edubotics_station import __main__ as station\n"""', True),
     ('code = f"import sys; sys.path[:0] = {roots!r}\\nfrom edubotics_robot.__main__ import main"', True),
     ('X = "a" + "from edubotics_robot import bootstrap, __main__ as tier"', True),
+    ('X = "from edubotics_robot.arm_bridge import driver"', True), ('X = "from edubotics_robot import bootstrap"', False),
     ('X = product_path.CODE + """\nfrom edubotics_armlink.__main__ import main\n"""', False),
     ('"""It runs ``edubotics_robot.__main__``."""\nX = 1', False), ('from edubotics_station import __main__ as station', False)])
 def test_the_scan_sees_each_child_with_a_list_of_its_own(source, seen):

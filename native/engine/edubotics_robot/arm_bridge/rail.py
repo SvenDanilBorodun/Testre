@@ -17,9 +17,10 @@ another robot, and a guess would move this one. No slope, span or limit is judge
 **A run ends once**, by the node's own ``_end_inference``, in the node's default group like its tick: by a timer that runs
 once. Whatever latched the board, or the arm link that is gone, ended the setpoint mode too, so that run gets no setpoint
 and no ``mode`` any more. A run whose first row waited for that mode while somebody stopped it sends no row, and a mode
-whose answer was lost counts as entered (SPEC-B §8.12): the board may stand in it. A run that ended otherwise is followed by ``mode('hold')`` from the 20 Hz watch, asked again until
-the board has answered. What a run has left on its way here is dropped, for as a trajectory it would run after the end: a
-message is a run's while the watch has not seen that end with nothing waiting (``_run``).
+whose answer was lost counts as entered (SPEC-B §8.12): the board may stand in it. A run that ended otherwise is followed by
+``mode('hold')`` from the 20 Hz watch, asked again until the board has answered. What a run has left on its way here is
+dropped, for as a trajectory it would run after the end: a message is a run's while the watch has not seen that end with
+nothing waiting (``_run``).
 
 ``_lock`` keeps the two changes of mode, the setpoints and a glide apart. It is held for as long as a request takes, so the
 link's own thread, which brings the answer, never waits for it: ``interrupted`` only sets what the others look at.

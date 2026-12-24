@@ -15,9 +15,10 @@ robot nobody activated may be stiff or limp, and hands are near it.
 
 **What ends an activation counts more than what it does.** A latch, a board that restarted or a link that is gone makes the
 state ``failed`` from whichever thread hears of it, and a way home that is still running then says nothing any more
-(``_number``) and does nothing any more (``Home.set_out``, the first thing a press takes). Only the next press clears the board's latches, and only once the floor and the tower allow the glide, right
-before it: a refused one leaves them, so no program moves an arm that no activation has freed. A collision's latch is not
-its to clear (C5-03), a bus fault's clears itself."""
+(``_number``) and does nothing any more (``Home.set_out``, the first thing a press takes). Only the next press clears the
+board's latches, and only once the floor and the tower allow the glide, right before it: a refused one leaves them, so no
+program moves an arm that no activation has freed. A collision's latch is not its to clear (C5-03), a bus fault's clears
+itself."""
 
 from __future__ import annotations
 

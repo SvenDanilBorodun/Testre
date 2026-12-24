@@ -30,9 +30,8 @@ HARMFUL = {
     "EDUBOTICS_FEETECH_EDGE_MARGIN_TICKS": "0", "EDUBOTICS_FEETECH_TORQUE_ABORT_TICKS": "4095",
     "EDUBOTICS_FEETECH_GOAL_EDGE_MARGIN_TICKS": "0", "EDUBOTICS_HOME_FLOOR_TOL_M": "0"}
 
-CHILD = """
+CHILD = product_path.CODE + """
 import json, os, sys
-sys.path.insert(0, sys.argv[1])
 from edubotics_robot import bootstrap
 bootstrap.install()
 path, environment = list(sys.path), dict(os.environ)
@@ -43,8 +42,8 @@ node = driver.node
 print(json.dumps({
     "numbers": {name: repr(value) for name, value in vars(node).items()
                 if name.isupper() and isinstance(value, (int, float, tuple))},
-    "floor": node.boot_home_floor_decision(json.loads(sys.argv[2])),
-    "resend": node.boot_home_resend_refusal(json.loads(sys.argv[2]) + [0.1], [2], {"EDUBOTICS_SCENE_CAMERA_PROFILE": "tower_v1"}),
+    "floor": node.boot_home_floor_decision(json.loads(sys.argv[1])),
+    "resend": node.boot_home_resend_refusal(json.loads(sys.argv[1]) + [0.1], [2], {"EDUBOTICS_SCENE_CAMERA_PROFILE": "tower_v1"}),
 }))
 """
 
@@ -54,7 +53,7 @@ def driver_tree() -> ast.Module:
 
 
 def numbers(environment: dict, start) -> dict:
-    result = subprocess.run([sys.executable, "-c", CHILD, str(ENGINE), json.dumps(start)], capture_output=True, text=True,
+    result = subprocess.run([sys.executable, "-c", CHILD, json.dumps(start)], capture_output=True, text=True,
                             timeout=CHILD_TIMEOUT_S, env={**os.environ, **environment})
     assert result.returncode == 0, result.stderr
     assert "[WARN]" not in result.stdout + result.stderr

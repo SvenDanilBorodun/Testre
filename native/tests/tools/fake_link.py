@@ -76,6 +76,7 @@ class FakeLink:
         self._orders = collections.defaultdict(collections.deque)
         self._delay = collections.defaultdict(float)
         self._lost: collections.Counter = collections.Counter()
+        self._offs = 0
         self._todo: queue.Queue = queue.Queue()
         self._session = threading.Event()
         self._path, self._begun = [], 0.0
@@ -257,7 +258,11 @@ class FakeLink:
         return None
 
     def trajectory(self, joint_names, points, purpose: str) -> Answer:
+        offs = self._offs
+
         def begin() -> str:
+            if self._offs != offs:
+                return "overtaken"
             known = [name in joint_names for name in spec.JOINT_NAMES]
             if self.state == "limp":
                 return "torque_off"
@@ -303,6 +308,8 @@ class FakeLink:
         return self._ask("energise", (), energise)
 
     def torque_off(self) -> Answer:
+        self._offs += 1
+
         def let_go() -> str:
             self.state, self._path = "limp", []
             return "ok"

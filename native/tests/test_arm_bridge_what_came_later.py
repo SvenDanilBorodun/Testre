@@ -309,11 +309,15 @@ def test_a_limp_arm_is_not_sent_home_a_second_time():
     """It lost its power on the way and nobody said why: it lies where it fell, and the first look at it says so."""
     with rig_at() as rig:
         rig.ready()
-        rig.link._move = lambda now: (setattr(rig.link, "position", [0.0, 1.2, *START[2:]]),
-                                      setattr(rig.link, "state", "limp") if now - rig.link._begun > 0.2 else None)
-        rig.activate()
+
+        def falls(now) -> None:
+            if rig.link._begun and now - rig.link._begun > 0.2:
+                rig.link.position, rig.link.state = [0.0, 1.2, *START[2:]], "limp"
+        rig.link._move = falls
+        assert rig.activate().success
+        rig.until(lambda: rig.bridge.readings.newest.state == "limp")
         time.sleep(1.5)
-        assert whats(rig).count("trajectory") == 1
+        assert whats(rig) == ["energise", "trajectory"]
 
 
 # ── the arm's power by itself ────────────────────────────────────────────────────────────────────────────────

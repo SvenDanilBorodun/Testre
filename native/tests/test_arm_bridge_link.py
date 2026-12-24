@@ -269,6 +269,20 @@ def test_an_answer_that_is_lost_says_busy_and_the_board_did_it(connected):
     assert link.torque_off()[:3] == lost and not connected.sample().powered
 
 
+def test_an_off_while_a_motion_is_asked_for_has_the_last_word(holding):
+    """The motion's answer is „ok“ all the same, with the word that nothing of it ran when the off came before it."""
+    if isinstance(holding.other, fake_link.FakeLink):
+        holding.other.delay("trajectory", 0.1)
+    answers: list = []
+    asking = threading.Thread(target=lambda: answers.append(holding.link.trajectory(NAMES, [(1.0, [0.5, *START[1:]])], "home")))
+    asking.start()
+    time.sleep(0.0005)
+    assert holding.link.torque_off().ok
+    asking.join(10)
+    assert holding.state("limp") and answers[0].ok
+    assert answers[0].overtaken or not isinstance(holding.other, fake_link.FakeLink)
+
+
 def test_a_reading_that_misses_a_servo_never_comes_and_is_counted(connected):
     connected.other.let_a_servo_go_silent()
     time.sleep(0.3)

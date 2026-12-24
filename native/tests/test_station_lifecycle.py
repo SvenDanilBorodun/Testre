@@ -341,6 +341,7 @@ def test_no_look_comes_in_between_when_another_environment_runs(tmp_path, monkey
         starts = len(rig.stage.journal("arm-link", "starts"))
         time.sleep(2.0)
         assert rig.supervisor.phase == supervisor.UP and len(rig.stage.journal("arm-link", "starts")) == starts
+        assert rig.supervisor._look_after is not None, "it is still owed when nothing runs"
 
 
 def test_an_arm_that_is_held_at_a_look_is_looked_at_again(tmp_path, monkeypatch):

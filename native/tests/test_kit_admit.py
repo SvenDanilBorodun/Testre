@@ -771,6 +771,27 @@ def test_what_the_page_says_is_so(pc, before, sid, code, present, says, never):
     assert (NEWEST in text) is (code == "adopted" and not word["unread"])
 
 
+def test_what_lies_there_is_not_called_gone(pc, monkeypatch):
+    """C worked with B's while A's folder was shut; nothing but the dates is known of the two, for each had been measured by an
+    account that could see nothing. Now A's is taken, and B's lies where it was."""
+    pc.start(A), pc.start(B)
+    for sid, days in ((A, 0), (B, -700)):
+        with without(pc, monkeypatch, sid):
+            pc.start(sid)
+        pc.now += datetime.timedelta(days=days)
+        pc.measure(sid)
+    pc.start(C)
+    with without(pc, monkeypatch, A):
+        os.unlink(pc.file(C, "arm_check.json"))
+        assert pc.start(C)["folder"] == B
+    word = pc.start(C)
+    assert (word["folder"], word["code"]) == (A, "adopted") and "nicht mehr vorhanden" not in told(pc, C, word)
+    pc.file(C, "arm_check.json").unlink()
+    with without(pc, monkeypatch, A), without(pc, monkeypatch, B):
+        word = pc.start(C)
+    assert (word["present"], word["code"]) == (False, "none") and told(pc, C, word).startswith("Nicht lesbar war zuletzt")
+
+
 def test_what_could_not_be_done_is_said_and_every_word_has_come_up(pc, monkeypatch):
     """The four words of a start that something kept from its work, with an older one in force and with none."""
     from physical_ai_server.workflow.autocal import store

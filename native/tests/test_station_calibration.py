@@ -111,6 +111,29 @@ def test_none_that_never_was_and_one_that_is_gone_are_two_things(kit, disk):
     assert looked(kit)["message"] == texts_de.CALIBRATION_DE["rejected"], "what the last start found is still so"
 
 
+def test_gone_is_said_only_of_what_was_looked_for(kit, disk, monkeypatch):
+    """Whose we held cannot be read just now: nobody knows whether it lies there. And a calibration nobody can use is no news
+    once it is gone."""
+    held = {"fingerprint": "0" * 64, "folder": B}
+    put(kit, disk, B, None)
+    put(kit, disk, A, None, code="adopted", holds=held)
+    assert looked(kit)["code"] == "gone"
+    hold = disk.held
+    with monkeypatch.context() as patch:
+        patch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(path) else hold(path))
+        assert (looked(kit)["code"], looked(kit)["message"]) == ("none", texts_de.CALIBRATION_UNREAD_DE.format(names="„eva“"))
+    put(kit, disk, A, None, code="unfit")
+    assert (looked(kit)["code"], looked(kit)["message"]) == ("none", "")
+
+
+def test_what_the_last_start_could_not_use_can_be_fit_after_an_update(kit, disk):
+    record = {**TODAY, "created_utc": AT}
+    put(kit, disk, B, record)
+    put(kit, disk, A, None, seen=[kit_calib.fingerprint(record)], code="contract_changed",
+        holds={"fingerprint": kit_calib.fingerprint(record), "folder": B})
+    assert (looked(kit)["present"], looked(kit)["code"]) == (True, "next")
+
+
 def test_a_calibration_of_another_contract_is_none_and_says_so(kit, disk):
     put(kit, disk, B, {"contract_hash": "0" * 64, "created_utc": AT})
     said = looked(kit)

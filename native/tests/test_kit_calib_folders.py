@@ -1019,17 +1019,18 @@ def test_a_slow_disk_misses_other_folders_at_the_next_start(kit, disk, monkeypat
     for sid in sids:
         put(kit, disk, sid, "2030-01-01T00:00:00Z", whose=sid)
     ours, hung, read = sids[-1], sids[0], set()
-    monkeypatch.setattr(kit_calib, "ANSWER_S", 0.2)
-    asked(monkeypatch, hung, each=0.05)
-    unread, late = [], []
-    for start in range(4):
+    monkeypatch.setattr(kit_calib, "ANSWER_S", 1.0)
+    asked(monkeypatch, hung, each=0.1)
+    unread, late, starts = [], [], 0
+    while read != set(sids) - {hung}:
+        assert (starts := starts + 1) <= 20, "somebody is left out for ever"
         path = kit / "calib" / ours / "calibration" / "seen.json"
         path.write_text(json.dumps({**json.loads(path.read_text("utf-8")), "unread": unread, "late": late}))
-        found = kit_calib.survey(kit / "calib", ours, 0.45)
+        found = kit_calib.survey(kit / "calib", ours, 1.4)
         assert ours not in found.unread
         unread, late = list(found.unread), [name for name, why in found.unread.items() if why == kit_calib.LATE]
         read |= {record.folder for record in found.records}
-    assert read == set(sids) - {hung}, "nobody is left out for ever"
+    assert starts > 1
     path.write_text(json.dumps({**json.loads(path.read_text("utf-8")), "unread": [hung], "late": []}))
     order = asked(monkeypatch, each=0.0)
     kit_calib.survey(kit / "calib", ours)

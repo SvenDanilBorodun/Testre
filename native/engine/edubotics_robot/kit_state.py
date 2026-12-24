@@ -217,7 +217,7 @@ class Account:
         else:
             copies = was.copies
         damaged = any(record.data is None for record in mine)
-        code, newer = self._reason(choice, was, aside, (self.folder.name,) if damaged else ())
+        code, newer = self._reason(choice, found, was, aside, (self.folder.name,) if damaged else ())
         return kit_calib.List(
             self._seen(was, found), None if winner is None else {"fingerprint": winner.fingerprint, "folder": winner.folder},
             code, newer, copies, tuple(found.unread), tuple(name for name, why in found.unread.items() if why == kit_calib.LATE),
@@ -349,22 +349,22 @@ class Account:
 
     # ── what is said ───────────────────────────────────────────────────────
 
-    def _reason(self, choice, was, aside: list, damaged: tuple) -> tuple:
+    def _reason(self, choice, found, was, aside: list, damaged: tuple) -> tuple:
         """Why this one, in one word, and whose newer one is not fit to be used. Both stay as long as the same one holds."""
         winner, newer = choice.record, tuple(dict.fromkeys((*damaged, *(record.folder for record in choice.passed))))
-        before = was.holds["fingerprint"] if was.holds else None
+        before, gone = was.holds["fingerprint"] if was.holds else None, kit_calib.is_gone(found, was.holds)
         if winner is None:
             if newer:
                 return ("rejected", ()) if newer == (self.folder.name,) else ("unfit", newer)
-            return ("gone" if before else was.code if was.code in ("gone", "rejected") else "none"), ()
+            return ("gone" if gone else was.code if was.code in kit_calib.ENDED else "none"), ()
         if choice.verdict == "contract_changed":
             return "contract_changed", ()
         if newer:
             return "newer_unfit", newer
-        if winner.fingerprint == before and was.code in ("own", "adopted", "replaced", "older", "newer_unfit"):
+        if winner.fingerprint == before and was.code in kit_calib.STANDING:
             return was.code, was.newer
-        if before in was.seen and winner.fingerprint in was.seen[:was.seen.index(before)]:
-            return "older", ()                               # the one that held is gone, and this one had lost to it
+        if gone and before in was.seen and winner.fingerprint in was.seen[:was.seen.index(before)]:
+            return "older", ()                               # this one had lost to it
         if winner.folder == self.folder.name:
             return "own", ()
         return ("replaced" if "superseded" in aside else "adopted"), ()

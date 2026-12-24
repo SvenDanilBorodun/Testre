@@ -109,6 +109,9 @@ WAITING_MAX = 8                              # of one folder: there is one, or n
 VOID = re.compile(r"\.(.+)\.[0-9a-f]{16}\.void")                    # ``void_name``: the first group is the file it is about
 NO_LIST = "seen.missing"                     # a start could write no list: who measures after it had seen nothing
 EVERYBODY = "*"                              # among the folders of ``blind``: all of them
+# Of ``List.code`` (texts_de.CALIBRATION_DE): why this one holds, true for as long as the same one does; why none does.
+STANDING = ("own", "adopted", "replaced", "older", "newer_unfit")
+ENDED = ("gone", "rejected")
 FILE_MAX = 1 << 18                           # a record has 3 KB, a list of 300 accounts 40
 OWN_S = 10.0
 ANSWER_S = 5.0                               # an open waits for as long as somebody else's oplock says: then without it
@@ -533,6 +536,13 @@ def originals(records) -> Iterator[Record]:
         for loser in beats[best]:
             beaten[loser] -= 1
         yield left[best]
+
+
+def is_gone(found: Found, holds: Optional[dict]) -> bool:
+    """Whether what an account held (``List.holds``) lies in its account's folder no more. A folder that could not be read says
+    nothing."""
+    return holds is not None and holds["folder"] not in found.unread and holds["fingerprint"] not in {
+        record.fingerprint for record in found.records if record.copy_of is None}
 
 
 def select(records, judge) -> Choice:

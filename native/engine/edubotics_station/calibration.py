@@ -52,14 +52,14 @@ class Calibration:
         record, mine = choice.record, [own for folder, own in found.lists.items() if kit_calib.sid_of(folder) == self._sid]
         word = {"present": choice.verdict == "ok", "unread": list(found.unread)}
         if record is None:
-            word["code"] = next((own.code for own in mine if own.holds is None and own.code), "gone" if any(
-                own.holds for own in mine) else "none")
+            word["code"] = next((own.code for own in mine if own.holds is None and own.code in kit_calib.ENDED), "gone" if any(
+                kit_calib.is_gone(found, own.holds) for own in mine) else "none")
         else:
             word |= {"kind": record.kind, "created_utc": record.created_utc, "folder": record.folder}
             last = next((own for own in mine if own.holds and own.holds["fingerprint"] == record.fingerprint), None)
             if choice.verdict != "ok":
                 word["code"] = choice.verdict
-            elif last is not None:                           # its last start had judged this one
+            elif last is not None and last.code in kit_calib.STANDING:           # its last start had judged this one
                 word |= {"code": last.code, "newer": last.newer}
             else:
                 word["code"] = "own" if kit_calib.sid_of(record.folder) == self._sid else "next"

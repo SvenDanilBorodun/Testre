@@ -41,7 +41,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_bus, driver_ast, record  # noqa: E402
+from lib import announce, bench_bus, driver_ast, keyboard, record  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 
 GATE = "LEADER-LIMP"
@@ -130,11 +130,10 @@ def _torque_off(bus, sid):
         return False
 
 
-def _yes(ask, prompt):
-    while True:
-        answer = ask(prompt).strip().lower()
-        if answer in ("y", "n"):
-            return answer == "y"
+def announcement(_args):
+    return announce.Announcement("The leader moves only by your hand. One servo after the other gets its torque switched on, with a torque limit of 0: it must "
+                                 "stay as soft as before.", None, "Ctrl+C: the servo's torque goes off at once (a leader carries nothing); the record is "
+                                 "kept.")
 
 
 def one_servo(bus, driver, sid, facts, seconds, ask, sleep, clock, rows):
@@ -142,7 +141,10 @@ def one_servo(bus, driver, sid, facts, seconds, ask, sleep, clock, rows):
     ask(f"Servo {sid}: the torque is off. Press Enter, then move its joint by hand through its whole window "
         f"for {seconds:g} s ")
     quiet = _move(bus, sid, "off", seconds, sleep, clock, rows)
-    ask(f"Servo {sid}: hold its joint near the middle of its window, then press Enter ")
+    limit = facts["torque_limit_ram"]
+    keyboard.go(ask, f"Servo {sid}: take its joint loosely near the middle of its window. ITS TORQUE COMES ON next" +
+                (f", and register 48 reads {limit}, so it MAY HOLD THE JOINT: do not force it" if limit else "; with a torque limit of 0 it has no force") +
+                ". It does not move by itself. Type on and Enter ")
     may_be_on = True
     try:
         try:
@@ -165,7 +167,7 @@ def one_servo(bus, driver, sid, facts, seconds, ask, sleep, clock, rows):
     row = dict(facts, travel_of_window=round(travel, 3), load_floor=_load(quiet), load_on=_load(on),
                torque_on_readings=sum(r.torque_enable != 0 for r in quiet),
                torque_off_readings=sum(r.torque_enable != 1 for r in on),
-               resisted=_yes(ask, f"Servo {sid}: did the joint resist you with the torque on? (y/n) "))
+               resisted=keyboard.yes(ask, f"Servo {sid}: did the joint resist you with the torque on? (y/n) "))
     row["failures"] = judge(row, off)
     return row
 
@@ -194,7 +196,7 @@ def judge(row, torque_off):
     return failures
 
 
-def run(bus, args, started_at, ask=input, sleep=None, clock=None, script=__file__):
+def run(bus, args, started_at, ask=keyboard.ask, sleep=None, clock=None, script=__file__):
     sleep, clock = sleep or time.sleep, clock or time.perf_counter
     parameters = {"ids": list(args.ids), "seconds": args.seconds, "rate_hz": RATE_HZ, "port": args.port}
     rig = record.rig(args, arm_role="leader")
@@ -229,23 +231,28 @@ def _interrupt(_signum, _frame):
     raise KeyboardInterrupt
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     bench_bus.add_port_arguments(ap)
     ap.add_argument("--ids", type=parse_ids, default=spec.LEADER_SERVO_IDS,
                     help="default: the leader's 11-16; a loose sample: its id")
     ap.add_argument("--seconds", type=float, default=MOVE_S, help=f"the length of each move (default {MOVE_S:g})")
     record.add_rig_arguments(ap)
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+@bench_bus.says_why
+def main(argv=None):
+    args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = record.utc_now()
-    bus = bench_bus.open_bus(args.port)
+    bus = bench_bus.open_servos(args.port, args.ids, cable="the leader on its OWN adapter, its OWN 6 V on (never 12 V)", switch="")
     for name in ("SIGTERM", "SIGBREAK"):          # end like Ctrl+C, so the torque goes off
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), _interrupt)
     try:
         run(bus, args, started_at)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         return 130
     finally:
         bus.close()

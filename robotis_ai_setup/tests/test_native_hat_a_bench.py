@@ -33,6 +33,8 @@ for _p in (_BENCH, _HOST):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from native_bench_hat import the_record  # noqa: E402
+
 import b1_bus_timing as b1  # noqa: E402
 import b3_port_open_reset as b3  # noqa: E402
 import coreharness as ch  # noqa: E402
@@ -94,7 +96,7 @@ class S13cAgainstTheCore(_WithBoard):
             summary = s13c.run(link, _args(tmp, count=50, size=64, driver="usbser"), "2026-12-07T00:00:00Z")
         self.assertEqual(summary["round_trips"], 50)
         self.assertEqual(summary["lost"], 0)
-        folder = os.path.join(tmp, os.listdir(tmp)[0])
+        folder = the_record(tmp)
         record = self.assert_record(folder, "S13c")
         self.assertEqual(record["firmware"]["variant"], "diag")
         self.assertEqual(record["parameters"]["driver"], "usbser")
@@ -116,23 +118,25 @@ class B1AgainstTheCore(_WithBoard):
         tmp = self.tmp()
         prompts = []
         with contextlib.redirect_stdout(io.StringIO()):
-            verdict = b1.run(link, _args(tmp, cycles=20, period_us=10_000, shapes=[1, 2, 3, 4, 5]),
+            # 8 cycles: this board runs as fast as the host can, and a longer run would rightly fail against the host's clock
+            verdict = b1.run(link, _args(tmp, cycles=8, period_us=10_000, shapes=[1, 2, 3, 4, 5]),
                              "2026-12-07T00:00:00Z", ask=prompts.append)
         self.assertEqual(verdict, "pass")
         self.assertEqual(len(prompts), 1, "the operator is asked once, before the moved-by-hand run")
-        folder = os.path.join(tmp, os.listdir(tmp)[0])
+        folder = the_record(tmp)
         record = self.assert_record(folder, "B1")
         self.assertEqual(set(record["summary"]), {"limp", "moved_by_hand", "failures"})
-        self.assertEqual(record["summary"]["limp"]["4"]["n"], 20)
+        self.assertEqual(record["summary"]["limp"]["4"]["n"], 8)
         self.assertLess(record["summary"]["limp"]["4"]["p99_us"], 3000)
         with open(os.path.join(folder, "raw", "bus_timing.csv.gz"), "rb") as fh:
             lines = gzip.decompress(fh.read()).decode().splitlines()
         self.assertEqual(len(lines), 1 + 10)  # header, 5 shapes × 2 conditions
 
     def test_the_bars(self):
-        def result(n=10000, p99=2000, missed=0, corrupt=0):
+        def result(n=10000, p99=2000, missed=0, corrupt=0, took_s=None):
             return {"n": n, "p50_us": 1500, "p99_us": p99, "max_us": p99, "missed": missed, "corrupt": corrupt,
-                    "hist": [0] * 32, "t_first_byte_median_us": [40] * 6}
+                    "hist": [0] * 32, "t_first_byte_median_us": [40] * 6,
+                    "took_s": (n - 1) / 100 if took_s is None else took_s}
         good = {"limp": {4: result(), 5: result(p99=3900)}}
         self.assertEqual(b1.judge(good)[1], "pass")
         self.assertEqual(b1.judge({"limp": {4: result(p99=3001)}})[1], "fail")
@@ -143,6 +147,25 @@ class B1AgainstTheCore(_WithBoard):
         self.assertEqual(b1.judge({"limp": {3: result(n=0)}})[1], "fail")
         self.assertEqual(b1.judge(good, 10000)[1], "pass")
         self.assertEqual(b1.judge({"limp": {4: result(n=100)}}, 10000)[0]["failures"], ["limp shape 4: 100 of 10000 cycles"])
+        # the board's word against this computer's clock: 0.2 % and the link's 0.1 s
+        self.assertEqual(b1.judge({"limp": {4: result(took_s=100.25)}})[1], "pass")
+        for took_s in (100.5, 99.5, 50.0, 200.0):
+            self.assertIn("its times mean nothing", b1.judge({"limp": {4: result(took_s=took_s)}})[0]["failures"][0])
+
+
+    def test_ctrl_c_keeps_the_runs_that_were_finished(self):
+        link = hat_link.HatLink(self.board())
+        self.assertIsNotNone(link.probe())
+        tmp = self.tmp()
+
+        def stop(_prompt):
+            raise KeyboardInterrupt
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            b1.run(link, _args(tmp, cycles=8, period_us=10_000, shapes=[1, 4]), "2026-12-07T00:00:00Z", ask=stop)
+        record = self.assert_record(the_record(tmp), "B1")
+        self.assertEqual(record["verdict_by_script"], "no_bar")
+        self.assertEqual(set(record["summary"]["limp"]), {"1", "4"})
+        self.assertEqual(record["summary"]["not_run"].keys(), {"moved_by_hand shape 1", "moved_by_hand shape 4"})
 
 
 class B3AgainstTheCore(_WithBoard):
@@ -161,13 +184,30 @@ class B3AgainstTheCore(_WithBoard):
         with contextlib.redirect_stdout(io.StringIO()):
             verdict = b3.run(self.opener(fake), _args(tmp, cycles=6), "2026-12-07T00:00:00Z")
         self.assertEqual(verdict, "pass")
-        folder = os.path.join(tmp, os.listdir(tmp)[0])
+        folder = the_record(tmp)
         record = self.assert_record(folder, "B3")
         self.assertEqual(record["summary"]["deasserted"]["resets"], 0)
         self.assertEqual(record["summary"]["pyserial_defaults"]["resets"], 6)
         # uptime is only the second signal: a board that restarts at every open answers at nearly the
         # same uptime each time, which is why boot_id is the detector (FX-A6)
         self.assertLessEqual(record["summary"]["pyserial_defaults"]["uptime_back"], 6)
+
+    def test_ctrl_c_keeps_the_cycles_and_is_no_pass(self):
+        fake, tmp, cycles = self.board(), self.tmp(), []
+        real = b3.one_cycle
+
+        def one_cycle(*args, **kw):
+            cycles.append(1)
+            if len(cycles) == 5:
+                raise KeyboardInterrupt
+            return real(*args, **kw)
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(b3, "one_cycle", one_cycle):
+            try:
+                b3.run(self.opener(fake), _args(tmp, cycles=20), "2026-12-07T00:00:00Z")
+            except KeyboardInterrupt:
+                pass
+        record = self.assert_record(the_record(tmp), "B3")
+        self.assertEqual((record["verdict_by_script"], record["summary"]["deasserted"]["cycles"]), ("no_bar", 4))
 
     def test_count_on_known_rows(self):
         def row(boot_id, uptime, pulse=False, answered=True):

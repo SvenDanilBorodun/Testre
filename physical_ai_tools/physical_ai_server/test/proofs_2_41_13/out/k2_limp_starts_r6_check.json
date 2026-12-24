@@ -1,0 +1,29 @@
+{
+ "commit": "b3bcfab78db26d35106b0eb1b3a164295daa5cef",
+ "dirty_tree": true,
+ "python": "3.12.16",
+ "numpy": "1.26.4",
+ "tool": "run_limp_starts_margins.py",
+ "seconds": 182.4,
+ "written": false,
+ "summary": {
+  "glides": 807,
+  "refused": 605,
+  "refused_by_part": {
+   "block": 115,
+   "column": 80,
+   "head": 398,
+   "lens": 12
+  },
+  "refused_all_fallen_back": true,
+  "placed": 93,
+  "placed_refused": 0,
+  "smallest_placed_margin_mm": 30.05,
+  "verdicts_changed": 0,
+  "margins_changed": 0,
+  "residual_driver_m": 0.026,
+  "contract_hash": "0087eb45f8e74b0c831d11123ea3c48ed5e9c2a6a39c30ac6d8ff0fa0c8ce79c",
+  "contract": "r6"
+ },
+ "changed": []
+}

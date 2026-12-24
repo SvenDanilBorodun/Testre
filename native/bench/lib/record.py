@@ -10,9 +10,13 @@ a hidden folder beside its destination, hashes every raw file it wrote, validate
 schema and the rules the schema cannot say (the id names the gate and the start date, every raw file is
 listed once with its true hash and size, at most 5 MB of raw data), and only then renames the folder into
 place: an invalid record is refused and no record is written, while its data is kept under ``_refused/``
-beside the records so a long session is never lost. ``preflight`` validates what a script knows before it
-starts (the rig, the parameters), so a typo stops it before the arm moves. ``verify_record_folder`` re-checks
-a committed record; ``validate_signoff`` checks a sign-off file against ``schema/signoff-1.json``.
+beside the records so a long session is never lost. A disk that takes no more (``OSError``) sends the record to the
+computer's temporary folder, and the message says so. ``preflight`` validates what a script knows before it
+starts (the rig, the parameters, room on the disk), so a typo stops it before the arm moves. ``verify_record_folder``
+re-checks a committed record; ``validate_signoff`` checks a sign-off file against ``schema/signoff-1.json``.
+
+``Keeper`` is for what no handler sees: a closed window, a dead battery. A long run saves its record under ``_open/``
+after every case; ``adopt_open`` turns what a dead program left there into a record of its own.
 
 The validator implements exactly the JSON-Schema keywords the two schema files use and refuses a schema that
 uses any other, so a keyword can never be silently ignored. Stdlib only.
@@ -21,6 +25,7 @@ uses any other, so a keyword can never be silently ignored. Stdlib only.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import datetime
 import gzip
@@ -31,7 +36,10 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
+import tempfile
+import threading
 
 BENCH = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 REPO = os.path.dirname(os.path.dirname(BENCH))
@@ -44,6 +52,9 @@ SCHEMA_ID = "edubotics-bench-record/1"
 MAX_RAW_BYTES = 5 * 1024 * 1024
 REFUSED_DIR = "_refused"            # beside the records: the data of a refused record, never a record itself
 REFUSED_RECORD = "refused-record.json"
+ALIVE = "alive"
+OPEN_DIR = "_open"                  # beside the records: the record so far of a run that has not ended
+MIN_FREE_BYTES = 200 * 1024 * 1024  # a day's records are far less; a disk this full is about to refuse one
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]")
 
 _KEYWORDS = {"$schema", "$id", "title", "type", "required", "additionalProperties", "properties", "enum",
@@ -61,6 +72,10 @@ _TYPES = {
 
 class RecordRefused(ValueError):
     """A record (or a sign-off) that does not satisfy its schema or the writer's rules."""
+
+
+class DiskRefused(OSError):
+    """No disk of this computer took the record: it exists only in the program that raised this."""
 
 
 def _check_schema(schema, where="$"):
@@ -181,10 +196,21 @@ def _document(record_id, gate, script_path, started_at, rig, firmware, parameter
     }
 
 
-def preflight(gate, script_path, *, started_at, rig, firmware=None, parameters, notes=""):
+def phase_dir(records_dir=None, phase="phase1"):
+    return records_dir or os.path.join(RECORDS_DIR, phase)
+
+
+def preflight(gate, script_path, *, started_at, rig, firmware=None, parameters, notes="", records_dir=None):
     """The record's fields a script knows before it starts (the gate, the rig, the firmware, the parameters,
-    the notes), validated BEFORE the session, so a typo on the command line stops the script at once and not
-    after a two-hour hold. Raises ``RecordRefused``."""
+    the notes) and room for it on the disk, checked BEFORE the session, so a typo on the command line stops the script
+    at once and not after a two-hour hold. Raises ``RecordRefused``."""
+    here = phase_dir(records_dir)
+    while not os.path.isdir(here):
+        here = os.path.dirname(here)
+    free = shutil.disk_usage(here).free
+    if free < MIN_FREE_BYTES:
+        raise RecordRefused(f"only {free // 2**20} MB are free on the disk of {here}: make room first, {MIN_FREE_BYTES // 2**20} MB "
+                            "are needed for the records")
     doc = _document(f"{gate}-{started_at[:10].replace('-', '')}-1", gate, script_path, started_at, rig, firmware,
                     parameters, {}, {}, {}, "no_bar", notes)
     problems = record_problems(json.loads(json.dumps(doc)))
@@ -210,25 +236,65 @@ def _keep_refused(root, record_id, doc, files, problems):
     return folder
 
 
-def write_record(gate, script_path, *, started_at, rig, firmware, parameters, summary, proposed_bar, verdict,
-                 raw_tables=None, raw_blobs=None, notes="", phase="phase1", records_dir=None):
-    """Writes ``<records>/<phase>/<record_id>/`` (``record.json`` and ``raw/``): ``raw_tables`` ``{name: (header,
-    rows)}`` become ``raw/<name>.csv.gz``, ``raw_blobs`` ``{file name: bytes}`` are stored as they are. The
-    record is validated before the folder appears; an invalid one raises ``RecordRefused`` and writes no
-    record — its data is kept beside the records (``_keep_refused``) and the message names that folder.
-    Returns the folder."""
-    root = records_dir or os.path.join(RECORDS_DIR, phase)
+def _files(raw_tables, raw_blobs):
+    """``({name: bytes}, [names given twice])`` of a record's raw files."""
+    files = {f"{name}.csv.gz": csv_gz(header, rows) for name, (header, rows) in (raw_tables or {}).items()}
+    twice = [name for name in (raw_blobs or {}) if name in files]
+    for name, data in (raw_blobs or {}).items():
+        files.setdefault(name, bytes(data))
+    return files, twice
+
+
+def _write_folder(folder, doc, files):
+    """The record's folder, whole or not at all: built beside its place and renamed into it, its bytes on the disk."""
+    staging = os.path.join(os.path.dirname(folder), f".{os.path.basename(folder)}.partial")
+    shutil.rmtree(staging, ignore_errors=True)
+    os.makedirs(os.path.join(staging, "raw"))
+    try:
+        for name, data in files.items():
+            with open(os.path.join(staging, "raw", name), "wb") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+        with open(os.path.join(staging, "record.json"), "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.rename(staging, folder)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return folder
+
+
+def _next_id(root, gate, started_at):
     day = started_at[:10].replace("-", "")
     n = 1
     while os.path.exists(os.path.join(root, f"{gate}-{day}-{n}")):
         n += 1
-    record_id = f"{gate}-{day}-{n}"
-    files = {}
-    for name, (header, rows) in (raw_tables or {}).items():
-        files[f"{name}.csv.gz"] = csv_gz(header, rows)
-    twice = [name for name in (raw_blobs or {}) if name in files]
-    for name, data in (raw_blobs or {}).items():
-        files.setdefault(name, bytes(data))
+    return f"{gate}-{day}-{n}"
+
+
+def _room_made(ask, exc):
+    try:
+        return ask(f"THE DISK REFUSES THE RECORD ({exc}). Make room on it (delete something big), then press Enter; "
+                   "n or Ctrl+C gives up ").strip().lower()[:1] != "n"
+    except (EOFError, KeyboardInterrupt):         # nobody there to make room, or he will not
+        return False
+
+
+def write_record(gate, script_path, *, started_at, rig, firmware, parameters, summary, proposed_bar, verdict,
+                 raw_tables=None, raw_blobs=None, notes="", phase="phase1", records_dir=None, ask=None):
+    """Writes ``<records>/<phase>/<record_id>/`` (``record.json`` and ``raw/``): ``raw_tables`` ``{name: (header,
+    rows)}`` become ``raw/<name>.csv.gz``, ``raw_blobs`` ``{file name: bytes}`` are stored as they are. The
+    record is validated before the folder appears; an invalid one raises ``RecordRefused`` and writes no
+    record — its data is kept beside the records (``_keep_refused``) and the message names that folder. When the
+    disk refuses it, ``ask`` (the operator's questions) has room made and it is tried again; without room the record goes to
+    the computer's temporary folder, and ``RecordRefused`` says where. Returns the folder."""
+    root = phase_dir(records_dir, phase)
+    record_id = _next_id(root, gate, started_at)
+    files, twice = _files(raw_tables, raw_blobs)
     doc = _document(record_id, gate, script_path, started_at, rig, firmware, parameters, files, summary,
                     proposed_bar, verdict, notes)
     try:
@@ -238,26 +304,170 @@ def write_record(gate, script_path, *, started_at, rig, firmware, parameters, su
     if problems:
         kept = _keep_refused(root, record_id, doc, files, problems)
         raise RecordRefused("; ".join(problems) + f" — no record written; its data is kept in {kept}")
-    os.makedirs(root, exist_ok=True)
-    staging = os.path.join(root, f".{record_id}.partial")
-    shutil.rmtree(staging, ignore_errors=True)
-    os.makedirs(os.path.join(staging, "raw"))
-    try:
-        for name, data in files.items():
-            with open(os.path.join(staging, "raw", name), "wb") as fh:
-                fh.write(data)
-        with open(os.path.join(staging, "record.json"), "w", encoding="utf-8") as fh:
-            json.dump(doc, fh, indent=2, sort_keys=True)
-            fh.write("\n")
-        folder = os.path.join(root, record_id)
-        os.rename(staging, folder)
-    except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
+    while True:
+        try:
+            os.makedirs(root, exist_ok=True)
+            folder = _write_folder(os.path.join(root, record_id), doc, files)
+            break
+        except OSError as exc:
+            if ask is not None and _room_made(ask, exc):
+                continue
+            try:
+                elsewhere = os.path.join(tempfile.mkdtemp(prefix="edubotics-bench-"), record_id)
+                _write_folder(elsewhere, doc, files)
+            except OSError as again:
+                raise DiskRefused(f"no disk takes the record of {gate}: {again}") from exc
+            raise RecordRefused(f"the disk refused the record ({exc}). It is whole in {elsewhere}: make room, then move "
+                                f"that folder into {root}") from exc
     problems = verify_record_folder(folder)
     if problems:
         raise RecordRefused("; ".join(problems))
     return folder
+
+
+# ── a run that ends without a word ────────────────────────────────────────────
+def _hold(path):
+    """An open file nobody else can take while this process lives (Windows and POSIX alike), or None when somebody has it."""
+    fh = open(path, "a+b")                                     # noqa: SIM115 - held for the run's life
+    try:
+        if os.name == "nt":
+            import msvcrt  # noqa: PLC0415
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl  # noqa: PLC0415
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    return fh
+
+
+class Keeper:
+    """The record so far of a long run, saved under ``_open/<gate>-<begin>/`` after every case, each time whole. A program that
+    ends itself writes its record and calls ``done``; one that was ended (the window closed, the battery flat) leaves it
+    for ``adopt_open``. A disk that refuses is told once and never ends the run."""
+
+    def __init__(self, gate, script_path, *, started_at, rig, firmware, parameters, proposed_bar, notes="",
+                 records_dir=None, say=print):
+        self.fixed = (gate, script_path, started_at, rig, firmware, parameters)
+        self.bar, self.notes, self.say = proposed_bar, notes, say
+        self.folder = os.path.join(phase_dir(records_dir), OPEN_DIR, f"{gate}-{re.sub('[^0-9]', '', started_at)}-{os.getpid()}")
+        self.saved = 0
+        self.told = False
+        self.alive = None             # locked while this process lives: nobody takes a running run for a dead one
+
+    def save(self, summary, raw_tables):
+        gate, script_path, started_at, rig, firmware, parameters = self.fixed
+        files, _twice = _files(raw_tables, None)
+        doc = _document(_next_id(self.folder, gate, started_at), gate, script_path, started_at, rig, firmware, parameters,
+                        files, summary, self.bar, "no_bar", self.notes)
+        try:
+            os.makedirs(self.folder, exist_ok=True)
+            if self.alive is None:
+                self.alive = _hold(os.path.join(self.folder, ALIVE))
+            _write_folder(os.path.join(self.folder, str(self.saved + 1)), json.loads(json.dumps(doc)), files)
+        except OSError as exc:
+            if not self.told:
+                self.say(f"THE DISK REFUSES THE RECORD ({exc}). The run goes on; make room before it ends.")
+                self.told = True
+            return
+        shutil.rmtree(os.path.join(self.folder, str(self.saved)), ignore_errors=True)
+        self.saved += 1
+
+    def done(self):
+        if self.alive is not None:
+            self.alive.close()
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+ENDED_ALONE = "The program ended without a word (its window closed, the computer off): this is its record up to the last case it finished."
+
+
+def adopt_open(records_dir=None):
+    """Every record a dead program left under ``_open/`` becomes a record: the folders. One that is damaged stays."""
+    root = phase_dir(records_dir)
+    waiting = os.path.join(root, OPEN_DIR)
+    out = []
+    for name in sorted(os.listdir(waiting)) if os.path.isdir(waiting) else ():
+        run = os.path.join(waiting, name)
+        alive = _hold(os.path.join(run, ALIVE)) if os.path.isdir(run) else None
+        if alive is None:                 # its program still runs, in another window
+            continue
+        alive.close()
+        for save in sorted((n for n in os.listdir(run) if n.isdigit()), key=int, reverse=True):
+            try:
+                with open(os.path.join(run, save, "record.json"), encoding="utf-8") as fh:
+                    doc = json.load(fh)
+                files = {}
+                for entry in doc["raw_files"]:
+                    with open(os.path.join(run, save, *entry["path"].split("/")), "rb") as fh:
+                        files[os.path.basename(entry["path"])] = fh.read()
+                doc.update(record_id=_next_id(root, doc["gate"], doc["started_at"]),
+                           notes=(doc["notes"] + " " if doc["notes"] else "") + ENDED_ALONE)
+                if record_problems(doc):
+                    continue
+                folder = _write_folder(os.path.join(root, doc["record_id"]), doc, files)
+            except (OSError, ValueError, KeyError):
+                continue
+            if verify_record_folder(folder):
+                shutil.rmtree(folder, ignore_errors=True)
+                continue
+            out.append(folder)
+            shutil.rmtree(run, ignore_errors=True)
+            break
+    return out
+
+
+@contextlib.contextmanager
+def signals_held(late):
+    """Ctrl+C, and the SIGTERM and SIGBREAK ``bench_arm.protect`` turns into it, held for the block: each that arrives
+    is kept in ``late`` as a ``KeyboardInterrupt`` for the caller to raise once the record is written (verifier finding
+    FVQ-1: the end reads six silent servos for up to 0.6 s, and compressing a 2-hour hold's tables took 2.2 s on a
+    loaded PC, both with nothing on the screen, so a second Ctrl+C there lost the record; CPython issue 31388 defers
+    SIGINT around cleanup the same way). Only the main thread can set a handler; elsewhere nothing is held."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = {}
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+        sig = getattr(signal, name, None)
+        if sig is not None and signal.getsignal(sig) is not None:
+            previous[sig] = signal.signal(sig, lambda _signum, _frame: late.append(KeyboardInterrupt()))
+    HELD.append(previous)
+    try:
+        yield
+    finally:
+        HELD.pop()
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+HELD = []                                # what every open ``signals_held`` put aside: {signal: its handler}
+
+
+@contextlib.contextmanager
+def signals_through():
+    """While somebody is asked, Ctrl+C is his way out, also inside ``signals_held``: every question of the bench goes through this
+    (``keyboard.Keyboard``). No program asks there but for room on a full disk; what else needs an answer is asked before."""
+    if not HELD or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    holding = {sig: signal.signal(sig, handler) for sig, handler in HELD[-1].items()}
+    try:
+        yield
+    finally:
+        for sig, handler in holding.items():
+            signal.signal(sig, handler)
+
+
+def read_record(folder):
+    """The document of a record's folder, or None when there is none that can be read."""
+    try:
+        with open(os.path.join(folder, "record.json"), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
 
 
 def verify_record_folder(folder):

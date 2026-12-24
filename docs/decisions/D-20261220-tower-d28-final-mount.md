@@ -5,7 +5,7 @@ status: accepted
 decided-by: owner
 title: Tower D28: the mount is final: plate 13b with base B
 amends: D-20261214-tower-d16-four-locating-pins, D-20261217-tower-d27-pins-5-6
-amended-by: D-20261220-tower-d30-build-spec-accepted
+amended-by: D-20261220-tower-d30-build-spec-accepted, D-20261221-tower-2-41-14-base-b-is-the-v1s-own
 ---
 
 # Tower D28: the mount is final: plate 13b with base B

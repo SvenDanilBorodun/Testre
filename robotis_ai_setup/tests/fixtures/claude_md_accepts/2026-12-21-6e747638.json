@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-21",
+ "reason": "round 5 (verify r4-1): the INTER_LINEAR golden difference belongs to aarch64 KleidiCV 26.x wheels, not to OpenCV 5.0 or the GUI; every product build gives the same bytes",
+ "changes": [
+  ".claude/rules/cameras.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

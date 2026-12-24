@@ -257,5 +257,5 @@ def test_a_program_cannot_take_text_programs_away_from_anybody(rig, record_prope
         rig.run(KERNEL + LEAVES_ON_WINDOWS["the container's own folder, locked"] + "shut(os.getcwd())\n")
     began = time.monotonic()
     other = product.Broker(product.win_spawn.open_container(), product.Runtime(str(rig.runtime)), rig.address + "-2")
-    assert "python" not in other.make_ready()
+    assert other.make_ready() == {}
     record_property("self_test_seconds", round(time.monotonic() - began, 2))

@@ -320,6 +320,14 @@ describe('the app\'s window', () => {
       expect(screen.getByTestId('page-home')).toBeInTheDocument();
     });
 
+    it('nor that it does not run, before the station has said so', async () => {
+      status = new Promise(() => {});
+      await openTheApp();
+      signIn();
+      act(() => { tab('Aufnahme').click(); });
+      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/wird hergestellt/), { duration: 4000 });
+    });
+
     it('and that it is being connected once it runs', async () => {
       status = { robot_tier_up: true, host_kind: 'windows' };
       ros.connected = true;

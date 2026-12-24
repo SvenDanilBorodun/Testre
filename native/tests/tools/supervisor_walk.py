@@ -80,11 +80,14 @@ class World:
         was, now = self.machine, after.machine
         if now.wanted and now.end is not None:
             yield "an old end beside a new start"
-        if was.wanted and not now.wanted:
+        if now.leaving:
+            if now.end not in (None, was.end):
+                yield "the end of the app, told as the end of a start"
+        elif was.wanted and not now.wanted:
             if event.startswith("stop"):
                 if now.end is not (None if was.starting is None else s.CANCELLED):
                     yield "a stop that says something else than that a start was cancelled"
-            elif now.end is None and not now.leaving:
+            elif now.end is None:
                 yield "an end nobody can read afterwards"
         elif now.end is not was.end and not now.wanted and not (was.end is s.NOT_READY and event.startswith("looked")):
             yield "an end that went, or changed, with an unrelated event"

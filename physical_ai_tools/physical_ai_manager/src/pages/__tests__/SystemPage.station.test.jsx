@@ -447,7 +447,9 @@ describe('while the station is silent', () => {
 
   it.each([['up, torqued, proxy'], ['starting'], ['follower only']])('the page claims no state, last seen: %s', (name) => {
     silent(name);
-    expect(within(env()).getByText('keine Antwort')).toBeInTheDocument();
+    const word = within(env()).getByText('keine Antwort');
+    // eslint-disable-next-line testing-library/no-node-access -- the light beside the word has no text
+    expect(word.parentElement.querySelector('.su-led')).toHaveClass('su-led--off');
     expect(env().textContent).not.toMatch(/Umgebung läuft\.|gestoppt|startet|zur Aufnahme/i);
     expect(within(card(/Schritt A/)).getByText('Unbekannt')).toHaveClass('eb-pill--neutral');
     expect(screen.getByText(STATION_DE.silent)).toBeInTheDocument();

@@ -25,6 +25,7 @@ import StudentApp from '../StudentApp';
 import { PI_PORT_BLOCKED_HINT, PiModeProvider, STATION_DOWN_HINT, STATION_LINK_HINT } from '../utils/piMode';
 import { STATION_SILENT_ARM_DE } from '../components/ArmFalls/armFallsCopy';
 import { SILENT_AFTER_MS } from '../components/ArmFalls/ArmWarning';
+import { STATION_DE } from '../components/System/stationModel';
 import { setPageHostnameForTests } from '../utils/pageHost';
 import ANSWERS from '../pages/__tests__/stationAnswers.fixtures.json';
 
@@ -62,6 +63,8 @@ const STATION = { host: ['127.0.0.1', '29184'], marker: { pi: false, station: 'w
 const PI = { host: ['192.168.1.50', ''], marker: { pi: true } };
 let status;
 const wait = async (ms) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+// Second by second: what an effect starts begins only when an `act` ends, so in one long one it would never come.
+const pass = async (seconds) => { for (let i = 0; i < seconds; i += 1) await wait(1000); }; // eslint-disable-line no-await-in-loop
 const json = (body, code = 200) => ({ ok: code < 400, status: code, json: () => Promise.resolve(body) });
 
 async function openTheApp({ at = STATION, link = 'disconnected', signedIn = true } = {}) {
@@ -69,6 +72,7 @@ async function openTheApp({ at = STATION, link = 'disconnected', signedIn = true
   global.fetch = vi.fn(async (url) => {
     const path = String(url).split('?')[0];
     if (path === '/pi-mode.json') return json(at.marker);
+    if (path === '/api/system/status' && status === 'no answer yet') return new Promise(() => {});
     if (path === '/api/system/status' && status !== null) return json(status);
     throw new TypeError('Failed to fetch');
   });
@@ -124,6 +128,14 @@ describe('while the robot\'s environment is down', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Umgebung starten' }));
     await wait(0);
     expect(global.fetch).toHaveBeenCalledWith('/api/system/environment/start', expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('before the station\'s first answer nobody is silent, and nothing is said to be stopped', async () => {
+    status = 'no answer yet';
+    await openTheApp();
+    await show(PageType.SYSTEM);
+    expect(screen.queryByText(STATION_DE.silent)).toBeNull();
+    expect(screen.queryByText('gestoppt')).toBeNull();
   });
 
   it('Start and Aufnahme send the student to the System tab', async () => {
@@ -198,10 +210,10 @@ describe('an arm that may fall on a hand', () => {
         await show(page); // eslint-disable-line no-await-in-loop
         expect(warnings()).toEqual([body.arm.warning]);
       }
-      await wait(240000);
+      await pass(60);
       expect(warnings()).toEqual([body.arm.warning]);
       status = { ...body, arm: { ...body.arm, warning: '' } };
-      await wait(16000);
+      await pass(16);
       expect(warnings()).toEqual([]);
     });
 
@@ -215,15 +227,15 @@ describe('an arm that may fall on a hand', () => {
     status = ANSWERS['status: up, torqued, proxy'].body;
     await openTheApp();
     status = null;
-    await wait(15000 + SILENT_AFTER_MS / 2);
+    await pass(15 + SILENT_AFTER_MS / 2000);
     expect(warnings()).toEqual([]);                                     // one late answer is no silence
-    await wait(SILENT_AFTER_MS);
+    await pass(SILENT_AFTER_MS / 1000);
     for (const page of PAGES) {
       await show(page); // eslint-disable-line no-await-in-loop
       expect(warnings()).toEqual([STATION_SILENT_ARM_DE]);
     }
     status = ANSWERS['status: up, torqued, proxy'].body;
-    await wait(16000);
+    await pass(16);
     expect(warnings()).toEqual([]);
   });
 
@@ -231,7 +243,7 @@ describe('an arm that may fall on a hand', () => {
     status = ANSWERS['status: follower only'].body;
     await openTheApp();
     status = null;
-    await wait(60000);
+    await pass(60);
     expect(warnings()).toEqual([]);
   });
 

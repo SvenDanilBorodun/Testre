@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import sandbox_rig  # noqa: E402
 import station_rig  # noqa: E402
 from sandbox_rig import RUN_S, WINDOWS, product  # noqa: E402
-from test_sandbox_next_program import ALL_IS_WELL, shuts, what_the_next_ones_meet  # noqa: E402
+from test_sandbox_next_program import ALL_IS_WELL, shuts, what_it_shut, what_the_next_ones_meet  # noqa: E402
 from test_robot_tier_boot import product_python  # noqa: E402,F401  (a fixture)
 
 from edubotics_proc import channel, spawn  # noqa: E402
@@ -298,7 +298,7 @@ def test_a_program_that_shuts_the_containers_folders_takes_nothing_from_the_next
 
     def run(text: str, language: str = "python"):
         return sandbox_rig.Program(account, {"main.py" if language == "python" else "Main.java": text}, language).wait()
-    record_property("what_windows_let_it_do", str(run(shuts()).said))
+    record_property("what_windows_let_it_do", what_it_shut(run(shuts())))
     assert what_the_next_ones_meet(run) == ALL_IS_WELL, broker.log
 
 

@@ -278,12 +278,15 @@ for name in NAMES:
         whole = top if name == 'objects' else top + '\\' + name
         text = Text(2 * len(whole), 2 * len(whole) + 2, whole)
         where = Where(ctypes.sizeof(Where), None, ctypes.pointer(text), 0x40, None, None)
-        opens = n.NtOpenDirectoryObject if name in ('objects', 'RPC Control') else n.NtOpenSymbolicLinkObject
-        status = opens(ctypes.byref(handle), 0x40000, ctypes.byref(where))
+        for opens in (n.NtOpenSymbolicLinkObject, n.NtOpenDirectoryObject):         # as a folder, a link would be followed
+            status = opens(ctypes.byref(handle), 0x40000, ctypes.byref(where)) & 0xffffffff
+            if status != 0xc0000024:                                                # another kind of object
+                break
         if status:
-            print(name, hex(status & 0xffffffff), flush=True)
+            print(name, 'refused' if status == 0xc0000022 else hex(status), flush=True)
             continue
-    print(name, 'shut' if a.SetKernelObjectSecurity(handle, 4, list_) else ctypes.get_last_error(), flush=True)
+    answer = 'shut' if a.SetKernelObjectSecurity(handle, 4, list_) else ctypes.get_last_error()
+    print(name, 'refused' if answer == 5 else answer, flush=True)
 print('da', flush=True)
 """
 ATTACKS = {**{name: ((name,), NOBODY, "itself", 1) for name in FOLDERS},
@@ -311,6 +314,14 @@ def shuts(names=FOLDERS, list_=NOBODY, how="itself") -> str:
     return text + ("import time\ntime.sleep(600)\n" if how == "it stays" else "")
 
 
+def what_it_shut(program, names=FOLDERS) -> str:
+    """Every one was attacked: it is shut, or Windows refused that. Any other answer is an attack that never took place (run
+    51503845431: „Global 0xc0000024", another kind of object than the program took it for, and the test was green)."""
+    attacked = {f"{name} {answer}" for name in names for answer in ("shut", "refused")}
+    assert len(program.said) == len(names) + 1 and set(program.said) - attacked == {"da"}, program.said
+    return str(program.said)
+
+
 def what_the_next_ones_meet(run) -> dict:
     after = {}
     for language, (calls, _) in CALLS.items():
@@ -333,9 +344,10 @@ def test_nothing_a_program_shuts_stays_shut_for_the_next(rig, record_property, a
             if how == "it stays":
                 rig.ask({"ev": "kill", "run_id": hostile.run_id})
             hostile.until(lambda hostile=hostile: hostile.end["ev"] == "exited")
+            did = what_it_shut(hostile, names)
         first = rig.start(CALLS["python"][0], pipe=pipe)
         if number == 0:
-            record_property("what_windows_let_it_do", str(hostile.said))
+            record_property("what_windows_let_it_do", did)
         assert ("log", ["x"]) in first.wait().calls, (number, first.story())
         assert what_the_next_ones_meet(rig.run) == ALL_IS_WELL, number
 

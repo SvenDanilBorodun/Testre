@@ -54,7 +54,7 @@ ATTEMPTS, RETRY_S = driver.node.BOOT_TORQUE_ON_ATTEMPTS, driver.node.BOOT_TORQUE
 LOOK_AGAIN_S = 5.0                           # as ``feetech_arm_node.main`` waits between two probes
 SILENT_S = driver.node.READ_FAIL_STOP_S      # without a whole reading for this long the board looks for its servos anew
 READING_S = 0.5                              # they come a hundred times a second; none for this long is a fault and no luck
-BEFORE_S = 1.5                               # everything a torque-on waits for before it asks: another one, readings, the station
+BEFORE_S = 1.5                               # what a torque-on waits for before it asks: another one, readings, the station
 NODE_BEFORE_S = 0.5                          # the node gives its torque service 3.0 s, and the request alone may take 2.0
 SEEN_S = 0.1                                 # what a lost answer did, ten readings later
 OVERTAKEN = Answer(False, "overtaken", texts_de.OVERTAKEN_DE)
@@ -202,8 +202,10 @@ class Power:
     def tick(self) -> None:
         since, now = self._generation(), time.monotonic()
         by_itself = self.by_itself and self._left > 0
-        if now < self._next or not (by_itself or self._by_the_look) or not self._held() or not self._asking.acquire(blocking=False):
-            return                               # a torque-on is on its way: this comes back in a moment
+        if now < self._next or not (by_itself or self._by_the_look) or not self._held():
+            return
+        if not self._asking.acquire(blocking=False):             # a torque-on is on its way: this comes back in a moment
+            return
         try:
             if by_itself:
                 self._switch_on(since, now)

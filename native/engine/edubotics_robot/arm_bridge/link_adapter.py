@@ -77,7 +77,8 @@ class LinkAdapter:
             self.on_sample(Sample(
                 given.arrival_mono_ns / 1e9, given.board_us / 1e6, given.boot_id,
                 _KERNEL.get(given.kernel_state, str(given.kernel_state)), given.torque_mask == ALL_SERVOS,
-                given.torque_mask != 0, bool(given.flags & LINK_OK), _latches(given.latch_mask), given.q_rad, given.dq_rad_s, given.load_frac))
+                given.torque_mask != 0, bool(given.flags & LINK_OK), _latches(given.latch_mask),
+                given.q_rad, given.dq_rad_s, given.load_frac))
 
     def _event(self, given) -> None:
         if self.on_event is not None:

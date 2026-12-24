@@ -210,11 +210,19 @@ class _Trial(Run):
         self.calls: list = []
         self.heard: list = []
         self._too_slow = False
+        self._not_started = ""
         super().__init__(None, {"run_id": f"self-test-{language}", "token": secrets.token_hex(16), "language": language,
                                 "files": project, "breakpoints": {}, "rpc_pipe": name}, broker)
 
     def send(self, event: dict) -> None:
         self.heard.append(event)
+
+    def _spawn(self, argv, **how):
+        try:
+            return super()._spawn(argv, **how)
+        except OSError as error:
+            self._not_started = f", not started ({error})"
+            raise
 
     def _give_up(self) -> None:
         self._too_slow = True
@@ -235,7 +243,7 @@ class _Trial(Run):
         said = [line for event in self.heard if event["ev"] == "stdout" for line in event["lines"]]
         ended = [event for event in self.heard if event["ev"] not in ("started", "stdout", "stderr")]
         errors = [line for event in self.heard if event["ev"] == "stderr" for line in event["lines"]]
-        detail = f"ended {ended}, wrote {said}, called {self.calls}, errors {errors[-3:]}"
+        detail = f"ended {ended}, wrote {said}, called {self.calls}, errors {errors[-3:]}{self._not_started}"
         if outside.touched() or any(line.startswith(OPEN) for line in said):
             return Failure("wall", detail)
         if self._too_slow:

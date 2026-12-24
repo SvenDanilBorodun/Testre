@@ -64,6 +64,16 @@ def test_the_robots_pipe_is_found_however_often_programs_follow_each_other(rig, 
 
 
 @pytest.mark.depsfree
+def test_a_trial_that_was_never_started_says_so(rig, monkeypatch):
+    """„exited 1" with nothing beside it stood for no start, for no robot and for the program's own end alike."""
+    def refused(*_how, **_more):
+        raise OSError(5, "CreateProcessW failed")
+    monkeypatch.setattr(win_spawn, "spawn", refused)
+    failure = self_test.judge(rig.broker, ("python",))["python"]
+    assert failure.kind == "broken" and "CreateProcessW failed" in failure.detail, failure
+
+
+@pytest.mark.depsfree
 def test_the_folder_of_the_pipes_is_held_before_the_first_pipe_and_once(rig, monkeypatch):
     order: list = []
     real, listen = win_spawn.HeldFolder, product.code_transport.listen_for_run

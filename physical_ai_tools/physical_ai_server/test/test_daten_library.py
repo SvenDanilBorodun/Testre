@@ -17,6 +17,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import shutil
 import time
 
 import pytest
@@ -111,6 +112,10 @@ def test_a_dataset_without_any_take_is_empty_and_not_damaged(tmp_path):
     assert state() == 'empty'                                    # a power cut took info.json too
     (root / 'data' / 'chunk-000').mkdir(parents=True)
     assert state() == 'empty'
+    (root / 'videos').mkdir()
+    (root / 'videos' / 'file-000.mp4').write_bytes(b'')
+    assert state() == 'incomplete'
+    shutil.rmtree(root / 'videos')
     (root / 'data' / 'chunk-000' / 'file-000.parquet').write_bytes(b'')
     assert state() == 'incomplete'
     build_dataset(root, lengths=(20,))

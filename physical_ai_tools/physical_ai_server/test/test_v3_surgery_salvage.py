@@ -413,6 +413,34 @@ def test_a_table_row_that_alone_is_torn_is_made_again(tmp_path, sessions, torn, 
     assert [V.episode_identity(after, e) for e in range(count)] == identities
 
 
+@needs_lerobot
+def test_the_files_of_a_torn_row_are_the_next_of_each_kind(tmp_path):
+    """The numbers of the kinds differ as soon as a video was full before the rows were."""
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_a', sessions=((12, 13), (14,)), video_mb=0.001)
+    was = V.Source(root).episodes
+    assert [(row['data/file_index'], row['videos/observation.images.scene/file_index']) for row in was] == [(0, 0), (0, 1), (1, 2)]
+    _tear(_file(root, 'meta/episodes', 1))
+    assert [V._known_by(row) for row in V.salvage(root).episodes] == [V._known_by(row) for row in was]
+
+
+@needs_lerobot
+@pytest.mark.parametrize('trouble', [OSError(24, 'Too many open files'), OSError(5, 'Input/output error'), MemoryError()], ids=repr)
+def test_what_the_pc_cannot_do_while_a_row_is_made_costs_no_take(tmp_path, monkeypatch, trouble):
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_a', sessions=((12,), (13,)))
+    _tear(_file(root, 'meta/episodes', 1))
+    real, failed = av.open, []
+
+    def once(*a, **k):
+        if not failed:
+            failed.append(1)
+            raise trouble
+        return real(*a, **k)
+    monkeypatch.setattr(V.av, 'open', once)
+    with pytest.raises(type(trouble)):
+        V.salvage(root)
+    assert len(V.salvage(root).episodes) == 2
+
+
 def _another_take_of_that_length(root):
     """Rows of a later save beside the videos of an earlier one: the save that wrote both never got to its table row."""
     _file(root, 'meta/episodes', 2).unlink()
@@ -456,6 +484,12 @@ def _nothing_counts_it_and_it_has_no_rows(root):
     _tear(_file(root, 'data', 2))
 
 
+def _its_save_never_got_to_the_table(root):
+    _file(root, 'meta/episodes', 2).unlink()
+    info = V.read_info(root)
+    (root / 'meta' / 'info.json').write_text(json.dumps({**info, 'total_episodes': 2}), encoding='utf-8')
+
+
 def _its_save_was_killed_at_the_rows(root):
     """No table file, and ``info.json`` does not count it yet: a torn file with rows is all there is of it."""
     _tear(_file(root, 'data', 2))
@@ -471,8 +505,10 @@ def _its_save_was_killed_at_the_rows(root):
     (((12,), (13,), (14,)), _no_text_for_its_task, [2]),
     (((12,), (13,), (14,)), _nothing_counts_it, [2]),
     (((12,), (13,), (14,)), _nothing_counts_it_and_it_has_no_rows, [2]),
+    (((12,), (13,), (14,)), _its_save_never_got_to_the_table, [2]),
     (((12,), (13,), (14,)), _its_save_was_killed_at_the_rows, [2]),
     (((12,), (13,), (14,)), lambda root: _tear(_file(root, 'data', 1)), [1]),
+    (((12, 13), (14, 15), (12, 13)), lambda root: (_tear(_file(root, 'meta/episodes', 1)), _tear(_file(root, 'data', 1))), [2, 3]),
     (((12, 13, 14),), _the_last_was_never_appended, [2]),
     (((12,), (13, 14)), lambda root: (_tear(_file(root, 'meta/episodes', 1)), _tear(root / 'meta' / 'tasks.parquet')), [2]),
     (((12, 13, 14), (15,)), _the_video_ends_inside_a_take, [0, 1, 2]),

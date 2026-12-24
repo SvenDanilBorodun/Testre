@@ -986,6 +986,53 @@ def test_another_scene_camera_that_is_no_tower_s_is_kept_and_the_tower_is_not(tm
         assert station.ask("GET", "/status")[1]["scene_camera_hint"] is None
 
 
+MEANWHILE = {
+    "another window": lambda station: station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "gripper"}]}),
+    "another account": lambda station: (200, station.kit.change(camera_roles=[hostile.entry("cam-c", "scene")])),
+    "the wrist's switch": lambda station: station.ask("POST", "/wrist-camera", {"enabled": False}),
+    "the capture process": lambda station: (200, station.kit.camera_is(
+        "scene", ("cam-a", 11), kit_state.camera_of("cam-a", "Kamera cam-a", 11, "nobody"))),
+    "a reset": lambda station: station.ask("POST", "/factory-reset", RESET)}
+
+
+@pytest.mark.parametrize("meanwhile", MEANWHILE)
+@pytest.mark.parametrize("asks, body, profile", [
+    ("/scene-camera-profile", {"profile": "tower_v1"}, "legacy"),
+    ("/cameras/roles", {"cameras": [{"path": "cam-b", "role": "scene"}]}, "tower_v1")], ids=["the tower's switch", "a choice"])
+@pytest.mark.parametrize("reason", [None, "Die Kamera liefert nur 12 Bilder pro Sekunde."], ids=["it is one", "it is none"])
+def test_what_changed_while_the_tower_was_tried_stays(tmp_path, meanwhile, asks, body, profile, reason):
+    """The probe takes seconds, and what the question rested on is old by then: a choice of another window was written over, a
+    doubt became certain again, and after a reset the cameras were back."""
+    with Station(tmp_path, capture={"reason_de": reason, "works": 8}) as station:
+        station.kit.change(camera_roles=[hostile.entry("cam-a", "scene", arrived=11), hostile.entry("cam-b", "gripper", arrived=12)],
+                           wrist_camera=True, scene_camera_profile=profile)
+        answers: list = []
+        asking = threading.Thread(target=lambda: answers.append(station.ask("POST", asks, body)))
+        asking.start()
+        station.stage.wait_for("capture", "probe")
+        assert MEANWHILE[meanwhile](station)[0] == 200
+        now = station.kit.read()
+        asking.join(30)
+        assert answers == [(503, {"ok": False, "message": texts_de.BUSY_DE})]
+        assert station.kit.read() == now and station.ask("GET", "/status")[1]["scene_camera_hint"] is None
+        station.kit.change(camera_roles=[hostile.entry("cam-a", "scene"), hostile.entry("cam-b", "gripper")], wrist_camera=True,
+                           scene_camera_profile=profile)
+        assert station.ask("POST", asks, body)[0] == (409 if reason else 200), "asked again it is judged again"
+
+
+def test_a_camera_only_the_kit_knows_is_not_said_to_be_chosen(tmp_path):
+    """The page sends every role along. „Chosen“ is what the student had in the list, with its picture: for a camera whose time
+    says nothing that word is proof (``Roles._is_proven``), and the kit's own is a lesson's of last week."""
+    with Station(tmp_path, capture={"cameras": [{"path": "cam-b", "name": "Kamera cam-b", "arrived": 12}]}) as station:
+        station.kit.change(camera_roles=[hostile.entry("cam-a", "scene")], wrist_camera=True)
+        both = [{"path": "cam-a", "role": "scene"}, {"path": "cam-b", "role": "gripper"}]
+        station.ask("GET", "/cameras/scan")
+        assert station.ask("POST", "/cameras/roles", {"cameras": both})[0] == 200
+        told = station.stage.wait_for("capture", "roles", 2)[-1]
+        assert [(camera["path"], camera["role"]) for camera in told["roles"]] == [("cam-a", "scene"), ("cam-b", "gripper")]
+        assert [(camera["path"], camera["role"]) for camera in told["chosen"]] == [("cam-b", "gripper")]
+
+
 def test_a_reset_takes_the_tower_s_refusal_along(tmp_path):
     """No camera is assigned any more, so „Diese Kamera …“ is about none (R1-N4)."""
     with Station(tmp_path, capture={"reason_de": "Diese Kamera kann es nicht."}) as station:

@@ -382,12 +382,12 @@ class SystemApi:
     async def _cameras_roles(self, body: dict) -> web.Response:
         """What the student chooses is a camera they saw: the one that was plugged in at the last scan, or that the kit has. The
         newest choice is the one that counts, and none is taken while a lesson records with the one before."""
-        given, kit = body.get("cameras"), await _beside(self._kit.read)
+        given, listed, kit = body.get("cameras"), self._cameras, await _beside(self._kit.read)
         if not isinstance(given, list) or not all(isinstance(entry, dict) for entry in given):
             return _refused(400, texts_de.CAMERA_ROLES_INVALID_DE)
         if self._is_a_lesson():
             return _refused(409, texts_de.STOP_FIRST_DE)
-        known = {camera["path"]: camera for camera in kit.camera_roles if camera["sure"] != "nobody"} | self._cameras
+        known = {camera["path"]: camera for camera in kit.camera_roles if camera["sure"] != "nobody"} | listed
         roles = []
         for entry in given:
             path, role = entry.get("path"), entry.get("role")
@@ -399,22 +399,23 @@ class SystemApi:
             roles.append({**known[path], "role": role})
         if len({camera["path"] for camera in roles}) < len(roles) or len({camera["role"] for camera in roles}) < len(roles):
             return _refused(400, texts_de.CAMERA_ROLES_TWICE_DE)
-        if any(camera["path"] in self._cameras for camera in roles):
+        chosen = {camera["path"] for camera in roles} & set(listed)
+        if chosen:
             answer = await self._ask_capture("scan", "scan_result")
             if not isinstance(answer, dict) or answer.get("message"):
                 return self._no_answer(answer) if not isinstance(answer, dict) else _refused(503, answer["message"])
             now = {camera["path"]: camera for camera in _cameras_in(answer)}
-            if any(now.get(camera["path"], {}).get("arrived") != camera["arrived"] for camera in roles
-                   if camera["path"] in self._cameras):
+            if any(now.get(camera["path"], {}).get("arrived") != camera["arrived"] for camera in roles if camera["path"] in chosen):
                 return _refused(409, texts_de.CAMERAS_CHANGED_DE)              # another one may be there by now
             roles = [{**camera, "sure": now.get(camera["path"], camera)["sure"]} for camera in roles]
-        refusal = await self._judge_the_tower(kit.scene_camera_profile, roles, kit.camera_roles)
+        refusal = await self._judge_the_tower(kit, kit.scene_camera_profile, roles, kit.camera_roles)
         if refusal is not None:
             return refusal
         if self._is_a_lesson():                  # it began while the cameras were asked
             return _refused(409, texts_de.STOP_FIRST_DE)
-        await _beside(lambda: self._kit.change(camera_roles=roles))
-        self._supervisor.tell_the_cameras([camera for camera in roles if camera["path"] in self._cameras])
+        if await _beside(lambda: self._kit.change(since=kit, camera_roles=roles)) is None:
+            return _refused(503, texts_de.BUSY_DE)
+        self._supervisor.tell_the_cameras([camera for camera in roles if camera["path"] in chosen])
         message = texts_de.CAMERAS_SET_DE.format(count=len(roles))
         if any(camera["sure"] == "twin" for camera in roles):
             message = f"{message} {texts_de.CAMERAS_ALIKE_DE}"
@@ -422,9 +423,10 @@ class SystemApi:
         return _json(200, {"ok": True, "cameras": [{"path": camera["path"], "role": camera["role"]} for camera in roles],
                            "message": message})
 
-    async def _judge_the_tower(self, profile: str, roles: list, before: list):
+    async def _judge_the_tower(self, kit: kit_state.Kit, profile: str, roles: list, before: list):
         """The tower's profile stands for one camera, so that camera is tried: when the profile is chosen, and when another
-        camera takes the scene's place. The probe's own words are the answer, and a refused one is no tower."""
+        camera takes the scene's place. The probe's own words are the answer, and a refused one is no tower. It takes seconds:
+        whatever is written after it rests on ``kit``, and is written only while that is still the kit."""
         scene, was = (next(((camera["path"], camera["arrived"]) for camera in cameras
                             if camera["role"] == "scene" and camera["sure"] != "nobody"), None) for cameras in (roles, before))
         if profile != kit_state.TOWER or scene is None or scene == was:
@@ -440,7 +442,8 @@ class SystemApi:
             return None
         if answer.get("stopped"):                # it was cut off, and judged nothing: everything stays as it is
             return _refused(409, answer["reason_de"], scene_camera_profile=self._kit.seen.scene_camera_profile)
-        await _beside(lambda: self._kit.change(camera_roles=roles, scene_camera_profile=kit_state.LEGACY))
+        if await _beside(lambda: self._kit.change(since=kit, camera_roles=roles, scene_camera_profile=kit_state.LEGACY)) is None:
+            return _refused(503, texts_de.BUSY_DE)
         self._no_tower = scene[0], answer["reason_de"]
         self._supervisor.tell_the_cameras()
         return _refused(409, answer["reason_de"], scene_camera_profile=kit_state.LEGACY)
@@ -449,14 +452,15 @@ class SystemApi:
         wanted = body.get("profile")
         if wanted not in (kit_state.TOWER, kit_state.LEGACY):
             return _refused(400, texts_de.CAMERA_PROFILE_INVALID_DE)
-        kit = await _beside(self._kit.read)
-        if wanted == kit_state.TOWER:
+        kit = await _beside(self._kit.read) if wanted == kit_state.TOWER else None
+        if kit is not None:
             if not any(camera["role"] == "scene" for camera in kit_state.shown(kit.camera_roles)):
                 return _refused(400, texts_de.SCENE_CAMERA_FIRST_DE)
-            refusal = await self._judge_the_tower(wanted, kit.camera_roles, [])
+            refusal = await self._judge_the_tower(kit, wanted, kit.camera_roles, [])
             if refusal is not None:
                 return refusal
-        await _beside(lambda: self._kit.change(scene_camera_profile=wanted))
+        if await _beside(lambda: self._kit.change(since=kit, scene_camera_profile=wanted)) is None:
+            return _refused(503, texts_de.BUSY_DE)
         self._no_tower = None
         self._supervisor.tell_the_cameras()
         return _json(200, {"ok": True, "scene_camera_profile": wanted,

@@ -271,15 +271,17 @@ class KitState:
                 self.seen = self.change()
         return self.seen
 
-    def change(self, **values) -> Kit:
-        """Set ``values`` and keep everything else, whoever writes at the same time. ``ValueError`` for one that could not be
-        read again: nothing is written then."""
-        return self._write(lambda kit: kit._replace(**values))
+    def change(self, since: Optional[Kit] = None, **values) -> Optional[Kit]:
+        """Set ``values`` and keep everything else, whoever writes at the same time. ``since`` is what they rest on, for whoever
+        read it and waited since: ``None`` and nothing written once the kit is another one. ``ValueError`` for one that could not
+        be read again: nothing is written then."""
+        return self._write(lambda kit: kit._replace(**values) if since in (None, kit) else None)
 
     def camera_is(self, role: str, was: tuple, camera: Optional[dict]) -> None:
         self._write(lambda kit: kit._replace(camera_roles=with_camera(kit.camera_roles, role, was, camera)))
 
-    def _write(self, edit) -> Kit:
+    def _write(self, edit) -> Optional[Kit]:
+        """``edit`` makes the new kit out of the one that counts now, or ``None`` for none."""
         if not self._usable(make=True):
             self._say_the_root()
             raise Untrusted(texts_de.KIT_ROOT_BLOCKED_DE)
@@ -292,19 +294,20 @@ class KitState:
                 counts = _newest(raw)
                 at, kit, slot = counts or (0, Kit([], LEGACY, False, self._spare_id), 1)
                 kit, at = edit(kit), (at + 1) % ROUND
-                line = _slot(at, kit)
-                if _kit_in(line) != (at, kit):
-                    raise ValueError("a kit nobody could read again")
-                os.lseek(number, (1 - slot) * SLOT, os.SEEK_SET)
-                if os.write(number, line) != SLOT:
-                    raise OSError(errno.ENOSPC, f"{path} was not written whole")
-                os.fsync(number)
+                if kit is not None:
+                    line = _slot(at, kit)
+                    if _kit_in(line) != (at, kit):
+                        raise ValueError("a kit nobody could read again")
+                    os.lseek(number, (1 - slot) * SLOT, os.SEEK_SET)
+                    if os.write(number, line) != SLOT:
+                        raise OSError(errno.ENOSPC, f"{path} was not written whole")
+                    os.fsync(number)
                 _lock(number, False)
             finally:
                 os.close(number)
         except OSError as error:
             raise self._unread(path, error) from error
-        if counts is None and raw.strip(b" "):
+        if kit is not None and counts is None and raw.strip(b" "):
             _LOGGER.warning("[WARNUNG] " + texts_de.KIT_DAMAGED_DE)
         return kit
 

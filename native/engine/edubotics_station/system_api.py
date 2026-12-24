@@ -136,7 +136,8 @@ class SystemApi:
         arm = {"follower": {"state": verdict.follower_state, "code": verdict.follower_code, "message": why_not},
                "leader": {"state": verdict.leader_state, "code": verdict.leader_code,
                           "message": "" if verdict.leader_code == "leader_absent" else verdict.leader_message},
-               "torqued": verdict.torqued if robot is not None and robot == self._supervisor.robot else None, "partial_samples": verdict.partial_samples}
+               "torqued": verdict.torqued if robot is not None and robot == self._supervisor.robot else None,
+               "partial_samples": verdict.partial_samples}
         return _json(200, {
             "lan_ip": await _beside(_lan_ip), "hostname": socket.gethostname(), "agent_ready": True,
             "agent_version": self._version, "system_files_stale": False, "system_files_version": None, "manager_up": True,

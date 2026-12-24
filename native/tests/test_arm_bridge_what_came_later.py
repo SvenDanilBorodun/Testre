@@ -156,6 +156,7 @@ def test_who_lets_go_before_the_torque_is_asked_for_gets_no_torque(asks):
         assert (answers[0].success, answers[0].message) == (False, ours.OVERTAKEN_DE)
         assert whats(rig) == ["torque_off"] and rig.bridge.readings.newest.state == "limp"
         assert rig.state("idle")["message"] == ours.ARM_IS_LIMP_DE, "nothing is wrong with the robot"
+        assert not [row for row in rig.control.rows if row["follower_code"] == "overtaken"], "nor on the System page"
 
 
 def test_the_way_home_of_a_service_that_something_overtook_says_so():

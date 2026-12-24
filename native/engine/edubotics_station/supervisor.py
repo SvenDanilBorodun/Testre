@@ -554,9 +554,8 @@ class Supervisor:
       ``port``       ``name``, ``port``, ``code``            its sidecar's port, before or after ``ready``
       ``ready``      ``internal_port``, ``ingest_port``      once
       ``arm_state``  any fields of ``Verdict``, by name      C4-09: when its arm link connected, and when one of them
-                                                             changes. What it leaves out stays as the last look said.
-                                                             ``torqued``: true BEFORE it puts the arm under power, so its
-                                                             last word may stand after its end if that was „limp“
+                                                             changes. What it leaves out stays as the last look said;
+                                                             ``torqued`` and ``partial_samples`` count while it lives
       ============== ======================================= ============================================================
 
       It hears ``shutdown``, and at a logoff ``session_end {budget_s}`` with a ``shutdown`` right behind it, which is what

@@ -156,8 +156,10 @@ class Walk:
             claw.p += CLAW_OUT - claw.reading()
 
     def tap(self) -> None:
+        """A short one. On a loaded PC the simulated board falls behind, and one of 60 ms can pass between its cycles."""
         self.board.press_the_key()
-        time.sleep(0.06)
+        self.rig.until(lambda: self.kernel()["key_down"])
+        time.sleep(0.03)
         self.board.press_the_key(False)
 
     def round(self) -> tuple:
@@ -168,7 +170,7 @@ class Walk:
         if self.random.random() < 0.7:           # something stands already: this press would clear it
             self.tap()
             self.rig.until(lambda: "stop_key" in self.rig.bridge.readings.newest.latches)
-            time.sleep(0.1)                      # the finger is off the key again, by the board's count too
+            self.rig.until(lambda: not self.kernel()["key_down"])
         what = self.random.choice(["the key", "the key", "the student lets go", "the board restarts"])
         self.slow = {wait: (self.random.uniform(0, 0.02), self.random.uniform(0, 0.2)) for wait in WAITS if wait != "the pull-in"}
         lasts = self.pull_in + sum(sum(ways) for ways in self.slow.values())

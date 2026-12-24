@@ -127,3 +127,99 @@ def test_the_node_still_stamps_every_turn_of_its_sensor_loop():
     turn = next(node for node in loop.body if isinstance(node, ast.While))
     assert ast.unparse(turn.body[0]) == "self._sensor_alive_mono = time.monotonic()"
     assert "spin_once" in ast.unparse(turn.body[1])
+
+
+# ── the real tier, on every system ───────────────────────────────────────────────────────────────────────────
+
+# Where the node hangs at its stop, and a thread that holds the interpreter's lock, as a library in C can.
+HANGS = "from edubotics_runtime.node import Node\nimport time\nNode.destroy_node = lambda self: time.sleep(6)"
+STALLS = """
+import ctypes, os, sys, threading, time
+def stall():
+    while not os.path.exists({order!r}):
+        time.sleep(0.02)
+    if sys.platform == "win32":
+        ctypes.PyDLL("kernel32").Sleep({seconds} * 1000)
+    else:
+        ctypes.PyDLL(None).sleep({seconds})
+threading.Thread(target=stall, daemon=True).start()
+"""
+
+
+@pytest.fixture
+def counted(tmp_path):
+    """The real robot tier and spec B's arm-link core without a board, which needs no compiler: it counts what comes."""
+    import multiprocessing
+
+    from edubotics_armlink import __main__ as process
+    from edubotics_armlink import clock, link
+    from real_tier import RealTier
+    from test_robot_tier_boot import tier_environment
+
+    class Counted:
+        def __init__(self) -> None:
+            self.came: list = []                 # when, on this PC's clock
+            self.ended: list = []
+
+        def start(self, before: str = "") -> RealTier:
+            ours, theirs = multiprocessing.Pipe(duplex=True)
+            core = link.ArmLink(theirs, clock=clock.SYSTEM)
+            heard = core._on_heartbeat
+            core._on_heartbeat = lambda arrival_ns: (self.came.append(time.monotonic()), heard(arrival_ns))
+            core.attach_follower(None, None, "no_board")
+            core.attach_leader(None)
+            threading.Thread(target=lambda: self.ended.append(process.run(core, clock.SYSTEM)), daemon=True).start()
+            self.tier = RealTier(ours, tier_environment(tmp_path), before=before).__enter__()
+            return self.tier
+
+        def flows(self) -> None:
+            """Twenty a second, for two seconds."""
+            self.tier.until(lambda: self.came)
+            begun = time.monotonic()
+            time.sleep(2.0)
+            assert 15 <= sum(at >= begun for at in self.came) / 2.0 <= 25
+
+        def last_after(self, moment: float, within_s: float) -> float:
+            """How long after ``moment`` the last one came, once ``within_s`` are over."""
+            time.sleep(max(0.0, moment + within_s - time.monotonic()))
+            return max(self.came) - moment
+    made = Counted()
+    yield made
+    made.tier.__exit__()
+
+
+def test_the_heartbeats_of_the_real_tier_end_with_its_stop_although_its_node_hangs(counted):
+    """The board lets go of the arm on its own time after the last one, so a node that hangs must not send any."""
+    tier = counted.start(HANGS)
+    counted.flows()
+    at = time.monotonic()
+    tier.parent.send("shutdown")
+    assert counted.last_after(at, 3.0) < 0.5 and tier.process.poll() is None, "it hangs, and beats no more"
+
+
+def test_the_heartbeats_of_a_tier_that_is_killed_end_and_its_arm_link_with_them(counted):
+    tier = counted.start()
+    counted.flows()
+    at = time.monotonic()
+    tier.dies()
+    assert counted.last_after(at, 2.0) < 0.5
+    end = time.monotonic() + 10
+    while not counted.ended:
+        assert time.monotonic() < end, "the arm link outlives its engine"
+        time.sleep(0.01)
+    assert counted.ended == [0]
+
+
+def test_a_tier_whose_interpreter_stands_still_sends_nothing_and_catches_nothing_up(counted, tmp_path):
+    """One library call that keeps the interpreter's lock stops every thread. Whoever would beat from another process, or
+    send what was missed in one go, would tell the board of an engine that sees and hears nothing."""
+    order = tmp_path / "stall"
+    counted.start(STALLS.format(order=str(order), seconds=3))
+    counted.flows()
+    order.touch()
+    time.sleep(4.5)
+    came = sorted(counted.came)
+    gap, began = max((b - a, a) for a, b in zip(came, came[1:]))
+    assert 2.7 <= gap < 4.0
+    after = [at for at in came if at > began + gap - 0.001]
+    assert after[-1] - after[0] > 0.5 and len(after) <= (after[-1] - after[0]) * 25 + 2, "no burst"

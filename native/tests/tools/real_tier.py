@@ -95,7 +95,8 @@ class RealTier:
 
     def dies(self) -> None:
         """Killed, as by the task manager. Windows' job ends what it had started; here that is this method's to do."""
-        started = subprocess.run(["pgrep", "-P", str(self.process.pid)], capture_output=True, text=True).stdout.split()
+        started = [] if sys.platform == "win32" else subprocess.run(
+            ["pgrep", "-P", str(self.process.pid)], capture_output=True, text=True).stdout.split()
         self.process.kill()
         for pid in started:
             with contextlib.suppress(ProcessLookupError):

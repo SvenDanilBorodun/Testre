@@ -18,7 +18,7 @@ from __future__ import annotations
 from typing import NamedTuple
 
 from . import hat_bars
-from .hat_arm import HOME, N, STATE_NAME, BenchStop, convert, spec
+from .hat_arm import HOME, N, STATE_NAME, BenchStop, NotDone, convert, spec
 
 TICK_S = 0.01
 PER_RAD = 1.0 / spec.RAD_PER_TICK
@@ -78,6 +78,21 @@ def ramp(arm, place, end, speed, settle_s=SETTLE_S):
     arm.finish(mark, points[-1][1])
     arm.run(max(0.0, settle_s - 0.3))
     return watched(arm, mark)
+
+
+RESTS_S, RESTS_TICKS = 0.3, 2     # as B4 judges it
+
+
+def comes_to_rest(arm, within_s=3.0):
+    """No joint has moved for ``RESTS_S``, as the servos say now: only then may he go near. ``NotDone`` when one still does."""
+    end = arm.clock.now() + within_s
+    while arm.clock.now() < end:
+        mark = arm.mark()
+        arm.run(RESTS_S)
+        at = [f["pos"] for f in arm.named("STATE", mark)]
+        if len(at) > 1 and all(max(p[j] for p in at) - min(p[j] for p in at) <= RESTS_TICKS for j in range(len(at[0]))):
+            return
+    raise NotDone("the arm does not come to rest: nobody goes near it")
 
 
 def jump(arm, target):

@@ -12,7 +12,8 @@
 #                   physical_ai_tools/physical_ai_server/test (part `server`) or native/tests and
 #                   the cross-version fence (part `native`)
 #   native-windows  only when the change touches native/** or physical_ai_tools/physical_ai_server/**
-#                   (R13's two paths), and always on a dispatch and on a spike/c-** push: python.pin's
+#                   (R13's two paths) or a camera module of the old GUI or the arm container that runs in
+#                   the app (C4-10), and always on a dispatch and on a spike/c-** push: python.pin's
 #                   base staged exactly as the product stages it (native/packaging/stage_base.ps1),
 #                   the same two roots run on THAT interpreter as a freshly created local standard user
 #

@@ -70,13 +70,14 @@ rclpy.spin(node)
 
 
 class Taker:
-    def __init__(self, profile: str = "legacy") -> None:
+    def __init__(self, profile: str = "legacy", also: str = "") -> None:
+        """``also``: what its process does beside, once the ingest is made."""
         import os
 
         environment = {**os.environ, "EDUBOTICS_SCENE_CAMERA_PROFILE": profile}
         for name in ("EDUBOTICS_CAMERA_NAMES", "EDUBOTICS_CAMERA_INGEST_PORT"):
             environment.pop(name, None)
-        self.process = subprocess.Popen([sys.executable, "-X", "utf8", "-c", TAKER, str(ENGINE), PREAMBLE, GRIPPER, SCENE, STUDIO, STATE],
+        self.process = subprocess.Popen([sys.executable, "-X", "utf8", "-c", TAKER.replace("say(port", also + "\nsay(port", 1), str(ENGINE), PREAMBLE, GRIPPER, SCENE, STUDIO, STATE],
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment)
         self.said: list = []
         self.log: list = []
@@ -289,6 +290,28 @@ def test_a_client_that_is_gone_before_it_is_accepted_ends_nothing():
             gone = taker.connect()
             gone.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0))
             gone.close()
+        with taker.camera() as camera:
+            camera.sendall(frame(1, fake_pc.picture("after them")))
+            taker.wait_for_pictures(SCENE, 1)
+
+
+def test_a_failed_accept_ends_nothing():
+    """What Windows and a full table of files answer for one connection is that one's."""
+    also = """
+class Failing:
+    left, real = 3, ingest._listener
+    def accept(self):
+        if Failing.left:
+            Failing.left -= 1
+            Failing.real.accept()[0].close()
+            raise OSError(10054, "gone")
+        return Failing.real.accept()
+    def __getattr__(self, name):
+        return getattr(Failing.real, name)
+ingest._listener = Failing()"""
+    with Taker(also=also) as taker:
+        for _ in range(3):
+            assert is_closed(taker.connect())
         with taker.camera() as camera:
             camera.sendall(frame(1, fake_pc.picture("after them")))
             taker.wait_for_pictures(SCENE, 1)

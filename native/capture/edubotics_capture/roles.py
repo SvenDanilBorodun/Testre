@@ -112,9 +112,9 @@ class Roles:
             devices = self._devices if devices is None else devices
             for entry in entries:
                 camera = _Camera(entry)
-                if any(_plugged_in(device) == camera.at and mf_devices.model_of(device) == camera.kind for device in devices or ()):
+                if any(_plugged_in(device) == camera.at for device in devices or ()):
                     camera.is_here = True
-                elif (seen := next((one for one in before if camera.at in one.known_as and one.kind == camera.kind), None)):
+                elif (seen := next((one for one in before if camera.at in one.known_as), None)):
                     seen.is_told(*camera.told)
                     camera = seen
                 self._cameras[entry["role"]] = camera
@@ -172,13 +172,14 @@ class Roles:
         return self._news()
 
     def _count(self, devices: list) -> None:
-        """Two of a model that are there at once show whether their maker gave each its own number."""
+        """Two of a model that are there at once show whether their maker gave each its own number: of two with the same one
+        Windows gives it to the first, and the other has none."""
         numbers: dict = {}
         for device in devices:
             numbers.setdefault(mf_devices.model_of(device), []).append(device.serial)
         for model, seen in numbers.items():
             if len(seen) > 1:
-                self._twins[model] = self._twins.get(model, True) and "" not in seen and len(set(seen)) == len(seen)
+                self._twins[model] = self._twins.get(model, True) and "" not in seen
 
     def _look_for(self, camera: _Camera, there: list, taken: set, now: float) -> None:
         """The camera's plugging-in is over: is one of ``there``, all of its model, it?"""

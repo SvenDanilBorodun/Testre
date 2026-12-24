@@ -113,12 +113,14 @@ class PC:
                 raise OSError("no such camera")
             camera = self.cameras[index]
             self.opens.append((camera.link(), camera.name, tower))
-            if camera.refuses:
-                raise OSError("it does not open")
-            if camera in self.open:
-                self.opened_twice.append(camera.name)
-            source = self.open[camera] = Source(self, camera, tower)
+            source = None
+            if not camera.refuses:
+                if camera in self.open:
+                    self.opened_twice.append(camera.name)
+                source = self.open[camera] = Source(self, camera, tower)
         _wait(camera, camera.open_s)
+        if source is None:
+            raise OSError("it does not open")
         return source
 
 

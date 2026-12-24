@@ -215,14 +215,18 @@ def test_an_open_that_takes_its_time_is_no_crash(short, monkeypatch):
     monkeypatch.setattr(camera_owner, "SLOW_OPEN_S", 2)
     lines: list = []
     monkeypatch.setattr(camera_owner._LOGGER, "info", lines.append)
-    slow, sick = fake_pc.Camera("tower", fps=30.0, open_s=7.0), fake_pc.Camera("wrist", fake_pc.WRIST_KIND, hangs=True)
+    slow, sick = fake_pc.Camera("tower", fps=30.0, open_s=9.0), fake_pc.Camera("wrist", fake_pc.WRIST_KIND, fps=30.0)
     with App(slow, sick, scene=slow, gripper=sick) as app:
-        monkeypatch.setattr(camera_owner, "OPEN_HUNG_S", 12)
+        monkeypatch.setattr(camera_owner, "OPEN_HUNG_S", 18)
         app.lesson()
+        app.ingest.wait_for(0, 5)
+        sick.hangs = True
         assert app.wait_for("scene", state=bridge.OPENING)["message"] == ""
         said = app.wait_for("scene", state=bridge.OPENING, message=texts_de.CAPTURE_SLOW_DE.format(role=SCENE))
         assert [line for line in lines if texts_de.CAMERA_SLOW_DE in line], "and of a preview and the tower's check, the Protokoll"
-        assert said["fps"] == 0.0 and not app.ends.is_set()
+        assert said["fps"] == 0.0
+        app.wait_for("gripper", state=camera_owner.HUNG)
+        assert not app.ingest.of(1), "it is not open yet"
         app.ingest.wait_for(1, 5)
         app.wait_for("scene", state=bridge.STREAMING, message="")
         assert len(app.pc.opens) >= 1 and not app.ends.is_set()
@@ -295,6 +299,20 @@ def test_a_list_windows_did_not_give_is_not_an_empty_one(monkeypatch):
         seen = len(app.ingest.of(1)), len(app.ingest.of(0))
         app.ingest.wait_for(1, seen[0] + 5), app.ingest.wait_for(0, seen[1] + 5)
         assert not [said for said in app.said if said["event"] == "camera_is"]
+
+
+def test_a_role_goes_by_the_last_list_when_windows_gives_none():
+    camera, looks = fake_pc.Camera("tower"), []
+    pc, rules = fake_pc.PC(camera), roles.Roles()
+    rules.assign(fake_pc.entries(rules, pc, scene=camera), pc.plugged(), 0.0)
+
+    def fails() -> list:
+        looks.append(1)
+        raise OSError("Windows does not say")
+    seat = bridge.Seat("scene", False, None, rules, fails)
+    assert seat.is_there() and looks == [1] and seat.state == bridge.OPENING
+    rules.look([], 1.0)
+    assert not seat.is_there() and seat.state == roles.LOST
 
 
 def test_a_second_look_that_fails_leaves_no_camera_open():

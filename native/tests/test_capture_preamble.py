@@ -8,6 +8,7 @@ The attacks through the real ingest are ``test_capture_ingest.py``'s, the camera
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 import socket
 import sys
@@ -127,15 +128,35 @@ def test_one_byte_at_a_time_is_a_proof_as_well():
     assert admission.is_admitted and admission.wants == 0
 
 
-@pytest.mark.parametrize("side", [camera])
-def test_one_that_says_nothing_is_given_up_and_the_connection_s_own_patience_stays(side, monkeypatch):
+def test_a_listener_that_drips_is_given_up_as_well(monkeypatch):
+    """The time is the proof's, not one byte's: a camera waited for as long as somebody kept sending."""
+    monkeypatch.setattr(ingest_handshake, "WITHIN_S", 0.5)
+
+    def drips(end) -> None:
+        with contextlib.suppress(OSError):       # nobody listens any more
+            for _ in range(30):
+                end.sendall(b"\0")
+                time.sleep(0.1)
+    begun = time.monotonic()
+    ours, theirs = socket.socketpair()
+    dripping = threading.Thread(target=drips, args=(theirs,), daemon=True)
+    dripping.start()
+    with pytest.raises(OSError):
+        ingest_handshake.greet(ours, PREAMBLE)
+    assert time.monotonic() - begun < 1.5
+    ours.close()
+    dripping.join(10)
+    theirs.close()
+
+
+def test_one_that_says_nothing_is_given_up_and_the_connection_s_own_patience_stays(monkeypatch):
     monkeypatch.setattr(ingest_handshake, "WITHIN_S", 0.3)
     ours, _theirs = socket.socketpair()
     with ours, _theirs:
         ours.settimeout(7.0)
         begun = time.monotonic()
         with pytest.raises(ingest_handshake.NotOurs):
-            side()(ours)
+            ingest_handshake.greet(ours, PREAMBLE)
         assert 0.25 < time.monotonic() - begun < 5 and ours.gettimeout() == 7.0
 
 

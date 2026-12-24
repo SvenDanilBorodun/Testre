@@ -223,6 +223,19 @@ def test_what_nobody_can_say_stays_so_until_the_student_chooses():
 
 # ── two of one model ─────────────────────────────────────────────────────────────────────────────────────────
 
+def test_a_twin_that_was_seen_before_the_kit_was_known_counts():
+    """The first look of an app comes before the station has told the roles."""
+    one, two, three = Camera("one"), Camera("two"), Camera("three")
+    pc = PC(one)
+    lesson = Lesson(pc, scene=one)
+    pc.pull(one), pc.plug(two, 2), pc.plug(three, 3)
+    lesson.roles = roles.Roles()
+    lesson.roles.look(pc.plugged(), lesson.now)
+    pc.pull(three)
+    lesson.roles.look(pc.plugged(), lesson.now + 1)
+    assert lesson.start().later(5).of("scene") == (roles.UNSURE, None), "two might be anybody's"
+
+
 def test_the_page_says_which_cameras_have_a_twin():
     pc, one, two, lesson = twins()
     pc.plug(Camera("wrist", WRIST_KIND), 5)
@@ -266,8 +279,13 @@ def test_a_twin_that_went_for_longer_than_a_bounce_is_asked_for():
 def test_a_twin_whose_plug_bounces_is_itself():
     """Between two looks, in its socket, while the other one stood still. With both at once it is a doubt."""
     pc, one, two, lesson = twins()
+    pc.plug(Camera("wrist", WRIST_KIND), 6)      # which has nothing to say in it
+    lesson.later(1)
+    before = [dict(entry) for entry in lesson.kit]
     pc.pull(one), pc.plug(one, 1)
     assert lesson.later(1).of("scene") == (roles.HERE, "one") and lesson.sure("scene") == roles.TWIN
+    lesson.kit = before                          # a robot tier that starts again, and a kit that was not written yet
+    assert lesson.start().later(5).of("scene") == (roles.HERE, "one") and lesson.kit[0]["arrived"] == one.arrived
     pc.pull(one), pc.pull(two), pc.plug(one, 2), pc.plug(two, 1)
     lesson.later(1)
     assert lesson.of("scene") == lesson.of("gripper") == (roles.UNSURE, None)

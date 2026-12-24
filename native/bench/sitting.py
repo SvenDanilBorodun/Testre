@@ -84,6 +84,7 @@ class Step(NamedTuple):
     otherwise: str                   # what to do when it is not
     holds_back: tuple = ()           # the steps that must be done before this one, of any sitting
     needed: Callable = lambda docs, rig: None     # None, or why this arm does not need it
+    reflashes: bool = False          # its program puts other images on the board: what is on it is read back before the next step
 
 
 class Sitting(NamedTuple):
@@ -247,8 +248,13 @@ def with_leader(name, module, minutes, what, see, *own, **more):
                 see, WRITE_DOWN, holds_back=("limp", "checklist"))
 
 
+def beside_the_limp_arm(name, what, minutes, image, command, left, see, otherwise, holds_back=("checklist-limp",), **more):
+    """A step in which his hands are at the board (its plugs, its keys, other images) and the arm lies there and never moves."""
+    return Step(name, what, minutes, BY_HAND_ESP32, image, command, left, see, otherwise, holds_back=holds_back, reflashes=True, **more)
+
+
 LISTENS = {**FREE_ESP32, "bag": 0, "ear": "stands"}
-BESIDE_THE_LIMP_ARM: list = []
+BESIDE_THE_LIMP_ARM: list = []           # steps made by ``beside_the_limp_arm``, at the end of sitting 1
 
 
 SITTINGS = {
@@ -280,7 +286,7 @@ SITTINGS = {
         Step("bus", "the servo bus's timing; the second half you move the limp arm by hand", 20, BY_HAND_ESP32, "diag",
              on_board("b1_bus_timing.py", bench=False), once("B1", image="diag"), "missed 0, corrupt 0 or 1", "missed replies: every servo cable seated? once more; then "
              "STOP: the arm must not move on a bus that loses replies"),
-        Step("checklist-limp", "the checklist's first items, the arm limp", 25, BY_HAND_ESP32, "prod", on_board("hil_checklist.py", option="--items"),
+        beside_the_limp_arm("checklist-limp", "the checklist's first items, the arm limp", 25, "prod", on_board("hil_checklist.py", option="--items"),
              cases("HIL", LIMP_ITEMS, "prod"), "every item ok", "a servo that is stiff on a limp board: 12 V off, call the build session",
              holds_back=("loose-3215-number",)),
         *BESIDE_THE_LIMP_ARM,
@@ -773,8 +779,8 @@ class Runner:
             # „switch the 12 V off" may have been its last word; and one that broke off may have had a cable out, or SW1 over
             for thing in () if code == 0 else ("power",) if code == 1 else ("power", "usb", "servo", "sw1"):
                 self.have.pop(thing, None)
-            if step.name == "checklist-limp":
-                self.on_chip = None       # its item „diag-unsigned" flashes the board itself
+            if step.reflashes:
+                self.on_chip = None
             docs = self.docs()
             still = step.left(docs, self.rig)
             if not still:

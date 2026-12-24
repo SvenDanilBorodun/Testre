@@ -103,7 +103,7 @@ def his_to_decide(cases):
     out.append("  (The numbers you know, 7 cm, up to 17, and 23 to 32 with today's setting, were for a claw 34 cm from the axis; farther out they grow with it.)")
     if STOP_MOST_CM is None:
         out += [f"The farthest is {max(row[0] for row in fastest.values()):.0f} cm. IS THAT ALL RIGHT? This program calls it neither good nor bad: it is yours to decide "
-                f"({DECISION}).", "Tell the build session how many centimetres are all right, in every one of these places, for example „12 cm are all right“, with this record. Until then the new "
+                f"({DECISION}).", "Tell the build session how many centimetres are all right, in every one of these places, like „… cm are all right“, with this record. Until then the new "
                 "app cannot be released."]
     return out
 

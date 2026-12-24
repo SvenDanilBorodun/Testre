@@ -227,9 +227,14 @@ class Pages(SittingCase):
         self.assertGreater(checked, 80)
 
     def test_every_item_of_the_checklist_has_its_place(self):
+        """Those of the updates in a step of their own, with the options they want, as soon as the checklist has them."""
         from hil_checklist import ITEMS  # noqa: PLC0415
-        parts = sitting.LIMP_ITEMS + sitting.FIRST_ITEMS + sitting.OTHER_ITEMS
+        updates = tuple(i for i in sitting.UPDATE_ITEMS if i in ITEMS)
+        parts = sitting.LIMP_ITEMS + sitting.FIRST_ITEMS + sitting.OTHER_ITEMS + updates
         self.assertEqual((sorted(parts), len(parts)), (sorted(ITEMS), len(set(parts))))
+        commands = [" ".join(s.command(sitting.BY_HAND, s.left([], sitting.BY_HAND))) for s in sitting.BESIDE_THE_LIMP_ARM]
+        self.assertEqual([i for i in updates if not any(i in c for c in commands)], [], "an item nobody comes to is an item nobody does")
+        self.assertEqual(sitting.SITTINGS[1].steps[len(sitting.SITTINGS[1].steps) - len(commands):], sitting.BESIDE_THE_LIMP_ARM)
 
     def test_each_image_named_is_built_and_every_gate_of_a_value_is_in_a_sitting(self):
         import proposed_values  # noqa: PLC0415
@@ -655,6 +660,42 @@ class Hands(SittingCase):
         self.assertIn("The board did everything right. But the arm hangs low: joint 3 up to 61 ticks (5.4 degrees) below its goal. The tower protection counts on less; tell the "
                       "build session; no program beside the tower.", said)
         self.assertNotIn("a stop does not stop", said.split("NEXT")[0])
+
+
+class ALaterPackagesStep(SittingCase):
+    """What the package of the board's updates will fill in (``BESIDE_THE_LIMP_ARM``), shown with a step that does nothing."""
+
+    def dummy(self):
+        return sitting.beside_the_limp_arm(
+            "p7-dummy", "the board gets an image, and loses its power", 90, "prod",
+            lambda rig, left: ["hil_checklist.py", "--image", "a.bin", "--bench", "--port", rig["board_port"], "--items", ",".join(left)],
+            sitting.cases("P7", ("cut-1", "cut-2"), "prod"), "the board answers every time", "it does not answer: STOP, call the build session")
+
+    def test_a_person_gets_there_and_it_is_done_once(self):
+        dummy, ran = self.dummy(), []
+        one = sitting.SITTINGS[1]
+        with mock.patch.dict(sitting.SITTINGS, {1: one._replace(steps=[*one.steps, dummy])}), mock.patch.object(sitting, "BESIDE_THE_LIMP_ARM", [dummy]):
+            sitting.of_the_page.cache_clear()
+            self.addCleanup(sitting.of_the_page.cache_clear)
+
+            def start(argv):
+                if self.runner_step != "p7-dummy":
+                    return self.works(argv)
+                ran.append(argv)
+                self.cases("P7", ("cut-1",) if len(ran) == 1 else ("cut-2",), "prod")
+                return 0 if len(ran) == 2 else 2
+            with mock.patch.object(sitting, "announcement_of", lambda *_a, real=sitting.announcement_of: real(self.step("ports"))
+                                   if _a[0].name == "p7-dummy" else real(*_a)):
+                self.assertEqual(self.play(1, {"not hold back": "r"}, start=start), 0, self.said[-2:])
+                self.assertIn("| p7-dummy | 90 |", sitting.page(1))
+                self.assertNotIn("left out today", sitting.page(3))
+            self.assertEqual([a[a.index("--items") + 1] for a in ran], ["cut-1,cut-2", "cut-2"], "broken off once, it goes on where it was")
+            self.assertEqual(ran[0][ran[0].index("--image") + 1], "a.bin")
+            words = [keyboard.WORD.search(a).group(1) for a in self.asked if a.endswith("when that is so ")]
+            self.assertEqual(words[-5:], ["off", "usb", "arm", "esp32", "12v"], "its program ended early: the plugs are asked for again")
+            flashed = [a[1] for a in self.started if a[0] == "flash"]
+            self.assertEqual(flashed, ["diag", "prod", "prod", "prod"], "what it left on the board is read back before the next step")
+        self.assertIn("left out today", sitting.page(3))
 
 
 class RigWords(SittingCase):

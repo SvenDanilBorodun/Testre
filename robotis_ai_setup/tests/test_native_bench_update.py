@@ -151,6 +151,15 @@ class P7(BenchCase):
                 self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
                 self.assertIn("images.sh p7 makes new ones", summary["not_run"][cases[0]])
 
+    def test_an_arm_whose_plug_slipped_is_not_done(self):
+        """The board refuses the update, for it does not know whether the servos hold: no failure of the board."""
+        rig = Rig(self, variant=BENCH)
+        for sid in range(1, 7):
+            rig.sb.bus.set_silent(sid, True)
+        verdict, summary = self.run_p7(rig, p7.CASES[:1])
+        self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+        self.assertIn("does not know that the arm is limp", summary["not_run"]["cut-01"])
+
     def test_it_asks_for_the_plugs_only_where_one_is_pulled(self):
         rig = Rig(self, variant=BENCH, images={900: {"crash": TASK_WDT}})
         with tempfile.TemporaryDirectory() as folder:

@@ -131,6 +131,9 @@ class Images:
                 continue
             got = answered(Sender(arm).offer(data))
             arm.connect()                           # a new session ends what the offer began
+            if got == "dfu_state":
+                raise NotDone("the board does not know that the arm is limp: a servo has torque, or says nothing any more. Its plug and the 12 V in, the arm "
+                              "limp; or without an arm: both supplies out once, and in again")
             if got != "downgrade":
                 return data
             self.floor = image_build(data)

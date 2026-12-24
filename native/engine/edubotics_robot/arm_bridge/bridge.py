@@ -195,15 +195,16 @@ class ArmBridge:
         return None
 
     def _row(self) -> dict:
-        """``torqued`` is true before the arm is, and false only by a reading (``arm_watch.py`` has the table)."""
+        """``torqued`` is true before the arm is, if somebody holds it, and false only by a reading (``arm_watch.py`` has the
+        table)."""
         state, verdicts, refusal = self.events.link_state, self.events.verdicts, self.power.refusal
         code, sentence_de = verdicts["follower"]
         if code == "ok" and refusal is not None:
             code, sentence_de = refusal.code, refusal.sentence_de
-        newest = self.readings.now(FRESH_S)
+        newest, held = self.readings.now(FRESH_S), self.holds()
         return {"follower_state": state.follower if state else "connecting", "follower_code": code,
                 "follower_message": sentence_de, "leader_state": state.leader if state else "absent",
                 "leader_code": verdicts["leader"][0], "leader_message": verdicts["leader"][1],
-                "held": self.holds(), "torqued": True if self.power.coming else None if newest is None else newest.powered,
+                "held": held, "torqued": True if held and self.power.coming else None if newest is None else newest.powered,
                 "partial_samples": self._link.partial_samples()}
 

@@ -146,6 +146,18 @@ def test_it_speaks_from_the_connection_until_its_process_ends():
         assert len(said) > rows and not any(row["held"] for _, row in said[rows:])
 
 
+def test_what_was_announced_and_did_not_come_is_taken_back(rig):
+    from std_srvs.srv import SetBool
+
+    assert rig.call(SetBool, "/v1/set_torque", data=False).success
+    changes(rig, 1.0, torqued=False)
+    before = len(rig.said)
+    rig.link.answer("energise", "wrongway")
+    assert not rig.call(SetBool, "/v1/set_torque", data=True).success
+    changes(rig, 1.0, torqued=False)
+    assert [row["torqued"] for _, row in rig.said[before:]][0] is True
+
+
 def test_no_torque_comes_on_that_nobody_holds(rig):
     """The board lets go of an arm nobody beats for: it would come stiff and fall five minutes later."""
     from edubotics_robot import texts_de as ours
@@ -159,8 +171,8 @@ def test_no_torque_comes_on_that_nobody_holds(rig):
     answer = rig.call(SetBool, "/v1/set_torque", data=True)
     assert (answer.success, answer.message) == (False, ours.STATION_SILENT_DE)
     assert sum(call.what == "energise" for call in rig.link.calls) == 1
-    changes(rig, 1.0, torqued=False)
-    assert [row["torqued"] for _, row in rig.said[before:]][-1] is False, "and what was said is taken back"
+    time.sleep(1.2)
+    assert not [row for _, row in rig.said[before:] if row["torqued"]], "nor is it announced"
 
 
 @ON_THE_BOARD

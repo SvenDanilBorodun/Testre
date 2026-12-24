@@ -246,6 +246,17 @@ def test_a_torn_info_json_is_made_again_from_the_robot_and_the_files(tmp_path, n
 
 
 
+@needs_lerobot
+def test_what_the_new_info_json_says_of_the_videos_is_what_the_old_one_said(tmp_path):
+    """The encoder's settings too: no video names them, and without them the next lesson was recorded in a poorer quality."""
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_a', sessions=((12,),))
+    info = V.read_info(root)
+    (root / 'meta' / 'info.json').write_bytes(b'')
+    made = V.salvage(root, 'omx_f_a').info
+    for camera in V.video_keys_of(info):
+        assert made['features'][camera]['info'] == info['features'][camera]['info']
+
+
 def test_an_info_json_is_never_made_for_another_robots_rows(tmp_path):
     root = build_dataset(tmp_path / 'lena' / 'omx_f_a', joints=7)
     (root / 'meta' / 'info.json').write_bytes(b'')

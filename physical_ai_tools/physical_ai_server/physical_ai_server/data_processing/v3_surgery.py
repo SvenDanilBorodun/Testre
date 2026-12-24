@@ -951,6 +951,8 @@ def info_of_the_files(root, name) -> dict:
         except Exception as e:  # noqa: BLE001 — a damaged one, the next may say it
             _verdict(e)
     from lerobot.datasets.video_utils import get_video_info                 # function-local (sidecar fence)
+    from physical_ai_server.data_processing import record_profiles
+    encoder = record_profiles.new_encoder(record_profiles.DEFAULT_PROFILE).get('rgb_encoder')       # none for LeRobot 0.5.1
     videos = Path(root) / 'videos'
     if not videos.is_dir():
         raise SurgeryError('broken', 'info.json, and no videos')
@@ -958,6 +960,8 @@ def info_of_the_files(root, name) -> dict:
         for path in sorted(f for f in platform_compat.files_below(folder) if f.suffix == '.mp4'):
             try:
                 seen = _patiently(get_video_info, path)
+                if encoder and encoder.vcodec == seen['video.codec']:        # its settings, which no video names
+                    seen = _patiently(get_video_info, path, encoder)
                 features[folder.name] = {
                     'dtype': 'video', 'shape': [seen['video.height'], seen['video.width'], seen['video.channels']],
                     'names': ['height', 'width', 'channels'], 'info': seen}

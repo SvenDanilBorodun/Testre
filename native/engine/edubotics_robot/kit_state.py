@@ -20,6 +20,11 @@ content; a copy is deleted, for its original is somebody else's. The order of th
 needs: a copy that is no longer meant goes first, then ``seen.json`` says what will lie there, then this account's own go
 aside, then the new one takes the place. The next start comes to the same record from every point in between.
 
+**A measurement counts from the moment it is written whole.** The store writes a file beside its place and renames it, and
+Windows lets nobody rename over a file that another program has: a session can end between the two. ``kit_calib.survey``
+counts such a file like one in its place, for every account and by the same order, and the next start of its own account
+finishes what the store began.
+
 A record of another contract is no candidate beside a valid one. Where there is no valid one it is put in place all the same:
 the node then says that the calibration belongs to another version, and not that there never was one.
 
@@ -29,6 +34,7 @@ lies in the folder then holds. The station has the sentences (``edubotics_statio
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import math
@@ -118,25 +124,28 @@ class Account:
         was = found.lists[self.folder.name]
         self._holds, self._code = was.holds, was.code
         self._whose = {was.holds["fingerprint"]: was.holds["folder"]} if was.holds else {}
-        mine = {record.kind: record for record in found.records if record.folder == self.folder.name}
+        mine = {record.kind: record for record in found.records if record.folder == self.folder.name and not record.waits}
         records, refused = found.records + self._stand_in(mine, was, found.unread), []
         shutil.rmtree(self.folder / INCOMING, ignore_errors=True)            # of a start that was cut off
 
         @functools.cache
-        def verdict_of(folder: str, kind: str) -> str:
-            record = next(record for record in records if (record.folder, record.kind) == (folder, kind))
+        def verdict_of(folder: str, kind: str, waits: str) -> str:
+            record = next(record for record in records if (record.folder, record.kind, record.waits) == (folder, kind, waits))
             verdict = self._verdict(record, mine)
             if verdict == "none":
                 refused.append(folder)
+            elif verdict == "later":
+                found.unread.setdefault(folder, "it could not be judged now")
             return verdict
 
         def judge(record) -> str:
-            return verdict_of(record.folder, record.kind)
+            return verdict_of(record.folder, record.kind, record.waits)
         winner, verdict = kit_calib.select(records, judge)
         from physical_ai_server.utils import platform_compat
 
         with platform_compat.patience(HELD_S):
-            aside = self._take(winner, mine, judge, self._seen(was, found), was)
+            waiting = [record for record in found.records if record.folder == self.folder.name and record.waits]
+            aside = self._take(winner, mine, waiting, judge, self._seen(was, found), was)
         shutil.rmtree(self.folder / INCOMING, ignore_errors=True)
         if found.unread:
             _LOGGER.warning("it was chosen without the calibrations of these folders, which could not be read: "
@@ -149,16 +158,18 @@ class Account:
         """Our copy, for its original that is there and cannot be read just now: it won over everything we had seen."""
         if was.holds is None or was.holds["folder"] not in unread:
             return []
-        return [record._replace(folder=was.holds["folder"], copy_of=None, blind=frozenset(),
+        return [record._replace(folder=was.holds["folder"], copy_of=None, stands_in=True, blind=frozenset(was.unread),
                                 seen={**dict.fromkeys(record.seen, -1), record.fingerprint: 0})
                 for record in mine.values() if record.copy_of is not None]
 
     def _verdict(self, record, mine: dict) -> str:
-        """``ok``, ``contract_changed`` or ``none``: today's store over the file that will be used, then the gates."""
+        """``ok``, ``contract_changed`` or ``none``: today's store over the file that will be used, then the gates. ``later``: a
+        full disk or a held file kept it from being judged, which says nothing about the record."""
         store, keys = self._store, {"arm_check": self._store_module.REQUIRED_KEYS,
                                     "camera_only": self._store_module.CAMERA_ONLY_REQUIRED_KEYS}[record.kind]
         if set(keys) <= set(record.data) and record.data["contract_hash"] != self._contract.contract_hash():
             return "contract_changed"                        # hundreds after an update of the app: none is written down
+        path = self._path(record.kind)
         try:
             if not _is_there(record, mine):
                 store = self._store_module.Store(str(self.folder / INCOMING))
@@ -167,7 +178,12 @@ class Account:
                 path.write_bytes(record.raw)
             read = store.read_camera_only if record.kind == "camera_only" else store.read
             got = read(self._profile, self._size)
+            if got.status == "none":                         # the store says so of a file it could not open as well
+                path.read_bytes()
             why = why_not(record.kind, got.data, self._contract.arm_key(self._profile)) if got.status == "ok" else got.status
+        except OSError as error:
+            _LOGGER.error(f"the {record.kind} of {record.folder} could not be judged now ({_named(error)})")
+            return "later"
         except Exception as error:   # noqa: BLE001 - whatever a file holds: no product wrote one that cannot be judged
             why = f"it cannot be judged ({type(error).__name__}: {error})"[:300]
         if why in ("", "contract_changed"):
@@ -191,21 +207,27 @@ class Account:
 
     # ── the files ──────────────────────────────────────────────────────────
 
-    def _take(self, winner, mine: dict, judge, now, was) -> list:
-        """Make ``winner`` the one record of this folder; what was set aside. The module's text says why in this order."""
+    def _take(self, winner, mine: dict, waiting: list, judge, now, was) -> list:
+        """Make ``winner`` the one record of this folder; the words under which others were set aside. The module's text says why
+        in this order."""
         from physical_ai_server.utils import platform_compat
 
         keep = winner.kind if winner is not None and _is_there(winner, mine) else None
         for kind, record in mine.items():
             if kind != keep and record.copy_of is not None:
                 self._tried(f"delete the old copy of {record.copy_of}", platform_compat.unlink_with_retry, self._path(kind))
-        aside = [(kind, "rejected" if kind not in mine or mine[kind].data is None or judge(mine[kind]) == "none" else "superseded")
-                 for kind in kit_calib.RECORDS
+        aside = [(self._path(kind), kind, "rejected" if kind not in mine or mine[kind].data is None or judge(mine[kind]) == "none"
+                  else "superseded") for kind in kit_calib.RECORDS
                  if kind != keep and os.path.lexists(self._path(kind)) and not (kind in mine and mine[kind].copy_of)]
+        aside += [(self.calibration / record.waits, record.kind, "rejected" if judge(record) == "none" else "superseded")
+                  for record in waiting if record is not winner and judge(record) != "later"]
         holds = None if winner is None else {"fingerprint": winner.fingerprint, "folder": winner.folder}
-        self._code = self._why(winner, [word for _, word in aside], was)
-        staged = None
-        if winner is not None and keep is None:
+        self._code = self._why(winner, [word for *_, word in aside], was)
+        if winner is None or keep is not None:
+            staged = None
+        elif winner in waiting:
+            staged = self.calibration / winner.waits         # one rename finishes what the store began
+        else:
             staged = self.folder / INCOMING / kit_calib.CALIBRATION / kit_calib.RECORDS[winner.kind]
             if not self._tried("bring in the new calibration", self._stage, staged, winner.raw):
                 staged = None
@@ -215,11 +237,15 @@ class Account:
             staged = None                                    # a copy nobody could tell from a measurement of our own
         self._holds = holds
         self._whose |= {holds["fingerprint"]: holds["folder"]} if holds else {}
-        for kind, word in aside:
-            self._tried(f"set the {kind} aside", self._set_aside, kind, word)
+        for path, kind, word in aside:
+            self._tried(f"set the {kind} aside", self._set_aside, path, kind, word)
         if staged is not None and not os.path.lexists(self._path(winner.kind)):
             self._tried("put the new calibration in its place", platform_compat.replace_with_retry, staged, self._path(winner.kind))
             self._store_module._fsync_dir(str(self.calibration))
+        with contextlib.suppress(FileNotFoundError):         # what else the store began to write and never finished
+            for name in os.listdir(self.calibration):
+                if kit_calib.UNPLACED.fullmatch(name) and name not in {record.waits for record in waiting}:
+                    self._tried(f"delete {name}", platform_compat.unlink_with_retry, self.calibration / name)
         return aside
 
     def _path(self, kind: str) -> Path:
@@ -242,14 +268,14 @@ class Account:
             file.flush()
             os.fsync(file.fileno())
 
-    def _set_aside(self, kind: str, word: str) -> None:
+    def _set_aside(self, path: Path, kind: str, word: str) -> None:
         """Under a name of its content: the same bytes twice are one file, and nothing else is ever in its way."""
         from physical_ai_server.utils import platform_compat
 
-        with open(self._path(kind), "rb") as file:
+        with open(path, "rb") as file:
             raw = file.read(kit_calib.FILE_MAX + 1)
         name = hashlib.sha256(raw).hexdigest()[:16] if len(raw) <= kit_calib.FILE_MAX else secrets.token_hex(8)
-        platform_compat.replace_with_retry(self._path(kind), self.calibration / f"{kind}.{word}-{name}.json")
+        platform_compat.replace_with_retry(path, self.calibration / f"{kind}.{word}-{name}.json")
         _LOGGER.warning(f"this account's {kind} was set aside as {kind}.{word}-{name}.json")
 
     # ── what is said ───────────────────────────────────────────────────────

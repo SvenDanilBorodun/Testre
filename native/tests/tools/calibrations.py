@@ -11,6 +11,7 @@ one kit differ by the second they were made in, as two real ones would. ``Pc`` i
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import functools
 import json
@@ -18,6 +19,7 @@ import math
 import os
 from pathlib import Path
 import sys
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "native" / part) for part in ("engine", "protocol")]
@@ -128,6 +130,25 @@ class Pc:
         self.store(sid).write_camera_only(record)
         self.store(sid).retire_arm_check()
         return record
+
+    def stopped_while_saving(self, sid: str, kind: str = "arm_check", **how) -> dict:
+        """The store has written it whole, another program has the file it is to replace, and the robot is stopped: what the
+        real store leaves behind then."""
+        record = {"arm_check": arm_check, "camera_only": camera_only}[kind](self.utc(), **how)
+        store = self.store(sid)
+
+        def gone(*_):
+            raise SystemExit
+        with mock.patch.object(os, "replace", gone), mock.patch.object(os, "unlink", lambda path: None), \
+                contextlib.suppress(SystemExit):
+            (store.write if kind == "arm_check" else store.write_camera_only)(record)
+        return record
+
+    def waits_in(self, sid: str) -> list:
+        """What never came to its place there."""
+        folder = self.file(sid, "x").parent
+        return [json.loads((folder / name).read_text("utf-8")) for name in sorted(os.listdir(folder) if folder.exists() else [])
+                if name.endswith(".tmp") and name.startswith((".arm_check.json.", ".camera_only.json."))]
 
     def lies_in(self, sid: str) -> dict:
         """What of the two kinds is there."""

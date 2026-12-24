@@ -233,8 +233,9 @@ def test_the_node_s_own_readers_stop_no_write_of_the_store(tmp_path, monkeypatch
             thread.join(30)
 
 
-def test_another_program_s_reader_is_waited_for_or_told(tmp_path):
-    """A scanner, a backup: with time given to the thread the store waits; without, the old one stands and the caller knows."""
+def test_another_program_s_reader_is_waited_for_or_told(tmp_path, record_property):
+    """A scanner, a backup: with time given to the thread the store waits, and no reader of ours waits with it; without, the old
+    one stands and the caller knows."""
     first = arm_check(1)
     from physical_ai_server.utils import platform_compat
     from physical_ai_server.workflow.autocal import store
@@ -251,13 +252,66 @@ def test_another_program_s_reader_is_waited_for_or_told(tmp_path):
         with pytest.raises(PermissionError):
             ours.retire_arm_check()
         assert ours.read("v1_studio").data["rms"] == 1 and os.listdir(Path(ours.path).parent) == ["arm_check.json"]
-        threading.Timer(1.0, lambda: reader.communicate("x", timeout=30)).start()
-        with platform_compat.patience(30):
-            ours.write(arm_check(3))
-        assert ours.read("v1_studio").data["rms"] == 3
+        third = arm_check(3)
+
+        def wait():
+            with platform_compat.patience(60):
+                ours.write(third)
+        writer = threading.Thread(target=wait)
+        writer.start()
+        longest, reads, end = 0.0, 0, time.monotonic() + 3.0
+        while time.monotonic() < end:
+            began = time.perf_counter()
+            assert ours.read("v1_studio").data["rms"] == 1
+            longest, reads = max(longest, time.perf_counter() - began), reads + 1
+        assert writer.is_alive(), "it waits all the while"
+        record_property("reads_beside_a_waiting_writer", reads)
+        record_property("the_longest_of_them_s", round(longest, 4))
+        reader.communicate("x", timeout=30)
+        writer.join(60)
+        assert ours.read("v1_studio").data["rms"] == 3 and longest < 1.0
     finally:
         reader.kill()
         reader.wait(30)
+
+
+def test_an_arm_check_that_was_waiting_when_the_robot_was_stopped_is_taken_by_the_next_start(tmp_path, me):
+    """Another program has the old one open, the store waits, and its process is ended there, as „Stoppen“ ends the tier."""
+    import calibrations
+    from edubotics_robot import kit_state
+
+    folder = folder_of(tmp_path, me, me)
+    inside, first, second = folder / kit_calib.CALIBRATION, calibrations.arm_check("2030-01-01T00:00:00Z"), calibrations.arm_check(
+        "2020-01-01T00:00:00Z")                              # by the clock the new one is the older one
+    from physical_ai_server.workflow.autocal import store
+
+    ours = store.Store(str(folder))
+    ours.write(first)
+    kit_state.Account(folder, calibrations.V1).choose()
+    (tmp_path / "second").write_text(json.dumps(second))
+    with open(ours.path, "rb"):
+        child = subprocess.Popen([sys.executable, "-c", """if True:
+            import json, sys
+            sys.path.insert(0, sys.argv[1])
+            from physical_ai_server.utils import platform_compat
+            from physical_ai_server.workflow.autocal import store
+            with platform_compat.patience(60):
+                store.Store(sys.argv[2]).write(json.load(open(sys.argv[3])))""", str(calibrations.SERVER), str(folder),
+                                  str(tmp_path / "second")])
+        try:
+            end = time.monotonic() + 60
+            while time.monotonic() < end and child.poll() is None and not [
+                    name for name in os.listdir(inside) if kit_calib.WAITING.fullmatch(name)]:
+                time.sleep(0.05)
+            time.sleep(1.0)
+            assert child.poll() is None, "it waits"
+        finally:
+            child.kill()
+            child.wait(30)
+    assert ours.read(calibrations.V1).data == first
+    word = kit_state.Account(folder, calibrations.V1).choose()
+    assert (word["code"], word["created_utc"]) == ("own", second["created_utc"]) and ours.read(calibrations.V1).data == second
+    assert sorted(name.partition("-")[0] for name in os.listdir(inside)) == ["arm_check.json", "arm_check.superseded", "seen.json"]
 
 
 def test_the_names_of_accounts_by_windows_own_words(me, record_property):

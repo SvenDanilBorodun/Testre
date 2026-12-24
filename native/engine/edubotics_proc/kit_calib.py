@@ -99,6 +99,10 @@ CALIBRATION = "calibration"
 RECORDS = {"arm_check": "arm_check.json", "camera_only": "camera_only.json"}
 VOLATILE = "target_removed"                  # the one key the store changes in a record that stays the same one
 SEEN = "seen.json"
+# What the store writes whole before it puts it in its place (``tempfile.mkstemp``'s names): of a record, and of any file.
+WAITING = re.compile(r"\.(arm_check|camera_only)\.json\.\w+\.tmp")
+UNPLACED = re.compile(r"\.\w+\.json\.\w+\.tmp")
+WAITING_MAX = 8                              # of one folder: there is one, or none
 FILE_MAX = 1 << 18                           # a record has 3 KB, a list of 300 accounts 40
 OWN_S = 10.0
 ANSWER_S = 5.0                               # an open waits for as long as somebody else's oplock says: then without it
@@ -134,6 +138,8 @@ class Record(NamedTuple):
     seen: dict                               # {fingerprint: its place} of its account's list
     blind: frozenset                         # the folders its account could not read when it made this one
     copy_of: Optional[str]                   # the folder it was copied from; it is nobody's measurement
+    waits: str = ""                          # the file's name, when it was written whole and never came to its place
+    stands_in: bool = False                  # another account's, known by our copy alone: whether it still lies there is not known
 
     @property
     def created_utc(self) -> str:
@@ -146,8 +152,11 @@ class Record(NamedTuple):
         return place is not None and place < self.seen.get(self.fingerprint, len(self.seen))
 
     def is_newer_than(self, other: "Record") -> bool:
-        """Its account had seen the other one, or the other's would have seen this one, had it been there."""
-        return self.had_seen(other) or not other.had_seen(self) and self.folder not in other.blind
+        """Its account had seen the other one, or the other's would have seen this one, had it been there. That one can have been
+        gone by then says less, so it yields to the same claim of a record that does lie there."""
+        if self.had_seen(other) or other.had_seen(self) or self.folder in other.blind:
+            return self.had_seen(other)
+        return not self.stands_in or other.stands_in or not other.is_newer_than(self)
 
 
 class List(NamedTuple):
@@ -382,18 +391,23 @@ def _folder(path: Path) -> tuple:
         with SYSTEM.held(path / CALIBRATION) as facts:
             if facts.reparse or not facts.folder or _inside_verdict(facts, sid) != "ok":
                 return [], List()
-            for name in (*RECORDS.values(), SEEN):
+            waiting = sorted(name for name in os.listdir(path / CALIBRATION) if WAITING.fullmatch(name))[:WAITING_MAX]
+            for name in (*RECORDS.values(), SEEN, *waiting):
                 with contextlib.suppress(FileNotFoundError):
                     raws[name] = SYSTEM.read(path / CALIBRATION / name, trusted, FILE_MAX)
     own = _list(raws.get(SEEN))
     seen, records = {mark: place for place, mark in enumerate(own.seen)}, []
-    for kind, name in RECORDS.items():
-        if name in raws:
+    for name in raws:
+        waits = WAITING.fullmatch(name)
+        if name != SEEN:
             data, mark = _document(raws[name])
+            if waits and (data is None or mark in [record.fingerprint for record in records]):
+                continue                                     # the power went while it was written, or it is in its place by now
+            kind = waits[1] if waits else name.removesuffix(".json")
             is_a_copy = own.holds is not None and mark == own.holds["fingerprint"] and own.holds["folder"] != path.name
             blind = own.blind.get(mark, ()) if mark in seen else own.unread
             records.append(Record(path.name, kind, raws[name], data, mark, seen, frozenset(blind),
-                                  own.holds["folder"] if is_a_copy else None))
+                                  own.holds["folder"] if is_a_copy else None, waits[0] if waits else ""))
     return records, own
 
 

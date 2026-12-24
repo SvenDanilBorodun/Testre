@@ -127,7 +127,7 @@ def test_a_tier_that_stalls_while_the_arm_stands_latches_nothing(arm):
 
 @ON_THE_BOARD
 def test_a_tier_that_dies_in_a_motion_leaves_an_arm_that_stops_and_holds(arm):
-    arm().on_its_way().tier.process.kill()
+    arm().on_its_way().tier.dies()
     died = time.monotonic()
     while arm.kernel()["state_name"] != "hold":
         assert time.monotonic() - died < 3.5

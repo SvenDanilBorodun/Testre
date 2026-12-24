@@ -332,8 +332,11 @@ def _slot(number: int, kit: Kit) -> bytes:
 def _kit_in(slot: bytes) -> Optional[tuple]:
     """``(number, kit)`` when these are the very bytes ``_slot`` writes for the two, else ``None``. The writer is the one
     definition of a slot, for the reader as well: a letter that cannot be written, a length in another unit, a number without
-    a next one, one key twice, a sum that does not fit all differ from it. A key a later version adds does too, so that
-    version has to read this form as well."""
+    a next one, one key twice, a sum that does not fit all differ from it.
+
+    So does a key a later version adds, and an older app beside it on the same PC takes the newer file for none at all: only
+    showing its status, it writes its own over it. That app is out by then and nobody repairs it. **A form that changes after
+    the first release gets a file of its own**, and the new app reads this one as well."""
     with contextlib.suppress(ValueError, RecursionError):
         _, number, text = slot.split(b" ", 2)
         number, kit = int(number), _kit(json.loads(text))

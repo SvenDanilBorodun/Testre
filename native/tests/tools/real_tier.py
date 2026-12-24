@@ -8,9 +8,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import json
+import os
 from pathlib import Path
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -90,6 +94,14 @@ class RealTier:
                 self.process.kill()
                 self.process.wait(30)
         self.parent.close()
+
+    def dies(self) -> None:
+        """Killed, as by the task manager. Windows' job ends what it had started; here that is this method's to do."""
+        started = subprocess.run(["pgrep", "-P", str(self.process.pid)], capture_output=True, text=True).stdout.split()
+        self.process.kill()
+        for pid in started:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(pid), signal.SIGKILL)
 
     # ── the page ───────────────────────────────────────────────────────────
     async def _page(self, port: int) -> None:

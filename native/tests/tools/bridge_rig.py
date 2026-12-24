@@ -124,6 +124,7 @@ class Rig:
         self.bridge.create_node()
         self._listen()
         time.sleep(self._node_after_s)
+        self.node_at = time.monotonic()
         self.server = Server(self.context)
         self.executor = MultiThreadedExecutor(num_threads=8, context=self.context)
         self.executor.add_node(self.server)

@@ -718,7 +718,10 @@ class Supervisor:
             elif why is None:
                 verdict = self._ask_the_arm_link(over)
         except Exception as error:   # noqa: BLE001 - whatever the arm link did: there is no verdict
-            _LOGGER.error(f"the arms could not be looked at ({type(error).__name__}: {error})")
+            if over.is_set():
+                _LOGGER.info("the arms: the look was ended before it had an answer")
+            else:
+                _LOGGER.error(f"the arms could not be looked at ({type(error).__name__}: {error})")
             verdict = Verdict("armlink_gone", texts_de.LOOK_FAILED_DE)
         if verdict is not None:
             self._verdict_at = time.monotonic()

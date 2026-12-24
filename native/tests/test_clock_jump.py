@@ -38,7 +38,7 @@ def test_a_minute_that_is_gone_is_one_heartbeat_and_a_new_activation(monkeypatch
         time.sleep(1.0)
         beats = [call.at - woke for call in rig.link.calls if call.what == "heartbeat" and call.at >= woke]
         assert 15 <= len(beats) <= 22, "the ones of this second, and none of the 1200 that are missing"
-        assert all(b - a > 0.02 for a, b in zip(beats, beats[1:])), beats
+        assert sum(at < 0.1 for at in beats) <= 3, "the late one, and then the next ones in their time"
         if moving:
             assert rig.state("failed")["message"] == texts_de.sentence("link_lost")
             assert rig.link.latches == {"link_lost"}

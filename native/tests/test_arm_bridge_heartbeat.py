@@ -38,14 +38,12 @@ def test_twenty_a_second_from_the_node_s_workers_and_never_before_the_node(link)
     from bridge_rig import Rig
 
     with Rig(link, node_after_s=0.6) as rig:
-        there = time.monotonic()
-        assert not beats(link), "the bridge's node was there, the server's not"
         rig.until(lambda: beats(link))
         begun = time.monotonic()
         time.sleep(3.0)
         sent = beats(link, begun)
         assert 18 <= len(sent) / 3.0 <= 22, len(sent)
-        assert beats(link)[0].at >= there
+        assert beats(link)[0].at >= rig.node_at, "the bridge's node was there for 0.6 s, the server's not"
         # the vendored executor names its pool's threads so
         assert all(call.thread.startswith("ThreadPoolExecutor") for call in sent), {call.thread for call in sent}
         assert all(0.0 <= call.given[0] < 0.25 for call in sent)

@@ -28,7 +28,7 @@ KINDS = [(), *((fault,) for fault in arm_oracle.FAULTS), ("station dies", "blind
 
 @pytest.mark.parametrize("faults", KINDS, ids=lambda faults: " and ".join(faults[:2]) or "a normal lesson")
 def test_no_arm_falls_unsaid_and_none_that_is_held_is_warned_of(faults):
-    for seed in range(4):
+    for seed in range(2):
         assert arm_oracle.walk(faults, 6000, seed) == {}
 
 

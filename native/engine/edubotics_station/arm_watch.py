@@ -12,15 +12,16 @@ tier has said so lately, and everything else is „nobody holds it“; the board
 **What a tier says**, in EVERY ``arm_state`` (``Supervisor`` names the other fields):
 
 =================== ====================================================================================================
-``held``            ``true``: a heartbeat went to the board within the last second (the board's own ``T_LINK``), over an arm
-                    link whose follower is ``ok``. ``false``: anything else - the cable is out, the board or the arm link is
-                    gone, the node's loop does not turn, the tier sends none while it ends. Read off the last heartbeat,
-                    never off „it began once“.
+``held``            ``true``: within the last second (the board's own ``T_LINK``) the tier sent a heartbeat AND something came
+                    from the board, over an arm link whose follower is ``ok``. One that was handed over has reached nobody
+                    yet: an arm link that hangs takes them all. ``false``: anything else - the cable is out, the board or the
+                    arm link is gone or hangs, the node's loop does not turn, the tier sends none while it ends. Read off the
+                    last of both, never off „it began once“.
 ``torqued``         ``true`` BEFORE the arm is put under power, which waits until the station has taken the line, and the line
                     says ``held: true`` as well: an arm that nobody holds is not put under power. ``false`` only from a
                     reading that shows the arm limp; ``null`` while there is no reading. What was limp stays limp until
                     somebody says ``true``, also over the end of a tier: so one that lays the arm down says so first.
-``follower_state``  ``ok`` only while the board answers.
+``follower_state``  ``ok`` only while the board is there.
 =================== ====================================================================================================
 
 **When:** at once when one of the three changes, and at least every ``WORD_S`` although nothing changed, from the moment the

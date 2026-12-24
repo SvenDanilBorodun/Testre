@@ -133,10 +133,7 @@ class HubReads:
         return (token, hf_token_store.fingerprint(token)) if token else (None, None)
 
     def api(self, token):
-        if self._api_factory is not None:
-            return self._api_factory(token)
-        from huggingface_hub import HfApi
-        return HfApi(token=token)
+        return (self._api_factory or hf_token_store.hub_api)(token)
 
     def _cached(self, repo, head, kind, fn):
         key = (repo, head)
@@ -185,7 +182,7 @@ class HubReads:
         with self._lock:
             if fp in self._whoami:
                 return self._whoami[fp]
-        name = api.whoami()['name']
+        name = hf_token_store.account_of(api)
         with self._lock:
             self._whoami[fp] = name
             while len(self._whoami) > WHOAMI_CACHE_MAX:

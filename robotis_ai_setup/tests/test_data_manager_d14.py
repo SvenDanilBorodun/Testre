@@ -132,7 +132,7 @@ def _entry(path, data):
 
 class FakeHub:
     """One dataset repo whose content is ``files``; every call counted. Called
-    as ``HfApi()`` it returns itself."""
+    as ``hf_token_store.hub_api()`` it returns itself."""
 
     def __init__(self, account='maxmuster'):
         self.account = account
@@ -224,9 +224,9 @@ class D14Case(BoundedTestCase):
 
     def setUp(self):
         self.hub = FakeHub()
-        saved = (MOD.HfApi, MOD.LeRobotDatasetWrapper, MOD._resume_compatibility_check)
+        saved = (MOD.hf_token_store.hub_api, MOD.LeRobotDatasetWrapper, MOD._resume_compatibility_check)
         self.addCleanup(self._restore, saved)
-        MOD.HfApi = self.hub
+        MOD.hf_token_store.hub_api = self.hub
         self.opened = []
         MOD.LeRobotDatasetWrapper = F.wrapper_stub(
             lambda repo, root: self.opened.append(repo) or F._OpenedDataset())
@@ -242,7 +242,7 @@ class D14Case(BoundedTestCase):
 
     @staticmethod
     def _restore(saved):
-        MOD.HfApi, MOD.LeRobotDatasetWrapper, MOD._resume_compatibility_check = saved
+        MOD.hf_token_store.hub_api, MOD.LeRobotDatasetWrapper, MOD._resume_compatibility_check = saved
 
     # -- helpers ------------------------------------------------------------------
 
@@ -548,15 +548,16 @@ class TheOldPageDownloadGuards(BoundedTestCase):
         self.outside = pathlib.Path(tempfile.mkdtemp(prefix='dm_olddl_out_')).resolve()
         for p in (self.root, self.outside):
             self.addCleanup(shutil.rmtree, p, ignore_errors=True)
-        saved = (MOD.dataset_paths.dataset_root, MOD.snapshot_download)
+        saved = (MOD.dataset_paths.dataset_root, MOD.hf_token_store.hub_api)
         self.addCleanup(self._restore, saved)
         MOD.dataset_paths.dataset_root = lambda: self.root
         self.fetched = []
-        MOD.snapshot_download = lambda **kw: self.fetched.append(kw) or str(kw['local_dir'])
+        MOD.hf_token_store.hub_api = lambda: types.SimpleNamespace(
+            snapshot_download=lambda **kw: self.fetched.append(kw) or str(kw['local_dir']))
 
     @staticmethod
     def _restore(saved):
-        MOD.dataset_paths.dataset_root, MOD.snapshot_download = saved
+        MOD.dataset_paths.dataset_root, MOD.hf_token_store.hub_api = saved
 
     def download(self, repo_id):
         return MOD.DataManager.download_huggingface_repo(repo_id, 'dataset')
@@ -774,6 +775,7 @@ class TheHfWorker(BoundedTestCase):
         # the parent side: the status gets repo_type + info_json, even when the
         # extras item arrives after the result tuple
         worker = self.W.HfApiWorker.__new__(self.W.HfApiWorker)
+        worker._looking = threading.Lock()
         worker.logger = self.W.logging.getLogger('d14')
         worker.logger.disabled = True
         worker.is_processing = True

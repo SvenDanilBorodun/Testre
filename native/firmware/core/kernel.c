@@ -25,6 +25,25 @@
 #define BP_MUTANT_IS(n) 0
 #endif
 
+/* What the bench image may be built with, for the motion gates X1, X4, X5 and X8 (build.sh --acceleration,
+ * --tracker), and no other image: another Acceleration with every goal of every mode, and the tracker. ENERGISE's
+ * seed keeps the driver's own. */
+#if BP_VARIANT != BP_VARIANT_BENCH && \
+    (defined(BP_BENCH_ACCELERATION) || (!defined(BP_HOST_BUILD) && defined(BP_TRACKER) && BP_TRACKER))
+#error "another Acceleration or the tracker is for the bench image alone"
+#endif
+#if defined(BP_BENCH_ACCELERATION)
+#if BP_BENCH_ACCELERATION < 0 || BP_BENCH_ACCELERATION > 254
+#error "Acceleration (register 41) is 0 to 254"
+#endif
+#undef BP_ACCELERATION_MOVING
+#undef BP_ACCELERATION_TELEOP
+#undef BP_ACCELERATION_SETPOINT
+#define BP_ACCELERATION_MOVING BP_BENCH_ACCELERATION
+#define BP_ACCELERATION_TELEOP BP_BENCH_ACCELERATION
+#define BP_ACCELERATION_SETPOINT BP_BENCH_ACCELERATION
+#endif
+
 #define N BP_ARM_N_SERVOS
 #define ALL ((uint8_t)((1u << N) - 1u))
 #define BIT(b) ((uint16_t)(1u << (b)))
@@ -61,8 +80,13 @@ static const int32_t k_win_lo[N] = BP_ARM_WINDOW_LO_INIT;
 static const int32_t k_win_hi[N] = BP_ARM_WINDOW_HI_INIT;
 static const uint8_t k_zeros[N] = {0};
 
-static void lock(bp_kernel_t *k) { k->hal->lock(k->hal->ctx); }
-static void unlock(bp_kernel_t *k) { k->hal->unlock(k->hal->ctx); }
+/* bp_kernel_t.summary: kernel state in bits 0–7, torque mask in 8–15, latches in 16–30, and SUMMARY_READY
+ * once the kernel has taken the first probe's verdict. */
+#define SUMMARY_READY 0x80000000u
+_Static_assert((L_DEFINED & 0x8000u) == 0u, "latch bit 15 would hide SUMMARY_READY");
+_Static_assert((BP_KCMD_QUEUE & (BP_KCMD_QUEUE - 1)) == 0, "the command ring's slots must be a power of two");
+_Static_assert(BP_KCMD_QUEUE + BP_REQ_SLOTS <= BP_OUT_ANSWERS, "an ACK could find the up ring full");
+
 static int64_t now_us(bp_kernel_t *k) { return k->hal->now_us(k->hal->ctx); }
 
 static int moving_state(uint8_t s) { return s == S_MOVING || s == S_STOPPING; }
@@ -94,22 +118,19 @@ static void event(bp_kernel_t *k, uint16_t code, uint32_t cmd_id, uint8_t joint_
     bp_board_send(k->board, m);
 }
 
-/* The ACK of an applied (or refused) command, and its result kept for a duplicate. */
+/* What the link side reads of the bus side: before the answer of every command and at the cycle's end. */
+static void publish_summary(bp_kernel_t *k)
+{
+    atomic_store_explicit(&k->summary, SUMMARY_READY | (uint32_t)k->latch << 16 | (uint32_t)k->torque_mask << 8 | k->state,
+                          memory_order_release);
+}
+
+/* The ACK of an applied (or refused) command. */
 static void answer(bp_kernel_t *k, uint32_t cmd_id, uint16_t result, uint16_t detail)
 {
-    size_t i;
-    lock(k);
-    for (i = 0; i < BP_KCMD_MEMORY; i++) {
-        if (k->mem[i].state == 1u && k->mem[i].cmd_id == cmd_id) {
-            k->mem[i].state = 2;
-            k->mem[i].result = result;
-            k->mem[i].detail = detail;
-            break;
-        }
-    }
-    unlock(k);
+    publish_summary(k);
     k->last_cmd_id = cmd_id;
-    bp_board_ack(k->board, &k->msg, cmd_id, result, detail);
+    bp_board_answer(k->board, k->session, cmd_id, result, detail);
 }
 
 /* ── the bus ─────────────────────────────────────────────────────────────── */
@@ -191,15 +212,20 @@ static void write_goals(bp_kernel_t *k, const int32_t goal[N], uint8_t mask, uin
 }
 
 /* ── state changes ───────────────────────────────────────────────────────── */
+/* TELEOP or SETPOINT ends (or was not on): the link side takes no frame from here on. */
+static void leave_mode(bp_kernel_t *k)
+{
+    bp_gen_leave(&k->gen, &k->inbox);
+    atomic_store_explicit(&k->accepts, k->episode << 8 | BP_MODE_HOLD, memory_order_release);
+}
+
 /* The state a torque mask leaves: no torque → LIMP, some → MIXED_TORQUE (a fault state keeps its name;
  * a full mask keeps the state it has). */
 static void settle_state(bp_kernel_t *k)
 {
     if (k->state == S_BUS_SILENT || k->state == S_PROVISION_FAULT || k->state == S_BOOT_PROBING) return;
     if ((k->torque_mask & ALL) == ALL) return;
-    lock(k);
-    bp_gen_leave(&k->gen, &k->inbox); /* no frame is taken in LIMP or MIXED_TORQUE */
-    unlock(k);
+    leave_mode(k); /* no frame is taken in LIMP or MIXED_TORQUE */
     k->state = (k->torque_mask & ALL) == 0u ? S_LIMP : S_MIXED;
 }
 
@@ -208,11 +234,7 @@ static void settle_state(bp_kernel_t *k)
 static void hold(bp_kernel_t *k, int kind)
 {
     size_t j;
-    if (mode_state(k->state)) {
-        lock(k);
-        bp_gen_leave(&k->gen, &k->inbox);
-        unlock(k);
-    }
+    if (mode_state(k->state)) leave_mode(k);
     bp_exec_clear(&k->exec);
     if (kind == HOLD_MEASURED) {
         /* A servo that did not answer this cycle keeps its commanded goal (HOLD_COMMANDED for that
@@ -255,22 +277,19 @@ static void settle(bp_kernel_t *k)
 /* ── boot: the probe's verdict ───────────────────────────────────────────── */
 static void adopt(bp_kernel_t *k, int64_t t)
 {
-    bp_probe_result_t p;
+    const bp_probe_result_t *p = &k->board->probe;
     size_t j;
-    lock(k);
-    p = k->board->probe;
-    unlock(k);
-    k->state = p.kernel_state;
-    k->torque_mask = (uint8_t)(p.torque_mask & ALL);
+    k->state = p->kernel_state;
+    k->torque_mask = (uint8_t)(p->torque_mask & ALL);
     k->torque_read_mask = k->torque_mask;
     for (j = 0; j < N; j++) {
-        int32_t present = p.servos[j].v[BP_FP_SLOT_PRESENT];
+        int32_t present = p->servos[j].v[BP_FP_SLOT_PRESENT];
         k->pos[j] = present >= 0 ? bp_fbus_decode_sm((uint16_t)present, BP_SIGN_BIT_POSITION) : 0;
         k->held[j] = k->pos[j];
-        if ((k->torque_mask & (1u << j)) && p.goal[j] >= 0) {
+        if ((k->torque_mask & (1u << j)) && p->goal[j] >= 0) {
             /* the servo clamps its goal into its window; a seed written just before the reset may
              * lie outside it (FX-C3a) */
-            int32_t g = bp_fbus_decode_sm((uint16_t)p.goal[j], BP_SIGN_BIT_POSITION);
+            int32_t g = bp_fbus_decode_sm((uint16_t)p->goal[j], BP_SIGN_BIT_POSITION);
             k->held[j] = g < k_win_lo[j] ? k_win_lo[j] : (g > k_win_hi[j] ? k_win_hi[j] : g);
         }
         k->goal[j] = k->held[j];
@@ -299,10 +318,10 @@ static uint32_t cmd_id_of(const bp_msg_t *m)
     }
 }
 
-_Static_assert(BP_KCMD_MEMORY > BP_KCMD_QUEUE, "the duplicate memory must outlast a full queue (FW-1)");
+_Static_assert(BP_KCMD_MEMORY > BP_KCMD_QUEUE, "the duplicate memory must outlast the commands under way (FW-1)");
 
-/* A slot for a new command id (lock held): a free one, else the oldest answered one. A queued slot
- * is never taken: at most q_count (< BP_KCMD_QUEUE < BP_KCMD_MEMORY) slots are queued. */
+/* A slot for a new command id: a free one, else the oldest answered one. A waiting slot is never taken:
+ * at most BP_KCMD_QUEUE (< BP_KCMD_MEMORY) wait. */
 static bp_kmem_t *mem_slot(bp_kernel_t *k)
 {
     bp_kmem_t *best = NULL;
@@ -315,127 +334,182 @@ static bp_kmem_t *mem_slot(bp_kernel_t *k)
     return best;
 }
 
+/* The newest facts into `down`, whole. */
+static void hand_down(bp_kernel_t *k)
+{
+    k->down[k->down_pos.back] = k->facts;
+    bp_latest_publish(&k->down_pos);
+}
+
+/* A SETPOINT, judged on arrival by the mode the bus side takes frames in now; an accepted one carries that
+ * mode's episode, so a mode that ends (or begins) meanwhile never runs on it. */
+static void on_setpoint(bp_kernel_t *k, const bp_setpoint_t *f, int64_t rx_us)
+{
+    uint32_t accepts = atomic_load_explicit(&k->accepts, memory_order_acquire);
+    uint8_t mask = 0, verdict;
+    if (accepts >> 8 != k->offered_episode) {
+        k->offered.has_frame = 0;
+        k->offered_episode = accepts >> 8;
+    }
+    k->offered.mode = (uint8_t)(accepts & 0xFFu);
+    verdict = bp_gen_offer(&k->offered, f, rx_us, &mask);
+    if (verdict == BP_SP_ACCEPT) {
+        k->facts.frame = k->offered.frame;
+        k->facts.frame_us = k->offered.arrival_us;
+        k->facts.frame_episode = k->offered_episode;
+    } else {
+        uint32_t latches = atomic_load_explicit(&k->summary, memory_order_acquire) >> 16 & L_DEFINED;
+        k->facts.refused++;
+        k->facts.refused_rule = verdict;
+        k->facts.refused_mask = mask;
+        k->facts.refused_code = verdict != BP_SETPOINT_RULE_OUTSIDE_MODE ? 0u
+                                : latches ? BP_CODE_LATCHED : BP_CODE_BAD_MODE;
+    }
+    hand_down(k);
+}
+
 static int on_command(void *ctx, const bp_msg_t *m, int64_t rx_us)
 {
     bp_kernel_t *k = ctx;
     uint32_t cmd_id;
     size_t i;
-    int dup = -1, busy = 0;
-    uint16_t result = 0, detail = 0;
+    bp_kcmd_t *c;
     bp_kmem_t *slot;
     if (m->type == BP_TYPE_SETPOINT) {
-        uint8_t mask = 0, verdict;
-        lock(k);
-        verdict = bp_gen_offer(&k->inbox, &m->u.setpoint, rx_us, &mask);
-        if (verdict == BP_SP_ACCEPT) {
-            k->last_setpoint_us = rx_us;
-            if (rx_us > k->watch.stream_ref_us) k->watch.stream_ref_us = rx_us;
-        } else {
-            k->sp_refused++;
-            k->sp_rule = verdict;
-            k->sp_mask = mask;
-            k->sp_code = (uint16_t)(verdict == BP_SETPOINT_RULE_OUTSIDE_MODE
-                                        ? ((k->pub_latch & L_DEFINED) ? BP_CODE_LATCHED : BP_CODE_BAD_MODE)
-                                        : 0u);
-        }
-        unlock(k);
+        on_setpoint(k, &m->u.setpoint, rx_us);
         return 1;
     }
     cmd_id = cmd_id_of(m);
-    lock(k);
     for (i = 0; i < BP_KCMD_MEMORY; i++) {
-        if (k->mem[i].state != 0u && k->mem[i].cmd_id == cmd_id) {
-            dup = (int)k->mem[i].state;
-            result = k->mem[i].result;
-            detail = k->mem[i].detail;
-            break;
-        }
+        const bp_kmem_t *known = &k->mem[i];
+        if (known->state == 0u || known->cmd_id != cmd_id) continue;
+        /* a duplicate: answered from the memory, never re-applied; one still under way gets its one ACK
+         * when it is applied */
+        if (known->state == 2u) bp_board_link_ack(k->board, &k->link_msg, cmd_id, known->result, known->detail);
+        return 1;
     }
-    if (dup < 0 && k->q_count < BP_KCMD_QUEUE && (slot = mem_slot(k)) != NULL) {
-        bp_kcmd_t *c = &k->queue[(k->q_head + k->q_count) % BP_KCMD_QUEUE];
-        slot->cmd_id = cmd_id;
-        slot->stamp = k->mem_stamp++;
-        slot->state = 1;
-        c->msg = *m;
-        c->rx_us = rx_us;
-        c->session = k->session;
-        k->q_count++;
-    } else if (dup < 0) {
-        busy = 1; /* refused, not remembered: the host may send the same id again later (FW-1) */
+    if (k->waiting == BP_KCMD_QUEUE) {
+        /* refused, not remembered: the host may send the same id again later (FW-1) */
+        bp_board_link_ack(k->board, &k->link_msg, cmd_id, BP_CODE_BUSY, 0);
+        return 1;
     }
-    unlock(k);
-    if (dup == 2) bp_board_ack(k->board, &k->link_msg, cmd_id, result, detail); /* answered: never re-applied */
-    if (busy) bp_board_ack(k->board, &k->link_msg, cmd_id, BP_CODE_BUSY, 0);
-    return 1; /* a duplicate still queued gets its one ACK when it is applied */
+    slot = mem_slot(k);
+    slot->cmd_id = cmd_id;
+    slot->stamp = k->mem_stamp++;
+    slot->state = 1;
+    c = &k->commands[bp_spsc_next(&k->command_pos, BP_KCMD_QUEUE)];
+    c->msg = *m;
+    c->session = bp_board_link_session(k->board);
+    k->waiting++;
+    bp_spsc_push(&k->command_pos);
+    return 1;
+}
+
+static void on_answered(void *ctx, uint32_t session, const bp_ack_t *ack)
+{
+    bp_kernel_t *k = ctx;
+    size_t i;
+    k->waiting--;
+    if (session != bp_board_link_session(k->board)) return; /* the memory belongs to the session after it */
+    for (i = 0; i < BP_KCMD_MEMORY; i++) {
+        if (k->mem[i].state != 1u || k->mem[i].cmd_id != ack->cmd_id) continue;
+        k->mem[i].state = 2;
+        k->mem[i].result = ack->result;
+        k->mem[i].detail = ack->detail;
+        return;
+    }
+}
+
+static uint8_t on_waiting(void *ctx)
+{
+    return ((bp_kernel_t *)ctx)->waiting;
 }
 
 static void on_heartbeat(void *ctx, int64_t rx_us)
 {
     bp_kernel_t *k = ctx;
-    lock(k);
-    bp_watch_heartbeat(&k->watch, rx_us);
-    unlock(k);
+    k->facts.heartbeat_us = rx_us;
+    k->facts.heartbeat_session = bp_board_link_session(k->board);
+    hand_down(k);
 }
 
-static void on_session(void *ctx, uint8_t active)
+static void on_session(void *ctx)
 {
-    bp_kernel_t *k = ctx; /* lock held */
-    (void)active;
-    k->session++;
+    bp_kernel_t *k = ctx;
     memset(k->mem, 0, sizeof k->mem); /* command ids belong to their session */
     k->mem_stamp = 0;
-    bp_watch_session(&k->watch);
 }
 
 static void on_status(void *ctx, uint8_t *kernel_state, uint8_t *torque_mask)
 {
-    bp_kernel_t *k = ctx; /* lock held */
-    if (!k->pub_ready) return;
-    *kernel_state = k->pub_state;
-    *torque_mask = k->pub_mask;
+    bp_kernel_t *k = ctx;
+    uint32_t w = atomic_load_explicit(&k->summary, memory_order_acquire);
+    if (!(w & SUMMARY_READY)) return;
+    *kernel_state = (uint8_t)(w & 0xFFu);
+    *torque_mask = (uint8_t)(w >> 8 & 0xFFu);
 }
 
 static void on_boot_events(void *ctx)
 {
-    bp_kernel_t *k = ctx; /* lock held: the first EVENT boot of this boot has just gone out */
-    if (!k->pub_latch_restart) return;
+    bp_kernel_t *k = ctx; /* the first EVENT boot of this boot has just gone out */
+    uint32_t w = atomic_load_explicit(&k->summary, memory_order_acquire);
+    if (!(w >> 16 & L_RESTART_HOLD)) return;
     memset(&k->link_msg, 0, sizeof k->link_msg);
     k->link_msg.type = BP_TYPE_EVENT;
     k->link_msg.u.event.board_us = (uint64_t)now_us(k);
     k->link_msg.u.event.code = BP_CODE_RESTART_HOLD;
-    k->link_msg.u.event.joint_mask = k->pub_mask;
-    bp_board_send_locked(k->board, &k->link_msg);
+    k->link_msg.u.event.joint_mask = (uint8_t)(w >> 8 & 0xFFu);
+    bp_board_link_send(k->board, &k->link_msg);
 }
 
+/* ── the bus side of the hand-over ───────────────────────────────────────── */
+/* The newest heartbeat, frame and session. Asked at the cycle's start and again after every command
+ * taken: what the link side knew when it handed a command down is then known here too. */
+static void take_down(bp_kernel_t *k)
+{
+    const bp_down_t *d;
+    int fresh = bp_latest_take(&k->down_pos);
+    uint32_t session = bp_board_bus_session(k->board);
+    d = &k->down[k->down_pos.front];
+    if (session != k->session) {
+        k->session = session;
+        bp_watch_session(&k->watch); /* its own heartbeat is still to come */
+    }
+    if (!fresh) return;
+    if (d->heartbeat_session != 0u) {
+        if (d->heartbeat_us > k->watch.last_hb_us) bp_watch_heartbeat(&k->watch, d->heartbeat_us);
+        k->watch.hb_this_session = d->heartbeat_session == k->session;
+    }
+    if (d->frame_episode == k->episode && mode_state(k->state)) {
+        k->inbox.frame = d->frame;
+        k->inbox.arrival_us = d->frame_us;
+        k->inbox.has_frame = 1;
+        if (d->frame_us > k->watch.stream_ref_us) k->watch.stream_ref_us = d->frame_us;
+    }
+}
+
+/* May a DIAG_BUS_TIMING run take the bus? Not with a servo torqued or a command waiting (an ENERGISE). */
 static int on_diag_allowed(void *ctx)
 {
-    bp_kernel_t *k = ctx; /* lock held */
-    if (!k->pub_ready || k->pub_mask != 0u || k->q_count != 0u) return 0;
-    return k->pub_state == S_LIMP || k->pub_state == S_BUS_SILENT || k->pub_state == S_PROVISION_FAULT;
+    bp_kernel_t *k = ctx;
+    if (!k->initialised || k->torque_mask != 0u || bp_spsc_waiting(&k->command_pos) != 0u) return 0;
+    return k->state == S_LIMP || k->state == S_BUS_SILENT || k->state == S_PROVISION_FAULT;
 }
 
 /* ── the commands (bus task) ─────────────────────────────────────────────── */
 /* TRAJ and MODE TELEOP/SETPOINT in a state that may move (footnote ¹ of §5.1). */
 static uint16_t motion_refusal(bp_kernel_t *k)
 {
-    int fresh;
     if ((k->torque_mask & ALL) != ALL) return BP_CODE_TORQUE_OFF;
     if (k->latch & L_BUS_FAULT) return BP_CODE_BUS_FAULT;
     if (k->latch & L_COLLISION) return BP_CODE_COLLISION_LATCHED;
     if (k->latch & L_DEFINED) return BP_CODE_LATCHED;
-    lock(k);
-    fresh = bp_watch_link_fresh(&k->watch, k->board_us);
-    unlock(k);
-    return fresh ? BP_RESULT_OK : BP_CODE_LINK_STALE;
+    return bp_watch_link_fresh(&k->watch, k->board_us) ? BP_RESULT_OK : BP_CODE_LINK_STALE;
 }
 
-static uint16_t probe_code(bp_kernel_t *k)
+static uint16_t probe_code(const bp_kernel_t *k)
 {
-    uint16_t c;
-    lock(k);
-    c = k->board->probe.probe_code;
-    unlock(k);
-    return c;
+    return k->board->probe.probe_code;
 }
 
 /* ENERGISE: the torque choke point, one cycle, synchronous (§5.3; the driver's set_torque(True)). */
@@ -516,9 +590,7 @@ static uint16_t do_energise(bp_kernel_t *k, uint16_t *detail, uint8_t bus_fault_
 #if !BP_MUTANT_IS(189)
     settle(k);
 #endif
-    lock(k);
     bp_watch_energised(&k->watch, k->board_us); /* the idle torque-off counts from here (R5, D1) */
-    unlock(k);
     if (lost) {
         /* a servo that reads 0 after the enable: a brown-out, never a re-write (§5.3); the rest hold */
         k->latch = (uint16_t)(k->latch | L_SERVO_TORQUE_LOST);
@@ -619,10 +691,11 @@ static uint16_t cmd_mode(bp_kernel_t *k, const bp_mode_t *c, uint16_t *detail)
     }
     refusal = motion_refusal(k);
     if (refusal != BP_RESULT_OK) return refusal;
-    lock(k);
     bp_gen_enter(&k->gen, &k->inbox, c->mode, k->held, k->scale_pct);
     k->watch.stream_ref_us = k->board_us; /* TELEOP's stream clock starts at the entry */
-    unlock(k);
+    k->episode = (k->episode + 1u) & 0xFFFFFFu;
+    if (k->episode == 0u) k->episode = 1u;
+    atomic_store_explicit(&k->accepts, k->episode << 8 | c->mode, memory_order_release);
     k->one_shot = 0;
     k->state = c->mode == BP_MODE_TELEOP ? S_TELEOP : S_SETPOINT;
     k->mode_accel = c->mode == BP_MODE_TELEOP ? BP_ACCELERATION_TELEOP : BP_ACCELERATION_SETPOINT;
@@ -668,18 +741,12 @@ static uint16_t cmd_clear_latch(bp_kernel_t *k, const bp_clear_latch_t *c)
     return BP_RESULT_OK;
 }
 
-static uint16_t tighten_ms(bp_kernel_t *k, int64_t *slot, int32_t value, int32_t lo, int32_t hi)
+static uint16_t tighten_ms(int64_t *slot, int32_t value, int32_t lo, int32_t hi)
 {
-    int64_t us;
+    int64_t us = (int64_t)value * 1000;
     if (value < lo || value > hi) return BP_CODE_OUT_OF_WINDOW;
-    us = (int64_t)value * 1000;
-    lock(k);
-    if (us > *slot) {
-        unlock(k);
-        return BP_CODE_CONFIG_LOOSEN;
-    }
+    if (us > *slot) return BP_CODE_CONFIG_LOOSEN;
     *slot = us;
-    unlock(k);
     return BP_RESULT_OK;
 }
 
@@ -693,9 +760,9 @@ static uint16_t cmd_config(bp_kernel_t *k, const bp_config_t *c)
         return BP_RESULT_OK;
     }
     case BP_CONFIG_KEY_LINK_TIMEOUT_MS:
-        return tighten_ms(k, &k->watch.t_link_us, c->value, BP_LINK_TIMEOUT_MS_MIN, BP_LINK_TIMEOUT_MS_MAX);
+        return tighten_ms(&k->watch.t_link_us, c->value, BP_LINK_TIMEOUT_MS_MIN, BP_LINK_TIMEOUT_MS_MAX);
     case BP_CONFIG_KEY_TELEOP_TIMEOUT_MS:
-        return tighten_ms(k, &k->watch.t_stream_us, c->value, BP_TELEOP_TIMEOUT_MS_MIN, BP_TELEOP_TIMEOUT_MS_MAX);
+        return tighten_ms(&k->watch.t_stream_us, c->value, BP_TELEOP_TIMEOUT_MS_MIN, BP_TELEOP_TIMEOUT_MS_MAX);
     case BP_CONFIG_KEY_TRACKER_SCALE_PCT:
         if (c->value < BP_TRACKER_SCALE_PCT_MIN || c->value > BP_TRACKER_SCALE_PCT_MAX) return BP_CODE_OUT_OF_WINDOW;
         if (c->value > k->scale_pct) return BP_CODE_CONFIG_LOOSEN;
@@ -753,23 +820,18 @@ static void apply(bp_kernel_t *k, const bp_kcmd_t *c, uint8_t bus_fault_at_start
     answer(k, cmd_id_of(m), result, detail);
 }
 
+/* What waits, and what comes while it is applied (a TORQUE_OFF is never a cycle late); but no more than can be under
+ * way at once, so that a host which never stops sending does not keep the cycle from ending. */
 static void apply_commands(bp_kernel_t *k, uint8_t bus_fault_at_start)
 {
-    for (;;) {
-        bp_kcmd_t c;
-        uint32_t session;
-        lock(k);
-        if (k->q_count == 0u) {
-            unlock(k);
-            return;
-        }
-        c = k->queue[k->q_head];
-        k->q_head = (uint8_t)((k->q_head + 1u) % BP_KCMD_QUEUE);
-        k->q_count--;
-        session = k->session;
-        unlock(k);
-        if (c.session != session) continue; /* a command never crosses a session (FX-C14) */
-        apply(k, &c, bus_fault_at_start);
+    int left = BP_KCMD_QUEUE;
+    while (left-- > 0 && bp_spsc_waiting(&k->command_pos) > 0u) {
+        const bp_kcmd_t *c = &k->commands[bp_spsc_first(&k->command_pos, BP_KCMD_QUEUE)];
+        take_down(k);
+        /* a command never crosses a session (FX-C14) */
+        if (c->session == k->session) apply(k, c, bus_fault_at_start);
+        else bp_board_drop(k->board, c->session, cmd_id_of(&c->msg));
+        bp_spsc_pop(&k->command_pos);
     }
 }
 
@@ -847,14 +909,12 @@ static void watchdogs(bp_kernel_t *k)
 {
     int link, stream, idle, retry;
     uint8_t torqued = (uint8_t)(k->torque_mask | k->torque_read_mask), failed;
-    lock(k);
     link = bp_watch_link_expired(&k->watch, k->board_us);
     stream = bp_watch_stream_expired(&k->watch, k->board_us);
     idle = bp_watch_idle_due(&k->watch, k->board_us);
     k->watch.idle_failed = (uint8_t)(k->watch.idle_failed & torqued); /* off since, or re-read: counts again */
     failed = k->watch.idle_failed;
     retry = bp_watch_idle_retry_due(&k->watch, k->board_us);
-    unlock(k);
     if (link && moving_state(k->state) && !(k->latch & L_LINK_LOST)) {
         k->latch = (uint16_t)(k->latch | L_LINK_LOST);
         path_decel(k);
@@ -885,10 +945,8 @@ static void watchdogs(bp_kernel_t *k)
         k->torque_read_mask = still;
         settle_state(k);
         k->latch = (uint16_t)(k->latch | L_IDLE_TORQUE_OFF);
-        lock(k);
         k->watch.idle_failed = still;
         k->watch.idle_retry_us = k->board_us;
-        unlock(k);
         event(k, BP_CODE_IDLE_TORQUE_OFF, 0, before, before, 0, 0, 0);
         if (still) event(k, BP_CODE_TORQUE_OFF_FAILED, 0, still, still, 0, 0, 0);
     } else if (retry && k->state != S_PASSTHROUGH && k->state != S_UPDATE) {
@@ -897,10 +955,8 @@ static void watchdogs(bp_kernel_t *k)
         uint8_t unknown, still = torque_off(k, failed, &unknown);
         still = (uint8_t)(still | unknown);
         k->torque_read_mask = (uint8_t)((k->torque_read_mask & ~failed) | still);
-        lock(k);
         k->watch.idle_failed = still;
         k->watch.idle_retry_us = k->board_us;
-        unlock(k);
         if (still && still != failed) event(k, BP_CODE_TORQUE_OFF_FAILED, 0, still, still, 0, 0, 0);
     }
 }
@@ -1032,14 +1088,10 @@ static void compute_goal(bp_kernel_t *k)
             event(k, BP_CODE_STOP_DONE, 0, 0, 0, 0, 0, 0);
         }
     } else if (mode_state(k->state)) {
-        bp_gen_inbox_t in;
-        lock(k);
-        in = k->inbox;
-        unlock(k);
-        bp_gen_cycle(&k->gen, &in, k->board_us, g);
+        bp_gen_cycle(&k->gen, &k->inbox, k->board_us, g);
         memcpy(k->goal, g, sizeof g);
         write = 1;
-        exempt = !in.has_frame; /* until the first frame: exactly the held goal (entering moves nothing) */
+        exempt = !k->inbox.has_frame; /* until the first frame: exactly the held goal (entering moves nothing) */
         accel = k->state == S_TELEOP ? BP_ACCELERATION_TELEOP : BP_ACCELERATION_SETPOINT;
     } else if (k->state == S_HOLD && k->one_shot) {
         memcpy(k->goal, k->held, sizeof k->held);
@@ -1067,12 +1119,10 @@ static void publish(bp_kernel_t *k, int64_t start)
     bp_ring_snapshot_t snap;
     size_t j;
     uint8_t flags = 0, probe_ok;
-    int link_ok;
+    /* a HELLO since the cycle's last look has not had its heartbeat yet */
+    int link_ok = k->session == bp_board_bus_session(k->board) && bp_watch_link_fresh(&k->watch, k->board_us);
     int64_t end;
-    lock(k);
-    link_ok = bp_watch_link_fresh(&k->watch, k->board_us);
-    probe_ok = k->board->probe.probe_code == BP_PROBE_OK;
-    unlock(k);
+    probe_ok = probe_code(k) == BP_PROBE_OK;
     if (k->latch & L_BUS_FAULT) flags |= 1u << BP_STATE_FLAGS_BIT_BUS_FAULT;
     if (moving_state(k->state)) flags |= 1u << BP_STATE_FLAGS_BIT_EXECUTING;
     if (k->armed) flags |= 1u << BP_STATE_FLAGS_BIT_DETECTOR_ARMED;
@@ -1101,7 +1151,7 @@ static void publish(bp_kernel_t *k, int64_t start)
     }
     bp_board_send(k->board, m);
     if (k->cycle % BP_HEALTH_EVERY == 0u) {
-        uint32_t rx_bad = k->board->rx.bad_frames + k->board->rx_rejects;
+        uint32_t rx_bad = atomic_load_explicit(&k->board->rx_bad, memory_order_relaxed);
         bp_health_message(&k->health, k->cycle, rx_bad, k->board_us, m);
         bp_board_send(k->board, m);
     }
@@ -1115,9 +1165,7 @@ static void publish(bp_kernel_t *k, int64_t start)
     snap.kernel_state = k->state;
     snap.mode = mode_of(k->state);
     snap.torque_mask = k->torque_mask;
-    lock(k);
     bp_ring_append(&k->board->ring, &snap);
-    unlock(k);
     if (k->clear_bus_fault) { /* after the STATE of the full read (the driver's order) */
         k->clear_bus_fault = 0;
         k->latch = (uint16_t)(k->latch & ~L_BUS_FAULT);
@@ -1127,28 +1175,37 @@ static void publish(bp_kernel_t *k, int64_t start)
     bp_health_count(&k->health, k->cycle_missed, k->cycle_corrupt, end - start, end - start > BP_TICK_US);
 }
 
-static void publish_status(bp_kernel_t *k)
+/* The idle torque-off's reference moved (a HEARTBEAT, an ENERGISE, a start that begins at zero): its moment is kept
+ * for a restart. */
+static void keep_reference(bp_kernel_t *k)
 {
-    uint32_t refused;
-    uint8_t rule, mask;
-    uint16_t code;
-    lock(k);
-    k->pub_ready = 1;
-    k->pub_state = k->state;
-    k->pub_mask = k->torque_mask;
-    k->pub_latch = k->latch;
-    refused = k->sp_refused;
-    rule = k->sp_rule;
-    mask = k->sp_mask;
-    code = k->sp_code;
-    if (refused && (k->sp_event_us < 0 || k->board_us - k->sp_event_us >= BP_SETPOINT_REFUSED_EVENT_US)) {
-        k->sp_refused = 0;
-        k->sp_event_us = k->board_us;
-    } else {
-        refused = 0;
-    }
-    unlock(k);
-    if (refused) event(k, BP_CODE_SETPOINT_REFUSED, 0, mask, rule, (int32_t)refused, code, 0);
+    int64_t reference = bp_watch_reference(&k->watch);
+    if (reference == k->idle_reference) return;
+    bp_idle_keep(k->hal->idle_keep, k->hal->rtc_ticks(k->hal->ctx));
+    k->idle_reference = reference;
+}
+
+/* The cycle's end: the summary, the idle torque-off's reference, and the SETPOINTs refused since the last event, at
+ * most once a second. */
+static void end_cycle(bp_kernel_t *k)
+{
+    const bp_down_t *d = &k->down[k->down_pos.front];
+    uint32_t refused = d->refused - k->refused_told;
+    publish_summary(k);
+    keep_reference(k);
+    if (refused == 0u || (k->sp_event_us >= 0 && k->board_us - k->sp_event_us < BP_SETPOINT_REFUSED_EVENT_US)) return;
+    k->refused_told = d->refused;
+    k->sp_event_us = k->board_us;
+    event(k, BP_CODE_SETPOINT_REFUSED, 0, d->refused_mask, d->refused_rule, (int32_t)refused, d->refused_code, 0);
+}
+
+/* The boot is the first "last heartbeat": the first tick, where the boot probe began. Unless the one before the
+ * restart is known: then the idle time goes on from there. */
+static void begin_watch(bp_kernel_t *k)
+{
+    int64_t idle = bp_idle_since(k->hal->idle_keep, k->hal->rtc_ticks(k->hal->ctx), k->board->info.rtc_tick_q19);
+    bp_watch_init(&k->watch, idle >= 0 ? now_us(k) - idle : k->board->probed_at_us);
+    k->idle_reference = idle >= 0 ? bp_watch_reference(&k->watch) : INT64_MIN;
 }
 
 static void cycle(void *ctx)
@@ -1160,38 +1217,29 @@ static void cycle(void *ctx)
         /* the first tick ran the board's boot probe: take its verdict */
         k->initialised = 1;
         adopt(k, start);
-        lock(k);
-        /* the boot is the first "last heartbeat": the first tick, where the boot probe began */
-        bp_watch_init(&k->watch, k->board->probed_at_us);
-        k->pub_latch_restart = (k->latch & L_RESTART_HOLD) != 0u;
-        unlock(k);
+        begin_watch(k);
         k->board_us = start;
-        publish_status(k);
+        end_cycle(k);
         return;
     }
     k->cycle++;
+    take_down(k);
     bus_fault_at_start = (k->latch & L_BUS_FAULT) != 0u;
     if ((k->state == S_BUS_SILENT || k->state == S_PROVISION_FAULT) && start - k->probed_at_us >= BP_PROBE_RETRY_US) {
         uint8_t was = k->state;
         uint16_t keep = k->latch;
         bp_board_probe(k->board); /* re-probed every second while not ok; a fault that heals moves on */
         k->probed_at_us = start;
-        {
-            bp_probe_result_t p;
-            lock(k);
-            p = k->board->probe;
-            unlock(k);
-            if (p.kernel_state != was || (p.torque_mask & ALL) != k->torque_mask) {
-                adopt(k, start);
-                k->latch = (uint16_t)(k->latch | keep);
-            }
+        if (k->board->probe.kernel_state != was || (k->board->probe.torque_mask & ALL) != k->torque_mask) {
+            adopt(k, start);
+            k->latch = (uint16_t)(k->latch | keep);
         }
         /* the probe took this tick's bus time: the STATE, and the rest next cycle */
         k->board_us = now_us(k);
         k->missed = k->state == S_BUS_SILENT ? ALL : k->missed;
         memcpy(k->goal, k->held, sizeof k->held);
         publish(k, start);
-        publish_status(k);
+        end_cycle(k);
         return;
     }
     if (k->state != S_BUS_SILENT) {
@@ -1221,9 +1269,10 @@ static void cycle(void *ctx)
     watchdogs(k);
     collision(k);
     apply_commands(k, bus_fault_at_start);
+    take_down(k); /* the frame of this cycle's goal: the newest there is */
     compute_goal(k);
     publish(k, start);
-    publish_status(k);
+    end_cycle(k);
 }
 
 /* ── setup and views ─────────────────────────────────────────────────────── */
@@ -1242,10 +1291,13 @@ void bp_kernel_attach(bp_kernel_t *k, bp_board_t *b, const bp_kernel_io_t *io)
     bp_read_fail_init(&k->rf);
     bp_health_init(&k->health);
     bp_watch_init(&k->watch, 0);
+    bp_latest_init(&k->down_pos);
     k->inbox.mode = BP_MODE_HOLD;
     k->gen.mode = BP_MODE_HOLD;
     k->hooks.ctx = k;
     k->hooks.command = on_command;
+    k->hooks.answered = on_answered;
+    k->hooks.waiting = on_waiting;
     k->hooks.heartbeat = on_heartbeat;
     k->hooks.session = on_session;
     k->hooks.status = on_status;
@@ -1257,7 +1309,6 @@ void bp_kernel_attach(bp_kernel_t *k, bp_board_t *b, const bp_kernel_io_t *io)
 
 void bp_kernel_view(bp_kernel_t *k, bp_kernel_view_t *v)
 {
-    lock(k);
     memset(v, 0, sizeof *v);
     v->initialised = k->initialised;
     v->state = k->state;
@@ -1268,40 +1319,7 @@ void bp_kernel_view(bp_kernel_t *k, bp_kernel_view_t *v)
     v->latch = k->latch;
     memcpy(v->goal, k->goal, sizeof v->goal);
     v->cycle = k->cycle;
-    v->bus_progress = k->hal->progress ? *k->hal->progress : 0u; /* busio's counter (FW-3) */
-    v->flash_epoch = k->flash.epoch;
-    v->queued = k->q_count;
-    unlock(k);
-}
-
-int bp_kernel_flash_request(bp_kernel_t *k)
-{
-    int now;
-    lock(k);
-    now = bp_flash_request(&k->flash, k->pub_ready ? k->pub_state : S_BOOT_PROBING, k->pub_mask);
-    unlock(k);
-    return now;
-}
-
-int bp_kernel_flash_poll(bp_kernel_t *k)
-{
-    int now;
-    lock(k);
-    now = bp_flash_poll(&k->flash, k->pub_ready ? k->pub_state : S_BOOT_PROBING, k->pub_mask);
-    unlock(k);
-    return now;
-}
-
-void bp_kernel_flash_begin(bp_kernel_t *k)
-{
-    lock(k);
-    bp_flash_begin(&k->flash);
-    unlock(k);
-}
-
-void bp_kernel_flash_end(bp_kernel_t *k)
-{
-    lock(k);
-    bp_flash_end(&k->flash);
-    unlock(k);
+    v->bus_progress = k->hal->progress ? atomic_load(k->hal->progress) : 0u; /* busio's counter (FW-3) */
+    v->flash_epoch = k->board->flash.epoch;
+    v->queued = k->waiting;
 }

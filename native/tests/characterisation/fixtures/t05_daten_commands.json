@@ -29,7 +29,7 @@
      "success": true,
      "code": "",
      "message": "",
-     "result_json": "{\"v\": 1, \"seq\": 21, \"busy\": [], \"jobs\": [], \"transfer\": null}"
+     "result_json": "{\"v\": 1, \"seq\": 36, \"busy\": [], \"jobs\": [], \"transfer\": null}"
     },
     "result": true,
     "id": "call-1"
@@ -86,35 +86,28 @@
   "states": [
    {
     "v": 1,
-    "seq": 20,
+    "seq": 35,
     "busy": [],
     "jobs": [],
     "transfer": null
    },
    {
     "v": 1,
-    "seq": 22,
+    "seq": 37,
     "busy": [],
     "jobs": [],
     "transfer": null
    },
    {
     "v": 1,
-    "seq": 23,
+    "seq": 38,
     "busy": [],
     "jobs": [],
     "transfer": null
    },
    {
     "v": 1,
-    "seq": 24,
-    "busy": [],
-    "jobs": [],
-    "transfer": null
-   },
-   {
-    "v": 1,
-    "seq": 25,
+    "seq": 39,
     "busy": [],
     "jobs": [],
     "transfer": null

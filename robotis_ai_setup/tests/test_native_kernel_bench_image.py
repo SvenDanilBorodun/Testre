@@ -1,0 +1,145 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""What the ``bench`` image offers the motion gates X1, X2, X4, X5, X6, X8, X9 and X10 (spec B, B09; appendix proofs
+§2.1): a goal ``Acceleration`` and the tracker chosen when it is built, and only in that variant; ramps, steps, a
+re-target and a hold at speed over the ordinary commands; goal, position, speed and load of every cycle in STATE and
+in the ring; the cycle's time in HEALTH.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+
+_TESTS = os.path.dirname(os.path.abspath(__file__))
+_REPO = os.path.abspath(os.path.join(_TESTS, "..", ".."))
+for _p in (_TESTS, os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "native", "protocol"),
+           os.path.join(_REPO, "native", "firmware", "host")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import hostbuild  # noqa: E402
+from edubotics_boardproto import _generated as G  # noqa: E402
+from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
+from edubotics_devboard import feetech_sim as fs  # noqa: E402
+from edubotics_devboard import softboard as S  # noqa: E402
+from edubotics_devboard.rig import HOME, Rig  # noqa: E402
+
+VALUES = (0, 50, 150, 254)   # X1's four
+
+
+def accelerations(r, since):
+    """The Acceleration byte of every goal block since the mark."""
+    return {w.data[0] for w in r.bus.write_log[since:] if w.addr == 41 and len(w.data) == 7}
+
+
+class TheChosenAcceleration(unittest.TestCase):
+    def rig(self, **kw):
+        hostbuild.need_compiler(self)
+        r = Rig(fs.v1_arm(present=HOME, gravity=False), trace=False, **kw)
+        self.addCleanup(r.close)
+        r.cycles(2)
+        r.session()
+        return r
+
+    def test_it_goes_with_every_goal_of_every_mode_and_not_with_the_torque_on(self):
+        for value in VALUES:
+            with self.subTest(acceleration=value):
+                r = self.rig(variant=S.BENCH, defines=(f"BP_BENCH_ACCELERATION={value}",))
+                mark = r.mark()
+                self.assertEqual(r.do("ENERGISE"), "ok")
+                self.assertEqual(accelerations(r, mark), {spec.WRITE_ACCELERATION}, "the seed is the driver's")
+                mark = r.mark()
+                self.assertEqual(r.traj([(0, HOME), (300_000, (HOME[0] + 100, *HOME[1:]))]), "ok")
+                r.run_us(500_000)
+                for mode in (G.MODE_TELEOP, G.MODE_SETPOINT):
+                    self.assertEqual(r.do("MODE", mode=mode, reserved=0), "ok")
+                    r.setpoint(HOME)
+                    r.run_us(100_000)
+                    self.assertEqual(r.do("MODE", mode=G.MODE_HOLD, reserved=0), "ok")
+                self.assertEqual(accelerations(r, mark), {value})
+
+    def test_without_it_the_bench_image_moves_as_prod_does(self):
+        r = self.rig(variant=S.BENCH)
+        self.assertEqual(r.do("ENERGISE"), "ok")
+        r.traj([(0, HOME), (300_000, (HOME[0] + 100, *HOME[1:]))])
+        r.run_us(500_000)
+        self.assertEqual(accelerations(r, 0), {50})
+
+    def test_no_other_variant_can_be_built_with_it(self):
+        hostbuild.need_compiler(self)
+        for variant in (S.PROD, G.VARIANT_DIAG):
+            with self.subTest(variant=variant):
+                with self.assertRaisesRegex(RuntimeError, "bench image alone"):
+                    hostbuild.build_kernel_lib(variant, defines=("BP_BENCH_ACCELERATION=254",))
+        with self.assertRaisesRegex(RuntimeError, "0 to 254"):
+            hostbuild.build_kernel_lib(S.BENCH, defines=("BP_BENCH_ACCELERATION=255",))
+
+
+class WhatTheGatesDo(unittest.TestCase):
+    """Each gate's motion runs over the ordinary commands, and STATE shows it cycle by cycle."""
+
+    def setUp(self):
+        hostbuild.need_compiler(self)
+        self.r = Rig(fs.v1_arm(present=HOME, gravity=False), trace=False, variant=S.BENCH)
+        self.addCleanup(self.r.close)
+        self.r.cycles(2)
+        self.r.session()
+        self.assertEqual(self.r.do("ENERGISE"), "ok")
+
+    def goals(self, since):
+        return [f["goal"][0] for f in self.r.h.named("STATE")[since:]]
+
+    def test_x1_a_ramp_of_3_rad_a_second_steps_every_cycle(self):
+        since = len(self.r.h.named("STATE"))
+        far = HOME[0] + 978                                  # 1.5 rad in 0.5 s: 1 956 ticks/s
+        self.assertEqual(self.r.traj([(0, HOME), (500_000, (far, *HOME[1:]))]), "ok")
+        self.r.run_us(1_500_000)
+        goals = self.goals(since)
+        steps = [b - a for a, b in zip(goals, goals[1:]) if b != a]
+        self.assertEqual(len(steps), 50)
+        self.assertTrue(all(18 <= s <= 21 for s in steps), steps)
+        self.assertEqual(goals[-1], far)
+
+    def test_x1_x4_a_step_and_a_new_target_in_mid_motion_are_written_at_once(self):
+        since = len(self.r.h.named("STATE"))
+        step = HOME[0] + 326                                 # 0.5 rad
+        self.assertEqual(self.r.traj([(0, (step, *HOME[1:]))]), "ok")
+        self.r.cycles(3)
+        self.assertEqual(self.r.traj([(0, (HOME[0] - 65, *HOME[1:]))]), "ok")
+        self.r.cycles(3)
+        goals = self.goals(since)
+        self.assertEqual(sorted(set(goals), key=goals.index), [step, HOME[0] - 65])
+
+    def test_x5_a_hold_at_speed_keeps_the_goal_of_that_cycle(self):
+        self.assertEqual(self.r.traj([(0, HOME), (500_000, (HOME[0] + 978, *HOME[1:]))]), "ok")
+        self.r.run_us(250_000)
+        self.assertEqual(self.r.do("STOP", kind=G.STOP_KIND_HOLD_COMMANDED, reserved=0), "ok")
+        held = self.r.last_state()["goal"][0]
+        self.r.run_us(500_000)
+        self.assertEqual(self.r.last_state()["goal"][0], held)
+        self.assertLess(abs(held - HOME[0] - 489), 45)
+
+    def test_x10_the_smallest_step_is_one_tick(self):
+        """The servo's goal is a whole tick, so X10's 0.5 tick step does not exist on any wire of this arm."""
+        for step in range(1, 6):
+            self.assertEqual(self.r.traj([(0, (HOME[0] + step, *HOME[1:]))]), "ok")
+            self.r.cycles(2)
+            self.assertEqual(self.r.last_state()["goal"][0], HOME[0] + step)
+
+    def test_x2_x9_the_ring_and_health_carry_what_the_fits_read(self):
+        self.r.run_us(500_000)
+        since = len(self.r.sb.received())
+        self.assertEqual(self.r.do("DIAG_STATE_RING", from_index=0, count=50, max_cycles=5), "ok")
+        items = [f for _t, n, f, _s in self.r.sb.received()[since:] if n == "DIAG_STATE_RING_ITEM"]
+        self.assertEqual(len(items), 50)
+        self.assertTrue({"board_us", "pos", "goal"} <= set(items[0]))
+        self.assertTrue({"pos", "vel", "load", "goal"} <= set(self.r.last_state()))
+        self.assertGreater(self.r.h.last("HEALTH")["max_cycle_us"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

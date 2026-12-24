@@ -303,9 +303,9 @@ class TheGuardRefusesAForeignNamespace(_Rig):
                 whoami_calls.append(1)
                 return {'name': 'alice', 'orgs': [{'name': 'schule-musterstadt'}]}
 
-        saved = self.dm_mod.HfApi
-        self.dm_mod.HfApi = _Api
-        self.addCleanup(setattr, self.dm_mod, 'HfApi', saved)
+        store = self.dm_mod.hf_token_store
+        self.addCleanup(setattr, store, 'hub_api', store.hub_api)
+        store.hub_api = _Api
         self.assertEqual(self.DataManager.get_huggingface_user_id(), ['alice'])
         self.DataManager.invalidate_hf_namespace_cache()
         dm = self._make(user_id='schule-musterstadt')

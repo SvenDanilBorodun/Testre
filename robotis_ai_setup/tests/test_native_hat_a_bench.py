@@ -141,6 +141,8 @@ class B1AgainstTheCore(_WithBoard):
         self.assertEqual(b1.judge({"limp": {1: result(corrupt=5)}})[1], "pass")   # 5 / 60 000 < 1e-4
         self.assertEqual(b1.judge({"limp": {1: result(corrupt=6)}})[1], "fail")   # 6 / 60 000 = 1e-4
         self.assertEqual(b1.judge({"limp": {3: result(n=0)}})[1], "fail")
+        self.assertEqual(b1.judge(good, 10000)[1], "pass")
+        self.assertEqual(b1.judge({"limp": {4: result(n=100)}}, 10000)[0]["failures"], ["limp shape 4: 100 of 10000 cycles"])
 
 
 class B3AgainstTheCore(_WithBoard):
@@ -185,6 +187,22 @@ class B3AgainstTheCore(_WithBoard):
         with contextlib.redirect_stdout(io.StringIO()):
             verdict = b3.run(self.opener(fake), _args(self.tmp(), cycles=3), "2026-12-07T00:00:00Z")
         self.assertEqual(verdict, "fail")
+
+    def test_a_board_whose_boot_id_never_changes_cannot_pass(self):
+        """The reset detector is the board's own word: a clock that went back contradicts it, and at the end one ordered
+        reset must show in it."""
+        fake = self.board(on_open=lambda dtr, rts: None)
+        real = b3.one_cycle
+
+        def one_boot_id(*args, **kw):
+            return dict(real(*args, **kw), boot_id=7)
+        with mock.patch.object(b3, "one_cycle", one_boot_id):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                verdict = b3.run(self.opener(fake), _args(self.tmp(), cycles=3), "2026-12-07T00:00:00Z")
+        self.assertEqual(verdict, "fail")
+        self.assertIn("an ordered reset did not change the boot_id", out.getvalue())
+        rows = [{"answered": True, "en_pulse": False, "boot_id": 7, "uptime_ms": ms} for ms in (900, 950, 200)]
+        self.assertFalse(b3.clean(b3.count(rows)[0]))
 
     def test_the_rom_download_mode_is_left_with_one_en_pulse_and_counted(self):
         fake = self.board(on_open=lambda dtr, rts: "download" if (dtr and not rts) else None)

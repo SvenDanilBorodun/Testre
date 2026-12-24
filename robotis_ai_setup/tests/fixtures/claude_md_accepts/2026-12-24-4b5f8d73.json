@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "the idle time across a restart is a moment on the RTC timer (2026-12-24, after the checker's MINOR R2-1); a bench question beside an arm under power; firmware-build also runs for native/devboard/",
+ "changes": [
+  ".claude/rules/native-firmware.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

@@ -35,7 +35,7 @@ KERNEL_SRC := $(CORE)/generated/bp_msgs.c $(CORE)/fbus.c $(CORE)/busio.c $(CORE)
 KERNEL_VECTORS := ../../protocol/vectors/executor
 
 CORE_SRC := $(CORE)/bp_frame.c $(CORE)/generated/bp_msgs.c $(CORE)/fbus.c $(CORE)/guards.c $(CORE)/busio.c \
-	$(CORE)/probe.c $(CORE)/diag.c $(CORE)/board.c core_harness.c
+	$(CORE)/probe.c $(CORE)/diag.c $(CORE)/monitor.c $(CORE)/board.c core_harness.c
 
 .PHONY: vectors unit robust guards fuzz core kernel clean
 

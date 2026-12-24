@@ -8,10 +8,11 @@ Guidance for Claude Code (claude.ai/code) working in this repository.
 - **After `/compact` this file is re-read at once, a rule file at the next matching read or edit.**
 - **Rule files reach only files inside this checkout**, `.claude/worktrees/<name>/` included (the documented place for an agent's worktree), **but a session started in this checkout, and every agent it spawns, loads the CHECKOUT's copy, this file and its `.claude/rules/`, never the worktree's** (measured 2026-12-14 in a session and in a subagent; Claude Code's worktree documentation says the same for subagents). Working in a worktree on another branch, such an agent gets the checkout's version: older, or nothing where its branch added a rule file. It Reads its worktree's own `CLAUDE.md` and the rule files the index names for its area before changing code, and the worktree's copy wins; keep the checkout itself on a current `main`. A session STARTED in a worktree, or moved into one, loads that worktree's own copy instead, and by the documented rule that every `CLAUDE.md` above the working directory also loads, this checkout's copy of this file too, read before the worktree's (not measured). Work in a git worktree anywhere else (a session scratchpad, a sibling folder) gets this file but no rule file, and a session STARTED inside a scratchpad gets no memory at all: create worktrees under `.claude/worktrees/`, or Read the rule files the index names for the area before changing code there.
 
-Five companions carry what does not belong in the memory:
+Six companions carry what does not belong in the memory:
 
 | File | Holds | Read it when |
 |---|---|---|
+| `docs/AGENT-RULES.md` | How agents build, check and fix a package here | You build, check or fix a package, or start an agent that does: whole, FIRST |
 | `docs/KNOWN-ISSUES.md` | Living status: rig gates VR1-VR16 (with the V1 gaps VG1/VG5) / A-R1-A-R7 / G1-G5 / CI-1-CI-6, open work, dead code, deliberate non-fixes | The task touches V1 bring-up, Orange-Pi parity, or you need to know what is currently broken or unproven |
 | `docs/changelog/` + `docs/CLAUDE-CHANGELOG.md` | Dated narratives: why each rule exists, what it cost, the measurements behind it; one file per entry under `docs/changelog/` (`<YYYY-MM-DD>-<slug>.md`), the older file frozen with every story up to 2026-12-15 | You need the history behind a rule before changing it |
 | `docs/decisions/` | Every owner decision from 2026-12-13 on, and an older one a later decision amends, one file each (`D-<YYYYMMDD>-<slug>.md`, template and id rule in its `README.md`) | You need what the owner decided, and when |
@@ -256,7 +257,7 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/licensing.md` | The licence files, manifests, generated licence lists, fonts |
 | `.claude/rules/windows-gui-installer.md` | Windows host/WSL2/container lifecycle, the GUI, the installer: disk and unregister safety, finalize exit codes, the virtualization verdict |
 | `.claude/rules/config-env-registries.md` | The GUI-managed `.env`, image/compose coupling, registries, `versions.env`, `ROS_DOMAIN_ID`, `EDUBOTICS_*` env forwarding |
-| `.claude/rules/hf-token.md` | The student's Hugging Face token: storage, the encrypted relay to the robot, the node's token slot |
+| `.claude/rules/hf-token.md` | The student's Hugging Face token: storage, the encrypted relay to the robot, the node's token slot (a file in the images, memory in the native app) |
 | `.claude/rules/orange-pi-agent.md` | The Orange Pi agent: self-repair, robot login and claiming, maintenance roles, firewall, version skew, the lifecycle lock |
 | `.claude/rules/robot-activation-collision.md` | The activation gate, the command rail, the teleop collision e-stop and its recovery |
 | `.claude/rules/cameras.md` | The native camera bridge, the scene-camera profile, the tower camera's capture split, usb_cam |
@@ -287,8 +288,10 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/react-home-record.md` | The Startseite, the V1 tower placement hint, the Aufnahme page |
 | `.claude/rules/react-session-pi.md` | Tab gating, the login gate, legal links, Pi mode, port-80 nginx rules, browser storage, handover, sign-out |
 | `.claude/rules/ci-guardrails.md` | The ci.yml jobs and the deploy-workflow hardening |
+| `.claude/rules/native-firmware.md` | The HAT firmware: two tasks and what crosses between them, what each may do, restarts, the QEMU proofs and their limits, the bench programs that move its arm, the unmeasured list |
 | `.claude/rules/native-wire-inventory.md` | The wire inventory (spec C, C4-02, C4-02b): the typed manifest of every ROS name between React and the robot, both halves that hold the code to it, what each refuses |
 | `.claude/rules/native-engine.md` | Spec C's native engine: messages built from the IDL text, the `compat_ros` shim packages, rosbridge's JSON conversion, the compatibility runtime under rclpy's vendored scheduler, the differential proof, the robot tier and how every process is spawned |
 | `.claude/rules/native-rosbridge-mjpeg.md` | Spec C's robot-tier HTTP: the internal secret and the exclusive listener, the rosbridge 2.4.2 subset, the MJPEG source, their transcripts against the reference image |
 | `.claude/rules/native-station-front.md` | Spec C's station front: the rules of a request in their order, the window's session, static files by manifest, the hops to the robot tier and the Daten sidecar, the account's port, what its log may hold |
+| `.claude/rules/native-station-supervisor.md` | Spec C's station behind the front: the owner of every child process and its budgets, `/api/system` held to the Pi agent's answers, the robot kit shared by a PC's accounts, the IT's policy, the environment of a start, the Protokoll |
 | `.claude/rules/native-network-trust.md` | The engine's own HTTPS calls in a school's network (P17): Windows' certificate store in every process, the school's proxy through WinHTTP, what stays on loopback |

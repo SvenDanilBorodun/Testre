@@ -323,10 +323,10 @@ class _StartCase(BoundedTestCase):
     off unless a test turns it on with the D14 fake hub)."""
 
     def setUp(self):
-        saved = (START.HfApi, START.LeRobotDatasetWrapper, START._resume_compatibility_check)
+        saved = (START.hf_token_store.hub_api, START.LeRobotDatasetWrapper, START._resume_compatibility_check)
         self.addCleanup(self._restore, saved)
         self.hub = D.FakeHub()
-        START.HfApi = self.hub
+        START.hf_token_store.hub_api = self.hub
         self.opened = []
         self.open_raises = None
 
@@ -351,7 +351,7 @@ class _StartCase(BoundedTestCase):
 
     @staticmethod
     def _restore(saved):
-        START.HfApi, START.LeRobotDatasetWrapper, START._resume_compatibility_check = saved
+        START.hf_token_store.hub_api, START.LeRobotDatasetWrapper, START._resume_compatibility_check = saved
 
     def check(self):
         return self.dm.check_lerobot_dataset({'scene': F._Img()}, ['j1'])

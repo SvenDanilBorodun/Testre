@@ -165,12 +165,12 @@ class StateRing(unittest.TestCase):
     def test_the_ring_is_read_only_and_answers_what_it_holds(self):
         result = ch.run(self, PROD, [
             "boot", hello(),
-            ch.rx("DIAG_STATE_RING", {"cmd_id": 1, "from_index": 0, "count": 10}),
+            ch.rx("DIAG_STATE_RING", {"cmd_id": 1, "from_index": 0, "count": 10}), "tick",
             "ring 5",
-            ch.rx("DIAG_STATE_RING", {"cmd_id": 2, "from_index": 0, "count": 10}),
-            ch.rx("DIAG_STATE_RING", {"cmd_id": 3, "from_index": 3, "count": 10}),
+            ch.rx("DIAG_STATE_RING", {"cmd_id": 2, "from_index": 0, "count": 10}), "tick",
+            ch.rx("DIAG_STATE_RING", {"cmd_id": 3, "from_index": 3, "count": 10}), "tick",
             "ring 1200",
-            ch.rx("DIAG_STATE_RING", {"cmd_id": 4, "from_index": 0, "count": 3}),
+            ch.rx("DIAG_STATE_RING", {"cmd_id": 4, "from_index": 0, "count": 3}), "tick",
         ])
         items = result.named("DIAG_STATE_RING_ITEM")
         by_cmd = {}

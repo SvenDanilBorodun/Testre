@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-23",
+ "reason": "B09: the bench image's version in the firmware rule cited as the code spells it",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

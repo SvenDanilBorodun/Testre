@@ -840,8 +840,7 @@ class TheOneDownload(HubCase):
         write_tree(self.root, {'meta/info.json': INFO.encode(), 'OLD': b'1'})
         self.S.session_marker_path(self.root).write_text('{}', encoding='utf-8')
         digest = self.S.meta_digest(self.root)
-        r = self.H.download(self.api, REPO, head, self.root, mode='replace', meta_digest=digest,
-                            token=LENA_TOKEN, robot_type='omx_f', disk_floor=0)
+        r = self.H.download(self.api, REPO, head, self.root, mode='replace', meta_digest=digest, robot_type='omx_f', disk_floor=0)
         self.assertEqual(r['revision'], head)
         self.assertFalse((self.root / 'OLD').exists())
         rec = self.S.read_record(self.root)
@@ -854,11 +853,10 @@ class TheOneDownload(HubCase):
         head = self._hub_dataset()
         write_tree(self.root, BASE)
         with self.assertRaises(self.H.Refused) as e:
-            self.H.download(self.api, REPO, head, self.root, mode='replace', token=LENA_TOKEN, disk_floor=0)
+            self.H.download(self.api, REPO, head, self.root, mode='replace', disk_floor=0)
         self.assertEqual(e.exception.code, 'invalid')
         with self.assertRaises(self.H.Refused) as e:
-            self.H.download(self.api, REPO, head, self.root, mode='replace', meta_digest='0' * 64,
-                            token=LENA_TOKEN, disk_floor=0)
+            self.H.download(self.api, REPO, head, self.root, mode='replace', meta_digest='0' * 64, disk_floor=0)
         self.assertEqual(e.exception.code, 'stale')
         self.assertFalse(pathlib.Path(f'{self.root}.tmp_sync').exists())
 
@@ -875,7 +873,7 @@ class TheOneDownload(HubCase):
                     write_tree(self.root, {'meta/info.json': INFO.encode(), 'OLD': b'1'})
                 kw = {'meta_digest': self.S.meta_digest(self.root)} if mode == 'replace' else {}
                 with self.assertRaises(self.H.Refused) as e:
-                    self.H.download(self.api, REPO, head, self.root, mode=mode, token=LENA_TOKEN, disk_floor=0, **kw)
+                    self.H.download(self.api, REPO, head, self.root, mode=mode, disk_floor=0, **kw)
                 self.assertEqual(e.exception.code, 'broken')
                 self.assertFalse(pathlib.Path(f'{self.root}.tmp_sync').exists())
                 self.assertEqual(self.root.exists(), mode == 'replace')
@@ -886,7 +884,7 @@ class TheOneDownload(HubCase):
         head = self._hub_dataset(repo='lehrer-mueller/omx_f_demo', private=False)
         target = self.ds_root / 'lena-schmidt' / 'omx_f_kopie'
         self.H.download(self.api, 'lehrer-mueller/omx_f_demo', head, target, mode='copy',
-                        display_name='Kopie', token=LENA_TOKEN, disk_floor=0)
+                        display_name='Kopie', disk_floor=0)
         rec = self.S.read_record(target)
         self.assertEqual(rec['source'], {'repo_id': 'lehrer-mueller/omx_f_demo', 'sha': head})
         self.assertEqual((rec['private'], rec['display_name']), (False, 'Kopie'))
@@ -896,9 +894,9 @@ class TheOneDownload(HubCase):
         repo = 'max-weber/omx_f_wuerfel'
         head = self._hub_dataset(repo=repo)
         target = write_tree(self.ds_root / 'max-weber' / 'omx_f_wuerfel', BASE)
-        with mock.patch.object(self.hf, 'snapshot_download', side_effect=AssertionError('fetched')):
+        with mock.patch.object(self.hf.HfApi, 'snapshot_download', side_effect=AssertionError('fetched')):
             with self.assertRaises(self.H.Refused) as e:
-                self.H.download(self.api, repo, head, target, mode='keep', token=LENA_TOKEN, disk_floor=0)
+                self.H.download(self.api, repo, head, target, mode='keep', disk_floor=0)
         self.assertEqual(e.exception.code, 'namespace')
         self.assertFalse(pathlib.Path(f'{target}.tmp_keep').exists())
 
@@ -906,23 +904,22 @@ class TheOneDownload(HubCase):
         head = self._hub_dataset()
         write_tree(self.root, BASE)
         self.S.session_marker_path(self.root).write_text('{}', encoding='utf-8')
-        with mock.patch.object(self.hf, 'snapshot_download', side_effect=AssertionError('fetched')):
+        with mock.patch.object(self.hf.HfApi, 'snapshot_download', side_effect=AssertionError('fetched')):
             with self.assertRaises(self.H.Refused) as e:
-                self.H.download(self.api, REPO, head, self.root, mode='keep', token=LENA_TOKEN, disk_floor=0)
+                self.H.download(self.api, REPO, head, self.root, mode='keep', disk_floor=0)
         self.assertEqual(e.exception.code, 'in_session')
 
     def test_the_disk_rule_names_both_numbers(self):
         head = self._hub_dataset()
         with self.assertRaises(self.H.Refused) as e:
-            self.H.download(self.api, REPO, head, self.root, mode='new', token=LENA_TOKEN, disk_floor=10 ** 18)
+            self.H.download(self.api, REPO, head, self.root, mode='new', disk_floor=10 ** 18)
         self.assertEqual(e.exception.code, 'disk')
         self.assertGreater(e.exception.extra['free'], 0)
         self.assertEqual(e.exception.extra['need'], sum(e['size'] for e in self.hub_tree(sha=head).values()))
 
     def test_a_missing_repo_is_not_found(self):
         with self.assertRaises(self.H.Refused) as e:
-            self.H.download(self.api, 'lena-schmidt/omx_f_gibtsnicht', None, self.root, mode='new',
-                            token=LENA_TOKEN, disk_floor=0)
+            self.H.download(self.api, 'lena-schmidt/omx_f_gibtsnicht', None, self.root, mode='new', disk_floor=0)
         self.assertEqual(e.exception.code, 'not_found')
 
 

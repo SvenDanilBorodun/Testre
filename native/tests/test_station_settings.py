@@ -14,18 +14,22 @@ from __future__ import annotations
 import gc
 import json
 from pathlib import Path
+import random
+import sys
 import threading
 import time
 import warnings
 
 import pytest
 
-from test_front_local_zone import ANSWER_S
-from test_robot_tier_boot import product_python  # noqa: F401  (a fixture)
-from test_stable_port import SID, Station, _bound, quiet_ports  # noqa: F401  (a fixture)
-from edubotics_proc import net
-from edubotics_runtime.logger import SINK
-from edubotics_station import ports, settings
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import hostile  # noqa: E402
+from test_front_local_zone import ANSWER_S  # noqa: E402
+from test_robot_tier_boot import product_python  # noqa: E402, F401  (a fixture)
+from test_stable_port import SID, Station, _bound, quiet_ports  # noqa: E402, F401  (a fixture)
+from edubotics_proc import net  # noqa: E402
+from edubotics_runtime.logger import SINK  # noqa: E402
+from edubotics_station import ports, settings  # noqa: E402
 
 HELD = {"schema": 1, "arm_trim": {"x": 1.5}, "legacy_notice_ack": "Ü", "of_a_later_release": ["\ud83d", 1e400]}
 
@@ -117,6 +121,33 @@ def test_a_damaged_file_is_kept_under_another_name(stored, station_lines, damage
         said = [line for line in station_lines if "[WARNUNG]" in line]
         assert len(said) == number
         assert said[-1].endswith("[WARNUNG] " + settings.DAMAGED_DE.format(name=f"settings.json.damaged-{number}"))
+
+
+@pytest.mark.depsfree
+def test_whatever_lies_in_the_file_the_station_starts_and_keeps_what_can_be_kept(stored):
+    """A hand, an editor, another program: any object JSON has goes on with its port set, anything else is a first start with
+    the old file beside the new one. What can be read and not be written again ended the start in English."""
+    dice, damaged = random.Random(23), 0
+    for _ in range(300):
+        content = {key: value for key, value in ((dice.choice(hostile.TEXTS), hostile.junk(dice)) for _ in range(dice.randrange(5)))}
+        content |= {"port": dice.choice([hostile.junk(dice), 27_500, -1, 2 ** 40, True])} if dice.random() < 0.7 else {}
+        raw = json.dumps(content if dice.random() < 0.8 else hostile.junk(dice)).encode()
+        if dice.random() < 0.3:
+            raw = b'{"later": ' + hostile.deep(dice.choice([10, 900, 995, 1_005, 2_000, 9_000, 30_000])).encode() + dice.choice([
+                b', "port": 27500}', b"}"])
+        elif dice.random() < 0.1:
+            raw = dice.randbytes(dice.randrange(200))
+        stored.write_bytes(raw)
+        port = _bound(ports.open_listener(SID, stored))
+        after = json.loads(stored.read_bytes())
+        assert after["port"] == port and 1024 <= port < 49152, raw[:80]
+        kept = stored.with_name(f"settings.json.damaged-{damaged + 1}")
+        if kept.exists():
+            assert kept.read_bytes() == raw and after == {"schema": 1, "port": port}
+            damaged += 1
+        elif stored.read_bytes() != raw:                                       # with a port of its own nothing is written
+            assert repr({"schema": 1, **json.loads(raw), "port": port}) == repr(after)
+    assert 50 < damaged < 200
 
 
 @pytest.mark.depsfree

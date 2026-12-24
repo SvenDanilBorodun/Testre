@@ -68,31 +68,38 @@
 #      info_json, the unconfirmed-commit sentence) reach the parent on the
 #      progress queue. The ('success'|'error', message) tuples are unchanged.
 
+import importlib
 import importlib.util
 import logging
 import multiprocessing
 import os
 import queue
+import threading
 import time
 from typing import List, Optional
 
 from physical_ai_server.data_processing.data_manager import DataManager
 
-try:
-    from physical_ai_server.data_processing.record_texts_de import (
-        DOWNLOAD_STALL_DE,
-        HUB_QUERY_STALL_DE,
-        UPLOAD_STALL_DE,
-    )
-except ImportError:  # loaded by path (deps-free tests): read the sibling directly
-    _texts_spec = importlib.util.spec_from_file_location(
-        '_edubotics_record_texts_de',
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), 'record_texts_de.py'))
-    _texts = importlib.util.module_from_spec(_texts_spec)
-    _texts_spec.loader.exec_module(_texts)
-    UPLOAD_STALL_DE = _texts.UPLOAD_STALL_DE
-    DOWNLOAD_STALL_DE = _texts.DOWNLOAD_STALL_DE
-    HUB_QUERY_STALL_DE = _texts.HUB_QUERY_STALL_DE
+
+def _sibling(name):
+    """A stdlib-only module beside this one: by name, or by path for the
+    deps-free tests, which load this file alone."""
+    try:
+        return importlib.import_module(f'physical_ai_server.data_processing.{name}')
+    except ImportError:
+        spec = importlib.util.spec_from_file_location(
+            f'_edubotics_{name}',
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), f'{name}.py'))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+hf_token_store = _sibling('hf_token_store')
+_texts = _sibling('record_texts_de')
+UPLOAD_STALL_DE = _texts.UPLOAD_STALL_DE
+DOWNLOAD_STALL_DE = _texts.DOWNLOAD_STALL_DE
+HUB_QUERY_STALL_DE = _texts.HUB_QUERY_STALL_DE
 
 # F7: no upload progress for this long while the library logs upload errors.
 UPLOAD_STALL_S = 120.0
@@ -167,6 +174,9 @@ class HfApiWorker:
         self.output_queue = _MP_CTX.Queue()
         self.progress_queue = _MP_CTX.Queue()
         self.process = None
+        self._taking = threading.Lock()           # a task is taken or the worker retires: never both at once
+        self._retired = False
+        self._looking = threading.Lock()          # the end of a task is told once
         self.logger = logging.getLogger('HfApiWorker')
 
         # Task state management
@@ -259,9 +269,22 @@ class HfApiWorker:
     def is_alive(self):
         return self.process and self.process.is_alive()
 
+    def retire(self, busy_too=False):
+        """True: this worker takes no task any more and can be stopped. False: it has one (never with ``busy_too``).
+        Asked before ``stop``: a task put behind the shutdown signal would never be worked on."""
+        with self._taking:
+            self._retired = self._retired or busy_too or not self.is_processing
+            return self._retired
+
     def send_request(self, request_data):
-        if self.is_alive():
-            self.input_queue.put(request_data)
+        with self._taking:
+            if self._retired or self.is_processing or not self.is_alive():
+                self.logger.error('Cannot send request: the HF API worker is busy, being stopped or not running.')
+                return False
+            if hf_token_store.in_memory():        # with the request, so none is worked on as somebody else
+                self.input_queue.put({**request_data, 'hf_token': hf_token_store.read()})
+            else:
+                self.input_queue.put(request_data)
             self.last_upload_extras = None
             self.is_processing = True
             self.current_task = request_data
@@ -269,9 +292,6 @@ class HfApiWorker:
             self.task_started_mono = time.monotonic()
             self.stall_watch.reset(self.task_started_mono)
             return True
-        else:
-            self.logger.error('Cannot send request, HF API worker process is not running.')
-            return False
 
     def get_result(self, block=False, timeout=0.1):
         try:
@@ -281,6 +301,10 @@ class HfApiWorker:
 
     def check_task_status(self) -> dict:
         """Check the current task status and return appropriate message."""
+        with self._looking:
+            return self._check_task_status()
+
+    def _check_task_status(self) -> dict:
         result = {
             'operation': '',
             'status': 'Idle',
@@ -370,8 +394,8 @@ class HfApiWorker:
                 # sentence; the English wrapper goes to the log only (Rule §1).
                 if status == 'success':
                     self.logger.info(f'HF API task completed successfully:\n{message}')
-                    self.is_processing = False
                     self.current_task = None
+                    self.is_processing = False    # last: the next task may come now
 
                     result['operation'] = mode
                     result['status'] = 'Success'
@@ -379,8 +403,8 @@ class HfApiWorker:
                     return result
                 elif status == 'error':
                     self.logger.error(f'HF API task failed:\n{message}')
-                    self.is_processing = False
                     self.current_task = None
+                    self.is_processing = False    # last: the next task may come now
 
                     result['operation'] = mode
                     result['status'] = 'Failed'
@@ -559,7 +583,6 @@ class HfApiWorker:
             # node's token scrubber is NOT active here. Attach it to the named
             # HF/HTTP loggers (and the root handlers basicConfig just made).
             try:
-                from physical_ai_server.data_processing import hf_token_store
                 hf_token_store.install_log_scrubber()
             except Exception as e:  # noqa: BLE001
                 logger.error(f'Token log scrubber not installed: {type(e).__name__}')
@@ -579,6 +602,8 @@ class HfApiWorker:
 
             while True:
                 try:
+                    hf_token_store.take('')                  # between two requests it holds no token
+
                     # Log periodic status
                     current_time = time.time()
                     if current_time - last_log_time > 30.0:  # Log every 30 seconds
@@ -595,6 +620,7 @@ class HfApiWorker:
                             logger.info('Received shutdown signal')
                             break
 
+                        hf_token_store.take(data.pop('hf_token', ''))
                         request_count += 1
                         logger.info(f'*** Received HF API request #{request_count} ***')
 

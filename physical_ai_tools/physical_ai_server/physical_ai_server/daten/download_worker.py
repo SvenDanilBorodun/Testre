@@ -22,12 +22,13 @@ checked, the bytes hashed so far — the supervisor's stall rule counts that as
 progress, H-10) and ONE ``DL_RESULT::{"ok": true, "revision", …}`` /
 ``{"ok": false, "code", …}`` line. Every print tolerates a closed pipe (R-19).
 
-The token is read once from the robot's slot; its fingerprint must be the
-request's (the student who started it), and it is passed explicitly to every
-call. The worker watches for itself (G-14): a changed fingerprint, or a parent
-that died (a node respawn — this process runs in its own session and would
-outlive it with the previous student's token), prints its result and exits
-(``token_changed`` / ``orphaned``); its tmp is removed by a small cleaner process
+The token is read once from the robot's slot (the memory slot's is the second
+line on stdin); its fingerprint must be the request's (the student who started
+it), and it is passed explicitly to every call. The worker watches for itself
+(G-14; a changed memory slot ends it from outside, ``DownloadProcess.run``): a
+changed fingerprint, or a parent that died (a node respawn — this process runs
+in its own session and would outlive it with the previous student's token),
+prints its result and exits (``token_changed`` / ``orphaned``); its tmp is removed by a small cleaner process
 once this one has ended (``_remove_after_exit``: the download's own threads write
 into the tmp until the exit, so an rmtree from inside raced them), under the
 dataset's stage lock and only through a handle on the directory this worker's
@@ -306,16 +307,12 @@ def run(req, store=None, api_factory=None, watch=True):
     if watch:
         threading.Thread(target=_watch, args=(req, tmp, os.getppid(), store), daemon=True,
                          name='daten-download-watch').start()
-    if api_factory is None:
-        from huggingface_hub import HfApi
-        api = HfApi(token=token)
-    else:
-        api = api_factory(token)
+    api = (api_factory or store.hub_api)(token)
     try:
         r = hub_sync.download(
             api, req['repo_id'], req.get('revision') or None, Path(target), mode=mode,
             robot_type=req.get('robot_type') or None, display_name=req.get('display_name') or None,
-            meta_digest=req.get('meta_digest') or None, token=token,
+            meta_digest=req.get('meta_digest') or None,
             progress=lambda done: _say(PROGRESS_PREFIX, {'stage': 'verify', 'done': int(done)}),
             on_total=lambda total: _say(PROGRESS_PREFIX, {'stage': 'download', 'total': int(total)}),
             before_swap=_before_swap, on_tmp=_claim_tmp)
@@ -362,6 +359,9 @@ def main():
     except ValueError:
         _finish({'ok': False, 'code': 'invalid'})
         return 2
+    store = _sibling('data_processing', 'hf_token_store')
+    if store.in_memory():
+        store.take(sys.stdin.readline())
     PC = _sibling('data_processing', 'dataset_paths').platform_compat
     with PC.patience(PC.ACTION_WAIT_S):
         result = run(req)

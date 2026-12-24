@@ -22,6 +22,8 @@ from physical_ai_server.data_processing import hf_token_store as store
 
 TOK = 'hf_' + 'a' * 34
 OTHER = 'hf_' + 'abcdefghijklmnopqrstuvwxyzABCDEFGH'
+# The compose files' slot; on Windows, which has no such file slot, a path as absolute as that.
+SLOT = '/run/edubotics-hf/token' if os.name == 'posix' else 'C:\\run\\edubotics-hf\\token'
 
 
 class _Slot(unittest.TestCase):
@@ -34,6 +36,10 @@ class _Slot(unittest.TestCase):
         self.path = os.path.join(self.dir, 'token')
         self.env = {store.PATH_ENV: self.path}
 
+    def assert_modes(self, modes):
+        if os.name == 'posix':                       # Windows keeps no such mode, and uses no file slot
+            self.assertEqual({p: stat.S_IMODE(os.stat(p).st_mode) for p in modes}, modes)
+
 
 class TestAcceptsAndPath(unittest.TestCase):
     def test_matrix(self):
@@ -42,15 +48,14 @@ class TestAcceptsAndPath(unittest.TestCase):
         self.assertFalse(store.accepts({store.PATH_ENV: '   '}))
         self.assertFalse(store.accepts({store.PATH_ENV: 'relative/token'}))
         self.assertFalse(store.accepts({store.PATH_ENV: 'token'}))
-        self.assertTrue(store.accepts({store.PATH_ENV: '/run/edubotics-hf/token'}))
-        self.assertEqual(store.token_path({store.PATH_ENV: ' /run/edubotics-hf/token '}),
-                         '/run/edubotics-hf/token')
+        self.assertTrue(store.accepts({store.PATH_ENV: SLOT}))
+        self.assertEqual(store.token_path({store.PATH_ENV: f' {SLOT} '}), SLOT)
         self.assertIsNone(store.token_path({}))
 
     def test_default_reads_the_process_environment(self):
-        with patch.dict(os.environ, {store.PATH_ENV: '/run/edubotics-hf/token'}):
+        with patch.dict(os.environ, {store.PATH_ENV: SLOT}):
             self.assertTrue(store.accepts())
-            self.assertEqual(store.token_path(), '/run/edubotics-hf/token')
+            self.assertEqual(store.token_path(), SLOT)
         with patch.dict(os.environ):
             os.environ.pop(store.PATH_ENV, None)
             self.assertFalse(store.accepts())
@@ -84,8 +89,7 @@ class TestWriteReadClear(_Slot):
         with patch.dict(os.environ, self.env):
             store.write(TOK)
             self.assertEqual(store.read(), TOK)
-        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(os.stat(self.dir).st_mode), 0o700)
+        self.assert_modes({self.path: 0o600, self.dir: 0o700})
         with open(self.path, 'rb') as fh:
             self.assertEqual(fh.read(), TOK.encode())  # bare token, no newline
         self.assertEqual(os.listdir(self.dir), ['token'])  # no staging file left
@@ -179,7 +183,7 @@ class TestStagingFile(_Slot):
         stale = self._leave_stale_staging()
         store.write(TOK, self.path)
         self.assertEqual(os.listdir(self.dir), ['token'])
-        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+        self.assert_modes({self.path: 0o600})
         self.assertFalse(os.path.exists(stale))
 
     def test_a_failed_replace_leaves_no_staging_file_behind(self):
@@ -430,13 +434,13 @@ class TestModuleHygiene(unittest.TestCase):
         path = pathlib.Path(store.__file__)
         tree = ast.parse(path.read_text(encoding='utf-8'))
         imported = set()
-        for node in ast.walk(tree):
+        for node in tree.body:                       # at the module's top; the Hub's library only where it is asked
             if isinstance(node, ast.Import):
                 imported.update(a.name.split('.')[0] for a in node.names)
             elif isinstance(node, ast.ImportFrom):
                 imported.add((node.module or '').split('.')[0])
         self.assertLessEqual(imported, {'__future__', 'json', 'logging', 'hashlib', 'os', 're',
-                                        'typing'})
+                                        'threading', 'typing'})
         # env-forwarding-guard greps every EDUBOTICS_* name in this tree and demands a
         # compose forward; the token slot must not introduce one.
         import re

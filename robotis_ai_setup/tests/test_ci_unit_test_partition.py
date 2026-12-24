@@ -13,6 +13,10 @@ This holds ci.yml to exactly those two calls, the parts to every module
 ``unittest discover -s tests`` would load (none twice, none missing), the
 script to unittest's own discovery rules, and a run of both parts to the same
 tests, failures and skips as one discover of the whole.
+
+``native`` runs a process per module, several at once (2026-12-24). ``EachModuleItsOwnProcess``
+plants what could go unseen then: a red module, one that hangs (with a child of its own),
+one that dies, one without a test, one that spoils ``sys.modules`` for the next.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -134,6 +139,16 @@ def _run(args, cwd):
 _SUMMARY = re.compile(r"^Ran (\d+) tests? in ", re.M)
 
 
+_TOTAL = re.compile(r"^TOTAL: (\d+) tests in \d+ modules, (\d+) skipped, (\d+) failures, (\d+) errors, ", re.M)
+
+
+def _native_counts(out: str) -> tuple:
+    """``_counts`` of the native part: its own last line."""
+    (total,) = _TOTAL.findall(out)
+    ran, skips, fails, errors = map(int, total)
+    return ran, fails, errors, skips
+
+
 def _counts(out: str) -> tuple:
     ran = sum(int(n) for n in _SUMMARY.findall(out))
     fails = sum(int(n) for n in re.findall(r"failures=(\d+)", out))
@@ -181,8 +196,9 @@ class ThePartsRunWhatDiscoverRuns(unittest.TestCase):
     def test_main_and_native_together_equal_one_discover(self):
         whole = _run(["-m", "unittest", "discover", "-s", "tests", "-v"], self.root)
         parts = [_run([str(SCRIPT), part], self.root) for part in partition.PARTS]
+        main, native = (p.stdout + p.stderr for p in parts)
         self.assertEqual(_counts(whole.stdout + whole.stderr),
-                         tuple(map(sum, zip(*(_counts(p.stdout + p.stderr) for p in parts)))))
+                         tuple(map(sum, zip(_counts(main), _native_counts(native)))))
         self.assertEqual(_counts(whole.stdout + whole.stderr), (7, 1, 2, 2))
         self.assertEqual([p.returncode for p in parts], [1, 1], "each part has a failure or an import error")
         self.assertIn("test_broken", parts[0].stdout + parts[0].stderr, "the import failure names its module")
@@ -211,6 +227,163 @@ class ThePartsRunWhatDiscoverRuns(unittest.TestCase):
             fh.write("X = 1\n")
         proc = _run([str(SCRIPT), "native"], self.root)
         self.assertEqual(proc.returncode, 5, proc.stdout + proc.stderr)
+        self.assertIn("RED test_native_empty: it ran no test", proc.stdout)
+
+
+class EachModuleItsOwnProcess(unittest.TestCase):
+    def run_native(self, files: dict, *options, env=None) -> tuple:
+        """``(exit code, stdout, stderr)`` of the native part over ``files``, three at once."""
+        root = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, root, True)
+        os.makedirs(os.path.join(root, "tests"))
+        for name, text in files.items():
+            with open(os.path.join(root, "tests", name + ".py"), "w", encoding="utf-8") as fh:
+                fh.write("import os, subprocess, sys, time, unittest\n" + textwrap.dedent(text))
+        clean = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", partition.TIMES_ENV)}
+        proc = subprocess.run([sys.executable, str(SCRIPT), "native", "--jobs", "3", *options], cwd=root,
+                              capture_output=True, text=True, timeout=120, env={**clean, **(env or {})})
+        return proc.returncode, proc.stdout, proc.stderr
+
+    GOOD = """
+        class Good(unittest.TestCase):
+            def test_it(self): print("a green module's own words")
+        """
+
+    def test_a_red_module_is_named_with_its_whole_output(self):
+        code, out, _err = self.run_native({"test_native_good": self.GOOD, "test_native_red": """
+            class Red(unittest.TestCase):
+                def test_one(self): print("what led to it"); self.assertEqual("apples", "pears")
+            """})
+        self.assertEqual(code, 1)
+        self.assertTrue(out.rstrip().endswith("RED test_native_red: failures=1, errors=0"), out)
+        block = out.split("===== test_native_red: RED")[1].split("\n===== ")[0]
+        for words in ("what led to it", "AssertionError: 'apples' != 'pears'", "Ran 1 test in"):
+            self.assertIn(words, block)
+        self.assertIn("a green module's own words", out)
+        self.assertEqual(_native_counts(out), (2, 1, 0, 0))
+
+    def test_github_folds_the_green_and_annotates_the_red(self):
+        _code, out, _err = self.run_native({"test_native_good": self.GOOD, "test_native_red": """
+            class Red(unittest.TestCase):
+                def test_one(self): self.fail("no")
+            """}, env={"GITHUB_ACTIONS": "true"})
+        self.assertRegex(out, r"(?m)^::group::test_native_good: ok, 1 tests, 0 skipped, ")
+        self.assertRegex(out, r"(?m)^::error::test_native_red: RED, failures=1, errors=0; ")
+        self.assertEqual((out.count("::group::"), out.count("::endgroup::")), (1, 1), "a red one stays open")
+
+    def test_a_hanging_module_says_where_and_is_ended_with_its_children(self):
+        begun = time.monotonic()
+        code, out, _err = self.run_native({"test_native_good": self.GOOD, "test_native_hang": """
+            class Hang(unittest.TestCase):
+                def test_waits(self):
+                    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+                    print("child", child.pid, flush=True)
+                    child.wait()
+            """}, "--bound", "3")
+        self.assertLess(time.monotonic() - begun, 60)
+        self.assertEqual(code, 1)
+        self.assertIn("RED test_native_hang: it hung: ended after 3 s", out)
+        self.assertIn("in test_waits", out, "the module's own stack")
+        child = int(re.search(r"child (\d+)", out).group(1))
+        for _ in range(100):                          # the system takes a moment to bury it
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail(f"the hanging module's child {child} lives on")
+        self.assertEqual(_native_counts(out), (1, 0, 0, 0), "what it had run is not counted: it never reported")
+
+    def test_a_module_that_dies_is_red(self):
+        code, out, _err = self.run_native({"test_native_good": self.GOOD, "test_native_dies": """
+            class Dies(unittest.TestCase):
+                def test_it(self): print("last words", flush=True); os._exit(0)
+            """})
+        self.assertEqual(code, 1)
+        self.assertIn("RED test_native_dies: it died without a report (exit code 0)", out)
+        self.assertIn("last words", out)
+
+    def test_a_module_without_a_test_is_red_and_a_skipped_one_is_not(self):
+        code, out, _err = self.run_native({"test_native_empty": "X = 1", "test_native_good": self.GOOD})
+        self.assertEqual(code, 1)
+        self.assertTrue(out.rstrip().endswith("RED test_native_empty: it ran no test"), out)
+        code, out, _err = self.run_native({"test_native_good": self.GOOD, "test_native_skipped": """
+            class Skipped(unittest.TestCase):
+                @classmethod
+                def setUpClass(cls): raise unittest.SkipTest("not on this machine")
+                def test_it(self): pass
+            """})
+        self.assertEqual((code, _native_counts(out)[3]), (0, 1), out)
+        self.assertIn("not on this machine", out)
+
+    def test_no_module_sees_what_another_left_behind(self):
+        code, out, _err = self.run_native({
+            "test_native_a_spoils": """
+                sys.modules["json"] = None
+                class A(unittest.TestCase):
+                    def test_it(self): os.environ["LEFT"] = "behind"
+                """,
+            "test_native_b_needs": """
+                class B(unittest.TestCase):
+                    def test_it(self):
+                        import json
+                        self.assertNotIn("LEFT", os.environ)
+                """}, "--jobs", "1")
+        self.assertEqual((code, _native_counts(out)), (0, (2, 0, 0, 0)), out)
+
+    def test_as_many_at_once_as_asked_and_the_timed_ones_half_as_many(self):
+        """Each module notes when it runs; the arm-link ones come after the others, and the judge of their time last and
+        alone, with the time of every test."""
+        noted = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, noted, True)
+        note = f"""
+            class T(unittest.TestCase):
+                def test_it(self):
+                    begun = time.time()
+                    time.sleep(0.6)
+                    with open(os.path.join({noted!r}, type(self).__module__), "w") as fh:
+                        fh.write(f"{{begun}} {{time.time()}}")
+            """
+        files = {f"test_native_{k}": note for k in "abcdefgh"}
+        files.update({f"{partition.TIMED}{k}": note for k in "wxyz"})
+        files[partition.JUDGE] = f"""
+            import json
+            class J(unittest.TestCase):
+                def test_it(self):
+                    with open(os.environ["{partition.TIMES_ENV}"]) as fh:
+                        times = json.load(fh)
+                    self.assertEqual(len(times), 12)
+                    self.assertGreaterEqual(times["{partition.TIMED}w.T.test_it"][2], 0.6)
+                    self.assertEqual(len(os.listdir({noted!r})), 12, "the last one")
+            """
+        code, out, err = self.run_native(files, "--jobs", "4")
+        self.assertEqual(code, 0, out + err)
+        spans = {}
+        for name in os.listdir(noted):
+            with open(os.path.join(noted, name), encoding="utf-8") as fh:
+                spans[name] = tuple(map(float, fh.read().split()))
+        timed = {n: s for n, s in spans.items() if n.startswith(partition.TIMED)}
+        others = {n: s for n, s in spans.items() if n not in timed}
+
+        def most_at_once(some):
+            return max(sum(b <= at < e for b, e in some.values()) for at, _e in some.values())
+        self.assertLessEqual(most_at_once(others), 4)
+        self.assertGreater(most_at_once(others), 1, "not one after the other")
+        self.assertLessEqual(most_at_once(timed), 2)
+        self.assertLessEqual(max(e for _b, e in others.values()), min(b for b, _e in timed.values()))
+
+    def test_every_module_is_in_exactly_one_stage(self):
+        names = partition.modules(str(TESTS), "native")
+        for jobs in (1, 2, 3, 4, 16):
+            stages = partition.stages(names, jobs)
+            self.assertEqual(sorted(n for stage, _at_once in stages for n in stage), names)
+            self.assertTrue(all(1 <= at_once <= jobs for _stage, at_once in stages))
+
+    def test_the_bounds(self):
+        """A module's own bound ends it before the job's, and the job leaves room for the whole set."""
+        job = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]["native-tests"]
+        self.assertLess(partition.MODULE_BOUND_S + partition.AFTER_BOUND_S, job["timeout-minutes"] * 60 - 300)
 
 
 if __name__ == "__main__":

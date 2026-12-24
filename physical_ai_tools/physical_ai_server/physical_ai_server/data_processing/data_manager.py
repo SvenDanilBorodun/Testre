@@ -36,10 +36,8 @@ import unicodedata
 import cv2
 from geometry_msgs.msg import Twist
 from huggingface_hub import (
-    HfApi,
     ModelCard,
     ModelCardData,
-    snapshot_download,
 )
 from huggingface_hub.errors import LocalTokenNotFoundError
 try:                                    # LeRobot >= 0.6
@@ -81,6 +79,7 @@ def _sibling(name):
 record_texts_de = _sibling('record_texts_de')
 record_profiles = _sibling('record_profiles')
 hf_errors = _sibling('hf_errors')
+hf_token_store = _sibling('hf_token_store')
 dataset_card = _sibling('dataset_card')
 # Daten 2.0: the sync record and the ONE decision (stdlib only). hub_sync (the
 # guarded upload, the hub view) is reached inside the functions that use it
@@ -2172,9 +2171,9 @@ class DataManager:
         def _ask():
             try:
                 hub_sync = _sibling('hub_sync')
-                api = HfApi()       # the rig's stored token
+                api = hf_token_store.hub_api()       # the rig's stored token
                 try:
-                    account = api.whoami()['name']
+                    account = hf_token_store.account_of(api)
                 except Exception as e:  # noqa: BLE001 — classified below
                     result.update(stage='whoami', error=e)
                     return
@@ -2256,9 +2255,8 @@ class DataManager:
     def _token_fp():
         """The fingerprint of the token in the robot's slot ('' when empty)."""
         try:
-            store = _sibling('hf_token_store')
-            token = store.read()
-            return store.fingerprint(token) if token else ''
+            token = hf_token_store.read()
+            return hf_token_store.fingerprint(token) if token else ''
         except Exception:  # noqa: BLE001
             return ''
 
@@ -2283,9 +2281,9 @@ class DataManager:
 
         def _ask():
             try:
-                api = HfApi()       # the rig's stored token
+                api = hf_token_store.hub_api()       # the rig's stored token
                 try:
-                    api.whoami()
+                    hf_token_store.account_of(api)
                 except Exception as e:  # noqa: BLE001 — classified below
                     result['stage'], result['error'] = 'whoami', e
                     return
@@ -2746,10 +2744,9 @@ class DataManager:
         guard (_rig_hf_namespaces) and the guarded upload all know the account
         alone — nothing is recorded into an organisation."""
         def api_call():
-            api = HfApi()
+            api = hf_token_store.hub_api()
             try:
-                user_info = api.whoami()
-                return [user_info['name']]
+                return [hf_token_store.account_of(api)]
             except LocalTokenNotFoundError as e:
                 print(f'No registered HuggingFace token found: {e}')
                 raise Exception('No registered HuggingFace token found')
@@ -2838,7 +2835,7 @@ class DataManager:
                     kwargs['progress_queue'] = DataManager._progress_queue
                     super().__init__(*args, **kwargs)
 
-            result = snapshot_download(
+            result = hf_token_store.hub_api().snapshot_download(
                 repo_id=repo_id,
                 repo_type=repo_type,
                 local_dir=save_dir,
@@ -3131,11 +3128,9 @@ class DataManager:
         """A MODEL's upload (no caller in Daten 2.0): its upload_large_folder
         path, unchanged."""
         try:
-            from huggingface_hub import upload_large_folder
-            api = HfApi()
+            api = hf_token_store.hub_api()
             try:
-                user_info = api.whoami()
-                print(f'Authenticated as: {user_info["name"]}')
+                print(f'Authenticated as: {hf_token_store.account_of(api)}')
             except Exception as auth_e:
                 print(f'Authentication failed: {auth_e}')
                 DataManager._last_hf_failure_reason_de = (
@@ -3152,7 +3147,7 @@ class DataManager:
             from .progress_tracker import HuggingFaceLogCapture
             log_capture = HuggingFaceLogCapture(progress_queue=DataManager._progress_queue)
             with redirect_stdout(log_capture):
-                upload_large_folder(
+                api.upload_large_folder(
                     repo_id=repo_id,
                     folder_path=local_dir,
                     repo_type=repo_type,
@@ -3182,7 +3177,7 @@ class DataManager:
         repo_type='dataset',
     ):
         try:
-            result = HfApi().delete_repo(repo_id, repo_type=repo_type)
+            result = hf_token_store.hub_api().delete_repo(repo_id, repo_type=repo_type)
             return result
         except Exception as e:
             print(f'Error deleting HuggingFace repo: {e}')
@@ -3195,12 +3190,12 @@ class DataManager:
     ):
         repo_id_list = []
         if data_type == 'dataset':
-            dataset_list = HfApi().list_datasets(author=author)
+            dataset_list = hf_token_store.hub_api().list_datasets(author=author)
             for dataset in dataset_list:
                 repo_id_list.append(dataset.id)
 
         elif data_type == 'model':
-            model_list = HfApi().list_models(author=author)
+            model_list = hf_token_store.hub_api().list_models(author=author)
             for model in model_list:
                 repo_id_list.append(model.id)
         reverse = repo_id_list[::-1]
@@ -3210,7 +3205,7 @@ class DataManager:
     def get_collections_repo_list(
         collection_id
     ):
-        collection_list = HfApi().get_collection(collection_id)
+        collection_list = hf_token_store.hub_api().get_collection(collection_id)
         repo_list_in_collection = []
         for item in collection_list.items:
             repo_list_in_collection.append(item.item_id)

@@ -41,7 +41,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_bus, driver_ast, record  # noqa: E402
+from lib import bench_bus, driver_ast, hat_bars, record  # noqa: E402
 
 BENCH_GATES = ("VR1", "VR3", "VR4", "VR9", "VR11", "VR16")
 LEADER_SAMPLES = "LEADER-SAMPLES"
@@ -78,7 +78,9 @@ def order_and_signs(bus, driver, ask):
         ask(f"Joint {index + 1} ({name}): turn it by hand about 20° toward its positive direction "
             f"({'opening' if index == len(ARM_IDS) - 1 else 'see the bring-up sheet'}), hold it there, press Enter ")
         after = _ticks(bus)
-        diffs = {sid: after[sid] - before[sid] for sid in ARM_IDS if sid in before and sid in after}
+        # past the end of its map a servo reads 0, 1, 2 …: the turn is the short way round
+        diffs = {sid: hat_bars.near(after[sid], before[sid]) - before[sid] for sid in ARM_IDS
+                 if sid in before and sid in after}
         moved = max(diffs, key=lambda sid: abs(diffs[sid])) if diffs else None
         delta = diffs.get(moved, 0)
         moves.append({"joint": index + 1, "name": name, "moved_id": moved if abs(delta) >= MOVE_MIN_TICKS else None,

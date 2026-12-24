@@ -2335,17 +2335,17 @@ class HubExistenceCheckTest(_FsmTestCase):
     itself (it never overwrites a differing hub dataset)."""
 
     def setUp(self):
-        self._saved = (MOD.HfApi, MOD.LeRobotDatasetWrapper)
+        self._saved = (MOD.hf_token_store.hub_api, MOD.LeRobotDatasetWrapper)
         MOD.LeRobotDatasetWrapper = wrapper_stub(lambda repo, root: _OpenedDataset())
         MOD._resume_compatibility_check, self._saved_check = (
             lambda *a, **k: None, MOD._resume_compatibility_check)
 
     def tearDown(self):
-        MOD.HfApi, MOD.LeRobotDatasetWrapper = self._saved
+        MOD.hf_token_store.hub_api, MOD.LeRobotDatasetWrapper = self._saved
         MOD._resume_compatibility_check = self._saved_check
 
     def _dm(self, hub, push=True):
-        MOD.HfApi = hub
+        MOD.hf_token_store.hub_api = hub
         dm, _ = make(push=push)
         dm._lerobot_dataset = None
         self.created = []

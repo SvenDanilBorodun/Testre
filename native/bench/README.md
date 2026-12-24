@@ -10,10 +10,11 @@ the start (the rig arguments, the parameters) before anything is sent to the arm
 at once; a record that is still refused at the end is not written, its data is kept under
 `records/phase1/_refused/` (ignored by git — not a record; tell the build session) and the script says where.
 
-Two kinds of session: **the HAT** (sections 1–5: the `diag` firmware, B1, B3, S13c; spec B's B03; and in phase 3
-section 17, B6 and X11 on the `bench` firmware, spec B's B16) and **today's V1 on its plain adapter** (sections
-6–15: RG-H1, B2, B7, B9, the VR checks, PULL-IN, PF-1; and on today's WSL product X7 and the OMX's teleop lag;
-spec B's B02). The V1 scripts run today's driver code — its probe,
+Two kinds of session: **the HAT** (sections 1–5: the `diag` firmware, B1, B3, S13c; spec B's B03; section 17: the
+arm moving behind it, B4, B5, B10, HIL and the images for X1–X10; spec B's B09; section 18: B6 and X11 on the
+`bench` firmware, spec B's B16) and
+**today's V1 on its plain adapter** (sections 6–15: RG-H1, B2, B7, B9, the VR checks, PULL-IN, PF-1; and on
+today's WSL product X7 and the OMX's teleop lag; spec B's B02). The V1 scripts run today's driver code — its probe,
 its torque-on guards, its floor and tower checks, its read tick and its goal writes — extracted from the driver
 file and reused (`lib/driver_ast.py`, `lib/bench_arm.py`), so the bench behaves like the product; the one
 re-typed piece, one iteration of the driver's write loop, is held byte-equal to that loop by a test.
@@ -626,7 +627,95 @@ no felt resistance. If it fails, tell the build session which way:
 
 Either changes what the arm link checks (spec B, appendix proofs §2).
 
-## 17. B6 and X11 — the collision stop on the follower board (`b6_collision.py`, `b6_fit.py`)
+## 17. The arm behind the HAT — B4, B5, B10, HIL, and the images for the motion gates
+
+These programs move the V1 through the board's own kernel. What they need before the first one:
+
+- HAT (A) #1 between the PC and the V1's bus, SW1 in the **ESP32** position, USB-C in the HAT's **ESP32** socket, the
+  arm provisioned (the probe must say `ok`), the 12 V supply on.
+- **The camera tower taken off.** The programs check their paths against the table, not against the tower.
+- The **`prod`** image, the one that ships (B4 and HIL refuse any other; B5 takes `bench` too):
+
+  ```bash
+  native/firmware/hat_a/build.sh --variant prod --scratch-key --check-repro --map-check --check-key --qemu-vectors --qemu-board
+  ```
+
+  It must end with every line `pass` / `identical`. Flash it as in section 2 from `build/prod/`. (`--scratch-key` until
+  the owner's release public key is committed: then without it.)
+
+Every one of them asks once before the arm moves, glides to HOME as the product does, writes its record
+(`records/phase1/<gate>-…`) and asks again before the torque goes off. **If a program stops early or you press Ctrl+C, the
+arm keeps standing**: it says `THE ARM IS STILL ENERGISED …`; put a hand under the forearm and switch the 12 V off, or
+let it fall limp by itself 300 s later. The same rule runs while a program waits for you: a question that begins with
+`(The arm is under power …)` gives you 5 minutes, then the arm falls by itself, and a later answer ends that case as `not
+done`. All of this needs SW1 in the **ESP32** position: with SW1 away the board reaches no servo, and only the 12 V switch
+lets the arm go. So SW1 moves only beside a limp arm. `verdict by script` is `pass` only when every case of the program ran.
+
+```
+python native/bench/b4_link_loss.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256>
+python native/bench/b5_stall_smoothness.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256>
+python native/bench/b10_seam.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256>
+python native/bench/hil_checklist.py --bench --port COM5 --servo-port COM6 --arm-serial V1-0001 --image-sha256 <app sha256>
+```
+
+What every program judges besides its own question: each joint follows its goal and rests at it, within what a good arm
+does (`lib/hat_bars.py`; about 1 degree at rest, up to 23 degrees behind at the roll's fastest). These limits come from the
+driver, the tower kit's design and a simulated servo, and nobody has measured them: **if a sound arm misses one, write the
+numbers down and go on**, the record keeps them. A joint past the end of its position map is never energised: the program
+names it and how many degrees it is past.
+
+- **B4 — the computer is gone** (about 4 minutes; film it at 60 fps). A 3 s glide and an 8 s replay, each with the
+  program's host killed, the USB cable pulled (you do that when it asks: pull **as soon as the arm moves**, plug it back in
+  within a few seconds, press Enter), and suspended for 0.2, 0.5, 1 and 2 s; then a setpoint stream, 15 s of heartbeats
+  alone, and silence. Bars: the stop begins 1.0 to 1.012 s after the last heartbeat (plus the link's own measured jitter,
+  which is recorded; above 5 ms the program refuses to judge), the arm brakes as long as it should, does not move again
+  (3 ticks), and a pause under a second changes no goal. `--cases glide:kill,setpoint` runs only those.
+- **B5 — the computer stalls** (about 2 minutes, no hands). One 8 s motion as a replay and as a stream, without a stall and
+  with three of 100, 250 and 500 ms. Bars: no latch; every joint within its fixed limit of the goal, also without a stall;
+  the replay's error with stalls at most 1.5 times the one without; in a stream every goal is its row's, the arm rests
+  during the stall without swinging back (3 ticks) and is judged from 1.2 s after it (owner,
+  D-20261223-bench-bars-cycle-and-stream). The stream's error over the whole run is recorded and shown, not judged: its
+  lost rows are a way the arm has to catch up.
+- **B10 — the end of the position map** (about 3 minutes). You turn the limp joint 2, then 3, by hand to its +180° stop and
+  support it there: the torque-on must be refused, as today's driver refuses it. Then joint 3 unfolds to its full extension
+  (the goal is clamped at tick 3967) and runs into that clamp at 1, 2 and 4.36 rad/s without slowing down — **the last is
+  the servos' full speed: stand back, hand at the 12 V switch** (it asks before each). Bar: under 128 ticks past the goal. If a
+  joint's stop lies before tick 4056 the case is `not done`: the stop itself then protects the edge. A stop that lets the
+  joint past the END of its map is another matter: the program says by how many degrees. Up to 3.5 the torque-on is
+  still refused; further on neither the board nor today's driver refuses it and the joint would turn half a turn, so the
+  case fails without trying it. **That is a finding about the arm, not the board: tell the build session the degrees.**
+- **HIL — the checklist** (about 45 minutes, 5 of them the idle rule). It says what to do with your hands: the RESET and the
+  BOOT key, a servo cable, the 12 V, esptool, a shop servo and one provisioned with `Max_Torque_Limit` 0. In
+  `one-joint-at-a-time` you say which joint moved and which way: **look, do not guess**, nothing else finds two joints that
+  are mixed up in the board's whole view. **`servos-asked-directly` can be done only before SW1 is glued** (an assembled
+  kit has it glued): a second USB cable goes into the HAT's servo socket (`--servo-port`). The arm glides to a pose and
+  goes limp, a hand under the forearm; lay it down so that it rests by itself, and then you have both hands for SW1: over
+  to the set-up position, Enter, and back when it asks. Leave the arm alone meanwhile. If the program ends in between, put SW1
+  back; the arm is limp. That moving SW1 with the 12 V on harms nothing is assumed, not measured. `idle-across-restart` waits
+  for the update package's REBOOT and says so; do it twice, cold and warm: it also measures the board's oscillator. `--items
+  boot-key-glide,brown-out` runs only those; `--help` lists them. When the board noticed nothing it asks whether you did it:
+  answer honestly, `n` is „not done“, `y` is a failure of the board. Three items wait for the update package (spec B, B10),
+  so its best verdict today is `no_bar` with those three and `idle-across-restart` under `not_run`.
+
+**The images for X1, X2, X4, X5, X8 and X10** are `bench` images; what is compiled into one is in its version, which every
+program prints (`b1-bench-254t` = Acceleration 254, the tracker on). `<bench pub>` is the session's own public key, kept
+outside the repository (`native/KEYS.md`); `--scratch-key` will do where nothing is updated over the wire:
+
+```bash
+native/firmware/hat_a/build.sh --variant bench --bench-key <bench pub> --acceleration 0      # then 50, 150, 254: X1
+native/firmware/hat_a/build.sh --variant bench --bench-key <bench pub> --acceleration 254 --tracker   # X4 (E2), X5, X8
+```
+
+Each build overwrites `build/bench/`: copy the folder before the next. The board offers those gates goal ramps up to
+4.36 rad/s, steps from one tick, a new target in mid-motion and a hold at speed (`TRAJ`, `STOP`), goal, position, speed and
+load of every cycle (STATE, the 10 s ring) and the cycle's own time (HEALTH `max_cycle_us`, X9). It does **not** read or
+write the servos' registers 21–27, 37–39 and 84–86: put SW1 in the set-up position and use `b9_register_dump.py` on the
+HAT's servo socket for that, before and after.
+
+**What nobody has measured yet**: `python native/bench/unmeasured.py` lists every constant the firmware runs on that waits
+for one of these gates. An entry goes when you have signed its record off.
+
+## 18. B6 and X11 — the collision stop on the follower board (`b6_collision.py`, `b6_fit.py`)
 
 Phase 3 (spec B, B16): HAT (A) with the `bench` firmware built with the kernel and the collision stop (B09), the V1
 follower, for the soak the built leader on its own adapter; the wrist camera mounted if it exists (`--camera-mounted

@@ -4,6 +4,7 @@ date: 2026-12-22
 status: accepted
 decided-by: owner
 amends: D-20261215-hold-until-bench
+amended-by: D-20261223-native-build-before-bench
 title: Five native packages that need no bench result start before the bench results
 ---
 

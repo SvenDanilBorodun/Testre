@@ -13,12 +13,14 @@ one build variant.
 Both builds always use the flags of B01 acceptance 2:
 ``cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined``; UBSan is made to stop
 at its first report (``UBSAN_OPTIONS=halt_on_error=1``), so a sanitizer finding is a failed run.
-``CC`` overrides the compiler. Binaries go to a temporary directory (removed at exit), never into the tree.
+``CC`` overrides the compiler. Binaries go to a temporary directory (removed at exit), never into the tree; the
+processes of one test run share theirs (``SHARED_ENV``).
 """
 
 from __future__ import annotations
 
 import atexit
+import hashlib
 import os
 import shutil
 import subprocess
@@ -49,6 +51,7 @@ CORE_SOURCES = [
     os.path.join(CORE, "busio.c"),
     os.path.join(CORE, "probe.c"),
     os.path.join(CORE, "diag.c"),
+    os.path.join(CORE, "monitor.c"),
     os.path.join(CORE, "board.c"),
     os.path.join(HERE, "core_harness.c"),
 ]
@@ -76,6 +79,8 @@ RUN_ENV = {"UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1", "ASAN_OPTIONS"
 LDLIBS = ["-lm"]
 
 _BUILT: dict = {}
+# A folder in which the processes of one run share their builds (.github/scripts/unit_test_partition.py sets it).
+SHARED_ENV = "EDUBOTICS_HOST_BUILDS"
 
 
 def compiler():
@@ -154,19 +159,30 @@ def build_core(variant):
     return binary
 
 
-def _compile(key, prefix, out_name, cmd_tail):
+def _compile(key, prefix, out_name, cmd_tail, core=CORE):
     if key in _BUILT:
         return _BUILT[key]
     cc = compiler()
     if cc is None:
         raise FileNotFoundError("no C compiler (cc) on PATH")
+    cmd = [cc, *cmd_tail, "-o"]
+    # A run of many processes shares the builds of the core as it is; a ``core_with`` copy is its process's own.
+    shared = os.environ.get(SHARED_ENV) if core == CORE else None
+    kept = os.path.join(shared, hashlib.sha256(repr(cmd).encode()).hexdigest()[:16] + "_" + out_name) if shared else None
+    if kept and os.path.exists(kept):
+        _BUILT[key] = kept
+        return kept
     outdir = tempfile.mkdtemp(prefix=prefix)
     atexit.register(shutil.rmtree, outdir, True)
     binary = os.path.join(outdir, out_name)
-    cmd = [cc, *cmd_tail, "-o", binary, *LDLIBS]
+    cmd += [binary, *LDLIBS]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(f"build failed: {' '.join(cmd)}\n{result.stdout}{result.stderr}")
+    if kept:
+        shutil.move(binary, kept + f".{os.getpid()}")    # whole before anybody sees it
+        os.replace(kept + f".{os.getpid()}", kept)
+        binary = kept
     _BUILT[key] = binary
     return binary
 
@@ -176,14 +192,36 @@ def _kernel_defines(variant, tracker, defines):
             *[f"-D{d}" for d in defines]]
 
 
-def build_kernel_lib(variant=1, tracker=False, defines=()):
+def core_with(edits):
+    """A copy of ``core/`` with planted faults: ``edits`` [(file, text that is there once, its replacement)]."""
+    root = tempfile.mkdtemp(prefix="bp_core_")
+    atexit.register(shutil.rmtree, root, True)
+    core = os.path.join(root, "core")
+    shutil.copytree(CORE, core)
+    for name, old, new in edits:
+        path = os.path.join(core, name)
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        if text.count(old) != 1:
+            raise ValueError(f"{name} holds the text of this fault {text.count(old)} times: {old!r}")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(old, new))
+    return core
+
+
+def _core_sources(core):
+    return [os.path.join(core, os.path.relpath(path, CORE)) for path in KERNEL_CORE_SOURCES]
+
+
+def build_kernel_lib(variant=1, tracker=False, defines=(), core=CORE):
     """``libbpkernel`` (the board core with the kernel and the soft board's flat entry points) for one
-    variant, with or without the tracker: a plain ``-O1 -g`` shared library for ctypes."""
+    variant, with or without the tracker: a plain ``-O1 -g`` shared library for ctypes. ``core`` may be a
+    ``core_with`` copy."""
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
-    key = ("kernel_lib", int(variant), bool(tracker), tuple(defines))
+    key = ("kernel_lib", int(variant), bool(tracker), tuple(defines), core)
     return _compile(key, "bpkernel_", "libbpkernel" + suffix,
-                    [*LIB_CFLAGS, *_kernel_defines(variant, tracker, defines), "-I", CORE, "-I", HERE,
-                     *KERNEL_CORE_SOURCES, *GLUE_SOURCES])
+                    [*LIB_CFLAGS, *_kernel_defines(variant, tracker, defines), "-I", core, "-I", HERE,
+                     *_core_sources(core), *GLUE_SOURCES], core)
 
 
 def build_replay(variant=1, tracker=False, extra_flags=()):
@@ -192,6 +230,23 @@ def build_replay(variant=1, tracker=False, extra_flags=()):
     return _compile(key, "trace_replay_", "trace_replay",
                     [*CFLAGS, *extra_flags, *_kernel_defines(variant, tracker, ()), "-I", CORE, "-I", HERE,
                      *KERNEL_CORE_SOURCES, *GLUE_SOURCES, os.path.join(HERE, "trace_replay.c")])
+
+
+def build_two_tasks(sanitize="thread", core=CORE, defines=()):
+    """``two_tasks``: the core with its kernel on two real threads (``two_tasks.c``), under ThreadSanitizer. ``core``
+    may be a ``core_with`` copy."""
+    flags = [flag for flag in CFLAGS if not flag.startswith("-fsanitize")] + ["-O2", f"-fsanitize={sanitize}", "-pthread"]
+    return _compile(("two_tasks", sanitize, core, tuple(defines)), "two_tasks_", "two_tasks",
+                    [*flags, *_kernel_defines(1, False, defines), "-I", core, "-I", HERE, *_core_sources(core),
+                     os.path.join(HERE, "two_tasks.c")], core)
+
+
+def build_idle_walk(core=CORE, defines=()):
+    """``idle_walk``: the idle torque-off across restarts, at random (``idle_walk.c``). ``core`` may be a ``core_with``
+    copy."""
+    return _compile(("idle_walk", core, tuple(defines)), "idle_walk_", "idle_walk",
+                    ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", *_kernel_defines(1, False, defines), "-I", core,
+                     "-I", HERE, *_core_sources(core), os.path.join(HERE, "idle_walk.c")], core)
 
 
 def build_kernel_vectors(tracker=False, extra_flags=(), defines=()):

@@ -26,7 +26,9 @@ refusing a crashed copy; „Reparieren" (F1, 2026-12-11) rebuilding a copy a har
 end broke from its readable episodes (the P1 full check against the source, the
 crash marker and the encoder's temp folder gone, the result recording on) and
 leaving an intact interrupted copy byte-equal; a hint on an injected fault;
-meta_digest stability.
+meta_digest stability; and a PRIVATE dataset synced and uploaded with the Hugging Face
+token in memory (spec C, C5-06), by real processes against a Hub on 127.0.0.1 that
+answers 401 to whoever does not say who he is.
 
 ``--generations`` runs the same checks on datasets stored as on Windows (spec C,
 C5-05: ``dataset_paths``' generation folders behind a pointer file). A second
@@ -44,6 +46,7 @@ import sys
 import tempfile
 import time
 import traceback
+import types
 from pathlib import Path
 
 os.environ.setdefault('HF_HUB_OFFLINE', '1')
@@ -552,10 +555,63 @@ def hints():
     check('hints_injected_fault', flagged == [2], str(flagged))
 
 
+# A process handed the token as the Hugging Face worker is, over what it already has.
+UPLOADER = '''
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from physical_ai_server.data_processing import hf_token_store as store, hub_sync
+store.take(sys.stdin.readline())
+print(json.dumps(hub_sync.upload(sys.argv[2], sys.argv[3], private=True)))
+'''
+
+
+def private_sync():
+    package = Path(platform_compat.__file__).resolve().parents[2]
+    sys.path.append(str(Path(__file__).resolve().parents[2] / 'physical_ai_tools' / 'physical_ai_server' / 'test'))
+    import loopback_hub
+    from physical_ai_server.daten.node_service import DatenService
+    from physical_ai_server.data_processing import hf_token_store as store
+    repo, target = 'lena-schmidt/omx_f_privat', ROOT / 'ds' / 'lena-schmidt' / 'omx_f_privat'
+    (ROOT / 'hub').mkdir()
+    source, saved = live(BASE), dict(os.environ)
+    # Its workers are processes of their own, which store a dataset as this platform does.
+    layout, platform_compat.DATASET_GENERATIONS = platform_compat.DATASET_GENERATIONS, platform_compat.WINDOWS
+    with loopback_hub.server(ROOT / 'hub') as hub:
+        os.environ.pop(store.PATH_ENV, None)
+        os.environ.update({store.MEMORY_ENV: '1', 'HF_ENDPOINT': hub.endpoint, 'HF_HUB_OFFLINE': '0',
+                           'HF_HUB_DISABLE_TELEMETRY': '1', 'HF_HUB_DISABLE_XET': '1'})
+        try:
+            head = hub.store.put_tree(repo, source, private=True)
+            store.write(loopback_hub.LENA)
+            node = types.SimpleNamespace(robot_type='omx_f', get_logger=lambda: types.SimpleNamespace(info=print))
+            daten = DatenService(node, root=ROOT / 'ds', ros=False, start_threads=False, secret=b's' * 32)
+            job = daten.start_sync_download(repo, None, str(target), store.fingerprint(loopback_hub.LENA))
+            while (result := job.poll()) is None:
+                time.sleep(0.05)
+            check('private_sync_download', result.get('ok') and result.get('revision') == head, str(result))
+            E.delete_episodes_v3(str(target), [0])
+            isolated = ['-X', 'utf8', '-I'] if sys.flags.isolated else []
+            done = subprocess.run([sys.executable, *isolated, '-c', UPLOADER, str(package), str(target), repo],
+                                  input=store.read() + '\n', capture_output=True, text=True, timeout=120)
+            check('private_sync_upload', done.returncode == 0 and json.loads(done.stdout.splitlines()[-1])['commit']
+                  == hub.store.load_refs(repo)['main'] != head, done.stderr[-300:])
+            asked = [token for *_, token in hub.asked(repo)]
+            NUMBERS['private_sync_requests'] = len(asked)
+            check('private_sync_asked_as_its_owner_alone', set(asked) == {loopback_hub.LENA})
+            check('private_sync_token_in_no_file', loopback_hub.names_holding(
+                loopback_hub.LENA, ROOT / 'ds', os.environ.get('HF_HOME', ROOT / 'none')) == [])
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+            store.take('')
+            platform_compat.DATASET_GENERATIONS = layout
+
+
 for name, fn in (('fixture', fixture), ('digest', digest), ('delete', delete), ('split', split), ('merge', merge),
                  ('verify', verify_mutations), ('clips', clips), ('r2', r2_refusals), ('unaligned', unaligned),
                  ('stats', stats_refusal), ('rollover', roll_over), ('keep_both', keep_both),
                  ('still', still_takes), ('integrity', integrity), ('repair', repair), ('hints', hints),
+                 ('private_sync', private_sync),
                  *([('held', held)] if GENERATIONS else [])):
     if name != 'fixture' and FAILED and FAILED[0].startswith('fixture'):
         break

@@ -29,7 +29,7 @@ calls pytest with exactly the options `test_native_proof_workflow.py` pins: no `
 
 | Script | Runs as | What |
 |---|---|---|
-| `prepare_windows_leg.ps1` | the runner's administrator | creates `C:\ebproof` (`stage`, `results`, `work`, `evidence`) with its own ACL (Administrators and SYSTEM full, Users read) and writes `evidence\windows-leg.json`, which `native/tests/test_stack_lock.py` reads as the standard user. Later packages extend it for what else needs administrator rights before the standard-user run (C4-08a: the two-account kit probe, owner R17). |
+| `prepare_windows_leg.ps1` | the runner's administrator | creates `C:\ebproof` (`stage`, `results`, `work`, `evidence`) with its own ACL (Administrators and SYSTEM full, Users read) and writes `evidence\windows-leg.json`, which `native/tests/test_stack_lock.py` reads as the standard user. It also makes two standard users for a moment and lets each try what it can do to the other's calibration (`tests/tools/kit_acl_probe.py`, owner R17); `kit_probe` in the same file, judged by `test_kit_acl_two_accounts.py`. Later packages extend it for what else needs administrator rights before the standard-user run. |
 | `run_proof_as_standard_user.ps1` | the runner's administrator, for one command | creates the local standard user `ebproof1` (random password, masked, never on a command line), runs the command through a password-logon scheduled task (RunLevel Limited, normal priority) via a generated `.cmd` launcher that first runs `probe_stage.py` with the command's own interpreter and flags (exit 122, the command never run, when that account cannot read a file on the stage's `sys.path` or `-m NAME` resolves only to an unreadable package), prints its log, returns its exit code and deletes the user, its profile, its processes and the task. Spec B's `native/spikes/windows/run_as_standard_user.ps1` runs spike groups only (main spec §3.1: "C writes native/ci/run_as_standard_user.ps1"); this is that script, under its own name so the two never shadow each other. |
 | `probe_stage.py` | the standard user, before every command | walks every directory and opens every file on `sys.path` and, for `-m NAME`, looks NAME and its `__main__` up without importing them; names the first 20 paths it cannot read. Standard library only, so it runs where pytest itself cannot be read (run 49098577330). |
 
@@ -61,7 +61,7 @@ never through PYTHONPATH, which the staged interpreter's `._pth` makes it ignore
 
 ## Budget (R13)
 
-`timeout-minutes`: `changes` 5, `native-linux` 60, `native-windows` 120. A leg that comes within
+`timeout-minutes`: `changes` 5, `native-linux` 60, `native-windows` 150. A leg that comes within
 15 minutes of its bound is a finding for the owner: splitting it is a workflow edit
 (`OWNER-CI-EDIT`), never something a package does.
 
@@ -71,7 +71,7 @@ Every bound is at least twice its measured worst case on the runner it runs on (
 (1 949 s of work; the second then hung in one test until the old 3 600 s bound) and the account took
 22 s to set up. `-n auto` gives that runner 2 workers, psutil's physical cores of its 4 vCPUs; the
 suite stays on them, since its timing tests (the wiring budget's 1.5 s of process time failed at
-1.54 s under python-tests' 4 workers, run 48978299539) would share a core's two threads. The job's 120
+1.54 s under python-tests' 4 workers, run 48978299539) would share a core's two threads. The job's 150
 minutes hold every step's own bound, so a step's bound fires first and the summary is still uploaded.
 
 | | Linux leg | Windows leg | Source |

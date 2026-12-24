@@ -10,8 +10,10 @@ from __future__ import annotations
 import concurrent.futures
 import io
 import os
+import queue
 import re
 import select
+import signal
 import shutil
 import subprocess
 import sys
@@ -28,7 +30,7 @@ sys.path.insert(0, HERE)
 import native_bench_arms  # noqa: E402,F401 - first: it puts the packages on the path
 
 import sitting  # noqa: E402
-from lib import announce, keyboard  # noqa: E402
+from lib import announce, keyboard, record  # noqa: E402
 
 try:
     import pty
@@ -107,6 +109,55 @@ class Asking(unittest.TestCase):
         with self.assertRaises(EOFError):
             self.keyboard([]).ask("There? ")
 
+    def test_a_terminal_that_answers_nothing_once_is_not_gone(self):
+        """Windows ends the read of a thread with nothing when Ctrl+C is pressed (RG-H1, B2 and X8 read on a thread): the next question was
+        never heard after that, and the arm stayed under power without the one that lets it go."""
+        class Console:
+            """Reading waits; Ctrl+C gives the reader nothing, and it reads on. ``gone``: the window was closed."""
+
+            def __init__(self):
+                self.typed, self.gone = queue.Queue(), False
+
+            def isatty(self):
+                return True
+
+            def readline(self):
+                return "" if self.gone else self.typed.get()
+        console, out = Console(), io.StringIO()
+        board = keyboard.Keyboard(stream=console, out=out)
+        with mock.patch.object(board, "_forget", lambda: None):
+            board.listen()
+        console.typed.put("")                                                    # Ctrl+C
+        for _k in range(3):
+            threading.Timer(keyboard.READ_S + 0.3, console.typed.put, ("limp\n",)).start()
+            self.assertEqual(board.ask("Type limp and Enter "), "limp")
+            console.typed.put("")
+        console.gone = True
+        console.typed.put("")
+        with self.assertRaises(EOFError):
+            board.ask("Still there? ")
+
+    def test_ctrl_c_ends_every_question_also_while_a_record_is_written(self):
+        """``signals_held`` keeps Ctrl+C away from the record; a question in it is his way out all the same."""
+        late, seen = [], []
+
+        class Pressed:
+            def isatty(self):
+                return False
+
+            def readline(self):
+                seen.append(signal.getsignal(signal.SIGINT))
+                signal.raise_signal(signal.SIGINT)
+                return "never\n"
+        with record.signals_held(late):
+            signal.raise_signal(signal.SIGINT)
+            self.assertEqual(len(late), 1, "held back")
+            with self.assertRaises(KeyboardInterrupt):
+                keyboard.Keyboard(stream=Pressed(), out=io.StringIO()).ask("Room? ")
+            signal.raise_signal(signal.SIGINT)
+            self.assertEqual(len(late), 2, "and held back again after it")
+        self.assertEqual(record.HELD, [])
+
     def test_windows_console_is_emptied_key_by_key(self):
         keys = list("\ry\rx")
         fake = types.SimpleNamespace(kbhit=lambda: bool(keys), getwch=lambda: keys.pop(0))
@@ -177,6 +228,7 @@ X = ("bench-254", [])
 # Every program that puts an arm (or a loose servo) under power: (what the board runs, or „usb"; its own arguments; the questions before the
 # one that does: words of each and what he answers).
 ENERGISE = {
+    "shoulder_load.py": ("usb", [], []),
     "pull_in_check.py": ("usb", [], [("Press Enter when it rests", "")]), "rg_h1_hold_home.py": ("usb", ["--part", "hold", "--hold-s", "5"], []),
     "b2_power.py": ("usb", ["--profile", "stress"], []), "pf1_pinch_force.py": ("usb", ["--point", "claw"], []), "b7_goal_write_autotorque.py": ("usb", [], []),
     "hil_checklist.py": ("prod", ["--items", "cycle-time"], [("Type hil", "hil"), ("Lay the limp arm forward", "")]), "b4_link_loss.py": ("prod", ["--cases", "setpoint"], []),

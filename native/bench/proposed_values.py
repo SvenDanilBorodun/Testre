@@ -161,7 +161,7 @@ class Said:
         held, asked = number(doc["summary"].get("held_s"), f"{what}: how long it was held", doc["record_id"]), doc["parameters"]["hold_s"]
         if held < max(seconds, asked):
             raise NoAnswer(NOT_RUN, f"{what}: held for {held:.0f} of {max(seconds, asked):.0f} s", doc["record_id"])
-        other = shoulder_load.not_as_said(self.docs, self.arm, doc)
+        other = doc["verdict_by_script"] != "fail" and shoulder_load.not_as_said(self.docs, self.arm, doc)
         if other:
             raise NoAnswer(MISSING, f"{what}, not measured: {other}", doc["record_id"])
         return doc
@@ -329,7 +329,7 @@ def _holds(said):
 def _worst(holds, field, what):
     """(the largest ``field``, which servo in which hold, the record): every servo of every hold has it."""
     def where(sid, p):
-        return f"servo {sid} (at {p['pose']['name'].replace('explicit', 'the far reach')} with {p['payload_g']:.0f} g)"
+        return f"servo {sid} (at {p['pose']['name']} with {p['payload_g']:.0f} g)"
     return max((value, where(sid, d["parameters"]), d["record_id"]) for d in holds
                for sid, value in per_servo(d["summary"].get("whole", {}), field, what, d["record_id"]).items())
 

@@ -25,7 +25,7 @@ import time
 import types
 from unittest import mock
 
-from native_bench_hat import S, SimClock, fs
+from native_bench_hat import SHOULDER, S, SimClock, fs, loads_of
 from native_bench_rig import Gauge, NoBus, Rig
 from native_bench_watch import Hands, Watch
 
@@ -33,6 +33,7 @@ import native_bench_arms as arms
 
 import b4_link_loss as b4
 import b9_register_dump as b9
+import rg_h1_hold_home as rg
 import sitting
 from edubotics_boardproto import _generated as G
 from edubotics_devboard.rig import HOME
@@ -72,9 +73,9 @@ def its_arm(clock=None, shape=LOW):
 
 
 class Table(Rig):
-    def __init__(self, case, *, grams=940, answers=None, core=None, slip=None, wall=False, hasty=False, terminal=False):
-        """``terminal``: the programs talk to this process's real stdin and stdout (``native_bench_child.py``)."""
-        super().__init__(case, core=core, bus=its_arm(PacedClock() if wall else None))
+    def __init__(self, case, *, grams=940, answers=None, core=None, slip=None, wall=False, hasty=False, terminal=False, shape=LOW):
+        """``terminal``: the programs talk to this process's real stdin and stdout (``native_bench_child.py``). ``shape``: the arm's."""
+        super().__init__(case, core=core, bus=its_arm(PacedClock() if wall else None, shape))
         self.grams, self.said, self.prompts = grams, [], []
         self.turned = {}                     # {joint: how far he turns it, when it is not 230 ticks}
         self.answers = answers or {}         # {words of a prompt: what he does instead (a string, an exception, a function)}
@@ -82,6 +83,10 @@ class Table(Rig):
         self.at = None                       # where SW1 stands: nobody has looked yet
         self.flash("diag")
         self.loose, self.kept = None, {}     # the loose servo on the bus; the two of them
+        self.plugged = True                  # is the arm's cable (or a loose servo's) in the HAT
+        self.others = {}                     # the buses of the loose servos, and the empty one
+        self.sits = False                    # a whole sitting: every plug, the switch and the bag are where his own hands put them last
+        self.forgets = ()                    # words he types without doing what they say
         self.programs = []                   # [(argv, exit code)]
         self.switched_off = False
         self.gauge = None                    # what a joint runs into: the padded block, the force gauge
@@ -105,12 +110,26 @@ class Table(Rig):
             self.sw1(True)
 
     def servo_socket(self, _port=None, **kw):
-        if self.loose is not None:
-            bus = fs.SimBus(self.clock)
-            bus.add_servo(self.loose)
-        else:
-            bus = self.bus if isinstance(self.sb.bus, NoBus) else fs.SimBus(self.clock)
-        return self.real["open_bus"]("sim", fb=driver_ast.load_bus(self.clock.time_module()), serial_factory=bus.serial_factory(), **kw)
+        if self.cut:
+            raise OSError("could not open port COM6")
+        table = self
+
+        class Socket(fs.FakeSerial):
+            """What hangs on the plug now: he may change it while the port is open."""
+            bus = property(lambda self: table.on_the_plug(), lambda self, _bus: None)
+        return self.real["open_bus"]("sim", fb=driver_ast.load_bus(self.clock.time_module()),
+                                     serial_factory=lambda port, baudrate, timeout_s: Socket(None, timeout=timeout_s, port=port, baudrate=baudrate), **kw)
+
+    def on_the_plug(self):
+        """The arm's bus, a loose servo's, or one with nobody on it."""
+        if self.plugged and self.loose is None and isinstance(self.sb.bus, NoBus):
+            return self.bus
+        key = self.loose if self.plugged and self.has_power else None
+        if id(key) not in self.others:
+            self.others[id(key)] = fs.SimBus(self.clock)
+            if key is not None:
+                self.others[id(key)].add_servo(key)
+        return self.others[id(key)]
 
     def board_socket(self, _port=None, deasserted=True, timeout=0.05):
         return self.port()
@@ -124,9 +143,8 @@ class Table(Rig):
             self.programs.append((argv, 0))
             return 0
         serial = argv[argv.index("--arm-serial") + 1]
-        self.loose = None
-        if serial.startswith("loose-"):
-            self.loose = self.kept.setdefault(serial, fs.factory_servo(1, fs.V1_MODELS[1 if serial.endswith("3250") else 0], raw=2000))
+        if not self.sits:
+            self.loose = self.a_loose(serial.removeprefix("loose-")) if serial.startswith("loose-") else None
         program = importlib.import_module(argv[0][:-3])
         with self.patched():
             try:
@@ -139,8 +157,9 @@ class Table(Rig):
         if self.gauge is not None:
             self.gauge.remove()
             self.gauge = None
-        if self.switched_off:                # the arm lies, the cause is gone: 12 V on again for the next step
-            self.power(True)
+        if self.switched_off:                # the arm lies, the cause is gone; in a sitting the 12 V comes on again by its word
+            if not self.sits:
+                self.power(True)
             self.lie()
             self.switched_off = False
         self.watch.look(self.clock.now_us)
@@ -194,10 +213,13 @@ class Table(Rig):
             _thread.interrupt_main()         # and Ctrl+C, as it says on the page; the line may come from the program's printer
         return len(text)
 
+    has_power = True
+
     def power(self, on, ids=(1, 2, 3, 4, 5, 6)):
         self.he_did_it = True
         if ids == (1, 2, 3, 4, 5, 6):
             ids = [s.id for s in self.bus.servos]
+            self.has_power = on
         super().power(on, ids)
         self.watch.look(self.clock.now_us)
         self.he_did_it = not on
@@ -245,10 +267,10 @@ class Table(Rig):
     def reads(self, prompt):
         """What he does with a prompt; None: he does not know it."""
         table = (
+            (" and Enter when that is so ", lambda: self.prepares(prompt)),
             ("on the scale", lambda: f"{self.grams}"), ("What else you weighed", lambda: "base 410 g"),
-            ("Then SW1 to the set-up", lambda: self.switch(sitting.USB)), ("Then SW1 to the ESP32", lambda: self.switch(sitting.ESP32)),
+            ("servo answers", lambda: self.power(True) or ""),
             ("go starts it", lambda: "go"), ("The board needs the image", lambda: "flash"), ("next goes on with the next step", lambda: "next"),
-            ("12 V off. The arm's servo cable out", lambda: ""), ("12 V off. The loose servo out", lambda: ""), ("servo cable is in the HAT", lambda: ""),
             ("number 6 in the claw's place", lambda: self.the_spare(prompt)),
             ("by hand to about half", lambda: self.bus.force_present(6, 2560) or ""), ("(RL) angle", lambda: "45"), ("(LF) angle", lambda: "42,6"),
             ("by caliper", lambda: "50,4"), ("ONE loose servo alone", lambda: "servo"), ("move the limp arm by hand", lambda: ""),
@@ -267,6 +289,32 @@ class Table(Rig):
             if words in prompt:
                 return does() or (word.group(1) if word else "")
         return None
+
+    def prepares(self, prompt):
+        """What his hands do before a step (``lib/before.py``): the thing whose words these are, and nothing else."""
+        word = keyboard.WORD.search(prompt).group(1)
+        if any(self.bus.torque(sid) for sid in range(1, 7)):
+            raise Lost(f"his hands to the plugs beside an arm under power: {prompt}")
+        if word in self.forgets:
+            return word
+        grams = re.fullmatch(r"(\d+)g", word)
+        {"off": lambda: self.power(False), "12v": lambda: self.power(True) or self.lie(), "free": lambda: self.unplugs(),
+         "usb": lambda: setattr(self, "cut", False), "arm": lambda: self.plugs(None), "3215": lambda: self.plugs("STS3215"),
+         "3250": lambda: self.plugs("STS3250"), "set-up": lambda: self.switch(sitting.USB), "esp32": lambda: self.switch(sitting.ESP32),
+         "empty": lambda: setattr(self.bus, "payload_g", 0.0)}.get(
+             word, lambda: setattr(self.bus, "payload_g", float(grams.group(1))) if grams else None)()
+        return word
+
+    def a_loose(self, model):
+        return self.kept.setdefault(f"loose-{model}", fs.factory_servo(1, fs.V1_MODELS[1 if model == "STS3250" else 0], raw=2000))
+
+    def plugs(self, loose):
+        if self.has_power:
+            raise Lost("a servo cable moved under power")
+        self.plugged, self.loose = True, loose and self.a_loose(loose)
+
+    def unplugs(self):
+        self.cut, self.plugged, self.loose = True, False, None
 
     def switch(self, where):
         if any(self.bus.torque(sid) for sid in range(1, 7)):
@@ -326,7 +374,11 @@ class Table(Rig):
                 "cpu": "t", "ram_gb": 8.0, "power": "mains", "gauge": "a gauge", "records_dir": records_dir, "versions": dict(VERSIONS), "hashes": {}}
 
     def sit(self, number, records_dir):
-        """The runner's exit code."""
+        """The runner's exit code. He comes to a table where nothing is plugged in: it is his own hands that change that, by the runner's words."""
+        self.sits = True
+        self.power(False)
+        self.unplugs()
+        self.lie()
         self.runner = sitting.Runner(number, self.rig_words(records_dir), ask=self.hands.ask, say=self.said.append, start=self.start,
                                      board=lambda: {"fw_version": VERSIONS[self.image], "git_sha": bytes.fromhex(self.commit)})
         return self.runner.run()
@@ -347,13 +399,15 @@ def seed(case, folder, *, third=False):
 
     def done(gate, cases, image, **parameters):
         write(gate, {"cases": {c: {"failures": []} for c in cases}, "not_run": {}}, image=image, **parameters)
-    write("C0", {"arm_g": 940.0, "falls_and_payloads": True})
+    write("C0", {"arm_g": 940.0})
+    write("SHOULDER", SHOULDER, "no_bar")
     for gate in ("VR1", "VR3", "PULL-IN"):
         write(gate, {})
     write("B1", {}, image="diag")
     write("VR4", {"stopped_by": None}, "no_bar")
     done("HIL", sitting.LIMP_ITEMS, "prod")
-    write("RG-H1", {"held_s": 7200.0, "whole": {}}, part="both", hold_s=7200.0, payload_g=0.0, pose={"name": "home", "arm_rad": [0.0]})
+    home = rg.HOLD_POSES["home"]
+    write("RG-H1", {"held_s": 7200.0, "whole": loads_of(home)}, part="both", hold_s=7200.0, payload_g=0.0, pose={"name": "home", "arm_rad": list(home)})
     if third:
         done("HIL", sitting.FIRST_ITEMS + sitting.OTHER_ITEMS, "prod")
     return write

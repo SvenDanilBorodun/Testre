@@ -65,8 +65,9 @@ def permille(nm):
     return 1000.0 * nm / STALL_NM
 
 
-def drawn_nm():
-    return gravity.holding_torques(driver_ast.load_geometry(), STRETCHED[:5])[0]
+def drawn_nm(pose=STRETCHED):
+    """Gravity's torque on the shoulder by the drawing."""
+    return gravity.holding_torques(driver_ast.load_geometry(), list(pose)[:5])[0]
 
 
 # ── the rule ────────────────────────────────────────────────────────────────
@@ -163,7 +164,8 @@ def announcement(_args):
 
 
 def reading(arm, rows, k, way):
-    """The shoulder's load (per mille of its output at 12 V, its sign with it) standing at „stretched"."""
+    """(the shoulder's load, per mille of its output at 12 V, its sign with it; what the drawing asks where the arm really stands: it hangs a
+    little, and so farther out) at „stretched", or None."""
     loads = []
 
     def look(_arm, _k, t_s):
@@ -173,18 +175,21 @@ def reading(arm, rows, k, way):
                 loads.append(h.load_raw * h.voltage_dv / 120.0)
                 rows.append([k, way, round(t_s, 3), h.position_raw, h.load_raw, h.voltage_dv, h.temperature_c])
     arm.run(REST_S + READ_S, on_tick=look)
-    return statistics.mean(loads) if len(loads) >= READ_S / EVERY_S / 2 else None
+    stands = arm.read_positions()
+    if stands is None or len(loads) < READ_S / EVERY_S / 2:
+        return None
+    return statistics.mean(loads), permille(abs(drawn_nm(stands)))
 
 
 def judged(downs, ups):
     """The summary of the readings from above and from below."""
     if None in downs or None in ups or not downs or not ups:
         return {"not_run": {"the load": "the shoulder's load could not be read"}}
-    down, up = statistics.mean(downs), statistics.mean(ups)
-    mean, drawn = abs(down + up) / 2, permille(abs(drawn_nm()))
+    (down, up), drawn = (statistics.mean(load for load, _drawn in x) for x in (downs, ups)), statistics.mean(drawn for _load, drawn in downs + ups)
+    mean = abs(down + up) / 2
     out = {"let_down_permille": round(abs(down), 1), "lifted_permille": round(abs(up), 1), "load_permille": round(mean, 1),
            "friction_permille": round(abs(up - down) / 2, 1), "drawn_permille": round(drawn, 1), "times_the_drawing": round(mean / drawn, 3),
-           "spread_permille": round(max(max(x) - min(x) for x in (downs, ups)), 1)}
+           "spread_permille": round(max(max(x)[0] - min(x)[0] for x in (downs, ups)), 1)}
     if out["times_the_drawing"] < LEAST_TIMES:
         out["not_run"] = {"the load": f"the shoulder feels {out['times_the_drawing']:.2f} of the drawn weight: something carries the arm, or the register says nothing"}
     return out

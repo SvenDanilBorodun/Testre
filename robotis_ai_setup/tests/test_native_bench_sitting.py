@@ -24,11 +24,12 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from native_bench_arms import patient  # noqa: E402 - first: it puts the packages on the path
+from native_bench_hat import SHOULDER, loads_of, patient  # noqa: E402 - first: it puts the packages on the path
 
+import rg_h1_hold_home as rg  # noqa: E402
 import sitting  # noqa: E402
 import x2_inner_loop as x2  # noqa: E402
-from lib import gravity, keyboard, record, records, trial  # noqa: E402
+from lib import before, gravity, keyboard, record, records, trial  # noqa: E402
 
 PAGES = os.path.join(os.path.dirname(sitting.__file__), "sittings")
 NOW = "2026-12-24T08:00:00Z"
@@ -82,7 +83,7 @@ class SittingCase(unittest.TestCase):
         image = step.image
         if name == "vr_checks.py":
             for gate in gates or [value("--manual")]:
-                self.write(gate, {"arm_g": 940.0, "falls_and_payloads": True} if gate == "C0" else {"stopped_by": None})
+                self.write(gate, {"arm_g": 940.0} if gate == "C0" else {"stopped_by": None})
         elif name == "b9_register_dump.py":
             self.write("B9", {"servos": {str(k): {"maximum_acceleration": self.maximum} for k in range(1, 7)}}, {"servos": value("--servos")},
                        "no_bar", arm=value("--arm-serial"))
@@ -99,10 +100,12 @@ class SittingCase(unittest.TestCase):
                 trial.close(dict(note, closed_at="2026-12-24T23:00:00Z", found_at_restore={"1": trial.TRIALS[note["trial"]][1]}), f"{note['trial']}.json",
                             self.records_dir)
         elif name == "rg_h1_hold_home.py":
-            pose = value("--pose", "home")
-            typed = [float(x) for x in argv[argv.index("--pose") + 1:argv.index("--pose") + 6]] if pose not in ("home", "stretched") else None
-            self.write("RG-H1", {}, {"part": value("--part", "both"), "hold_s": float(value("--hold-s", 7200)), "payload_g": float(value("--payload-g", 0)),
-                                     "pose": {"name": "explicit" if typed else pose, "arm_rad": typed or [0.0]}})
+            pose, grams = value("--pose", "home"), float(value("--payload-g", 0))
+            self.write("RG-H1", {"whole": loads_of(rg.HOLD_POSES[pose], self.really.get((pose, grams), grams))},
+                       {"part": value("--part", "both"), "hold_s": float(value("--hold-s", 7200)), "payload_g": grams,
+                        "pose": {"name": pose, "arm_rad": list(rg.HOLD_POSES[pose])}})
+        elif name == "shoulder_load.py":
+            self.write("SHOULDER", SHOULDER)
         elif name == "b2_power.py":
             self.write("B2b" if value("--profile") == "stress" else "B2c", {}, {"joint": int(value("--joint", 3))})
         elif name == "pf1_pinch_force.py":
@@ -125,6 +128,7 @@ class SittingCase(unittest.TestCase):
         return 0
 
     maximum = 254
+    really = {}                          # {(pose, grams asked for): what hung there}
 
     def ack(self):
         """What the board on the table says of itself."""
@@ -267,14 +271,14 @@ class Done(SittingCase):
         """Ctrl+C after 5 of 1000 openings of the port, at the second half of the bus test, in the stress: the page says he may stop in the
         middle of one, so it comes again."""
         for name, (gate, image) in self.ONE_RECORD.items():
-            parameters = {"B2b": {}, "B2c": {"joint": 3}, "RG-H1": {"part": "both", "hold_s": 7200.0, "payload_g": 0.0, "pose": {"name": "home", "arm_rad": [0.0]}}}.get(gate, {})
+            parameters = {"B2b": {}, "B2c": {"joint": 3}, "RG-H1": {"part": "both", "hold_s": 7200.0, "payload_g": 0.0, "pose": {"name": "home", "arm_rad": list(rg.HOLD_POSES["home"])}}}.get(gate, {})
             version = None if image is None else self.rig["versions"][image]
             with self.subTest(step=name):
                 self.assertTrue(self.left(name))
                 for says in ({"ended_by": "Ctrl+C"}, {"not_run": {"with pyserial's defaults": "the program was ended"}}, {"interrupted": True}):
                     self.write(gate, says, parameters, "no_bar", image=version)
                     self.assertTrue(self.left(name), says)
-                self.write(gate, {}, parameters, image=version)
+                self.write(gate, {"whole": loads_of(rg.HOLD_POSES["home"])}, parameters, image=version)
                 self.assertEqual(self.left(name), [])
 
     def test_an_arm_that_was_changed_is_measured_again(self):
@@ -310,37 +314,57 @@ class Done(SittingCase):
         self.assertEqual(self.left("loops"), [c for c in x2.CASES if c[-1] in "3456"])
         self.assertEqual(len(self.left("loops")) % 3, 0)
 
-    def test_an_arm_that_is_too_heavy(self):
-        """Above 1.1 kg: no falls, no payload; the hold itself stays."""
-        self.write("C0", {"arm_g": 1240.0, "falls_and_payloads": False})
-        docs = self.docs()
-        argv = sitting.command_of(self.step("two-hours"), self.rig, self.left("two-hours"))
-        self.assertEqual(argv[1:3], ["--part", "hold"])
-        self.assertLess(self.step("two-hours").minutes, 200)
-        for name in ("home-20g", "stretched-100g", "far-0g", "planner-50", "planner-254", "loops", "jumps-254", "stops-254t", "trial-85-run"):
-            self.assertIn("1240 g", self.step(name).needed(docs, self.rig))
-        for name in ("checklist", "wrist", "dead-zone", "cycle-254t"):
-            self.assertIsNone(self.step(name).needed(docs, self.rig))
+    def heavier(self, times, k=0):
+        self.write("SHOULDER", dict(SHOULDER, times_the_drawing=times), started_at=f"2026-12-24T09:00:{k:02d}Z")
+        return self.docs()
 
-    def test_what_loads_the_shoulder_as_the_far_reach_does_is_for_a_light_arm(self):
-        """By the holding torque of joint 2 along each step's own paths, and not by its name."""
-                from lib import driver_ast  # noqa: PLC0415
-        geometry = driver_ast.load_geometry()
+    def test_an_arm_that_is_too_heavy_for_its_shoulder(self):
+        """What its own shoulder says decides, step by step: first the far reach goes, then the motions. Nothing of it is asked of the scale."""
+        self.write("C0", {"arm_g": 2900.0})
+        docs, out = self.heavier(1.0), {}
+        self.assertEqual([s.name for s in sitting.every_step().values() if s.needed(docs, self.rig) and not s.name.startswith("trial-85")], [])
+        for k, times in enumerate((1.15, 1.3, 1.8, 2.5), 1):
+            docs = self.heavier(times, k)
+            out[times] = {s.name for s in sitting.every_step().values() if "the drawing's torque" in str(s.needed(docs, self.rig))}
+            self.assertEqual(sitting.command_of(self.step("two-hours"), self.rig, self.left("two-hours"))[1:3] == ["--part", "hold"], times > 1.2, times)
+        self.assertEqual(out[1.15], {"far-50g"})
+        self.assertEqual(out[1.3], {"far-0g", "far-20g", "far-50g"})
+        self.assertTrue(out[1.3] < out[1.8] < out[2.5])
+        self.assertTrue({"planner-50", "loops", "stops-254", "trial-85-run", "trial-p16-set"} <= out[1.8], out[1.8])
+        self.assertFalse(out[2.5] & {"home-0g", "checklist", "cycle-254t", "noise-50"}, "HOME and what swings about it stay")
 
-        def shoulder(poses):
-            return max(abs(gravity.holding_torques(geometry, list(q)[:5])[0]) for q in poses)
-        most = 0.9 * shoulder([[float(w) for w in sitting.FAR.split()]])
-        heavy = [{"gate": "C0", "rig": {"arm_serial": "V1-TEST"}, "parameters": {}, "summary": {"arm_g": 1240.0, "falls_and_payloads": False}}]
-        held = 0
+    def test_without_the_shoulders_word_nothing_that_stretches_out_runs(self):
+        """„s" at the step „shoulder" opened every one of them once: a guard that nobody asked is shut."""
+        self.play(1)
+        self.assertEqual(self.play(2, {"go starts it": lambda: "s" if self.runner_step == "shoulder" else "go"}), 1)
+        self.started.clear()
+        for number in (3, 4):
+            self.play(number)
+        ran = {a[0] for a in self.started}
+        self.assertFalse(ran & {"x1_planner.py", "x2_inner_loop.py", "x4_jumps.py", "x5_stops.py", "x6_stall_at_speed.py", "x10_dead_zone.py", "vr11_joint4.py",
+                                "b10_seam.py", "rg_h1_hold_home.py"}, ran)
+        self.assertIn("hil_checklist.py", ran, "what swings about HOME does not wait")
+
+    def test_every_motion_that_asks_much_of_the_shoulder_asks_it_first(self):
+        """By the torque of joint 2 along each step's own paths, and not by its name."""
+        from lib import driver_ast  # noqa: PLC0415
+        geometry, asks = driver_ast.load_geometry(), 0
+        docs = self.heavier(4.0)
         for step in sitting.every_step().values():
-            program = step.command and importlib.import_module(step.command(sitting.BY_HAND, step.left([], sitting.BY_HAND))[0][:-3])
+            program = importlib.import_module(step.command(sitting.BY_HAND, step.left([], sitting.BY_HAND))[0][:-3])
             if not hasattr(program, "moves_of"):
                 continue
             paths = [path for case in getattr(program, "CASES", None) or program.ITEMS for path in program.moves_of(case)[1]]
-            if paths and shoulder(q for path in paths for q, _t in path) > most:
-                held += 1
-                self.assertIsNotNone(step.needed(heavy, self.rig), step.name)
-        self.assertGreaterEqual(held, 9)
+            most = max((abs(gravity.holding_torques(geometry, list(q)[:5])[0]) for path in paths for q, _t in path), default=0.0)
+            if most > 0.5:
+                asks += 1
+                self.assertIsNotNone(step.needed(docs, self.rig), step.name)
+                before_it, seen = list(step.holds_back), set()
+                while before_it:
+                    seen.add(before_it[-1])
+                    before_it.extend(set(sitting.every_step()[before_it.pop()].holds_back) - seen)
+                self.assertIn("shoulder", seen, step.name)
+        self.assertGreaterEqual(asks, 14)
 
     def test_a_trial_step_only_for_a_capped_arm(self):
         for maximum, needed in ((254, False), (150, True)):
@@ -358,6 +382,7 @@ class Runner(SittingCase):
             self.assertIn("complete", self.said[-1])
         ran = [a[0] for a in self.started]
         self.assertEqual(ran.count("rg_h1_hold_home.py"), 11, "the two hours are the hold at HOME without a payload too")
+        self.assertEqual(ran.count("shoulder_load.py"), 1)
         self.started.clear()
         for number in sitting.SITTINGS:
             self.assertEqual(self.play(number), 0)
@@ -373,9 +398,7 @@ class Runner(SittingCase):
 
     def test_the_switch_moves_only_when_it_must_and_the_image_only_when_it_is_another(self):
         self.play(1)
-        moves = [a for a in self.asked if "Then SW1" in a]
-        self.assertEqual(len(moves), 2, "to the set-up position, then to the board")
-        self.assertTrue(all("Lies the arm limp" in a and "Type " in a for a in moves))
+        self.assertEqual(sum("slide switch SW1" in a for a in self.asked), 2, "to the set-up position, then to the board")
         self.assertEqual([a[1] for a in self.started if a[0] == "flash"], ["diag", "prod"], "diag was on the board: its chip is read back once all the same")
 
     def test_a_failed_first_step_holds_back_everything_that_moves(self):
@@ -454,8 +477,9 @@ class Runner(SittingCase):
 
     def test_the_plugs_of_the_loose_servos_are_said_and_taken_back(self):
         self.play(1)
-        plugs = [a for a in self.asked if "12 V off." in a and "Press Enter when that is done" in a]
-        self.assertEqual([next(w for w in ("STS3215", "STS3250", "BACK INTO THE HAT") if w in a) for a in plugs], ["STS3215", "STS3250", "BACK INTO THE HAT"])
+        words = [keyboard.WORD.search(a).group(1) for a in self.asked if a.endswith("when that is so ")]
+        self.assertEqual(words, ["off", "free", "scale", "usb", "arm", "set-up", "table", "12v", "jig", "table", "off", "3215", "12v", "off", "3250", "12v",
+                                 "off", "arm", "esp32", "12v"])
         ran = [a[0] for a in self.started]
         self.assertLess(ran.index("spare_number.py"), ran.index("hil_checklist.py"), "the spare servo has its number before the item that wants it")
 
@@ -540,6 +564,99 @@ class Runner(SittingCase):
             self.assertEqual(runner.start(["b1_bus_timing.py"]), 130)
 
 
+class Hands(SittingCase):
+    """What his hands do before a step: one table (``lib/before.py``), printed and asked."""
+
+    def words(self):
+        return [keyboard.WORD.search(a).group(1) for a in self.asked if a.endswith("when that is so ")]
+
+    def test_the_page_prints_what_the_runner_asks(self):
+        """Word for word, step for step: the page's third column is what a person is asked who does the sitting in one go."""
+        for number in (1, 2, 3, 4):
+            self.asked.clear()
+            self.play(number)
+            page = sitting.page(number)
+            printed = [re.findall(r"`([^`]+)`", row.split(" | ")[2]) for row in page.splitlines() if row.startswith("| ") and row.count(" | ") == 5 and "| Min |" not in row]
+            self.assertEqual(len(printed), len(sitting.SITTINGS[number].steps))
+            words, skipped = self.words(), 0
+            if number == 3:              # the trials of a capped arm are not run here: the switch goes over and back for them
+                printed = printed[:[s.name for s in sitting.SITTINGS[3].steps].index("trial-85-set")]
+            if number == 4:              # „home-0g" is the two hours of sitting 2
+                printed, skipped = printed[2:], words.index("50g")
+            flat = [w for one in printed for w in one]
+            self.assertEqual(words[skipped:skipped + len(flat)], flat, number)
+            for word, does in sitting.hands_of(sitting.SITTINGS[number].steps):
+                self.assertIn(f"- `{word}`: {does}", page)
+                self.assertTrue(number == 3 or any(does in a and f"Type {word} and Enter" in a for a in self.asked), (number, word))
+
+    def test_every_bag_goes_on_and_comes_off_by_its_word(self):
+        self.play(1), self.play(2), self.play(3)
+        self.asked.clear()
+        self.assertEqual(self.play(4), 0, self.said[-2:])
+        bags = [w for w in self.words() if w in ("empty", "20g", "50g", "100g")]
+        self.assertEqual(bags, ["20g", "50g", "100g", "empty", "20g", "50g", "100g", "empty", "20g", "50g", "empty"], "„home-0g“ was the two hours")
+        taped = [a for a in self.asked if "taped" in a or "every bag off" in a]
+        self.assertTrue(all(a.startswith("Lies the arm limp? Then: ") for a in taped[1:]), "his hands go to the claw only beside a limp arm")
+
+    def test_a_plug_is_moved_only_while_the_12_v_is_off(self):
+        steps = list(sitting.every_step().values())
+        for a in steps:
+            for b in steps:
+                have = {thing: state for thing, state in a.before.items()}
+                power = have.get("power")
+                for change in before.changes(have, b.before):
+                    if change.thing in before.PLUGS:
+                        self.assertEqual(power, "off", (a.name, b.name, change))
+                    power = change.state if change.thing == "power" else power
+                if b.before.get("power"):
+                    self.assertEqual(power, b.before["power"], (a.name, b.name))
+
+    def test_a_bag_that_was_not_taped_on_is_no_hold_with_a_bag(self):
+        """The loads say it: 50 g asked for and none there, another bag than the one asked for, and the heaviest left on at the far reach."""
+        self.play(1), self.play(2), self.play(3)
+        for really, step, says in (({("home", 50.0): 0.0}, "home-50g", "they rose by 0: was that bag on the claw?"),
+                                   ({("stretched", 50.0): 100.0}, "stretched-50g", "50 g make the loads"),
+                                   ({("far", 0.0): 100.0}, "far-0g", "was a bag still on the claw?")):
+            with self.subTest(step=step):
+                self.really = really
+                self.said.clear()
+                pose = step.split("-")[0]
+                self.play(4, {"go starts it": lambda pose=pose: "go" if self.runner_step.startswith(pose) else "s"})
+                self.assertIn(says, " ".join(self.said))
+                self.assertTrue(self.left(step), "it is asked for again")
+                self.really = {}
+                self.play(4, {"go starts it": lambda pose=pose: "go" if self.runner_step.startswith(pose) else "s"})
+                self.assertEqual(self.left(step), [])
+
+    def test_after_a_program_that_ended_badly_the_plugs_are_not_taken_for_granted(self):
+        self.play(1)
+        for code, again in ((1, ["12v"]), (2, ["off", "usb", "arm", "set-up", "12v"]), (130, ["off", "usb", "arm", "set-up", "12v"])):
+            with self.subTest(code=code):
+                self.asked.clear()
+                runner_words = []
+
+                def start(argv, code=code):
+                    runner_words.append(len(self.words()))
+                    return code
+                self.play(2, {"not hold back": ["r", "next"]}, start=start)
+                self.assertEqual(self.words()[runner_words[0]:runner_words[1]], again)
+
+    def test_an_arm_that_hangs_low_is_said_as_that(self):
+        """Not „a stop does not stop: 12 V off", though the step is not complete and holds the rest back."""
+        self.play(1), self.play(2)
+
+        def start(argv):
+            if argv[0] == "hil_checklist.py":
+                self.write("HIL", {"cases": {c: {"failures": ["joint 3 hangs"]} for c in sitting.FIRST_ITEMS}, "not_run": {}, "hangs": {"3": 61}}, {}, "fail", image="v-prod")
+                return 1
+            return self.works(argv)
+        self.play(3, start=start)
+        said = " ".join(self.said).split("checklist is not complete")[1]
+        self.assertIn("The board did everything right. But the arm hangs low: joint 3 up to 61 ticks (5.4 degrees) below its goal. The tower protection counts on less; tell the "
+                      "build session; no program beside the tower.", said)
+        self.assertNotIn("a stop does not stop", said.split("NEXT")[0])
+
+
 class RigWords(SittingCase):
     def test_images_of_two_builds_are_not_used(self):
         def folder(commits):
@@ -580,9 +697,9 @@ class RigWords(SittingCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(sitting.main(["2", "--list", "--rig", path, "--records-dir", self.records_dir]), 0)
-        self.assertRegex(out.getvalue(), r"waits +two-hours +165 min .*\(for pull-in, weigh\)")
-        self.assertEqual(len(re.findall("min  ", out.getvalue())), 2)
-        self.assertIn("About 3 h 08 min are left", out.getvalue())
+        self.assertRegex(out.getvalue(), r"waits +two-hours +165 min .*\(for shoulder\)")
+        self.assertEqual(len(re.findall("min  ", out.getvalue())), 3)
+        self.assertIn("About 3 h 13 min are left", out.getvalue())
 
 
 if __name__ == "__main__":

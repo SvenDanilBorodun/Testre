@@ -21,7 +21,10 @@ import sys
 import threading
 import time
 
+from . import record
+
 READ_S = 0.5                     # nobody reads a question and answers it sooner: what comes before that was meant for another one
+GONE_AFTER = 20                  # so many empty answers of a terminal in a second: nobody is there any more
 TOO_SOON = "(That was typed before this question could be read. It answers nothing.)\n"
 WORD = re.compile(r"Type (\S+) and Enter")
 
@@ -63,8 +66,23 @@ class Keyboard:
             self._thread = threading.Thread(target=self._read, args=(self._stream or sys.stdin,), name="bench-keyboard", daemon=True)
             self._thread.start()
 
+    @staticmethod
+    def _line(stream):
+        """The next line as it was typed; "" only at the end of the input. A terminal gives an empty answer that is no end: on Windows a Ctrl+C
+        ends the read of a thread with nothing (CPython's ``read_console_w``), and Ctrl+D or Ctrl+Z is a slip of the hand. One that is gone
+        gives nothing else any more."""
+        for _nothing in range(GONE_AFTER):
+            try:
+                line = stream.readline()
+            except OSError:                  # the window was closed
+                return ""
+            if line or not stream.isatty():
+                return line
+            time.sleep(0.05)
+        return ""
+
     def _read(self, stream):
-        for line in iter(stream.readline, ""):
+        for line in iter(lambda: self._line(stream), ""):
             with self._changed:
                 self._lines.append((self._arrived, self._now(), line.strip()))
                 self._arrived += 1
@@ -87,6 +105,10 @@ class Keyboard:
     def ask_while(self, question, poll):
         """``ask``, with ``poll()`` called while the answer is awaited (each call a loop period of the caller's own work, as RG-H1's
         hold reads on). Only a listening keyboard can do that."""
+        with record.signals_through():
+            return self._answer(question, poll)
+
+    def _answer(self, question, poll):
         out = self._out or sys.stdout
         if self._thread is None:
             if poll is not None:
@@ -120,7 +142,7 @@ class Keyboard:
             out.write(question)
             out.flush()
             asked = self._now()
-            line = stream.readline()
+            line = self._line(stream)
             if not line:
                 raise EOFError("stdin closed")
             if self._now() - asked >= READ_S:

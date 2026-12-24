@@ -322,13 +322,13 @@ def moving_reach_m(arm, point):
     frames = fg.link_frames(list(point.start[:5]))
     first = min(point.joint, 5)
     rot_j, origin = frames[first]
-    axis = rg._rotated(rot_j, fg.V1.axes[first - 1])
+    axis = gravity.rotated(rot_j, fg.V1.axes[first - 1])
     reach = 0.0
     for link in range(first, 6):
         rot, pos = frames[link]
         lo, hi = fg.V1.boxes[link]
         for corner in ((x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])):
-            world = rg._rotated(rot, corner)
+            world = gravity.rotated(rot, corner)
             w = [world[i] + pos[i] - origin[i] for i in range(3)]
             if point.joint == 6:
                 reach = max(reach, math.sqrt(sum(c * c for c in w)))

@@ -204,8 +204,6 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         arm.clear_latches()
 
     def finish(summary, _rows):
-        if arm.ended is None:
-            arm.finish_session(ask)       # nothing is left for the arm: it need not stand under power while this counts
         arm.say("  working out the servos' loops; this takes a minute or two …")
         loops, not_judged = evaluate(tracks_of, lambda joint: x1.unit(verdict, joint) * register, planners, None if args.trial else BAR_RMS_TICKS)
         summary.update(loops=loops, simulator={joint: fit["loop"] for joint, fit in loops.items()}, x1=verdict["planner"])
@@ -221,7 +219,8 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         return "no_bar" if verdict_now == "pass" and args.trial else verdict_now
 
     verdict_word, _summary = hat_arm.cases_run(
-        GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, tells=tells, one=one, between=between, finish=finish, measures=True,
+        GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, tells=tells, one=one, between=between, measures=True,
+        done=lambda: arm.finish_session(ask), finish=finish,           # nothing is left for the arm: it need not stand under power while this counts
         judge=judged, tables=moves.tables,
         parameters=dict(parameters(args), acceleration=acceleration, registers_from=dump["record_id"], p=16 if args.trial == "p16" else None,
                         registers={sid: {k: v for k, v in s.items() if k in x1.REGISTERS} for sid, s in dump["summary"]["servos"].items()}),

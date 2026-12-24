@@ -279,8 +279,8 @@ def _next_id(root, gate, started_at):
 def _room_made(ask, exc):
     try:
         return ask(f"THE DISK REFUSES THE RECORD ({exc}). Make room on it (delete something big), then press Enter; "
-                   "n gives up ").strip().lower()[:1] != "n"
-    except EOFError:                      # nobody there to make room
+                   "n or Ctrl+C gives up ").strip().lower()[:1] != "n"
+    except (EOFError, KeyboardInterrupt):         # nobody there to make room, or he will not
         return False
 
 
@@ -434,10 +434,30 @@ def signals_held(late):
         sig = getattr(signal, name, None)
         if sig is not None and signal.getsignal(sig) is not None:
             previous[sig] = signal.signal(sig, lambda _signum, _frame: late.append(KeyboardInterrupt()))
+    HELD.append(previous)
     try:
         yield
     finally:
+        HELD.pop()
         for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+HELD = []                                # what every open ``signals_held`` put aside: {signal: its handler}
+
+
+@contextlib.contextmanager
+def signals_through():
+    """While somebody is asked, Ctrl+C is his way out, also inside ``signals_held``: every question of the bench goes through this
+    (``keyboard.Keyboard``). No program asks there but for room on a full disk; what else needs an answer is asked before."""
+    if not HELD or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    holding = {sig: signal.signal(sig, handler) for sig, handler in HELD[-1].items()}
+    try:
+        yield
+    finally:
+        for sig, handler in holding.items():
             signal.signal(sig, handler)
 
 

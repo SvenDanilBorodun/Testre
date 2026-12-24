@@ -151,7 +151,7 @@ def bears(*paths_of):
             cases, grams = cases_of()
             why = shoulder_load.refusal(found, cases, grams)
             if why:
-                return f"{shoulder_load.words(found)}: {why}. Tell the build session"
+                return f"gravity asks {found.times:.2f} times the drawing's torque of this arm's shoulder: {why}. Tell the build session"
         return None
     return needed
 

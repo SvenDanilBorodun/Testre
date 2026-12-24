@@ -26,7 +26,7 @@ import math
 import random
 from unittest import mock
 
-from native_bench_hat import BenchCase, ImagePort, S, SimClock, Typed, fs, hat_arm, hostbuild, patient  # noqa: F401 - the tests take them from here
+from native_bench_hat import BenchCase, ImagePort, free_to_leave, S, SimClock, Typed, fs, hat_arm, hostbuild, patient  # noqa: F401 - the tests take them from here
 from lib import announce, driver_ast, gravity, record, records
 import b9_register_dump
 import x2_inner_loop
@@ -280,6 +280,7 @@ class ArmCase(BenchCase):
         self.said, self.asked, answers = [], [], patient(answer)
 
         def ask(prompt):
+            free_to_leave(prompt)
             self.asked.append(prompt)
             return answers(prompt)
 

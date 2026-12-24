@@ -23,11 +23,12 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import native_bench_hat  # noqa: E402,F401 - the paths
+from native_bench_hat import loads_of  # noqa: E402 - first: the paths
 
 import decisions  # noqa: E402
 import hil_checklist as hil  # noqa: E402
 import proposed_values as values  # noqa: E402
+import rg_h1_hold_home as rg  # noqa: E402
 import unmeasured  # noqa: E402
 import x1_planner as x1  # noqa: E402
 from lib import moves, record, records  # noqa: E402
@@ -55,11 +56,13 @@ def cases(gate, found, verdict="pass", failures=None, not_run=None, notes=None, 
                            "failures": [f"{c}: {f}" for c, fs in failures.items() for f in fs], "notes": list(notes or [])}, **(more or {})), verdict, **parameters)
 
 
-def hold(load=300, ma=600.0, warm=45, pose="home", grams=0.0, hold_s=120.0, held=None, verdict="pass", part="hold", failures=(), who="3", **more):
-    whole = {str(sid): {"max_load_permille": 90, "max_current_ma": 150.0, "max_temperature_c": 38} for sid in SIX}
-    whole[who] = {"max_load_permille": load, "max_current_ma": ma, "max_temperature_c": warm}
+def hold(load=300, ma=600.0, warm=45, pose="home", grams=0.0, hold_s=120.0, held=None, verdict="pass", part="hold", failures=(), who="3", really=None, **more):
+    whole = loads_of(rg.HOLD_POSES[pose], grams if really is None else really)
+    for servo in whole.values():
+        servo["max_load_permille"] = 90
+    whole[who].update(max_load_permille=load, max_current_ma=ma, max_temperature_c=warm)
     return doc("RG-H1", dict({"whole": whole, "held_s": hold_s if held is None else held, "failures": list(failures), "interrupted": False}, **more), verdict,
-               part=part, hold_s=hold_s, payload_g=grams, pose={"name": pose, "arm_rad": [0.0]})
+               part=part, hold_s=hold_s, payload_g=grams, pose={"name": pose, "arm_rad": list(rg.HOLD_POSES[pose])})
 
 
 TWO_HOURS = dict(hold_s=7200.0, part="both")
@@ -514,6 +517,17 @@ class Rules(unittest.TestCase):
         self.assertEqual(found.word, NOT_RUN, found)
         self.assertEqual(self.one("BAR_CYCLE_US", built("aa", "1", 3600) + new).word, KEEP, "the build that was repaired is the one that counts")
         self.assertEqual(self.one("BAR_CYCLE_US", built("aa", "1") + built("aa", "9", 3600)).word, STOP, "two builds of one commit are two builds")
+
+    def test_a_payload_that_was_not_there_is_not_measured(self):
+        """The grams of a record come from the command line; whether the bag was on, the loads say."""
+        self.assertEqual(self.one("ARM_MAX_TORQUE", all_holds()).word, KEEP)
+        for at, really, says in ((("home", 100), 0.0, "100 g make the loads of joints 2 to 4 rise by 200 per mille together, they rose by 0: was that bag on the claw?"),
+                                 (("stretched", 50), 0.0, "they rose by 0"), (("stretched", 50), 100.0, "was that bag on the claw?")):
+            with self.subTest(at=at, really=really):
+                found = self.one("ARM_MAX_TORQUE", all_holds(at=at, really=really))
+                self.assertEqual(found.word, MISSING, found)
+                self.assertIn("not measured: ", found.why)
+                self.assertIn(says, found.why)
 
     def test_now_is_the_commit_that_ran_last_whatever_the_image_was_called(self):
         """X1 on the bench images of build a; then the checklist signs prod of build b off: what a said about the servos is older. It stays so

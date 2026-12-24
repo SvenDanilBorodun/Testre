@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 import re
 
-from native_bench_hat import fs  # noqa: F401 - first: it puts the packages on the path
+from native_bench_hat import free_to_leave, fs  # noqa: F401 - first: it puts the packages on the path
 
 from lib import announce, keyboard
 from lib.hat_arm import convert, spec
@@ -69,7 +69,7 @@ class Hands(keyboard.Keyboard):
     def drain(self):
         return self.table.drains()
 
-    def ask_while(self, question, poll):
+    def _answer(self, question, poll):
         if poll is not None:                # the program goes on with its own work while he reads
             end = self._now() + READS_S
             while self._now() < end:
@@ -77,6 +77,7 @@ class Hands(keyboard.Keyboard):
         return self._ask_now(self, question)
 
     def _ask_now(self, out, question):
+        free_to_leave(question)
         if self.hasty:                      # everything he could have typed before it was asked, a half line too
             self.fingers.typed += ["\n", "y\n", "go\n", (keyboard.WORD.search(question) or [None, "x"])[1] + "\n"]
         return super()._ask_now(out, question)

@@ -19,7 +19,7 @@ from native_bench_play import Lost, Table  # noqa: E402
 
 import proposed_values as values  # noqa: E402
 import sitting  # noqa: E402
-from lib import records  # noqa: E402
+from lib import before, records  # noqa: E402
 
 
 class Play(ArmCase):
@@ -34,7 +34,8 @@ class Play(ArmCase):
         self.assertEqual(records.damaged(folder), [])
         self.assertGreater(table.clock.now_us / 1e6, 7200, "two hours are two hours")
         self.assertEqual([table.bus.torque(sid) for sid in range(1, 7)], [0] * 6, "the arm lies limp at the end")
-        self.assertEqual(sum("Then SW1" in p for p in table.prompts), 3, "to the servo socket, to the board, and back for sitting 2")
+        self.assertEqual(sum("slide switch SW1" in p for p in table.prompts), 3, "to the servo socket, to the board, and back for sitting 2")
+        self.assertFalse([p for p in table.prompts if "servo answers" in p], "every plug was in and the 12 V on when a program began: somebody had said so")
         self.assertEqual(table.watch.wrong, [], "nothing moved, came under power or fell without a word of its own before it")
         before = len(table.programs)
         for number in (1, 2):
@@ -50,11 +51,12 @@ class Play(ArmCase):
             self.assertNotIn("does not hold what the rule reads", proposal.why, constant)
 
     def test_a_heavy_arm_is_held_and_never_dropped(self):
-        """1.24 kg: the two hours, and no fall."""
-        table, folder = Table(self, grams=1240), self.tmp()
+        """Its shoulder says 1.4 times the drawing: the two hours, and no fall."""
+        table, folder = Table(self, shape={"weight": 1.4, "sag": 1.5}), self.tmp()
         table.sit(1, folder)
-        table.answers["go starts it"] = lambda t, _p: "go" if t.programs[-1][0][0] != "pull_in_check.py" else "q"
+        table.answers["go starts it"] = lambda t, _p: "go" if t.programs[-1][0][0] != "shoulder_load.py" else "q"
         self.assertEqual(table.sit(2, folder), 1)
+        self.assertAlmostEqual(records.load(folder)[-1]["summary"]["times_the_drawing"], 1.4, delta=0.03)
         command = next(line for line in reversed(table.said) if "rg_h1_hold_home.py" in line)
         self.assertIn("--part hold", command)
 
@@ -77,7 +79,36 @@ class Play(ArmCase):
             table.answer("Is the moon out? ")
         table.bus.servo(1).reg[40] = 1
         with self.assertRaises(Lost):
-            table.answer(f"Lies the arm limp? Then SW1 to the {sitting.ESP32}. Type esp32 and Enter when it stands there ")
+            table.answer(before.changes({"power": "on"}, {"sw1": sitting.ESP32})[0].question(limp=True))
+
+    def test_what_he_forgets_is_asked_about_and_never_judged(self):
+        """„12v" typed, and the plug lies beside the HAT; the cable of the arm not pushed in: no servo answers. That is a question, and no record
+        says anything of the arm. (Every other program: ``test_native_bench_fences.py``.)"""
+        for forgotten, steps in (("12v", {"order", "registers"}), ("arm", {"order"})):
+            with self.subTest(forgotten=forgotten):
+                table, folder = Table(self), self.tmp()
+                table.forgets = (forgotten,)
+
+                def go(t, _prompt, steps=steps):
+                    name = next(s for s in reversed(t.said) if "NEXT: " in s).split("NEXT: ")[1].split(",")[0]
+                    if name not in steps:
+                        return "s"
+                    if t.sits and t.has_power:
+                        t.power(False)
+                    return "go"
+
+                def puts_right(t, _prompt):
+                    t.plugged = True
+                    t.power(True)
+                    return "again"
+                table.answers["go starts it"], table.answers["servo answers"] = go, puts_right
+                table.sit(1, folder)
+                asked = [p for p in table.prompts if "servo answers" in p]
+                self.assertEqual(len(asked), len(steps), asked)
+                self.assertTrue(all("That is a question to you, and no result" in p and "Is the 12 V on?" in p for p in asked))
+                docs = records.load(folder)
+                self.assertEqual([d["gate"] for d in docs if d["verdict_by_script"] == "fail"], [], docs)
+                self.assertTrue({"VR1", "VR3"} <= {d["gate"] for d in docs})
 
 
 if __name__ == "__main__":

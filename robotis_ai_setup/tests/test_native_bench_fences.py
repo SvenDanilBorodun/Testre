@@ -14,6 +14,7 @@ import glob
 import io
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -22,7 +23,7 @@ _BENCH = os.path.join(_REPO, "native", "bench")
 if _BENCH not in sys.path:
     sys.path.insert(0, _BENCH)
 
-from lib import announce, bench_bus, hat_link  # noqa: E402
+from lib import announce, bench_bus, hat_link, keyboard  # noqa: E402
 from lib.hat_arm import spec  # noqa: E402
 
 PRODUCT = ("armlink", "protocol", "firmware")
@@ -36,6 +37,7 @@ HARDWARE_SCRIPTS = {
     "b9_register_dump": ["--port", "COM99", "--servos", "arm"],
     "vr_checks": ["--port", "COM99", "--gate", "VR1"],
     "pull_in_check": ["--port", "COM99"],
+    "shoulder_load": ["--port", "COM99"],
     "pf1_pinch_force": ["--port", "COM99", "--point", "claw"],
     "leader_limp_check": ["--port", "COM99"],
     "trial_registers": ["set", "p16", "--port", "COM99"],
@@ -141,11 +143,56 @@ class NoHardwareWithoutTheBenchFlag(unittest.TestCase):
         for path in glob.glob(os.path.join(_BENCH, "*.py")):
             with open(path, encoding="utf-8") as fh:
                 tree = ast.parse(fh.read())
-            if any(isinstance(n, ast.Attribute) and n.attr == "open_bus" for n in ast.walk(tree)):
+            if any(isinstance(n, ast.Attribute) and n.attr in ("open_bus", "open_servos") for n in ast.walk(tree)):
                 openers.add(os.path.splitext(os.path.basename(path))[0])
         # the checklist opens the servo bus too, long after its own refusal (HAT_ARM_SCRIPTS)
         self.assertIn("hil_checklist", HAT_ARM_SCRIPTS)
         self.assertEqual(openers, set(HARDWARE_SCRIPTS) | {"hil_checklist"})
+
+
+class SilenceIsAQuestion(unittest.TestCase):
+    """The 12 V is off, SW1 stands on the other side, a cable is out: no servo answers. No program says anything of the arm then."""
+
+    class Nobody:
+        closed = False
+
+        def ping(self, _sid):
+            return False
+
+        def close(self):
+            self.closed = True
+
+    def test_every_program_of_todays_driver_asks_and_records_nothing(self):
+        rig = ["--arm-serial", "V1-0001", "--supply", "t", "--pc-model", "t", "--os-build", "t", "--cpu", "t", "--ram-gb", "8", "--power", "mains"]
+        for module, argv in HARDWARE_SCRIPTS.items():
+            with self.subTest(script=module), tempfile.TemporaryDirectory() as folder:
+                bus, asked = self.Nobody(), []
+
+                def ask(question, asked=asked):
+                    asked.append(question)
+                    if len(asked) == 3:
+                        raise KeyboardInterrupt
+                    return "again"
+                with mock.patch.object(bench_bus, "open_bus", lambda *_a, bus=bus, **_kw: bus), mock.patch.object(keyboard.KEYBOARD, "ask", ask), \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    try:
+                        code = __import__(module).main([*argv, "--bench", *rig, "--records-dir", folder])
+                    except (KeyboardInterrupt, SystemExit) as stop:
+                        code = stop
+                self.assertEqual(len(asked), 3, (code, asked))
+                self.assertTrue(all("No servo answers on COM99. That is a question to you, and no result" in q for q in asked), asked)
+                self.assertIn("NEVER 12 V" if module == "leader_limp_check" else "SW1", asked[0].replace("(never 12 V)", "(NEVER 12 V)"))
+                self.assertTrue(bus.closed)
+                self.assertEqual(glob.glob(os.path.join(folder, "**", "record.json"), recursive=True), [])
+
+    def test_every_program_of_the_board_that_needs_the_servos_asks_too(self):
+        """``HatArm.powered`` before anything is said of them: in ``stand``, or by itself; B1 has the board's link alone."""
+        asks = NoHardwareWithoutTheBenchFlag.scripts_that("stand", "arm") | NoHardwareWithoutTheBenchFlag.scripts_that("powered", "arm")
+        self.assertEqual(asks, set(HAT_ARM_SCRIPTS))
+        self.assertEqual(NoHardwareWithoutTheBenchFlag.scripts_that("powered", "hat_link"), {"b1_bus_timing"})
+        said, slept = iter([{"probe_code": hat_link.codes.PROBE_ALL_SILENT}, {"probe_code": 0}]), []
+        ack = hat_link.powered({"probe_code": hat_link.codes.PROBE_ALL_SILENT}, lambda: next(said), lambda q: "again" if "no result" in q else "", slept.append)
+        self.assertEqual((ack["probe_code"], len(slept)), (0, 2))
 
 
 def ways_to_the_keyboard(text):

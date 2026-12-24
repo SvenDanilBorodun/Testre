@@ -108,6 +108,18 @@ class WaysOut(ArmCase):
         self.assertIn("minus", doc["summary"]["not_run"])
         self.left_as_told(table)
 
+    def test_ctrl_c_at_the_last_question_of_x2(self):
+        """It asks before it works the loops out, which takes minutes: his way out is open there (``free_to_leave``), and what was measured is
+        worked out and recorded all the same."""
+        table = self.table("bench-254")
+        self.dump(self.args(records_dir=self.records_dir))
+        table.answers["Type limp"] = KeyboardInterrupt
+        code = self.start(table, ["x2_inner_loop.py", "--cases", "upright:6,reaching:6,folded:6", *WORDS])
+        (doc,) = [d for d in records.load(self.records_dir) if d["gate"] == "X2"]
+        self.assertEqual((code, list(doc["summary"]["loops"])), (2, ["6"]))
+        self.assertEqual(sum("Type limp" in p for p in table.prompts), 1)
+        self.left_as_told(table, waits=True)
+
     @staticmethod
     def interrupt():
         raise KeyboardInterrupt

@@ -689,9 +689,10 @@ def need_image(arm, *, tracker=None, bench=True):
 
 
 def cases_run(gate, script, arm, args, started_at, ask, *, parameters, bar, cases, every_case, one, between, tells=None, measures=False,
-              tables=lambda rows: {"ring": (STATE_HEADER, rows)}, finish=None, judge=verdict_of):
+              tables=lambda rows: {"ring": (STATE_HEADER, rows)}, done=None, finish=None, judge=verdict_of):
     """The cases run (``run_cases``), the record saved after every one, judged and written: ``(verdict, summary)``.
-    ``finish(summary, rows)`` adds what is known only from all of them. What ended the run early, and a defect in ``finish``, is
+    ``done()`` is what a program still asks him once every case is over, before signals are held back; ``finish(summary, rows)``
+    adds what is known only from all of the cases, and asks nothing. What ended the run early, and a defect in ``finish``, is
     raised again once the record is written."""
     about = dict(parameters, port=args.port, trial=getattr(args, "trial", None), **hat_link.image_words(arm.hello))
     facts = dict(started_at=started_at, rig=hat_link.rig_from(args, arm.hello),
@@ -703,6 +704,12 @@ def cases_run(gate, script, arm, args, started_at, ask, *, parameters, bar, case
     keeper = record.Keeper(gate, script, say=arm.say, **facts)
     summary, rows = run_cases(arm, cases, one, between, keep=lambda s, r: keeper.save(s, tables(r)), tells=tells, measures=measures,
                               late=(lambda: stand_again(arm, ask)) if arm.torque_mask else None)
+    if done is not None and arm.ended is None:
+        try:
+            done()
+        except (KeyboardInterrupt, EOFError) as exc:
+            arm.ended = exc
+            arm.say(f"  ended by {ended_by(exc)}; what was measured is still worked out and recorded")
     late = []
     with record.signals_held(late):
         try:

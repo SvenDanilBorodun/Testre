@@ -43,7 +43,7 @@ CAD_MASSES_HIGH = tuple((frame, high, com) for frame, _kg, high, com in CAD_LINK
 FINGERTIP_IN_FRAME5_M = announce.FINGERTIP_IN_FRAME5_M
 
 
-def _rotated(rot, vec):
+def rotated(rot, vec):
     return tuple(rot[i][0] * vec[0] + rot[i][1] * vec[1] + rot[i][2] * vec[2] for i in range(3))
 
 
@@ -58,12 +58,12 @@ def holding_torques(geometry, arm_rad, payload_g=0.0, masses=CAD_MASSES):
     out = []
     for j in (2, 3, 4):
         rot_j, origin = frames[j]
-        u = _rotated(rot_j, geometry.V1.axes[j - 1])
+        u = rotated(rot_j, geometry.V1.axes[j - 1])
         tau = 0.0
         for frame, kg, com in loads:
             if frame >= j:
                 rot, pos = frames[frame]
-                c = _rotated(rot, com)
+                c = rotated(rot, com)
                 w0, w1 = c[0] + pos[0] - origin[0], c[1] + pos[1] - origin[1]
                 tau -= GRAVITY_M_S2 * kg * (u[0] * w1 - u[1] * w0)
         out.append(tau)

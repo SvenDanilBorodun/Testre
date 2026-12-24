@@ -36,6 +36,28 @@ from edubotics_devboard import softboard as S  # noqa: E402
 from lib import hat_arm, keyboard, record  # noqa: E402
 
 
+def free_to_leave(question):
+    """Fails when a program asks while it holds Ctrl+C back: his way out of the question would be dead."""
+    from lib import record  # noqa: PLC0415
+    if record.HELD and "THE DISK REFUSES" not in question:
+        raise AssertionError(f"asked while signals are held back: {question}")
+
+
+def loads_of(pose, grams=0.0, times=1.0):
+    """What RG-H1 records of a hold's loads (``whole``) on an arm ``times`` as heavy as drawn, with ``grams`` really at the claw."""
+    from lib import driver_ast, gravity  # noqa: PLC0415
+    fg = driver_ast.load_geometry()
+    bare, loaded = (gravity.holding_torques(fg, pose[:5], g) for g in (0.0, grams))
+    whole = {str(sid): {"max_load_permille": 90, "mean_load_permille": 30.0, "max_current_ma": 150.0, "max_temperature_c": 38} for sid in range(1, 7)}
+    for (joint, model, _rated), a, b in zip(gravity.HOLD_SERVOS, bare, loaded):
+        load = 1000.0 * abs(times * a + b - a) / (gravity.STALL_KGF_CM[model] * gravity.KGF_CM_NM)
+        whole[str(joint)].update(max_load_permille=round(load) + 8, mean_load_permille=round(load, 1))
+    return whole
+
+
+SHOULDER = {"times_the_drawing": 1.0, "friction_permille": 10.0, "stop_line_permille": 576.0}
+
+
 def the_record(records_dir):
     """The folder of the one record in ``records_dir``. What begins with ``_`` or ``.`` is none (a run still open, a refused one, a trial's
     note), and a listing has no order: „the first" of it is another one on another computer."""
@@ -235,6 +257,7 @@ class BenchCase(unittest.TestCase):
         said, asked, answers = [], [], patient(answer)
 
         def ask(prompt):
+            free_to_leave(prompt)
             asked.append(prompt)
             return answers(prompt)
 

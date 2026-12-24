@@ -32,7 +32,7 @@ import vr_checks  # noqa: E402
 import test_native_provision_leader as provisioning  # noqa: E402
 from edubotics_devboard import driver_harness as dh  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
-from lib import bench_bus, record  # noqa: E402
+from lib import bench_bus, keyboard, record  # noqa: E402
 
 LEADER = (11, 12, 13, 14, 15, 16)
 
@@ -65,7 +65,8 @@ class Operator:
         if "middle" in prompt and self.middle:
             lo, hi = self.sim.servo(self.sid).window()
             self.sim.force_present(self.sid, (lo + hi) // 2)
-        return ""
+        word = keyboard.WORD.search(prompt)          # before a torque-on the program waits for the word its question names
+        return word.group(1) if word else ""
 
     def sleep(self, seconds):
         self.sim.clock.advance(int(round(seconds * 1e6)))
@@ -261,7 +262,7 @@ class LeaderLimp(_Bench):
         def switching(prompt):
             if "the torque is off" in prompt:
                 sim.servo(11).poke(40, 1)
-            elif "hold its joint" in prompt:
+            elif "TORQUE COMES ON" in prompt:
                 sim.servo(11).poke(40, 0)
             return ask(prompt)
 

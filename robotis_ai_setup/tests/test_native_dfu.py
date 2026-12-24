@@ -1050,6 +1050,10 @@ FAULTS = {
                                     "    if (refusal != BP_RESULT_OK) return refusal;\n    probe_again(k, k->board_us);\n"
                                     "    refusal = arm_refusal(k, detail);\n", "    probe_again(k, k->board_us);\n    refusal = *detail = 0;\n    (void)arm_refusal;\n")],
                                   States, "test_refused_while_moving_or_teleop"),
+    "by the last reading, not by one of now": ([("kernel.c", "UPDATE */\n    if (k->torque_mask & ALL) return", "UPDATE */\n    if ((k->torque_mask | k->torque_read_mask) & ALL) return")],
+                                               States, "test_a_servo_that_has_just_been_switched_off_is_off"),
+    "the last reading outlives the answer": ([("kernel.c", "    k->torque_read_mask = 0; /* they have just said so */\n", "")],
+                                             States, "test_a_servo_that_has_just_been_switched_off_is_off"),
     "a refusal changes the belief": ([("kernel.c", "    refusal = arm_refusal(k, detail);\n    if (refusal != BP_RESULT_OK) return refusal;\n    probe_again(k, k->board_us);\n",
                                        "    probe_again(k, k->board_us);\n")], States, "test_the_board_goes_by_what_the_servos_say"),
     "who came after the start is not asked": ([("kernel.c", "    probe_again(k, k->board_us);\n    refusal = arm_refusal(k, detail);\n    if (refusal != BP_RESULT_OK) "

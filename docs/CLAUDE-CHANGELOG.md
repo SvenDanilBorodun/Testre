@@ -6,7 +6,11 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
-### 2026-12-24, `release/2.41` after 2.41.14 (not built): a dead split is never undone over what came since
+### 2026-12-24, release 2.41.15 (`release/2.41`): what it is
+
+**What 2.41.15 is:** 2.41.14 plus the repair of edits that died, four commits, each with its tests, red and green on this branch (the two stories below): three ports from `main` (a028017f, 6d891acb, 1441065a) and the repair that 2.41.14's own check led to. 2.41.14 was tagged and is offered to nobody; the hardware test with the tower kit is 2.41.15's, one test and not two. The tower's contract, the kit, the mats and the guard's distances are 2.41.14's, so „ab Version 2.41.14“ stays in the guides; only three sentences that asked for exactly 2.41.14 say „oder neuer“ now. The four version sites read 2.41.15. The tag and W6 are not part of it.
+
+### 2026-12-24, release 2.41.15: a dead split is never undone over what came since
 
 - **A take recorded since went with the undo.** 2.41.13's edit worker dies while it splits a dataset, the robot runs on, the student records another take onto it, and the next start, of 2.41.14, puts the old backup back: that take is gone. Found by the check of the port to `main`, with the real 2.41.13 as the maker of the state. 2.41.14 itself settles a dead edit before anything else happens to its dataset, so only a worker that died in the last session before the update can leave such a state.
 - **The whole class, measured.** 2.41.13's split, deletion and merge killed at every step that leaves something behind, then one to three things done with 2.41.13, then a start of the new release: 531 states. 2.41.14 lost something in 53 of them, now 2. Most were this fault. Others: a dataset recorded under the name that was free between an edit's two renames cost the old dataset everything; a download or a merge that took the new dataset's name cost the moved episodes. The two left need the worker dead between two renames, 0.1 ms apart on a Mac, and then the old dataset deleted or merged over under its own name; nothing on the disk says any more that they belong together.
@@ -14,7 +18,7 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 - **The upload refused such a dataset for good** as „changed on disk“, in 33 of the states with 2.41.14's own code: the record of the split's rest was left beside the restored original, or written over the newer one of an edit.
 - **A name that is free only for the moment.** A deletion or „Beide behalten“ that died between its two renames leaves the dataset on no page, with its backup beside the empty place. A split or a merge into a new dataset of that name was allowed, by 2.41.14 as well, and the next start removed the backup for it: the old dataset, whole. The name counts as taken now, and the student reads the sentence there is for it (from `main`, 1441065a).
 
-### 2026-12-24, `release/2.41` after 2.41.14 (not built): when a backup is whole
+### 2026-12-24, release 2.41.15: when a backup is whole
 
 - **A backup that lost only its stamp** counted as whole, for no table names the stamp. Undoing a split then put back a dataset of the tower without it: refused to its own robot, and open to every other (from `main`, a028017f). Every reader of the camera, the window and the record rule has a test now in which the stamp is silent exactly once.
 - **A backup without its newest table** counted as whole too: a row for every take it counts is asked now. And a split is refused beside an older edit's backup that does not go, for undoing the split would put that one over the takes recorded since (both from `main`, 6d891acb).

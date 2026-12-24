@@ -39,8 +39,8 @@ Druckgröße) für den Schritt „Kamera mit der Tafel vermessen" – siehe unte
    EduBotics-Fenster „Version 2.41.14“ (oder höher). Am Orange Pi nennt die
    Web-Oberfläche die laufende Version nur, solange ein Update angeboten wird
    („Neue Version: … (aktuell: …)“): dann „Jetzt aktualisieren“ drücken und
-   warten, bis es fertig ist. Ist unklar, ob der Pi 2.41.14 hat, bei EduBotics
-   nachfragen. Zwischen Update und Umbau läuft Roboter Studio am echten Roboter
+   warten, bis es fertig ist. Ist unklar, ob der Pi 2.41.14 oder neuer hat, bei
+   EduBotics nachfragen. Zwischen Update und Umbau läuft Roboter Studio am echten Roboter
    nicht („Roboter Studio am echten Roboter braucht die Turm-Kamera (Turm-Kit)
    …“); der Simulator funktioniert, beim OMX auch Aufnahme, Training und
    Inferenz wie gewohnt.

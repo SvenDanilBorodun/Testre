@@ -319,6 +319,44 @@ class LeaderRescan(DiscoveryCase):
         self.assertTrue(all(2_000_000 <= g <= 2_200_000 for g in gaps), gaps)
 
 
+class ACableThatGoesWhileItIsAsked(DiscoveryCase):
+    """At any of its questions. The arm link lives on, knows the other port, and keeps none of this one."""
+
+    def test_the_boards_cable_at_every_question(self):
+        self.at_every_question("COM3", lambda result: result.follower, lambda result: result.leader)
+
+    def test_the_leaders_cable_at_every_question(self):
+        self.at_every_question("COM4", lambda result: result.leader, lambda result: result.follower)
+
+    def at_every_question(self, pulled, its, the_other):
+        for questions in range(200):
+            world = W.World()
+            self.addCleanup(world.close)
+            world.add_board("COM3")
+            world.add_adapter("COM4", leader_bus())
+            world.pull(pulled, after_writes=questions)
+            result = D.discover(ports=world.ports, opener=world.open, clock=world.clock)
+            if its(result) is not None:                          # it was not asked that often: every moment has been seen
+                self.assertGreater(questions, 6)
+                return
+            with self.subTest(questions=questions):
+                self.assertIsNotNone(the_other(result))
+                self.assertEqual(world.open_now(), [the_other(result).device])
+                if pulled == "COM3":
+                    self.assertEqual(result.follower_code, "no_board")
+        self.fail("it was never found")
+
+    def test_the_scan_for_a_leader_goes_on(self):
+        self.world.add_adapter("COM4", leader_bus())
+        scan = D.LeaderScan(owned=lambda: [], ports=self.world.ports, opener=self.world.open, clock=self.world.clock)
+        self.world.pull("COM4", after_writes=5)
+        self.assertIsNone(scan.poll())
+        self.assertEqual(self.world.open_now(), [], "it keeps no port that failed")
+        self.world.plug("COM4")
+        self.world.clock.sleep(D.LEADER_RESCAN_S)
+        self.assertEqual(scan.poll().device, "COM4")
+
+
 class ThePcItself(DiscoveryCase):
     def test_a_port_belongs_to_one_opener_at_a_time(self):
         """Its own opener included: an arm link that kept a dead port open would find itself in the way."""

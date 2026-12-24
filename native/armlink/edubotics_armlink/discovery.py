@@ -190,6 +190,23 @@ def _classify(device, opener, clock, client_factory) -> _Found:
     except OSError as exc:
         log.warning("%s could not be opened: %s", device, exc)
         return _Found(PortVerdict(device, "error", type(exc).__name__))
+    try:
+        return _ask(device, transport, clock, client_factory)
+    except OSError as exc:
+        log.warning("%s went while it was asked who it is: %s", device, exc)
+        _let_go(transport)
+        return _Found(PortVerdict(device, "error", type(exc).__name__))
+
+
+def _let_go(port) -> None:
+    """Close a port that has failed; whatever its driver says to that changes nothing."""
+    try:
+        port.close()
+    except OSError:
+        pass
+
+
+def _ask(device, transport, clock, client_factory) -> _Found:
     bus = lb.LeaderBus(transport, clock=clock)
     kind = scan_feetech(bus)
     if kind == "leader":
@@ -293,20 +310,22 @@ class LeaderScan:
                 bus = lb.LeaderBus(self._opener(device, FEETECH_BAUD), clock=self._clock)
             except OSError:
                 continue
-            if scan_feetech(bus) == "leader":
+            try:
+                kind = scan_feetech(bus)
+            except OSError as exc:
+                log.warning("%s went while it was asked for a leader: %s", device, exc)
+                kind = "error"
+            if kind == "leader":
                 self.leader = LeaderLink(device, bus)
                 self._on_event("leader_ok")
                 return self.leader
-            bus.close()
+            _let_go(bus)
         return None
 
     def lost(self) -> None:
         """The owner saw the leader go (its port failed): forget it, say so, scan again at the next poll."""
         if self.leader is not None:
-            try:
-                self.leader.bus.close()
-            except OSError:
-                pass
+            _let_go(self.leader.bus)
         self.leader = None
         self._next_ns = None
         self._on_event("leader_lost")

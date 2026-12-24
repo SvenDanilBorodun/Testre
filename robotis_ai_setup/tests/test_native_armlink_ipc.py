@@ -39,7 +39,7 @@ from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard import teleop_rig as TR  # noqa: E402
 
 HANG_GUARD_S = 30.0
-ON_WINDOWS = sys.platform == "win32"
+_WINDOWS = sys.platform == "win32"
 
 
 def child_env(tmp):
@@ -233,7 +233,7 @@ class IpcRealProcess(unittest.TestCase):
     def setUp(self):
         hostbuild.need_compiler(self)
 
-    def arm_link(self, end, *args, env=None):
+    def child_at(self, end, *args, env=None):
         child = children.start_arm_link(end, "--no-leader", *args, env=env)
         self.addCleanup(child.kill)
         return child
@@ -248,14 +248,14 @@ class IpcRealProcess(unittest.TestCase):
         os.mkdir(temp)
         report = os.path.join(tmp, "report.jsonl")
         engine_end, child_end = Pipe()
-        child = self.arm_link(child_end, "--report", report, env=child_env(temp))
+        child = self.child_at(child_end, "--report", report, env=child_env(temp))
         child_end.close()
         client = C.ArmLinkClient.from_connection(engine_end)
         self.addCleanup(client.close)
         self.assertTrue(client.connect(timeout_s=HANG_GUARD_S).ok, child.said)
         energised = client.energise()
         self.assertTrue(energised.ok, energised)
-        if ON_WINDOWS:
+        if _WINDOWS:
             self.nobody_else_gets_into_the_pipe()
         self.assertTrue(client.shutdown().ok)
         self.assertEqual(child.wait(HANG_GUARD_S), 0, child.said)
@@ -282,7 +282,7 @@ class IpcRealProcess(unittest.TestCase):
 
     def test_eof_when_the_engine_dies(self):
         engine_end, child_end = Pipe()
-        child = self.arm_link(child_end)
+        child = self.child_at(child_end)
         child_end.close()
         client = C.ArmLinkClient.from_connection(engine_end)
         self.assertTrue(client.connect(timeout_s=HANG_GUARD_S).ok, child.said)
@@ -297,7 +297,7 @@ class IpcRealProcess(unittest.TestCase):
             with self.subTest(station_closes_its_copies=close_copies):
                 report = os.path.join(self.folder(), "report.jsonl")
                 armlink_end, engine_end = Pipe()
-                armlink = self.arm_link(armlink_end, "--report", report)
+                armlink = self.child_at(armlink_end, "--report", report)
                 engine = children.start_code(engine_code, engine_end.fileno(), ends=[engine_end])
                 self.addCleanup(engine.kill)
                 if close_copies:
@@ -317,11 +317,11 @@ class IpcRealProcess(unittest.TestCase):
                     armlink_end.close()
                     engine_end.close()
 
-    @unittest.skipIf(ON_WINDOWS, "a Windows pipe hands over whole messages, so a frame cannot stop in its middle: "
+    @unittest.skipIf(_WINDOWS, "a Windows pipe hands over whole messages, so a frame cannot stop in its middle: "
                                  "test_a_cut_off_frame_is_a_whole_message_on_windows")
     def test_a_half_frame_ends_it_with_exit_4(self):
         engine_end, child_end = socket.socketpair()
-        child = self.arm_link(child_end)
+        child = self.child_at(child_end)
         child_end.close()
         self.addCleanup(engine_end.close)
         engine_end.sendall(b"\x00\x00\x00\x40\x01\x80")       # a length header and two bytes of its body
@@ -331,10 +331,10 @@ class IpcRealProcess(unittest.TestCase):
         self.assertGreater(waited, ipc.FRAME_COMPLETE_S - 0.2)
         self.assertLess(waited, ipc.FRAME_COMPLETE_S + 5.0, "process start included; the deadline is 2.0 s")
 
-    @unittest.skipUnless(ON_WINDOWS, "a socket is a stream: test_a_half_frame_ends_it_with_exit_4")
+    @unittest.skipUnless(_WINDOWS, "a socket is a stream: test_a_half_frame_ends_it_with_exit_4")
     def test_a_cut_off_frame_is_a_whole_message_on_windows(self):
         engine_end, child_end = Pipe()
-        child = self.arm_link(child_end)
+        child = self.child_at(child_end)
         child_end.close()
         engine_end.send_bytes(ipc.encode("I_HELLO", {"ipc_version": ipc.IPC_VERSION, "engine_pid": 1})[:2])
         time.sleep(ipc.FRAME_COMPLETE_S + 0.5)
@@ -357,7 +357,7 @@ class IpcRealProcess(unittest.TestCase):
                 self.fh = fh
 
             def fileno(self):
-                if not ON_WINDOWS:
+                if not _WINDOWS:
                     return self.fh.fileno()
                 import msvcrt
                 return msvcrt.get_osfhandle(self.fh.fileno())

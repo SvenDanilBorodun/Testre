@@ -331,8 +331,8 @@ TABLE = {
     "STOP_KEY_DEBOUNCE_CYCLES": [([keys(glide=["2 stop_key events for one press"])], CHANGE, 5), ([keys(teleop=["the board did not notice"])], STOP, None),
                                  ([cases("HIL", {"boot-key-glide": {}})], NOT_RUN, None)],
     "REST_TICKS": [([x10(play=9.0, held=20.0)], CHANGE, 18), ([x10(play=16.0)], STOP, None), ([x10(play=16.0, joint=6)], STOP, None)],
-    "SAG_FACTOR": [([x2(1.9)], CHANGE, 2.4), ([x2(2.9)], STOP, None), ([x2(1.9, joint="4")], CHANGE, 2.4), ([x2(rms=9.0)], UNANSWERED, None),
-                   ([x2(1.9, joints="123"), x2(joints="456")], CHANGE, 2.4), ([x2(joints="12")], NOT_RUN, None), ([x2(2.4), x2(1.2)], KEEP, None)],
+    "SAG_FACTOR": [([x2(2.5)], KEEP, 2.6), ([x2(2.7)], STOP, None), ([x2(2.7, joint="4")], STOP, None), ([x2(rms=9.0)], UNANSWERED, None),
+                   ([x2(2.7, joints="123"), x2(joints="456")], STOP, None), ([x2(joints="12")], NOT_RUN, None), ([x2(2.4), x2(1.2)], KEEP, None)],
     "LOOP_LAG_S": [(x1s(tau=0.09), CHANGE, 0.09), (x1s(tau=0.2), STOP, None), (x1s(joints={3: (1.0, 0.14)}), CHANGE, 0.14), (x1s(joints={3: (1.0, 0.14)}, drop=(3,)), UNANSWERED, None)],
     "STILL_S": [([b4(moved=7)], CHANGE, None), ([cases("B4", {"glide:kill": {"moved_after_hold_ticks": 1}})], NOT_RUN, None)],
     "SETTLE_MOST_S": [([b4(settled=1_200_000)], CHANGE, 2.4), ([b4(settled=1_900_000)], STOP, None),
@@ -371,7 +371,7 @@ NEEDS = {
     "CONFIG_ESP_TASK_WDT_TIMEOUT_S": [("P7", "longest_flash_operation_us", 700_000)], "BUS_BAUD": [("B1", "*.*.corrupt_fraction", 1e-3)],
     "HOME_JOINTS_RAD": [("RG-H1", "held_s", 600.0)], "GRIPPER_OPEN_RAD": [("VR16", "ratio", None)], "REST_TICKS": [("X10", "cases.*.rests_from_its_goal_ticks", 16.0),
                                                                                                                     ("X10", "cases.*.held_down_ticks", 40.0)],
-    "SAG_FACTOR": [("X2", "loops.2.sag_share", 1.9), ("X2", "loops.3.sag_share", 1.9), ("X2", "loops.4.sag_share", 1.9)], "LOOP_LAG_S": [("X1", "cases.ramps:5.steady", [])],
+    "SAG_FACTOR": [("X2", "loops.2.sag_share", 2.7), ("X2", "loops.3.sag_share", 2.7), ("X2", "loops.4.sag_share", 2.7)], "LOOP_LAG_S": [("X1", "cases.ramps:5.steady", [])],
     "STILL_S": [("B4", "cases.*.moved_after_hold_ticks", 7), ("B4", "cases.setpoint.gap.moved_ticks", 7), ("B4", "cases.setpoint.loss.moved_after_hold_ticks", 7)],
     "SETTLE_MOST_S": [("B4", "cases.*.settled_after_us", 1_300_000), ("B4", "cases.setpoint.gap.settled_after_us", 1_300_000)],
     "BAR_CYCLE_US": [("X9", "cases.*.max_cycle_us", 3600), ("HIL", "cases.*.max_cycle_us", 3600)],
@@ -514,6 +514,29 @@ class Rules(unittest.TestCase):
         self.assertEqual(found.word, NOT_RUN, found)
         self.assertEqual(self.one("BAR_CYCLE_US", built("aa", "1", 3600) + new).word, KEEP, "the build that was repaired is the one that counts")
         self.assertEqual(self.one("BAR_CYCLE_US", built("aa", "1") + built("aa", "9", 3600)).word, STOP, "two builds of one commit are two builds")
+
+    def test_now_is_the_commit_that_ran_last_whatever_the_image_was_called(self):
+        """X1 on the bench images of build a; then the checklist signs prod of build b off: what a said about the servos is older. It stays so
+        while only one of the four images has run again."""
+        def built(docs, commit):
+            return [dict(d, parameters=dict(d["parameters"], image=f"b1-{d['gate']}-{d['parameters'].get('acceleration')}", git_sha=commit * 20),
+                         firmware={"variant": "bench", "build_number": 1, "sha256": commit * 32}) if d["gate"] != "B9" else d for d in docs]
+        a = built(x1s(), "aa")
+        rests_on_x1 = [c for c, rule in values.RULES.items() if rule.gates == ("X1", "B9")]
+        self.assertGreater(len(rests_on_x1), 3)
+        for constant in rests_on_x1:
+            with self.subTest(constant=constant):
+                self.assertEqual(self.one(constant, a).word, KEEP)
+                b = built([cases("HIL", {})], "bb")
+                found = self.one(constant, a + b)
+                self.assertEqual(found.word, OLDER, found)
+                self.assertIn("another build of the firmware (aaaaaaaa); the one that ran last is bbbbbbbb", found.why)
+                again = built([d for d in x1s() if d["gate"] == "X1"], "bb")
+                self.assertIn(self.one(constant, a + b + again[:1]).word, values.NO_ANSWER, "one image of the new build is not four")
+                self.assertEqual(self.one(constant, a + b + again).word, KEEP)
+        other = built([cases("HIL", {})], "bb")[0]
+        other["rig"] = {"arm_serial": "V1-0002"}
+        self.assertEqual(self.one("A_STOP_TICKS_S2", [*a, other]).word, KEEP, "another arm's board says nothing of this one")
 
     def test_the_newest_run_decides_and_a_failed_one_keeps_nothing(self):
         for constant, docs in self.sound.items():

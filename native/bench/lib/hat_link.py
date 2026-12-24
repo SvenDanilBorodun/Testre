@@ -35,7 +35,7 @@ for _p in (os.path.join(NATIVE, "protocol"), os.path.join(NATIVE, "armlink")):
 from edubotics_armlink import transport  # noqa: E402
 from edubotics_boardproto import SCHEMA_HASH, codes, frame, pack, unpack  # noqa: E402
 
-from . import record  # noqa: E402
+from . import keyboard, record  # noqa: E402
 
 LINK_BAUD = transport.LINK_BAUD
 HOST_KIND_BENCH = 3
@@ -162,6 +162,21 @@ utc_now = record.utc_now
 def firmware_of(ack, image_sha256=""):
     return {"variant": VARIANT_NAMES.get(ack["variant"], str(ack["variant"])), "build_number": ack["build_number"],
             "sha256": image_sha256}
+
+
+NOBODY = ("The board answers, but not one servo answers the board. That is a question to you, and no result:\n  Is the 12 V on? Is the arm's servo cable in the "
+          "HAT's servo plug? Does SW1 stand in the ESP32 position (only beside a limp arm)?\nPut right what is not. If all of it is right: Ctrl+C, the 12 V off, "
+          "call the build session. Type again and Enter to look once more: ")
+LOOKS_AGAIN_S = 1.5              # the board probes its servos again every second while they do not answer
+
+
+def powered(ack, hello, ask, sleep=time.sleep):
+    """``ack``, or the HELLO_ACK of ``hello()`` once a servo answers the board: silence is asked about and never judged."""
+    while ack["probe_code"] == codes.PROBE_ALL_SILENT:
+        keyboard.go(ask, NOBODY)
+        sleep(LOOKS_AGAIN_S)
+        ack = hello()
+    return ack
 
 
 def image_words(ack):

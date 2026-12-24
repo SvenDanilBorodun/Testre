@@ -19,6 +19,7 @@ import b10_seam as b10  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard.rig import HOME  # noqa: E402
+from lib import hat_bars  # noqa: E402
 
 
 class B10(BenchCase):
@@ -137,7 +138,7 @@ class B10(BenchCase):
                 pos[2] = min(3967 + 27 * (k - 101), 4096 + 170) % 4096
             items.append({"board_us": k * 10_000, "kernel_state": S.STATE["moving"] if k < 101 else S.STATE["hold"],
                           "goal": goal, "pos": pos})
-        numbers, failures = b10.judge_path(items, path, 3967)
+        numbers, failures = b10.judge_path(items, path, 3967, hat_bars.BEFORE_X2)
         self.assertEqual((numbers["farthest_tick"], numbers["rests_at_tick"]), (4266, 4266))
         self.assertIn("15.0 degrees past the END OF ITS MAP", " ".join(failures))
 
@@ -150,9 +151,9 @@ class B10(BenchCase):
             pos[2] += 127 * (k < 130) + (k == 105)
             items.append({"board_us": k * 10_000, "kernel_state": S.STATE["moving"] if k < 101 else S.STATE["hold"],
                           "goal": goal, "pos": pos})
-        self.assertIn("128 ticks past its goal", " ".join(b10.judge_path(items, path, 3967)[1]))
+        self.assertIn("128 ticks past its goal", " ".join(b10.judge_path(items, path, 3967, hat_bars.BEFORE_X2)[1]))
         items[105]["pos"][2] -= 1
-        self.assertEqual(b10.judge_path(items, path, 3967)[1], [])
+        self.assertEqual(b10.judge_path(items, path, 3967, hat_bars.BEFORE_X2)[1], [])
 
 
 if __name__ == "__main__":

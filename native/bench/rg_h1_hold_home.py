@@ -68,6 +68,7 @@ import threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from lib import announce, bench_arm, bench_bus, driver_ast, hat_bars, keyboard, record  # noqa: E402
+from lib.gravity import torque_budget  # noqa: E402
 
 GATE = "RG-H1"
 HEALTH_SERVOS = (1, 2, 3, 4, 5, 6)  # every servo, the claw's included (verifier finding P15-12)
@@ -122,7 +123,7 @@ class Falling:
 def _stats(rows, until_s, due):
     """Per servo of ``HEALTH_SERVOS``, from the hold's rows up to ``until_s``: the samples due (of the hold's ``due``,
     those up to ``until_s``) and those read fresh, the largest current (its size: a reading carries the direction as
-    its sign) and load, the highest temperature, the lowest voltage, the flags and Torque_Enable 0 seen."""
+    its sign), the largest and the mean load, the highest temperature, the lowest voltage, the flags and Torque_Enable 0 seen."""
     if math.isfinite(until_s):
         due = min(due, int(until_s // SAMPLE_PERIOD_S) + 1)
     out = {}
@@ -133,6 +134,7 @@ def _stats(rows, until_s, due):
             "due": due, "fresh": len(good), "read_failures": len(mine) - len(good),
             "max_current_ma": max((abs(r[6]) for r in good), default=None),
             "max_load_permille": max((abs(r[7]) for r in good), default=None),
+            "mean_load_permille": round(sum(abs(r[7]) * r[3] for r in good) / 120.0 / len(good), 1) if good else None,      # at 12 V
             "max_temperature_c": max((r[4] for r in good), default=None),
             "min_voltage_dv": min((r[3] for r in good), default=None),
             "flags": sorted({name for r in good for bit, name in FLAGS.items() if r[5] & bit}),
@@ -233,6 +235,11 @@ def servo_protection(arm):
             mine[name] = raw[0] if size == 1 else fb.from_le16(raw[0], raw[1])
         out[sid] = mine
     return out
+
+
+def load_line_permille(protection):
+    """The load above which the stop rule fires."""
+    return STOP_LOAD_FRACTION * overload_permille(protection)
 
 
 def overload_permille(protection):
@@ -729,32 +736,6 @@ def falls(state, ask, say, fall_tables, announced=False):
 
 
 # ── C1b: the hold's pose (--pose), the payload at the fingertip (--payload-g) ─
-# The servos holding against gravity and their rated torque at 12 V in kgf·cm: Feetech's figures as Waveshare's ST3215
-# page and the STS3250's retail listings give them (the arm mixes the two models: the driver's SERVO_IDS comment). A
-# hold is judged against the rated torque, the servo's continuous duty: the stall torque (STS3250 50 kgf·cm at 4.2 A,
-# STS3215 30 kgf·cm at 2.7 A) is a locked-rotor peak above the ≈ 2.0 A over-current trip provisioning writes
-# (tools/feetech_provision.py, PROTECTION_CURRENT).
-HOLD_SERVOS = ((2, "STS3250", 16.0), (3, "STS3250", 16.0), (4, "STS3215", 10.0))
-KGF_CM_NM = 0.0980665
-GRAVITY_M_S2 = 9.81                 # feetech_geometry.limp_gravity_torques' g
-# The moving links by the V1 weight calculation of 2026-12-14 (the CAD with the owner's slicer profile; the URDF's
-# masses count every servo at a steel density, about 2.2× too heavy): (guard frame, kg central, kg outer-high,
-# centre of mass in the link's URDF frame at q = 0, m). Link 5 is as modelled, the claw closed (at its 0.90 opening
-# the blades sit nearer the wrist), and the forearm's profile as modelled, 150 mm (the real one is shorter, CAD
-# problem P2): either correction lowers the stretched pose's torques, by at most 0.004 N·m.
-CAD_LINKS = (
-    (1, 0.0970, 0.1096, (0.00119, 0.0, 0.02441)),
-    (2, 0.2203, 0.2710, (0.10486, -0.00717, -0.00018)),
-    (3, 0.1834, 0.2211, (0.0, 0.11458, -0.00517)),
-    (4, 0.0792, 0.0961, (0.00948, 0.04356, 0.00018)),
-    (5, 0.1254, 0.1606, (0.00434, 0.00181, 0.02866)),
-)
-CAD_MASSES = tuple((frame, kg, com) for frame, kg, _high, com in CAD_LINKS)
-CAD_MASSES_HIGH = tuple((frame, high, com) for frame, _kg, high, com in CAD_LINKS)
-# The payload hangs from the closed fingertip, the solver's TCP (0.1086 m out along frame 5). The claw keeps its 0.90
-# opening, where the blade tips lie 23 mm nearer the wrist (v1_ik.V1IKSolver.tool_tip_rise_m): with the claw level,
-# as at both presets, no point of a blade has a longer lever, so a bag taped to one is judged a little heavy.
-FINGERTIP_IN_FRAME5_M = announce.FINGERTIP_IN_FRAME5_M
 # The stretched pose: the upper arm upright (joint 2 at the URDF's right angle), the claw level as at HOME (joint 4 =
 # joint 2 − joint 3), the elbow bent as far as 100 g allows (the smallest joint 3 in 0.01 rad steps) while each of
 # joints 2–4 stays below 60 % of its rated torque (C1b's bound) in the worst case the repository states: every link
@@ -774,7 +755,8 @@ STRETCHED_BUDGET = (
     (50, (0.618, 39.4), (-0.465, 29.6), (-0.246, 25.1)),
     (100, (0.754, 48.0), (-0.585, 37.3), (-0.335, 34.1)),
 )
-HOLD_POSES = {"home": bench_arm.HOME_ARM_RAD, "stretched": STRETCHED_ARM_RAD}
+FAR = (0.0,) + bench_arm.FAR_REACH_ARM_RAD[1:]          # the falls' far reach, straight ahead: the shoulder holds 81 % of its rated torque
+HOLD_POSES = {"home": bench_arm.HOME_ARM_RAD, "stretched": STRETCHED_ARM_RAD, "far": FAR}
 # Every link box at least this far above the table on the way to a hold's pose (the driver's own glide tolerates
 # 20 mm INTO it, its box model being pessimistic; a bench pose keeps clear of it by as much).
 POSE_FLOOR_MARGIN_M = 0.020
@@ -782,42 +764,6 @@ POSE_FLOOR_MARGIN_M = 0.020
 # separating-axis bound, sound: below it the parts may touch; verifier finding P15-8 proposed 0, or HOME's own 22 mm for
 # a strict bench). The presets are held to it by test_native_bench_scripts.py, so only a typed pose needs numpy.
 POSE_SELF_CLEARANCE_M = 0.0
-
-
-def _rotated(rot, vec):
-    return tuple(rot[i][0] * vec[0] + rot[i][1] * vec[1] + rot[i][2] * vec[2] for i in range(3))
-
-
-def holding_torques(geometry, arm_rad, payload_g=0.0, masses=CAD_MASSES):
-    """Gravity's torque on joints 2, 3 and 4 (N·m) with the arm at ``arm_rad`` and ``payload_g`` grams at the
-    fingertip: ``feetech_geometry.limp_gravity_torques`` on ``masses`` ((guard frame, kg, centre of mass in that
-    frame), the driver's ``V1_LINK_MASSES`` shape) plus the payload. ``None`` for a pose the geometry cannot place."""
-    frames = geometry.link_frames(arm_rad)
-    if frames is None:
-        return None
-    loads = tuple(masses) + ((5, payload_g / 1000.0, FINGERTIP_IN_FRAME5_M),)
-    out = []
-    for j in (2, 3, 4):
-        rot_j, origin = frames[j]
-        u = _rotated(rot_j, geometry.V1.axes[j - 1])
-        tau = 0.0
-        for frame, kg, com in loads:
-            if frame >= j:
-                rot, pos = frames[frame]
-                c = _rotated(rot, com)
-                w0, w1 = c[0] + pos[0] - origin[0], c[1] + pos[1] - origin[1]
-                tau -= GRAVITY_M_S2 * kg * (u[0] * w1 - u[1] * w0)
-        out.append(tau)
-    return tuple(out)
-
-
-def torque_budget(geometry, arm_rad, payload_g, masses=CAD_MASSES):
-    """``[(joint, servo model, its rated torque N·m, gravity's torque N·m, % of the rated)]`` for joints 2–4."""
-    out = []
-    for (joint, model, kgf_cm), tau in zip(HOLD_SERVOS, holding_torques(geometry, arm_rad, payload_g, masses)):
-        rated = kgf_cm * KGF_CM_NM
-        out.append((joint, model, rated, tau, 100.0 * abs(tau) / rated))
-    return out
 
 
 def resolve_pose(words):
@@ -1240,7 +1186,7 @@ def main(argv=None):
     args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = record.utc_now()
-    arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_bus(args.port), tower_kit=args.tower_kit))
+    arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_servos(args.port, bench_bus.ARM_IDS), tower_kit=args.tower_kit))
     keyboard.KEYBOARD.listen()          # the meter's readings are typed while the arm holds
     try:
         with arm:

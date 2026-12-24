@@ -44,7 +44,7 @@
   {"constant": "TRACKER_NV", "file": "native/protocol/arm_spec.py", "value": 2, "why": "the research's simulated servo: the velocity loop's 20 ms", "bench": "X4, X5"},
   {"constant": "TRACKER_NLIN", "file": "native/protocol/arm_spec.py", "value": 8, "why": "the research's simulated servo: the last 80 ms on a straight line", "bench": "X4, X5"},
   {"constant": "REST_TICKS", "file": "native/bench/lib/hat_bars.py", "value": 12, "why": "how far a resting joint may be from its goal: three times what the driver's tower check grants the dead zone", "bench": "X10"},
-  {"constant": "SAG_FACTOR", "file": "native/bench/lib/hat_bars.py", "value": 2.0, "why": "gravity on top of that: twice the tower kit's design sag, whose own numbers are the design prior's", "bench": "X2"},
+  {"constant": "SAG_FACTOR", "file": "native/bench/lib/hat_bars.py", "value": 2.6, "why": "how many times its design sag the tower guard counts on (TOWER_DROOP_KAPPA_V1), before X2 has measured the arm; no real arm's sag was ever measured", "bench": "X2"},
   {"constant": "LOOP_LAG_S", "file": "native/bench/lib/hat_bars.py", "value": 0.066, "why": "the slowest joint the research simulated; what a good arm's joints lag in motion", "bench": "X1, B9"},
   {"constant": "STILL_S", "file": "native/bench/b4_link_loss.py", "value": 0.3, "why": "an arm that moves by no more than 2 ticks for so long stands still; so does a joint with half the simulated loop's speed after 0.8 s", "bench": "B4"},
   {"constant": "SETTLE_MOST_S", "file": "native/bench/b4_link_loss.py", "value": 1.5, "why": "twice that: how long a sound arm may take to settle after a stop", "bench": "B4"},

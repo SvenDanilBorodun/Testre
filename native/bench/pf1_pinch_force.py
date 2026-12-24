@@ -72,7 +72,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b2_power  # noqa: E402
 import rg_h1_hold_home as rg  # noqa: E402
-from lib import announce, bench_arm, bench_bus, keyboard, record  # noqa: E402
+from lib import announce, bench_arm, bench_bus, gravity, keyboard, record  # noqa: E402
 
 GATE = "PF-1"
 # Levels a run presses at, and closes at each: at most CLOSES_MAX closes, for which every close running to its time
@@ -287,10 +287,10 @@ def _close_poses(point, samples=64):
 
 def cad_peak_nm(arm, point):
     """The largest gravity torque on the pressing joint over the close (N·m, its size; the CAD weight calculation's
-    central masses, ``rg_h1_hold_home.holding_torques``); 0 for a joint the model gives none (the claw)."""
+    central masses, ``lib/gravity.py``); 0 for a joint the model gives none (the claw)."""
     if not 2 <= point.joint <= 4:
         return 0.0
-    return max(abs(rg.holding_torques(arm.geometry, pose)[point.joint - 2]) for pose in _close_poses(point))
+    return max(abs(gravity.holding_torques(arm.geometry, pose)[point.joint - 2]) for pose in _close_poses(point))
 
 
 def holding_permille(arm, point, load_at_start):
@@ -301,7 +301,7 @@ def holding_permille(arm, point, load_at_start):
     if peak == 0.0:
         return 0.0
     per_nm = 1000.0 / STALL_TORQUE_NM[point.joint]
-    start_nm = abs(rg.holding_torques(arm.geometry, point.start[:5])[point.joint - 2])
+    start_nm = abs(gravity.holding_torques(arm.geometry, point.start[:5])[point.joint - 2])
     if start_nm >= CAD_FLOOR_NM:
         per_nm = max(per_nm, abs(load_at_start) / start_nm)
     return per_nm * peak
@@ -719,7 +719,7 @@ class Press:
             return None
         pose = list(self.point.start[:5])
         pose[self.index] = q
-        return round(self.point.direction * rg.holding_torques(self.arm.geometry, pose)[self.point.joint - 2], 4)
+        return round(self.point.direction * gravity.holding_torques(self.arm.geometry, pose)[self.point.joint - 2], 4)
 
     def press_permille(self):
         """The press the servo measured: the median size of its load over the hold, or None."""
@@ -1175,7 +1175,7 @@ def main(argv=None):
     args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = record.utc_now()
-    arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_bus(args.port), tower_kit=args.tower_kit))
+    arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_servos(args.port, bench_bus.ARM_IDS), tower_kit=args.tower_kit))
     try:
         with arm:
             verdict = run(arm, args, started_at)

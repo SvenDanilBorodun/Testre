@@ -29,6 +29,8 @@ from native_bench_hat import S, SimClock, fs
 from native_bench_rig import Gauge, NoBus, Rig
 from native_bench_watch import Hands, Watch
 
+import native_bench_arms as arms
+
 import b4_link_loss as b4
 import b9_register_dump as b9
 import sitting
@@ -60,13 +62,13 @@ class Lost(AssertionError):
     """He does not know what to do."""
 
 
-def its_arm(clock=None):
-    """The arm on the table, limp and lying, its servos' motion limits as the vendor's samples have them."""
-    bus = fs.v1_arm(present=LAID_DOWN, clock=clock)
-    for servo in bus.servos:
-        for address, value in ((85, 254), (84, 80), (86, 1)):
-            servo.reg[address] = value
-    return bus
+# It hangs as low as a sound arm may: 2.4 times what the tower guard's design has, 2.6 is what the guard counts on.
+LOW = {"sag": 2.4}
+
+
+def its_arm(clock=None, shape=LOW):
+    """The arm on the table, limp and lying, with the weight of a real one."""
+    return arms.v1(shape, present=LAID_DOWN, clock=clock)
 
 
 class Table(Rig):

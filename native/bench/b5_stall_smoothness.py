@@ -91,7 +91,7 @@ def judge_stall(items, begin_us, end_us, tracker):
     return swing, failures
 
 
-def judge(motion, items, stalls_us, baseline, tracker=False):
+def judge(motion, items, stalls_us, baseline, bars, tracker=False):
     """({numbers}, [failures]) of one run; ``baseline`` is the p99 of the same motion without a stall (None: this is
     it, and it is judged by what a good arm's servos lag, like every other run)."""
     failures = []
@@ -102,7 +102,7 @@ def judge(motion, items, stalls_us, baseline, tracker=False):
         failures.append("the board's memory does not hold the whole run")
     steady = [f for f in items if motion == "replay" or
               not any(b <= f["board_us"] < e + CATCH_UP_S * 1e6 for b, e in stalls_us)]
-    numbers, found = hat_bars.follow_failures(steady, b4.speeds_of("replay"))
+    numbers, found = hat_bars.follow_failures(steady, b4.speeds_of("replay"), spec.ACCELERATION_MOVING, bars)
     out.update(numbers)
     failures += found
     if baseline is None:
@@ -187,7 +187,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         items, latched, stalls, points, first = one_run(arm, motion, int(ms))
         if not items:
             raise BenchStop("the board's memory does not hold the motion")
-        numbers, failures = judge(motion, items, stalls, None if ms == "0" else baseline[motion],
+        numbers, failures = judge(motion, items, stalls, None if ms == "0" else baseline[motion], arm.bars,
                                   tracker=bool(ack["features"] >> G.FEATURES_BIT_TRACKER & 1))
         if latched:
             failures.append(f"a latch: {hat_arm.latches(latched)}")

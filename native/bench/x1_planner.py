@@ -316,7 +316,7 @@ def ramps_case(arm, place, acceleration, notes):
             ticks_s = speed * moves.PER_RAD * sign * spec.JOINT_SIGNS[place.joint]
             one = steady(states, place.joint, ticks_s)
             (unsteady if one is None else found).append(sign * speed if one is None else dict(one, commanded=round(ticks_s, 1)))
-            notes.extend(f"ramps:{place.name}: at {sign * speed} rad/s: {f}" for f in moves.followed(states, place.joint, abs(ticks_s), acceleration))
+            notes.extend(f"ramps:{place.name}: at {sign * speed} rad/s: {f}" for f in moves.followed(states, place.joint, abs(ticks_s), acceleration, arm.bars))
             rows += moves.rows(f"ramps:{place.name}:{sign * speed}", states, arm)
     return {"steady": found, "never_steady_rad_s": unsteady}, [], rows
 

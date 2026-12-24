@@ -7,22 +7,27 @@
 ``ShapedServo`` is another servo than the simulator's (``feetech_sim.SimServo``), on purpose: a program that finds an arm's
 planner, its loop, its dead zone or its stops must not find them only because it knows the model they come from. Its motor
 follows the loop with a lag of its own; the gears hold back (static and sliding friction); gravity pulls joints 2 to 4 below
-their goals by a share of the tower kit's design sag, and twice as far at half the position gain; the encoder flickers by a
+their goals by a share of the tower guard's design sag, and twice as far at half the position gain; the encoder flickers by a
 tick; register 21 sets the gain, 26/27 the dead zone, 85 caps 41. The rest of the servo, its registers, its replies and its
 protections, stays the simulator's, on its bus (``ShapedBus`` steps the servos and looks at the protections every 10 ms, which also
 makes it several times faster).
+
+**What it weighs**: the links' weight by the CAD (``lib/gravity.py``) times „weight", and a bag of ``payload_g`` at the fingertip. That is what the
+load register reads, with what friction adds or takes: a joint that was let down onto its place reads less than gravity asks, one that was lifted
+more. With „sag" 1 joint 3 hangs 16 ticks at HOME; a real servo of this kind is expected at 18 to 24.
 
 ``SHAPES`` are the sound ones. ``ImagePort`` lets the soft board, whose version is fixed, say which bench image it is.
 """
 
 from __future__ import annotations
 
+import functools
 import math
 import random
 from unittest import mock
 
 from native_bench_hat import BenchCase, ImagePort, S, SimClock, Typed, fs, hat_arm, hostbuild, patient  # noqa: F401 - the tests take them from here
-from lib import driver_ast, hat_bars, record, records
+from lib import announce, driver_ast, gravity, record, records
 import b9_register_dump
 import x2_inner_loop
 
@@ -124,11 +129,28 @@ class ShapedServo(fs.SimServo):
 
 class ShapedBus(fs.SimBus):
     ticks = 0
+    weight = 1.0
+    payload_g = 0.0
+    lies_at_m = None                # how high the claw is where the limp arm lies: the cushion carries it there, the servos take over as it rises
+
+    LIFTED_M = 0.02
+
+    def weighs(self, joints):
+        """Gravity's torque on joints 2 to 4 (N·m), toward a larger reading."""
+        return gravity.holding_torques(driver_ast.load_geometry(), joints, self.payload_g, heavier(gravity.CAD_MASSES, self.weight))
+
+    def _gravity_torque(self, s):
+        """What the motor gives: gravity's torque, less what friction carries of it while the joint stands."""
+        torque = super()._gravity_torque(s)
+        if 2 <= s.id <= 4 and s.output() and s.w == 0.0 and self.lies_at_m is None:
+            torque -= (s.push + s.pull) / s.shape["wn"] ** 2 / ticks_per_nm(s.id, s.shape["sag"])
+        return torque
 
     def _integrate(self, t_us):
         while self._t_phys + fs.SIM_TICK_US <= t_us:
             nxt = self._t_phys + fs.SIM_TICK_US
             if all(s.at_rest() for s in self.servos):
+                self.lies_at_m = math.nan
                 self._t_phys = max(nxt, t_us // fs.SIM_TICK_US * fs.SIM_TICK_US)
                 self._limp(self._t_phys)
                 return
@@ -151,12 +173,32 @@ class ShapedBus(fs.SimBus):
     def _pull(self):
         """Gravity on joints 2 to 4: as many ticks below the goal as the shape says, at the gain the arm ships with."""
         try:
-            goal = [int(self.servo(sid).reading()) for sid in range(1, 7)]
+            pose = [(self.servo(sid).reading() - 2048) * TICK for sid in range(1, 6)]
         except KeyError:
             return
-        for j, sag in enumerate(hat_bars.sag_signed(goal)):
-            s = self.servo(j + 1)
-            s.pull = -sag * s.shape["sag"] * s.shape["wn"] ** 2
+        fg, carried = driver_ast.load_geometry(), 0.0
+        if self.lies_at_m is not None:
+            height = announce.fingertip(pose)[2]
+            if math.isnan(self.lies_at_m):
+                self.lies_at_m = height
+            carried = min(1.0, max(0.0, 1.0 - (height - self.lies_at_m) / self.LIFTED_M))
+            if not carried:
+                self.lies_at_m = None
+        for sid, torque in zip((2, 3, 4), gravity.holding_torques(fg, pose, self.payload_g, heavier(fg.TOWER_DROOP_LINK_MASSES_V1, self.weight))):
+            s = self.servo(sid)
+            s.pull = (1.0 - carried) * torque * ticks_per_nm(sid, s.shape["sag"]) * s.shape["wn"] ** 2
+
+
+@functools.lru_cache(maxsize=None)
+def heavier(masses, weight):
+    return tuple((frame, kg * weight, com) for frame, kg, com in masses)
+
+
+@functools.lru_cache(maxsize=None)
+def ticks_per_nm(sid, sag):
+    """How far a joint that hangs ``sag`` times the tower guard's design gives way, a N·m."""
+    fg = driver_ast.load_geometry()
+    return sag * fg.TOWER_DROOP_DESIGN_ENV_V1_RAD[sid - 2] / fg.TOWER_DROOP_TAU_AC_V1_NM[sid - 2] / TICK
 
 
 HEAVY = {"wn": 38.0, "damping": 110.0, "am": 9800.0}
@@ -173,10 +215,12 @@ SHAPES = {
 
 
 def v1(shape="plans its goals", present=HOME, seed=1, **bus_kw):
-    """A provisioned V1 of ``shape`` (a name of ``SHAPES`` or such a dict) lying limp at ``present`` (ticks)."""
+    """A provisioned V1 of ``shape`` (a name of ``SHAPES`` or such a dict, „weight" too) lying limp at ``present`` (ticks)."""
     shape = dict(SHAPES[shape] if isinstance(shape, str) else shape)
     by, volts, registers = shape.pop("by", {}), shape.pop("volts", 120), shape.pop("registers", {})
-    bus = ShapedBus(gravity=fs.v1_gravity, **bus_kw)
+    weight = shape.pop("weight", 1.0)
+    bus = ShapedBus(gravity=lambda joints: bus.weighs(joints), **bus_kw)
+    bus.weight = weight
     for index, sid in enumerate(range(1, 7)):
         model = fs.provisioned_servo(sid, index, present=int(present[index]))
         servo = ShapedServo(sid, model.model, dict(shape, **by.get(sid, {})), seed)

@@ -213,7 +213,7 @@ def main(argv=None, open_bus=None, ask=keyboard.ask):
         raise SystemExit(bench_bus.BENCH_FLAG_REFUSAL)
     if args.do == "set":
         trial.check(None, args.records_dir)          # one trial at a time
-    bus = (open_bus or (lambda: bench_bus.open_bus(args.port, timeout_s=TIMEOUT_S, eeprom_ids=IDS)))()
+    bus = (open_bus or (lambda: bench_bus.open_servos(args.port, IDS, timeout_s=TIMEOUT_S, eeprom_ids=IDS)))()
     try:
         if args.do == "set":
             set_trial(bus, args)

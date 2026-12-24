@@ -246,7 +246,7 @@ def main(argv=None):
     args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = record.utc_now()
-    bus = bench_bus.open_bus(args.port)
+    bus = bench_bus.open_servos(args.port, args.ids, cable="the leader on its OWN adapter, its OWN 6 V on (never 12 V)", switch="")
     for name in ("SIGTERM", "SIGBREAK"):          # end like Ctrl+C, so the torque goes off
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), _interrupt)

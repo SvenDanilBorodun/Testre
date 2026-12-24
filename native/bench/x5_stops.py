@@ -172,7 +172,6 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     hat_arm.need_image(arm)
     register, tracker = hat_arm.acceleration_of(ack), hat_arm.tracker_of(ack)
     servos, verdict = x2.servos_of(args, register)
-    arm.bars = servos.bars
     say_unknown(arm, servos)
     arm.compare_clocks()
     ask = arm.asks(ask)

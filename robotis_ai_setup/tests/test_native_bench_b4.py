@@ -29,7 +29,7 @@ from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard.armlink_child import PacedClock, WallPort  # noqa: E402
 from edubotics_devboard.rig import HOME  # noqa: E402
-from lib import hat_arm, keyboard  # noqa: E402
+from lib import hat_arm, hat_bars, keyboard  # noqa: E402
 
 
 # A pyserial for ``socket://`` alone, for the processes of ``Killed``: the bench's own open runs unchanged.
@@ -244,7 +244,7 @@ class B4(BenchCase):
         def gap(off_goal):
             states = [{"board_us": 10_000 * i, "kernel_state": setpoint, "latch_mask": 0, "torque_mask": 0x3F, "goal": [2000] * 6,
                        "pos": [2000 + round(off_goal(i / 100))] + [2000] * 5} for i in range(int(b4.GAP_S * 100))]
-            return b4.judge_gap(states)[1]
+            return b4.judge_gap(states, hat_bars.BEFORE_X2)[1]
         self.assertEqual(gap(lambda s: 0), [])
         self.assertEqual(gap(lambda s: 200 * math.exp(-s / 0.2)), [], "a slow arm that arrives a second after the last row")
         self.assertIn("ticks in the gap", " ".join(gap(lambda s: 8 if s > 9 else 0)))
@@ -261,7 +261,7 @@ class B4(BenchCase):
             items = [{"board_us": 10_000 * i, "kernel_state": moving if i < 2 else hold, "latch_mask": 0, "torque_mask": 0x3F,
                       "goal": [2000] * 6, "pos": [2000 + round(off_goal(max(0, i - 2) / 100))] + [2000] * 5}
                      for i in range(2 + int(seconds * 100))]
-            return b4.judge_halt(items, 2, "hold", [3000.0] * 6)[1]
+            return b4.judge_halt(items, 2, "hold", [3000.0] * 6, hat_bars.BEFORE_X2)[1]
 
         self.assertEqual(failures(lambda s: 0), [])
         self.assertEqual(failures(lambda s: 300 * math.exp(-s / 0.2)), [], "settles for a second")
@@ -299,7 +299,7 @@ class B4(BenchCase):
     def test_a_hole_in_the_boards_memory_is_not_judged(self):
         items = [{"board_us": 10_000 * k, "latch_mask": 8 if k >= 100 else 0} for k in range(160) if k != 140]
         items = [dict(f, latch_mask=hat_arm.LATCH["link_lost"] if f["latch_mask"] else 0) for f in items]
-        self.assertEqual(b4.judge_stop(items, [0], 0, [0.0] * 6)[1],
+        self.assertEqual(b4.judge_stop(items, [0], 0, [0.0] * 6, hat_bars.BEFORE_X2)[1],
                          ["the board's memory has a hole: the run cannot be judged"])
 
 

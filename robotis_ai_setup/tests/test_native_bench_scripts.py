@@ -48,7 +48,7 @@ import rg_h1_hold_home as rg  # noqa: E402
 import vr_checks  # noqa: E402
 from edubotics_devboard import arm_cases  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
-from lib import bench_arm, bench_bus, driver_ast, keyboard, record  # noqa: E402
+from lib import bench_arm, bench_bus, driver_ast, gravity, keyboard, record, records  # noqa: E402
 
 SIX = (1, 2, 3, 4, 5, 6)
 STARTED = "2026-12-11T09:00:00Z"
@@ -321,25 +321,25 @@ class HoldPose(_Session):
         for pose in (bench_arm.HOME_ARM_RAD, rg.STRETCHED_ARM_RAD, bench_arm.OBSERVATION_ARM_RAD,
                      bench_arm.FAR_REACH_ARM_RAD, SAFE_EXPLICIT):
             with self.subTest(pose=pose):
-                self.assertEqual(rg.holding_torques(fg, pose, 0.0, fg.V1_LINK_MASSES), fg.limp_gravity_torques(pose))
+                self.assertEqual(gravity.holding_torques(fg, pose, 0.0, fg.V1_LINK_MASSES), fg.limp_gravity_torques(pose))
         # The weight calculation's own figures at D49's HOME (its report, computed apart from this code).
-        self.assertEqual(tuple(round(t, 3) for t in rg.holding_torques(fg, bench_arm.HOME_ARM_RAD)),
+        self.assertEqual(tuple(round(t, 3) for t in gravity.holding_torques(fg, bench_arm.HOME_ARM_RAD)),
                          (0.236, -0.81, -0.158))
         # The payload hangs from the closed fingertip: 100 g there adds m·g·(its lever) to each joint.
         frames = fg.link_frames(rg.STRETCHED_ARM_RAD)
         rot, pos = frames[5]
-        tip = [pos[i] + sum(rot[i][k] * rg.FINGERTIP_IN_FRAME5_M[k] for k in range(3)) for i in range(3)]
-        bare, loaded = (rg.holding_torques(fg, rg.STRETCHED_ARM_RAD, g) for g in (0.0, 100.0))
+        tip = [pos[i] + sum(rot[i][k] * gravity.FINGERTIP_IN_FRAME5_M[k] for k in range(3)) for i in range(3)]
+        bare, loaded = (gravity.holding_torques(fg, rg.STRETCHED_ARM_RAD, g) for g in (0.0, 100.0))
         for j, extra in zip((2, 3, 4), (b - a for a, b in zip(bare, loaded))):
             lever = abs(tip[0] - frames[j][1][0])         # every joint axis lies across the arm (world y)
-            self.assertAlmostEqual(abs(extra), 0.1 * rg.GRAVITY_M_S2 * lever, places=6)
-        self.assertEqual(rg.FINGERTIP_IN_FRAME5_M, (0.0, 0.0, 0.1086))
+            self.assertAlmostEqual(abs(extra), 0.1 * gravity.GRAVITY_M_S2 * lever, places=6)
+        self.assertEqual(gravity.FINGERTIP_IN_FRAME5_M, (0.0, 0.0, 0.1086))
         # The servos and their rated torque: the bus simulator's V1 has the same models on the same ids.
-        self.assertEqual([(j, m) for j, m, _kgf_cm in rg.HOLD_SERVOS], [(2, "STS3250"), (3, "STS3250"), (4, "STS3215")])
+        self.assertEqual([(j, m) for j, m, _kgf_cm in gravity.HOLD_SERVOS], [(2, "STS3250"), (3, "STS3250"), (4, "STS3215")])
         names = {fs.spec.STS3250_MODEL_NUMBER: "STS3250", fs.spec.STS3215_MODEL_NUMBER: "STS3215"}
-        for joint, model, _kgf_cm in rg.HOLD_SERVOS:
+        for joint, model, _kgf_cm in gravity.HOLD_SERVOS:
             self.assertEqual(names[fs.V1_MODELS[joint - 1]], model)
-        self.assertEqual({m: kgf_cm for _j, m, kgf_cm in rg.HOLD_SERVOS}, {"STS3250": 16.0, "STS3215": 10.0})
+        self.assertEqual({m: kgf_cm for _j, m, kgf_cm in gravity.HOLD_SERVOS}, {"STS3250": 16.0, "STS3215": 10.0})
 
     def test_the_stretched_preset_is_its_rule(self):
         """The upper arm upright, the claw level as at HOME, and the elbow bent as far as 100 g allows (0.01 rad
@@ -361,14 +361,14 @@ class HoldPose(_Session):
             pose = [0.0, 1.5708, elbow, 1.5708 - elbow, 0.0]
             sagged = list(pose)
             for _ in range(50):          # converges to 1e-9 rad within ten steps
-                torques = rg.holding_torques(fg, sagged, 100.0, rg.CAD_MASSES_HIGH)
+                torques = gravity.holding_torques(fg, sagged, 100.0, gravity.CAD_MASSES_HIGH)
                 sagged = pose[:1] + [q + c * t for q, c, t in zip(pose[1:4], compliance, torques)] + pose[4:]
-            return max(pct for *_head, pct in rg.torque_budget(fg, sagged, 100.0, rg.CAD_MASSES_HIGH))
+            return max(pct for *_head, pct in gravity.torque_budget(fg, sagged, 100.0, gravity.CAD_MASSES_HIGH))
 
         self.assertLess(worst(q3), 60.0)
         self.assertGreaterEqual(worst(round(q3 - 0.01, 2)), 60.0)
         # the central masses, unsagged, at 100 g: the shoulder below half its rated torque
-        self.assertLess(rg.torque_budget(fg, rg.STRETCHED_ARM_RAD, 100.0)[0][4], 50.0)
+        self.assertLess(gravity.torque_budget(fg, rg.STRETCHED_ARM_RAD, 100.0)[0][4], 50.0)
 
     def test_the_stretched_budget(self):
         """Every number of ``STRETCHED_BUDGET`` recomputed; C1b's bound (60 % of each servo's rated torque, joints
@@ -376,18 +376,18 @@ class HoldPose(_Session):
         fg = driver_ast.load_geometry()
         self.assertEqual([row[0] for row in rg.STRETCHED_BUDGET], [0, 20, 50, 100])
         for payload_g, *documented in rg.STRETCHED_BUDGET:
-            got = rg.torque_budget(fg, rg.STRETCHED_ARM_RAD, payload_g)
+            got = gravity.torque_budget(fg, rg.STRETCHED_ARM_RAD, payload_g)
             with self.subTest(payload_g=payload_g):
                 self.assertEqual([tuple(row) for row in documented],
                                  [(round(tau, 3), round(pct, 1)) for _j, _m, _rated, tau, pct in got])
-        for masses in (rg.CAD_MASSES, rg.CAD_MASSES_HIGH):
+        for masses in (gravity.CAD_MASSES, gravity.CAD_MASSES_HIGH):
             for payload_g in (0, 20, 50, 100):
-                for joint, _m, _rated, _tau, pct in rg.torque_budget(fg, rg.STRETCHED_ARM_RAD, payload_g, masses):
+                for joint, _m, _rated, _tau, pct in gravity.torque_budget(fg, rg.STRETCHED_ARM_RAD, payload_g, masses):
                     self.assertLess(pct, 60.0, (joint, payload_g))
-        self.assertEqual(rg.CAD_MASSES, tuple((f, kg, com) for f, kg, _hi, com in rg.CAD_LINKS))
-        self.assertEqual(rg.CAD_MASSES_HIGH, tuple((f, hi, com) for f, _kg, hi, com in rg.CAD_LINKS))
-        self.assertAlmostEqual(sum(kg for _f, kg, _hi, _c in rg.CAD_LINKS), 0.7053, places=4, msg="moving arm")
-        self.assertAlmostEqual(sum(hi for _f, _kg, hi, _c in rg.CAD_LINKS), 0.8584, places=4)
+        self.assertEqual(gravity.CAD_MASSES, tuple((f, kg, com) for f, kg, _hi, com in gravity.CAD_LINKS))
+        self.assertEqual(gravity.CAD_MASSES_HIGH, tuple((f, hi, com) for f, _kg, hi, com in gravity.CAD_LINKS))
+        self.assertAlmostEqual(sum(kg for _f, kg, _hi, _c in gravity.CAD_LINKS), 0.7053, places=4, msg="moving arm")
+        self.assertAlmostEqual(sum(hi for _f, _kg, hi, _c in gravity.CAD_LINKS), 0.8584, places=4)
 
     def test_the_way_to_the_stretched_pose(self):
         """The repository's own models judge the move HOME → stretched: the driver's box model (every link box
@@ -436,7 +436,7 @@ class HoldPose(_Session):
         fg = driver_ast.load_geometry()
         solver = v1_ik.V1IKSolver()
         rot, pos = fg.link_frames(rg.STRETCHED_ARM_RAD)[5]
-        tip = [pos[i] + sum(rot[i][k] * rg.FINGERTIP_IN_FRAME5_M[k] for k in range(3)) for i in range(3)]
+        tip = [pos[i] + sum(rot[i][k] * gravity.FINGERTIP_IN_FRAME5_M[k] for k in range(3)) for i in range(3)]
         _orientation, tcp = solver.fk(list(rg.STRETCHED_ARM_RAD))
         for got, want in zip(tip, tcp):
             self.assertAlmostEqual(got, float(want), places=9)
@@ -543,7 +543,7 @@ class HoldPose(_Session):
                 where = "HOME" if name == "home" else f"the {name} pose"
                 self.assertIn(f"Holding {where}.", session.out)
                 self.assertIn(f"{payload_g:g} g at the fingertip", session.out)
-                for joint, model, _rated, tau, pct in rg.torque_budget(fg, arm_rad, payload_g):
+                for joint, model, _rated, tau, pct in gravity.torque_budget(fg, arm_rad, payload_g):
                     self.assertIn(f"joint {joint}: {abs(tau):.2f} N·m, {pct:.0f} % of the {model}'s rated", session.out)
                 self.assertLess(session.out.index("THE HOLD:"), session.out.index(f"Holding {where}."))
 
@@ -572,7 +572,7 @@ class HoldPose(_Session):
                 self.assertEqual([entry[0] for entry in asks].count(question), 1, "asked once")
                 self.assertEqual(first[2], 0, "asked before anything was sent to the arm")
                 self.assertLess(session.out.index("THE HOLD:"), session.printed_before_ask(0))
-                budget = {joint: pct for joint, _m, _r, _t, pct in rg.torque_budget(fg, pose[1], payload_g)}
+                budget = {joint: pct for joint, _m, _r, _t, pct in gravity.torque_budget(fg, pose[1], payload_g)}
                 if warned:
                     named = ", ".join(f"joint {j} ({budget[j]:.0f} %)" for j in warned)
                     self.assertIn(f"WARNING: above 60 % of the rated torque: {named}.", session.out)
@@ -1899,7 +1899,7 @@ class RoundTwo(_Session):
         session.run()
         fg = driver_ast.load_geometry()
         far = {joint: pct for joint, _m, _r, _t, pct in
-               rg.torque_budget(fg, bench_arm.FAR_REACH_ARM_RAD, 100.0)}
+               gravity.torque_budget(fg, bench_arm.FAR_REACH_ARM_RAD, 100.0)}
         self.assertIn(f"the fall from far_reach: joint 2 {far[2]:.0f} %", session.out)
 
 
@@ -2620,7 +2620,7 @@ class B9(_Session):
 
 
 class VrChecks(_Session):
-    def turned(self, sim, gates, turns=lambda joint, _again: {joint: 230}):
+    def turned(self, sim, gates, turns=lambda joint, _again: {joint: 230}, ask=None):
         """The gates with a person who does what he hears: ``turns(joint, how often it was asked for)`` = {servo: ticks} that move then."""
         test, heard = self, []
 
@@ -2637,7 +2637,7 @@ class VrChecks(_Session):
                 return super().write(text)
         said = Hears()
         with contextlib.redirect_stdout(said):
-            verdicts = vr_checks.run(self.bus(sim), _args(self.tmp, gate=list(gates), manual=None), STARTED, ask=test.nobody)
+            verdicts = vr_checks.run(self.bus(sim), _args(self.tmp, gate=list(gates), manual=None), STARTED, ask=ask or test.nobody)
         return verdicts, heard, said.getvalue()
 
     def nobody(self, question):
@@ -2650,11 +2650,12 @@ class VrChecks(_Session):
         self.assertEqual([joint for joint, _words in heard], [1, 2, 3, 4, 5, 6], "and nobody is asked twice who did it right")
         for (_joint, words), (sign, way, other) in zip(heard, hil_checklist.WAYS):
             right = (way if sign > 0 else other).replace("went", "goes").replace("opened", "opens")
-            self.assertIn(f"so that {'it turns ' if 'clockwise' in right else ''}{right}. Hold it there.", words)
+            self.assertIn(f"so that {'it turns ' if 'clockwise' in right else ''}{right}. ", words)
+        self.assertIn("The forearm tilts along: the elbow keeps its angle. Hold it there.", heard[1][1])
 
     def test_the_weight(self):
-        """Grams, asked until it is one; above 1 100 the falls and the payloads are out."""
-        for typed, light in ((["", "0,94", "940"], True), (["1100"], True), (["1240 "], False)):
+        """Grams, asked until it is one. It corrects the drawing's masses and decides nothing here (the shoulder does: ``shoulder_load.py``)."""
+        for typed in (["", "0,94", "940"], ["1240 "]):
             said = iter([*typed, "base 410 g"])
             with self.quiet():
                 vr_checks.run(None, _args(self.tmp, gate=[], manual="C0", port=None), STARTED, ask=lambda _q, said=said: next(said))
@@ -2663,7 +2664,7 @@ class VrChecks(_Session):
         for name in found:
             with open(os.path.join(self.tmp, name, "record.json"), encoding="utf-8") as fh:
                 weights.append(json.load(fh)["summary"])
-        self.assertEqual([(w["arm_g"], w["falls_and_payloads"]) for w in weights], [(940.0, True), (1100.0, True), (1240.0, False)])
+        self.assertEqual(weights, [{"arm_g": 940.0, "others": "base 410 g"}, {"arm_g": 1240.0, "others": "base 410 g"}])
 
     def test_a_turn_through_the_end_of_the_map_is_still_a_rise(self):
         """Joint 2 at tick 3990 turned 20 degrees further reads 124: it rose by 230, it did not fall by 3866."""
@@ -2682,7 +2683,7 @@ class VrChecks(_Session):
         verdicts, heard, said = self.turned(self.sim_arm(), ["VR1", "VR3"], turns)
         self.assertEqual(verdicts, {"VR1": "pass", "VR3": "pass"}, said)
         self.assertEqual([joint for joint, _w in heard], [1, 2, 3, 3, 4, 4, 5, 6])
-        self.assertIn("servos 4 and 2 both turned", said)
+        self.assertIn("servos 2 and 4 both turned (200, 230 ticks). Once more, and only joint 4", said)
 
     def test_it_waits_for_the_movement_and_says_so(self):
         """Nothing turns for forty seconds, then five degrees, then twenty."""
@@ -2710,11 +2711,42 @@ class VrChecks(_Session):
         self.assertGreaterEqual(said.count("I am waiting: turn the joint about 20 degrees"), 2)
         self.assertIn("joint 1: servo 1 turned by 230 ticks: right", said)
 
-    def test_a_servo_that_does_not_answer_is_no_signs_that_pass(self):
-        sim = self.sim_arm()
+    def test_a_servo_that_does_not_answer_is_asked_about_first(self):
+        """A cable between two servos that slipped off is put right; one that is right and silent all the same is a finding."""
+        sim, asked = self.sim_arm(), []
         sim.set_silent(4, True)
-        verdicts, heard, _said = self.turned(sim, ["VR1", "VR3"])
+
+        def ask(question):
+            asked.append(question)
+            if len(asked) == 2:
+                sim.set_silent(4, False)
+            return "again"
+        self.assertEqual(self.turned(sim, ["VR1", "VR3"], ask=ask)[0], {"VR1": "pass", "VR3": "pass"})
+        self.assertEqual(len(asked), 2)
+        self.assertIn("Only servo 1, 2, 3, 5, 6 of the six answers", asked[0])
+        sim.set_silent(4, True)
+        verdicts, heard, _said = self.turned(sim, ["VR1", "VR3"], ask=lambda _q: "so")
         self.assertEqual((verdicts, heard), ({"VR1": "fail", "VR3": "fail"}, []))
+
+    def test_two_joints_that_turn_together_do_not_come_round_for_ever(self):
+        """A forearm held level turns the elbow as far as the shoulder. Three times, then it is noted: with the elbow turned alone the two
+        servos are told apart, and a swapped cable is still seen; with both always together they are not, and the step stays open."""
+        def level(both):
+            return lambda joint, _again: {2: 230, 3: 240} if joint in both else {joint: 230}
+        verdicts, heard, said = self.turned(self.sim_arm(), ["VR1", "VR3"], level((2,)))
+        self.assertEqual(([j for j, _w in heard], verdicts), ([1, 2, 2, 2, 3, 4, 5, 6], {"VR1": "pass", "VR3": "pass"}), said)
+        self.assertIn("joint 2: servo 2 turned by 230 ticks: right, and servo 3 with it", said)
+        self.assertTrue(all(records.whole(d) for d in records.load(self.tmp)))
+
+        def swapped(joint, _again):
+            return {2: 240, 3: 230} if joint == 2 else {{3: 2, 2: 3}.get(joint, joint): 230}
+        verdicts, _heard, said = self.turned(self.sim_arm(), ["VR1", "VR3"], swapped)
+        self.assertEqual(verdicts["VR1"], "fail", said)
+        verdicts, heard, _said = self.turned(self.sim_arm(), ["VR1", "VR3"], level((2, 3)))
+        self.assertEqual([j for j, _w in heard], [1, 2, 2, 2, 3, 3, 3, 4, 5, 6])
+        newest = [d for d in records.load(self.tmp) if d["gate"] == "VR1"][-1]
+        self.assertEqual(list(newest["summary"]["not_run"]), ["joints 2 and 3"])
+        self.assertFalse(records.whole(newest), "the sitting asks for it again")
 
     def test_order_and_signs_pass(self):
         sim = self.sim_arm()

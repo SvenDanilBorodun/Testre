@@ -41,7 +41,7 @@ import math
 import re
 import time
 
-from . import announce, bench_arm, bench_bus, driver_ast, hat_bars, hat_link, keyboard
+from . import announce, bench_arm, bench_bus, driver_ast, hat_bars, hat_link, keyboard, records
 from . import record
 
 from edubotics_boardproto import _generated as G  # noqa: E402 - hat_link put the protocol on the path
@@ -134,7 +134,7 @@ class HatArm:
         self.ended = None               # the Ctrl+C or the defect that ended the run, raised again after its record
         self._driver = None
         self.geometry = driver_ast.load_geometry()
-        self.bars = hat_bars.AS_DRAWN    # what this arm may hang and trail by: its own once X2 has measured it
+        self.bars = hat_bars.BEFORE_X2   # what this arm may hang and trail by (``cases_run`` asks the records)
 
     @property
     def driver(self):
@@ -318,6 +318,10 @@ class HatArm:
         return host_s * 1e6 - self._offset_us + self._trip_us
 
     # ── motion ─────────────────────────────────────────────────────────────
+    def powered(self, ask):
+        """No servo answers the board: a question, and no result."""
+        return hat_link.powered(self.hello, self.connect, ask, self.clock.sleep)
+
     def need_probe_ok(self):
         probe = code_name(self.hello["probe_code"])
         if probe != "ok":
@@ -325,6 +329,7 @@ class HatArm:
 
     def stand(self, ask, said):
         """The operator is told what will move (``announce.Announcement``) and types its word; then the arm stands at HOME."""
+        self.powered(ask)
         self.need_probe_ok()
         keyboard.go(ask, said.question())
         self.ready()
@@ -694,6 +699,7 @@ def cases_run(gate, script, arm, args, started_at, ask, *, parameters, bar, case
                  records_dir=args.records_dir)
     for folder in record.adopt_open(args.records_dir):
         arm.say(f"an earlier run ended without a word; its record up to then: {folder}")
+    arm.bars = hat_bars.of_arm(records.load(args.records_dir), args.arm_serial)
     keeper = record.Keeper(gate, script, say=arm.say, **facts)
     summary, rows = run_cases(arm, cases, one, between, keep=lambda s, r: keeper.save(s, tables(r)), tells=tells, measures=measures,
                               late=(lambda: stand_again(arm, ask)) if arm.torque_mask else None)
@@ -705,6 +711,7 @@ def cases_run(gate, script, arm, args, started_at, ask, *, parameters, bar, case
         except Exception as exc:  # noqa: BLE001 - the cases are measured: their record comes first
             arm.ended = arm.ended or exc
             summary["failures"].append(f"the evaluation failed: {type(exc).__name__}: {exc}")
+        summary["hangs"] = hat_bars.hangs(summary["failures"]) or None
         verdict = judge(summary, every_case)
         try:
             folder = record.write_record(gate, script, summary=summary, verdict=verdict, raw_tables=tables(rows), ask=ask, **facts)
@@ -715,7 +722,8 @@ def cases_run(gate, script, arm, args, started_at, ask, *, parameters, bar, case
     notes = summary["notes"]
     arm.say(f"{gate}: verdict by script {verdict}" + "".join(f"\n  - {f}" for f in summary["failures"])
             + "".join(f"\n  note: {n}" for n in notes[:SAID_NOTES])
-            + (f"\n  and {len(notes) - SAID_NOTES} more notes, in the record" if len(notes) > SAID_NOTES else "") + f"\nrecord: {folder}")
+            + (f"\n  and {len(notes) - SAID_NOTES} more notes, in the record" if len(notes) > SAID_NOTES else "")
+            + (f"\n{hat_bars.hanging(summary['hangs'])}" if summary["hangs"] else "") + f"\nrecord: {folder}")
     if arm.ended is not None or late:
         raise arm.ended or late[0]
     return verdict, summary

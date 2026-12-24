@@ -42,6 +42,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import b2_power as b2  # noqa: E402
 import b4_link_loss as b4  # noqa: E402
 import hil_checklist as hil  # noqa: E402
+import shoulder_load  # noqa: E402
 import unmeasured  # noqa: E402
 import x1_planner as x1  # noqa: E402
 import x2_inner_loop as x2  # noqa: E402
@@ -100,19 +101,8 @@ class Said:
     """The records of one arm, asked the way the rules need them: everything but a good answer is a ``NoAnswer``."""
 
     def __init__(self, docs, arm_serial):
-        """A record of an image counts for the newest build of that image which ran: one of the build before is „older"."""
-        self.arm, newest = arm_serial, {}
-        mine = [d for d in docs if d["rig"]["arm_serial"] == arm_serial]
-        for d in mine:
-            if d["parameters"].get("image"):
-                newest[d["parameters"]["image"]] = (d["parameters"].get("git_sha", ""), (d["firmware"] or {}).get("sha256", ""))
-        self.docs = []
-        for d in docs:
-            image = d["parameters"].get("image") if d["rig"]["arm_serial"] == arm_serial else None
-            commit, sha = newest.get(image, ("", ""))
-            if image and not d.get("older") and not records.same_build(d, image, sha, commit):
-                d = dict(d, older=f"measured with an older build of the image {image}")
-            self.docs.append(d)
+        """``docs``: the oldest first, as ``records.load`` gives them."""
+        self.arm, self.docs = arm_serial, records.marked(list(docs))
 
     def of(self, gate, **parameters):
         """The records that count, oldest first."""
@@ -171,6 +161,9 @@ class Said:
         held, asked = number(doc["summary"].get("held_s"), f"{what}: how long it was held", doc["record_id"]), doc["parameters"]["hold_s"]
         if held < max(seconds, asked):
             raise NoAnswer(NOT_RUN, f"{what}: held for {held:.0f} of {max(seconds, asked):.0f} s", doc["record_id"])
+        other = shoulder_load.not_as_said(self.docs, self.arm, doc)
+        if other:
+            raise NoAnswer(MISSING, f"{what}, not measured: {other}", doc["record_id"])
         return doc
 
     def loose(self, prefix):
@@ -864,12 +857,9 @@ def sag_factor(said, old):
     share = shares[joint]
     if min(shares.values()) < 0:
         raise NoAnswer(UNANSWERED, "a joint that hangs upwards is no measurement of its sag", *ids)
-    if 1.25 * share <= old:
-        return Proposal(KEEP, old, f"joint {joint} hangs {share:.2f} of the design's sag below its goals, the others less", ids)
-    if share <= hat_bars.OWN_SAG_MOST:
-        return Proposal(CHANGE, math.ceil(12.5 * share) / 10, f"joint {joint} hangs {share:.2f} of the design's sag: a quarter above it. The tower guard allows "
-                        "2.6 of it: tell the build session", ids)
-    return Proposal(STOP, old, f"joint {joint} hangs {share:.2f} of the design's sag, the tower guard allows 2.6: no program beside the tower", ids)
+    if share <= old:
+        return Proposal(KEEP, old, f"joint {joint} hangs {share:.2f} times the tower guard's design, the others less; the guard counts on up to {old}", ids)
+    return Proposal(STOP, old, f"joint {joint} hangs {share:.2f} times the tower guard's design, the guard counts on {old} at most: {hat_bars.TOWER_COUNTS_ON_LESS}", ids)
 
 
 def loop_lag(said, old):
@@ -1050,7 +1040,7 @@ RULES = {
     "TRACKER_NLIN": Rule(("X4", "X5"), "summary.cases.*, summary.knock on bench-254t", "kept when every jump and stop is inside its bars", "the tracker stays off", tracker_loop),
     "REST_TICKS": Rule(("X10",), "summary.cases.*.rests_from_its_goal_ticks less held_down_ticks", "kept with half as much room again, else twice the worst",
                        "call the build session", rest_ticks),
-    "SAG_FACTOR": Rule(("X2",), "summary.loops.2/3/4.sag_share, each joint's newest", "kept with a quarter of room, else a quarter above the share", "no program beside the tower",
+    "SAG_FACTOR": Rule(("X2",), "summary.loops.2/3/4.sag_share, each joint's newest", "kept while no joint hangs lower than the tower guard counts on", "no program beside the tower",
                        sag_factor),
     "LOOP_LAG_S": Rule(("X1", "B9"), "the loop's lag of every joint (tau_ms)", "the slowest joint's, today's at least", "call the build session", loop_lag),
     "STILL_S": Rule(("B4",), "summary.cases.*.moved_after_hold_ticks", "kept when an arm that stood still stayed so (3 ticks)", "twice as long", still_time),

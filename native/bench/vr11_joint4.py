@@ -69,7 +69,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         behind = max(abs(f["goal"][WRIST] - f["pos"][WRIST]) for f in states)
         numbers = {"rests_from_goal_ticks": abs(states[-1]["goal"][WRIST] - states[-1]["pos"][WRIST]), "most_behind_ticks": behind,
                    "tick": states[-1]["pos"][WRIST], "load": states[-1].get("load", [None] * 6)[WRIST]}
-        failures = hat_bars.rest_failures(states[-1]["goal"], states[-1]["pos"])
+        failures = hat_bars.rest_failures(states[-1]["goal"], states[-1]["pos"], arm.bars)
         numbers["contact"] = keyboard.yes(ask, f"Joint 4 is at {side * 110:+d} degrees and stands still: go near and look, do not touch it. Does anything touch "
                                           "(link 4 and link 3, a cable, the claw)? (y/n) ")
         numbers["gap_mm"] = gap(ask("The smallest gap you see, in mm (a paper sheet is 0.1, the CAD says 4.2 at +110), or Enter: "))

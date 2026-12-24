@@ -124,7 +124,7 @@ def moving(states):
     return [f for f in states if STATE_NAME.get(f["kernel_state"]) in ("moving", "teleop", "setpoint")]
 
 
-def followed(states, joint, speed_ticks_s, acceleration, bars=hat_bars.AS_DRAWN):
+def followed(states, joint, speed_ticks_s, acceleration, bars):
     """What a good arm's joints lag at this image's ``Acceleration`` (``hat_bars``): the failures."""
     speeds = [0.0] * N
     speeds[joint] = speed_ticks_s

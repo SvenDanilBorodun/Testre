@@ -87,6 +87,17 @@ def run(goals, begin, loops, acceleration, planner="vc", bias=0.0, goal_speed=GO
     return out
 
 
+def trails_s(loop, planner):
+    """What the loop trails a ramp by, in seconds. A servo that plans its goals gives the loop a smooth one: 2ζ(1 − κ)/ωn. One that does not
+    gives it a step every cycle, and where the motor is at its limit in the step the κ of the formula is never there: such a loop is run."""
+    if planner != "none":
+        return 2.0 * loop["zeta"] * (1.0 - loop["kappa"]) / loop["wn"]
+    speed, cycles = 1.0 / TICK_RAD, 150
+    goals = speed * CYCLE_STEPS * STEP_S * np.arange(1, cycles + 1)
+    path = run(goals[:, None], 0.0, [loop], 25400.0, planner)[:, 0]
+    return float(np.median((goals - path)[-20:])) / speed - (CYCLE_STEPS / 2 + WRITE_STEPS) * STEP_S       # a stair lies half a step beside its ramp
+
+
 # ── the fit ─────────────────────────────────────────────────────────────────
 # What is searched: the loop, and how much of the design's sag the arm has; beside them one offset a motion.
 START = {"wn": 45.0, "zeta": 1.2, "kappa": 0.3, "vm_rad_s": 5.0, "am_rad_s2": 60.0, "sag_share": 0.5}

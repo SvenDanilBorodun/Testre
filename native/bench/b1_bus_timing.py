@@ -106,6 +106,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
     print(hat_link.describe_hello(ack))
     if ack["variant"] not in (2, 3):
         raise SystemExit("DIAG_BUS_TIMING needs the diag (or bench) firmware: flash build/diag first")
+    ack = hat_link.powered(ack, link.hello, ask)
     if ack["probe_code"] != hat_link.codes.PROBE_OK:
         print("WARNING: the board's probe is not ok — B1's bars assume every servo powered and provisioned")
     results, ended = {}, None

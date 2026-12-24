@@ -37,7 +37,6 @@ CASES = ("quiet", "motion")
 BAR_LOUDER_DB = 3.0
 BAR_TEMPERATURE_C = 60               # RG-H1's bar (rg_h1_hold_home.BAR_TEMPERATURE_C)
 READ_AT = (0.2, 0.55, 0.9)           # of the time
-MICROPHONE_CM = 60                   # the claw sweeps 27 to 32 cm from the axis
 CLEAR_DB = 3.0                       # the arm must be this much louder than the room, or its own level is not known
 CURRENT_MA = 6.5
 
@@ -92,7 +91,7 @@ def tells(case):
 
 def announcement(args):
     return announce.Announcement(f"It stands at HOME while you read the meter; then, after a question of its own, every joint swings for {args.minutes:.0f} minutes "
-                                 f"without a break. The sound meter stands {MICROPHONE_CM} cm from the middle of the base, at the side.",
+                                 f"without a break. The sound meter stands {announce.MICROPHONE_CM} cm from the middle of the base, at the side.",
                                  announce.claw(hat_arm.replay_points()), announce.BOARD, "x8")
 
 
@@ -110,7 +109,7 @@ def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, script=_
     warm_rows = []
 
     def quiet():
-        question = f"The arm stands still. The sound meter stands {MICROPHONE_CM} cm from the middle of its base, at the side: type its level in dB(A): "
+        question = f"The arm stands still. The sound meter stands {announce.MICROPHONE_CM} cm from the middle of its base, at the side: type its level in dB(A): "
         said = level(ask(question))
         while said is None:
             said = level(ask(f"That is no level between 10 and 130 dB(A). {question}"))
@@ -130,7 +129,7 @@ def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, script=_
             arm.run(hat_arm.REPLAY_S)
             states = moves.moving(arm.named("STATE"))
             arm.must("MODE", mode=G.MODE_HOLD, reserved=0)
-            _numbers, found = hat_bars.follow_failures(states, speeds, register)
+            _numbers, found = hat_bars.follow_failures(states, speeds, register, arm.bars)
             if moves.latched(states):
                 found.append(f"a latch: {hat_arm.latches(moves.latched(states))}")
             failures += [f"round {rounds + 1}: {f}" for f in found]
@@ -192,7 +191,7 @@ def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, script=_
 
 
 def parameters(args):
-    return {"minutes": args.minutes, "microphone_cm": MICROPHONE_CM, "motion": "hat_arm.replay_pose, 100 rows a second"}
+    return {"minutes": args.minutes, "microphone_cm": announce.MICROPHONE_CM, "motion": "hat_arm.replay_pose, 100 rows a second"}
 
 
 def parse_args(argv=None):

@@ -4,8 +4,9 @@
 # Licence Agreement; see LICENSE at the repository root.
 """What is already recorded: the records of this arm and this image, and which of a program's cases they hold (spec B, B17).
 
-A record counts for the arm its rig names, as long as the arm was not changed after it, and for the build that ran
-(``same_build``). A case is done when its newest record holds it without a failure; one that failed or was not done is asked again.
+A record counts for the arm its rig names, as long as neither the arm was changed after it (``changes``) nor another build of the firmware ran
+on that arm since (``builds``): then it is ``older``, for the sitting, for the programs that read each other's records and for the values
+alike. A case is done when its newest record holds it without a failure; one that failed or was not done is asked again.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from . import record, trial
 def load(records_dir=None):
     """Every record that counts, the oldest first. A folder that is none (a refused one, a run still open, a trial's note)
     begins with ``_`` or ``.``; a damaged one, its raw files too, is left out and named by ``damaged``; a trial's run whose value was
-    gone does not count (``trial.counts``). ``older``: why a record says nothing of the arm as it is now (``changes``), or None."""
+    gone does not count (``trial.counts``). ``older``: why a record says nothing of the arm as it is now (``marked``), or None."""
     root = record.phase_dir(records_dir)
     out = []
     for name in sorted(os.listdir(root)) if os.path.isdir(root) else ():
@@ -61,12 +62,38 @@ def changes(docs):
     return out
 
 
+def _build(doc):
+    """(the image, the commit the board named, the hash of the file that was flashed)."""
+    return doc["parameters"].get("image"), doc["parameters"].get("git_sha", ""), (doc["firmware"] or {}).get("sha256", "")
+
+
+def builds(docs):
+    """{arm serial: (the commit of the build that ran on it last, {image: the hash of its file})}. ``images.sh`` builds every image from one
+    commit, so one commit is „now" for all of them: a repaired ``prod`` makes what a ``bench`` image of the build before measured older too."""
+    out = {}
+    for doc in reversed(docs):
+        image, commit, sha = _build(doc)
+        if image and commit:
+            now, files = out.setdefault(doc["rig"]["arm_serial"], (commit, {}))
+            if commit == now and sha:
+                files.setdefault(image, sha)
+    return out
+
+
 def marked(docs):
-    """``docs`` (oldest first), each with ``older``."""
-    last = {arm: found[-1] for arm, found in changes(docs).items()}
+    """``docs`` (oldest first), each with ``older``: the one place that decides what is „now"."""
+    last, now = {arm: found[-1] for arm, found in changes(docs).items()}, builds(docs)
     for doc in docs:
         when, what = last.get(doc["rig"]["arm_serial"], (None, None))
-        doc["older"] = f"measured before the arm was changed: {what}" if when is not None and _when(doc) < when else None
+        commit, files = now.get(doc["rig"]["arm_serial"], ("", {}))
+        image, by, sha = _build(doc)
+        if when is not None and _when(doc) < when:
+            doc["older"] = f"measured before the arm was changed: {what}"
+        elif image and commit and (by != commit or sha and sha != files.get(image, sha)):
+            doc["older"] = f"measured with another build of the firmware ({by[:8] or 'it does not say which'}{', other bytes' if by == commit else ''}); the one " \
+                           f"that ran last is {commit[:8]}"
+        else:
+            doc["older"] = None
     return docs
 
 

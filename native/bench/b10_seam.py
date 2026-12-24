@@ -65,7 +65,7 @@ def judge_edge(sid, tick, driver_refuses, answer, detail, torque_mask):
     return out, failures
 
 
-def judge_path(items, waypoints, end_tick):
+def judge_path(items, waypoints, end_tick, bars):
     """A path of joint 3 toward the edge, from the snapshots of its motion and the rest after it."""
     if not items or items[-1]["board_us"] - items[0]["board_us"] < waypoints[-1][0] + LOOK_ON_S * 0.9e6 or \
             any(b["board_us"] - a["board_us"] > 1.5 * TICK_US for a, b in zip(items, items[1:])):
@@ -78,9 +78,9 @@ def judge_path(items, waypoints, end_tick):
     out = {"farthest_goal_tick": farthest_goal, "farthest_tick": farthest, "overshoot_ticks": farthest - end_tick,
            "ticks_left_to_the_edge": LAST - farthest, "rests_at_tick": items[-1]["pos"][ELBOW],
            "peak_speed_ticks_s": int(speed)}
-    numbers, failures = hat_bars.follow_failures(items, hat_bars.peak_speeds(waypoints))
+    numbers, failures = hat_bars.follow_failures(items, hat_bars.peak_speeds(waypoints), spec.ACCELERATION_MOVING, bars)
     out.update(numbers)
-    failures += hat_bars.rest_failures(items[-1]["goal"], items[-1]["pos"])
+    failures += hat_bars.rest_failures(items[-1]["goal"], items[-1]["pos"], bars)
     if farthest_goal > CLAMP_TICK:
         failures.append(f"a goal of tick {farthest_goal} was written, beyond the driver's clamp {CLAMP_TICK}")
     wrong = max(b4.max_step(f["goal"], b4.path_goal(waypoints, f["board_us"] - base)) for f in items)
@@ -143,7 +143,7 @@ def path_case(arm, case, ask):
     arm.play(points)
     arm.run(LOOK_ON_S)
     items = hat_arm.newest_motion(arm.ring())
-    numbers, failures = judge_path(items, b4.ticks_of(points), CLAMP_TICK)
+    numbers, failures = judge_path(items, b4.ticks_of(points), CLAMP_TICK, arm.bars)
     return numbers, failures, hat_arm.state_rows(case, items, arm)
 
 
@@ -170,6 +170,7 @@ def announcement(args):
 def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     ack = arm.connect()
     arm.say(hat_link.describe_hello(ack))
+    arm.powered(ask)
     arm.need_probe_ok()
     arm.compare_clocks()
     ask = arm.asks(ask)

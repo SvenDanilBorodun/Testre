@@ -31,13 +31,12 @@ TODAY = 100.0 * spec.ACCELERATION_MOVING      # ticks/s²: what the servos of to
 
 class Servos:
     """This arm's servos: ``planner`` ("vc" or "none"), ``acceleration(joint)`` (ticks/s² at the image's register), ``own``: {joint "1" to "6": its
-    fit by X2 (the loop, and its share of the design's sag)}, without the joints whose loop X2 could not explain; ``bars``: what this arm may
-    hang and trail by."""
+    fit by X2 (the loop, and its share of the design's sag)}, without the joints whose loop X2 could not explain."""
 
-    def __init__(self, verdict, register, own, bars=hat_bars.AS_DRAWN):
+    def __init__(self, verdict, register, own):
         """``verdict``: X1's (``x1_planner.judge``); ``register``: the image's Acceleration."""
         self.planner = verdict["planner"]
-        self.own, self.bars = own, bars
+        self.own = own
         most = verdict.get("maximum_acceleration_register") or 254
         capped = verdict.get("bounded_by_register") == 85
         self.register = min(register or most, most) if capped else register or most

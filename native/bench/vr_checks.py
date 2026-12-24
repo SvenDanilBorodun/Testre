@@ -50,7 +50,6 @@ from lib import announce, bench_bus, driver_ast, hat_bars, keyboard, record  # n
 BENCH_GATES = ("VR1", "VR3", "VR4", "VR9", "VR11", "VR16")
 LEADER_SAMPLES = "LEADER-SAMPLES"
 WEIGHT = "C0"
-MOST_G = 1100                        # for the falls, the payloads and what loads the shoulder as much (sitting.light_enough)
 MANUAL_GATES = (WEIGHT, "VR5", "VR6", "VR7", "VR8", "VR10", "VR12", "VR13", "VR14", "VR15", LEADER_SAMPLES)
 ARM_IDS = (1, 2, 3, 4, 5, 6)
 SILENT_IDS = (7, 8)
@@ -60,6 +59,9 @@ RISES = tuple(("it turns " if "clockwise" in words else "") + words.replace("wen
 TURNED_TICKS = 100                   # a hand turn of about 20 degrees is 230 ticks; from 9 degrees on it is one
 ALSO_SHARE = 0.6                     # another joint that moves by more of it: nobody can say which one he turned
 STILL_TICKS, STILL_S = 25, 0.7       # an arm that hangs still in a hand: 2 degrees, for so long
+TOGETHER = 3                         # so often a turn of two joints is asked for again; after that it counts as what it is
+# How a joint is turned alone. A forearm that is kept level turns the elbow exactly as far as the shoulder.
+ALONE = {2: ". The forearm tilts along: the elbow keeps its angle", 3: ". The upper arm keeps still"}
 REMIND_S = 15.0
 BASE_HEIGHT_MM = 50.2
 BAR_BASE_MM = 1.0
@@ -108,42 +110,71 @@ def _one_turn(bus, joint, sleep, clock, say):
     """(the servo that turned farthest, by how much, all six)."""
     say(f"Joint {joint}: hold the limp arm up by its forearm, the claw forward, and keep it still. No key: I see it.")
     before = _still(bus, sleep, clock, say)
-    say(f"\a  NOW turn joint {joint} by hand about 20 degrees so that {RISES[joint - 1]}. Hold it there.")
+    say(f"\a  NOW turn joint {joint} by hand about 20 degrees so that {RISES[joint - 1]}{ALONE.get(joint, '')}. Hold it there.")
     diffs = _diffs(before, _still(bus, sleep, clock, say, before))
     moved = max(diffs, key=lambda sid: abs(diffs[sid]))
     return moved, diffs[moved], diffs
 
 
 def _joint_turn(bus, joint, sleep, clock, say):
-    """The turn that counts: ``_one_turn``'s. A hand slips, a servo in the wrong place does the same thing twice: so a turn in which
-    another joint moved nearly as far is asked for again, and one that does not fit counts only when it was seen twice."""
-    wrong = set()
+    """The turn that counts: ``_one_turn``'s, and the servos that turned nearly as far with it. A hand slips, a servo in the wrong place does
+    the same thing twice: so a turn in which another joint moved nearly as far is asked for again (``TOGETHER`` times: then it is told as it
+    was), and one that does not fit counts only when it was seen twice."""
+    wrong, together = set(), 0
     while True:
         moved, delta, diffs = _one_turn(bus, joint, sleep, clock, say)
-        also = max((sid for sid in ARM_IDS if sid != moved), key=lambda sid: abs(diffs[sid]))
-        if abs(diffs[also]) > ALSO_SHARE * abs(delta):
-            say(f"  servos {moved} and {also} both turned ({delta} and {diffs[also]} ticks). Once more, and only joint {joint}.")
+        also = [sid for sid in ARM_IDS if sid != moved and abs(diffs[sid]) > ALSO_SHARE * abs(delta)]
+        if also:
+            together += 1
+            both = " and ".join(str(sid) for sid in sorted([moved, *also]))
+            if together == TOGETHER:
+                say(f"  servos {both} turned together again: noted, and on to the next.")
+                return moved, delta, diffs, also
+            say(f"  servos {both} both turned ({', '.join(str(diffs[sid]) for sid in sorted([moved, *also]))} ticks). Once more, and only joint {joint}"
+                f"{ALONE.get(joint, '')}.")
             continue
         seen = (moved, delta > 0)
         if seen == (joint, True) or seen in wrong:
-            return moved, delta, diffs
+            return moved, delta, diffs, []
         wrong.add(seen)
         say(f"  servo {moved} turned by {delta} ticks. That does not fit: the same joint once more, slowly.")
 
 
-def order_and_signs(bus, driver, say=print):
+def answering(bus, ask):
+    """The ids that answer. Fewer than six are asked about before anything is said of the arm: a loose servo that is still plugged in, or a
+    cable that slipped off between two servos, is no arm that was built wrong."""
+    while True:
+        answered = [sid for sid in ARM_IDS + SILENT_IDS if bus.ping(sid)]
+        if set(ARM_IDS) <= set(answered) or keyboard.choose(
+                ask, f"Only servo {', '.join(map(str, answered)) or 'none'} of the six answers. Is a loose servo still on the HAT instead of the arm? Is every cable "
+                "between two servos pushed in? again looks once more when you have put it right, so says that every cable is right: ", ("again", "so")) == "so":
+            return answered
+
+
+def order_and_signs(bus, driver, ask, say=print):
     """Which servo turns when he turns a joint, and which way. The movement is waited for, not a key: a key pressed too early says
     nothing about the arm."""
     fb, sleep, clock = bus.fb, bus.fb.time.sleep, bus.fb.time.monotonic
-    answered = [sid for sid in ARM_IDS + SILENT_IDS if bus.ping(sid)]
+    answered = answering(bus, ask)
     models = {sid: bus.read_u16(sid, fb.REG_MODEL_NUMBER) for sid in ARM_IDS if sid in answered}
     moves = []
     for index, name in enumerate(driver["JOINT_NAMES"] if set(ARM_IDS) <= set(answered) else ()):
         joint = index + 1
-        moved, delta, diffs = _joint_turn(bus, joint, sleep, clock, say)
-        say(f"  joint {joint}: servo {moved} turned by {delta} ticks" + (": right" if moved == joint and delta > 0 else ": NOT AS THE DESIGN HAS IT"))
-        moves.append({"joint": joint, "name": name, "moved_id": moved, "delta_ticks": delta, "diffs": {str(k): v for k, v in diffs.items()}})
+        moved, delta, diffs, also = _joint_turn(bus, joint, sleep, clock, say)
+        if joint in also:                # the joint he turned is one of them: which of the two is which, the other one's turn says
+            moved, delta, also = joint, diffs[joint], sorted({moved, *also} - {joint})
+        say(f"  joint {joint}: servo {moved} turned by {delta} ticks" + (": right" if moved == joint and delta > 0 else ": NOT AS THE DESIGN HAS IT")
+            + (f", and servo {' and '.join(map(str, also))} with it" if also else ""))
+        moves.append({"joint": joint, "name": name, "moved_id": moved, "delta_ticks": delta, "diffs": {str(k): v for k, v in diffs.items()},
+                      "together_with": also})
     return answered, models, moves
+
+
+def not_told_apart(moves):
+    """{"joints a and b": why} for two joints of which neither ever turned alone: nobody can say which servo is which."""
+    also = {m["joint"]: set(m["together_with"]) for m in moves}
+    return {f"joints {a} and {b}": "they always turned together: hold the upper arm still for the one, keep the elbow's angle for the other"
+            for a in also for b in also if a < b and b in also[a] and a in also[b]}
 
 
 def judge_order(answered, models, moves, fb):
@@ -221,8 +252,8 @@ def bench_gates(bus, args, ask):
     driver = driver_ast.load_driver(fb)
     out = {}
     if {"VR1", "VR3"} & set(args.gate):
-        answered, models, moves = order_and_signs(bus, driver)
-        base = {"answered_ids": answered, "models": {str(k): v for k, v in models.items()}, "moves": moves}
+        answered, models, moves = order_and_signs(bus, driver, ask)
+        base = {"answered_ids": answered, "models": {str(k): v for k, v in models.items()}, "moves": moves, "not_run": not_told_apart(moves)}
         rows = [[m["joint"], m["name"], m["moved_id"], m["delta_ticks"]] for m in moves]
         table = {"moves": (["joint", "name", "moved_id", "delta_ticks"], rows)}
         if "VR1" in args.gate:
@@ -257,15 +288,15 @@ def bench_gates(bus, args, ask):
 
 
 def weight(ask):
-    """The arm's weight in grams as the scale shows it, asked until it is a number an arm can weigh."""
+    """The arm's weight in grams as the scale shows it, asked until it is a number an arm can weigh. It corrects the drawing's masses; what the
+    shoulder may do is asked of the shoulder (``shoulder_load.py``)."""
     while True:
         grams = _number(ask("The whole arm with its base on the scale, no cable pulling, in GRAMS (without the plate and the tower): "))
         if grams is not None and 300 <= grams <= 6000:
             break
         print("that is no weight of this arm in grams (300 to 6000): type it again")
     more = ask("What else you weighed (free text, e.g. base 410 g, one STS3215 55 g, bag 20.1 g), or Enter: ").strip()
-    print("" if grams <= MOST_G else f"{grams:.0f} g is more than {MOST_G}: no falls, no payload and none of the motions that stretch it out; tell the build session first")
-    return {"arm_g": grams, "others": more, "falls_and_payloads": grams <= MOST_G}
+    return {"arm_g": grams, "others": more}
 
 
 def manual_gate(gate, ask):
@@ -332,7 +363,7 @@ def main(argv=None):
         verdicts = run(None, args, started_at)
     else:
         bench_bus.require_bench(args)
-        bus = bench_bus.open_bus(args.port, timeout_s=PROVISION_TIMEOUT_S if "VR4" in args.gate
+        bus = bench_bus.open_servos(args.port, ARM_IDS, timeout_s=PROVISION_TIMEOUT_S if "VR4" in args.gate
                                  else bench_bus.DRIVER_TIMEOUT_S)
         try:
             verdicts = run(bus, args, started_at)

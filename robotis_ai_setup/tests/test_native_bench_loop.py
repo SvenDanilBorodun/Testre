@@ -44,7 +44,7 @@ class Loop(ArmCase):
                 truth = loops_of(shape)
                 for joint in map(str, joints):
                     found, right = summary["loops"][joint], truth[joint]
-                    self.assertAlmostEqual(found["lag_ms"], 2000 * right["zeta"] * (1 - right["kappa"]) / right["wn"], delta=6.0, msg=found)
+                    self.assertAlmostEqual(found["lag_ms"], 1000 * servo_model.trails_s(right, planner), delta=6.0, msg=found)
                     self.assertLess(found["validation_rms_ticks"], x2.BAR_RMS_TICKS / 2)
                     if joint in "23":
                         self.assertAlmostEqual(found["sag_share"], SHAPES[shape].get("sag", 1.0), delta=0.15, msg=found)
@@ -78,16 +78,11 @@ class Loop(ArmCase):
                 self.assertEqual(str(joint) in x2.loops_of(docs, args.arm_serial), not missed)
 
     def test_how_far_it_hangs_is_measured_and_not_failed(self):
-        """2.4 of the design's sag, more than the bench's own bar for a resting joint: X2 is what measures it. The bars of X4 to X6 go with it."""
-        verdict, summary, args = self.x2({"sag": 2.4}, (3,))
+        """3.4 times the tower guard's design, more than the guard counts on: X2 is what measures it, and it says what that means."""
+        verdict, summary, _args = self.x2({"sag": 3.4}, (3,))
         self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
-        self.assertAlmostEqual(summary["loops"]["3"]["sag_share"], 2.4, delta=0.2)
-        self.assertTrue(any("joint 3 rests" in n or "joint 3 lags" in n for n in summary["notes"]), summary["notes"][:3])
-        fit = summary["loops"]["3"]
-        bars = hat_bars.own([fit["sag_share"]], [fit["lag_ms"] / 1000])
-        self.assertAlmostEqual(bars.sag_factor, 3.0, delta=0.25)
-        self.assertEqual(hat_bars.own([2.9], [0.2]), hat_bars.AS_DRAWN, "an ill arm sets no bar of its own")
-        self.assertEqual(hat_bars.own([0.9], [0.04]), hat_bars.AS_DRAWN)
+        self.assertAlmostEqual(summary["loops"]["3"]["sag_share"], 3.4, delta=0.3)
+        self.assertTrue(any(hat_bars.TOWER_COUNTS_ON_LESS in n for n in summary["notes"]), summary["notes"][:3])
 
     def test_an_arm_with_another_gain_is_not_the_arm_that_ships(self):
         args = self.args(trial=None, cases=list(x2.CASES))

@@ -28,7 +28,7 @@ from native_bench_arms import patient  # noqa: E402 - first: it puts the package
 
 import sitting  # noqa: E402
 import x2_inner_loop as x2  # noqa: E402
-from lib import keyboard, record, records, trial  # noqa: E402
+from lib import gravity, keyboard, record, records, trial  # noqa: E402
 
 PAGES = os.path.join(os.path.dirname(sitting.__file__), "sittings")
 NOW = "2026-12-24T08:00:00Z"
@@ -251,7 +251,7 @@ class Done(SittingCase):
         self.assertEqual(self.left("stops-254"), cases[5:])
         self.assertEqual(self.left("stops-254t"), cases, "the same gate on another image")
         self.cases("X5", cases[5:], "bench-254", sha="cd" * 32)
-        self.assertEqual(self.left("stops-254"), cases[5:], "another build with the same version")
+        self.assertEqual(self.left("stops-254"), cases, "another build with the same version ran last: nothing of this one is known to hold beside it")
         self.cases("X5", cases[5:], "bench-254", failures=cases[5:6], not_run=cases[6:7])
         self.assertEqual(self.left("stops-254"), cases[5:7])
         self.cases("X5", cases[5:7], "bench-254")
@@ -324,12 +324,11 @@ class Done(SittingCase):
 
     def test_what_loads_the_shoulder_as_the_far_reach_does_is_for_a_light_arm(self):
         """By the holding torque of joint 2 along each step's own paths, and not by its name."""
-        import rg_h1_hold_home as rg  # noqa: PLC0415
-        from lib import driver_ast  # noqa: PLC0415
+                from lib import driver_ast  # noqa: PLC0415
         geometry = driver_ast.load_geometry()
 
         def shoulder(poses):
-            return max(abs(rg.holding_torques(geometry, list(q)[:5])[0]) for q in poses)
+            return max(abs(gravity.holding_torques(geometry, list(q)[:5])[0]) for q in poses)
         most = 0.9 * shoulder([[float(w) for w in sitting.FAR.split()]])
         heavy = [{"gate": "C0", "rig": {"arm_serial": "V1-TEST"}, "parameters": {}, "summary": {"arm_g": 1240.0, "falls_and_payloads": False}}]
         held = 0
@@ -542,6 +541,19 @@ class Runner(SittingCase):
 
 
 class RigWords(SittingCase):
+    def test_images_of_two_builds_are_not_used(self):
+        def folder(commits):
+            images = tempfile.mkdtemp(prefix="bench_images_")
+            self.addCleanup(shutil.rmtree, images, True)
+            for name, commit in commits.items():
+                os.makedirs(os.path.join(images, name))
+                with open(os.path.join(images, name, "BUILD-MANIFEST.json"), "w", encoding="utf-8") as fh:
+                    json.dump({"fw_version": f"b1-{name}", "app_sha256": "ab" * 32, "commit": commit}, fh)
+            return images
+        self.assertEqual(sitting.with_images({}, folder({"prod": "ab" * 20, "bench-50": "ab" * 20 + "-dirty"}))["commits"], {"prod": "ab" * 20, "bench-50": "ab" * 20})
+        with self.assertRaisesRegex(SystemExit, "prod of cdcdcdcd.*images.sh, without a name"):
+            sitting.with_images({}, folder({"prod": "cd" * 20, "bench-50": "ab" * 20}))
+
     def ask(self, words):
         path = os.path.join(self.records_dir, "rig.json")
         said = iter(words)

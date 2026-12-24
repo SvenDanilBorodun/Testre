@@ -12,14 +12,19 @@ stands in ``unmeasured.json`` until the bench has.
 **The position map is a circle.** A servo reads 0 to 4095 and then 0 again, so past the end of its map a joint reads 1, 2,
 3 …: ``near`` counts a reading from the goal the short way round, and every position is counted so before anything is
 compared (``HatArm`` does it as the frames come in).
+
+**How far an arm may hang** is one question with one answer, for every gate (``of_arm``): before X2 has measured this arm, what the tower guard
+counts on at most; after it, this arm's own number. A joint that hangs lower than the first is a finding about the product, not about the
+board: the guard keeps the arm off the camera tower by assuming less (``hangs``).
 """
 
 from __future__ import annotations
 
 import math
+import re
 from typing import NamedTuple
 
-from . import driver_ast, hat_link  # noqa: F401 - hat_link puts the protocol on the path
+from . import driver_ast, gravity, hat_link, records  # noqa: F401 - hat_link puts the protocol on the path
 
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import convert  # noqa: E402
@@ -30,9 +35,10 @@ FULL = spec.TICKS_PER_REV
 # A joint at rest. Three times the 4 ticks the V1 driver's tower check grants a servo for stopping within its dead zone
 # (feetech_geometry.TOWER_WINDOW_TOLERANCE_TICKS): about 1 degree.
 REST_TICKS = 12
-# Gravity pulls joints 2 to 4 further. Twice the sag of the worst kit of the tower kit's design prior
-# (feetech_geometry.TOWER_DROOP_DESIGN_ENV_V1_RAD at TOWER_DROOP_TAU_AC_V1_NM), in proportion to the torque at the pose.
-SAG_FACTOR = 2.0
+# Gravity pulls joints 2 to 4 further: by so many times the tower guard's design sag (feetech_geometry.TOWER_DROOP_DESIGN_ENV_V1_RAD at
+# TOWER_DROOP_TAU_AC_V1_NM, in proportion to the torque at the pose) and no further, or the guard is wrong for this arm: its own
+# TOWER_DROOP_KAPPA_V1.
+SAG_FACTOR = 2.6
 # A joint in motion lags its goal by v² / 2A (the servo's own ramp) and by its position loop's v · lag: 0.066 s for the
 # slowest V1 joint the smooth-motion research simulated (feetech_sim.INNER_LOOPS with HEAVY). Twice both.
 LOOP_LAG_S = 0.066
@@ -40,21 +46,45 @@ LAG_FACTOR = 2.0
 
 
 class Bars(NamedTuple):
-    """What a sound arm may hang and trail by. The two constants until X2 has measured this arm; after that its own numbers where they
-    are larger (``own``), or a sound arm that hangs a little more could never be measured further."""
-    sag_factor: float = SAG_FACTOR
-    lag_s: float = LOOP_LAG_S
+    """What an arm may hang (in the guard's design sag) and trail by."""
+    sag_factor: float
+    lag_s: float
 
 
-AS_DRAWN = Bars()
-# No arm sets its own bar beyond these (the tower guard's most, and a loop that is ill): there the constants stay, and it fails.
-OWN_SAG_MOST, OWN_LAG_MOST_S, OWN_ROOM = 2.6, 0.15, 1.25
+BEFORE_X2 = Bars(SAG_FACTOR, LOOP_LAG_S)
+# An arm's own number has a quarter of room, and is never less than the design's own sag. A loop slower than OWN_LAG_MOST_S is ill: it sets
+# no bar.
+OWN_ROOM, OWN_LAG_MOST_S = 1.25, 0.15
+BAR_RMS_TICKS = 8.0                  # what a joint's model may miss an unseen swing by before nothing is said of it (X2)
+
+
+def fits_of(docs, arm_serial, trial=None):
+    """{joint "1" to "6": (its newest fit by X2, the record's id)}: a run that was broken off after joint 3 holds three of them, the next day's
+    the others."""
+    out = {}
+    for doc in records.of(docs, "X2", arm_serial, trial=trial):
+        out.update({joint: (fit, doc["record_id"]) for joint, fit in (doc["summary"].get("loops") or {}).items()})
+    return out
+
+
+def explained(fit):
+    return fit["validation_rms_ticks"] <= BAR_RMS_TICKS
 
 
 def own(sag_shares, lags_s):
     """The bars of an arm whose joints hang ``sag_shares`` of the design's sag and trail by ``lags_s``, by X2."""
-    sag, lag = max(sag_shares, default=0.0), max(lags_s, default=0.0)
-    return Bars(max(SAG_FACTOR, OWN_ROOM * sag) if sag <= OWN_SAG_MOST else SAG_FACTOR, max(LOOP_LAG_S, lag) if lag <= OWN_LAG_MOST_S else LOOP_LAG_S)
+    sag, lag = max(sag_shares), max(lags_s)
+    return Bars(min(SAG_FACTOR, max(1.0, OWN_ROOM * sag)), max(LOOP_LAG_S, lag) if lag <= OWN_LAG_MOST_S else LOOP_LAG_S)
+
+
+def of_arm(docs, arm_serial):
+    """What this arm may hang and trail by, for every gate: its own numbers once X2 has measured all six joints and explains the three that
+    gravity pulls at."""
+    fits = {joint: fit for joint, (fit, _id) in fits_of(docs, arm_serial).items()}
+    if len(fits) < N or not all(explained(fits[joint]) for joint in "234"):
+        return BEFORE_X2
+    sound = [fit for fit in fits.values() if explained(fit)]
+    return own([fit["sag_share"] for fit in sound], [fit["lag_ms"] / 1000 for fit in sound])
 
 
 def near(tick, goal):
@@ -75,15 +105,16 @@ def degrees(ticks):
 
 
 def sag_ticks(goal):
-    """Per joint, the design's worst sag with the arm at ``goal`` (ticks)."""
+    """Per joint, the guard's design sag with the arm at ``goal`` (ticks)."""
     return [abs(sag) for sag in sag_signed(goal)]
 
 
 def sag_signed(goal):
-    """The same with its sign: how far short of its goal gravity would hold each joint (goal less position, ticks)."""
+    """The same with its sign: how far short of its goal gravity would hold each joint (goal less position, ticks). With the masses the
+    guard's own compliance belongs to (``lib/gravity.py``)."""
     fg = driver_ast.load_geometry()
     pose = [convert.tick_to_rad(goal[j], spec.JOINT_SIGNS[j]) for j in range(5)]
-    torque = fg.limp_gravity_torques(pose)
+    torque = gravity.holding_torques(fg, pose, masses=fg.TOWER_DROOP_LINK_MASSES_V1)
     out = [0.0] * N
     for k in range(3):
         out[k + 1] = -torque[k] * fg.TOWER_DROOP_DESIGN_ENV_V1_RAD[k] / fg.TOWER_DROOP_TAU_AC_V1_NM[k] / \
@@ -91,16 +122,50 @@ def sag_signed(goal):
     return out
 
 
-def rest_bar(goal, bars=AS_DRAWN):
+def rest_bar(goal, bars):
     """Per joint, the ticks a resting joint may be from ``goal``."""
     return [REST_TICKS + bars.sag_factor * sag for sag in sag_ticks(goal)]
 
 
-def rest_failures(goal, pos, bars=AS_DRAWN):
-    """A sentence for every joint that rests too far from its goal."""
-    return [f"joint {j + 1} rests {abs(near(p, g) - g)} ticks ({degrees(abs(near(p, g) - g)):.1f} degrees) from its goal, "
-            f"{bar:.0f} is a good arm's most"
-            for j, (g, p, bar) in enumerate(zip(goal, pos, rest_bar(goal, bars))) if abs(near(p, g) - g) > bar]
+HANGS = re.compile(r"joint (\d) hangs (\d+) ticks")
+TOWER_COUNTS_ON_LESS = "the tower protection counts on less; tell the build session; no program beside the tower"
+
+
+def rest_failures(goal, pos, bars):
+    """A sentence for every joint that rests too far from its goal. One that gravity pulls down hangs, and what that means is said."""
+    out = []
+    for j, (g, p, bar, sag) in enumerate(zip(goal, pos, rest_bar(goal, bars), sag_signed(goal))):
+        off = g - near(p, g)
+        if abs(off) <= bar:
+            continue
+        size = f"{abs(off)} ticks ({degrees(abs(off)):.1f} degrees)"
+        if off * sag <= 0:
+            out.append(f"joint {j + 1} rests {size} from its goal, {bar:.0f} is a good arm's most")
+        elif bars.sag_factor < SAG_FACTOR:
+            out.append(f"joint {j + 1} hangs {size} below its goal, {bar:.0f} is this arm's own most since X2 measured it: its servo has become weaker, or "
+                       "something pulls at it")
+        else:
+            out.append(f"joint {j + 1} hangs {size} below its goal, at most {bar:.0f} are expected: {TOWER_COUNTS_ON_LESS}")
+    return out
+
+
+def hangs(failures):
+    """{joint: the most ticks it hangs} of the failures of a run in which arms hang lower than the tower guard counts on; None when something
+    else failed too. A joint that hangs also trails its goal by as much: that is the same finding."""
+    found = {}
+    for failure in failures:
+        if TOWER_COUNTS_ON_LESS in failure:
+            joint, ticks = HANGS.search(failure).groups()
+            found[joint] = max(found.get(joint, 0), int(ticks))
+    rest = [f for f in failures if TOWER_COUNTS_ON_LESS not in f and not any(f"joint {joint} lags its goal" in f for joint in found)]
+    return None if rest else found
+
+
+def hanging(found):
+    """What to say of ``hangs``: it is no fault of the board, and no stop that did not stop."""
+    return "The board did everything right. But the arm hangs low: " + ", ".join(
+        f"joint {joint} up to {ticks} ticks ({degrees(ticks):.1f} degrees) below its goal" for joint, ticks in sorted(found.items())) + \
+        f". {TOWER_COUNTS_ON_LESS[0].upper()}{TOWER_COUNTS_ON_LESS[1:]}."
 
 
 def peak_speeds(waypoints):
@@ -109,7 +174,7 @@ def peak_speeds(waypoints):
             for j in range(N)]
 
 
-def follow_bar(goals, speeds, acceleration=spec.ACCELERATION_MOVING, bars=AS_DRAWN):
+def follow_bar(goals, speeds, acceleration, bars):
     """Per joint, the ticks a joint may lag its goal in a motion through ``goals`` at ``speeds`` (ticks/s)."""
     rest = [max(column) for column in zip(*(rest_bar(g, bars) for g in goals[::25] or goals))]
     ramp = max(1, acceleration) * 100.0      # register 41: 100 steps/s² a count
@@ -121,7 +186,7 @@ def lags(items):
     return [[abs(near(f["pos"][j], f["goal"][j]) - f["goal"][j]) for f in items] for j in range(N)]
 
 
-def follow_failures(items, speeds, acceleration=spec.ACCELERATION_MOVING, bars=AS_DRAWN):
+def follow_failures(items, speeds, acceleration, bars):
     """``({numbers}, [a sentence for every joint that does not follow])`` of a motion's snapshots: 99 in 100 of a joint's
     lags lie within its bar at the image's ``acceleration``."""
     if not items:

@@ -31,9 +31,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import x1_planner as x1  # noqa: E402
 from lib import announce, hat_arm, hat_bars, hat_link, keyboard, moves, records, trial  # noqa: E402
 from lib.hat_arm import N, spec  # noqa: E402
+from lib.hat_bars import BAR_RMS_TICKS, explained, fits_of  # noqa: E402
 
 GATE = "X2"
-BAR_RMS_TICKS = 8.0
 SHIPPED_P = 32
 SWING_S = 5.0
 SWING_FPS = 30
@@ -81,8 +81,7 @@ def fit_joint(tracks, acceleration, planners):
         found.update(planner=planner, validation_rms_ticks=round(servo_model.validate(parts(False), found), 2))
         if best is None or found["validation_rms_ticks"] < best["validation_rms_ticks"]:
             best = found
-    loop = best["loop"]
-    best["lag_ms"] = round(2000.0 * loop["zeta"] * (1.0 - loop["kappa"]) / loop["wn"], 1)      # what the loop trails a ramp by
+    best["lag_ms"] = round(1000.0 * servo_model.trails_s(best["loop"], best["planner"]), 1)
     return best
 
 
@@ -92,19 +91,6 @@ def planner_of(args):
     if verdict["planner"] == "can not tell":
         return ("vc", "none"), verdict
     return (verdict["planner"],), verdict
-
-
-def fits_of(docs, arm_serial, trial=None):
-    """{joint "1" to "6": (its newest fit, the record's id)}: a run that was broken off after joint 3 holds three of them, the next day's
-    the others."""
-    out = {}
-    for doc in records.of(docs, GATE, arm_serial, trial=trial):
-        out.update({joint: (fit, doc["record_id"]) for joint, fit in (doc["summary"].get("loops") or {}).items()})
-    return out
-
-
-def explained(fit):
-    return fit["validation_rms_ticks"] <= BAR_RMS_TICKS
 
 
 def loops_of(docs, arm_serial, trial=None):
@@ -127,9 +113,7 @@ def servos_of(args, register):
     if left:
         raise hat_arm.BenchStop(f"X2 has not measured this arm's servos yet: run x2_inner_loop.py --cases {','.join(left)} first")
     verdict = x1.judge_records(args)
-    fits = {joint: fit for joint, (fit, _id) in fits_of(docs, args.arm_serial).items() if explained(fit)}
-    bars = hat_bars.own([fit["sag_share"] for fit in fits.values()], [fit["lag_ms"] / 1000 for fit in fits.values()])
-    return stops.Servos(verdict, register, fits, bars), verdict
+    return stops.Servos(verdict, register, {joint: fit for joint, (fit, _id) in fits_of(docs, args.arm_serial).items() if explained(fit)}), verdict
 
 
 def evaluate(tracks_of, acceleration, planners, bar=BAR_RMS_TICKS):
@@ -204,7 +188,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
             states = moves.watched(arm, mark)
             kept.append((what, *track(states, joint)))
             fastest = max(abs(b[0][joint] - a[0][joint]) * SWING_FPS for a, b in zip(points, points[1:])) * moves.PER_RAD
-            notes.extend(f"{case}: {what} swing: {f}" for f in moves.followed(states, joint, fastest, acceleration))
+            notes.extend(f"{case}: {what} swing: {f}" for f in moves.followed(states, joint, fastest, acceleration, arm.bars))
             rows += moves.rows(f"{case}:{what}", states, arm)
         mark = arm.mark()
         for way in (JUMP_RAD, 0.0, -JUMP_RAD, 0.0):

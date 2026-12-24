@@ -204,7 +204,6 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     arm.compare_clocks()
     ask = arm.asks(ask)
     arm.stand(ask, announcement(args))
-    arm.bars = servos.bars
     notes = []
 
     def one(case):

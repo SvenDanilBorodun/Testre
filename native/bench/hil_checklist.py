@@ -190,7 +190,7 @@ class Items:
         self.arm.run(b4.STOP_JUDGED_S)
         items = hat_arm.newest_motion(self.arm.ring())
         speeds = b4.speeds_of("glide" if part == "dtr" else part)
-        numbers, failures = b4.judge_stop(items, beats, self.arm.jitter_us, speeds, latch,
+        numbers, failures = b4.judge_stop(items, beats, self.arm.jitter_us, speeds, self.arm.bars, latch,
                                           "brake" if part in ON_A_PATH else "hold")
         return numbers, failures, hat_arm.state_rows(part, items, self.arm)
 
@@ -457,7 +457,7 @@ class Items:
             moved.append(max(max(reach[0] - f["pos"][j], f["pos"][j] - reach[1], 0) for f in states))
         # friction held the limp joint where it lay; torqued, it sags as every held joint does
         failures = [f"joint {j + 1} moved {ticks} ticks at the torque-on"
-                    for j, (ticks, bar) in enumerate(zip(moved, hat_bars.rest_bar(held))) if ticks > bar]
+                    for j, (ticks, bar) in enumerate(zip(moved, hat_bars.rest_bar(held, self.arm.bars))) if ticks > bar]
         return {"turned_by_ticks": lay[0] - before, "moved_ticks": moved}, failures, []
 
     def limp_claw(self):
@@ -501,7 +501,7 @@ class Items:
             if at is None or at < 2:
                 numbers, more = {}, ["the arm went on" if items else "the board's memory does not hold the motion"]
             else:
-                numbers, more = b4.judge_halt(items, at, style, b4.speeds_of(motion))
+                numbers, more = b4.judge_halt(items, at, style, b4.speeds_of(motion), self.arm.bars)
                 numbers["after_command_us"] = delay = int(items[at]["board_us"] - arm.board_time(asked))
                 if not -b4.BAR_EARLY_US - arm.jitter_us <= delay <= COMMAND_BAR_US + arm.jitter_us + b4.BAR_EARLY_US:
                     more.append(f"the arm began to stop {delay / 1000:.0f} ms after the command")
@@ -808,7 +808,7 @@ def announcement(args):
     if not moving:
         return announce.Announcement("The arm stays limp the whole time; your hands change plugs, keys and switches as you are told.", None, announce.BOARD)
     paths = [p for i in moving for p in MOVES[i][1]] or [[(hat_arm.HOME, 0.0)]]
-    return announce.Announcement(f"{len(moving)} items with the arm standing, one after the other; before each you read what moves in it. Where your hands were at the arm "
+    return announce.Announcement(f"{len(moving)} item{'s' if len(moving) != 1 else ''} with the arm standing, one after the other; before each you read what moves in it. Where your hands were at the arm "
                                  "it asks again before it moves.", announce.claw(*paths), announce.BOARD, "hil")
 
 
@@ -817,6 +817,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__, servo_bus=None
     arm.say(hat_link.describe_hello(ack))
     if ack["variant"] != G.VARIANT_PROD:
         raise BenchStop("the checklist signs off the prod image: flash build/prod first")
+    arm.powered(ask)
     arm.need_probe_ok()
     arm.compare_clocks()
     ask = arm.asks(ask)

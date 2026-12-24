@@ -41,7 +41,7 @@ import reference_paths  # noqa: E402
 import rg_h1_hold_home as rg  # noqa: E402
 from edubotics_devboard import arm_cases  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
-from lib import bench_arm, bench_bus, driver_ast, keyboard, record  # noqa: E402
+from lib import bench_arm, bench_bus, driver_ast, gravity, keyboard, record  # noqa: E402
 
 SIX = (1, 2, 3, 4, 5, 6)
 STARTED = "2026-12-21T09:00:00Z"
@@ -283,8 +283,8 @@ class ThePoints(_Case):
                     for value in (point.start[point.joint - 1], point.limit):
                         pose = list(point.start[:5])
                         pose[point.joint - 1] = value
-                        gravity = rg.holding_torques(self.arm.geometry, pose)[point.joint - 2]
-                        self.assertGreater(point.direction * gravity, 0.0,
+                        torque = gravity.holding_torques(self.arm.geometry, pose)[point.joint - 2]
+                        self.assertGreater(point.direction * torque, 0.0,
                                            "gravity helps the close: the press never lifts the arm")
         self.assertNotIn("under the forearm", elbow.support, "under the forearm is the gauge's gap at the elbow")
 
@@ -469,7 +469,7 @@ class TheLevels(_Case):
         for ma_per_permille in (2.6, 4.2, 5.0):
             for name in ("elbow", "shoulder"):
                 point = pf1.POINTS[name]
-                start_nm = abs(rg.holding_torques(arm.geometry, point.start[:5])[point.joint - 2])
+                start_nm = abs(gravity.holding_torques(arm.geometry, point.start[:5])[point.joint - 2])
                 holding = pf1.holding_permille(arm, point, start_nm * 1000.0 / pf1.STALL_TORQUE_NM[point.joint])
                 top = pf1.current_line(rg.stop_currents_ma()[point.joint]) / ma_per_permille
                 levels = pf1.press_levels(_protection(800), holding, 3, top)
@@ -493,12 +493,12 @@ class TheLevels(_Case):
         for name in ("elbow", "shoulder"):
             point = pf1.POINTS[name]
             per_nm = 1000.0 / pf1.STALL_TORQUE_NM[point.joint]
-            start_nm = abs(rg.holding_torques(arm.geometry, point.start[:5])[point.joint - 2])
+            start_nm = abs(gravity.holding_torques(arm.geometry, point.start[:5])[point.joint - 2])
             for ma_per_permille in (2.6, 4.2):
                 holding = pf1.holding_permille(arm, point, start_nm * per_nm)
                 top = pf1.current_line(rg.stop_currents_ma()[point.joint]) / ma_per_permille
                 lowest = pf1.press_levels(_protection(800), holding, 3, top)[0]
-                carried = sum(kg for frame, kg, _com in rg.CAD_MASSES if frame >= point.joint)
+                carried = sum(kg for frame, kg, _com in gravity.CAD_MASSES if frame >= point.joint)
                 travel = abs(point.limit - point.start[point.joint - 1]) + pf1.STALL_LEAD_RAD
                 accel = 10.0 / 3 ** 0.5 * travel / rg.MOVE_DURATION_S ** 2
                 inertia_nm = 1.25 * carried * pf1.moving_reach_m(arm, point) ** 2 * accel
@@ -515,12 +515,12 @@ class TheLevels(_Case):
         claw holds nothing."""
         arm = self.bench(self.simulated_v1())
         elbow, shoulder = pf1.POINTS["elbow"], pf1.POINTS["shoulder"]
-        start_nm = abs(rg.holding_torques(arm.geometry, elbow.start[:5])[1])
+        start_nm = abs(gravity.holding_torques(arm.geometry, elbow.start[:5])[1])
         self.assertAlmostEqual(pf1.holding_permille(arm, elbow, 183.0), 183.0 * pf1.cad_peak_nm(arm, elbow) / start_nm)
         vendor = 1000.0 / pf1.STALL_TORQUE_NM[3]
         self.assertAlmostEqual(pf1.holding_permille(arm, elbow, -20.0), vendor * pf1.cad_peak_nm(arm, elbow),
                                msg="never below the vendor's figure")
-        self.assertGreater(pf1.cad_peak_nm(arm, shoulder), abs(rg.holding_torques(arm.geometry,
+        self.assertGreater(pf1.cad_peak_nm(arm, shoulder), abs(gravity.holding_torques(arm.geometry,
                                                                                   shoulder.start[:5])[0]),
                            "the shoulder's gravity grows over its close")
         self.assertEqual(pf1.holding_permille(arm, pf1.POINTS["claw"], 40.0), 0.0)
@@ -574,9 +574,9 @@ class ThePress(_Case):
                     if session.point.joint != 6:
                         pose = list(session.point.start[:5])
                         pose[session.point.joint - 1] = close["contact"]["position_rad"]
-                        gravity = rg.holding_torques(session.arm.geometry, pose)[session.point.joint - 2]
+                        torque = gravity.holding_torques(session.arm.geometry, pose)[session.point.joint - 2]
                         self.assertAlmostEqual(close["gravity_closing_nm_cad"],
-                                               round(session.point.direction * gravity, 4))
+                                               round(session.point.direction * torque, 4))
                         self.assertGreater(close["gravity_closing_nm_cad"], 0.0, "it helps the close")
                 self.assertEqual(summary["stop_rules"]["crossings"], 0)
                 self.assertIsNone(summary["left_energised"])
@@ -628,7 +628,7 @@ class ThePress(_Case):
             contact = close["contact"]
             pose = list(session.point.start[:5])
             pose[1] = contact["position_rad"]
-            expected = session.point.direction * rg.holding_torques(arm.geometry, pose)[0]
+            expected = session.point.direction * gravity.holding_torques(arm.geometry, pose)[0]
             self.assertAlmostEqual(close["gravity_closing_nm_cad"], round(expected, 4))
             self.assertGreater(close["gravity_closing_nm_cad"], 0.0)
             points.append((close["press_permille"], close["gauge_n"]))

@@ -1468,7 +1468,7 @@ class DatenService:
         for ns in sorted(self.root.iterdir()):
             if ns.is_dir() and not ns.is_symlink() and _PART.fullmatch(ns.name):
                 found += [ns / name for name in sorted(self._leftover_names(ns))]
-        with_journal = [p for p in found if S.journal_path(p).exists()]
+        with_journal = [p for p in found if S.journal_path(p).exists() and not DP.generations_on()]
         done = []
         for path in with_journal + [p for p in found if p not in with_journal]:
             undecided = path not in with_journal and any(S.journal_path(p).exists() for p in with_journal)
@@ -1533,23 +1533,25 @@ class DatenService:
 
     @staticmethod
     def _leftover_names(ns):
-        names = set()
-        suffixes = HS.TMP_SUFFIXES + HS.BAK_SUFFIXES + (HS.TRASH_SUFFIX,)
+        names, gens = set(), DP.generations_on()
+        suffixes = HS.COPY_SUFFIXES if gens else HS.TMP_SUFFIXES + HS.BAK_SUFFIXES + (HS.TRASH_SUFFIX,)
         for entry in os.listdir(ns):
             for suf in suffixes:
                 if entry.endswith(suf) and len(entry) > len(suf):
                     names.add(entry[:-len(suf)])
-            if entry.startswith('.') and entry.endswith('.journal.json'):
+            if entry.startswith('.') and entry.endswith('.journal.json') and not gens:
                 names.add(entry[1:-len('.journal.json')])
             if entry.startswith('.') and entry.endswith('.sync.next.json'):
                 names.add(entry[1:-len('.sync.next.json')])
-        if DP.generations_on():
+        if gens:
             names = {DP.on_disk(ns / n).name for n in names | HS.leftover_datasets(ns)}
         return {n for n in names if _PART.fullmatch(n)}
 
     def _journal_of(self, path):
-        """A split's journal, None without one. It is read again for some seconds when this PC cannot read it just now:
-        until it is, nothing of the split can be decided. Raises then."""
+        """A split's journal, None without one, as always with generations. It is read again for some seconds when this PC
+        cannot read it just now: until it is, nothing of the split can be decided. Raises then."""
+        if DP.generations_on():
+            return None
         for _ in range(JOURNAL_TRIES - 1):
             try:
                 return S.read_json(S.journal_path(path))
@@ -1592,11 +1594,11 @@ class DatenService:
                 return None                                        # a surviving worker owns it
             outcome = 'recovered'
             with PC.patience(PC.ACTION_WAIT_S):
-                if partner is not None or S.journal_path(path).exists():
+                if not DP.generations_on() and (partner is not None or S.journal_path(path).exists()):
                     outcome = _mod('data_processing', 'data_editor_v3').recover_split(path) or outcome
                 HS.recover(path, keep_builds=keep_builds)
             trash = Path(f'{path}{HS.TRASH_SUFFIX}')
-            if trash.exists():
+            if trash.exists() and not DP.generations_on():
                 shutil.rmtree(trash, ignore_errors=True)
                 if not path.exists():                              # a whole-dataset delete that was cut short
                     for sibling in (S.record_path(path), S.session_marker_path(path)):

@@ -85,7 +85,8 @@ PC = P.platform_compat
 TOKENS = _sibling('hf_token_store')
 
 # The tmp/bak/trash suffixes of a dataset's transactions (contract.RESERVED_SUFFIXES).
-TMP_SUFFIXES = ('.tmp_sync', '.tmp_keep', '.tmp_base', '.tmp_edit')
+COPY_SUFFIXES = ('.tmp_keep', '.tmp_base')            # „Beide behalten“, in both layouts
+TMP_SUFFIXES = ('.tmp_sync', *COPY_SUFFIXES, '.tmp_edit')
 BAK_SUFFIXES = ('.bak_sync', '.bak_edit')
 TRASH_SUFFIX = '.trash_edit'
 # = contract.TAG / TAG_RETRIES / READBACK_TRIES (lockstep-tested). LeRobot 0.5.1
@@ -239,6 +240,7 @@ def remove_backup(bak):
     whoever finds one may go back to it. Its removal was cut off once, a split was undone afterwards, and the half that was
     left of the backup took the place of a whole dataset (2026-12-24). What is left of ``X.trash_edit`` is nobody's dataset
     and goes at the next start, or with the next backup of ``X``."""
+    P.only_in_the_images_layout('remove_backup')
     bak = Path(bak)
     if not bak.exists():
         return
@@ -254,6 +256,7 @@ def remove_backup(bak):
 
 def free_name(dataset):
     """The dataset's name, or the first one beside it that nobody has."""
+    P.only_in_the_images_layout('free_name')
     dataset, name, n = Path(dataset), Path(dataset), 1
     while name.exists():
         n += 1
@@ -264,6 +267,7 @@ def free_name(dataset):
 def drop_backup(bak, *new):
     """The old copy of an edit that was cut off goes, once the disk has the ``new`` ones: who
     made them may have been a release that did not wait for it."""
+    P.only_in_the_images_layout('drop_backup')
     if not Path(bak).exists():
         return
     for dataset in new:
@@ -273,6 +277,7 @@ def drop_backup(bak, *new):
 
 
 def _promote_next(target, nxt):
+    P.only_in_the_images_layout('_promote_next')
     j = S.read_json(nxt)
     if j is None:
         return
@@ -303,10 +308,11 @@ def recover(target, *, keep_builds=False):
     ``keep_builds``: the tmp dirs stay. One may be the other half of a split that is
     not decided (``data_editor_v3.recover_split``).
 
-    With generations there is no rename state: ``settle``, then the tmp dirs."""
+    With generations there is no rename state: ``settle``, then the copies of a „Beide
+    behalten“. What the images' layout left there is not looked at."""
     if P.generations_on():
         settle(target)
-        for x in TMP_SUFFIXES:
+        for x in COPY_SUFFIXES:
             PC.remove_tree(f'{target}{x}')
         return
     target = Path(target)
@@ -552,7 +558,7 @@ def leftover_datasets(ns):
     for name in os.listdir(ns):
         is_record = name.endswith(S.RECORD_SUFFIX)        # one may have outlived its dataset
         dataset = Path(ns) / name.removesuffix(S.RECORD_SUFFIX)
-        if name.startswith('.') or not (is_record or dataset.is_dir()):
+        if name.startswith('.') or dataset.name.endswith(S.RESERVED_SUFFIXES) or not (is_record or dataset.is_dir()):
             continue
         try:
             now = P.read_layout(dataset)

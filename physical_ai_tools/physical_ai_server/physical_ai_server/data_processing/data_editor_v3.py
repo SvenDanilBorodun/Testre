@@ -290,8 +290,9 @@ def _validate_indices(indices, total, *, verb='gelöscht') -> list:
 
 
 def _clear_stale(*paths: Path, logger) -> None:
+    """What an earlier stage of this layout left. (With generations a backup is somebody's copy, and nobody's to remove.)"""
     for stale in paths:
-        if stale.exists():
+        if stale.exists() and not (stale.name.endswith(_BAK_SUFFIX) and _paths().generations_on()):
             logger.warning(f'Removing stale edit artifact: {stale}')
             if stale.name.endswith(_BAK_SUFFIX):
                 _load_sibling('data_processing', 'hub_sync').remove_backup(stale)
@@ -378,9 +379,10 @@ def _settle_first(*datasets):
 def _is_taken(out: Path) -> bool:
     """A name for a new dataset: there is one, or only the backup of one, whose edit died between its two renames (it is on
     no page, and its backup went for the new one's sake), or a build that may be the other half of a split nobody could
-    decide yet."""
+    decide yet. (With generations none of that is ours.)"""
     return _live(out).exists() or _load_sibling('data_processing', 'dataset_sync').edit_was_cut_off(out) or (
-        out.with_name(out.name + _TMP_SUFFIX).exists() and any(out.parent.parent.glob('*/.*.journal.json')))
+        not _paths().generations_on() and out.with_name(out.name + _TMP_SUFFIX).exists()
+        and any(out.parent.parent.glob('*/.*.journal.json')))
 
 
 def _open_source(path: Path, logger):
@@ -511,7 +513,7 @@ def split_episodes_v3(
     tmp_new = _hub_sync().build_dir(new_path, _TMP_SUFFIX)
     bak = src_path.parent / (src_path.name + _BAK_SUFFIX)
     _clear_stale(tmp_rest, tmp_new, bak, logger=logger)
-    if bak.exists():                          # an older one that does not go: undoing this split would put it back
+    if bak.exists() and not _paths().generations_on():        # an older one that does not go: undoing this split would put it back
         raise DataEditError(_texts().RUN_EDIT_FAILED_DE, code='internal')
     _progress(progress, 'prepare', 1, 1)
     new_path.parent.mkdir(parents=True, exist_ok=True)
@@ -732,8 +734,9 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
     The journal is removed either way. Returns ``'back'``, ``'forward'`` or None (no
     journal). ``note``: what the journal says, for the split that wrote it. One that
     is there and cannot be read just now raises and stays: it knows where the moved
-    episodes are. Caller holds the lock. With generations a split has no journal
-    (``_promote_split``); one that is there came with a copy of the images' layout."""
+    episodes are. Caller holds the lock. In the images' layout alone: with generations
+    a split has no journal (``_promote_split``)."""
+    _paths().only_in_the_images_layout('recover_split')
     S, H = _load_sibling('data_processing', 'dataset_sync'), _hub_sync()
     src_path = Path(dataset_path)
     journal = S.journal_path(src_path)

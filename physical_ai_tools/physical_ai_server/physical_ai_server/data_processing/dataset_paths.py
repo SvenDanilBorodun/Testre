@@ -391,6 +391,15 @@ def generations_on() -> bool:
     return platform_compat.DATASET_GENERATIONS
 
 
+def only_in_the_images_layout(what):
+    """There an edit moves folders by their names, and whoever undoes one removes what stands under a name. With generations
+    that folder holds every content of a dataset, and what the images' layout leaves came with a copy by hand: a journal and a
+    backup of a robot had the app's newer dataset deleted at its next start (2026-12-24). So who undoes that way asks here
+    first, and a caller that comes with generations is a mistake, said at once."""
+    if generations_on():
+        raise RuntimeError(f"{what} is the images' layout's alone")
+
+
 def generation_dir(dataset, name) -> Path:
     return Path(dataset) / name if _GENERATION.fullmatch(name) else Path(dataset)
 

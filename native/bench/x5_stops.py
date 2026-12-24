@@ -85,9 +85,9 @@ def judge(states, joint, stop, right_goals, servos, speed_ticks_s):
 def his_to_decide(cases):
     """What the operator reads at the end, in his words, of the fastest stop of every joint: the farthest first."""
     fastest = {}
-    for case, n in cases.items():
+    for case, n in sorted(cases.items(), key=lambda one: float(one[0].split(":")[1])):       # whatever order they were run in
         if n.get("claw_ran_on_cm") is not None:
-            fastest[case.split(":")[0]] = (n["claw_ran_on_cm"], case, n)         # the cases come in the order of their speeds
+            fastest[case.split(":")[0]] = (n["claw_ran_on_cm"], case, n)
     if not fastest:
         return []
     out = ["", "HOW FAR DID THE CLAW RUN ON AFTER A STOP AT FULL SPEED?"]

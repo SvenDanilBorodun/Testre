@@ -33,6 +33,8 @@ for _p in (_BENCH, _HOST):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from native_bench_hat import the_record  # noqa: E402
+
 import b1_bus_timing as b1  # noqa: E402
 import b3_port_open_reset as b3  # noqa: E402
 import coreharness as ch  # noqa: E402
@@ -94,7 +96,7 @@ class S13cAgainstTheCore(_WithBoard):
             summary = s13c.run(link, _args(tmp, count=50, size=64, driver="usbser"), "2026-12-07T00:00:00Z")
         self.assertEqual(summary["round_trips"], 50)
         self.assertEqual(summary["lost"], 0)
-        folder = os.path.join(tmp, os.listdir(tmp)[0])
+        folder = the_record(tmp)
         record = self.assert_record(folder, "S13c")
         self.assertEqual(record["firmware"]["variant"], "diag")
         self.assertEqual(record["parameters"]["driver"], "usbser")
@@ -121,7 +123,7 @@ class B1AgainstTheCore(_WithBoard):
                              "2026-12-07T00:00:00Z", ask=prompts.append)
         self.assertEqual(verdict, "pass")
         self.assertEqual(len(prompts), 1, "the operator is asked once, before the moved-by-hand run")
-        folder = os.path.join(tmp, os.listdir(tmp)[0])
+        folder = the_record(tmp)
         record = self.assert_record(folder, "B1")
         self.assertEqual(set(record["summary"]), {"limp", "moved_by_hand", "failures"})
         self.assertEqual(record["summary"]["limp"]["4"]["n"], 8)
@@ -160,7 +162,7 @@ class B1AgainstTheCore(_WithBoard):
             raise KeyboardInterrupt
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
             b1.run(link, _args(tmp, cycles=8, period_us=10_000, shapes=[1, 4]), "2026-12-07T00:00:00Z", ask=stop)
-        record = self.assert_record(os.path.join(tmp, os.listdir(tmp)[0]), "B1")
+        record = self.assert_record(the_record(tmp), "B1")
         self.assertEqual(record["verdict_by_script"], "no_bar")
         self.assertEqual(set(record["summary"]["limp"]), {"1", "4"})
         self.assertEqual(record["summary"]["not_run"].keys(), {"moved_by_hand shape 1", "moved_by_hand shape 4"})
@@ -182,7 +184,7 @@ class B3AgainstTheCore(_WithBoard):
         with contextlib.redirect_stdout(io.StringIO()):
             verdict = b3.run(self.opener(fake), _args(tmp, cycles=6), "2026-12-07T00:00:00Z")
         self.assertEqual(verdict, "pass")
-        folder = os.path.join(tmp, os.listdir(tmp)[0])
+        folder = the_record(tmp)
         record = self.assert_record(folder, "B3")
         self.assertEqual(record["summary"]["deasserted"]["resets"], 0)
         self.assertEqual(record["summary"]["pyserial_defaults"]["resets"], 6)
@@ -204,7 +206,7 @@ class B3AgainstTheCore(_WithBoard):
                 b3.run(self.opener(fake), _args(tmp, cycles=20), "2026-12-07T00:00:00Z")
             except KeyboardInterrupt:
                 pass
-        record = self.assert_record(os.path.join(tmp, os.listdir(tmp)[0]), "B3")
+        record = self.assert_record(the_record(tmp), "B3")
         self.assertEqual((record["verdict_by_script"], record["summary"]["deasserted"]["cycles"]), ("no_bar", 4))
 
     def test_count_on_known_rows(self):

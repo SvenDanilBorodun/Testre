@@ -36,6 +36,13 @@ from edubotics_devboard import softboard as S  # noqa: E402
 from lib import hat_arm, keyboard, record  # noqa: E402
 
 
+def the_record(records_dir):
+    """The folder of the one record in ``records_dir``. What begins with ``_`` or ``.`` is none (a run still open, a refused one, a trial's
+    note), and a listing has no order: „the first" of it is another one on another computer."""
+    (folder,) = [os.path.join(records_dir, name) for name in os.listdir(records_dir) if name[0] not in "_."]
+    return folder
+
+
 def patient(answer=lambda prompt: ""):
     """The person who reads a question to its end: where ``answer`` says nothing („") he types the word the question asks for, or
     Enter where Enter will do. Nobody answers a yes-or-no question by saying nothing, and nobody is asked the same twenty times over."""
@@ -238,10 +245,9 @@ class BenchCase(unittest.TestCase):
             except hat_arm.BenchStop as stop:
                 return "stopped", str(stop), said
         self.asked = asked
-        folders = [os.path.join(args.records_dir, n) for n in os.listdir(args.records_dir) if not n.startswith("_")]
-        self.assertEqual(len(folders), 1)
-        self.assertEqual(record.verify_record_folder(folders[0]), [])
-        with open(os.path.join(folders[0], "record.json"), encoding="utf-8") as fh:
+        folder = the_record(args.records_dir)
+        self.assertEqual(record.verify_record_folder(folder), [])
+        with open(os.path.join(folder, "record.json"), encoding="utf-8") as fh:
             doc = json.load(fh)
-        doc["folder"] = folders[0]
+        doc["folder"] = folder
         return verdict, doc, said

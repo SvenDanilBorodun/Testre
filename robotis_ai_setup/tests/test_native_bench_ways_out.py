@@ -320,10 +320,9 @@ class WaysOut(ArmCase):
                     self.assertEqual((code, self.doc()["verdict_by_script"]), (0, "pass"), said[-600:])
                 else:
                     self.assertEqual(code, 2, said[-600:])
-                    kept = [os.path.join(d, f) for d, _s, files in os.walk(spare) for f in files if f == "record.json"]
-                    self.assertEqual(len(kept), 1, said[-600:])
-                    self.assertIn(os.path.dirname(kept[0]), said)
-                    with open(kept[0], encoding="utf-8") as fh:
+                    (kept,) = [os.path.join(d, f) for d, _s, files in os.walk(spare) for f in files if f == "record.json"]
+                    self.assertIn(os.path.dirname(kept), said)
+                    with open(kept, encoding="utf-8") as fh:
                         self.assertEqual(json.load(fh)["gate"], "VR11")
                 self.left_as_told(table)
 

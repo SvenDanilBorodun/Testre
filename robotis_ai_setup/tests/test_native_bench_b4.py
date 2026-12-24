@@ -22,7 +22,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from native_bench_hat import BenchCase, CablePort, NEVER_WRITTEN, ROW, SimClock, SlowPort, patient, swapped  # noqa: E402
+from native_bench_hat import BenchCase, CablePort, NEVER_WRITTEN, ROW, SimClock, SlowPort, patient, swapped, the_record  # noqa: E402
 
 import b4_link_loss as b4  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
@@ -234,7 +234,7 @@ class B4(BenchCase):
         with arm:
             args = self.args(cases=["glide:suspend-2.0"])
             verdict = b4.run(arm, args, "2026-12-23T00:00:00Z", ask=patient())
-        with open(os.path.join(args.records_dir, os.listdir(args.records_dir)[0], "record.json"), encoding="utf-8") as fh:
+        with open(os.path.join(the_record(args.records_dir), "record.json"), encoding="utf-8") as fh:
             self.assertIn("ticks after it held", " ".join(json.load(fh)["summary"]["failures"]))
         self.assertEqual(verdict, "fail")
 
@@ -343,8 +343,8 @@ class Killed(BenchCase):
                 code = b4.main(["--bench", "--port", served.url, "--cases", "glide:kill", "--records-dir", records])
             finally:
                 sys.modules.pop("serial", None)
-        folder = os.path.join(records, os.listdir(records)[0]) if os.listdir(records) else self.fail(out.getvalue())
-        with open(os.path.join(folder, "record.json"), encoding="utf-8") as fh:
+        self.assertTrue(os.listdir(records), out.getvalue())
+        with open(os.path.join(the_record(records), "record.json"), encoding="utf-8") as fh:
             return code, json.load(fh)["summary"]
 
     def test_a_killed_host_stops_the_arm_and_a_late_board_fails(self):

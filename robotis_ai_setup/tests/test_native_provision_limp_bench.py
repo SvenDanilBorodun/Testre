@@ -250,7 +250,8 @@ class LeaderLimp(_Bench):
         doc = self.record()
         self.assertEqual((doc["summary"]["servos"], doc["summary"]["complete"], doc["verdict_by_script"]),
                          ({}, False, "fail"))
-        with gzip.open(next(Path(self.folder).rglob("samples.csv.gz")), "rt", encoding="utf-8") as fh:
+        (samples,) = Path(self.folder).rglob("samples.csv.gz")
+        with gzip.open(samples, "rt", encoding="utf-8") as fh:
             phases = {line.split(",")[1] for line in fh.readlines()[1:]}
         self.assertEqual(phases, {"off", "on"})      # the first reading with the torque on is in it too
 

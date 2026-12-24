@@ -17,7 +17,7 @@ import os
 
 from native_bench_hat import BenchCase, hostbuild, patient
 from edubotics_devboard import teleop_rig as T
-from lib import pair, record
+from lib import pair, records
 
 REST = list(T.POSE)
 
@@ -115,13 +115,9 @@ class PairCase(BenchCase):
                 verdict = program.run(link, args, "2026-12-23T00:00:00Z", ask=ask)
             except (pair.BenchStop, KeyboardInterrupt) as exc:
                 verdict = f"{type(exc).__name__}: {exc}"
-        folders = [n for n in os.listdir(args.records_dir) if not n.startswith("_") and n.startswith(program.GATE)]
-        if not folders:
-            return verdict, None, said
-        newest = os.path.join(args.records_dir, sorted(folders)[-1])
-        self.assertEqual(record.verify_record_folder(newest), [])
-        with open(os.path.join(newest, "record.json"), encoding="utf-8") as fh:
-            return verdict, json.load(fh), said
+        self.assertEqual(records.damaged(args.records_dir), [])
+        mine = [doc for doc in records.load(args.records_dir) if doc["gate"] == program.GATE]        # the oldest first, by when each began
+        return verdict, mine[-1] if mine else None, said
 
 
 __all__ = ["PairCase", "SimPair", "resting", "busy", "REST", "pair"]

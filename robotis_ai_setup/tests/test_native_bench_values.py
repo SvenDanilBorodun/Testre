@@ -580,7 +580,8 @@ class Rules(unittest.TestCase):
         for ratio in (0.95, 0.95):
             written = record.write_record("VR16", values.__file__, started_at="2026-12-24T08:00:00Z", rig=record.rig(args), firmware=None, parameters={},
                                           summary={"ratio": ratio}, proposed_bar={}, verdict="pass", raw_tables={"moves": (["a"], [[1]])}, records_dir=folder)
-        with open(os.path.join(written, "raw", os.listdir(os.path.join(written, "raw"))[0]), "ab") as fh:
+        (raw,) = os.listdir(os.path.join(written, "raw"))
+        with open(os.path.join(written, "raw", raw), "ab") as fh:
             fh.write(b"x")
 
         def run(serial):

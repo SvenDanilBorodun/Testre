@@ -619,7 +619,9 @@ def tracker_stop(said, old):
 
 def tracker_loop(said, old):
     ids, wrong, _found = _through_the_tracker(said, "X4", x4.CASES)
-    heard = said.of("X4", tracker=True)[-1]["summary"].get("knock", {})
+    heard = {}
+    for doc in said.of("X4", tracker=True):      # of each kind of jump the newest answer: a run that was broken off asked for some of them
+        heard.update(doc["summary"].get("knock") or {})
     if not wrong and any(heard.get(kind) is not False for kind in x4.KINDS):
         raise NoAnswer(UNANSWERED, "X4: nobody said whether the arm knocked in every kind of jump", *ids)
     more, stops_wrong = _stops_through_the_tracker(said)
@@ -1104,6 +1106,8 @@ def arm_named(docs, typed):
     found = [arm for arm in arms if arm.strip().lower() == typed.strip().lower()]
     if not found:
         raise SystemExit(f"no record is of an arm „{typed}“. There are records of: {', '.join(arms) or 'none'}")
+    if typed not in found and len(found) > 1:
+        raise SystemExit(f"the records spell this arm in {len(found)} ways, and each counts as an arm of its own: {', '.join(found)}. Type the one you mean")
     return typed if typed in found else found[0]
 
 

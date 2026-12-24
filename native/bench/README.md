@@ -11,12 +11,69 @@ at once; a record that is still refused at the end is not written, its data is k
 `records/phase1/_refused/` (ignored by git — not a record; tell the build session) and the script says where.
 
 Two kinds of session: **the HAT** (sections 1–5: the `diag` firmware, B1, B3, S13c; spec B's B03; section 17: the
-arm moving behind it, B4, B5, B10, HIL and the images for X1–X10; spec B's B09) and
+arm moving behind it, B4, B5, B10, HIL and the images for X1–X10; spec B's B09; sections 18 and 19: the motion gates and
+the leader's; spec B's B17) and
 **today's V1 on its plain adapter** (sections 6–15: RG-H1, B2, B7, B9, the VR checks, PULL-IN, PF-1; and on
 today's WSL product X7 and the OMX's teleop lag; spec B's B02). The V1 scripts run today's driver code — its probe,
 its torque-on guards, its floor and tower checks, its read tick and its goal writes — extracted from the driver
 file and reused (`lib/driver_ast.py`, `lib/bench_arm.py`), so the bench behaves like the product; the one
 re-typed piece, one iteration of the driver's write loop, is held byte-equal to that loop by a test.
+
+## Start here: the sittings
+
+Everything that is still to be measured is ordered into four sittings of two and a half to three and a half hours, each of which you can
+break off after any step, and a fifth that waits
+for the leader arm. Each has a page to print, `native/bench/sittings/1.md` to `5.md`: what lies on the table, what is
+plugged where, the steps with their minutes, what moves and how fast, what you should see, what to do if not, when to pull
+the 12 V, what Ctrl+C does. The sections below explain the single programs. The programs make those pages
+(`sitting.py 3 --page`): a page and a program cannot say different things.
+
+Once, on the Docker machine: `native/bench/images.sh` builds the seven images the sittings need into
+`native/bench/images/`; copy that folder to the bench PC. Then, on the bench PC, in the repository's folder:
+
+```
+python native/bench/sitting.py rig        (once: the arm, the ports, the supply)
+python native/bench/sitting.py 1          (then 2, 3, 4)
+```
+
+It says which step is next, prints the command and starts it when you type `go`. Before that it asks for what your hands have to do: the 12 V,
+the plugs, SW1, which bag hangs on the claw, where the arm lies. One thing, one word, and only what is not so already; the page prints the same
+list (`lib/before.py`). It flashes the board by itself. It knows from the records what is done for this arm and this build, so you can stop at any
+point and go on another day; a step that was broken off is not done. A step that says STOP holds back every later one that rests on it.
+
+**No servo answers?** No program calls that a fault of the arm: it asks whether the 12 V is on, SW1 stands right and the cable is in, and looks once more
+when you type `again`.
+
+**One build of the firmware is „now“**: the commit that ran last on this arm, whatever the image is called. When the board's firmware was built anew, what an image of the
+build before measured counts no more. So always copy the whole folder `images/`, never one image.
+
+**A servo, a cable or a screw of the arm was changed?** `python native/bench/sitting.py changed` notes it: from then on what
+was measured before it answers nothing any more, and those steps come again.
+
+**How every program asks.** What you typed before a question was printed answers nothing, nor does what comes in the first
+half second after it. Before the arm moves, comes under power or is let go, the program says what moves, how far, how fast,
+where you stand, what may lie under the arm and what Ctrl+C does in this program, and names a word (`Type x5 and Enter`):
+only that word starts it. A question with `(y/n)` waits until you say one of the two.
+
+1. **The limp arm** (nothing moves): the weight, the order and direction of the servos, the registers, the bus, the limp
+   half of the checklist.
+2. **The arm moves for the first time**, by today's driver: the first glides, how heavy it is for its own shoulder, two hours at HOME, three falls.
+3. **The board moves the arm**: power, the checklist, the stops, then the motion gates X1, X2, X4, X5, X6, X9, X10.
+4. **Load, force, noise, heat**: C1b, the claw's force, X8. SW1 is glued after it, never before.
+5. **With the leader arm**: LEADER-LIMP, X12, V1-LAG, X3, B13. Until it is built, the values that wait for it stay open
+   and `unmeasured.is_empty()` stays false: whether a release may go out without them is the owner's decision.
+
+Afterwards:
+
+```
+python native/bench/proposed_values.py --arm-serial V1-0001      what the records say of every open value; changes nothing
+python native/bench/decisions.py --arm-serial V1-0001 --write    the drafts of O8, ACCELERATION and STOP_DISTANCE (decisions/)
+```
+
+A value is `keep` or `change` only when the data show it. `STOP`: they show that it cannot stay and nobody has another one.
+`decide`: measured, and the limit is yours to set (how many centimetres the claw may run on after a stop,
+D-20261224-stop-distance-after-the-bench: X5 prints the number in sitting 3, you tell the build session yours). `missing`,
+`older than a change`, `unanswered`, `failed`, `not run`: no answer, and which program gives one.
 
 The app's cameras have a runbook of their own: `CAMERAS.md` (spec C, C4-10).
 
@@ -33,9 +90,8 @@ The app's cameras have a runbook of their own: `CAMERAS.md` (spec C, C4-10).
 - A machine with Docker for the build (the pinned ESP-IDF image is pulled by digest the first time,
   about 13 GB).
 - The bench PC (Windows 11): **Python 3.12** (exactly: numpy 1.26.4 has no Windows wheel for 3.13 or newer),
-  then `python -m pip install pyserial esptool==5.6.0` (esptool 5.6.0 is the version in the pinned image); for
-  the analysers (`teleop_lag.py`, `x7/x7_analyze.py`) and RG-H1's typed poses also `numpy==1.26.4`, the server
-  image's.
+  then `python -m pip install pyserial esptool==5.6.0 numpy==1.26.4` (esptool 5.6.0 is the version in the pinned
+  image, numpy the server image's; the sittings, the analysers and RG-H1's typed poses need it).
 - HAT (A) #1, the V1 follower on its bus, the 12 V supply.
 - For sections 6–15: the pilot V1 on its plain adapter (the Waveshare Bus Servo Adapter (A)); for the fall
   record and X7 the tower kit; for B7 and B9 a loose STS3215 and a loose STS3250; for OMX-LAG today's OMX
@@ -130,21 +186,15 @@ p99 < 5 ms.
   the port exclusively, with DTR and RTS low, the way the arm link does. On Windows a COM port opens once, so a
   second program gets „busy" before a byte is written; on a Linux or macOS bench host the lock is only advisory
   and the product's driver takes none: stop the product there first.
-- Every V1 script ends by switching the torque off — normally, on an error and on Ctrl+C — and the arm then
-  falls limp where it stands (from HOME it tips forward). At a normal end the script asks first, so you can
-  support it; on an error it does not wait. A second Ctrl+C during that torque-off is caught and the torque-off
-  is tried once more. If a torque-off fails the script says so in capitals: switch off the 12 V supply then,
-  before touching the arm. RG-H1 (section 7) and PF-1 (section 15) are different: each switches the torque off only
-  where it knows the arm safe. At HOME — a fresh reading of the arm says so — it always asks first, on Ctrl+C too,
-  and only Enter lets the torque go off. Anywhere else — a pose, a glide under way or stopped part-way, an arm it
-  cannot read — and after a servo reset or a stop rule, at HOME too, every way out (the end, Ctrl+C, an error)
-  leaves the arm energised and says so, in capitals while a servo answers that it holds: put a hand under the
-  forearm and switch the 12 V off.
-- **Never end a session by closing the terminal window**: Windows then ends the process within moments, and
-  the torque-off cannot be relied on — the arm may stay energised. End it with Ctrl+C; if the window was closed anyway, switch off
-  the 12 V supply.
-- Type answers only when the script asks (a line typed before a question is not taken as its answer); during a
-  hold, a line you type is kept with its time (a meter reading, a plug event).
+- **No V1 script drops the arm.** Its torque goes off only after you typed `limp` (from HOME the arm then tips forward: a
+  hand under the forearm). On Ctrl+C and on an error the arm holds where it stands, the record is written, and the script
+  says so, in capitals while a servo answers that it holds: a hand under the forearm, then the 12 V off. Nothing else lets
+  it go; today's driver has no clock for it. RG-H1 (section 7) and PF-1 (section 15) ask for `limp` after a Ctrl+C at HOME
+  too, where a fresh reading says so. A second Ctrl+C during a torque-off is caught and the torque-off is tried once more;
+  if it fails the script says so in capitals: switch the 12 V off then, before touching the arm.
+- **Never end a session by closing the terminal window**: Windows then ends the process within moments, and the arm stays
+  under power. End it with Ctrl+C; if the window was closed anyway, a hand under the forearm and the 12 V off.
+- During a hold, a line you type is kept with its time (a meter reading, a plug event).
 - Pass the rig with every run: `--arm-serial V1-0001 --supply "12 V 10 A, XT60, 15 A fuse" --pc-model …
   --os-build … --cpu … --ram-gb … --power mains`. `--notes "…"` for anything else.
 
@@ -154,8 +204,8 @@ p99 < 5 ms.
 python native/bench/rg_h1_hold_home.py --bench --port COM7 --tower-kit --arm-serial V1-0001
 ```
 
-The script first asks once (`Press Enter to go on (the arm energises and glides to HOME…), or Ctrl+C to stop`):
-nothing has been sent to the arm before that Enter. Then it probes, reads each servo's protection registers,
+The script first says what the arm will do and asks for its word (`hold`; for the falls alone `fall`):
+nothing has been sent to the arm before that. Then it probes, reads each servo's protection registers,
 energises and glides to HOME exactly as the product's activation does (the driver's floor check; with `--tower-kit`
 its tower check too: mount the kit for the fall), then holds for 2 hours. Have the meter on the 12 V input: type its
 current in amperes and Enter when the script asks (start, 15 minutes, end) — any line you type during the hold is
@@ -202,9 +252,9 @@ when a servo stays silent for a second), ends the run as below, by where the arm
 
 Then the limp fall, three times (HOME, the observation pose, a far reach at the zone's edge): the script
 drives the arm there, tells you which way the driver expects it to fall, and waits. Start the 60 fps video,
-put a hand **near, not on** the arm, nobody beside its fall direction, press Enter: the torque goes off and
-the fall is recorded. Answer whether it touched the tower kit, lay the arm forward on the table, press Enter
-for the next one. `--part hold` or `--part fall` runs only one half. Proposed bars, for each of the six servos:
+put a hand **near, not on** the arm, nobody beside its fall direction, type `fall`: the torque goes off and
+the fall is recorded. Answer whether it touched the tower kit, lay the arm forward on the table, press Enter, and type
+`home` for the next one. `--part hold` or `--part fall` runs only one half. Proposed bars, for each of the six servos:
 ≤ 1.5 A, ≤ 60 °C, no overload, over-current or voltage flag, no unexpected Torque_Enable 0 over the 2 hours, at
 least 95 % of its readings fresh, no stop rule crossed (`docs/KNOWN-ISSUES.md` names what the one current bar and the
 60 °C leave open); the fall has no bar (you read it before signing off the idle torque-off). Keep the video with the
@@ -212,7 +262,7 @@ record's id.
 
 **How it ends.** At HOME — read afresh at the end, within the driver's own 0.30 rad, never assumed because a glide
 once got there — the record is written, then the script asks before the torque goes off (`The torque goes off next and
-the arm falls limp where it stands…`), also after Ctrl+C or an error there; only Enter lets the torque go off, so
+the arm falls limp where it stands…`), also after Ctrl+C or an error there; only `limp` lets the torque go off, so
 support the arm or take the payload off first. Anywhere else (a pose other than HOME, a glide under way or stopped
 part-way), every way out — Ctrl+C, an error, a glide back to HOME it refuses — leaves the arm energised and prints
 `THE ARM STAYS ENERGISED AWAY FROM HOME …` (`THE ARM STAYS ENERGISED: no reading of the arm …` when it cannot read the
@@ -239,16 +289,17 @@ estimate is then printed too): a C1b run is `--part hold`.
 - Before anything is sent to the arm the script prints, between two lines of `=`, the pose, the payload and each
   joint's estimated holding torque with its share of the servo's rated torque, and a `WARNING` naming every joint
   above 60 % (HOME with 100 g names joint 3). The warning refuses nothing: the stop rules watch the real currents.
+- `far` is the falls' far reach, straight ahead: by the drawing the shoulder holds 81 % of its rated torque there, 92 % with 50 g.
 - Five numbers instead of a name hold any pose: joints 1–5 in radians, `--pose 0 1.3 2.3 -1.0 0`. Its question asks
   you to check it and its estimate. A typed pose needs numpy on the bench PC (`python -m pip install numpy==1.26.4`):
   the server's self-collision model judges it.
-- Every pose is asked about once after its estimate: Enter goes on, Ctrl+C stops before anything is sent.
+- Every pose is asked about once after its estimate: `hold` goes on, Ctrl+C stops before anything is sent.
 - Every pose is judged before anything is sent to the arm; a refused one stops the script with the reason. Each joint
   lies inside the driver's limits and clear of its goal edge margin, every link box stays at least 20 mm above the
   table on the way from HOME (the driver's box model), and with `--tower-kit` the driver's tower check passes the move;
   a typed pose's way from HOME also keeps every two links of the arm apart (the server's self-collision model).
 - The script glides to HOME as always, then to the pose along a program move's path (2.5 s), and holds it with the
-  reads, the live lines and the record above. After `Hold done` it glides back to HOME (the driver's own glide and
+  reads, the live lines and the record above. After `Hold done` it asks for `home` and glides back (the driver's own glide and
   checks) and ends as at HOME: it asks, then the torque goes off and the arm tips forward from HOME. After a stop rule
   it does not glide back: the arm stays at the pose, energised, for the 12 V switch.
 - If that glide back is refused, or anything ends the script while the arm is away from HOME, the script does **not**
@@ -264,7 +315,7 @@ Run C1b so (the verifier's instructions, VERIFY-RV-P15 §7, as that round's fixe
 2. For 0, 20, 50 and 100 g in that order (the arm cool again after RG-H1), run
    `python native/bench/rg_h1_hold_home.py --bench --port COMx --arm-serial V1-0001 --part hold --hold-s 120 --pose home --payload-g <g>`,
    with `--tower-kit` when the kit is mounted; then the same four with `--pose stretched`.
-3. Read the estimate block. At `Press Enter to go on…`, a hand at the 12 V switch, then Enter.
+3. Read the estimate block. At `Type hold and Enter to start…`, a hand at the 12 V switch, then `hold`.
 4. On `STOP RULE CROSSED`: a hand under the forearm, switch the 12 V off, then press Ctrl+C once to end the script (it
    cannot see the switch) and wait for the `record:` line; a second Ctrl+C is held until the record is written (keep
    `--records-dir` on a local disk, as the default is: a write hanging on a network share keeps it held, and then
@@ -272,12 +323,12 @@ Run C1b so (the verifier's instructions, VERIFY-RV-P15 §7, as that round's fixe
    then says `No answer from servo(s) […]`: expected. Do not run the next weight, and after a stop at HOME do not run
    the stretched pose (the owner's C1b sheet).
 5. At `Hold done`, type the meter's current and Enter (the reads and the stop rules go on while it waits). At the
-   stretched pose this Enter starts the glide back to HOME: hands clear, and watch it arrive. If a `STOP RULE CROSSED`
+   stretched pose it then asks for `home`, the glide back: hands clear, and watch it arrive. If a `STOP RULE CROSSED`
    line appeared, follow instruction 4 instead: after a stop rule the script glides nothing back and switches nothing
    off, whatever you answer.
 6. At `The torque goes off next…` (asked only when a fresh reading puts the arm at HOME and no reset or stop rule came),
    first look: the arm stands at HOME and no `[FEHLER]` line appeared since `Hold done` → support the forearm and the
-   claw, then Enter. Otherwise do not press Enter yet: a hand under the forearm, switch the 12 V off, then Enter, and
+   claw, then type `limp`. Otherwise do not type it yet: a hand under the forearm, switch the 12 V off, then `limp`, and
    write in the notes what you saw.
 7. On `THE ARM STAYS ENERGISED…` (after a stop rule too) or `A SERVO RESET…`: a hand under the forearm, switch the
    12 V off, lay the arm down forward on the table, then press Enter. A `No answer from servo(s) […]` after that is
@@ -300,7 +351,7 @@ python native/bench/b2_power.py --bench --port COM7 --profile leader-hotplug
 - `stress` (B2b): 10 minutes of moves through every joint and the claw (each a program leg's path, sent
   whole). If a servo resets or stops answering, the stress stops at once: the arm holds where it is, no
   further move starts, and the record says where it stopped. Watch the meter and the IR thermometer; the
-  script asks at the end for the input current's p99.9 (or peak), the supply's rated current (its label) and
+  script says before that and before every other motion what the arm will do, and asks at the end for the input current's p99.9 (or peak), the supply's rated current (its label) and
   the connector's temperature rise. Bars: no servo reset, every servo ≥ 10.8 V, supply rating ≥ 1.25 × p99.9
   (≥ 8 A), rise ≤ 30 K; a value not entered fails its bar.
 - `blocked` (B2c): fix a padded block so joint 2 or 3 (`--joint`, `--direction`) is stopped within 0.4 rad;
@@ -348,13 +399,15 @@ python native/bench/vr_checks.py --bench --port COM7 --gate VR9 --gate VR11 --ga
 python native/bench/vr_checks.py --manual VR6 --arm-serial V1-0001
 ```
 
-- VR1 + VR3: for each joint the script asks you to turn it by hand about 20° in its positive direction
-  (the claw: open) and hold it; it records which servo moved (the order) and whether its tick rose (the sign).
+- VR1 + VR3: for each joint the script says which way to turn it by hand, about 20°, and waits until it has: no key is
+  pressed. It records which servo moved (the order) and whether its tick rose (the sign). A turn that does not fit is asked
+  for once more before it counts, since a hand slips.
 - VR4: the provisioning tool's `--dry-run`, through the bench's bus (it refuses any write), beside each
   servo's current window.
 - VR9 (caliper: joint 1's axis above the table), VR11 (joint 4 jogged to ±110° in Roboter Studio — under the
   product, so run that first), VR16 (open the limp claw by hand to about half and hold it; the script reads
   the servo, you read both blades by protractor).
+- `--manual S-CAM-9`: the brightness at which the tower camera loses a tag (`CAMERAS.md`, row B19); no arm is needed for it.
 - `--manual VR5|VR6|VR7|VR8|VR10|VR12|VR13|VR14|VR15`: a gate you ran under today's product; enter its outcome
   and values.
 
@@ -412,12 +465,12 @@ the driver's, against the tower's contract place).
 python native/bench/pull_in_check.py --bench --port COM7 --arm-serial V1-0001
 ```
 
-1. When asked, close the claw fully by hand and let it rest squeezed shut; nothing else touches the arm. Enter.
-   The script energises (Goal = Present, the driver's way), lets the driver's pull-in wait run, and asks the
+1. When asked, close the claw fully by hand and let it rest squeezed shut; nothing else touches the arm. Enter, hands away,
+   then `home`: the script energises (Goal = Present, the driver's way), lets the driver's pull-in wait run, and asks the
    driver's tower check. A clear verdict glides to HOME (the activation glide: hand near the 12 V switch).
-2. It asks before the torque goes off; support the arm.
-3. When asked, lay joint 2 back onto its rear stop by hand (the upper arm leaning back) and let it rest; Enter.
-   Type `s` if it cannot reach that stop. The same measurement follows.
+2. It asks before the torque goes off; support the arm, then `limp`.
+3. When asked, lay joint 2 back onto its rear stop by hand (the upper arm leaning back) and let it rest; Enter (`s` if it
+   cannot reach that stop), hands away, then `home`. The same measurement follows.
 
 What the record holds, and what to look at: every servo's dead zone (registers 26 and 27); per case each
 joint's tick and how many ticks it lies outside its window **before** the torque-on and **after the pull-in**
@@ -493,7 +546,7 @@ answer, its torque not on, a load still near its level, a joint pushed on or pul
 to the same power cycle.
 
 The end is RG-H1's: at HOME, read afresh after the driver's HOME glide, the record is written, then the question before
-the torque goes off, and only Enter lets it go off; anywhere else (mid-press, at a start pose, a glide back that stops
+the torque goes off, and only `limp` lets it go off; anywhere else (mid-press, at a start pose, a glide back that stops
 on something), after a reset or a stop rule, every way out leaves the arm energised and says so in capitals, with
 where to hold the arm at this point. A Ctrl+C while the end reads the arm or writes the record is held until the
 `record:` line.
@@ -505,8 +558,8 @@ Run it so:
 2. Clamp the arm's base to the table: the press pushes the arm, and an arm that slides or tips reads wrong and can
    fall. Set the gauge to newtons and its peak mode („P", „Peak"); its model, range and resolution go into `--gauge`.
 3. Run `python native/bench/pf1_pinch_force.py --bench --port COMx --arm-serial V1-0001 --point claw --gauge "…"`,
-   with `--tower-kit` when the kit is mounted. Read the block between the two lines of `=`. At `Press Enter to go on…`,
-   a hand at the 12 V switch, then Enter.
+   with `--tower-kit` when the kit is mounted. Read the block between the two lines of `=`. At `Type pinch and Enter…`,
+   a hand at the 12 V switch, then `pinch`.
 4. At the setup question (`Claw: …`, `Elbow: …`, `Shoulder: …`) fix the gauge where it says, in a vise or clamped to a
    stand on the table — never in your hand. Where along the arm, with the head about 10 mm off the face: at the
    shoulder 80 to 120 mm above the shoulder axis (below about 51 mm the close ends before it presses, and the forearm
@@ -527,7 +580,7 @@ Run it so:
 8. At `Done: take the gauge …` take the gauge and its holder out of the arm's way from the side, hands clear, then
    Enter: the arm glides back to HOME. Watch it arrive.
 9. At `The torque goes off next…` (asked only when a fresh reading puts the arm at HOME and no reset or stop rule
-   came): a hand under the forearm near the elbow, then Enter.
+   came): a hand under the forearm near the elbow, then `limp`.
 10. On `STOP RULE CROSSED` hold the arm where the point says, never between the arm and the gauge — at the claw a hand
     under the forearm near the elbow; at the elbow the forearm from above near the wrist; at the shoulder the upper arm
     from behind at the elbow — and switch the 12 V off; then type the gauge's peak at the question (or just Enter) and
@@ -644,8 +697,8 @@ These programs move the V1 through the board's own kernel. What they need before
   It must end with every line `pass` / `identical`. Flash it as in section 2 from `build/prod/`. (`--scratch-key` until
   the owner's release public key is committed: then without it.)
 
-Every one of them asks once before the arm moves, glides to HOME as the product does, writes its record
-(`records/phase1/<gate>-…`) and asks again before the torque goes off. **If a program stops early or you press Ctrl+C, the
+Every one of them says what will move and asks for its word, glides to HOME as the product does, writes its record
+(`records/phase1/<gate>-…`) and asks again before the torque goes off (`limp`). **If a program stops early or you press Ctrl+C, the
 arm keeps standing**: it says `THE ARM IS STILL ENERGISED …`; put a hand under the forearm and switch the 12 V off, or
 let it fall limp by itself 300 s later. The same rule runs while a program waits for you: a question that begins with
 `(The arm is under power …)` gives you 5 minutes, then the arm falls by itself, and a later answer ends that case as `not
@@ -661,9 +714,10 @@ python native/bench/hil_checklist.py --bench --port COM5 --servo-port COM6 --arm
 
 What every program judges besides its own question: each joint follows its goal and rests at it, within what a good arm
 does (`lib/hat_bars.py`; about 1 degree at rest, up to 23 degrees behind at the roll's fastest). These limits come from the
-driver, the tower kit's design and a simulated servo, and nobody has measured them: **if a sound arm misses one, write the
-numbers down and go on**, the record keeps them. A joint past the end of its position map is never energised: the program
-names it and how many degrees it is past.
+driver, the tower protection and a simulated servo, and nobody has measured them. How low an arm may hang has one answer for every program: until X2 has
+measured this arm, what the tower protection itself counts on at most (2.6 times its design; at HOME 42 ticks at the elbow, and 12 for a servo at
+rest); after it, this arm's own number and a quarter. „The arm hangs low“ is therefore no fault of the board: the tower protection counts on less than
+this arm needs. A joint past the end of its position map is never energised: the program names it and how many degrees it is past.
 
 - **B4 — the computer is gone** (about 4 minutes; film it at 60 fps). A 3 s glide and an 8 s replay, each with the
   program's host killed, the USB cable pulled (you do that when it asks: pull **as soon as the arm moves**, plug it back in
@@ -678,7 +732,8 @@ names it and how many degrees it is past.
   D-20261223-bench-bars-cycle-and-stream). The stream's error over the whole run is recorded and shown, not judged: its
   lost rows are a way the arm has to catch up.
 - **B10 — the end of the position map** (about 3 minutes). You turn the limp joint 2, then 3, by hand to its +180° stop and
-  support it there: the torque-on must be refused, as today's driver refuses it. Then joint 3 unfolds to its full extension
+  support it there, and type `refuse` with your hands away: the torque-on must be refused, as today's driver refuses it. Then
+  joint 3 unfolds to its full extension
   (the goal is clamped at tick 3967) and runs into that clamp at 1, 2 and 4.36 rad/s without slowing down — **the last is
   the servos' full speed: stand back, hand at the 12 V switch** (it asks before each). Bar: under 128 ticks past the goal. If a
   joint's stop lies before tick 4056 the case is `not done`: the stop itself then protects the edge. A stop that lets the
@@ -686,7 +741,8 @@ names it and how many degrees it is past.
   still refused; further on neither the board nor today's driver refuses it and the joint would turn half a turn, so the
   case fails without trying it. **That is a finding about the arm, not the board: tell the build session the degrees.**
 - **HIL — the checklist** (about 45 minutes, 5 of them the idle rule). It says what to do with your hands: the RESET and the
-  BOOT key, a servo cable, the 12 V, esptool, a shop servo and one provisioned with `Max_Torque_Limit` 0. In
+  BOOT key, a servo cable, the 12 V, esptool, and a shop servo in servo 6's place (it needs the number 6:
+  `spare_number.py`). In
   `one-joint-at-a-time` you say which joint moved and which way: **look, do not guess**, nothing else finds two joints that
   are mixed up in the board's whole view. **`servos-asked-directly` can be done only before SW1 is glued** (an assembled
   kit has it glued): a second USB cable goes into the HAT's servo socket (`--servo-port`). The arm glides to a pose and
@@ -707,11 +763,58 @@ native/firmware/hat_a/build.sh --variant bench --bench-key <bench pub> --acceler
 native/firmware/hat_a/build.sh --variant bench --bench-key <bench pub> --acceleration 254 --tracker   # X4 (E2), X5, X8
 ```
 
-Each build overwrites `build/bench/`: copy the folder before the next. The board offers those gates goal ramps up to
+Each build overwrites `build/bench/`: copy the folder before the next (`images.sh` does it for all seven). The board offers those gates goal ramps up to
 4.36 rad/s, steps from one tick, a new target in mid-motion and a hold at speed (`TRAJ`, `STOP`), goal, position, speed and
 load of every cycle (STATE, the 10 s ring) and the cycle's own time (HEALTH `max_cycle_us`, X9). It does **not** read or
 write the servos' registers 21–27, 37–39 and 84–86: put SW1 in the set-up position and use `b9_register_dump.py` on the
 HAT's servo socket for that, before and after.
+
+## 18. The motion gates, X1 to X10, and VR11
+
+Their images carry their number in the version (`b1-bench-254t`: Acceleration 254, the tracker on); each program says so
+when it runs on another. Each needs the arm's register dump (section 10), and X4, X5 and X6 need X2 before them. The pages
+say the order.
+
+| Program | Image | What comes out |
+|---|---|---|
+| `x1_planner.py` | 50, then 150, 0, 254 | Does the servo plan its way with `Acceleration`? It compares ramps of the same speed between the images; `--judge` says it again from the records. „a unit of its own“: it plans, but a count of `Acceleration` is worth another number than the vendor writes, and which one is said. „can not tell“ is an answer. |
+| `x2_inner_loop.py` | 254 | The loop of each servo and the sag of each joint, in the simulator's own form, checked on a swing it has not seen (8 ticks). Only the lag, the sag and what is marked identified are measurements: stiffness, damping and feed-forward trade against each other. A joint the model does not explain is recorded and not judged; the others go on. All six servos have to carry the P 32 the arm ships with. |
+| `x4_jumps.py` | 254, 254t | A stream that jumps and is let run out: no knock, no more than 1.3 times the bound's acceleration, at most 10 ticks past its rest. |
+| `x5_stops.py` | 254, 254t | How far a joint goes on after a stop from 1, 2 and 3 rad/s, in degrees and in centimetres at the claw. **How many centimetres are all right you decide** when you have read them (D-20261224-stop-distance-after-the-bench); until then its best answer is `no_bar`. |
+| `x6_stall_at_speed.py` | 254, 254t | The stream ends at full speed: a stall of 250 ms, a lost relay, a lost inference. |
+| `x8_noise_heat.py` | 50, then 254 | Half an hour of the same motion: the sound level you type, the temperatures. **It shows one motion in one room**: not a lesson's mix, not a hot day, not another table, not an arm that has run for a year. |
+| `x9_cycle_time.py` | 254t | The board's longest cycle on a path and in both streams. A cycle in which a reply was lost is not judged. |
+| `x10_dead_zone.py` | 50 | The smallest goal step that moves a joint (the smallest there is is one tick), and its hysteresis. |
+| `vr11_joint4.py` | prod | Joint 4 at both ends: does anything touch? |
+
+**What X5 and X6 do judge:** a joint that goes on for more than 1.3 times what this arm's own servo needs, by the planner X1
+found, the loop X2 measured and gravity's pull where the arm stands; one that swings back by more than 10 ticks (a motor
+weaker than the stop it is asked for: worth knowing); and a board that writes other goals than its rule gives, whatever the
+servo makes of them.
+
+**How heavy the arm is for its own shoulder** decides which of these gates, holds and falls it does, and not the scale: the scale has the base in
+it. `shoulder_load.py` (sitting 2, after the first glide) brings the arm to the pose „stretched“ from above and from below, three times
+each, and reads the shoulder's load: the mean of the two is gravity's, half their difference is what the gears hold. The runner then asks of every step, along
+its own paths, whether the shoulder stays within its rated torque on average and under the stop rule's line at its hardest; what is too much
+for this arm is left out with the reason. Without that reading none of these steps runs. A low supply and a warm or weak servo make the arm
+look heavier than it is: a step too many is left out then, never one too few. `vr_checks.py --manual C0` weighs the arm all the same: that number
+corrects the drawing's masses.
+
+**Was the bag on?** The grams in a record come from the command line. So the loads of joints 2 to 4 are read against it: they have to rise by half to 1.6
+times what the bag makes them by the weight calculation, over the same pose with nothing on the claw. If they do not, the step is asked for again, and
+no value rests on that hold. 20 g are too light to be told from the encoder's own steps and are not asked.
+
+**A trial value in the servos** (register 21 for X2, register 85 for X1): `trial_registers.py set p16` writes the old values
+to the disk first, then the trial value, which the 12 V switch also takes away. `trial_registers.py restore` puts the old
+values back whatever happened, and lets go only after a power cycle has shown them. Until then every other program refuses
+to start.
+
+## 19. The leader's gates: V1-LAG, B13, X3, X12
+
+They run through the product's own arm link, started as the app starts it. The leader keeps its own adapter and its own 6 V
+supply (section 16). The follower comes to the leader before each part: hold the leader still until you read GO.
+`x12_leader_noise.py` runs once with each of the relay's two clocks; `b12_teleop_lag_v1.py` is judged against the OMX's lag
+(section 13), so that has to be recorded first.
 
 **What nobody has measured yet**: `python native/bench/unmeasured.py` lists every constant the firmware runs on that waits
 for one of these gates. An entry goes when you have signed its record off.

@@ -153,6 +153,21 @@ def test_the_probe_borrows_the_previews_cameras_and_gives_them_back(tmp_path):
         assert [tower for _, _, tower in capture.stage.seen("opens")] == [False, True, False]
 
 
+def test_a_preview_of_the_camera_that_is_being_probed_waits_for_it(tmp_path):
+    """The student clicks „Ansehen“ while the box is judged. It ended with „antwortet nicht mehr“ and an order to pull the cable,
+    for a camera that worked: whoever has it is waited for as long as none of its calls hangs."""
+    with CaptureProcess(tmp_path, [{**TOWER, "fps": 6.0}], HUNG_S=2) as capture:
+        camera = scanned(capture)["tower"]
+        capture.control.send("probe", **where(camera))
+        wait_until(lambda: capture.stage.seen("open") == ["tower"])
+        begun = time.monotonic()
+        show(capture, 1, camera)
+        capture.wait_for("probe_result")
+        assert time.monotonic() - begun > 2.5, "longer than a hang"
+        wait_until(lambda: len(capture.shown) > 3)
+        assert capture.of("preview_end") == [] and capture.stage.seen("opened_twice") == []
+
+
 @pytest.mark.parametrize("camera, sentence", [
     ({"silent": True, "read_s": 0.1}, camera_bridge.SCENE_PROBE_NO_FRAMES_DE),
     ({"size": [640, 480], "fps": 30.0}, camera_bridge.SCENE_PROBE_REFUSED_DE)])

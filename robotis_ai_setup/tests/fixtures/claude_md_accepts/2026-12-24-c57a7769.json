@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "B17 round 3: what stood near the arm goes away, a hand under the forearm before the 12 V off, and nothing about the 12 V while a trial is open",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

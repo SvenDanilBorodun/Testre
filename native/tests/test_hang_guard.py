@@ -22,7 +22,9 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 TOOLS = REPO / "native" / "tests" / "tools"
 sys.path.insert(0, str(TOOLS))
+sys.path.insert(0, str(REPO / "native" / "protocol"))
 import hang_guard  # noqa: E402
+import reference_paths  # noqa: E402
 
 CHILD_BOUND_S = 60
 LIMIT_S, NAMED_S, ENDED_S = 1.5, 1.0, 1.0              # the stacks, the test's name, the end
@@ -186,7 +188,7 @@ def _own_bounds(path: Path) -> tuple:
 def test_the_guard_comes_after_every_bound_a_test_has_itself():
     """That one ends its child alone, says what stood still and lets the run go on. (Three tests of the server suite had
     the guard's own 600 s.)"""
-    files = [*REPO.glob("native/tests/**/test_*.py"), *REPO.glob("physical_ai_tools/physical_ai_server/test/test_*.py")]
+    files = [*REPO.glob("native/tests/**/test_*.py"), *REPO.glob(f"{reference_paths.SERVER_PACKAGE_PARENT}/test/test_*.py")]
     bounds = {path.name: _own_bounds(path) for path in files}
     assert sum(len(own) for _, own in bounds.values()) > 150
     assert {name: max(own) for name, (limit, own) in bounds.items() if own and max(own) >= limit} == {}

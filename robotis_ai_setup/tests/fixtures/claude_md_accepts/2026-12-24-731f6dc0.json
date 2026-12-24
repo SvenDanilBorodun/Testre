@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-24",
+ "reason": "B17: the bench programs' rules (sittings, beyond the bar, trial values, records after every case) and their files in native-firmware.md",
+ "changes": [
+  ".claude/rules/native-firmware.md: paths added ['native/bench/vr11_joint4.py', 'native/bench/x1_planner.py', 'native/bench/x2_inner_loop.py', 'native/bench/x3_replay_parity.py', 'native/bench/x4_jumps.py', 'native/bench/x5_stops.py', 'native/bench/x6_stall_at_speed.py', 'native/bench/x8_noise_heat.py', 'native/bench/x9_cycle_time.py', 'native/bench/x10_dead_zone.py', 'native/bench/x12_leader_noise.py', 'native/bench/b12_teleop_lag_v1.py', 'native/bench/b13_windows_soak.py', 'native/bench/sitting.py', 'native/bench/sittings/*.md', 'native/bench/proposed_values.py', 'native/bench/decisions.py', 'native/bench/trial_registers.py', 'native/bench/flash_image.py', 'native/bench/lib/moves.py', 'native/bench/lib/pair.py', 'native/bench/lib/record.py', 'native/bench/lib/records.py', 'native/bench/lib/servo_model.py', 'native/bench/lib/stops.py', 'native/bench/lib/trial.py']",
+  ".claude/rules/native-firmware.md: 2 line(s) removed or changed, 6 added or changed (see git diff)"
+ ]
+}

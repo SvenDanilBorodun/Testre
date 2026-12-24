@@ -18,6 +18,9 @@ there), one case after another (``s`` skips one):
 - ``claw_closed``: the claw closed by hand and resting squeezed shut;
 - ``joint2_back_stop``: joint 2 laid back onto its rear stop by hand (if it can reach it).
 
+Before the torque comes on there is a question of its own, with where the claw goes from the place the arm really lies in: his hand
+was at the arm a moment ago. Ctrl+C leaves the arm holding, and the record of what was done.
+
 Per case: every joint's reading before (ticks, and how far outside its window), the goal the torque-on left in
 each servo, the reading the tower check judged after the driver's pull-in wait (the same per joint), and the
 verdict (``clear`` — the glide then runs to HOME, as the product's activation would —, ``unjudgeable``,
@@ -35,7 +38,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_arm, bench_bus, record  # noqa: E402
+from lib import announce, bench_arm, bench_bus, driver_ast, hat_arm, keyboard, record  # noqa: E402
 
 GATE = "PULL-IN"
 DEAD_ZONE_ADDR = 26                 # CW_Dead_Zone; 27 is CCW_Dead_Zone
@@ -45,6 +48,8 @@ CASES = (
     ("joint2_back_stop", "Lay joint 2 back onto its rear stop by hand (the upper arm leaning back) and let it rest; "
                          "if it cannot reach it, type s."),
 )
+# Where the arm lies then, for the page: laid forward with the claw shut; the upper arm leaning back on its stop.
+RESTS = {"claw_closed": (0.0, 0.7, 0.55, 0.0, 0.0, 0.0), "joint2_back_stop": (0.0, 3.1, 2.4, 0.0, 0.0, 0.4)}
 
 
 def dead_zones(arm):
@@ -86,38 +91,61 @@ def verdict_of(arm, glide):
     return "no_reading"
 
 
-def one_case(arm, name, prompt, ask, rows):
+def goes_home(arm_rad, claw_rad):
+    """The driver's HOME glide from there."""
+    driver = driver_ast.load_driver(driver_ast.load_bus())
+    return driver["build_boot_home"]([*arm_rad, claw_rad])
+
+
+def announcement(_args, poses=tuple(RESTS.values())):
+    """``poses``: where the arm lies, (five joints, the claw); without a reading, as each case asks for it."""
+    paths = [goes_home(pose[:5], pose[5]) for pose in poses]
+    return announce.Announcement("Its torque comes on; the claw opens by itself and the arm glides to HOME in 3 s. That is the first motion of this arm, "
+                                 "once for each place you lay it in.", announce.claw(*paths), announce.SERVOS, "home", first="")
+
+
+def one_case(arm, name, prompt, ask, rows, args):
     if ask(prompt + " Press Enter when it rests ").strip().lower() == "s":
         return {"skipped": True}
     before = arm.read_positions()
     if before is None:
         return {"skipped": False, "before": None}
     out = {"skipped": False, "before": per_joint(arm, before, name, "before", rows)}
+    keyboard.go(ask, announcement(args, (tuple(before),)).question())
     energised = arm.energise()
     out["energised"] = {"ok": energised.ok, "kind": energised.kind, "message": energised.message}
     if not energised.ok:
+        print(f"{name}: {energised.message}", flush=True)
         return out
     out["goal_after_energise_ticks"] = goals(arm)
     glide = arm.glide_home()
     out["after_pull_in"] = None if glide.start is None else per_joint(arm, glide.start, name, "after_pull_in", rows)
     out.update(verdict=verdict_of(arm, glide), glide_ok=glide.ok, message=glide.message)
     print(f"{name}: {out['verdict']}" + (f" — {glide.message}" if glide.message else ""), flush=True)
-    ask(bench_arm.LIMP_AT_END)
+    keyboard.go(ask, bench_arm.LIMP_AT_END)
     arm.torque_off()
     return out
 
 
-def run(arm, args, started_at, ask=input, script=__file__):
+def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
+    """Ctrl+C, a closed input or a defect in a case leaves the arm holding (``BenchArm.close``) and the record of what was done."""
     parameters = {"cases": [name for name, _prompt in CASES], "tower_check": True, "port": args.port}
     record.preflight(GATE, script, started_at=started_at, rig=record.rig(args), parameters=parameters,
                      notes=args.notes)
     probe = arm.probe()
     if not probe.ok:
         raise SystemExit(probe.message)
-    summary = {"probe_notes": list(probe.notes), "dead_zones": dead_zones(arm), "cases": {}}
-    rows = []
-    for name, prompt in CASES:
-        summary["cases"][name] = one_case(arm, name, prompt, ask, rows)
+    summary = {"probe_notes": list(probe.notes), "dead_zones": dead_zones(arm), "cases": {}, "not_run": {}}
+    rows, ended = [], None
+    for k, (name, prompt) in enumerate(CASES):
+        try:
+            summary["cases"][name] = one_case(arm, name, prompt, ask, rows, args)
+        except BaseException as exc:  # noqa: BLE001 - the record of what is done comes first
+            arm.halt()
+            ended = exc
+            summary["ended_by"] = hat_arm.ended_by(exc)
+            summary["not_run"] = {left: "the program was ended before it was through" for left, _p in CASES[k:]}
+            break
     summary["outside_after_pull_in"] = [
         {"case": name, "sid": int(sid), "excess_ticks": joint["excess_ticks"]}
         for name, case in summary["cases"].items() for sid, joint in (case.get("after_pull_in") or {}).items()
@@ -129,21 +157,28 @@ def run(arm, args, started_at, ask=input, script=__file__):
         notes=args.notes, records_dir=args.records_dir)
     print(f"outside their window after the pull-in: {summary['outside_after_pull_in'] or 'none'}\nrecord: {folder}",
           flush=True)
+    if ended is not None:
+        raise ended
     return summary
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     bench_bus.add_port_arguments(ap)
     record.add_rig_arguments(ap)
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+@bench_bus.says_why
+def main(argv=None):
+    args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = record.utc_now()
-    arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_bus(args.port), tower_kit=True))
+    arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_servos(args.port, bench_bus.ARM_IDS), tower_kit=True))
     try:
         with arm:
             run(arm, args, started_at)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         return 130
     return 0
 

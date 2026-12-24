@@ -144,6 +144,7 @@ const DATEN_COPY = deepFreeze({
     damaged: 'Beschädigt. „Reparieren“ behält alle heilen Episoden.',
     repairing: 'Wird repariert …',
     deleteWhole: 'Ganzen Datensatz löschen',
+    empty: 'Noch keine Episode.',
     incomplete: 'Unvollständig. „Reparieren“ behält alle heilen Episoden.',
     old_format: 'Altes Format (v2.1) – kann hier nicht angesehen werden.',
     unsupported: 'Unbekanntes Format – kann hier nicht angesehen werden.',

@@ -118,6 +118,11 @@ def session_marker_path(root) -> Path:
     return root.parent / (root.name + SESSION_MARKER_SUFFIX)
 
 
+def holds_no_take(folder) -> bool:
+    """Neither rows nor a video, not even a torn one: what a lesson leaves that ended before its first saved episode."""
+    return not any(platform_compat.files_below(Path(folder) / part) for part in ('data', 'videos'))
+
+
 def note_damage(root) -> None:
     """A gate, an edit or a Start found this dataset damaged, or LeRobot refuses it and nobody knows why: Daten offers
     „Reparieren“ beside everything else. No crash marker, which is a dead session's and locks: the student can still

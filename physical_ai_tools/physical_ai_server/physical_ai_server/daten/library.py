@@ -105,22 +105,21 @@ def is_valid_id(dataset_id) -> bool:
 
 def dataset_state(path, info=_UNREAD) -> str:
     """A local dataset's state (§J.4.1, H-1): ``in_session`` FIRST (a running
-    first session has no meta/episodes yet), then ``old_format``,
-    ``unsupported``, ``incomplete``, ``ok``. The library and the DatenService's
+    first session has no meta/episodes yet), then ``empty`` (no take was ever in
+    it), ``old_format``, ``unsupported``, ``incomplete``, ``ok``. The library and the DatenService's
     refusals ask this one function."""
     path = Path(path)
     if S.session_marker_path(path).exists():
         return 'in_session'
+    if S.holds_no_take(path):
+        return 'empty'
     if info is _UNREAD:
         info = _read_info(path)
     if info is None:
         return 'incomplete'
-    if str(info.get('codebase_version', '')).startswith('v2'):
-        return 'old_format'
-    try:
-        V.check_layout(info, [])
-    except V.SurgeryError:
-        return 'unsupported'
+    foreign = V.foreign_format(info)
+    if foreign:
+        return foreign
     if not isinstance(info.get('total_episodes'), int) or info.get('total_episodes') < 1:
         return 'incomplete'
     episodes = path / 'meta' / 'episodes'
@@ -527,10 +526,8 @@ class Library:
             raise LibraryError('in_session')
         info = _read_info(path)
         state = self.state_of(path, info)
-        if state in ('in_session', 'unsupported', 'incomplete'):
-            raise LibraryError(state)
-        if state == 'old_format':
-            raise LibraryError('unsupported')
+        if state != 'ok':
+            raise LibraryError({'empty': 'incomplete', 'old_format': 'unsupported'}.get(state, state))
         try:
             return V.Source(path)
         except V.SurgeryError as e:

@@ -396,6 +396,9 @@ class EditValidation(ServiceCase):
             self.states['omx_f_a'] = state
             self.refused(self.cmd('edit', op='delete', dataset='lena/omx_f_a', meta_digest=self.d, episodes=[0]),
                          state, message)
+        self.states['omx_f_a'] = 'empty'
+        self.refused(self.cmd('edit', op='delete', dataset='lena/omx_f_a', meta_digest=self.d, episodes=[0]),
+                     'incomplete', T.EMPTY_DE)
 
     def test_the_indices(self):
         for episodes in ([], [5], [-1], ['1'], [True], [0, 1, 2, 3, 4], 'x'):
@@ -586,6 +589,8 @@ class Uploads(ServiceCase):
         self.refused(self.cmd('upload', dataset='lena/omx_f_a'), 'in_session', R.UPLOAD_IN_SESSION_DE)
         self.states['omx_f_a'] = 'incomplete'
         self.refused(self.cmd('upload', dataset='lena/omx_f_a'), 'incomplete', R.UPLOAD_DAMAGED_DE)
+        self.states['omx_f_a'] = 'empty'
+        self.refused(self.cmd('upload', dataset='lena/omx_f_a'), 'incomplete', T.EMPTY_DE)
         self.states.clear()
         self.dataset('partner/omx_f_b')
         self.refused(self.cmd('upload', dataset='partner/omx_f_b'), 'namespace', R.NAMESPACE_REFUSED_DE)
@@ -1171,7 +1176,7 @@ class Repair(ServiceCase):
         self.refused(self.repair(meta_digest='x' * 64), 'stale', T.STALE_ACTION_DE)
         self.states['omx_f_a'] = 'ok'                   # the boot's judgement cleared it meanwhile
         self.refused(self.repair(), 'stale', T.STALE_ACTION_DE)
-        for state in ('old_format', 'unsupported'):
+        for state in ('old_format', 'unsupported', 'empty'):
             self.states['omx_f_a'] = state
             self.refused(self.repair(), 'stale', T.STALE_ACTION_DE)
         self.assertEqual(self.procs, [])

@@ -517,6 +517,8 @@ def repair_dataset_v3(
     if settled in (J.WHOLE, J.KEPT, J.UNDONE):
         kept = read_dataset_info(src_path)['total_episodes']
         return intact(kept, [kept + 1] if settled == J.UNDONE else ())
+    if S.holds_no_take(src_path):                         # an older release's, killed before its first save
+        return intact(0)
     try:
         if settled == J.UNFIT:
             raise V.SurgeryError('broken', 'a whole take, and a small file that does not count it')

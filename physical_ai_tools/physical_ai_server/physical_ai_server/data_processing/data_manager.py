@@ -2011,9 +2011,10 @@ class DataManager:
             missing = [f for f in ('meta', 'videos', 'data') if not os.path.exists(os.path.join(root, f))]
             if not missing:
                 self._settle_interrupted_session(repo_id, root)
-                if not self._task_info.push_to_hub:
-                    return True
-                return self._resume_against_hub(repo_id, root)
+                if not dataset_sync.holds_no_take(root):             # a first save, taken back, leaves a new dataset
+                    if not self._task_info.push_to_hub:
+                        return True
+                    return self._resume_against_hub(repo_id, root)
             print(f'Dataset {repo_id} is incomplete (missing {missing}), re-creating dataset.')
             shutil.rmtree(root)
 
@@ -2413,8 +2414,7 @@ class DataManager:
                     if not self._episodes_fit(dataset):
                         print(f'Resume refused for {self._save_repo_name}: its episodes do not fit its counts',
                               file=sys.stderr, flush=True)
-                        dataset_sync.note_damage(self._save_path)
-                        self._last_warning_message = record_texts_de.dataset_damaged_de(name)
+                        self._last_warning_message = self._why_it_does_not_open_de(name)
                         return False
                     # D4 (round 5): resuming an existing dataset is checked by
                     # LeRobot's own compatibility check BEFORE the robot type is
@@ -2485,11 +2485,15 @@ class DataManager:
         meta = dataset.meta
         return len(meta.episodes or ()) == meta.total_episodes and len(dataset.hf_dataset) == meta.total_frames
 
-    def _why_it_does_not_open_de(self, name, error) -> str:
-        """LeRobot does not open the dataset: it is this PC when that is known (v3_surgery.NotChecked), else Daten offers
-        its repair, which proves every episode before it replaces anything."""
-        pcs = getattr(error, 'pcs', None)
-        if pcs if pcs is not None else _sibling('v3_surgery').NotChecked(error).pcs:
+    def _why_it_does_not_open_de(self, name, error=None) -> str:
+        """LeRobot does not open the dataset, or it does not hold what it counts (no ``error``): it is of a format Daten
+        offers no repair for, or it is this PC when that is known (v3_surgery.NotChecked), else Daten offers its repair,
+        which proves every episode before it replaces anything."""
+        engine = _sibling('v3_surgery')
+        info = dataset_sync.read_json(Path(self._save_path) / 'meta' / 'info.json')
+        if info is not None and engine.foreign_format(info):
+            return record_texts_de.dataset_foreign_de(name)
+        if error is not None and (error.pcs if hasattr(error, 'pcs') else engine.NotChecked(error).pcs):
             return record_texts_de.dataset_not_now_de(name)
         dataset_sync.note_damage(self._save_path)
         return record_texts_de.dataset_damaged_de(name)

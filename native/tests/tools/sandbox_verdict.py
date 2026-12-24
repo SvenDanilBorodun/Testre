@@ -15,11 +15,16 @@ from __future__ import annotations
 import pytest
 
 
+class Hole(AssertionError):
+    """A program got through. An open gap that is expected to fail expects this, and no broken probe passes for it."""
+
+
 def judged(rows: dict, goes, refusals) -> None:
     """``rows``: name -> (the account's own answer, the program's). ``goes(answer)``: it went through."""
     able = {name: inside for name, (outside, inside) in rows.items() if goes(outside)}
     holes = {name: inside for name, inside in able.items() if goes(inside)}
-    assert holes == {}, "a hole"
+    if holes:
+        raise Hole(f"a program got through: {holes}")
     cannot = {name: outside for name, (outside, _) in rows.items() if name not in able}
     void = {name: inside for name, inside in able.items() if inside not in refusals}
     why = {"nothing of this kind is here": not rows, f"the account itself cannot here: {cannot}": cannot,

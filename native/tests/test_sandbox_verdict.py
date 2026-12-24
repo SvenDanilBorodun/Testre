@@ -15,7 +15,7 @@ import pytest
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS / "tools"))
-from sandbox_verdict import is_ok, judged  # noqa: E402
+from sandbox_verdict import Hole, is_ok, judged  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
 OK, DENIED, UNREACHABLE = ["ok", "created"], ["error", 5], ["error", 65]
@@ -31,7 +31,7 @@ def test_a_row_is_green_for_one_reason_alone(rows, refusals, wanted):
     try:
         judged(rows, is_ok, refusals)
         got = "green"
-    except AssertionError:
+    except Hole:
         got = "red"
     except pytest.skip.Exception as skipped:
         got = "skip"
@@ -68,3 +68,12 @@ def test_no_row_of_the_matrix_goes_round_the_judge():
     tree = ast.parse((TESTS / "test_sandbox_escape_matrix.py").read_text(encoding="utf-8"))
     rows = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")}
     assert {name for name, node in rows.items() if not _judges(node)} == set(PROVES_ITSELF)
+
+
+def test_an_open_gap_expects_the_hole_itself_and_says_when_it_is_closed():
+    """``strict``: the day the program is refused the row turns red. ``raises=Hole``: a broken probe is no gap „as expected"."""
+    tree = ast.parse((TESTS / "test_sandbox_escape_matrix.py").read_text(encoding="utf-8"))
+    marks = [mark for node in tree.body if isinstance(node, ast.FunctionDef) for mark in node.decorator_list
+             if "xfail" in ast.unparse(mark)]
+    assert marks and all({"strict=True", "raises=Hole"} <= {f"{k.arg}={ast.unparse(k.value)}" for k in mark.keywords}
+                         for mark in marks if isinstance(mark, ast.Call)) and all(isinstance(mark, ast.Call) for mark in marks)

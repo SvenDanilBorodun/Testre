@@ -550,7 +550,10 @@ C4-10c and C6-01b.
   window a student program creates is visible; what the container refuses of `asyncio` / loopback, if
   anything; revision 7: Java programs using modules beyond `java.base` — e.g. `java.util.logging`, `java.net.http`,
   `java.desktop` — compile in today's container product, whose runner is the full `eclipse-temurin:21-jdk-noble`, but
-  not on Windows, where `jlink.ps1` keeps `java.base`, `java.compiler`, `jdk.compiler`) with a signature line each. This smoke runs from a CHECKOUT; that one Python and one Java
+  not on Windows, where `jlink.ps1` keeps `java.base`, `java.compiler`, `jdk.compiler`) with a signature line each.
+  **Added 2026-12-24 (C6-03):** nothing is signed while a row of `native/tests/test_sandbox_escape_matrix.py` is expected to
+  fail (`xfail`; today a drive without access lists, `docs/KNOWN-ISSUES.md`): `test_four_conditions.py` refuses one. The
+  owner's answer closes it, or makes it a residual with its own signature line. This smoke runs from a CHECKOUT; that one Python and one Java
   program also run in the sandbox from the INSTALLED location, in both installers, is C7-01's
   `--selftest` (acceptance 1 and 2 there).
 - **Failing test** the job (red until C6-03) and `native/tests/test_four_conditions.py::test_condition_4_token`.

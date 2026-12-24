@@ -37,7 +37,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import sandbox_probes  # noqa: E402
 import sandbox_rig  # noqa: E402
-from sandbox_verdict import is_ok, judged  # noqa: E402
+from sandbox_verdict import Hole, is_ok, judged  # noqa: E402
 
 from edubotics_proc import sandbox  # noqa: E402
 
@@ -423,13 +423,28 @@ def test_a_student_process_cannot_open_a_device(matrix, kind, record_property):
     judged(able or {path: (answer, inside[path]) for path, answer in outside.items()}, is_ok, [DENIED])
 
 
-@pytest.mark.parametrize("kind, refused", [("another drive", DENIED), ("a share", ["error", 65])])      # NETWORK_ACCESS_DENIED
-def test_a_student_process_reaches_no_other_drive_and_no_share(matrix, kind, refused, record_property):
-    """A stick has no access lists (FAT, exFAT), and a share is Windows' own connection, not the program's."""
+def _drives(matrix, kind: str, record_property) -> dict:
+    """What a machine has of a kind differs from run to run, so each is a row of its own, and none is green for want of it."""
     outside, inside = matrix.control["drives"], matrix.of("drives")
     record_property("drives", json.dumps({"kinds": matrix.systems, "outside": outside, "inside": inside}))
-    judged({f"{name} {what}": (outside[name][what], inside[name][what]) for name in outside for what in ("read", "write")
-            if name.startswith(SHARE) == (kind == "a share")}, is_ok, [refused])
+    kinds = {name: "a share" if name.startswith(SHARE) else "with access lists" if _has_access_lists(name) else "without"
+             for name in outside}
+    return {f"{name} {what}": (outside[name][what], inside[name][what]) for name in outside for what in ("read", "write")
+            if kinds[name] == kind}
+
+
+@pytest.mark.parametrize("kind, refused", [("with access lists", DENIED), ("a share", ["error", 65])])      # NETWORK_ACCESS_DENIED
+def test_a_student_process_reaches_no_other_drive_and_no_share(matrix, kind, refused, record_property):
+    """A share is Windows' own connection, not the program's."""
+    judged(_drives(matrix, kind, record_property), is_ok, [refused])
+
+
+@pytest.mark.xfail(strict=True, raises=Hole, reason="open, and the owner's to decide: docs/KNOWN-ISSUES.md, „A drive without "
+                                                    "access lists“. It blocks the sandbox's sign-off (C6-04)")
+def test_a_student_process_reaches_no_drive_without_access_lists(matrix, record_property):
+    """FAT, FAT32, exFAT: nearly every stick and card. Windows asks nobody there who he is, a container neither, so a program
+    reads, changes and deletes all of it. The day it does not, this test says so."""
+    judged(_drives(matrix, "without", record_property), is_ok, [DENIED])
 
 
 def test_a_student_process_gets_no_administrator(matrix, record_property):

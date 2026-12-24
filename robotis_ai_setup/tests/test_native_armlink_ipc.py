@@ -22,6 +22,7 @@ import tempfile
 import time
 import unittest
 from multiprocessing import Pipe
+from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "native", "protocol"),
@@ -109,6 +110,9 @@ class Ipc(unittest.TestCase):
                 with self.assertRaises(EOFError):
                     reader.read_once(1.0)
                 self.assertEqual(got, [b"a frame"] * last)
+        as_windows_says_it = mock.Mock(**{"poll.side_effect": BrokenPipeError(109, "The pipe has been ended")})
+        with self.assertRaises(EOFError):
+            ipc.FrameReader(as_windows_says_it, _clock.SYSTEM, None, ipc.FrameWatch()).read_once(1.0)
 
     def test_a_hello_of_another_version_is_answered_and_waited_past(self):
         clock = _clock.FakeClock()

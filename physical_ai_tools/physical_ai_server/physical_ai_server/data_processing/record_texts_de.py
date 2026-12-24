@@ -469,9 +469,9 @@ HUB_CHANGED_SINCE_CHECK_DE = ('Auf Hugging Face hat sich der Datensatz inzwische
 # §E2 step 0 (audit M3): a crash marker — a running session, or one never finalized.
 # T1-3: both local-gate refusals happen before anything reaches the hub, also for
 # a copy that was never uploaded (no online version): neither sentence assumes one.
-UPLOAD_IN_SESSION_DE = ('Nicht hochgeladen: Der Datensatz ist nicht vollständig gespeichert. Auf Hugging '
-                        'Face wurde nichts verändert. Wähle im Tab Daten „Reparieren“ oder lade dort die '
-                        'Online-Version, falls es eine gibt.')
+# True as well of a whole dataset whose marker another program held when the lesson ended.
+UPLOAD_IN_SESSION_DE = ('Nicht hochgeladen: Die letzte Aufnahme dieses Datensatzes ist noch nicht abgeschlossen. Auf Hugging '
+                        'Face wurde nichts verändert. Wähle im Tab Daten „Reparieren“: Alle heilen Episoden bleiben erhalten.')
 # §E2 step 5b (audit M3/m2): our own checks found damage. A repair leaves out what is not whole and names it.
 UPLOAD_DAMAGED_DE = ('Nicht hochgeladen: Der Datensatz ist beschädigt. Auf Hugging Face wurde nichts verändert. '
                      'Wähle im Tab Daten „Reparieren“: Alle heilen Episoden bleiben erhalten.')

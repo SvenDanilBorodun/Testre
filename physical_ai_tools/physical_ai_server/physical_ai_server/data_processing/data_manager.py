@@ -1503,6 +1503,7 @@ class DataManager:
     SHUTDOWN_FAILED = 'failed'                # finalize raised: the crash marker stays (F3)
     SHUTDOWN_ALREADY_FINAL = 'already_final'  # the session had already finalized its dataset
     SHUTDOWN_NO_DATASET = 'no_dataset'        # nothing saved yet; a Start's wait was ended
+    SHUTDOWN_MARKER_WAIT_S = 5.0              # of recording_shutdown's 30 s, for a scanner at the crash marker
 
     @_recorder_locked
     def end_for_shutdown(self) -> str:
@@ -1532,6 +1533,11 @@ class DataManager:
         if getattr(self, '_dataset_finalized', False):
             return self.SHUTDOWN_ALREADY_FINAL
         finalized = self.end_after_error()
+        # No later step asks for a marker another program holds, and this thread has the time (recording_shutdown.py).
+        until = time.monotonic() + self.SHUTDOWN_MARKER_WAIT_S
+        while getattr(self, '_marker_held', False) and time.monotonic() < until:
+            time.sleep(0.1)
+            self._clear_session_marker()
         return self.SHUTDOWN_FINALIZED if finalized else self.SHUTDOWN_FAILED
 
     @_recorder_locked

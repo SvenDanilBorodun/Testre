@@ -238,6 +238,7 @@ def test_everyone_who_gives_himself_time_is_known(package):
         ('data_processing/data_manager.py', '_check_dataset_exists'),                           # a Start behind an edit,
         ('data_processing/data_manager.py', '_run_sync_download'),                              # or its sync download
         ('data_processing/data_manager.py', 'wrapper'),                                         # _given_time itself
+        ('data_processing/data_manager.py', 'end_for_shutdown'),                                # recording_shutdown's thread
         ('daten/node_service.py', 'command'),                                                   # /daten/command's group
         ('daten/node_service.py', '_recover'), ('daten/node_service.py', '_recover_held'),      # job and boot threads
         ('daten/node_service.py', '_run_job'), ('daten/node_service.py', 'recover_all'),        # every job of the service

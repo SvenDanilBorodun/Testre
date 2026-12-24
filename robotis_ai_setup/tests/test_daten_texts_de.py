@@ -78,7 +78,7 @@ EXPECTED_D = {
 }
 EXPECTED_R = {
     'HUB_CHANGED_SINCE_CHECK_DE': 'Auf Hugging Face hat sich der Datensatz inzwischen geändert. Es wurde nichts hochgeladen. Öffne den Tab Daten und entscheide, welche Version du behalten willst. Dort steht auch, was „Beide behalten“ bei diesem Datensatz behält.',
-    'UPLOAD_IN_SESSION_DE': 'Nicht hochgeladen: Der Datensatz ist nicht vollständig gespeichert. Auf Hugging Face wurde nichts verändert. Wähle im Tab Daten „Reparieren“ oder lade dort die Online-Version, falls es eine gibt.',
+    'UPLOAD_IN_SESSION_DE': 'Nicht hochgeladen: Die letzte Aufnahme dieses Datensatzes ist noch nicht abgeschlossen. Auf Hugging Face wurde nichts verändert. Wähle im Tab Daten „Reparieren“: Alle heilen Episoden bleiben erhalten.',
     'UPLOAD_BROKEN_DE': 'Nicht hochgeladen: Der Datensatz auf dem Roboter ist unvollständig oder beschädigt. Auf Hugging Face wurde nichts verändert. Lade im Tab Daten die Online-Version, falls es eine gibt.',
     'UPLOAD_NOT_CHECKED_DE': 'Nicht hochgeladen: Der Datensatz konnte gerade nicht geprüft werden. Versuche es gleich noch einmal. Hilft das nicht, prüfe im Tab Daten, ob noch genug Speicher frei ist, und starte die Umgebung neu.',
     'UPLOAD_UNCONFIRMED_DE': 'Hochgeladen, aber Hugging Face hat es noch nicht bestätigt. Im Tab Daten siehst du, ob noch etwas zu tun ist.',
@@ -212,13 +212,15 @@ class QuotesAndTabNames(unittest.TestCase):
 
     def test_no_upload_refusal_assumes_an_online_version_exists(self):
         """T1-3: the local gate refuses BEFORE anything reaches the hub — also a
-        copy that was never uploaded, which has no online version. The two
+        copy that was never uploaded, which has no online version. The
         sentences say what is true either way: nothing changed on Hugging Face,
-        and the online version is an option only if there is one."""
+        and the online version is an option only if there is one. After a lesson
+        it is no option: every take is here, and it would cost the new ones."""
+        self.assertIn('die Online-Version, falls es eine gibt.', R.UPLOAD_BROKEN_DE)
+        self.assertNotIn('Online-Version', R.UPLOAD_IN_SESSION_DE)
         for name in ('UPLOAD_BROKEN_DE', 'UPLOAD_IN_SESSION_DE'):
             text = getattr(R, name)
             self.assertIn('Auf Hugging Face wurde nichts verändert.', text, name)
-            self.assertIn('die Online-Version, falls es eine gibt.', text, name)
             for claim in ('Die Version auf Hugging Face', 'die Version auf Hugging Face'):
                 self.assertNotIn(claim, text, name)
 

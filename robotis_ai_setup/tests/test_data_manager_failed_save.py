@@ -573,6 +573,23 @@ class ASaveIsOnTheDiskBeforeItCounts(_Case):
         self.assertTrue(dm._session_marker_path().exists())
         self.assertEqual((len(uploads), whole(root)), (1, True))
 
+    def test_a_shutdown_asks_for_its_marker_again(self):
+        """No later step does, and it runs in a thread that has the time. Held for one instant, the marker stayed, and the
+        whole dataset had to be repaired."""
+        dm, uploads, root, _ = self.before_the_save_of(2, n=5)
+        marker, tries, real = dm._session_marker_path(), [], os.unlink
+
+        def refused(path, **kw):
+            if pathlib.Path(path) == marker and len(tries) < 3:
+                tries.append(path)
+                raise PermissionError(13, 'held by another program')
+            return real(path, **kw)
+        with mock.patch('os.unlink', refused), mock.patch.object(
+                FSM.save_journal.dataset_paths.platform_compat, 'is_busy', lambda e: isinstance(e, PermissionError)), \
+                mock.patch.object(F._Clock, 'sleep', lambda s: setattr(F._Clock, 't', F._Clock.t + s), create=True):
+            self.assertEqual(dm.end_for_shutdown(), dm.SHUTDOWN_FINALIZED)
+        self.assertEqual((marker.exists(), len(tries), uploads, whole(root)), (False, 3, [], True))
+
     def test_only_the_file_that_is_held_stays_behind(self):
         """At the end of a session nothing waits: the others are on the disk."""
         dm, uploads, root, _ = self.before_the_save_of(1, n=1)

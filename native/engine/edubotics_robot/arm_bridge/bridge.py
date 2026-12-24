@@ -151,7 +151,7 @@ class ArmBridge:
     def _tell_the_station(self, within_s: float) -> bool:
         """``arm_watch.py``: it has heard that the torque comes, and that somebody holds the arm."""
         row = self.rows.tell_now(within_s)
-        return row is not None and row["torqued"] is True and row["held"]
+        return row is not None and row["held"]
 
     def _ask_for_the_finding(self) -> None:
         """A request, so it has its place in the tick; what is no reason but worth a line is said as the driver says it."""
@@ -185,13 +185,12 @@ class ArmBridge:
     def _why_not(self):
         """Why no activation may begin: ``(German, whether the arm is unwell)``."""
         state = self.events.link_state
-        if state is None or state.follower != "ok":
-            return (state.sentence_de if state else "") or driver.agent.MSG_NO_JOINTS, True
+        if state.follower != "ok":
+            return state.sentence_de or driver.agent.MSG_NO_JOINTS, True
         if self.rail.in_setpoint or getattr(self._server(), "on_inference", False):
             return texts_de.RUN_IS_ON_DE, False
         if self.readings.now(READING_S) is None:
-            refusal = self.power.refusal or self._why_unseen()
-            return refusal.sentence_de, True
+            return self._why_unseen().sentence_de, True
         return None
 
     def _row(self) -> dict:

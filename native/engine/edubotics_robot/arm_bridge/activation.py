@@ -101,7 +101,7 @@ class Activation:
             if refused_de and (self.state == agent.STATE_IDLE or self._number == self._about_power):
                 self.fail(refused_de)
                 self._about_power = self._number
-            elif not refused_de and self._number == self._about_power:
+            elif self._number == self._about_power:
                 self._set(agent.STATE_IDLE, agent.MSG_IDLE)
 
     def _on_request(self, _request, response):
@@ -180,4 +180,4 @@ class Activation:
             reading = self._readings.after(time.monotonic(), READING_S)
             if reading is not None and not reading.latches & keys:
                 return ""
-        return "" if answer.ok else answer.sentence_de
+        return "" if answer.ok else answer.sentence_de or texts_de.ACTIVATION_FAILED_DE

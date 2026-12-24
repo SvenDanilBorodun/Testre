@@ -1,0 +1,383 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The arm bridge's rules that no other test would miss (spec C, C4-09; the second check's R2).
+
+Every statement of the bridge was taken out and every condition turned, one at a time; what nothing noticed was taken out for
+good or has its test here."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import time
+
+import pytest
+
+TOOLS = Path(__file__).resolve().parent / "tools"
+sys.path.insert(0, str(TOOLS))
+import product_path  # noqa: E402,F401  (the app's roots)
+import fake_link  # noqa: E402
+from edubotics_boardproto import codes  # noqa: E402
+from edubotics_robot import texts_de as ours  # noqa: E402
+
+pytestmark = pytest.mark.stack
+START = [0.0, 0.9, 0.9, 0.0, 0.0, 0.3]
+TURNED = (50 - 2048) * 0.0015339807878856412     # joint 2 past its end: today's driver refuses it
+HIDDEN = next(code.name for code in codes.CODES if not code.displayed and code.name not in ("ok", "boot"))
+
+
+@pytest.fixture(autouse=True)
+def the_shim():
+    import bridge_rig  # noqa: F401  (before a test names a message)
+
+
+def rig_at(position=START, link=None, **how):
+    from bridge_rig import Rig
+
+    return Rig(link or fake_link.FakeLink(position), **how)
+
+
+def switch(rig, on: bool):
+    from std_srvs.srv import SetBool
+
+    return rig.call(SetBool, "/v1/set_torque", data=on)
+
+
+def whats(rig) -> list:
+    return [what for what, _ in rig.asked()]
+
+
+def limp(rig):
+    rig.until(lambda: rig.bridge.readings.newest and rig.bridge.holds())
+    return rig
+
+
+# ── the card ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_the_card_changes_at_once_and_not_with_the_next_second():
+    with rig_at() as rig:
+        rig.ready()
+        for _ in range(5):
+            assert rig.activate().success
+            rig.state("activating", 0.4)
+            rig.state("active")
+
+
+def test_a_press_without_an_arm_is_a_failure_on_the_card_and_one_in_a_cloud_run_is_none():
+    with rig_at() as rig:
+        rig.ready()
+        rig.server.start_a_run()
+        assert rig.activate().message == ours.RUN_IS_ON_DE
+        time.sleep(0.2)
+        assert rig.states[-1]["state"] == "idle", "nothing is wrong with the arm"
+        rig.server.on_inference = False
+        rig.link.link_state("absent", "absent", "no_board")
+        rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
+        assert rig.activate().message == rig.state("failed")["message"] == fake_link.sentence("no_board")
+        rig.bridge.activation.power("")
+        assert rig.states[-1]["state"] == "failed", "that failure is not about the arm's power, so its power ends nothing"
+
+
+def test_a_press_while_the_board_still_leaves_the_cloud_run_is_refused():
+    """The run is over for the node, the board has not answered ``hold`` yet, and there it would refuse every motion."""
+    from bridge_rig import message
+
+    with rig_at() as rig:
+        rig.ready()
+        rig.server.start_a_run()
+        rig.server.rail.publish(message([(0.0, START)]))
+        rig.until(lambda: rig.bridge.rail.in_setpoint and "setpoint" in whats(rig))
+        rig.link.answer("mode", *["busy"] * 200)
+        rig.server._end_inference()
+        rig.until(lambda: not rig.server.on_inference)
+        assert rig.activate().message == ours.RUN_IS_ON_DE
+
+
+@pytest.mark.parametrize("follower", ["connecting", "lost"])
+def test_a_press_without_a_reason_of_the_link_has_one_of_ours(follower):
+    """Some codes are never shown, and an empty refusal is no answer."""
+    from edubotics_robot.arm_bridge import driver
+    from edubotics_robot.arm_bridge.link_iface import LinkState
+
+    with rig_at() as rig:
+        rig.ready()
+        rig.link.on_its_thread(lambda: rig.link.on_link_state(LinkState(follower, "absent", HIDDEN, "")))
+        answer = rig.activate()
+        assert (answer.success, answer.message) == (False, driver.agent.MSG_NO_JOINTS)
+
+
+@pytest.mark.parametrize("answer, says", [(HIDDEN, ours.ACTIVATION_FAILED_DE), ("busy", fake_link.sentence("busy"))])
+def test_latches_that_stay_send_no_arm_home(answer, says):
+    """Refused by a code nobody shows, or the answer lost and no reading after it: neither is „cleared“."""
+    with rig_at() as rig:
+        rig.ready()
+        rig.link.latch("tracking_stop")
+        rig.link.answer("clear_latch", answer)
+        rig.link.meanwhile("clear_latch", lambda: rig.link.on_its_thread(
+            lambda: setattr(rig.link, "sampling", answer != "busy")))
+        assert rig.activate().success
+        rig.until(lambda: rig.states[-1]["message"] == says)
+        assert rig.states[-1]["state"] == "failed" and "trajectory" not in whats(rig)
+
+
+def test_a_robot_that_starts_is_not_called_limp_a_moment_before_it_is_stiff():
+    from edubotics_robot.arm_bridge import driver
+
+    with rig_at() as rig:
+        assert rig.until(lambda: rig.states)[0]["message"] == driver.agent.MSG_IDLE
+        rig.until(lambda: rig.states[-1]["message"] == ours.ARM_IS_STIFF_DE)
+        assert ours.ARM_IS_LIMP_DE not in {state["message"] for state in rig.states}
+
+
+# ── the arm's power ──────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_start_on_an_arm_that_is_held_says_so(capfd):
+    with rig_at(link=fake_link.FakeLink(START, state="hold")) as rig:
+        rig.until(lambda: not rig.bridge.power.by_itself)
+        assert "energise" not in whats(rig)
+    assert capfd.readouterr().err.count(f"[INFO] {ours.ARM_IS_STIFF_DE}") == 1
+
+
+@pytest.mark.parametrize("latch", ["stop_key", "idle_torque_off"])
+def test_the_start_leaves_an_arm_alone_that_somebody_or_the_board_let_go_of(latch):
+    link = fake_link.FakeLink(START)
+    link.latches = frozenset({latch})
+    with rig_at(link=link) as rig:
+        limp(rig)
+        time.sleep(0.6)
+        assert "energise" not in whats(rig) and rig.states[-1]["message"] == link.latch_sentence(latch)
+        assert rig.activate().success and rig.state("active")
+
+
+def test_a_joint_that_is_still_turned_is_looked_at_as_often_as_a_hand_needs(monkeypatch):
+    """Its number stands in the sentence: twenty looks a second would be twenty cards a second."""
+    from edubotics_robot.arm_bridge import torque
+
+    with rig_at([0.0, TURNED, *START[2:]], asked_for=False) as rig:
+        limp(rig)
+        assert not rig.activate().success
+        looks: list = []
+        whole = torque.driver.look
+        monkeypatch.setattr(torque.driver, "look", lambda position: looks.append(1) or whole(position))
+        time.sleep(1.5)
+        assert len(looks) <= 1
+
+
+def test_a_later_refusal_of_the_board_is_not_taken_back_by_a_look():
+    """The tick had begun for a turned joint; meanwhile a press was refused by the board for another reason."""
+    with rig_at(asked_for=False) as rig:
+        limp(rig)
+        rig.link.answer("energise", "wrongway")
+        assert not switch(rig, True).success
+        rig.bridge.power._look_again(time.monotonic())
+        assert rig.bridge.power.refusal.code == "wrongway"
+
+
+def test_an_arm_that_hangs_by_some_servos_gets_no_power_while_nobody_beats():
+    """Its row says „under power“ already, by the reading; that is no word that somebody holds it."""
+    with rig_at() as rig:
+        rig.ready()
+        rig.link.on_its_thread(lambda: setattr(rig.link, "one_lost_its_power", True))
+        rig.server.sees = False
+        rig.row(held=False, torqued=True)
+        assert switch(rig, True).message == ours.STATION_SILENT_DE and whats(rig).count("energise") == 1
+
+
+# ── the rail ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_run_that_is_being_ended_asks_the_board_for_nothing_more():
+    """The node is slow to end it: its tick goes on for a while, and each row would ask for the mode again."""
+    from bridge_rig import message
+
+    with rig_at() as rig:
+        rig.ready()
+        rig.server._end_inference = lambda *given, **more: True
+        rig.server.start_a_run()
+        rig.link.meanwhile("mode", lambda: rig.link.latch("stop_key"))
+        rig.link.answer("mode", "ok")
+        for _ in range(4):
+            rig.server.rail.publish(message([(0.0, START)]))
+            time.sleep(0.1)
+        assert [asked for asked in rig.asked("energise")] == [("mode", ("setpoint",))]
+
+
+def test_a_mode_that_a_stop_overtook_is_not_entered():
+    """The board stands where it stood; the next row asks again."""
+    from bridge_rig import message
+
+    with rig_at() as rig:
+        rig.ready()
+        rig.link.answer("mode", "overtaken")
+        rig.server.start_a_run()
+        rig.server.rail.publish(message([(0.0, START)]))
+        rig.until(lambda: "mode" in whats(rig))
+        time.sleep(0.2)
+        assert "setpoint" not in whats(rig) and not rig.bridge.rail.in_setpoint
+        rig.server.rail.publish(message([(0.0, START)]))
+        rig.until(lambda: "setpoint" in whats(rig))
+
+
+def test_a_cloud_run_takes_the_arm_from_whoever_checks_an_arrival():
+    from bridge_rig import message
+
+    with rig_at() as rig:
+        rig.ready()
+        before = rig.bridge.rail.generation
+        rig.server.start_a_run()
+        rig.server.rail.publish(message([(0.0, START)]))
+        rig.until(lambda: "setpoint" in whats(rig))
+        assert rig.bridge.rail.generation != before
+
+
+def test_an_arm_that_is_let_go_of_in_a_cloud_run_ends_the_run_by_the_board_s_word_alone():
+    """What interrupts the arm without a word for the page is no reason the page could show."""
+    with rig_at() as rig:
+        rig.ready()
+        rig.server.start_a_run()
+        rig.bridge.rail.interrupted()
+        time.sleep(0.3)
+        assert rig.server.ends == []
+
+
+# ── what is said ─────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_change_of_the_arm_s_power_is_said_at_once():
+    """And not when the rows are looked at the next time, twice a second."""
+    with rig_at() as rig:
+        rig.ready()
+        rig.row(torqued=True)
+        took = []
+        for on in (False, True) * 4:
+            switch(rig, on)
+            begun = time.monotonic()
+            rig.until(lambda on=on: rig.control.rows[-1]["torqued"] is on)
+            took.append(time.monotonic() - begun)
+        assert sorted(took)[-2] < 0.3, took
+
+
+def test_a_link_that_is_gone_is_the_reason_and_not_an_older_refusal():
+    with rig_at(asked_for=False) as rig:
+        limp(rig)
+        rig.link.answer("energise", "wrongway")
+        switch(rig, True)
+        rig.row(follower_code="wrongway")
+        rig.link.link_state("absent", "absent", "no_board")
+        rig.row(follower_code="no_board", follower_message=fake_link.sentence("no_board"))
+
+
+def test_another_event_is_no_name_for_a_servo_that_falls_silent_later():
+    from edubotics_robot.arm_bridge import driver
+
+    with rig_at() as rig:
+        rig.ready()
+        rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
+        rig.link.say("traj_done")
+        rig.link.latch("stop_key")
+        time.sleep(0.6)
+        assert rig.activate().message == driver.agent.MSG_NO_JOINTS
+
+
+def test_every_line_of_the_protokoll_has_one_marker(capfd):
+    with rig_at() as rig:
+        rig.ready()
+        rig.link.latch("stop_key")
+        rig.until(lambda: fake_link.sentence("stop_key") in rig.notices())
+    said = capfd.readouterr().err
+    assert fake_link.sentence("stop_key").startswith("[STOPP]") and "[WARNUNG] [" not in said
+
+
+def test_a_link_that_stays_away_is_lost_once(monkeypatch):
+    from edubotics_robot.arm_bridge import events
+
+    monkeypatch.setattr(events, "MENDED_S", 0.3)
+    with rig_at() as rig:
+        rig.ready()
+        rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
+        rig.link.link_state("connecting", "absent", "session")
+        rig.state("failed")
+        generation = rig.bridge.rail.generation
+        time.sleep(0.5)
+        assert rig.bridge.rail.generation == generation
+
+
+def test_the_board_is_asked_for_its_servos_once_and_seldom_while_it_does_not_answer():
+    with rig_at() as rig:
+        rig.ready()
+        time.sleep(0.5)
+        assert sum(call.what == "finding" for call in rig.link.calls) == 1
+    link = fake_link.FakeLink(START)
+    link.found = None
+    with rig_at(link=link) as rig:
+        rig.ready()
+        time.sleep(1.0)
+        assert sum(call.what == "finding" for call in link.calls) == 1, "each may take two seconds of the tick"
+
+
+def test_an_arm_without_a_gap_is_no_line_in_the_log(monkeypatch):
+    from edubotics_robot.arm_bridge import bridge
+
+    lines: list = []
+    monkeypatch.setattr(bridge, "COUNTED_S", 0.1)
+    monkeypatch.setattr(bridge._LOGGER, "warning", lines.append)
+    with rig_at() as rig:
+        rig.ready()
+        time.sleep(0.6)
+    assert not [line for line in lines if "missed a servo" in line]
+
+
+# ── before there is a node, and without a link ───────────────────────────────────────────────────────────────
+
+def test_a_latch_before_there_is_a_node_stops_nothing_on_the_link_s_thread():
+    """The import of the node's file takes seconds, and the board speaks from the first one."""
+    from bridge_rig import Control
+    from edubotics_robot.arm_bridge.bridge import ArmBridge
+
+    link = fake_link.FakeLink(START)
+    bridge = ArmBridge(link, Control(), True)
+    try:
+        bridge.connect()
+        link.latch("stop_key")
+        seen = bridge.readings.newest
+        time.sleep(0.2)
+        assert bridge.readings.newest is not seen and link._thread.is_alive()
+        assert bridge.activation.message == fake_link.sentence("stop_key")
+    finally:
+        bridge.rows.over = True
+        link.close()
+
+
+@pytest.mark.parametrize("code, state", [("busy", "connecting"), ("armlink_gone", "absent")])
+def test_what_no_connection_means_is_said_unless_the_link_said_more(code, state):
+    from bridge_rig import Control
+    from edubotics_robot.arm_bridge.bridge import ArmBridge
+    from edubotics_robot.arm_bridge.link_iface import LinkState
+
+    link = fake_link.FakeLink(START, connects=code)
+    bridge = ArmBridge(link, Control(), True)
+    bridge.rows.over = True
+    bridge.connect()
+    assert bridge.events.link_state == LinkState(state, "absent", code, fake_link.sentence(code))
+    more = LinkState("absent", "absent", "no_board", fake_link.sentence("no_board"))
+    bridge.events.link_state = more
+    bridge.connect = None
+    link.connect = lambda within: link_iface_answer(code)
+    type(bridge).connect(bridge)
+    assert bridge.events.link_state == more
+
+
+def link_iface_answer(code: str):
+    from edubotics_robot.arm_bridge.link_iface import Answer
+
+    return Answer(False, code, fake_link.sentence(code))
+
+
+def test_the_board_s_clock_is_read_anew_after_the_link_was_away():
+    """Its time went on or began again meanwhile: a reading must not be dated by the old one."""
+    with rig_at() as rig:
+        rig.ready()
+        clock = rig.bridge.readings._map
+        rig.link.link_state("lost", "absent", "no_board")
+        rig.link.link_state("ok", "absent", "ok")
+        assert rig.bridge.readings._map is not clock

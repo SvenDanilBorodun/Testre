@@ -196,7 +196,7 @@ class Power:
             self._in_the_hand = False
         if sample.state in FAULTS or before is None or sample.arrival_s - before.arrival_s >= SILENT_S:
             self._probing, self._in_the_hand = True, False
-        elif sample.state == "limp" and self._probing:
+        elif self._probing:
             self._probing, self._next, self._left = False, 0.0, ATTEMPTS
 
     def tick(self) -> None:
@@ -214,7 +214,7 @@ class Power:
 
     def _look_again(self, now: float) -> None:
         reading = self._readings.now(READING_S)
-        if self._by_the_look and reading is not None:
+        if self._by_the_look:                    # else a press was refused for something else since the tick began
             self._next = now + LOOK_AGAIN_S
             refusal = self._refusal(reading)
             self._stands(refusal, by_the_look=refusal is not None)
@@ -224,9 +224,7 @@ class Power:
         if reading is not None and reading.torqued:
             self.by_itself = False               # held since the environment before this one: it stays held
             self._stiff()
-        elif reading is not None and reading.latches & LEFT_ALONE:
-            self._next = now + RETRY_S
-        else:
+        elif reading is None or not reading.latches & LEFT_ALONE:
             left, self._left = self._left - 1, 0
             answer, asked = self._try(since, now + BEFORE_S)
             if answer.ok:

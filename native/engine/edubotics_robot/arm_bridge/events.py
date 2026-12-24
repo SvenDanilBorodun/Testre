@@ -79,7 +79,6 @@ class Events:
         _LOGGER.info(f"the arm reports {event.code}")
         if event.code == "boot":
             if self._readings.newest is not None:
-                self._latches = frozenset()
                 self._rail.interrupted(texts_de.ARM_BOARD_RESTARTED_DE)
                 self._activation.fail(texts_de.ARM_BOARD_RESTARTED_DE)
             return

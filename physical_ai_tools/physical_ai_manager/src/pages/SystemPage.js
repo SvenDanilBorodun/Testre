@@ -478,13 +478,16 @@ export default function SystemPage() {
     try {
       const { ok, data } = await sysFetch('/cameras/scan');
       if (ok && Array.isArray(data.cameras)) {
+        // At a station a new list begins with what it knows now: a camera that was moved has another link, and
+        // under a link that stayed there may be another camera. What was picked before was picked of an old list.
+        const known = (onWindows && await refreshAgentStatus()) || agentStatus;
         setScanCameras(data.cameras);
         // Seed the role dropdowns from any roles already persisted in the .env.
         const seed = {};
-        (agentStatus?.cameras || []).forEach((c) => {
+        (known?.cameras || []).forEach((c) => {
           if (c.path) seed[c.path] = c.role || '';
         });
-        setRoles((prev) => ({ ...seed, ...prev }));
+        setRoles((prev) => (onWindows ? seed : { ...seed, ...prev }));
         if (data.cameras.length === 0) toast('Keine Kamera gefunden.', { icon: toastIcon('info') });
       } else {
         const says = 'Kameras konnten nicht gesucht werden.';
@@ -495,7 +498,7 @@ export default function SystemPage() {
     } finally {
       setCamScanning(false);
     }
-  }, [stopPreview, agentStatus, onWindows, refuse, unreachableDe]);
+  }, [stopPreview, agentStatus, refreshAgentStatus, onWindows, refuse, unreachableDe]);
 
   const handleSaveRoles = useCallback(async () => {
     // Drop anything the profile does not allow, which on a both-role profile is
@@ -503,9 +506,12 @@ export default function SystemPage() {
     // matters when the student changes Robotertyp AFTER assigning roles: the
     // now-invalid selection is dropped exactly like an unassigned camera (and
     // the <select> below already shows it as unassigned), rather than being
-    // POSTed for the agent to refuse.
+    // POSTed for the agent to refuse. A station's camera that is not in the list keeps its role
+    // unless one in the list has taken it: each role is given once.
+    const listed = scanCameras.map(({ path }) => path);
     const cameras = Object.entries(roles)
-      .filter(([, r]) => allowedCameraRoles.includes(r))
+      .filter(([path, r]) => allowedCameraRoles.includes(r)
+        && (!onWindows || listed.includes(path) || !listed.some((other) => roles[other] === r)))
       .map(([path, role]) => ({ path, role }));
     setSavingRoles(true);
     setRefusal(null);
@@ -520,7 +526,7 @@ export default function SystemPage() {
       setSavingRoles(false);
       refreshAgentStatus();
     }
-  }, [roles, allowedCameraRoles, stopPreview, refreshAgentStatus, refuse, saidBy, unreachableDe]);
+  }, [roles, scanCameras, allowedCameraRoles, stopPreview, refreshAgentStatus, onWindows, refuse, saidBy, unreachableDe]);
 
   // ── Umgebung starten / stoppen ─────────────────────────────────────────────
   // `armFallsConfirmed`: the student confirmed that the start recreates the

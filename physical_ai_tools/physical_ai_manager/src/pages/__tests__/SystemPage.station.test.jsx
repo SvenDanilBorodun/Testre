@@ -782,6 +782,72 @@ describe('the cameras', () => {
     expect(within(first).getAllByRole('option').map((option) => option.textContent)).toEqual(['— Rolle —', 'Szene']);
   });
 
+  // The two windows of a class, a cable in another socket, a camera that was replaced: what the page showed before is old then.
+  const TOWER = { path: 'usb-1', name: 'Turm' };
+  const WRIST = { path: 'usb-2', name: 'Handgelenk' };
+  const lessonOf = (...cameras) => {
+    const status = { ...statusOf('follower only'), cameras };
+    status.robot_profiles[0].camera_roles = ['scene', 'gripper'];
+    return status;
+  };
+  const list = (...cameras) => { answers['GET /cameras/scan'] = [200, { ok: true, cameras }]; };
+  const roleOf = (camera) => screen.getByRole('combobox', { name: `Rolle für ${camera.name}` });
+  const give = (camera, role) => fireEvent.change(roleOf(camera), { target: { value: role } });
+  const saved = async () => { await press('Zuordnung speichern'); return sent('/cameras/roles').at(-1).cameras; };
+
+  it('a camera that was moved has its new link, and the old one is not sent again', async () => {
+    list(TOWER, WRIST);
+    const view = mount(lessonOf({ ...TOWER, role: 'scene' }, { ...WRIST, role: 'gripper' }));
+    await press('Kameras suchen');
+    expect(roleOf(TOWER)).toHaveValue('scene');
+    const moved = { path: 'usb-4', name: 'Turm' };
+    list(moved, WRIST);
+    mockPi.refreshAgentStatus.mockResolvedValue(lessonOf({ ...moved, role: 'scene' }, { ...WRIST, role: 'gripper' }));
+    await press('Kameras suchen');             // the page's own status is from before
+    expect(view.container.textContent).not.toContain(TOWER.path);
+    expect(roleOf(moved)).toHaveValue('scene');
+    expect(await saved()).toEqual([{ path: 'usb-4', role: 'scene' }, { path: 'usb-2', role: 'gripper' }]);
+  });
+
+  it('a camera that was replaced gives its role away', async () => {
+    const NEW = { path: 'usb-3', name: 'Neue' };
+    list(TOWER, NEW);
+    mount(lessonOf({ ...TOWER, role: 'scene' }, { ...WRIST, role: 'gripper' }));
+    await press('Kameras suchen');
+    give(NEW, 'gripper');
+    expect(await saved()).toEqual([{ path: 'usb-1', role: 'scene' }, { path: 'usb-3', role: 'gripper' }]);
+  });
+
+  it('one that is unplugged just now keeps its role', async () => {
+    list(TOWER);
+    mount(lessonOf({ ...TOWER, role: 'scene' }, { ...WRIST, role: 'gripper' }));
+    await press('Kameras suchen');
+    expect(await saved()).toEqual([{ path: 'usb-1', role: 'scene' }, { path: 'usb-2', role: 'gripper' }]);
+    give(TOWER, '');
+    expect(await saved()).toEqual([{ path: 'usb-2', role: 'gripper' }]);
+  });
+
+  it('a list that is looked up anew shows no role the station is not sure of', async () => {
+    // Two of one model, swapped: under each link is the other one, and „Szene“ from before would be saved without a look.
+    list(TOWER, WRIST);
+    mount(lessonOf());
+    await press('Kameras suchen');
+    give(TOWER, 'scene');
+    await saved();
+    mockPi.refreshAgentStatus.mockResolvedValue(lessonOf());
+    await press('Kameras suchen');
+    expect(roleOf(TOWER)).toHaveValue('');
+    expect(await saved()).toEqual([]);
+  });
+
+  it('a station that does not answer in between: the list stands with what the page knew', async () => {
+    list(TOWER);
+    mount(lessonOf({ ...TOWER, role: 'scene' }));
+    await press('Kameras suchen');
+    expect(roleOf(TOWER)).toHaveValue('scene');
+    expect(refusal()).toBeNull();
+  });
+
   it('a preview that does not come is no broken picture', async () => {
     answers['GET /cameras/scan'] = 'cameras: scan';
     mount(statusOf('follower only'));

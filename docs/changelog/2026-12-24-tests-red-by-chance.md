@@ -1,0 +1,13 @@
+# 2026-12-24 — tests that were red by chance
+
+- **Why.** A test that is red although the product is right costs the merge of another branch about 50 minutes. Every red job of ten days was read (12-14 to 12-24: 352 runs, 10 623 jobs, 111 red), beside the times and values the proof's artifacts hold.
+- **What made them red.** Hardly ever a bound.
+  - *A number that a stand-in made up.* „Windows gave the free port twice" was the fake robot tier's process number modulo 1 000: 4376 and 5376. The product relies on no new port (both ends prove a preamble of their own for each tier), but the test still shows that the capture process gets the new one; the fake counts now.
+  - *A random value with a special case.* A key id of 16 hex digits has no letter once in 1 850: put in capitals it is the same, right id.
+  - *An order nobody promised.* asyncio begins the next accept in its own time. A fault armed for „the accept after this connection" may end the listener before the connection the test still wanted.
+  - *An instant of Windows'.* Whoever renames a file has it open for deletion until he closes it, and Python's `open` shares no deletion: a reader in that instant is refused. The library's readers have `platform_compat.patience` for it, the test that waited for a record had none.
+  - *A thing that lasts as long as a computation happens to take.* „One call of C holds the interpreter" was a sum of 300 million numbers, and a slow machine had not asked its 40 questions by then. The program loops in C over a mapped byte now, until the test sets it. A student is not affected: a breakpoint given while the program computes stopped it on the very next line, 120 of 120 times.
+  - *A copy of the whole test process.* `preexec_fn` makes `subprocess` fork, and after 58 minutes there was no memory for it. A shell that ignores the interrupt is the case itself.
+- **Three bars met on a busy machine.** The bar stays; the work is tried again, up to three or five times, and the fastest counts: load holds up one try now and then, a product that waits holds up every one. A test that starts a tier asserts everything else of every try.
+- **What was not changed.** 145 comparisons of a measured time with a bound, five rounds on a Mac at load 40 to 68: none used more than half of the room beside the wait it asks for. On GitHub the slowest React test took 1.6 of its 5 s.
+- **No fence for „two ports the system chose".** Three tests compare ports for being different, and all three are right to: two that are open at once, a port that must be another because the first is held, and the fake's own count. A fence would have had only false alarms.

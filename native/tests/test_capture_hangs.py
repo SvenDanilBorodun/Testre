@@ -175,6 +175,24 @@ def test_a_list_that_takes_longer_than_a_try_may_costs_no_camera(monkeypatch):
         assert not app.ended.is_set()
 
 
+def test_no_event_waits_at_all():
+    """``App.does`` tells only a wait for a call that hangs, since a machine may be held up. Not at each of three times."""
+    camera = fake_pc.Camera("tower", fps=30.0)
+    with App(camera, scene=camera) as app:
+        kit = {"roles": app.kit, "used": ["scene"], "profile": "legacy"}
+        one = {"device": camera.link(), "arrived": camera.arrived}
+        events = {"scan": {}, "roles": kit, "preview_start": {"number": 1, **one}, "preview_stop": {"number": 1}, "probe": one,
+                  "bridge_start": {"ingest_port": app.ingest.port, "preamble": PREAMBLE, **kit}, "bridge_stop": {}}
+        assert set(events) == set(app.operations._does)
+        for event, fields in events.items():
+            took = []
+            for _ in range(3):
+                begun = time.monotonic()
+                app.operations.do({"event": event, **fields})
+                took.append(time.monotonic() - begun)
+            assert min(took) < 0.5, (event, took)
+
+
 def test_a_question_that_hangs_gives_no_sign_of_life(short, monkeypatch):
     """The station ends a process that says nothing for half a minute. One that works at it goes on saying so."""
     monkeypatch.setattr(camera_owner, "OPEN_HUNG_S", 4)
@@ -350,6 +368,21 @@ def test_a_worker_that_fails_again_and_again_is_no_camera_that_may_work(short, m
         assert app.ended.wait(10)
 
 
+@pytest.mark.parametrize("profile", ["legacy", "tower_v1"])
+def test_a_camera_that_works_at_its_second_try_only_is_waited_for(short, monkeypatch, profile):
+    """In every process anew: a lesson without a picture, beside a camera that hangs."""
+    monkeypatch.setattr(camera_bridge, "_FIRST_FRAME_REOPEN_S", 3.0)
+    monkeypatch.setattr(bridge, "TRIED_S", 2.0)
+    scene = fake_pc.Camera("tower", fps=30.0, open_s=1.5, silent=True, read_s=0.2)
+    sick = fake_pc.Camera("wrist", fake_pc.WRIST_KIND, fps=30.0)
+    with App(scene, sick, scene=scene, gripper=sick) as app:
+        beside_one_that_hangs(app, scene, profile)
+        wait_until(lambda: len([one for one in app.pc.opens if one[1] == "tower"]) == 2, 40.0)
+        scene.silent = False
+        app.wait_for("scene", state=bridge.STREAMING, within_s=15.0)
+        assert not app.ended.is_set()
+
+
 def test_a_tower_whose_worker_ends_while_it_streams_counts_no_longer(short, monkeypatch):
     """Its loop ends by an error of ours and it stays off: nobody is left who could end its try."""
     is_over, real = threading.Event(), bridge.TowerWorker._hand_over
@@ -372,6 +405,7 @@ def test_a_tower_whose_worker_ends_while_it_streams_counts_no_longer(short, monk
 def test_a_camera_given_up_while_windows_answers_nobody_is_waited_for_no_longer(monkeypatch, profile):
     """Its next try would say so too, and waits half a minute for the list before it."""
     monkeypatch.setattr(bridge, "TRIED_S", 3.0)
+    monkeypatch.setattr(bridge, "TRIES", 1)
     camera = fake_pc.Camera("tower", fps=30.0, read_s=0.2)
     with App(camera, scene=camera) as app:
         app.lesson(profile)

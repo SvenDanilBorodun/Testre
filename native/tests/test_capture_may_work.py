@@ -9,6 +9,7 @@ Said too soon, a camera that opens slowly never opens. Never said, the hung one 
 after every second, by what the world knows and not by how ``Seat`` does it:
 
 * **Pictures that flow work**, and so may a try to get them that was begun while there was time: it is waited for to its end.
+  The first two of a lesson always are, and what lies between them: whoever needs the second needs it in every process anew.
 * **Without pictures that flow it is over** in the second in which the time is up and the try of that moment has ended, whatever
   came in between: one picture, a plug that went and came, an open that failed.
 """
@@ -28,7 +29,7 @@ from edubotics_capture import bridge, mf_devices, roles  # noqa: E402
 from edubotics_capture import cameras as camera_owner  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
-FLOW_S, PAUSE_S, TIME_S = 5.0, 3.0, 30.0         # what the module promises; its own names are held to it below
+FLOW_S, PAUSE_S, TIME_S, TRIES = 5.0, 3.0, 30.0, 2          # what the module promises; its own names are held to it below
 DEVICE = mf_devices.Device("link", "Kamera", 1)
 
 
@@ -43,7 +44,7 @@ class World:
         self.seat = bridge.Seat("scene", False, self, self, lambda: None)
         self.began, self.flowed_at = self.now, None
         self.run_since = self.last = float("-inf")           # of the pictures that come without a pause
-        self.try_since, self.away_since, self.is_owed = None, None, False
+        self.tried, self.try_since, self.out_since, self.is_owed = 0, None, None, False
         self.said: list = []                                  # (second, may_work), for a failure's message
 
     # what the seat asks its world
@@ -66,16 +67,19 @@ class World:
         may = self.seat.may_work
         self.said.append((round(self.now - self.began, 1), may))
         flows = self.last - self.run_since >= FLOW_S and self.now - self.last < PAUSE_S
-        if flows or self.is_owed or (self.flowed_at is None and self.state == roles.HERE):
+        if self.out_since is not None and self.now - self.out_since >= FLOW_S:
+            assert not may, ("it is not there", self.said[-12:])
+        elif flows or self.is_owed or (self.try_since is None and self.tried < TRIES and self.state == roles.HERE):
             assert may, ("it works, or its try is not over", self.said[-12:])
-        elif self.flowed_at is not None and self.try_since is None and self.now - self.flowed_at >= TIME_S:
+        elif (self.try_since is not None or self.tried >= TRIES) and self.now - self.flowed_at >= TIME_S:
             assert not may, ("no picture has flowed for so long", self.now - self.flowed_at, self.said[-12:])
 
     # what happens to it, as its worker finds it out
     def tries(self, opens_s: float = 1.0, fails: bool = False) -> bool:
         assert self.seat.was_there()
         self.opens_s, self.fails, self.try_since = opens_s, fails, self.now
-        self.is_owed = self.flowed_at is None or self.now - self.flowed_at < TIME_S
+        self.tried += 1
+        self.is_owed = self.tried <= TRIES or self.now - self.flowed_at < TIME_S
         self.flowed_at = self.now if self.flowed_at is None else self.flowed_at
         try:
             self.seat.open(None)
@@ -112,17 +116,18 @@ class World:
     def errs(self) -> None:
         """A fault of ours in its worker, before or in a try."""
         self.flowed_at = self.now if self.flowed_at is None else self.flowed_at
+        self.tried += self.try_since is None
         self.seat.is_given_up()
         self.ends()
         self.passes(bridge.RETRY_S)
 
     def is_out(self, seconds: float) -> None:
-        self.state = roles.LOST
+        self.state, self.out_since = roles.LOST, self.now
         self.ends()
         for _ in range(max(1, round(seconds))):
             self.seat.was_there()
             self.passes(seconds / max(1, round(seconds)))
-        self.state = roles.HERE
+        self.state, self.out_since = roles.HERE, None
 
     def is_over_within(self, limit_s: float, life) -> float:
         """How long until it is no camera that may work, two looks a second apart as the process does it."""
@@ -206,6 +211,37 @@ def test_an_open_that_is_refused_once_ends_nothing_and_a_long_one_does(world):
     assert not world.seat.may_work
 
 
+@pytest.mark.parametrize("opens_s", [12.0, 45.0, 100.0])
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_second_try_is_waited_for_whatever_the_first_took(world, opens_s, fails):
+    """A camera that works at its second open only. ``judge`` holds what lies between the two as well."""
+    if world.tries(opens_s, fails):
+        world.falls_silent(20.0)
+    world.tries(opens_s), world.passes(5.0), world.gives(10.0)
+    assert world.seat.may_work
+
+
+@pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize("pictures_s", [None, 0.0, 20.0])
+def test_and_the_third_is_not(world, fails, pictures_s):
+    """Neither a picture nor a refused open gives a camera two more: it would count for ever."""
+    for _ in range(TRIES):
+        if world.tries(40.0, fails and pictures_s is None):
+            if pictures_s is not None:
+                world.gives(pictures_s)
+            world.falls_silent(30.0)
+    assert not world.seat.may_work
+    world.tries(40.0, fails)
+    assert not world.seat.may_work
+
+
+def test_a_new_lesson_has_two_of_its_own(monkeypatch):
+    before = World(monkeypatch)
+    for _ in range(TRIES + 1):
+        before.tries(40.0, fails=True)
+    test_the_second_try_is_waited_for_whatever_the_first_took(World(monkeypatch), 45.0, False)
+
+
 def test_a_second_try_after_a_quick_one_that_gave_nothing(world):
     """Two reads of ten seconds, as Media Foundation's: there is time for another try, and that is waited for to its end."""
     world.tries(1.0), world.falls_silent(20.0)
@@ -229,6 +265,7 @@ def test_a_picture_that_comes_late_once_ends_nothing(world):
 def test_random_lives(monkeypatch):
     for seed in range(1000):
         dice, world = random.Random(seed), World(monkeypatch)
+        world.passes(dice.choice((0.0, 0.0, 0.0, 35.0)))
         while world.now - world.began < 400.0:
             if world.tries(dice.choice((0.2, 1.0, 1.0, 8.0, 45.0)), fails=dice.random() < 0.2):
                 if dice.random() < 0.7:
@@ -243,4 +280,4 @@ def test_random_lives(monkeypatch):
 
 
 def test_the_numbers_are_the_module_s():
-    assert (bridge.DELIVERS_S, bridge.camera_bridge._SILENCE_REOPEN_S, bridge.TRIED_S) == (FLOW_S, PAUSE_S, TIME_S)
+    assert (bridge.DELIVERS_S, bridge.camera_bridge._SILENCE_REOPEN_S, bridge.TRIED_S, bridge.TRIES) == (FLOW_S, PAUSE_S, TIME_S, TRIES)

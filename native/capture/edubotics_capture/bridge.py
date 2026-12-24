@@ -40,7 +40,8 @@ CAPTURE_JPEG_QUALITY = 95
 STALE_NS = 500_000_000
 JUDGE_S = 1.0
 DELIVERS_S = 5.0                 # a camera whose last good picture is older gives none; after 3 s it is opened again
-TRIED_S = 30.0                   # without pictures that flow: time for a try that gives none (two reads of 10 s) and another
+TRIED_S = 30.0                   # without pictures that flow: so long one more try is begun that is waited for
+TRIES = 2                        # and so many of a lesson are waited for whatever they take: a camera may need the second
 OPENS_S = 3.0                    # a camera of a lesson that has not given its first picture by then is said to be opening
 RETRY_S = 2.0                    # after an open that failed, as today's bridge
 CLOSING_S = 0.5                  # between a camera's release and its next open, as today's bridge
@@ -154,10 +155,11 @@ class Seat:
 
     ``may_work``: pictures have flowed in the last ``TRIED_S``, or a try to get some that was begun in that time is not over: it
     is waited for to its end, since an open takes up to a minute, the first read some seconds, and a tower's first pictures are
-    only looked at. The first try is always waited for and begins the time; its worker may have waited for Windows' list before
-    it. Pictures flow once they have come for ``DELIVERS_S`` without a pause that their reader would call a silence; one picture
-    is none that flows, and neither it nor a plug that went and came begins the time anew. Never for one that has been out for
-    ``DELIVERS_S``."""
+    only looked at. The first ``TRIES`` of a lesson are always waited for, and so is the next of them: whoever needs the second
+    needs it in every process anew, and one too many ends by itself. The first begins the time; its worker may have waited for
+    Windows' list before it. Pictures flow once they have come for ``DELIVERS_S`` without a pause that their reader would call a
+    silence; one picture is none that flows, and neither it nor a plug that went and came begins the time or the count anew.
+    Never for one that has been out for ``DELIVERS_S``."""
 
     def __init__(self, role: str, tower: bool, cameras: _cameras.Cameras, roles: _roles.Roles, look) -> None:
         self.role, self.tower = role, tower
@@ -169,8 +171,9 @@ class Seat:
         self.sentence = ""
         self.is_compressed = True
         self._flowed_at: Optional[float] = None  # when pictures last flowed, or the first try to get some began
-        self._is_waited_for = False              # a try that was begun in time and is not over
-        self._waits_for_first = False            # a try to get pictures has not given any yet
+        self._tries = 0                          # to get pictures, in this lesson
+        self._has_given: Optional[bool] = None   # the one that is on: any picture yet; ``None`` between two
+        self._is_waited_for = False              # it, or the next one
         self._out_since: Optional[float] = None
         self.good_at = float("-inf")             # when the last good picture came
         self.flows_since = float("-inf")         # and since when they come without a pause
@@ -199,7 +202,7 @@ class Seat:
             return True
         self.is_(state)
         self._out_since = time.monotonic() if self._out_since is None else self._out_since
-        self._is_waited_for = False
+        self._is_over()
         return False
 
     @property
@@ -215,8 +218,8 @@ class Seat:
         state, device = self._roles.camera(self.role)
         if state != _roles.HERE:
             raise _cameras.Unavailable(state)
-        self.is_opening, self._waits_for_first, self._is_waited_for = True, True, self._has_time()
         self._begins()
+        self.is_opening = True
         try:
             camera = self._cameras.open(device, self.tower, stopped)
         except BaseException as why:
@@ -234,9 +237,9 @@ class Seat:
         now = time.monotonic()
         if now - self.good_at >= camera_bridge._SILENCE_REOPEN_S:
             self.flows_since = now
-            if not self._waits_for_first:        # this try has given some before: they do not flow
+            if self._has_given:                  # some before: they do not flow
                 self._is_waited_for = False
-        self.good_at, self._waits_for_first = now, False
+        self.good_at, self._has_given = now, True
         if now - self.flows_since >= DELIVERS_S:
             self._flowed_at = now
         if self.state != STREAMING:              # after the time of its picture, or whoever looks in between misses one
@@ -244,11 +247,17 @@ class Seat:
 
     def is_given_up(self) -> None:
         """This try: it did not open, is silent, sends damaged pictures or is no tower, or its worker failed."""
-        self._begins()
-        self._is_waited_for = False
+        if self._has_given is None:              # before it could try: that counts as one, or it would never end
+            self._begins()
+        self._is_over()
 
     def _begins(self) -> None:
+        self._tries += 1
+        self._has_given, self._is_waited_for = False, self._tries <= TRIES or self._has_time()
         self._flowed_at = time.monotonic() if self._flowed_at is None else self._flowed_at
+
+    def _is_over(self) -> None:
+        self._has_given, self._is_waited_for = None, self._tries < TRIES
 
     def has(self, camera: _cameras.Camera) -> bool:
         state, device = self._roles.camera(self.role)

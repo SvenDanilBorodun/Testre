@@ -46,22 +46,45 @@ MISSING_ON_WINDOWS = {
 OWN_MODULES = {"runner_limits", "supervisor", "edubotics_debug", "robot"}
 
 
+def _above(module: str) -> list:
+    parts = module.split(".")
+    return [".".join(parts[:count]) for count in range(1, len(parts))]
+
+
+@pytest.mark.depsfree
+def test_the_names_a_file_uses_are_taken_as_it_imports_them():
+    text = ("import importlib.util, os, xml.dom.minidom as dom\nfrom typing import Callable\n"
+            "def f():\n    import resource\n    importlib.util.find_spec(os.path.join(resource.RLIMIT_AS))\n"
+            "importlib.reload(dom.parse)\n")
+    assert set(_module_uses(ast.parse(text))) == {
+        ("<module>", "importlib.util", None), ("<module>", "os", None), ("<module>", "xml.dom.minidom", None),
+        ("<module>", "typing", "Callable"), ("f", "resource", None), ("f", "importlib.util", "find_spec"), ("f", "os", "path"),
+        ("f", "resource", "RLIMIT_AS"), ("<module>", "importlib", "reload"), ("<module>", "xml.dom.minidom", "parse")}
+
+
 def _module_uses(tree: ast.AST):
-    """``(function, module, attribute or None)`` of every standard-library name a file uses."""
-    imported = {}
-    owner = {}
+    """``(function, module, attribute or None)`` of every standard-library name a file uses. A module is taken by the whole
+    name it is imported by: ``import importlib.util`` is what puts ``util`` there, and before it ``importlib`` has none."""
+    imported, owner = {}, {}
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for inner in ast.walk(node):
                 owner[id(inner)] = node.name                 # breadth first: the innermost function is written last
+    for node in ast.walk(tree):
+        where = owner.get(id(node), "<module>")
         if isinstance(node, ast.Import):
             for alias in node.names:
-                imported[alias.asname or alias.name.split(".")[0]] = (alias.name.split(".")[0], node)
-    for name, (module, node) in imported.items():
-        yield owner.get(id(node), "<module>"), module, None
-        for use in ast.walk(tree):
-            if isinstance(use, ast.Attribute) and isinstance(use.value, ast.Name) and use.value.id == name:
-                yield owner.get(id(use), "<module>"), module, use.attr
+                imported[alias.asname or alias.name] = alias.name
+                if alias.asname is None:                     # it brings the packages above it along
+                    imported.update({above: above for above in _above(alias.name)})
+                yield where, alias.name, None
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                yield where, node.module, alias.name
+    for use in ast.walk(tree):
+        if isinstance(use, ast.Attribute) and ast.unparse(use) not in imported and (
+                module := imported.get(ast.unparse(use.value))):
+            yield owner.get(id(use), "<module>"), module, use.attr
 
 
 def _runner_uses():
@@ -84,10 +107,11 @@ def test_what_windows_lacks_is_in_the_functions_the_broker_replaces():
     assert found == MISSING_ON_WINDOWS
 
 
-@pytest.mark.windows
+@pytest.mark.depsfree
 def test_the_list_of_missing_names_is_windows_own():
-    """Asked of an interpreter of its own: in this one another test may have put a module there that Windows has not. A folder
-    of the server package is called ``resource``, and Python takes any folder on its path for a package; it is none."""
+    """Asked on every platform, and only Windows lacks any: the runner's home is Linux. In an interpreter of its own, since in
+    this one another test may have put a module there that Windows has not. A folder of the server package is called
+    ``resource``, and Python takes any folder on its path for a package; it is none."""
     uses = sorted({(module, attribute or "") for _rel, _function, module, attribute in _runner_uses()})
     code = """
 import importlib, json, sys
@@ -95,7 +119,7 @@ lacking = set()
 for module, attribute in json.loads(sys.argv[1]):
     try:
         loaded = importlib.import_module(module)
-        if loaded.__spec__.origin is None and hasattr(loaded, "__path__"):
+        if loaded.__spec__.origin is None:
             raise ImportError("a folder")
     except ImportError:
         lacking.add(module)
@@ -106,7 +130,8 @@ print(json.dumps(sorted(lacking)))
 """
     done = subprocess.run([sys.executable, "-I", "-c", code, json.dumps(uses)], capture_output=True, text=True,
                           timeout=CHILD_TIMEOUT_S)
-    assert set(json.loads(done.stdout)) == {name for names in MISSING_ON_WINDOWS.values() for name in names}, done.stderr
+    lacking = {name for names in MISSING_ON_WINDOWS.values() for name in names} if sys.platform == "win32" else set()
+    assert set(json.loads(done.stdout)) == lacking, done.stderr
 
 
 @pytest.mark.depsfree

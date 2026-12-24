@@ -233,7 +233,8 @@ class Account:
                 staged = None
         now = now._replace(holds=holds, code=self._code)
         if now != was and not self._tried("write down what was seen", self._store_module._atomic_write_json,
-                                          str(self.calibration / kit_calib.SEEN), {"v": 1, **now._asdict()}):
+                                          str(self.calibration / kit_calib.SEEN), {"v": 1, **now._asdict()}) \
+                and winner not in waiting:
             staged = None                                    # a copy nobody could tell from a measurement of our own
         self._holds = holds
         self._whose |= {holds["fingerprint"]: holds["folder"]} if holds else {}

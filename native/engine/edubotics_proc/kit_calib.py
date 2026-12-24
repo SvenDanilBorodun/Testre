@@ -35,6 +35,7 @@ is what its account had SEEN. One account has the robot at a time (``owner.lock`
 fingerprints of all records that lie there (``seen.json``, in its own folder, in the order it first saw them). What it
 measures afterwards is newer than all of them, and none of them can say that of it: nobody has seen a record that is not
 measured yet. So a forger can call his own newer than what is there, as he can measure anew, and never than what comes.
+A record counts from the moment the store has written it whole, also while it still waits beside its place (``WAITING``).
 A folder that could not be read at a start is written down as well: that an account had not seen a record says nothing then.
 Only where nothing is known of two (a folder put back from a copy, a list that is lost) the time in the document is asked,
 which no copying changes.

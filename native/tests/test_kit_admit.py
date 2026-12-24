@@ -1163,6 +1163,22 @@ def test_a_disk_that_is_full_at_that_moment_rejects_nothing(pc, monkeypatch, tmp
     assert pc.start(A)["code"] == "own" and pc.reads(A) == second
 
 
+def test_it_is_put_in_its_place_although_the_list_cannot_be_written(pc, monkeypatch):
+    """It is this account's own: without a list it is what it was, a measurement."""
+    from physical_ai_server.workflow.autocal import store
+
+    pc.start(A)
+    pc.measure(A)
+    pc.start(A)
+    second = pc.stopped_while_saving(A)
+    with monkeypatch.context() as patch:
+        def full(*_):
+            raise OSError(errno.ENOSPC, "no space left")
+        patch.setattr(store, "_atomic_write_json", full)
+        assert pc.start(A)["created_utc"] == second["created_utc"] and pc.reads(A) == second
+    assert pc.start(A)["changed"] is True and pc.start(A)["changed"] is False and pc.reads(A) == second
+
+
 def test_a_scanner_that_has_what_was_just_brought_in_rejects_nothing(pc, monkeypatch):
     """The store answers „none“ for a file it could not open as well."""
     pc.start(A)

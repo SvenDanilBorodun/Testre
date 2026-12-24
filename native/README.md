@@ -115,7 +115,7 @@ python3 native/protocol/render.py --check    # what CI's tests also check
 native/packaging/make_dev_venv.sh            # .venv-native: CPython 3.13 with the Linux locks
 .venv-native/bin/python -m pytest native/tests -q
 # The server suite on the native stack; on Linux, EDUBOTICS_NATIVE_STACK=1 judges it as the proof's Linux leg does.
-(cd physical_ai_tools/physical_ai_server && ../../.venv-native/bin/python -m pytest test/ -q -n auto --dist loadfile)
+(cd physical_ai_tools/physical_ai_server && ../../.venv-native/bin/python -m pytest test/ -q -n auto --dist loadfile --max-worker-restart=0)
 cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_*.py' -v
 python3 native/tests/tools/make_rail_fixture.py --check
 native/firmware/host/fuzz/run_fuzz_container.sh frame 10000000   # local, Docker; not CI

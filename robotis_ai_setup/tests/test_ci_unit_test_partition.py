@@ -6,7 +6,7 @@
 
 Round 1 of the native app took python-tests past its 45-minute limit (the
 ``test_native_*`` modules compile C and run the soft board), so the deps-free
-suite is split in two: python-tests' „Unit tests" step runs the part ``main``,
+suite is split in two: python-unit-tests' „Unit tests" step runs the part ``main``,
 the job native-tests the part ``native`` of .github/scripts/unit_test_partition.py,
 whose one predicate over the file name puts every module in exactly one part.
 This holds ci.yml to exactly those two calls, the parts to every module
@@ -45,7 +45,7 @@ partition = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(partition)
 
 # The jobs and the part each runs.
-JOB_PARTS = {"python-tests": "main", "native-tests": "native"}
+JOB_PARTS = {"python-unit-tests": "main", "native-tests": "native"}
 # A step that runs ONE module a second time, on purpose: the firewall test as root (SA-05), and the secret
 # scan's real-binary class with the installed gitleaks (secret-scan's self-test; it skips in the partition run).
 SECOND_RUNS = {"test_pi_firewall_netns.py", "test_secret_scan_config.py"}
@@ -128,7 +128,7 @@ class CiRunsEachModuleOnce(unittest.TestCase):
         jobs = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]
         self.assertEqual(str((jobs["native-tests"].get("env") or {}).get("EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE")),
                          "1")
-        self.assertNotIn("EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE", jobs["python-tests"].get("env") or {})
+        self.assertNotIn("EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE", jobs["python-unit-tests"].get("env") or {})
         self.assertNotIn("if", jobs["native-tests"], "it runs on every trigger of ci.yml")
 
 

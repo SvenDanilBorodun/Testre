@@ -830,9 +830,9 @@ class SceneCalibration:
             self._approved = None
         if self._camera.profile() == 'legacy':
             return _t.CAMERA_NOT_TOWER_DE
-        busy = self._busy_message()
-        if busy is not None:             # a finished arm check is on its way: the arm model would change under the program
-            return busy
+        with self._lock:                 # a finished arm check is on its way: the arm model would change under the program
+            if self._run is not None and not self._run.closed:
+                return ARM_CHECK_BUSY_DE
         try:
             calibration, warnings, refusal = self._usable_calibration()
         except Exception as e:  # noqa: BLE001 — a gate that raised refuses, never passes

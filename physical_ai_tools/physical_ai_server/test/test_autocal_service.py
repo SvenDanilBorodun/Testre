@@ -1011,6 +1011,10 @@ def test_nothing_else_moves_the_arm_until_the_result_is_in_force(kind, tmp_path,
     assert env.play() == 'finished'
     assert during == [(True, T.ARM_CHECK_BUSY_DE), True] and _stored(env).status == 'ok'
     assert mode.log == ['asked', 'given back'] and not mode.held
+    env.target_attached = False
+    assert env.svc.start('target_removed')[0]
+    env.svc._handheld = object()                             # a lens step changes no arm model
+    assert env.svc.program_start_gate('{}', 'student-2') is None
 
 
 @pytest.mark.parametrize('kind', KINDS)

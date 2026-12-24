@@ -4,7 +4,8 @@
 # Licence Agreement; see LICENSE at the repository root.
 """The native app's import roots (spec C, C4-05): the directories of this repository on an interpreter's
 ``sys.path``, so that ``python -X utf8 -I -m edubotics_robot --control <n>`` resolves although ``-I`` ignores
-``PYTHONPATH``, the current directory and the user site.
+``PYTHONPATH``, the current directory and the user site. So does the arm link, ``-m edubotics_armlink``, whose client the
+robot tier and the station are (C4-09), with spec B's protocol package beneath both.
 
 ONE list, ``ROOTS``, read by both writers and by the tests (``native/tests/test_import_roots.py``):
 
@@ -37,7 +38,7 @@ import sys
 import sysconfig
 
 # Repository-relative, forward slashes, in import order.
-ROOTS = ("native/engine",)
+ROOTS = ("native/engine", "native/armlink", "native/protocol")
 PTH_NAME = "edubotics_native.pth"
 REPO = Path(__file__).resolve().parents[2]
 SHIM = "compat_ros"

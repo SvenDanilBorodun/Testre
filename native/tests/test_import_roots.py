@@ -29,7 +29,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 PACKAGING = REPO / "native" / "packaging"
 WRITER = PACKAGING / "import_roots.py"
-sys.path.insert(0, str(PACKAGING))
+sys.path[:0] = [str(PACKAGING), str(REPO / "native" / "engine")]
 import import_roots  # noqa: E402
 
 CHILD_TIMEOUT_S = 120   # a venv was created in 0.4 s, an interpreter started in 0.05 s on a workstation
@@ -42,12 +42,70 @@ def _venv_python(venv: Path) -> Path:
 
 @pytest.mark.depsfree
 def test_the_list_is_existing_packages_and_never_the_shim():
-    assert import_roots.ROOTS == ("native/engine",)
+    assert import_roots.ROOTS == ("native/engine", "native/armlink", "native/protocol")
     assert len(set(import_roots.ROOTS)) == len(import_roots.ROOTS)
     lines = import_roots.pth_lines(REPO)
-    assert lines == [str(REPO / "native" / "engine")]
+    assert lines == [str(REPO / "native" / name) for name in ("engine", "armlink", "protocol")]
     for line in lines:
         assert "compat_ros" not in Path(line).parts
+
+
+# What an ``import`` finds in the directories on the two paths, and nowhere else: the roots' names on every interpreter of the
+# app, the robot tier's own (``edubotics_sources.ROBOT_TIER_PATHS``) once ``bootstrap.install()`` ran.
+ROOT_NAMES = {
+    "native/engine": {"compat_ros", "edubotics_idl", "edubotics_proc", "edubotics_robot", "edubotics_runtime",
+                      "edubotics_sources", "edubotics_station"},
+    "native/armlink": {"edubotics_armlink"},
+    "native/protocol": {"arm_spec", "bp_schema", "edubotics_boardproto", "fuzz", "reference_paths", "render", "vectors"}}
+TIER_NAMES = {
+    "physical_ai_tools/physical_ai_server": {"config", "launch", "physical_ai_server", "resource", "setup", "test"},
+    "robotis_ai_setup/docker/open_manipulator": {
+        "activation_agent", "calibrate_collision_currents", "camera_ingest_node", "feetech_arm_node", "feetech_bus",
+        "feetech_geometry", "identify_arm", "overlays", "scene_camera_node", "scene_split"}}
+
+
+def importable(directory: Path) -> set:
+    """The top-level names ``directory`` answers for once it is on ``sys.path``; a folder without ``__init__.py`` is a
+    namespace package."""
+    names = {path.stem for path in directory.glob("*.py")}
+    return {name for name in names | {path.name for path in directory.iterdir() if path.is_dir()}
+            if name.isidentifier() and name != "__pycache__"}
+
+
+@pytest.mark.depsfree
+def test_a_root_brings_the_names_it_is_there_for_and_hides_no_other():
+    """One more file in a root is one more name in every process of the app. A new one is written down here, and is nobody
+    else's: not the standard library's, not the shim's, not another of our directories'."""
+    import edubotics_sources
+
+    brought = {root: importable(REPO / root) for root in (*import_roots.ROOTS, *edubotics_sources.ROBOT_TIER_PATHS)}
+    assert brought == ROOT_NAMES | TIER_NAMES
+    everything = [name for names in brought.values() for name in names]
+    everything += importable(REPO / "native" / "engine" / "compat_ros")
+    assert sorted(everything) == sorted(set(everything)), "a name two directories answer for"
+    hidden = set(everything) & set(sys.stdlib_module_names)
+    assert hidden == {"test"}, "the server package's own tests, on the tier's path since C4-05; nobody imports CPython's"
+
+
+@pytest.mark.stack
+def test_no_installed_package_has_a_name_of_ours():
+    """A root stands behind the locked packages on the path, a directory of the robot tier before them."""
+    from importlib import metadata
+
+    ours = set().union(*ROOT_NAMES.values(), *TIER_NAMES.values()) - {"test"}
+    assert not ours & set(metadata.packages_distributions())
+
+
+@pytest.mark.depsfree
+def test_the_arm_link_is_a_command_of_the_product_s_python(tmp_path):
+    """``python -I -m edubotics_armlink`` as the station starts it: found on an interpreter whose path holds the roots and
+    nothing else of ours. Without a handle it refuses with spec B's code."""
+    argv = ["-c", "import runpy, sys; sys.path += sys.argv[1:4]; sys.argv[1:] = sys.argv[4:]; "
+                  "runpy.run_module('edubotics_armlink', run_name='__main__', alter_sys=True)", *import_roots.pth_lines(REPO)]
+    for own, code in (([], 2), (["--ipc-handle", "987654"], 3)):
+        child = subprocess.run([sys.executable, "-X", "utf8", "-I", *argv, *own], capture_output=True, text=True,
+                               timeout=CHILD_TIMEOUT_S, cwd=tmp_path)
+        assert child.returncode == code, child.stderr
 
 
 @pytest.mark.depsfree
@@ -114,7 +172,7 @@ def test_the_dev_venv_gets_one_pth_and_python_i_finds_the_engine_and_no_rclpy(tm
              "print(json.dumps([sys.flags.isolated, sysconfig.get_path('purelib'),\n"
              "    {n: getattr(importlib.util.find_spec(n), 'origin', None) for n in sys.argv[1:]}]))\n")
     result = subprocess.run([str(python), "-X", "utf8", "-I", "-c", probe, "edubotics_robot", "edubotics_proc",
-                             "rclpy", "compat_ros"], capture_output=True, text=True, timeout=CHILD_TIMEOUT_S,
+                             "edubotics_armlink", "edubotics_boardproto", "rclpy", "compat_ros"], capture_output=True, text=True, timeout=CHILD_TIMEOUT_S,
                             cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     isolated, purelib, found = json.loads(result.stdout)
@@ -125,6 +183,8 @@ def test_the_dev_venv_gets_one_pth_and_python_i_finds_the_engine_and_no_rclpy(tm
     engine = REPO / "native" / "engine"
     assert Path(found["edubotics_robot"]) == engine / "edubotics_robot" / "__init__.py"
     assert Path(found["edubotics_proc"]) == engine / "edubotics_proc" / "__init__.py"
+    for name, root in (("edubotics_armlink", "armlink"), ("edubotics_boardproto", "protocol")):
+        assert Path(found[name]) == REPO / "native" / root / name / "__init__.py"
     assert found["rclpy"] is None and found["compat_ros"] is None   # a namespace package at most, never rclpy
 
 
@@ -163,7 +223,8 @@ def test_the_writer_prints_the_stage_lines_for_a_given_checkout():
     result = subprocess.run([sys.executable, "-I", str(WRITER), "--pth-lines", str(REPO)], capture_output=True,
                             text=True, timeout=CHILD_TIMEOUT_S)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [os.path.join(str(REPO), "native", "engine")]
+    assert result.stdout.splitlines() == [os.path.join(str(REPO), "native", name)
+                                          for name in ("engine", "armlink", "protocol")]
     refused = subprocess.run([sys.executable, "-I", str(WRITER), "--pth-lines", str(REPO / "native")],
                              capture_output=True, text=True, timeout=CHILD_TIMEOUT_S)
     assert refused.returncode == 1 and refused.stdout == ""

@@ -2,81 +2,51 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Bench B6's tools (spec B, B16; appendix proofs B6, X11): ``b6_fit.py`` recovers known model terms from seeded
-data — a and d from the cycles at rest —, proposes θ by the spec's rule and fails a θ that a collision-free run of 15
-cycles at rest would reach, on the fitted and on the held-out cycles; it leaves out the cycles with a status bit,
-refuses a contact record as fit data and replays its proposal on the board's detector. ``b6_collision.py``'s maps and
-contact runs work end to end against the firmware core with the kernel (the soft board on the simulated V1, through a
-pyserial-shaped port on its own clock) and its soak against the arm link and the leader (the teleop rig): the map
-poses keep every glide above the table, clear of the arm itself and within the servos' load, a protection bit stops
-the maps run, a board of another arm spec is refused, a run ended early writes a partial record, and the fit of a
-maps record finds the simulator's own load model. What the bench itself must show — the real servos' terms, the
-trip force, 30 minutes without a false trip — is the owner's record.
-"""
+"""Bench B6's programs (spec B, B16; appendix proofs B6, X11), on simulated arms. ``b6_fit.py`` recovers known model terms from seeded data, a and d from the
+cycles at rest, proposes θ by the owner's rule and fails a θ that a collision-free run of 15 cycles would reach; it takes no number over while the model
+weighs twice the arm, and replays its proposal on the board's detector. ``b6_collision.py``: the maps on the bench's sound arms and on a servo that
+protects itself; the presses and the half hour of teleoperation on a board whose stop is fitted, on one whose stop is not armed, on one that never
+trips. What the bench itself must show, the real servos' terms, the force and the half hour, is the owner's record."""
 
 from __future__ import annotations
 
-import argparse
 import contextlib
-import functools
 import io
 import math
 import os
 import random
-import shutil
-import subprocess
 import sys
-import tempfile
+import types
 import unittest
 from unittest import mock
 
-_REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-_BENCH = os.path.join(_REPO, "native", "bench")
-for _p in (_BENCH, os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "native", "protocol"),
-           os.path.join(_REPO, "native", "armlink"), os.path.join(_REPO, "native", "firmware", "host")):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+from native_bench_arms import SHAPES, ArmCase, S, fs, v1  # noqa: E402 - first: the packages on the path
+from native_bench_hat import ImagePort, SimClock  # noqa: E402
+from native_bench_pair import PairCase, SimPair, busy  # noqa: E402
 
 import b6_collision as b6  # noqa: E402
 import b6_fit  # noqa: E402
-import hostbuild  # noqa: E402
+import b6_poses  # noqa: E402
+import shoulder_load  # noqa: E402
+import vr_checks  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto.reference import collision as model  # noqa: E402
-from edubotics_devboard import feetech_sim as fs  # noqa: E402
-from edubotics_devboard import softboard as S  # noqa: E402
-from edubotics_devboard import teleop_rig as TR  # noqa: E402
-from edubotics_devboard.rig import HOME  # noqa: E402
-from lib import bench_bus, hat_link, record  # noqa: E402
+from lib import bench_bus, driver_ast, gravity, hat_arm, hat_link, pair, record, records  # noqa: E402
 
 try:
     import numpy
 except ImportError:
     numpy = None
 
+FITTED = "BP_TEST_FITTED=1"
+RECORD = "B6-20270115-1"
 TRUE = model.Model(a=(340.0, 230.0, -190.0, 310.0, 340.0), b=(9.0, -14.0, 22.0, 6.0, -11.0),
                    c=(3.0, -5.0, 8.0, 1.5, -2.5), d=(-4.0, 18.0, -12.0, 6.5, 2.0), theta=(300.0,) * 5,
                    omega0_steps=(19,) * 5)                          # ω0 = 0.03 rad/s (⌊0.03 / RAD_PER_TICK⌋ = 19)
 GATE = model.GATE_STEPS
-# Poses 167 and 168 (joints 1–5, rad) of the default 200 map poses as they come without the self-collision rule (the
-# verifier's re-check): within the load ceiling and 43.7 mm above the table, but at pose 168 the product's box model
-# has the arm meet itself (−3.1 mm).
-SELF_COLLIDING_GLIDE = ((-0.010451, 1.662447, 2.421908, -1.675898, -1.007847),
-                        (-0.620821, 0.257867, 0.917351, -1.696601, 1.323489))
-
-
-def need_numpy(test):
-    """The map poses judge self-collision with the product's box model (numpy): CI's native-tests installs numpy;
-    without it a workstation skips and GitHub Actions fails (the rule of hostbuild.need_compiler, review CI-20)."""
-    if numpy is not None:
-        return
-    if os.environ.get("GITHUB_ACTIONS"):
-        test.fail("numpy is missing: the map poses are not checked")
-    test.skipTest("numpy is not installed here")
-
-
-@functools.lru_cache(maxsize=None)
-def map_poses(count):
-    return tuple(b6.map_poses(count))
 
 
 def synthetic_rows(n, noise=3.0, seed=7, outliers=0, outlier=300.0, at=0, spikes=0, dynamic=0.0, stiction=0.0,
@@ -218,383 +188,352 @@ class Fit(unittest.TestCase):
 
 
 class BoardResiduals(unittest.TestCase):
-    def test_the_residual_table_is_what_the_board_judges(self):
-        # Joint 4's reply missed: the board still judges joints 1, 2, 3 and 5 (joint 4's position one cycle old) and
-        # pauses joint 4, so the table carries their residuals and None for joint 4 alone.
-        f = {"pos": [2048, 2465, 2465, 2048, 2048, 2635], "vel": [0] * 6, "load": [0, 190, -451, -140, 0, 0],
-             "status": [0] * 6, "torque_mask": 0x3F, "missed_mask": 0}
-        rows = b6.residuals([((0, 0, 0), f), ((0, 0, 0), f), ((0, 0, 0), dict(f, missed_mask=0x08))])
-        self.assertEqual([r is None for r in rows[2][2]], [False, False, False, True, False])
-        self.assertAlmostEqual(rows[2][2][1], rows[1][2][1], delta=1e-9)
+    def test_the_residuals_are_what_the_board_judges(self):
+        # Joint 4's reply missed: the board still judges joints 1, 2, 3 and 5 (joint 4's position one cycle old) and pauses joint 4.
+        f = {"pos": [2048, 2465, 2465, 2048, 2048, 2635], "vel": [0] * 6, "load": [0, 190, -451, -140, 0, 0], "status": [0] * 6, "torque_mask": 0x3F, "missed_mask": 0}
+        seen = b6.residuals([f, f, dict(f, missed_mask=0x08)])
+        self.assertEqual([r is None for r in seen[2][1]], [False, False, False, True, False])
+        self.assertAlmostEqual(seen[2][1][1], seen[1][1][1], delta=1e-9)
 
 
-class MapPoses(unittest.TestCase):
-    """The default map poses (seeded: ``map_poses(16)``'s first 15 are those of ``--poses 200``, its last one also
-    glides back to HOME; the slow maps run below drives the same list) and their glides, the last one back to HOME
-    included: above the table, clear of the arm itself, within the servos' load."""
+class Poses(unittest.TestCase):
+    """``b6_poses.json``, which nobody writes by hand."""
 
     def setUp(self):
-        need_numpy(self)
+        if numpy is None:
+            self.fail("numpy is missing: the poses are not checked") if os.environ.get("GITHUB_ACTIONS") else self.skipTest("numpy is not installed here")
+
+    def test_the_file_is_the_generators(self):
+        self.assertEqual(b6_poses.make(blocks=1), b6.BLOCKS[:1], "python native/bench/b6_poses.py writes it anew")
+        with open(b6_poses.FILE, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), b6_poses.text(b6.BLOCKS))
+        self.assertEqual([len(block) for block in b6.BLOCKS], [b6_poses.POSES_A_BLOCK] * b6_poses.BLOCKS)
 
     def test_every_glide_is_clear_and_within_the_load(self):
-        fg = b6.driver_ast.load_geometry()
-        arm = b6.self_collision_model()
-        poses = map_poses(16)
-        self.assertEqual(poses[0], b6.HOME)
-        self.assertNotIn(b6.OBSERVATION, poses, "above 95 % of the ceiling until the V1 mass update")
-        for q in poses:
-            self.assertLessEqual(b6.load_fraction(q), b6.MAPS_POSE_FRACTION, "a held pose keeps 5 % below the ceiling")
-        self.assertEqual(tuple(b6.map_poses(8))[:7], poses[:7], "seeded: every count starts with the same poses")
-        for a, b in zip(poses, poses[1:] + poses[:1]):
-            with self.subTest(glide=(poses.index(a), poses.index(b))):
-                self.assertGreaterEqual(fg.swept_lowest_z(list(a[:5]), list(b[:5]), fg.V1), b6.FLOOR_CLEARANCE_M)
-                self.assertGreater(arm.swept_self_clearance(list(a[:5]), list(b[:5])), 0.0, "no self-collision")
-                # an independent sampling, five times finer: no joint asked for more than 60 % of Max_Torque_Limit
-                n = max(1, math.ceil(max(abs(y - x) for x, y in zip(a[:5], b[:5])) / 0.002))
-                for k in range(n + 1):
-                    q = [x + (y - x) * k / n for x, y in zip(a[:5], b[:5])]
-                    tau = model.gravity_tau(q)
-                    for j in range(5):
-                        load = abs(model.predicted_load(model.COMPILED, j, tau[j], 0))
-                        self.assertLessEqual(load, b6.MAPS_LOAD_FRACTION * spec.MAX_TORQUE_EXPECTED[j])
+        """Every one of them, looked at anew; the load with the weights the bench calculates with."""
+        geometry, arm, home = driver_ast.load_geometry(), b6_poses.self_collision_model(), list(hat_arm.HOME)
+        for k, block in enumerate(b6.BLOCKS):
+            for q in block:
+                self.assertLessEqual(b6_poses.load_fraction(geometry, q), b6_poses.POSE_FRACTION)
+            for a, b in zip([home, *block], [*block, home]):
+                with self.subTest(block=k + 1, to=b):
+                    self.assertGreaterEqual(geometry.swept_lowest_z(a[:5], b[:5], geometry.V1), b6_poses.FLOOR_CLEARANCE_M)
+                    self.assertGreater(arm.swept_self_clearance(a[:5], b[:5]), 0.0)
+                    n = max(1, math.ceil(max(abs(y - x) for x, y in zip(a[:5], b[:5])) / 0.05))
+                    for i in range(n + 1):
+                        taus = gravity.holding_torques(geometry, [x + (y - x) * i / n for x, y in zip(a[:5], b[:5])], masses=gravity.CAD_MASSES_HIGH)
+                        for joint, tau, stall in zip((2, 3, 4), taus, (50.0, 50.0, 30.0)):
+                            self.assertLessEqual(abs(tau) / (stall * 0.0980665) * 1000, 1.001 * 0.4 * spec.MAX_TORQUE_EXPECTED[joint - 1])
 
-    def test_a_glide_through_the_arm_itself_is_refused(self):
-        # Only the self-collision rule refuses this glide (it passes the load ceiling and the table): removing the rule
-        # fails here, the default pose list's own glides above never meet it.
-        a, b = SELF_COLLIDING_GLIDE
-        fg = b6.driver_ast.load_geometry()
-        arm = b6.self_collision_model()
-        self.assertLessEqual(b6.glide_load_fraction(a, b), b6.MAPS_LOAD_FRACTION)
-        self.assertGreaterEqual(fg.swept_lowest_z(list(a), list(b), fg.V1), b6.FLOOR_CLEARANCE_M)
-        self.assertLess(arm.swept_self_clearance(list(a), list(b)), -0.003, "the arm meets itself, 3.1 mm deep")
-        self.assertFalse(b6.glide_ok(a, b, fg, arm))
+    def test_an_arm_that_is_a_third_heavier_still_does_them_all(self):
+        """The maps are of no use when only the lightest arms may run them; and one that is too heavy for its shoulder is not sent there."""
+        cases = [shoulder_load.asked(b6.moves_of(case)[1]) for case in b6.CASES]
+        sound = shoulder_load.Shoulder(1.0, 60.0, shoulder_load.current_line(), "SHOULDER-1")
+        self.assertIsNone(shoulder_load.refusal(sound._replace(times=1.33), cases))
+        self.assertIsNotNone(shoulder_load.refusal(sound._replace(times=2.0), cases))
+        self.assertLess(b6_poses.LOAD_FRACTION, spec.OVERLOAD_TORQUE / 100)
 
-    def test_the_ceiling_is_below_the_servos_overload(self):
-        # The servo's protection acts above Overload_Torque % of Max_Torque_Limit (80 of 800 here); the ceiling keeps
-        # 4/3 of headroom below it.
-        for j in range(5):
-            overload = spec.OVERLOAD_TORQUE / 100 * spec.MAX_TORQUE_EXPECTED[j]
-            self.assertAlmostEqual(overload / (b6.MAPS_LOAD_FRACTION * spec.MAX_TORQUE_EXPECTED[j]), 4 / 3)
-        self.assertAlmostEqual(b6.MAPS_POSE_FRACTION, 0.95 * b6.MAPS_LOAD_FRACTION)
-        self.assertLessEqual(b6.load_fraction(b6.HOME), b6.MAPS_POSE_FRACTION, "HOME: 451 of 456")
-        self.assertGreater(b6.load_fraction(b6.OBSERVATION), b6.MAPS_POSE_FRACTION, "the observation pose: 479")
+    def test_each_rule_refuses_alone(self):
+        geometry, arm, home = driver_ast.load_geometry(), b6_poses.self_collision_model(), list(hat_arm.HOME)
+        through_itself = ((-0.010451, 1.662447, 2.421908, -1.675898, -1.007847), (-0.620821, 0.257867, 0.917351, -1.696601, 1.323489))
+        self.assertLess(arm.swept_self_clearance(*map(list, through_itself)), -0.003, "3.1 mm deep")
+        self.assertGreaterEqual(geometry.swept_lowest_z(*map(list, through_itself), geometry.V1), b6_poses.FLOOR_CLEARANCE_M)
+        self.assertFalse(b6_poses.glide_ok(*through_itself, geometry, arm))
+        self.assertFalse(b6_poses.glide_ok(home, [0.0, 2.3, 1.2, 0.0, 0.0, 0.9], geometry, arm), "through the table")
+        with mock.patch.object(b6_poses, "LOAD_FRACTION", 0.05):
+            self.assertFalse(b6_poses.glide_ok(home, b6.BLOCKS[0][0], geometry, arm))
 
 
-# ── the capture runs on the soft board ──────────────────────────────────────
-def _args(tmp, **extra):
-    base = dict(arm_serial="V1-TEST", supply="test", pc_model="test", os_build="test", cpu="test", ram_gb=0,
-                power="unknown", image_sha256="", notes="", records_dir=tmp, gate="B6", camera_mounted="none")
-    base.update(extra)
-    return argparse.Namespace(**base)
+class B6Case(ArmCase):
+    """The program on a bench image; ``fitted``: whose collision stop knows the arm the simulator has (``fs.v1_arm`` weighs what today's model expects)."""
 
+    def of(self, run, **more):
+        parsed = b6.parse_args([run, "--port", "soft", "--bench", "--arm-serial", "V1-TEST", "--records-dir", more.pop("records_dir", None) or self.tmp()])
+        vars(parsed).update(more)
+        return parsed
 
-class OnTheSoftBoard(unittest.TestCase):
-    def setUp(self):
-        hostbuild.need_compiler(self)
-        self.tmp = tempfile.mkdtemp(prefix="b6-")
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.sb = S.SoftBoard(fs.v1_arm(present=HOME), variant=2)
-        self.addCleanup(self.sb.close)
-        self.sb.run_cycles(2)
-        clock = lambda: self.sb.now_us / 1e6  # noqa: E731
-        self.link = hat_link.HatLink(S.SoftBoardSerial(self.sb, timeout=0.02), clock=clock)
-        self.board = b6.Board(self.link, clock=clock)
-        self.ack = self.board.hello()
-
-    def maps_record(self, poses, speeds=(0.8, 1.6), hold_s=0.6):
-        summary = b6.run_maps(self.board, poses, speeds=speeds, hold_s=hold_s, say=lambda _t: None)
-        folder = b6.write(_args(self.tmp), "2026-12-14T00:00:00Z", self.ack, "maps", summary, {"collision_events": 0},
-                          {"states": (b6.STATE_COLUMNS, b6.state_rows(self.board.states)),
-                           "health": (b6.HEALTH_COLUMNS, b6.health_rows(self.board.healths))}, {"poses": len(poses)})
-        return summary, folder
-
-    def test_maps_and_their_fit(self):
-        need_numpy(self)
-        summary, folder = self.maps_record(map_poses(5))
-        self.assertEqual(summary["failures"], [])
-        self.assertEqual(summary["collision_events"], 0, "maps never arm the stop")
-        self.assertGreater(summary["healths"], 10, "Present_Current beside the load")
-        rest = summary["residual_of_the_board_model"]
-        for j in ("2", "3", "4"):
-            self.assertLess(rest[j]["rest"]["max_abs"], 2.0, "the simulator's load is the design model")
-        self.assertEqual(record.verify_record_folder(folder), [])
-        record_id, rows = b6_fit.fit_rows(folder)
-        self.assertTrue(record_id.startswith("B6-20261214-"))
-        with mock.patch.object(b6_fit, "MIN_CYCLES", 50):
-            got = b6_fit.fit([rows])
-        for j, gain in ((2, 204.0), (3, 204.0), (4, 340.0)):
-            with self.subTest(joint=j):
-                self.assertAlmostEqual(got["joints"][str(j)]["a"], gain, delta=gain * 0.02,
-                                       msg="the simulator's load per N·m")
-                self.assertLess(abs(got["joints"][str(j)]["d"]), 2.0)
-
-    def test_the_default_slow_maps_run_sets_no_protection_bit(self):
-        # The default poses at the slowest speed with the default hold (the longest time at a pose's load): no servo
-        # reports a protection bit, the run passes.
-        need_numpy(self)
-        summary = b6.run_maps(self.board, map_poses(16), speeds=b6.SPEEDS_RAD_S[:1], say=lambda _t: None)
-        self.assertEqual(b6.protection(self.board.states), None)
-        self.assertEqual((summary["failures"], summary["protection"], summary["partial"]), ([], None, None))
-
-    def test_a_protection_bit_stops_the_maps_run(self):
-        # Servo 3 reports its overload bit as the second glide begins (in the read before its TRAJ, still at pose 1):
-        # the run stops there, no TRAJ goes out, the arm is torqued off and the run fails, naming the joint.
-        need_numpy(self)
+    def play(self, run, bus, *, hand=lambda _text, _bus: None, answer=lambda _prompt, _bus: "", fitted=False, core=None, defines=(), **more):
+        """(verdict or what stopped it, the record or None). ``hand`` hears what the program says, ``answer`` what it asks."""
+        sb = self.board(bus, variant=S.BENCH, core=core, defines=("BP_BENCH_ACCELERATION=50", *((FITTED,) if fitted else ()), *defines))
+        args, self.said, self.asked = self.of(run, **more), [], []
 
         def say(text):
-            if text.startswith("speed 0.8 rad/s: pose 2/"):
-                self.sb.bus.force_status_bits(3, 0x20)
-            said.append(text)
+            self.said.append(text)
+            hand(text, bus)
 
-        said = []
-        summary = b6.run_maps(self.board, map_poses(5), speeds=(0.8,), hold_s=0.6, say=say)
-        self.assertFalse(any(t.startswith("speed 0.8 rad/s: pose 3/") for t in said), "no further glide")
-        self.assertFalse(any(tags == (1, 0, b6.PHASES["glide"]) for tags, _f in self.board.states), "no TRAJ to pose 2")
-        self.assertEqual([self.sb.bus.torque(sid) for sid in spec.SERVO_IDS], [0] * 6, "torqued off")
-        self.assertTrue(any(t.startswith("PROTECTION: servo 3") for t in said))
-        self.assertEqual(summary["protection"]["joint"], 3)
-        self.assertTrue(summary["failures"][0].startswith("joint 3: status 0x20 (the servo's protection) at pose 1"),
-                        summary["failures"])
+        def ask(prompt):
+            self.asked.append(prompt)
+            word = hat_arm.keyboard.WORD.search(prompt)
+            return answer(prompt, bus) or (word.group(1) if word else "")
+        self.sb, self.arm = sb, hat_arm.HatArm(lambda: ImagePort(sb, "b1-bench-50"), clock=SimClock(sb), say=say)
+        patched = mock.patch.object(spec, "COLLISION_FIT_RECORD", RECORD if fitted else spec.COLLISION_FIT_RECORD)
+        with patched, self.arm as arm:
+            try:
+                verdict = b6.run(arm, args, "2026-12-25T00:00:00Z", ask=ask)
+            except hat_arm.BenchStop as stop:
+                verdict = str(stop)
+        docs = records.load(args.records_dir)
+        self.assertEqual(records.damaged(args.records_dir), [])
+        return verdict, docs[-1] if docs else None
 
-    def test_a_maps_run_ended_early_writes_a_partial_record(self):
-        need_numpy(self)
+    def torqued(self):
+        return [self.sb.bus.torque(sid) for sid in range(1, 7)]
 
-        def say(text):
-            if text.startswith("speed 0.8 rad/s: pose 3/"):
-                raise KeyboardInterrupt
 
-        with contextlib.redirect_stderr(io.StringIO()):
-            summary = b6.run_maps(self.board, map_poses(5), speeds=(0.8,), hold_s=0.3, say=say)
-        self.assertEqual(summary["partial"], "KeyboardInterrupt: ")
-        self.assertTrue(summary["failures"][0].startswith("partial: the run ended early"))
-        self.assertGreater(summary["states"], 100, "what was recorded until then")
-        folder = b6.write(_args(self.tmp), "2026-12-14T00:00:00Z", self.ack, "maps", summary, {"collision_events": 0},
-                          {"states": (b6.STATE_COLUMNS, b6.state_rows(self.board.states))}, {"poses": 5})
-        doc = record.read_record(folder)
-        self.assertEqual((doc["verdict_by_script"], doc["summary"]["partial"]), ("fail", "KeyboardInterrupt: "))
+class Maps(B6Case):
+    def test_a_block_of_every_sound_arm(self):
+        """The bench's seven arms, whose friction, slack and weights the model does not know: recorded whole, nothing judged that is the maps' to find."""
+        for shape in SHAPES:
+            with self.subTest(shape=shape):
+                verdict, doc = self.play("maps", v1(shape), cases=["1.6:1"])
+                self.assertEqual((verdict, doc["summary"]["failures"]), ("no_bar", []), "one block is not the maps")
+                numbers = doc["summary"]["cases"]["1.6:1"]
+                self.assertGreater(numbers["states"], 5000)
+                self.assertLessEqual(numbers["speed_read_at_rest_steps"], model.GATE_STEPS)
+                self.assertEqual((doc["parameters"]["collision_stop"], doc["parameters"]["true_of"]), ("not armed", records.THE_ARM))
+                rows = b6_fit.rows_of(doc, "states-")
+                self.assertEqual((len(rows), {r["phase"] for r in rows}), (numbers["states"], {0, 1}))
+                self.assertFalse(any(r["flags"] & b6.ARMED for r in rows))
+                self.assertEqual({name["path"] for name in doc["raw_files"]}, {"raw/states-1.6.csv.gz", "raw/health.csv.gz"})
+                self.assertEqual(self.torqued(), [0] * 6)
 
-    def test_a_start_pose_the_first_glide_would_overload_is_refused(self):
-        # Joints 2 and 3 near +π (gravity asks joint 2 for 826 of 1000): the glide from there to HOME breaks the map's
-        # load ceiling, so the run refuses before anything moves, with the operator's sentence.
-        need_numpy(self)
-        pose = list(HOME)
-        pose[1] = pose[2] = 3967
-        sb = S.SoftBoard(fs.v1_arm(present=pose), variant=2)
-        self.addCleanup(sb.close)
-        sb.run_cycles(2)
-        clock = lambda: sb.now_us / 1e6  # noqa: E731
-        board = b6.Board(hat_link.HatLink(S.SoftBoardSerial(sb, timeout=0.02), clock=clock), clock=clock)
-        board.hello()
-        with self.assertRaises(b6.StartRefused) as ctx:
-            b6.run_maps(board, map_poses(5), speeds=(0.8,), hold_s=0.3, say=lambda _t: None)
-        self.assertIn("bring the arm near HOME by hand", str(ctx.exception))
-        self.assertEqual([sb.bus.torque(sid) for sid in spec.SERVO_IDS], [0] * 6, "never energised")
-        self.assertFalse(any(f["kernel_state"] == S.STATE["moving"] for _t, f in board.states), "no TRAJ")
+    def test_a_servo_that_protects_itself_ends_it_and_the_arm_is_not_dropped(self):
+        def hand(text, bus):
+            if text.startswith("1.6:1 …"):
+                bus.force_status_bits(3, 0x20)
+        verdict, doc = self.play("maps", fs.v1_arm(present=(2100, 2500, 2400, 2000, 2048, 2300)), hand=hand, cases=["1.6:1", "1.6:2"])
+        self.assertIn("It is not moved any more: a hand under the forearm, then the 12 V off", verdict)
+        self.assertEqual(doc["verdict_by_script"], "fail")
+        self.assertIn("1.6:1: joint 3: its servo protects itself (overload) and gives less than the arm needs, at pose 1", doc["summary"]["failures"][0])
+        self.assertIn("1.6:2", doc["summary"]["not_run"], "it goes nowhere any more")
+        self.assertGreater(len(b6_fit.rows_of(doc, "states-")), 50, "what was measured is kept")
+        self.assertEqual(self.torqued(), [1] * 6, "nobody lets it go but he")
+        self.assertIn(hat_arm.HOLDS_ALONE, self.said)
 
-    def test_a_board_of_another_arm_spec_is_refused(self):
-        board = b6.Board(self.link, clock=lambda: self.sb.now_us / 1e6)
+    def test_lost_replies_are_counted_in_a_row(self):
+        states = [{"cycle": c, "missed_mask": m} for c, m in ((1, 0), (2, 4), (3, 4), (4, 6), (5, 2), (7, 2), (8, 2), (9, 0))]
+        self.assertEqual(b6.lost_in_a_row(states), 3)
+        self.assertEqual(b6.lost_in_a_row([]), 0)
+
+    def test_a_board_of_another_checkout_is_refused(self):
         with mock.patch.object(spec, "ARM_SPEC_HASH", bytes(8)):
-            with self.assertRaises(RuntimeError) as ctx:
-                board.hello()
-        self.assertIn("another arm spec", str(ctx.exception))
+            verdict, doc = self.play("maps", v1(), cases=["1.6:1"])
+        self.assertIn("not of this checkout", verdict)
+        self.assertIsNone(doc)
+        self.assertEqual(self.torqued(), [0] * 6, "nothing was switched on")
 
-    def contact_record(self, points=b6.CONTACT_POINTS[:2]):
-        def say(text):
-            if text.startswith("Press"):
-                self.sb.bus.set_external_load(3 if "forearm" in text else 2, 400.0)
+    def test_a_record_stays_under_its_five_megabytes(self):
+        """The slowest speed, all five blocks, with a real arm's restless numbers in every cell."""
+        r = random.Random(3)
+        seconds = sum(b6.moves_of(case)[1][0][-1][1] + b6.HOLD_S * len(b6.BLOCKS[0]) + 0.3 * 41 for case in b6.CASES if case.startswith("0.3:"))
+        rows = [[k * 10_000, k // 700, 0, 1, 0, 63, 0, 24, *(r.randint(1000, 1003) + k // 9 % 2000 for _ in range(6)), *(r.randint(-60, 60) for _ in range(6)),
+                 *(r.randint(150, 200) for _ in range(6)), *[0] * 6] for k in range(int(seconds * 100))]
+        self.assertLess(len(record.csv_gz(b6.STATE_COLUMNS, rows)), 0.95 * record.MAX_RAW_BYTES)
 
-        def ask(_prompt):
-            for sid in (2, 3):
-                self.sb.bus.set_external_load(sid, 0.0)
-            return "12,5"
-
-        result, trials = b6.run_contact(self.board, points=points, repeats=1, ask=ask, say=say)
-        folder = b6.write(_args(self.tmp), "2026-12-14T00:00:00Z", self.ack, "contact", result,
-                          {"claw_force_n_at_most": b6.BAR_FORCE_N},
-                          {"states": (b6.STATE_COLUMNS, b6.state_rows(self.board.states))}, {"poses": 0})
-        return result, trials, folder
-
-    def test_contact_trips_and_records_the_force_and_latency(self):
-        result, trials, _folder = self.contact_record()
-        self.assertEqual([t["tripped"] for t in trials], [True, True])
-        self.assertEqual([t["joint_mask"] for t in trials], [0x02, 0x04])
-        for t in trials:
-            self.assertEqual(t["force_n"], 12.5)
-            self.assertAlmostEqual(t["latency_ms"], (spec.COLLISION_DEBOUNCE_CYCLES - 1) * 10, delta=10,
-                                   msg="the 15th candidate trips: 14 cycles after the first")
-        self.assertAlmostEqual(trials[0]["residuals"][1], 400, delta=3)
-        self.assertEqual(result["failures"], [])
-        self.assertTrue(b6.judge_contact([{**trials[0], "force_n": 15.5}])["failures"][0].endswith("15.5 N > 15.0 N"))
-
-    def test_the_force_is_asked_again_and_never_after_the_board_let_go(self):
-        """The arm holds the gauge while the question waits: it says that the arm falls limp by itself (the board's 300 s
-        without a word), an answer that is no number is asked for again, and one that came later ends the run."""
-        asked = []
-
-        def answers(*said, after_s=0):
-            left = list(said)
-
-            def ask(prompt):
-                asked.append(prompt)
-                self.sb.bus.set_external_load(2, 0.0)
-                self.sb.clock.advance(int(after_s * 1e6))
-                return left.pop(0)
-            return ask
-
-        def press(text):
-            if text.startswith("Press"):
-                self.sb.bus.set_external_load(2, 400.0)
-
-        _result, trials = b6.run_contact(self.board, points=b6.CONTACT_POINTS[:1], repeats=1,
-                                         ask=answers("", "12 N", "12,5"), say=press)
-        self.assertEqual(([t["force_n"] for t in trials], len(asked)), ([12.5], 3))
-        self.assertTrue(all("falls limp by itself in 5 minutes" in q for q in asked))
-        with self.assertRaisesRegex(RuntimeError, "it is limp"):
-            b6.run_contact(self.board, points=b6.CONTACT_POINTS[:1], repeats=1, ask=answers("12", after_s=301), say=press)
-
-    def test_a_contact_record_is_no_fit_data(self):
-        _result, _trials, folder = self.contact_record(points=b6.CONTACT_POINTS[:1])
-        with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stdout(io.StringIO()):
-            b6_fit.main([folder, "--records-dir", self.tmp])
-        self.assertIn("no fit data", str(ctx.exception))
-        with self.assertRaises(ValueError) as ctx:
-            b6_fit.fit_rows(folder)
-        self.assertIn("a contact record goes to --contact", str(ctx.exception))
+    def test_a_record_a_speed(self):
+        verdict, _doc = self.play("maps", v1(), cases=["0.8:1", "1.6:1"], records_dir=(folder := self.tmp()))
+        self.assertEqual(verdict, "no_bar")
+        docs = [d for d in records.load(folder) if d["gate"] == "B6"]
+        self.assertEqual([list(d["summary"]["cases"]) for d in docs], [["0.8:1"], ["1.6:1"]])
+        self.assertEqual(docs[0]["summary"]["not_run"], {f"0.8:{k}": "not asked for" for k in range(2, 6)})
+        self.assertEqual(sum("Type limp" in q for q in self.asked), 1, "one session")
 
 
-class TheProposalReplayed(unittest.TestCase):
-    """The fit's proposal on the board's own detector: over a soft-board maps record it never trips, over a contact
-    record it trips in each pressed trial; a θ above the press misses them and fails."""
+class Presses(B6Case):
+    SID = {"tip": 2, "forearm": 3, "upper-arm": 2}
 
-    def test_the_proposal_on_the_records(self):
-        hostbuild.need_compiler(self)
-        need_numpy(self)
-        tmp = tempfile.mkdtemp(prefix="b6-replay-")
-        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        folders = {}
-        for run in ("maps", "contact"):
-            case = OnTheSoftBoard(methodName="test_maps_and_their_fit")
-            case.setUp()
-            self.addCleanup(case.doCleanups)
-            case.tmp = tmp
-            folders[run] = (case.maps_record(map_poses(5))[1] if run == "maps" else case.contact_record()[2])
-        for floor, passes in ((b6_fit.FLOOR, True), (1000.0, False)):
-            with self.subTest(floor=floor), mock.patch.object(b6_fit, "MIN_CYCLES", 50), \
-                    contextlib.redirect_stdout(io.StringIO()) as out:
-                code = b6_fit.main([folders["maps"], "--contact", folders["contact"], "--floor", str(floor),
-                                    "--records-dir", tmp])
-            folder = out.getvalue().strip().splitlines()[-1].split("record: ")[1]
-            replay = record.read_record(folder)["summary"]["replay"]
-            self.assertEqual(list(replay["collision_free"].values()), [0], "nothing touched: no trip")
-            self.assertEqual(set(replay["contact"].values()), {passes}, replay)
-            self.assertEqual(code, 0 if passes else 1)
+    def press(self, permille=400.0, unasked=False):
+        """(hand, answer): he presses when he is told, or already when he is asked to come near, and lets go once he is asked for the number."""
+        point = [None]
+
+        def hand(text, bus):
+            if text.split(":")[0] in b6.POINTS:
+                point[0] = text.split(":")[0]
+            if "PRESS NOW" in text and permille:
+                bus.set_external_load(self.SID[point[0]], permille)
+
+        def answer(prompt, bus):
+            if unasked and "Come near" in prompt:
+                bus.set_external_load(2, 400.0)
+            elif "Come near" not in prompt:
+                for sid in (2, 3):
+                    bus.set_external_load(sid, 0.0)
+            return self.force if "in newtons" in prompt else self.pressed if "(y/n)" in prompt else ""
+        return {"hand": hand, "answer": answer}
+    force, pressed = "9,5", "y"
+
+    def test_a_stop_that_knows_the_arm(self):
+        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, **self.press())
+        self.assertEqual((verdict, doc["summary"]["failures"]), ("pass", []))
+        self.assertEqual((doc["parameters"]["fit_record"], doc["parameters"]["collision_stop"]), (RECORD, "SETPOINT, by CONFIG"))
+        for case, n in doc["summary"]["cases"].items():
+            with self.subTest(case=case):
+                self.assertEqual((n["force_n"], n["touched"], n["joint_mask"]), (9.5, True, 1 << (self.SID[case.split(":")[0]] - 1)))
+                self.assertAlmostEqual(n["latency_ms"], (spec.COLLISION_DEBOUNCE_CYCLES - 1) * 10, delta=10, msg="the 15th candidate: 14 cycles after the first")
+                self.assertEqual(len(n["pressed_before_and_after"]), 1)
+        self.assertEqual(sum("Type home" in q for q in self.asked), 9, "his hands were at the arm: no way back without a word of its own")
+        self.assertEqual(self.torqued(), [0] * 6)
+
+    def test_too_hard(self):
+        self.force = "21"
+        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1", "forearm:1"], **self.press())
+        self.assertEqual((verdict, doc["summary"]["failures"]), ("fail", ["tip:1: 21 N at the claw's tip, 15 is the most"]), "the bar is the claw's")
+
+    def test_nobody_pressed(self):
+        self.pressed = "n"
+        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1"], **self.press(permille=0))
+        self.assertEqual((verdict, doc["summary"]["not_run"]["tip:1"]), ("no_bar", "it was not pressed"), "that is no fault of the board")
+
+    def test_a_board_that_never_trips(self):
+        core, = self.broken_cores([[("collision.c", "if (c->count[j] >= DEBOUNCE)", "if (c->count[j] >= 200)")]], S.BENCH)
+        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, core=core, cases=["tip:1"], **self.press())
+        self.assertEqual((verdict, doc["summary"]["failures"]), ("fail", ["tip:1: pressed, and it did not trip"]))
+
+    def test_a_board_that_trips_by_itself(self):
+        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1"], **self.press(unasked=True))
+        self.assertEqual(verdict, "fail")
+        self.assertIn("the board's collision stop tripped: joint 2 (+4", doc["summary"]["failures"][0])
+        self.assertFalse(any("PRESS NOW" in s for s in self.said))
+
+    def test_a_stop_that_is_not_armed_proves_nothing(self):
+        """A board that takes the CONFIG and does not arm: without the board's own word every press would be „no trip“ or, worse, never made."""
+        core, = self.broken_cores([[("kernel.c", "k->armed = (uint8_t)((scoped || k->tail)", "k->armed = (uint8_t)(k->board_us < 0 && (scoped || k->tail)")]], S.BENCH)
+        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, core=core, cases=["tip:1"], **self.press())
+        self.assertEqual(verdict, "fail")
+        self.assertIn("does not say that its collision stop is armed", doc["summary"]["failures"][0])
+
+    def test_not_before_the_model_is_fitted(self):
+        verdict, doc = self.play("contact", fs.v1_arm(), **self.press())
+        self.assertEqual((verdict, doc), (b6.FIT_FIRST, None))
+        self.assertEqual(self.asked, [], "nothing is asked, nothing moves")
 
 
-class TheEnd(unittest.TestCase):
-    def test_a_failed_torque_off_is_tried_again_and_said_in_capitals(self):
-        class Dead:
-            calls = 0
-
-            def heartbeat(self):
-                pass
-
-            def command(self, name, fields):
-                Dead.calls += 1
-                raise RuntimeError(f"{name}: no ACK")
-
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            self.assertFalse(b6.torque_off(Dead()))
-        self.assertEqual(Dead.calls, 2)
-        self.assertIn("TORQUE-OFF FAILED", err.getvalue())
-
-    def test_the_board_ends_limp(self):
-        hostbuild.need_compiler(self)
-        sb = S.SoftBoard(fs.v1_arm(present=HOME), variant=2)
-        self.addCleanup(sb.close)
-        sb.run_cycles(2)
-        clock = lambda: sb.now_us / 1e6  # noqa: E731
-        board = b6.Board(hat_link.HatLink(S.SoftBoardSerial(sb, timeout=0.02), clock=clock), clock=clock)
-        board.hello()
-        self.assertEqual(board.command("ENERGISE"), "ok")
-        self.assertTrue(b6.torque_off(board))
-        self.assertEqual([sb.bus.torque(sid) for sid in spec.SERVO_IDS], [0] * 6)
+def visiting(t):
+    """A hand that moves the arm for a second and a half and lets it rest for one."""
+    whole, part = divmod(t, 2.5)
+    return busy(3.0 + 1.5 * whole + min(part, 1.5))
 
 
-class Soak(unittest.TestCase):
-    def setUp(self):
-        hostbuild.need_compiler(self)
+class HalfHour(PairCase):
+    """The soak, on the arm link; half a minute here."""
 
-    def test_free_teleop_counts_every_trip_and_recovers(self):
-        rig = TR.TeleopRig()
-        self.addCleanup(rig.close)
+    def soak(self, hand=visiting, defines=(FITTED,), press_at=None, fitted=True, gate="B6", **more):
+        sim = SimPair(hand, sb_kw={"defines": defines})
+        parsed = b6.parse_args(["soak", "--bench", "--arm-serial", "V1-TEST", "--records-dir", self.tmp(), "--gate", gate])
+        vars(parsed).update(dict({"minutes": 0.5}, **more))
+        if press_at is not None:
+            step, bus = sim.rig.step, sim.rig.bus
+
+            def pressed():
+                since = 0.0 if sim.began is None else sim.rig.now_s() - sim.began
+                bus.set_external_load(2, 400.0 if press_at < since < press_at + 0.6 else 0.0)
+                step()
+            sim.rig.step = sim.rig.engine._pump = pressed                       # noqa: SLF001
+        program = types.SimpleNamespace(run=b6.run_soak, GATE=gate)
+        with mock.patch.object(spec, "COLLISION_FIT_RECORD", RECORD if fitted else None):
+            return self.on_pair(program, sim=sim, args=parsed)
+
+    def test_nothing_touched(self):
+        verdict, doc, said = self.soak()
+        self.assertEqual((verdict, doc["summary"]["failures"], doc["summary"]["false_trips"]), ("pass", [], 0), said[-1])
+        self.assertGreater(doc["summary"]["armed_share"], 0.99)
+        self.assertGreater(doc["summary"]["came_to_rest"], 5)
+        self.assertEqual((doc["parameters"]["run"], doc["parameters"]["collision_stop"]), ("soak", "TELEOP, by its fit"))
+        self.assertAlmostEqual(len(b6_fit.rows_of(doc, "soak_states")), doc["summary"]["samples"] / 2, delta=1)
+        free, _pressed, _missing = b6_fit.collected([doc], "V1-TEST")
+        self.assertAlmostEqual(len(free[doc["record_id"]]), doc["summary"]["samples"], delta=2)
+
+    def test_every_trip_is_counted_and_it_goes_on(self):
+        verdict, doc, said = self.soak(press_at=6.7)                    # seven seconds after every start, while the arm rests
+        self.assertEqual((verdict, doc["summary"]["false_trips"], doc["summary"]["failures"]), ("fail", 4, ["4 false trip(s): nothing touched the arm"]))
+        self.assertEqual(doc["summary"]["trips"][0]["joint_mask"], 0x02)
+        self.assertAlmostEqual(doc["summary"]["trips"][0]["residuals"][1], 400, delta=3)
+        self.assertEqual(sum("Type follow" in s for s in said), 5, "the arm moves to the leader again only after a word of its own")
+        self.assertAlmostEqual(doc["summary"]["soaked_s"], 30.0, delta=1.5)
+
+    def test_a_stop_that_is_not_armed_has_not_passed(self):
+        """The board of today, whose model nobody has fitted: no trip in half an hour, and nothing proven."""
+        verdict, doc, _said = self.soak(defines=())
+        self.assertEqual((verdict, doc["summary"]["false_trips"], doc["summary"]["armed_share"]), ("fail", 0, 0.0))
+        self.assertIn("armed in 0 % of the time", doc["summary"]["failures"][0])
+
+    def test_an_arm_that_never_rests_was_never_judged(self):
+        verdict, doc, _said = self.soak(hand=busy)
+        self.assertEqual((verdict, doc["summary"]["failures"]), ("no_bar", []))
+        self.assertIn("came to rest", doc["summary"]["cannot_say"])
+
+    def test_x11_adds_programs(self):
+        verdict, doc, said = self.soak(gate="X11", program_scope=True)
+        self.assertEqual((verdict, doc["gate"], doc["parameters"]["collision_stop"]), ("pass", "X11", "TELEOP, by its fit, and PROGRAM, by CONFIG"), said[-1])
+
+    def test_not_before_the_model_is_fitted(self):
+        verdict, doc, _said = self.soak(fitted=False)
+        self.assertEqual((verdict, doc), (f"BenchStop: {b6.FIT_FIRST}", None))
+
+
+class FromTheMapsToAModel(B6Case):
+    """The whole way of an arm: its weight, two blocks of its maps, its presses, the evaluation, and the board's detector with what came out."""
+
+    def evaluated(self, folder):
         said = []
-        pressed = {"at": 1.5, "done": False}
-        clock = {"t": 0.0}
+        args = b6_fit.parse_args(["--arm-serial", "V1-TEST", "--records-dir", folder])
+        with mock.patch.object(b6_fit, "MIN_CYCLES", 500), mock.patch.object(b6, "CASES", ("1.6:1",)):
+            verdict = b6_fit.run(args, "2026-12-25T01:00:00Z", say=said.append)
+        return verdict, records.load(folder)[-1], "\n".join(said)
 
-        def wait(seconds):
-            rig.run_for(seconds)
-            clock["t"] += seconds
-            if not pressed["done"] and clock["t"] >= pressed["at"]:
-                rig.bus.set_external_load(2, 400.0)
-                rig.run_for(1.0)
-                rig.bus.set_external_load(2, 0.0)
-                pressed["done"] = True
+    def weighed(self, folder):
+        args = self.of("maps", records_dir=folder)
+        return record.write_record("C0", vr_checks.__file__, started_at="2026-12-24T00:00:00Z", rig=record.rig(args), firmware=None, parameters={"gate": "C0", "port": None},
+                                   summary={"arm_g": 1180.0, "others": ""}, proposed_bar={}, verdict="no_bar", records_dir=folder)
 
-        summary, samples = b6.run_soak(rig.engine, wait, minutes=0.1, say=said.append)
-        self.assertEqual(summary["false_trips"], 1)
-        self.assertEqual(summary["trips"][0]["joint_mask"], 0x02)
-        self.assertAlmostEqual(summary["trips"][0]["residuals"][1], 400, delta=3)
-        self.assertEqual(summary["failures"], ["1 false trip(s)"])
-        self.assertTrue(any(s.startswith("FALSE TRIP") and "Gelenk 2" in s for s in said))
-        self.assertEqual(rig.teleop_state(), ("on", "ok"), "teleop activated again")
-        rows = b6.sample_rows(samples)
-        self.assertEqual(len(rows[0]), len(b6.STATE_COLUMNS))
-        self.assertTrue(all(lo - 1 <= r[8 + j] <= hi + 1 for r in rows for j, (lo, hi) in enumerate(spec.WINDOWS)))
+    def test_an_arm_of_the_models_weight(self):
+        """The simulator's own arm weighs what the model expects: a is the gain of its servos. And the weights of the model are still the URDF's."""
+        folder = self.tmp()
+        self.play("maps", fs.v1_arm(present=(2100, 2500, 2400, 2000, 2048, 2300)), cases=["1.6:1"], records_dir=folder)
+        presses = Presses()
+        self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1", "forearm:1"], records_dir=folder, **presses.press())
+        verdict, doc, said = self.evaluated(folder)
+        self.assertEqual(verdict, "no_bar")
+        self.assertIn("NOT TAKEN OVER: this arm has not been on the scale", said)
+        self.weighed(folder)
+        verdict, doc, said = self.evaluated(folder)
+        self.assertEqual((verdict, doc["summary"]["arm_spec"], doc["parameters"]["model_kg"]), ("no_bar", None, 1.5219))
+        self.assertIn("NOT TAKEN OVER: the stop's model takes 1.52 kg for the links that move, the weight calculation says 0.71 to 0.86", said)
+        for joint, gain in ((2, 204.0), (3, 204.0), (4, 340.0)):
+            self.assertAlmostEqual(doc["summary"]["joints"][str(joint)]["a"], gain, delta=0.02 * gain)
+        self.assertEqual(set(doc["summary"]["replay"]["collision_free"].values()), {0})
+        self.assertEqual(list(doc["summary"]["replay"]["contact"].values()), [True, True])
+        with mock.patch.object(b6_fit, "MOVING_KG", (0.6, 2.0)):               # as if these were the right ones
+            verdict, doc, said = self.evaluated(folder)
+        self.assertEqual((verdict, doc["summary"]["not_taken_over"]), ("pass", None))
+        names = {}
+        exec(doc["summary"]["arm_spec"], {}, names)                            # noqa: S102
+        self.assertEqual(names["COLLISION_FIT_RECORD"], next(d for d in records.load(folder) if d["parameters"].get("run") == "maps")["record_id"])
+        self.assertIn("Tell the build session", said)
 
-    def test_a_quiet_soak_passes(self):
-        rig = TR.TeleopRig()
-        self.addCleanup(rig.close)
-        summary, samples = b6.run_soak(rig.engine, rig.run_for, minutes=0.05, say=lambda _t: None, program=True)
-        self.assertEqual((summary["false_trips"], summary["failures"], summary["partial"]), (0, [], None))
-        self.assertGreater(len(samples), 200)
-
-    def test_a_soak_ended_early_is_partial(self):
-        # Ctrl+C after 2 s of a 6-s soak: the soak ends, its summary and samples are kept, marked partial (a failure).
-        rig = TR.TeleopRig()
-        self.addCleanup(rig.close)
-        soaked = {"waits": 0}
-
-        def wait(seconds):
-            if seconds == 1.0:                              # the soak's own seconds (the activation waits 1.3 s)
-                soaked["waits"] += 1
-                if soaked["waits"] == 3:
-                    raise KeyboardInterrupt
-            rig.run_for(seconds)
-
-        with contextlib.redirect_stderr(io.StringIO()):
-            summary, samples = b6.run_soak(rig.engine, wait, minutes=0.1, say=lambda _t: None)
-        self.assertEqual((summary["partial"], summary["soaked_s"]), ("KeyboardInterrupt: ", 2.0))
-        self.assertTrue(summary["failures"][0].startswith("partial: the soak ended after 2 of 6 s"))
-        self.assertGreater(len(samples), 100, "the samples until then")
+    def test_without_maps_there_is_nothing_to_reckon(self):
+        folder = self.tmp()
+        args = b6_fit.parse_args(["--arm-serial", "V1-TEST", "--records-dir", folder])
+        said = []
+        self.assertEqual(b6_fit.run(args, "2026-12-25T01:00:00Z", say=said.append), "stopped")
+        self.assertIn("First the load maps", said[-1])
 
 
-class Scripts(unittest.TestCase):
-    def test_each_script_starts_and_explains_itself(self):
-        for name in ("b6_collision.py", "b6_fit.py"):
-            with self.subTest(script=name):
-                out = subprocess.run([sys.executable, os.path.join(_BENCH, name), "--help"], capture_output=True,
-                                     text=True, timeout=60)
-                self.assertEqual(out.returncode, 0, out.stderr)
+class Programs(unittest.TestCase):
+    def test_nothing_is_opened_without_the_bench_flag(self):
+        opened = AssertionError("opened")
+        with mock.patch.object(hat_link, "open_port", side_effect=opened), mock.patch.object(pair, "session", side_effect=opened):
+            for run in b6.RUNS:
+                with self.subTest(run=run), self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(io.StringIO()):
+                    b6.main([run, "--port", "COM99"])
+                self.assertEqual(str(ctx.exception), bench_bus.BENCH_FLAG_REFUSAL)
 
-    def test_the_capture_refuses_without_the_bench_flag_before_opening_anything(self):
-        with mock.patch.object(hat_link, "open_port", side_effect=AssertionError("opened")), \
-                mock.patch.object(b6, "armlink_in_process", side_effect=AssertionError("opened")):
-            for run in ("maps", "contact", "soak"):
-                with self.subTest(run=run):
-                    with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(io.StringIO()):
-                        b6.main([run, "--port", "COM99", "--leader-port", "COM98"])
-                    self.assertEqual(str(ctx.exception), bench_bus.BENCH_FLAG_REFUSAL)
+    def test_the_cases(self):
+        self.assertEqual((len(b6.CASES), len(b6.CONTACT_CASES)), (15, 9))
+        self.assertEqual(b6.parse_args(["contact", "--port", "x", "--arm-serial", "V1-1"]).cases, list(b6.CONTACT_CASES))
+        for wrong in (["maps", "--cases", "tip:1"], ["contact", "--cases", "0.3:1"], ["soak", "--cases", "0.3:1"]):
+            with self.subTest(wrong), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                b6.parse_args([*wrong, "--port", "x", "--arm-serial", "V1-1"])
 
 
 if __name__ == "__main__":

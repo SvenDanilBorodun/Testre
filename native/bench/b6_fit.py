@@ -80,7 +80,9 @@ def collected(docs, arm_serial):
     """({record id: rows} of what nothing touched, {record id: ([the presses that tripped], rows)}, the blocks of the maps that are missing)."""
     maps = of_run(docs, arm_serial, "maps")
     free = {d["record_id"]: rows_of(d, "states-") for d in maps}
-    free.update({d["record_id"]: rows_of(d, "soak_states") for d in of_run(docs, arm_serial, "soak") if not d["summary"]["false_trips"]})
+    # a soak keeps every other sample: each stands for the one after it too, so that 15 in a row are 150 ms here as on the board
+    free.update({d["record_id"]: [row for row in rows_of(d, "soak_states") for _ in range(d["summary"]["kept_every"])] for d in of_run(docs, arm_serial, "soak")
+                 if not d["summary"]["false_trips"]})
     pressed = {d["record_id"]: ([case for case, numbers in d["summary"]["cases"].items() if numbers.get("touched")], rows_of(d, "states-contact"))
                for d in of_run(docs, arm_serial, "contact")}
     done = {case for d in maps for case, numbers in d["summary"]["cases"].items() if not numbers["failures"] and case not in d["summary"]["not_run"]}

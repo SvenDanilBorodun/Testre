@@ -1023,7 +1023,7 @@ def speed_gate(said, old):
 def stale_cycles(said, old):
     n, a = max((number(n.get("missed_in_a_row"), f"the maps, {case}: the replies lost in a row", a), a) for case, (n, _f, a) in _maps(said).items())
     if n <= old:
-        return Proposal(KEEP, old, f"no servo missed more than {n} replies in a row in {b6.MAPS_MINUTES} minutes of motion", (a,))
+        return Proposal(KEEP, old, f"no servo missed more than {n} replies in a row in {b6.minutes_of(b6.CASES)} minutes of motion", (a,))
     return Proposal(STOP, old, f"a servo missed {n} replies in a row: the stop pauses and begins to count again", (a,))
 
 

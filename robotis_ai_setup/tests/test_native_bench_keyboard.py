@@ -321,7 +321,7 @@ ENERGISE = {
     "b5_stall_smoothness.py": ("prod", [], []), "b10_seam.py": ("prod", ["--cases", "clamp"], [("Type b10", "b10"), ("Turn the joint back", "")]),
     "vr11_joint4.py": ("prod", [], []), "x1_planner.py": X, "x2_inner_loop.py": X, "x4_jumps.py": X, "x5_stops.py": X, "x6_stall_at_speed.py": X, "x8_noise_heat.py": X,
     "x9_cycle_time.py": X, "x10_dead_zone.py": X, "x12_leader_noise.py": ("pair", ["--relay-tick", "timer"], []), "x3_replay_parity.py": ("pair", [], []),
-    "b12_teleop_lag_v1.py": ("pair", [], []), "b13_windows_soak.py": ("pair", [], []),
+    "b12_teleop_lag_v1.py": ("pair", [], []), "b13_windows_soak.py": ("pair", [], []), "b6_collision.py": ("bench-50", ["maps", "--cases", "1.6:1"], []),
 }
 # The leader's one energises servos of the LEADER, one at a time and without torque: ``test_native_bench_scripts.py`` and its own module hold it.
 LEADERS_OWN = {"leader_limp_check.py"}

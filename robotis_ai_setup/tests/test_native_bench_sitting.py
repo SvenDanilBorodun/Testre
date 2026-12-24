@@ -30,7 +30,7 @@ import rg_h1_hold_home as rg  # noqa: E402
 import shoulder_load  # noqa: E402
 import sitting  # noqa: E402
 import x2_inner_loop as x2  # noqa: E402
-from lib import before, gravity, keyboard, record, records, trial  # noqa: E402
+from lib import announce, before, gravity, keyboard, record, records, trial  # noqa: E402
 
 PAGES = os.path.join(os.path.dirname(sitting.__file__), "sittings")
 NOW = "2026-12-24T08:00:00Z"
@@ -51,12 +51,12 @@ class SittingCase(unittest.TestCase):
                     "commits": {name: "11" * 20 for name in images}}
         self.said, self.asked, self.started = [], [], []
 
-    def write(self, gate, summary, parameters=None, verdict="pass", arm="V1-TEST", image=None, sha="ab" * 32, commit="11" * 20, started_at=NOW):
+    def write(self, gate, summary, parameters=None, verdict="pass", arm="V1-TEST", image=None, sha="ab" * 32, commit=None, started_at=NOW):
         args = argparse.Namespace(arm_serial=arm, supply="t", pc_model="t", os_build="t", cpu="t", ram_gb=8, power="mains", notes="",
                                   records_dir=self.records_dir)
         firmware = None if image is None else {"variant": "bench", "build_number": 1, "sha256": sha}
         return record.write_record(gate, sitting.__file__, started_at=started_at, rig=record.rig(args), firmware=firmware,
-                                   parameters=dict(parameters or {}, **({} if image is None else {"image": image, "git_sha": commit, "trial": (parameters or {}).get("trial")})),
+                                   parameters=dict(parameters or {}, **({} if image is None else {"image": image, "git_sha": commit or min(self.rig["commits"].values()), "trial": (parameters or {}).get("trial")})),
                                    summary=summary, proposed_bar={}, verdict=verdict, records_dir=self.records_dir)
 
     def docs(self):
@@ -115,6 +115,14 @@ class SittingCase(unittest.TestCase):
             self.write("LEADER-LIMP", {"servos": {str(k): {} for k in range(11, 17)}}, arm="V1L-TEST")
         elif name == "x2_inner_loop.py":
             self.write("X2", {"loops": {j: {"loop": {}, "validation_rms_ticks": 1.0} for j in "123456"}}, {"trial": value("--trial")}, image=self.rig["versions"][image])
+        elif name == "b6_collision.py" and argv[1] == "soak":
+            self.write(gates[0], {"false_trips": 0, "failures": []}, {"run": "soak"})
+        elif name == "b6_collision.py":
+            about = {"run": argv[1], **({"true_of": records.THE_ARM} if argv[1] == "maps" else {})}
+            self.write(gates[0] if gates else "B6", {"cases": {c: {"failures": []} for c in left}, "not_run": {}}, about, image=self.rig["versions"][image])
+        elif name == "b6_fit.py":
+            took = {run: [d["record_id"] for d in sitting.b6_fit.of_run(self.docs(), "V1-TEST", run)] for run in ("maps", "soak", "contact")}
+            self.write("B6", {"joints": {}, "not_taken_over": None}, {"run": "fit", "records": took["maps"] + took["soak"], "contact_records": took["contact"]})
         elif name in ("pull_in_check.py", "s13c_echo_latency.py", "b3_port_open_reset.py", "b1_bus_timing.py"):
             self.write({"p": "PULL-IN", "s": "S13c", "b3": "B3", "b1": "B1"}[name[:2] if name[0] == "b" else name[0]], {},
                        image=None if name[0] == "p" else self.rig["versions"]["diag"])
@@ -252,13 +260,13 @@ class Pages(SittingCase):
         import unmeasured  # noqa: PLC0415
         text = "".join(sitting.page(n) for n in sitting.SITTINGS)
         programs = {"VR": "vr_checks", "PULL-IN": "pull_in_check", "RG-H1": "rg_h1", "B2": "b2_power", "PF-1": "pf1", "S13c": "s13c", "HIL": "hil_checklist",
-                    "C0": "vr_checks", "B9": "b9_", "B10": "b10_", "B1": "b1_", "B4": "b4_", "X": "x"}
+                    "C0": "vr_checks", "B9": "b9_", "B10": "b10_", "B1": "b1_", "B4": "b4_", "B6": "b6_fit", "X11": "b6_collision", "X": "x"}
         for entry in unmeasured.entries():
             for gate in proposed_values.RULES[entry["constant"]].gates:
                 if gate in ("P7", "S-CAM-9"):
                     continue                  # the update package's own bench, and the cameras' (native/bench/CAMERAS.md)
                 key = next(k for k in programs if gate == k or gate.startswith(k) and k in ("VR", "B2", "X"))
-                word = f"x{gate[1:]}_" if key == "X" else programs[key]
+                word = f"x{gate[1:]}_" if key == "X" else programs[key]          # X11's legs are the app's own: the page says so
                 self.assertIn(f"native/bench/{word}", text, (entry["constant"], gate))
 
 
@@ -374,8 +382,8 @@ class Done(SittingCase):
         docs = self.heavier(4.0)
         for step in sitting.every_step().values():
             program = importlib.import_module(step.command(sitting.BY_HAND, step.left([], sitting.BY_HAND))[0][:-3])
-            if not hasattr(program, "moves_of"):
-                continue
+            if not hasattr(program, "moves_of") or program is sitting.b6 and "maps" not in step.command(sitting.BY_HAND, []):
+                continue                      # it stands at HOME, or follows the leader
             paths = [path for case in getattr(program, "CASES", None) or program.ITEMS for path in program.moves_of(case)[1]]
             most = max((abs(gravity.holding_torques(geometry, list(q)[:5])[0]) for path in paths for q, _t in path), default=0.0)
             if most > 0.5:
@@ -397,7 +405,60 @@ class Done(SittingCase):
 
 
 class Runner(SittingCase):
-    def test_all_five_in_order_and_nothing_twice(self):
+    RIGHT_WEIGHTS = staticmethod(lambda: mock.patch.object(sitting.b6_fit, "not_taken_over", lambda _docs, _arm: None))
+    KNOWS_THE_ARM = staticmethod(lambda: mock.patch.object(sitting.b6.spec, "COLLISION_FIT_RECORD", "B6-20270115-1"))
+
+    def test_the_collision_stop_waits_twice_for_the_build_session(self):
+        """First the maps, which need nothing; the evaluation once the weights are the scale's; the stop itself once the images know the arm. And the maps
+        are not asked for again when new images are built from them."""
+        for number in range(1, 6):
+            self.assertEqual(self.play(number), 0)
+        self.started.clear()
+        self.assertEqual(self.play(6), 1)
+        self.assertEqual([a[1] for a in self.started if a[0] != "flash"], ["maps"] * 3)
+        waiting = next(line for line in reversed(self.said) if " evaluate " in line)
+        self.assertIn("waits", waiting)
+        self.assertIn("first the build session corrects the masses by the scale", waiting)
+        with self.RIGHT_WEIGHTS():
+            self.started.clear()
+            self.assertEqual(self.play(6), 1)
+            self.assertEqual([a[0] for a in self.started], ["b6_fit.py"])
+            self.assertIn("for the build session: it puts the numbers of „evaluate“ into the board's images", next(line for line in reversed(self.said) if " press " in line))
+            self.rig["commits"] = {name: "22" * 20 for name in self.rig["commits"]}
+            with self.KNOWS_THE_ARM():
+                self.write("B4", {"cases": {}, "not_run": {}}, {}, image=self.rig["versions"]["prod"], commit="22" * 20)
+                self.assertEqual(self.play(6), 1)
+                self.assertIn("for checklist", next(line for line in reversed(self.said) if " press " in line), "nobody stands at an arm whose stops were tested on another image")
+                for number in range(1, 6):
+                    self.play(number)
+                self.started.clear()
+                self.assertEqual(self.play(6), 0, self.said[-3:])
+        self.assertEqual([a[1] for a in self.started if a[0] == "b6_collision.py"], ["contact", "soak", "contact", "soak"], "no maps again")
+        self.assertEqual(sum(a[0] == "b6_fit.py" for a in self.started), 1, "once more, with the presses and the half hour")
+        self.assertIn("--program-scope", self.started[-1])
+
+    def test_nobody_believes_in_a_stop_that_is_not_there(self):
+        """Every program that has the board move the arm says so in its announcement, and every page of such a sitting."""
+        for number, one in sitting.SITTINGS.items():
+            page = sitting.page(number)
+            told = [s.name for s in one.steps if sitting.of_the_page(s.name).claw is not None and sitting.of_the_page(s.name).by == announce.BOARD]
+            self.assertEqual(announce.COLLISION in page, bool(told), number)
+            for name in told:
+                with self.subTest(step=name):
+                    about = sitting.of_the_page(name)
+                    said = about.question()
+                    if about.stop is None:
+                        self.assertIn("NOTHING STOPS THE ARM WHEN IT MEETS SOMETHING, only you: the board's collision stop is not armed", said)
+                    else:
+                        self.assertIn(name.split("-shipping")[0], ("press", "half-hour"), "only these test the stop itself, on an image that knows the arm")
+                        self.assertIn("is armed while it", said)
+                        self.assertIsNotNone(self.step(name).waits([], self.rig))
+
+    def test_all_in_order_and_nothing_twice(self):
+        with self.RIGHT_WEIGHTS(), self.KNOWS_THE_ARM():
+            self.all_in_order()
+
+    def all_in_order(self):
         for number in sitting.SITTINGS:
             code = self.play(number)
             self.assertEqual(code, 0, self.said[-3:])

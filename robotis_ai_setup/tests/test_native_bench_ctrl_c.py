@@ -77,6 +77,8 @@ def energises(program):
 ROWS = {
     **{program: [energises(program)] for program in ENERGISE},
     "x2_inner_loop.py": [energises("x2_inner_loop.py"), Row("bench-254", ["--trial", "p16", *USB], "moves", power=True, trial=True)],
+    "b6_collision.py": [energises("b6_collision.py"), Row("bench-50", ["contact", *USB], "moves", power=True), Row("pair", ["soak", "--bench", *RIG], "power", power=True)],
+    "b6_fit.py": [Row("none", RIG, "opens:1", asks=False)],
     "b7_goal_write_autotorque.py": [Row("usb", USB, "answered:40")],
     "leader_limp_check.py": [Row("leader", ["--bench", "--port", "sim", "--arm-serial", "V1L-TEST", "--seconds", "0.5"], "power", ("", ""), power=True)],
     "vr_checks.py": [Row("usb", [*USB, "--gate", "VR16"], "answered:3"), Row("usb", [*USB, "--gate", "VR1", "--gate", "VR3"], "reads:200", asks=False),
@@ -97,6 +99,7 @@ ROWS = {
 }
 # Not started here, and why.
 ELSEWHERE = {
+    "b6_poses.py": "writes the maps' poses at the desk; nothing of it runs at the bench",
     "x7/x7_record.py": "runs in the product's container, and Ctrl+C is how it ends (lib/ros_capture.py)",
     "omx/record_teleop_pair.py": "runs in the product's container, and Ctrl+C is how it ends (lib/ros_capture.py)",
     "unmeasured.py": "prints one short file; the release asks it, without the bench's library",

@@ -8,7 +8,8 @@
 
 Seeded poses in blocks. Every block begins and ends at HOME, so each can be run alone. Every glide stays ``FLOOR_CLEARANCE_M`` above the table (the
 driver's box model) and clear of the arm itself (the server's), and asks no joint for more than ``LOAD_FRACTION`` of its Max_Torque_Limit; a pose that
-is held asks for ``POSE_FRACTION`` at most. The servo's own overload protection acts above 80 % of it for two seconds, and then lets the arm sag.
+is held asks for ``POSE_FRACTION`` at most. The bound is the shoulder's own stop rule (``shoulder_load.refusal``: 1.8 A, 43 % of its output): an arm whose
+shoulder carries a third more than the drawing must still come through all of them. (The servo's overload protection acts at 80 % of its Max_Torque_Limit.)
 What gravity asks is computed with the weight calculation's upper weights (``lib/gravity.CAD_MASSES_HIGH``) and never with the collision stop's own model:
 that is what the maps are there to find.
 """
@@ -34,7 +35,7 @@ FILE = os.path.join(HERE, "b6_poses.json")
 SEED = 0xB6
 BLOCKS, POSES_A_BLOCK = 5, 40
 FLOOR_CLEARANCE_M = 0.030
-LOAD_FRACTION = 0.60
+LOAD_FRACTION = 0.40
 POSE_FRACTION = 0.95 * LOAD_FRACTION
 POSE_MARGIN_RAD = 0.15
 LOAD_STEP_RAD = 0.01             # along a glide: 0.0005 rad finds the same maxima within 0.01 load units
@@ -93,8 +94,9 @@ def text(blocks):
 
 
 def main():
+    made = text(make())
     with open(FILE, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text(make()))
+        fh.write(made)
     print(f"wrote {FILE}")
     return 0
 

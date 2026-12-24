@@ -50,8 +50,9 @@ HARDWARE_SCRIPTS = {
 HAT_ARM_SCRIPTS = {name: ["--port", "COM99"] for name in (
     "b4_link_loss", "b5_stall_smoothness", "b10_seam", "hil_checklist", "vr11_joint4", "x1_planner", "x2_inner_loop", "x4_jumps", "x5_stops",
     "x6_stall_at_speed", "x8_noise_heat", "x9_cycle_time", "x10_dead_zone")}
+HAT_ARM_SCRIPTS["b6_collision"] = ["maps", "--port", "COM99"]
 # The programs that move it behind the leader, through the arm link (B17).
-PAIR_SCRIPTS = {"b12_teleop_lag_v1": [], "b13_windows_soak": [], "x3_replay_parity": [], "x12_leader_noise": ["--relay-tick", "timer"]}
+PAIR_SCRIPTS = {"b12_teleop_lag_v1": [], "b13_windows_soak": [], "x3_replay_parity": [], "x12_leader_noise": ["--relay-tick", "timer"], "b6_collision": ["soak"]}
 
 
 def _imports(tree):

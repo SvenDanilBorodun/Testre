@@ -129,7 +129,7 @@ def health_row(h):
 
 
 def tables(rows):
-    """``rows``: [(the table's name, its row)]. A table a speed: one file holds five megabytes at most."""
+    """``rows``: [(the table's name, its row)]."""
     out = {}
     for name, row in rows:
         out.setdefault(name, (HEALTH_COLUMNS if name == "health" else STATE_COLUMNS, []))[1].append(row)
@@ -165,6 +165,11 @@ def moves_of(case):
     return f"{len(BLOCKS[block])} poses at {SPEEDS_RAD_S[s]} rad/s, a second in each", [path]
 
 
+def minutes_of(cases):
+    """How long they take: the glides, a second in every pose, and what each glide needs to begin and to settle."""
+    return math.ceil(sum(moves_of(case)[1][0][-1][1] + (HOLD_S + 0.4) * (1 + len(BLOCKS[of_case(case)[1]])) for case in cases) / 60)
+
+
 def tells(case):
     return hat_arm.case_line(moves_of, case)
 
@@ -179,11 +184,19 @@ def lost_in_a_row(states):
     return most
 
 
+def stands_or_stop(arm):
+    """An arm with a servo that protects itself goes nowhere any more, not even HOME: it holds where it is, as well as it can, and he takes it."""
+    why = protection([arm.state()])
+    if why:
+        raise BenchStop(f"{why}. It is not moved any more: a hand under the forearm, then the 12 V off")
+
+
 def one_block(arm, case):
     s, block = of_case(case)
     speed, rows, most, missed, count, in_a_row, still = SPEEDS_RAD_S[s], [], [0] * model.N, 0, 0, 0, []
 
     def took(mark, pose, phase):
+        """What came since ``mark`` goes to the rows; why it cannot go on, or None."""
         nonlocal missed, count, in_a_row
         states = arm.named("STATE", mark)
         rows.extend((f"states-{speed}", state_row(f, pose, s, phase)) for f in states)
@@ -196,21 +209,22 @@ def one_block(arm, case):
         for j in range(model.N):
             most[j] = max([most[j], *(abs(f["load"][j]) for f in states)])
         why = protection(states)
-        if why:
-            raise BenchStop(f"{why}, at pose {pose + 1}. The run ends: a hand under the forearm")
+        return why and f"{why}, at pose {pose + 1}"
     arm.heard.clear()                    # half an hour of STATEs does not fit in a small laptop
     for i, q in enumerate((*BLOCKS[block], HOME)):
         held, mark = arm.held(), arm.mark()
         seconds = seconds_of(held, q, speed)
         arm.finish(arm.start([(held, 0.0), (list(q), seconds)]), seconds)
-        took(mark, i, "glide")
-        if i < len(BLOCKS[block]):
+        why = took(mark, i, "glide")
+        if why is None and i < len(BLOCKS[block]):
             mark = arm.mark()
             arm.run(HOLD_S)
-            took(mark, i, "hold")
+            why = took(mark, i, "hold")
+        if why is not None:
+            break
     still.sort()
     return {"poses": len(BLOCKS[block]), "states": count, "cycles_with_a_missed_reply": missed, "missed_in_a_row": in_a_row, "most_load_permille": most,
-            "speed_read_at_rest_steps": still[math.ceil(0.999 * len(still)) - 1]}, [], rows
+            "speed_read_at_rest_steps": still[math.ceil(0.999 * len(still)) - 1] if still else None}, [] if why is None else [why], rows
 
 
 # ── contact ─────────────────────────────────────────────────────────────────
@@ -373,12 +387,11 @@ def run_soak(link, args, started_at, ask=keyboard.ask, script=__file__):
             stopped.append(str(exc))
     summary, failures, why = judge_soak(rows, trips, soaked, args.minutes)
     failures += stopped
-    summary.update(minutes=args.minutes, failures=failures, cannot_say=why, ended_by=None if ended is None else type(ended).__name__)
+    summary.update(minutes=args.minutes, kept_every=SOAK_EVERY, failures=failures, cannot_say=why, ended_by=None if ended is None else type(ended).__name__)
     verdict = "fail" if failures else "no_bar" if ended is not None or why else "pass"
     folder = record.write_record(
         args.gate, script, started_at=started_at, rig=record.rig(args, board="hat_a"), firmware=None, parameters=parameters(args), summary=summary,
-        proposed_bar={"false_trips": 0, "minutes": MINUTES}, verdict=verdict, raw_tables={f"soak_states-{k // SOAK_ROWS + 1}": (STATE_COLUMNS, rows[k:k + SOAK_ROWS])
-                                                                                       for k in range(0, len(rows), SOAK_ROWS)},
+        proposed_bar={"false_trips": 0, "minutes": MINUTES}, verdict=verdict, raw_tables={"soak_states": (STATE_COLUMNS, rows[::SOAK_EVERY])},
         notes=args.notes, records_dir=args.records_dir)
     link.say(f"{args.gate} soak: {soaked / 60:.1f} minutes, {len(trips)} false trips, came to rest {summary['came_to_rest']} times: {verdict}"
              + "".join(f"\n  - {f}" for f in failures) + (f"\n  cannot say: {why}" if why else "") + f"\nrecord: {folder}")
@@ -388,7 +401,7 @@ def run_soak(link, args, started_at, ask=keyboard.ask, script=__file__):
     return verdict
 
 
-SOAK_ROWS = 60_000                   # a table's: ten minutes, under the five megabytes a file may have
+SOAK_EVERY = 2                       # every other sample is kept: the raw data of a record is five megabytes at most
 
 
 # ── the programs ────────────────────────────────────────────────────────────
@@ -407,8 +420,9 @@ def parameters(args):
 
 def announcement(args):
     if args.run == "maps":
-        return hat_arm.announcement(f"It visits {sum(map(len, BLOCKS))} poses at three speeds, from slow to brisk, and rests a second in each; for about "
-                                    f"{MAPS_MINUTES} minutes. Nothing touches it.", "maps", moves_of, args.cases)
+        speeds = " and ".join(dict.fromkeys(case.split(":")[0] for case in args.cases))
+        return hat_arm.announcement(f"It visits one pose after the other, {sum(len(BLOCKS[of_case(case)[1]]) for case in args.cases)} in all, at {speeds} rad/s, and rests a second in "
+                                    f"each; for about {minutes_of(args.cases)} minutes. Nothing touches it.", "maps", moves_of, args.cases)
     if args.run == "contact":
         return announce.Announcement("It holds HOME. You press a spring gauge against it, and it gives way by itself, a few centimetres at the most; then it goes back to "
                                      "HOME, each time after a question of its own.", announce.claw([(list(HOME), 0.0)]), announce.BOARD, "contact",
@@ -435,25 +449,31 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     def between():
         if args.run == "contact":
             keyboard.go(ask, announce.again("It goes back to HOME, by a few centimetres.", "home"))
+        else:
+            stands_or_stop(arm)
         arm.clear_latches()
         arm.glide_home()
 
-    every = CASES if args.run == "maps" else CONTACT_CASES
-    word, _summary = hat_arm.cases_run(
-        args.gate, script, arm, args, started_at, ask, cases=args.cases, every_case=every, tells=tells if args.run == "maps" else None, one=one, between=between,
-        tables=tables, parameters=parameters(args),
-        bar={"collision_events": 0} if args.run == "maps" else {"claw_force_n_at_most": BAR_FORCE_N, "latency_ms_at_most": DEBOUNCE_MS + BAR_LATENCY_AFTER_DEBOUNCE_MS})
+    # a record of the maps a speed: the raw data of one record is five megabytes at most, and half an hour at the slowest speed comes near
+    parts = [[c for c in CASES if c.startswith(f"{speed}:")] for speed in SPEEDS_RAD_S] if args.run == "maps" else [CONTACT_CASES]
+    words = []
+    for every in parts:
+        mine = [c for c in args.cases if c in every]
+        if mine:
+            word, _summary = hat_arm.cases_run(
+                args.gate, script, arm, args, started_at, ask, cases=mine, every_case=every, tells=tells if args.run == "maps" else None, one=one, between=between,
+                tables=tables, parameters=dict(parameters(args), cases=mine),
+                bar={"collision_events": 0} if args.run == "maps" else {"claw_force_n_at_most": BAR_FORCE_N, "latency_ms_at_most": DEBOUNCE_MS + BAR_LATENCY_AFTER_DEBOUNCE_MS})
+            words.append(word)
+            stands_or_stop(arm)
     arm.finish_session(ask)
-    return word
-
-
-MAPS_MINUTES = 5 * math.ceil(sum(moves_of(case)[1][0][-1][1] + HOLD_S * len(BLOCKS[of_case(case)[1]]) for case in CASES) / 300)
+    return "fail" if "fail" in words else "pass" if words == ["pass"] * len(parts) else "no_bar"
 
 
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("run", choices=RUNS)
-    hat_arm.add_arguments(ap)
+    hat_arm.add_arguments(ap, port_required=False)
     ap.add_argument("--leader-port", default="auto", help="soak: the leader's own adapter (default: found by itself)")
     ap.add_argument("--cases", type=lambda s: s.split(","), default=None, help="maps, contact: only these (no verdict „pass“ then)")
     ap.add_argument("--minutes", type=float, default=MINUTES, help="soak")
@@ -463,6 +483,9 @@ def parse_args(argv=None):
     args = ap.parse_args(argv)
     every = {"maps": CASES, "contact": CONTACT_CASES}.get(args.run, ())
     args.cases = list(every) if args.cases is None else args.cases
+    if args.port is None and args.run != "soak":
+        ap.error("--port is required")
+    args.port = args.port or "auto"
     if not set(args.cases) <= set(every):
         ap.error(f"cases are {', '.join(every)}" if every else "a soak has no cases")
     return args

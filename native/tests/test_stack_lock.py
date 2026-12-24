@@ -685,7 +685,9 @@ def _registry_project(tmp_path, entries, files, import_skips=None, must_run=None
     (test_dir.parent / "setup.py").write_text("", encoding="utf-8")   # the rootdir, as in the repo
     (test_dir / "conftest.py").write_bytes(SERVER_CONFTEST.read_bytes())
     registry = tmp_path / "native" / "tests" / "platform_skips.json"
-    registry.parent.mkdir(parents=True)
+    guard = registry.with_name("tools") / "hang_guard.py"                    # which that conftest loads on Windows
+    guard.parent.mkdir(parents=True)
+    shutil.copy(REGISTRY.with_name("tools") / guard.name, guard)
     registry.write_text(json.dumps({"schema": "edubotics-platform-skips/2", "entries": entries,
                                     "import_skips": import_skips or {}, "must_run": must_run or {}}),
                         encoding="utf-8")

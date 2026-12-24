@@ -188,6 +188,12 @@ static uint16_t image_refusal(const bp_dfu_t *d, const uint8_t *chunk, int bench
     return BP_CODE_DFU_IMAGE;
 }
 
+/* dfu_offset's detail: the chunk that is due, one past the last once the image is there (its last chunk may be short). */
+static uint16_t waits_for(const bp_dfu_t *d)
+{
+    return (uint16_t)((d->written + BP_DFU_CHUNK - 1u) / BP_DFU_CHUNK);
+}
+
 uint16_t bp_dfu_data(bp_dfu_t *d, const bp_dfu_data_t *m, int bench, uint16_t *detail)
 {
     void *ctx = d->board->hal->ctx;
@@ -197,7 +203,7 @@ uint16_t bp_dfu_data(bp_dfu_t *d, const bp_dfu_data_t *m, int bench, uint16_t *d
     if (d->phase != BP_DFU_RECEIVING) return BP_CODE_DFU_STATE;
     heard(d);
     if (m->offset != d->written) {
-        *detail = (uint16_t)(d->written / BP_DFU_CHUNK);
+        *detail = waits_for(d);
         return BP_CODE_DFU_OFFSET;
     }
     if (m->len != (left < BP_DFU_CHUNK ? left : BP_DFU_CHUNK)) return BP_CODE_BAD_LENGTH;
@@ -222,7 +228,7 @@ uint16_t bp_dfu_end(bp_dfu_t *d, uint16_t *detail)
     if (d->phase != BP_DFU_RECEIVING) return BP_CODE_DFU_STATE;
     heard(d);
     if (d->written != d->size) {
-        *detail = (uint16_t)(d->written / BP_DFU_CHUNK);
+        *detail = waits_for(d);
         return BP_CODE_DFU_OFFSET;
     }
     if (!bp_board_flash_request(d->board)) return BP_CODE_BUSY;

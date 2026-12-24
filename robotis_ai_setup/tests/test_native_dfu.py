@@ -236,6 +236,16 @@ class Transfer(DfuCase):
         self.assertEqual(rig.ask("DFU_END"), OK)
         self.assertEqual(bytes(rig.flash.slots[1][:len(data)]), data)
 
+    def test_a_whole_image_waits_for_nothing_more(self):
+        """Its last chunk is short; whoever lost that chunk's answer hears that it is there."""
+        rig = self.rig()
+        data = rig.signed(2)
+        self.assertNotEqual(len(data) % CHUNK, 0)
+        self.assertEqual((rig.begin(data, 2), rig.send_image(data)), (("ok", 0), ("ok", 0)))
+        chunks = -(-len(data) // CHUNK)
+        self.assertEqual(rig.chunk(data, chunks - 1), ("dfu_offset", chunks))
+        self.assertEqual(rig.ask("DFU_END"), ("ok", 0))
+
     def test_a_command_sent_twice_is_done_once(self):
         """The ACK was lost: the same cmd_id again gets the stored answer, and nothing is written twice."""
         rig = self.rig()
@@ -736,6 +746,8 @@ FAULTS = {
                             "if (0)")], NeverDowngrade, "test_an_empty_counter_counts_as_the_running_number"),
     "the running number alone": ([("dfu.c", "uint32_t highest = d->record.highest[variant - 1u];", "uint32_t highest = 0;")],
                                  NeverDowngrade, "test_the_counter_outlives_the_image_it_came_from"),
+    "the last, short chunk is asked for again": ([("dfu.c", "(d->written + BP_DFU_CHUNK - 1u) / BP_DFU_CHUNK", "d->written / BP_DFU_CHUNK")],
+                                                 Transfer, "test_a_whole_image_waits_for_nothing_more"),
     "an equal build passes": ([("dfu.c", "return build > highest ?", "return build >= highest ?")], NeverDowngrade,
                               "test_lower_build_number_refused"),
     "the books are not finished": ([("dfu.c", "        settle(r, variant, build); /* confirmed;", "        return 0; /* confirmed;")],

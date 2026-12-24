@@ -127,6 +127,21 @@ class AnalyzerReproducesTheResearch(unittest.TestCase):
         self.assertTrue(any("OBS->X7 r340 azm30" in f for f in tempo2), tempo2)
 
 
+class TheBarFollowsTheContract(unittest.TestCase):
+    """MD14's sweep bar is defined as the V1's calibrated residual; 2.41.14 raised that residual 13.0 -> 14.5 mm
+    (verify report 2.41.14 m6, owner's coordinator decision 2026-12-21), so the bar is read from the contract and is
+    14.5 mm today. A residual change moves the bar with it and fails the pin below, on purpose."""
+
+    def setUp(self):
+        need(self, np, "numpy")
+
+    def test_the_sweep_bar_is_the_v1_calibrated_residual(self):
+        A = _analyzer()
+        self.assertEqual(A.BAR_SWEEP_MM, round(A.SF.TOWER_RESIDUAL_SERVER_M["v1"] * 1000.0, 6))
+        self.assertEqual(A.BAR_SWEEP_MM, 14.5)
+        self.assertEqual(A.BAR_D_MIN_MM, -1.0)
+
+
 class AHoldIsNoLeg(unittest.TestCase):
     """A single-point hold at a measured pose between two legs (the driver's re-lock hold) is listed as a leg
     with no arm travel, never judged and never a failure; the legs around it keep their names."""
@@ -259,9 +274,10 @@ class TheBar(unittest.TestCase):
 
     def test_cases(self):
         judge = _analyzer().judge_leg
-        for d_min, d_min_1ms, sweep, ok in ((-0.5, -0.6, 12.9, True), (-1.2, -0.5, 1.0, False),
-                                            (-0.5, -1.2, 1.0, False), (-0.5, -0.5, 13.1, False),
-                                            (-1.0, -1.0, 13.0, True)):
+        # the sweep bar is the V1's calibrated residual, 14.5 mm since 2.41.14 (TheBarFollowsTheContract)
+        for d_min, d_min_1ms, sweep, ok in ((-0.5, -0.6, 14.4, True), (-1.2, -0.5, 1.0, False),
+                                            (-0.5, -1.2, 1.0, False), (-0.5, -0.5, 14.6, False),
+                                            (-1.0, -1.0, 14.5, True), (-0.5, -0.5, 13.1, True)):
             with self.subTest(d_min=d_min, d_min_1ms=d_min_1ms, sweep=sweep):
                 row = {"d_min_mm": d_min, "d_min_1ms_mm": d_min_1ms, "sweep_mm": sweep}
                 self.assertEqual(judge(row) is None, ok, judge(row))
@@ -317,7 +333,7 @@ class TheRecord(unittest.TestCase):
         with open(os.path.join(folder, "record.json"), encoding="utf-8") as fh:
             doc = json.load(fh)
         self.assertEqual((doc["gate"], doc["verdict_by_script"]), ("X7", "pass"))
-        self.assertEqual(doc["proposed_bar"], {"d_min_mm_min": -1.0, "sweep_mm_max": 13.0,
+        self.assertEqual(doc["proposed_bar"], {"d_min_mm_min": -1.0, "sweep_mm_max": 14.5,
                                                "d_min_judged_on": "min(d_min, d_min_1ms)"})
         self.assertEqual(doc["parameters"]["fixture_guard_sha256"],
                          record.sha256_file(reference_paths.abspath(reference_paths.FIXTURE_GUARD)))

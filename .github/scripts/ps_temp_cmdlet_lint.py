@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 r"""ps-temp-cmdlet-lint — catch a terminating PSArgumentException from a TEMP path.
 
-On a Windows account whose username contains a dot (e.g. "sven.d"), $env:TEMP
-resolves to an 8.3 short path with a tilde (C:\Users\SVEN~1.D\AppData\...).
+On a Windows account whose username contains a dot (e.g. "max.m"), $env:TEMP
+resolves to an 8.3 short path with a tilde (C:\Users\MAX~1.M\AppData\...).
 Binding such a path to a file cmdlet's -LiteralPath/-Path raises a *terminating*
 System.Management.Automation.PSArgumentException that -ErrorAction
 SilentlyContinue does NOT suppress. So a file cmdlet (Remove-Item / Set-Content /

@@ -15,7 +15,7 @@ Four majors make work packages unverifiable or contradict themselves:
 
 All four are small edits to the spec. One self-chosen design detail, the camera key's upper median, is acceptable but not proven best (minor m1).
 
-`git status --porcelain` in the worktree was empty before and after the review (`porcelain_before.txt` and `porcelain_after.txt` in the probe folder, both 0 lines), and no ignored `__pycache__` appeared. All my probes are in `/private/tmp/claude-501/-Users-svenborodun-Desktop-eduboticscode-Testre/1b35773c-86bf-4bdf-b0cc-737fdf101a3a/scratchpad/review-2.41.6/`. Gemini was not consulted: the dispatch did not approve it.
+`git status --porcelain` in the worktree was empty before and after the review (`porcelain_before.txt` and `porcelain_after.txt` in the probe folder, both 0 lines), and no ignored `__pycache__` appeared. All my probes are in `<scratchpad>/review-2.41.6/`. Gemini was not consulted: the dispatch did not approve it.
 
 ---
 

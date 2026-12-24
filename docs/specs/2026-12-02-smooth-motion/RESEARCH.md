@@ -848,7 +848,6 @@ $PY -I tables2.py   # tables_tele_rule.md, tables_stop2.md, tables_program_path2
 ```
 
 Every JSON under `sim/out/` is below 120 KB. Scratch
-(not in the repository): `/private/tmp/claude-501/-Users-svenborodun-Desktop-eduboticscode-Testre/1b35773c-86bf-4bdf-
-b0cc-737fdf101a3a/scratchpad/motion-research/` — `venv/`, `data/` (three SO-100 data files), `act_out/act_chunks.npz`
+(not in the repository): `<scratchpad>/motion-research/` — `venv/`, `data/` (three SO-100 data files), `act_out/act_chunks.npz`
 (8 MB), `out5/` (revision 2's raw comparison JSON, 0.3–0.6 MB each), `out4_ema025/` (the EMA 0.25 run of §2.9),
 `out_rev1/` (revision 1's raw comparison JSON, ~1 MB each, moved out of `sim/out/`).

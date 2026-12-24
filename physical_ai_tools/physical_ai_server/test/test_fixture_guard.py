@@ -168,11 +168,12 @@ def test_the_harness_frames_are_the_solvers_frames():
 # (2) the pinned arm-check route
 # ══════════════════════════════════════════════════════════════════════════
 
-@pytest.mark.parametrize('arm,uncal,cal,binding', [('v1', 17.1, 30.5, 'column'), ('omx', 27.2, 36.7, 'pad')])
+@pytest.mark.parametrize('arm,uncal,cal,binding', [('v1', 14.0, 28.9, 'column'), ('omx', 23.2, 35.2, 'pad')])
 def test_the_pinned_arm_check_route_passes(arm, uncal, cal, binding):
     """HOME -> AC01 ... AC20 -> HOME, claw closed: no leg refused; smallest margin (gap - allowance) with the
-    UNCALIBRATED residual at the contract place (the arm check runs before the kit is calibrated) 17.1 mm (V1,
-    column) / 27.2 mm (OMX, pad); with the calibrated residual 30.5 / 36.7 mm (p14)."""
+    UNCALIBRATED residual at the contract place (the arm check runs before the kit is calibrated) 14.0 mm (V1,
+    column) / 23.2 mm (OMX, pad); with the calibrated residual 28.9 / 35.2 mm. 2.41.14 (K2: residuals V1 13.0/26.0 -> 14.5/29.0 mm, OMX 10.0/19.5 -> 11.5/23.5 mm, OMX kappa 1.8 -> 2.0; test/proofs_2_41_13/out/p2_constants.json): 17.1 / 27.2 and
+    30.5 / 36.7 mm before (p14)."""
     route = [HOME[arm]] + [np.array(p, float) for p in SPEC[arm]['arm_check_poses_rad']] + [HOME[arm]]
     g_closed = GR[arm]['closed']
     for calibrated, want in ((False, uncal), (True, cal)):
@@ -202,7 +203,8 @@ def _hover_grid(arm, extra):
     return out
 
 
-@pytest.mark.parametrize('arm,want', [('v1', 11.2), ('omx', 39.0)])
+# 2.41.14 (K2: residuals V1 13.0/26.0 -> 14.5/29.0 mm, OMX 10.0/19.5 -> 11.5/23.5 mm, OMX kappa 1.8 -> 2.0; test/proofs_2_41_13/out/p2_constants.json): 11.2 / 39.0 mm before.
+@pytest.mark.parametrize('arm,want', [('v1', 9.7), ('omx', 36.7)])
 def test_home_to_the_observation_pose_passes(arm, want):
     g = guard(arm)
     vs = [g.smallest_margin(HOME[arm], OBS[arm], s, s) for s in GR[arm].values()]
@@ -212,7 +214,10 @@ def test_home_to_the_observation_pose_passes(arm, want):
     assert mm(min(v.margin_m for v in vs)) == pytest.approx(want, abs=0.5)
 
 
-@pytest.mark.parametrize('arm,want', [('v1', 0.1), ('omx', 29.5)])
+# 2.41.14 (K2: residuals V1 13.0/26.0 -> 14.5/29.0 mm, OMX 10.0/19.5 -> 11.5/23.5 mm, OMX kappa 1.8 -> 2.0; test/proofs_2_41_13/out/p2_constants.json): the OMX 29.5 mm before; the V1's open claw
+# binds at the block's level-2 cells at 0.1 mm with 26 and with 29 mm alike (a hand-built guard: 4.0 mm at 20 mm,
+# 0.07 mm at 26 and 29 mm, -1.1 mm at 32 mm), so a skipped V1 still looks.
+@pytest.mark.parametrize('arm,want', [('v1', 0.1), ('omx', 24.7)])
 def test_home_to_the_observation_pose_passes_the_uncalibrated_guard(arm, want):
     """A robot whose arm check was SKIPPED (owner request 2026-11-29: the camera measured alone, the arm not) runs
     every program under the uncalibrated residual at the contract place: HOME <-> OBS, which every looking block
@@ -227,15 +232,17 @@ def test_home_to_the_observation_pose_passes_the_uncalibrated_guard(arm, want):
     assert mm(min(v.margin_m for v in vs)) == pytest.approx(want, abs=0.5)
 
 
-# (r, az) of the hovers whose DIRECT line from OBS is refused (p14), with their margins in mm
+# (r, az) of the hovers whose DIRECT line from OBS is refused, with their margins in mm. 2.41.14 (K2: residuals V1 13.0/26.0 -> 14.5/29.0 mm, OMX 10.0/19.5 -> 11.5/23.5 mm, OMX kappa 1.8 -> 2.0; test/proofs_2_41_13/out/p2_constants.json):
+# (0.156, -60) and (0.202, -90) join the V1's refusals (each still passes via HOME); before (p14): -15.6, -14.1, -11.4,
+# -4.5, -7.7, -4.3 and 60 mm higher -4.7, -0.9; the smallest HOME <-> hover margins 3.9 / 14.4 / 8.6 / 26.6 mm.
 OBS_REFUSED = {
-    ('v1', 0.0): {(0.11, -90.0): -15.6, (0.11, -75.0): -14.1, (0.11, -60.0): -11.4, (0.11, -45.0): -4.5,
-                  (0.156, -90.0): -7.7, (0.156, -75.0): -4.3},
-    ('v1', 0.060): {(0.156, -90.0): -4.7, (0.156, -75.0): -0.9},
+    ('v1', 0.0): {(0.11, -90.0): -17.2, (0.11, -75.0): -15.6, (0.11, -60.0): -12.9, (0.11, -45.0): -6.0,
+                  (0.156, -90.0): -9.2, (0.156, -75.0): -5.9, (0.156, -60.0): -0.7, (0.202, -90.0): -1.3},
+    ('v1', 0.060): {(0.156, -90.0): -6.2, (0.156, -75.0): -2.5, (0.202, -90.0): -0.3},
     ('omx', 0.0): {}, ('omx', 0.060): {},
 }
 HOVER_COUNT = {('v1', 0.0): 78, ('v1', 0.060): 39, ('omx', 0.0): 78, ('omx', 0.060): 65}
-HOME_SMALLEST = {('v1', 0.0): 3.9, ('v1', 0.060): 14.4, ('omx', 0.0): 8.6, ('omx', 0.060): 26.6}
+HOME_SMALLEST = {('v1', 0.0): 2.3, ('v1', 0.060): 12.9, ('omx', 0.0): 1.0, ('omx', 0.060): 24.3}
 
 
 @pytest.mark.parametrize('arm,extra', [('v1', 0.0), ('v1', 0.060), ('omx', 0.0), ('omx', 0.060)])
@@ -274,19 +281,25 @@ def test_the_hover_grids_reach_and_leave_the_observation_pose(arm, extra):
 # (4) the strict-vertical grid
 # ══════════════════════════════════════════════════════════════════════════
 
-# (r, fingertip z, az) refused outside the zone (p14): the pose or its line to HOME
+# (r, fingertip z, az) refused outside the zone: the pose or its line to HOME. 2.41.14 (K2: residuals V1 13.0/26.0 -> 14.5/29.0 mm, OMX 10.0/19.5 -> 11.5/23.5 mm, OMX kappa 1.8 -> 2.0; test/proofs_2_41_13/out/p2_constants.json): the V1 gains
+# (0.1, 0.0755, -90 ... -35), (0.1, 0.0155, 55), (0.148, 0.0155, 65) and (0.196, 0.0155, 70) (29 -> 44), the OMX
+# (0.1, 0.0155, 65), (0.13, 0.0155, 70), (0.22, 0.0155, 75) (35 -> 38); still none inside the zone (p14's lists before).
 STRICT_REFUSED = {
     'v1': {(0.1, 0.0155, az) for az in (-90.0, -85.0, -80.0, -75.0, -70.0, -65.0, -60.0, -55.0, -50.0, -45.0, -40.0,
-                                        -35.0, 60.0, 65.0, 70.0, 75.0, 80.0, 85.0, 90.0)}
-          | {(0.148, 0.0155, az) for az in (70.0, 75.0, 80.0, 85.0, 90.0)}
-          | {(0.196, 0.0155, az) for az in (75.0, 80.0, 85.0, 90.0)} | {(0.244, 0.0155, 90.0)},
-    'omx': {(0.1, 0.0155, az) for az in (70.0, 75.0, 80.0, 85.0, 90.0, 95.0, 100.0)}
-           | {(r, 0.0155, az) for r in (0.13, 0.16, 0.19) for az in (75.0, 80.0, 85.0, 90.0, 95.0, 100.0)}
-           | {(r, 0.0155, az) for r in (0.22, 0.25) for az in (80.0, 85.0, 90.0, 95.0, 100.0)},
+                                        -35.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0, 85.0, 90.0)}
+          | {(0.1, 0.0755, az) for az in (-90.0, -85.0, -80.0, -75.0, -70.0, -65.0, -60.0, -55.0, -50.0, -45.0, -40.0,
+                                          -35.0)}
+          | {(0.148, 0.0155, az) for az in (65.0, 70.0, 75.0, 80.0, 85.0, 90.0)}
+          | {(0.196, 0.0155, az) for az in (70.0, 75.0, 80.0, 85.0, 90.0)} | {(0.244, 0.0155, 90.0)},
+    'omx': {(0.1, 0.0155, az) for az in (65.0, 70.0, 75.0, 80.0, 85.0, 90.0, 95.0, 100.0)}
+           | {(0.13, 0.0155, az) for az in (70.0, 75.0, 80.0, 85.0, 90.0, 95.0, 100.0)}
+           | {(r, 0.0155, az) for r in (0.16, 0.19) for az in (75.0, 80.0, 85.0, 90.0, 95.0, 100.0)}
+           | {(0.22, 0.0155, az) for az in (75.0, 80.0, 85.0, 90.0, 95.0, 100.0)}
+           | {(0.25, 0.0155, az) for az in (80.0, 85.0, 90.0, 95.0, 100.0)},
 }
 
 
-@pytest.mark.parametrize('arm,n_poses,n_refused', [('v1', 555, 29), ('omx', 697, 35)])
+@pytest.mark.parametrize('arm,n_poses,n_refused', [('v1', 555, 44), ('omx', 697, 38)])
 def test_the_strict_vertical_grid_is_refused_only_outside_the_zone(arm, n_poses, n_refused):
     """r in linspace(0.10, reach, 6) x fingertip z {0.0155, 0.0755, 0.1355} x the joint-1 window in 5 deg steps,
     roll 0, claw open: no pose and no line to HOME refused whose point is in_zone (the cut zone); the refusals
@@ -320,10 +333,12 @@ def test_the_strict_vertical_grid_is_refused_only_outside_the_zone(arm, n_poses,
 # (5) the teeth
 # ══════════════════════════════════════════════════════════════════════════
 
+# The V1's first tooth sits on the block: P3's grown block (2.41.14, its -y face at 119.0 mm) took it -93.1 -> -94.0,
+# and 2.41.14 (K2: residuals V1 13.0/26.0 -> 14.5/29.0 mm, OMX 10.0/19.5 -> 11.5/23.5 mm, OMX kappa 1.8 -> 2.0; test/proofs_2_41_13/out/p2_constants.json) -> -95.5; the other two -12.5 -> -14.1 and -10.5 -> -12.5 mm.
 @pytest.mark.parametrize('arm,q,part,want', [
-    ('v1', (0.82, 0.64, 2.48, -0.14, 0.0), 'block', -93.1),
-    ('v1', (1.08, 0.14, 2.79, -1.01, 0.0), 'column', -12.5),
-    ('omx', (-1.08, -1.48, -1.41, -0.3, 0.0), 'column', -10.5),
+    ('v1', (0.82, 0.64, 2.48, -0.14, 0.0), 'block', -95.5),
+    ('v1', (1.08, 0.14, 2.79, -1.01, 0.0), 'column', -14.1),
+    ('omx', (-1.08, -1.48, -1.41, -0.3, 0.0), 'column', -12.5),
 ])
 def test_the_teeth_poses_are_refused(arm, q, part, want):
     g = guard(arm)
@@ -333,9 +348,11 @@ def test_the_teeth_poses_are_refused(arm, q, part, want):
         assert v.part == part and mm(v.margin_m) == pytest.approx(want, abs=0.5)
 
 
+# 2.41.14 (K2: residuals V1 13.0/26.0 -> 14.5/29.0 mm, OMX 10.0/19.5 -> 11.5/23.5 mm, OMX kappa 1.8 -> 2.0; test/proofs_2_41_13/out/p2_constants.json): V1 -73.9 (38.3, 40.0) -> -75.4 (36.8, 38.5), OMX -71.7
+# (39.2, 39.2) -> -73.7 (37.7, 27.0; its far end's droop term grows with kappa).
 @pytest.mark.parametrize('arm,a,b,middle,ends', [
-    ('v1', (0.18, 0.14, 2.79, -1.01, 0.0), (1.57, 0.14, 2.79, -1.01, 0.0), -73.9, (38.3, 40.0)),
-    ('omx', (-1.98, -1.48, -1.41, -0.3, 0.0), (-0.18, -1.48, -1.41, -0.3, 0.0), -71.7, (39.2, 39.2)),
+    ('v1', (0.18, 0.14, 2.79, -1.01, 0.0), (1.57, 0.14, 2.79, -1.01, 0.0), -75.4, (36.8, 38.5)),
+    ('omx', (-1.98, -1.48, -1.41, -0.3, 0.0), (-0.18, -1.48, -1.41, -0.3, 0.0), -73.7, (37.7, 27.0)),
 ])
 def test_the_teeth_segments_are_refused_while_both_ends_pass(arm, a, b, middle, ends):
     g = guard(arm)

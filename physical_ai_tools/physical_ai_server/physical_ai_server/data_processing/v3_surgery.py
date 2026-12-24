@@ -520,7 +520,7 @@ def assemble(out_root, parts, repo_id, *, progress=None) -> dict:
     bad = [c for ok, c in check_compatible(srcs) if not ok]
     if bad:
         raise SurgeryError('incompatible', ','.join(bad))
-    from lerobot.datasets.dataset_metadata import LeRobotDatasetMetadata   # function-local (sidecar fence)
+    from physical_ai_server.data_processing.lerobot_local import LeRobotDatasetMetadata   # function-local (sidecar fence)
     first = srcs[0].info
     chunks_size = int(_setting(first, 'chunks_size', _DEFAULT_CHUNKS_SIZE))
     data_mb = _setting(first, 'data_files_size_in_mb', _DEFAULT_DATA_FILES_MB)
@@ -674,7 +674,7 @@ def verify(out_root, parts) -> list:
     the task strings equal to the source's) and the per-episode statistics;
     totals."""
     try:
-        from lerobot.datasets.lerobot_dataset import LeRobotDataset
+        from physical_ai_server.data_processing.lerobot_local import LeRobotDataset
         from lerobot.datasets.video_utils import decode_video_frames
         out = Source(out_root)
     except SurgeryError as e:
@@ -689,8 +689,8 @@ def verify(out_root, parts) -> list:
         return [('data', 'row_order')]
     try:
         # LeRobot's own loader, LAST (our checks above already proved every file
-        # it reads, so its hub fallback is never reached); a fake repo id, so a
-        # fallback download could only fail, never fetch into the folder.
+        # it reads); the repo id is nobody's, and nobody is asked for it
+        # (lerobot_local).
         LeRobotDataset('verify/check', root=out_root)
     except Exception as e:  # noqa: BLE001
         return [('load', type(e).__name__)]
@@ -778,8 +778,7 @@ def integrity(root, *, known_good=frozenset()) -> 'Source':
     with at least as many frames as its episodes claim — except the files in
     ``known_good`` (byte-equal to the record's ``files``, checked by the caller),
     so the cost follows what changed since the last sync. LeRobot's own loader
-    runs LAST (a fake repo id; after our checks its hub fallback is never
-    reached). Raises ``SurgeryError('broken', <what>)``."""
+    runs LAST (the repo id is nobody's, and nobody is asked for it). Raises ``SurgeryError('broken', <what>)``."""
     try:
         src = Source(root)
         if src.info.get('total_episodes') != len(src.episodes):
@@ -806,7 +805,7 @@ def integrity(root, *, known_good=frozenset()) -> 'Source':
                 c.close()
             if n < frames:
                 raise SurgeryError('broken', f'{path.name}: {n} < {frames} frames')
-        from lerobot.datasets.lerobot_dataset import LeRobotDataset
+        from physical_ai_server.data_processing.lerobot_local import LeRobotDataset
         LeRobotDataset('integrity/check', root=root)
         return src
     except SurgeryError as e:

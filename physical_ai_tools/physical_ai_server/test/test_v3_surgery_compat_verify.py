@@ -41,11 +41,9 @@ def lerobot_or_stub(monkeypatch):
     accepts any root (integrity's own checks are what these tests judge)."""
     if HAS_LEROBOT:
         return
-    for name in ('lerobot', 'lerobot.datasets'):
-        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
-    mod = types.ModuleType('lerobot.datasets.lerobot_dataset')
+    mod = types.ModuleType('physical_ai_server.data_processing.lerobot_local')
     mod.LeRobotDataset = lambda *a, **k: None
-    monkeypatch.setitem(sys.modules, 'lerobot.datasets.lerobot_dataset', mod)
+    monkeypatch.setitem(sys.modules, mod.__name__, mod)
 
 
 # ── without LeRobot ─────────────────────────────────────────────────────────
@@ -190,11 +188,11 @@ def lerobot_calls(monkeypatch):
     for name in ('lerobot', 'lerobot.datasets'):
         if name not in sys.modules:
             monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
-    ld = types.ModuleType('lerobot.datasets.lerobot_dataset')
+    ld = types.ModuleType('physical_ai_server.data_processing.lerobot_local')
     ld.LeRobotDataset = loader
     vu = types.ModuleType('lerobot.datasets.video_utils')
     vu.decode_video_frames = decode
-    monkeypatch.setitem(sys.modules, 'lerobot.datasets.lerobot_dataset', ld)
+    monkeypatch.setitem(sys.modules, ld.__name__, ld)
     monkeypatch.setitem(sys.modules, 'lerobot.datasets.video_utils', vu)
     return calls
 

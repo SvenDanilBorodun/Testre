@@ -797,8 +797,8 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
                 raise Refused('other_robot')
             try:
                 V.Source(tmp)
-                from lerobot.datasets.lerobot_dataset import LeRobotDataset
-                LeRobotDataset('download/check', root=tmp)
+                opened = _sibling('lerobot_local').LeRobotDataset
+                opened('download/check', root=tmp)
             except V.SurgeryError as e:
                 raise Refused('unsupported' if e.code == 'unsupported' else 'broken', str(e)) from e
             except Exception as e:  # noqa: BLE001

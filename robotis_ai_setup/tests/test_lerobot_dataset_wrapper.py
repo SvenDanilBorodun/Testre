@@ -14,13 +14,14 @@
 # the migration commit (10243f7) with no replacement, which is why those crash
 # bugs reached the shipped overlay unnoticed. This file restores coverage of the
 # wrapper bridges WITHOUT requiring the real (heavy, GPU) lerobot install — it
-# stubs lerobot.datasets.lerobot_dataset.LeRobotDataset with a minimal fake that
+# stubs lerobot_local.LeRobotDataset with a minimal fake that
 # mirrors the v0.5.1 API surface we depend on.
 
 import importlib.util
 import sys
 import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -99,19 +100,17 @@ class _FakeLeRobotDataset:
 
 
 def _load_wrapper_module():
-    lerobot_pkg = types.ModuleType('lerobot')
-    datasets_pkg = types.ModuleType('lerobot.datasets')
-    ld_mod = types.ModuleType('lerobot.datasets.lerobot_dataset')
-    ld_mod.LeRobotDataset = _FakeLeRobotDataset
-    sys.modules['lerobot'] = lerobot_pkg
-    sys.modules['lerobot.datasets'] = datasets_pkg
-    sys.modules['lerobot.datasets.lerobot_dataset'] = ld_mod
+    sys.modules['lerobot'] = types.ModuleType('lerobot')
+    sys.modules['lerobot.datasets'] = types.ModuleType('lerobot.datasets')
+    local = types.ModuleType('physical_ai_server.data_processing.lerobot_local')
+    local.LeRobotDataset = _FakeLeRobotDataset
 
     spec = importlib.util.spec_from_file_location(
         '_edubotics_wrapper_under_test', str(WRAPPER_PATH)
     )
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    with mock.patch.dict(sys.modules, {local.__name__: local}):
+        spec.loader.exec_module(module)
     return module
 
 

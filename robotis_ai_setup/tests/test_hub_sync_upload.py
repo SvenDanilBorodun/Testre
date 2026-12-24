@@ -163,12 +163,13 @@ def _stub_engine():
 
 
 def _stub_lerobot():
-    mods = {n: types.ModuleType(n) for n in ('lerobot', 'lerobot.datasets', 'lerobot.datasets.lerobot_dataset')}
+    name = 'physical_ai_server.data_processing.lerobot_local'
+    mods = {name: types.ModuleType(name)}
 
     def loader(repo_id, root=None, **kw):
         if (pathlib.Path(root) / 'meta' / 'NOLOAD').exists():
             raise RuntimeError('does not load')
-    mods['lerobot.datasets.lerobot_dataset'].LeRobotDataset = loader
+    mods[name].LeRobotDataset = loader
     return mods
 
 

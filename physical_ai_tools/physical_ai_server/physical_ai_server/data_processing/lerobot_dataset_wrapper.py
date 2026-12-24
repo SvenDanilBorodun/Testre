@@ -43,30 +43,27 @@ import importlib
 import importlib.util
 import os
 
-from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
-
-def _load_encoder_drop_watch():
-    """encoder_drop_watch (stdlib only): by package name in the image, by
-    path when a deps-free test loader gave the package no __path__."""
+def _sibling(name):
+    """A sibling module: by package name in the image, by path when a deps-free test loader gave the package no __path__."""
     try:
-        return importlib.import_module(
-            'physical_ai_server.data_processing.encoder_drop_watch')
+        return importlib.import_module(f'physical_ai_server.data_processing.{name}')
     except ImportError:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            'encoder_drop_watch.py')
-        spec = importlib.util.spec_from_file_location('_edubotics_encoder_drop_watch', path)
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), f'{name}.py')
+        spec = importlib.util.spec_from_file_location(f'_edubotics_{name}', path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
 
+
+LeRobotDataset = _sibling('lerobot_local').LeRobotDataset       # which never repairs a dataset from the Hub
 
 # Round 5 (owner Q2): frame drops are detected through LeRobot's PUBLIC logged
 # warning („Encoder queue full for <key>, dropped N frame(s)“, logger
 # lerobot.datasets.video_utils), never through the encoder's private counter.
 # One handler for the process; the thin Dockerfile asserts the message text is
 # still in StreamingVideoEncoder.feed_frame (the tripwire for a LeRobot bump).
-_FRAME_DROP_WATCH = _load_encoder_drop_watch().install()
+_FRAME_DROP_WATCH = _sibling('encoder_drop_watch').install()
 
 
 # v0.5.1 vcodec allowed set: {'auto','h264','hevc','libsvtav1', plus HW encoders}.

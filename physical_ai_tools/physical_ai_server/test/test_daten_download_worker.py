@@ -77,9 +77,9 @@ WRAPPER = textwrap.dedent('''
     def _load(repo_id, root=None, **kw):
         if (pathlib.Path(root) / 'meta' / 'NOLOAD').exists():
             raise RuntimeError('does not load')
-    mods = {n: types.ModuleType(n) for n in ('lerobot', 'lerobot.datasets', 'lerobot.datasets.lerobot_dataset')}
-    mods['lerobot.datasets.lerobot_dataset'].LeRobotDataset = _load
-    sys.modules.update(mods)
+    local = types.ModuleType('physical_ai_server.data_processing.lerobot_local')
+    local.LeRobotDataset = _load
+    sys.modules[local.__name__] = local
     from physical_ai_server.daten import download_worker as W
     from physical_ai_server.data_processing import hub_sync as H
     if os.environ.get('D2_FREE_BYTES'):

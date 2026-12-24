@@ -5,8 +5,8 @@
  "numpy": "1.26.4",
  "tool": "run_p1_compare_r6.py",
  "r6_out": [
-  "scratch/r6/out",
-  "r6copy/r6/out"
+  "<plan>/scratch/r6/out",
+  "<r6-copy>/r6/out"
  ],
  "mine": [
   "p1_r6_reproduction.json",

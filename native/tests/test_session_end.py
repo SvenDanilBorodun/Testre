@@ -170,14 +170,16 @@ def test_the_end_of_the_process_runs_nothing_on_its_way(monkeypatch):
 
 
 def test_a_stream_nobody_reads_costs_its_writer_nothing(monkeypatch):
-    """What does not fit is gone; what was taken arrives whole and in order once somebody reads."""
+    """What does not fit is gone; what was taken arrives whole and in order once somebody reads. The line in the thread's hands
+    is not said yet either: a process that ended there would lose its last one, the German one."""
     monkeypatch.setattr(log_drain, "KEPT", 50)
 
     class Pipe:
         def __init__(self) -> None:
-            self.taken, self.reads = [], threading.Event()
+            self.taken, self.reads, self.offered = [], threading.Event(), threading.Event()
 
         def write(self, text: str) -> None:
+            self.offered.set()
             self.reads.wait()
             self.taken.append(text)
 
@@ -185,10 +187,12 @@ def test_a_stream_nobody_reads_costs_its_writer_nothing(monkeypatch):
             pass
     pipe = Pipe()
     stream = log_drain.Aside(pipe)
-    writer = threading.Thread(target=lambda: [stream.write(f"{number}\n") for number in range(1000)], daemon=True)
+    stream.write("0\n")
+    assert pipe.offered.wait(10) and stream.pending() == 1
+    writer = threading.Thread(target=lambda: [stream.write(f"{number}\n") for number in range(1, 1000)], daemon=True)
     writer.start()
     writer.join(10)
-    assert not writer.is_alive() and 50 <= stream.pending() <= 51
+    assert not writer.is_alive() and stream.pending() == 51
     pipe.reads.set()
     log_drain.drain(stream.pending)
     assert stream.pending() == 0 and pipe.taken == [f"{number}\n" for number in range(len(pipe.taken))]

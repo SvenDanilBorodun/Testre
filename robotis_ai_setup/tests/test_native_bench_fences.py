@@ -40,8 +40,10 @@ HARDWARE_SCRIPTS = {
 }
 
 
-# The programs that move the arm behind the HAT (B09): they open its port through ``hat_link.open_port``.
+# The programs that move the arm behind the HAT (B09), or write its firmware (B10): they open its port through
+# ``hat_link.open_port``.
 HAT_ARM_SCRIPTS = {name: ["--port", "COM99"] for name in ("b4_link_loss", "b5_stall_smoothness", "b10_seam", "hil_checklist")}
+HAT_ARM_SCRIPTS["p7_ota_power_cut"] = ["--port", "COM99", "--images", "nowhere"]
 
 
 def _imports(tree):

@@ -20,7 +20,8 @@ import pytest
 TOOLS = Path(__file__).resolve().parent / "tools"
 REPO = TOOLS.parents[2]
 ENGINE = REPO / "native" / "engine"
-sys.path[:0] = [str(TOOLS), str(REPO / "native" / "protocol"), str(REPO / "native" / "armlink"), str(ENGINE)]
+sys.path.insert(0, str(TOOLS))
+import product_path  # noqa: E402,F401  (the app's roots)
 import reference_paths  # noqa: E402
 from edubotics_boardproto import _generated as wire  # noqa: E402
 from edubotics_boardproto import texts_de  # noqa: E402

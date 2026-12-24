@@ -16,8 +16,8 @@ import sys
 import threading
 import time
 
-ENGINE = Path(__file__).resolve().parents[2] / "engine"
-sys.path[:0] = [path for path in (str(ENGINE), str(Path(__file__).resolve().parent)) if path not in sys.path]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import product_path  # noqa: E402,F401  (the roots)
 os.environ.setdefault("EDUBOTICS_ROBOT_TYPE", "v1_studio")
 from edubotics_robot import bootstrap  # noqa: E402
 

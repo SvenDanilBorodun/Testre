@@ -17,7 +17,8 @@ import time
 import pytest
 
 TOOLS = Path(__file__).resolve().parent / "tools"
-sys.path[:0] = [str(TOOLS), *(str(TOOLS.parents[1] / name) for name in ("protocol", "armlink", "engine"))]
+sys.path.insert(0, str(TOOLS))
+import product_path  # noqa: E402,F401  (the app's roots)
 from edubotics_boardproto import _generated as wire  # noqa: E402
 from edubotics_boardproto import codes, texts_de  # noqa: E402
 from edubotics_robot import texts_de as ours  # noqa: E402

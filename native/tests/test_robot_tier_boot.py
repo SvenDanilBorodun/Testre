@@ -44,6 +44,7 @@ ENGINE = REPO / "native" / "engine"
 sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 from edubotics_proc import channel, spawn  # noqa: E402
+import product_path  # noqa: E402
 import sink_report  # noqa: E402
 
 CHILD_TIMEOUT_S = 300   # a child that imports the server package took 2.0 s on a workstation
@@ -65,13 +66,11 @@ SECRET = secrets.token_urlsafe(32)      # the internal secret the station mints 
 IMPORT_ROOTS = REPO / "native" / "packaging" / "import_roots.py"
 
 # The tier's ``main()`` with an observer on its bus (see the module docstring); options as JSON in argv.
-DRIVER = """
+DRIVER = product_path.CODE + """
 import json, os, sys, threading, time
 for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
     _stream.reconfigure(newline="\\r\\n")
-engine = sys.argv.pop(1)
 options = json.loads(sys.argv.pop(1))
-sys.path.insert(0, engine)
 MARK = %(mark)r
 def say(**fields):
     sys.stdout.write(MARK + json.dumps(fields) + "\\n")
@@ -262,7 +261,7 @@ class Tier:
             argv = spawn.python_argv("-m", "edubotics_robot", "--control", str(number))
             argv[0] = str(python)
         else:
-            argv = spawn.python_argv("-c", DRIVER, str(ENGINE), json.dumps(driver_options), "--control", str(number))
+            argv = spawn.python_argv("-c", DRIVER, json.dumps(driver_options), "--control", str(number))
         self.started = time.monotonic()
         self.process = spawn.spawn_child(argv, inherit_handles=[child_end.number],
                                          stdin_lines=() if secret is None else (secret,),
@@ -631,7 +630,7 @@ def test_the_test_children_write_windows_line_ends_and_no_engine_module_writes_a
         tree = ast.parse(path.read_text(encoding="utf-8"))
         (value,) = [node.value for node in tree.body if isinstance(node, ast.Assign)
                     and [getattr(t, "id", None) for t in node.targets] == [name]]
-        script = value.left.value if isinstance(value, ast.BinOp) else value.value
+        script = "".join(node.value for node in ast.walk(value) if isinstance(node, ast.Constant) and isinstance(node.value, str))
         assert WINDOWS_LINE_ENDS in script, f"{path.name}::{name} does not write Windows' line ends"
     used = set()
     for path in sorted(ENGINE.rglob("*.py")):
@@ -873,9 +872,7 @@ while SINK.pending():
 """
 
 
-DRAIN_CHILD = """
-import sys
-sys.path.insert(0, sys.argv[1])
+DRAIN_CHILD = product_path.CODE + """
 from edubotics_robot import __main__ as tier
 from edubotics_runtime.logger import Logger
 log = Logger("drain")

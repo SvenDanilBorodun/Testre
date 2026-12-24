@@ -18,9 +18,12 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-SERVER = REPO / "physical_ai_tools" / "physical_ai_server"
-sys.path[:0] = [str(HERE / "tools"), *(str(REPO / "native" / name) for name in ("engine", "armlink", "protocol"))]
+sys.path.insert(0, str(HERE / "tools"))
+import product_path  # noqa: E402,F401  (the app's roots)
+import reference_paths  # noqa: E402
 from edubotics_robot import thread_budget as budget  # noqa: E402
+
+SERVER = Path(reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT))
 
 LANES = json.loads((HERE / "fixtures" / "lane_table_step1.json").read_text("utf-8"))
 CAP_S = 6.0                  # of a member's sleep: the bound is a second, and a longer one shows nothing more
@@ -63,12 +66,12 @@ def test_the_table_is_complete_and_no_scenario_takes_more_than_six_workers():
 @pytest.mark.depsfree
 def test_the_numbers_are_the_code_s_own():
     """The waits the table adds up, read where they are written."""
-    node = (SERVER / "physical_ai_server" / "physical_ai_server.py").read_text("utf-8")
+    node = Path(reference_paths.abspath(reference_paths.SERVER_NODE)).read_text("utf-8")
     torque = node[node.index("    def _set_follower_torque("):]
     torque = torque[:torque.index("\n    def ", 10)]
     assert "wait_for_service(timeout_sec=2.0)" in torque and "time.monotonic() + 3.0" in torque
     assert budget._TORQUE_S == 5.0 and node.count("self._manual_lock.acquire(timeout=6.0)") == 3
-    data = (SERVER / "physical_ai_server" / "data_processing" / "data_manager.py").read_text("utf-8")
+    data = Path(reference_paths.abspath(reference_paths.SERVER_PACKAGE), "data_processing", "data_manager.py").read_text("utf-8")
     assert "HUB_CHECK_TIMEOUT_S = 15.0" in data and "result_queue.get(timeout=8.0)" in data
     from edubotics_robot.arm_bridge import link_iface
 

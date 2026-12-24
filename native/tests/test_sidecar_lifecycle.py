@@ -44,6 +44,7 @@ from edubotics_proc import channel, spawn  # noqa: E402
 from edubotics_robot import bootstrap, sidecar  # noqa: E402
 from physical_ai_server.daten import http_server, link_tokens, texts_de  # noqa: E402
 from test_robot_tier_boot import product_python, tier_environment  # noqa: E402,F401  (a fixture and a helper)
+import product_path  # noqa: E402  (test_robot_tier_boot put the tools on the path)
 
 INTERNAL = "aB3_" + "x" * 39 + "-Z9"        # an internal secret of the station's shape (46 URL-safe characters)
 LINK = bytes(range(32))                     # a link-token secret of the tier's shape (32 bytes)
@@ -1057,7 +1058,7 @@ sys.exit(sidecar.child_main(sys.argv[1:]))
 """
 
 # The tier's ``main()`` with that child and a report of every sidecar start (its pid).
-LIFECYCLE_DRIVER = """
+LIFECYCLE_DRIVER = product_path.CODE + """
 import json, sys
 for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
     _stream.reconfigure(newline="\\r\\n")
@@ -1066,7 +1067,6 @@ secret_dir = sys.argv.pop(1)
 if sys.argv.pop(1) == "ignore_sigint":    # as a non-interactive shell starts a job in the background
     import signal
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-sys.path.insert(0, engine)
 from edubotics_proc import spawn
 from edubotics_robot import __main__ as tier, sidecar
 SIDECAR_CHILD = %(child)r

@@ -13,10 +13,10 @@ from pathlib import Path
 import sys
 import threading
 
-NATIVE = Path(__file__).resolve().parents[2]
-for root in (NATIVE / "devboard", NATIVE / "armlink", NATIVE / "protocol"):
-    if str(root) not in sys.path:
-        sys.path.append(str(root))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import product_path  # noqa: E402
+
+sys.path.append(str(product_path.REPO / "native" / "devboard"))
 
 
 class Board:

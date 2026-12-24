@@ -17,6 +17,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import product_path  # noqa: E402
 import station_children  # noqa: E402
 from edubotics_proc import log_drain  # noqa: E402  (station_children put native/engine on the path)
 from edubotics_runtime.logger import SINK  # noqa: E402
@@ -174,12 +175,12 @@ def order_of(journal: list, *wanted) -> list:
             if (entry["who"], entry["what"]) in wanted]
 
 
-STATION = """
+STATION = product_path.CODE + """
 import json, sys, threading, time
 from pathlib import Path
-engine, tools, folder, values = sys.argv[1:5]
-sys.argv[1:] = sys.argv[5:]
-sys.path[:0] = [engine, tools]
+tools, folder, values = sys.argv[1:4]
+sys.argv[1:] = sys.argv[4:]
+sys.path.insert(0, tools)
 import station_children
 from edubotics_station import __main__ as station, netcheck, policy, supervisor, system_api
 policy.long_paths = lambda: True                     # a test's own folder has a long name
@@ -230,9 +231,9 @@ class NoChildren:
 HOST = """
 import json, sys
 from pathlib import Path
-sys.path[:0] = sys.argv[1:4]
+sys.path[:0] = sys.argv[1:3]
 from station_rig import StationProcess
-station = StationProcess(Path(sys.argv[4]), json.loads(sys.argv[5]), **json.loads(sys.argv[6]))
+station = StationProcess(Path(sys.argv[3]), json.loads(sys.argv[4]), **json.loads(sys.argv[5]))
 station.__enter__()
 station.start_the_environment()
 print(station.process.pid, station.port, flush=True)
@@ -248,8 +249,7 @@ def killed_host(folder: Path, values: dict, **orders) -> tuple:
     from edubotics_proc import spawn
 
     here = Path(__file__).resolve().parent
-    argv = spawn.python_argv("-c", HOST, str(Path(spawn.__file__).resolve().parents[1]), str(here), str(here.parent),
-                             str(folder), json.dumps(values), json.dumps(orders))
+    argv = spawn.python_argv("-c", HOST, str(here), str(here.parent), str(folder), json.dumps(values), json.dumps(orders))
     host = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
         said = host.stdout.readline().split()
@@ -298,8 +298,7 @@ class StationProcess:
         settings_file.write_text(json.dumps({"port": port}))
         self._given = port
         self.channel, end = channel.pair()
-        argv = spawn.python_argv("-c", STATION, str(Path(spawn.__file__).resolve().parents[1]),
-                                 str(Path(__file__).resolve().parent), str(self.stage.folder), json.dumps(values or {}),
+        argv = spawn.python_argv("-c", STATION, str(Path(__file__).resolve().parent), str(self.stage.folder), json.dumps(values or {}),
                                  "--control", str(end.number), "--web", str(write_web(folder)))
         environment = {name: value for name, value in os.environ.items() if not name.startswith(("EDUBOTICS_", "HF_"))}
         self.key = secrets.token_urlsafe(32)

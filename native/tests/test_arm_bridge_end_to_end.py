@@ -17,7 +17,8 @@ from pathlib import Path
 import pytest
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE / "tools"), str(HERE), *(str(HERE.parent / name) for name in ("engine", "armlink", "protocol"))]
+sys.path[:0] = [str(HERE / "tools"), str(HERE)]
+import product_path  # noqa: E402,F401  (the app's roots)
 from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_robot import texts_de as ours  # noqa: E402
 from real_tier import RealTier  # noqa: E402

@@ -24,7 +24,8 @@ import time
 import pytest
 
 NATIVE = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(Path(__file__).resolve().parent / "tools"), str(NATIVE / "armlink"), str(NATIVE / "protocol")]
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import product_path  # noqa: E402
 import station_children  # noqa: E402
 from edubotics_proc import channel, spawn  # noqa: E402  (station_children put native/engine on the path)
 from edubotics_station import armlink_adapter, robot_env, supervisor  # noqa: E402
@@ -33,9 +34,7 @@ pytestmark = pytest.mark.stack
 START_S = 30.0           # a Python that imports the arm link says its first word 0.2 s after its start on a workstation
 
 # The arm link's own main, on a PC with no board: ``discover`` is its parameter for that, and no port is ever opened.
-WITHOUT_A_BOARD = """
-import sys
-sys.path[:0] = [{armlink!r}, {protocol!r}]
+WITHOUT_A_BOARD = product_path.CODE + """
 from edubotics_armlink.__main__ import main
 sys.exit(main(sys.argv[1:], discover=lambda core: (None, None, "no_board")))
 """
@@ -45,7 +44,7 @@ class WithoutABoard(armlink_adapter.ArmLink):
     """The product's adapter and spec B's process on a PC that has no arm."""
 
     def __init__(self, folder: Path) -> None:
-        self._code = WITHOUT_A_BOARD.format(armlink=str(NATIVE / "armlink"), protocol=str(NATIVE / "protocol"))
+        self._code = WITHOUT_A_BOARD
 
     def argv(self, ipc_handle: int) -> list[str]:
         return spawn.python_argv("-c", self._code, "--ipc-handle", str(ipc_handle))
@@ -55,8 +54,7 @@ class WithABoard(WithoutABoard):
     """… and with spec B's soft board, C code on a simulated arm (``edubotics_devboard.armlink_child``)."""
 
     def argv(self, ipc_handle: int) -> list[str]:
-        code = f"import sys; sys.path[:0] = [{str(NATIVE / 'devboard')!r}]\n" + WITHOUT_A_BOARD.split("from")[0].format(
-            armlink=str(NATIVE / "armlink"), protocol=str(NATIVE / "protocol")) + (
+        code = product_path.CODE + f"sys.path.append({str(NATIVE / 'devboard')!r})\n" + (
             "import runpy; sys.argv[0] = 'armlink_child'\n"
             "runpy.run_module('edubotics_devboard.armlink_child', run_name='__main__')")
         return spawn.python_argv("-c", code, "--ipc-handle", str(ipc_handle))
@@ -229,7 +227,6 @@ def test_the_stage_loses_no_line_of_many_children_at_once(tmp_path):
 
 def test_the_verdict_of_the_stand_in_is_spec_bs_words():
     """What the fake says is what an arm link can say: codes of spec B's own table."""
-    sys.path.insert(0, str(NATIVE / "protocol"))
     from edubotics_boardproto import codes
 
     names = {code.name for code in codes.CODES} | {"ok"}

@@ -17,7 +17,8 @@ import pytest
 
 TOOLS = Path(__file__).resolve().parent / "tools"
 REPO = TOOLS.parents[2]
-sys.path[:0] = [str(TOOLS), str(REPO / "native" / "protocol"), str(REPO / "native" / "armlink"), str(REPO / "native" / "engine")]
+sys.path.insert(0, str(TOOLS))
+import product_path  # noqa: E402,F401  (the app's roots)
 
 pytestmark = pytest.mark.stack
 START = [0.0, 0.9, 0.9, 0.0, 0.0, 0.3]

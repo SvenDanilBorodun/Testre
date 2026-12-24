@@ -19,9 +19,8 @@ import sys
 import threading
 import time
 
-ENGINE = Path(__file__).resolve().parents[2] / "engine"
-if str(ENGINE) not in sys.path:
-    sys.path.insert(0, str(ENGINE))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import product_path  # noqa: E402
 from edubotics_proc import channel, internal_zone, spawn  # noqa: E402
 
 SECRET = "aB3_" + "x" * 39 + "-Z9"
@@ -35,8 +34,7 @@ class RealTier:
     def __init__(self, connection, environment: dict, *, before: str = "") -> None:
         self.parent, end = channel.pair()
         ends = ["--control", str(end.number), "--arm-link", str(connection.fileno())]
-        code = f"import sys; sys.path[:0] = {[str(ENGINE.parent / name) for name in ('engine', 'armlink', 'protocol')]!r}\n" \
-               f"{before}\nfrom edubotics_robot.__main__ import main\nsys.exit(main())"
+        code = product_path.CODE + f"{before}\nfrom edubotics_robot.__main__ import main\nsys.exit(main())"
         self.process = spawn.spawn_child(spawn.python_argv("-c", code, *ends),
                                          inherit_handles=[end.number, connection.fileno()], env=environment,
                                          stdin_lines=[SECRET])

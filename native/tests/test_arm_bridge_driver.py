@@ -18,7 +18,8 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 ENGINE = REPO / "native" / "engine"
-sys.path[:0] = [str(ENGINE), str(REPO / "native" / "protocol")]
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import product_path  # noqa: E402,F401  (the app's roots)
 import reference_paths  # noqa: E402
 
 CHILD_TIMEOUT_S = 120        # 0.4 s on a workstation

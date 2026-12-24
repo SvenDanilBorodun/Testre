@@ -21,7 +21,8 @@ import pytest
 TOOLS = Path(__file__).resolve().parent / "tools"
 REPO = TOOLS.parents[2]
 FIXTURE = json.loads((TOOLS.parent / "fixtures" / "rail_messages_v1.json").read_text("utf-8"))
-sys.path[:0] = [str(TOOLS), str(REPO / "native" / "protocol"), str(REPO / "native" / "armlink"), str(REPO / "native" / "engine")]
+sys.path.insert(0, str(TOOLS))
+import product_path  # noqa: E402,F401  (the app's roots)
 import reference_paths  # noqa: E402
 from edubotics_boardproto import _generated as wire  # noqa: E402
 from edubotics_boardproto import codes, texts_de  # noqa: E402
@@ -486,7 +487,7 @@ def test_the_node_still_has_what_the_bridge_calls_and_reads():
     assert "self._cloud_run = None" in text and "self.on_inference = False" in text
     assert any(isinstance(node, ast.Assign) and ast.unparse(node) == "self.on_inference = True"
                for node in ast.walk(methods["start_cloud_inference_callback"]))
-    status = ast.parse((REPO / "physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py")
+    status = ast.parse(Path(reference_paths.abspath(reference_paths.SERVER_PACKAGE), "communication", "communicator.py")
                        .read_text("utf-8"))
     publish, = [node for node in ast.walk(status) if isinstance(node, ast.FunctionDef) and node.name == "publish_status"]
     assert [argument.arg for argument in publish.args.args] == ["self", "status"]

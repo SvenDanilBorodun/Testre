@@ -18,9 +18,11 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -30,6 +32,7 @@ REPO = Path(__file__).resolve().parents[2]
 PACKAGING = REPO / "native" / "packaging"
 WRITER = PACKAGING / "import_roots.py"
 sys.path[:0] = [str(PACKAGING), str(REPO / "native" / "engine")]
+import edubotics_sources  # noqa: E402
 import import_roots  # noqa: E402
 
 CHILD_TIMEOUT_S = 120   # a venv was created in 0.4 s, an interpreter started in 0.05 s on a workstation
@@ -58,8 +61,8 @@ ROOT_NAMES = {
     "native/armlink": {"edubotics_armlink"},
     "native/protocol": {"arm_spec", "bp_schema", "edubotics_boardproto", "fuzz", "reference_paths", "render", "vectors"}}
 TIER_NAMES = {
-    "physical_ai_tools/physical_ai_server": {"config", "launch", "physical_ai_server", "resource", "setup", "test"},
-    "robotis_ai_setup/docker/open_manipulator": {
+    edubotics_sources.SERVER_PACKAGE_PARENT: {"config", "launch", "physical_ai_server", "resource", "setup", "test"},
+    edubotics_sources.ARM_CONTAINER: {
         "activation_agent", "calibrate_collision_currents", "camera_ingest_node", "feetech_arm_node", "feetech_bus",
         "feetech_geometry", "identify_arm", "overlays", "scene_camera_node", "scene_split"}}
 
@@ -77,8 +80,6 @@ def importable(directory: Path, hiding: bool = False) -> set:
 def test_a_root_brings_the_names_it_is_there_for_and_hides_no_other():
     """One more file in a root is one more name in every process of the app. A new one is written down here, and is nobody
     else's: not the standard library's, not the shim's, not another of our directories'."""
-    import edubotics_sources
-
     brought = {root: importable(REPO / root) for root in (*import_roots.ROOTS, *edubotics_sources.ROBOT_TIER_PATHS)}
     assert brought == ROOT_NAMES | TIER_NAMES
     everything = [name for names in brought.values() for name in names]
@@ -107,6 +108,52 @@ def test_the_arm_link_is_a_command_of_the_product_s_python(tmp_path):
         child = subprocess.run([sys.executable, "-X", "utf8", "-I", *argv, *own], capture_output=True, text=True,
                                timeout=CHILD_TIMEOUT_S, cwd=tmp_path)
         assert child.returncode == code, child.stderr
+
+
+# A child's source that runs, or loads, the entry point of one of the app's processes.
+RUNS_THE_APP = re.compile(r"import edubotics_(?:station|robot|armlink)\.__main__|from edubotics_(?:station|robot|armlink)"
+                          r"(?:\.__main__ import| import [^\n]*__main__)")
+
+
+def children_with_a_list_of_their_own(source: str) -> list:
+    """The lines of a test module whose child runs a process of the app on another path than ``product_path``'s: the child
+    finds the roots nobody named through a developer's own ``.pth``, and nowhere else."""
+    tree, wrong = ast.parse(source), []
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    prose = {statement.value for statement in ast.walk(tree) if isinstance(statement, ast.Expr)}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Constant) or not isinstance(node.value, str) or node in prose \
+                or not RUNS_THE_APP.search(node.value):
+            continue
+        whole = node
+        while isinstance(parents.get(whole), (ast.BinOp, ast.JoinedStr, ast.FormattedValue)):
+            whole = parents[whole]
+        if "product_path." not in ast.unparse(whole):
+            wrong.append(node.lineno)
+    return wrong
+
+
+@pytest.mark.depsfree
+def test_a_child_that_runs_the_app_takes_its_path_from_the_one_list():
+    """GitHub's Linux leg has no ``.pth`` of ours: three tests passed on every developer's PC and nowhere else, since their
+    children named ``native/engine`` and the station had begun to need a second root (C4-09)."""
+    here = Path(__file__).resolve()
+    found = {path.relative_to(here.parent).as_posix(): lines for path in here.parent.rglob("*.py") if path != here
+             if (lines := children_with_a_list_of_their_own(path.read_text("utf-8")))}
+    # Its children are cases of one table that a function puts behind the path; ``engine_child`` is given the roots.
+    assert set(found) == {"test_network_trust.py"}, found
+    assert "[*product_path.ROOTS, SERVER]" in (here.parent / "test_network_trust.py").read_text("utf-8")
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("source, seen", [
+    ('X = """\nimport sys\nsys.path.insert(0, sys.argv[1])\nfrom edubotics_station import __main__ as station\n"""', True),
+    ('code = f"import sys; sys.path[:0] = {roots!r}\\nfrom edubotics_robot.__main__ import main"', True),
+    ('X = "a" + "from edubotics_robot import bootstrap, __main__ as tier"', True),
+    ('X = product_path.CODE + """\nfrom edubotics_armlink.__main__ import main\n"""', False),
+    ('"""It runs ``edubotics_robot.__main__``."""\nX = 1', False), ('from edubotics_station import __main__ as station', False)])
+def test_the_scan_sees_each_child_with_a_list_of_its_own(source, seen):
+    assert bool(children_with_a_list_of_their_own(source)) is seen
 
 
 @pytest.mark.depsfree

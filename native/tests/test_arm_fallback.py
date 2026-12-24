@@ -16,7 +16,8 @@ import time
 import pytest
 
 NATIVE = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(NATIVE / "tests" / "tools"), *(str(NATIVE / name) for name in ("engine", "armlink", "protocol"))]
+sys.path.insert(0, str(NATIVE / "tests" / "tools"))
+import product_path  # noqa: E402,F401  (the app's roots)
 from edubotics_armlink import client  # noqa: E402
 from edubotics_boardproto import _generated as wire  # noqa: E402
 from edubotics_boardproto import codes, texts_de  # noqa: E402

@@ -32,8 +32,9 @@ ENGINE = REPO / "native" / "engine"
 ROBOT = ENGINE / "edubotics_robot"
 sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(REPO / "native" / "protocol"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "tools")]
 from edubotics_proc import channel, spawn  # noqa: E402
+import product_path  # noqa: E402
 import reference_paths  # noqa: E402
 
 CHILD_TIMEOUT_S = 300   # the boot took 2.5 s on a workstation
@@ -159,12 +160,10 @@ def test_the_audit_sees_the_sidecar_start_in_either_form_of_the_command(platform
     assert spawned(argv) is True and spawned(other) is False
 
 
-ORDER_CHILD = """
+ORDER_CHILD = product_path.CODE + """
 import json, os, sys
 for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
     _stream.reconfigure(newline="\\r\\n")
-engine = sys.argv.pop(1)
-sys.path.insert(0, engine)
 from edubotics_robot import __main__ as tier, bootstrap
 from edubotics_runtime import shutdown
 events = []
@@ -223,7 +222,7 @@ def test_the_real_boot_imports_the_node_after_the_shim_the_channel_and_the_param
         started, pipe = test_station_children.started_arm_link(test_station_children.WithoutABoard(tmp_path))
         argv += ["--arm-link", str(pipe.fileno())]
         handles += [pipe.fileno()]
-    child = spawn.spawn_child(spawn.python_argv("-c", ORDER_CHILD, str(ENGINE), *argv), inherit_handles=handles, env=env,
+    child = spawn.spawn_child(spawn.python_argv("-c", ORDER_CHILD, *argv), inherit_handles=handles, env=env,
                               stdin_lines=[INTERNAL])
     child_end.close()
     if with_an_arm_link:

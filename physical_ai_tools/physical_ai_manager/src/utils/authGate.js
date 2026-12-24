@@ -30,6 +30,8 @@ import PageType from '../constants/pageType';
  * @param {'none'|'pending'|'unclaimed'|'required'} [o.piLogin] the Pi's robot
  *   login (features/piAuth::piLoginOf); 'none' off a Pi, for an agent that does
  *   not answer and for one from before the login (version skew).
+ * @param {boolean} [o.stationLocal]  this is the native app's own window, on the
+ *   PC the robot is plugged into.
  * @returns {'app'|'loading'|'login'|'claim'}
  */
 export function studentAuthGateDecision({
@@ -39,6 +41,7 @@ export function studentAuthGateDecision({
   piMode,
   page,
   piLogin = 'none',
+  stationLocal = false,
 }) {
   // An UNCLAIMED Pi (never set up, or factory-reset) offers nothing but the
   // claim screen, on every page: no robot route answers before a teacher or
@@ -57,6 +60,10 @@ export function studentAuthGateDecision({
   // diagnoses a failing login, stays reachable to a signed-in student (the
   // agent serves it without a robot session).
   if (piMode && piLogin === 'pending') return 'loading';
+  // The native app's window (spec C, RC-3): its System tab is the setup wizard
+  // and the way back too, whoever sits at this PC may set it up as with today's
+  // Windows window, and the station asks that window for no login.
+  if (stationLocal && page === PageType.SYSTEM) return 'app';
   if (piMode && page === PageType.SYSTEM && piLogin !== 'required') return 'app';
   if (isAuthenticated) return 'app';
   // Above isAuthLoading on purpose: once the escape is taken, re-entering the

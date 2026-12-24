@@ -42,7 +42,7 @@ import { useSelector } from 'react-redux';
 import { Card } from '../EbUI';
 import { Led, Readout } from '../sucher';
 import { useRosServiceCaller } from '../../hooks/useRosServiceCaller';
-import { usePiMode, PI_PORT_BLOCKED_HINT } from '../../utils/piMode';
+import { usePiMode, PI_PORT_BLOCKED_HINT, STATION_DOWN_HINT, STATION_LINK_HINT } from '../../utils/piMode';
 import { expectedCameraRoles } from '../../utils/robotIdentity';
 import {
   deriveHealth, VERDICT_LABEL_DE, OK, WARN, BAD, READY, LIMITED, NOT_READY,
@@ -56,12 +56,13 @@ const VERDICT_LED = { [READY]: 'ok', [LIMITED]: 'warn', [NOT_READY]: 'rec' };
 /**
  * The German next step for a dead bridge, per platform.
  *
- * On an Orange Pi the Windows wording („Umgebung starten") names a desktop app
- * the student does not have; `HeartbeatStatus` already makes exactly this
- * distinction, and the wording is shared from utils/piMode so the two surfaces
- * cannot drift apart.
+ * On an Orange Pi and in the native app's window the Windows wording („Umgebung
+ * starten") names a desktop app the student does not have; `HeartbeatStatus`
+ * already makes exactly this distinction, and the wording is shared from
+ * utils/piMode so the two surfaces cannot drift apart.
  */
-export function disconnectedHintDe({ piMode, robotTierUp }) {
+export function disconnectedHintDe({ piMode, stationMode, robotTierUp }) {
+  if (stationMode) return robotTierUp ? STATION_LINK_HINT : STATION_DOWN_HINT;
   if (piMode) {
     return robotTierUp
       ? PI_PORT_BLOCKED_HINT
@@ -71,7 +72,7 @@ export function disconnectedHintDe({ piMode, robotTierUp }) {
 }
 
 export default function HealthCard({ jointsLive = null, cloudOnly = false, imageTopics = null }) {
-  const { piMode, agentStatus } = usePiMode();
+  const { piMode, stationMode, agentStatus } = usePiMode();
   const { getCalibrationStatus } = useRosServiceCaller();
 
   const heartbeatStatus = useSelector((s) => s.tasks.heartbeatStatus);
@@ -138,7 +139,7 @@ export default function HealthCard({ jointsLive = null, cloudOnly = false, image
     ? {
       ...health.hint,
       body: health.hint.body
-        || disconnectedHintDe({ piMode, robotTierUp: !!(agentStatus && agentStatus.robot_tier_up) }),
+        || disconnectedHintDe({ piMode, stationMode, robotTierUp: !!(agentStatus && agentStatus.robot_tier_up) }),
     }
     : null;
 

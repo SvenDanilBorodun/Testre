@@ -377,7 +377,7 @@ export default function DatenPage() {
         dispatch(clearMarks(card.id));
         const outputs = (row.outputs && row.outputs.length ? row.outputs : r.result.outputs) || [];
         session.loadLibrary({ hub: true, ids: [...new Set([card.id, ...outputs])] })
-          .then((landed) => ui.onDone(outputs, landed));
+          .then((landed) => ui.onDone(outputs, landed, row));
       },
       onFailed: (row) => {
         toastError(row.message || COPY.http.generic);
@@ -531,11 +531,14 @@ export default function DatenPage() {
         episodes: plural(eps, COPY.count.episodeOne, COPY.count.episodeMany),
       }),
       steps: COPY.progress.mergeSteps,
-      onDone: (outputs) => {
+      onDone: (outputs, landed, row) => {
         setMerge({ active: false, ids: [] });
         const out = outputs[0] || target;
+        // The robot's count: it takes an episode once that several of them have. An older one says neither.
+        const count = plural(knownNumber(row.episodes) ?? eps, COPY.count.episodeOne, COPY.count.episodeMany);
+        const twice = row.doubles > 0 ? plural(row.doubles, COPY.toast.doubleOne, COPY.toast.doubleMany) : '';
         toastOk(
-          fill(COPY.toast.merged, { name, count: plural(eps, COPY.count.episodeOne, COPY.count.episodeMany) }),
+          fill(twice ? COPY.toast.mergedOnce : COPY.toast.merged, { name, count, twice }),
           { label: COPY.toast.mergedAction, onClick: () => dispatch(openPlayer(out)) },
         );
       },

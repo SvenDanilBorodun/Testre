@@ -253,7 +253,7 @@ def split():
 def merge():
     other = write(ROOT / 'ds' / 'max-weber' / 'omx_f_smoke', [(32, 30, 31)], offset=40, seed=3)
     out = ROOT / 'ds' / 'lena-schmidt' / 'omx_f_merged'
-    n = E.merge_datasets_v3([str(BASE), str(other)], str(out), display_name='Zusammen')
+    n = E.merge_datasets_v3([str(BASE), str(other)], str(out), display_name='Zusammen')[0]
     a, b = V.Source(BASE), V.Source(other)
     probs, _, _ = full_check(out, [(a, e) for e in range(10)] + [(b, e) for e in range(3)])
     check('merge_full_check', n == 13 and probs == [], str(probs[:3]))

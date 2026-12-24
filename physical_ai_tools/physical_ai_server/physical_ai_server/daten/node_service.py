@@ -739,8 +739,8 @@ class DatenService:
             raise Refusal('exists', T.EXISTS_DE)
         return target_id, path, new_name.strip()
 
-    def _disk_for(self, sources, factor=1):
-        need = factor * sum(_tree_bytes(p) for p in sources)
+    def _disk_for(self, sources, factor=1, of=sum):
+        need = factor * of(_tree_bytes(p) for p in sources)
         free = self._disk_free(self.root)
         if free is not None and free - need < SIG.DISK_CRITICAL_FLOOR_BYTES:
             return free, need
@@ -782,7 +782,8 @@ class DatenService:
         target_id, target_path, display = (None, None, None)
         if op in ('split', 'merge'):                                   # names
             target_id, target_path, display = self._target(args, paths)
-        short = self._disk_for(paths)                                  # disk
+        # disk. A merge writes a take once that several have, the worker knows which: here only what it writes at least.
+        short = self._disk_for(paths, of=max if op == 'merge' else sum)
         if short:
             raise Refusal('disk', T.disk_edit_de(*short))
         outputs = [ids[0]] if op == 'delete' else ([ids[0], target_id] if op == 'split' else [target_id])
@@ -813,7 +814,7 @@ class DatenService:
             if res.get('success') and no_rebuild and not res.get('intact'):
                 self._job_finish(job_id, False, *no_rebuild)
             elif res.get('success'):
-                extra = {k: res[k] for k in ('episodes', 'kept', 'moved', 'lost', 'left_out', 'rebuilt', 'intact')
+                extra = {k: res[k] for k in ('episodes', 'doubles', 'kept', 'moved', 'lost', 'left_out', 'rebuilt', 'intact')
                          if k in res}
                 self._job_finish(job_id, True, **extra)
             else:

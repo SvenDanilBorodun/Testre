@@ -27,10 +27,14 @@ ones, brightness of 255, and by how many milliseconds our clock ran away from Me
 | B3 | Pull the shown camera | black within 5 s, one line „Die Kamera-Vorschau wurde beendet: …" | OpenCV's reads fail at once after a pull |
 | B4 | Tick „Turm-Kamera" with the tower camera | within 20 s „ein"; the line „Turm-Kamera-Prüfung: Windows liefert MJPG 1920×1080 …, Direktdurchleitung aktiv" | Media Foundation chooses 1080p MJPG by size and rate |
 | B5 | The same with the wrist camera | „kein Bild mit 1920 × 1080 Bildpunkten", the box stays off | |
-| B6 | Start the environment, both roles, 10 min | the page says nothing of a camera; both at 29 to 31 pictures a second, dropped under 1 in 1 000; „passthrough=True" for both. Write down the clocks' number at the start, at the end and the largest jump between two lines (HC-2): it moves less than 10 ms | the wrist runs 640×480 MJPG by itself; both fit on the bus; the two clocks run alike |
+| B6 | Start the environment, both roles, 10 min | the page says nothing of a camera; both at 29 to 31 pictures a second, dropped under 1 in 1 000; „passthrough=True" for both. Write down the clocks' number at the start, at the end and the largest jump between two lines (HC-2): it moves less than 10 ms. **Damage:** in the robot tier's log the last line „pictures damaged inside, of those looked into" (one a second of each camera, so about 600 each); write both numbers down, once as the kit is, once with every device on one hub and the cable moved now and then. In the capture process's log no line „refuses a picture": a camera that counts restart markers in its own way would lose every one | the wrist runs 640×480 MJPG by itself; both fit on the bus; the two clocks run alike |
 | B7 | Record 60 s, take the dataset's first picture of `gripper` | the camera's own sharpness; no line of blocks | the passthrough |
 | B18 | A webcam without MJPG | „kein komprimiertes Bild"; write down its rate | |
 | B19 | Make the room darker step by step until the tags at the mat's far edge are lost; write down the brightness in the log. Then cover the wrist's lens for 5 s | the number sets `DARK_LUMA` (S-CAM-9). „zu wenig Licht" after 3 to 5 s, gone 3 to 5 s after | |
+
+**After B6 has its numbers, a question for the owner:** „When a USB cable loses a piece of a picture, that picture is partly grey for a
+thirtieth of a second. We can leave such pictures out; then the robot repeats the one before. Leave them out?" (The checker's advice: yes,
+once B6 shows that the sound pictures of both cameras pass, 0 of 600. One picture in a thousand harms no training, one in twenty does.)
 
 ## Which camera is whose
 
@@ -40,10 +44,10 @@ ones, brightness of 255, and by how many milliseconds our clock ran away from Me
 | B9 | Pull it and put it into another socket; then stop and start | after 2 s „steckt jetzt an einem anderen Anschluss"; the page shows it with the new socket; after the start it is there at once | the name and VID/PID stay |
 | B10 | Pull both and put each into the other one's socket | both come back in THEIR roles (two models) | |
 | B11 | Give both roles to the two U20CAM-720P. The answer says that they must be assigned after every replug. Swap their sockets. Then stop, assign again, start, look at both pictures | both roles „nicht mehr sicher", no picture in either; the page shows no camera for them; a start without assigning says so again. After assigning each role has the camera you gave it | the time of arrival changes with a replug (`DEVPKEY_Device_LastArrivalDate`) |
-| B12 | Wiggle a cable for 30 s | never a picture of the wrong camera; at most one line of each kind; the role comes back by itself (one of its model) | a plug that bounces is no doubt |
+| B12 | Wiggle the tower's cable for 30 s, then the wrist's; then out and in again quickly, five times | never a picture of the wrong camera; at most one line of each kind; each role comes back by itself within 5 s of the last contact | the V1's two are two models |
 | B17 | Both U20CAM-720P on a hub, pull the hub's power, give it back; then assign again, start, look | as B11 | |
 | B21 | Restart Windows; update the camera's driver; log in as another account | the page shows the same cameras in the same roles each time, and the lesson has them | links are stable |
-| B27 | Two U20CAM-720P in both roles; shut the PC down, swap them, start it. The same with the lid shut for 10 min instead | the roles are asked for. If the pictures come in each other's roles, a time of arrival outlives the state the PC was in: C4-10c, and no kit with two of one model | Windows gives a new time, or one from before its start, to what was plugged in while it was off |
+| B27 | Two U20CAM-720P in both roles, and write down their times of arrival from the log. Then swap them (a) while the PC is off by the ordinary „Herunterfahren", which is a hibernation (fast start), (b) by „Neu starten", (c) with the lid shut for 10 min. Each time write the times down again | the roles are asked for, and the times are new. If the pictures come in each other's roles, Windows kept a time over that state: two of one model are then never sold as a kit, and C4-10c does not help | Windows gives a camera a new time over each of the three; only (b) is likely, and none is proven |
 
 ## Other programs, Windows, and what breaks
 

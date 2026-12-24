@@ -261,6 +261,10 @@ def watchdog_problems(tree):
         users = sorted(name for name, (_path, text) in tree.functions.items() if re.search(r"\bunwatched\(", text))
         if users != ["finish"]:
             problems.append(f"unwatched is for the check of a whole image alone: {users}")
+    boot = re.sub(r"\s+", " ", tree.functions.get("hal_update_boot", ("", ""))[1])
+    if not re.search(r"int pending, aborted, good; vTaskPrioritySet\(NULL, tskIDLE_PRIORITY\); .*open_nvs\(\); .*"
+                     r"vTaskPrioritySet\(NULL, priority\); return good; \}$", boot) or boot.count("return") != 1:
+        problems.append("the start's flash work does not let the idle task run")
     return problems
 
 
@@ -388,7 +392,10 @@ class Teeth(unittest.TestCase):
         "a way out of the check that forgets the watchdog": ("watchdog", {"hat_a/main/hal_update.c": (
             "    result = call();\n", "    result = call();\n    if (result != ESP_OK) return result;\n")}, "come back"),
         "the check starves the idle task's watchdog": ("watchdog", {"hat_a/main/hal_update.c": (
-            "    vTaskPrioritySet(NULL, tskIDLE_PRIORITY);\n", "")}, "come back"),
+            "    ESP_ERROR_CHECK(esp_task_wdt_delete(NULL));\n    vTaskPrioritySet(NULL, tskIDLE_PRIORITY);\n",
+            "    ESP_ERROR_CHECK(esp_task_wdt_delete(NULL));\n")}, "come back"),
+        "the start's flash work starves the idle task": ("watchdog", {"hat_a/main/hal_update.c": (
+            "    int pending, aborted, good;\n    vTaskPrioritySet(NULL, tskIDLE_PRIORITY);\n", "    int pending, aborted, good;\n")}, "let the idle task run"),
         "a write leaves the watchdog too": ("watchdog", {"hat_a/main/hal_update.c": (
             "    return paused(result);\n}\n\nstatic int begin(", "    return unwatched(NULL) == ESP_OK;\n}\n\nstatic int begin(")}, "alone"),
         "the link task leaves the watchdog by itself": ("watchdog", {"hat_a/main/hal_link.c": (

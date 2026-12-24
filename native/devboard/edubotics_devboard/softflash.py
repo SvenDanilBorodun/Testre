@@ -237,3 +237,42 @@ class SoftFlash:
 
     def authority_signed(self, message: bytes, signature: bytes) -> bool:
         return verify_raw(self.image[AUTHORITY_KEY_AT:AUTHORITY_KEY_AT + 64], message, signature)
+
+
+class CutFlash(SoftFlash):
+    """A flash whose ``cut_in``-th operation from now, or the next one of that name, is the last before the power is gone:
+    done in part. Until the next start nothing more is written. ``seen(name)`` is called before each; ``wrong`` keeps a call
+    that the chip's functions would refuse."""
+
+    def __init__(self, image, rng):
+        super().__init__(image)
+        self.rng, self.cut_in, self.dead, self.seen, self.wrong = rng, None, False, None, None
+
+    def write(self, data):
+        if self._written is None:
+            self.wrong = "a write without a begun update"
+            return False
+        return super().write(data)
+
+    def _does(self, name, sectors=0, size=0):
+        if self.seen is not None:
+            self.seen(name)
+        if self.cut_in is not None and not self.dead:
+            self.cut_in = self.cut_in - 1 if isinstance(self.cut_in, int) else self.cut_in
+            if self.cut_in == name or self.cut_in == 0:
+                self.dead = True
+                self._tear(name)
+        return super()._does(name, sectors, size) and not self.dead
+
+    def _tear(self, name):
+        rng, active = self.rng, self._active()
+        if name == "write":
+            slot = self.slots[1 - self.running]
+            at = self._written or 0
+            for k in range(at, min(at + 512, len(slot))):
+                slot[k] &= rng.randrange(256)
+        elif name == "select" and active is not None and rng.random() < 0.7:
+            other = 1 - self.running
+            self.otadata[active if (self.otadata[active][0] - 1) % 2 == other else 1 - active] = None
+        elif name == "confirm" and active is not None and rng.random() < 0.7:
+            self.otadata[active] = None                  # erased, not yet written

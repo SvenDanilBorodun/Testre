@@ -43,44 +43,6 @@ OF_THE_IMAGE = {SW, PANIC, TASK_WDT}                     # a restart that speaks
 FLASH_STATES = {"update", "passthrough", "limp", "hold", "bus_silent", "provision_fault", "boot_probing", "mixed_torque"}
 
 
-class CutFlash(F.SoftFlash):
-    """A flash whose ``cut_in``-th operation from now, or the next one of that name, is the last before the power is gone:
-    done in part."""
-
-    def __init__(self, image, rng):
-        super().__init__(image)
-        self.rng, self.cut_in, self.dead, self.seen, self.wrong = rng, None, False, None, None
-
-    def write(self, data):
-        if self._written is None:
-            self.wrong = "a write without a begun update"
-            return False
-        return super().write(data)
-
-    def _does(self, name, sectors=0, size=0):
-        if self.seen is not None:
-            self.seen(name)
-        if self.cut_in is not None and not self.dead:
-            self.cut_in = self.cut_in - 1 if isinstance(self.cut_in, int) else self.cut_in
-            if self.cut_in == name or self.cut_in == 0:
-                self.dead = True
-                self._tear(name)
-        return super()._does(name, sectors, size) and not self.dead
-
-    def _tear(self, name):
-        rng, active = self.rng, self._active()
-        if name == "write":
-            slot = self.slots[1 - self.running]
-            at = self._written or 0
-            for k in range(at, min(at + CHUNK, len(slot))):
-                slot[k] &= rng.randrange(256)
-        elif name == "select" and active is not None and rng.random() < 0.7:
-            other = 1 - self.running
-            self.otadata[active if (self.otadata[active][0] - 1) % 2 == other else 1 - active] = None
-        elif name == "confirm" and active is not None and rng.random() < 0.7:
-            self.otadata[active] = None                  # erased, not yet written
-
-
 class Life:
     """One board and what happens to it."""
 
@@ -91,7 +53,7 @@ class Life:
         self.good, self.bad, self.crashing = {}, set(), set()
         self.rig = UpdateRig.__new__(UpdateRig)
         self.rig.key, self.rig.authority, self.rig.stranger = self.key, self.key, self.stranger
-        self.flash = CutFlash(self.image(1), rng)
+        self.flash = F.CutFlash(self.image(1), rng)
         self.rig.flash = self.flash
         super(UpdateRig, self.rig).__init__(fs.v1_arm(present=HOME, torque=False, gravity=False), variant=1, flash=self.flash,
                                             trace=False, **kw)

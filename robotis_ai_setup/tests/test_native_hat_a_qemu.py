@@ -347,6 +347,13 @@ class WhereTheCoresWere(unittest.TestCase):
                 board.reason_read(timeout=0.4 if late is None else 10.0)
                 self.assertEqual((time.monotonic() - began > 0.05, board.first_reason), (waits, reason))
 
+    def test_a_board_that_is_crashed_on_purpose_did_not_restart_by_itself(self):
+        """The awaited restart, the second crash of its start, the reset of the machine (three such were charged to a sound image)."""
+        for starts, asked, want in ((1, 0, 0), (2, 0, 1), (3, 0, 2), (2, 2, 0), (4, 2, 0), (5, 2, 0)):
+            board = self.board({})
+            board.starts, board.resets_asked = starts, asked
+            self.assertEqual(board.restarted_by_itself(), want, (starts, asked))
+
     def test_the_first_restart_is_the_one_that_is_read(self):
         """What the reader's thread makes of the ROM's greeting."""
         board, (ours, line) = self.board({}), socket.socketpair()

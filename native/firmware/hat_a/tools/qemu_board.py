@@ -556,8 +556,9 @@ class QemuBoard:
             time.sleep(0.02)
 
     def restarted_by_itself(self):
-        """How often the chip began again although nobody asked it to (the first start is QEMU's)."""
-        return max(0, self.starts - 1 - self.resets_asked)
+        """How often the chip began again although nobody asked it to (the first start is QEMU's). 0 for a board that a
+        scenario crashes on purpose: its start after that crashes once more, before the machine is reset."""
+        return 0 if self.resets_asked else self.starts - 1
 
 
 # ── the scenarios ──────────────────────────────────────────────────────────
@@ -1057,7 +1058,7 @@ def own_fault(board, worst_s):
     """The board failed by itself, however late this computer was besides."""
     if board.lost_itself:
         return True
-    if board.resets_asked or not board.restarted_by_itself() or unexplained(board, worst_s):
+    if not board.restarted_by_itself() or unexplained(board, worst_s):
         return False
     return board.first_reason == "panic" or worst_s < RESTARTS_S.get(board.first_reason, max(RESTARTS_S.values())) / 2
 
@@ -1075,7 +1076,7 @@ def held_up(board, worst_s):
     """This computer, or its QEMU, and not the board, may have failed the scenario."""
     if own_fault(board, worst_s):
         return False
-    if unexplained(board, worst_s) and not board.resets_asked:
+    if unexplained(board, worst_s):
         return True
     missed = (any(h["bus_missed"] for h in board.named("HEALTH")) or
               any(CODE.get(a["probe_code"]) in LATE for a in board.named("HELLO_ACK")) or

@@ -235,7 +235,7 @@ SITTINGS = {
         "the arm's servo cable: into the HAT", "USB cable 1: computer to the HAT's ESP32 socket", "USB cable 2: computer to the HAT's servo socket",
         "the slide switch SW1: the program says where, only while the arm lies limp"), [
         Step("weigh", "the arm on the scale, no cable, no power", 20, None, None, lambda rig, left: ["vr_checks.py", "--manual", "C0"],
-             once("C0"), "a weight between 600 and 2000 g", "above 1100 g: the falls and the payloads are left out by themselves"),
+             once("C0"), "a weight between 600 and 2000 g", "above 1100 g: the falls, the payloads and the motions that stretch it out are left out by themselves"),
         Step("order", "you turn each limp joint by hand, no key: which servo moved, which way", 8, USB, None,
              on_servos("vr_checks.py", "--gate", "VR1", "--gate", "VR3"), both(once("VR1"), once("VR3")), "VR1 pass, VR3 pass",
              "STOP. Do not energise this arm. Call the build session"),

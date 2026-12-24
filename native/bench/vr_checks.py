@@ -50,7 +50,7 @@ from lib import announce, bench_bus, driver_ast, hat_bars, keyboard, record  # n
 BENCH_GATES = ("VR1", "VR3", "VR4", "VR9", "VR11", "VR16")
 LEADER_SAMPLES = "LEADER-SAMPLES"
 WEIGHT = "C0"
-MOST_G = 1100                        # for the falls and the payloads
+MOST_G = 1100                        # for the falls, the payloads and what loads the shoulder as much (sitting.light_enough)
 MANUAL_GATES = (WEIGHT, "VR5", "VR6", "VR7", "VR8", "VR10", "VR12", "VR13", "VR14", "VR15", LEADER_SAMPLES)
 ARM_IDS = (1, 2, 3, 4, 5, 6)
 SILENT_IDS = (7, 8)
@@ -264,7 +264,7 @@ def weight(ask):
             break
         print("that is no weight of this arm in grams (300 to 6000): type it again")
     more = ask("What else you weighed (free text, e.g. base 410 g, one STS3215 55 g, bag 20.1 g), or Enter: ").strip()
-    print("" if grams <= MOST_G else f"{grams:.0f} g is more than {MOST_G}: no falls and no payload holds; tell the build session first")
+    print("" if grams <= MOST_G else f"{grams:.0f} g is more than {MOST_G}: no falls, no payload and none of the motions that stretch it out; tell the build session first")
     return {"arm_g": grams, "others": more, "falls_and_payloads": grams <= MOST_G}
 
 

@@ -57,9 +57,9 @@ const VERDICT_LED = { [READY]: 'ok', [LIMITED]: 'warn', [NOT_READY]: 'rec' };
  * The German next step for a dead bridge, per platform.
  *
  * On an Orange Pi and in the native app's window the Windows wording („Umgebung
- * starten") names a desktop app the student does not have; `HeartbeatStatus` already makes exactly this
- * distinction, and the wording is shared from utils/piMode so the two surfaces
- * cannot drift apart.
+ * starten") names a desktop app the student does not have; `HeartbeatStatus`
+ * already makes exactly this distinction, and the wording is shared from
+ * utils/piMode so the two surfaces cannot drift apart.
  */
 export function disconnectedHintDe({ piMode, stationMode, robotTierUp }) {
   if (piMode || stationMode) {

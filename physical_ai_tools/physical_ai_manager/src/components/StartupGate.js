@@ -55,10 +55,10 @@ export default function StartupGate({ children }) {
 
 // Routes to the Windows gate or the Pi carve-out once the static `/pi-mode.json`
 // marker has resolved. The native app's window takes the carve-out too: its robot
-// tier is down until somebody presses „Umgebung starten" on the System tab. Deploy plan §6: the Pi-mode flag MUST resolve before the
-// gate decides whether to block — so while it is still resolving we show a
-// neutral boot splash (a few ms; the marker is a static file) that never times
-// out and never mentions Docker.
+// tier is down until somebody presses „Umgebung starten" on the System tab.
+// Deploy plan §6: the Pi-mode flag MUST resolve before the gate decides whether
+// to block — so while it is still resolving we show a neutral boot splash (a few
+// ms; the marker is a static file) that never times out and never mentions Docker.
 function StartupGateRouter({ children }) {
   const { piMode, systemHost = piMode, piModeResolved } = usePiMode();
   if (!piModeResolved) {

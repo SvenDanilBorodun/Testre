@@ -323,8 +323,10 @@ def main(argv=None) -> int:
         print(f"::error::no test module in {args.tests_dir}: renamed or moved?", file=sys.stderr)
         return 1
     # As `python -m unittest discover -s tests` sets it up: the tests directory first, then
-    # the working directory (here the script's own directory would stand in its place).
-    sys.path[0:1] = [tests_dir, os.getcwd()]
+    # the working directory, and not the script's own. An interpreter that runs on a ``._pth``
+    # (the native app's on Windows) puts none there: its first entry is the standard library.
+    own = os.path.dirname(os.path.realpath(__file__))
+    sys.path[:] = [tests_dir, os.getcwd(), *(p for p in sys.path if os.path.realpath(p) != own)]
     if args.module:
         return run_module(args.module, args.report, args.bound)
     if args.part != "main":

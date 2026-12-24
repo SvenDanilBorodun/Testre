@@ -25,6 +25,7 @@ import fnmatch
 import importlib.util
 import inspect
 import itertools
+import json
 import os
 import re
 import subprocess
@@ -221,6 +222,23 @@ class ThePartsRunWhatDiscoverRuns(unittest.TestCase):
         self.assertEqual([p.returncode for p in parts], [1, 0, 1], "a failure, nothing red, an import error")
         self.assertIn("test_broken", main, "the import failure names its module")
         self.assertIn("boom at import", native[1])
+
+    def test_the_interpreters_own_path_stays_whole(self):
+        """An interpreter that runs on a ``._pth`` (the native app's on Windows) or with ``-P`` puts no directory of the
+        script first: what stands there is the standard library."""
+        for name in self.FILES:
+            os.remove(os.path.join(self.tests, name))
+        with open(os.path.join(self.tests, "test_path.py"), "w", encoding="utf-8") as fh:
+            fh.write("import json, sys, unittest\nprint(json.dumps(sys.path))\n"
+                     "class T(unittest.TestCase):\n    def test_it(self): pass\n")
+        for flags in ([], ["-P"]):
+            with self.subTest(flags=flags):
+                own = json.loads(_run([*flags, "-c", "import json, sys; print(json.dumps(sys.path))"], self.root).stdout)
+                out = _run([*flags, str(SCRIPT), "main"], self.root).stdout
+                path = json.loads(next(line for line in out.splitlines() if line.startswith("[")))
+                self.assertEqual([os.path.realpath(p) for p in path[:2]],
+                                 [os.path.realpath(self.tests), os.path.realpath(self.root)])
+                self.assertEqual(path[2:], own if flags else own[1:])
 
     def test_a_branch_without_native_modules_passes(self):
         for name in ("test_native_beta.py", "test_native_skipped.py", "test_native_raises.py"):

@@ -76,6 +76,24 @@ def test_the_board_s_own_word_counts_and_not_what_was_sent(rig):
     changes(rig, 1.5, held=True)
 
 
+def test_the_row_is_no_older_than_the_board_s_second(rig):
+    """Neither half may be: the last heartbeat that was sent, and the last thing that came."""
+    from edubotics_robot.arm_bridge import bridge
+
+    held = rig.bridge.holds
+    assert held() and bridge.HELD_S == 1.0
+    now = time.monotonic()
+    for sent, came, holds in ((0.9, 0.0, True), (1.1, 0.0, False), (0.0, 1.1, False), (0.0, 0.9, True)):
+        real, heard = rig.bridge.heartbeat, rig.link.heard_at
+        rig.bridge.heartbeat = type("Beat", (), {"last": time.monotonic() - sent})()
+        rig.link.heard_at = lambda came=came: time.monotonic() - came
+        try:
+            assert held() is holds, (sent, came)
+        finally:
+            rig.bridge.heartbeat, rig.link.heard_at = real, heard
+    assert time.monotonic() - now < 0.9, "all of it within one second, or the numbers above say nothing"
+
+
 def test_heartbeats_that_do_not_arrive_hold_nothing(rig):
     """The arm link takes them and the board gets none: a word that went by what was handed over would be a wish."""
     beat = rig.link.heartbeat
@@ -102,8 +120,8 @@ def test_an_arm_link_that_stands_still_holds_nothing(rig, monkeypatch):
     stuck = threading.Event()
     rig.link._todo.put(lambda: stuck.wait(20))
     try:
-        row = changes(rig, 4.5, held=False)
-        assert row["torqued"] is None and row["follower_state"] == "ok"
+        row = changes(rig, 2.5, held=False, torqued=None)
+        assert row["follower_state"] == "ok"
     finally:
         stuck.set()
     changes(rig, 2.5, held=True, torqued=True)

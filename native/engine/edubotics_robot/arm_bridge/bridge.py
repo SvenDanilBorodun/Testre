@@ -34,8 +34,7 @@ NODE_NAME, SERVER_NODE = "edubotics_arm_bridge", "physical_ai_server"
 CONNECT_S = 5.0
 TICK_S = 0.05
 FIND_AGAIN_S = 5.0               # an unanswered question about the servos
-HELD_S = 1.0                     # the board's own ``T_LINK``
-HEARD_S = 2.5                    # its health line comes once a second
+HELD_S = 1.0                     # the board's own ``T_LINK``; it says something ten times a second at least
 COUNTED_S = 10.0                 # one line for the half readings of this long
 NOT_SEEN = Answer(False, "no_readings", driver.agent.MSG_NO_JOINTS)
 _LOGGER = Logger(NODE_NAME)
@@ -137,16 +136,15 @@ class ArmBridge:
                 raise
 
     def holds(self) -> bool:
-        """Whether this tier holds the arm: its heartbeats reach the board, which else lets go of it after five minutes. The
-        board says so itself in every reading. Without one (a servo is silent) the last heartbeat that was handed over counts,
-        while the board says anything at all."""
-        state, now = self.events.link_state, time.monotonic()
-        if state is None or state.follower != "ok":
+        """Whether this tier holds the arm: within the last second it sent a heartbeat and something came from the board
+        (``arm_watch.py``). And the board had it, by its own word in every reading; only while a servo is silent there is none."""
+        state, beat, now = self.events.link_state, self.heartbeat.last, time.monotonic()
+        if state is None or state.follower != "ok" or beat is None:
             return False
-        if (newest := self.readings.now(HELD_S)) is not None:
-            return newest.beaten
-        beat = self.heartbeat.last
-        return beat is not None and now - beat <= HELD_S and now - self._link.heard_at() <= HEARD_S
+        if now - beat > HELD_S or now - self._link.heard_at() > HELD_S:
+            return False
+        newest = self.readings.now(HELD_S)
+        return newest is None or newest.beaten
 
     def _tell_the_station(self, within_s: float) -> bool:
         """``arm_watch.py``: it has heard that the torque comes, and that somebody holds the arm."""

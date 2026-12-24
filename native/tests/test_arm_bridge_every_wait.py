@@ -159,7 +159,7 @@ def story(asks: str, what: str, at, standing: bool, patch) -> tuple:
     with Rig(fake_link.FakeLink(START), asked_for=False, spins=asks != "the start") as rig:
         board = Board(rig)
         if asks == "the start":
-            rig.link.heartbeat(0.0)
+            rig.bridge.heartbeat.beat()
         rig.until(lambda: rig.bridge.holds() and rig.bridge.readings.newest and rig.bridge.rows._row)
         if standing:
             rig.link.on_its_thread(lambda: setattr(rig.link, "latches", frozenset({"tracking_stop"})))

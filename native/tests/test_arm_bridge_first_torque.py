@@ -212,7 +212,7 @@ def test_the_start_does_not_go_by_what_it_saw_before():
     """The arm was well when it was seen last, and nobody has seen it since. ``tick`` by hand: nothing else runs."""
     with rig_at(START, spins=False) as rig:
         rig.until(lambda: rig.bridge.readings.newest)
-        rig.link.heartbeat(0.0)                  # nothing else beats here
+        rig.bridge.heartbeat.beat()                  # nothing else beats here
         rig.until(rig.bridge.holds)
         rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
         time.sleep(0.1)

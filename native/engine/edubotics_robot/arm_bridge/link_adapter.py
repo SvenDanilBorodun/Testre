@@ -68,7 +68,7 @@ class LinkAdapter:
 
     # ── the callbacks, on the client's reader thread ───────────────────────
     def _health(self, given) -> None:
-        """Once a second, also while a servo is missing and no whole reading comes."""
+        """Ten a second, also while a servo is missing and no whole reading comes."""
         self._heard_at = given.arrival_mono_ns / 1e9
 
     def _sample(self, given) -> None:

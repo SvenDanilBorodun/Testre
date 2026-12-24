@@ -258,7 +258,7 @@ def test_no_try_by_itself_comes_beside_a_press_or_after_the_student_s_off():
     import fake_link
 
     with Rig(fake_link.FakeLink(START), spins=False) as rig:
-        rig.link.heartbeat(0.0)                 # nothing else beats here
+        rig.bridge.heartbeat.beat()                 # nothing else beats here
         rig.until(rig.bridge.holds)
         rig.until(lambda: rig.bridge.readings.newest)
         with rig.bridge.power._asking:           # a press is on its way: the tick neither joins it nor waits for it
@@ -274,7 +274,7 @@ def test_a_student_s_on_leaves_nothing_to_try():
     import fake_link
 
     with Rig(fake_link.FakeLink(START), spins=False) as rig:
-        rig.link.heartbeat(0.0)                 # nothing else beats here
+        rig.bridge.heartbeat.beat()                 # nothing else beats here
         rig.until(rig.bridge.holds)
         rig.until(lambda: rig.bridge.readings.newest)
         assert rig.bridge.power.now(rig.bridge.rail.generation).ok

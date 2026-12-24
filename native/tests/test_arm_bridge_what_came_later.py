@@ -433,7 +433,7 @@ def test_the_start_waits_for_the_board_and_for_the_engine_to_see_it():
         rig.until(lambda: bridge.readings.newest)
         bridge.power.tick()
         assert bridge.holds() is False and "energise" not in whats(rig), "nobody has beaten yet"
-        rig.link.heartbeat(0.0)
+        rig.bridge.heartbeat.beat()
         rig.until(bridge.holds)
         for follower in ("connecting", "lost", "absent"):
             bridge.events.link_state = LinkState(follower, "absent", "ok")
@@ -653,15 +653,15 @@ def test_a_start_waits_for_a_station_that_does_not_listen_yet(monkeypatch):
         listens, send = threading.Event(), rig.control.send
         rig.control.send = lambda *given, **fields: (listens.wait(30), send(*given, **fields))
         rig.until(lambda: rig.bridge.readings.newest)
-        rig.link.heartbeat(0.0)                 # nothing else beats here
+        rig.bridge.heartbeat.beat()                 # nothing else beats here
         rig.until(rig.bridge.holds)
         for _ in range(4):                       # more often than the three tries a refusal of the board has
-            rig.link.heartbeat(0.0)
+            rig.bridge.heartbeat.beat()
             time.sleep(0.35)
             rig.bridge.power.tick()
         assert "energise" not in whats(rig)
         listens.set()
-        rig.link.heartbeat(0.0)
+        rig.bridge.heartbeat.beat()
         time.sleep(0.35)
         rig.bridge.power.tick()
         assert whats(rig) == ["energise"]

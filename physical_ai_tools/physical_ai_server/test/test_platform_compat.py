@@ -360,66 +360,72 @@ def test_an_open_file_is_replaced_under_its_readers(monkeypatch, tmp_path):
     assert len(asked) == 7, 'somebody has the new file: that is another refusal'
 
 
-if PC.WINDOWS:
-    @contextlib.contextmanager
-    def held_with(path, access, sharing):
-        import _winapi
-        handle = _winapi.CreateFile(str(path), access, sharing, _winapi.NULL, _winapi.OPEN_EXISTING, 0, _winapi.NULL)
-        try:
-            yield
-        finally:
-            _winapi.CloseHandle(handle)
+REAL_WINDOWS = pytest.mark.skipif(not PC.WINDOWS, reason='what Windows itself refuses and allows')
 
-    def test_windows_replaces_a_file_that_somebody_reads(tmp_path, record_property):
-        """Read with every sharing, as a scanner does, and asked for its attributes, as ``exists`` does: ``os.replace`` alone is
-        refused both times, or this would show nothing. Read as Python's ``open`` does, it is refused, and waited for."""
-        old, new = tmp_path / 'a b.json', tmp_path / 'ä.new'
-        for what, access, sharing, goes in (('read', 0x80000000, 7, True), ('asked', 0x80, 7, True), ('ours', 0x80000000, 3, False)):
-            old.write_bytes(b'old')
-            new.write_bytes(what.encode())
-            with held_with(old, access, sharing):
-                with pytest.raises(PermissionError) as alone:
-                    os.replace(new, old)
-                record_property(what, alone.value.winerror)
-                if goes:
-                    PC.replace_with_retry(new, old)
-                else:
-                    with pytest.raises(PermissionError):
-                        PC.replace_with_retry(new, old)
-            assert (old.read_bytes(), new.exists()) == ((what.encode(), False) if goes else (b'old', True))
-        with open(old, 'rb'), pytest.raises(PermissionError):
-            os.unlink(old)
-        with held_with(old, 0x80000000, 7):
-            os.unlink(old)
-            assert not old.exists()
 
-    def test_nobody_who_only_looks_stops_a_replace(tmp_path, record_property):
-        """The page's list asks for these files in another process, whenever it likes."""
-        old, new = tmp_path / 'record.json', tmp_path / 'new'
-        old.write_bytes(b'0')
-        look = subprocess.Popen([sys.executable, '-I', '-c', textwrap.dedent('''
-            import contextlib, os, pathlib, sys
-            old = pathlib.Path(sys.argv[1])
-            print(flush=True)
-            while True:
-                with contextlib.suppress(OSError):
-                    old.exists(), old.stat(), os.path.getmtime(old)
-        '''), str(old)], stdout=subprocess.PIPE)
-        try:
-            look.stdout.readline()
-            refused = 0
-            for n in range(2000):
-                new.write_bytes(b'%d' % n)
-                try:
-                    os.replace(new, old)
-                except PermissionError:
-                    refused += 1
+@contextlib.contextmanager
+def held_with(path, access, sharing):
+    import _winapi
+    handle = _winapi.CreateFile(str(path), access, sharing, _winapi.NULL, _winapi.OPEN_EXISTING, 0, _winapi.NULL)
+    try:
+        yield
+    finally:
+        _winapi.CloseHandle(handle)
+
+
+@REAL_WINDOWS
+def test_windows_replaces_a_file_that_somebody_reads(tmp_path, record_property):
+    """Read with every sharing, as a scanner does, and asked for its attributes, as ``exists`` does: ``os.replace`` alone is
+    refused both times, or this would show nothing. Read as Python's ``open`` does, it is refused, and waited for."""
+    old, new = tmp_path / 'a b.json', tmp_path / 'ä.new'
+    for what, access, sharing, goes in (('read', 0x80000000, 7, True), ('asked', 0x80, 7, True), ('ours', 0x80000000, 3, False)):
+        old.write_bytes(b'old')
+        new.write_bytes(what.encode())
+        with held_with(old, access, sharing):
+            with pytest.raises(PermissionError) as alone:
+                os.replace(new, old)
+            record_property(what, alone.value.winerror)
+            if goes:
+                PC.replace_with_retry(new, old)
+            else:
+                with pytest.raises(PermissionError):
                     PC.replace_with_retry(new, old)
-        finally:
-            look.kill()
-            look.wait()
-        record_property('refused_without', refused)
-        assert old.read_bytes() == b'1999'
+        assert (old.read_bytes(), new.exists()) == ((what.encode(), False) if goes else (b'old', True))
+    with open(old, 'rb'), pytest.raises(PermissionError):
+        os.unlink(old)
+    with held_with(old, 0x80000000, 7):
+        os.unlink(old)
+        assert not old.exists()
+
+
+@REAL_WINDOWS
+def test_nobody_who_only_looks_stops_a_replace(tmp_path, record_property):
+    """The page's list asks for these files in another process, whenever it likes."""
+    old, new = tmp_path / 'record.json', tmp_path / 'new'
+    old.write_bytes(b'0')
+    look = subprocess.Popen([sys.executable, '-I', '-c', textwrap.dedent('''
+        import contextlib, os, pathlib, sys
+        old = pathlib.Path(sys.argv[1])
+        print(flush=True)
+        while True:
+            with contextlib.suppress(OSError):
+                old.exists(), old.stat(), os.path.getmtime(old)
+    '''), str(old)], stdout=subprocess.PIPE)
+    try:
+        look.stdout.readline()
+        refused = 0
+        for n in range(2000):
+            new.write_bytes(b'%d' % n)
+            try:
+                os.replace(new, old)
+            except PermissionError:
+                refused += 1
+                PC.replace_with_retry(new, old)
+    finally:
+        look.kill()
+        look.wait()
+    record_property('refused_without', refused)
+    assert old.read_bytes() == b'1999'
 
 
 def test_an_unlink_waits_too_and_takes_a_missing_file(monkeypatch, given_time, tmp_path):

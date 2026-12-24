@@ -75,9 +75,18 @@ def _all_texts():
     out['last_episode_lost_de'] = t.last_episode_lost_de('Würfel')
     out['dataset_interrupted_de'] = t.dataset_interrupted_de('Würfel')
     out['dataset_damaged_de'] = t.dataset_damaged_de('Würfel')
+    out['dataset_foreign_de'] = t.dataset_foreign_de('Würfel')
     out['dataset_not_now_de'] = t.dataset_not_now_de('Würfel')
     out['interrupted_sessions_de'] = t.interrupted_sessions_de('omx_f_Wuerfel, omx_f_Becher')
     return out
+
+
+def test_these_sentences_hold_whatever_the_reason_was():
+    """The first episode has none before it, and a disk that answers with an error is not full."""
+    assert t.last_episode_lost_de('Würfel').endswith('fehlt deshalb die letzte Episode, sonst keine.')
+    assert t.dataset_not_now_de('Würfel') == (
+        'Der Datensatz „Würfel“ konnte gerade nicht geöffnet werden. Er ist unverändert. Versuche es gleich noch einmal. Hilft '
+        'das nicht, prüfe im Tab Daten, ob noch genug Speicher frei ist, und starte die Umgebung neu.')
 
 
 def test_module_is_stdlib_only_without_package_imports():

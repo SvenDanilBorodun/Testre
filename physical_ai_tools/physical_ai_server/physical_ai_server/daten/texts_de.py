@@ -66,8 +66,8 @@ VERIFY_FAILED_DE = ('Das Ergebnis der Bearbeitung war nicht in Ordnung. Der Date
 RUN_EDIT_FAILED_DE = ('Beim Bearbeiten des Datensatzes ist ein unerwarteter Fehler aufgetreten. Der '
                       'Datensatz wurde nicht verändert.')
 # Something this PC cannot do just now (platform_compat.unreadable): no memory, no file handle, a full disk.
-NOT_NOW_DE = ('Das ging gerade nicht. Der Datensatz ist unverändert. Sieh im Tab Daten nach, ob noch genug '
-              'Speicher frei ist, und versuche es dann noch einmal.')
+NOT_NOW_DE = ('Das ging gerade nicht. Der Datensatz ist unverändert. Versuche es gleich noch einmal. Hilft das nicht, '
+              'prüfe im Tab Daten, ob noch genug Speicher frei ist, und starte die Umgebung neu.')
 
 
 def failure_de(error, platform, otherwise):

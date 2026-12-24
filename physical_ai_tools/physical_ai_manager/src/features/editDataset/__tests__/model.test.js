@@ -424,7 +424,7 @@ describe('format (§J.6 numbers)', () => {
 
   it('episodeNumbers: a hard end of an older release costs a row of them', () => {
     [[[], ''], [undefined, ''], [[4], '4'], [[1, 5], '1 und 5'], [[1, 2], '1 und 2'], [[4, 5, 6, 9], '4 bis 6 und 9'],
-      [[1, 3, 5, 6, 7, 8], '1, 3 und 5 bis 8']].forEach(([list, text]) => expect(episodeNumbers(list, COPY.count)).toBe(text));
+      [[1, 3, 5, 6, 7, 8], '1, 3 und 5 bis 8'], [[2, 3, 3, 4], '2 bis 4']].forEach(([list, text]) => expect(episodeNumbers(list, COPY.count)).toBe(text));
   });
 
   it('joinAnd and fmtFps', () => {

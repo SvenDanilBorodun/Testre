@@ -239,8 +239,9 @@ DATASET_DAMAGED_DE = ('Der Datensatz „{name}“ auf dem Roboter ist beschädig
 DATASET_FOREIGN_DE = ('Der Datensatz „{name}“ hat ein Format, das hier nicht fortgesetzt werden kann. Wähle einen '
                       'anderen Aufgabennamen.')
 # … and it is known to be this PC (no room for LeRobot's cache, a path too long, a disk that does not answer).
-DATASET_NOT_NOW_DE = ('Der Datensatz „{name}“ konnte gerade nicht geöffnet werden. Er ist unverändert. Sieh im '
-                      'Tab Daten nach, ob noch genug Speicher frei ist, und starte dann noch einmal.')
+DATASET_NOT_NOW_DE = ('Der Datensatz „{name}“ konnte gerade nicht geöffnet werden. Er ist unverändert. Versuche es '
+                      'gleich noch einmal. Hilft das nicht, prüfe im Tab Daten, ob noch genug Speicher frei ist, und '
+                      'starte die Umgebung neu.')
 
 # The node's one-shot notice after a boot: datasets whose crash marker is still
 # there (the boot's integrity check cleared every intact one).
@@ -250,7 +251,7 @@ INTERRUPTED_SESSIONS_DE = ('Eine frühere Aufnahme wurde unterbrochen und nicht 
 
 # A session ended inside a save (a power cut, a kill): that episode was taken back at the next boot or Start.
 LAST_EPISODE_LOST_DE = ('Eine Aufnahme wurde mitten im Speichern unterbrochen: In {names} fehlt deshalb die letzte '
-                        'Episode. Alle davor sind gesichert.')
+                        'Episode, sonst keine.')
 
 
 def last_episode_lost_de(names) -> str:
@@ -472,8 +473,8 @@ UPLOAD_BROKEN_DE = ('Nicht hochgeladen: Der Datensatz auf dem Roboter ist unvoll
                     'Online-Version, falls es eine gibt.')
 # The dataset passed our own checks, and LeRobot could not load it on this PC (its cache has no room or no path).
 UPLOAD_NOT_CHECKED_DE = ('Nicht hochgeladen: Der Datensatz konnte gerade nicht geprüft werden. Er ist '
-                         'unverändert. Sieh im Tab Daten nach, ob noch genug Speicher frei ist, und '
-                         'versuche es dann noch einmal.')
+                         'unverändert. Versuche es gleich noch einmal. Hilft das nicht, prüfe im Tab Daten, '
+                         'ob noch genug Speicher frei ist, und starte die Umgebung neu.')
 # hub_sync's local gate, by its codes.
 LOCAL_GATE_REFUSALS_DE = {
     'in_session': UPLOAD_IN_SESSION_DE, 'damaged': UPLOAD_DAMAGED_DE, 'not_known': UPLOAD_NOT_KNOWN_DE,

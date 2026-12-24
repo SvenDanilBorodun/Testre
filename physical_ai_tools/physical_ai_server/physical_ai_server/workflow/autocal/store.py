@@ -148,7 +148,7 @@ def void_name(path: str, raw: bytes) -> str:
     """The note beside ``path`` that says: with this content it belongs to a step that has failed. (Windows
     writes a text's line ends its own way.)"""
     directory, name = os.path.split(path)
-    mark = hashlib.sha256(raw.replace(b'\r\n', b'\n')).hexdigest()[:16]
+    mark = hashlib.sha256(b'\n'.join(raw.splitlines())).hexdigest()[:16]
     return os.path.join(directory, f'.{name}.{mark}.void')
 
 

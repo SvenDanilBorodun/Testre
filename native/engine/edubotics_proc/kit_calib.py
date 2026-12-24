@@ -461,7 +461,7 @@ def _folder(path: Path) -> tuple:
 
 def void_name(name: str, raw: bytes) -> str:
     """The note that a file belongs to a step that has failed: ``autocal/store.py``'s."""
-    return f".{name}.{hashlib.sha256(raw.replace(b'\r\n', b'\n')).hexdigest()[:16]}.void"
+    return f".{name}.{hashlib.sha256(b'\n'.join(raw.splitlines())).hexdigest()[:16]}.void"
 
 
 def _document(raw: Optional[bytes]) -> tuple:

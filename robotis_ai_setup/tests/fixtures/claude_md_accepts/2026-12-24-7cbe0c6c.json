@@ -1,0 +1,12 @@
+{
+ "date": "2026-12-24",
+ "reason": "main (the container, C6-03) into feat/native-capture: both sides' rules",
+ "changes": [
+  ".claude/rules/cameras.md: mentions added ['native/capture/edubotics_capture/today.py', 'native/capture/edubotics_capture/bridge.py']",
+  ".claude/rules/cameras.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-capture.md: new file",
+  ".claude/rules/native-engine.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/native-station-supervisor.md: 3 line(s) removed or changed, 3 added or changed (see git diff)",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

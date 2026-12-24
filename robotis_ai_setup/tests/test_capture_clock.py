@@ -157,6 +157,29 @@ class TheStampSites(unittest.TestCase):
         self.assertLess(max(reads), stamp[0])
         self.assertLess(stamp[0], min(resize))
 
+    def test_the_native_capture_process_stamps_in_its_reader_alone(self):
+        """Spec C, C4-10b (e). ``Reading`` stamps right after its read; the tower's reader is today's own. The other two
+        ask how old a picture is, and what Media Foundation's clock says beside ours: neither is sent."""
+        folder = os.path.join(REPO, "native", "capture", "edubotics_capture")
+        found = {}
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".py"):
+                tree = _tree(os.path.join(folder, name))
+                for node in ast.walk(tree):
+                    self.assertFalse(isinstance(node, ast.Attribute) and node.attr in ("time_ns", "perf_counter_ns"),
+                                     f"{name} reads a clock of its own")
+                found.update({(name, function): len(_calls(node, "capture_clock_ns"))
+                              for function, node in _functions(tree).items() if _calls(node, "capture_clock_ns")})
+        self.assertEqual(found, {("bridge.py", "Reading.__iter__"): 1, ("bridge.py", "Sender._jpeg"): 1,
+                                 ("cameras.py", "Camera.read"): 1})
+        reader = _functions(_tree(os.path.join(folder, "bridge.py")))["Reading.__iter__"]
+        statements = [ast.unparse(node) for node in ast.walk(reader) if isinstance(node, ast.stmt)
+                      and node.lineno == _calls(reader, "capture_clock_ns")[0].lineno]
+        self.assertEqual(statements, ["capture_ns = capture_clock.capture_clock_ns()"])
+        read, stamp = _calls(reader, "read")[0].lineno, _calls(reader, "capture_clock_ns")[0].lineno
+        between = [node for node in ast.walk(reader) if isinstance(node, ast.Call) and read < node.lineno < stamp]
+        self.assertEqual({ast.unparse(node.func) for node in between}, {"_LOGGER.warning", "type"}, "the read's own fault")
+
     def test_both_modules_import_the_clock_statically_and_relatively(self):
         for fname in ("camera_bridge.py", "phone_camera.py"):
             tree = _tree(os.path.join(APP, fname))

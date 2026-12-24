@@ -357,6 +357,7 @@ def test_a_run_that_broke_is_no_start_that_failed(tmp_path, monkeypatch):
         station.wait_for(supervisor.DOWN)
         station.stage.order(arm_link={"ignores_the_end": True})
         assert station.ask("POST", "/environment/start", {})[0] == 200
+        station.the_pair_is_connected()
         monkeypatch.setattr(supervisor._Child, "kill", lambda child: None)
         station.kill("robot")
         end = time.monotonic() + 30
@@ -367,6 +368,46 @@ def test_a_run_that_broke_is_no_start_that_failed(tmp_path, monkeypatch):
         assert said["arm"]["warning"] == texts_de.STUCK_DE
         monkeypatch.setattr(supervisor._Child, "kill", kill)
         station.wait_for(supervisor.DOWN)
+
+
+def test_one_answer_holds_one_moment(tmp_path, monkeypatch):
+    """The tier dies while the answer waits for this PC's address: whatever it says of the environment, the arm fits to it."""
+    monkeypatch.setattr(supervisor, "RESPAWN_S", 60.0)
+    with Station(tmp_path, robot={"arm": {"torqued": True}}) as station:
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        address = system_api._lan_ip
+
+        def it_dies_meanwhile() -> str:
+            station.kill("robot")
+            station.wait_for(supervisor.WAITING)
+            return address()
+        monkeypatch.setattr(system_api, "_lan_ip", it_dies_meanwhile)
+        said = station.ask("GET", "/status")[1]
+        assert (said["environment"], said["robot_tier_up"], said["arm"]["torqued"]) == ("waiting", False, None)
+        assert said["arm"]["warning"] == texts_de.ARM_DE[arm_watch.ALONE]
+
+
+def test_whoever_sees_a_phase_sees_what_belongs_to_it(tmp_path, monkeypatch):
+    """The answer reads the phase first and the supervisor sets it last, so nothing in it is older than its phase."""
+    monkeypatch.setattr(supervisor, "RESPAWN_S", 60.0)
+    seen = {}
+
+    class Watched(supervisor.Supervisor):
+        def __setattr__(self, name, value) -> None:
+            if name == "phase" and value == supervisor.ENDING:
+                seen.update(torqued=self.verdict.torqued, alone=self.arm_is_alone)
+            super().__setattr__(name, value)
+    monkeypatch.setattr(supervisor, "Supervisor", Watched)
+    with Station(tmp_path, robot={"arm": {"torqued": True}}) as station:
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        station.kill("robot")
+        station.wait_for(supervisor.WAITING)
+    assert seen == {"torqued": None, "alone": arm_watch.ALONE}
+    source = Path(system_api.__file__).read_text("utf-8")
+    status = source[source.index("async def _status("):source.index("def _last_end(")]
+    assert status.count("await") == 1, "and after what waits, nothing waits"
+    phase = status.index("self._supervisor.phase")
+    assert phase == status.index("self._supervisor") < status.index("self._last_end()") and status.count("self._supervisor.phase") == 1
 
 
 def test_the_status_warns_of_an_arm_while_it_is_true(tmp_path, monkeypatch):
@@ -549,7 +590,7 @@ def test_every_page_answers_whatever_lies_in_kit_json(tmp_path, disk):
     kit_calib.apply_installer_acl(root)
     disk.account = EVA.sid
     writer = kit_state.KitState(tmp_path / "written", False, MAX)
-    kits = [{"camera_roles": [{"path": f"cam-{number}", "name": "Kamera für „Szene“", "role": "scene"}] * (number % 3 > 0),
+    kits = [{"camera_roles": [hostile.entry(f"cam-{number}", "scene", "Kamera für „Szene“")] * (number % 3 > 0),
              "scene_camera_profile": "legacy", "wrist_camera": number % 2 == 0, "station_id": f"{number:020}"} for number in range(9)]
 
     def change(values: dict) -> bytes:
@@ -573,7 +614,7 @@ def test_every_page_answers_whatever_lies_in_kit_json(tmp_path, disk):
             with open(root / "kit.json", "r+b") as file:
                 file.write(raw)
             good = good or {"camera_roles": [], "scene_camera_profile": "legacy", "wrist_camera": False}
-            assert shown() == tuple(good[key] for key in ("camera_roles", "scene_camera_profile", "wrist_camera")), what
+            assert shown() == (kit_state.shown(good["camera_roles"]), good["scene_camera_profile"], good["wrist_camera"]), what
             assert [camera["path"] for camera in asked("GET", "/cameras/scan")["cameras"]] == ["cam-a", "cam-b"]
             path = dice.choice(["cam-a", "cam-b"])
             asked("POST", "/cameras/roles", {"cameras": [{"path": path, "role": "scene"}]})
@@ -585,7 +626,7 @@ def test_every_page_answers_whatever_lies_in_kit_json(tmp_path, disk):
                 asked("POST", "/environment/start", {})
                 starts = number // 15 + 1
                 told = station.stage.wait_for("capture", "bridge_start", starts)
-                assert len(told) == starts and told[-1]["roles"] == cameras
+                assert len(told) == starts and kit_state.shown(told[-1]["roles"]) == cameras
                 asked("POST", "/environment/stop", {})
             if number % 15 == 8:
                 with open(root / "kit.json", "r+b") as file:
@@ -749,19 +790,45 @@ def test_the_status_is_answered_while_everything_is_slow(tmp_path, record_proper
 
 def test_only_a_camera_of_the_last_scan_is_ever_named_to_the_capture_process(tmp_path):
     """The Pi's rule against a page that hands over a path or an address of its own."""
-    with Station(tmp_path) as station:
+    with Station(tmp_path, capture={"previews": ["eins"]}) as station:
         one = {"cameras": [{"path": "cam-a", "role": "scene"}]}
         assert station.ask("POST", "/cameras/roles", one)[0] == 400
         assert station.ask("GET", "/cameras/preview?device=cam-a")[0] == 400
         assert station.ask("GET", "/cameras/scan")[1]["cameras"] == [
             {"path": "cam-a", "name": "Turm-Kamera (USB 1)"}, {"path": "cam-b", "name": "Kamera (USB 2)"}]
         assert station.ask("POST", "/cameras/roles", one)[0] == 200
-        assert station.ask("GET", "/cameras/preview?device=cam-a")[0] == 503
+        assert not station.stage.journal("capture", "preview_start")
+        assert station.ask("GET", "/cameras/preview?device=cam-a")[0] == 200
         both = [{"path": "cam-a", "role": "scene"}, {"path": "cam-b", "role": "scene"}]
         assert station.ask("POST", "/cameras/roles", {"cameras": both})[1]["message"] == texts_de.CAMERA_ROLES_TWICE_DE
         assert station.ask("GET", "/status")[1]["cameras"] == [
             {"path": "cam-a", "name": "Turm-Kamera (USB 1)", "role": "scene"}]
         assert station.ask("POST", "/cameras/roles", {"cameras": []})[0] == 200
+
+
+def test_a_list_windows_did_not_give_is_said_and_changes_nothing(tmp_path):
+    """„Keine Kamera gefunden“ would send a student to the cables."""
+    with Station(tmp_path) as station:
+        station.ask("GET", "/cameras/scan")
+        station.stage.order(capture={"unlisted": "Windows nennt sie nicht."})
+        station.kill("capture")
+        station.stage.wait_for("capture", "starts", 2)
+        said = (503, {"ok": False, "message": "Windows nennt sie nicht."})
+        assert station.ask("GET", "/cameras/scan") == said
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "scene"}]}) == said
+        assert station.kit.read().camera_roles == []
+
+
+def test_a_camera_nobody_is_sure_of_is_chosen_out_of_a_list_alone(tmp_path):
+    """Its entry is still in the kit, and names a camera nobody has seen."""
+    with Station(tmp_path) as station:
+        station.kit.change(camera_roles=[hostile.entry("cam-a", "scene", "", 11, "nobody")])
+        one = {"cameras": [{"path": "cam-a", "role": "scene"}]}
+        assert station.ask("GET", "/status")[1]["cameras"] == []
+        assert station.ask("POST", "/cameras/roles", one)[0] == 400
+        assert station.ask("POST", "/scene-camera-profile", {"profile": "tower_v1"})[1]["message"] == texts_de.SCENE_CAMERA_FIRST_DE
+        station.ask("GET", "/cameras/scan")
+        assert station.ask("POST", "/cameras/roles", one)[0] == 200 and station.kit.read().camera_roles[0]["sure"] == "alone"
 
 
 def test_the_status_says_what_the_arm_link_said(tmp_path, monkeypatch, disk):
@@ -818,12 +885,12 @@ def test_the_next_scan_is_the_one_that_counts(tmp_path):
     """A camera that was unplugged is opened by nobody."""
     with Station(tmp_path) as station:
         station.ask("GET", "/cameras/scan")
-        station.stage.order(capture={"cameras": [{"path": "cam-b", "name": "Kamera (USB 2)"}]})
+        station.stage.order(capture={"cameras": [{"path": "cam-b", "name": "Kamera (USB 2)"}], "previews": ["eins"]})
         station.kill("capture")
         station.stage.wait_for("capture", "starts", 2)
         assert [camera["path"] for camera in station.ask("GET", "/cameras/scan")[1]["cameras"]] == ["cam-b"]
         assert station.ask("GET", "/cameras/preview?device=cam-a")[0] == 400
-        assert station.ask("GET", "/cameras/preview?device=cam-b")[0] == 503
+        assert station.ask("GET", "/cameras/preview?device=cam-b")[0] == 200
 
 
 def test_a_start_that_takes_long_is_said_and_goes_on(tmp_path, monkeypatch):
@@ -935,7 +1002,7 @@ def test_the_tower_s_profile_is_the_probe_s_to_decide(tmp_path):
 def test_another_scene_camera_under_the_tower_s_profile_is_tried_too(tmp_path):
     with Station(tmp_path) as station:
         station.ask("GET", "/cameras/scan")
-        station.kit.change(camera_roles=[{"path": "cam-a", "name": "", "role": "scene"}], scene_camera_profile="tower_v1")
+        station.kit.change(camera_roles=[hostile.entry("cam-a", "scene")], scene_camera_profile="tower_v1")
         same_one = {"cameras": [{"path": "cam-a", "role": "scene"}]}
         assert station.ask("POST", "/cameras/roles", same_one)[0] == 200 and not station.stage.journal("capture", "probe")
         assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "role": "scene"}]})[0] == 200
@@ -947,7 +1014,7 @@ def test_another_scene_camera_that_is_no_tower_s_is_kept_and_the_tower_is_not(tm
     reason = "Die Kamera liefert nur 12 Bilder pro Sekunde."
     with Station(tmp_path, capture={"reason_de": reason}) as station:
         station.ask("GET", "/cameras/scan")
-        station.kit.change(camera_roles=[{"path": "cam-a", "name": "", "role": "scene"}], scene_camera_profile="tower_v1")
+        station.kit.change(camera_roles=[hostile.entry("cam-a", "scene")], scene_camera_profile="tower_v1")
         assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "role": "scene"}]}) == (
             409, {"ok": False, "message": reason, "scene_camera_profile": "legacy"})
         _, status = station.ask("GET", "/status")
@@ -993,14 +1060,15 @@ def test_a_reset_says_whose_arm_check_still_counts(tmp_path, disk):
         assert not (root / "calib" / MAX.sid).exists() and (root / "calib" / EVA.sid / "calibration" / "arm_check.json").exists()
 
 
-@pytest.mark.parametrize("code", ["media_feature_pack", ""])
-def test_a_pc_that_cannot_open_a_camera_says_what_is_missing(tmp_path, code):
-    with Station(tmp_path, capture={"ok": False, "code": code, "silent": True}) as station:
+def test_a_pc_that_cannot_open_a_camera_says_what_is_missing(tmp_path):
+    """In the capture process's words, whatever they are (Appendix 2 T3)."""
+    said = {"ok": False, "code": "media_feature_pack", "message": "Windows fehlt etwas."}
+    with Station(tmp_path, capture={**said, "silent": True}) as station:
         station.stage.wait_for("capture", "starts")
         end = time.monotonic() + 10
         while (capture := station.ask("GET", "/status")[1]["capture"])["ok"]:
             assert time.monotonic() < end
-        assert capture == {"ok": False, "code": code, "message": texts_de.CAPTURE_CODES_DE.get(code, "")}
+        assert capture == said
 
 
 # ── maintenance ──────────────────────────────────────────────────────────────────────────────────────────────

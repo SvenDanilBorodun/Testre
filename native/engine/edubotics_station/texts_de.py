@@ -126,12 +126,8 @@ TELEOP_MISSING_DE = "Diese Version von EduBotics kann den Leader-Arm noch nicht 
 UPDATE_MISSING_DE = "Diese Version von EduBotics kann sich noch nicht selbst aktualisieren."
 STOP_FIRST_DE = "Bitte zuerst die Umgebung stoppen."
 
-CAPTURE_MISSING_DE = "Diese Version von EduBotics kann noch keine Kameras öffnen."
 CAPTURE_DOWN_DE = "Die Kameras sind gerade nicht erreichbar. Bitte kurz warten und erneut versuchen."
-CAPTURE_CODES_DE = {
-    "media_feature_pack": ("Auf diesem PC können keine Kameras geöffnet werden: Windows fehlt das „Media Feature Pack“. Bitte "
-                           "die IT bitten, es zu installieren."),
-}
+NO_PICTURE_DE = "Diese Kamera liefert gerade kein Bild. Bitte die Vorschau noch einmal starten."
 NO_CAMERA_NAMED_DE = "Es wurde keine Kamera angegeben."
 UNKNOWN_CAMERA_DE = "Diese Kamera wurde beim letzten Suchen nicht gefunden. Bitte „Kameras suchen“ noch einmal klicken."
 CAMERA_ROLES_DE = {"scene": "Szene", "gripper": "Greifer"}
@@ -139,6 +135,11 @@ CAMERA_ROLES_INVALID_DE = "Die Zuordnung der Kameras ist ungültig."
 CAMERA_ROLE_REFUSED_DE = "Diese Rolle gibt es an diesem Roboter nicht. Möglich ist {roles}."
 CAMERA_ROLES_TWICE_DE = "Jede Kamera und jede Rolle kann nur einmal zugeordnet werden."
 CAMERAS_SET_DE = "{count} Kamera(s) zugeordnet."
+CAMERAS_CHANGED_DE = ("Die Kameras wurden inzwischen umgesteckt. Bitte „Kameras suchen“ noch einmal klicken, die Bilder ansehen und "
+                      "dann zuordnen.")
+CAMERAS_ALIKE_DE = ("Achtung: Es gibt zwei Kameras vom gleichen Modell, und EduBotics kann sie nicht unterscheiden. Nach jedem "
+                    "Umstecken müssen die Rollen neu zugeordnet werden, auch wenn der PC dabei aus war oder geschlafen hat.")
+TIER_TAKES_NO_PICTURES_DE = ("Der Roboter bekommt gerade keine Kamerabilder. Bitte die Umgebung stoppen und noch einmal starten.")
 CAMERA_PROFILE_INVALID_DE = "Dieses Kameraprofil gibt es nicht."
 SCENE_CAMERA_FIRST_DE = "Bitte zuerst eine Kamera als Szenen-Kamera zuordnen."
 TOWER_ON_DE = "Turm-Kamera ausgewählt. Gilt ab dem nächsten „Umgebung starten“."

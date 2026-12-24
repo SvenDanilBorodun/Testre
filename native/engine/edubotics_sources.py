@@ -57,6 +57,8 @@ ARM_CONTAINER_FILES = {
     "SCENE_SPLIT": SCENE_SPLIT,
 }
 
+GUI_APP = _REFERENCE.GUI_APP
+
 # The directory holding the interface package's msg/ and srv/ definitions (edubotics_idl builds from it).
 INTERFACES = "physical_ai_tools/physical_ai_interfaces"
 
@@ -70,8 +72,9 @@ CODE_TRANSPORT = _REFERENCE.SERVER_PACKAGE + "/workflow/code_transport.py"
 SERVER_PACKAGE_PARENT = _REFERENCE.SERVER_PACKAGE_PARENT
 SERVER_CONFIG = SERVER_PACKAGE_PARENT + "/config"
 
-# The directories the robot tier imports from, in import order: today's node, and the arm container's modules, whose
-# decisions the arm bridge calls as a library (C4-09; ``edubotics_robot.arm_bridge.driver`` says how).
+# The directories the robot tier imports from, in import order: the server package, and the arm container's modules, whose
+# camera ingest it runs (C4-10) and whose decisions the arm bridge calls as a library (C4-09; ``edubotics_robot.arm_bridge.driver``
+# says how).
 ROBOT_TIER_PATHS = (SERVER_PACKAGE_PARENT, ARM_CONTAINER)
 
 # What the station reads of the server package and the arm container, one file of the standard library each: how a token is

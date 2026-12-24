@@ -135,11 +135,8 @@ Test counts are dated snapshots (re-measured 2026-11-21 at release 2.41.0 on a m
 cd robotis_ai_setup && python -m unittest discover -s tests -v
 # tests/ has no __init__.py: dotted paths FAIL; use discover. In CI's pinned venv without pwsh and tkinter it ends
 # `FAILED (errors=5, skipped=76)`: the 5 are test_gui_theme (no tkinter; that is the environment, not a regression), and the
-# executed installer tests skip without pwsh (under GitHub Actions a missing pwsh fails). The 2026-09-16 macOS snapshot
-# (1532 tests) ended `OK (skipped=9)` with pwsh + cv2/numpy on PATH, not re-measured. Of those 9,
-# 4 are whole Windows-only modules (test_device_manager, test_docker_manager, test_docker_manager_wsl,
-# test_wsl_path_convert), 2 are Windows-only in test_usbipd_resolver, 3 are test_gui_layout's opt-in
-# Tk-render class behind EDUBOTICS_GUI_RENDER_TESTS=1.
+# executed installer tests skip without pwsh (under GitHub Actions a missing pwsh fails). Skipped off Windows:
+# test_device_manager, test_docker_manager(_wsl), test_wsl_path_convert; opt-in: EDUBOTICS_GUI_RENDER_TESTS=1 (Tk render).
 
 # Orange Pi agent (deps-free; also NO __init__.py)
 cd robotis_ai_setup/pi_agent && python -m unittest discover -s tests -v   # Ran 769, OK (skipped=1), ~65 s
@@ -295,6 +292,7 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/native-rosbridge-mjpeg.md` | Spec C's robot-tier HTTP: the internal secret and the exclusive listener, the rosbridge 2.4.2 subset, the MJPEG source, their transcripts against the reference image |
 | `.claude/rules/native-station-front.md` | Spec C's station front: the rules of a request in their order, the window's session, static files by manifest, the hops to the robot tier and the Daten sidecar, the account's port, what its log may hold |
 | `.claude/rules/native-station-supervisor.md` | Spec C's station behind the front: the owner of every child process and its budgets, whether somebody holds the arm, `/api/system` held to the Pi agent's answers, the robot kit shared by a PC's accounts, the IT's policy, the environment of a start, the Protokoll |
-| `.claude/rules/native-arm-bridge.md` | Spec C's arm bridge between the node and the arm link: heartbeat, rail, power, home, activation, latches, the thread budget, the station's look at the arms |
+| `.claude/rules/native-arm-bridge.md` | The arm bridge: heartbeat, rail, power, home |
+| `.claude/rules/native-capture.md` | Spec C's cameras: the capture process and its own OpenCV, which camera has which role, what a picture must be, the proof between camera and robot tier, the previews |
 | `.claude/rules/native-network-trust.md` | The engine's own HTTPS calls in a school's network (P17): Windows' certificate store in every process, the school's proxy through WinHTTP, what stays on loopback |
 | `.claude/rules/native-sandbox.md` | The wall around a student's Python and Java on Windows (C6-03): AppContainer and Job Object, the broker and its self-test, the one folder a program reads and the one it writes |

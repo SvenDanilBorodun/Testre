@@ -30,6 +30,7 @@ sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import fake_ntfs  # noqa: E402
 import hostile  # noqa: E402
+from hostile import entry  # noqa: E402
 from edubotics_proc import channel, kit_calib  # noqa: E402
 from edubotics_runtime.logger import SINK  # noqa: E402
 from edubotics_station import arm_watch, kit_state, policy, settings, texts_de  # noqa: E402
@@ -79,7 +80,7 @@ def test_a_new_kit_has_an_id_and_no_camera(machine):
 def test_what_one_account_sets_the_other_one_reads(machine):
     """Owner R8: the cameras stand where they stand, whoever sits at the PC."""
     max_s, eva_s = of(MAX, machine), of(EVA, machine)
-    roles = [{"path": "cam-a", "name": "Turm-Kamera (USB 1)", "role": "scene"}]
+    roles = [entry("cam-a", "scene", "Turm-Kamera (USB 1)")]
     max_s.change(camera_roles=roles, scene_camera_profile="tower_v1")
     eva_s.change(wrist_camera=True)
     assert max_s.read() == eva_s.read()
@@ -113,7 +114,7 @@ def test_a_write_that_was_cut_off_loses_nothing_that_counted(machine):
     """The power goes in the middle: no account may replace the file, so it is written in place. At every byte, and with
     the sectors of the disk in any order, the state is the one before or the one after, never a third."""
     path, kit = machine / "kit.json", of(MAX, machine)
-    roles = [{"path": "cam-a", "name": "Turm", "role": "scene"}]
+    roles = [entry("cam-a", "scene", "Turm")]
     kit.change(camera_roles=roles)
     kit.change(scene_camera_profile="tower_v1")
     before, was = path.read_bytes(), kit.read()
@@ -150,7 +151,8 @@ def any_kit(dice: random.Random) -> dict:
     """What the page can ask to be kept."""
     paths = dice.sample(["cam-a", "\\\\?\\usb#vid_1&pid_2#x#{0f}\\global", "p" * kit_state.CAMERA_PATH_MAX, "Kamera ä \U0001f600"], 2)
     names = ["", "Turm-Kamera (USB 1)", "Kamera für „Szene“", "\U0001f600" * kit_state.CAMERA_NAME_MAX]
-    cameras = [{"path": path, "name": dice.choice(names), "role": role} for path, role in zip(paths, kit_state.ROLES)]
+    cameras = [entry(path, role, dice.choice(names), dice.choice([0, 134_000_000_000_000_000, kit_state.ARRIVED_MAX]),
+                     dice.choice(kit_state.SURE)) for path, role in zip(paths, kit_state.ROLES)]
     return {"camera_roles": dice.sample(cameras, dice.randrange(3)), "scene_camera_profile": dice.choice(["tower_v1", "legacy"]),
             "wrist_camera": dice.random() < 0.5, "station_id": "".join(dice.choices("abcXYZ019_-", k=dice.randrange(16, 65)))}
 
@@ -243,16 +245,16 @@ def test_the_form_of_a_slot_is_pinned(machine):
     assign its cameras anew, unless this form is read as well."""
     kit = of(MAX, machine)
     kit.change(station_id="a" * 22, wrist_camera=True, scene_camera_profile="tower_v1",
-               camera_roles=[{"path": "cam-a", "name": "Kamera für die Szene", "role": "scene"}])
+               camera_roles=[entry("cam-a", "scene", "Kamera für die Szene", 134_123_456_789_012_345)])
     assert (machine / "kit.json").read_bytes()[:kit_state.SLOT] == (
-        b'6ec58249ab156600ab43d507048b9e552fe6cc90fd0053da638caa0403b83193 1 {"schema": 1, "camera_roles": '
-        b'[{"path": "cam-a", "name": "Kamera f\\u00fcr die Szene", "role": "scene"}], '
+        b'551ed9e510cf19286b15c867154dbdcf5800cab07bfe71c0825716d9d75d16db 1 {"schema": 1, "camera_roles": '
+        b'[{"path": "cam-a", "name": "Kamera f\\u00fcr die Szene", "arrived": 134123456789012345, "sure": "alone", "role": "scene"}], '
         b'"scene_camera_profile": "tower_v1", "wrist_camera": true, "station_id": "aaaaaaaaaaaaaaaaaaaaaa"}\n').ljust(kit_state.SLOT)
 
 
 def test_the_longest_kit_has_its_place(machine):
     """In its slot, and in the one line that takes the cameras to the capture process."""
-    longest = [{"path": letter * kit_state.CAMERA_PATH_MAX, "name": letter * kit_state.CAMERA_NAME_MAX, "role": role}
+    longest = [entry(letter * kit_state.CAMERA_PATH_MAX, role, letter * kit_state.CAMERA_NAME_MAX, kit_state.ARRIVED_MAX, "counted")
                for letter, role in zip("\U0001f600\U0001f601", kit_state.ROLES)]
     kit = of(MAX, machine)
     for _ in range(3):
@@ -262,8 +264,8 @@ def test_the_longest_kit_has_its_place(machine):
 
 
 @pytest.mark.parametrize("values", [
-    {"camera_roles": [{"path": "cam-a", "name": "\ud800", "role": "scene"}]}, {"wrist_camera": 1}, {"station_id": "x"},
-    {"camera_roles": [{"path": "p" * 5_000, "name": "", "role": "scene"}]}, {"scene_camera_profile": "Tower_V1"}])
+    {"camera_roles": [entry("cam-a", "scene", "\ud800")]}, {"wrist_camera": 1}, {"station_id": "x"},
+    {"camera_roles": [entry("p" * 5_000, "scene")]}, {"scene_camera_profile": "Tower_V1"}])
 def test_a_change_that_could_not_be_read_again_is_refused_and_changes_nothing(machine, values):
     """The writer asks the reader before it writes: „gespeichert“ is never said of something the next one does not see."""
     kit = of(MAX, machine)
@@ -484,6 +486,7 @@ def test_two_stations_that_ask_at_the_same_moment_see_nobody(machine, monkeypatc
             raise BlockingIOError(11, "in use")
         return hold(path, make)
     monkeypatch.setattr(kit_state, "_hold", busy_at_first)
+    monkeypatch.setattr(kit_state, "ASKED_PATIENCE_S", 30.0)          # a runner's nap is no lesson either
     assert of(MAX, machine).holder() is None and len(asked) == 3
 
 
@@ -494,18 +497,45 @@ def test_a_kit_never_grows_into_its_neighbour(machine, monkeypatch):
     before = (machine / "kit.json").read_bytes()
     monkeypatch.setattr(kit_state, "CAMERA_PATH_MAX", 20_000)
     with pytest.raises(ValueError):
-        kit.change(camera_roles=[{"path": "p" * 17_000, "name": "", "role": "scene"}])
+        kit.change(camera_roles=[entry("p" * 17_000, "scene")])
     assert (machine / "kit.json").read_bytes() == before
 
 
 def test_a_camera_is_offered_as_it_can_be_kept():
     """What Windows calls a camera is a device's word: a name becomes one line that can be printed, and a camera whose id
     could not be kept is none."""
-    camera = kit_state.camera_of
-    assert camera("cam-a", " Turm\n\u202eKamera\ud800 ") == {"path": "cam-a", "name": "TurmKamera"}
-    assert camera("cam-a", None) == camera("cam-a", 7) == {"path": "cam-a", "name": ""}
+    def camera(path, name, arrived=0, sure="alone"):
+        return kit_state.camera_of(path, name, arrived, sure)
+    assert camera("cam-a", " Turm\n\u202eKamera\ud800 ") == {
+        "path": "cam-a", "name": "TurmKamera", "arrived": 0, "sure": "alone"}
+    assert camera("cam-a", None) == camera("cam-a", 7) == {"path": "cam-a", "name": "", "arrived": 0, "sure": "alone"}
     assert len(camera("cam-a", "n" * 70_000)["name"]) == kit_state.CAMERA_NAME_MAX
     assert [camera(path, "x") for path in ("", "a\nb", "\ud800", " a", "p" * 5_000, None, 7)] == [None] * 7
+    assert [camera("cam-a", "", *what) for what in ((-1, "alone"), (1.0, "alone"), (True, "alone"), (1, ""), (1, None))] == [None] * 5
+
+
+def test_what_is_found_out_about_a_camera_never_overwrites_a_newer_choice(machine):
+    """The word comes through a pipe and a thread: the student may have chosen again meanwhile. It names the plugging-in it is
+    about, and an entry of another one, even under the same link, stays as it is."""
+    kit, other = of(MAX, machine), entry("cam-c", "gripper", "", 5)
+    found = kit_state.camera_of("cam-b", "Turm", 12, "counted")
+    kit.change(camera_roles=[entry("cam-a", "scene"), other])
+    kit.camera_is("scene", ("cam-a", 11), found)
+    assert kit.read().camera_roles == [{**found, "role": "scene"}, other]
+    for newer in (entry("cam-x", "scene"), entry("cam-a", "scene", "", 99)):
+        kit.change(camera_roles=[newer, other])
+        kit.camera_is("scene", ("cam-a", 11), found)
+        assert kit.read().camera_roles == [newer, other]
+    kit.camera_is("scene", ("cam-a", 99), None)              # a word about a camera the kit cannot keep
+    assert kit.read().camera_roles == [newer, other]
+
+
+def test_a_camera_nobody_is_sure_of_is_kept_and_not_shown(machine):
+    """Gone from the kit, the page would show a role nobody gave, and the next start would run without a camera and say ok."""
+    kit = of(MAX, machine)
+    kit.change(camera_roles=[entry("cam-a", "scene", "", 11, "nobody"), entry("cam-b", "gripper", "Kamera")])
+    assert len(of(EVA, machine).read().camera_roles) == 2
+    assert kit_state.shown(kit.read().camera_roles) == [{"path": "cam-b", "name": "Kamera", "role": "gripper"}]
 
 
 def test_a_kit_that_is_gone_is_said_once_in_german(machine, lines):
@@ -579,6 +609,7 @@ class Clock:
 
 @pytest.fixture
 def clock(monkeypatch):
+    monkeypatch.setattr(kit_state, "ASKED_PATIENCE_S", 0.0)           # it stands still, and so would whoever waits
     return Clock(monkeypatch)
 
 
@@ -699,13 +730,20 @@ def test_a_pc_whose_calendar_is_wrong_is_believed_its_own_start(machine, clock):
     assert of(EVA, machine).arm_left_s() == LONGEST - 45
 
 
-def test_an_arm_that_could_not_be_told_is_still_known_to_its_own_station(machine, clock, monkeypatch):
+@pytest.mark.parametrize("cut_off", [False, True])
+def test_an_arm_that_could_not_be_told_is_still_known_to_its_own_station(machine, clock, monkeypatch, cut_off):
     """A full disk: the station that wrote it goes by what it knows, and for the others it is one that died."""
     kit, other = of(MAX, machine), of(EVA, machine)
     kit.take("environment")
     kit.arm.looked(True)
+    write = os.write
+
+    def full_disk(number, data):
+        if cut_off:
+            return write(number, data[:20])
+        raise OSError(errno.ENOSPC, "full")
     with monkeypatch.context() as full:
-        full.setattr(kit_state.os, "write", lambda number, data: (_ for _ in ()).throw(OSError(errno.ENOSPC, "full")))
+        full.setattr(kit_state.os, "write", full_disk)
         kit.release("environment")
     clock.now += 100
     assert kit.arm_left_s() is None and kit.arm.left_s() == LONGEST - 100 and other.arm_left_s() == LONGEST
@@ -715,17 +753,94 @@ def test_an_arm_that_could_not_be_told_is_still_known_to_its_own_station(machine
     assert kit.arm_left_s() == other.arm_left_s() == 0.0
 
 
-@pytest.mark.parametrize("line", [b"", b"{", b"[1]", b"5", b'{"until": "9", "utc": 1.0}', b'{"until": NaN, "utc": 1.0}',
-                                  b'{"until": true, "utc": 1.0}', b'{"until": 50100, "utc": 1800000100.0}', b'{"until": 50100.0}',
-                                  b'{"since": 50100.0, "utc": 1800000100.0}', b'{"until": 50100.0, "utc": 1800000100.0, "x": 1}',
-                                  b"\xff\xfe", b"[" * 2000], ids=range(13))
-def test_what_anybody_may_have_written_there_is_no_arm(machine, clock, line):
-    """The file is every account's to write while nobody has it."""
+def write_there(machine, at: int, line: bytes) -> None:
     with open(machine / "owner.lock", "r+b") as lock:
-        lock.seek(kit_state.ARM_AT)
+        lock.seek(at)
         lock.write(line.ljust(kit_state.HOLDER))
+
+
+SPOILT = [b"{", b"[1]", b"5", b"{}", b'{"until": "9", "utc": 1.0}', b'{"until": NaN, "utc": 1.0}', b'{"until": true, "utc": 1.0}',
+          b'{"until": 50100, "utc": 1800000100.0}', b'{"until": 50100.0}', b'{"since": 50100.0, "utc": 1800000100.0}',
+          b'{"until": 50100.0, "utc": 1800000100.0, "x": 1}', b'{"until": ' + b"9" * 400 + b', "utc": 1.0}',
+          b'{"until": 1.0, "utc": ' + b"9" * 400 + b"}", b'{"until": ' + b"9" * 5000, b"\xff\xfe", b"[" * 2000, b"\0" * 2048]
+
+
+@pytest.mark.parametrize("line", SPOILT, ids=range(len(SPOILT)))
+def test_a_note_that_says_nothing_is_no_all_clear(machine, clock, line):
+    """Half a line of a station that died while it wrote, or anybody's: the file is every account's to write while nobody has
+    the robot. It ends nobody's request, it warns for the board's time at most, and the next station writes over it."""
+    write_there(machine, kit_state.ARM_AT, line)
     kit = of(EVA, machine)
-    assert kit.arm_left_s() == 0.0 and kit.take("a look") is None and kit.arm.alone() == ""
+    assert kit.arm_left_s() == LONGEST
+    clock.now += 100
+    assert kit.arm_left_s() == LONGEST - 100, "since it was seen first"
+    assert kit.take("a look") is None and kit.arm.alone() == arm_watch.ALONE
+    kit.arm.looked(False)
+    kit.release("a look")
+    assert kit.arm_left_s() == of(MAX, machine).arm_left_s() == 0.0
+
+
+def test_a_name_nobody_took_away_is_a_station_that_died(machine, clock):
+    """Also where its note could not be written: the name stands there, and nobody has the robot."""
+    assert of(EVA, machine).arm_left_s() == 0.0
+    write_there(machine, 0, kit_state._holder_line("SCHULE\\max", MAX.sid))
+    assert of(EVA, machine).arm_left_s() == LONGEST
+
+
+def test_no_content_of_the_kit_s_files_ends_who_reads_it(machine):
+    """The class: what every account may write is read by one rule, and that one names no kinds of exception."""
+    dice = random.Random(24)
+    contents = [*SPOILT, *(json.dumps(hostile.junk(dice)).encode() for _ in range(300)),
+                *(json.dumps({dice.choice(["until", "had_since"]): dice.choice(hostile.NUMBERS), "utc": dice.choice(hostile.NUMBERS)}).encode()
+                  for _ in range(200))]
+    for content in contents:
+        write_there(machine, dice.choice([0, kit_state.ARM_AT]), content[:kit_state.HOLDER])
+        (machine / "kit.json").write_bytes(content[:kit_state.SLOT].ljust(2 * kit_state.SLOT))
+        kit = of(dice.choice([MAX, EVA]), machine)
+        assert kit.holder() is None and 0.0 <= kit.arm_left_s() <= LONGEST and isinstance(kit_state._name_in(machine / "owner.lock"), str)
+        assert kit.last_read() == kit.read() and kit.take("a look") is None
+        kit.release()
+
+
+def test_a_lock_that_somebody_asks_at_the_same_moment_is_asked_again(machine, monkeypatch):
+    """Another station's poll has it for microseconds: that is no lesson of theirs, and no all clear."""
+    kit = of(MAX, machine)
+    kit.take("environment")
+    kit.arm.looked(True)
+    kit.release("environment")
+    hold, asked = kit_state._hold, []
+
+    def busy_at_first(path, make):
+        asked.append(path)
+        if len(asked) < 3:
+            raise BlockingIOError(11, "in use")
+        return hold(path, make)
+    monkeypatch.setattr(kit_state, "_hold", busy_at_first)
+    monkeypatch.setattr(kit_state, "ASKED_PATIENCE_S", 30.0)
+    assert LONGEST - 60 < of(EVA, machine).arm_left_s() <= LONGEST and len(asked) == 3
+
+
+def test_a_disk_that_does_not_give_the_note_is_no_all_clear(machine, clock, monkeypatch):
+    kit = of(MAX, machine)
+
+    read = os.read
+
+    def broken(number, size):
+        if size == kit_state.HOLDER:
+            raise OSError(errno.EIO, "a bad sector")
+        return read(number, size)
+    monkeypatch.setattr(kit_state.os, "read", broken)
+    assert kit.arm_left_s() == LONGEST and kit.take("a look") is None and kit.arm.alone() == arm_watch.ALONE
+
+
+def test_a_lock_that_cannot_be_read_leaves_a_station_what_it_knows(machine, clock, monkeypatch):
+    kit = of(MAX, machine)
+    kit.arm.was_left(200.0)
+
+    def refused(path, make):
+        raise PermissionError(13, "no right to it")
+    monkeypatch.setattr(kit_state, "_hold", refused)
+    assert kit.arm_left_s() is None and kit.arm.left_s() == 200.0
 
 
 def test_a_station_that_was_killed_leaves_no_lock(machine):

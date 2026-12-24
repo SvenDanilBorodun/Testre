@@ -102,6 +102,22 @@ def test_a_link_in_the_place_of_the_folder_inside_is_not_followed(tmp_path, me):
     assert [record.folder for record in found.records] == [me] and found.unread == {}
 
 
+def test_the_folder_the_store_writes_in_is_mended(tmp_path, me):
+    """Opened to everybody in „Sicherheit“: closed again, and what lies in it with it. A link in its place: another name."""
+    folder = folder_of(tmp_path, me, me)
+    put(folder, "2030-01-01T00:00:00Z")
+    inside, elsewhere = folder / kit_calib.CALIBRATION, tmp_path / "elsewhere"
+    subprocess.run(["icacls", str(inside), "/grant", "*S-1-5-32-545:(OI)(CI)M"], check=True, capture_output=True)
+    assert kit_calib.survey(tmp_path / "calib").records == []
+    assert kit_calib.ensure_own_folder(tmp_path, me, True) == folder
+    assert [record.created_utc for record in kit_calib.survey(tmp_path / "calib").records] == ["2030-01-01T00:00:00Z"]
+    assert kit_calib.file_verdict(inside / "arm_check.json", me) == "ok"
+    os.rename(inside, elsewhere)
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(inside), str(elsewhere)], check=True, capture_output=True)
+    assert kit_calib.ensure_own_folder(tmp_path, me, True) == folder and not os.path.lexists(inside)
+    assert (elsewhere / "arm_check.json").exists() and [name for name in os.listdir(folder) if ".untrusted-" in name]
+
+
 def test_a_file_somebody_has_for_himself_is_asked_for_again(tmp_path, me, monkeypatch, record_property):
     folder = folder_of(tmp_path, me, me)
     put(folder, "2030-01-01T00:00:00Z")

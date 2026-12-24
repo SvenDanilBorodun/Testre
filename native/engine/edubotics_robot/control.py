@@ -17,7 +17,9 @@ The node file's ``main()`` is not edited and the runtime announces no node, so a
 table (``Context.find_node``, runtime-only, Appendix 1 A1 rule 4) every ``READY_POLL_S`` until the node has its
 executor (the vendored ``add_node`` sets it after the constructor returned); it sends nothing when the context went
 down first. Both ports are ``None`` until filled: ``__main__`` sets ``internal_port`` (the internal HTTP server,
-C4-06) before the boot; ``ingest_port`` waits for C4-10 (the camera ingest).
+C4-06) before the boot; ``before_ready`` (``bootstrap``'s, the camera ingest, C4-10) sets ``ingest_port`` in that moment, on
+this thread: a node needs the context that ``main()`` makes. A tier whose ingest does not start is ready all the same, without
+a port and with a German line.
 
 The station's other events to the tier, ``orderly_end`` (C5-04) and ``session_end`` (C4-12), are not handled yet:
 each is logged and changes nothing.
@@ -33,6 +35,8 @@ from edubotics_proc.channel import Channel
 from edubotics_runtime.logger import Logger
 
 READY_POLL_S = 0.02
+NO_PICTURES_DE = ("Der Roboter bekommt gerade keine Kamerabilder. Bitte die Umgebung stoppen und noch einmal starten. Hilft das "
+                  "nicht, bitte den PC neu starten.")
 _LOGGER = Logger("edubotics_robot")
 
 
@@ -49,13 +53,14 @@ class Control:
         """The end this process inherited as ``--control <number>`` (``ChannelError`` when it is none)."""
         return cls(Channel.from_handle(number))
 
-    def attach(self, node_name: str) -> None:
+    def attach(self, node_name: str, before_ready=lambda: None) -> None:
         """Before the node's ``main()``: the runtime reads the channel from ``rclpy.init()`` on, and ``ready`` goes
-        out once the node called ``node_name`` is up."""
+        out once the node called ``node_name`` is up and ``before_ready`` was called."""
         from edubotics_runtime import shutdown
 
         shutdown.configure(self._watched(self._channel.lines()), self._on_event)
-        threading.Thread(target=self._announce_ready, args=(node_name,), daemon=True, name="edubotics-ready").start()
+        threading.Thread(target=self._announce_ready, args=(node_name, before_ready), daemon=True,
+                         name="edubotics-ready").start()
 
     def end_tier(self) -> bool:
         """The tier's own end, as the station's ``shutdown`` would end it; ``False`` before the node's ``rclpy.init()``
@@ -76,7 +81,7 @@ class Control:
         except OSError as error:
             _LOGGER.warning(f"control channel: {event!r} was not sent, the station is gone ({error!r})")
 
-    def _announce_ready(self, node_name: str) -> None:
+    def _announce_ready(self, node_name: str, before_ready) -> None:
         from edubotics_runtime.context import get_default_context
 
         initialised = False
@@ -86,6 +91,11 @@ class Control:
                 initialised = True
                 node = context.find_node(node_name)
                 if node is not None and node.executor is not None:
+                    try:
+                        before_ready()
+                    except Exception as error:   # noqa: BLE001 - the arm works without a camera
+                        _LOGGER.error(f"the camera ingest did not start ({type(error).__name__}: {error})")
+                        _LOGGER.error("[FEHLER] " + NO_PICTURES_DE)
                     self.send("ready", **self.ready_fields)
                     return
             elif initialised:

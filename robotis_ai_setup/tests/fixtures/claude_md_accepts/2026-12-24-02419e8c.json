@@ -1,0 +1,11 @@
+{
+ "date": "2026-12-24",
+ "reason": "C4-08b round 2: whether somebody holds the arm is a dead man's switch with its contract in arm_watch.py, what is known of the arm goes to the next station in the robot's lock, and the walk remembers by itself how a start ended",
+ "changes": [
+  ".claude/rules/native-station-supervisor.md: paths added ['native/engine/edubotics_station/arm_watch.py', 'native/tests/test_arm_watch.py', 'native/tests/tools/arm_oracle.py']",
+  ".claude/rules/native-station-supervisor.md: 3 line(s) removed or changed, 5 added or changed (see git diff)",
+  ".claude/rules/react-station-pages.md: mentions added ['physical_ai_tools/physical_ai_manager/src/components/sucher/sucher.css']",
+  ".claude/rules/react-station-pages.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+  "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

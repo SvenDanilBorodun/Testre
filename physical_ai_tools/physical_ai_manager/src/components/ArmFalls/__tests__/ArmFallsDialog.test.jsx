@@ -8,7 +8,7 @@
 
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import ArmFallsDialog, { armContainerRunning } from '../ArmFallsDialog';
+import ArmFallsDialog, { armContainerRunning, armMayFall } from '../ArmFallsDialog';
 import * as copy from '../armFallsCopy';
 
 describe('ArmFallsDialog', () => {
@@ -122,5 +122,17 @@ describe('ArmFallsDialog', () => {
     expect(armContainerRunning({ robot_tier_up: true, container_status: {} })).toBe(true);
     expect(armContainerRunning({ robot_tier_up: false, container_status: { open_manipulator: 'exited' } })).toBe(false);
     expect(armContainerRunning(null)).toBe(false);
+  });
+
+  it('on a Windows PC it is the arm itself, unknown counting as under power; elsewhere the container', () => {
+    const TIER = { robot_tier_up: true, container_status: { open_manipulator: 'running' } };
+    const at = (torqued, code = 'ok') => ({ ...TIER, host_kind: 'windows', arm: { torqued, follower: { code } } });
+    expect([true, null, undefined, 'ja'].map((torqued) => armMayFall(at(torqued)))).toEqual([true, true, true, true]);
+    expect(armMayFall(at(false))).toBe(false);
+    expect(['no_board', 'not_built', 'something_new', undefined].map((code) => armMayFall(at(null, code)))).toEqual([false, false, true, true]);
+    expect(armMayFall({ host_kind: 'windows' })).toBe(true);
+    expect(armMayFall({ ...TIER, host_kind: 'pi', arm: { torqued: false } })).toBe(true);
+    expect(armMayFall({ ...TIER, robot_tier_up: false, container_status: {} })).toBe(false);
+    expect(armMayFall(null)).toBe(false);
   });
 });

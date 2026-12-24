@@ -27,6 +27,19 @@ export const SCAN_DE =
   'Zum Scannen wird die Roboter-Umgebung gestoppt: Die Motoren werden abgeschaltet und der Arm fällt. Halte ihn fest oder lege ihn vorher ab, keine Hand darunter.';
 export const SCAN_ANYWAY_DE = 'Trotzdem scannen';
 
+// The native app's window: „Umgebung starten" and „Arme verbinden" while no
+// environment runs and the arm is, or may be, under power. Neither press touches
+// its motors; but whatever held it is gone, the board lets go of it by itself
+// some minutes later, and neither press begins that time anew (spec B §8.5).
+export const STATION_ARM_TITLE_DE = 'Achtung: Der Arm kann weich werden';
+export const STATION_ARM_DE =
+  'Der Roboterarm steht vielleicht noch unter Strom. Seine Motoren können sich jederzeit abschalten, dann fällt er. Halte ihn fest oder lege ihn vorher ab, keine Hand darunter.';
+export const CONNECT_ANYWAY_DE = 'Trotzdem verbinden';
+// The station is gone, or hangs, and its environment ran when it last answered:
+// then nobody else says that the arm may let go.
+export const STATION_SILENT_ARM_DE =
+  'EduBotics antwortet nicht mehr. Steht der Roboterarm unter Strom, kann er jederzeit weich werden: Halte ihn fest oder lege ihn ab, keine Hand darunter.';
+
 // „Jetzt aktualisieren" on the Orange Pi while the robot environment runs.
 export const UPDATE_TITLE_DE = 'Achtung: Beim Aktualisieren wird der Arm weich';
 export const UPDATE_DE =

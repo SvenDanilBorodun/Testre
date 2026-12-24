@@ -326,15 +326,15 @@ def test_both_plugs_out_and_in_again(bench, first):
     bench.follower_line.pull()
     bench.twelve_volts(False)
     station.until(lambda: station.links[-1] == ("lost", "absent", "no_board"), "the app hears it", 5.0)
-    heard, asked, tightened = len(station.links), bench.told("HELLO"), bench.told("CONFIG")
+    heard, tightened = len(station.links), bench.told("CONFIG")
     if first == "usb":
         bench.board_starts()
         bench.follower_line.plug()
         station.until(lambda: station.links[-1][0] == "ok", "the board, whatever its servos say", 8.0)
-        whole = len(station.followers)
+        whole, greeted = len(station.followers), bench.told("HELLO")     # once, or again when the first answer took longer
         time.sleep(6.0)                                 # three searches long
         assert len(station.links) == heard + 1, "one word, and no card that changes again and again"
-        assert bench.told("HELLO") == asked + 1, "nor a port that is opened and closed"
+        assert bench.told("HELLO") == greeted, "nor a port that is opened and closed"
         assert len(station.followers) == whole, "a reading with servos missing is none"
         assert station.client.firmware_info().probe_code == codes.PROBE_ALL_SILENT, "why, for the app to say"
         assert not station.client.energise().ok

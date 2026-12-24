@@ -526,10 +526,11 @@ class ArmLink:
 
     def _send_boot(self, received) -> None:
         """EVENT boot to the engine, once per boot_id it has not heard of (before that boot_id's first sample)."""
-        if not self._session or received.boot_id == self._sent_boot_id:
-            return
-        self._sent_boot_id = received.boot_id
-        self.outbound.put("I_EVENT", board_event_fields(received))
+        with self._lock:
+            if not self._session or received.boot_id == self._sent_boot_id:
+                return
+            self._sent_boot_id = received.boot_id
+            self.outbound.put("I_EVENT", board_event_fields(received))
 
     def _on_board_link(self, client, state: str, code: str) -> None:
         if client is not self._client:
@@ -572,26 +573,29 @@ class ArmLink:
                 return True
         return False
 
+    # What is told of a state is worked out and queued in one hold of the lock. Three threads tell: a word worked out before
+    # another's and queued after it would be the last one, and the app would show a leader that is gone until the next change.
     def _send_teleop_state(self) -> None:
-        if not self._session:
-            return
-        self.outbound.put("I_TELEOP_STATE", {"state": T.STATE_NUMBER[self.teleop_state],
-                                             "code": code_value(self.teleop_code)})
+        with self._lock:
+            if self._session:
+                self.outbound.put("I_TELEOP_STATE", {"state": T.STATE_NUMBER[self.teleop_state],
+                                                     "code": code_value(self.teleop_code)})
 
     def _send_link_state(self, code: str = "ok") -> None:
-        if not self._session:
-            return
-        client = self._client
-        if client is None:
-            follower, code = LINK_NUMBER["absent"], self._follower_code
-        else:
-            follower = LINK_NUMBER[client.link_state]
-        leader = LINK_NUMBER[self._leader_state]
-        try:
-            value = code_value(code)
-        except KeyError:
-            value = 0
-        self.outbound.put("I_LINK_STATE", {"follower": follower, "leader": leader, "code": value})
+        with self._lock:
+            if not self._session:
+                return
+            client = self._client
+            if client is None:
+                follower, code = LINK_NUMBER["absent"], self._follower_code
+            else:
+                follower = LINK_NUMBER[client.link_state]
+            leader = LINK_NUMBER[self._leader_state]
+            try:
+                value = code_value(code)
+            except KeyError:
+                value = 0
+            self.outbound.put("I_LINK_STATE", {"follower": follower, "leader": leader, "code": value})
 
     def _tracker_on(self) -> bool:
         client = self._client
@@ -734,8 +738,9 @@ class ArmLink:
         if self._leader is None and self._leader_scan is not None:
             found = self._leader_scan.poll()
             if found is not None:
-                self.attach_leader(found)
-                self.outbound.put("I_EVENT", ipc.armlink_event("leader_ok", self._clock.monotonic_ns()))
+                with self._lock:                          # „found“ before a „lost“ of the same leader, as ``_leader_lost`` tells it
+                    self.attach_leader(found)
+                    self.outbound.put("I_EVENT", ipc.armlink_event("leader_ok", self._clock.monotonic_ns()))
 
     def look_after_the_leader(self, now_ns: int) -> None:
         """Only the relay and PREPARE read the leader. Between two lessons a PING asks for its PORT: one that failed is let
@@ -927,14 +932,18 @@ class ArmLink:
         client, rail, refused = self._board()
         if refused is not None:
             return refused
-        with self._lock:                                  # never after a stop that arrived after it
-            if self._fenced():
-                return Reply("ok", _SUPERSEDED_DETAIL)
-            pending = rail.submit(names, points, purpose=purpose_name)
-        client.wait(pending, REQUEST_WAIT_S)
-        if not pending.done:
-            return Reply("busy")
-        code = pending.result.code
+        by_ns, overtaken = self._clock.monotonic_ns() + int(REQUEST_WAIT_S * _NS_PER_S), True
+        while overtaken:
+            with self._lock:                              # never after a stop that arrived after it
+                if self._fenced():
+                    return Reply("ok", _SUPERSEDED_DETAIL)
+                back, pending = self._taking_back, rail.submit(names, points, purpose=purpose_name)
+            client.wait(pending, max(0.0, (by_ns - self._clock.monotonic_ns()) / _NS_PER_S))
+            if not pending.done:
+                return Reply("busy")
+            code = pending.result.code
+            with self._lock:                              # by our own HOLD, which took a late TELEOP back: nobody stopped the arm
+                overtaken = code == "superseded" and self._taking_back is not back
         if code == "superseded":
             return Reply("ok", _SUPERSEDED_DETAIL)
         params = {"names": list(names)} if code == "unknown_joints" else self._refusal_params(code,
@@ -1034,7 +1043,6 @@ class ArmLink:
             gen, on = self._teleop_gen, self.teleop_state == T.ON and not self._fenced()
             if on:
                 return Reply("ok")
-            self._gave_up = False
         entered = False
         for step, between in ((self._ask_for_teleop, self.before_mode_teleop), (self._first_setpoint, None)):
             asked = self._in_step(gen, min(T.FRESH_WITHIN_S, left_s()), step, between)
@@ -1113,6 +1121,7 @@ class ArmLink:
         """MODE TELEOP on its way (the lock is held): the board enters it and holds until a setpoint comes."""
         pending = client.submit("MODE", {"mode": G.MODE_TELEOP})
         self._teleop_cmd_pending = self._on_cmd_id = pending.cmd_id
+        self._gave_up = False                     # from here on a TELEOP is this start's; until here the one before it may come late
         return client, pending
 
     def _first_setpoint(self, client, reading):

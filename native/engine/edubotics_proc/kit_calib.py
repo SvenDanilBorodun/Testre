@@ -36,9 +36,11 @@ fingerprints of all records that lie there (``seen.json``, in its own folder, in
 measures afterwards is newer than all of them, and none of them can say that of it: nobody has seen a record that is not
 measured yet. So a forger can call his own newer than what is there, as he can measure anew, and never than what comes.
 A record counts from the moment the store has written it whole, also while it still waits beside its place (``WAITING``).
-A folder that could not be read at a start is written down as well: that an account had not seen a record says nothing then.
-Only where nothing is known of two (a folder put back from a copy, a list that is lost) the time in the document is asked,
-which no copying changes.
+A folder that could not be read at a start is written down as well (``blind``): that an account had not seen a record says
+nothing then. An account without a list, or one whose last start could write none, had been blind to everybody (``EVERYBODY``).
+Only where nothing is known of two (each measured while the other's folder could not be read, a folder put back from a copy,
+two of one session the power cut off) the time in the document is asked, which no copying changes. It can be wrong, and then
+no later start can know better: what decided is all there ever was to know.
 """
 
 from __future__ import annotations
@@ -104,10 +106,14 @@ SEEN = "seen.json"
 WAITING = re.compile(r"\.(arm_check|camera_only)\.json\.\w+\.tmp")
 UNPLACED = re.compile(r"\.\w+\.json\.\w+\.tmp")
 WAITING_MAX = 8                              # of one folder: there is one, or none
+VOID = re.compile(r"\.(.+)\.[0-9a-f]{16}\.void")                    # ``void_name``: the first group is the file it is about
+NO_LIST = "seen.missing"                     # a start could write no list: who measures after it had seen nothing
+EVERYBODY = "*"                              # among the folders of ``blind``: all of them
 FILE_MAX = 1 << 18                           # a record has 3 KB, a list of 300 accounts 40
 OWN_S = 10.0
 ANSWER_S = 5.0                               # an open waits for as long as somebody else's oplock says: then without it
-ALL_S = 40.0                                 # all folders of a PC together
+ALL_S = 40.0                                 # all folders of a PC together, of READY_S = 120 s a tier has to be up
+LATE = "no time was left"                    # why a folder is unread that was not asked
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 UTC = re.compile(r"[0-9]{4}(?:-[0-9]{2}){2}T[0-9]{2}(?::[0-9]{2}){2}Z")
 
@@ -153,11 +159,16 @@ class Record(NamedTuple):
         return place is not None and place < self.seen.get(self.fingerprint, len(self.seen))
 
     def is_newer_than(self, other: "Record") -> bool:
-        """Its account had seen the other one, or the other's would have seen this one, had it been there. That one can have been
-        gone by then says less, so it yields to the same claim of a record that does lie there."""
-        if self.had_seen(other) or other.had_seen(self) or self.folder in other.blind:
+        """Its account had seen the other one, or the other's would have seen this one, had it been there. Of a copy that stands
+        in only its keeper's list is known: it says less than what the other one's own account had seen, and nothing of what the
+        original's would have."""
+        if self.stands_in and not other.stands_in:
+            return not other.had_seen(self) and self.had_seen(other)
+        if self.had_seen(other) or not other.stands_in and other.had_seen(self):
             return self.had_seen(other)
-        return not self.stands_in or other.stands_in or not other.is_newer_than(self)
+        if other.stands_in and self.fingerprint in other.seen:
+            return not other.had_seen(self)
+        return not other.blind & {self.folder, EVERYBODY}
 
 
 class List(NamedTuple):
@@ -166,7 +177,10 @@ class List(NamedTuple):
     seen: tuple = ()                         # fingerprints, in the order it first saw them
     holds: Optional[dict] = None             # {"fingerprint", "folder"}: what its last start took, and whose it is
     code: str = ""                           # why that one (edubotics_robot.kit_state)
+    newer: tuple = ()                        # whose newer one was not fit to be used
+    copies: dict = {}                        # {fingerprint: folder} of what was copied into its folder, and from where
     unread: tuple = ()                       # the folders its last start could not read
+    late: tuple = ()                         # those of them there was no time for: the next start begins with them
     blind: dict = {}                         # {fingerprint: folders} of its own records that were made after such a start
 
 
@@ -176,6 +190,12 @@ class Found(NamedTuple):
     records: list
     lists: dict                              # {folder: List}
     unread: dict                             # {folder: why}, for an IT
+
+
+class Choice(NamedTuple):
+    record: Optional[Record]                 # ``None``: there is none
+    verdict: str                             # "ok"; "contract_changed": nothing uses it, but the node then says why; "none"
+    passed: tuple                            # the newer ones that are not fit to be used, the newest first
 
 
 class InTheWay(OSError):
@@ -306,15 +326,25 @@ def _take(path, sid: str, own: str) -> str:
 def _mend_inside(path: Path, sid: str, own: str) -> None:
     """The folder the store writes in, once somebody loosened it by hand: its list again, or, for what is no folder of this
     account, another name. Left as it is, nothing that is measured into it would ever count."""
-    def is_fit() -> bool:
-        facts = SYSTEM.facts(path)
-        return facts.folder and not facts.reparse and _inside_verdict(facts, sid) == "ok"
-    with contextlib.suppress(OSError):           # it is not there yet, or somebody has it: the start goes on without it
-        if not is_fit():
-            with contextlib.suppress(OSError):
-                SYSTEM.set_security(path, own)
-            if not is_fit():
+    end = time.monotonic() + PATIENCE_S
+    while not inside_is_fit(path.parent, sid) and time.monotonic() < end:
+        with contextlib.suppress(OSError):       # somebody has it: once more, and then the start goes on without it
+            SYSTEM.set_security(path, own)
+            if not inside_is_fit(path.parent, sid):
                 SYSTEM.move(path, path.with_name(f"{path.name}.untrusted-{secrets.token_hex(8)}"))
+                return
+        time.sleep(POLL_S)
+
+
+def inside_is_fit(folder, sid: str = "") -> bool:
+    """Whether the folder the store writes in is one, and only its account may write there; one that is not made yet is."""
+    try:
+        facts = SYSTEM.facts(Path(folder, CALIBRATION))
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return facts.folder and not facts.reparse and _inside_verdict(facts, sid or sid_of(Path(folder).name)) == "ok"
 
 
 def untrusted_folders(kit_root) -> list:
@@ -335,31 +365,45 @@ def fingerprint(data: dict) -> str:
     return hashlib.sha256(json.dumps(kept, sort_keys=True).encode("ascii")).hexdigest()
 
 
-def survey(calib, own: str = "") -> Found:
-    """Every record of every trusted folder under ``calib``, read once. ``OSError``: the folder itself cannot be read.
+def survey(calib, own: str = "", seconds: Optional[float] = None) -> Found:
+    """Every record of every trusted folder under ``calib``, read once, in at most ``seconds`` (``ALL_S``). ``OSError``: the
+    folder itself cannot be read.
 
     A file that somebody has for a moment is asked for again for ``PATIENCE_S``, all of them together: a scanner costs a start
     one second and not one for each account. The folder called ``own`` gets ``OWN_S``: without it nothing can be chosen. No
-    look at a folder can hold it for good."""
-    waiting, found = [name for name in sorted(os.listdir(calib)) if _NAME.fullmatch(name)], Found([], {}, {})
-    began = time.monotonic()
-    while waiting:
-        held = {}
-        for name in waiting:
-            left = began + ALL_S - time.monotonic()
-            if left <= 0:
-                found.unread[name] = "no time was left"
-                continue
-            try:
-                records, found.lists[name] = within(min(ANSWER_S, left), lambda name=name: _folder(Path(calib, name)))
-                found.records.extend(records)
-            except Exception as error:       # noqa: BLE001 - a TimeoutError; and whatever another account wrote ends no start
-                (held if getattr(error, "winerror", None) in (32, 33) else found.unread)[name] = _named(error)
+    look at a folder can hold it for good. On a disk too slow for all of them the account's own come first, then the one it
+    has a copy of, then those the last start had no time for, and last those that gave it no answer: so each start gets
+    further, and no folder is left out for ever."""
+    names, found = [name for name in sorted(os.listdir(calib)) if _NAME.fullmatch(name)], Found([], {}, {})
+    began, held = time.monotonic(), {}
+
+    def ask(name: str) -> None:
+        held.pop(name, None)
+        left = began + (ALL_S if seconds is None else seconds) - time.monotonic()
+        if left <= 0:
+            found.unread[name] = LATE
+            return
+        try:
+            records, found.lists[name] = within(min(ANSWER_S, left), lambda: _folder(Path(calib, name)))
+            found.records.extend(records)
+        except Exception as error:       # noqa: BLE001 - a TimeoutError; and whatever another account wrote ends no start
+            (held if getattr(error, "winerror", None) in (32, 33) else found.unread)[name] = _named(error)
+    first = [name for name in names if own and sid_of(name) == sid_of(own)]
+    for name in sorted(first, key=lambda name: name != own):
+        ask(name)
+    last = found.lists.get(own, List())
+    source = last.holds["folder"] if last.holds else ""
+    for name in sorted((name for name in names if name not in first), key=lambda name: (
+            name != source, name not in last.late, name in last.unread and name not in last.late)):
+        ask(name)
+    while held:
         late = time.monotonic() - began
-        waiting = [name for name in held if late < (OWN_S if name == own else PATIENCE_S)]
-        found.unread.update((name, why) for name, why in held.items() if name not in waiting)
-        if waiting:
+        for name in [name for name in held if late >= (OWN_S if name == own else PATIENCE_S)]:
+            found.unread[name] = held.pop(name)
+        if held:
             time.sleep(POLL_S)
+            for name in list(held):
+                ask(name)
     return found
 
 
@@ -379,7 +423,7 @@ def within(seconds: float, action):
 def _folder(path: Path) -> tuple:
     """``(records, List)`` of one account; none of one that is not trusted. Its folder and the one inside stay open meanwhile,
     so nobody puts another one or a link in their place between the verdict and the read."""
-    raws, sid = {}, sid_of(path.name)
+    raws, names, sid = {}, [], sid_of(path.name)
 
     def trusted(facts: Facts) -> bool:
         return not facts.reparse and not facts.folder and _inside_verdict(facts, sid) == "ok"
@@ -392,24 +436,32 @@ def _folder(path: Path) -> tuple:
         with SYSTEM.held(path / CALIBRATION) as facts:
             if facts.reparse or not facts.folder or _inside_verdict(facts, sid) != "ok":
                 return [], List()
-            waiting = sorted(name for name in os.listdir(path / CALIBRATION) if WAITING.fullmatch(name))[:WAITING_MAX]
+            names = os.listdir(path / CALIBRATION)
+            waiting = sorted(name for name in names if WAITING.fullmatch(name))[:WAITING_MAX]
             for name in (*RECORDS.values(), SEEN, *waiting):
                 with contextlib.suppress(FileNotFoundError):
                     raws[name] = SYSTEM.read(path / CALIBRATION / name, trusted, FILE_MAX)
     own = _list(raws.get(SEEN))
+    if NO_LIST in names:
+        own = own._replace(unread=(*own.unread, EVERYBODY))
     seen, records = {mark: place for place, mark in enumerate(own.seen)}, []
     for name in raws:
         waits = WAITING.fullmatch(name)
-        if name != SEEN:
+        if name != SEEN and void_name(name, raws[name] or b"") not in names:
             data, mark = _document(raws[name])
             if waits and (data is None or mark in [record.fingerprint for record in records]):
                 continue                                     # the power went while it was written, or it is in its place by now
             kind = waits[1] if waits else name.removesuffix(".json")
-            is_a_copy = own.holds is not None and mark == own.holds["fingerprint"] and own.holds["folder"] != path.name
+            copy_of = own.copies.get(mark) if own.copies.get(mark) != path.name else None
             blind = own.blind.get(mark, ()) if mark in seen else own.unread
-            records.append(Record(path.name, kind, raws[name], data, mark, seen, frozenset(blind),
-                                  own.holds["folder"] if is_a_copy else None, waits[0] if waits else ""))
+            records.append(Record(path.name, kind, raws[name], data, mark, seen, frozenset(blind), copy_of,
+                                  waits[0] if waits else ""))
     return records, own
+
+
+def void_name(name: str, raw: bytes) -> str:
+    """The note that a file belongs to a step that has failed: ``autocal/store.py``'s."""
+    return f".{name}.{hashlib.sha256(raw.replace(b'\r\n', b'\n')).hexdigest()[:16]}.void"
 
 
 def _document(raw: Optional[bytes]) -> tuple:
@@ -423,26 +475,48 @@ def _document(raw: Optional[bytes]) -> tuple:
 
 
 def _list(raw: Optional[bytes]) -> List:
-    """What an account says it had seen; one that is damaged says nothing."""
+    """What an account says it had seen. One without a list, or with a damaged one, had been blind to everybody."""
     data = _document(raw)[0] or {}
     seen, holds, code = data.get("seen"), data.get("holds"), data.get("code")
     if not isinstance(seen, list) or not all(isinstance(mark, str) and _FINGERPRINT.fullmatch(mark) for mark in seen):
-        return List()
-    if not (isinstance(holds, dict) and set(holds) == {"fingerprint", "folder"} and all(isinstance(value, str)
-            for value in holds.values()) and _FINGERPRINT.fullmatch(holds["fingerprint"]) and _NAME.fullmatch(holds["folder"])):
+        return List(unread=(EVERYBODY,))
+    if not (isinstance(holds, dict) and set(holds) == {"fingerprint", "folder"} and _is_a_copy(
+            holds["fingerprint"], holds["folder"])):
         holds = None
-    unread, blind = data.get("unread"), data.get("blind")
-    return List(tuple(seen), holds, code if isinstance(code, str) else "", _names_in(unread), {
-        mark: _names_in(names) for mark, names in blind.items()} if isinstance(blind, dict) else {})
+    copies, blind = (value if isinstance(value, dict) else {} for value in (data.get("copies"), data.get("blind")))
+    return List(tuple(seen), holds, code if isinstance(code, str) else "", _names_in(data.get("newer")),
+                {mark: folder for mark, folder in copies.items() if _is_a_copy(mark, folder)}, _names_in(data.get("unread")),
+                _names_in(data.get("late")), {mark: _names_in(names) for mark, names in blind.items()})
+
+
+def _is_a_copy(mark, folder) -> bool:
+    return isinstance(mark, str) and isinstance(folder, str) and bool(_FINGERPRINT.fullmatch(mark) and _NAME.fullmatch(folder))
 
 
 def _names_in(given) -> tuple:
     return tuple(name for name in given if isinstance(name, str)) if isinstance(given, list) else ()
 
 
+def stand_ins(found: Found, sid: str) -> list:
+    """The copies in the folders of ``sid`` whose originals cannot be read just now, in their place. The one the last start took
+    had won over everything that start could read; else its account's list says what was seen before it, and what after."""
+    out = []
+    for record in found.records:
+        if record.copy_of in found.unread and sid_of(record.folder) == sid:
+            own, seen = found.lists[record.folder], record.seen
+            if own.holds and own.holds["fingerprint"] == record.fingerprint:
+                shut = {one.fingerprint for one in found.records if one.folder in own.unread}
+                seen = {mark: place if mark in shut else -1 for mark, place in seen.items()} | {
+                    record.fingerprint: seen.get(record.fingerprint, 0)}
+            out.append(record._replace(folder=record.copy_of, copy_of=None, waits="", stands_in=True, seen=seen,
+                                       blind=frozenset(own.unread)))
+    return out
+
+
 def originals(records) -> Iterator[Record]:
     """What was measured, the newest first; a copy never is. Two that each call themselves the newer one prove nothing: one of
-    the two lists is not true. Only what the two say of each other counts, never what a third one says of both."""
+    the two lists is not true. Only what the two say of each other counts, never what a third one says of both. Where nothing
+    says which of two is the newer one, a copy that stands in stays in force; else their dates decide."""
     left = sorted((record for record in records if record.data is not None and record.copy_of is None),
                   key=lambda record: record.folder)
     newer = [[one.is_newer_than(other) for other in left] for one in left]
@@ -454,24 +528,25 @@ def originals(records) -> Iterator[Record]:
     waiting = set(range(len(left)))
     while waiting:
         top = [one for one in sorted(waiting) if not beaten[one]] or sorted(waiting)
-        best = max(top, key=lambda one: (left[one].created_utc, left[one].kind == "camera_only"))
+        best = max(top, key=lambda one: (left[one].stands_in, left[one].created_utc, left[one].kind == "camera_only"))
         waiting.discard(best)
         for loser in beats[best]:
             beaten[loser] -= 1
         yield left[best]
 
 
-def select(records, judge) -> tuple:
-    """``(record, verdict)`` of the one a start takes: the newest that ``judge`` calls „ok“. Without one, the newest that is
-    of another contract, which nothing uses: the node then says why. ``(None, "none")`` when there is neither."""
-    stale = None
+def select(records, judge) -> Choice:
+    """The one a start takes: the newest that ``judge`` calls „ok“; without one, the newest that is of another contract."""
+    stale, passed = None, []
     for record in originals(records):
         verdict = judge(record)
         if verdict == "ok":
-            return record, verdict
-        if verdict == "contract_changed" and stale is None:
-            stale = record
-    return (stale, "contract_changed") if stale is not None else (None, "none")
+            return Choice(record, verdict, tuple(passed))
+        if verdict != "contract_changed":
+            passed.append(record)
+        elif stale is None:
+            stale = Choice(record, verdict, tuple(passed))
+    return stale or Choice(None, "none", tuple(passed))
 
 
 def ensure_private_folder(path, sid: str) -> bool:

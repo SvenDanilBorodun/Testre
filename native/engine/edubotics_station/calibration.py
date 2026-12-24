@@ -4,9 +4,10 @@
 # Licence Agreement; see LICENSE at the repository root.
 """Whose calibration the robot of this PC works with: ``/status.kit.arm_check`` (spec C, C4-11; Appendix 4 B4, B6, owner R17).
 
-The robot tier chooses it (``edubotics_robot.kit_state``) and says which one it took and why (``heard``); that is what the
-page shows until something newer is known. Before a tier ran, the station looks itself (``look``), by the same order and
-without the gates: they need numpy, which the station does without, so a file no product wrote is found out by the next start.
+The robot tier chooses it (``edubotics_robot.kit_state``) and says what then lies in the folder and why (``heard``); that is
+what the page shows until something newer is known. Before a tier ran, the station looks itself (``look``), by the same order
+and without the gates: they need numpy, which the station does without. So it says of another account's only that the next
+start will take it if it is fit.
 
 Nobody but who holds the robot reads the files: Windows lets no program replace a file another one has open, and the account
 that has the robot may just be writing down five minutes of its arm's motion.
@@ -14,6 +15,7 @@ that has the robot may just be writing down five minutes of its arm's motion.
 
 from __future__ import annotations
 
+import datetime
 from pathlib import Path
 import threading
 from typing import Optional
@@ -24,6 +26,7 @@ import edubotics_sources
 from edubotics_station import texts_de
 
 NAME_S = 2.0                                 # a domain's account is asked of its server, which may be out of reach
+LOOK_S = 5.0                                 # „Arme verbinden“ and a start wait for it, and it serves the page alone
 _CONTRACT = edubotics_sources.load(edubotics_sources.SCENE_FIXTURE).contract_hash()
 _LOGGER = Logger("edubotics_station")
 
@@ -37,26 +40,29 @@ class Calibration:
         self._shown: Optional[dict] = None
 
     def look(self) -> bool:
-        """Whose the next start will take. ``False``: none is there."""
+        """What the next start will find. ``False``: none is there."""
         try:
-            found = kit_calib.survey(self._calib)
+            found = kit_calib.survey(self._calib, self._sid, LOOK_S)
         except OSError as error:
             _LOGGER.error(f"the calibration folders cannot be read ({type(error).__name__})")
             self._newest = self._shown = None
             return False
-        record, verdict = kit_calib.select(found.records, lambda record: "ok" if record.data.get("contract_hash") == _CONTRACT
-                                           else "contract_changed")
-        mine = [own for folder, own in found.lists.items() if kit_calib.sid_of(folder) == self._sid]
+        choice = kit_calib.select(found.records + kit_calib.stand_ins(found, self._sid), lambda record: "ok" if record.data.get(
+            "contract_hash") == _CONTRACT else "contract_changed")
+        record, mine = choice.record, [own for folder, own in found.lists.items() if kit_calib.sid_of(folder) == self._sid]
+        word = {"present": choice.verdict == "ok", "unread": list(found.unread)}
         if record is None:
-            code = next((own.code for own in mine if own.holds is None and own.code), "gone" if any(
+            word["code"] = next((own.code for own in mine if own.holds is None and own.code), "gone" if any(
                 own.holds for own in mine) else "none")
-            word = {"present": False, "code": code, "unread": list(found.unread)}
         else:
-            own = kit_calib.sid_of(record.folder) == self._sid
-            code = next((own.code for own in mine if own.holds and own.holds["fingerprint"] == record.fingerprint),
-                        "own" if own else "adopted")
-            word = {"present": verdict == "ok", "kind": record.kind, "created_utc": record.created_utc, "folder": record.folder,
-                    "code": code if verdict == "ok" else verdict, "unread": list(found.unread)}
+            word |= {"kind": record.kind, "created_utc": record.created_utc, "folder": record.folder}
+            last = next((own for own in mine if own.holds and own.holds["fingerprint"] == record.fingerprint), None)
+            if choice.verdict != "ok":
+                word["code"] = choice.verdict
+            elif last is not None:                           # its last start had judged this one
+                word |= {"code": last.code, "newer": last.newer}
+            else:
+                word["code"] = "own" if kit_calib.sid_of(record.folder) == self._sid else "next"
         self._newest = word
         self._show(word)
         return word["present"]
@@ -69,8 +75,6 @@ class Calibration:
             shown = self._show(word)
             if (word.get("changed") or word.get("unread")) and shown["message"]:
                 _LOGGER.warning("[WARNUNG] " + shown["message"])
-            if refused := word.get("refused"):
-                _LOGGER.warning("[WARNUNG] " + texts_de.CALIBRATION_REFUSED_DE.format(names=self._names(refused)))
         threading.Thread(target=tell, daemon=True, name="station-calibration").start()
 
     def said(self) -> Optional[dict]:
@@ -84,21 +88,23 @@ class Calibration:
         return shown
 
     def _as_shown(self, word: dict) -> dict:
-        folder, day = word.get("folder"), word.get("created_utc") or ""
+        folder, unread = word.get("folder"), word.get("unread")
         sid = kit_calib.sid_of(folder) if folder else None
         name = self._name(sid) if sid else None
-        message = texts_de.CALIBRATION_DE.get(word["code"], "").format(
-            name=_shown(name, sid or ""), day=".".join(reversed(day[:10].split("-"))))
-        if unread := word.get("unread"):
+        message = texts_de.CALIBRATION_DE[word["code"]].format(
+            name=_shown(name, sid or ""), day=_day(word.get("created_utc")), newer=self._names(word.get("newer") or ()))
+        if word["code"] == "adopted" and not unread:
+            message += " " + texts_de.CALIBRATION_NEWEST_DE
+        if unread:
             message = f"{message} {texts_de.CALIBRATION_UNREAD_DE.format(names=self._names(unread))}".strip()
         return {"present": word["present"], "kind": word.get("kind"), "created_utc": word.get("created_utc"), "account": name,
                 "sid_tail": sid.rpartition("-")[2] if sid and name is None else None, "own": sid == self._sid,
                 "code": word["code"], "message": message}
 
     def _names(self, folders) -> str:
-        """Three of them by name; an IT finds the others in the log."""
-        sids = [kit_calib.sid_of(folder) for folder in folders[:3]]
-        return ", ".join(_shown(self._name(sid), sid) for sid in sids) + (" …" if len(folders) > 3 else "")
+        """Three accounts by name; an IT finds the others in the log."""
+        sids = list(dict.fromkeys(map(kit_calib.sid_of, folders)))
+        return ", ".join(_shown(self._name(sid), sid) for sid in sids[:3]) + (" …" if len(sids) > 3 else "")
 
     def _name(self, sid: str) -> Optional[str]:
         try:
@@ -109,3 +115,12 @@ class Calibration:
 
 def _shown(name: Optional[str], sid: str) -> str:
     return f"„{name}“" if name else texts_de.CALIBRATION_OF_NOBODY_DE.format(tail=sid.rpartition("-")[2])
+
+
+def _day(created_utc: Optional[str]) -> str:
+    """„ vom 24.12.2026“, by this PC's calendar; nothing for a record that does not say."""
+    try:
+        at = datetime.datetime.strptime(created_utc or "", "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        return f" vom {at.astimezone():%d.%m.%Y}"
+    except (ValueError, OverflowError, OSError):
+        return ""

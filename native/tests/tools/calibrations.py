@@ -147,8 +147,19 @@ class Pc:
     def waits_in(self, sid: str) -> list:
         """What never came to its place there."""
         folder = self.file(sid, "x").parent
-        return [json.loads((folder / name).read_text("utf-8")) for name in sorted(os.listdir(folder) if folder.exists() else [])
-                if name.endswith(".tmp") and name.startswith((".arm_check.json.", ".camera_only.json."))]
+        names = sorted(os.listdir(folder)) if folder.exists() else []
+        return [json.loads((folder / name).read_text("utf-8")) for name in names
+                if name.endswith(".tmp") and name.startswith((".arm_check.json.", ".camera_only.json."))
+                and not any(note.startswith(f".{name}.") and note.endswith(".void") for note in names)]
+
+    def fails_while_saving(self, sid: str) -> None:
+        """A scanner has the new file until after the last try: the step fails, the student is told, and the file stays."""
+        def held(path, *_, **__):
+            error = PermissionError(13, "held", str(path))
+            error.winerror = 32
+            raise error
+        with mock.patch.object(os, "replace", held), mock.patch.object(os, "unlink", held), contextlib.suppress(PermissionError):
+            self.store(sid).write(an_arm_check(self.utc()))
 
     def lies_in(self, sid: str) -> dict:
         """What of the two kinds is there."""

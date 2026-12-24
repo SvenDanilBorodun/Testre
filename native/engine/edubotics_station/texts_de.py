@@ -77,20 +77,35 @@ VERDICTS_DE = {
     "owner_mismatch": "gehört einem anderen Konto", "dacl": "andere Konten dürfen darin schreiben",
 }
 
-# Whose calibration holds, by the word ``edubotics_robot.kit_state`` has for why.
+# Whose calibration holds and why, by the word ``edubotics_robot.kit_state`` (and ``calibration.look``) has for it. Each has to
+# be true for as long as the page shows it, so what was so at a start is told as past.
+_AGAIN_DE = "Bitte die Umgebung beenden und noch einmal starten."
+_CHANGED_DE = "Wurde am Arm oder am Kameraturm etwas verändert, bitte neu kalibrieren."
 CALIBRATION_DE = {
-    "adopted": "Es gilt die Kalibrierung von {name} vom {day}. Sie ist die neueste für diesen Roboter.",
-    "replaced": ("Es gilt die neuere Kalibrierung von {name} vom {day}. Die Kalibrierung dieses Kontos ist älter und wurde "
+    "none": "",
+    "own": "",
+    "adopted": "Es gilt die Kalibrierung von {name}{day}.",
+    "replaced": ("Es gilt die neuere Kalibrierung von {name}{day}. Die Kalibrierung dieses Kontos ist älter und wurde "
                  "beiseitegelegt."),
-    "older": ("Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden. Es gilt wieder die ältere von {name} vom {day}. Wurde am "
-              "Arm oder am Kameraturm etwas verändert, bitte neu kalibrieren."),
+    "older": ("Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden. Es gilt wieder eine ältere: die von {name}{day}. "
+              + _CHANGED_DE),
+    "newer_unfit": ("Die neuere Kalibrierung von {newer} ist nicht verwendbar. Es gilt eine ältere: die von {name}{day}. "
+                    + _CHANGED_DE),
+    "stuck": ("Die neuere Kalibrierung von {newer} konnte nicht übernommen werden. Es gilt noch die ältere von {name}{day}. "
+              + _AGAIN_DE),
+    "missing": "Die Kalibrierung von {newer} konnte nicht übernommen werden. Im Moment gilt keine. " + _AGAIN_DE,
+    "not_removed": "Die Kalibrierung, die jetzt gilt, ist überholt und konnte nicht entfernt werden. " + _AGAIN_DE,
+    "kept": ("Der Ordner mit der Kalibrierung dieses Kontos war beim Start nicht lesbar. Es gilt, was vorher galt. Vielleicht gibt "
+             "es eine neuere. " + _AGAIN_DE),
+    "next": "Beim nächsten Start gilt die Kalibrierung von {name}{day}, wenn sie verwendbar ist.",
     "gone": "Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden. Bitte neu kalibrieren.",
-    "rejected": "Die Kalibrierung dieses Kontos ist beschädigt und wurde beiseitegelegt. Bitte neu kalibrieren.",
+    "rejected": "Die Kalibrierung dieses Kontos ist nicht verwendbar und wurde beiseitegelegt. Bitte neu kalibrieren.",
+    "unfit": "Die Kalibrierung von {newer} ist nicht verwendbar. Bitte neu kalibrieren.",
     "contract_changed": "Die gespeicherte Kalibrierung passt nicht zu dieser Version von EduBotics. Bitte neu kalibrieren.",
 }
-CALIBRATION_OF_NOBODY_DE = "einem Konto, das dieser PC nicht kennt (…-{tail})"
-CALIBRATION_UNREAD_DE = "Nicht lesbar ist gerade die Kalibrierung von {names}. Vielleicht ist sie neuer als die, die jetzt gilt."
-CALIBRATION_REFUSED_DE = "Die Kalibrierung von {names} ist beschädigt und wird nicht verwendet."
+CALIBRATION_NEWEST_DE = "Eine neuere ist auf diesem PC nicht vorhanden."
+CALIBRATION_OF_NOBODY_DE = "einem hier nicht bekannten Konto (…-{tail})"
+CALIBRATION_UNREAD_DE = "Nicht lesbar war zuletzt der Ordner von {names}. Vielleicht liegt dort eine neuere."
 
 # „Netzwerk prüfen“.
 NET_CLOUD_DE = "Cloud-Dienst erreichbar"
@@ -155,4 +170,4 @@ RESET_WORD_DE = "Zur Bestätigung bitte das Wort „{word}“ eintippen."
 RESET_LEFT_DE = ("Nicht alles konnte gelöscht werden, weil ein anderes Programm Dateien geöffnet hat. Bitte andere Programme "
                  "schließen und noch einmal zurücksetzen.")
 RESET_DONE_DE = "Die Daten dieses Windows-Kontos und die Einstellungen des Roboters wurden gelöscht."
-RESET_REMAINS_DE = "Die Kalibrierung eines anderen Kontos gilt weiter."
+RESET_REMAINS_DE = "Für diesen Roboter gilt jetzt die Kalibrierung eines anderen Kontos. Sie kann älter sein."

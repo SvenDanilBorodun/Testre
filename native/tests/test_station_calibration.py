@@ -71,7 +71,7 @@ def looked(kit, sid: str = A) -> dict:
 def heard(kit, word: dict, sid: str = A) -> dict:
     its = calibration.Calibration(kit, sid)
     its.heard({"event": "arm_check", "present": True, "kind": "arm_check", "created_utc": AT, "folder": B, "code": "adopted",
-               "changed": False, "unread": [], "refused": [], **word})
+               "changed": False, "unread": [], "newer": [], **word})
     end = time.monotonic() + 30
     while its.said() is None:
         assert time.monotonic() < end
@@ -89,8 +89,8 @@ def test_whose_the_next_start_takes(kit, disk):
                            "sid_tail": None, "own": True, "code": "own", "message": ""}
     put(kit, disk, B, {**TODAY, "created_utc": AT}, seen=[kit_calib.fingerprint(first)], kind="camera_only")
     assert looked(kit) == {"present": True, "kind": "camera_only", "created_utc": AT, "account": "eva", "sid_tail": None,
-                           "own": False, "code": "adopted",
-                           "message": texts_de.CALIBRATION_DE["adopted"].format(name="„eva“", day="24.12.2026")}
+                           "own": False, "code": "next",
+                           "message": "Beim nächsten Start gilt die Kalibrierung von „eva“ vom 24.12.2026, wenn sie verwendbar ist."}
     assert looked(kit, B)["own"] is True
 
 
@@ -125,12 +125,19 @@ def test_folders_that_cannot_be_read_are_no_answer(kit, disk, lines):
 
 @pytest.mark.parametrize("code", texts_de.CALIBRATION_DE)
 def test_each_reason_has_its_sentence(kit, disk, lines, code):
-    gone = code in ("gone", "rejected")
-    said = heard(kit, {"code": code, "changed": True, **({"present": False, "folder": None, "created_utc": None} if gone else {})})
-    assert said["code"] == code and said["message"] and "{" not in said["message"] and "None" not in said["message"]
+    """Which state has which word is ``test_kit_admit.py``'s table."""
+    gone = code in ("gone", "rejected", "none", "unfit", "missing", "kept")
+    said = heard(kit, {"code": code, "changed": True, "newer": [f"{A}.2"],
+                       **({"present": False, "folder": None, "created_utc": None} if gone else {})})
+    assert said["code"] == code and "{" not in said["message"] and "None" not in said["message"] and "  " not in said["message"]
+    if code in ("none", "own"):
+        assert said["message"] == "" and lines == [], "there is nothing to say"
+        return
     assert [line for line in lines if f"[WARNUNG] {said['message']}" in line] == lines[-1:], "once, and in the Protokoll"
-    if code in ("adopted", "replaced", "older"):
-        assert "„eva“ vom 24.12.2026" in said["message"]
+    template = texts_de.CALIBRATION_DE[code]
+    assert ("„eva“ vom 24.12.2026" in said["message"]) is ("{name}{day}" in template)
+    assert ("„max“" in said["message"]) is ("{newer}" in template)
+    assert (texts_de.CALIBRATION_NEWEST_DE in said["message"]) is (code == "adopted")
 
 
 def test_a_start_that_changed_nothing_says_nothing(kit, disk, lines):
@@ -140,14 +147,56 @@ def test_a_start_that_changed_nothing_says_nothing(kit, disk, lines):
 def test_an_account_nobody_knows_any_more_is_named_by_its_number(kit, disk, lines):
     said = heard(kit, {"folder": "S-1-12-1-111-222-333-4444.2", "changed": True})
     assert (said["account"], said["sid_tail"], said["own"]) == (None, "4444", False)
-    assert "von einem Konto, das dieser PC nicht kennt (…-4444) vom 24.12.2026" in said["message"] and len(lines) == 1
+    assert "von einem hier nicht bekannten Konto (…-4444) vom 24.12.2026" in said["message"] and len(lines) == 1
 
 
-def test_what_could_not_be_read_and_what_was_refused_is_said(kit, disk, lines):
+def test_what_could_not_be_read_is_said_and_nothing_against_it(kit, disk, lines):
     many = [f"{A}.2", B, *(f"{A.rpartition('-')[0]}-{number}" for number in range(2000, 2100))]
-    said = heard(kit, {"code": "own", "folder": A, "unread": many, "refused": [B]})
-    assert said["message"] == texts_de.CALIBRATION_UNREAD_DE.format(names="„max“, „eva“, einem Konto, das dieser PC nicht kennt (…-2000) …")
-    assert len(lines) == 2 and texts_de.CALIBRATION_REFUSED_DE.format(names="„eva“") in lines[1]
+    said = heard(kit, {"code": "own", "folder": A, "unread": many})
+    assert said["message"] == texts_de.CALIBRATION_UNREAD_DE.format(names="„max“, „eva“, einem hier nicht bekannten Konto (…-2000) …")
+    said = heard(kit, {"code": "adopted", "unread": [B]})
+    assert texts_de.CALIBRATION_NEWEST_DE not in said["message"] and said["message"].endswith("Vielleicht liegt dort eine neuere.")
+
+
+def test_a_look_leaves_the_minute_to_the_arm(kit, disk, monkeypatch):
+    """FAILS FIRST (checker's m1): „Arme verbinden“ waits for it, and one account with nine folders that never answer had cost
+    40 of its 60 seconds. Ours is read first."""
+    assert calibration.LOOK_S == 5.0
+    from edubotics_station import supervisor
+
+    assert 4 * calibration.LOOK_S < min(supervisor.LOOK_S, supervisor.PREPARE_S) - supervisor.PROXY_S
+    monkeypatch.setattr(calibration, "LOOK_S", 0.5)
+    put(kit, disk, B, {**TODAY, "created_utc": AT})
+    for number in range(2, 9):
+        put(kit, disk, A, {**TODAY, "created_utc": AT, "whose": number})
+        (kit / "calib" / A).rename(kit / "calib" / f"{A}.{number}")
+    put(kit, disk, A, {**TODAY, "created_utc": AT})
+    folder, ever, tried = kit_calib._folder, threading.Event(), []
+
+    def hangs(path):
+        if path.name.startswith(A):
+            tried.append(path.name)
+            ever.wait(30)
+        return folder(path)
+    monkeypatch.setattr(kit_calib, "_folder", hangs)
+    began = time.monotonic()
+    look = calibration.Calibration(kit, B)
+    assert look.look() is True and time.monotonic() - began < 5 and tried
+    ever.set()
+    assert look.said()["own"] and look.said()["message"].count("„max“") == 1, "one account, whatever its folders are called"
+
+
+def test_the_day_is_this_pc_s(kit, disk, monkeypatch):
+    if not hasattr(time, "tzset"):
+        pytest.skip("Windows takes its zone from the system alone")
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    time.tzset()
+    try:
+        assert calibration._day("2026-12-24T23:30:00Z") == " vom 25.12.2026"
+        assert [calibration._day(given) for given in (None, "", "gestern", "2026-12-24")] == [""] * 4
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 def test_a_name_nobody_answers_for_holds_nothing(kit, disk, monkeypatch):

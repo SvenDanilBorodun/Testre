@@ -18,6 +18,8 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
@@ -924,6 +926,78 @@ def test_folders_that_are_none_in_a_list_are_none(kit, disk, unread, blind):
     assert newest(kit) == [(A, "2030-01-01T00:00:00Z")]
 
 
+def test_its_place_in_the_list_says_what_came_before_it(kit, disk):
+    """What stands behind a record in its own account's list was seen later: no claim to be newer than that."""
+    first, second = (kit_calib.fingerprint({"created_utc": f"20{year}-01-01T00:00:00Z"}) for year in (30, 20))
+    put(kit, disk, A, "2030-01-01T00:00:00Z", seen=[first, second])
+    put(kit, disk, B, "2020-01-01T00:00:00Z", seen=[first])
+    assert [folder for folder, _ in newest(kit)] == [B, A]
+    put(kit, disk, A, "2030-01-01T00:00:00Z", seen=[second, first])
+    put(kit, disk, B, "2020-01-01T00:00:00Z", seen=[])
+    assert [folder for folder, _ in newest(kit)] == [A, B]
+
+
+def test_a_text_no_store_would_read_is_no_record(kit, disk):
+    """A byte order mark in front: the store calls that no JSON, and so does the look."""
+    put(kit, disk, A, "2030-01-01T00:00:00Z")
+    path = kit / "calib" / A / "calibration" / "arm_check.json"
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+    (record,) = kit_calib.survey(kit / "calib").records
+    assert record.data is None and newest(kit) == []
+
+
+# ── who is asked first, and for how long ─────────────────────────────────────────────────────────────────────
+
+def asked(monkeypatch, *hangs, each=0.0) -> list:
+    """The folders in the order they are looked into; those of ``hangs`` never answer, the others after ``each`` seconds."""
+    order, folder = [], kit_calib._folder
+
+    def look(path):
+        order.append(path.name)
+        if path.name in hangs:
+            threading.Event().wait(30)
+        time.sleep(each)
+        return folder(path)
+    monkeypatch.setattr(kit_calib, "_folder", look)
+    return order
+
+
+def test_our_own_folders_are_read_first_then_the_one_we_hold_a_copy_of(kit, disk, monkeypatch):
+    """FAILS FIRST (checker's m1): in the order of their names, and out of time nothing that had been read was used."""
+    sids = [f"{A.rpartition('-')[0]}-{number}" for number in range(1001, 1009)]
+    marks = {sid: put(kit, disk, sid, "2030-01-01T00:00:00Z", whose=sid) for sid in sids}
+    ours, source = sids[5], sids[6]
+    put(kit, disk, ours, "2030-01-01T00:00:00Z", whose=source, holds={"fingerprint": marks[source], "folder": source})
+    disk.account = ours
+    second = kit / "calib" / f"{ours}.2"
+    disk.make_folder(second, f"O:{ours}" + kit_calib.PRIVATE_SDDL.format(sid=ours) + kit_calib.OTHERS_READ_SDDL)
+    order = asked(monkeypatch)
+    kit_calib.survey(kit / "calib", ours)
+    assert order[:3] == [ours, second.name, source] and sorted(order) == sorted([*sids, second.name])
+    order.clear()
+    kit_calib.survey(kit / "calib", second.name)
+    assert order[:2] == [second.name, ours], "and this one's own list is the one of this folder"
+
+
+def test_a_slow_disk_misses_other_folders_at_the_next_start(kit, disk, monkeypatch):
+    """Those there was no time for come first at the next start, and those that gave no answer last."""
+    sids = [f"{A.rpartition('-')[0]}-{number}" for number in range(1001, 1013)]
+    for sid in sids:
+        put(kit, disk, sid, "2030-01-01T00:00:00Z", whose=sid)
+    ours, hung, read = sids[-1], sids[0], set()
+    monkeypatch.setattr(kit_calib, "ANSWER_S", 0.2)
+    asked(monkeypatch, hung, each=0.05)
+    unread, late = [], []
+    for start in range(4):
+        path = kit / "calib" / ours / "calibration" / "seen.json"
+        path.write_text(json.dumps({**json.loads(path.read_text("utf-8")), "unread": unread, "late": late}))
+        found = kit_calib.survey(kit / "calib", ours, 0.45)
+        assert ours not in found.unread
+        unread, late = list(found.unread), [name for name, why in found.unread.items() if why == kit_calib.LATE]
+        read |= {record.folder for record in found.records}
+    assert read == set(sids) - {hung}, "nobody is left out for ever"
+
+
 def test_whatever_one_folder_does_to_us_the_others_count(kit, disk, monkeypatch):
     put(kit, disk, A, "2030-01-01T00:00:00Z")
     put(kit, disk, B, "2031-01-01T00:00:00Z")
@@ -954,11 +1028,16 @@ LISTS = {"no JSON": "{", "a list": "[]", "marks that are none": '{"seen": ["x"]}
 
 @pytest.mark.parametrize("text", LISTS.values(), ids=LISTS)
 def test_a_list_that_is_none_claims_nothing(kit, disk, text):
-    put(kit, disk, A, "2030-01-01T00:00:00Z")
-    put(kit, disk, B, "2020-01-01T00:00:00Z")
+    """It says neither what its account had seen nor what it had not. What the others' lists say still counts: A had seen
+    B's; and what A had not seen when it could read everybody was made since."""
+    old = put(kit, disk, B, "2040-01-01T00:00:00Z")
+    put(kit, disk, A, "2030-01-01T00:00:00Z", seen=[old])
     (kit / "calib" / B / kit_calib.CALIBRATION / kit_calib.SEEN).write_text(text)
     found = kit_calib.survey(kit / "calib")
-    assert found.lists[B] == kit_calib.List() and [record.folder for record in kit_calib.originals(found.records)] == [A, B]
+    assert found.lists[B] == kit_calib.List(unread=("*",)) and [record.folder for record in kit_calib.originals(found.records)] == [A, B]
+    put(kit, disk, A, "2050-01-01T00:00:00Z")
+    (kit / "calib" / B / kit_calib.CALIBRATION / kit_calib.SEEN).write_text(text)
+    assert [record.folder for record in kit_calib.originals(kit_calib.survey(kit / "calib").records)] == [B, A]
 
 
 @pytest.mark.parametrize("holds", [7, {}, {"fingerprint": "x", "folder": A}, {"fingerprint": "0" * 64, "folder": 7},
@@ -972,7 +1051,7 @@ def test_a_folder_without_calibrations_is_no_error(kit, disk):
     kit_calib.ensure_own_folder(kit, A, True)
     (kit / "calib" / "alt").mkdir()
     found = kit_calib.survey(kit / "calib")
-    assert found == kit_calib.Found([], {A: kit_calib.List()}, {})
+    assert found == kit_calib.Found([], {A: kit_calib.List(unread=("*",))}, {})
     with pytest.raises(OSError):
         kit_calib.survey(kit / "nowhere")
 

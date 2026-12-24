@@ -17,7 +17,7 @@ import contextlib
 import copy
 import datetime
 import errno
-import io
+
 import json
 import math
 import os
@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import calibrations  # noqa: E402
 from calibrations import A, B, C, SIZE, V1, Pc  # noqa: E402
 import fake_ntfs  # noqa: E402
+from edubotics_station import calibration, texts_de  # noqa: E402
 from edubotics_proc import kit_calib  # noqa: E402
 from edubotics_robot import kit_state  # noqa: E402
 from edubotics_runtime.logger import SINK  # noqa: E402
@@ -89,7 +90,7 @@ def test_an_arm_check_reaches_the_next_account(pc):
     assert pc.file(B, "arm_check.json").read_bytes() == before == pc.file(A, "arm_check.json").read_bytes()
     assert pc.reads(B) == measured
     assert word == {"present": True, "kind": "arm_check", "created_utc": measured["created_utc"], "folder": A,
-                    "code": "adopted", "changed": True, "unread": [], "refused": []}
+                    "code": "adopted", "changed": True, "unread": [], "newer": []}
     assert os.listdir(pc.file(B, "x").parent.parent) == ["calibration"], "nothing of the way it came is left"
     assert pc.start(A)["code"] == "own" and pc.start(B) == {**word, "changed": False}
 
@@ -164,7 +165,7 @@ def test_the_install_of_one_account_is_the_same_with_one_folder(tmp_path, monkey
     (root / "calib").mkdir(parents=True)
     own = kit_calib.ensure_own_folder(root, A, False)
     account = kit_state.Account(own, V1)
-    assert account.choose()["code"] == "none" and os.listdir(own) == []
+    assert account.choose()["code"] == "none" and os.listdir(own / "calibration") == ["seen.json"]
     from physical_ai_server.workflow.autocal import store
 
     store.Store(str(own)).write(calibrations.an_arm_check())
@@ -385,8 +386,7 @@ def test_a_marker_somebody_writes_takes_only_his_own_file_out(pc):
     first = pc.measure(A)
     pc.start(B)
     second = pc.measure(B)
-    mark = {"fingerprint": kit_calib.fingerprint(second), "folder": A}
-    pc.file(B, "seen.json").write_text(json.dumps({"v": 1, "seen": [], "holds": mark, "code": ""}))
+    pc.file(B, "seen.json").write_text(json.dumps({"v": 1, "seen": [], "holds": None, "copies": {kit_calib.fingerprint(second): A}}))
     assert pc.start(C)["folder"] == A and pc.reads(C) == first
 
 
@@ -485,12 +485,325 @@ def test_an_arm_check_beyond_a_gate_is_not_taken(pc, lines, path, value):
     bad = changed(calibrations.an_arm_check(pc.utc()), path, value)
     pc.store(B).write(bad)
     word = pc.start(C)
-    assert (word["folder"], word["refused"]) == (A, [B]) and pc.reads(C) == good
+    assert (word["folder"], word["newer"]) == (A, [B]) and pc.reads(C) == good
     assert [line for line in lines if f"the arm_check of {B} is not used: outside the gates" in line], lines
     word = pc.start(B)
-    assert (word["folder"], word["code"], word["changed"], word["refused"]) == (A, "adopted", True, [])
+    assert (word["folder"], word["code"], word["changed"], word["newer"]) == (A, "newer_unfit", True, [B])
     (kept,) = pc.aside(B)
     assert kept.startswith("arm_check.rejected-") and json.loads(pc.file(B, kept).read_text("utf-8")) == bad
+
+
+# ── what gives no answer just now decides nothing ────────────────────────────────────────────────────────────
+
+@contextlib.contextmanager
+def shut_after_the_look(pc, monkeypatch, *paths):
+    """Another program has these files from the moment the survey has read them, for as long as the start takes; ``.refused``
+    counts what it kept from us."""
+    survey, real, refused = kit_calib.survey, {name: getattr(os, name) for name in ("replace", "unlink")}, []
+    shut = {str(path) for path in paths}
+
+    def look(*given, **more):
+        found = survey(*given, **more)
+        for path in paths:
+            os.chmod(path, 0)
+        for name, do in real.items():
+            def busy(path, *new, do=do, **more):
+                if shut & {str(path), *map(str, new)}:
+                    refused.append(str(path))
+                    raise held(path)
+                return do(path, *new, **more)
+            patch.setattr(os, name, busy)
+        return found
+    with monkeypatch.context() as patch:
+        patch.setattr(kit_state, "HELD_S", 0.1)
+        patch.setattr(kit_calib, "survey", look)
+        yield refused
+    for path in paths:
+        if os.path.lexists(path):
+            os.chmod(path, 0o644)
+
+
+@pytest.mark.parametrize("whose", ["our own newest", "our copy of the newest"])
+def test_the_newest_is_not_put_away_because_it_is_held_after_the_look(pc, monkeypatch, whose):
+    """FAILS FIRST (checker's M1): it was opened a second time to be judged, and what then could not be opened was called
+    old. An older one of another account came into force and stayed."""
+    pc.start(D)
+    pc.measure(D)
+    pc.start(A)
+    newest = pc.measure(A)
+    sid = A if whose == "our own newest" else B
+    pc.start(sid)
+    with shut_after_the_look(pc, monkeypatch, pc.file(sid, "arm_check.json")):
+        word = pc.start(sid)
+    assert (word["present"], word["folder"], word["changed"]) == (True, A, False) and pc.aside(sid) == []
+    assert pc.reads(sid) == newest and pc.start(sid)["folder"] == A and pc.reads(sid) == newest
+
+
+STAYS = {"our old copy, a newer arm check": (lambda pc: (pc.start(A), pc.measure(A), pc.start(B), pc.start(A)), "measure", A),
+         "our old copy, a newer skip": (lambda pc: (pc.start(A), pc.measure(A), pc.start(B), pc.start(A)), "skip", A),
+         "our own older one, a newer arm check": (lambda pc: (pc.start(B), pc.measure(B), pc.start(A)), "measure", B),
+         "our own older one, a newer skip": (lambda pc: (pc.start(B), pc.measure(B), pc.start(A)), "skip", B)}
+
+
+@pytest.mark.parametrize("before, how, whose", STAYS.values(), ids=STAYS)
+def test_what_cannot_be_moved_stays_in_force_and_the_page_says_that_it_is_old(pc, monkeypatch, before, how, whose):
+    """FAILS FIRST (checker's M2): „die neueste für diesen Roboter“ over an arm model that worked with the old one."""
+    before(pc)
+    old = json.loads(pc.file(B, "arm_check.json").read_text("utf-8"))
+    newest = getattr(pc, how)(A)
+    with shut_after_the_look(pc, monkeypatch, pc.file(B, "arm_check.json")) as refused:
+        word = pc.start(B)
+    assert refused, "it was in the way"
+    assert (word["present"], word["code"], word["folder"], word["newer"]) == (True, "stuck", whose, [A])
+    assert pc.reads(B) == old and pc.store(B).read(V1, SIZE).status == "ok", "and that is what the arm model works with"
+    word = pc.start(B)
+    assert (word["folder"], word["newer"]) == (A, []) and pc.reads(B) == newest and len(pc.lies_in(B)) == 1
+
+
+def test_an_old_one_comes_back_when_the_new_one_cannot_take_its_place(pc, monkeypatch):
+    """Our own older one is set aside, and then a scanner has the file that was just brought in."""
+    pc.start(B)
+    old = pc.measure(B)
+    pc.start(A)
+    newest, replace, refused = pc.measure(A), os.replace, []
+
+    def busy(path, new):
+        if kit_state.INCOMING in str(path):
+            refused.append(path)
+            raise held(path)
+        return replace(path, new)
+    with monkeypatch.context() as patch:
+        patch.setattr(kit_state, "HELD_S", 0.1)
+        patch.setattr(os, "replace", busy)
+        word = pc.start(B)
+    assert refused and (word["present"], word["code"], word["folder"], word["newer"]) == (True, "stuck", B, [A])
+    assert pc.reads(B) == old and pc.aside(B) == []
+    assert pc.start(B)["folder"] == A and pc.reads(B) == newest
+
+
+def test_what_is_measured_after_a_start_that_could_not_see_is_newer_all_the_same(pc, monkeypatch):
+    """FAILS FIRST (checker's m2): the clock is two years behind, and B's own folder could not be read, or no list written."""
+    from physical_ai_server.workflow.autocal import store
+
+    write = store._atomic_write_json
+
+    def no_list(path, data):
+        if path.endswith("seen.json"):
+            raise held(path)
+        return write(path, data)
+    for number, how in enumerate(("unread", "no list", "the list is lost")):
+        pc.start(A)
+        pc.measure(A)
+        pc.folder(B)
+        with monkeypatch.context() as patch:
+            if how == "unread":
+                patch.setattr(kit_state, "HELD_S", 0.1)
+                context = without(pc, patch, B)
+            else:
+                context = contextlib.nullcontext()
+                if how == "no list":
+                    patch.setattr(store, "_atomic_write_json", no_list)
+            with context:
+                word = pc.start(B)
+        assert word["code"] == {"unread": "kept", "no list": "missing" if not number else "stuck"}.get(how, word["code"]), how
+        pc.now -= datetime.timedelta(days=700)
+        newest = pc.measure(B)
+        if how == "the list is lost":
+            pc.file(B, "seen.json").write_text("{")
+        for sid in (C, A, B, A, B):
+            assert pc.start(sid)["folder"] == B and pc.reads(sid) == newest, (how, sid)
+        assert not pc.file(B, kit_calib.NO_LIST).exists()
+
+
+def test_a_start_goes_on_whatever_happens_to_the_choice(pc, monkeypatch, lines):
+    """FAILS FIRST (checker's m6): a folder that could not be listed at one moment ended the tier, three times in a row."""
+    pc.start(A)
+    measured = pc.measure(A)
+    monkeypatch.setenv("EDUBOTICS_CALIB_DIR", str(pc.folder(A)))
+    monkeypatch.setenv("EDUBOTICS_ROBOT_TYPE", V1)
+    listdir = os.listdir
+
+    def denied(path):
+        if sys._getframe(1).f_code.co_name == "_sweep":
+            raise held(path)
+        return listdir(path)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "listdir", denied)
+        assert pc.start(A)["code"] == "own"
+    monkeypatch.setattr(kit_state.Account, "_take", lambda *_: 1 / 0)
+    control = calibrations.Control()
+    kit_state.admit_arm_check(control)
+    (word,) = [event for event in control.sent if event["event"] == "arm_check"]
+    assert (word["present"], word["code"]) == (True, "kept") and pc.reads(A) == measured
+    assert [line for line in lines if "ZeroDivisionError" in line]
+
+
+# ── a step that said it had failed, and one that was cut off without a word ──────────────────────────────────
+
+def test_what_the_student_was_told_has_failed_counts_for_nobody(pc, monkeypatch):
+    """FAILS FIRST (checker's M3): a scanner has the new file, so the store can neither place nor delete it. „Der Arm-Check
+    konnte nicht gespeichert werden“ came into force at the next start, and a skip that had failed took everybody's arm check."""
+    pc.start(A)
+    first = pc.measure(A)
+    pc.start(B)
+    replace, unlink = os.replace, os.unlink
+
+    def refuse(do, what):
+        def busy(path, *more, **how):
+            if what(str(path)):
+                raise held(path)
+            return do(path, *more, **how)
+        return busy
+    for kind, what in (("measure", lambda path: ".arm_check.json." in path), ("skip", lambda path: ".camera_only.json." in path),
+                       ("skip", lambda path: path.endswith(("/arm_check.json", "/camera_only.json")))):
+        with monkeypatch.context() as patch:                 # the new file, twice; then the old one, at the skip's second step
+            patch.setattr(os, "replace", refuse(replace, what))
+            patch.setattr(os, "unlink", refuse(unlink, what))
+            with pytest.raises(PermissionError):
+                if kind == "skip":
+                    try:
+                        getattr(pc, kind)(B)
+                    except PermissionError:
+                        pc.store(B).take_back_camera_only()  # as ``service.skip_arm_check``
+                        raise
+                pc.measure(B)
+        assert any(name.endswith(".void") for name in os.listdir(pc.file(B, "x").parent)), "it could not be deleted"
+        for sid in (C, A, B, C):
+            assert pc.start(sid)["folder"] == A and pc.reads(sid) == first, (kind, sid)
+        left = os.listdir(pc.file(B, "x").parent)
+        assert not [name for name in left if name.endswith((".void", ".tmp"))], left
+        assert [name for name in pc.aside(B) if ".superseded-" in name] == []
+
+
+def test_the_note_of_a_failed_step_stays_as_long_as_its_file(pc, monkeypatch):
+    pc.start(A)
+    record = calibrations.an_arm_check(pc.utc())
+    path = pc.file(A, ".arm_check.json.abcd1234.tmp")
+    path.write_text(text_of(record))
+    note = pc.file(A, kit_calib.void_name(path.name, path.read_bytes()))
+    note.write_text("")
+    unlink = os.unlink
+
+    def busy(name, *more, **how):
+        if str(name) == str(path):
+            raise held(name)
+        return unlink(name, *more, **how)
+    with monkeypatch.context() as patch:
+        patch.setattr(kit_state, "HELD_S", 0.1)
+        patch.setattr(os, "unlink", busy)
+        assert pc.start(A)["present"] is False and note.exists() and path.exists()
+        assert pc.start(C)["present"] is False
+    assert pc.start(A)["present"] is False and not note.exists() and not path.exists()
+    path.write_text(text_of(calibrations.an_arm_check(pc.utc())))
+    pc.file(A, kit_calib.void_name(path.name, b"another content")).write_text("")
+    assert pc.start(A)["present"] is True, "a note is about one content"
+
+
+def test_both_halves_name_the_note_alike():
+    from physical_ai_server.workflow.autocal import store
+
+    for name, raw in ((".arm_check.json.x_1.tmp", b"{}\r\n"), ("camera_only.json", b"\n")):
+        assert os.path.basename(store.void_name(f"/somewhere/{name}", raw)) == kit_calib.void_name(name, raw)
+        assert kit_calib.VOID.fullmatch(kit_calib.void_name(name, raw))[1] == name
+
+
+# ── every state has its sentence, and none of them is untrue ─────────────────────────────────────────────────
+
+NEWEST = "Eine neuere ist auf diesem PC nicht vorhanden."
+
+
+def damage(pc, sid: str, how="joint_offsets_rad.1", value=0.2) -> None:
+    path = pc.file(sid, "arm_check.json")
+    path.write_text("{" if how is None else text_of(changed(json.loads(path.read_text("utf-8")), how, value)))
+
+
+def both(pc, first, second) -> None:
+    for sid in (first, second):
+        pc.start(sid)
+        pc.measure(sid)
+
+
+# {what happened: (how to come there, whose start, the word for it, whether one holds, what is said, what is not)}
+SAID = {
+    "nobody ever measured": (lambda pc: None, B, "none", False, "", None),
+    "its own": (lambda pc: both(pc, A, B), B, "own", True, "", None),
+    "another account's": (lambda pc: both(pc, B, A), C, "adopted", True, "Es gilt die Kalibrierung von „anna“ vom", None),
+    "its own had been one": (lambda pc: both(pc, B, A), B, "replaced", True, "Es gilt die neuere Kalibrierung von „anna“ vom", NEWEST),
+    "its own newest is damaged": (lambda pc: (both(pc, A, B), damage(pc, B)), B, "newer_unfit", True,
+                                  "Die neuere Kalibrierung von „ben“ ist nicht verwendbar. Es gilt eine ältere: die von „anna“ vom",
+                                  NEWEST),
+    "its own newest is cut off": (lambda pc: (both(pc, A, B), pc.start(B), damage(pc, B, None)), B, "newer_unfit", True,
+                                  "Die neuere Kalibrierung von „ben“ ist nicht verwendbar.", NEWEST),
+    "another's newest is damaged": (lambda pc: (both(pc, A, B), damage(pc, B)), C, "newer_unfit", True,
+                                    "Die neuere Kalibrierung von „ben“ ist nicht verwendbar.", NEWEST),
+    "another's is cut off": (lambda pc: (both(pc, A, B), damage(pc, B, None)), C, "adopted", True,
+                             "Nicht lesbar war zuletzt der Ordner von „ben“. Vielleicht liegt dort eine neuere.", NEWEST),
+    "only its own, and damaged": (lambda pc: (pc.start(B), pc.measure(B), damage(pc, B)), B, "rejected", False,
+                                  "Die Kalibrierung dieses Kontos ist nicht verwendbar und wurde beiseitegelegt.", "gilt"),
+    "only another's, and damaged": (lambda pc: (pc.start(A), pc.measure(A), damage(pc, A)), B, "unfit", False,
+                                    "Die Kalibrierung von „anna“ ist nicht verwendbar.", "gilt"),
+    "the newest is gone": (lambda pc: (both(pc, B, A), pc.start(C), shutil.rmtree(pc.root / "calib" / A)), C, "older", True,
+                           "Es gilt wieder eine ältere: die von „ben“ vom", NEWEST),
+    "all are gone": (lambda pc: (pc.start(A), pc.measure(A), pc.start(C), shutil.rmtree(pc.root / "calib" / A)), C, "gone", False,
+                     "Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden. Bitte neu kalibrieren.", "gilt"),
+    "another contract": (lambda pc: (pc.start(A), of_an_older_contract(pc, A)), C,
+                         "contract_changed", False, "passt nicht zu dieser Version von EduBotics. Bitte neu kalibrieren.", "gilt"),
+}
+
+
+def told(pc, sid: str, word) -> str:
+    pc.disk.names = {A: "anna", B: "ben", C: "cora", D: "dora"}
+    page = calibration.Calibration(pc.root, sid)
+    page._newest = word
+    return page._show(json.loads(json.dumps(word)))["message"]
+
+
+@pytest.mark.parametrize("before, sid, code, present, says, never", SAID.values(), ids=SAID)
+def test_what_the_page_says_is_so(pc, before, sid, code, present, says, never):
+    before(pc)
+    for again in range(2):                                   # and at the next start of the same account
+        word = pc.start(sid)
+        text = told(pc, sid, word)
+        assert (word["code"], word["present"], pc.reads(sid) is not None) == (code, present, present), again
+        assert says in text and (never is None or never not in text), text
+        assert ("bitte neu kalibrieren" in text.lower()) is (code in (
+            "newer_unfit", "rejected", "unfit", "older", "gone", "contract_changed")), text
+    assert (NEWEST in text) is (code == "adopted" and not word["unread"])
+
+
+def test_what_could_not_be_done_is_said_and_every_word_has_come_up(pc, monkeypatch):
+    """The four words of a start that something kept from its work, with an older one in force and with none."""
+    from physical_ai_server.workflow.autocal import store
+
+    monkeypatch.setattr(kit_state, "HELD_S", 0.1)
+    said = {code for _, _, code, *_ in SAID.values()}
+
+    def start(sid, code, present, says, **broken) -> None:
+        with monkeypatch.context() as patch:
+            for name, value in broken.items():
+                patch.setattr(*{"stage": (kit_state.Account, "_stage"), "unlink": (os, "unlink"), "held": (pc.disk, "held")}[name], value)
+            word = pc.start(sid)
+        text = told(pc, sid, word)
+        assert (word["code"], word["present"], pc.reads(sid) is not None) == (code, present, present)
+        assert says in text and NEWEST not in text and "Bitte die Umgebung beenden und noch einmal starten." in text, text
+        said.add(code)
+
+    def refuses(*given, **more):
+        raise held(given[-1])
+    both(pc, B, A)
+    start(C, "missing", False, "Die Kalibrierung von „anna“ konnte nicht übernommen werden. Im Moment gilt keine.", stage=refuses)
+    start(B, "stuck", True, "Die neuere Kalibrierung von „anna“ konnte nicht übernommen werden. Es gilt noch die ältere von „ben“ vom",
+          stage=refuses)
+    shut = pc.disk.held
+    start(B, "kept", True, "Der Ordner mit der Kalibrierung dieses Kontos war beim Start nicht lesbar. Es gilt, was vorher galt.",
+          held=lambda path: refuses(path) if B in str(path) else shut(path))
+    pc.start(C)
+    for sid in (A, B):
+        shutil.rmtree(pc.root / "calib" / sid)
+    unlink = os.unlink
+    start(C, "not_removed", True, "Die Kalibrierung, die jetzt gilt, ist überholt und konnte nicht entfernt werden.",
+          unlink=lambda path, *more, **how: refuses(path) if str(path).endswith("/arm_check.json") else unlink(path, *more, **how))
+    assert store.Store and said | {"next"} == set(texts_de.CALIBRATION_DE), "„next“ is the station's own look"
 
 
 def test_a_copy_that_stands_in_knows_no_more_than_its_start_did(pc, monkeypatch):
@@ -548,7 +861,7 @@ def test_behind_one_that_is_not_fit_the_order_still_counts(pc):
     pc.start(D)
     pc.store(D).write(changed(calibrations.an_arm_check(pc.utc()), "print_scale", 1.03))
     word = pc.start(C)
-    assert (word["folder"], word["refused"]) == (B, [D]) and pc.reads(C) == second
+    assert (word["folder"], word["newer"]) == (B, [D]) and pc.reads(C) == second
 
 
 @pytest.mark.parametrize("path", ["camera_pose_mat.rvec.0", "camera_pose_mat.t.1", "mat_pose.2", "fixture_xy_mat.0.0", "kb.k1", "kb.f",
@@ -559,7 +872,7 @@ def test_a_number_too_large_to_be_reckoned_with_ends_nothing(pc, path, value):
     good = pc.measure(A)
     pc.start(B)
     pc.store(B).write(changed(calibrations.an_arm_check(pc.utc()), path, value))
-    assert pc.start(C)["refused"] == [B] and pc.reads(C) == good
+    assert pc.start(C)["newer"] == [B] and pc.reads(C) == good
 
 
 BAD_CAMERA_ONLY = {
@@ -577,7 +890,7 @@ def test_camera_only_admission(pc, path, value):
     pc.skip(B)
     pc.store(B).write_camera_only(changed(pc.reads(B), path, value))
     word = pc.start(C)
-    assert (word["folder"], word["refused"]) == (A, [B]) and pc.reads(C) == good
+    assert (word["folder"], word["newer"]) == (A, [B]) and pc.reads(C) == good
     pc.start(B)
     assert pc.reads(B) == good and [name for name in pc.aside(B) if name.startswith("camera_only.rejected-")]
 
@@ -644,6 +957,37 @@ def mat_of(record: dict) -> list:
     from physical_ai_server.workflow.autocal import chain, mat_check
 
     return mat_check.w_from_m(chain.BASE_AXIS_X["v1"], record["mat_pose"]).tolist()
+
+
+def moved_tower(record: dict, by) -> dict:
+    """The same record of a tower that stands ``by`` (x, y in the robot's frame) further off, with its camera: every part of it
+    still belongs to the others."""
+    import numpy as np
+    from physical_ai_server.workflow import scene_fixture
+    from physical_ai_server.workflow.autocal import arm_check, chain, mat_check
+
+    mat = mat_check.w_from_m(base := chain.BASE_AXIS_X["v1"], record["mat_pose"])
+    off = mat[:2, :2].T @ np.array(by)
+    tags = np.asarray(record["fixture_xy_mat"]) + off
+    turn, at = chain.rodrigues(np.asarray(record["camera_pose_mat"]["rvec"])), np.asarray(record["camera_pose_mat"]["t"])
+    record = {**record, "fixture_xy_mat": tags.tolist(),
+              "camera_pose_mat": {**record["camera_pose_mat"], "t": (at - turn @ np.array([*off, 0.0])).tolist()}}
+    *pose, rms = scene_fixture.tower_pose_fit(tags @ mat[:2, :2].T + mat[:2, 3], base)
+    rotation, translation, _ = arm_check.camera_of_record(record, "v1")
+    return {**record, "lens_w": mat_check.camera_centre(rotation, translation).tolist(), "tower_pose": pose, "tower_fit_rms_m": rms}
+
+
+def test_a_tower_stands_where_the_plate_lets_it():
+    """FAILS FIRST (checker's m4): the gates knew the tower's place against its own camera alone. Forged 0.4 m away with it,
+    the tower guard kept the arm off the wrong place. A real kit's is 3 mm and 3 degrees off at most."""
+    record = calibrations.an_arm_check()
+    assert kit_state.why_not("arm_check", moved_tower(record, (0.0, 0.0)), "v1") == ""
+    assert kit_state.why_not("arm_check", moved_tower(record, (0.007, -0.007)), "v1") == ""
+    for by in ((0.05, 0.0), (-0.3, 0.3), (0.0, 5.0)):
+        assert "tower_place=" in kit_state.why_not("arm_check", moved_tower(record, by), "v1"), by
+    from physical_ai_server.workflow.autocal import arm_check, mat_check
+
+    assert arm_check.MAT_SHIFT_MAX_M + mat_check.MAT_MISPLACED_M == pytest.approx(0.035)
 
 
 def leaves(value, path=()):
@@ -728,7 +1072,6 @@ def test_a_key_twice_is_what_the_store_makes_of_it(pc):
     pc.start(A)
     record = calibrations.an_arm_check(pc.utc())
     text = text_of(record).rstrip()[:-1] + f', "print_scale": {record["print_scale"]!r}}}'
-    pc.file(A, "arm_check.json").parent.mkdir()
     pc.file(A, "arm_check.json").write_text(text.replace('"print_scale": 1', '"print_scale": 7', 1))
     assert pc.start(B)["folder"] == A and pc.reads(B)["print_scale"] == record["print_scale"]
 
@@ -803,14 +1146,30 @@ def test_a_folder_inside_that_was_opened_by_hand_is_closed_again(pc):
     assert pc.start(C)["folder"] == A and pc.reads(C) == again
 
 
-def test_a_file_the_survey_does_not_know_is_not_left_for_the_node(pc, monkeypatch):
-    """The folder inside could not be closed again: whoever may write in it may have written what lies there."""
-    monkeypatch.setattr(kit_calib, "_mend_inside", lambda *given: None)
+def test_a_folder_that_cannot_be_closed_again_costs_no_measurement(pc, monkeypatch):
+    """Somebody opened the folder inside by hand, and it cannot be closed just now: nobody else reads what lies there, and
+    nothing of it is called unfit. The next start closes it."""
     pc.start(A)
     pc.measure(A)
+    pc.start(A)
+    second = pc.measure(A)
     pc.disk.grant(pc.file(A, "x").parent, USERS, 0x1301BF, 3)
+    with monkeypatch.context() as patch:
+        patch.setattr(kit_calib, "PATIENCE_S", 0.1)
+        patch.setattr(pc.disk, "set_security", lambda *_: (_ for _ in ()).throw(held()))
+        word = pc.start(A)
+        assert (word["present"], word["code"], word["folder"]) == (True, "kept", None) and pc.reads(A) == second
+        assert pc.aside(A) == [] and pc.start(C)["present"] is False
+    assert pc.start(A)["code"] == "own" and pc.reads(A) == second and pc.start(C)["folder"] == A
+
+
+def test_a_file_others_may_change_is_not_left_for_the_node(pc):
+    pc.start(A)
+    pc.measure(A)
+    pc.disk.grant(pc.file(A, "arm_check.json"), USERS, 0x1301BF)
     for _ in range(2):
-        assert pc.start(A)["present"] is False and pc.lies_in(A) == {} and len(pc.aside(A)) == 1
+        word = pc.start(A)
+        assert (word["present"], word["code"]) == (False, "rejected") and pc.lies_in(A) == {} and len(pc.aside(A)) == 1
 
 
 def test_a_second_folder_of_one_account_is_another_folder(pc):
@@ -848,7 +1207,7 @@ def test_a_stale_record_never_beats_a_valid_one(pc):
     of_an_older_contract(pc, B)
     for sid in (C, A, B):
         word = pc.start(sid)
-        assert (word["folder"], word["refused"]) == (A, []) and pc.reads(sid) == valid
+        assert (word["folder"], word["newer"]) == (A, []) and pc.reads(sid) == valid
     assert [name.partition("-")[0] for name in pc.aside(B)] == ["arm_check.superseded"]
 
 
@@ -1010,7 +1369,7 @@ def test_our_own_file_that_cannot_be_read_stays_as_it_is(pc, monkeypatch, lines)
         return read(path, *how)
     pc.disk.read = busy
     word = pc.start(A)
-    assert (word["present"], word["folder"], word["unread"]) == (True, None, [A]) and pc.reads(A) == measured
+    assert (word["present"], word["folder"], word["code"]) == (True, None, "kept") and pc.reads(A) == measured
     assert [line for line in lines if "own calibration folder cannot be read" in line]
     pc.disk.read = read
     assert pc.start(A)["folder"] == B
@@ -1039,16 +1398,16 @@ def test_no_calibration_folder_at_all_changes_nothing(pc, monkeypatch, lines):
     monkeypatch.setattr(kit_calib.os, "listdir", lambda path: (_ for _ in ()).throw(PermissionError(errno.EACCES, "denied")))
     word = kit_state.Account(pc.root / "calib" / A, V1).choose()
     monkeypatch.undo()
-    assert (word["present"], word["folder"], word["unread"]) == (True, None, [A])
+    assert (word["present"], word["folder"], word["code"]) == (True, None, "kept")
     assert json.loads(pc.file(A, "arm_check.json").read_text("utf-8")) == measured
 
 
 # ── a disk that is full, a file that cannot be moved ─────────────────────────────────────────────────────────
 
-def test_a_full_disk_leaves_no_older_calibration_in_force(pc, monkeypatch):
-    """The newer one cannot be written down. What is known to be older is out of use all the same; the next start repairs it."""
+def test_a_full_disk_leaves_in_force_what_was_and_says_so(pc, monkeypatch):
+    """The newer one cannot be written down: no lesson without a calibration for that. The next start repairs it."""
     pc.start(A)
-    pc.measure(A)
+    first = pc.measure(A)
     pc.start(B)
     second = pc.measure(B)
 
@@ -1057,7 +1416,8 @@ def test_a_full_disk_leaves_no_older_calibration_in_force(pc, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(kit_state.Account, "_stage", full)
         word = pc.start(A)
-    assert word["present"] is False and pc.lies_in(A) == {} and len(pc.aside(A)) == 1
+    assert (word["present"], word["code"], word["folder"], word["newer"]) == (True, "stuck", A, [B])
+    assert pc.reads(A) == first and pc.aside(A) == []
     assert pc.start(A)["folder"] == B and pc.reads(A) == second
 
 
@@ -1095,7 +1455,7 @@ def test_what_cannot_be_moved_is_not_overwritten(pc, monkeypatch, lines):
     with monkeypatch.context() as patch:
         patch.setattr(platform_compat, "replace_with_retry", stuck)
         word = pc.start(A)
-    assert pc.reads(A) == first and (word["folder"], word["code"]) == (A, "own")
+    assert pc.reads(A) == first and (word["folder"], word["code"], word["newer"]) == (A, "stuck", [B])
     assert [line for line in lines if "could not set the arm_check aside (PermissionError 32)" in line]
     assert pc.start(A)["folder"] == B
 
@@ -1155,22 +1515,8 @@ def test_what_never_came_to_its_place_is_held_to_every_bound(pc):
     forged = changed(calibrations.an_arm_check(pc.utc()), "print_scale", 1.03)
     (folder / ".arm_check.json.abcd1234.tmp").write_text(text_of(forged))
     word = pc.start(C)
-    assert (word["folder"], word["refused"]) == (B, [A]) and pc.reads(C) == good
+    assert (word["folder"], word["newer"]) == (B, [A]) and pc.reads(C) == good
     assert pc.start(A)["folder"] == B and pc.waits_in(A) == [] and [name for name in pc.aside(A) if ".rejected-" in name]
-
-
-def test_a_disk_that_is_full_at_that_moment_rejects_nothing(pc, monkeypatch, tmp_path):
-    """It cannot be judged then, which says nothing about it: it is not set aside, and the next start takes it."""
-    pc.start(A)
-    second = pc.stopped_while_saving(A)
-    with monkeypatch.context() as patch:
-        def full(path, raw):
-            raise OSError(errno.ENOSPC, "no space left", str(path))
-        patch.setattr(Path, "write_bytes", full)
-        word = pc.start(A)
-    assert (word["present"], word["unread"], word["refused"]) == (False, [A], [])
-    assert pc.aside(A) == [] and pc.waits_in(A) == [second]
-    assert pc.start(A)["code"] == "own" and pc.reads(A) == second
 
 
 def test_it_is_put_in_its_place_although_the_list_cannot_be_written(pc, monkeypatch):
@@ -1187,24 +1533,6 @@ def test_it_is_put_in_its_place_although_the_list_cannot_be_written(pc, monkeypa
         patch.setattr(store, "_atomic_write_json", full)
         assert pc.start(A)["created_utc"] == second["created_utc"] and pc.reads(A) == second
     assert pc.start(A)["changed"] is True and pc.start(A)["changed"] is False and pc.reads(A) == second
-
-
-def test_a_scanner_that_has_what_was_just_brought_in_rejects_nothing(pc, monkeypatch):
-    """The store answers „none“ for a file it could not open as well."""
-    pc.start(A)
-    second = pc.stopped_while_saving(A)
-    real = io.open
-
-    def busy(path, *how, **more):
-        if kit_state.INCOMING in str(path) and "w" not in "".join(map(str, how)):
-            raise held(path)
-        return real(path, *how, **more)
-    with monkeypatch.context() as patch:
-        patch.setattr("builtins.open", busy)
-        patch.setattr(io, "open", busy)                      # pathlib's
-        word = pc.start(A)
-    assert (word["present"], word["unread"], word["refused"]) == (False, [A], []) and pc.aside(A) == []
-    assert pc.start(A)["code"] == "own" and pc.reads(A) == second
 
 
 def test_it_waits_on_while_the_old_one_cannot_be_moved(pc, monkeypatch):
@@ -1347,7 +1675,7 @@ SCENES = {
     "a copy of an older arm check": lambda pc: (pc.start(C), pc.measure(C), pc.start(A)),
     "a copy of an older skip": lambda pc: (pc.start(C), pc.skip(C), pc.start(A)),
     "one that never came to its place": lambda pc: (pc.start(A), pc.measure(A), pc.stopped_while_saving(A)),
-    "something damaged": lambda pc: (pc.start(A), pc.file(A, "x").parent.mkdir(), pc.file(A, "arm_check.json").write_text("{")),
+    "something damaged": lambda pc: (pc.start(A), pc.file(A, "arm_check.json").write_text("{")),
 }
 
 
@@ -1426,6 +1754,8 @@ class School:
         sid = self.dice.choice((A, B, C, D))
         there = [other for other in (A, B, C, D) if other != sid and (self.pc.root / "calib" / other).exists()]
         shut = self.dice.choice(there) if there and self.dice.random() < 0.2 else None
+        if self.dice.random() < 0.15:
+            return self.start_blind(sid)
         hold = self.pc.disk.held
 
         def refuse(path):
@@ -1437,8 +1767,38 @@ class School:
             patch.setattr(self.pc.disk, "held", refuse)
             self.start_of(sid, shut)
 
+    def start_blind(self, sid: str) -> None:
+        """Its own folder cannot be read, or no list can be written: what holds stays, and what is measured then is newer."""
+        from physical_ai_server.workflow.autocal import store
+
+        self.pc.folder(sid)
+        before, write = self.pc.reads(sid), store._atomic_write_json
+
+        def refuse(path, data):
+            if path.endswith("seen.json"):
+                raise held(path)
+            write(path, data)
+        with self.patch.context() as patch:
+            patch.setattr(kit_state, "HELD_S", 0.0)
+            own = self.dice.random() < 0.5
+            if not own:
+                patch.setattr(store, "_atomic_write_json", refuse)
+            with without(self.pc, patch, sid) if own else contextlib.nullcontext():
+                word = self.pc.start(sid)
+        assert not own or word["code"] == "kept" and self.pc.reads(sid) == before
+        listed = kit_calib.survey(self.pc.root / "calib").lists[sid].seen
+        for mark, (number, whose, _) in self.made.items():   # nobody can say any more which of the two sessions these are from
+            if whose == sid and mark not in listed:
+                self.blind[number] = kit_calib.EVERYBODY
+        self.at_the_robot, self.measured, self.shut = sid, False, kit_calib.EVERYBODY
+        self.done["blind"] += 1
+
+    def fail(self) -> None:
+        self.pc.fails_while_saving(self.at_the_robot)
+
     def start_of(self, sid: str, shut) -> None:
-        folder, before = self.pc.folder(sid), self.on_the_disk()
+        folder, before, holds = self.pc.folder(sid), self.on_the_disk(), self.pc.reads(sid)
+        had = kit_calib.survey(self.pc.root / "calib").lists.get(sid, kit_calib.List())
         there = {made[0] for made in before}
         copies = [self.made[kit_calib.fingerprint(record)] for record in self.pc.lies_in(sid).values()]
         before = sorted([made for made in before if made[1] != shut] + [made for made in copies if made[1] == shut],
@@ -1448,8 +1808,10 @@ class School:
                 steps = cut(patch, self.dice.randrange(9))
                 kit_state.Account(folder, V1).choose()
             self.done["cut"] += steps["steps"] > 0
-            newest = {made[0] for made in before[-1:]} & there       # not of a copy whose original is gone and cannot be asked for
-            assert newest <= {made[0] for made in self.on_the_disk()}, "the newest stays where it is"
+            after = self.on_the_disk()
+            for made in before[-1:]:                         # but for a copy whose original is gone and cannot be asked for
+                assert made[0] not in there or made in after or any(self.only_dates(made, other) for other in after), (
+                    "the newest stays where it is")
             return
         word = self.pc.start(sid)
         self.at_the_robot, self.measured, self.shut = sid, False, shut
@@ -1460,15 +1822,24 @@ class School:
             return
         number, whose, record = before[-1]
         taken = read is not None and self.made[kit_calib.fingerprint(read)]
-        if taken and taken[0] != number and self.blind[number] == taken[1] and self.blind[taken[0]] == whose:
-            self.done["neither could read the other"] += 1   # nothing is known of the two but their dates
-            return
+        if taken and taken[0] != number:
+            stays = taken[1] == shut and holds is not None and kit_calib.fingerprint(read) == kit_calib.fingerprint(holds)
+            unknown = kit_calib.fingerprint(record) not in had.seen and {whose, kit_calib.EVERYBODY} & {*had.unread}
+            if stays and unknown or self.only_dates(before[-1], taken):      # what has no answer changes nothing
+                self.done["stays" if stays else "only the dates"] += 1
+                return
         assert read is not None and {**read, "target_removed": 0} == {**record, "target_removed": 0}, (number, word)
         assert word["folder"] == whose and len(self.pc.lies_in(sid)) == 1
         kept = [json.loads(self.pc.file(sid, name).read_text("utf-8")) for name in self.pc.aside(sid)]
         for number, whose, record in before[:-1]:
             if whose == sid:
                 assert {**record, "target_removed": 0} in [{**one, "target_removed": 0} for one in kept], "nothing measured is lost"
+
+    def only_dates(self, one, other) -> bool:
+        """Nothing else is known of the two: each was measured after a start that could not read the other's folder, or both by
+        one account, and the start between them could write nothing down."""
+        return self.blind[one[0]] in (other[1], kit_calib.EVERYBODY) and (
+            one[1] == other[1] or self.blind[other[0]] in (one[1], kit_calib.EVERYBODY))
 
     def measure(self) -> None:
         sid, record = self.at_the_robot, calibrations.an_arm_check(self.pc.utc())
@@ -1513,9 +1884,9 @@ class School:
         self.at_the_robot = None
 
     def one_day(self) -> None:
-        what = self.dice.choices(("start", "measure", "skip", "stop", "flag", "clock", "tool", "reset"),
-                                 (8, 3, 3, 1, 1, 2, 1, 0.3))[0]
-        if what in ("measure", "skip", "stop", "flag", "reset") and self.at_the_robot is None:
+        what = self.dice.choices(("start", "measure", "skip", "stop", "fail", "flag", "clock", "tool", "reset"),
+                                 (8, 3, 3, 1, 1, 1, 2, 1, 0.3))[0]
+        if what in ("measure", "skip", "stop", "fail", "flag", "reset") and self.at_the_robot is None:
             what = "start"
         if what == "clock" and self.measured:                # two of one session, one of them cut off, go by the clock
             what = "start"
@@ -1530,7 +1901,7 @@ def test_whatever_happens_the_last_measurement_holds(pc, monkeypatch, seed):
         school.one_day()
     done = school.done
     assert min(done["start"], done["cut"], done["measure"], done["skip"], done["clock"], done["cut in the store"], done["unread"],
-               done["stop"]) >= 5, done
+               done["stop"], done["fail"], done["blind"]) >= 5, done
     assert len(school.made) > 40
 
 

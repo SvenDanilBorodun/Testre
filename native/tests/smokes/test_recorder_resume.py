@@ -44,6 +44,7 @@ from test_recorder_and_daten_smokes import (  # noqa: E402
 
 FLEET = Path(SERVER_PARENT) / "test" / "fixtures" / "lerobot_051_dataset" / "lena" / "omx_f_alt"
 BOUND_S = 180      # measured 7 s for the longest child on a workstation (Apple M5 Pro)
+READING, WRITING, REMOVAL = 1, 2, 4               # what CreateFileW calls FILE_SHARE_*
 # The dataset of task 'alt' of user 'smoke' on an omx_f: where Session's DataManager looks for it.
 NAME = "omx_f_alt"
 
@@ -183,9 +184,9 @@ if mode == 'held':
     what, take = {'info.json': (dataset_paths.live_dir(DATASET) / 'meta' / 'info.json', 1), 'the marker': (marker, 1),
                   'the marker at the end': (marker, 2)}[sys.argv[3]]
     session.run_while(lambda: session.dm._record_episode_count < take or session.dm._buffer_size() < 25)
-    # Python's own open: on Windows nobody may replace or remove that file until it closes. A scanner shares even that.
-    opens = {'a program': 'f = open(sys.argv[1])',
-             'a scanner': 'import _winapi as w; w.CreateFile(sys.argv[1], 0x80000000, 7, 0, 3, 0, 0)'}[sys.argv[4]]
+    opens = 'f = open(sys.argv[1])'
+    if sys.platform == 'win32':                              # it reads, and shares what the number says
+        opens = f'import _winapi; _winapi.CreateFile(sys.argv[1], 0x80000000, {int(sys.argv[4])}, 0, 3, 0, 0)'
     program = subprocess.Popen([sys.executable, '-I', '-c', f'import sys, time; {opens}; print(); sys.stdout.flush(); '
                                 'time.sleep(2)', str(what)], stdout=subprocess.PIPE)
     program.stdout.readline()
@@ -288,15 +289,18 @@ def test_a_kill_inside_a_save_costs_that_take_alone(dataset, student, layout, no
 
 @pytest.mark.stack
 @IN_BOTH_LAYOUTS
-@pytest.mark.parametrize("what, program", [
-    ("info.json", "a program"), ("the marker", "a program"), ("the marker at the end", "a program"),
-    *(pytest.param(what, "a scanner", marks=pytest.mark.skipif(sys.platform != "win32", reason="how Windows shares a file"))
-      for what in ("the marker", "the marker at the end"))])
-def test_a_file_another_program_holds_for_a_moment_costs_the_lesson_nothing(dataset, student, layout, what, program):
-    """On Windows the recorder can neither write, replace nor remove it meanwhile, but for a scanner's, which it need not wait
-    for. The page sees nothing of it, the next take is noted as ever, and the finished lesson carries no crash marker."""
-    report = _report("held", student, layout, what, program)
-    assert report.pop("waited") is (sys.platform == "win32" and program == "a program"), "the recorder went on without it"
+@pytest.mark.parametrize("what, shares, waits", [
+    pytest.param("info.json", READING, True, id="info.json, and lets nobody write"),
+    pytest.param("the marker", READING | WRITING, True, id="the marker, as Python's open does"),
+    pytest.param("the marker at the end", READING | WRITING, True, id="the marker at the end, as Python's open does"),
+    *(pytest.param(what, READING | WRITING | REMOVAL, False, id=f"{what}, as a scanner does", marks=pytest.mark.skipif(
+        sys.platform != "win32", reason="how Windows shares a file")) for what in ("the marker", "the marker at the end"))])
+def test_a_file_another_program_holds_for_a_moment_costs_the_lesson_nothing(dataset, student, layout, what, shares, waits):
+    """On Windows a program that has a file open says what others may do meanwhile. The recorder waits exactly for one that does
+    not share what it needs: LeRobot writes ``info.json`` in place, the marker is replaced, and removed at the end. The page
+    sees nothing of it, the next take is noted as ever, and the finished lesson carries no crash marker."""
+    report = _report("held", student, layout, what, str(shares))
+    assert report.pop("waited") is (waits and sys.platform == "win32"), "it waited for nothing, or not at all"
     assert report.pop("noted", 4) == 4
     assert report == _went_on(5, 25 + 3 * 30) | {"saved": 3}
     assert not dataset.with_name(f"{NAME}.session.json").exists()

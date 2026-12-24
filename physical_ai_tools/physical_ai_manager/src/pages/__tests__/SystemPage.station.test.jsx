@@ -783,6 +783,10 @@ describe('the cameras', () => {
     await press('Kameras suchen');
     expect(screen.getAllByText(says)).toHaveLength(1);
     expect(refusal()).toHaveTextContent(says);
+    answers['GET /cameras/scan'] = [503, { ok: false, message: 'Etwas anderes.' }];
+    await press('Kameras suchen');
+    expect(refusal()).toHaveTextContent('Etwas anderes.');
+    expect(screen.getByText(says)).toBeInTheDocument();
   });
 
   it('a role is offered for the kit\'s cameras only', async () => {

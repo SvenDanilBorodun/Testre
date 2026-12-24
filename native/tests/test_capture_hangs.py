@@ -335,9 +335,11 @@ def test_a_loose_plug_of_the_v1_s_comes_back_by_itself():
         assert roles.NOBODY not in [said["sure"] for said in app.said if said["event"] == "camera_is"]
 
 
-def test_a_role_that_moved_says_so_while_the_lesson_runs():
+def test_a_role_that_moved_says_so_while_the_lesson_runs(monkeypatch):
     """Found again by its model in another socket, it may be another one of that model nobody ever saw beside it: the page says
     the move for as long as this lesson has the camera. In its own socket there is nothing to say; the next lesson begins anew."""
+    lines: list = []
+    monkeypatch.setattr(ops._LOGGER, "info", lines.append)
     camera = fake_pc.Camera("tower", fps=30.0)
     moved = texts_de.CAPTURE_REBOUND_DE.format(role=SCENE)
     with App(camera, scene=camera) as app:
@@ -352,6 +354,11 @@ def test_a_role_that_moved_says_so_while_the_lesson_runs():
         assert (state["ok"], state["message"]) == (True, moved), "the picture is there: a warning and no fault"
         time.sleep(2.5)
         assert app.wait_for("scene", state=bridge.STREAMING)["message"] == moved
+        camera.luma = 10
+        app.wait_for("scene", state=bridge.STREAMING, message=texts_de.CAPTURE_TOO_DARK_DE.format(role=SCENE))
+        camera.luma = 130                        # what somebody can do something about comes first
+        app.wait_for("scene", state=bridge.STREAMING, message=moved)
+        assert [line for line in lines if moved in line] == ["[WARNUNG] " + moved], "once in the Protokoll"
         found = [said for said in app.said if said["event"] == "camera_is"][-1]
         app.kit = [{**app.kit[0], **{key: found[key] for key in ("path", "arrived", "sure")}}]        # as the station keeps it
         app.lesson()

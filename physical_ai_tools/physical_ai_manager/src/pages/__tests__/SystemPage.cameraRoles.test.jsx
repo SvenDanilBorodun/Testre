@@ -235,8 +235,10 @@ describe('an OMX Pi renders and posts exactly as it did', () => {
     await renderWithCameras(statusFixture({ cameras: [{ path: '/dev/video9', role: 'scene' }] }));
     await userEvent.selectOptions(screen.getByLabelText(`Rolle für ${CAM.name}`), 'gripper');
     scannedCameras = [CAM2];
+    refreshAgentStatus.mockClear();
     await userEvent.click(screen.getByRole('button', { name: 'Kameras suchen' }));
     await screen.findByLabelText(`Rolle für ${CAM2.name}`);
+    expect(refreshAgentStatus).not.toHaveBeenCalled();
     await userEvent.selectOptions(screen.getByLabelText(`Rolle für ${CAM2.name}`), 'scene');
     await userEvent.click(screen.getByRole('button', { name: 'Zuordnung speichern' }));
     await waitFor(() => expect(rolesPosts).toHaveLength(1));

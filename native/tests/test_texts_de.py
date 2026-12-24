@@ -2,8 +2,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Every sentence the station and the capture process show a student is German with real umlauts (Rule 1; spec C, C4-08a,
-C4-10).
+"""Every sentence the station, the robot tier and the capture process show a student is German with real umlauts (Rule 1; spec C,
+C4-08a, C4-09, C4-10).
 
 ``german_detail_lint.py`` reads string literals at ``message=``; the station passes its sentences by name, so its rules are
 applied to the sentences here, as ``test_managed_training_lockstep.py`` does for the training's.
@@ -26,6 +26,7 @@ CAPTURE_SOURCES = REPO / "native" / "capture" / "edubotics_capture"
 sys.path[:0] = [str(STATION.parent), str(CAPTURE_SOURCES.parent)]
 from edubotics_capture import texts_de as capture_texts  # noqa: E402
 from edubotics_robot import control  # noqa: E402
+from edubotics_robot import texts_de as robot_texts_de  # noqa: E402
 from edubotics_station import ports, school_proxy, settings, supervisor, texts_de  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
@@ -43,7 +44,7 @@ def sentences(module) -> dict:
     return found
 
 
-SENTENCES = {(module.__name__.rpartition(".")[2], *key): text for module in (texts_de, ports, school_proxy, settings)
+SENTENCES = {(module.__name__, *key): text for module in (texts_de, ports, school_proxy, settings, robot_texts_de)
              for key, text in sentences(module).items()}
 SENTENCES.update({("capture", *key): text for key, text in sentences(capture_texts).items()})
 SENTENCES.update({("control", *key): text for key, text in sentences(control).items()})
@@ -90,7 +91,7 @@ def test_every_sentence_is_used_and_every_placeholder_is_filled():
 
 
 @pytest.mark.parametrize("name", ["TIER_NOT_READY_DE", "TIER_KEEPS_ENDING_DE", "NOT_BACK_DE", "STOPPED_DE", "CANCELLED_DE",
-                                  "START_FAILED_DE", "NOTHING_RAN_DE", "BROKE_DE", "LOOK_FAILED_DE"])
+                                  "START_FAILED_DE", "NOTHING_RAN_DE", "BROKE_DE", "LOOK_FAILED_DE", "KIT_IN_USE_DE"])
 def test_no_sentence_about_an_end_says_what_the_arm_does_then(name):
     """These are read an hour later as well. ``ARM_DE`` says it, and the station takes that back when it is over."""
     assert not [word for word in ("Strom", "weich", "sinkt", "Minuten lang", "stütze") if word in getattr(texts_de, name)]
@@ -111,3 +112,9 @@ def test_no_answer_of_the_station_is_a_literal():
               and lint.GERMAN_CHARS.search(node.value) and not node.value.startswith(("The ", "``", "This", "Tele", "The\n"))
               and "\n" not in node.value and node.value != "ZURÜCKSETZEN" and " " in node.value and "„" not in node.value]
     assert german == []
+
+
+def test_every_sentence_of_the_robot_tier_is_used():
+    code = "".join(path.read_text("utf-8") for path in (STATION.parent / "edubotics_robot").rglob("*.py"))
+    names = [name for name in vars(robot_texts_de) if name.endswith("_DE")]
+    assert len(names) >= 5 and [name for name in names if f"texts_de.{name}" not in code] == []

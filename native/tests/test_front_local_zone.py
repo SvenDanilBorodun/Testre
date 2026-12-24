@@ -33,8 +33,9 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 ENGINE = REPO / "native" / "engine"
 MANAGER = REPO / "physical_ai_tools" / "physical_ai_manager"
-sys.path.insert(0, str(ENGINE))
+sys.path[:0] = [str(ENGINE), str(Path(__file__).resolve().parent / "tools")]
 from edubotics_proc import listening_loop, net  # noqa: E402
+import product_path  # noqa: E402
 
 pytestmark = pytest.mark.stack
 
@@ -643,11 +644,11 @@ def test_the_station_loads_nothing_of_the_robot():
     """The System page must come up when the robot's stack does not (a damaged numpy or torch DLL): the front's
     imports hold no module of the robot tier, no message builder and no numpy. And importing the entry point loads no
     aiohttp, which makes its TLS contexts at import: ``main()`` can put Windows' certificate store in first (P17)."""
-    probe = ("import json, sys\nsys.path.insert(0, sys.argv[1])\n"
+    probe = (product_path.CODE + "import json\n"
              "import edubotics_station.__main__\nearly = sorted(sys.modules)\n"
              "import edubotics_station.front\nprint(json.dumps([early, sorted(sys.modules)]))")
-    result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", probe, str(ENGINE)], capture_output=True,
-                            text=True, timeout=CHILD_TIMEOUT_S, stdin=subprocess.DEVNULL)
+    result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", probe], capture_output=True, text=True,
+                            timeout=CHILD_TIMEOUT_S, stdin=subprocess.DEVNULL)
     assert result.returncode == 0, result.stderr
     early, everything = json.loads(result.stdout)
     assert "edubotics_station.__main__" in early and "aiohttp" not in early

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import collections
 import hashlib
 import json
 import os
@@ -412,6 +413,91 @@ def test_whoever_sees_a_phase_sees_what_belongs_to_it(tmp_path, monkeypatch):
     assert phase == status.index("self._supervisor") < status.index("self._last_end()") and status.count("self._supervisor.phase") == 1
 
 
+SEEN = ("phase", "last_end", "stuck", "verdict", "robot", "capture_state", "takes_pictures", "sandbox", "arm_is_alone")
+
+
+class Interrupted:
+    """A supervisor whose reader is stopped once: so many ``reads`` of it at one moment, whatever comes after at a later one."""
+
+    def __init__(self, first: dict, reads: int, then: dict) -> None:
+        self._moments, self._reads = (first, then), reads
+
+    def __getattr__(self, name: str):
+        self._reads -= 1
+        return self._moments[self._reads < 0][name]
+
+
+@pytest.mark.parametrize("stuck, hung_s", [(False, 0.0), (True, 0.0), (True, arm_watch.LETS_GO_S)],
+                         ids=["a crash", "a part that cannot be ended", "nor for longer than the board holds"])
+def test_no_answer_tells_of_an_end_without_its_arm(tmp_path, monkeypatch, stuck, hung_s):
+    """A tier dies with the arm under power. What the supervisor sets then is filmed, and the answer read off the film with every
+    interruption there can be."""
+    film, kill = [], supervisor._Child.kill
+
+    def filmed(station) -> None:
+        film.append({**{name: getattr(station, name) for name in SEEN}, "runs": lambda child: False})
+
+    class Filmed(supervisor.Supervisor):
+        def __setattr__(self, name, value) -> None:
+            super().__setattr__(name, value)
+            if name in SEEN and film:
+                filmed(self)
+    monkeypatch.setattr(supervisor, "Supervisor", Filmed)
+    monkeypatch.setattr(supervisor, "CRASHES", 1)
+    monkeypatch.setattr(supervisor, "ARM_LINK_END_S", 0.3)
+    monkeypatch.setattr(supervisor, "KILL_WAIT_S", 0.3)
+    with Station(tmp_path, robot={"arm": {"torqued": True}}) as station:
+        station.stage.order(arm_link={"ignores_the_end": stuck})
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        station.the_pair_is_connected()
+        for name in ("tier_is_gone", "pair_is_gone"):
+            def noted(done=getattr(station.supervisor.arm, name)) -> None:
+                done()
+                filmed(station.supervisor)
+            monkeypatch.setattr(station.supervisor.arm, name, noted)
+        end = time.monotonic() + 30
+        while station.supervisor.arm_is_alone:
+            assert time.monotonic() < end
+            time.sleep(0.01)
+        filmed(station.supervisor)                                   # from here on
+        monkeypatch.setattr(supervisor._Child, "kill", (lambda child: None) if stuck else kill)
+        station.kill("robot")
+        station.wait_for(supervisor.ENDING if stuck else supervisor.DOWN)
+        while station.supervisor.last_end is None:
+            assert time.monotonic() < end
+            time.sleep(0.01)
+        if hung_s:
+            station.supervisor.arm.until -= hung_s
+            film.clear()                                             # no answer takes that long
+            filmed(station.supervisor)
+        monkeypatch.setattr(supervisor._Child, "kill", kill)
+        station.wait_for(supervisor.DOWN)
+        seen, robot = station.kit.last_read(), station.supervisor.robot
+        api = system_api.SystemApi(None, types.SimpleNamespace(
+            last_read=lambda: seen, holder=lambda: None, arm_left_s=lambda: None, robot=lambda: robot, holds=True, refused="",
+            untrusted_folders=0), station.policy, station.protokoll, "3.0.1")
+
+    async def at_once(ask):
+        return ask()
+    monkeypatch.setattr(system_api, "_beside", at_once)
+    monkeypatch.setattr(system_api, "_lan_ip", lambda: "")
+    moments = [now for now, before in zip(film, [None, *film]) if now != {**(before or {}), "runs": now["runs"]}]
+    told, loop = collections.Counter(), asyncio.new_event_loop()
+    for number, first in enumerate(moments):
+        for then in moments[number:]:
+            for reads in range(20):
+                api._supervisor = Interrupted(first, reads, then)
+                said = json.loads(loop.run_until_complete(api._status(None, "local")).body)
+                code = said["last_end"] and said["last_end"]["code"]
+                told[said["environment"], code] += 1
+                if code is not None or said["environment"] in ("ending", "waiting", "down"):
+                    assert said["arm"]["warning"], (said["environment"], code, reads, first, then)
+                    assert said["arm"]["torqued"] is None, (said["environment"], code, reads, first, then)
+    loop.close()
+    how = "broke" if stuck else "crashed"
+    assert {code for _, code in told} == ({how} if hung_s else {None, how}) and told["down", how] and bool(told["up", None]) is not bool(hung_s)
+
+
 def test_the_status_warns_of_an_arm_while_it_is_true(tmp_path, monkeypatch):
     """What somebody beside the arm has to know, on every tab: first what cannot be ended, then the arm nobody holds."""
     monkeypatch.setattr(supervisor, "ROBOT_TIER_STOP_BUDGET_S", 0.3)
@@ -441,6 +527,14 @@ def test_the_status_warns_of_an_arm_while_it_is_true(tmp_path, monkeypatch):
         monkeypatch.setattr(kit_state, "time", types.SimpleNamespace(
             sleep=time.sleep, time=time.time, monotonic=lambda: time.monotonic() + arm_watch.LETS_GO_S))
         assert warning() == "", "the board has let go: that sentence is untrue now"
+
+
+def test_a_lock_nobody_can_read_makes_no_arm_limp(tmp_path, monkeypatch):
+    """A look saw it limp. Whether another account had the robot since, nobody can say: so nobody says that it is."""
+    with Station(tmp_path) as station:
+        assert station.ask("GET", "/status")[1]["arm"]["torqued"] is False
+        monkeypatch.setattr(station.kit, "robot", lambda: None)
+        assert station.ask("GET", "/status")[1]["arm"]["torqued"] is None
 
 
 def test_an_arm_another_account_left_is_warned_of_in_every_window(tmp_path):
@@ -568,7 +662,7 @@ def test_a_second_account_is_told_who_holds_the_kit(tmp_path, disk):
         with Station(tmp_path / "eva", account=EVA, kit_root=root, for_machine=True) as station:
             code, status = station.ask("GET", "/status")
             assert code == 200 and status["hardware_ready"] is False and status["kit"]["holder"] == "SCHULE\\max"
-            assert status["arm"]["follower"]["message"] == said
+            assert status["arm"]["follower"]["message"] == said + " Der Arm kann unter Strom stehen."
             assert station.ask("POST", "/environment/start", {}) == (400, {"ok": False, "message": said})
             assert station.ask("POST", "/scan-arms", {"force": True})[1]["message"] == said
             assert station.ask("POST", "/factory-reset", {"confirm": True, "confirm_again": True,
@@ -672,15 +766,16 @@ def test_a_class_that_switches_users_shares_the_robot(tmp_path, disk):
             assert at(second) == (True, None, "")
             assert second.ask("POST", "/environment/start", {})[0] == 200
             in_use = texts_de.KIT_IN_USE_DE.format(name="eva")
-            assert at(second) == (True, "eva", "") and at(first) == (False, "eva", in_use)
+            assert at(second) == (True, "eva", "") and at(first) == (False, "eva", in_use + " Der Arm kann unter Strom stehen.")
             disk.account = MAX.sid
             assert first.ask("POST", "/environment/start", {})[1]["message"] == in_use
             assert first.ask("POST", "/scan-arms", {"force": True})[1]["message"] == in_use
+            assert first.ask("GET", "/status")[1]["last_end"]["message"] == in_use, "read an hour later as well: no word of the arm"
             assert second.ask("POST", "/environment/stop", {})[0] == 200
             second.let_go()
             assert at(first) == (False, None, texts_de.ARMS_NOT_ASKED_DE), "her last look came to nothing"
             assert first.ask("POST", "/environment/start", {})[0] == 200
-            assert at(second) == (False, "SCHULE\\max", texts_de.KIT_IN_USE_DE.format(name="SCHULE\\max"))
+            assert at(second) == (False, "SCHULE\\max", texts_de.KIT_IN_USE_NOW_DE.format(name="SCHULE\\max"))
 
 
 def test_a_start_that_goes_without_a_look_takes_the_robot_all_the_same(tmp_path, disk):
@@ -850,6 +945,9 @@ def test_the_status_says_what_the_arm_link_said(tmp_path, monkeypatch, disk):
         _, status = station.ask("GET", "/status")
         assert status["arm"] == {"torqued": True, "partial_samples": 4, "warning": "", "follower": {"state": "ok", "code": "ok", "message": ""},
                                  "leader": {"state": "fault", "code": "leader_bus_silent", "message": "Kein Strom."}}
+        for robot in (("another", 1, b"word"), None):
+            monkeypatch.setattr(station.kit, "robot", lambda robot=robot: robot)
+            assert station.ask("GET", "/status")[1]["arm"]["torqued"] is None, "another account had the robot since"
         assert status["firmware"]["version"] == "1.2.3" and status["firmware"]["protocol"] == 7
         assert status["kit"]["untrusted_folders"] == 1 and status["lan_ip"] == "10.1.2.3"
         assert station.ask("GET", "/roboter-studio/status")[1]["has_leader"] is False

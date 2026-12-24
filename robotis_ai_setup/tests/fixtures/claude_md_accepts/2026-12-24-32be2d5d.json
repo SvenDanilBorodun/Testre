@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "the time of a camera begins with its first try, and whether it may work is worked out when asked",
+ "changes": [
+  ".claude/rules/native-capture.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

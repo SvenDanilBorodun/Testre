@@ -232,7 +232,9 @@ def test_a_kill_inside_a_save_costs_that_take_alone(dataset, student, layout, no
         assert old.pop("holds")
         marker.write_text(json.dumps(old), "utf-8")
         refused = _report("unreadable", student, layout)
-        assert refused["started"] is False and "wähle dort „Reparieren“" in refused["sentence"], refused
+        assert refused["started"] is False and refused["sentence"].startswith(
+            "Die letzte Aufnahme von „alt“ wurde unterbrochen"), refused
+        assert marker.is_file(), "nobody has looked at it yet"
         repaired = _report("repaired", student, layout)
         assert (repaired["intact"], repaired["kept"], repaired["left_out"]) == (False, 3, [4]), repaired
     assert _report("records", student, layout) == _went_on(5, 25 + 3 * 30, lost)

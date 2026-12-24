@@ -38,6 +38,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import textwrap
 import threading
 import time
@@ -153,7 +154,11 @@ def env(tmp_path_factory):
         import fakehub_store as FS
     finally:
         sys.path.remove(str(fakehub))
-    yield types.SimpleNamespace(base=base, fakehub=fakehub, hub_root=hub_root, wrap=base / 'wrap', FS=FS)
+    # Where LeRobot reads a dataset through: a short folder, as the native app has one (robot_env.READ_CACHE). Its whole path
+    # comes a second time in a name inside it, and Windows opens none of 260 characters.
+    cache = tempfile.mkdtemp()
+    yield types.SimpleNamespace(base=base, fakehub=fakehub, hub_root=hub_root, wrap=base / 'wrap', FS=FS, cache=cache)
+    shutil.rmtree(cache, ignore_errors=True)
     if saved is None:
         os.environ.pop('FAKEHUB_ROOT', None)
     else:
@@ -181,7 +186,8 @@ def child_env(hub, **extra):
     for k in ('HF_TOKEN', 'HF_HUB_OFFLINE', 'HF_ENDPOINT'):
         e.pop(k, None)
     e.update({'FAKEHUB_ROOT': str(hub.env.hub_root), 'HF_TOKEN_PATH': str(hub.token_file),
-              'HF_HUB_DISABLE_TELEMETRY': '1', 'HF_HOME': str(hub.tmp / 'hf_home'), 'HF_HUB_DISABLE_XET': '1'})
+              'HF_HUB_DISABLE_TELEMETRY': '1', 'HF_HOME': str(hub.tmp / 'hf_home'), 'HF_DATASETS_CACHE': hub.env.cache,
+              'HF_HUB_DISABLE_XET': '1'})
     e.update({k: str(v) for k, v in extra.items()})
     return e
 

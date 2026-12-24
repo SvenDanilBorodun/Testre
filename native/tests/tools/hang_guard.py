@@ -44,16 +44,14 @@ for line in sys.stdin:
               later(watch[0] + 1, os.kill, int(sys.argv[1]), 9)] if watch else []
 '''
 _watchdog = None                       # this process's one
-_stderr = None                         # the run's own stderr, not the file pytest puts in its place during a test
+_stderr = None                         # the run's own: pytest puts a file in its place only while a test's phases run
 _watching = False
 
 
-def _tell(config, watch):
+def _tell(watch):
     global _watchdog, _stderr
     if _watchdog is None or _watchdog.poll() is not None:
-        if _stderr is None:
-            with config.pluginmanager.getplugin("capturemanager").global_and_fixture_disabled():
-                _stderr = os.dup(2)
+        _stderr = _stderr or os.dup(2)
         _watchdog = subprocess.Popen([sys.executable, "-I", "-S", "-c", _WATCHDOG, str(os.getpid())],
                                      stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=_stderr,
                                      cwd=os.path.dirname(sys.executable))         # nobody removes a folder it stands in
@@ -65,29 +63,29 @@ def _tell(config, watch):
 def pytest_runtest_protocol(item):
     global _watching
     limit = getattr(getattr(item, "module", None), "TEST_TIMEOUT_S", None) or LIMIT_S
-    _tell(item.config, [limit + DUMP_S, f"\n{item.nodeid} ran longer than {limit:g} s (a wait that never ends): its process "
-                        "ends here, and every thread stood where it is shown above\n"])
+    _tell([limit + DUMP_S, f"\n{item.nodeid} ran longer than {limit:g} s (a wait that never ends): its process ends here, "
+                           "and every thread stood where it is shown above\n"])
     faulthandler.dump_traceback_later(limit, file=_stderr)
     _watching = True
     try:
         return (yield)
     finally:
-        _over(item.config)
+        _over()
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_logfinish(nodeid, location):
     """Before the server suite's conftest sets faulthandler's one timer for what follows the last test."""
-    _over(None)
+    _over()
 
 
-def _over(config):
+def _over():
     global _watching
     if _watching:
         _watching = False
         faulthandler.cancel_dump_traceback_later()
         with contextlib.suppress(OSError):            # somebody ended it: the next test starts another
-            _tell(config, None)
+            _tell(None)
 
 
 def pytest_report_header(config):

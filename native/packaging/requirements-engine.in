@@ -49,7 +49,7 @@ opencv-python-headless==4.13.0.92
 av==15.1.0
 pyarrow==25.0.0
 huggingface_hub==1.23.0
-aiohttp==3.14.1
+aiohttp==3.14.5
 cryptography==49.0.0
 # TLS judged by the operating system's certificate store, where a school puts the certificate of the
 # filter that inspects its traffic (edubotics_proc/net_trust.py). Pure Python, MIT, what pip itself uses.

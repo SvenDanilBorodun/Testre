@@ -363,6 +363,9 @@ class Done(SittingCase):
         self.assertFalse(ran & {"x1_planner.py", "x2_inner_loop.py", "x4_jumps.py", "x5_stops.py", "x6_stall_at_speed.py", "x10_dead_zone.py", "vr11_joint4.py",
                                 "b10_seam.py", "rg_h1_hold_home.py"}, ran)
         self.assertIn("hil_checklist.py", ran, "what swings about HOME does not wait")
+        for step in sitting.SITTINGS[4].steps:
+            if step.name.split("-")[0] in rg.HOLD_POSES:
+                self.assertIn("shoulder", step.holds_back, step.name)
 
     def test_every_motion_that_asks_much_of_the_shoulder_asks_it_first(self):
         """By the torque of joint 2 along each step's own paths, and not by its name."""

@@ -345,18 +345,20 @@ class Killed(BenchCase):
                 sys.modules.pop("serial", None)
         self.assertTrue(os.listdir(records), out.getvalue())
         with open(os.path.join(the_record(records), "record.json"), encoding="utf-8") as fh:
-            return code, json.load(fh)["summary"]
+            doc = json.load(fh)
+        return (code, doc["verdict_by_script"]), doc["summary"]
 
     def test_a_killed_host_stops_the_arm_and_a_late_board_fails(self):
-        code, summary = self.kill()
-        self.assertEqual(code, 1)  # not every case ran: no pass
+        ended, summary = self.kill()
+        self.assertEqual(ended, (1, "fail") if summary["failures"] else (0, "no_bar"), "not every case ran: no pass")
         stop = summary["cases"]["glide:kill"]
         self.assertTrue(stop["stopped"], summary)
         # on a loaded computer the wall clock may cost more than the bar's 10 ms; anything else is a failure
         self.assertLess(abs(stop["delay_us"] - 1_000_000), 150_000)
         self.assertEqual([f for f in summary["failures"] if "after the last heartbeat" not in f], [])
-        code, summary = self.kill([("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000",
+        ended, summary = self.kill([("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000",
                                     "#define BP_T_LINK_US 1500000")])
+        self.assertEqual(ended, (1, "fail"))
         self.assertIn("after the last heartbeat", " ".join(summary["failures"]))
 
 

@@ -10,6 +10,7 @@ version counter, and a file made under another contract reads as absent."""
 from __future__ import annotations
 
 import collections
+import contextlib
 import errno
 import json
 import os
@@ -269,15 +270,12 @@ def test_a_camera_only_record_that_cannot_be_deleted_takes_no_arm_check_back(tmp
     assert s.discard_camera_only() is True and s.discard_camera_only() is False
 
 
-def test_an_error_that_is_no_other_program_s_hold_is_raised(tmp_path, monkeypatch):
+def test_no_reason_at_all_makes_the_written_arm_check_a_lost_one(tmp_path, monkeypatch):
     s = store.Store(str(tmp_path))
     s.write_camera_only(_camera_only())
-
-    def broken(path, *_):
-        raise OSError(errno.EIO, 'broken', path)
-    monkeypatch.setattr(os, 'unlink', broken)
-    with pytest.raises(OSError, match='broken'):
-        s.discard_camera_only()
+    s.write(_cal())
+    monkeypatch.setattr(os, 'unlink', lambda path, *_: (_ for _ in ()).throw(OSError(errno.EIO, 'broken', path)))
+    assert s.discard_camera_only() is False and s.read_baseline('v1_studio').data == _cal()
 
 
 def _held(path='x', code=32):
@@ -334,49 +332,88 @@ def test_a_skip_s_record_is_taken_back(tmp_path, monkeypatch, held):
     assert s.read_camera_only('v1_studio').status == 'ok', 'the next skip counts'
 
 
-def test_a_file_another_program_has_is_answered_from_what_is_known(tmp_path, monkeypatch):
-    """FAILS FIRST (checker's M1, its class): „none“ set the arm model back to the nominal arm until the next write."""
-    s, real = store.Store(str(tmp_path)), open
-    s.write(_cal())
+NO_ANSWER = {'another program has it': lambda path: PermissionError(errno.EACCES, 'denied', str(path)),
+             'no file handle is left': lambda path: OSError(errno.EMFILE, 'too many open files', str(path)),
+             'a bad block': lambda path: OSError(errno.EIO, 'input/output error', str(path))}
 
-    def busy(path, *how, **more):
-        if str(path) == s.path:
-            raise _held(path)
+
+@contextlib.contextmanager
+def _no_answer(monkeypatch, why, only=None):
+    """As Windows: a file that is there cannot be opened."""
+    real = open
+
+    def refuse(path, *how, **more):
+        if only is None or str(path) == only:
+            raise why(path)
         return real(path, *how, **more)
     with monkeypatch.context() as patch:
-        patch.setattr(store, 'open', busy, raising=False)
+        patch.setattr(store._pc, 'DATASET_GENERATIONS', True)
+        patch.setattr(store, 'open', refuse, raising=False)
+        yield
+
+
+@pytest.mark.parametrize('why', NO_ANSWER.values(), ids=NO_ANSWER)
+def test_a_file_that_gives_no_answer_is_answered_from_what_is_known(tmp_path, monkeypatch, why):
+    """FAILS FIRST (checker's M1, its class, and R1): „none“ set the arm model back to the nominal arm until the next write."""
+    s = store.Store(str(tmp_path))
+    s.write(_cal())
+    with _no_answer(monkeypatch, why, s.path):
         got = s.read('v1_studio')
         assert got.status == 'ok' and got.data == _cal()
         got.data['kb']['f'] = 0.0
         assert s.read('v1_studio').data == _cal(), 'each reader has its own'
         assert s.retire_arm_check() and s.read('v1_studio').status == 'none'
     s.write(_cal(print_scale=1.0))
-    with monkeypatch.context() as patch:
-        patch.setattr(store, 'open', busy, raising=False)
+    with _no_answer(monkeypatch, why, s.path):
         assert s.read('v1_studio').data['print_scale'] == 1.0
+    os.unlink(s.path)
+    assert s.read('v1_studio').status == 'none', 'a file that is not there is an answer'
 
 
-def test_a_first_read_without_an_answer_is_asked_again_by_everybody(tmp_path, monkeypatch):
+@pytest.mark.parametrize('why', NO_ANSWER.values(), ids=NO_ANSWER)
+def test_a_first_read_without_an_answer_is_asked_again_by_everybody(tmp_path, monkeypatch, why):
     """A process that has read nothing yet knows nothing. Who kept „none“ for an answer hears of the first real one."""
-    s, real, held = store.Store(str(tmp_path)), open, [True]
+    s = store.Store(str(tmp_path))
     os.makedirs(os.path.dirname(s.path))
     with open(s.path, 'w', encoding='utf-8') as fh:
         json.dump(_cal(), fh)
-
-    def busy(path, *how, **more):
-        if held[0]:
-            raise _held(path)
-        return real(path, *how, **more)
-    monkeypatch.setattr(store, 'open', busy, raising=False)
     version = store.version()
-    assert s.read('v1_studio').status == 'none' and store.version() == version
-    held[0] = False
+    with _no_answer(monkeypatch, why):
+        assert s.read('v1_studio').status == 'none' and store.version() == version
     assert s.read('v1_studio').status == 'ok' and store.version() == version + 1
     assert s.read('v1_studio').status == 'ok' and store.version() == version + 1, 'once'
 
 
-def test_the_arm_model_keeps_the_calibrated_arm_while_the_file_is_held(tmp_path, monkeypatch):
-    """What it is for: the arm check was just written, and a scanner looks at the new file while the model reads it."""
+def test_what_counts_is_said_by_whoever_chose_it(tmp_path, monkeypatch):
+    """The native app's start: an old arm check that cannot be moved away does not count, and one that gave no answer counts
+    from the moment it can be judged; what is written meanwhile counts as it is."""
+    s, version = store.Store(str(tmp_path)), store.version
+    s.write(_cal())
+    before = version()
+    store.remember(s.path, None)
+    assert s.read('v1_studio').status == 'none' and os.path.exists(s.path) and version() > before
+    judged = []
+
+    def judge(raw):
+        judged.append(raw)
+        return json.loads(raw) if len(judged) > 1 else None
+    with _no_answer(monkeypatch, NO_ANSWER['a bad block']):
+        assert store.settle(s.path, judge) is False and judged == []
+    assert store.settle(s.path, judge) is True and s.read('v1_studio').status == 'none', 'nothing for this one'
+    before = version()
+    assert store.settle(s.path, judge) is True and s.read('v1_studio').data == _cal() and version() > before
+    assert store.settle(s.path, judge) is True and len(judged) == 2, 'it counts, and is asked no more'
+    store.remember(s.path, None)
+    s.write(_cal(print_scale=1.0))
+    assert store.settle(s.path, judge) is True and len(judged) == 2 and s.read('v1_studio').data['print_scale'] == 1.0
+    store.remember(s.camera_only_path, None)
+    assert store.settle(s.camera_only_path, judge) is True and len(judged) == 2, 'it is not there'
+
+
+@pytest.mark.parametrize('why', NO_ANSWER.values(), ids=NO_ANSWER)
+def test_the_arm_model_keeps_the_calibrated_arm_while_the_file_gives_no_answer(tmp_path, monkeypatch, why):
+    """What it is for: the arm check was just written, and the one read the model makes after that fails. It drove 5 mm beside
+    the arm, and the tower guard, whose own read had succeeded, kept 14.5 mm where 29 are signed for such an arm."""
     pytest.importorskip('numpy')
     from physical_ai_server.workflow import arm_model
     from physical_ai_server.workflow.v1_ik import V1IKSolver
@@ -386,8 +423,7 @@ def test_the_arm_model_keeps_the_calibrated_arm_while_the_file_is_held(tmp_path,
     want = arm_model.for_robot(V1IKSolver(), 'v1_studio', str(tmp_path)).fk([0.1] * 5 + [0.0])[1]
     model = arm_model.for_robot(V1IKSolver(), 'v1_studio', str(tmp_path))
     s.write(_cal())
-    with monkeypatch.context() as patch:
-        patch.setattr(store, 'open', lambda path, *how, **more: (_ for _ in ()).throw(_held(path)), raising=False)
+    with _no_answer(monkeypatch, why):
         got = model.fk([0.1] * 5 + [0.0])[1]
     assert [round(float(v), 9) for v in got] == [round(float(v), 9) for v in want]
     nominal = arm_model.for_robot(V1IKSolver(), 'v1_studio', None).fk([0.1] * 5 + [0.0])[1]

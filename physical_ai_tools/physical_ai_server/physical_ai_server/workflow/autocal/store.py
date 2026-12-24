@@ -39,12 +39,15 @@ would be lost at the moment it is written. So a read and a replace take turns
 waited for as ``platform_compat`` does it: where the caller gave its thread the
 time (``patience``), else the first refusal stands, raised to the caller.
 
-**A file that is there and cannot be opened just now is no answer.** Read as
-„none“ it would set the arm model back to the nominal arm, and it would stay
-there until the next write. Only this process writes these files, so what it read
-or wrote last (:data:`_known`) is what stands in one that another program has.
-Before it has read a file once there is nothing to know; the first read that then
-succeeds bumps :func:`version`, so whoever took „none“ for an answer asks again.
+**A file that is there and cannot be opened just now is no answer**, whatever the
+reason (another program has it, no file handle is left, a bad block:
+``platform_compat.unreadable``). Read as „none“ it would set the arm model back to
+the nominal arm, and it would stay there until the next write, while the tower
+guard, whose own read may have succeeded, keeps the calibrated arm's distance.
+Only this process writes these files, so what it read or wrote last
+(:data:`_known`) is what stands there. Before it has read a file once there is
+nothing to know; the first read that then succeeds bumps :func:`version`, so
+whoever took „none“ for an answer asks again.
 
 **A step that has failed never counts.** What was written for it is deleted; where
 another program has that file too, a note beside it says that it is void
@@ -92,8 +95,8 @@ _lock = threading.Lock()
 _version = 0
 _files = threading.Lock()          # held for one read of a file, or one try to replace, move or delete it
 _known: dict = {}                  # {path: what stands in it}, as this process read or wrote it last; under _files
-_unanswered: set = set()           # read as „none“ because another program had it, and never read since; under _files
-_void: set = set()                 # what a failed step left behind here because another program has it; under _files
+_unanswered: set = set()           # read as „none“ although it gave no answer, and never read since; under _files
+_void: set = set()                 # what lies there and counts for nothing in this process; under _files
 
 
 def version() -> int:
@@ -136,12 +139,33 @@ def _alone(operation, path: str, holds=None):
     return tried
 
 
-def remember(path: str, holds, void: bool = False) -> None:
-    """What stands in ``path``, from whoever has just read or placed it in this process (the native app's start). ``void``:
-    what lies there is not fit to be used, and may still be there because another program has it."""
+def remember(path: str, holds) -> None:
+    """What counts in ``path`` from now on, from whoever chose it (the native app's start); ``None``: nothing that lies there
+    does, until something is written."""
     with _files:
         _known[path] = holds
-        (_void.add if void else _void.discard)(path)
+        (_void.add if holds is None else _void.discard)(path)
+    _bump()
+
+
+def settle(path: str, judge) -> bool:
+    """Ask again for what counts for nothing in ``path`` only because it gave no answer (:func:`remember`): ``judge(raw)`` says
+    what it is worth, ``None`` for nothing. ``False``: it still gives none. What was written meanwhile counts as it is."""
+    with _files:
+        if path not in _void:
+            return True
+        try:
+            with open(path, 'rb') as fh:
+                holds = judge(fh.read())
+        except (FileNotFoundError, NotADirectoryError):
+            holds = None
+        except OSError:
+            return False
+        _known[path] = holds
+        if holds is not None:
+            _void.discard(path)
+    _bump()
+    return True
 
 
 def void_name(path: str, raw: bytes) -> str:
@@ -231,7 +255,7 @@ def _read_known(path: str) -> tuple:
             with open(path, encoding='utf-8') as fh:
                 data = json.loads(fh.read())
         except OSError as e:
-            if _pc.is_busy(e):
+            if _pc.unreadable(e):
                 if path not in _known:
                     _unanswered.add(path)
                 return copy.deepcopy(_known.get(path)), False
@@ -365,15 +389,11 @@ class Store:
 
     def discard_camera_only(self) -> bool:
         """Remove the camera-only record (a real arm check was written) and bump :func:`version`.
-        ``False`` when there was none, or when another program has it (Windows): then it stays. The arm
+        ``False`` when there was none, or when it cannot be removed, whatever the reason: then it stays. The arm
         check is written by now and comes first in every read, so that is no reason to call it lost."""
         try:
             _pc.retry_busy(_alone(os.unlink, self.camera_only_path), self.camera_only_path)
-        except FileNotFoundError:
-            return False
-        except OSError as e:
-            if not _pc.is_busy(e):
-                raise
+        except OSError:
             return False
         _fsync_dir(self._dir)
         _bump()

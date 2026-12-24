@@ -683,11 +683,15 @@ class Supervisor:
 
     def _step(self, event, *details) -> None:
         before, had_a_tier = self._machine.phase, self._machine.robot_tier
+        had_one = had_a_tier or self._machine.arm_link
         actions = self._machine.step(self._clock.now(), event, *details)
         after = self._machine.phase
         if had_a_tier and not self._machine.robot_tier:
             self.arm.tier_is_gone()
-        if before is ENDING is not after:
+            if self.verdict is not None:
+                limp = self.verdict.torqued is False         # its last word; what else the arm was nobody knows any more
+                self.verdict = self.verdict._replace(torqued=False if limp else None, partial_samples=0)
+        if had_one and not (self._machine.robot_tier or self._machine.arm_link):
             self.arm.pair_is_gone()
         self.stuck = self._machine.stuck and after in (STOPPING, ENDING)
         if actions[:1] == [(TOO_SLOW,)]:         # the reason of an end, before that is noted
@@ -987,9 +991,6 @@ class Supervisor:
         self._next_sandbox = None
         if (broker := self._children.get(SANDBOX)) is not None:
             broker.tell("shutdown")
-        if self.verdict is not None:
-            limp = self.verdict.torqued is False         # its last word; what else the arm was nobody knows any more
-            self.verdict = self.verdict._replace(torqued=False if limp else None, partial_samples=0)
 
     def _start_capture(self) -> None:
         number = self._machine.capture_number

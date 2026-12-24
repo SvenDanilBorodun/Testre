@@ -149,15 +149,18 @@ class ArmWatch:
         with self._lock:
             if self._tier is None:
                 return
-            now = time.monotonic()
-            knew = self.until is not None and (            # and what it said last still counts
-                self._heard is None or self._held is False and now - self._heard <= WORD_S)
+            now, knew = time.monotonic(), self._said_since_when()
             self._tier, self._held, self._heard = None, None, None
             if knew:                             # since the first ``false``, or since the tier before this one
                 self._from = min(self._from, now)
             else:
                 self._cut, self._pair_ends = False, True
                 self._nobody_holds_it()
+
+    def _said_since_when(self) -> bool:
+        """Whether ``until`` counts for a tier that ends now: it never spoke, or its last word was a „no“, which still counts."""
+        return self.until is not None and (
+            self._heard is None or self._held is False and time.monotonic() - self._heard <= WORD_S)
 
     def pair_is_gone(self) -> None:
         with self._lock:
@@ -186,9 +189,13 @@ class ArmWatch:
 
     # ── from one station to the next (``kit_state``) ───────────────────────
     def left_s(self) -> float:
-        """For how many seconds yet the board alone may hold the arm; 0.0 when somebody does, or it is limp."""
+        """For how many seconds yet the board alone may hold the arm once this station lets go of the robot; 0.0 when it is limp,
+        or nobody knows of one. Whatever still counts of a pair ends with that, whether or not anybody saw it end."""
         with self._lock:
-            return 0.0 if self._limp or self.until is None else max(0.0, self.until - time.monotonic())
+            now, until = time.monotonic(), self.until
+            if self._pair_ends or self._tier is not None and not self._said_since_when():
+                until = now + LETS_GO_S
+            return 0.0 if self._limp or until is None else max(0.0, until - now)
 
     def was_left(self, seconds: float) -> None:
         """By whoever had the robot before this station did, another account's or one that died."""

@@ -123,9 +123,12 @@ class SystemApi:
         return _json(200, {"ok": True, "agent_ready": True})
 
     async def _status(self, request, zone: str) -> web.Response:
-        kit, holder, left_s = await _beside(lambda: (self._kit.last_read(), self._kit.holder(), self._kit.arm_left_s()))
+        kit, holder, left_s, lan_ip = await _beside(
+            lambda: (self._kit.last_read(), self._kit.holder(), self._kit.arm_left_s(), _lan_ip()))
+        # One moment: from here on nothing waits, and what the supervisor sets last is read first (``Supervisor._step``).
+        phase, ended = self._supervisor.phase, self._last_end()
         alone = self._supervisor.arm_is_alone if left_s is None else arm_watch.ALONE if left_s else ""
-        verdict, up = self._supervisor.verdict or supervisor.Verdict("not_asked"), self._supervisor.phase == supervisor.UP
+        verdict = self._supervisor.verdict or supervisor.Verdict("not_asked")
         ready, why_not = self._hardware(holder)
 
         def state(child: str) -> str:
@@ -140,9 +143,9 @@ class SystemApi:
                else texts_de.ARM_DE.get(alone, "")}
         scene = next((camera["path"] for camera in kit.camera_roles if camera["role"] == "scene"), None)
         return _json(200, {
-            "lan_ip": await _beside(_lan_ip), "hostname": socket.gethostname(), "agent_ready": True,
+            "lan_ip": lan_ip, "hostname": socket.gethostname(), "agent_ready": True,
             "agent_version": self._version, "system_files_stale": False, "system_files_version": None, "manager_up": True,
-            "robot_tier_up": up, "gateway_bound": True,
+            "robot_tier_up": phase == supervisor.UP, "gateway_bound": True,
             "container_status": {"physical_ai_manager": "running", "open_manipulator": state(supervisor.ARM_LINK),
                                  "physical_ai_server": state(supervisor.ROBOT_TIER), "code_runner": state(supervisor.SANDBOX)},
             "arms_identified": {"leader": verdict.leader_port, "follower": verdict.follower_port,
@@ -154,8 +157,8 @@ class SystemApi:
             "scene_camera_profile": kit.scene_camera_profile, "scene_camera_hint": self._no_tower[1] if self._no_tower and self._no_tower[0] == scene else None,
             # what the Pi does not say
             "host_kind": "windows", "zone": zone, "phone_supported": False, "wrist_camera": kit.wrist_camera, "arm": arm,
-            "environment": self._supervisor.phase, "proxy_notes": SCHOOL_PROXY.lines,
-            "last_end": self._last_end(), "last_reset": self._reset_said(),
+            "environment": phase, "proxy_notes": SCHOOL_PROXY.lines,
+            "last_end": ended, "last_reset": self._reset_said(),
             "lan_mode": {"enabled": self._policy.lan_mode, "url": None, "paired_clients": 0},
             "update_mode": self._policy.update_mode,
             "firmware": {"version": verdict.firmware_version, "protocol": verdict.firmware_protocol,
@@ -246,8 +249,8 @@ class SystemApi:
             return None
 
     async def _studio_status(self, request, zone) -> web.Response:
-        verdict = self._supervisor.verdict
-        return _json(200, {"follower_only": True, "ready": self._supervisor.phase == supervisor.UP, "busy": False,
+        phase, verdict = self._supervisor.phase, self._supervisor.verdict          # in this order, as in ``_status``
+        return _json(200, {"follower_only": True, "ready": phase == supervisor.UP, "busy": False,
                            "has_leader": verdict is not None and verdict.leader_code == "ok"})
 
     async def _update_check(self, request, zone) -> web.Response:

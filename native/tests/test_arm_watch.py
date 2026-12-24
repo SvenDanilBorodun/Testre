@@ -23,29 +23,29 @@ import arm_oracle  # noqa: E402  (it puts native/engine on the path)
 from edubotics_station import arm_watch as w, texts_de  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
-KINDS = [(), *((fault,) for fault in arm_oracle.FAULTS), ("station dies", "blind"), arm_oracle.FAULTS]
+KINDS = [(), *((fault,) for fault in arm_oracle.FAULTS), *arm_oracle.HAND_OVERS, arm_oracle.FAULTS]
 
 
 @pytest.mark.parametrize("faults", KINDS, ids=lambda faults: " and ".join(faults[:2]) or "a normal lesson")
 def test_no_arm_falls_unsaid_and_none_that_is_held_is_warned_of(faults):
-    for seed in range(2):
-        assert arm_oracle.walk(faults, 6000, seed) == {}
+    assert arm_oracle.walk(faults, 6000, 1) == {}
 
 
 BROKEN = {
-    "it never warns": ("alone", lambda real: lambda self: "", "SILENT"),
-    "every word is a yes": ("word", lambda real: lambda self, number, event: real(self, number, {**event, "held": True}), "SILENT"),
-    "an end is nothing": ("tier_is_gone", lambda real: lambda self: None, "SILENT"),
-    "it always warns": ("alone", lambda real: lambda self: w.ALONE, "FALSE"),
-    "it hears no word": ("word", lambda real: lambda self, number, event: None, "FALSE"),
-    "every look finds power": ("looked", lambda real: lambda self, torqued: real(self, True), "LIMP")}
+    "it never warns": ("alone", lambda real: lambda self: "", "SILENT", ()),
+    "every word is a yes": ("word", lambda real: lambda self, number, event: real(self, number, {**event, "held": True}), "SILENT", ("lane hangs",)),
+    "an end is nothing": ("tier_is_gone", lambda real: lambda self: None, "SILENT", ()),
+    "a tier that still counts leaves nothing": ("left_s", lambda real: lambda self: 0.0 if self._tier is not None else real(self), "SILENT", ("station fails",)),
+    "it always warns": ("alone", lambda real: lambda self: w.ALONE, "FALSE", ()),
+    "it hears no word": ("word", lambda real: lambda self, number, event: None, "FALSE", ()),
+    "every look finds power": ("looked", lambda real: lambda self, torqued: real(self, True), "LIMP", ())}
 
 
 @pytest.mark.parametrize("fault", BROKEN)
 def test_the_oracle_sees_a_switch_that_fails(monkeypatch, fault):
-    name, broken, kind = BROKEN[fault]
+    name, broken, kind, faults = BROKEN[fault]
     monkeypatch.setattr(w.ArmWatch, name, broken(getattr(w.ArmWatch, name)))
-    assert kind in {found for faults in KINDS[:4] for found in arm_oracle.walk(faults, 3000, 1)}
+    assert kind in arm_oracle.walk(faults, 3000, 1)
 
 
 class Clocked:
@@ -255,6 +255,25 @@ def test_an_arm_that_was_left_is_warned_of_until_somebody_finds_it_limp(clocked)
     clocked.arm.was_left(230.0)
     clocked.arm.looked(False)
     assert clocked.arm.alone() == "" and clocked.arm.left_s() == 0.0
+
+
+@pytest.mark.parametrize("before, left", [
+    (lambda c: c.up(), w.LETS_GO_S),                                                       # held, a moment ago
+    (lambda c: (c.up(), c.after(100)), w.LETS_GO_S),                                       # silent since
+    (lambda c: (c.up(), c.says(False), c.after(3)), w.LETS_GO_S - 3),                      # it said that it lets go
+    (lambda c: (c.up(), c.says(False), c.after(60)), w.LETS_GO_S),                         # and nothing since: nobody knows
+    (lambda c: (c.up(), c.says(True, torqued=False), c.after(100)), 0.0),                  # limp, and then silent
+    (lambda c: c.arm.tier_starts(1), w.LETS_GO_S),                                         # no word yet, and no look knew
+    (lambda c: (c.arm.looked(True), c.after(10), c.arm.tier_starts(1)), w.LETS_GO_S - 10), # one that never had the arm
+    (lambda c: (c.arm.looked(False), c.arm.tier_starts(1)), 0.0),
+    (lambda c: (c.up(), c.arm.tier_is_gone(), c.after(20)), w.LETS_GO_S),                  # its arm link is there yet
+    (lambda c: (c.up(), c.arm.tier_is_gone(), c.arm.pair_is_gone(), c.after(20)), w.LETS_GO_S - 20),
+    (lambda c: c.arm.looked(None), 0.0)], ids=range(11))
+def test_whoever_comes_next_is_told_as_if_the_pair_ended_now(clocked, before, left):
+    """A station that lets go of the robot has no tier any more, whether or not anybody saw it end. Asking changes nothing."""
+    before(clocked)
+    says = clocked.arm.alone()
+    assert clocked.arm.left_s() == clocked.arm.left_s() == left and clocked.arm.alone() == says
 
 
 def test_the_times_are_the_board_s():

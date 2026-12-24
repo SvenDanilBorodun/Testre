@@ -23,7 +23,7 @@ ends, however it ends. That another account HAS the file and that nobody can ope
 An arm outlives the station that drove it: its board holds it for minutes, and by then another account may stand beside it.
 So who lets go of the robot leaves in ``owner.lock``, far behind the name, until when (``arm_watch.ArmWatch.until``), and
 whoever takes it over knows it from there. Who takes it writes since when: that is what a station leaves that died with the
-robot, and maybe with an arm. The moments are ``time.monotonic``'s, which all processes of a PC share until it is started
+robot, and maybe with an arm. Whatever else stands there is a note nobody finished. The moments are ``time.monotonic``'s, which all processes of a PC share until it is started
 anew; the calendar beside them tells only then whether a night lies between.
 
 In an install for the whole PC both files are the installer's: an account may write in them and can neither delete,
@@ -158,13 +158,15 @@ class KitState:
 
     def arm_left_s(self) -> Optional[float]:
         """For how many seconds yet the board alone may hold the arm, by whoever had the robot last; 0.0 while somebody else has
-        it, which is theirs to say. ``None``: this station has it, or could not write down what it knows: its own watch does."""
+        it, which is theirs to say. ``None``: this station has it, or its lock cannot be written or read: its own watch knows."""
         with self._taking:
             if self._held is not None or self._untold:
                 return None
             try:
-                number = _hold(self.root / "owner.lock", make=False)
+                number = self._ask_for_the_lock()
             except OSError:
+                return None
+            if number is None:
                 return 0.0
             try:
                 return self._left_in(number)
@@ -172,39 +174,48 @@ class KitState:
                 os.close(number)
 
     def _left_in(self, number: int) -> float:
-        """What the last one who had the robot left of the arm; anything that no station wrote is nothing."""
-        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError, RecursionError):
-            os.lseek(number, ARM_AT, os.SEEK_SET)
-            raw, now = os.read(number, HOLDER), time.monotonic()
-            (what, at), (_, utc) = json.loads(raw).items()
-            if what not in ("had_since", "until") or _arm_line(what, at, utc) != raw:
-                return 0.0
-            if at > now + (arm_watch.LETS_GO_S if what == "until" else 0.0):         # the PC was started since, so at the latest
-                left_s = arm_watch.LETS_GO_S - now                                   # then that station was gone
-                return max(0.0, min(left_s, utc - time.time()) if what == "until" else left_s)
-            if what == "until":
-                return max(0.0, at - now)
-            if self._died[0] != raw:                          # it died having the robot, and nobody knows when
-                self._died = raw, now
-            return max(0.0, arm_watch.LETS_GO_S - (now - self._died[1]))
-        return 0.0
+        """What the last one who had the robot left of the arm: nothing, where the note is blank and no name stands over it.
+        Anything else that names no moment (a name nobody took away, half a line, whatever anybody wrote there) is a word nobody
+        gave, and no „all is well“: the arm may be held from the moment on that this was seen first."""
+        name, note, now = _bytes_at(number, 0), _bytes_at(number, ARM_AT), time.monotonic()
+        if not (name + note).strip(b" "):
+            return 0.0
+        what, at, utc = _whatever(_moment_in, note) or ("unknown", now, 0.0)
+        if what != "unknown" and at > now + (arm_watch.LETS_GO_S if what == "until" else 0.0):
+            left_s = arm_watch.LETS_GO_S - now                # the PC was started since: by then that station was gone
+            return max(0.0, min(left_s, utc - time.time()) if what == "until" else left_s)
+        if what == "until":
+            return max(0.0, at - now)
+        if self._died[0] != name + note:                      # it died having the robot, and nobody knows when
+            self._died = name + note, now
+        return max(0.0, arm_watch.LETS_GO_S - (now - self._died[1]))
 
     def holder(self) -> Optional[str]:
         """The account that has the robot at this moment, ``None`` when nobody has."""
         with self._taking:
             if self._held is not None:
                 return self.account.name
-            path, end = self.root / "owner.lock", time.monotonic() + ASKED_PATIENCE_S
-            while True:
-                try:
-                    os.close(_hold(path, make=False))
-                    return None
-                except OSError as error:
-                    if not _is_held(error):
-                        return None
-                if time.monotonic() >= end:
-                    return _name_in(path)
-                time.sleep(POLL_S)
+            try:
+                number = self._ask_for_the_lock()
+            except OSError:
+                return None
+            if number is None:
+                return _name_in(self.root / "owner.lock")
+            os.close(number)
+            return None
+
+    def _ask_for_the_lock(self) -> Optional[int]:
+        """The lock's file, for the moment of a question; ``None`` while somebody has the robot."""
+        path, end = self.root / "owner.lock", time.monotonic() + ASKED_PATIENCE_S
+        while True:
+            try:
+                return _hold(path, make=False)
+            except OSError as error:
+                if not _is_held(error):
+                    raise
+            if time.monotonic() >= end:
+                return None
+            time.sleep(POLL_S)
 
     def _name_the_holder(self, line: bytes) -> None:
         self._write_into_the_lock(0, line)
@@ -387,12 +398,12 @@ def _kit_in(slot: bytes) -> Optional[tuple]:
     definition of a slot, for the reader as well: a letter that cannot be written, a length in another unit, a number without
     a next one, one key twice, a sum that does not fit all differ from it. A key a later version adds does too, so that
     version has to read this form as well."""
-    with contextlib.suppress(ValueError, RecursionError):
+    def read(slot: bytes) -> Optional[tuple]:
         _, number, text = slot.split(b" ", 2)
         number, kit = int(number), _kit(json.loads(text))
-        if 0 <= number < ROUND and _is_id(kit.station_id) and len(slot) == SLOT and _slot(number, kit) == slot:
-            return number, kit
-    return None
+        fits = 0 <= number < ROUND and _is_id(kit.station_id) and len(slot) == SLOT and _slot(number, kit) == slot
+        return (number, kit) if fits else None
+    return _whatever(read, slot)
 
 
 def _newest(raw: bytes) -> Optional[tuple]:
@@ -411,17 +422,40 @@ def _arm_line(what: str, at: float, utc: float) -> bytes:
     return json.dumps({what: float(at), "utc": float(utc)}, allow_nan=False).encode("ascii").ljust(HOLDER)
 
 
+def _moment_in(raw: bytes) -> Optional[tuple]:
+    """``(what, at, utc)`` of a note a station wrote about its arm, by ``_kit_in``'s rule."""
+    (what, at), (_, utc) = json.loads(raw).items()
+    return (what, at, utc) if what in ("had_since", "until") and _arm_line(what, at, utc) == raw else None
+
+
 def _name_in(path: Path) -> str:
     """The account a lock's file names, by ``_kit_in``'s rule: the file is anybody's to write while nobody holds it, and the
     name is shown to a student."""
-    with contextlib.suppress(OSError, ValueError, TypeError, KeyError, RecursionError):
+    def read(path: Path) -> Optional[str]:
         with open(path, "rb") as file:
             raw = file.read(HOLDER)
         given = json.loads(raw)
         name = line_of(given["name"], NAME_MAX)
-        if name and _holder_line(name, given["sid"]) == raw:
-            return name
-    return texts_de.UNKNOWN_ACCOUNT_DE
+        return name if _holder_line(name, given["sid"]) == raw else None
+    return _whatever(read, path) or texts_de.UNKNOWN_ACCOUNT_DE
+
+
+def _whatever(read, given):
+    """What ``read`` makes of something that any account of this PC may have written, or that was cut off; ``None`` for what it
+    trips over. It names no kinds of exception: the next content raises the next one, and that would end every page's answer."""
+    try:
+        return read(given)
+    except Exception:   # noqa: BLE001 - see above
+        return None
+
+
+def _bytes_at(number: int, at: int) -> bytes:
+    """One line of the lock; a disk that does not give it says nothing, which is not blank."""
+    try:
+        os.lseek(number, at, os.SEEK_SET)
+        return os.read(number, HOLDER)
+    except OSError:
+        return b"?"
 
 
 def _patiently(action):

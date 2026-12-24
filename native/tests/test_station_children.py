@@ -89,8 +89,10 @@ class Started:
     def __init__(self, argv: list, handles: list, lines=()) -> None:
         self.process = spawn.spawn_child(argv, inherit_handles=handles, stdin_lines=lines, env=robot_env.handed_on(os.environ))
         self.said: list = []
-        for stream in (self.process.stdout, self.process.stderr):
-            threading.Thread(target=lambda stream=stream: self.said.extend(stream), daemon=True).start()
+        self.streams = [threading.Thread(target=lambda stream=stream: self.said.extend(stream), daemon=True)
+                        for stream in (self.process.stdout, self.process.stderr)]
+        for stream in self.streams:
+            stream.start()
 
     def __enter__(self) -> "Started":
         return self
@@ -139,6 +141,18 @@ def test_an_arm_link_waits_for_a_client_that_is_slow_and_ends_with_one_that_neve
         assert started.process.poll() is None, started.said
         ours.close()
         assert started.process.wait(supervisor.ARM_LINK_END_S) == 4
+
+
+def test_an_arm_link_whose_client_died_before_it_had_loaded_ends_by_itself(arm_link):
+    """A tier that dies in the first moments of a start: nobody opened a port yet, so the pair is gone at once and comes back
+    as after any other crash. 3, spec B's code for an end that is none, or 4 when it was just fast enough."""
+    started, ours = started_arm_link(arm_link)
+    ours.close()
+    with started:
+        assert started.process.wait(START_S) in (3, 4)
+        for stream in started.streams:
+            stream.join(START_S)
+        assert not [line for line in started.said if b"Traceback" in line], started.said
 
 
 def test_a_look_at_an_arm_link_that_dies_raises(arm_link):

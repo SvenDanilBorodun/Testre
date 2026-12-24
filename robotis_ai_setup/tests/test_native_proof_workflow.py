@@ -92,7 +92,8 @@ LINUX_PARTS = {
 WINDOWS_CONDITION = "${{ needs.changes.outputs.windows == 'true' }}"
 BUDGET = "test/test_tower_guard.py::test_runtime_budget_here"
 # The whole selection of each call: a -m, -k or --deselect beyond the budget's would choose tests away.
-SERVER_OPTIONS = ["-q", "-rfEs", "-n", "auto", "--dist", "loadfile", "-p", "no:cacheprovider", "--deselect", BUDGET]
+SERVER_OPTIONS = ["-q", "-rfEs", "-n", "auto", "--dist", "loadfile", "--max-worker-restart=0", "-p", "no:cacheprovider",
+                  "--deselect", BUDGET]
 NATIVE_OPTIONS = ["-q", "-rfEs", "-p", "no:cacheprovider"]
 BUDGET_OPTIONS = ["-q", "-p", "no:cacheprovider"]
 WINDOWS_RUNS = ("Run the server suite as a standard user", "Run the native tests as a standard user",

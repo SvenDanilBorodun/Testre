@@ -32,7 +32,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import record  # noqa: E402
+from lib import bench_bus, record  # noqa: E402
 
 RATE_HZ = 1000
 MAX_LAG_S = 0.5
@@ -133,6 +133,7 @@ def load_table(data, clock):
     return {name: (t[order], np.array([float(r[2 + i]) for r in body])[order]) for i, name in enumerate(names)}
 
 
+@bench_bus.says_why
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("runs", nargs="+", help="the recorder's run folders")

@@ -261,7 +261,7 @@ class LeaderLimp(_Bench):
         ask = operator.ask
 
         def switching(prompt):
-            if "the torque is off" in prompt:
+            if "its torque is off" in prompt:
                 sim.servo(11).poke(40, 1)
             elif "TORQUE COMES ON" in prompt:
                 sim.servo(11).poke(40, 0)

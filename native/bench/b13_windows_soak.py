@@ -105,11 +105,10 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
                     break
             parts.append({"part": name, "ended": link.still_on() if teleop else None})
             if teleop:
-                link.client.teleop_off()
-                link.wait(0.5)
+                link.teleop_off()
                 latches = hat_arm.latches(link.followers[-1].latch_mask)
                 if latches:
-                    link.client.clear_latch(latches)
+                    link.client.clear_latch(latches)          # one that stays is what the next ``teleop`` ends on
             teleop = not teleop
     except (KeyboardInterrupt, EOFError, pair.BenchStop) as exc:
         ended = exc
@@ -142,6 +141,7 @@ def parse_args(argv=None):
     return ap.parse_args(argv)
 
 
+@bench_bus.says_why
 def main(argv=None):
     args = parse_args(argv)
     bench_bus.require_bench(args)
@@ -150,8 +150,8 @@ def main(argv=None):
                      records_dir=args.records_dir)
     try:
         verdict = pair.session(args, lambda link: run(link, args, started_at))
-    except (pair.BenchStop, OSError, KeyboardInterrupt, EOFError) as exc:
-        print(f"STOPPED: {exc or type(exc).__name__}")
+    except (pair.BenchStop, OSError) as exc:
+        print(f"STOPPED: {exc}")
         return 2
     return 1 if verdict == "fail" else 0
 

@@ -129,8 +129,8 @@ def set_trial(bus, args, say=print):
         write_one(bus, sid, register, value)
     note["written"] = list(IDS)
     trial.write(note, records_dir=args.records_dir)
-    say(f"All six servos carry register {register} = {value}. LEAVE THE 12 V ON. Move SW1 back to the ESP32 position (the arm stays "
-        f"limp), run the trial's program with --trial {args.what}, then: {trial.RESTORE}")
+    say(f"All six servos carry register {register} = {value}. LEAVE THE 12 V ON. Move SW1 back to the ESP32 position (only beside a "
+        f"limp arm), run the trial's program with --trial {args.what}, then: {trial.RESTORE}")
 
 
 def restore(bus, args, ask=keyboard.ask, say=print):
@@ -191,7 +191,7 @@ def check(bus, args, say=print):
 
 
 def announcement(_args):
-    return announce.Announcement("Nothing moves: the arm lies limp, and one register of its six servos is written.", None, announce.LIMP)
+    return announce.Announcement("Nothing moves: one register of the six servos is written, and only when all of them say that their torque is off.", None, announce.LIMP)
 
 
 def parse_args(argv=None):
@@ -211,6 +211,14 @@ def main(argv=None, open_bus=None, ask=keyboard.ask):
     args = parse_args(argv)
     if not args.bench:
         raise SystemExit(bench_bus.BENCH_FLAG_REFUSAL)
+    try:
+        return does(args, open_bus, ask)
+    except (KeyboardInterrupt, EOFError):
+        print(trial.still_open(args.records_dir))
+        raise
+
+
+def does(args, open_bus, ask):
     if args.do == "set":
         trial.check(None, args.records_dir)          # one trial at a time
     bus = (open_bus or (lambda: bench_bus.open_servos(args.port, IDS, timeout_s=TIMEOUT_S, eeprom_ids=IDS)))()
@@ -226,9 +234,6 @@ def main(argv=None, open_bus=None, ask=keyboard.ask):
         still = args.do != "check" and _open(args)
         if still:
             print(f"The trial is still open. When the cause is gone: {trial.RESTORE}")
-        return 2
-    except (KeyboardInterrupt, EOFError):
-        print("stopped" + (f". The trial is still open: {trial.RESTORE}" if _open(args) else ""))
         return 2
     finally:
         bus.close()

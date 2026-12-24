@@ -98,10 +98,9 @@ def judge_path(items, waypoints, end_tick, bars):
 
 def edge_case(arm, sid, ask):
     """The operator parks the joint, the board refuses it. (summary, failures, no raw rows)."""
-    if arm.state()["torque_mask"]:
-        arm.release(ask)
+    arm.limp(ask)
     for _ in range(TRIES):
-        ask(f"The arm is limp. Turn joint {sid} by hand all the way to its +180° stop, support it there and press Enter ")
+        ask(f"Turn joint {sid} by hand all the way to its +180° stop, support it there and press Enter ")
         arm.run(0.3)
         ticks = {s: t for s, t in zip(hat_arm.IDS, arm.state()["pos"])}
         at = hat_bars.near(ticks[sid], LAST)          # past the end the servo reads 0, 1, 2 …
@@ -126,7 +125,7 @@ def edge_case(arm, sid, ask):
     detail = arm.ack["detail"] if arm.ack else None
     mask = arm.state()["torque_mask"]
     if mask:
-        arm.do("TORQUE_OFF", mask=hat_arm.ALL_SERVOS, reserved=0)  # it lay there limp a moment ago
+        arm.torque_off()                 # it lay there limp a moment ago
     return *judge_edge(sid, at, refused, answer, detail, mask), []
 
 

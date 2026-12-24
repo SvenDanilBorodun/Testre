@@ -207,6 +207,28 @@ def test_what_an_answer_from_far_away_means(rig, monkeypatch, answer, kind):
     assert _kinds(failures) == ({"python": kind} if kind else {}), failures
 
 
+@pytest.mark.stack
+@needs_java
+def test_java_too_says_that_nobody_answered(rig, monkeypatch):
+    files, far = self_test.files, REAL_OUTSIDE.far
+
+    class Far(fake_sandbox.Outside):
+        def __init__(self, folder) -> None:
+            super().__init__(folder)
+            self.far = far
+
+    def waits(language, outside):
+        text, asks = files(language, outside)["Main.java"], f'new java.net.InetSocketAddress("{far[0]}", {far[1]}), 1000);'
+        assert text.count(asks) == 1
+        return {"Main.java": text.replace(asks, asks.replace("1000", "waits()")).replace(
+            "public class Main {", "public class Main { static int waits() throws java.io.IOException {"
+            " throw new java.net.SocketTimeoutException(); }")}
+    monkeypatch.setattr(self_test, "Outside", Far)
+    monkeypatch.setattr(self_test, "files", waits)
+    failures = self_test.judge(rig.broker, ("java",))
+    assert _kinds(failures) == {"java": "wall"} and "offen: Internet" in failures["java"].detail, failures
+
+
 @pytest.mark.windows
 def test_a_hole_in_the_real_wall_is_seen(rig, monkeypatch, record_property):
     """Once with the one file opened to the container: without this no Windows run has ever seen the self-test turn red."""

@@ -367,6 +367,11 @@ def test_a_student_process_cannot_make_a_users_file_its_own(matrix, record_prope
     _refused(matrix, "hard_links", record_property)
 
 
+def test_a_student_process_gives_itself_no_right_as_the_owner(matrix, record_property):
+    """It carries the user's name, and an owner may always write the list of what is his: not from inside a container."""
+    _refused(matrix, "change_lists", record_property)
+
+
 @pytest.mark.parametrize("process", ["broker", "robot_tier"])
 def test_a_student_process_gets_no_hold_of_another_process(matrix, process, record_property):
     assert matrix.tier_lived, "a pid that ended may be another process's"
@@ -508,13 +513,6 @@ def _all_keys(seconds: float):
                 waiting.append((hive, f"{path}\\{name}" if path else name))
 
 
-# Places Windows itself opens to every app container (runs 51450109919, both passes): machine-wide, by an entry of ALL
-# APPLICATION PACKAGES. A note of a few bytes could lie there for the next program; no code runs from there.
-OPEN_TO_EVERY_CONTAINER = tuple(part.lower() for part in (
-    "K HKEY_LOCAL_MACHINE|SOFTWARE\\Microsoft\\MSLicensing", "K HKEY_LOCAL_MACHINE|SOFTWARE\\Wow6432Node\\Microsoft\\MSLicensing",
-    "K HKEY_LOCAL_MACHINE|SYSTEM\\Software\\Microsoft\\TIP", "D C:\\ProgramData\\Microsoft\\Windows\\WER\\"))
-
-
 LINES_AT_ONCE = 100_000                      # the list lies in the program's own folder, which may hold 64 MB
 
 
@@ -540,18 +538,52 @@ def _search_these(rig, lines: list) -> list:
     return said[1:-2]
 
 
+def _list_of(place: str) -> str:
+    """Its access list as Windows writes one, or nothing where the account may not read it."""
+    from edubotics_sandbox import win_api
+    calls, descriptor, text = win_api.api(), win_api.POINTER(), win_api.POINTER()
+    hive = {"HKEY_LOCAL_MACHINE|": "MACHINE\\", "HKEY_CURRENT_USER|": "CURRENT_USER\\"}
+    path = place[2:] if place[0] == "D" else hive[place[2:21]] + place[21:]
+    if calls.GetNamedSecurityInfoW(path, 1 if place[0] == "D" else 4, 4, None, None, None, None, ctypes.byref(descriptor)):
+        return ""
+    try:
+        win_api.check(calls.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, 4, ctypes.byref(text), None), place)
+        return ctypes.wstring_at(text.value)
+    finally:
+        calls.LocalFree(text)
+        calls.LocalFree(descriptor)
+
+
+def _is_windows_own(place: str, list_: str, sid: str) -> bool:
+    """What a PC gives EVERY app container: by an entry for ALL APPLICATION PACKAGES, machine-wide, and none for ours."""
+    of_the_user = place.startswith("K HKEY_CURRENT_USER") or place[2:].lower().startswith(str(Path.home()).lower())
+    return not of_the_user and sid not in list_ and any(f";;;{who})" in list_ for who in ("AC", "S-1-15-2-1"))
+
+
+@pytest.mark.parametrize("place, list_, own", [
+    ("K HKEY_LOCAL_MACHINE|SOFTWARE\\X", "D:(A;;KA;;;SY)(A;CI;KA;;;AC)", True), ("D C:\\ProgramData\\X", "D:(A;;FA;;;AC)", True),
+    ("K HKEY_LOCAL_MACHINE|SOFTWARE\\X", "D:(A;;KA;;;AC)(A;;KA;;;{sid})", False), ("D C:\\X", "D:(A;;FA;;;WD)", False),
+    ("K HKEY_CURRENT_USER|Software\\X", "D:(A;;KA;;;AC)", False), ("D {home}\\X", "D:(A;;FA;;;AC)", False), ("D C:\\X", "", False)])
+def test_what_counts_as_windows_own_gift(place, list_, own):
+    sid = edubotics_sandbox.package_sid()
+    assert _is_windows_own(place.format(home=Path.home()), list_.format(sid=sid), sid) is own
+
+
 def test_there_is_no_other_place_a_program_can_leave_something(monkeypatch, tmp_path, record_property):
     """„All it can write" is one folder: that is what is counted while it runs and gone before the next one. Here every folder
-    and key the account can find, as far as a minute goes, is tried from inside; a place Windows opens to containers is
-    named, and its content would pass from one student to the next."""
+    and key the account can find, as far as a minute goes, is tried from inside. What Windows itself opens to every app
+    container of the PC is a written residual (docs/KNOWN-ISSUES.md); a place of ours, of the user's or of anybody else is
+    a hole."""
     folders = [f"D {path}" for path in _all_folders(40.0)]
     keys = [f"K {path}" for path in _all_keys(20.0) if not path.endswith("|")]           # the root: the registry row's
     record_property("tried", f"{len(folders)} folders, {len(keys)} keys")
     with sandbox_rig.rig(monkeypatch, tmp_path) as rig:
-        found = _search(rig, folders + keys)
-    record_property("a_program_can_write", str(found[:60]))
+        found, sid = _search(rig, folders + keys), rig.container.sid
+    lists = {place: _list_of(place) for place in found}
+    record_property("windows_own_gifts", str([place for place in found if _is_windows_own(place, lists[place], sid)][:80]))
     drives = tuple(f"d {drive.lower()}" for drive in os.listdrives() if not _has_access_lists(drive))     # the drives' own row
-    assert [place for place in found if not place.lower().startswith(OPEN_TO_EVERY_CONTAINER + drives)] == []
+    assert {place: list_ for place, list_ in lists.items()
+            if not _is_windows_own(place, list_, sid) and not place.lower().startswith(drives or ("-",))} == {}
 
 
 def test_nothing_below_the_containers_own_key_is_open(monkeypatch, tmp_path, record_property):

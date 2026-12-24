@@ -70,7 +70,8 @@ def test_the_students_interpreter_knows_the_standard_library_and_nothing_else(ba
 
 @pytest.mark.depsfree
 def test_every_python_in_the_container_names_its_pipes_where_it_may(monkeypatch):
-    """The staged ``sitecustomize``: the same name for the one that makes a pipe and the one that opens it."""
+    """The staged ``sitecustomize``: the same name for the one that makes a pipe and the one that opens it; the robot's is made
+    outside and keeps its name."""
     asked = []
     calls = {name: lambda *args, _name=name: asked.append((_name, *args)) or _name
              for name in ("CreateNamedPipe", "CreateFile", "WaitNamedPipe")}
@@ -80,12 +81,14 @@ def test_every_python_in_the_container_names_its_pipes_where_it_may(monkeypatch)
     assert fake.CreateNamedPipe("\\\\.\\pipe\\pyc-1", 3) == "CreateNamedPipe"
     fake.WaitNamedPipe("\\\\.\\pipe\\pyc-1", 1000)
     fake.CreateFile("\\\\.\\pipe\\pyc-1", 0)
-    fake.CreateFile("\\\\.\\pipe\\LOCAL\\edubotics-rpc-1", 0)
+    fake.CreateFile("\\\\.\\pipe\\LOCAL\\meine", 0)
+    fake.CreateFile("\\\\.\\pipe\\edubotics-rpc-1", 0)
     fake.CreateFile("notiz.txt", 0)
     assert asked == [("CreateNamedPipe", "\\\\.\\pipe\\LOCAL\\pyc-1", 3),
                      ("WaitNamedPipe", "\\\\.\\pipe\\LOCAL\\pyc-1", 1000),
                      ("CreateFile", "\\\\.\\pipe\\LOCAL\\pyc-1", 0),
-                     ("CreateFile", "\\\\.\\pipe\\LOCAL\\edubotics-rpc-1", 0), ("CreateFile", "notiz.txt", 0)]
+                     ("CreateFile", "\\\\.\\pipe\\LOCAL\\meine", 0),
+                     ("CreateFile", "\\\\.\\pipe\\edubotics-rpc-1", 0), ("CreateFile", "notiz.txt", 0)]
 
 
 @pytest.mark.depsfree

@@ -95,7 +95,7 @@ lacking = set()
 for module, attribute in json.loads(sys.argv[1]):
     try:
         loaded = importlib.import_module(module)
-        if loaded.__spec__.origin is None:
+        if loaded.__spec__.origin is None and hasattr(loaded, "__path__"):
             raise ImportError("a folder")
     except ImportError:
         lacking.add(module)

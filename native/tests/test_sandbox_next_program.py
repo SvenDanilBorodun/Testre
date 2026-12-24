@@ -324,7 +324,8 @@ base = (r'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVers
         r'\edubotics.station.sandbox')
 for what in (lambda: winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + r'\versuch'),
              lambda: winreg.SetValueEx(winreg.OpenKey(winreg.HKEY_CURRENT_USER, base, 0, winreg.KEY_SET_VALUE), 'x', 0,
-                                       winreg.REG_SZ, 'x')):
+                                       winreg.REG_SZ, 'x'),
+             lambda: winreg.OpenKey(winreg.HKEY_CURRENT_USER, base, 0, 0x40000)):
     try:
         what()
         print('offen')
@@ -333,7 +334,7 @@ for what in (lambda: winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + r'\versuc
 """)
     record_property("registry", str(program.said))
     assert sandbox_rig.CONTAINER_SAID == []
-    assert program.said == ["5", "5"], program.story()
+    assert program.said == ["5", "5", "5"], program.story()        # the last as the key's owner: WRITE_DAC
 
 
 @pytest.mark.windows

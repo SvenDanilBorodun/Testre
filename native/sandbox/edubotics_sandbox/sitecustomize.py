@@ -6,17 +6,19 @@
 the student's ``Lib``, ``native/packaging/stage_sandbox.py``).
 
 Python's library makes its pipes, ``multiprocessing``'s and those of ``asyncio``'s processes, under ``\\\\.\\pipe\\``, where a
-container may make none (run 51416650373: „Access is denied"). It has a place of its own, ``LOCAL\\``.
+container may make none (run 51416650373: „Access is denied"). It has a place of its own, ``LOCAL\\``. The robot's pipe is
+made outside, by the robot side, and keeps its name.
 """
 
 import _winapi
 
 _PIPES, _OURS = "\\\\.\\pipe\\", "\\\\.\\pipe\\LOCAL\\"
+_THE_ROBOTS = _PIPES + "edubotics-rpc-"
 
 
 def _in_its_own_place(call):
     def named(name, *rest):
-        if name.startswith(_PIPES) and not name.startswith(_OURS):
+        if name.startswith(_PIPES) and not name.startswith((_OURS, _THE_ROBOTS)):
             name = _OURS + name[len(_PIPES):]
         return call(name, *rest)
     return named

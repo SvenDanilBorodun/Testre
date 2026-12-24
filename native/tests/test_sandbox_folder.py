@@ -176,9 +176,12 @@ def test_a_link_that_does_not_go_opens_nothing_of_the_student_up(folder, documen
 def test_what_is_locked_is_opened_before_anything_else_is_asked_of_it(folder, monkeypatch):
     """Windows asks for a right to change even the read-only mark, and a locked file refuses it. The owner may still write a
     new list, so that comes first (run 51450109919: the other way round, every locked folder stayed for good)."""
-    locked, chmod = {str(folder / "zu"), str(folder / "zu" / "geheim.txt")}, os.chmod
-    (folder / "zu").mkdir()
-    (folder / "zu" / "geheim.txt").write_text("x", encoding="utf-8")
+    deep = [folder / "zu"]
+    while len(deep) < 7:                     # folders locked inside each other: with the file in the last one, eight levels
+        deep.append(deep[-1] / "zu")
+    deep[-1].mkdir(parents=True)
+    (deep[-1] / "geheim.txt").write_text("x", encoding="utf-8")
+    locked, chmod = {str(deep[-1] / "geheim.txt"), *map(str, deep)}, os.chmod
     unlink, rmdir, scandir = os.unlink, os.rmdir, os.scandir
 
     def asks(action):

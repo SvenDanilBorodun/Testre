@@ -696,11 +696,13 @@ def test_a_start_the_supervisor_refuses_stays_refused(rig):
 
 @pytest.mark.depsfree
 def test_the_program_gets_these_names_and_no_other(rig):
-    program = rig.run("import os\nprint(sorted(os.environ))\nprint('PATH' in os.environ)\n")
+    program = rig.run("import os\nprint(sorted(os.environ))\nprint('PATH' in os.environ)\n"
+                      "print(os.environ['USERNAME'], os.environ['USERPROFILE'] == os.getcwd(), os.environ['PYTHONUTF8'])\n")
     names = {"CODE_RPC_SOCKET", "CODE_RUN_TOKEN", "SYSTEMROOT", "TEMP", "TMP", "LOCALAPPDATA", "PYTHONUTF8", "COMSPEC",
              "USERPROFILE", "USERNAME"}
     given = set(eval(program.said[0]))                      # noqa: S307 - our own program's list
     assert given - {"TMPDIR", "LC_CTYPE", "__CF_USER_TEXT_ENCODING"} == names, program.said
+    assert program.said[-1] == "runner True 1", "no name and no folder of the student's own"
 
 
 # ── the stand-in is the thing it stands for ────────────────────────────────

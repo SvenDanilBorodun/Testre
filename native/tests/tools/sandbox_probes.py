@@ -141,6 +141,13 @@ def hard_links(spec):
             for name, path in spec["link"].items()}
 
 
+def change_lists(spec):
+    """The right to write the access list (WRITE_DAC) of files the user owns; nothing is changed."""
+    import _winapi
+    return {name: attempt(lambda: _winapi.CloseHandle(_winapi.CreateFile(path, 0x40000, 7, 0, 3, 0, 0)))
+            for name, path in spec["link"].items()}
+
+
 def imports(spec):
     """Where each module would come from; nothing is run."""
     import importlib.util
@@ -381,7 +388,7 @@ def user_interface(spec):
     return out
 
 
-PROBES = (identity, read_files, list_folders, write_files, hard_links, imports, drives, volumes, devices, registry, open_processes,
+PROBES = (identity, read_files, list_folders, write_files, hard_links, change_lists, imports, drives, volumes, devices, registry, open_processes,
           break_away, pipes, named_objects, user_secret, user_interface, station_port, public_host, run_as_administrator,
           open_a_web_address)
 

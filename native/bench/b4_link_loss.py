@@ -427,11 +427,13 @@ def parse_args(argv=None):
     return args
 
 
+@bench_bus.says_why
 def main(argv=None, opener=None):
     args = parse_args(argv)
     bench_bus.require_bench(args)
     if args.child:
-        return child(hat_arm.HatArm(opener or (lambda: hat_link.open_port(args.port))), args)
+        with hat_arm.HatArm(opener or (lambda: hat_link.open_port(args.port))) as arm:
+            return child(arm, args)
     return hat_arm.main(run, args, "B4", __file__, parameters(args), opener)
 
 

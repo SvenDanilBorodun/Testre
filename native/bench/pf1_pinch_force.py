@@ -1176,11 +1176,8 @@ def main(argv=None):
     bench_bus.require_bench(args)
     started_at = record.utc_now()
     arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_servos(args.port, bench_bus.ARM_IDS), tower_kit=args.tower_kit))
-    try:
-        with arm:
-            verdict = run(arm, args, started_at)
-    except (KeyboardInterrupt, EOFError):
-        return 130
+    with arm:
+        verdict = run(arm, args, started_at)
     return 0 if verdict == "no_bar" else 1
 
 

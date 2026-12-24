@@ -92,6 +92,7 @@ def probe_goal_write(bus, driver, sleep):
     facts = {"sid": sid, "model": model, "firmware": fb.format_firmware(*bus.read(sid, fb.REG_FIRMWARE_MAJOR, 2)[1])}
     original = _window(bus, sid)
     facts["window"] = list(original)
+    bench_bus.POWER.asked()                  # whether a goal alone switches it on is the question
     try:
         bus.write(sid, fb.REG_TORQUE_ENABLE, b"\x00")
         facts["torque_after_off"] = _torque(bus, sid)
@@ -116,11 +117,19 @@ def probe_goal_write(bus, driver, sleep):
             facts["torque_off_at_end"] = bus.torque_off_one(sid)
         except fb.FeetechBusError:
             facts["torque_off_at_end"] = False
+        if facts["torque_off_at_end"]:
+            bench_bus.POWER.off()
+        else:
+            bench_bus.POWER.holds(f"SERVO {sid} MAY STILL BE ON: it did not confirm Torque_Enable 0. The 12 V off before you touch its horn.",
+                                  lambda text: print(text, flush=True))
         try:
             _write_window(bus, sid, *original)
             facts["restored"] = list(_window(bus, sid)) == list(original)
         except fb.FeetechBusError:
             facts["restored"] = False
+        if not facts["restored"]:
+            print(f"WARNING: servo {sid}'s window could not be restored to {facts['window']}: set it again before the servo is fitted (the provisioning "
+                  "tool writes it anyway).", flush=True)
         bus.eeprom_ids = frozenset()
     return facts
 
@@ -146,9 +155,6 @@ def run(bus, args, started_at, ask=keyboard.ask, sleep=None, script=__file__):
     driver = driver_ast.load_driver(bus.fb)
     facts = probe_goal_write(bus, driver, sleep)
     facts["goal_write_auto_torque"] = auto_torque_mode(facts)
-    if not facts["restored"]:
-        print(f"WARNING: servo {facts['sid']}'s window could not be restored to {facts['window']}: set it again "
-              "before the servo is fitted (the provisioning tool writes it anyway).", flush=True)
     folder = record.write_record(
         GATE, script, started_at=started_at, rig=record.rig(args), firmware=None,
         parameters={"narrow_ticks": NARROW_TICKS, "outside_ticks": OUTSIDE_TICKS, "settle_s": SETTLE_S,

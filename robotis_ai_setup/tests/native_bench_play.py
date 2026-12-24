@@ -153,8 +153,6 @@ class Table(Rig):
             except SystemExit as stop:
                 self.said.append(str(stop))
                 code = 2
-            except KeyboardInterrupt:
-                code = 130
         if not self.sits:                    # in a sitting it stands there until his hands take it away
             self.clear()
         if self.switched_off:                # the arm lies, the cause is gone; in a sitting the 12 V comes on again by its word
@@ -269,7 +267,7 @@ class Table(Rig):
         table = (
             (" and Enter when that is so ", lambda: self.prepares(prompt)),
             ("on the scale", lambda: f"{self.grams}"), ("What else you weighed", lambda: "base 410 g"),
-            ("servo answers", lambda: self.power(True) or ""),
+            ("Has the 12 V stayed on", lambda: "y" if self.has_power and self.plugged and not self.cut else "n"), ("servo answers", lambda: self.power(True) or ""),
             ("go starts it", lambda: "go"), ("The board needs the image", lambda: "flash"), ("next goes on with the next step", lambda: "next"),
             ("number 6 in the claw's place", lambda: self.the_spare(prompt)),
             ("by hand to about half", lambda: self.bus.force_present(6, 2560) or ""), ("(RL) angle", lambda: "45"), ("(LF) angle", lambda: "42,6"),

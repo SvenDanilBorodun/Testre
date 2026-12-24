@@ -30,7 +30,7 @@ for _p in (os.path.join(_NATIVE, "protocol"), os.path.join(_NATIVE, "armlink")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from . import driver_ast, keyboard, trial  # noqa: E402
+from . import driver_ast, keyboard, record, trial  # noqa: E402
 
 ARM_IDS = (1, 2, 3, 4, 5, 6)
 DRIVER_TIMEOUT_S = 0.02        # FeetechBus's default reply timeout (the driver's)
@@ -214,13 +214,55 @@ def require_bench(args):
     trial.check(getattr(args, "trial", None), getattr(args, "records_dir", None))
 
 
+NOTHING = "This program leaves nothing under power: what lay limp lies limp."
+MAYBE = "SOMETHING MAY STILL BE UNDER POWER, and this program could not ask any more. A hand under the forearm, then the 12 V off."
+
+
+class Power:
+    """What a program knows of the torque it asked for, for its last words when it is broken off (``says_why``). ``asked`` comes BEFORE the
+    first write that may switch a servo on: a program that was stopped before it knew more warns, and never says „limp"."""
+
+    def __init__(self):
+        self.on = self.told = False
+
+    def asked(self):
+        self.on, self.told = True, False
+
+    def off(self):
+        """Every servo it had asked says that its torque is off."""
+        self.on = self.told = False
+
+    def holds(self, sentence, say):
+        """``say`` tells him what still has torque, or may, and what to do."""
+        say(sentence)
+        self.on = self.told = True
+
+    def words(self):
+        return "" if self.told else MAYBE if self.on else NOTHING
+
+
+POWER = Power()
+
+
 def says_why(main):
-    """An operator reads a sentence, not a traceback, when the port does not open or goes away in the run (``PortBusy`` and pyserial's
-    ``SerialException`` are ``OSError``s), or when the servos or the board do not answer."""
+    """An operator reads a sentence, not a traceback, when he presses Ctrl+C or closes the window, wherever the program is; when the port does
+    not open or goes away in the run (``PortBusy`` and pyserial's ``SerialException`` are ``OSError``s); and when the servos or the board do not
+    answer. Every program's ``main`` goes through it (``test_native_bench_ctrl_c.py``)."""
     @functools.wraps(main)
     def told(*args, **kwargs):
+        POWER.off()
         try:
             return main(*args, **kwargs)
+        except (KeyboardInterrupt, EOFError) as exc:
+            sentence = f"\nStopped by {'Ctrl+C' if isinstance(exc, KeyboardInterrupt) else 'a closed console'}. {POWER.words()}".rstrip()
+            for _pressed_again in range(3):
+                try:
+                    with record.signals_held([]):
+                        print(sentence, flush=True)
+                    break
+                except KeyboardInterrupt:
+                    pass
+            return 130
         except OSError as exc:
             print(f"STOPPED: {exc}\nIs it the right port (Device Manager, Ports), is its cable in, and is no other program using it: the app, "
                   "another bench window?", flush=True)

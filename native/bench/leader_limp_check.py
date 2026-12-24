@@ -146,6 +146,7 @@ def one_servo(bus, driver, sid, facts, seconds, ask, sleep, clock, rows):
                 (f", and register 48 reads {limit}, so it MAY HOLD THE JOINT: do not force it" if limit else "; with a torque limit of 0 it has no force") +
                 ". It does not move by itself. Type on and Enter ")
     may_be_on = True
+    bench_bus.POWER.asked()
     try:
         try:
             bus.seed_and_enable(sid, driver)
@@ -160,8 +161,10 @@ def one_servo(bus, driver, sid, facts, seconds, ask, sleep, clock, rows):
         on = _move(bus, sid, "on", seconds, sleep, clock, rows)
     finally:
         off = _torque_off(bus, sid) if may_be_on else True
-        if not off:
-            print(f"SWITCH OFF THE LEADER'S SUPPLY: servo {sid} did not confirm Torque_Enable 0.", flush=True)
+        if off:
+            bench_bus.POWER.off()
+        else:
+            bench_bus.POWER.holds(f"SWITCH OFF THE LEADER'S SUPPLY: servo {sid} did not confirm Torque_Enable 0.", lambda text: print(text, flush=True))
     low, high = facts["window"]
     travel = travel_ticks([r.position_raw for r in on]) / max(1, high - low)
     row = dict(facts, travel_of_window=round(travel, 3), load_floor=_load(quiet), load_on=_load(on),
@@ -252,8 +255,6 @@ def main(argv=None):
             signal.signal(getattr(signal, name), _interrupt)
     try:
         run(bus, args, started_at)
-    except (KeyboardInterrupt, EOFError):
-        return 130
     finally:
         bus.close()
     return 0

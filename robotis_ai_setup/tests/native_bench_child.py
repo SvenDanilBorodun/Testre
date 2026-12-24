@@ -3,19 +3,27 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """One bench program in a process of its own, on the simulated arm at this computer's pace, with its real keyboard (spec B, B17): what
-``test_native_bench_keyboard.py`` starts behind a real terminal.
+``test_native_bench_keyboard.py`` and ``test_native_bench_ctrl_c.py`` start behind a real terminal.
 
     python native_bench_child.py <records folder> <image> <program.py> <its arguments …>
 
-``image``: what the board runs, ``usb`` when SW1 gives the servos to this computer, ``pair`` for the leader's programs. stderr hears of the servos, never of the program:
-``<<POWER ON>>`` when the first of them holds, ``<<POWER OFF>>`` when the last lets go, ``<<MOVES>>`` when a joint under power moved.
+``image``: what the board runs, ``usb`` when SW1 gives the servos to this computer, ``pair`` for the leader's programs, ``leader`` for the leader alone, ``none`` for a
+program at the desk. stderr hears of the servos, never of the program: ``<<POWER ON>>`` when the first of them holds, ``<<POWER OFF>>`` when the last lets go, ``<<MOVES>>``
+when a joint under power moved, ``<<ASKED>>`` when a question waits, ``<<AT THE END: …>>`` which servos have torque when the program is over.
+
+``MIDDLE`` in the environment stops the program in the middle of its work, where a person presses Ctrl+C: at the next read from its port once a joint ``moves`` or the
+arm has ``power``; at the ``reads:N``-th read, or the ``answered:N``-th since he answered a question; at the ``opens:N``-th file. ``<<MIDDLE>>`` says that it stands there, ``<<CTRL-C THERE>>`` that the
+Ctrl+C came there and nowhere else, ``<<CTRL-C AT A QUESTION>>`` the same of a question.
 """
 
 from __future__ import annotations
 
+import builtins
 import importlib
 import os
+import signal
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -23,6 +31,7 @@ from native_bench_arms import ArmCase, fs  # noqa: E402
 from native_bench_play import Table  # noqa: E402
 
 import sitting  # noqa: E402
+from lib import bench_bus, hat_link, keyboard  # noqa: E402
 
 
 class Case(ArmCase):
@@ -34,18 +43,85 @@ def told(what):
     print(f"<<{what}>>", file=sys.stderr, flush=True)
 
 
+class Middle:
+    """Where the program stands still for a Ctrl+C."""
+
+    def __init__(self, when):
+        self.what, _colon, n = when.partition(":")
+        self.after = self.left = int(n or 0)
+        self.now = self.what in ("reads", "opens")       # it counts; the arm moves, or has power
+
+    def passes(self, what):
+        """One read of the port, or one file opened."""
+        if not self.now or not self.what or what != ("opens" if self.what == "opens" else "reads"):
+            return
+        self.left -= 1
+        if self.left <= 0:
+            self.what = ""
+            try:
+                told("MIDDLE")
+                time.sleep(60)
+            except KeyboardInterrupt:
+                told("CTRL-C THERE")
+                raise
+            told("NOBODY PRESSED CTRL+C")
+
+    def answered(self):
+        if self.what == "answered":
+            self.now, self.left = True, self.after
+
+    def port(self, opened):
+        """``opened`` (a function that opens a port), each read of the port counted."""
+        def opens(*args, **kw):
+            port = opened(*args, **kw)
+            read = port.read
+
+            def reads(*size):
+                self.passes("reads")
+                return read(*size)
+            object.__setattr__(port, "read", reads)
+            return port
+        return opens
+
+
 def main(argv):
+    signal.signal(signal.SIGINT, signal.default_int_handler)             # a shell's background job ignores it
     records_dir, image, program, *own = argv
-    case = Case()
+    case, middle = Case(), Middle(os.environ.get("MIDDLE", ""))
+    typed, opened = keyboard.KEYBOARD._typed, builtins.open               # noqa: SLF001
+
+    def waits(number, poll):
+        try:
+            told("ASKED")
+            found = typed(number, poll)
+            middle.answered()
+            return found
+        except KeyboardInterrupt:
+            told("CTRL-C AT A QUESTION")
+            raise
+    keyboard.KEYBOARD._typed = waits                                      # noqa: SLF001
+
+    def opens(*args, **kw):
+        middle.passes("opens")
+        return opened(*args, **kw)
+
+    def runs(*more):
+        builtins.open = opens
+        return importlib.import_module(program[:-3].replace("/", ".")).main(*more)
+    if image == "none":
+        importlib.import_module(program[:-3].replace("/", "."))
+        return runs([*own, "--records-dir", records_dir])
+    if image == "leader":
+        return the_leader_alone(program, own, records_dir, middle)
     if image == "pair":
-        return behind_a_leader(program, own, records_dir)
+        return behind_a_leader(program, own, records_dir, middle)
     table = Table(case, wall=True, terminal=True)
     if image == "usb":
         table.at = sitting.USB
         table.sw1(True)
     else:
         table.flash(image)
-    if program == "b7_goal_write_autotorque.py":
+    if program in ("b7_goal_write_autotorque.py", "spare_number.py"):
         table.loose = fs.factory_servo(1, raw=2000)
     look, was = table.watch.look, [False]
 
@@ -57,13 +133,47 @@ def main(argv):
             told("POWER ON" if now else "POWER OFF")
         elif now and before and any(abs(b - a) > 30 for a, b in zip(before, table.watch.rest)):
             told("MOVES")
+            middle.now = middle.now or middle.what == "moves"
+        middle.now = middle.now or now and middle.what == "power"
         was[0] = now
     table.watch.look = looks
-    with table.patched():
+    table.board_socket = middle.port(table.board_socket)
+    servos, patched = table.servo_socket, table.patched
+
+    def servo_socket(*args, **kw):
+        bus = servos(*args, **kw)
+        bus._ser.read = middle.port(lambda: bus._ser)().read              # noqa: SLF001
+        return bus
+    table.servo_socket = servo_socket
+    with patched():
+        try:
+            return runs([*own, *([] if program == "flash_image.py" else ["--records-dir", records_dir])])
+        finally:
+            on = [s.id for s in table.bus.servos if table.bus.torque(s.id)] + ([1] if table.loose and table.loose.reg[40] else [])
+            told(f"AT THE END: {on}")
+
+
+def the_leader_alone(program, own, records_dir, middle):
+    """LEADER-LIMP: the six servos of the leader on their own adapter."""
+    sim = fs.leader_arm(state="provisioned", present=(2048, 2500, 2600, 2048, 2048, 2300))
+    real = bench_bus.open_bus
+
+    def opens(_port, **kw):
+        return real("sim", serial_factory=middle.port(sim.serial_factory()), **kw)
+    bench_bus.open_bus = opens
+    look = sim._integrate                                                 # noqa: SLF001
+
+    def looks(t_us):
+        look(t_us)
+        middle.now = middle.now or middle.what == "power" and any(s.reg[40] == 1 for s in sim.servos)
+    sim._integrate = looks                                                # noqa: SLF001
+    try:
         return importlib.import_module(program[:-3]).main([*own, "--records-dir", records_dir])
+    finally:
+        told(f"AT THE END: {[s.id for s in sim.servos if sim.torque(s.id)]}")
 
 
-def behind_a_leader(program, own, records_dir):
+def behind_a_leader(program, own, records_dir, middle):
     """The leader's programs on the simulated pair, whose time is its own: it stands while a question waits."""
     from native_bench_pair import SimPair, resting  # noqa: PLC0415
     from lib import pair  # noqa: PLC0415
@@ -75,6 +185,7 @@ def behind_a_leader(program, own, records_dir):
         def wait(seconds, until=None):
             end = sim.now() + seconds
             while sim.now() < end:
+                middle.passes("reads")
                 if until is not None and until():
                     return True
                 sim.rig.run_for(max(sim.rig.quantum_s, min(0.05, end - sim.now())))
@@ -85,9 +196,13 @@ def behind_a_leader(program, own, records_dir):
             def energise():
                 real()
                 told("POWER ON")
+                middle.now = middle.what == "power"
             link.energise = energise
             link.connect()
-            return run(link)
+            try:
+                return run(link)
+            finally:
+                told(f"AT THE END: {[k + 1 for k in range(6) if link.followers[-1].torque_mask >> k & 1]}")
     module.pair.session = session
     return module.main([*own, "--records-dir", records_dir])
 

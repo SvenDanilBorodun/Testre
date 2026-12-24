@@ -1187,11 +1187,8 @@ def main(argv=None):
     started_at = record.utc_now()
     arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_servos(args.port, bench_bus.ARM_IDS), tower_kit=args.tower_kit))
     keyboard.KEYBOARD.listen()          # the meter's readings are typed while the arm holds
-    try:
-        with arm:
-            verdict = run(arm, args, started_at, lines=keyboard.KEYBOARD)
-    except (KeyboardInterrupt, EOFError):
-        return 130
+    with arm:
+        verdict = run(arm, args, started_at, lines=keyboard.KEYBOARD)
     return 0 if verdict in ("pass", "no_bar") else 1
 
 

@@ -20,7 +20,7 @@ import os
 import sys
 import threading
 
-from . import announce, bench_arm, hat_arm, hat_link, keyboard
+from . import announce, bench_arm, bench_bus, hat_arm, hat_link, keyboard
 from .hat_arm import BenchStop, WallClock, convert, spec
 
 ENGINE = os.path.join(hat_link.NATIVE, "engine")
@@ -73,6 +73,7 @@ class Pair:
                            on_teleop_state=lambda *a: self.teleop_states.append((clock.now(), *a)))
         self.wait = wait or self._wait
         self.geometry = bench_arm.driver_ast.load_geometry()
+        self.asked = False              # for torque, and no torque-off confirmed since
         self._next_beat = 0.0
 
     def _wait(self, seconds, until=None):
@@ -106,6 +107,8 @@ class Pair:
         latches = hat_arm.latches(self.followers[-1].latch_mask)
         if latches:
             self.must("the latches", self.client.clear_latch(latches))
+        self.asked = True
+        bench_bus.POWER.asked()
         self.must("ENERGISE", self.client.energise())
         self.wait(0.3)
 
@@ -156,12 +159,21 @@ class Pair:
         done = self.client.torque_off()
         self.wait(0.5)
         if not done.ok or self.followers[-1].torque_mask:
-            self.say(bench_arm.TORQUE_OFF_FAILED)
+            bench_bus.POWER.holds(bench_arm.TORQUE_OFF_FAILED, self.say)
+        else:
+            self.asked = False
+            bench_bus.POWER.off()
 
     def close(self):
-        """Every way out: the arm link hears no more; the board holds, and lets go after five minutes without a word."""
+        """Every way out: the arm link hears no more; the board holds, and lets go after five minutes without a word. An ENERGISE that was on its way
+        when the program was stopped is waited for."""
+        if self.asked and self.followers and not self.followers[-1].torque_mask:
+            before = self.followers[-1]
+            self.wait(hat_arm.ENERGISED_WITHIN_S, until=lambda: self.followers[-1].torque_mask)
+            if self.followers[-1] is not before and not self.followers[-1].torque_mask:
+                bench_bus.POWER.off()
         if self.followers and self.followers[-1].torque_mask:
-            self.say(hat_arm.HOLDS_ALONE)
+            bench_bus.POWER.holds(hat_arm.HOLDS_ALONE, self.say)
         self.client.close()
 
     def __enter__(self):

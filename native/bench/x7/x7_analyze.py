@@ -67,7 +67,7 @@ for _p in (_BENCH, os.path.join(_NATIVE, "protocol")):
         sys.path.insert(0, _p)
 
 import reference_paths  # noqa: E402
-from lib import driver_ast, record  # noqa: E402
+from lib import bench_bus, driver_ast, record  # noqa: E402
 
 _PARENT = reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT)
 if _PARENT not in sys.path:
@@ -390,6 +390,7 @@ LEG_COLUMNS = ("recording", "tempo", "leg", "name", "start_s", "duration_s", "me
                "interpolation_bound_mrad", "samples", "max_gap_s")
 
 
+@bench_bus.says_why
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("recordings", nargs="+", help="x7_record.py folders (tempo 1, then tempo 2)")

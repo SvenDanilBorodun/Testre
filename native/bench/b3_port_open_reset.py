@@ -160,11 +160,7 @@ def parse_args(argv=None):
 def main(argv=None):
     args = parse_args(argv)
     started_at = hat_link.utc_now()
-    try:
-        verdict = run(lambda deasserted: hat_link.open_port(args.port, deasserted=deasserted), args, started_at)
-    except KeyboardInterrupt:
-        print("stopped by Ctrl+C")
-        return 2
+    verdict = run(lambda deasserted: hat_link.open_port(args.port, deasserted=deasserted), args, started_at)
     return 1 if verdict == "fail" else 0
 
 

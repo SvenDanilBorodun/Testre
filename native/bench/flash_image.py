@@ -100,7 +100,11 @@ def flash(name, port, *, erase=False, images=IMAGES, opener=None, runner=subproc
     steps = ([esptool + ["erase-flash"]] if erase else []) + \
         [esptool + ["--baud", "460800", "--before", "default-reset", "--after", "hard-reset", "write-flash", "@flash_args"]]
     for command in steps:
-        done = runner(command, cwd=os.path.join(images, name), timeout=FLASH_TIMEOUT_S)
+        try:
+            done = runner(command, cwd=os.path.join(images, name), timeout=FLASH_TIMEOUT_S)
+        except (KeyboardInterrupt, subprocess.TimeoutExpired):
+            say("THE BOARD MAY HOLD HALF AN IMAGE: run this once more before anything else")
+            raise
         if done.returncode != 0:
             raise Stop("esptool failed (its words are above). Is SW1 in the ESP32 position, is this the ESP32 socket's port, and does no "
                        "other program hold it? If it goes on: hold BOOT, tap RESET, let BOOT go, and flash again")

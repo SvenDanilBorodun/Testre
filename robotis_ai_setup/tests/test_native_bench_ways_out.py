@@ -93,7 +93,7 @@ class WaysOut(ArmCase):
                     if k == 0:
                         self.assertIsNone(doc, "nothing had moved")
                     elif k < len(whole.prompts) - 1:
-                        self.assertEqual((doc["verdict_by_script"], code), ("no_bar", 2))
+                        self.assertEqual((doc["verdict_by_script"], code), ("no_bar", 130))
                         self.assertEqual(doc["summary"]["ended_by"], "Ctrl+C" if how is KeyboardInterrupt else doc["summary"]["ended_by"])
                     else:
                         self.assertEqual(doc["verdict_by_script"], "pass", "only the last question was left")
@@ -104,7 +104,7 @@ class WaysOut(ArmCase):
         table.answers["Joint 4 turns back"] = lambda t, _p: t.plan.append((t.clock.now_us + 900_000, self.interrupt)) or "back"
         code = self.start(table)
         doc = self.doc()
-        self.assertEqual((code, doc["verdict_by_script"]), (2, "no_bar"))
+        self.assertEqual((code, doc["verdict_by_script"]), (130, "no_bar"))
         self.assertIn("minus", doc["summary"]["not_run"])
         self.left_as_told(table)
 
@@ -116,7 +116,7 @@ class WaysOut(ArmCase):
         table.answers["Type limp"] = KeyboardInterrupt
         code = self.start(table, ["x2_inner_loop.py", "--cases", "upright:6,reaching:6,folded:6", *WORDS])
         (doc,) = [d for d in records.load(self.records_dir) if d["gate"] == "X2"]
-        self.assertEqual((code, list(doc["summary"]["loops"])), (2, ["6"]))
+        self.assertEqual((code, list(doc["summary"]["loops"])), (130, ["6"]))
         self.assertEqual(sum("Type limp" in p for p in table.prompts), 1)
         self.left_as_told(table, waits=True)
 

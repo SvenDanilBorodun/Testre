@@ -211,6 +211,14 @@ def main(argv=None, open_bus=None, ask=keyboard.ask):
     args = parse_args(argv)
     if not args.bench:
         raise SystemExit(bench_bus.BENCH_FLAG_REFUSAL)
+    try:
+        return does(args, open_bus, ask)
+    except (KeyboardInterrupt, EOFError):
+        print(trial.still_open(args.records_dir))
+        raise
+
+
+def does(args, open_bus, ask):
     if args.do == "set":
         trial.check(None, args.records_dir)          # one trial at a time
     bus = (open_bus or (lambda: bench_bus.open_servos(args.port, IDS, timeout_s=TIMEOUT_S, eeprom_ids=IDS)))()
@@ -226,9 +234,6 @@ def main(argv=None, open_bus=None, ask=keyboard.ask):
         still = args.do != "check" and _open(args)
         if still:
             print(f"The trial is still open. When the cause is gone: {trial.RESTORE}")
-        return 2
-    except (KeyboardInterrupt, EOFError):
-        print("stopped" + (f". The trial is still open: {trial.RESTORE}" if _open(args) else ""))
         return 2
     finally:
         bus.close()

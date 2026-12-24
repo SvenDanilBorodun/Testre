@@ -41,7 +41,7 @@ import math
 import re
 import time
 
-from . import announce, bench_arm, bench_bus, driver_ast, hat_bars, hat_link, keyboard, records
+from . import announce, bench_arm, bench_bus, driver_ast, hat_bars, hat_link, keyboard, records, trial
 from . import record
 
 from edubotics_boardproto import _generated as G  # noqa: E402 - hat_link put the protocol on the path
@@ -63,6 +63,7 @@ LATCH = {k[len("LATCH_BIT_"):].lower(): 1 << getattr(G, k) for k in dir(G) if k.
 HOME = tuple(spec.HOME_JOINTS_RAD) + (spec.GRIPPER_OPEN_RAD,)
 HOLD_S = spec.T_IDLE_TORQUE_OFF_US / 1e6
 UNDER_POWER = f"(The arm is under power. Without an answer it falls limp by itself in {HOLD_S / 60:.0f} minutes.)\n"
+ENERGISED_WITHIN_S = 0.5            # the board says that the six servos are on, or has refused, long before that (13 ms on the simulated bus)
 HOLDS_ALONE = ("THE ARM IS STILL ENERGISED: it holds where it stands and falls limp 300 s after this program's last "
                "word. Put a hand under the forearm and switch the arm's 12 V supply off.")
 
@@ -131,6 +132,7 @@ class HatArm:
         self._offset_us = self._trip_us = None
         self.jitter_us = None
         self.torque_mask = 0            # the last the board said
+        self.asked = False              # for torque, and the board has not said 0 since it answered
         self.ended = None               # the Ctrl+C or the defect that ended the run, raised again after its record
         self._driver = None
         self.geometry = driver_ast.load_geometry()
@@ -271,6 +273,9 @@ class HatArm:
         self._cmd += 1
         cid = self._cmd
         mark = self.mark()
+        if name == "ENERGISE":
+            self.asked = True
+            bench_bus.POWER.asked()
         self.link.send(name, dict(fields, cmd_id=cid))
 
         def answers():
@@ -453,8 +458,11 @@ class HatArm:
                 pass
             self.do("TORQUE_OFF", mask=ALL_SERVOS, reserved=0)
         off = self.run(1.0, until=lambda: self.torque_mask == 0)
-        if not off:
-            self.say(bench_arm.TORQUE_OFF_FAILED)
+        if off:
+            self.asked = False
+            bench_bus.POWER.off()
+        else:
+            bench_bus.POWER.holds(bench_arm.TORQUE_OFF_FAILED, self.say)
         return off
 
     def finish_session(self, ask):
@@ -467,14 +475,20 @@ class HatArm:
             self.say(f"STOPPED: {exc}")
 
     def close(self):
-        """The way out of every program, also a failed one: the arm is told to hold, never to fall."""
-        if self.link is not None and self.torque_mask:
-            try:
+        """The way out of every program, also a failed one: the arm is told to hold, never to fall. An ENERGISE that was on its way when the program
+        was stopped is waited for: the board carries it out all the same."""
+        mark = len(self.heard)
+        try:
+            if self.link is not None and self.asked and not self.torque_mask:
+                self.run(ENERGISED_WITHIN_S, until=lambda: self.torque_mask)
+            if self.link is not None and self.torque_mask:
                 self.do("STOP", kind=G.STOP_KIND_HOLD_COMMANDED, reserved=0)
-            except (OSError, BenchStop):
-                pass
+        except (OSError, BenchStop):
+            pass
         if self.torque_mask:
-            self.say(HOLDS_ALONE)
+            bench_bus.POWER.holds(HOLDS_ALONE, self.say)
+        elif any(name == "STATE" for _at, name, _fields in self.heard[mark:]):
+            bench_bus.POWER.off()
         self.disconnect()
 
     def __enter__(self):
@@ -737,9 +751,10 @@ def cases_run(gate, script, arm, args, started_at, ask, *, parameters, bar, case
     return verdict, summary
 
 
+@bench_bus.says_why
 def main(run, args, gate, script, parameters, opener=None):
     """What the programs' ``main`` share: the bench flag, the record's fields checked, the question, the session,
-    the exit code (0 when it came to its end, 1 when what it judged failed, 2 when it broke off)."""
+    the exit code (0 when it came to its end, 1 when what it judged failed, 2 when it broke off, 130 when he broke it off)."""
     bench_bus.require_bench(args)
     started_at = hat_link.utc_now()
     try:
@@ -754,7 +769,8 @@ def main(run, args, gate, script, parameters, opener=None):
         except (BenchStop, record.RecordRefused, OSError) as exc:
             arm.say(f"STOPPED: {exc}")
             return 2
-        except (KeyboardInterrupt, EOFError) as exc:
-            arm.say(f"stopped by {ended_by(exc)}")
-            return 2
+        except (KeyboardInterrupt, EOFError):
+            if getattr(args, "trial", None):
+                arm.say(trial.still_open(args.records_dir))
+            raise
     return 1 if verdict == "fail" else 0

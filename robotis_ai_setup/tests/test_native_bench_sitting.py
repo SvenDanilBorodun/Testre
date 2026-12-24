@@ -142,7 +142,7 @@ class SittingCase(unittest.TestCase):
         self.board = board or "diag"
 
         def types(prompt):
-            for words, said in (("go starts it", "go"), ("next goes on", "next"), ("new from the shop", "n")):
+            for words, said in (("go starts it", "go"), ("next goes on", "next"), ("new from the shop", "n"), ("Has the 12 V stayed on", "n")):
                 if words in prompt:
                     return said
             word = keyboard.WORD.search(prompt)
@@ -537,6 +537,48 @@ class Runner(SittingCase):
         self.play(4)
         self.assertEqual(self.started[0][:2], ["trial_registers.py", "restore"])
         self.assertIsNone(trial.note(self.records_dir))
+
+    def test_a_trial_of_another_day_finds_nothing_plugged_in(self):
+        """He ended the sitting with the trial open and pulled every plug, as he is told to. On the next day the old value cannot be put back
+        before the cables and the 12 V are in again. When they stayed in, nobody touches them: the run made with the value counts only then."""
+        self.play(1), self.play(2)
+        for stayed, words in (("n", ["off", "usb", "arm", "set-up", "cushion", "empty", "clear", "12v"]), ("y", ["set-up", "cushion", "empty", "clear"])):
+            with self.subTest(stayed=stayed):
+                trial.write({"schema": trial.SCHEMA, "trial": "p16", "register": 21, "opened_at": NOW}, records_dir=self.records_dir)
+                self.asked.clear(), self.started.clear()
+                before_it = []
+
+                def start(argv):
+                    before_it.append(len(self.asked))
+                    return self.works(argv)
+                self.play(3, {"Has the 12 V stayed on": stayed, "go starts it": "q"}, start=start)
+                self.assertEqual(self.started[0][:2], ["trial_registers.py", "restore"])
+                asked = [keyboard.WORD.search(a).group(1) for a in self.asked[:before_it[0]] if a.endswith("when that is so ")]
+                self.assertEqual(asked, words)
+                self.assertEqual(sum("Has the 12 V stayed on" in a for a in self.asked), 1)
+                if stayed == "y":
+                    self.assertIn("within 5 minutes it falls limp by itself", next(a for a in self.asked if a.endswith("when that is so ")))
+
+    def test_the_last_words_of_a_sitting_he_breaks_off(self):
+        """Whether the arm may still stand, and what the servos carry; the note of an open trial stays."""
+        self.play(1), self.play(2)
+        for code, words, open_after in ((0, [], False), (130, ["it falls now: first a hand under its forearm"], False),
+                                        (130, ["within 5 minutes it falls limp", "carry the trial value „p16“"], True)):
+            with self.subTest(code=code, trial=open_after):
+                runner = sitting.Runner(3, self.rig, ask=patient(), say=self.said.append)
+                runner.have = dict(sitting.FREE_USB)
+                if code:
+                    runner.have.pop("power")
+                if open_after:
+                    trial.write({"schema": trial.SCHEMA, "trial": "p16", "register": 21, "opened_at": NOW}, records_dir=self.records_dir)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), mock.patch.object(sitting, "Runner", lambda *_a: runner), mock.patch.object(sitting, "load_rig", lambda _p: self.rig), \
+                        mock.patch.object(sitting, "with_images", dict), mock.patch.object(runner, "run", mock.Mock(side_effect=KeyboardInterrupt)):
+                    self.assertEqual(sitting.main(["3"]), 1)
+                for word in ["The sitting stops here", *words]:
+                    self.assertIn(word, out.getvalue())
+                self.assertEqual("forearm" in out.getvalue(), bool(words))
+                self.assertEqual(trial.note(self.records_dir) is not None, open_after)
 
     def test_a_trials_note_nobody_can_read_stops_the_sitting(self):
         path = trial.write({"schema": trial.SCHEMA, "trial": "p16"}, records_dir=self.records_dir)

@@ -181,8 +181,8 @@ def main(argv=None):
         if link.probe() is None:
             raise SystemExit("no PROBE_ACK: is the diag firmware flashed and SW1 in the ESP32 position?")
         verdict = run(link, args, started_at)
-    except (KeyboardInterrupt, EOFError, RuntimeError) as exc:
-        print(f"stopped: {exc or type(exc).__name__}")
+    except RuntimeError as exc:
+        print(f"stopped: {exc}")
         return 2
     finally:
         ser.close()

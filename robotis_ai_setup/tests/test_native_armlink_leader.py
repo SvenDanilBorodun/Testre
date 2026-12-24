@@ -191,7 +191,7 @@ class LeaderFingerprint(unittest.TestCase):
         _, port, whole_ms = self.behind_a_late_pc(lambda n: 0.0)
         verdict, late, ms = self.behind_a_late_pc(lambda n: 0.0 if n < 6 else 0.110)
         self.assertEqual(verdict.silent, (11,))
-        self.assertLess(ms, whole_ms + 1000 * lb.Patience.WHOLE_S + 20 * (len(late.asked) - 6))
+        self.assertLess(ms, whole_ms + 1000 * lb.CHECK_PATIENCE_S + 20 * (len(late.asked) - 6))
 
     def test_no_late_answer_passes_for_the_answer_to_another_question(self):
         """A leader that is not limp stays refused however late whichever answers come: the protocol numbers nothing, so
@@ -238,13 +238,13 @@ class LeaderFingerprint(unittest.TestCase):
         for late in (None, 0.100):                              # 0.100: as late as it is waited for
             verdict, _, ms = self.behind_a_late_pc(lambda n: late if n in again else 0.0)
             self.assertEqual(verdict, L.OK)
-            self.assertLess(ms, whole_ms + 1000 * lb.Patience.WHOLE_S + 6 * 30, "PREPARE's readings take 200 more, the app waits 2000")
+            self.assertLess(ms, whole_ms + 1000 * lb.CHECK_PATIENCE_S + 6 * 30, "PREPARE's readings take 200 more, the app waits 2000")
 
     def test_a_dead_bus_is_no_servo(self):
         verdict, port, ms = self.behind_a_late_pc(lambda n: None)
         self.assertEqual((verdict.fp_code, verdict.silent), ("missing", L.LEADER_IDS))
         self.assertEqual(len(port.asked), 12, "each id once: 11–16, then the follower's")
-        self.assertLess(ms, 1000 * lb.Patience.WHOLE_S + 12 * 30)
+        self.assertLess(ms, 1000 * lb.CHECK_PATIENCE_S + 12 * 30)
 
     def test_a_missing_servo(self):
         sim, bus, _clock = leader()

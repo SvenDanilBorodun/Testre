@@ -21,8 +21,8 @@ thread starts; then the Windows power-throttling opt-out (no-op elsewhere), the 
 **Threads**: the board reader (the transport's), the IPC reader (``poll`` + ``recv_bytes``; a heartbeat goes to the
 board on this thread at once), the request worker (one request at a time: a request waiting for the board never
 holds back a heartbeat), the relay (MMCSS „Pro Audio" on Windows; its tick ``RELAY_TICK``), ONE outbound sender,
-and the supervisor (a failed follower searched for every 2.0 s, a missing leader scanned for). The main thread runs
-the timers every ``POLL_S`` and ends the process with the code ``poll`` names; ``os._exit`` after the logs are
+and the supervisor (a failed follower searched for every 2.0 s, a missing leader scanned for, one that nobody reads
+asked for its port). The main thread runs the timers every ``POLL_S`` and ends the process with the code ``poll`` names; ``os._exit`` after the logs are
 flushed, because a reader blocked on a half frame cannot be woken.
 """
 

@@ -229,10 +229,11 @@ def test_a_port_that_is_open_is_busy(bench):
     second = bench.station()
     assert second.links[-1] == ("absent", "absent", "port_busy")
     station.child.kill()
-    end = time.monotonic() + WITHIN_S
-    while time.monotonic() < end:
+    begun = time.monotonic()
+    while time.monotonic() - begun < WITHIN_S:
         third = bench.station()
         if third.links[-1][0] == "ok":
+            print(f"the port was free again within {time.monotonic() - begun:.1f} s, an arm link's start included")
             return
         time.sleep(0.2)
     pytest.fail(f"{third.links[-1]} {third.child.said}")

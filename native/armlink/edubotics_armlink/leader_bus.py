@@ -43,18 +43,20 @@ def checksum(body: bytes) -> int:
     return (~sum(body)) & 0xFF
 
 
+ANSWER_LATE_S = 0.1                      # one answer may come this much later than REPLY_TIMEOUT_S …
+CHECK_PATIENCE_S = 0.5                  # … and all the answers of one check together
+
+
 class Patience:
-    """What a check may wait beyond ``REPLY_TIMEOUT_S`` for answers a busy PC hands over late: ``LATE_S`` for one, and
+    """What a check may wait beyond ``REPLY_TIMEOUT_S`` for answers a busy PC hands over late: ``ANSWER_LATE_S`` for one, and
     ``left_ns`` for all of them together, which is what bounds the check. Measured on a Mac at a load of 45: 37 of 14 452
     answers came later than 20 ms, the latest after 41, several in a row, and none was lost."""
 
-    LATE_S, WHOLE_S = 0.1, 0.5
-
     def __init__(self):
-        self.left_ns = int(self.WHOLE_S * _NS_PER_S)
+        self.left_ns = int(CHECK_PATIENCE_S * _NS_PER_S)
 
     def for_one_ns(self) -> int:
-        return max(0, min(self.left_ns, int(self.LATE_S * _NS_PER_S)))
+        return max(0, min(self.left_ns, int(ANSWER_LATE_S * _NS_PER_S)))
 
 
 class LeaderBus:

@@ -965,8 +965,9 @@ power-cycled, and a foreign RAM write shows here too); `Torque_Enable` reads 0 o
 Three READs per servo (16 2 B, 48 2 B, 40 1 B), at every PREPARE only, never on the 100 Hz relay path; the arm link
 never writes to fix anything. **A late answer is waited for, a lost one asked for again (2026-12-24).** A busy PC
 hands answers over late, several in a row, and that says nothing about the arm (a Mac at a load of 45: 37 of 14 452 later
-than 20 ms, the latest 41 ms, none lost). So a check, PREPARE's readings included, waits up to 100 ms more for one answer
-and 0.5 s more in all; a servo that then has not answered is asked once more in the whole check. A WRONG value is refused at
+than 20 ms, the latest 41 ms, none lost). So a check waits up to 100 ms more for the answer to a
+PING or a READ and 0.5 s more in all (one of PREPARE's readings has 120 ms for its six servos and no more), looks into the
+port once more before it gives up, and asks a servo that then has not answered once more in the whole check. A WRONG value is refused at
 its first answer. An answer does not name its question, so between a READ or a SYNC_READ and the same one again stands a
 PING, whose answer alone has no data: once it is there, every older answer has gone by. Without it Max_Torque_Limit's 0,
 come late, passes for Torque_Limit's, and a leader that is not limp for one. The scan of §4.2 has the same second chance,

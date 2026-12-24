@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-FILES = sorted([*(REPO / "native" / "tests").rglob("*.py"), *(REPO / "robotis_ai_setup" / "tests").glob("test_native_*.py")])
+TEST_FILES = sorted([*(REPO / "native" / "tests").rglob("*.py"), *(REPO / "robotis_ai_setup" / "tests").glob("test_native_*.py")])
 
 pytestmark = pytest.mark.depsfree
 
@@ -25,7 +25,7 @@ def _asks_for_the_platform(node: ast.AST, names: set) -> bool:
         isinstance(part, ast.Name) and part.id in names for part in ast.walk(node))
 
 
-def left_out(source: str) -> list:
+def platform_ifs(source: str) -> list:
     """The lines outside every function where an ``if`` asks for the platform, by ``sys.platform`` or a name made of it."""
     tree, found = ast.parse(source), []
     names = {target.id for node in tree.body if isinstance(node, ast.Assign) and _asks_for_the_platform(node.value, set())
@@ -43,8 +43,8 @@ def left_out(source: str) -> list:
 
 
 def test_no_test_is_left_out_without_a_word():
-    assert len(FILES) > 150
-    found = {path.relative_to(REPO).as_posix(): lines for path in FILES if (lines := left_out(path.read_text("utf-8")))}
+    assert len(TEST_FILES) > 150
+    found = {path.relative_to(REPO).as_posix(): lines for path in TEST_FILES if (lines := platform_ifs(path.read_text("utf-8")))}
     assert found == {}, "say it by pytest.param(…, marks=pytest.mark.skipif(…, reason=…)), or a skip with its reason"
 
 
@@ -57,4 +57,4 @@ def test_no_test_is_left_out_without_a_word():
     ("import sys\n@pytest.mark.skipif(sys.platform == 'win32', reason='why')\ndef test_it(): ...", []),
     ("CODE = '''\nif sys.platform == 'win32':\n    pass\n'''", [])])
 def test_the_scan_sees_each_way_to_leave_one_out(source, lines):
-    assert left_out(source) == lines
+    assert platform_ifs(source) == lines

@@ -946,12 +946,14 @@ class ArmLink:
                 verdict = L.fingerprint(link.bus, asked=asked)
                 readings, times, last, beyond = [], [], None, 0
                 if verdict.code == "ok":
-                    start = self._clock.monotonic_ns()
-                    for i in range(T.PREPARE_READS):
-                        wait = start + i * int(T.PREPARE_PERIOD_S * _NS_PER_S) - self._clock.monotonic_ns()
+                    due, period = self._clock.monotonic_ns(), int(T.PREPARE_PERIOD_S * _NS_PER_S)
+                    for _ in range(T.PREPARE_READS):
+                        wait = due - self._clock.monotonic_ns()
                         if wait > 0:
                             self._sleep(wait / _NS_PER_S)
                         last = asked.sample(self._clock)
+                        # The leader's speed is judged by these: after one that was taken again the next keeps its distance.
+                        due = max(due, last.request_mono_ns if last.request_mono_ns >= due + period else 0) + period
                         ticks = mapping.follower_ticks(last.ticks)
                         action = mapping.radians(ticks)
                         self._publish_leader(last, action)

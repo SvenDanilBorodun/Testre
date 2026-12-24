@@ -14,9 +14,10 @@ leaves: an accepted model, mode 0, Phase bit 4 clear, the windows within ±1 tic
 three reads that make it structurally limp, servo by servo: ``Max_Torque_Limit`` (16) = 0 (else
 ``max_torque``), RAM ``Torque_Limit`` (48) = 0 (else ``torque_limit_ram``: the servo copies 16 into 48 at
 power-on, so right after provisioning 48 holds the factory value until the leader is power-cycled), and
-``Torque_Enable`` (40) = 0 (else ``leader_torqued``). In a check a late answer is waited for and a servo that
-does not answer is asked once more (``Questions``); silent again it is ``missing`` or ``read_failed``, and the verdict's ``silent`` names it: its sentence is
-about its cable, the one that sends the student to EduBotics is for wrong values alone.
+``Torque_Enable`` (40) = 0 (else ``leader_torqued``). In a check a late answer is waited for and a servo that does not
+answer is asked once more (``Questions``); silent again it is ``missing`` or ``read_failed``, and the verdict's
+``silent`` names it: its sentence is about its cable, the one that sends the student to EduBotics is for wrong values
+alone.
 
 **Sampling** (``sample``): one SYNC_READ of ``Present_Position`` of ids 11–16, stamped before the request
 and after the reply on the injected clock; ``prepare`` adds the mapped pose and the range check of FX-E10 —

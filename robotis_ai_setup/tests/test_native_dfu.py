@@ -830,8 +830,6 @@ FAULTS = {
                               "test_thirty_seconds_without_a_frame_and_new_hello_abort"),
     "an installed image is reported as aborted": ([("dfu.c", "< BP_DFU_SILENCE_US) return;\n    stop(d, d->phase == BP_DFU_INSTALLED ? BP_DFU_LEAVE : BP_DFU_LEAVE_TELL);",
                                                     "< BP_DFU_SILENCE_US) return;\n    stop(d, BP_DFU_LEAVE_TELL);")], Abort, "test_an_installed_image_waits_for_the_next_start"),
-    "the order to leave is dropped with its session": ([("kernel.c", "        if (c->leave != BP_DFU_LEAVE_NO) {", "        if (c->leave != BP_DFU_LEAVE_NO && c->session == k->session) {")],
-                                                       None, None),
     "always back to LIMP": ([("kernel.c", "    k->state = k->before_update;\n", "    k->state = S_LIMP;\n")], Abort,
                             "test_an_aborted_update_goes_back_to_the_state_before"),
     "an update under a trial": ([("dfu.c", "    if (bp_dfu_unsettled(d)) return BP_CODE_DFU_UNCONFIRMED;", "    if (d->selected) return BP_CODE_DFU_UNCONFIRMED;")],

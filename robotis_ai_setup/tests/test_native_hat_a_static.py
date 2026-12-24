@@ -33,12 +33,11 @@ import fwbuild  # noqa: E402
 BUS_FORBIDDEN = re.compile(
     r"\b(?:malloc|calloc|realloc|free|strdup|asprintf|heap_caps_\w+|pvPortMalloc|vPortFree)\s*\(|\w*printf\b|\bputs\b|"
     r"\bESP_(?:EARLY_|DRAM_)?LOG\w*|\besp_log\w*|\bnvs_\w+|\besp_flash\w*|\bspi_flash\w*|\bbootloader_flash\w*|"
-    r"\besp_partition_(?:write|erase)\w*|\besp_ota_\w+|\bvTaskDelay\w*|\bvTaskSuspend\w*|\bxSemaphore\w*|\bxQueue\w*|"
+    r"\besp_partition_(?:write|erase)\w*|\besp_ota_\w+|\bvTaskDelay\w*|\bvTaskSuspend\w*|\bxQueue\w*|"
+    r"\bxSemaphore(?!Take\(s_tick, |GiveFromISR\(s_tick, |CreateBinaryStatic\(&s_tick_buffer\))\w*|"
     r"\b(?:port|task)ENTER_CRITICAL\w*|\bpthread_\w+|\besp_restart\w*")
 FLASH_CALL = re.compile(r"\b(nvs_\w+|esp_ota_\w+|esp_partition_(?:write|erase)\w*|esp_flash_(?:write|erase)\w*|"
                         r"spi_flash_(?:write|erase)\w*)\s*\(")
-# Reads of the boot, before either task runs.
-BOOT_READS = {"esp_ota_get_running_partition", "esp_ota_get_state_partition"}
 OTHER_SOURCES = re.compile(r"\b(?:target_sources|add_library|add_subdirectory|SRC_DIRS|GLOB|GLOB_RECURSE|include|"
                            r"list|set_source_files_properties|EMBED_FILES|EMBED_TXTFILES|LDFRAGMENTS)\b")
 
@@ -84,7 +83,12 @@ class Tree:
         given = dict(re.findall(r"\.(now_us|link_write|bus_send|bus_recv|io0_low|rtc_ticks)\s*=\s*(\w+)", hal))
         self.given = given
         self.bus_functions = self._reach([tasks.get("1")] + [f for m, f in given.items() if m != "link_write"])
-        self.link_functions = self._reach([tasks.get("0"), given.get("link_write")])
+        # the update's flash and keys (bp_hal.h bp_update_hal_t): the core calls them on the link task
+        update = dict(re.findall(r"\.(save|begin|write|digest|finish|abort|select|confirm|random|authority_signed)\s*=\s*(\w+)",
+                                 everything))
+        self.update = update
+        self.link_functions = self._reach([tasks.get("0"), given.get("link_write"), *update.values()])
+        self.boot_functions = self._reach(["hal_update_boot"]) - self.link_functions
         self.bus_units = self.core_units + sorted({self.functions[f][0] for f in self.bus_functions})
         self.link_units = sorted({self.functions[f][0] for f in self.link_functions} - set(self.bus_units))
 
@@ -135,6 +139,8 @@ def unit_list_problems(tree):
                  if name.endswith(".c") and os.path.join(tree.main, name) not in tree.main_units]
     if set(tree.tasks) != {"0", "1"} or not {"now_us", "link_write", "bus_send", "bus_recv", "io0_low", "rtc_ticks"} <= set(tree.given):
         problems.append(f"the two pinned tasks and the HAL's functions were not found: {tree.tasks} {tree.given}")
+    if len(tree.update) != 10:
+        problems.append(f"the update's functions were not found: {tree.update}")
     return problems
 
 
@@ -152,8 +158,14 @@ def bus_task_problems(tree):
 
 def flash_problems(tree):
     """Acceptance 3: a flash call lies in the link task's units, between bp_board_flash_begin and _end of its own
-    function; the boot may read its OTA state before the tasks run."""
+    function; the boot (hal_update_boot and what only it calls) reads before the tasks run."""
     problems = []
+    start = tree.functions.get("hal_esp32_start", ("", ""))[1]
+    calls = [name for name, (_path, body) in tree.functions.items() if re.search(r"\bhal_update_boot\s*\(", body)]
+    before, _call, after = start.partition("hal_update_boot(")
+    if calls != ["hal_esp32_start"] or re.search(r"\bhal_(?:bus|link)_start\(", before) or not re.search(
+            r"\bhal_bus_start\(.*\bhal_link_start\(", after, re.S):
+        problems.append(f"hal_update_boot is not the start's alone, before both tasks: {calls}")
     for unit in tree.main_units:
         inside = {}
         for name, (path, body) in tree.functions.items():
@@ -165,7 +177,7 @@ def flash_problems(tree):
             for match in FLASH_CALL.finditer(body):
                 in_functions += 1
                 call = match.group(1)
-                if call in BOOT_READS and unit not in tree.bus_units + tree.link_units:
+                if name in tree.boot_functions:
                     continue
                 before, after = body[:match.start()], body[match.end():]
                 opened = len(re.findall(r"\bbp_board_flash_begin\s*\(", before)) - len(
@@ -225,7 +237,9 @@ def shared_word_problems(tree):
 
 
 def watchdog_problems(tree):
-    """Both tasks are under the 1 s task watchdog: each subscribes once before its loop and feeds it once in every pass."""
+    """Both tasks are under the 1 s task watchdog: each subscribes once before its loop and feeds it once in every pass.
+    Only ``unwatched`` leaves it, for the one call that lasts as long as a whole image, at the idle task's priority, and it
+    comes back on its only way out."""
     problems = []
     for core, name in sorted(tree.tasks.items()):
         before, loop, inside = tree.functions[name][1].partition("for (;;) {")
@@ -233,21 +247,41 @@ def watchdog_problems(tree):
             problems.append(f"{name} does not subscribe to the task watchdog before its loop")
         if len(re.findall(r"(?m)^        esp_task_wdt_reset\(\);", inside)) != 1:
             problems.append(f"{name} does not feed the task watchdog in every pass")
-        for call in re.findall(r"esp_task_wdt_(?:delete|deinit|reconfigure)\w*", tree.text[tree.functions[name][0]]):
-            problems.append(f"{name}: {call}")
+    for path, code in sorted(tree.text.items()):
+        for call in re.findall(r"esp_task_wdt_(?:delete|deinit|reconfigure)\w*", code):
+            problems.append(f"{os.path.basename(path)}: {call}")
+    allowed = "hal_update.c: esp_task_wdt_delete"
+    if allowed in problems:
+        problems.remove(allowed)
+        body = re.sub(r"\s+", " ", tree.functions.get("unwatched", ("", ""))[1])
+        if not re.search(r"priority = uxTaskPriorityGet\(NULL\); esp_err_t result; ESP_ERROR_CHECK\(esp_task_wdt_delete\(NULL\)\); "
+                         r"vTaskPrioritySet\(NULL, tskIDLE_PRIORITY\); result = call\(\); vTaskPrioritySet\(NULL, priority\); "
+                         r"ESP_ERROR_CHECK\(esp_task_wdt_add\(NULL\)\); return result; \}$", body):
+            problems.append("unwatched does not come back under the watchdog and to its priority")
+        users = sorted(name for name, (_path, text) in tree.functions.items() if re.search(r"\bunwatched\(", text))
+        if users != ["finish"]:
+            problems.append(f"unwatched is for the check of a whole image alone: {users}")
     return problems
 
 
 def link_write_problems(tree):
     """``uart_write_bytes`` spins while its buffer is full: every write to the link asks for the room first."""
-    problems = []
+    problems, total = [], 0
     for unit in tree.link_units:
         bodies = [body for path, body in tree.functions.values() if path == unit]
         asked = r"if \(uart_get_tx_buffer_free_size\(LINK_UART, &room\) != ESP_OK \|\| room < n\) return 0;\s*return uart_write_bytes\("
         writes = tree.text[unit].count("uart_write_bytes(")
-        if not writes or sum(len(re.findall(asked, body)) for body in bodies) != writes:
+        total += writes
+        if sum(len(re.findall(asked, body)) for body in bodies) != writes:
             problems.append(f"{os.path.basename(unit)}: uart_write_bytes without asking for the room first")
-    return problems
+    return problems + ([] if total else ["nobody writes to the link"])
+
+
+def wake_problems(tree):
+    """No task is woken by a task notification: given from core 0 right after a flash write, ESP-IDF's parks a task of core
+    1 where core 1 never looks (hal_bus.c). The tick's semaphore does not."""
+    return [f"{os.path.basename(path)}: {name}" for path, code in sorted(tree.text.items())
+            for name in re.findall(r"\b\w*TaskNotify\w*", code)]
 
 
 def idle_keep_problems(tree):
@@ -265,7 +299,7 @@ def idle_keep_problems(tree):
 
 RULES = {"units": unit_list_problems, "bus": bus_task_problems, "flash": flash_problems, "portable": portability_problems,
          "words": shared_word_problems, "watchdog": watchdog_problems, "room": link_write_problems,
-         "idle": idle_keep_problems}
+         "idle": idle_keep_problems, "wake": wake_problems}
 
 
 class UnitsFromTheBuild(unittest.TestCase):
@@ -276,7 +310,7 @@ class UnitsFromTheBuild(unittest.TestCase):
         self.assertIn("kernel.c", names)
         self.assertIn("bp_msgs.c", names, "the generated codec runs on the bus task too")
         self.assertEqual([n for n in names if n.startswith("hal_")], ["hal_bus.c"])
-        self.assertEqual([os.path.basename(p) for p in tree.link_units], ["hal_link.c"])
+        self.assertEqual([os.path.basename(p) for p in tree.link_units], ["hal_link.c", "hal_update.c"])
 
 
 class BusTaskDoesNotAllocate(unittest.TestCase):
@@ -291,7 +325,7 @@ class FlashOnlyFromTheLinkTask(unittest.TestCase):
 
 class TheHalsOwnRules(unittest.TestCase):
     def test_the_shared_words_the_watchdogs_the_room_and_the_kept_words(self):
-        for rule in ("words", "watchdog", "room", "idle"):
+        for rule in ("words", "watchdog", "room", "idle", "wake"):
             with self.subTest(rule=rule):
                 self.assertEqual(RULES[rule](Tree(_FIRMWARE)), [])
 
@@ -328,6 +362,10 @@ class Teeth(unittest.TestCase):
             "hat_a/main/hal_link.c": (None, "\nvoid shared(void)\n{\n    esp_partition_write(0, 0, 0, 0);\n}\n"),
             "hat_a/main/hal_bus.c": ("    int64_t left = ", "    shared();\n    int64_t left = "),
         }, "hal_link.c"),
+        "the bus task takes another semaphore than its tick's": ("bus", {"hat_a/main/hal_bus.c": (
+            "    size_t got = 0;\n", "    size_t got = 0;\n    xSemaphoreTake(s_flash, portMAX_DELAY);\n")}, "hal_bus.c"),
+        "the tick notifies the task": ("wake", {"hat_a/main/hal_bus.c": (
+            "    xSemaphoreGiveFromISR(s_tick, &woken);\n", "    vTaskNotifyGiveFromISR(s_bus_task, &woken);\n")}, "hal_bus.c"),
         "a core file nobody builds": ("units", {"core/late.c": (None, "int late;\n")}, "late.c"),
         "a main file nobody builds": ("units", {"hat_a/main/late.c": (None, "int late;\n")}, "late.c"),
         "flash from the start": ("flash", {"hat_a/main/app_main.c": ("    hal_esp32_start();\n", "    nvs_flash_init();\n    hal_esp32_start();\n")},
@@ -338,6 +376,23 @@ class Teeth(unittest.TestCase):
             "        slept = 0;\n",
             "        slept = 0;\n        bp_board_flash_begin(board);\n        bp_board_flash_end(board);\n        nvs_commit(0);\n")},
             "outside a flash epoch"),
+        "the record is written outside an epoch": ("flash", {"hat_a/main/hal_update.c": (
+            "    bp_board_flash_begin(s_board);\n    result = nvs_set_blob(", "    result = nvs_set_blob(")}, "nvs_set_blob outside a flash epoch"),
+        "the boot's reads once more, from the link task": ("flash", {"hat_a/main/hal_link.c": (
+            "        slept = 0;\n", "        slept = 0;\n        hal_update_boot(NULL, board);\n")}, "nvs_open outside a flash epoch"),
+        "the boot reads the flash beside the running tasks": ("flash", {"hat_a/main/hal_esp32.c": (
+            "    if (!hal_update_boot(&info, &s_board)) esp_restart();",
+            "    hal_link_start(&s_board);\n    if (!hal_update_boot(&info, &s_board)) esp_restart();")}, "before both tasks"),
+        "the image is checked and the link task stays off the watchdog": ("watchdog", {"hat_a/main/hal_update.c": (
+            "    ESP_ERROR_CHECK(esp_task_wdt_add(NULL));\n", "")}, "come back"),
+        "a way out of the check that forgets the watchdog": ("watchdog", {"hat_a/main/hal_update.c": (
+            "    result = call();\n", "    result = call();\n    if (result != ESP_OK) return result;\n")}, "come back"),
+        "the check starves the idle task's watchdog": ("watchdog", {"hat_a/main/hal_update.c": (
+            "    vTaskPrioritySet(NULL, tskIDLE_PRIORITY);\n", "")}, "come back"),
+        "a write leaves the watchdog too": ("watchdog", {"hat_a/main/hal_update.c": (
+            "    return paused(result);\n}\n\nstatic int begin(", "    return unwatched(NULL) == ESP_OK;\n}\n\nstatic int begin(")}, "alone"),
+        "the link task leaves the watchdog by itself": ("watchdog", {"hat_a/main/hal_link.c": (
+            "        slept = 0;\n", "        slept = 0;\n        esp_task_wdt_delete(NULL);\n")}, "hal_link.c"),
         "flash hidden in a macro": ("flash", {"hat_a/main/hal_link.c": ("#define LINK_STACK 8192\n",
                                               "#define LINK_STACK 8192\n#define SAVE() nvs_commit(0)\n")}, "a macro"),
         "a platform switch in core": ("portable", {"core/diag.c": (None, "\n#ifdef ESP_PLATFORM\n#endif\n")}, "diag.c"),

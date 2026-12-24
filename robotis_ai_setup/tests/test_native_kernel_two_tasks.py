@@ -109,8 +109,8 @@ RULES = {
                                          "    (void)waiting;\n    return state;"),
     "a dropped command never counted back": ("kernel.c", "        } else {\n            bp_board_drop(k->board, c->session, cmd_id_of(&c->msg));\n",
                                              "        } else {\n"),
-    "UPDATE told after the ACK of its DFU_BEGIN": ("kernel.c", "    publish_summary(k);\n    k->last_cmd_id = cmd_id;", """    if (k->state != S_UPDATE) publish_summary(k);
-    k->last_cmd_id = cmd_id;"""),
+    # Not here, because nothing can see it: UPDATE published a cycle after the ACK of its DFU_BEGIN. BEGIN is accepted only in
+    # states in which flash may be written anyway, so the link task's first DFU_DATA passes under the older word too.
     "the order to leave UPDATE dropped with its session": ("kernel.c", "        if (c->leave != BP_DFU_LEAVE_NO) {",
                                                            "        if (c->leave != BP_DFU_LEAVE_NO && c->session == k->session) {"),
     "the order to leave UPDATE never counted back": ("kernel.c", "            publish_summary(k);\n            bp_board_drop(k->board, c->session, 0);\n",

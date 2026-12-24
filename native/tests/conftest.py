@@ -23,12 +23,15 @@ of these markers:
 
 A test without one of these markers, or with two, stops the run before any test runs.
 
-A test that leaves a thread behind is red itself, and what that thread says later is no other test's (``tools/whose_threads.py``).
+After every file ``leaves.nothing_is_left_behind`` holds what it left in the process: open files and memory. A thread belongs to
+the test it began in (``tools/whose_threads.py``): whoever leaves one behind is red itself, and what it says later is no other's.
 
-**In ``test_sandbox_*.py`` an error in any thread of its own turns the test red.** The broker serves every program in a thread
-in the tests' process: an error of a stand-in there ends the thread, nobody hears it, and the test was green over what never
-took place. A test that means such an error says so itself, for the one thread:
-``@pytest.mark.filterwarnings(r"ignore:Exception in thread <name>\n:pytest.PytestUnhandledThreadExceptionWarning")``.
+**An error in any of its threads turns a test red.** The broker serves every program in a thread of its own, the arm and the
+station have theirs, all in the tests' process: an error of a stand-in there ends the thread, nobody hears it, and the test was
+green over what never took place. A test that means such an error says so itself, for the one thread:
+``@pytest.mark.filterwarnings(r"ignore:Exception in thread <name>\n:pytest.PytestUnhandledThreadExceptionWarning")``. Only
+``SystemExit`` is no error, as for Python itself: it is how a stand-in ends a thread of the product; not in ``test_sandbox_*.py``,
+where a program's own may not get so far.
 """
 
 from __future__ import annotations
@@ -41,6 +44,7 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+from leaves import nothing_is_left_behind  # noqa: E402,F401  (after every test file, for all of them)
 from whose_threads import (  # noqa: E402,F401  (hooks: pytest finds them by their names)
     pytest_fixture_setup, pytest_runtest_protocol, pytest_runtest_teardown, pytest_sessionstart)
 
@@ -54,6 +58,7 @@ if not sys.flags.no_site:
 
 PLACEMENT_MARKERS = ("depsfree", "stack", "windows", "linux", "reference")
 _PLATFORM_OF_MARKER = {"windows": "win32", "linux": "linux"}
+THREADS = "error::pytest.PytestUnhandledThreadExceptionWarning"
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -75,8 +80,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         elsewhere = (os.environ.get("EDUBOTICS_REFERENCE_STACK") != "1" if placed[0] == "reference"
                      else platform is not None and sys.platform != platform)
         (drop if elsewhere else keep).append(item)
-        if item.path.name.startswith("test_sandbox_"):       # below the test's own marks, or none of them would count
-            item.add_marker(pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning"), append=False)
+        item.add_marker(pytest.mark.filterwarnings(THREADS), append=False)       # below the test's own marks, or none would count
     if wrong:
         raise pytest.UsageError(
             "every test in native/tests carries exactly one of " + ", ".join(PLACEMENT_MARKERS) + ":\n  "

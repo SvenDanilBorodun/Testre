@@ -4,13 +4,14 @@
 # Licence Agreement; see LICENSE at the repository root.
 """Whose a thread is (``conftest.py`` takes the hooks from here).
 
-One process runs every test file, so a thread that one test leaves behind ends in another one. Where an error in a thread turns
-a test red (``test_sandbox_*.py``), it was that other one, which had done nothing: a station's supervisor of an earlier file in
-a test of the sandbox, a camera's thread in the next program (2026-12-24).
+One process runs every test file, so a thread that one test leaves behind ends in another one, and an error in it turned that one
+red, which had done nothing: a station's supervisor of an earlier file in a test of the sandbox, a camera's thread in the next
+program (2026-12-24). And each one that is left reserves 8 MB on GitHub's machines: at two thousand of them Linux refused the
+next ``fork`` (PR 218).
 
 A thread belongs to the test it began in, or to the fixture that began it, for as long as that one lives; what a thread begins
-is its own beginner's. Whoever is over and still has one is red itself, with the thread's name and where it began. What such a
-thread says afterwards is nobody else's."""
+is its own beginner's. Whoever is over and still has one is red itself, with the thread's name, where it began and where it
+is now. What such a thread says afterwards is nobody else's. ``SystemExit`` is no error, as for Python itself, but in ``test_sandbox_*.py``."""
 
 from __future__ import annotations
 
@@ -29,12 +30,6 @@ THE_PROCESS_S = {                # these end with the process and not before, wh
     "stderr": "log_drain.Aside: whoever writes to a stream that nobody may read",
     "station-last-resort": "what ends a station that hangs",
     "tqdm_monitor": "tqdm's, one for all its bars"}
-# Until the arm bridge's branch (PR 218), which ends what these rigs begin: the supervisor of a station, the pipes of the
-# previews, the runtime's sleepers. What they leave is nobody else's error meanwhile, and they are not red for it.
-STILL_FORGET = {
-    "test_camera_pictures.py", "test_capture_handover.py", "test_capture_hangs.py", "test_hand_over.py", "test_runtime_surface.py",
-    "test_sandbox_station.py", "test_session_end.py", "test_station_lifecycle.py", "test_station_sandbox.py",
-    "test_system_api_contract.py", "test_system_scene_profile.py"}
 HERE = (__file__, threading.__file__)
 
 
@@ -78,8 +73,10 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         start(thread)
 
     def heard(said) -> None:
-        if beginning(said.thread).owner not in _over:
-            hears(said)
+        owner = beginning(said.thread).owner
+        if owner in _over or said.exc_type is SystemExit and not (owner and owner.path.name.startswith("test_sandbox_")):
+            return
+        hears(said)
 
     def as_before() -> None:
         threading.Thread.start, threading.excepthook = start, hears
@@ -113,9 +110,8 @@ def pytest_runtest_teardown(item: pytest.Item, nextitem: Optional[pytest.Item]):
         return [thread for thread in threading.enumerate() if beginning(thread).owner in over]
     try:
         result = yield
-        forgets = item.path.name in STILL_FORGET
         begun, collected = time.monotonic(), False
-        while not forgets and left() and (waited := time.monotonic() - begun) < WITHIN_S:
+        while left() and (waited := time.monotonic() - begun) < WITHIN_S:
             if waited > WITHIN_S / 10 and not collected:             # a rig in a circle of references is the collector's
                 gc.collect()
                 collected = True
@@ -123,7 +119,7 @@ def pytest_runtest_teardown(item: pytest.Item, nextitem: Optional[pytest.Item]):
     finally:
         _over.update(over)                               # from here on nobody hears them
     collect_thread_exception(item.config)                # and what they said until here is still this test's
-    behind = [] if forgets else left()
+    behind = left()
     stand = sys._current_frames()
     assert not behind, "left behind in the process of all that follow:\n" + "\n".join(
         f"  the thread {thread.name!r}, {beginning(thread)}\n    and is now at {_where(stand.get(thread.ident))}" for thread in behind)

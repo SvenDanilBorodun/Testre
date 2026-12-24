@@ -15,8 +15,6 @@ import sys
 import pytest
 
 TESTS = Path(__file__).resolve().parent
-sys.path.insert(0, str(TESTS / "tools"))
-import whose_threads  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
 CONFTEST = f"""
@@ -26,7 +24,6 @@ ours = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ours)
 globals().update({{name: getattr(ours, name) for name in dir(ours) if name.startswith("pytest_")}})
 sys.modules["whose_threads"].WITHIN_S = 0.5
-sys.modules["whose_threads"].STILL_FORGET.add("test_sandbox_forgetful.py")
 """
 PLANTED = """
 import gc, socket, threading, time
@@ -91,14 +88,10 @@ def test_a_fixture_that_forgets_its_thread_is_named(tmp_path):
     assert red == {"test_it": "PASSED", "test_the_last": "ERROR"} and "'forgotten', begun by the fixture 'forgets_it' at " in output, output
 
 
-def test_a_file_whose_rig_still_forgets_is_not_red_and_nobody_after_it(tmp_path):
-    red, output = _run(tmp_path, "test_sandbox_forgetful.py", "def test_it(): runs(ends_with_an_error, 'known')\n\n"
-                       "def test_the_next():\n    GO.set()\n    time.sleep(0.2)\n")
-    assert set(red.values()) == {"PASSED"}, output
-
-
-def test_the_list_of_rigs_that_forget_goes_with_their_repair():
-    """The arm bridge's branch repairs them all, and brings a bound for each file (``tools/leaves.py``). With both here the list
-    goes, and so does that bound's count of threads: this one says whose they are."""
-    assert not (TESTS / "tools" / "leaves.py").exists() or not whose_threads.STILL_FORGET, "delete STILL_FORGET, and THREADS in leaves.py"
-    assert all((TESTS / name).exists() for name in whose_threads.STILL_FORGET)
+@pytest.mark.parametrize("raises, is_error", [("SystemExit", False), ("LookupError", True), ("SystemExit then LookupError", True)])
+def test_an_error_is_one_in_every_file_and_the_end_of_a_thread_is_none(tmp_path, raises, is_error):
+    """An error on the way out of a ``SystemExit`` too: by its type, for its text has both names in it."""
+    first, _, then = raises.partition(" then ")
+    end = f"raise {first}" if not then else f"\n        try: raise {first}\n        finally: raise {then}"
+    red, output = _run(tmp_path, "test_planted.py", f"def test_it():\n    def ends(): {end}\n    runs(ends, 'its own')\n    time.sleep(0.2)\n")
+    assert red == {"test_it": "FAILED" if is_error else "PASSED"}, output

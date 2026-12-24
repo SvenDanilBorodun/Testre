@@ -1891,10 +1891,11 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
 - **As built (2026-12-24), where it differs; the reasons are in `docs/changelog/2026-12-24-native-capture.md` and the rules in
   `.claude/rules/native-capture.md`.** The preamble is never sent: both ends prove that they know it (a hook `greet` in
   `_ConnectMixin`, `None` for the old GUI, instead of `CONNECT_PREAMBLE`). The preview's pictures come over an inherited pipe.
-  `getBackends()` proves nothing. C4-10b: `mf_devices.py` lies in the capture package; a role is rebound only when the ONE
-  missing camera of a kind meets the ONE that came, so two identical ones that are swapped are asked for also when both links
-  are there again; `kit.json` gets no key, since kind and name are read out of the link and the title; `CAPTURE_JPEG_QUALITY`
-  is 95, because C5-00 landed first; the first picture's wait is 10 s and two failed reads.
+  `getBackends()` proves nothing. C4-10b: `mf_devices.py` lies in the capture package; a camera is its link AND its time of
+  arrival, `kit.json`'s entry has both and how sure it is (`arrived`, `sure`); the only camera of its model is found again in
+  any socket, two of one model only by proof, and are asked for otherwise, also when both links are there again; no role is
+  changed while the environment runs; `CAPTURE_JPEG_QUALITY` is 95, because C5-00 landed first; the first picture's wait is
+  10 s and two failed reads; an open's bound is 120 s.
 
 ## C4-10b — Capture fidelity on OpenCV: cameras by device link, a time-based reopen, the camera's own JPEG with a frame check, read split from derivation, the ingest fixes (revision 10)
 - **Why (owner N1, 2026-12-11; reviewer A's MA-1, MA-3, MA-4, mi-1, mi-2, mi-3, mi-6 and the delegated OD-CAM-3 (b),

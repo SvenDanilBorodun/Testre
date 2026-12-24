@@ -166,7 +166,7 @@ class Seat:
         state, device = self._roles.camera(self.role)
         if state != _roles.HERE:
             raise _cameras.Unavailable(state)
-        begun, self.is_opening = time.monotonic(), True
+        self.is_opening = True
         try:
             camera = self._cameras.open(device, self.tower, stopped)
         except _cameras.Unavailable as why:
@@ -175,7 +175,6 @@ class Seat:
         finally:
             self.is_opening = False
         self.camera, self.is_compressed = camera, camera.mode.passthrough
-        _LOGGER.info(f"the camera of {self.role} is open after {time.monotonic() - begun:.1f} s: {camera.mode}")
         return camera
 
     def has(self, camera: _cameras.Camera) -> bool:

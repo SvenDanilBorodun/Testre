@@ -128,11 +128,13 @@ class Cameras:
         """``camera``, in the tower's mode or in every other role's; what is under its link by now under another name or since
         another time is another one. ``Unavailable`` or ``Stopped``."""
         self._claim(camera.link, stopped)
+        begun = time.monotonic()
         try:
             source = self._opened(camera, tower, stopped)
         except BaseException:
             self.give_back(camera.link)
             raise
+        _LOGGER.info(f"{threading.current_thread().name} has {camera.name!r} open after {time.monotonic() - begun:.1f} s: {source.mode}")
         return Camera(self, camera, source)
 
     def _claim(self, link: str, stopped: threading.Event) -> None:

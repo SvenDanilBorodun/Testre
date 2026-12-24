@@ -1,0 +1,10 @@
+{
+ "date": "2026-12-24",
+ "reason": "C4-10 repair round 1: a camera is its plugging-in and is judged by its pictures; strangers at the ingest share one thread; bounds and bench rows",
+ "changes": [
+  ".claude/rules/native-capture.md: paths added ['native/engine/edubotics_proc/crash_report.py']",
+  ".claude/rules/native-capture.md: mentions added ['native/bench/CAMERAS.md']",
+  ".claude/rules/native-capture.md: 12 line(s) removed or changed, 18 added or changed (see git diff)",
+  ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

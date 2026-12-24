@@ -555,7 +555,7 @@ export default function SystemPage() {
   }, [refreshAgentStatus, refuse, unreachableDe]);
 
   // A station says when the arm lies limp already: then no stop lets it fall.
-  const armLiesLimp = onWindows && agentStatus?.arm?.torqued === false;
+  const armLiesLimp = agentStatus?.arm?.torqued === false;
   const handleStopEnv = useCallback(() => {
     if (towerStopApplies && !armLiesLimp && stopNeedsTowerWarning(towerState)) {
       setTowerStopOpen(true);
@@ -659,7 +659,7 @@ export default function SystemPage() {
     && !(refusal?.where === 'arms' && refusal.text === station.follower.message)
     ? station.follower.message : '';
   // Cables help an arm that was looked for and is not right, and nothing else.
-  const stationHelps = !!station && !station.active && !['', 'ok', 'not_asked', 'not_built'].includes(station.follower.code);
+  const stationHelps = !!station && !['', 'ok', 'not_asked', 'not_built'].includes(station.follower.code);
   // „Arm(e) scannen", „Jetzt aktualisieren" and „Daten zurücksetzen" stop the
   // robot tier and „Umgebung starten" recreates what of it runs, which takes
   // the arm's torque off: while the ARM container runs they ask first
@@ -1025,7 +1025,7 @@ export default function SystemPage() {
               )}
               {refusedAt('arms')}
               {station && (
-                <div className="mt-3 space-y-1 text-sm text-[var(--ink-2)]">
+                <div className="mt-3 space-y-1 text-sm text-[var(--ink-2)] empty:hidden">
                   {station.looking && <p>{STATION_DE.looking}</p>}
                   {station.follower.found && !station.leader.found && <p>{STATION_DE.withoutLeader}</p>}
                   {station.kitLine && (
@@ -1297,8 +1297,8 @@ export default function SystemPage() {
           {/* A start that was refused is history once the environment runs. */}
           {!station?.up && refusedAt('start')}
           {refusedAt('stop')}
-          {station && (station.proxyNotes.length > 0 || station.sandboxLine) && (
-            <div className="mt-3 space-y-1 text-[13px] text-[var(--ink-2)] [overflow-wrap:anywhere]">
+          {station && (
+            <div className="mt-3 space-y-1 text-[13px] text-[var(--ink-2)] [overflow-wrap:anywhere] empty:hidden">
               {station.proxyNotes.map((line, i) => <p key={i}>{line}</p>)}
               {station.sandboxLine && <p>{station.sandboxLine}</p>}
             </div>

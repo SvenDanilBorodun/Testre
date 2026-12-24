@@ -105,8 +105,6 @@ export function readStation(status, { starting = false, stopping = false } = {})
   // Something of the environment runs, or is on its way in or out.
   const active = !!said.robot_tier_up || (phase !== null && !AT_REST.includes(phase));
 
-  // Why no start goes on, where it is not an arm to be connected: the arm is fine, or another account has the robot.
-  const other = follower.code === 'ok' || textOf(kit.holder) !== '' ? follower.message : '';
   return {
     follower,
     leader,
@@ -116,7 +114,8 @@ export function readStation(status, { starting = false, stopping = false } = {})
     up: phase === 'up' || (phase === null && !!said.robot_tier_up),
     active,
     canStop: active || arm.torqued !== false,
-    startNeeds: other || STATION_DE.followerFirst,
+    // Another account has the robot: then no arm has to be connected, and the station's sentence names the account.
+    startNeeds: (textOf(kit.holder) && follower.message) || STATION_DE.followerFirst,
     proxyNotes: Array.isArray(said.proxy_notes) ? said.proxy_notes.filter((line) => textOf(line) !== '') : [],
     captureLine: problemOf(said.capture, STATION_DE.capture),
     sandboxLine: problemOf(said.sandbox, STATION_DE.sandbox),

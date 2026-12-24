@@ -22,7 +22,7 @@ import { signedOut } from '../features/session/sessionActions';
 import { moveToPage } from '../features/ui/uiSlice';
 import PageType from '../constants/pageType';
 import StudentApp from '../StudentApp';
-import { PiModeProvider, STATION_LINK_HINT } from '../utils/piMode';
+import { PI_PORT_BLOCKED_HINT, PiModeProvider, STATION_LINK_HINT } from '../utils/piMode';
 import { setPageHostnameForTests } from '../utils/pageHost';
 import ANSWERS from '../pages/__tests__/stationAnswers.fixtures.json';
 
@@ -31,6 +31,9 @@ vi.mock('../pages/InferencePage', () => ({ __esModule: true, default: () => <i /
 vi.mock('../pages/TrainingPage', () => ({ __esModule: true, default: () => <i /> }));
 vi.mock('../pages/EditDatasetPage', () => ({ __esModule: true, default: () => <i /> }));
 vi.mock('../pages/WorkshopPage', () => ({ __esModule: true, default: () => <i /> }));
+vi.mock('../hooks/useRosTopicSubscription', () => ({
+  useRosTopicSubscription: () => ({ initializeSubscriptions: () => {} }),
+}));
 vi.mock('../hooks/useMeProfile', () => ({ __esModule: true, useMeProfile: () => ({}), default: () => ({}) }));
 vi.mock('../hooks/useHfTokenSync', () => ({ __esModule: true, default: () => {} }));
 const ros = vi.hoisted(() => ({ connected: false }));
@@ -53,15 +56,17 @@ const STATUSES = Object.entries(ANSWERS).filter(([name]) => name.startsWith('sta
 const OF_ANOTHER_HOST =
   /docker|desktop|orange|\bpi\b|etikett|einrichtungscode|container|registry|\bagent\b|dialout|\.local\b|edubotics-programm|noch nie/i;
 
+const STATION = { host: ['127.0.0.1', '29184'], marker: { pi: false, station: 'windows' } };
+const PI = { host: ['192.168.1.50', ''], marker: { pi: true } };
 let status;
 const wait = async (ms) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 const json = (body, code = 200) => ({ ok: code < 400, status: code, json: () => Promise.resolve(body) });
 
-async function openTheApp({ link = 'disconnected', signedIn = true } = {}) {
-  setPageHostnameForTests('127.0.0.1', '29184');
+async function openTheApp({ at = STATION, link = 'disconnected', signedIn = true } = {}) {
+  setPageHostnameForTests(...at.host);
   global.fetch = vi.fn(async (url) => {
     const path = String(url).split('?')[0];
-    if (path === '/pi-mode.json') return json({ pi: false, station: 'windows' });
+    if (path === '/pi-mode.json') return json(at.marker);
     if (path === '/api/system/status') return json(status);
     throw new TypeError('Failed to fetch');
   });
@@ -146,10 +151,23 @@ describe('while it runs and the page does not reach the robot\'s service', () =>
     ros.connected = true;                     // it was connected once: the page is open, then the link is lost
     await openTheApp();
     await wait(4000);
+    for (const page of [PageType.HOME, PageType.RECORD]) {
+      await show(page); // eslint-disable-line no-await-in-loop
+      // The card of the page, and the pill beside „Getrennt".
+      expect(screen.getAllByText(STATION_LINK_HINT)).toHaveLength(2);
+      expect(words()).not.toMatch(/Umgebung läuft nicht|Netzwerk-Anleitung/);
+    }
+  });
+
+  it('an Orange Pi in the same state keeps its own words', async () => {
+    ros.connected = true;
+    await openTheApp({ at: PI });
+    await wait(4000);
     await show(PageType.HOME);
-    expect(screen.getAllByText(STATION_LINK_HINT).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(PI_PORT_BLOCKED_HINT)).toHaveLength(2);
     await show(PageType.RECORD);
-    expect(document.querySelector('.rec-page').textContent).toContain(STATION_LINK_HINT);
-    expect(words()).not.toMatch(/Die Umgebung läuft nicht|Netzwerk-Anleitung/);
+    expect(screen.getAllByText(PI_PORT_BLOCKED_HINT)).toHaveLength(1);
+    expect(screen.getByText(/Die Umgebung läuft nicht\. Starte sie im Tab „System“/)).toBeInTheDocument();
+    expect(words()).not.toContain(STATION_LINK_HINT);
   });
 });

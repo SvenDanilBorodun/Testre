@@ -99,7 +99,7 @@ describe('the page per host and zone', () => {
 describe('what is not said on a Windows PC', () => {
   it('no label on a device, no Linux groups, no setup code, no container images, no Pi', async () => {
     answers['POST /scan-arms'] = 'scan: no arm';
-    mount(statusOf('no arm'));
+    mount({ ...statusOf('no arm'), system_files_stale: true });
     await press('Arme verbinden');
     await press('Daten zurücksetzen');
     await press('Fortfahren');
@@ -245,12 +245,18 @@ describe('a refusal of the station', () => {
     await press('Zuordnung speichern');
     expect(within(card(/Schritt C/)).getByRole('alert')).toHaveTextContent(LONG);
     fireEvent.click(screen.getByRole('checkbox', { name: /Turm-Kamera/ }));
+    expect(refusal()).toBeNull();
     await waitFor(() => expect(refusal()).toHaveTextContent(ANSWERS['tower: no scene camera'].body.message));
     await press('Daten zurücksetzen');
     await press('Fortfahren');
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'zurücksetzen' } });
-    await press('Endgültig löschen');
+    fireEvent.click(button('Endgültig löschen'));
+    expect(refusal()).toBeNull();
+    await settled();
     expect(within(card('Daten zurücksetzen')).getByRole('alert')).toHaveTextContent(LONG);
+    fireEvent.click(button('Zuordnung speichern'));
+    expect(refusal()).toBeNull();
+    await settled();
     expect(mockToast.error).not.toHaveBeenCalled();
   });
 
@@ -307,6 +313,35 @@ describe('a refusal of the station', () => {
   });
 });
 
+describe('a refusal of the Pi\'s agent', () => {
+  const says = async (request, name) => {
+    answers[request] = [409, { ok: false, message: 'Der Agent sagt Nein.' }];
+    mount({ ...statusOf('both arms'), host_kind: undefined, arm: undefined }, { piMode: true, stationMode: false });
+    await press(name);
+    expect(refusal()).toBeNull();
+    return mockToast.error.mock.calls.map(([text]) => text);
+  };
+
+  it('is the toast it has always been, with its own words for a camera scan and a network check', async () => {
+    expect(await says('POST /scan-arms', 'Arm scannen')).toEqual(['Der Agent sagt Nein.']);
+  });
+  it.each([['GET /cameras/scan', 'Kameras suchen', 'Kameras konnten nicht gesucht werden.'],
+    ['GET /netzwerk-check', 'Netzwerk prüfen', 'Netzwerk-Check fehlgeschlagen.']])('%s', async (request, name, text) => {
+    expect(await says(request, name)).toEqual([text]);
+  });
+
+  it('is said of a start also when „Stoppen“ was pressed meanwhile', async () => {
+    let refuse;
+    answers['POST /environment/start'] = new Promise((resolve) => { refuse = resolve; });
+    mount({ ...statusOf('both arms'), host_kind: undefined, arm: undefined }, { piMode: true, stationMode: false });
+    fireEvent.click(screen.getByRole('checkbox', { name: /Cloud-Modus/ }));
+    await press('Umgebung starten');
+    await press('Stoppen');
+    await act(async () => { refuse([503, { ok: false, message: 'Der Agent sagt Nein.' }]); });
+    expect(mockToast.error).toHaveBeenCalledWith('Der Agent sagt Nein.');
+  });
+});
+
 // ── what the environment is doing just now ───────────────────────────────────
 
 describe('the environment', () => {
@@ -332,13 +367,23 @@ describe('the environment', () => {
 
   it('from the click on, before the station\'s next word', async () => {
     answers['POST /environment/start'] = new Promise(() => {});
-    mount(statusOf('follower only'));
+    const view = mount(statusOf('follower only'));
     await press('Umgebung starten');
     expect(within(env()).getByText('startet')).toBeInTheDocument();
     expect(within(env()).getByText(ENVIRONMENT_DE.preparing.line)).toBeInTheDocument();
     expect(button('Wird gestartet …')).toBeDisabled();
     fireEvent.click(button('Wird gestartet …'));
     expect(sent('/environment/start')).toEqual([{ cloud_only: false }]);
+    become(view, statusOf('starting'));
+    expect(within(env()).getByText(ENVIRONMENT_DE.starting.line)).toBeInTheDocument();
+  });
+
+  it('„Stoppen“ too', async () => {
+    answers['POST /environment/stop'] = new Promise(() => {});
+    mount({ ...statusOf('up, no leader'), robot_type: 'x' });
+    await press('Stoppen');
+    expect(within(env()).getByText('stoppt')).toBeInTheDocument();
+    expect(button('Wird gestoppt …')).toBeDisabled();
   });
 
   it('runs: the Aufnahme is named to whoever can record', () => {
@@ -483,6 +528,14 @@ describe('the kit', () => {
     expect(document.body.textContent).not.toContain(FOLLOWER_FIRST);
   });
 
+  it('and still after „Arme verbinden“ came to nothing because of it', () => {
+    const status = statusOf('kit in use');
+    const says = status.arm.follower.message;
+    status.arm.follower = { state: 'absent', code: 'not_asked', message: says };
+    mount(status);
+    expect(button('Umgebung starten')).toHaveAttribute('title', says);
+  });
+
   it('our own account has it: nothing to say', () => {
     mount(statusOf('starting'));
     expect(document.body.textContent).not.toContain('SCHULE');
@@ -496,6 +549,7 @@ describe('the kit', () => {
   it.each([
     ['our own', { own: true }, 'Arm-Check vom 01.12.2026 (dein Konto)'],
     ['another\'s', {}, 'Arm-Check vom 01.12.2026, erstellt von SCHULE\\eva'],
+    ['nobody says whose', { account: undefined, own: 'ja' }, 'Arm-Check vom 01.12.2026, erstellt von einem unbekannten Konto'],
     ['nobody\'s any more', { account: null, sid_tail: '1001' }, 'Arm-Check vom 01.12.2026, erstellt von einem unbekannten Konto'],
     ['skipped by us', { kind: 'camera_only', own: true }, 'Ohne Arm-Check seit 01.12.2026: nur die Kamera ist eingemessen (dein Konto).'],
     ['skipped by another', { kind: 'camera_only' }, 'Ohne Arm-Check seit 01.12.2026: nur die Kamera ist eingemessen, übersprungen von SCHULE\\eva.'],
@@ -528,8 +582,10 @@ describe('the cameras', () => {
     expect(within(cameras()).getByText(status.capture.message)).toBeInTheDocument();
     become(view, { ...status, capture: { ok: false, code: 'something_new', message: '' } });
     expect(within(cameras()).getByText(STATION_DE.capture)).toBeInTheDocument();
-    become(view, { ...status, capture: { ok: true, code: '', message: '' } });
-    expect(within(cameras()).queryByText(STATION_DE.capture)).toBeNull();
+    for (const fine of [{ ok: true, code: '', message: '' }, {}, undefined]) {
+      become(view, { ...status, capture: fine });
+      expect(within(cameras()).queryByText(STATION_DE.capture)).toBeNull();
+    }
   });
 
   it('a role is offered for the kit\'s cameras only', async () => {
@@ -570,6 +626,17 @@ describe('a status of an older, a newer or a broken station', () => {
       expect(document.body.textContent).not.toMatch(/\[object|undefined|NaN|null|Invalid Date/);
       view.unmount();
     }
+  });
+
+  it('the answers these tests were given are the ones the station gives today', () => {
+    // Whoever adds a key to /status sees it here: it goes into stationAnswers.fixtures.json, and onto the page or not.
+    const source = fs.readFileSync(path.resolve(__dirname, '../../../../../native/engine/edubotics_station/system_api.py'), 'utf8');
+    const answer = source.slice(source.indexOf('async def _status('), source.indexOf('def _hardware('));
+    const keysOf = (value) => (Array.isArray(value) ? value.flatMap(keysOf)
+      : value && typeof value === 'object' ? Object.entries(value).flatMap(([key, inner]) => [key, ...keysOf(inner)]) : []);
+    const inSource = new Set([...answer.matchAll(/"([a-z_]+)":/g)].map(([, key]) => key));
+    const recorded = new Set(keysOf({ ...statusOf('both arms'), cameras: [] }));
+    expect([...recorded].sort()).toEqual([...inSource].sort());
   });
 
   it('a station that says nothing but its kind', () => {

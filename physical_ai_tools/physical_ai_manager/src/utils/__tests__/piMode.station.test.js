@@ -64,7 +64,7 @@ const html = () => Promise.resolve({
   ok: true, status: 200, json: () => Promise.reject(new SyntaxError('Unexpected token <')),
 });
 // What a marker request can come to.
-const MARKERS = {
+const MARKER_ANSWERS = {
   station: () => json({ pi: false, station: 'windows' }),
   'pi of a station': () => json({ pi: true, station: 'windows' }),
   pi: () => json({ pi: true }),
@@ -100,7 +100,7 @@ function network() {
     requests.push([(Date.now() - begun) / 1000, `${options.method || 'GET'} ${path}`]);
     if (path === '/pi-mode.json') {
       const name = Array.isArray(marker) ? (marker.length > 1 ? marker.shift() : marker[0]) : marker;
-      return MARKERS[name](options.signal);
+      return MARKER_ANSWERS[name](options.signal);
     }
     if (path === '/api/system/status') return status ? json(status) : json({}, 502);
     if (path === '/api/system/roboter-studio/status') return json({ follower_only: true, has_leader: false });
@@ -155,7 +155,7 @@ afterEach(() => {
 });
 
 describe('fetchPiMarker', () => {
-  it.each(Object.keys(MARKERS))('%s', async (name) => {
+  it.each(Object.keys(MARKER_ANSWERS))('%s', async (name) => {
     marker = name;
     const answer = fetchPiMarker();
     await vi.advanceTimersByTimeAsync(4000);
@@ -180,6 +180,7 @@ const HOSTS = {
   'http://127.0.0.1:80/': ['127.0.0.1', '80'],
   'http://192.168.1.50/': ['192.168.1.50', ''],
   'http://edubotics-07.local/': ['edubotics-07.local', ''],
+  'http://192.168.1.50:29500/': ['192.168.1.50', '29500'],
 };
 const expected = (host, name) => {
   if (!host.includes('localhost') && !host.includes('127.0.0.1')) return PI;
@@ -190,7 +191,7 @@ const expected = (host, name) => {
 };
 
 describe('which host a page is', () => {
-  it.each(Object.keys(HOSTS).flatMap((host) => Object.keys(MARKERS).map((name) => [host, name, expected(host, name)])))(
+  it.each(Object.keys(HOSTS).flatMap((host) => Object.keys(MARKER_ANSWERS).map((name) => [host, name, expected(host, name)])))(
     '%s with the marker „%s“: %s',
     async (host, name, kind) => {
       setPageHostnameForTests(...HOSTS[host]);
@@ -247,11 +248,12 @@ describe('a marker that does not answer on the app\'s own address', () => {
     expect(seen()).toMatchObject({ systemHost: false, piModeResolved: true });
   });
 
-  it('a window that is closed while it waits asks no more', async () => {
+  it.each([['between two requests', 'network error', 500], ['in the middle of one', 'timeout', 2000]])(
+    'a window that is closed %s asks no more', async (_, answer, after) => {
     setPageHostnameForTests('127.0.0.1', '5173');
-    marker = 'network error';
+    marker = answer;
     const { unmount } = render(<PiModeProvider><Probe /></PiModeProvider>);
-    await wait(500);
+    await wait(after);
     unmount();
     await wait(60000);
     expect(asked('/pi-mode.json')).toHaveLength(1);

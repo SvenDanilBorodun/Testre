@@ -241,6 +241,21 @@ def test_a_choice_in_the_moment_a_lesson_begins_is_the_next_capture_process_s_to
         assert rig.stage.wait_for("capture", "bridge_start", 2)[-1]["roles"] == chosen
 
 
+def test_what_was_found_out_about_a_camera_reaches_the_next_capture_process(tmp_path):
+    """Also while somebody holds the kit's file. One of two of a model whose plug had bounced would be nobody's again."""
+    class Held(Place):
+        def cameras(self):
+            raise OSError("somebody holds the file")
+    found = {"role": "scene", "was": ["cam-a", 11], "path": "cam-a", "name": "Kamera", "arrived": 77, "sure": "twin"}
+    with Rig(tmp_path, place=Held(), capture={"finds": found}) as rig:
+        rig.up()
+        assert rig.stage.wait_for("capture", "bridge_start")[-1]["roles"][0]["arrived"] == 11
+        rig.supervisor.tell_capture("scan")
+        capture_rig.wait_until(lambda: rig.place.known_cameras)
+        rig.kill("capture")
+        assert rig.stage.wait_for("capture", "bridge_start", 2)[-1]["roles"] == [entry("cam-a", "scene", "Kamera", 77, "twin")]
+
+
 def test_a_child_that_reads_nothing_holds_nobody(tmp_path):
     """The one thread that owns every child writes into no pipe itself: a capture process that hangs in a driver and a line
     longer than what the pipe takes stood between a student and „Stoppen“."""

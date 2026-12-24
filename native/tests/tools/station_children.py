@@ -221,6 +221,8 @@ def _capture(stage: Stage, orders: dict, arguments) -> int:
         if orders.get("silent"):
             continue
         if event["event"] == "scan":
+            if "finds" in orders:
+                control.send("camera_is", **orders["finds"])
             found = [{"arrived": 11, "sure": "alone", **camera} for camera in orders.get("cameras", CAMERAS)]
             control.send("scan_result", cameras=found, message=orders.get("unlisted", ""))
         elif event["event"] == "probe":

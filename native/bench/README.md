@@ -712,8 +712,10 @@ names it and how many degrees it is past.
   The failing image needs a build number above every copy (`native/firmware/hat_a/BUILD_NUMBER`, changed for this one build
   and put back). Fifty times the program says NOW: pull the USB cable AND switch the 12 V off, then plug both in when it
   asks. A relay does it with `--off "<command>" --on "<command>"`. It fails when the board does not answer, runs an image
-  nobody sent, or answers a chunk later than 1 s; the longest answer is in the record: **it is the first measurement of a real
-  sector erase, and `dfu.py`'s bound rests on the datasheet's 400 ms until then.**
+  nobody sent, or answers a chunk later than 1 s. The record holds the longest answer (`chunk_worst_ms`) and, in the board's own
+  clock, the longest time a flash operation stopped it (`longest_flash_operation_us`): **the first measurement of a real sector
+  erase. `CONFIG_ESP_TASK_WDT_TIMEOUT_S` must be at least twice that, and `dfu.py`'s bound rests on the datasheet's 400 ms until
+  then.** It needs no arm, only the HAT with its two plugs.
 
 **The images for X1, X2, X4, X5, X8 and X10** are `bench` images; what is compiled into one is in its version, which every
 program prints (`b1-bench-254t` = Acceleration 254, the tracker on). `<bench pub>` is the session's own public key, kept

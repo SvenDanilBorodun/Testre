@@ -172,7 +172,7 @@ def run(arm, args, started_at, ask=input, script=__file__, power=None):
         raise BenchStop("the running image is on trial and cannot be confirmed")
     images, rng = load(args.images), random.Random(args.seed)
     power = power or Power(arm, ask, args.off, args.on)
-    rows, failures, known, done = [], [], {"refused": set()}, 0
+    failures, known, done, ended = [], {"refused": set()}, 0, None
     summary = {"cuts": [], "failures": failures, "not_run": {}}
     for n in range(args.cuts):
         arm.say(f"cut {n + 1} of {args.cuts}")
@@ -181,12 +181,18 @@ def run(arm, args, started_at, ask=input, script=__file__, power=None):
         except NotDone as exc:
             summary["not_run"][f"cut {n + 1}"] = str(exc)
             break
+        except (KeyboardInterrupt, EOFError) as exc:     # an hour and more by hand: what is done is kept
+            ended = exc
+            summary["not_run"][f"cut {n + 1}"] = "the operator ended the program"
+            break
         summary["cuts"].append(told)
         failures += [f"cut {n + 1}: {text}" for text in wrong]
         done += 1
         if arm.hello is None or any("DOES NOT ANSWER" in text for text in wrong):
             break
-    if args.fail_image:
+    if ended is not None:
+        summary["not_run"]["failing image"] = "the operator ended the program"
+    elif args.fail_image:
         with open(args.fail_image, "rb") as fh:
             told, wrong = failing_image(arm, fh.read())
         summary["failing_image"] = told
@@ -201,12 +207,16 @@ def run(arm, args, started_at, ask=input, script=__file__, power=None):
     else:
         summary["longest_flash_operation_us"] = longest      # what CONFIG_ESP_TASK_WDT_TIMEOUT_S is judged by
     verdict = "fail" if failures else "pass" if done >= CUTS and not summary["not_run"] else "no_bar"
-    hat_arm.write_record(
-        "P7", script, arm, args, started_at, parameters={"cuts": args.cuts, "seed": args.seed, "relay": bool(args.off)},
-        summary=summary, bar={"cuts": CUTS, "chunk_ack_ms": hat_update.CHUNK_BAR_S * 1000, "bricked": 0}, verdict=verdict,
-        tables={"cuts": (["n", "moment", "at_byte", "delay_s", "from", "to", "runs", "state"],
-                         [[n + 1] + [c.get(k, "") for k in ("moment", "at_byte", "delay_s", "from", "to", "runs", "state")]
-                          for n, c in enumerate(summary["cuts"])]) if not rows else rows})
+    columns = ("moment", "at_byte", "delay_s", "from", "to", "runs", "state")
+    folder = hat_link.write_record(
+        "P7", script, started_at=started_at, rig=hat_link.rig_from(args, ack), firmware=hat_link.firmware_of(ack, args.image_sha256),
+        parameters={"cuts": args.cuts, "seed": args.seed, "relay": bool(args.off), "port": args.port}, summary=summary,
+        proposed_bar={"cuts": CUTS, "chunk_ack_ms": hat_update.CHUNK_BAR_S * 1000, "bricked": 0}, verdict=verdict,
+        raw_tables={"cuts": (["n", *columns], [[n + 1] + [c.get(k, "") for k in columns] for n, c in enumerate(summary["cuts"])])},
+        notes=args.notes, records_dir=args.records_dir)
+    arm.say(f"P7: verdict by script {verdict}" + "".join(f"\n  - {f}" for f in failures) + f"\nrecord: {folder}")
+    if ended is not None:
+        raise ended
     return verdict
 
 

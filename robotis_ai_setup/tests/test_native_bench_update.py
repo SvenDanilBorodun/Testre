@@ -160,6 +160,23 @@ class P7(BenchCase):
         self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
         self.assertIn("never lost its power", summary["not_run"]["cut 1"])
 
+    def test_ctrl_c_keeps_what_was_done(self):
+        rig, cut = Rig(self, variant=BENCH), 0
+
+        def third_time_he_has_enough(what, pull=rig.cut):
+            nonlocal cut
+            cut += 1
+            if cut == 3:
+                raise KeyboardInterrupt
+            pull(what)
+        rig.cut = third_time_he_has_enough
+        kept = []
+        with mock.patch.object(p7.hat_link, "write_record", side_effect=lambda *a, **kw: kept.append(kw)), self.assertRaises(KeyboardInterrupt):
+            self.run_p7(rig, cuts=5)
+        ((summary, verdict),) = [(kw["summary"], kw["verdict"]) for kw in kept]
+        self.assertEqual((len(summary["cuts"]), verdict), (2, "no_bar"))
+        self.assertIn("ended the program", summary["not_run"]["cut 3"])
+
     def test_it_never_runs_on_a_schools_image(self):
         rig = Rig(self, variant=PROD)
         args = self.args(images=self.tmp(), fail_image=None, cuts=1, seed=1, off=None, on=None)

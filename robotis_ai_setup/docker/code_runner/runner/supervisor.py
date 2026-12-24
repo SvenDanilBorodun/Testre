@@ -44,6 +44,7 @@ the exact and only two names in that process's environment.
 
 from __future__ import annotations
 
+import codecs
 import json
 import logging
 import os
@@ -400,7 +401,10 @@ class _LinePump(threading.Thread):
             self._partial += data
 
     def _finish_line(self) -> str:
-        text = bytes(self._partial).decode('utf-8', 'replace').rstrip('\r')
+        # The cut counts bytes: with final=False half a character at its end
+        # stays out, instead of reading „�".
+        decoder = codecs.getincrementaldecoder('utf-8')('replace')
+        text = decoder.decode(bytes(self._partial), final=not self._overflowed).rstrip('\r')
         if self._overflowed:
             text += ' …'
         self._partial = bytearray()

@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-23",
+ "reason": "B09: what a sector erase loses of the host's bytes, corrected in the firmware rule",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

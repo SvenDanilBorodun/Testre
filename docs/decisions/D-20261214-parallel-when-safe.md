@@ -19,7 +19,7 @@ Ready, independent packages waited only for pacing.
 Owner: "remember if anything can run safely in paralel do it". Safe means no unverified base, no two writers on the same code files, no ask-first action, at most about eight agents. Full parallel until about 90 % of the weekly usage, then start nothing new.
 
 ## Consequences
-Suspended until the bench results by `D-20261215-hold-until-bench`, except the work it releases.
+Suspended until the bench results by `D-20261215-hold-until-bench`, except the work it releases; in force again since `D-20261223-native-build-before-bench`.
 
 ## Source
 The owner's instructions of 2026-12-14.

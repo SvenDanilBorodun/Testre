@@ -42,9 +42,9 @@ The protocol version under development is 1; it is frozen when `FROZEN-1.json` e
 
 | Path | What |
 |---|---|
-| `core/` | The board core in portable C11, no ESP-IDF include: the framing (`bp_frame`), the board session (`board`: PROBE, HELLO, ARM_SPEC, the diagnostics), the Feetech bus (`fbus`, `busio`), the boot probe and guards (`probe`, `guards`), the kernel (`kernel`: command queue and duplicate memory, `executor`, `generator`, `tracker`, `watchdog`, `health`, `monitor`), `diag`; `generated/` holds the rendered codec, codes and arm spec. |
-| `hat_a/` | The ESP32 build for the HAT (A) in the digest-pinned ESP-IDF image (`build.sh`; local and spike branches only, never CI), its HAL and image descriptor (`main/`), signing (`sign_release.sh`, `tools/`), the QEMU vector run (`qemu_vectors/`). |
-| `host/` | The host checks: `bp_host.c` (codec vectors, unit checks, seeded stream robustness), `guard_vectors.c`, `kernel_vectors.c`, `core_harness.c` (the core on a recording HAL, driven by `coreharness.py`), `softboard_glue.c` (the core with the kernel as a library for the soft board), `trace_replay.c`, `robust_streams.py`; `hostbuild.py` builds them for the tests, `Makefile`, `fuzz/` (the libFuzzer target and its container script). |
+| `core/` | The board core in portable C11, no ESP-IDF include: the framing (`bp_frame`), the board session (`board`: PROBE, HELLO, ARM_SPEC, the diagnostics), the Feetech bus (`fbus`, `busio`), the boot probe and guards (`probe`, `guards`), the kernel (`kernel`: command queue and duplicate memory, `executor`, `generator`, `tracker`, `watchdog`, `health`, `monitor`), `diag`, `xcore.h` (all that crosses between the two tasks); `generated/` holds the rendered codec, codes and arm spec. |
+| `hat_a/` | The ESP32 build for the HAT (A) in the digest-pinned ESP-IDF image (`build.sh`; in CI the job `firmware-build`), its HAL and image descriptor (`main/`: the bus task `hal_bus.c`, the link task `hal_link.c`), signing (`sign_release.sh`, `tools/`), the QEMU vector and cycle-cost runs (`qemu_vectors/`), the whole image under QEMU against the simulated arm (`tools/qemu_board.py`, `qemu_board/`). |
+| `host/` | The host checks: `bp_host.c` (codec vectors, unit checks, seeded stream robustness), `guard_vectors.c`, `kernel_vectors.c`, `core_harness.c` (the core on a recording HAL, driven by `coreharness.py`), `softboard_glue.c` (the core with the kernel as a library for the soft board), `trace_replay.c`, `two_tasks.c` (the core on two real threads under ThreadSanitizer), `idle_walk.c` (thousands of restarts at random against the 300 s without a host), `robust_streams.py`; `hostbuild.py` builds them for the tests, `Makefile`, `fuzz/` (the libFuzzer target and its container script). |
 
 ## armlink/ — the arm-link process (B13a–B14)
 
@@ -61,14 +61,15 @@ requests, the liveness gate, the relay), `client.py` (`ArmLinkClient`, the engin
 ## bench/ and spikes/
 
 `bench/` holds the owner's bench scripts and their runbook: for the HAT (B03: B1 bus timing, B3 port-open
-resets, S13c echo latency) and for today's V1 on its plain adapter (B02: RG-H1, B2b–d, B7, B9, the VR checks,
+resets, S13c echo latency; B09, the arm moving behind it: B4 link loss, B5 stalls, B10 the seam, the HIL checklist) and for today's V1 on its plain adapter (B02: RG-H1, B2b–d, B7, B9, the VR checks,
 PULL-IN),
 plus X7 and the OMX's teleop lag recorded on today's WSL product (`x7/`, `omx/`, `teleop_lag.py`). Its `lib/`:
-`hat_link.py` speaks the board protocol frame by frame; `driver_ast.py` loads today's V1 driver read-only, and
+`hat_link.py` speaks the board protocol frame by frame, `hat_arm.py` moves the arm over it and `hat_bars.py` says what a good arm must show, whatever the board reports; `driver_ast.py` loads today's V1 driver read-only, and
 `bench_arm.py` / `bench_bus.py` compose the driver's own functions over its bus module (the bench's energise is
 the driver's `set_torque` byte for byte); `record.py` writes every record and validates it against
 `schema/bench-record-1.json` first; `ros_capture.py` is the recorders' rclpy-side capture. Every port opens
-with the arm link's own transport (exclusive, DTR and RTS low).
+with the arm link's own transport (exclusive, DTR and RTS low). `unmeasured.json` lists the constants and the bars nobody has
+measured yet; `python3 native/bench/unmeasured.py` prints them and exits 1 while one is left.
 `spikes/` holds the Windows spikes (`windows/`), their GitHub workflow (`github/`), the committed
 records (`results/`) and the decided fixes (`DECISIONS.md`); the school-PC kit is built by
 `windows/schoolpc/make_kit.sh`.
@@ -122,4 +123,5 @@ native/packaging/make_dev_venv.sh            # .venv-native: CPython 3.13 with t
 cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_*.py' -v
 python3 native/tests/tools/make_rail_fixture.py --check
 native/firmware/host/fuzz/run_fuzz_container.sh frame 10000000   # local, Docker; not CI
+native/firmware/hat_a/build.sh --variant prod --scratch-key --check-repro --map-check --check-key --qemu-vectors --qemu-board
 ```

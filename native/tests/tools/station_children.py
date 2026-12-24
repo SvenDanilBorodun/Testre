@@ -1,0 +1,251 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""Stand-ins for the station's three children (spec C, C4-08a): real processes on the real pipes, started by the product's
+own supervisor, that do what a test tells them and write down what happens to them.
+
+``Stage`` is one folder: ``orders.json`` says how a child behaves (read at its start, so the next one can behave
+otherwise), ``journal`` gets one JSON line per thing that happened, in the order of the machine's one clock. ``ArmLink``
+and ``Capture`` have the interface ``Supervisor`` names and the real ones will have (C4-09, C4-10):
+``test_station_children.py`` holds both to one contract.
+
+    python station_children.py <arm-link|robot|capture> <engine> <folder> [the child's own arguments]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+import threading
+import time
+
+READ_WITHIN_S = 30.0
+
+if __name__ == "__main__":
+    sys.path.insert(0, sys.argv[2])
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
+from edubotics_proc import channel, spawn  # noqa: E402
+
+FOUND = {"follower_code": "ok", "follower_port": "COM7", "follower_state": "ok", "leader_code": "ok",
+         "leader_port": "COM9", "leader_state": "ok", "torqued": False, "firmware_version": "1.0.0", "firmware_protocol": 1}
+CAMERAS = [{"path": "cam-a", "name": "Turm-Kamera (USB 1)", "role": None},
+           {"path": "cam-b", "name": "Kamera (USB 2)", "role": None}]
+
+
+_NOTING = threading.Lock()
+
+
+class Stage:
+    """What the children are told, and what they wrote."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = Path(folder)
+        self.folder.mkdir(parents=True, exist_ok=True)
+
+    def order(self, **orders) -> None:
+        """``child={key: value}``: how the next one of that kind behaves; whole kinds are replaced."""
+        path = self.folder / "orders.json"
+        new = path.with_suffix(".new")
+        new.write_text(json.dumps({**self.orders(), **{who.replace("_", "-"): how for who, how in orders.items()}}), "utf-8")
+        os.replace(new, path)
+
+    def orders(self) -> dict:
+        path = self.folder / "orders.json"
+        return json.loads(path.read_text("utf-8")) if path.exists() else {}
+
+    def note(self, who: str, what: str, **fields) -> None:
+        """One file per process: Windows appends in two steps, and two writers of one file write over each other."""
+        entry = {"at": time.monotonic(), "who": who, "pid": os.getpid(), "what": what, **fields}
+        with _NOTING, open(self.folder / f"journal-{os.getpid()}", "ab") as file:
+            file.write(json.dumps(entry).encode() + b"\n")
+
+    def journal(self, who=None, what=None) -> list:
+        entries = []
+        for path in self.folder.glob("journal-*"):
+            *whole, _ = path.read_bytes().split(b"\n")              # what follows the last end is still being written
+            entries += map(json.loads, whole)
+        return [entry for entry in sorted(entries, key=lambda entry: entry["at"])
+                if who in (None, entry["who"]) and what in (None, entry["what"])]
+
+    def wait_for(self, who: str, what: str, count: int = 1, within_s: float = READ_WITHIN_S) -> list:
+        end = time.monotonic() + within_s
+        while len(entries := self.journal(who, what)) < count:
+            assert time.monotonic() < end, f"no {count}. {what!r} of the {who}: {self.journal()}"
+            time.sleep(0.01)
+        return entries
+
+
+def _argv(who: str, folder: Path, *own: str) -> list[str]:
+    return spawn.python_argv(__file__, who, str(Path(__file__).resolve().parents[2] / "engine"), str(folder), *own)
+
+
+class ArmLink:
+    """The adapter of the fake arm link."""
+
+    def __init__(self, folder: Path) -> None:
+        self._folder = folder
+
+    def argv(self, ipc_handle: int) -> list[str]:
+        return _argv("arm-link", self._folder, "--ipc-handle", str(ipc_handle))
+
+    def look(self, connection):
+        from edubotics_station.supervisor import Verdict
+
+        connection.send_bytes(b"look")
+        return Verdict(**json.loads(connection.recv_bytes()))
+
+
+class Capture:
+    """The adapter of the fake capture process."""
+
+    def __init__(self, folder: Path) -> None:
+        self._folder = folder
+
+    def argv(self, control: int) -> list[str]:
+        return _argv("capture", self._folder, "--control", str(control))
+
+
+def tier_argv(folder: Path):
+    """A stand-in for ``supervisor.tier_argv``."""
+    return lambda control, arm_link: _argv("robot", folder, "--control", str(control), "--arm-link", str(arm_link))
+
+
+# ── the children ─────────────────────────────────────────────────────────────────────────────────────────────
+
+def _hang() -> None:
+    while True:
+        time.sleep(60)
+
+
+def _arm_link(stage: Stage, orders: dict, arguments) -> int:
+    """Lives as long as its one client, as spec B's does: 0 after a session, 4 without one."""
+    connection = channel.Channel.from_handle(arguments.ipc_handle)._connection
+    served = False
+    while True:
+        try:
+            message = connection.recv_bytes()
+        except (EOFError, OSError):
+            stage.note("arm-link", "client gone", served=served)
+            if orders.get("ignores_the_end"):
+                _hang()
+            time.sleep(orders.get("lingers_s", 0.0))
+            return 0 if served else 4
+        served = True
+        stage.note("arm-link", "asked", message=message.decode("utf-8", "replace"))
+        if message == b"look":
+            if orders.get("look_hangs"):
+                _hang()
+            connection.send_bytes(json.dumps(orders.get("verdict", FOUND)).encode())
+
+
+def _robot(stage: Stage, orders: dict, arguments) -> int:
+    from edubotics_proc import internal_zone
+
+    secret = internal_zone.read_secret(sys.stdin.buffer)
+    preamble = sys.stdin.readline().strip()
+    control = channel.Channel.from_handle(arguments.control)
+    link = channel.Channel.from_handle(arguments.arm_link)._connection
+    link.send_bytes(b"hello")
+    if orders.get("babbles"):                    # what no event is, before the first one
+        for line in (b"{", b"[]", b"\xff", b'{"port": 1}'):
+            control._connection.send_bytes(line)
+    if orders.get("sidecar_first", True):
+        control.send("port", name="daten", port=orders.get("daten_port", 40001), code=None)
+    if "exit_code" in orders and not orders.get("ready", True):
+        return orders["exit_code"]
+    if orders.get("ready", True):
+        time.sleep(orders.get("ready_after_s", 0.0))
+        port = orders.get("ingest_port", 41000 + os.getpid() % 1000)
+        control.send("ready", internal_port=orders.get("internal_port", 40000), ingest_port=port)
+        stage.note("robot", "ready", ingest_port=port, preamble=preamble, secret=secret)
+    for event in orders.get("says", ()):
+        control.send(**event)
+    if "exit_after_s" in orders:
+        time.sleep(orders["exit_after_s"])
+        stage.note("robot", "dies")
+        return orders.get("exit_code", 1)
+    for line in control.lines():
+        event = json.loads(line)
+        stage.note("robot", "told", event=event)
+        if event["event"] == "shutdown":
+            break
+    else:
+        stage.note("robot", "station gone")
+    if orders.get("ignores_shutdown"):
+        _hang()
+    try:
+        link_gone = link.poll(0)
+    except BrokenPipeError:              # Windows says the end of a pipe so (edubotics_proc.channel)
+        link_gone = True
+    time.sleep(orders.get("finalizes_s", 0.0))
+    stage.note("robot", "finalized", link_gone=link_gone)
+    return 0
+
+
+def _watch_the_peer(stage: Stage, orders: dict, arguments) -> int:
+    """A tier that only says when its arm link is gone (acceptance 6)."""
+    sys.stdin.readline()
+    link = channel.Channel.from_handle(arguments.arm_link)._connection
+    link.send_bytes(b"hello")
+    stage.note("robot", "watches")
+    try:
+        link.recv_bytes()
+    except (EOFError, OSError):
+        stage.note("robot", "peer gone")
+    _hang()
+    return 0
+
+
+def _capture(stage: Stage, orders: dict, arguments) -> int:
+    control = channel.Channel.from_handle(arguments.control)
+    control.send("state", ok=orders.get("ok", True), code=orders.get("code", ""))
+    for line in control.lines():
+        event = json.loads(line)
+        stage.note("capture", event["event"], **{key: value for key, value in event.items() if key != "event"})
+        if orders.get("silent"):
+            continue
+        if event["event"] == "scan":
+            control.send("scan_result", cameras=orders.get("cameras", CAMERAS))
+        elif event["event"] == "probe":
+            control.send("probe_result", reason_de=orders.get("reason_de"), log_de=orders.get("log_de"))
+        elif event["event"] == "dies":
+            return 1
+        elif event["event"] == "shutdown":
+            if orders.get("ignores_shutdown"):
+                _hang()
+            return 0
+    stage.note("capture", "station gone")
+    if orders.get("ignores_shutdown"):
+        _hang()
+    return 0
+
+
+def main() -> int:
+    who, _, folder, *own = sys.argv[1:]
+    parser = argparse.ArgumentParser()
+    for name in ("--ipc-handle", "--control", "--arm-link"):
+        parser.add_argument(name, type=int)
+    arguments = parser.parse_args(own)
+    stage = Stage(Path(folder))
+    orders = stage.orders().get(who, {})
+    stage.note(who, "starts", environment={name: value for name, value in os.environ.items()
+                                           if name.startswith(("EDUBOTICS_", "HF_", "HUGGING", "CODE_"))}, argv=sys.argv[1:])
+    for line in orders.get("prints", ()):
+        print(line, file=sys.stderr, flush=True)
+    for number in range(orders.get("prints_out", 0)):
+        print(f"{number}: " + "x" * 1000, flush=True)
+    if orders.get("hangs"):
+        _hang()
+    child = {"arm-link": _arm_link, "robot": _watch_the_peer if orders.get("only_watches") else _robot, "capture": _capture}
+    code = child[who](stage, orders, arguments)
+    stage.note(who, "exits", code=code)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -15,9 +15,15 @@
 #   <Root>\work\         the standard user's working files; the runner grants it Modify
 #   <Root>\evidence\     what this step did, as JSON (-Evidence; read by a test in native\tests)
 #
+# The two-account probe (spec C, C4-08a, owner R17): two local standard users, made here and deleted
+# again, try what they can do to each other's calibration in a kit root that the product's own
+# installer step made (native\tests\tools\kit_acl_probe.py). It runs with the runner image's own
+# Python, because there is no stage yet; the passwords go over stdin and into no file. What it found
+# is "kit_probe" in the evidence; native\tests\test_kit_acl_two_accounts.py judges it. A probe that
+# cannot run is written down there as well and never stops the leg.
+#
 # Later packages EXTEND this script for what else needs administrator rights before the
-# standard-user run (C4-08a: the two-account kit probe, owner R17); each writes its evidence into
-# the same JSON. The workflow is never edited for it.
+# standard-user run; each writes its evidence into the same JSON. The workflow is never edited for it.
 #
 #   prepare_windows_leg.ps1 [-Root C:\ebproof] [-Evidence <file>]
 #
@@ -43,6 +49,50 @@ function Say([string]$text) { Write-Host ("[prepare] " + $text) }
 function Test-Elevated {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
     return ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function New-ProbePassword {
+    # 24 characters of four classes from the OS's CSPRNG, as run_proof_as_standard_user.ps1 makes them.
+    $sets = @('ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '#+-=?@_')
+    $all = -join $sets
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $bytes = New-Object byte[] 24
+    $rng.GetBytes($bytes)
+    $rng.Dispose()
+    $chars = for ($i = 0; $i -lt 24; $i++) { $set = if ($i -lt 4) { $sets[$i] } else { $all }; $set[$bytes[$i] % $set.Length] }
+    return (-join $chars)
+}
+
+function Invoke-KitProbe {
+    # What kit_acl_probe.py said, with the two accounts' SIDs; or why it could not run.
+    $names = @('ebprobea', 'ebprobeb')
+    $given = @()
+    $sids = @()
+    try {
+        $python = Get-Command python.exe -ErrorAction Stop | Select-Object -First 1
+        foreach ($name in $names) {
+            Remove-LocalUser -Name $name -ErrorAction SilentlyContinue
+            $password = New-ProbePassword
+            if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::add-mask::$password" }
+            $secure = ConvertTo-SecureString -String $password -AsPlainText -Force
+            New-LocalUser -Name $name -Password $secure -AccountNeverExpires -PasswordNeverExpires `
+                -Description 'EduBotics kit probe (temporary)' -ErrorAction Stop | Out-Null
+            Add-LocalGroupMember -SID $UsersGroup -Member $name -ErrorAction SilentlyContinue
+            $sid = (Get-LocalUser -Name $name).SID.Value
+            $sids += $sid
+            $given += @($name, $sid, $password)
+        }
+        $probe = Join-Path $PSScriptRoot '..\tests\tools\kit_acl_probe.py'
+        $said = $given | & $python.Source -I -X utf8 $probe (Join-Path $env:ProgramData 'EduBoticsKitProbe') 2>&1
+        $code = $LASTEXITCODE
+        $json = @($said | Where-Object { $_ -is [string] -and $_.StartsWith('{') }) | Select-Object -Last 1
+        if ($code -ne 0 -or -not $json) { throw ("exit code {0}: {1}" -f $code, (($said | Out-String).Trim())) }
+        return [ordered]@{ accounts = $sids; python = [string]$python.Version; said = ($json | ConvertFrom-Json) }
+    } catch {
+        return [ordered]@{ accounts = $sids; error = $_.Exception.Message }
+    } finally {
+        foreach ($name in $names) { Remove-LocalUser -Name $name -ErrorAction SilentlyContinue }
+    }
 }
 
 if (-not (Test-Elevated)) { Write-Error 'prepare_windows_leg.ps1 sets ACLs: run it elevated (the GitHub runner is).'; exit 2 }
@@ -75,9 +125,11 @@ try {
         os_build    = ('10.0.{0}.{1}' -f $cv.CurrentBuildNumber, $cv.UBR)
         edition     = [string]$cv.EditionID
         runner      = [ordered]@{ image_os = [string]$env:ImageOS; image_version = [string]$env:ImageVersion }
+        kit_probe   = Invoke-KitProbe
         prepared_utc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     }
-    [IO.File]::WriteAllText($Evidence, ($record | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding $false))
+    if ($record.kit_probe.Contains('error')) { Say "the two-account probe could not run: $($record.kit_probe.error)" }
+    [IO.File]::WriteAllText($Evidence, ($record | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding $false))
     Say "prepared $Root ($($Directories -join ', ')); evidence $Evidence"
 } catch {
     Say "failed: $($_.Exception.Message)"

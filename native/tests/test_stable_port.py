@@ -20,6 +20,7 @@ import logging
 import os
 from pathlib import Path
 import random
+import re
 import secrets
 import socket
 import struct
@@ -34,6 +35,8 @@ from test_front_local_zone import ANSWER_S, Answer, exchange, write_web
 from test_robot_tier_boot import product_python  # noqa: F401  (a fixture)
 from edubotics_proc import channel, net, spawn
 from edubotics_station import ports, settings
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+from station_rig import NoChildren  # noqa: E402
 
 SID = "S-1-5-21-1004336348-1177238915-682003330-1001"
 START_S = 60.0           # ``ready`` came 0.4 s after the start on a workstation
@@ -324,6 +327,11 @@ def test_the_station_reports_the_port_it_is_bound_to_first(product_python, tmp_p
         assert not [line for line in station.output if station.key in line]
 
 
+def without_the_supervisor(output: list) -> list:
+    """The lines but the ones about the robot's environment (C4-08a)."""
+    return [line for line in output if not re.match(r"\[INFO\] \[edubotics_station\]: (the robot's environment|the arms): ", line)]
+
+
 @pytest.mark.stack
 def test_the_hosts_end_is_the_stations_end_also_with_clients(product_python, tmp_path):  # noqa: F811
     """The end of the channel is a stop; neither a kept-alive connection nor a head that never ends delays it."""
@@ -339,7 +347,7 @@ def test_the_hosts_end_is_the_stations_end_also_with_clients(product_python, tmp
             station.channel.close()
             assert station.ended() == 0
             assert time.monotonic() - stopping < EXIT_S
-            assert not [line for line in station.output if "without the window's session" not in line]
+            assert not [line for line in without_the_supervisor(station.output) if "without the window's session" not in line]
 
 
 @pytest.mark.stack
@@ -361,7 +369,8 @@ def test_a_message_that_is_no_event_changes_nothing(product_python, tmp_path):  
         assert station.channel.receive(0.5) is None and station.process.poll() is None
         station.channel.send("shutdown", reason="window_closed")
         assert station.ended() == 0
-        assert len(station.output) == 12 and not [line for line in station.output if key in line], station.output
+        assert len(without_the_supervisor(station.output)) == 12, station.output
+        assert not [line for line in station.output if key in line]
         assert sum("no event" in line for line in station.output) == 10
         assert sum("'new_session'" in line for line in station.output) == 1
 
@@ -385,7 +394,7 @@ def test_the_hosts_shutdown_stops_the_front(tmp_path, monkeypatch):
     host.send("shutdown", reason="window_closed")
     running = front.Front(write_web(tmp_path), "k" * 43)
     asyncio.run(asyncio.wait_for(station._run(channel.Channel(end._connection), running, SID,
-                                              tmp_path / "settings.json"), ANSWER_S))
+                                              tmp_path / "settings.json", NoChildren(), NoChildren()), ANSWER_S))
     assert stopped == [True] and [host.receive(1.0)["event"], host.receive(1.0)["event"]] == ["port", "ready"]
     host.close()
 
@@ -473,7 +482,7 @@ def _free_listeners():
 @pytest.mark.stack
 @pytest.mark.parametrize("code", [0, 5])
 def test_the_last_lines_are_written_before_the_exit(tmp_path, monkeypatch, code):
-    """The log's writer is a daemon thread, slow here: ``main()`` returns when it has nothing left to write, and with
+    """The log's writer is a daemon thread, slow here: the process ends when it has nothing left to write, and with
     what the run ended with (5: its listener ended)."""
     from edubotics_runtime.logger import SINK
     from edubotics_station import __main__ as station, school_proxy
@@ -496,9 +505,19 @@ def test_the_last_lines_are_written_before_the_exit(tmp_path, monkeypatch, code)
     monkeypatch.setattr(station.asyncio, "run", forty_lines)
     monkeypatch.setattr(station.sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(b"k" * 43)))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(sys, "stderr", sys.stderr)                                        # put back afterwards
+
+    class Gone(Exception):
+        """Not ``SystemExit``: the interpreter's own end waits for every thread and for whoever reads the last line."""
+
+    def gone(code):
+        raise Gone(code)
+    monkeypatch.setattr(station.log_drain, "end_now", gone)
     handlers = list(logging.getLogger().handlers)
     try:
-        assert station.main(["--control", "0", "--web", str(write_web(tmp_path))]) == code
+        with pytest.raises(Gone) as ended:
+            station.entry(["--control", "0", "--web", str(write_web(tmp_path))])
+        assert ended.value.args == (code,)
     finally:
         logging.getLogger().handlers = handlers
         logging.captureWarnings(False)

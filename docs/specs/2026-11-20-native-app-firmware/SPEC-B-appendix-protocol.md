@@ -555,7 +555,7 @@ driver). ENERGISE and TORQUE_OFF are allowed under every latch, `STOP_KEY` inclu
    under the `vc` model `Acceleration` 50 costs ≈ 40 ms of lag (a stream of goals trails by ≈ v/(2A): 65 ms at 1 rad/s
    with 50, 13 ms with 254); under the `none` model it does nothing (research §2.3, §2.4). LeRobot runs its SO
    followers at 254 (`lerobot/motors/feetech/feetech.py::configure_motors`).
-6. Publish the STATE snapshot (double buffer); HEALTH every 10th cycle; append the state-ring snapshot (§3.7).
+6. Publish the STATE snapshot (as built: a lock-free ring, `core/xcore.h`; a double buffer would tear); HEALTH every 10th cycle; append the state-ring snapshot (§3.7).
 **Bus monitor (FX-B5).** The bus task increments `bus_progress` once per cycle and once per completed bus transaction
 (revision 9, review FW-3: ONE counter on the HAL, incremented in `core/busio.c` for every transaction of every caller —
 the boot probe and its 1 s re-probe, diagnostics, the kernel, the health round — and once per tick; a re-probe of a
@@ -566,7 +566,7 @@ outside PASSTHROUGH and UPDATE, `bus_progress` has not moved for ≥ 200 ms **an
 over that span. A flash operation stalls both cores (the monitor too) for up to one 4 KB sector erase (≤ 400 ms by
 datasheet); afterwards the monitor sees a moved epoch and does not fire. Model, main spec §12 P40: a silent-bus boot
 probe, an NVS commit in idle HOLD and a 64-sector DFU cause no reset; a hung bus task resets 200 ms after its last
-progress. TWDT 1 s on the bus task (> the longest single flash operation: neither NVS nor sequential OTA erases a 64 KB
+progress. TWDT 1 s on the bus task and, since 2026-12-23, on the link task (owner, D-20261223-link-task-watchdog) (> the longest single flash operation: neither NVS nor sequential OTA erases a 64 KB
 block). A cycle overrun (> 10 ms) skips to the next slot and counts `cycle_overruns`.
 
 ### 5.3 Torque choke point (ENERGISE), one cycle, synchronous
@@ -789,7 +789,14 @@ needs the owner's sign-off after X1 and X4.
   refusing servo never makes the health round fire the whole torque-off again. The arm falls limp where it is — the
   board cannot plan a glide; the owner accepted that a limp V1 may fall back toward the tower (R5), and RG-H1's long
   hold records how it falls (appendix proofs §2). A running app never triggers it (its heartbeats flow); a board that
-  reboots with no host adopts a held arm and torques it off 300 s after boot. The event is usually emitted with no host
+  reboots with no host adopts a held arm, and **the count goes on across the reboot** (owner 2026-12-23,
+  D-20261223-idle-count-survives-restarts; until then it began again): when that reference moves, the bus task
+  keeps its MOMENT, the raw count of the RTC timer, with a check in two words of RTC memory; the next start takes the
+  time since from the timer (95 % of it: an RC oscillator's, measured at the start) and puts both references that long
+  before itself. So the restart itself counts, and the arm falls 300 s to about 316 s after the last heartbeat, never
+  sooner. The timer begins at zero with the power (an EN pulse is a power-on), so nothing of before counts then; a count
+  before the kept moment or a word whose check does not fit means the 300 s begin at the boot (`core/watchdog.c`
+  `bp_idle_keep`/`bp_idle_since`, `test_native_kernel_idle_restart.py`). The event is usually emitted with no host
   listening: the latch is how a returning engine learns it (the 10 s state ring holds it only if the engine returns
   within 10 s). It clears on the next successful ENERGISE. Fenced by `test_native_kernel_fences.py`
   (`IdleFromTheLaterOfHeartbeatAndEnergise`, `IdleRetryOncePerSecond`) and the scenarios of main spec B08

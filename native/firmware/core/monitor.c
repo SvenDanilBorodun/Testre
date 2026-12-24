@@ -17,8 +17,8 @@ void bp_monitor_init(bp_monitor_t *m)
     m->since_us = 0;
 }
 
-int bp_monitor_should_restart(bp_monitor_t *m, uint32_t bus_progress, uint32_t flash_epoch, int64_t now_us,
-                              uint8_t kernel_state)
+int bp_monitor_should_restart(bp_monitor_t *m, uint32_t bus_progress, uint32_t flash_epoch, int64_t before_us,
+                              int64_t after_us, uint8_t kernel_state)
 {
     if (!m->started || kernel_state == BP_KERNEL_STATE_PASSTHROUGH || kernel_state == BP_KERNEL_STATE_UPDATE ||
         bus_progress != m->progress || flash_epoch != m->epoch || (flash_epoch & 1u)) {
@@ -27,10 +27,10 @@ int bp_monitor_should_restart(bp_monitor_t *m, uint32_t bus_progress, uint32_t f
         m->started = 1;
         m->progress = bus_progress;
         m->epoch = flash_epoch;
-        m->since_us = now_us;
+        m->since_us = after_us;
         return 0;
     }
-    return now_us - m->since_us >= BP_MONITOR_HANG_US;
+    return before_us - m->since_us >= BP_MONITOR_HANG_US;
 }
 
 int bp_flash_allowed(uint8_t kernel_state, uint8_t torque_mask)

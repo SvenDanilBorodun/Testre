@@ -1,0 +1,743 @@
+[
+ {
+  "method": "GET",
+  "outcome": "up",
+  "path": "/health",
+  "shape": {
+   "agent_ready": "boolean",
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "GET",
+  "outcome": "nothing connected",
+  "path": "/status",
+  "shape": {
+   "agent_ready": "boolean",
+   "agent_version": "string",
+   "arms_identified": {
+    "both": "boolean",
+    "follower": "null",
+    "leader": "null"
+   },
+   "cameras": [],
+   "container_status": {
+    "code_runner": "string",
+    "open_manipulator": "string",
+    "physical_ai_manager": "string",
+    "physical_ai_server": "string"
+   },
+   "follower_only": "boolean",
+   "gateway_bound": "boolean",
+   "hardware_ready": "boolean",
+   "hostname": "string",
+   "images": {
+    "age_days": "null",
+    "digests": {},
+    "is_stale": "boolean",
+    "timestamp": "null"
+   },
+   "lan_ip": "string",
+   "manager_up": "boolean",
+   "robot_profiles": [
+    {
+     "camera_roles": [
+      "string"
+     ],
+     "display_de": "string",
+     "id": "string",
+     "scan_requires_leader": "boolean"
+    }
+   ],
+   "robot_tier_up": "boolean",
+   "robot_type": "string",
+   "scene_camera_hint": "null",
+   "scene_camera_profile": "string",
+   "system_files_stale": "boolean",
+   "system_files_version": "null"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "no arm",
+  "path": "/scan-arms",
+  "shape": {
+   "message": "string",
+   "notice": "string",
+   "ok": "boolean"
+  },
+  "status": 404
+ },
+ {
+  "method": "POST",
+  "outcome": "the leader alone",
+  "path": "/scan-arms",
+  "shape": {
+   "follower": "null",
+   "leader": "string",
+   "message": "string",
+   "notice": "string",
+   "ok": "boolean"
+  },
+  "status": 409
+ },
+ {
+  "method": "POST",
+  "outcome": "not ready",
+  "path": "/environment/start",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 400
+ },
+ {
+  "method": "POST",
+  "outcome": "found",
+  "path": "/scan-arms",
+  "shape": {
+   "follower": "string",
+   "leader": "string",
+   "message": "string",
+   "notice": "string",
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "busy",
+  "path": "/scan-arms",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 503
+ },
+ {
+  "method": "POST",
+  "outcome": "busy",
+  "path": "/cameras/roles",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 503
+ },
+ {
+  "method": "POST",
+  "outcome": "busy",
+  "path": "/scene-camera-profile",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 503
+ },
+ {
+  "method": "POST",
+  "outcome": "busy",
+  "path": "/environment/start",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 503
+ },
+ {
+  "method": "POST",
+  "outcome": "busy",
+  "path": "/environment/stop",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 503
+ },
+ {
+  "method": "GET",
+  "outcome": "found",
+  "path": "/cameras/scan",
+  "shape": {
+   "cameras": [
+    {
+     "name": "string",
+     "path": "string"
+    }
+   ],
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "GET",
+  "outcome": "no device named",
+  "path": "/cameras/preview",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 400
+ },
+ {
+  "method": "GET",
+  "outcome": "a device nobody found",
+  "path": "/cameras/preview",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 400
+ },
+ {
+  "method": "POST",
+  "outcome": "stopped",
+  "path": "/cameras/preview/stop",
+  "shape": {
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "no list",
+  "path": "/cameras/roles",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 400
+ },
+ {
+  "method": "POST",
+  "outcome": "no such role",
+  "path": "/cameras/roles",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 400
+ },
+ {
+  "method": "POST",
+  "outcome": "a role this robot has not",
+  "path": "/cameras/roles",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 400
+ },
+ {
+  "method": "POST",
+  "outcome": "the tower without a camera",
+  "path": "/scene-camera-profile",
+  "shape": {
+   "message": "string",
+   "ok": "boolean",
+   "scene_camera_profile": "string"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "set",
+  "path": "/cameras/roles",
+  "shape": {
+   "cameras": [
+    {
+     "path": "string",
+     "role": "string"
+    }
+   ],
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "an entry without a path",
+  "path": "/cameras/roles",
+  "shape": {
+   "cameras": [],
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "two for one role",
+  "path": "/cameras/roles",
+  "shape": {
+   "cameras": [
+    {
+     "path": "string",
+     "role": "string"
+    }
+   ],
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "no such profile",
+  "path": "/scene-camera-profile",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 400
+ },
+ {
+  "method": "POST",
+  "outcome": "set",
+  "path": "/scene-camera-profile",
+  "shape": {
+   "message": "string",
+   "ok": "boolean",
+   "scene_camera_profile": "string"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "the robot it is",
+  "path": "/robot-type",
+  "shape": {
+   "display_de": "string",
+   "hardware_ready": "boolean",
+   "message": "string",
+   "ok": "boolean",
+   "robot_type": "string",
+   "scan_requires_leader": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "another robot",
+  "path": "/robot-type",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 400
+ },
+ {
+  "method": "POST",
+  "outcome": "none named",
+  "path": "/robot-type",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 400
+ },
+ {
+  "method": "POST",
+  "outcome": "cloud only",
+  "path": "/environment/start",
+  "shape": {
+   "cloud_only": "boolean",
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "started",
+  "path": "/environment/start",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "runs already",
+  "path": "/environment/start",
+  "shape": {
+   "already_running": "boolean",
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "failed",
+  "path": "/environment/start",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 500
+ },
+ {
+  "method": "GET",
+  "outcome": "everything connected",
+  "path": "/status",
+  "shape": {
+   "agent_ready": "boolean",
+   "agent_version": "string",
+   "arms_identified": {
+    "both": "boolean",
+    "follower": "string",
+    "leader": "string"
+   },
+   "cameras": [
+    {
+     "name": "string",
+     "path": "string",
+     "role": "string"
+    }
+   ],
+   "container_status": {
+    "code_runner": "string",
+    "open_manipulator": "string",
+    "physical_ai_manager": "string",
+    "physical_ai_server": "string"
+   },
+   "follower_only": "boolean",
+   "gateway_bound": "boolean",
+   "hardware_ready": "boolean",
+   "hostname": "string",
+   "images": {
+    "age_days": "null",
+    "digests": {},
+    "is_stale": "boolean",
+    "timestamp": "null"
+   },
+   "lan_ip": "string",
+   "manager_up": "boolean",
+   "robot_profiles": [
+    {
+     "camera_roles": [
+      "string"
+     ],
+     "display_de": "string",
+     "id": "string",
+     "scan_requires_leader": "boolean"
+    }
+   ],
+   "robot_tier_up": "boolean",
+   "robot_type": "string",
+   "scene_camera_hint": "null",
+   "scene_camera_profile": "string",
+   "system_files_stale": "boolean",
+   "system_files_version": "null"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "stopped",
+  "path": "/environment/stop",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "does not end",
+  "path": "/environment/stop",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 500
+ },
+ {
+  "method": "GET",
+  "outcome": "nothing new",
+  "path": "/update/check",
+  "shape": {
+   "current_version": "string",
+   "latest_version": "string",
+   "update_available": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "GET",
+  "outcome": "no such job",
+  "path": "/update/status/none",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 404
+ },
+ {
+  "method": "GET",
+  "outcome": "all fine",
+  "path": "/netzwerk-check",
+  "shape": {
+   "checks": [
+    {
+     "hint": "string",
+     "key": "string",
+     "label": "string",
+     "ok": "boolean"
+    }
+   ],
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "GET",
+  "outcome": "up",
+  "path": "/roboter-studio/status",
+  "shape": {
+   "busy": "boolean",
+   "follower_only": "boolean",
+   "has_leader": "boolean",
+   "ready": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "no leader",
+  "path": "/roboter-studio/leader-disable",
+  "shape": {
+   "follower_only": "boolean",
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 409
+ },
+ {
+  "method": "POST",
+  "outcome": "no leader",
+  "path": "/roboter-studio/leader-enable",
+  "shape": {
+   "follower_only": "boolean",
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 409
+ },
+ {
+  "method": "GET",
+  "outcome": "none",
+  "path": "/robot-key",
+  "shape": {
+   "key": "null",
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "GET",
+  "outcome": "there",
+  "path": "/robot-key",
+  "shape": {
+   "key": {
+    "enc": "string",
+    "kid": "string",
+    "pub": "string"
+   },
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "not confirmed",
+  "path": "/factory-reset",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 400
+ },
+ {
+  "method": "POST",
+  "outcome": "the word is missing",
+  "path": "/factory-reset",
+  "shape": {
+   "code": "string",
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 400
+ },
+ {
+  "method": "POST",
+  "outcome": "confirmed by words",
+  "path": "/factory-reset",
+  "shape": {
+   "message": "string",
+   "ok": "boolean",
+   "setup_code": "string"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "failed",
+  "path": "/factory-reset",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 500
+ },
+ {
+  "method": "POST",
+  "outcome": "done",
+  "path": "/factory-reset",
+  "shape": {
+   "message": "string",
+   "ok": "boolean",
+   "setup_code": "string"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "started",
+  "path": "/update",
+  "shape": {
+   "job_id": "string",
+   "message": "string",
+   "ok": "boolean",
+   "status": "string"
+  },
+  "status": 202
+ },
+ {
+  "method": "GET",
+  "outcome": "an unknown path",
+  "path": "/nothing",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 404
+ },
+ {
+  "method": "POST",
+  "outcome": "an unknown path",
+  "path": "/nothing",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 404
+ },
+ {
+  "method": "GET",
+  "outcome": "claimed or not",
+  "path": "/auth/state",
+  "shape": {
+   "auth": "number",
+   "claimed": "boolean",
+   "hostname": "string",
+   "ok": "boolean",
+   "pi_id": "string",
+   "session": "boolean",
+   "setup_code": "string"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "no ticket",
+  "path": "/auth/session",
+  "shape": {
+   "code": "string",
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 401
+ },
+ {
+  "method": "POST",
+  "outcome": "no ticket",
+  "path": "/auth/claim",
+  "shape": {
+   "code": "string",
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 401
+ },
+ {
+  "method": "POST",
+  "outcome": "signed out",
+  "path": "/auth/logout",
+  "shape": {
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "switched off",
+  "path": "/phone/toggle",
+  "shape": {
+   "message": "string",
+   "ok": "boolean",
+   "running": "boolean"
+  },
+  "status": 200
+ },
+ {
+  "method": "POST",
+  "outcome": "an older page server",
+  "path": "/environment/start",
+  "shape": {
+   "code": "string",
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 409
+ },
+ {
+  "method": "POST",
+  "outcome": "a page server that does not answer",
+  "path": "/environment/start",
+  "shape": {
+   "code": "string",
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 503
+ },
+ {
+  "method": "POST",
+  "outcome": "the arm runs alone",
+  "path": "/environment/start",
+  "shape": {
+   "code": "string",
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 409
+ },
+ {
+  "method": "POST",
+  "outcome": "the state cannot be read",
+  "path": "/environment/start",
+  "shape": {
+   "code": "string",
+   "message": "string",
+   "ok": "boolean"
+  },
+  "status": 503
+ }
+]

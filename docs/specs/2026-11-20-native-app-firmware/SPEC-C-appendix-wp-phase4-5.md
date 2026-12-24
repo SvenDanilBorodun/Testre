@@ -1882,7 +1882,8 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
 - **Decided, no alternative left.** Two OpenCV providers in two site directories. If `B-S16`'s
   confirmation fails on the runner or on `SCHOOL-PC`, that is a finding for the owner; `win_camera`'s
   existing `EDUBOTICS_CAMERA_BACKEND=dshow` (forwarded to the capture process) stays the diagnostic
-  rollback it is today, never a silent fallback.
+  rollback it is today, never a silent fallback. C4-08a's `robot_env.py` does the forwarding (`CAPTURE_VARIABLES`, to that process
+  alone), and `test_robot_env.py` scans `native/capture/**` as well: a variable read there joins one of its tables.
 - **Failing tests** `native/tests/test_capture_ingest.py::test_a_connection_without_the_preamble_publishes_nothing`
   and `native/tests/test_capture_handover.py::test_the_previews_stop_before_the_bridge_claims_a_device`.
 - **risk** high · **lenses** correctness, delivery, regression

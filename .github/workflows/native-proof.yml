@@ -306,9 +306,9 @@ jobs:
     # At least each step's own bound, so a step's bound always fires first and the summary is still
     # uploaded (owner rule 2026-12-13: every bound >= 2x its measured worst case): checkout to prepare
     # 16 s and the stage 127 s at 2x (the worst of runs 49098577330, 49104414649, 49115332483), the
-    # three standard-user steps' bounds 4 200 + 1 200 + 900 s with 60 s each to set their user up and
-    # remove it (measured at most 15 s), the summary 10 s: 6 760 s. native/ci/README.md has the legs.
-    timeout-minutes: 120
+    # three standard-user steps' bounds 4 200 + 2 700 + 900 s with 60 s each to set their user up and
+    # remove it (measured at most 15 s), the summary 10 s: 8 280 s. native/ci/README.md has the legs.
+    timeout-minutes: 150
     defaults:
       run:
         shell: powershell
@@ -342,10 +342,12 @@ jobs:
           & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name server-suite -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server" -Log C:\ebproof\results\server.log -Work C:\ebproof\work -TimeoutSeconds 4200 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_REQUIRE_PUPIL=1','EDUBOTICS_PROOF_DIAGNOSTICS=C:\ebproof\results\server-diagnostics' -Arguments '-m','pytest','test/','-q','-rfEs','-n','auto','--dist','loadfile','-p','no:cacheprovider','--deselect','test/test_tower_guard.py::test_runtime_budget_here','--junitxml=C:\ebproof\results\server.xml'
           exit $LASTEXITCODE
 
+      # Bound 2 700 s, >= 2x the measured worst case: 829 s in run 51223857504, and the recorder smoke
+      # (170 s) and the resume tests (55 s) that run there since C5-08 (run 51401943431): 1 054 s.
       - name: Run the native tests as a standard user
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         run: |
-          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name native-tests -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE" -Log C:\ebproof\results\native.log -Work C:\ebproof\work -TimeoutSeconds 1200 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_WINDOWS_LEG_EVIDENCE=C:\ebproof\evidence\windows-leg.json' -Arguments '-m','pytest','native/tests','-q','-rfEs','-p','no:cacheprovider','--junitxml=C:\ebproof\results\native.xml'
+          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name native-tests -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE" -Log C:\ebproof\results\native.log -Work C:\ebproof\work -TimeoutSeconds 2700 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_WINDOWS_LEG_EVIDENCE=C:\ebproof\evidence\windows-leg.json' -Arguments '-m','pytest','native/tests','-q','-rfEs','-p','no:cacheprovider','--junitxml=C:\ebproof\results\native.xml'
           exit $LASTEXITCODE
 
       - name: The tower guard's runtime budget as a standard user (report-only)

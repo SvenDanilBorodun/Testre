@@ -6,57 +6,28 @@
 
 Acceptance 6 judges CPU time, not wall time: the wall clock of the same tests read 43.7 s alone, 69.4 s inside the
 native partition and 84.6 s beside a parallel job (verification of B14, round 2), while the CPU they use does not
-depend on what else the machine runs. This module — ``00`` in its name makes it the first arm-link module in
-discover's sorted order — puts a clock on THIS run's result object: for every test from here on, the CPU time of
-the test process (``time.process_time()``, every thread), of the children it reaped (``RUSAGE_CHILDREN``) and its
-wall time (``time.perf_counter()``; reported and held only to a loose ceiling), under ``result.<CPU_ATTR>[test id]``.
-``test_native_armlink_zz_suite_time`` (the last one) judges the totals. Only the result object of this run is
+depend on what else the machine runs. The clock is the partition script's (``.github/scripts/unit_test_partition.py::
+install_clock``): for every test the CPU time of the test process (``time.process_time()``, every thread), of the
+children it reaped (``RUSAGE_CHILDREN``) and its wall time (``time.perf_counter()``; reported and held only to a loose
+ceiling), under ``result.<CPU_ATTR>[test id]``. The script puts it on every module's run itself. In a ``unittest
+discover`` of a workstation this module does it, ``00`` in its name making it the first arm-link module in the sorted
+order. ``test_native_armlink_zz_suite_time`` (the last one) judges the totals. Only the result object of a run is
 touched; nothing global.
 """
 
 from __future__ import annotations
 
+import importlib.util
+import os
 import time
 import unittest
 
-try:
-    import resource
-except ImportError:                                # Windows: no RUSAGE_CHILDREN (CI runs Linux)
-    resource = None
-
-CPU_ATTR = "edubotics_armlink_cpu_s"
-
-
-def children_cpu_s() -> float:
-    """User + system CPU of every child process reaped so far (0 where the platform has no such count)."""
-    if resource is None:
-        return 0.0
-    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
-    return usage.ru_utime + usage.ru_stime
-
-
-def install(result) -> None:
-    """Record ``(own CPU s, children's CPU s, wall s)`` per test on ``result`` from the next test on (once per
-    result)."""
-    if result is None or hasattr(result, CPU_ATTR):
-        return
-    times = {}
-    setattr(result, CPU_ATTR, times)
-    own_start, own_stop = result.startTest, result.stopTest
-    started = {}
-
-    def start(test):
-        started[test.id()] = (time.process_time(), children_cpu_s(), time.perf_counter())
-        own_start(test)
-
-    def stop(test):
-        own_stop(test)
-        begun = started.pop(test.id(), None)
-        if begun is not None:
-            times[test.id()] = (time.process_time() - begun[0], children_cpu_s() - begun[1],
-                                time.perf_counter() - begun[2])
-
-    result.startTest, result.stopTest = start, stop
+PARTITION_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "scripts",
+                                "unit_test_partition.py")
+_spec = importlib.util.spec_from_file_location("unit_test_partition", PARTITION_SCRIPT)
+partition = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(partition)
+CPU_ATTR, install = partition.CPU_ATTR, partition.install_clock
 
 
 class CpuClock(unittest.TestCase):

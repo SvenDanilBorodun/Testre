@@ -159,7 +159,8 @@ class Life:
         self.excused |= qb.held_up(self.board, worst_s)
         self.own_fault |= qb.own_fault(self.board, worst_s)
         if self.board.restarted_by_itself():
-            self.restarts.append(f"{self.board.first_reason}{', both cores asleep' if self.board.asleep else ''}")
+            self.restarts.append(f"{self.board.first_reason}, the cores at {self.board.where}{': asleep' if self.board.asleep else ''}, "
+                                 f"this computer late by {worst_s * 1000:.0f} ms at the worst")
         self.board.close()
         self.board = None
         if self._log:

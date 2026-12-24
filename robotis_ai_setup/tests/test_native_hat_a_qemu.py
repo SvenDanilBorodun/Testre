@@ -53,6 +53,7 @@ class Seen:
         self.frames = [(t, "STATE", {"cycle": c, "board_us": us}, 0) for t, c, us in states]
         self.frames += [(at, "HEALTH", {"bus_missed": n, "cycle_overruns": overruns}, 0) for at, n in missed or [(9.0, 0)]]
         self.lost_itself, self.resets_asked, self.first_reason, self.restarts, self.asleep = 0, 0, reason, starts, asleep
+        self.where = "0x400fc3f1 and unread"
 
     @property
     def bus(self):
@@ -123,9 +124,11 @@ class BegunAgain(unittest.TestCase):
                 ("long cycles on a computer on time", {"overruns": 1}, 0.001, 0, False),
                 ("long cycles on a late computer", {"overruns": 1}, 0.01, 0, True),
                 ("the board lost a slot by itself, whatever else", {"missed": [(9.0, 6)], "overruns": 1}, 0.05, 1, False),
-                ("both cores asleep, their tick overdue", {"starts": 1, "reason": "int_wdt", "asleep": True}, 0.0, 0, True),
-                ("a core that masked its interrupts, on a late computer", {"starts": 1, "reason": "int_wdt"}, 0.3, 0, False),
-                ("both asleep, and it lost a slot by itself before", {"starts": 1, "reason": "int_wdt", "asleep": True}, 0.0, 1, False),
+                ("the core whose tick was missing slept", {"starts": 1, "reason": "int_wdt", "asleep": True}, 0.0, 0, True),
+                ("a core that masked its interrupts, on a computer a little late", {"starts": 1, "reason": "int_wdt"}, 0.1, 0, False),
+                ("a computer that stood still for half of its 300 ms", {"starts": 1, "reason": "int_wdt"}, 0.16, 0, True),
+                ("our own monitor's restart, on a computer on time", {"starts": 1, "reason": "sw"}, 0.001, 0, False),
+                ("it slept, and the board had lost a slot by itself before", {"starts": 1, "reason": "int_wdt", "asleep": True}, 0.0, 1, False),
                 ("a watchdog on a computer on time", {"starts": 1, "reason": "task_wdt"}, 0.001, 0, False),
                 ("a second's watchdog, and a tenth of it explained", {"starts": 1, "reason": "task_wdt"}, 0.1, 0, False),
                 ("the same, and replies missed", {"starts": 1, "reason": "task_wdt", "missed": [(9.0, 6)]}, 0.1, 0, False),
@@ -149,7 +152,7 @@ class BegunAgain(unittest.TestCase):
             with self.subTest(order=order):
                 self.assertTrue(life.excused)
                 self.assertFalse(life.begin_again())
-                self.assertEqual(life.restarts, ["task_wdt"])
+                self.assertEqual(life.restarts, ["task_wdt, the cores at 0x400fc3f1 and unread, this computer late by 50 ms at the worst"])
 
 
 class WhereTheCoresWere(unittest.TestCase):
@@ -162,16 +165,20 @@ class WhereTheCoresWere(unittest.TestCase):
     def board(self, memory, symbols=True):
         board = qb.QemuBoard.__new__(qb.QemuBoard)
         board._symbols = qb.symbols_of(self.NM) if symbols else None
-        board.asked = []
 
         def monitor(command):
-            board.asked.append(command)
-            address = int(command.split()[-1], 16)
+            _xp, count, address = command.split()
+            n, address = int(count.strip("/wx")), int(address, 16)
             words = memory.get(address)
-            return f"{command}\r\n" + ("Cannot access memory\r\n" if words is None else
-                                       f"{address:08x}: 0x{words[0]:08x} 0x{words[1]:08x}\r\n") + "(qemu) "
+            rows = "" if words is None else "".join(
+                f"{address + 4 * k:08x}: " + " ".join(f"0x{w:08x}" for w in (list(words) + [0] * n)[k:min(k + 4, n)]) + "\r\n" for k in range(0, n, 4))
+            return f"{command}\r\n" + (rows or "Cannot access memory\r\n") + "(qemu) "
         board._ask_monitor = monitor
         return board
+
+    @staticmethod
+    def frame(pc, blamed):
+        return [0x400D0F3C, pc, 0x60034, *range(1, 17), 0, 5 + blamed]     # exit, pc, ps, a0 to a15, sar, exccause
 
     def test_the_images_own_names(self):
         symbols = qb.symbols_of(self.NM)
@@ -179,20 +186,24 @@ class WhereTheCoresWere(unittest.TestCase):
         with self.assertRaises(KeyError):                         # an ESP-IDF that names them otherwise: not silently „awake"
             qb.symbols_of(self.NM.replace("g_exc_frames", "g_frames"))
 
-    def test_both_cores_or_none(self):
-        one, two, leave = 0x3FFD3D10, 0x3FFD4310, 0x400D0F3C
+    def test_the_core_whose_tick_was_missing(self):
+        one, two, frame = 0x3FFD3D10, 0x3FFD4310, self.frame
+        both = {self.FRAMES: (one, two)}
         for name, memory, want in (
-                ("both sleep", {self.FRAMES: (one, two), one: (leave, self.ASLEEP), two: (leave, self.ASLEEP)}, True),
-                ("core 0 awake", {self.FRAMES: (one, two), one: (leave, self.AWAKE), two: (leave, self.ASLEEP)}, False),
-                ("core 1 awake", {self.FRAMES: (one, two), one: (leave, self.ASLEEP), two: (leave, self.AWAKE)}, False),
-                ("core 1 never came to the handler", {self.FRAMES: (one, 0), one: (leave, self.ASLEEP)}, False),
-                ("the address of sleep in another place", {self.FRAMES: (one, two), one: (self.ASLEEP, self.AWAKE), two: (self.ASLEEP, 0)}, False),
+                ("core 0 asleep, core 1 too", {**both, one: frame(self.ASLEEP, 0), two: frame(self.ASLEEP, 0)}, True),
+                ("core 0 asleep, core 1 at work", {**both, one: frame(self.ASLEEP, 0), two: frame(self.AWAKE, 0)}, True),
+                ("core 0 asleep, core 1 never came to the handler", {self.FRAMES: (one, 0), one: frame(self.ASLEEP, 0)}, True),
+                ("core 1 asleep", {**both, one: frame(self.AWAKE, 1), two: frame(self.ASLEEP, 1)}, True),
+                ("core 0 awake, core 1 asleep", {**both, one: frame(self.AWAKE, 0), two: frame(self.ASLEEP, 0)}, False),
+                ("core 1 awake, core 0 asleep", {**both, one: frame(self.ASLEEP, 1), two: frame(self.AWAKE, 1)}, False),
+                ("core 1 masks all and never came to the handler", {self.FRAMES: (one, 0), one: frame(self.ASLEEP, 1)}, False),
+                ("two frames that contradict each other", {**both, one: frame(self.ASLEEP, 0), two: frame(self.ASLEEP, 1)}, False),
+                ("another cause", {**both, one: frame(self.ASLEEP, 7), two: frame(self.ASLEEP, 7)}, False),
                 ("overwritten already", {self.FRAMES: (0, 0)}, False),
-                ("one frame cannot be read", {self.FRAMES: (one, two), one: (leave, self.ASLEEP)}, False),
                 ("nothing can be read", {}, False)):
             with self.subTest(memory=name):
-                self.assertIs(self.board(memory)._both_asleep(), want)
-        self.assertIs(self.board({}, symbols=False)._both_asleep(), False)
+                self.assertIs(self.board(memory)._core_asleep(), want)
+        self.assertIs(self.board({}, symbols=False)._core_asleep(), False)
 
 
 class TheServosWitness(unittest.TestCase):

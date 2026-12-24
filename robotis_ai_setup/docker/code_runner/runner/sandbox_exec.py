@@ -7,6 +7,11 @@ Lowers this process's own rlimits to the table for ``<language>`` and then
 bounds ``student_main.py`` applies to itself, with no ``preexec_fn`` in the
 multithreaded supervisor. The limits survive the exec (they are process
 attributes, and hard == soft), so the JVM can neither raise nor outgrow them.
+
+It also gives the JVM its language: CPython puts ``LC_CTYPE=C.UTF-8`` into the
+empty environment of a run (PEP 538), and the exec hands it on. A ``java``
+started without it takes ASCII for its output AND for file names, which no
+``-D…encoding`` flag changes (selftest.py, rung d).
 """
 
 from __future__ import annotations

@@ -960,12 +960,18 @@ def info_of_the_files(root, name) -> dict:
             'data_path': DEFAULT_DATA_PATH, 'video_path': DEFAULT_VIDEO_PATH}
 
 
+def _known_by(row) -> tuple:
+    """What tells a take from the others: its number and its files. Two takes can have one number: an old release's save that
+    failed between the episode table and ``info.json`` left its number to the next lesson's first take."""
+    return row['episode_index'], *(row[k] for k in sorted(row) if re.match('(data|videos)/.*(chunk|file)_index$', k))
+
+
 def salvage(root, name='') -> 'Source':
     """What „Reparieren“ builds a damaged dataset again from: a :class:`Source`
     with every take :func:`prove` finds whole, however old it is, and ``left_out``,
     the numbers (from 0) of the others: what ``info.json`` or the episode table still
     counts. The videos, the rows and the table row are a take; ``stats.json`` and the
-    task table are made again from them, and so is ``info.json`` for the dataset of
+    task table are made again from the takes, and so is ``info.json`` for the dataset of
     that ``name``. The rebuild itself proves the takes a second time (``assemble`` +
     ``verify``). Raises ``SurgeryError('broken', <what>)`` when there is nothing to
     build from: a layout the engine refuses, a path out of the dataset, no whole
@@ -982,24 +988,26 @@ def salvage(root, name='') -> 'Source':
         src = Source(root, salvage=True, info=info)
     except SurgeryError as e:
         raise SurgeryError('broken', f'{e.code}: {e.detail}') from e
-    whole, numbers = [], []
+    src.episodes.sort(key=_known_by)
+    takes = {}
     for ep, row in enumerate(src.episodes):
-        if row['episode_index'] in numbers:              # an old fault wrote its row twice
+        take = _known_by(row)
+        if takes.get(take):                              # an old fault wrote its row twice
             continue
         try:
             prove(src, ep)
+            takes[take] = row
         except SurgeryError as e:
             if e.code == 'unaligned':
                 raise
-            continue
-        whole.append(row)
-        numbers.append(row['episode_index'])
-    if not whole:
+            takes[take] = None
+    if not any(takes.values()):
         raise SurgeryError('broken', 'no whole episode')
     counted = src.info.get('total_episodes')
-    src.left_out = sorted({r['episode_index'] for r in src.episodes}.union(
-        range(counted if type(counted) is int and 0 < counted < MAX_INDEX else 0)).difference(numbers))
-    src.episodes = whole
+    uncounted = set(range(counted if type(counted) is int and 0 < counted < MAX_INDEX else 0)).difference(
+        take[0] for take in takes)
+    src.left_out = sorted([take[0] for take, row in takes.items() if not row] + list(uncounted))
+    src.episodes = [row for row in takes.values() if row]
     return src
 
 

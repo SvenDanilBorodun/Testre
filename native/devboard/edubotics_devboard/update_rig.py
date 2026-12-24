@@ -6,7 +6,8 @@
 
 ``UpdateRig`` boots build 1 from a ``SoftFlash`` whose images carry throwaway keys made here, in memory. Its methods send
 one command and answer the ACK as ``(code name, detail)``; nothing is retried, so a test sees every refusal. The host that
-does it right is the arm link's ``dfu.py``.
+does it right is the arm link's ``dfu.py``: ``LinkUpdateRig`` is that whole way, the engine's client, the pipe, the arm link
+and such a board on one time line.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import hashlib
 from . import feetech_sim as fs
 from . import softflash as F
 from .rig import HOME, NAME_OF_CODE, Rig
+from .teleop_rig import TeleopRig
 
 CHUNK = 512
 
@@ -104,3 +106,32 @@ class UpdateRig(Rig):
 
     def silent_for(self, seconds):
         self.sb.advance(int(seconds * 1e6))
+
+
+class LinkUpdateRig(TeleopRig):
+    """``TeleopRig`` whose board, limp, runs build ``build`` and takes updates; an erase takes ``erase_ms``."""
+
+    def __init__(self, *, build=1, erase_ms=0, energise=False, image=None, rediscover=None, **board):
+        self.key, self.authority = F.new_key(), F.new_key()
+        self.flash = F.SoftFlash(self.image(build) if image is None else image)
+        super().__init__(energise=energise, rediscover=rediscover, sb_kw={"flash": self.flash, "flash_erase_ms": erase_ms, **board})
+        self.progress = []
+
+    def image(self, build, **kw):
+        return F.make_image(build, update_key=F.raw_public(self.key), authority_key=F.raw_public(self.authority), **kw)
+
+    def signed(self, build, **kw):
+        return F.sign(self.image(build, **kw), self.key)
+
+    def update(self, data, build):
+        """The engine's ``firmware_update``."""
+        self.progress.clear()
+        return self.engine.firmware_update(data, hashlib.sha256(data).digest(), build, lambda *at: self.progress.append(at))
+
+    @property
+    def running(self):
+        return F.identity(self.flash.image)[1]
+
+    def sent(self, *names):
+        """The names of the update frames the board received, in order."""
+        return [n for _t, n, _f, _s in self.sb.host_frames if n in names]

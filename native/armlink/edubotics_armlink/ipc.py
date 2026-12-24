@@ -71,6 +71,8 @@ DROPPABLE = frozenset({"I_FOLLOWER", "I_LEADER", "I_HEALTH"})
 U16_MAX = 0xFFFF
 _NS_PER_S = 1_000_000_000
 
+FW_PIECE = 4096                     # fw_update_data: at most a flash sector of the image in one request
+
 OPS = dict(G.ENUMS["ipc_op"])        # name → number (appendix protocol §3.8)
 OP_NAMES = {number: name for name, number in OPS.items()}
 
@@ -131,6 +133,8 @@ _TRAJ_HEAD = struct.Struct("<BBB")
 _U8 = struct.Struct("<B")
 _U16 = struct.Struct("<H")
 _I32 = struct.Struct("<i")
+_U32 = struct.Struct("<I")
+_FW_BEGIN = struct.Struct("<I32sI")
 _POINT_HEAD = struct.Struct("<dB")
 _NAME_MAX = 32
 _PREP = struct.Struct("<6d6dddB6d")
@@ -219,6 +223,26 @@ def decode_op_fields(op: str, payload: bytes) -> dict:
     except struct.error as exc:
         raise OpError(f"{op} payload: {exc}") from exc
     return {}
+
+
+def encode_fw_begin(size: int, sha256: bytes, build_number: int) -> bytes:
+    return _FW_BEGIN.pack(size, bytes(sha256), build_number)
+
+
+def decode_fw_begin(payload: bytes):
+    if len(payload) != _FW_BEGIN.size:
+        raise OpError(f"fw_update_begin payload of {len(payload)} bytes")
+    return _FW_BEGIN.unpack(payload)
+
+
+def encode_fw_data(offset: int, piece: bytes) -> bytes:
+    return _U32.pack(offset) + bytes(piece)
+
+
+def decode_fw_data(payload: bytes):
+    if not _U32.size < len(payload) <= _U32.size + FW_PIECE:
+        raise OpError(f"fw_update_data payload of {len(payload)} bytes")
+    return _U32.unpack_from(payload)[0], payload[_U32.size:]
 
 
 def _nan6(values) -> list:

@@ -1,0 +1,452 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The host's half of the board's update (spec B, B10 acceptance 1; ``edubotics_armlink/dfu.py``): the engine's
+``firmware_update`` through the pipe and the arm link onto the soft board, whose erases take the datasheet's 400 ms where it
+matters. The board's own half is ``test_native_dfu.py``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import multiprocessing
+import os
+import subprocess
+import sys
+import threading
+import unittest
+
+_REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+for _p in (os.path.join(_REPO, "native", "protocol"), os.path.join(_REPO, "native", "devboard"),
+           os.path.join(_REPO, "native", "firmware", "host"), os.path.join(_REPO, "native", "armlink")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from edubotics_armlink import dfu, discovery, ipc  # noqa: E402
+from edubotics_armlink.client import ArmLinkClient  # noqa: E402
+from edubotics_armlink.discovery import FollowerLink  # noqa: E402
+from edubotics_armlink.transport import READ_TIMEOUT_S, Transport  # noqa: E402
+from edubotics_boardproto import _generated as G  # noqa: E402
+from edubotics_devboard import softboard as S  # noqa: E402
+from edubotics_devboard import softflash, usb_world  # noqa: E402
+from edubotics_devboard.update_rig import LinkUpdateRig  # noqa: E402
+
+TASK_WDT = 6
+UPDATE_FRAMES = ("DFU_BEGIN", "DFU_END", "REBOOT", "DFU_CONFIRM")
+
+
+def once(names):
+    """Repeats of one name in a row as one."""
+    return [n for k, n in enumerate(names) if k == 0 or names[k - 1] != n]
+
+
+class Base(unittest.TestCase):
+    def rig(self, **kw):
+        rig = LinkUpdateRig(**kw)
+        self.addCleanup(rig.close)
+        return rig
+
+    def assertUpdated(self, rig, result, build):
+        self.assertEqual((result.ok, result.code), (True, "ok"), result)
+        info = rig.engine.firmware_info()
+        self.assertEqual((rig.running, info.build_number, info.ota_state), (build, build, G.OTA_STATE_VALID))
+        rig.sb.reset()                                              # and it stays
+        self.assertEqual(rig.running, build)
+
+
+class Client(Base):
+    def test_firmware_update_is_streamed(self):
+        rig = self.rig()
+        data = rig.signed(2)
+        result = rig.update(data, 2)
+        self.assertEqual([done for done, _all in rig.progress], [*range(4096, len(data), 4096), len(data)])
+        self.assertEqual({everything for _done, everything in rig.progress}, {len(data)})
+        self.assertEqual(once(rig.sent(*UPDATE_FRAMES)), ["DFU_BEGIN", "DFU_END", "REBOOT", "DFU_CONFIRM"])
+        self.assertUpdated(rig, result, 2)
+
+    def test_it_is_confirmed_only_after_the_new_build_answered_and_one_state_came(self):
+        rig = self.rig()
+        hear, reboot = rig.link._on_board_state, []                 # noqa: SLF001
+
+        def states(client, received):
+            if not reboot or rig.now_s() > reboot[0] + 1.5:         # the new image's STATEs come late
+                hear(client, received)
+        rig.link._on_board_state = states                           # noqa: SLF001
+
+        def note(kind, fields):
+            if kind == "REBOOT":
+                reboot.append(rig.now_s())
+            return fields
+        rig.port.host_filter = note
+        self.assertTrue(rig.update(rig.signed(2), 2).ok)
+        hello = [at for at, _f in rig.board_frames("HELLO", reboot[0])][0]
+        confirm = [at for at, _f in rig.board_frames("DFU_CONFIRM")][0]
+        self.assertTrue(reboot[0] < hello < reboot[0] + 1.5 < confirm, (reboot, hello, confirm))
+        self.assertEqual({f["build_number"] for _at, f in rig.board_frames("DFU_CONFIRM")}, {2})
+
+    def test_a_build_that_runs_already_is_done_at_once(self):
+        rig = self.rig()
+        self.assertTrue(rig.update(rig.signed(2), 2).ok)
+        before = len(rig.sb.host_frames)
+        self.assertEqual(rig.update(rig.signed(2), 2).code, "ok")
+        self.assertEqual([n for _t, n, _f, _s in rig.sb.host_frames[before:] if n.startswith("DFU") or n == "REBOOT"], [])
+
+    def test_heartbeats_go_on_and_the_link_never_goes_silent(self):
+        rig = self.rig(erase_ms=400)
+        began = rig.now_s()
+        self.assertTrue(rig.update(rig.signed(2, size=60_000), 2).ok)
+        lost = [s for s in rig.link_states if s[0] in ("lost", "absent")]
+        self.assertEqual(lost, [], "the engine heard of a lost arm")
+        beats = [s for s, _f in rig.board_frames("HEARTBEAT", began)]
+        self.assertLess(max(b - a for a, b in zip(beats, beats[1:])), 0.6, "an erase is 0.4 s; the board's own limit is 1 s")
+
+    def test_no_update_of_an_arm_that_holds_or_teleoperates(self):
+        rig = self.rig(energise=True)
+        got = rig.update(rig.signed(2), 2)
+        self.assertEqual(got.code, "dfu_state")
+        self.assertIn("stromlos", got.sentence_de)
+        self.assertEqual(len(rig.sent("DFU_BEGIN")), 3, "the arm may be put down meanwhile; more than three tries it is not")
+        self.assertTrue(rig.engine.teleop_prepare().result.ok)
+        before = len(rig.sent("DFU_BEGIN"))
+        self.assertEqual(rig.update(rig.signed(2), 2).code, "bad_mode")
+        self.assertEqual(len(rig.sent("DFU_BEGIN")), before, "not even asked while teleop is prepared")
+
+    def test_what_the_board_refuses_the_engine_hears_once(self):
+        rig = self.rig(build=5)
+        flipped = bytearray(rig.signed(6))
+        flipped[9_000] ^= 1
+        for name, data, build, want in (
+                ("an older build", rig.signed(4), 4, "downgrade"), ("a changed image", bytes(flipped), 6, "dfu_signature"),
+                ("no signature", rig.image(6), 6, "dfu_signature"), ("another board's", rig.signed(6, board_kind=2), 6, "dfu_image"),
+                ("a build number that lies", rig.signed(7), 6, "dfu_image"), ("a bench image", rig.signed(6, variant=2), 6, "wrong_variant")):
+            with self.subTest(image=name):
+                before = len(rig.sent("DFU_BEGIN"))
+                got = rig.update(data, build)
+                self.assertEqual((got.code, len(rig.sent("DFU_BEGIN")) - before), (want, 1))
+                self.assertTrue(got.sentence_de)
+                self.assertEqual(rig.running, 5)
+        self.assertUpdated(rig, rig.update(rig.signed(6), 6), 6)
+
+    def test_a_hash_that_is_not_the_images(self):
+        rig = self.rig()
+        got = rig.engine.firmware_update(rig.signed(2), hashlib.sha256(b"x").digest(), 2)
+        self.assertEqual((got.code, rig.running), ("dfu_sha_mismatch", 1))
+
+    def test_requests_that_do_not_fit(self):
+        rig = self.rig()
+        for op, payload, want in (("fw_update_data", ipc.encode_fw_data(0, b"x"), "dfu_state"), ("fw_update_end", b"", "dfu_state"),
+                                  ("fw_update_confirm", b"", "dfu_state"), ("fw_update_begin", b"short", "bad_length"),
+                                  ("fw_update_data", bytes(4), "bad_length"), ("fw_update_data", bytes(4 + ipc.FW_PIECE + 1), "bad_length")):
+            with self.subTest(op=op, size=len(payload)):
+                self.assertEqual(rig.engine._request(op, payload)[0], want)          # noqa: SLF001
+        data = rig.signed(2)
+        self.assertEqual(rig.engine._request("fw_update_begin", ipc.encode_fw_begin(len(data), hashlib.sha256(data).digest(), 2))[0], "ok")
+        self.assertEqual(rig.engine._request("fw_update_data", ipc.encode_fw_data(100, data[100:612]))[0], "bad_length")
+        self.assertUpdated(rig, rig.update(data, 2), 2)
+
+
+class Stop(Base):
+    """The stop button in the middle of an update."""
+
+    def test_a_stop_in_an_erase_reaches_the_board_and_the_update_goes_on(self):
+        for op, payload in (("stop", ipc.encode_op_fields("stop", {"value": 0})),
+                            ("torque_off", ipc.encode_op_fields("torque_off", {"value": 0x3F}))):
+            with self.subTest(op=op):
+                rig = self.rig(erase_ms=400)
+                for k in range(12):                                 # some fall into an erase, whatever its phase
+                    rig.after(1.0 + 0.37 * k, lambda k=k: rig.raw_request(9000 + k, op, payload))
+                result = rig.update(rig.signed(2, size=60_000), 2)
+                rig.run_for(0.5)
+                answers = [rig.raw_reply(9000 + k) for k in range(12)]
+                self.assertNotIn(None, answers, "a stop without an answer")
+                self.assertNotIn("busy", [code for code, _detail in answers], "a stop that never reached the board")
+                self.assertEqual(len(rig.sent("STOP" if op == "stop" else "TORQUE_OFF")), 12)
+                self.assertEqual(rig.sent("DFU_BEGIN"), ["DFU_BEGIN"], "the stop broke the update")
+                self.assertUpdated(rig, result, 2)
+
+    def test_a_stop_between_two_pieces_is_not_forgotten(self):
+        rig = self.rig()
+        data = rig.signed(2)
+        self.assertEqual(rig.engine._request("fw_update_begin", ipc.encode_fw_begin(len(data), hashlib.sha256(data).digest(), 2))[0], "ok")  # noqa: SLF001
+        self.assertNotEqual(rig.engine.torque_off().code, "busy")   # the engine sends no next piece
+
+
+class Lost(Base):
+    """What a link loses."""
+
+    def test_lost_chunks_and_lost_acks(self):
+        for name in ("chunks", "acks"):                             # an ACK later than its deadline: the chunk is sent twice
+            with self.subTest(lost=name):
+                rig = self.rig()
+                seen = []
+
+                def lose(kind, fields, seen=seen, rig=rig, chunk=name == "chunks"):
+                    if kind == "DFU_DATA":
+                        seen.append(fields["offset"])
+                        if len(seen) % 7 == 3 and chunk:
+                            return None
+                        if len(seen) % 7 == 3:
+                            rig.sb.answer_late("DFU_DATA", 1_200_000)
+                    return fields
+                rig.port.host_filter = lose
+                self.assertUpdated(rig, rig.update(rig.signed(2), 2), 2)
+                self.assertEqual(rig.sent("DFU_BEGIN"), ["DFU_BEGIN"])
+                self.assertGreater(rig.board.stats()["resends"], 1)
+
+    def test_a_link_that_breaks_begins_the_transfer_again(self):
+        rig = self.rig()
+        broken = {"at": None}
+
+        def cut(kind, fields):
+            if kind == "DFU_DATA" and fields["offset"] == 9 * 512 and broken["at"] is None:
+                broken["at"] = rig.now_s()
+            return None if broken["at"] is not None and rig.now_s() < broken["at"] + 3.0 else fields
+        rig.port.host_filter = cut
+        result = rig.update(rig.signed(2), 2)
+        self.assertGreaterEqual(len(rig.sent("DFU_BEGIN")), 2)
+        self.assertUpdated(rig, result, 2)
+
+    def test_a_transfer_the_engine_left_does_not_block_the_next(self):
+        rig = self.rig()
+        data = rig.signed(2)
+        self.assertEqual(rig.engine._request("fw_update_begin", ipc.encode_fw_begin(len(data), hashlib.sha256(data).digest(), 2))[0], "ok")  # noqa: SLF001
+        self.assertEqual(rig.engine._request("fw_update_data", ipc.encode_fw_data(0, data[:4096]))[0], "ok")    # noqa: SLF001
+        rig.run_for(1.0)
+        began = rig.now_s()
+        self.assertUpdated(rig, rig.update(data, 2), 2)
+        self.assertLess(rig.now_s() - began, 10.0, "waited for the board's own 30 s")
+
+    def test_a_link_that_stays_broken_ends_with_a_reason(self):
+        rig = self.rig()
+        rig.port.host_filter = lambda kind, fields: None if kind == "DFU_DATA" else fields
+        began = rig.now_s()
+        got = rig.update(rig.signed(2), 2)
+        self.assertFalse(got.ok)
+        self.assertLess(rig.now_s() - began, 3 * dfu.STEP_TIMEOUT_S)
+        self.assertEqual(rig.running, 1)
+
+    def test_a_pulled_cable_ends_it_and_the_next_connect_confirms(self):
+        """The cable is pulled while the new image starts; the arm is found again later, and confirmed by itself."""
+        def back(rig):
+            if rig.port.failed and rig.now_s() < pulled["until"]:
+                return None
+            client, result = rig.new_port_client()
+            return FollowerLink("follower-sim", client, result.hello_ack) if result.code == "ok" else None
+        pulled = {"until": 1e9}
+        rig = self.rig(rediscover=back)
+
+        def pull(kind, fields):
+            if kind == "REBOOT":
+                rig.after(0.02, lambda: setattr(rig.port, "failed", True))
+            return fields
+        rig.port.host_filter = pull
+        got = rig.update(rig.signed(2), 2)
+        self.assertFalse(got.ok)
+        pulled["until"] = rig.now_s() + 3.0
+        rig.run_for(12.0)
+        info = rig.engine.firmware_info()
+        self.assertEqual((info.build_number, info.ota_state), (2, G.OTA_STATE_VALID))
+
+
+class Unsettled(Base):
+    """An earlier image nobody has decided on, and one that is no good."""
+
+    def half_updated(self, rig, build, restart):
+        """An update whose engine died: the image is on the board, and waits for the restart or runs on trial."""
+        data = rig.signed(build)
+        updater = dfu.Updater(rig.board, last_state=lambda: None, clock=rig.clock)
+        self.assertTrue(updater.begin(len(data), hashlib.sha256(data).digest(), build).ok)
+        self.assertTrue(updater.data(0, data).ok)
+        self.assertTrue(updater.end().ok)
+        if restart:
+            self.assertTrue(updater.restart().ok)
+
+    def test_an_image_on_trial_is_confirmed_at_the_next_connect(self):
+        rig = self.rig()
+        self.half_updated(rig, 2, restart=True)
+        self.assertEqual(rig.engine.firmware_info().ota_state, G.OTA_STATE_PENDING_VERIFY)
+        rig.run_for(4.0)
+        info = rig.engine.firmware_info()
+        self.assertEqual((info.build_number, info.ota_state), (2, G.OTA_STATE_VALID))
+        asked = rig.sent("DFU_CONFIRM")
+        rig.run_for(10.0)
+        self.assertEqual(rig.sent("DFU_CONFIRM"), asked, "once confirmed, nobody asks again")
+        rig.sb.reset()
+        self.assertEqual(rig.running, 2)
+
+    def test_an_image_on_trial_does_not_block_the_next_update(self):
+        rig = self.rig()
+        self.half_updated(rig, 2, restart=True)
+        self.assertUpdated(rig, rig.update(rig.signed(3), 3), 3)
+
+    def test_an_image_that_waits_for_its_restart_does_not_block_the_next_update(self):
+        rig = self.rig()
+        self.half_updated(rig, 2, restart=False)
+        rig.run_for(31.0)
+        self.assertEqual(rig.running, 1)
+        self.assertUpdated(rig, rig.update(rig.signed(3), 3), 3)
+
+    def test_an_image_that_crashes_leaves_the_old_one_and_is_refused_from_then_on(self):
+        rig = self.rig(images={2: {"crash": TASK_WDT}})
+        got = rig.update(rig.signed(2), 2)
+        self.assertEqual((got.code, rig.running), ("dfu_aborted", 1))
+        self.assertIn("bisherigen Firmware", got.sentence_de)
+        self.assertEqual(rig.update(rig.signed(2), 2).code, "dfu_rejected")
+        self.assertUpdated(rig, rig.update(rig.signed(3), 3), 3)
+
+    def test_an_image_under_which_the_servos_are_worse_goes_back(self):
+        rig = self.rig()
+        def silence(kind, fields):
+            if kind == "REBOOT" and rig.running == 1:
+                rig.sb.bus.set_silent(3, True)                      # to the new image servo 3 is not there
+            return fields
+        rig.port.host_filter = silence
+        got = rig.update(rig.signed(2), 2)
+        self.assertEqual((got.code, rig.running), ("dfu_unconfirmed", 1))
+
+
+class Timing(Base):
+    def test_update_completes_with_400_ms_erases(self):
+        """An image as long as today's: every ACK inside its own deadline, the whole inside the bound, the monitor quiet."""
+        rig = self.rig(erase_ms=400, verify_ms=1000, monitor=True)
+        data = rig.signed(2, size=327_600)
+        began = rig.now_s()
+        self.assertUpdated(rig, rig.update(data, 2), 2)
+        took = rig.now_s() - began
+        self.assertEqual(rig.board.stats()["resends"], 0)
+        self.assertEqual(rig.sb.monitor_restarts, [])
+        self.assertGreater(took, 80 * 0.4)
+        self.assertLess(took, dfu.fw_update_timeout_s(len(data)) / 2, "twice the worst case is the bound")
+
+    def test_the_bound_grows_with_the_image(self):
+        self.assertAlmostEqual(dfu.fw_update_timeout_s(327_668), 2 * (80 * 0.4 + 640 * dfu.CHUNK_S + dfu.FIXED_S))
+        self.assertGreater(dfu.fw_update_timeout_s(0x1E0000), 480, "a full slot erases for 192 s alone: 120 s are not enough")
+
+
+class TwoAhead(S.ShiftedSoftBoardSerial):
+    """Build 1 speaks protocol 1, every later build protocol 3."""
+
+    def __init__(self, rig):
+        self.rig = rig
+        super().__init__(rig.sb, READ_TIMEOUT_S, shift=0)
+
+    @property
+    def shift(self):
+        return 0 if self.rig.running == 1 else 2
+
+    @shift.setter
+    def shift(self, value):
+        """The base class sets it once."""
+
+
+class Session(Base):
+    def refused(self, **client):
+        """A rig whose board this app cannot speak to, as discovery leaves it: no follower, the verdict its code."""
+        rig = self.rig()
+        opened = []
+
+        def connect(update_only):
+            made = rig.link.board_client_factory(Transport(TwoAhead(rig), rig.clock))
+            for name, value in client.items():
+                setattr(made, name, value)
+            rig._hook_pump(made)                                    # noqa: SLF001
+            return made, made.connect(update_only=update_only)
+
+        def open_for_update():
+            made, result = connect(True)
+            opened.append(made)
+            return FollowerLink("follower-sim", made, result.hello_ack) if result.code == "ok" else None
+        made, result = connect(False)
+        rig.link.attach_follower(None, None, result.code)
+        rig.link._open_for_update = open_for_update                 # noqa: SLF001 - what __main__ passes
+        return rig, result.code, opened
+
+    def test_firmware_two_behind_is_updated(self):
+        rig, code, opened = self.refused(_protocol=3, _hashes={2: b"x" * 8, 3: G.SCHEMA_HASH})
+        self.assertEqual((code, rig.engine.energise().code), ("firmware_too_old", "firmware_too_old"))
+        result = rig.update(rig.signed(2), 2)
+        self.assertEqual((result.code, rig.running), ("ok", 2), result)
+        self.assertEqual(len(opened), 1)
+        rig.run_for(0.3)
+        self.assertEqual(rig.engine.firmware_info().build_number, 2, "the board is the follower now")
+        self.assertTrue(rig.engine.energise().ok)
+
+    def test_a_board_that_comes_back_old_is_still_refused_and_can_be_tried_again(self):
+        rig, _code, opened = self.refused(_protocol=3, _hashes={2: b"x" * 8, 3: G.SCHEMA_HASH})
+        rig.sb.images[2] = {"crash": TASK_WDT}
+        self.assertEqual((rig.update(rig.signed(2), 2).code, rig.running), ("dfu_aborted", 1))
+        self.assertEqual(rig.engine.energise().code, "firmware_too_old")
+        self.assertEqual(rig.update(rig.signed(3), 3).code, "ok")
+        self.assertEqual((rig.running, len(opened)), (3, 2))
+
+    def test_an_app_that_is_too_old_updates_nothing(self):
+        rig = self.rig()
+        rig.link.attach_follower(None, None, "app_too_old")
+        rig.link._open_for_update = lambda: self.fail("a newer firmware is never replaced by an older app")  # noqa: SLF001
+        self.assertEqual(rig.update(rig.signed(2), 2).code, "app_too_old")
+
+    def test_the_board_is_opened_on_the_port_discovery_refused(self):
+        world = usb_world.World()
+        self.addCleanup(world.close)
+        world.add_board("COM5")
+        world.add_board("COM7", busy=True)
+        found = discovery.open_for_update("COM5", opener=world.open, clock=world.clock)
+        self.assertTrue(found.client.session.update_only)
+        self.assertEqual((found.device, found.hello_ack["proto_accepted"]), ("COM5", 1))
+        found.client.close()
+        self.assertEqual(world.open_now(), [])
+        self.assertIsNone(discovery.open_for_update("COM7", opener=world.open, clock=world.clock), "a port another program holds")
+
+
+@unittest.skipUnless(sys.platform != "win32", "the harness hands the pipe's end over by descriptor (POSIX)")
+class RealProcess(unittest.TestCase):
+    """The arm link as its own process, on a real pipe and the wall clock; the bounds are loose (FX-E3)."""
+
+    def test_an_update_beside_heartbeats_and_a_stop(self):
+        ours, child_end = multiprocessing.Pipe()
+        key = softflash.new_key()
+        path = os.pathsep.join(os.path.join(_REPO, "native", name) for name in ("devboard", "armlink", "protocol"))
+        process = subprocess.Popen(
+            [sys.executable, "-m", "edubotics_devboard.armlink_child", "--ipc-handle", str(child_end.fileno()), "--no-leader",
+             "--update-key", softflash.raw_public(key).hex(), "--erase-ms", "100"],
+            pass_fds=(child_end.fileno(),), env=dict(os.environ, PYTHONPATH=path), stdout=subprocess.DEVNULL)
+        self.addCleanup(process.wait, 30)
+        self.addCleanup(process.kill)
+        child_end.close()
+        lost, answers, progress = [], [], []
+        engine = ArmLinkClient.from_connection(ours, on_link_state=lambda *a: a[0] in ("lost", "absent") and lost.append(a))
+        self.addCleanup(engine.close)
+        self.assertTrue(engine.connect(timeout_s=60.0).ok)
+        done = threading.Event()
+
+        def beat():
+            while not done.wait(0.05):
+                engine.heartbeat()
+
+        def stop():
+            while not done.wait(0.4):
+                answers.append(engine.stop("hold").code)
+        threads = [threading.Thread(target=work, daemon=True) for work in (beat, stop)]
+        for thread in threads:
+            thread.start()
+        try:
+            data = softflash.sign(softflash.make_image(2, update_key=softflash.raw_public(key), size=60_000), key)
+            result = engine.firmware_update(data, hashlib.sha256(data).digest(), 2, lambda at, _all: progress.append(at))
+        finally:
+            done.set()
+            for thread in threads:
+                thread.join(10.0)
+        self.assertEqual(result.code, "ok", result)
+        self.assertEqual((progress, progress[-1]), (sorted(progress), len(data)))
+        info = engine.firmware_info()
+        self.assertEqual((info.build_number, info.ota_state), (2, G.OTA_STATE_VALID))
+        self.assertGreater(len(answers), 1)
+        self.assertNotIn("armlink_gone", answers)
+        self.assertEqual(lost, [])
+        self.assertTrue(engine.shutdown().ok)
+        self.assertEqual(process.wait(30), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

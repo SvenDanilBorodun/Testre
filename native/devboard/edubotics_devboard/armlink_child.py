@@ -6,7 +6,7 @@
 shipped).
 
     python -m edubotics_devboard.armlink_child --ipc-handle <fd> [--no-leader] [--report <path>]
-                                               [--relay-tick timer|state]
+                                               [--relay-tick timer|state] [--update-key <hex>] [--erase-ms <ms>]
 
 The arm link's own ``__main__.main`` runs exactly as the station starts it; only discovery is replaced: the follower
 is the soft board (the firmware core with the kernel) on the simulated V1 on the WALL clock behind a thread-safe
@@ -15,7 +15,8 @@ sleep under the lock), the leader a simulated bus on the wall clock. ``--report`
 link is up — its switch interval, the open file descriptors before ``main`` and once discovery ran (each with what
 it is: its ``/proc/self/fd`` target on Linux, else its kind), and whether any listener, bound socket or FIFO was
 created (``bind``/``listen``/``mkfifo`` are watched) — and a second one when it ends. What the harness itself holds
-is taken before that baseline: its library build and libffi's closure set-up (``_set_up_libffi``). Used by the
+is taken before that baseline: its library build and libffi's closure set-up (``_set_up_libffi``). With ``--update-key`` (the raw public half, X‖Y, of a key the test
+keeps) the board runs build 1 and takes updates signed with it; an erase takes ``--erase-ms``. Used by the
 ``RealProcess`` classes of ``test_native_armlink_*.py``; their bounds are loose (FX-E3).
 """
 
@@ -203,6 +204,8 @@ def main(argv=None) -> int:
     parser.add_argument("--no-leader", action="store_true")
     parser.add_argument("--report", default=None)
     parser.add_argument("--relay-tick", default=None)
+    parser.add_argument("--update-key", type=bytes.fromhex, default=None)
+    parser.add_argument("--erase-ms", type=int, default=0)
     args = parser.parse_args(argv)
     from edubotics_devboard import softboard as S  # noqa: PLC0415
 
@@ -231,7 +234,12 @@ def main(argv=None) -> int:
                 fh.write(json.dumps(fields) + "\n")
 
     def discover(core):
-        sb = S.SoftBoard(fs.v1_arm(present=ticks, clock=PacedClock()))
+        flash = {}
+        if args.update_key is not None:
+            from edubotics_devboard import softflash  # noqa: PLC0415
+
+            flash = {"flash": softflash.SoftFlash(softflash.make_image(1, update_key=args.update_key)), "flash_erase_ms": args.erase_ms}
+        sb = S.SoftBoard(fs.v1_arm(present=ticks, clock=PacedClock()), **flash)
         keep["sb"] = sb
         port = WallPort(sb)
         client = core.board_client_factory(Transport(port))

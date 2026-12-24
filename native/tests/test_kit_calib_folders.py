@@ -1043,6 +1043,8 @@ def test_a_slow_disk_misses_other_folders_at_the_next_start(kit, disk, monkeypat
     for number, found in enumerate(starts(kit, ours)):
         assert number < 30 and ours not in found.unread, "somebody is left out for ever"
         read |= {record.folder for record in found.records}
+        if number == 0:
+            assert [name for name, why in found.unread.items() if why != kit_calib.LATE] == [slept], "nor the one cut short"
         if read == set(sids):
             break
     assert number > 0

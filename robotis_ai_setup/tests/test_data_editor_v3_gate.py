@@ -1020,6 +1020,17 @@ class DataEditorV3ModuleTest(_Base):
             self.assertTrue(all(len(name) <= 96 for name in there), [len(name) for name in there])
             shutil.rmtree(src.parent)
 
+    def test_the_name_of_a_dataset_that_is_invisible_is_not_free(self):
+        """Its own edit had died between two renames, and only its backup is there. With another one in its place it would be
+        that one's old copy, and go."""
+        src = self.tmpdir / 'student' / 'ds'
+        _write_tree(src, ['x:0'])
+        _make_backup(src, 4)
+        _write_tree(src.with_name('ds_2.bak_edit'), ['y:0'])
+        for name in ('ds', 'ds_2'):
+            self.v3.settle_edit(src.with_name(name))
+        self.assertEqual(self._what_is_there(src), {'ds': ['x:0'], 'ds_2': ['y:0'], 'ds_3': ['ds:0', 'ds:1', 'ds:2', 'ds:3']})
+
     def test_an_upload_since_keeps_its_record(self):
         src, new = self._split_until_rename(3)
         since = {**S.read_json(S.journal_path(src))['records']['path'], 'hub_sha': 'c' * 40, 'synced_at': 'later'}

@@ -320,6 +320,27 @@ def test_a_camera_whose_second_try_works_is_waited_for(short, monkeypatch):
         assert not app.ends.is_set()
 
 
+def test_one_silence_of_the_tower_is_one(monkeypatch):
+    """Its reader and the timer of its state find out at the same moment, here for certain. Counted twice, a tower that worked is
+    one that does not."""
+    both, real = threading.Barrier(2), camera_bridge._SceneCaptureWorker._note
+
+    def note(worker, now):
+        both.wait(10)
+        real(worker, now)
+    camera = fake_pc.Camera("tower")
+    with App(camera, scene=camera) as app:
+        lesson = bridge.Bridge(app.ingest.port, PREAMBLE, ["scene"], "tower_v1", app.cameras, app.operations._roles,
+                               lambda: None, lambda cameras: None, lambda line: None)
+        (tower,), seat = lesson.workers, lesson.seats["scene"]
+        monkeypatch.setattr(camera_bridge._SceneCaptureWorker, "_note", note)
+        tower.verifier.opening(0.0), tower.verifier.opened(0.0)
+        tower.verifier._fail(1.0, scene_split.FAULT_NO_FRAMES)
+        threads = [threading.Thread(target=tower._note, args=(1.0,)) for _ in range(2)]
+        [thread.start() for thread in threads], [thread.join(10) for thread in threads]
+        assert seat.state == scene_split.FAULT_NO_FRAMES and seat._given_up == 1 and seat.may_work
+
+
 def test_one_read_that_takes_long_ends_nothing(short, monkeypatch):
     """A stall of the bus: the picture comes, 7 s late, and its reader has not given it up."""
     scene, sick = fake_pc.Camera("tower", fps=30.0), fake_pc.Camera("wrist", fake_pc.WRIST_KIND, fps=30.0)
@@ -349,6 +370,22 @@ def test_beside_a_camera_that_does_not_work_nothing_is_lost(short, monkeypatch, 
             app.pc.pull(scene)
         beside_one_that_hangs(app, scene, "tower_v1" if how in ("its worker is over", "it is no tower") else "legacy")
         assert app.ends.wait(45)
+
+
+def test_a_worker_that_fails_again_and_again_is_no_camera_that_may_work(short, monkeypatch):
+    """A fault of ours, not the driver's: it is tried for ever, and holds the other camera's end up no longer."""
+    scene, sick = fake_pc.Camera("tower", fps=30.0), fake_pc.Camera("wrist", fake_pc.WRIST_KIND, fps=30.0)
+    real = bridge.RoleWorker._read
+
+    def read(worker, seat, camera):
+        if worker.role == "scene":
+            camera.release()
+            raise RuntimeError("nobody foresaw it")
+        real(worker, seat, camera)
+    monkeypatch.setattr(bridge.RoleWorker, "_read", read)
+    with App(scene, sick, scene=scene, gripper=sick) as app:
+        beside_one_that_hangs(app, scene)
+        assert app.ends.wait(10)
 
 
 def test_a_bridge_that_has_not_begun_has_its_cameras_before_it():

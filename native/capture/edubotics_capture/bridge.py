@@ -349,6 +349,7 @@ class TowerWorker(camera_bridge._SceneCaptureWorker):
         self.pictures = Mailbox()                # what the read thread released: (now, frame, capture_ns)
         self._refusals = Refusals()              # beside today's verifier, which knows a missing end and another size
         self._was_away = False
+        self._told = None                        # the generation of the verifier the seat knows of
         self._derives = threading.Thread(target=self._derive, name=f"cam-{role}-tower-derive", daemon=True)
 
     @property
@@ -383,12 +384,14 @@ class TowerWorker(camera_bridge._SceneCaptureWorker):
         return AsCapture(camera, lambda: self.index.has(camera))
 
     def _note(self, now) -> None:
-        """What the verifier found, once: what ``Seat`` says after it (the camera is gone) stands until the next."""
-        before = self._seen_generation
+        """What the verifier found, once, whether its reader or the timer of its state comes with it: what ``Seat`` says after it
+        (the camera is gone) stands until the next."""
         super()._note(now)
-        if self._seen_generation == before:
-            return
-        state, fault = self.verifier.state, self.verifier.fault
+        with self._lock:
+            if self._seen_generation == self._told:
+                return
+            self._told = self._seen_generation
+            state, fault = self.verifier.state, self.verifier.fault
         if state == scene_split.STATE_FAULT and fault != scene_split.FAULT_OPEN_FAILED:
             self.index.is_(fault, self.last_error_de)
             self.index.is_given_up()

@@ -13,7 +13,7 @@ made here. In an install of one account the station makes it, under that account
 
 Every account may write in ``kit.json``, so what lies there may be anybody's: what is read out of it is exactly what this
 program could have written, and everything else is as if it were not there (``_kit_in``). There is no list of what is
-wrong with a content, which would miss the next one.
+wrong with a content, which would miss the next one, nor of the exceptions that a reader meets: ``suppress(Exception)``.
 
 One station holds the robot at a time, while something of it runs or looks for the arms: a class that switches users
 does not lose it to whoever locked the screen first. ``owner.lock`` is open meanwhile, shared for reading only, so a second
@@ -23,8 +23,9 @@ ends, however it ends. That another account HAS the file and that nobody can ope
 An arm outlives the station that drove it: its board holds it for minutes, and by then another account may stand beside it.
 So who lets go of the robot leaves in ``owner.lock``, far behind the name, until when (``arm_watch.ArmWatch.until``), and
 whoever takes it over knows it from there. Who takes it writes since when: that is what a station leaves that died with the
-robot, and maybe with an arm. The moments are ``time.monotonic``'s, which all processes of a PC share until it is started
-anew; the calendar beside them tells only then whether a night lies between.
+robot, and maybe with an arm. Whatever else stands there is a note nobody finished, and no all clear. The moments are
+``time.monotonic``'s, which all processes of a PC share until it is started anew; the calendar beside them tells only then
+whether a night lies between.
 
 In an install for the whole PC both files are the installer's: an account may write in them and can neither delete,
 replace, lock away nor mark them (``kit_calib.KIT_FILE_SDDL``), or one student would take the robot from all others.
@@ -59,6 +60,8 @@ ASKED_PATIENCE_S = 0.1                   # two stations that ask at the same mom
 POLL_S = 0.02
 NAME_MAX = 100                           # DOMAIN\account: 15 + 1 + 20 on Windows, 64 more for an Entra name
 CAMERA_PATH_MAX, CAMERA_NAME_MAX = 500, 100                  # Windows' own are 200 and 60; at 12 bytes a letter two fit a slot
+ARRIVED_MAX = (1 << 64) - 1              # a time of Windows (FILETIME)
+SURE = ("alone", "counted", "twin", "serial", "nobody")      # how sure it is which camera it is: edubotics_capture/roles.py
 SLOT = kit_calib.KIT_FILE_MAX // 2
 ROUND = 1 << 32                          # the numbers of the slots go round, so that every one has a next one (RFC 1982)
 HOLDER = 2048                            # the one line of owner.lock
@@ -69,7 +72,7 @@ _LOGGER = Logger("edubotics_station")
 
 
 class Kit(NamedTuple):
-    camera_roles: list                   # [{"path", "name", "role"}]
+    camera_roles: list                   # [{"path", "name", "arrived", "sure", "role"}]
     scene_camera_profile: str
     wrist_camera: bool
     station_id: str
@@ -158,13 +161,15 @@ class KitState:
 
     def arm_left_s(self) -> Optional[float]:
         """For how many seconds yet the board alone may hold the arm, by whoever had the robot last; 0.0 while somebody else has
-        it, which is theirs to say. ``None``: this station has it, or could not write down what it knows: its own watch does."""
+        it, which is theirs to say. ``None``: this station has it, or its lock cannot be written or read: its own watch knows."""
         with self._taking:
             if self._held is not None or self._untold:
                 return None
             try:
-                number = _hold(self.root / "owner.lock", make=False)
+                number = self._ask_for_the_lock()
             except OSError:
+                return None
+            if number is None:
                 return 0.0
             try:
                 return self._left_in(number)
@@ -172,39 +177,52 @@ class KitState:
                 os.close(number)
 
     def _left_in(self, number: int) -> float:
-        """What the last one who had the robot left of the arm; anything that no station wrote is nothing."""
-        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError, RecursionError):
-            os.lseek(number, ARM_AT, os.SEEK_SET)
-            raw, now = os.read(number, HOLDER), time.monotonic()
-            (what, at), (_, utc) = json.loads(raw).items()
-            if what not in ("had_since", "until") or _arm_line(what, at, utc) != raw:
-                return 0.0
-            if at > now + (arm_watch.LETS_GO_S if what == "until" else 0.0):         # the PC was started since, so at the latest
-                left_s = arm_watch.LETS_GO_S - now                                   # then that station was gone
-                return max(0.0, min(left_s, utc - time.time()) if what == "until" else left_s)
-            if what == "until":
-                return max(0.0, at - now)
-            if self._died[0] != raw:                          # it died having the robot, and nobody knows when
-                self._died = raw, now
-            return max(0.0, arm_watch.LETS_GO_S - (now - self._died[1]))
-        return 0.0
+        """What the last one who had the robot left of the arm: nothing, where the note is blank and no name stands over it.
+        Anything else that names no moment (a name nobody took away, half a line, whatever anybody wrote there) is a word nobody
+        gave, and no „all is well“: the arm may be held from the moment on that this was seen first."""
+        name, note, now = _bytes_at(number, 0), _bytes_at(number, ARM_AT), time.monotonic()
+        if not (name + note).strip(b" "):
+            return 0.0
+        what, at, utc = "nobody knows", now, 0.0
+        with contextlib.suppress(Exception):
+            (said, moment), (_, date) = json.loads(note).items()
+            if said in ("had_since", "until") and _arm_line(said, moment, date) == note:
+                what, at, utc = said, moment, date
+        if at > now + (arm_watch.LETS_GO_S if what == "until" else 0.0):
+            left_s = arm_watch.LETS_GO_S - now                # the PC was started since: by then that station was gone
+            return max(0.0, min(left_s, utc - time.time()) if what == "until" else left_s)
+        if what == "until":
+            return max(0.0, at - now)
+        if self._died[0] != name + note:                      # it died having the robot, and nobody knows when
+            self._died = name + note, now
+        return max(0.0, arm_watch.LETS_GO_S - (now - self._died[1]))
 
     def holder(self) -> Optional[str]:
         """The account that has the robot at this moment, ``None`` when nobody has."""
         with self._taking:
             if self._held is not None:
                 return self.account.name
-            path, end = self.root / "owner.lock", time.monotonic() + ASKED_PATIENCE_S
-            while True:
-                try:
-                    os.close(_hold(path, make=False))
-                    return None
-                except OSError as error:
-                    if not _is_held(error):
-                        return None
-                if time.monotonic() >= end:
-                    return _name_in(path)
-                time.sleep(POLL_S)
+            try:
+                number = self._ask_for_the_lock()
+            except OSError:
+                return None
+            if number is None:
+                return _name_in(self.root / "owner.lock")
+            os.close(number)
+            return None
+
+    def _ask_for_the_lock(self) -> Optional[int]:
+        """The lock's file, for the moment of a question; ``None`` while somebody has the robot."""
+        path, end = self.root / "owner.lock", time.monotonic() + ASKED_PATIENCE_S
+        while True:
+            try:
+                return _hold(path, make=False)
+            except OSError as error:
+                if not _is_held(error):
+                    raise
+            if time.monotonic() >= end:
+                return None
+            time.sleep(POLL_S)
 
     def _name_the_holder(self, line: bytes) -> None:
         self._write_into_the_lock(0, line)
@@ -273,6 +291,9 @@ class KitState:
         """Set ``values`` and keep everything else, whoever writes at the same time. ``ValueError`` for one that could not be
         read again: nothing is written then."""
         return self._write(lambda kit: kit._replace(**values))
+
+    def camera_is(self, role: str, was: tuple, camera: Optional[dict]) -> None:
+        self._write(lambda kit: kit._replace(camera_roles=with_camera(kit.camera_roles, role, was, camera)))
 
     def _write(self, edit) -> Kit:
         if not self._usable(make=True):
@@ -357,11 +378,24 @@ def line_of(given, most: int) -> str:
     return "".join(filter(str.isprintable, given))[:most].strip() if isinstance(given, str) else ""
 
 
-def camera_of(path, name) -> Optional[dict]:
+def camera_of(path, name, arrived, sure) -> Optional[dict]:
     """A camera as the page can show and the kit can keep it, or ``None``."""
-    if not path or path != line_of(path, CAMERA_PATH_MAX):
+    if not path or path != line_of(path, CAMERA_PATH_MAX) or type(arrived) is not int or not 0 <= arrived <= ARRIVED_MAX \
+            or sure not in SURE:
         return None
-    return {"path": path, "name": line_of(name, CAMERA_NAME_MAX)}
+    return {"path": path, "name": line_of(name, CAMERA_NAME_MAX), "arrived": arrived, "sure": sure}
+
+
+def with_camera(roles: list, role: str, was: tuple, camera: Optional[dict]) -> list:
+    """``roles`` once the capture process knows that the entry of ``role`` for the plugging-in ``was`` is ``camera``
+    (``camera_of``'s). An entry of another one is a newer word, the student's, and stays."""
+    return [{**camera, "role": role} if camera and (entry["role"], entry["path"], entry["arrived"]) == (role, *was) else entry
+            for entry in roles]
+
+
+def shown(roles: list) -> list:
+    """What the page gets of them: the ones of which it is known which camera they are."""
+    return [{"path": entry["path"], "name": entry["name"], "role": entry["role"]} for entry in roles if entry["sure"] != "nobody"]
 
 
 def _kit(given) -> Kit:
@@ -370,7 +404,8 @@ def _kit(given) -> Kit:
     roles: dict = {}
     for entry in given.get("camera_roles") if isinstance(given.get("camera_roles"), list) else []:
         entry = entry if isinstance(entry, dict) else {}
-        camera, role = camera_of(entry.get("path"), entry.get("name")), entry.get("role")
+        camera = camera_of(entry.get("path"), entry.get("name"), entry.get("arrived"), entry.get("sure"))
+        role = entry.get("role")
         if camera and role in ROLES and camera["path"] not in {taken["path"] for taken in roles.values()}:
             roles.setdefault(role, {**camera, "role": role})
     return Kit(list(roles.values()), scene_camera_profile_of(given.get("scene_camera_profile")),
@@ -387,7 +422,7 @@ def _kit_in(slot: bytes) -> Optional[tuple]:
     definition of a slot, for the reader as well: a letter that cannot be written, a length in another unit, a number without
     a next one, one key twice, a sum that does not fit all differ from it. A key a later version adds does too, so that
     version has to read this form as well."""
-    with contextlib.suppress(ValueError, RecursionError):
+    with contextlib.suppress(Exception):
         _, number, text = slot.split(b" ", 2)
         number, kit = int(number), _kit(json.loads(text))
         if 0 <= number < ROUND and _is_id(kit.station_id) and len(slot) == SLOT and _slot(number, kit) == slot:
@@ -414,7 +449,7 @@ def _arm_line(what: str, at: float, utc: float) -> bytes:
 def _name_in(path: Path) -> str:
     """The account a lock's file names, by ``_kit_in``'s rule: the file is anybody's to write while nobody holds it, and the
     name is shown to a student."""
-    with contextlib.suppress(OSError, ValueError, TypeError, KeyError, RecursionError):
+    with contextlib.suppress(Exception):
         with open(path, "rb") as file:
             raw = file.read(HOLDER)
         given = json.loads(raw)
@@ -422,6 +457,15 @@ def _name_in(path: Path) -> str:
         if name and _holder_line(name, given["sid"]) == raw:
             return name
     return texts_de.UNKNOWN_ACCOUNT_DE
+
+
+def _bytes_at(number: int, at: int) -> bytes:
+    """One line of the lock; a disk that does not give it says nothing, which is not blank."""
+    try:
+        os.lseek(number, at, os.SEEK_SET)
+        return os.read(number, HOLDER)
+    except OSError:
+        return b"?"
 
 
 def _patiently(action):

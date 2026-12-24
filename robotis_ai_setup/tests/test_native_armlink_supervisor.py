@@ -260,6 +260,51 @@ class Leader(RigCase):
         rig.run_for(2.5)
         self.assertTrue(rig.engine.teleop_prepare().result.ok, "at the first try")
 
+    def test_it_is_missed_after_a_teleoperation_that_was_lost_too(self):
+        """„Verloren“ lasts until somebody prepares again or switches off, all day if need be, and a cable that was pulled
+        is what most often leads there. What the teleoperation was lost by stays said."""
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        rig.link._lose("engine_silent")                              # noqa: SLF001 - any cause; its own tests are elsewhere
+        rig.run_for(0.1)
+        rig.leader_port.write = mock.Mock(side_effect=OSError("the leader's adapter was removed"))
+        rig.run_for(2.5)
+        self.assertIsNone(rig.link.leader)
+        self.assertEqual(rig.teleop_state(), ("lost", "engine_silent"))
+
+    def test_an_idle_leader_is_asked_for_its_port_and_nothing_else(self):
+        for start in ("off", "lost"):
+            with self.subTest(start):
+                rig = self.rig()
+                if start == "lost":
+                    self.assertTrue(rig.activate_teleop().ok)
+                    rig.link._lose("engine_silent")                  # noqa: SLF001
+                    rig.run_for(0.1)
+                before = len(rig.leader_packets())
+                rig.run_for(10.0)
+                asked = [(packet.instr, packet.id) for packet in rig.leader_packets()[before:]]
+                self.assertEqual(asked, [(fs.PING, spec.LEADER_SERVO_IDS[0])] * 5, "one PING every two seconds")
+
+    def test_two_who_meet_the_dead_port_lose_the_leader_once(self):
+        """The look and a PREPARE at the same moment. The slower one must not throw away the leader found meanwhile."""
+        for found_again in (False, True):
+            with self.subTest(found_again=found_again):
+                rig = self.rig()
+                rig.run_for(0.1)
+                dead, new = rig.link.leader, D.LeaderLink("leader-sim-2", mock.Mock())
+
+                def while_it_waited(_sid):
+                    rig.link._leader_lost(OSError("removed"), dead)  # noqa: SLF001 - the PREPARE's side of it
+                    if found_again:
+                        rig.link.attach_leader(new)
+                    raise OSError("removed")
+
+                with mock.patch.object(dead.bus, "ping", while_it_waited):
+                    rig.run_until(lambda: rig.link.leader is not dead, limit_s=3.0)
+                rig.run_for(0.1)
+                self.assertIs(rig.link.leader, new if found_again else None)
+                self.assertEqual([e.code for e in rig.events].count("leader_lost"), 1)
+
     def test_a_leader_without_power_is_not_lost_by_that(self):
         rig = self.rig()
         for sid in spec.LEADER_SERVO_IDS:

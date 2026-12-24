@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "native-firmware.md: a leader that nobody reads is looked after, also after a lost teleoperation; a test that means the relay counts readings.",
+ "changes": [
+  ".claude/rules/native-firmware.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

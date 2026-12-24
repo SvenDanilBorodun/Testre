@@ -330,6 +330,10 @@ class TeleopRig:
     def leader_packets(self) -> list:
         return list(self.leader_bus.packets)
 
+    def leader_readings(self) -> int:
+        """How often the leader's positions were read, by the relay or a PREPARE. A PING reads nothing."""
+        return sum(packet.instr == fs.SYNC_READ for packet in self.leader_bus.packets)
+
     # ── the engine's flow (spec C's, in miniature) ─────────────────────────
     def sync_glide(self, target, duration_s: float = 1.0):
         """The sync glide to ``target`` (follower order, radians): one traj of purpose ``sync_glide``, waited out."""

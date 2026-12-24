@@ -39,7 +39,9 @@ SHARED = ("SOURCE_STOP_PREFIX_DE", "SOURCE_GAP_PREFIX_DE", "BUSY_DE",
           # round 6: the error stop's two dataset sentences (D5/F3), the
           # upload-off notice's prefix (F4), the finalize failure's prefix
           "ERROR_STOP_SAVED_DE", "ERROR_STOP_INCOMPLETE_DE", "UPLOAD_OFF_PREFIX_DE",
-          "FINALIZE_FAILED_PREFIX_DE")
+          "FINALIZE_FAILED_PREFIX_DE",
+          # 2026-12-23: how every sentence names the episode whose save failed
+          "EPISODE_LOST_DE")
 
 
 def _py_constants(path):

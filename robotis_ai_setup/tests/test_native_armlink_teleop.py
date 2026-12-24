@@ -228,11 +228,11 @@ class EngineEnds(RigCase):
                     self.assertEqual(rig.teleop_state(), ("off", "ok"))
                     self.assertNotEqual(rig.sb.view()["state_name"], "teleop")
                     t = rig.now_s()
-                    reads = len(rig.leader_packets())
+                    reads = rig.leader_readings()
                     rig.set_leader_pose(moved(POSE, 0, 0.2))
                     rig.run_for(0.3)
                     self.assertEqual(rig.board_frames("SETPOINT", since_s=t), [], "the relay sends nothing")
-                    self.assertEqual(len(rig.leader_packets()), reads, "nor reads the leader")
+                    self.assertEqual(rig.leader_readings(), reads, "nor reads the leader")
                     self.assertEqual(rig.latch_mask() & ~LATCH["teleop_lost"], 0)
 
 
@@ -871,9 +871,9 @@ class Latches(RigCase):
         rig.run_for(0.2)
         self._trigger(rig, "stop_key")
         self.assertEqual(rig.teleop_state(), ("lost", "stop_key"))
-        reads = len(rig.leader_packets())
+        reads = rig.leader_readings()
         rig.run_for(0.3)
-        self.assertEqual(len(rig.leader_packets()), reads, "the relay stopped reading the leader")
+        self.assertEqual(rig.leader_readings(), reads, "the relay stopped reading the leader")
         self.assertTrue(rig.engine.clear_latch({"stop_key"}).ok)
         result = rig.engine.teleop_on()
         self.assertEqual(result.code, "teleop_prepare_stale", "the PREPARE is spent")
@@ -961,9 +961,9 @@ class EngineSilence(RigCase):
         self.assertEqual(rig.teleop_state(), ("lost", "engine_silent"))
         self.assertAlmostEqual((lost_ns - last_hb_ns) / 1e9, 1.0, delta=0.011)
         self.assertEqual(rig.latch_mask(), 0, "nothing for the board to latch in HOLD")
-        reads = len(rig.leader_packets())
+        reads = rig.leader_readings()
         rig.run_for(0.5)
-        self.assertEqual(len(rig.leader_packets()), reads, "the relay stopped reading")
+        self.assertEqual(rig.leader_readings(), reads, "the relay stopped reading")
 
     def test_setpoints_are_dropped_while_engine_silent(self):
         rig = self.rig()

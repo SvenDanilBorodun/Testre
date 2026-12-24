@@ -164,7 +164,7 @@ def read_stamp(root):
 def dataset_profile(root, unreadable=None):
     """``'legacy'`` (no stamp), ``'tower_v1'``, or None (a stamp that cannot be
     read: malformed, too large, a symlink, an unknown ``v`` or value). An OSError that
-    ``unreadable`` (``platform_compat``'s, true only on Windows) says kept a stamp from
+    ``unreadable`` (``platform_compat``'s) says kept a stamp from
     being read that is there is raised: it says something."""
     try:
         stamp = read_stamp(root)

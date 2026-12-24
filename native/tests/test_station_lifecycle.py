@@ -13,6 +13,7 @@ from __future__ import annotations
 from concurrent.futures import Future
 import os
 from pathlib import Path
+import socket
 import sys
 import threading
 import time
@@ -21,11 +22,15 @@ import types
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import capture_rig  # noqa: E402
+import fake_pc  # noqa: E402
+from hostile import entry  # noqa: E402
 import station_children  # noqa: E402
 import station_rig  # noqa: E402
 from station_rig import WITHIN_S, Place, Rig, order_of  # noqa: E402
 from test_robot_tier_boot import product_python  # noqa: E402,F401
-from edubotics_proc import internal_zone  # noqa: E402
+from edubotics_capture import roles  # noqa: E402  (fake_pc put native/capture on the path)
+from edubotics_proc import ingest_handshake, internal_zone  # noqa: E402
 from edubotics_station import (  # noqa: E402
     arm_watch, kit_state, policy, ports, robot_env, school_proxy, supervisor, texts_de)
 
@@ -102,7 +107,7 @@ def test_capture_follows_a_respawned_robot_tier(tmp_path):
         assert [(entry["ingest_port"], entry["preamble"]) for entry in bridges] == [
             (entry["ingest_port"], entry["preamble"]) for entry in ready]
         assert bridges[0]["ingest_port"] != bridges[1]["ingest_port"] and bridges[0]["preamble"] != bridges[1]["preamble"]
-        assert bridges[1]["roles"] == [{"path": "cam-a", "role": "scene"}] and bridges[1]["profile"] == "legacy"
+        assert {name: bridges[1][name] for name in ("roles", "used", "profile")} == rig.place.kit
         assert order_of(rig.stage.journal(), ("capture", "bridge_start"), ("capture", "bridge_stop")) == [
             ("capture", "bridge_start"), ("capture", "bridge_stop"), ("capture", "bridge_start")]
 
@@ -207,12 +212,63 @@ def test_a_question_to_a_capture_process_that_dies_is_answered_at_once(tmp_path)
         assert answer.result(10) is None
 
 
+def test_the_newest_choice_is_the_last_one_told(tmp_path):
+    """Each choice is read out of the kit beside the page's request: the slower one must not come last with the older kit."""
+    class Slow(Place):
+        has_read = threading.Event()
+
+        def cameras(self):
+            kit = self.kit
+            if kit["profile"] == "legacy":
+                self.has_read.set()
+                time.sleep(1.0)
+            return kit
+    place = Slow()
+    with Rig(tmp_path, place=place) as rig:
+        rig.stage.wait_for("capture", "roles")
+        place.has_read.clear()
+        rig.supervisor.tell_the_cameras()
+        assert place.has_read.wait(30)
+        place.kit = {**place.kit, "profile": "tower_v1"}
+        rig.supervisor.tell_the_cameras()
+        told = rig.stage.wait_for("capture", "roles", 3)
+        assert [entry["profile"] for entry in told] == ["legacy", "legacy", "tower_v1"]
+
+
+def test_a_choice_in_the_moment_a_lesson_begins_is_the_next_capture_process_s_too(tmp_path):
+    with Rig(tmp_path) as rig:
+        rig.up()
+        rig.stage.wait_for("capture", "bridge_start")
+        chosen = [entry("cam-b", "scene", "", 12)]
+        rig.place.kit = {**rig.place.kit, "roles": chosen}
+        rig.supervisor.tell_the_cameras()
+        assert rig.stage.wait_for("capture", "roles", 2)[-1]["roles"] == chosen
+        rig.kill("capture")
+        assert rig.stage.wait_for("capture", "bridge_start", 2)[-1]["roles"] == chosen
+
+
+def test_what_was_found_out_about_a_camera_reaches_the_next_capture_process(tmp_path):
+    """Also while somebody holds the kit's file. One of two of a model whose plug had bounced would be nobody's again."""
+    class Held(Place):
+        def cameras(self):
+            raise OSError("somebody holds the file")
+    found = {"role": "scene", "was": ["cam-a", 11], "path": "cam-a", "name": "Kamera", "arrived": 77, "sure": "twin"}
+    with Rig(tmp_path, place=Held(), capture={"finds": found}) as rig:
+        rig.up()
+        assert rig.stage.wait_for("capture", "bridge_start")[-1]["roles"][0]["arrived"] == 11
+        rig.supervisor.tell_capture("scan")
+        capture_rig.wait_until(lambda: rig.place.known_cameras)
+        rig.kill("capture")
+        assert rig.stage.wait_for("capture", "bridge_start", 2)[-1]["roles"] == [entry("cam-a", "scene", "Kamera", 77, "twin")]
+
+
 def test_a_child_that_reads_nothing_holds_nobody(tmp_path):
     """The one thread that owns every child writes into no pipe itself: a capture process that hangs in a driver and a line
     longer than what the pipe takes stood between a student and „Stoppen“."""
     class LongNames(Place):
         def prepare(self, use):
-            return super().prepare(use)._replace(camera_roles=[{"path": "cam-a", "name": "n" * 50_000, "role": "scene"}])
+            return super().prepare(use)._replace(cameras={
+                "roles": [entry("cam-a", "scene", "n" * 50_000)], "used": ["scene"], "profile": "legacy"})
     with Rig(tmp_path, place=LongNames(), capture={"hangs": True}) as rig:
         rig.up()
         asked = time.monotonic()
@@ -637,7 +693,7 @@ def test_every_child_is_started_with_no_other_handle_of_the_station(tmp_path, mo
     monkeypatch.setattr(supervisor.spawn, "spawn_child", noted)
     with Rig(tmp_path) as rig:
         rig.up()
-    assert given == [("capture", 1, "dshow"), ("arm-link", 1, None), ("arm-link", 1, None), ("robot", 2, None),
+    assert given == [("capture", 2, "dshow"), ("arm-link", 1, None), ("arm-link", 1, None), ("robot", 2, None),
                      ("sandbox", 1, None)], (
         "and each with an environment the station made, the look's arm link too; the camera's is the capture process's alone")
 
@@ -858,6 +914,19 @@ def test_the_time_of_the_arm_counts_from_the_last_of_the_pair(tmp_path, monkeypa
         assert rig.supervisor.arm_is_alone and not rig.supervisor.stuck
 
 
+@pytest.mark.parametrize("first", ["robot", "arm-link"])
+def test_the_arm_s_minutes_begin_once_whichever_of_the_pair_goes_first(tmp_path, monkeypatch, first):
+    """What the next one is told is what is left of them, not that they begin when the robot is let go of."""
+    monkeypatch.setattr(supervisor, "RESPAWN_S", 60.0)
+    with Rig(tmp_path, robot={"arm": {**HELD, "held": True}}) as rig:
+        rig.up()
+        rig.kill(first)
+        rig.wait_for(supervisor.WAITING)
+        assert rig.supervisor.arm.left_s() > arm_watch.LETS_GO_S - 30
+        rig.supervisor.arm.until -= 200
+        assert rig.supervisor.arm.left_s() < arm_watch.LETS_GO_S - 199
+
+
 @pytest.mark.parametrize("arm, warned", [({"torqued": False}, False), ({"torqued": None}, False), (HELD, True)],
                          ids=["laid down", "never under power", "under power"])
 def test_an_end_warns_of_an_arm_that_somebody_put_under_power(tmp_path, arm, warned):
@@ -921,6 +990,47 @@ def test_a_frozen_child_is_killed_when_its_time_is_over(tmp_path, monkeypatch, w
         assert rig.alive() == 1
 
 
+def test_a_camera_s_own_bytes_go_through_every_real_process(tmp_path, product_python, monkeypatch, record_property):  # noqa: F811
+    """Camera, capture process, the proof on the wire, the real tier's ingest, its bus, its picture server: what the page's
+    camera tile and the recorder get is what the camera sent, for the camera of that role."""
+    import http.client
+
+    monkeypatch.setattr(policy, "long_paths", lambda: True)             # a test's own folder has a long name
+    root, account = tmp_path / "root", policy.Account(ports.user_sid(), ports.account_name())
+    kit = kit_state.KitState(tmp_path / "kit", False, account)
+    cameras = {"scene": fake_pc.Camera("tower"), "gripper": fake_pc.Camera("wrist", fake_pc.WRIST_KIND)}
+    pc = fake_pc.PC(*cameras.values())
+    kit.take("test")
+    kit.change(wrist_camera=True, camera_roles=[
+        kit_state.camera_of(chosen["path"], chosen["name"], chosen["arrived"], chosen["sure"]) | {"role": chosen["role"]}
+        for chosen in fake_pc.entries(roles.Roles(), pc, **cameras)])
+    kit.release("test")
+    adapter = capture_rig.Adapter(capture_rig.Stage(tmp_path / "pc", [
+        {"name": "tower", "fps": 30.0}, {"name": "wrist", "kind": fake_pc.WRIST_KIND, "fps": 30.0}]))
+
+    def tier(control, arm_link):
+        return [str(product_python), *supervisor.tier_argv(control, arm_link)[1:]]
+    with Rig(tmp_path, place=robot_env.Place(root, root / "settings.json", kit), tier=tier, capture_process=adapter) as rig:
+        rig.stage.wait_for("arm-link", "exits")
+        begun = time.monotonic()
+        assert rig.ask("start", within_s=supervisor.READY_S).outcome == supervisor.STARTED, rig.files()
+        port = rig.stage.wait_for("hops", "ready")[-1]["event"]["internal_port"]
+        for role, camera in cameras.items():
+            page = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+            page.request("GET", f"/video/stream?type=ros_compressed&topic=/{role}/image_raw", headers={
+                internal_zone.HEADER: rig.supervisor._hops.secrets[-1]})
+            got, answer = b"", page.getresponse()
+            assert answer.status == 200
+            wanted = fake_pc.picture(camera.name)
+            while len(got) < 4 * len(wanted) and wanted not in got:
+                got += answer.read1(65536)
+            assert wanted in got, role
+            page.close()
+        record_property("first_picture_after_the_click_s", round(time.monotonic() - begun, 2))
+        assert rig.ask("stop").outcome == supervisor.STOPPED
+        assert not [line for line in rig.log() if line.startswith("[FEHLER]")]
+
+
 def test_the_real_tier_starts_and_stops(tmp_path, product_python, record_property, monkeypatch):  # noqa: F811
     """Today's node on the runtime with its Daten sidecar, started by the product's supervisor in the environment the
     station makes on this very PC: the measured start is what ``READY_S`` is held to."""
@@ -942,7 +1052,10 @@ def test_the_real_tier_starts_and_stops(tmp_path, product_python, record_propert
         ready = rig.stage.wait_for("hops", "ready")[-1]["event"]
         assert isinstance(ready["internal_port"], int) and rig.stage.wait_for("hops", "port")[0]["event"]["name"] == "daten"
         assert (root / "run" / "robot-key" / robot_env.KEY_FILE).is_file() and (root / "datasets").is_dir()
-        assert not rig.stage.journal("capture", "bridge_start"), "it takes no pictures yet (C4-10)"
+        (bridge,) = rig.stage.wait_for("capture", "bridge_start")
+        assert 0 < bridge["ingest_port"] < 65536 and bridge["ingest_port"] != ready["internal_port"]
+        with socket.create_connection(("127.0.0.1", bridge["ingest_port"]), timeout=10) as camera:
+            ingest_handshake.greet(camera, bridge["preamble"])       # the tier has the preamble the capture process got
         stopping = time.monotonic()
         assert rig.ask("stop").outcome == supervisor.STOPPED
         record_property("stop_s", round(time.monotonic() - stopping, 2))

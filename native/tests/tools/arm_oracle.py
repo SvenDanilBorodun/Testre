@@ -2,15 +2,16 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""An arm, its board and a robot tier that know nothing of the station, and the REAL ``Supervisor`` beside them (spec C,
-C4-08b). Asked every second: can the arm fall on a hand while no page says so, or does a page warn of an arm that somebody
+"""An arm, its board and a robot tier that know nothing of the station, and the REAL ``Supervisor`` and ``KitState``
+beside them (spec C, C4-08b). Asked every second: can the arm fall on a hand while no page says so, or does a page warn of an arm that somebody
 holds, or that lies limp?
 
 The board is spec B's and the owner's decision alone (§8.5; ``D-20261223-idle-count-survives-restarts``): it lets go 300 s
 after the later of the last heartbeat and the last torque-on, by a clock that goes on while the PC sleeps, and up to 5.3 %
 later when it restarted meanwhile. The tier does what the contract in ``arm_watch.py`` asks of it, written here from the
-contract's words and not from the station's code. What is true is read off the two; what the station says, off
-``arm_is_alone``. No thread, no process, one clock. The idea is the independent check's (its ``arm_walk.py``, 2026-12-24).
+contract's words and not from the station's code. What is true is read off the two; what the station says, as ``/status`` puts
+it together. A station ends as well, in every way it can, and the next one, another account's, begins with nothing but the
+robot's lock, a real file. No thread, no process, one clock. The idea is the independent check's (its ``arm_walk.py``, 2026-12-24).
 
     python native/tests/tools/arm_oracle.py [steps] [seed]
 """
@@ -20,18 +21,23 @@ from __future__ import annotations
 import collections
 from concurrent.futures import Future
 from pathlib import Path
+import os
 import random
 import sys
+import tempfile
 import types
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
-from edubotics_station import arm_watch, supervisor as s  # noqa: E402
+from edubotics_station import arm_watch, kit_state, policy, robot_env, supervisor as s  # noqa: E402
 
 BOARD_LETS_GO_S, LATER_AFTER_A_RESTART = 300.0, 1 / 0.95
 SAYS_EVERY_S = 5.0                     # the contract's words: at least this often
 TOLD_WITHIN_S = 31.0                   # a silence is told by then: the arm still has more than four minutes
-LIMP_AND_WARNED_S = 31.0               # the sentence outlives the shortest time of the board, for the longest one's sake
-FAULTS = ("cable", "tier hangs", "lane hangs", "words lost", "sleep", "board restarts", "station dies", "blind", "blocked")
+LIMP_AND_WARNED_S = 32.0               # the sentence outlives the shortest time of the board, for the longest one's sake
+ASKED_EVERY_S = 7                      # the lock's file, while nobody has the robot: reading it is what takes the time here
+FAULTS = ("cable", "tier hangs", "lane hangs", "words lost", "sleep", "board restarts", "station dies", "station leaves",
+          "station fails", "blind", "blocked")
+HAND_OVERS = (("station dies", "blind"), ("station leaves", "blind", "tier hangs"), ("station fails", "blind", "tier hangs"))
 
 
 class Quiet:
@@ -73,26 +79,51 @@ class World:
         self.pair_over = self.woke = self.unheard = float("-inf")
         self.unsaid = False                      # it began to hold the arm and died before its next word was due
         self.held_s = self.alone_s = 0           # of an arm under power: without them there was nothing to judge
-        self._real = s.time, arm_watch.time, s._LOGGER, arm_watch._LOGGER
-        s._LOGGER = arm_watch._LOGGER = Log()
-        s.time = arm_watch.time = types.SimpleNamespace(monotonic=lambda: self.now, sleep=lambda _: None)
-        self.station_starts(died=False)
+        self._modules = s, arm_watch, kit_state
+        self._real = [(module, module.time, module._LOGGER) for module in self._modules]
+        for module in self._modules:
+            module._LOGGER = Log()
+            module.time = types.SimpleNamespace(monotonic=lambda: self.now, sleep=lambda _: None, time=lambda: 1.8e9 + self.now)
+        self._folder, self.accounts, self.kit = tempfile.TemporaryDirectory(), 0, None
+        self.station_starts()
 
     def close(self) -> None:
-        s.time, arm_watch.time, s._LOGGER, arm_watch._LOGGER = self._real
+        self.kit.release()
+        self._folder.cleanup()
+        for module, time, logger in self._real:
+            module.time, module._LOGGER = time, logger
 
     # ── the real supervisor, without a thread or a process ─────────────────
-    def station_starts(self, died: bool) -> None:
+    def station_starts(self) -> None:
         self.tier, self.looks, self.prepares = None, False, None
-        self.station = station = s.Supervisor(Quiet(), Quiet(), Quiet(), arm_link=object())
-        station._clock, station._let_go = types.SimpleNamespace(now=lambda: self.now), lambda use: None
+        self.accounts += 1
+        self.kit = kit = kit_state.KitState(Path(self._folder.name), False, policy.Account(f"S-1-5-21-1-{self.accounts}", "x"))
+        place = Quiet()                          # whatever else a station asks its PC is nobody's here
+        place.take, place.let_go, place.environment = kit.take, kit.release, dict
+        self.station = station = s.Supervisor(Quiet(), place, Quiet(), arm=kit.arm, arm_link=object())
+        station._clock, station._let_go = types.SimpleNamespace(now=lambda: self.now), kit.release
         station._DOES = {**station._DOES, s.LOOK: lambda _: setattr(self, "looks", True), s.KILL_LOOK: lambda _: None,
-                         s.PREPARE: lambda me: setattr(self, "prepares", me._machine.number), s.DONE: lambda _: None,
+                         s.PREPARE: lambda me: setattr(self, "prepares", (me._machine.number, me._use)), s.DONE: lambda _: None,
                          s.START_PAIR: lambda _, *given: self.pair_starts(*given), s.STOP_TIER: lambda _: self.tier_is_told(), s.KILL_TIER: lambda _: self.tier_ends(),
                          s.KILL_ARM_LINK: lambda _: self.link_ends()}
-        if died:
-            station.arm.was_left(arm_watch.LETS_GO_S)                       # as the kit's lock tells the next one
         station._step(station._machine.boot)
+
+    def station_ends(self, how: str) -> None:
+        """Until then no page is open, so nothing is judged. Its children end with it."""
+        if how == "station leaves":
+            self.station._step(self.station._machine.leave, self.dice.choice([s.ORDERLY, s.SESSION_END]))
+            while self.station.phase is not s.GONE:
+                self.second(judged=False)
+        if how != "station dies":
+            self.kit.release()                   # ``__main__``, on every way out of ``_run``
+        elif self.kit.holds:
+            os.close(self.kit._held)
+        self.pair_over = self.now
+        self.station_starts()
+
+    def says(self) -> str:
+        left_s = self.kit.arm_left_s()
+        return self.station.arm_is_alone if left_s is None else arm_watch.ALONE if left_s else ""
 
     def spawned(self, name, number, *given, **more):
         if "blocked" in self.faults and self.dice.random() < 0.3:
@@ -104,7 +135,7 @@ class World:
     def pair_starts(self, *given) -> None:
         station, end = self.station, types.SimpleNamespace(number=1, close=lambda: None)
         station._spawn, station._arm_link = self.spawned, types.SimpleNamespace(argv=lambda _: [])
-        station._tier, station._prepared = (lambda *_: []), s.Prepared({}, [], "legacy")
+        station._tier, station._prepared = (lambda *_: []), s.Prepared({}, robot_env.cameras_of(kit_state.Kit([], "legacy", False, "")))
         real = s.channel, s.multiprocessing
         s.channel = types.SimpleNamespace(ChildEnd=lambda _: end, pair=lambda: (end, end))
         s.multiprocessing = types.SimpleNamespace(Pipe=lambda duplex: (1, 2))
@@ -172,7 +203,7 @@ class World:
             self.station._post(self.station._machine.ended, name, child.number)
 
     # ── a second, and what must be true in it ──────────────────────────────
-    def second(self, asleep: bool = False) -> None:
+    def second(self, asleep: bool = False, judged: bool = True) -> None:
         self.now += 1.0
         if self.beats() and not asleep:
             self.tier.last_beat = self.board.since = self.now
@@ -183,10 +214,11 @@ class World:
             self.settle()
             self.tier_says()
             self.settle()
-            self.judge()
+            if judged and (self.kit.holds or self.now % ASKED_EVERY_S == 0):
+                self.judge()
 
     def judge(self) -> None:
-        says, station = self.station.arm_is_alone, self.station
+        says, station = self.says(), self.station
         held = self.beats()
         self.held_s += held and self.board.powered
         alone_s = self.now - max(self.board.since, self.tier.last_beat if self.tier else float("-inf"))
@@ -229,9 +261,12 @@ class World:
             can += ["link ends"] * 8
         if s.ARM_LINK in station._children and self.lives():
             can += ["link ends"]
-        can += [dice.choice(happen)] if (happen := [fault for fault in self.faults if fault not in ("blind", "blocked")]) else []
+        happen = [fault for fault in self.faults if fault not in ("blind", "blocked")
+                  and (not fault.startswith("station ") or self.board.powered or dice.random() < 0.1)]        # what it leaves counts
+        can += [dice.choice(happen)] if happen else []
+        can += ["cable"] * 3 * (not self.board.plugged)          # somebody puts it back
         what = dice.choice(can)
-        self.log.append((round(self.now), what, station.phase, station.arm_is_alone))
+        self.log.append((round(self.now), what, station.phase, self.says()))
         if what == "time":
             for _ in range(dice.choice([1, 3, 12, 40, 150, 340])):
                 self.second()
@@ -243,9 +278,12 @@ class World:
             found = s.Verdict("ok" if self.board.plugged else "no_board", torqued=self.board.powered if sees else None)
             station._ask_the_arm_link = lambda over: found
             station._arm_link = types.SimpleNamespace()
-            station._look_at_the_arms(None, 1)
+            station._look_at_the_arms(None, station._use)
         elif what == "prepared":
-            number, self.prepares = self.prepares, None
+            (number, use), self.prepares = self.prepares, None
+            self.kit.take(use)                   # a start whose look is a moment old goes without one
+            if use != station._use or station._machine.phase is s.DOWN:              # nobody waited for it any more
+                self.kit.release(use)
             station._step(station._machine.prepared, number, True)
         elif what == "connected":
             tier.connected = True
@@ -277,8 +315,8 @@ class World:
             self.woke, self.unheard = self.now, self.now if unheard else self.unheard
         elif what == "board restarts" and not self.beats():
             self.board.takes = LATER_AFTER_A_RESTART
-        elif what == "station dies":
-            self.station_starts(died=True)
+        elif what.startswith("station "):
+            self.station_ends(what)
         self.settle()
         self.judge()
 
@@ -310,7 +348,7 @@ def walk(faults: tuple, steps: int, seed: int) -> dict:
 
 if __name__ == "__main__":
     STEPS, SEED = int(sys.argv[1]) if len(sys.argv) > 1 else 6000, int(sys.argv[2]) if len(sys.argv) > 2 else 1
-    for these in ((), *((fault,) for fault in FAULTS), ("station dies", "blind"), tuple(FAULTS)):
+    for these in ((), *((fault,) for fault in FAULTS), *HAND_OVERS, tuple(FAULTS)):
         print(f"{' + '.join(these) or 'a normal lesson'}:")
         for kind, (count, how, text) in walk(these, STEPS, SEED).items():
             print(f"  {kind} {count}: {text}")

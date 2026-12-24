@@ -173,6 +173,17 @@ export function joinAnd(items, andTemplate) {
   return fill(andTemplate, { a: list.slice(0, -1).join(', '), b: list[list.length - 1] });
 }
 
+/** Episode numbers as a student reads them: `[4]` → „4", `[1, 5]` → „1 und 5", `[4, 5, 6, 9]` → „4 bis 6 und 9". */
+export function episodeNumbers(numbers, copy) {
+  const runs = [];
+  new Set(numbers).forEach((n) => { // an old fault gave two takes one number
+    const last = runs[runs.length - 1];
+    if (last && n === last[1] + 1) last[1] = n;
+    else runs.push([n, n]);
+  });
+  return joinAnd(runs.flatMap(([a, b]) => (b - a > 1 ? [fill(copy.range, { a, b })] : a === b ? [a] : [a, b])), copy.listAnd);
+}
+
 /** Whole minutes since `atMs` at `nowMs` (never negative). */
 export function minutesSince(atMs, nowMs) {
   const d = Number(nowMs) - Number(atMs);

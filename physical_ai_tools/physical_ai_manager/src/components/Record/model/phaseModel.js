@@ -171,7 +171,7 @@ function pillFor(view, {
     case VIEW.FINISHING: {
       const state = session?.finish?.state;
       if (state === 'stopped_error') return { title: C.pill.stopped, sub: '', icon: 'failed', color };
-      if (state === 'finalize_failed') return { title: C.pill.finalizeFailed, sub: '', icon: 'failed', color };
+      if (state === 'finalize_failed' || state === 'episode_lost') return { title: C.pill.finalizeFailed, sub: '', icon: 'failed', color };
       if (state === 'finalizing') return { title: C.pill.finishing, sub: '', icon: 'save', color };
       if (isFinishTracking(session?.finish)) {
         return { title: C.pill.finishing, sub: C.pill.doneSub(k), icon: 'cloudUpload', color };

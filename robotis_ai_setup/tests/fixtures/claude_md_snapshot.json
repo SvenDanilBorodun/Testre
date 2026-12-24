@@ -1711,7 +1711,7 @@
     "c8487b75633ab785",
     "2f77d6f9b16c39f3",
     "520d8e7480b6e11a",
-    "d29e562e8bdf0d70",
+    "960afd227edb480b",
     "bd0635ac608b1409",
     "e3b0c44298fc1c14",
     "bf21584d278c610d",
@@ -2072,6 +2072,7 @@
     "physical_ai_tools/physical_ai_manager/src/pages/__tests__/stationAnswers.fixtures.json"
    ],
    "mentions": [
+    "physical_ai_tools/physical_ai_manager/src/pages/__tests__/SystemPage.cameraRoles.test.jsx",
     "physical_ai_tools/physical_ai_manager/src/components/sucher/sucher.css",
     "physical_ai_tools/physical_ai_manager/src/StudentApp.js",
     "physical_ai_tools/physical_ai_manager/src/components/PiUpdateGate.jsx",
@@ -2110,6 +2111,8 @@
     "c00ffba3a1d7e087",
     "260ea47fa268699c",
     "6be4c35b52d860f2",
+    "97a27fa3b158b7c5",
+    "c0329247a75894cd",
     "8c445ac2338e142d",
     "e3b0c44298fc1c14"
    ]

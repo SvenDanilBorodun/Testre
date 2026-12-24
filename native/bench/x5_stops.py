@@ -39,9 +39,7 @@ STOP_MOST_CM = None
 AFTER_S = 1.6
 CASES = tuple(f"{p.name}:{v:.0f}" for p in moves.FIRST for v in SPEEDS)
 PLACES = {p.name: p for p in moves.FIRST}
-
-
-RUNS_ON_S = 0.1
+RUNS_ON_S = 0.1                  # how much longer than its goal a stopped joint may run, for what is said before
 
 
 def run_up(speed):

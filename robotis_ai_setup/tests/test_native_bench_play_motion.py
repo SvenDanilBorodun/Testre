@@ -34,7 +34,10 @@ class PlayMotion(ArmCase):
             write("X1", {"cases": {c: {"steady": [], "failures": []} for c in x1.CASES}, "not_run": {}}, image=name, acceleration=acceleration, trial=None)
         table = Table(self, hasty=True)          # every key too early, and twice
         table.answers["go starts it"] = lambda t, _p: "s" if "NEXT: trial-p16-run" in next(s for s in reversed(t.said) if "NEXT: " in s) else "go"
-        with mock.patch.object(servo_model, "STARTS", servo_model.STARTS[:1]), mock.patch.object(b2_power, "STRESS_S", 60.0):
+        minute = mock.patch.object(b2_power, "STRESS_S", 60.0)      # instead of ten, for the program and for the rule that reads it
+        minute.start()
+        self.addCleanup(minute.stop)
+        with mock.patch.object(servo_model, "STARTS", servo_model.STARTS[:1]):
             self.assertEqual(table.sit(3, folder), 1)
         self.assertRegex(table.said[-1], "waits for it: trial-p16-set, trial-p16-run\\.")
         self.assertEqual([argv[1] for argv, code in table.programs if argv[0] == "trial_registers.py" and code == 0], ["set", "restore"])
@@ -52,7 +55,7 @@ class PlayMotion(ArmCase):
         self.assertEqual(found["TRACKER_NV"].word, values.KEEP, "the tracker passes X4 once its stream is let run out")
         self.assertEqual(found["STOP_MOST_CM"].word, values.DECIDE)
         self.assertEqual(found["ACCELERATION_TELEOP"].word, values.MISSING)
-        self.assertIn("X8 (noise and heat) decides", found["ACCELERATION_TELEOP"].why)
+        self.assertIn("no record of X8", found["ACCELERATION_TELEOP"].why)
         self.assertEqual(decisions.acceleration(records.load(folder), "V1-TEST")["proposed"]["TELEOP"], None)
 
 

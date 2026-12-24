@@ -58,7 +58,7 @@ def forgets_it():
 
 """
 LEAVES = {
-    "a thread": ("def test_it(): runs(ends_with_an_error, 'cam-scene')", r"'cam-scene', begun at .*test_sandbox_planted.py:\d+ [(]runs[)]\n.*[(]test_it[)]"),
+    "a thread": ("def test_it(): runs(ends_with_an_error, 'cam-scene')", r"'cam-scene', begun at .*planted.py:\d+ [(]runs[)]\n.*[(]test_it[)]\n.*now at .*[(]ends_with_an_error[)]"),
     "a thread of a thread": ("def test_it(): runs(lambda: runs(ends_with_an_error, 'grandchild'), 'child')", "'grandchild', begun at "),
     "an error while it is waited for": ("def test_it(): runs(fails, 'late')", "Exception in thread late"),
     "one that ends in time": ("def test_it(): runs(lambda: time.sleep(0.1), 'in time')", ""),

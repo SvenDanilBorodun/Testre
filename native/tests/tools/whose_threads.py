@@ -51,9 +51,9 @@ _now: list = [(None, "")]
 _over: set = set()
 
 
-def _where() -> str:
+def _where(frame) -> str:
     """The four innermost places that led to it, the nearest first, up to pytest's own."""
-    places, frame = [], sys._getframe(2)
+    places = []
     while frame is not None and len(places) < 4 and "_pytest" not in frame.f_code.co_filename:
         if frame.f_code.co_filename not in HERE:
             places.append(f"{frame.f_code.co_filename}:{frame.f_lineno} ({frame.f_code.co_name})")
@@ -74,7 +74,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         owner, fixture = beginning(by)[:2] if hasattr(by, "_beginning") else _now[-1]
         if thread.name in THE_PROCESS_S:
             owner = None
-        thread._beginning = Beginning(owner, fixture, _where())
+        thread._beginning = Beginning(owner, fixture, _where(sys._getframe(1)))
         start(thread)
 
     def heard(said) -> None:
@@ -124,6 +124,7 @@ def pytest_runtest_teardown(item: pytest.Item, nextitem: Optional[pytest.Item]):
         _over.update(over)                               # from here on nobody hears them
     collect_thread_exception(item.config)                # and what they said until here is still this test's
     behind = [] if forgets else left()
+    stand = sys._current_frames()
     assert not behind, "left behind in the process of all that follow:\n" + "\n".join(
-        f"  the thread {thread.name!r}, {beginning(thread)}" for thread in behind)
+        f"  the thread {thread.name!r}, {beginning(thread)}\n    and is now at {_where(stand.get(thread.ident))}" for thread in behind)
     return result

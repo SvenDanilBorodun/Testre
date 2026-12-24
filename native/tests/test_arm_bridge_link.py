@@ -263,6 +263,7 @@ def test_an_arm_link_that_is_gone_answers_at_once(holding):
     for answer in (holding.link.energise(), holding.link.mode("hold"), holding.link.trajectory(NAMES, [], "home")):
         assert (answer.code, answer.sentence_de) == ("armlink_gone", texts_de.sentence("armlink_gone"))
     assert not holding.link.setpoint(START) and time.monotonic() - begun < 0.5
+    holding.until(lambda: any(state.code == "armlink_gone" for state in holding.of(link_iface.LinkState)))
     states = [state for state in holding.of(link_iface.LinkState) if state.code == "armlink_gone"]
     assert states == [link_iface.LinkState("absent", "absent", "armlink_gone", texts_de.sentence("armlink_gone"))]
 

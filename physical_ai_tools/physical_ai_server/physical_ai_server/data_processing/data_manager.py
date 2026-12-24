@@ -3120,6 +3120,10 @@ class DataManager:
             kind = hf_errors.classify_hf_error(e)
             DataManager._last_upload_extras['code'] = (
                 'auth' if kind == 'auth' else 'unreachable' if kind else 'internal')
+            # After the network's own errors, which have a number too: a file of the dataset (Windows, a bad block).
+            if DataManager._last_hf_failure_reason_de is None and dataset_paths.platform_compat.unreadable(e):
+                DataManager._last_hf_failure_reason_de = record_texts_de.UPLOAD_NOT_CHECKED_DE
+                DataManager._last_upload_extras['code'] = 'not_checked'
             return False
         DataManager._last_upload_extras['info_json'] = DataManager._upload_info_json(
             root, repo_id, result.get('private'))

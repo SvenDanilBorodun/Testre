@@ -76,6 +76,7 @@ import logging
 import math
 import threading
 from typing import Optional
+import weakref
 
 from edubotics_boardproto import _generated as G
 from edubotics_boardproto import arm_spec_gen as spec
@@ -163,7 +164,7 @@ class ArmLink:
         self._state_any = None              # the newest STATE, a partial one too
         self._latch_base = 0               # the latch bits at PREPARE, less every bit cleared since (MAJOR-1)
         self._boot_id = None
-        self._boot_of = {}                  # board client → its newest EVENT boot (Received), also before attach
+        self._boot_of = weakref.WeakKeyDictionary()   # board client → its newest EVENT boot (Received), also before attach
         self._sent_boot_id = None           # the boot_id the engine last heard EVENT boot of
         # the leader
         self._leader: Optional[L.LeaderLink] = None if leader_scan is None else leader_scan.leader

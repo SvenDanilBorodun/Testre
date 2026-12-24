@@ -16,11 +16,13 @@ JUMP a newer motion command overtook (``ok``, ``detail`` 1: no code, no sentence
 
 from __future__ import annotations
 
+import gc
 import os
 import sys
 import threading
 import time
 import unittest
+import weakref
 from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -100,6 +102,22 @@ class Rediscovery(RigCase):
         self.assertEqual(rig.link_states[-1][0], "ok", "and come back")
         self.assertTrue(rig.engine.energise().ok, "the new client serves the engine")
 
+
+    def test_a_client_whose_board_was_unplugged_is_forgotten(self):
+        """Else each pulled cable leaves one behind, 14 KB with all it knew (the long run, 2026-12-24)."""
+        rig = self.rig(leader_pose=None, rediscover=lambda rig: D.FollowerLink(
+            "follower-sim", *(lambda client, result: (client, result.hello_ack))(*rig.new_port_client())))
+        gone = []
+        for _ in range(3):
+            old = rig.board
+            gone.append(weakref.ref(old))
+            rig.port.failed = True
+            rig.run_until(lambda: rig.board is not old, limit_s=8.0)
+            rig.run_for(0.2)
+            del old
+        self.assertEqual([event.code for event in rig.events].count("boot"), 1, "the same board, told once")
+        gc.collect()
+        self.assertEqual([ref() for ref in gone], [None] * 3)
 
     def test_the_failed_port_is_let_go_before_the_search(self):
         """A port belongs to one opener at a time. One that failed and is still there (a write that got stuck, an error of

@@ -663,6 +663,27 @@ class TheFirstSetpoint(RigCase):
         self.assertEqual([f["mode"] for _t, f in rig.board_frames("MODE", since_s=t)], [G.MODE_TELEOP])
         self.assertEqual((rig.sb.view()["state_name"], rig.latch_mask()), ("hold", 0))
 
+    def test_whenever_a_stop_comes_nothing_of_the_start_comes_behind_it(self):
+        """Each way the app stops an arm, at every moment of a start and a little beyond; the answers slow, so that the start waits in
+        each of its steps. What the board hears after the stop may be the stop again, and no MODE TELEOP and no setpoint."""
+        stops = (("stop", bytes([G.STOP_KIND_PATH_DECEL])), ("torque_off", bytes([0x3F])), ("mode", bytes([G.MODE_HOLD])), ("teleop_off", b""))
+        within = {op: 0 for op, _ in stops}
+        for op, payload in stops:
+            for at_ms in range(0, 96, 5):
+                rig = prepared_rig(self)
+                rig.sb.answer_late("MODE", 30_000)
+                heard = []
+                rig.after(at_ms / 1000, lambda: (rig.raw_request(9600, op, payload), heard.append(len(rig.sb.host_frames))))
+                started = rig.engine.teleop_on()
+                within[op] += bool(heard) and not started.ok
+                rig.run_for(0.4)
+                frames = rig.sb.host_frames[heard[0]:]
+                behind = [name for _t, name, f, *_ in frames if name == "SETPOINT" or name == "MODE" and f["mode"] == G.MODE_TELEOP]
+                with self.subTest(op=op, at_ms=at_ms, started=started.code):
+                    self.assertEqual(behind, [])
+                    self.assertNotEqual(rig.sb.view()["state_name"], "teleop")
+        self.assertTrue(all(count >= 3 for count in within.values()), f"the stops did fall into the start: {within}")
+
     def test_a_stop_that_was_never_sent_leaves_no_teleop_behind(self):
         """The session is gone with the way, so the STOP is answered „busy“ and never written. The late start is taken back."""
         rig = prepared_rig(self)

@@ -428,17 +428,16 @@ def test_whoever_has_the_robot_next_knows_of_the_arm_that_was_left(machine, cloc
 
 def test_the_arm_s_line_leaves_the_rest_of_the_lock_alone(machine):
     """Right behind the name another word may stand (C4-09's: whose robot it was)."""
-    word = b"0123456789abcdef" * 2
-    with open(machine / "owner.lock", "r+b") as lock:
-        lock.seek(kit_state.HOLDER)
-        lock.write(word)
+    def behind_the_name() -> bytes:
+        raw = (machine / "owner.lock").read_bytes()
+        assert len(raw) == 2 * kit_state.SLOT, "it is the installer's, and grows never"
+        return raw[kit_state.HOLDER:kit_state.ARM_AT]
     kit = of(MAX, machine)
     kit.take("environment")
     kit.arm.looked(True)
+    there = behind_the_name()
     kit.release("environment")
-    raw = (machine / "owner.lock").read_bytes()
-    assert kit.arm_left_s() > 0 and raw[kit_state.HOLDER:kit_state.HOLDER + len(word)] == word
-    assert len(raw) == 2 * kit_state.SLOT, "it is the installer's, and grows never"
+    assert kit.arm_left_s() > 0 and len(there) == kit_state.HOLDER and behind_the_name() == there
 
 
 def test_the_arm_s_time_goes_on_from_one_station_to_the_next(machine, clock):

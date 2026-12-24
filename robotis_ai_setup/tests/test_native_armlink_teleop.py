@@ -1224,8 +1224,9 @@ class _RawEngine:
     """The engine side of a real pipe without ``ArmLinkClient``: requests by hand, a 20 Hz heartbeat thread, and a
     reader that can stop reading (the outbound sender of the arm link stays busy)."""
 
-    def __init__(self, conn):
+    def __init__(self, conn, child):
         self.conn = conn
+        self.child = child
         self.lock = threading.Lock()
         self.reading = threading.Event()
         self.reading.set()
@@ -1266,11 +1267,14 @@ class _RawEngine:
     def request(self, op, payload=b""):
         self.req += 1
         req = self.req
-        self.send("I_REQUEST", {"req": req, "op": ipc.OPS[op], "op_payload": payload})
+        try:
+            self.send("I_REQUEST", {"req": req, "op": ipc.OPS[op], "op_payload": payload})
+        except OSError as exc:
+            raise AssertionError(f"{op}: the arm link is gone, exit code {self.child.poll()}: {self.child.said}") from exc
         deadline = time.monotonic() + HANG_GUARD_S
         while req not in self.replies and time.monotonic() < deadline:
             time.sleep(0.005)
-        return self.replies.get(req)
+        return self.replies.get(req) or {"code": f"{op} unanswered, exit code {self.child.poll()}: {self.child.said}"}
 
 
 class RelayTimingRealProcess(RigCase):
@@ -1281,7 +1285,7 @@ class RelayTimingRealProcess(RigCase):
     def _run(self, tick):
         child, end = spawn_child("--relay-tick", tick)
         self.addCleanup(child.kill)
-        engine = _RawEngine(end)
+        engine = _RawEngine(end, child)
         engine.send("I_HELLO", {"ipc_version": ipc.IPC_VERSION, "engine_pid": os.getpid()})
         time.sleep(0.3)
         self.assertEqual(engine.request("energise")["code"], 0)

@@ -1,0 +1,224 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The arm link as the app starts it, on serial ports it opens itself, with the simulated arm at the far end (spec B, B13a to
+B14; both legs of the native proof).
+
+Everywhere else the arm link is handed an object that looks like a port. Here its own process runs its own command line:
+its opener, pyserial and the system carry every byte, and a cable is pulled in the middle of it. ``serial_line`` says what
+carries the bytes on each system and what no line of it can show."""
+
+from __future__ import annotations
+
+import multiprocessing
+from pathlib import Path
+import sys
+import threading
+import time
+
+import pytest
+
+NATIVE = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(NATIVE / part) for part in ("devboard", "armlink", "protocol", "firmware/host")]
+from edubotics_armlink import client, transport  # noqa: E402
+from edubotics_boardproto import convert  # noqa: E402
+from edubotics_devboard import armlink_child, children, feetech_sim, serial_line, softboard  # noqa: E402
+
+POSE = (0.1, 0.95, 1.05, -0.4, 0.1, 0.6)
+NAMES = ["joint1", "joint2", "joint3", "joint4", "joint5", "RL_joint"]
+WITHIN_S = 30.0
+HOLDS = 0x3F
+
+
+class Station:
+    """What the app has of the arm link: its process and the engine's client, whose heartbeats a thread sends."""
+
+    def __init__(self, *args):
+        ours, theirs = multiprocessing.Pipe()
+        self.child = children.start_code(f"{serial_line.SETUP}\nfrom edubotics_armlink.__main__ import entry; entry()",
+                                         "--ipc-handle", theirs.fileno(), *args, ends=[theirs])
+        theirs.close()
+        self.followers, self.leaders, self.events, self.links = [], [], [], []
+        self.client = client.ArmLinkClient.from_connection(
+            ours, on_follower=self.followers.append, on_leader=self.leaders.append, on_event=self.events.append,
+            on_link_state=lambda *state: self.links.append(state))
+        self._beats = True
+        threading.Thread(target=self._beat, daemon=True).start()
+        assert self.client.connect(WITHIN_S).ok, self.child.said
+        self.until(lambda: self.links, "its first word on the ports")
+
+    def _beat(self):
+        while self._beats:
+            self.client.heartbeat()
+            time.sleep(0.05)
+
+    def until(self, there, what, within_s=WITHIN_S):
+        end = time.monotonic() + within_s
+        while not (found := there()):
+            assert time.monotonic() < end, (what, self.links[-3:], self.child.poll(), self.child.said[-20:])
+            time.sleep(0.005)
+        return found
+
+    def pose(self):
+        return list(self.followers[-1].q_rad)
+
+    def move(self, joint, by, seconds):
+        """A program's motion of one joint; its goal."""
+        start = [float(q) for q in self.followers[-1].goal_rad]
+        goal = [q + (by if j == joint else 0.0) for j, q in enumerate(start)]
+        sent = self.client.traj(NAMES, [(0.0, start), (seconds, goal)])
+        assert sent.ok, sent
+        return goal
+
+    def ends(self):
+        """„Umgebung beenden“; the arm link's exit code."""
+        assert self.client.shutdown().ok
+        return self.child.wait(WITHIN_S)
+
+    def close(self):
+        self._beats = False
+        self.child.kill()
+        self.client.close()
+
+
+@pytest.fixture
+def bench():
+    """The simulated follower and leader, each at the far end of a line; ``bench.station(…)`` starts an arm link."""
+    class Bench:
+        def __init__(self):
+            ticks = [convert.rad_to_tick(q, sign) for q, sign in zip(POSE, convert.JOINT_SIGNS)]
+            self.arm = feetech_sim.v1_arm(present=ticks, clock=armlink_child.PacedClock())
+            self.board = softboard.SoftBoard(self.arm)
+            self.port = armlink_child.WallPort(self.board, timeout=serial_line.IDLE_S)
+            self.leader = feetech_sim.leader_arm(state="provisioned", present=ticks, clock=feetech_sim.RealClock())
+            self.follower_line = serial_line.Line(self.port)
+            self.leader_line = serial_line.Line(serial_line.FeetechBus(self.leader))
+            self.stations = []
+
+        def station(self, *args):
+            made = Station("--follower", self.follower_line.port, *(args or ("--leader", "none")))
+            self.stations.append(made)
+            return made
+
+        def kernel(self):
+            with self.port.lock:
+                return self.board.view()
+
+        def lead(self, joint, by):
+            """Somebody turns a joint of the leader."""
+            servo = self.leader.servos[joint]
+            servo.p += by * convert.JOINT_SIGNS[joint] / convert.spec.RAD_PER_TICK
+
+    made = Bench()
+    yield made
+    for station in made.stations:
+        station.close()
+    for line in (made.follower_line, made.leader_line):
+        line.close()
+        assert line.failed is None
+    made.board.close()
+
+
+@pytest.mark.stack
+def test_a_program_moves_the_arm(bench):
+    station = bench.station()
+    assert station.links[-1] == ("ok", "absent", "ok")
+    assert station.client.firmware_info().boot_id == bench.board.boot_ids[-1]
+    assert station.client.energise().ok
+    goal = station.move(0, 0.4, 1.0)
+    station.until(lambda: abs(station.pose()[0] - goal[0]) < 0.02, "the arm at its goal")
+    seen = len(station.followers)
+    time.sleep(1.0)
+    assert len(station.followers) - seen >= 80, "a hundred readings a second"
+    assert station.ends() == 0
+    assert bench.kernel()["torque_mask"] == HOLDS, "the arm link's end lets go of nothing"
+
+
+@pytest.mark.stack
+def test_the_leader_leads(bench):
+    station = bench.station("--leader", bench.leader_line.port)
+    assert station.links[-1] == ("ok", "ok", "ok")
+    assert station.client.energise().ok
+    ready = station.client.teleop_prepare()
+    assert ready.result.ok, ready
+    assert station.client.teleop_on().ok
+    before = station.pose()[0]
+    for _ in range(20):
+        bench.lead(0, 0.02)
+        time.sleep(0.05)
+    station.until(lambda: abs(station.pose()[0] - before - 0.4) < 0.03, "the follower where the leader is")
+    stamps = [sample.request_mono_ns for sample in station.leaders]
+    late = sorted((b - a) / 1e6 for a, b in zip(stamps, stamps[1:]))[int(0.99 * len(stamps)) - 1]
+    assert late < 50.0, f"99 of 100 leader readings within {late:.1f} ms"
+    assert bench.leader.write_log == [], "nobody writes to a leader"
+    assert station.client.teleop_off().ok and station.ends() == 0
+
+
+@pytest.mark.stack
+def test_a_cable_pulled_in_a_motion_and_put_back(bench):
+    station = bench.station()
+    assert station.client.energise().ok
+    goal = station.move(0, 0.8, 4.0)
+    time.sleep(1.0)
+    pulled = time.monotonic()
+    bench.follower_line.pull()
+    station.until(lambda: station.links[-1] == ("lost", "absent", "no_board"), "the app hears it", 5.0)
+    station.until(lambda: bench.kernel()["state_name"] == "hold", "the board stops the arm by itself", 5.0)
+    assert time.monotonic() - pulled < 3.0
+    stands = bench.kernel()
+    assert (stands["latch"], stands["torque_mask"]) == (softboard.LATCH["link_lost"], HOLDS)
+    assert not station.client.energise().ok and station.child.poll() is None
+    bench.follower_line.plug()
+    station.until(lambda: station.links[-1][0] == "ok", "found again within two searches", 8.0)
+    seen = len(station.followers)
+    station.until(lambda: len(station.followers) > seen + 20, "and read")
+    assert bench.kernel()["goal"] == stands["goal"], "nothing moved meanwhile"
+    assert station.client.clear_latch({"link_lost"}).ok
+    station.move(0, goal[0] - station.followers[-1].goal_rad[0], 1.0)
+    station.until(lambda: abs(station.pose()[0] - goal[0]) < 0.02, "the rest of the way")
+    assert station.ends() == 0
+
+
+@pytest.mark.windows
+def test_the_machine_s_own_port():
+    """A serial driver of Windows itself, where the machine has one: GitHub's runner does (a 16550 of its virtual machine,
+    nobody at the other end). What the pipe above only claims is asked there: the opener's recipe, a port that is taken, a
+    read that runs out of time, a rate the driver refuses."""
+    from serial.tools import list_ports
+
+    names = [port.device for port in list_ports.comports()]
+    if not names:
+        pytest.skip("this machine has no serial port of its own")
+    slow = 115_200                                  # a 16550's; it refuses the board's two million
+    for name in names:
+        first = transport.open_serial(name, slow)
+        with pytest.raises(transport.PortBusy):
+            transport.open_serial(name, slow)
+        begun = time.monotonic()
+        for _ in range(10):
+            assert first.read_chunk()[0] == b""
+        assert 0.09 <= time.monotonic() - begun < 1.0, "ten waits of READ_TIMEOUT_S, on Windows' tick"
+        first.write(b"\0" * 16)
+        first.en_pulse()
+        first.close()
+        with pytest.raises(OSError) as refused:
+            transport.open_serial(name, transport.LINK_BAUD)
+        assert not isinstance(refused.value, transport.PortBusy), refused.value
+        transport.open_serial(name, slow).close()
+
+
+@pytest.mark.stack
+def test_a_port_that_is_open_is_busy(bench):
+    """And free again as soon as its opener is gone, however that was."""
+    station = bench.station()
+    second = bench.station()
+    assert second.links[-1] == ("absent", "absent", "port_busy")
+    station.child.kill()
+    end = time.monotonic() + WITHIN_S
+    while time.monotonic() < end:
+        third = bench.station()
+        if third.links[-1][0] == "ok":
+            return
+        time.sleep(0.2)
+    pytest.fail(f"{third.links[-1]} {third.child.said}")

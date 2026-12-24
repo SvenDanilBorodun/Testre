@@ -15,7 +15,8 @@ What the tests need of real ports: a byte written at the wrong baud rate is lost
 wrong baud rate is garbage (here: nothing) — a board speaks at 2 000 000, a Feetech bus at 1 000 000;
 an RTS pulse with DTR deasserted resets a board (its EN pin); a board can be ``stuck`` (deaf until that
 pulse: a ROM download mode, a hung firmware) or still booting (``deaf_s`` after the port opened); a port
-can be held by another program (``busy``: ``PortBusy`` at open) or plugged in later (``at_s``). Every
+can be held by another program (``busy``: ``PortBusy`` at open) or plugged in later (``at_s``); one that is open
+is refused to everybody, the program that has it open included, as Windows and pyserial's lock do. Every
 write is logged with the baud rate it went out at; ``open_now`` names the ports the host holds open.
 """
 
@@ -273,7 +274,7 @@ class World:
         device = self.devices[name]
         if device.at_us > self.clock.now_us:
             raise FileNotFoundError(name)
-        if device.busy:
+        if device.busy or name in self.open_now():
             raise PortBusy(f"{name} is opened by another program")
         device.opened += 1
         self.opens.append((name, baudrate))

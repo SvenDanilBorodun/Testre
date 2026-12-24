@@ -100,6 +100,24 @@ class Rediscovery(RigCase):
         self.assertTrue(rig.engine.energise().ok, "the new client serves the engine")
 
 
+    def test_the_failed_port_is_let_go_before_the_search(self):
+        """A port belongs to one opener at a time. One that failed and is still there (a write that got stuck, an error of
+        its driver) would refuse the arm link's own search for as long as the arm link had it open."""
+        open_at_the_search = []
+
+        def rediscover(rig):
+            open_at_the_search.append(rig.port.is_open)
+            self.assertTrue(rig.board.failed, "it is the failed client's port, and the client says so still")
+            return None
+
+        rig = self.rig(leader_pose=None, rediscover=rediscover)
+        rig.run_for(0.2)
+        self.assertTrue(rig.port.is_open)
+        rig.port.failed = True
+        rig.run_for(4.5)
+        self.assertEqual(open_at_the_search, [False] * 3)
+
+
 class ReplugDuringTheHandover(RigCase):
     """A MODE TELEOP on its way when the follower's cable is pulled (verification of B14, round 2; the verifier's
     probe G): the re-discovered client numbers its commands from 1, so no STATE of it would ever reflect the old id.

@@ -28,7 +28,7 @@ from edubotics_proc import spawn  # noqa: E402
 
 
 class Child:
-    """A started child; ``said`` is every line it wrote, to stdout or stderr."""
+    """A started child; ``said`` is every line it wrote, to stdout or stderr; one that crashes says where."""
 
     def __init__(self, argv, ends=(), env=None):
         self.process = spawn.spawn_child(argv, inherit_handles=[end.fileno() for end in ends], env=env)
@@ -55,7 +55,7 @@ class Child:
 
 def start_code(code, *args, ends=(), env=None) -> Child:
     """``code`` with ``args`` in ``sys.argv[1:]``; ``ends``: connections or sockets the child inherits by their number."""
-    return Child(spawn.python_argv("-c", f"import sys; sys.path[:0] = {PATHS!r}\n{code}", *map(str, args)), ends, env)
+    return Child(spawn.python_argv("-c", f"import faulthandler, sys; faulthandler.enable(); sys.path[:0] = {PATHS!r}\n{code}", *map(str, args)), ends, env)
 
 
 def start_module(name, *args, ends=(), env=None) -> Child:

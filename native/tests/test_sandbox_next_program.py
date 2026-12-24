@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
+import threading
 import time
 
 import pytest
@@ -171,6 +172,75 @@ def test_the_next_program_finds_nothing_where_only_windows_has_a_place(rig, what
     left = [name for name in run_folder.throw_away(rig.container.folder) if name not in rig.of_before]
     record_property("thrown_away_but_still_on_the_disk", str(left))
     assert left == [] or "shut(" in LEAVES_ON_WINDOWS[what]
+
+
+# One robot call and one line; the second of each pair stays until it is stopped.
+CALLS = {"python": ("import robot\nrobot.log('x')\nprint('da')\n", "import time\ntime.sleep(600)\n"),
+         "java": ("import edubotics.Robot;\npublic class Main {\n  public static void main(String[] a) throws Exception {\n"
+                  "    Robot.log(\"x\");\n    System.out.println(\"da\");\n", "    Thread.sleep(600000);\n")}
+
+
+@pytest.mark.depsfree
+def test_programs_that_follow_each_other_at_once_all_reach_the_robot(rig):
+    """A student who presses „Start" the moment his program has ended or was stopped. The next run's pipe is made while Windows
+    still clears the last program away, and with it the folder the pipe lies in (run 51470047706: 6 of 16 got through)."""
+    languages = ("python", "java") if WINDOWS or sandbox_rig.java_home() else ("python",)
+    turns = [(language, stops) for language in languages for stops in (False, True, False)] * (3 if WINDOWS else 2)
+    closing = []
+    for number, (language, stops) in enumerate(turns):
+        calls, stays = CALLS[language]
+        program = rig.start(calls + (stays if stops else "") + ("  }\n}\n" if language == "java" else ""), language)
+        if stops:
+            program.line("da")
+            rig.ask({"ev": "kill", "run_id": program.run_id})
+        program.until(lambda program=program: program.end["ev"] == "exited" if program.events else False)
+        assert ("log", ["x"]) in program.calls, (number, language, program.story())
+        closing.append(threading.Thread(target=program.close, daemon=True))      # the next one does not wait for it
+        closing[-1].start()
+    for one in closing:
+        one.join(sandbox_rig.RUN_S)
+
+
+# What the broker's token keeps alive between two students besides the pipes' folder: the container's folder of named objects
+# and its atoms. Everything in them goes with its last handle, or with the job.
+NAMES = r"""
+import ctypes, os, sys
+k = ctypes.WinDLL('kernel32', use_last_error=True)
+for make in ('CreateMutexW', 'CreateEventW', 'CreateFileMappingW', 'CreateNamedPipeW', 'OpenMutexW', 'OpenEventW', 'OpenFileMappingW'):
+    getattr(k, make).restype = ctypes.c_void_p
+MARK, NOBODY = 'VonDer' + 'Ersten', ctypes.c_void_p(-1)
+def find():
+    seen = []
+    for what in ('Mutex', 'Event', 'FileMapping'):
+        for place in ('Local', 'Global'):
+            if getattr(k, 'Open' + what + 'W')(0x100000 if what != 'FileMapping' else 4, 0, place + '\\' + MARK + what + place):
+                seen.append(place + ' ' + what)
+    if any(MARK in name for name in os.listdir('\\\\.\\pipe\\')):
+        seen.append('pipe')
+    if k.GlobalFindAtomW(MARK):
+        seen.append('atom')
+    return seen
+"""
+LEAVES_NAMES = r"""
+for place in ('Local', 'Global'):
+    assert k.CreateMutexW(None, 0, place + '\\' + MARK + 'Mutex' + place), ctypes.get_last_error()
+    assert k.CreateEventW(None, 1, 1, place + '\\' + MARK + 'Event' + place), ctypes.get_last_error()
+    assert k.CreateFileMappingW(NOBODY, None, 4, 0, 4096, place + '\\' + MARK + 'FileMapping' + place), ctypes.get_last_error()
+pipe = k.CreateNamedPipeW('\\\\.\\pipe\\LOCAL\\' + MARK, 3, 0, 1, 512, 512, 0, None)
+assert pipe != NOBODY.value, ctypes.get_last_error()
+assert k.GlobalAddAtomW(MARK), ctypes.get_last_error()
+print(find())
+"""
+
+
+@pytest.mark.windows
+def test_no_name_of_a_program_is_there_for_the_next_though_the_folder_stays(rig, record_property):
+    first = rig.run(NAMES + LEAVES_NAMES)
+    record_property("the_first_sees", str(first.said))
+    assert first.said == ["['Local Mutex', 'Global Mutex', 'Local Event', 'Global Event', 'Local FileMapping', "
+                          "'Global FileMapping', 'pipe', 'atom']"], first.story()
+    second = rig.run(NAMES + "print(find())\n")
+    assert second.said == ["[]"], second.story()
 
 
 @pytest.mark.depsfree

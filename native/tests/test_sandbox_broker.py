@@ -715,6 +715,7 @@ def test_the_fake_wall_has_the_real_ones_shape():
     for name in ("spawn", "pipe_to_child", "close_handle"):
         fake = inspect.signature(getattr(fake_sandbox, name))
         assert list(fake.parameters) == list(inspect.signature(getattr(real, name)).parameters), name
+    assert list(inspect.signature(fake_sandbox.HeldFolder).parameters) == list(inspect.signature(real.HeldFolder).parameters)
     for name in ("__init__", "next_message", "standing", "terminate", "close"):
         assert list(inspect.signature(getattr(fake_sandbox.Job, name)).parameters) == list(
             inspect.signature(getattr(real.Job, name)).parameters), name

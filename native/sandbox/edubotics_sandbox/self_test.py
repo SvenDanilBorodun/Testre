@@ -168,9 +168,8 @@ def judge(broker, languages) -> dict:
 
 
 def _judge(broker, language: str) -> Optional[Failure]:
-    local = os.path.dirname(os.path.dirname(os.path.dirname(broker.container.folder)))       # %LOCALAPPDATA%
     try:
-        outside = Outside(local)
+        outside = Outside(broker.container.local)
     except OSError as error:
         return Failure("wall", f"nothing to try the wall with ({type(error).__name__}: {error})")
     with outside:

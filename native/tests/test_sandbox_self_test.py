@@ -52,6 +52,48 @@ def test_each_language_runs_and_leaves_nothing(rig, language):
 
 
 @pytest.mark.depsfree
+def test_the_robots_pipe_is_found_however_often_programs_follow_each_other(rig, monkeypatch):
+    """Windows drops the folder a container's pipes lie in with the container's last token, and a pipe that was made in it is
+    lost: each trial made its pipe beside the last one's program, so on Windows Java was off on every PC (run 51463300540),
+    and students' programs that were started at once found no robot 10 times of 16 (run 51470047706)."""
+    if not WINDOWS and sandbox_rig.java_home() is None:
+        monkeypatch.setattr(self_test, "LANGUAGES", ("python",))
+    broker = product.Broker(rig.container, rig.broker.runtime, rig.address + "-2")
+    for _ in range(8 if WINDOWS else 3):
+        assert broker.make_ready() == {}
+
+
+@pytest.mark.depsfree
+def test_the_folder_of_the_pipes_is_held_before_the_first_pipe_and_once(rig, monkeypatch):
+    order: list = []
+    real, listen = win_spawn.HeldFolder, product.code_transport.listen_for_run
+    monkeypatch.setattr(win_spawn, "HeldFolder", lambda *how: order.append(how) or real(*how))
+    monkeypatch.setattr(product.code_transport, "listen_for_run", lambda *how: order.append("a pipe") or listen(*how))
+    broker = product.Broker(rig.container, rig.broker.runtime, rig.address + "-2")
+    broker.make_ready()
+    broker.make_ready()
+    assert order[:2] == [(rig.container, broker.runtime.python), "a pipe"] and set(order[2:]) == {"a pipe"}
+
+
+@pytest.mark.depsfree
+def test_a_folder_that_cannot_be_held_ends_no_broker_and_is_tried_again(rig, monkeypatch, caplog):
+    """The trials say what does not run; that the folder is not held explains a program that finds no robot."""
+    monkeypatch.setattr(self_test, "LANGUAGES", ("python",))
+    tried: list = []
+
+    def refused(*how):
+        tried.append(how)
+        raise OSError(1450, "Insufficient system resources")
+    real = win_spawn.HeldFolder
+    monkeypatch.setattr(win_spawn, "HeldFolder", refused)
+    broker = product.Broker(rig.container, rig.broker.runtime, rig.address + "-2")
+    assert broker.make_ready() == {} and len(tried) == 1 and "Insufficient system resources" in caplog.text
+    monkeypatch.setattr(win_spawn, "HeldFolder", real)
+    broker._run = None
+    assert broker.make_ready() == {} and broker.make_ready() == {}
+
+
+@pytest.mark.depsfree
 @pytest.mark.parametrize("program", ["raise SystemExit(3)\n", "print('noch etwas')\n"])
 def test_a_trial_asks_for_the_end_and_for_nothing_but_its_words(rig, monkeypatch, program):
     files = self_test.files

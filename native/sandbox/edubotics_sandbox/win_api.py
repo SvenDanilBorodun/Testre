@@ -98,6 +98,7 @@ _WIN32_CALLS = {
     "advapi32": {
         "ConvertStringSidToSidW": (BOOL, (TEXT, OUT(SID))),
         "FreeSid": (POINTER, (SID,)),
+        "OpenProcessToken": (BOOL, (HANDLE, DWORD, OUT(HANDLE))),
         "ConvertStringSecurityDescriptorToSecurityDescriptorW": (BOOL, (TEXT, DWORD, OUT(POINTER), OUT(DWORD))),
         "ConvertSecurityDescriptorToStringSecurityDescriptorW": (BOOL, (POINTER, DWORD, DWORD, OUT(POINTER), OUT(DWORD))),
         "SetFileSecurityW": (BOOL, (TEXT, DWORD, POINTER)),

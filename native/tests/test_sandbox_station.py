@@ -12,6 +12,7 @@ the lines are in this package's report), and nothing else is said between the tw
 from __future__ import annotations
 
 import contextlib
+import gc
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import sandbox_rig  # noqa: E402
 from sandbox_rig import RUN_S, WINDOWS, product  # noqa: E402
+from test_sandbox_next_program import CALLS  # noqa: E402
 from test_robot_tier_boot import product_python  # noqa: E402,F401  (a fixture)
 
 from edubotics_proc import channel, spawn  # noqa: E402
@@ -283,6 +285,78 @@ def test_a_program_that_prints_without_end_leaves_the_robots_clock_alone(station
     p99 = late[int(len(late) * 0.99)]
     record_property("clock_late_ms_beside_an_endless_output", f"p99 {p99:.2f}, max {late[-1]:.2f}, {len(late)} beats")
     assert p99 < sandbox_rig.CLOCK_BAR_MS
+
+
+# The folders Windows keeps for the container as long as the broker holds its token: a program tries to shut each against
+# everybody, and says what Windows answers.
+SHUTS_THE_FOLDERS = r"""
+import ctypes
+a, k, n = ctypes.WinDLL('advapi32', use_last_error=True), ctypes.WinDLL('kernel32', use_last_error=True), ctypes.WinDLL('ntdll')
+class Text(ctypes.Structure):
+    _fields_ = [('Length', ctypes.c_ushort), ('MaximumLength', ctypes.c_ushort), ('Buffer', ctypes.c_wchar_p)]
+class Where(ctypes.Structure):
+    _fields_ = [('Length', ctypes.c_ulong), ('Root', ctypes.c_void_p), ('Name', ctypes.POINTER(Text)), ('Attributes', ctypes.c_ulong),
+                ('Descriptor', ctypes.c_void_p), ('Quality', ctypes.c_void_p)]
+nobody, session, size = ctypes.c_void_p(), ctypes.c_ulong(), ctypes.c_ulong()
+assert a.ConvertStringSecurityDescriptorToSecurityDescriptorW('D:P(D;;GA;;;WD)', 1, ctypes.byref(nobody), None)
+k.ProcessIdToSessionId(k.GetCurrentProcessId(), ctypes.byref(session))
+path = ctypes.create_unicode_buffer(300)
+k.GetAppContainerNamedObjectPath(None, None, 300, path, ctypes.byref(size))
+top = path.value.strip('\\')
+top = '\\' + (top if top.lower().startswith('sessions') else 'Sessions\\%d\\%s' % (session.value, top))
+for name in ('\\RPC Control', ''):
+    text = Text(2 * len(top + name), 2 * len(top + name) + 2, top + name)
+    where, handle = Where(ctypes.sizeof(Where), None, ctypes.pointer(text), 0x40, None, None), ctypes.c_void_p()
+    status = n.NtOpenDirectoryObject(ctypes.byref(handle), 0x40000, ctypes.byref(where))
+    status = status or n.NtSetSecurityObject(handle, 4, nobody)
+    print('objects' + name, hex(status & 0xffffffff))
+k.CreateFileW.restype = ctypes.c_void_p
+handle = ctypes.c_void_p(k.CreateFileW('\\\\.\\pipe\\LOCAL\\', 0x40000, 7, None, 3, 0x02000000, None))
+print('pipes', 'shut' if a.SetKernelObjectSecurity(handle, 4, nobody) else ctypes.get_last_error())
+"""
+
+
+@pytest.mark.windows
+def test_a_program_that_shuts_the_held_folders_takes_nothing_from_the_next(station, record_property):
+    """They live as long as the broker, so what a program does to them would last. In a broker of its own, whose end takes them
+    along."""
+    gc.collect()                             # no token of this process's own programs
+    broker = station(sandbox_rig.windows_runtime())
+    assert broker.hears() == {"event": "ready", "message": ""}, broker.log
+    account = types.SimpleNamespace(container=win_spawn.Container(edubotics_sandbox.package_sid(), ""),
+                                    connect=lambda: product.code_transport.connect(broker.address, 10.0))
+
+    def run(text: str, language: str = "python"):
+        return sandbox_rig.Program(account, {"main.py" if language == "python" else "Main.java": text}, language).wait()
+    first = run(SHUTS_THE_FOLDERS)
+    record_property("what_windows_let_it_do", str(first.said))
+    assert len(first.said) == 3, first.story()
+    for language, (calls, _) in CALLS.items():
+        program = run(calls + ("  }\n}\n" if language == "java" else ""), language)
+        assert program.said == ["da"] and ("log", ["x"]) in program.calls, (program.story(), broker.log)
+    pool = run("import multiprocessing as m\nif __name__ == '__main__':\n    with m.Pool(2) as p:\n        print(p.map(abs, [-1, -2]))\n")
+    assert pool.said == ["[1, 2]"], pool.story()
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("place", ["installed for everybody", "one user's, Ayşe Łukasz Жанна", "the stage"])
+def test_a_broker_serves_both_languages_however_often_it_starts(station, installed_for_all, place):
+    """What the app does at every „Umgebung starten", from each place its folder can lie in."""
+    odd = Path(os.environ["LOCALAPPDATA"], "Ayşe Łukasz Жанна")
+    try:
+        if place == "installed for everybody":
+            runtime = installed_for_all(granted=True)
+        elif place == "the stage":
+            runtime = sandbox_rig.windows_runtime()
+        else:
+            runtime = shutil.copytree(sandbox_rig.windows_runtime(), odd)
+        for _ in range(3):
+            broker = station(runtime)
+            assert broker.hears() == {"event": "ready", "message": ""}, broker.log
+            broker.control.send("shutdown")
+            assert broker.end() == 0, broker.log
+    finally:
+        shutil.rmtree(odd, ignore_errors=True)
 
 
 @pytest.mark.windows

@@ -247,6 +247,7 @@ class Rig:
         self.of_before = self._moved_away()  # locked against its owner on purpose, by a test: an administrator's to remove
         self.address = "\\\\.\\pipe\\edubotics-test-" + secrets.token_hex(16)
         self.broker = product.Broker(container, product.Runtime(str(runtime)), self.address)
+        self.broker.hold_the_folder()        # no program runs before make_ready did
         self.broker.bind()
         self._thread = threading.Thread(target=self.broker.serve_forever, daemon=True, name="broker")
         self._thread.start()
@@ -285,6 +286,7 @@ class Rig:
         self.broker.shutdown()
         self._thread.join(RUN_S)
         self.broker.cleaned_up()
+        self.broker._folder = None           # its process ends here
         assert not self._thread.is_alive()
 
 

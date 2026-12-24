@@ -195,9 +195,8 @@ class Run(supervisor.Run):
         process starts (error 203); Windows puts the container's own folders into it and the temp folder's two names. The
         rest is what a lesson finds in today's container: a Python it starts itself writes its umlauts, ``os.system`` finds
         its shell, and there is a home and a user, neither of them the student's own."""
-        local = os.path.dirname(os.path.dirname(os.path.dirname(self._container.folder)))
         root = os.environ["SYSTEMROOT"]
-        return {"SYSTEMROOT": root, "LOCALAPPDATA": local, "TEMP": self.run_dir, "TMP": self.run_dir, "PYTHONUTF8": "1",
+        return {"SYSTEMROOT": root, "LOCALAPPDATA": self._container.local, "TEMP": self.run_dir, "TMP": self.run_dir, "PYTHONUTF8": "1",
                 "COMSPEC": root + "\\System32\\cmd.exe", "USERPROFILE": self.run_dir, "USERNAME": "runner"}
 
     def _spawn_python(self) -> win_spawn.Contained:

@@ -40,6 +40,7 @@ class Heard:
         for kind in ("on_sample", "on_event", "on_link_state"):
             setattr(link, kind, self.said.append)
         self.beating = threading.Event()
+        self.beats = 0
         self._over = threading.Event()
         threading.Thread(target=self._beat, daemon=True).start()
 
@@ -47,6 +48,7 @@ class Heard:
         while not self._over.wait(0.05):
             if self.beating.is_set():
                 self.link.heartbeat(0.01)
+                self.beats += 1
 
     def of(self, kind) -> list:
         return [thing for thing in list(self.said) if isinstance(thing, kind)]
@@ -118,6 +120,7 @@ def heard(request):
 def connected(heard):
     assert heard.link.connect(5.0) == link_iface.Answer(True)
     heard.beating.set()
+    heard.until(lambda: heard.beats >= 2)
     heard.sample()
     return heard
 

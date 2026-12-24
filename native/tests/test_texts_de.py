@@ -2,7 +2,7 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Every sentence the station shows a student is German with real umlauts (Rule 1; spec C, C4-08a).
+"""Every sentence the station and the robot tier show a student is German with real umlauts (Rule 1; spec C, C4-08a, C4-09).
 
 ``german_detail_lint.py`` reads string literals at ``message=``; the station passes its sentences by name, so its rules are
 applied to the sentences here, as ``test_managed_training_lockstep.py`` does for the training's.
@@ -22,6 +22,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 STATION = REPO / "native" / "engine" / "edubotics_station"
 sys.path.insert(0, str(STATION.parent))
+from edubotics_robot import texts_de as robot_texts_de  # noqa: E402
 from edubotics_station import ports, school_proxy, settings, supervisor, texts_de  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
@@ -39,7 +40,7 @@ def sentences(module) -> dict:
     return found
 
 
-SENTENCES = {(module.__name__.rpartition(".")[2], *key): text for module in (texts_de, ports, school_proxy, settings)
+SENTENCES = {(module.__name__, *key): text for module in (texts_de, ports, school_proxy, settings, robot_texts_de)
              for key, text in sentences(module).items()}
 
 
@@ -70,6 +71,12 @@ def test_every_sentence_is_used_and_every_placeholder_is_filled():
                   for _, field, _, _ in string.Formatter().parse(text) if field}
         if fields:
             assert re.search(rf"\b{name}\.format\(|refuse\(texts_de\.{name}\)", everything), f"{name} keeps its {fields}"
+
+
+def test_every_sentence_of_the_robot_tier_is_used():
+    code = "".join(path.read_text("utf-8") for path in (STATION.parent / "edubotics_robot").rglob("*.py"))
+    names = [name for name in vars(robot_texts_de) if name.endswith("_DE")]
+    assert len(names) >= 5 and [name for name in names if f"texts_de.{name}" not in code] == []
 
 
 def test_the_protokoll_s_lines_belong_to_phases_that_exist():

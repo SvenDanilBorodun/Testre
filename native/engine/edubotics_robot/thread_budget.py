@@ -52,9 +52,11 @@ GROUPS = {
     # the arm bridge's: a request to the arm link is answered or given up after 2.0 s (``link_iface.REQUEST_S``)
     "bridge:hb": Group(EXCLUSIVE, 0.0, "a heartbeat is handed over, never waited for"),
     "bridge:rail": Group(EXCLUSIVE, 4.0, "a request, and before it the one of whoever has the rail"),
-    "bridge:svc": Group(REENTRANT, 9.5, "the way home: the torque, 0.5 s for a reading, 2.25 s in which the servos pull a joint into "
-                                        "its window, 0.6 s of judging, the rail and its request"),
-    "bridge:tick": Group(EXCLUSIVE, 6.0, "the board's mode as the rail's, then one try to put the arm under power"),
+    "bridge:svc": Group(REENTRANT, 11.5, "the way home: the torque, behind a try that is on its way, 0.5 s for a "
+                                         "reading, 2.25 s in which the servos pull a joint into its window, 0.6 s of judging, "
+                                         "the rail and its request"),
+    "bridge:tick": Group(EXCLUSIVE, 8.0, "the board's mode as the rail's, then one try to put the arm under power, behind the "
+                                          "student's own"),
 }
 
 # Who can block at once, by what the arm is doing: the node lets one of recording, program, hand and cloud run at a time.

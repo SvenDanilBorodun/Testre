@@ -52,7 +52,7 @@ class Power:
         """``ready()``: the arm is there and the engine sees it. ``changed()`` hears that ``refusal`` is another one."""
         self._link, self._readings, self._ready, self._changed = link, readings, ready, changed
         self.refusal: Optional[Answer] = None    # what stands between the arm and its power
-        self._asking = threading.Lock()          # no try by itself follows the student's „off“
+        self._asking = threading.Lock()          # one at a time: no try by itself follows a student's „off“ or „on“
         self._left = ATTEMPTS                    # tries
         self._next = 0.0
         self._by_itself = True                   # until a student decides about it
@@ -62,7 +62,13 @@ class Power:
 
     def now(self) -> Answer:
         """One try, and what came of it stands."""
+        with self._asking:
+            return self._ask()
+
+    def _ask(self) -> Answer:
         answer = self._link.energise()
+        if answer.ok:
+            self._left = 0
         self._stands(None if answer.ok else answer)
         return answer
 
@@ -111,11 +117,9 @@ class Power:
         elif sample.latches & EXPLAINED:
             return
         with self._asking:
-            if not self._by_itself:
+            if not self._by_itself or self._left == 0:
                 return
             left, self._left, self._next = self._left - 1, 0, now + RETRY_S
-            answer = self.now()
-            if answer.ok:
-                self._left = 0
-            elif answer.code in MAY_PASS:
+            answer = self._ask()
+            if not answer.ok and answer.code in MAY_PASS:
                 self._left = max(left, self._left)       # the probe may have healed while this was asked

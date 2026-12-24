@@ -332,7 +332,8 @@ def without_the_supervisor(output: list) -> list:
     may cut short."""
     return [line for line in output if not re.match(
         r"\[INFO\] \[edubotics_station\]: (the robot's environment: |the arms: |the arm link runs as process )"
-        r"|\[WARN\] \[edubotics_station\]: edubotics_armlink\.client: ", line)]
+        r"|\[WARN\] \[edubotics_station\]: edubotics_armlink\.client: "
+        r"|\[ERROR\] \[edubotics_station\]: the arm link that looks for the arms is killed$", line)]
 
 
 @pytest.mark.stack

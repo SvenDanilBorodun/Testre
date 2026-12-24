@@ -53,7 +53,7 @@
         "test_a_kill_between_the_renames_is_recovered_at_once",
         "test_a_stage_never_takes_over_a_tmp_it_could_not_clear"
       ],
-      "reason": "they hold the swap by two renames, its fixed tmp name and the token's file, none of which the native app has; their Windows halves run there: test_dataset_generations.py::test_a_first_download_that_dies_anywhere_is_whole_or_not_there, test_dataset_generations.py::test_a_swap_that_dies_anywhere_leaves_the_old_content_or_the_new_one, test_dataset_generations.py::test_a_new_dataset_gets_a_name_nobody_has, test_daten_generations.py::test_a_kill_in_the_middle_keeps_the_old_dataset_and_its_crash_marker, test_daten_generations.py::test_nothing_takes_the_only_copy_of_a_take_after_a_split_that_died and test_hf_token_memory.py::test_a_token_that_changes_ends_the_running_download",
+      "reason": "they hold the swap by two renames, its fixed tmp name and the token's file, none of which the native app has; their Windows halves run there: test_dataset_generations.py::test_a_first_download_that_dies_anywhere_is_whole_or_not_there, test_dataset_generations.py::test_a_swap_that_dies_anywhere_leaves_the_old_content_or_the_new_one, test_dataset_generations.py::test_a_new_dataset_gets_a_name_nobody_has, test_daten_generations.py::test_a_kill_in_the_middle_keeps_the_old_dataset_and_its_crash_marker, test_daten_generations.py::test_a_split_that_died_costs_no_take_whatever_comes_next and test_hf_token_memory.py::test_a_token_that_changes_ends_the_running_download",
       "closes_by": "owner"
     },
     {

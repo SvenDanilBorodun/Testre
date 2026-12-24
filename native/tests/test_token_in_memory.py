@@ -22,6 +22,7 @@ import http.client
 import json
 from pathlib import Path
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -180,7 +181,15 @@ def _rested(tier) -> None:
 
 
 @pytest.fixture(scope="module")
-def story(tmp_path_factory, product_python):  # noqa: F811
+def read_cache():
+    """The station gives LeRobot a short folder to read through (``robot_env.READ_CACHE``): its whole path comes a second time in
+    a lock's name, which Windows' 259 characters would not hold below a test's own long folder."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        yield Path(folder)
+
+
+@pytest.fixture(scope="module")
+def story(tmp_path_factory, product_python, read_cache):  # noqa: F811
     """The story of the module docstring; what the tests judge."""
     sys.path[:0] = [str(SERVER), str(SERVER / "test")]
     import loopback_hub
@@ -192,8 +201,9 @@ def story(tmp_path_factory, product_python):  # noqa: F811
     for name in ("run/robot-key", "temp", "hf", "datasets", "hub", "storage"):
         (base / name if name in ("hub", "storage") else app / name).mkdir(parents=True)
     (app / "hf" / "token").write_text(MAX, encoding="utf-8")       # left behind by some `hf auth login`
-    environment = tier_environment(app, TMPDIR=str(app / "temp"), TEMP=str(app / "temp"), TMP=str(app / "temp"))
-    told = types.SimpleNamespace(app=app, LENA=LENA, MAX=MAX, holding=loopback_hub.names_holding, answers={},
+    environment = tier_environment(app, TMPDIR=str(app / "temp"), TEMP=str(app / "temp"), TMP=str(app / "temp"),
+                                   HF_DATASETS_CACHE=str(read_cache))
+    told = types.SimpleNamespace(app=app, read_cache=read_cache, LENA=LENA, MAX=MAX, holding=loopback_hub.names_holding, answers={},
                                  python=product_python, environment=environment)
     with loopback_hub.server(base / "hub") as hub:
         told.hub = hub
@@ -319,6 +329,7 @@ def test_nothing_the_app_wrote_said_or_shows_holds_a_token(story):
     process; every command line and environment while they ran."""
     assert story.failed["state"] == "failed" and story.killed["status"] == "Failed"
     assert not (story.app / "hf" / "token").exists(), "a token somebody left behind"
+    assert any(path.is_file() for path in story.read_cache.rglob("*")), "nobody read a dataset through it"
     if sys.platform != "win32":
         assert list((story.app / "hf" / "xet" / "logs").glob("*.log")), "hf_xet was not there"
     assert (story.app / "run" / "robot-key" / "hf_token_key.json").is_file()
@@ -326,7 +337,7 @@ def test_nothing_the_app_wrote_said_or_shows_holds_a_token(story):
     assert "401 for a request with authorization: Bearer hf_" in log and len(log.splitlines()) > len(story.lines)
     assert story.shown[-1][1].startswith("[FEHLER] ") and story.LENA not in str(story.shown)
     for token in (story.LENA, story.MAX):
-        assert story.holding(token, story.app) == []
+        assert story.holding(token, story.app, story.read_cache) == []
         assert [line for line in story.lines if token in line] == []
     assert story.watcher.leaks == []
     assert story.watcher.seen == {(kind, "1") for kind in KINDS}, "a process nobody looked at"

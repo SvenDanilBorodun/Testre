@@ -159,7 +159,7 @@ class Life:
         self.excused |= qb.held_up(self.board, worst_s)
         self.own_fault |= qb.own_fault(self.board, worst_s)
         if self.board.restarted_by_itself():
-            self.restarts.append(self.board.first_reason)
+            self.restarts.append(f"{self.board.first_reason}{', both cores asleep' if self.board.asleep else ''}")
         self.board.close()
         self.board = None
         if self._log:
@@ -420,7 +420,7 @@ def lived(qemu, folder, flash, scenario):
             if life.board is not None:
                 life.power_off()
         if p and life.restarts:
-            p.append(f"the chip restarted by itself: {', '.join(map(str, life.restarts))}")
+            p.append(f"the chip restarted by itself: {'; '.join(life.restarts)}")
         if not p or not life.begin_again():
             break
         if again < qb.REPEATS:
@@ -447,18 +447,19 @@ def power_cuts(qemu, work, images, runs, count, seed):
     return failed, ran, repeated
 
 
-def run_all(qemu, work, shipped, hooked, update_raw, authority_raw, cuts, seed):
+def run_all(qemu, work, shipped, hooked, update_raw, authority_raw, cuts, seed, elves=(None, None)):
     """{scenario: problems}, {scenario: what it measured} and {scenario: how often it was begun again} of the image just
-    built. ``shipped``, ``hooked``: the merged flash of the image and of its copy with the hooks (None: not built)."""
+    built. ``shipped``, ``hooked``: the merged flash of the image and of its copy with the hooks (None: not built); ``elves``: theirs."""
     problems, told, repeated, runs = {}, {}, {}, []
-    for merged, scenarios in ((shipped, SCENARIOS), (hooked, HOOKED)):
+    chips = [qb.emulator(qemu, elf) if elf else qemu for elf in elves]
+    for merged, scenarios, chip in ((shipped, SCENARIOS, chips[0]), (hooked, HOOKED, chips[1])):
         if merged is None:
             continue
         images = Images(merged[APP_AT:APP_AT + fwimage.whole(merged[APP_AT:APP_AT + SLOT])], update_raw, authority_raw)
         start = flash_of(merged, images.image(images.build))
         for name, scenario in scenarios.items():
             label, began = f"update_{name}", time.monotonic()
-            _got, p, again, life = lived(qemu, os.path.join(work, label), start, lambda life, p: scenario(life, images, p))  # noqa: B023
+            _got, p, again, life = lived(chip, os.path.join(work, label), start, lambda life, p: scenario(life, images, p))  # noqa: B023
             problems[label], told[label] = list(p), dict(getattr(life, "told", {}), resent=life.resent,
                                                          seconds=round(time.monotonic() - began, 1))
             if again:
@@ -470,7 +471,7 @@ def run_all(qemu, work, shipped, hooked, update_raw, authority_raw, cuts, seed):
                 print(f"    {problem}", flush=True)
     if cuts and not problems["update_takes"]:
         began, label = time.monotonic(), "update_power_cuts"
-        failed, ran, again = power_cuts(qemu, work, ours, runs, cuts, seed)
+        failed, ran, again = power_cuts(chips[0], work, ours, runs, cuts, seed)
         problems[label] = [f"{what}: {'; '.join(p)}" for what, p in failed.items()]
         told[label] = {"cuts": cuts, "seed": seed, "after": dict(sorted(ran.items())), "writes": [len(w) for _s, w in runs],
                        "seconds": round(time.monotonic() - began, 1)}
@@ -499,7 +500,7 @@ def main():
                    cwd=out, check=True, stdout=subprocess.DEVNULL)
     problems, _told, _again = run_all(fwbuild.qemu_path(), "/work_update", read("/merged.bin"), None,
                                       fwbuild.key_raw(read("verification_pub.pem")), fwbuild.key_raw(read("authority_pub.pem")),
-                                      cuts, seed)
+                                      cuts, seed, (os.path.join(out, "edubotics_hat_a.elf"), None))
     return 1 if any(problems.values()) else 0
 
 

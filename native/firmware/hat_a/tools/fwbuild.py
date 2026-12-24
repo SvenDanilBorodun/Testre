@@ -383,7 +383,8 @@ def qemu_board(variant, build_number, git_sha, keys, motion, cuts, seed):
         add_hooks(proj)
         idf_build("/work_hooked", variant, build_number, git_sha, "build_hooked.log", **motion)
         hooked = merged_flash("/work_hooked/build", "hooked")
-    found = qb.run_all(variant, qemu_path(), shipped, hooked, "/work_qemu_board", motion["tracker"])
+    elves = (f"/work_a/build/{PROJECT}.elf", None if hooked is None else f"/work_hooked/build/{PROJECT}.elf")
+    found = qb.run_all(variant, qemu_path(), shipped, hooked, "/work_qemu_board", motion["tracker"], elves)
     if variant == "diag" or motion["fail_self_test"]:   # neither takes an update of its own to the end
         return found
 
@@ -391,7 +392,7 @@ def qemu_board(variant, build_number, git_sha, keys, motion, cuts, seed):
         with open(path, "rb") as fh:
             return fh.read()
     update = qu.run_all(qemu_path(), "/work_qemu_board", read(shipped), read(hooked), key_raw(read(keys[0])),
-                        key_raw(read(keys[1])), cuts, seed)
+                        key_raw(read(keys[1])), cuts, seed, elves)
     return tuple({**a, **b} for a, b in zip(found, update))
 
 

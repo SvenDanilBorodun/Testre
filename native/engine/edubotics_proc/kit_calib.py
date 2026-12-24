@@ -230,7 +230,7 @@ def described(path, sid=None, private: bool = False) -> str:
 
 
 def _named(error: OSError) -> str:
-    return f"{type(error).__name__} {getattr(error, 'winerror', None) or error.errno or 'no answer'}"
+    return f"{type(error).__name__} {getattr(error, 'winerror', None) or getattr(error, 'errno', None) or 'no answer'}"
 
 
 def file_verdict(path, sid: str) -> str:
@@ -353,7 +353,7 @@ def survey(calib, own: str = "") -> Found:
             try:
                 records, found.lists[name] = within(min(ANSWER_S, left), lambda name=name: _folder(Path(calib, name)))
                 found.records.extend(records)
-            except OSError as error:         # a TimeoutError is one
+            except Exception as error:       # noqa: BLE001 - a TimeoutError; and whatever another account wrote ends no start
                 (held if getattr(error, "winerror", None) in (32, 33) else found.unread)[name] = _named(error)
         late = time.monotonic() - began
         waiting = [name for name in held if late < (OWN_S if name == own else PATIENCE_S)]

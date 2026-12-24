@@ -912,6 +912,32 @@ def test_a_date_that_is_none_is_the_oldest(kit, disk, given):
     assert newest(kit) == [(A, "2010-01-01T00:00:00Z"), (B, "")]
 
 
+@pytest.mark.parametrize("unread, blind", [(7, {}), ("S-1-5-21", 3), ([[1], {}, None, B], []), (None, "x"), (True, {"x": 7, "y": [[1]], "z": None})])
+def test_folders_that_are_none_in_a_list_are_none(kit, disk, unread, blind):
+    """Every account writes its own list, and every other account's start reads it."""
+    put(kit, disk, A, "2030-01-01T00:00:00Z")
+    path = kit / "calib" / A / "calibration" / "seen.json"
+    path.write_text(json.dumps({"v": 1, "seen": [], "holds": None, "code": "", "unread": unread, "blind": blind}))
+    disk.change(path, owner=A)
+    found = kit_calib.survey(kit / "calib")
+    assert found.unread == {} and [record.blind for record in found.records] == [frozenset({B} if isinstance(unread, list) else ())]
+    assert newest(kit) == [(A, "2030-01-01T00:00:00Z")]
+
+
+def test_whatever_one_folder_does_to_us_the_others_count(kit, disk, monkeypatch):
+    put(kit, disk, A, "2030-01-01T00:00:00Z")
+    put(kit, disk, B, "2031-01-01T00:00:00Z")
+    folder = kit_calib._folder
+
+    def breaks(path):
+        if path.name == B:
+            raise ValueError("nobody thought of it")
+        return folder(path)
+    monkeypatch.setattr(kit_calib, "_folder", breaks)
+    found = kit_calib.survey(kit / "calib")
+    assert found.unread == {B: "ValueError no answer"} and [record.folder for record in found.records] == [A]
+
+
 def test_a_ring_of_claims_ends(kit, disk):
     """Three lists of which each calls the next one older: no honest three do."""
     others = [B.replace("1002", str(number)) for number in (1003, 1004)]

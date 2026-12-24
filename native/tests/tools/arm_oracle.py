@@ -28,7 +28,7 @@ import tempfile
 import types
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
-from edubotics_station import arm_watch, kit_state, policy, supervisor as s  # noqa: E402
+from edubotics_station import arm_watch, kit_state, policy, robot_env, supervisor as s  # noqa: E402
 
 BOARD_LETS_GO_S, LATER_AFTER_A_RESTART = 300.0, 1 / 0.95
 SAYS_EVERY_S = 5.0                     # the contract's words: at least this often
@@ -135,7 +135,7 @@ class World:
     def pair_starts(self, *given) -> None:
         station, end = self.station, types.SimpleNamespace(number=1, close=lambda: None)
         station._spawn, station._arm_link = self.spawned, types.SimpleNamespace(argv=lambda _: [])
-        station._tier, station._prepared = (lambda *_: []), s.Prepared({}, [], "legacy")
+        station._tier, station._prepared = (lambda *_: []), s.Prepared({}, robot_env.cameras_of(kit_state.Kit([], "legacy", False, "")))
         real = s.channel, s.multiprocessing
         s.channel = types.SimpleNamespace(ChildEnd=lambda _: end, pair=lambda: (end, end))
         s.multiprocessing = types.SimpleNamespace(Pipe=lambda duplex: (1, 2))

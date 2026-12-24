@@ -35,8 +35,8 @@ from edubotics_proc import channel, spawn  # noqa: E402
 
 FOUND = {"follower_code": "ok", "follower_port": "COM7", "follower_state": "ok", "leader_code": "ok",
          "leader_port": "COM9", "leader_state": "ok", "torqued": False, "firmware_version": "1.0.0", "firmware_protocol": 1}
-CAMERAS = [{"path": "cam-a", "name": "Turm-Kamera (USB 1)", "role": None},
-           {"path": "cam-b", "name": "Kamera (USB 2)", "role": None}]
+CAMERAS = [{"path": "cam-a", "name": "Turm-Kamera (USB 1)", "arrived": 11, "sure": "alone"},
+           {"path": "cam-b", "name": "Kamera (USB 2)", "arrived": 12, "sure": "alone"}]
 
 
 _NOTING = threading.Lock()
@@ -108,8 +108,8 @@ class Capture:
     def __init__(self, folder: Path) -> None:
         self._folder = folder
 
-    def argv(self, control: int) -> list[str]:
-        return _argv("capture", self._folder, "--control", str(control))
+    def argv(self, control: int, pictures: int) -> list[str]:
+        return _argv("capture", self._folder, "--control", str(control), "--pictures", str(pictures))
 
 
 def tier_argv(folder: Path):
@@ -247,17 +247,37 @@ def _watch_the_peer(stage: Stage, orders: dict, arguments) -> int:
 
 
 def _capture(stage: Stage, orders: dict, arguments) -> int:
+    from multiprocessing import connection
+
     control = channel.Channel.from_handle(arguments.control)
-    control.send("state", ok=orders.get("ok", True), code=orders.get("code", ""))
+    end = connection.PipeConnection if sys.platform == "win32" else connection.Connection
+    pictures = end(arguments.pictures, readable=False)
+    control.send("state", opens=orders.get("opens", True), ok=orders.get("ok", True), code=orders.get("code", ""), message=orders.get("message", ""), cameras=[])
     for line in control.lines():
         event = json.loads(line)
         stage.note("capture", event["event"], **{key: value for key, value in event.items() if key != "event"})
         if orders.get("silent"):
             continue
         if event["event"] == "scan":
-            control.send("scan_result", cameras=orders.get("cameras", CAMERAS))
+            if "finds" in orders:
+                control.send("camera_is", **orders["finds"])
+            found = [{"arrived": 11, "sure": "alone", **camera} for camera in orders.get("cameras", CAMERAS)]
+            control.send("scan_result", cameras=found, message=orders.get("unlisted", ""))
         elif event["event"] == "probe":
-            control.send("probe_result", reason_de=orders.get("reason_de"), log_de=orders.get("log_de"))
+            for _ in range(orders.get("works", 0)):
+                control.send("working")
+                time.sleep(orders.get("works_s", 0.2))
+            control.send("probe_result", reason_de=orders.get("reason_de"), log_de=orders.get("log_de"),
+                         stopped=orders.get("stopped", False))
+        elif event["event"] == "preview_start" and "previews" in orders:
+            for jpeg in orders["previews"]:                       # letters in a picture's place
+                pictures.send_bytes(event["number"].to_bytes(4, "big") + jpeg.encode())
+                time.sleep(orders.get("every_s", 0.0))
+            if orders.get("previews_end", True):
+                pictures.send_bytes(event["number"].to_bytes(4, "big"))
+        elif event["event"] == "bridge_start":
+            for change in orders.get("cameras_change", ()):
+                control.send(**change)
         elif event["event"] == "dies":
             return 1
         elif event["event"] == "shutdown":
@@ -289,7 +309,7 @@ def _sandbox(stage: Stage, orders: dict, arguments) -> int:
 def main() -> int:
     who, _, folder, *own = sys.argv[1:]
     parser = argparse.ArgumentParser()
-    for name in ("--ipc-handle", "--control", "--arm-link"):
+    for name in ("--ipc-handle", "--control", "--arm-link", "--pictures"):
         parser.add_argument(name, type=int)
     arguments = parser.parse_args(own)
     stage = Stage(Path(folder))

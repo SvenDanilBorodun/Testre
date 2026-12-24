@@ -527,24 +527,26 @@ def test_the_tier_and_the_sidecar_hold_the_secret_to_one_rule():
 
 @pytest.mark.depsfree
 def test_the_secret_is_read_once_and_handed_to_the_sidecar():
-    """ONE read of a process's stdin in the whole engine: the station's own (its one-time key, C4-07) and the tier's,
-    ``__main__.main``'s ``internal_http.read_secret`` before the boot, whose secret ``bootstrap.boot`` takes as a
-    required keyword and hands to ``SidecarSupervisor`` - a second read would find stdin consumed and start no
-    sidecar."""
+    """One place reads a process's stdin: the station's ``__main__`` (its one-time key, C4-07) and the tier's, whose first
+    line is the secret ``bootstrap.boot`` takes as a required keyword and hands to ``SidecarSupervisor`` - a second read
+    of it would find stdin consumed and start no sidecar - and whose second is the cameras' preamble (C4-10). Both read before
+    they start a thread, so nobody stands in a read of a standard handle while Windows loads a library for another thread."""
     reads = []
-    for path in sorted(ENGINE.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Attribute) and ast.unparse(node) == "sys.stdin":
-                reads.append(path.relative_to(ENGINE).as_posix())
-    assert reads == ["edubotics_robot/__main__.py", "edubotics_station/__main__.py"]
+    for root in (ENGINE, ENGINE.parent / "capture", ENGINE.parent / "sandbox"):
+        for path in sorted(root.rglob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Attribute) and ast.unparse(node) == "sys.stdin":
+                    reads.append(path.relative_to(root).as_posix())
+    assert reads == ["edubotics_robot/__main__.py"] * 2 + ["edubotics_station/__main__.py"]
     main = [node for node in ast.walk(ast.parse((ENGINE / "edubotics_robot" / "__main__.py").read_text("utf-8")))
             if isinstance(node, ast.FunctionDef) and node.name == "main"][0]
     calls = {ast.unparse(node) for node in ast.walk(main) if isinstance(node, ast.Call)}
     assert "internal_http.read_secret(sys.stdin.buffer)" in calls
-    assert "bootstrap.boot(control, internal_secret=secret)" in calls
+    assert "bootstrap.boot(control, internal_secret=secret, preamble=preamble)" in calls
     boot = [node for node in ast.parse((ENGINE / "edubotics_robot" / "bootstrap.py").read_text("utf-8")).body
             if isinstance(node, ast.FunctionDef) and node.name == "boot"][0]
-    assert [a.arg for a in boot.args.kwonlyargs] == ["internal_secret"] and boot.args.kw_defaults == [None]
+    assert [a.arg for a in boot.args.kwonlyargs] == ["internal_secret", "preamble"]
+    assert boot.args.kw_defaults[0] is None, "the secret has no default"
     made = [ast.unparse(node) for node in ast.walk(boot) if isinstance(node, ast.Call)
             and ast.unparse(node.func) == "sidecar.SidecarSupervisor"]
     assert made == ["sidecar.SidecarSupervisor(control, internal_secret, link_secret=link_secret)"]

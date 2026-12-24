@@ -18,6 +18,8 @@ its torque-on guards, its floor and tower checks, its read tick and its goal wri
 file and reused (`lib/driver_ast.py`, `lib/bench_arm.py`), so the bench behaves like the product; the one
 re-typed piece, one iteration of the driver's write loop, is held byte-equal to that loop by a test.
 
+The app's cameras have a runbook of their own: `CAMERAS.md` (spec C, C4-10).
+
 ## Safety, every session
 
 - A hand near the 12 V switch. Nobody under or beside the arm's fall direction.

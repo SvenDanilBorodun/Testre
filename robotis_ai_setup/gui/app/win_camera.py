@@ -55,6 +55,11 @@ _CAP_PROP_FRAME_WIDTH, _CAP_PROP_FRAME_HEIGHT, _CAP_PROP_FPS = 3, 4, 5
 SCENE_OPEN_PARAMS = (_CAP_PROP_FRAME_WIDTH, scene_split.CAPTURE_W,
                      _CAP_PROP_FRAME_HEIGHT, scene_split.CAPTURE_H,
                      _CAP_PROP_FPS, scene_split.CAPTURE_FPS)
+# Every other camera's in the native app's capture process (spec C, C4-10b). It
+# is what MSMF negotiates by itself, and asking for it would negotiate again
+# (open_capture says what that cost).
+ROLE_OPEN_PARAMS = (_CAP_PROP_FRAME_WIDTH, 640, _CAP_PROP_FRAME_HEIGHT, 480, _CAP_PROP_FPS, 30)
+_CAP_PROP_POS_MSEC = 0
 
 
 def _capture_backend(cv2):
@@ -361,6 +366,10 @@ class SceneCapture:
     def read(self):
         return self.cap.read()
 
+    def sample_ms(self) -> float:
+        """Media Foundation's own time of the last frame read: a diagnostic."""
+        return float(self.cap.get(_CAP_PROP_POS_MSEC) or 0.0)
+
     def release(self):
         self.cap.release()
 
@@ -389,8 +398,9 @@ def _scene_mode(cap, cv2, passthrough: bool) -> SceneMode:
                      fps=number(cv2.CAP_PROP_FPS), passthrough=passthrough)
 
 
-def open_scene_capture(index: int) -> SceneCapture:
-    """Open the tower scene camera in its one mode (spec 40 S1, decision D4).
+def open_scene_capture(index: int, open_params=SCENE_OPEN_PARAMS) -> SceneCapture:
+    """Open the tower scene camera in its one mode (spec 40 S1, decision D4);
+    with ``ROLE_OPEN_PARAMS`` any other camera, by the same rules.
 
     MSMF: ``cv2.VideoCapture(index, cv2.CAP_MSMF, SCENE_OPEN_PARAMS)``; OpenCV
     applies the size and the rate right after the open. With
@@ -415,8 +425,8 @@ def open_scene_capture(index: int) -> SceneCapture:
     """
     cv2 = _import_cv2()
     backend = _capture_backend(cv2)
-    if backend == cv2.CAP_MSMF:
-        cap = cv2.VideoCapture(index, backend, list(SCENE_OPEN_PARAMS))
+    if backend == cv2.CAP_MSMF and open_params != ROLE_OPEN_PARAMS:
+        cap = cv2.VideoCapture(index, backend, list(open_params))
     else:
         cap = cv2.VideoCapture(index, backend)
     if not cap.isOpened():
@@ -425,9 +435,10 @@ def open_scene_capture(index: int) -> SceneCapture:
             f"Kamera mit Index {index} konnte nicht geöffnet werden."
         )
     if backend != cv2.CAP_MSMF:
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, scene_split.CAPTURE_W)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, scene_split.CAPTURE_H)
-        cap.set(cv2.CAP_PROP_FPS, scene_split.CAPTURE_FPS)
+        _, width, _, height, _, fps = open_params
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+        cap.set(cv2.CAP_PROP_FPS, fps)
         cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     cap.set(cv2.CAP_PROP_CONVERT_RGB, 0)
     native = _scene_mode(cap, cv2, passthrough=True)

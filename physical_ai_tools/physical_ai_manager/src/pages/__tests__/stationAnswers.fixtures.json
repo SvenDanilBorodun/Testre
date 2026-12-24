@@ -15,7 +15,7 @@
     "physical_ai_manager": "running",
     "open_manipulator": "exited",
     "physical_ai_server": "exited",
-    "code_runner": "not found"
+    "code_runner": "exited"
    },
    "arms_identified": {
     "leader": null,
@@ -87,7 +87,7 @@
    },
    "sandbox": {
     "ok": false,
-    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+    "message": ""
    }
   }
  },
@@ -122,7 +122,7 @@
     "physical_ai_manager": "running",
     "open_manipulator": "exited",
     "physical_ai_server": "exited",
-    "code_runner": "not found"
+    "code_runner": "exited"
    },
    "arms_identified": {
     "leader": null,
@@ -194,7 +194,7 @@
    },
    "sandbox": {
     "ok": false,
-    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+    "message": ""
    }
   }
  },
@@ -224,7 +224,7 @@
     "physical_ai_manager": "running",
     "open_manipulator": "running",
     "physical_ai_server": "exited",
-    "code_runner": "not found"
+    "code_runner": "exited"
    },
    "arms_identified": {
     "leader": null,
@@ -263,7 +263,7 @@
      "code": "leader_absent",
      "message": ""
     },
-    "torqued": null,
+    "torqued": false,
     "partial_samples": 0,
     "warning": ""
    },
@@ -296,7 +296,7 @@
    },
    "sandbox": {
     "ok": false,
-    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+    "message": ""
    }
   }
  },
@@ -323,7 +323,7 @@
     "physical_ai_manager": "running",
     "open_manipulator": "running",
     "physical_ai_server": "running",
-    "code_runner": "not found"
+    "code_runner": "running"
    },
    "arms_identified": {
     "leader": null,
@@ -394,8 +394,8 @@
     "message": ""
    },
    "sandbox": {
-    "ok": false,
-    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+    "ok": true,
+    "message": ""
    }
   }
  },
@@ -439,7 +439,7 @@
     "physical_ai_manager": "running",
     "open_manipulator": "running",
     "physical_ai_server": "running",
-    "code_runner": "not found"
+    "code_runner": "running"
    },
    "arms_identified": {
     "leader": null,
@@ -478,7 +478,7 @@
      "code": "leader_absent",
      "message": ""
     },
-    "torqued": null,
+    "torqued": true,
     "partial_samples": 0,
     "warning": ""
    },
@@ -510,8 +510,8 @@
     "message": ""
    },
    "sandbox": {
-    "ok": false,
-    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+    "ok": true,
+    "message": ""
    }
   }
  },
@@ -538,7 +538,7 @@
     "physical_ai_manager": "running",
     "open_manipulator": "exited",
     "physical_ai_server": "exited",
-    "code_runner": "not found"
+    "code_runner": "running"
    },
    "arms_identified": {
     "leader": null,
@@ -579,7 +579,7 @@
     },
     "torqued": null,
     "partial_samples": 0,
-    "warning": "Die Roboter-Umgebung hält den Arm nicht mehr. Steht er noch unter Strom, wird er in den nächsten Minuten weich und sinkt ab: Halte ihn fest oder lege ihn ab, keine Hand darunter."
+    "warning": "Die Roboter-Umgebung hält den Arm nicht mehr. Steht er noch unter Strom, kann er jederzeit weich werden und absinken: Halte ihn fest oder lege ihn ab, keine Hand darunter."
    },
    "environment": "down",
    "proxy_notes": [],
@@ -609,8 +609,8 @@
     "message": ""
    },
    "sandbox": {
-    "ok": false,
-    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+    "ok": true,
+    "message": ""
    }
   }
  },
@@ -630,7 +630,7 @@
     "physical_ai_manager": "running",
     "open_manipulator": "exited",
     "physical_ai_server": "exited",
-    "code_runner": "not found"
+    "code_runner": "exited"
    },
    "arms_identified": {
     "leader": "COM9",
@@ -702,7 +702,7 @@
    },
    "sandbox": {
     "ok": false,
-    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+    "message": ""
    }
   }
  },
@@ -722,7 +722,7 @@
     "physical_ai_manager": "running",
     "open_manipulator": "running",
     "physical_ai_server": "running",
-    "code_runner": "not found"
+    "code_runner": "running"
    },
    "arms_identified": {
     "leader": "COM9",
@@ -752,7 +752,7 @@
    "wrist_camera": false,
    "arm": {
     "follower": {
-     "state": "holding",
+     "state": "ok",
      "code": "ok",
      "message": ""
     },
@@ -796,8 +796,8 @@
     "message": ""
    },
    "sandbox": {
-    "ok": false,
-    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+    "ok": true,
+    "message": ""
    }
   }
  },
@@ -817,7 +817,7 @@
     "physical_ai_manager": "running",
     "open_manipulator": "exited",
     "physical_ai_server": "exited",
-    "code_runner": "not found"
+    "code_runner": "exited"
    },
    "arms_identified": {
     "leader": "COM9",
@@ -847,7 +847,7 @@
    "wrist_camera": false,
    "arm": {
     "follower": {
-     "state": "holding",
+     "state": "ok",
      "code": "ok",
      "message": ""
     },
@@ -858,7 +858,7 @@
     },
     "torqued": null,
     "partial_samples": 0,
-    "warning": "Die Roboter-Umgebung hält den Arm nicht mehr. Steht er noch unter Strom, wird er in den nächsten Minuten weich und sinkt ab: Halte ihn fest oder lege ihn ab, keine Hand darunter."
+    "warning": "Die Roboter-Umgebung hält den Arm nicht mehr. Steht er noch unter Strom, kann er jederzeit weich werden und absinken: Halte ihn fest oder lege ihn ab, keine Hand darunter."
    },
    "environment": "waiting",
    "proxy_notes": [
@@ -892,7 +892,7 @@
    },
    "sandbox": {
     "ok": false,
-    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+    "message": ""
    }
   }
  },
@@ -986,7 +986,7 @@
     "physical_ai_manager": "running",
     "open_manipulator": "exited",
     "physical_ai_server": "exited",
-    "code_runner": "not found"
+    "code_runner": "exited"
    },
    "arms_identified": {
     "leader": null,
@@ -1058,7 +1058,7 @@
    },
    "sandbox": {
     "ok": false,
-    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+    "message": ""
    }
   }
  },
@@ -1095,7 +1095,7 @@
     "physical_ai_manager": "running",
     "open_manipulator": "exited",
     "physical_ai_server": "exited",
-    "code_runner": "not found"
+    "code_runner": "exited"
    },
    "arms_identified": {
     "leader": "COM9",
@@ -1167,7 +1167,7 @@
    },
    "sandbox": {
     "ok": false,
-    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+    "message": ""
    }
   }
  },
@@ -1211,7 +1211,7 @@
     "physical_ai_manager": "running",
     "open_manipulator": "exited",
     "physical_ai_server": "exited",
-    "code_runner": "not found"
+    "code_runner": "running"
    },
    "arms_identified": {
     "leader": "COM9",
@@ -1286,8 +1286,8 @@
     "message": ""
    },
    "sandbox": {
-    "ok": false,
-    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+    "ok": true,
+    "message": ""
    }
   }
  },
@@ -1314,7 +1314,7 @@
     "physical_ai_manager": "running",
     "open_manipulator": "running",
     "physical_ai_server": "running",
-    "code_runner": "not found"
+    "code_runner": "running"
    },
    "arms_identified": {
     "leader": "COM9",
@@ -1353,7 +1353,7 @@
      "code": "ok",
      "message": ""
     },
-    "torqued": null,
+    "torqued": true,
     "partial_samples": 0,
     "warning": "Ein Teil der Roboter-Umgebung lässt sich nicht beenden. Der Arm kann noch unter Strom stehen: Halte ihn fest und schalte sein Netzteil aus. Bitte danach den PC neu starten."
    },
@@ -1385,8 +1385,8 @@
     "message": ""
    },
    "sandbox": {
-    "ok": false,
-    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+    "ok": true,
+    "message": ""
    }
   }
  },
@@ -1428,7 +1428,7 @@
     "physical_ai_manager": "running",
     "open_manipulator": "exited",
     "physical_ai_server": "exited",
-    "code_runner": "not found"
+    "code_runner": "exited"
    },
    "arms_identified": {
     "leader": "COM9",
@@ -1475,7 +1475,7 @@
     },
     "torqued": null,
     "partial_samples": 0,
-    "warning": "Die Roboter-Umgebung hält den Arm nicht mehr. Steht er noch unter Strom, wird er in den nächsten Minuten weich und sinkt ab: Halte ihn fest oder lege ihn ab, keine Hand darunter."
+    "warning": ""
    },
    "environment": "down",
    "proxy_notes": [],
@@ -1514,7 +1514,7 @@
    },
    "sandbox": {
     "ok": false,
-    "message": "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
+    "message": ""
    }
   }
  }

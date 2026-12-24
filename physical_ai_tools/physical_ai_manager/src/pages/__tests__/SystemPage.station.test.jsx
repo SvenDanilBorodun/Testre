@@ -428,6 +428,20 @@ describe('how it ended', () => {
     expect(within(card('Daten zurücksetzen')).queryByRole('alert')).toBeNull();
   });
 
+  it('nor how a reset ended', async () => {
+    answers['POST /factory-reset'] = 'reset: something is left';
+    const view = mount(statusOf('follower only'), { refreshAgentStatus: async () => MANY });
+    await press('Daten zurücksetzen');
+    await press('Fortfahren');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'zurücksetzen' } });
+    fireEvent.click(button('Endgültig löschen'));
+    await settled();
+    become(view, { ...MANY, last_end: null, scene_camera_hint: null });
+    await settled();
+    expect(ANSWERS['reset: something is left'].body.message).toBe(MANY.last_reset.message);
+    expect(screen.getAllByText(MANY.last_reset.message)).toHaveLength(1);
+  });
+
   it('and the tower\'s own refusal is not said twice', async () => {
     answers['POST /scene-camera-profile'] = 'tower: refused';
     const view = mount(statusOf('both arms'), { refreshAgentStatus: async () => MANY });
@@ -576,12 +590,19 @@ describe('the environment', () => {
   });
 
   it('why own programs do not run', () => {
-    const view = mount(statusOf('follower only'));
-    expect(within(env()).getByText(statusOf('follower only').sandbox.message)).toBeInTheDocument();
-    become(view, { ...statusOf('follower only'), sandbox: { ok: true, message: '' } });
-    expect(env().textContent).not.toMatch(/Python/);
-    become(view, { ...statusOf('follower only'), sandbox: { ok: false } });
+    const why = 'Diese Programme laufen auf diesem PC nicht. Bitte die IT ansprechen.';
+    const up = statusOf('up, no leader');
+    const runner = (is) => ({ ...up.container_status, code_runner: is });
+    const view = mount({ ...statusOf('follower only'), sandbox: { ok: false, message: why } });
+    expect(within(env()).getByText(why)).toBeInTheDocument();
+    become(view, { ...up, sandbox: { ok: false }, container_status: runner('exited') });
     expect(within(env()).getByText(STATION_DE.sandbox)).toBeInTheDocument();
+    // They come with the environment: nothing is wrong while none runs, nor before the first word of a new one.
+    for (const status of [statusOf('follower only'), statusOf('starting'), up,
+      { ...up, sandbox: { ok: false, message: '' }, container_status: runner('running') }]) {
+      become(view, status);
+      expect(env().textContent).not.toMatch(/Python/);
+    }
   });
 
   it('„Cloud-Modus“ needs no arm and starts nothing', async () => {

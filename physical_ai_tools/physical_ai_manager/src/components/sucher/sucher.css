@@ -637,6 +637,8 @@ select.su-field {
 }
 /* „Der Arm wird weich“ stands above every tab (ArmWarning.jsx; three lines at 200 % zoom): no toast on its words. */
 :root[data-ui='sucher']:has(.arm-warning) [data-rht-toaster] { margin-top: 84px; }
+/* A login that is higher than what is left below it would lie on its last line: it scrolls there, and begins at its top. */
+:root[data-ui='sucher'] .arm-warning ~ .su-login { flex: 1 1 0; height: auto; min-height: 0; overflow-y: auto; align-items: safe center; }
 
 /* ── EbUI hooks (§3.4): paint only, never geometry ──────────────────────────── */
 

@@ -128,6 +128,7 @@ export function readStation(status, { starting = false, stopping = false, silent
   if (stopping) phase = 'stopping';
   else if (starting && (phase === null || AT_REST.includes(phase))) phase = 'preparing';
   const environment = silent ? SILENT : status ? ENVIRONMENT_DE[phase ?? (said.robot_tier_up ? 'up' : 'down')] : ASKED;
+  const up = !silent && (phase === 'up' || (phase === null && !!said.robot_tier_up));
   // Something of the environment runs, or is on its way in or out.
   const active = !!said.robot_tier_up || (phase !== null && !AT_REST.includes(phase));
 
@@ -137,7 +138,7 @@ export function readStation(status, { starting = false, stopping = false, silent
     looking: phase === 'looking',
     environment,
     starting: !silent && ON_ITS_WAY.includes(phase),
-    up: !silent && (phase === 'up' || (phase === null && !!said.robot_tier_up)),
+    up,
     ended: starting ? null : endOf(said.last_end),
     // Whoever stopped a start asked for that end.
     endedAsAsked: objectOf(said.last_end).code === 'cancelled',
@@ -152,7 +153,8 @@ export function readStation(status, { starting = false, stopping = false, silent
     cablesHelp: CABLES.includes(follower.code),
     proxyNotes: Array.isArray(said.proxy_notes) ? said.proxy_notes.filter((line) => textOf(line) !== '') : [],
     captureLine: problemOf(said.capture, STATION_DE.capture),
-    sandboxLine: problemOf(said.sandbox, STATION_DE.sandbox),
+    // The students' programs come and go with the environment: without a word of the station's that is no fault.
+    sandboxLine: problemOf(said.sandbox, up && objectOf(said.container_status).code_runner !== 'running' ? STATION_DE.sandbox : ''),
     kitLine: kitLineOf(kit.arm_check),
     untrustedLine: untrustedLineOf(kit.untrusted_folders),
     version: textOf(said.agent_version),

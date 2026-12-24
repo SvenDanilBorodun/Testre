@@ -38,7 +38,7 @@ import fake_sandbox  # noqa: E402
 
 from edubotics_proc import sandbox  # noqa: E402
 from edubotics_sandbox import broker as product  # noqa: E402
-from edubotics_sandbox import run, win_acl, win_spawn  # noqa: E402
+from edubotics_sandbox import run, run_folder, win_acl, win_spawn  # noqa: E402
 
 WINDOWS = sys.platform == "win32"
 # A program's whole run took 0.1 to 1.5 s on a workstation. A two-core runner behind a virus scanner is far slower, and a
@@ -238,6 +238,20 @@ class Program:
 
     def story(self) -> str:
         return f"events {[event for _, event in self.events]!r}; calls {self.calls!r}"
+
+
+class Clearing:
+    """What an ended program left is cleared away no sooner than the test says: a disk that takes its time."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.began, self.may_end = threading.Event(), threading.Event()
+        throw_away = run_folder.throw_away
+
+        def held(folder):
+            self.began.set()
+            assert self.may_end.wait(RUN_S)
+            return throw_away(folder)
+        monkeypatch.setattr(run_folder, "throw_away", held)
 
 
 class Rig:

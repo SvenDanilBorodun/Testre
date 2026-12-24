@@ -137,6 +137,18 @@ def test_stopp_ends_a_program_that_wants_to_stay_within_the_deadline(tier, rig):
     assert rig.folder() == []
 
 
+def test_a_start_right_after_the_last_program_runs(tier, rig, monkeypatch):
+    """And never reads that somebody else is at it, nor, as the robot side says after two seconds without a word, that the
+    environment has to be started again."""
+    clearing = sandbox_rig.Clearing(monkeypatch)
+    try:
+        assert tier.run("print('erstes')\n") == (["erstes"], None) and clearing.began.wait(sandbox_rig.RUN_S)
+        threading.Timer(3.0, clearing.may_end.set).start()
+        assert tier.run("print('zweites')\n") == (["zweites"], None)
+    finally:
+        clearing.may_end.set()
+
+
 def test_without_a_broker_a_program_is_refused_as_today(tier, rig):
     rig.broker.shutdown()
     assert tier.run("print(1)\n")[1] == tier.sentence("runner_down")

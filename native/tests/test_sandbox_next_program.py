@@ -214,6 +214,97 @@ def test_programs_that_follow_each_other_at_once_all_reach_the_robot(rig):
         one.join(sandbox_rig.RUN_S)
 
 
+@pytest.fixture
+def clearing(rig, monkeypatch):
+    monkeypatch.setattr(product, "CLEAN_UP_S", 10 * sandbox_rig.RUN_S)          # nothing here ends by itself
+    made = sandbox_rig.Clearing(monkeypatch)
+    yield made
+    made.may_end.set()
+    for thread in threading.enumerate():     # they still read their pipes, and the next test has others
+        if thread.name in ("control-conn", "start-conn-watch"):
+            thread.join(5.0)
+
+
+def _an_ended_one(rig, clearing, stopped: bool):
+    """A program that is over for the robot side, while what it left is still being cleared away."""
+    program = rig.start("print('da')\n" + ("import time\ntime.sleep(600)\n" if stopped else ""))
+    if stopped:
+        program.line("da")
+        assert rig.ask({"ev": "kill", "run_id": program.run_id})["ev"] == "killed"
+    else:
+        program.until(lambda: program.events and program.end["ev"] == "exited")
+    assert clearing.began.wait(sandbox_rig.RUN_S)
+    return program
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_start_waits_for_the_clearing_away_of_the_last_program(rig, clearing, stopped):
+    """Run 51597061163: the clearing took more than a second, and the student was told that somebody else is at it."""
+    first = _an_ended_one(rig, clearing, stopped)
+    second = rig.start(CALLS["python"][0])
+    second.until(lambda: second.events)
+    assert second.end == {"ev": "started"}, "the robot side waits two seconds for this word: " + second.story()
+    time.sleep(1.5 * product.supervisor.L.BUSY_WAIT_S)
+    assert [event["ev"] for _, event in second.events] == ["started"] and second.calls == [], second.story()
+    clearing.may_end.set()
+    assert second.wait().said == ["da"] and ("log", ["x"]) in second.calls, second.story()
+    first.close()
+
+
+@pytest.fixture
+def ran(monkeypatch):
+    """The names of the runs that had their turn."""
+    names, execute = [], product.Run.execute
+    monkeypatch.setattr(product.Run, "execute", lambda run: (names.append(run.run_id), execute(run))[1])
+    return names
+
+
+@pytest.mark.depsfree
+def test_a_stopp_ends_a_start_that_waits(rig, clearing, ran):
+    """At once, and for good: it does not run when its turn comes, and the one after it does."""
+    first = _an_ended_one(rig, clearing, False)
+    second = rig.start("print('nie')\n")
+    second.until(lambda: second.events)
+    second.conn.close()                      # the robot side's order: its own connection, then the kill
+    assert rig.ask({"ev": "kill", "run_id": second.run_id})["ev"] == "killed" and not clearing.may_end.is_set()
+    end = time.monotonic() + sandbox_rig.RUN_S
+    while [thread for thread in threading.enumerate() if thread.name == "control-conn"][1:]:       # the first one's stays
+        assert time.monotonic() < end, "whoever was stopped still waits"
+        time.sleep(0.01)
+    third = rig.start("print('drittes')\n")
+    third.until(lambda: third.events)
+    clearing.may_end.set()
+    assert third.wait().said == ["drittes"] and ran == [first.run_id, third.run_id]
+    second.close()
+    first.close()
+
+
+@pytest.mark.depsfree
+def test_a_broker_that_ends_starts_nobody_who_waits(rig, clearing, ran):
+    first = _an_ended_one(rig, clearing, False)
+    second = rig.start("print('nie')\n")
+    second.until(lambda: second.events)
+    rig.broker.shutdown()
+    second.wait()
+    clearing.may_end.set()
+    rig.broker.cleaned_up()
+    assert second.said == [] and ran == [first.run_id], second.story()
+    first.close()
+
+
+@pytest.mark.depsfree
+def test_a_start_does_not_wait_for_ever(rig, clearing, monkeypatch):
+    monkeypatch.setattr(product, "CLEAN_UP_S", 0.3)
+    first = _an_ended_one(rig, clearing, False)
+    second = rig.start("print('nie')\n")
+    second.until(lambda: [event for _, event in second.events if event["ev"] == "exited"])
+    assert second.said == [texts_de.STILL_CLEARING_DE]
+    assert [event.get("kind") for _, event in second.events if event["ev"] == "exited"] == ["refused"]
+    second.close()
+    first.close()
+
+
 @pytest.mark.depsfree
 @pytest.mark.skipif(WINDOWS, reason="there programs do it: test_nothing_a_program_shuts_stays_shut_for_the_next")
 def test_programs_that_shut_the_containers_folder_take_nothing_from_the_next(rig):

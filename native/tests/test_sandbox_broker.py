@@ -553,7 +553,7 @@ def test_a_run_closes_its_job_when_nobody_asks_it_any_more(rig, monkeypatch, cap
 def test_one_program_at_a_time(rig):
     program = rig.start("import time\nprint('da')\ntime.sleep(600)\n")
     program.line("da")
-    assert rig.run("print('zweites')\n").end["ev"] == "busy"
+    assert [event["ev"] for _, event in rig.run("print('zweites')\n").events] == ["busy"]
     rig.ask({"ev": "kill", "run_id": program.run_id})
     program.wait()
     assert rig.run("print('drittes')\n").said == ["drittes"]

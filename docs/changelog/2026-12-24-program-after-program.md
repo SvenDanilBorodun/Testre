@@ -1,0 +1,6 @@
+# 2026-12-24 — a start right after the last program
+
+- **What was seen.** Once on GitHub's Windows machine (run 51597061163), green in every complete run before: the program that followed a stopped or ended one at once was answered `busy`. A student would have read „Die Programmier-Umgebung ist gerade belegt — bitte kurz warten und erneut starten.", with nobody else at it.
+- **Why.** The broker says `exited` or `killed` first and clears away what the program left afterwards: moving its folder may take two seconds, deleting it has no bound. A start waited one second for that and could not wait longer, because the robot side calls the environment dead after two seconds without `started`.
+- **What changed.** A start that comes while an ended program is cleared away hears `started` at once and waits for its turn, ten seconds at most; then a sentence says why. Before, a „Stopp" in that moment took until `busy` came (0.93 s in the worst of four tries on a Mac) and the student read „belegt" for it; now 0.11 to 0.22 s, and nothing is said.
+- **What was not done.** Saying „over" only when the next one can start: after a „Stopp" the robot side goes by `killed`, so the „Stopp" itself would have become as slow as the disk. Today's container keeps its order and its one second; its folder lies in memory.

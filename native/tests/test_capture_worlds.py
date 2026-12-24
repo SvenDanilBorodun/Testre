@@ -17,7 +17,7 @@ Held after every single step:
 * **A role is never on another glass than the one its student chose last**, but for two cases nobody can see, and which are
   counted: ``unseen``, another one of the model that no app saw beside the chosen one since; and ``slept``, two that
   changed places while the PC slept, when Windows kept their old times. Both need two of one model.
-* **A camera that is the only one of its model is never in doubt**, and is back within four quiet seconds.
+* **A camera that is the only one of its model is never in doubt**, and is back within four quiet seconds of looking.
 """
 
 from __future__ import annotations
@@ -211,7 +211,8 @@ def live(seed: int, steps: int = 220, models: int = 2, twins: int = 1, one_seria
         elif what < 0.78 and world.there():
             choose()
         if gives_times and dice.random() < 0.25:
-            continue                             # a hand is quicker than a look a second
+            quiet = 0.0                          # a hand is quicker than a look a second; the promise is an app's that looks
+            continue
         for other in range(1, accounts):         # it looks at its own moments, and hears of the kit when it does
             if dice.random() < 0.1:
                 tell(other)

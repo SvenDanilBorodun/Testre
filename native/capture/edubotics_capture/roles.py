@@ -125,11 +125,11 @@ class Roles:
                 self._cameras[entry["role"]] = camera
             return self._look(devices, now)
 
-    def _is_proven(self, device: mf_devices.Device, camera: _Camera, was_here: bool = False) -> bool:
+    def _is_proven(self, device: mf_devices.Device, camera: _Camera) -> bool:
         """``device``, of its model, is ``camera``: the same plugging-in, by a time that says so, or since this process has seen it
         there from the student's choice on."""
         return _plugged_in(device) == camera.at and (
-            bool(device.arrived) and not device.is_from_before or was_here or (camera.at, camera.kind) in self._offered)
+            bool(device.arrived) and not device.is_from_before or (camera.at, camera.kind) in self._offered)
 
     def look(self, devices: list, now: float) -> list:
         """What a look at the plugged cameras changes: a ``Known`` for each entry of the kit that is not so any more."""
@@ -167,9 +167,9 @@ class Roles:
         cameras = [camera for camera in self._cameras.values() if camera.sure != NOBODY]
         for camera in cameras:                   # those that are where they were, before anybody is looked for
             there = _of_its_model(camera, devices)
-            was_here, camera.is_here = camera.is_here, False
+            camera.is_here = False
             for device in there:
-                if self._is_proven(device, camera, was_here):
+                if self._is_proven(device, camera):
                     camera.is_at(device, frozenset(_plugged_in(one) for one in there if one is not device), now)
             numbered = self._twins.get(camera.kind)
             has_a_twin = camera.kind in self._twins or sum(one.kind == camera.kind for one in cameras) > 1

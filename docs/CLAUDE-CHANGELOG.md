@@ -6,6 +6,10 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-24, `release/2.41` after 2.41.14 (not built): when a backup is whole
+
+- **A backup that lost only its stamp** counted as whole, for no table names the stamp. Undoing a split then put back a dataset of the tower without it: refused to its own robot, and open to every other (from `main`, a028017f). Every reader of the camera, the window and the record rule has a test now in which the stamp is silent exactly once.
+
 ### 2026-12-24, `release/2.41` on top of 2.41.14: whose pictures they are, and nothing old before the new is on the disk
 
 - **Pictures of another take.** „Reparieren“ makes a torn table row again (the entry below), and it took a number of pictures for the proof of whose they are. The takes of a lesson are equally long. With twelve pictures lost in the first take of a lesson of 2.41.9 and twelve in its last, ninety pictures „were“ the first three takes: all three came back whole, each under the pictures of the next, and the gate agreed. The lesson behind a video that LeRobot had rolled into a second file got that file. **A third way needed no torn table**: a save that failed while a collision took the error stop leaves its pictures in the video, and LeRobot's own table gives every take behind it those of the take before; „Reparieren“ and the deletion of the hurt take kept them.

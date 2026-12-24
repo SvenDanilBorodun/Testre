@@ -21,7 +21,6 @@ import math
 import os
 import random
 import re
-import subprocess
 import sys
 import tempfile
 import threading
@@ -48,6 +47,7 @@ from edubotics_armlink.discovery import LeaderLink  # noqa: E402
 from edubotics_armlink.transport import Transport  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import texts_de  # noqa: E402
+from edubotics_devboard import children  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard import teleop_rig as TR  # noqa: E402
@@ -57,10 +57,6 @@ HOLD = S.STATE["hold"]
 LATCH = S.LATCH
 POSE = TR.POSE                       # a pose well inside every window (radians, follower order)
 TELEOP_PY = os.path.join(_REPO, "native", "armlink", "edubotics_armlink", "teleop.py")
-CHILD = [sys.executable, "-m", "edubotics_devboard.armlink_child"]
-CHILD_ENV = dict(os.environ, PYTHONPATH=os.pathsep.join(
-    [os.path.join(_REPO, "native", p) for p in ("devboard", "armlink", "protocol")]
-    + [os.path.join(_REPO, "native", "firmware", "host")]))
 HANG_GUARD_S = 30.0
 
 
@@ -990,19 +986,13 @@ class Heartbeat(RigCase):
         self.assertEqual(written, held, "the goal registers stay: SETPOINT re-writes the held goal, nothing else")
 
 
-def spawn_child(*extra, report=None, keep_parent_end=False):
-    """The arm link as a real child (the devboard harness) on one end of a real pipe: ``(process, engine end,
-    child end or None)`` — the station's copy of the child's end closed unless ``keep_parent_end``."""
+def spawn_child(*extra):
+    """The arm link as a real child (the devboard harness) on one end of a real pipe: ``(child, engine end)``. The
+    station's copy of the child's end is closed."""
     engine_end, child_end = Pipe(duplex=True)
-    args = CHILD + ["--ipc-handle", str(child_end.fileno())] + list(extra)
-    if report:
-        args += ["--report", report]
-    process = subprocess.Popen(args, pass_fds=(child_end.fileno(),), env=CHILD_ENV, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.PIPE)
-    if keep_parent_end:
-        return process, engine_end, child_end
+    child = children.start_arm_link(child_end, *extra)
     child_end.close()
-    return process, engine_end, None
+    return child, engine_end
 
 
 class Beat(threading.Thread):
@@ -1021,11 +1011,10 @@ class Beat(threading.Thread):
             time.sleep(0.05)
 
 
-@unittest.skipIf(sys.platform == "win32", "the POSIX leg: the Windows leg is spike S11/S12")
 class EngineSilenceRealProcess(RigCase):
     def test_latch_within_loose_bound(self):
-        process, end, _ = spawn_child()
-        self.addCleanup(process.kill)
+        child, end = spawn_child()
+        self.addCleanup(child.kill)
         events = []
         client = C.ArmLinkClient.from_connection(end, on_event=events.append)
         self.addCleanup(client.close)
@@ -1059,7 +1048,7 @@ class EngineSilenceRealProcess(RigCase):
                     beat.start()
                     time.sleep(0.2)
         client.shutdown()
-        process.wait(timeout=HANG_GUARD_S)
+        self.assertEqual(child.wait(HANG_GUARD_S), 0, child.said)
 
 
 # ── 4, 5 ──────────────────────────────────────────────────────────────────────
@@ -1284,15 +1273,14 @@ class _RawEngine:
         return self.replies.get(req)
 
 
-@unittest.skipIf(sys.platform == "win32", "the POSIX leg: the Windows leg is spike S11/S12")
 class RelayTimingRealProcess(RigCase):
     # Revision 10 asks 60 s per tick source; the whole test_native_armlink_* suite has ≤ 90 s on CI (acceptance 6),
     # so CI runs EDUBOTICS_RELAY_TIMING_S (default 6 s) and the 60 s run is this variable set to 60 (B14 notes).
     SECONDS = float(os.environ.get("EDUBOTICS_RELAY_TIMING_S", "6"))
 
     def _run(self, tick):
-        process, end, _ = spawn_child("--relay-tick", tick)
-        self.addCleanup(process.kill)
+        child, end = spawn_child("--relay-tick", tick)
+        self.addCleanup(child.kill)
         engine = _RawEngine(end)
         engine.send("I_HELLO", {"ipc_version": ipc.IPC_VERSION, "engine_pid": os.getpid()})
         time.sleep(0.3)
@@ -1313,7 +1301,7 @@ class RelayTimingRealProcess(RigCase):
         print(f"\nRelayTimingRealProcess[{tick}]: {len(periods)} periods over {self.SECONDS:.0f} s, "
               f"p50 {p50:.2f} ms, p99 {p99:.2f} ms (recorded; fails only beyond 50 ms)")
         self.assertLess(p99, 50.0)
-        process.wait(timeout=HANG_GUARD_S)
+        self.assertEqual(child.wait(HANG_GUARD_S), 0, child.said)
 
     def test_period_with_reader_and_sender_busy(self):
         for tick in ("timer", "state"):
@@ -1339,20 +1327,18 @@ class Process(unittest.TestCase):
                 calls = [ast.unparse(c.func) for s in top for c in ast.walk(s) if isinstance(c, ast.Call)]
                 self.assertFalse([c for c in calls if c.endswith(".start") or "Thread" in c], calls)
 
-    @unittest.skipIf(sys.platform == "win32", "the POSIX leg")
     def test_a_child_started_through_main_reports_it(self):
         hostbuild.need_compiler(self)
-        with tempfile.TemporaryDirectory() as tmp:
-            report = os.path.join(tmp, "report.jsonl")
-            process, end, _ = spawn_child("--no-leader", report=report)
-            self.addCleanup(process.kill)
-            client = C.ArmLinkClient.from_connection(end)
-            self.assertTrue(client.connect(timeout_s=HANG_GUARD_S).ok)
-            self.assertTrue(client.shutdown().ok)
-            self.assertEqual(process.wait(timeout=HANG_GUARD_S), 0)
-            with open(report, encoding="utf-8") as fh:
-                up = json.loads(fh.readline())
-            self.assertEqual(up["switch_interval"], 0.0005)
+        report = os.path.join(self.enterContext(tempfile.TemporaryDirectory()), "report.jsonl")
+        child, end = spawn_child("--no-leader", "--report", report)
+        self.addCleanup(child.kill)
+        client = C.ArmLinkClient.from_connection(end)
+        self.assertTrue(client.connect(timeout_s=HANG_GUARD_S).ok, child.said)
+        self.assertTrue(client.shutdown().ok)
+        self.assertEqual(child.wait(HANG_GUARD_S), 0, child.said)
+        with open(report, encoding="utf-8") as fh:
+            up = json.loads(fh.readline())
+        self.assertEqual(up["switch_interval"], 0.0005)
 
 
 if __name__ == "__main__":

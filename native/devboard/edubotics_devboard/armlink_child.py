@@ -12,9 +12,9 @@ The arm link's own ``__main__.main`` runs exactly as the station starts it; only
 is the soft board (the firmware core with the kernel) on the simulated V1 on the WALL clock behind a thread-safe
 port (``WallPort``: every call into the core under one lock, the board's ticks run by whichever read polls, never a
 sleep under the lock), the leader a simulated bus on the wall clock. ``--report`` writes one JSON line when the arm
-link is up — its switch interval, the open file descriptors before ``main`` and once discovery ran (each with what
-it is: its ``/proc/self/fd`` target on Linux, else its kind), and whether any listener, bound socket or FIFO was
-created (``bind``/``listen``/``mkfifo`` are watched) — and a second one when it ends. What the harness itself holds
+link is up — its switch interval, the open file descriptors (Windows: handles) before ``main`` and once discovery ran
+(each with what it is: its ``/proc/self/fd`` target on Linux, else its kind), and whether any listener, bound socket,
+FIFO or named pipe was created (``bind``/``listen``/``mkfifo``/``CreateNamedPipe`` are watched) — and a second one when it ends. What the harness itself holds
 is taken before that baseline: its library build and libffi's closure set-up (``_set_up_libffi``). Used by the
 ``RealProcess`` classes of ``test_native_armlink_*.py``; their bounds are loose (FX-E3).
 """
@@ -127,7 +127,23 @@ class WallPort:
         self.is_open = False
 
 
+def _file_handles() -> dict:
+    """On Windows: every handle of this process that is a file, a device, a pipe or a socket, and which of them. Handles
+    are small multiples of four; ``GetFileType`` answers nothing for one that is free or another kind of object."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetFileType.argtypes = [ctypes.c_void_p]
+    out = {}
+    for number in range(4, 1 << 16, 4):
+        ctypes.set_last_error(0)
+        kind = kernel32.GetFileType(number)
+        if kind or ctypes.get_last_error() == 0:
+            out[number] = {1: "file or directory", 2: "character device", 3: "pipe or socket"}.get(kind, "device")
+    return out
+
+
 def _fds() -> list:
+    if sys.platform == "win32":
+        return sorted(_file_handles())
     try:
         return sorted(int(n) for n in os.listdir("/dev/fd"))
     except OSError:
@@ -141,6 +157,9 @@ _KINDS = ((stat.S_ISSOCK, "socket"), (stat.S_ISFIFO, "pipe"), (stat.S_ISREG, "fi
 def _fd_targets(fds) -> dict:
     """What each listed descriptor is: its ``/proc/self/fd`` target (Linux), else its kind; None for one no longer
     open (the listing's own). Neither ``readlink`` nor ``fstat`` opens a descriptor."""
+    if sys.platform == "win32":
+        kinds = _file_handles()
+        return {str(n): kinds.get(n) for n in fds}
     out = {}
     for n in fds:
         try:
@@ -174,7 +193,7 @@ _CREATED = []
 
 
 def _watch_creations() -> None:
-    """Record every bind, listen and mkfifo of this process (the arm link must create none)."""
+    """Record every bind, listen, mkfifo and CreateNamedPipe of this process (the arm link must create none)."""
     bind, listen = socket.socket.bind, socket.socket.listen
 
     def watched_bind(self, *a, **kw):
@@ -195,6 +214,16 @@ def _watch_creations() -> None:
             return mkfifo(*a, **kw)
 
         os.mkfifo = watched_mkfifo
+    if sys.platform == "win32":
+        import _winapi  # noqa: PLC0415 - Windows only
+
+        create = _winapi.CreateNamedPipe
+
+        def watched_create(*a, **kw):
+            _CREATED.append("CreateNamedPipe")
+            return create(*a, **kw)
+
+        _winapi.CreateNamedPipe = watched_create
 
 
 def main(argv=None) -> int:

@@ -9,16 +9,14 @@ The station creates the channel (``multiprocessing.Pipe``: a socketpair on POSIX
 link; there is no name, no listener and no authkey. A silent peer costs the arm link its handshake deadline and
 nothing else: no valid ``I_HELLO`` within ``IPC_HELLO_WAIT_S`` (120 s), or a frame begun and not completed within
 2.0 s, is exit 4. Logic tests run on the injected clock; a class whose name says ``RealProcess`` runs the arm link's
-real ``main`` as a child process on a real end (POSIX in CI; the Windows leg is spike S11/S12), its bounds loose.
+real ``main`` as a child process on a real end, on Windows too (the native proof), its bounds loose.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import signal
 import socket
-import subprocess
 import sys
 import tempfile
 import time
@@ -36,31 +34,16 @@ from edubotics_armlink import client as C  # noqa: E402
 from edubotics_armlink import clock as _clock  # noqa: E402
 from edubotics_armlink import ipc  # noqa: E402
 from edubotics_armlink import link as L  # noqa: E402
+from edubotics_devboard import children  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard import teleop_rig as TR  # noqa: E402
 
-NATIVE_PATH = os.pathsep.join([os.path.join(_REPO, "native", p) for p in ("devboard", "armlink", "protocol")]
-                              + [os.path.join(_REPO, "native", "firmware", "host")])
 HANG_GUARD_S = 30.0
+ON_WINDOWS = sys.platform == "win32"
 
 
-def child_env(tmp=None):
-    env = dict(os.environ, PYTHONPATH=NATIVE_PATH)
-    if tmp is not None:
-        env.update(TMPDIR=tmp, TEMP=tmp, TMP=tmp)
-    return env
-
-
-def spawn(args, fds, env=None):
-    return subprocess.Popen([sys.executable] + args, pass_fds=fds, env=env or child_env(), stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
-
-
-def armlink_child(fd, *extra, report=None, env=None):
-    args = ["-m", "edubotics_devboard.armlink_child", "--ipc-handle", str(fd), "--no-leader"] + list(extra)
-    if report:
-        args += ["--report", report]
-    return spawn(args, (fd,), env)
+def child_env(tmp):
+    return dict(os.environ, TMPDIR=tmp, TEMP=tmp, TMP=tmp)
 
 
 def opened_fds(up) -> str:
@@ -108,6 +91,24 @@ class Ipc(unittest.TestCase):
         waited = (clock.monotonic_ns() - begun) / 1e9
         self.assertGreaterEqual(waited, ipc.FRAME_COMPLETE_S)
         self.assertLess(waited, ipc.FRAME_COMPLETE_S + 0.1)
+
+    def test_an_engine_that_is_gone_before_anybody_looks_is_the_end_and_no_fault(self):
+        """On a real pipe, with and without a last frame in it. On Windows ``poll`` itself reports the closed end, as
+        ``BrokenPipeError``; taken for a broken stream it would end the arm link with 4 instead of 0."""
+        for last in (0, 1):
+            with self.subTest(frames_before_the_end=last):
+                ours, engines = Pipe()
+                self.addCleanup(ours.close)
+                got = []
+                reader = ipc.FrameReader(ours, _clock.SYSTEM, lambda body, _at: got.append(body), ipc.FrameWatch())
+                for _ in range(last):
+                    engines.send_bytes(b"a frame")
+                engines.close()
+                for _ in range(last):
+                    self.assertTrue(reader.read_once(1.0))
+                with self.assertRaises(EOFError):
+                    reader.read_once(1.0)
+                self.assertEqual(got, [b"a frame"] * last)
 
     def test_a_hello_of_another_version_is_answered_and_waited_past(self):
         clock = _clock.FakeClock()
@@ -177,7 +178,6 @@ class Ipc(unittest.TestCase):
         self.assertTrue(rig.latch_mask() & S.LATCH["teleop_lost"])
 
 
-@unittest.skipIf(sys.platform == "win32", "the POSIX leg: the Windows leg is spike S11/S12")
 class Outbound(unittest.TestCase):
     """What the bounded queue never drops, and when the process may end (verification of B14, X32, MINOR-7)."""
 
@@ -233,53 +233,72 @@ class IpcRealProcess(unittest.TestCase):
     def setUp(self):
         hostbuild.need_compiler(self)
 
+    def arm_link(self, end, *args, env=None):
+        child = children.start_arm_link(end, "--no-leader", *args, env=env)
+        self.addCleanup(child.kill)
+        return child
+
+    def folder(self):
+        """A folder that goes after the children: on Windows nobody removes a library one of them has loaded."""
+        return self.enterContext(tempfile.TemporaryDirectory())
+
     def test_nothing_to_connect_to(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            temp = os.path.join(tmp, "temp")
-            os.mkdir(temp)
-            report = os.path.join(tmp, "report.jsonl")
-            engine_end, child_end = Pipe()
-            process = armlink_child(child_end.fileno(), report=report, env=child_env(temp))
-            self.addCleanup(process.kill)
-            child_end.close()
-            client = C.ArmLinkClient.from_connection(engine_end)
-            self.addCleanup(client.close)
-            self.assertTrue(client.connect(timeout_s=HANG_GUARD_S).ok)
-            self.assertTrue(client.energise().ok)
-            self.assertTrue(client.shutdown().ok)
-            self.assertEqual(process.wait(timeout=HANG_GUARD_S), 0)
-            with open(report, encoding="utf-8") as fh:
-                up, end = (json.loads(line) for line in fh)
-            self.assertEqual(up["created"] + end["created"], [], "no bind, no listen, no FIFO")
-            self.assertEqual(up["fds_up"], up["fds_before"],
-                             "the arm link opened no file, socket or pipe; opened: " + opened_fds(up))
-            self.assertEqual(end["temp_end"], up["temp_before"], "the temp directory is unchanged")
-            self.assertEqual(sorted(os.listdir(temp)), up["temp_before"])
+        tmp = self.folder()
+        temp = os.path.join(tmp, "temp")
+        os.mkdir(temp)
+        report = os.path.join(tmp, "report.jsonl")
+        engine_end, child_end = Pipe()
+        child = self.arm_link(child_end, "--report", report, env=child_env(temp))
+        child_end.close()
+        client = C.ArmLinkClient.from_connection(engine_end)
+        self.addCleanup(client.close)
+        self.assertTrue(client.connect(timeout_s=HANG_GUARD_S).ok, child.said)
+        energised = client.energise()
+        self.assertTrue(energised.ok, energised)
+        if ON_WINDOWS:
+            self.nobody_else_gets_into_the_pipe()
+        self.assertTrue(client.shutdown().ok)
+        self.assertEqual(child.wait(HANG_GUARD_S), 0, child.said)
+        with open(report, encoding="utf-8") as fh:
+            up, end = (json.loads(line) for line in fh)
+        self.assertEqual(up["created"] + end["created"], [], "no bind, no listen, no FIFO, no named pipe")
+        self.assertTrue(up["fds_before"], "it holds the pipe's end at least")
+        self.assertEqual(up["fds_up"], up["fds_before"],
+                         "the arm link opened no file, socket or pipe; opened: " + opened_fds(up))
+        self.assertEqual(end["temp_end"], up["temp_before"], "the temp directory is unchanged")
+        self.assertEqual(sorted(os.listdir(temp)), up["temp_before"])
+
+    def nobody_else_gets_into_the_pipe(self):
+        """On Windows the station's pipe has a name while it lives; its one instance is taken."""
+        import _winapi
+
+        names = [name for name in os.listdir("\\\\.\\pipe\\") if name.startswith(f"pyc-{os.getpid()}-")]
+        self.assertTrue(names, "the pipe this process made")
+        for name in names:
+            with self.subTest(name), self.assertRaises(OSError) as refused:
+                _winapi.CloseHandle(_winapi.CreateFile("\\\\.\\pipe\\" + name, _winapi.GENERIC_READ | _winapi.GENERIC_WRITE,
+                                                       0, 0, _winapi.OPEN_EXISTING, 0, 0))
+            self.assertEqual(refused.exception.winerror, _winapi.ERROR_PIPE_BUSY)
 
     def test_eof_when_the_engine_dies(self):
         engine_end, child_end = Pipe()
-        process = armlink_child(child_end.fileno())
-        self.addCleanup(process.kill)
+        child = self.arm_link(child_end)
         child_end.close()
         client = C.ArmLinkClient.from_connection(engine_end)
-        self.assertTrue(client.connect(timeout_s=HANG_GUARD_S).ok)
+        self.assertTrue(client.connect(timeout_s=HANG_GUARD_S).ok, child.said)
         client.close()                                      # the engine dies: its end closes
-        self.assertEqual(process.wait(timeout=HANG_GUARD_S), 0)
+        self.assertEqual(child.wait(HANG_GUARD_S), 0, child.said)
 
     def test_station_must_close_its_copies(self):
-        engine_script = ("import sys, time; from multiprocessing.connection import Connection; "
-                         "sys.path[:0] = sys.argv[2:]; from edubotics_armlink import ipc; "
-                         "c = Connection(int(sys.argv[1])); "
-                         "c.send_bytes(ipc.encode('I_HELLO', {'ipc_version': ipc.IPC_VERSION, 'engine_pid': 3})); "
-                         "time.sleep(60)")
+        engine_code = ("import time\nfrom edubotics_armlink import ipc\nc = ipc.connection_from_handle(int(sys.argv[1]))\n"
+                       "c.send_bytes(ipc.encode('I_HELLO', {'ipc_version': ipc.IPC_VERSION, 'engine_pid': 3}))\n"
+                       "time.sleep(60)")
         for close_copies in (False, True):
-            with self.subTest(station_closes_its_copies=close_copies), tempfile.TemporaryDirectory() as tmp:
-                report = os.path.join(tmp, "report.jsonl")
+            with self.subTest(station_closes_its_copies=close_copies):
+                report = os.path.join(self.folder(), "report.jsonl")
                 armlink_end, engine_end = Pipe()
-                armlink = armlink_child(armlink_end.fileno(), report=report)
-                self.addCleanup(armlink.kill)
-                engine = spawn(["-c", engine_script, str(engine_end.fileno())] + NATIVE_PATH.split(os.pathsep),
-                               (engine_end.fileno(),))
+                armlink = self.arm_link(armlink_end, "--report", report)
+                engine = children.start_code(engine_code, engine_end.fileno(), ends=[engine_end])
                 self.addCleanup(engine.kill)
                 if close_copies:
                     armlink_end.close()
@@ -288,44 +307,69 @@ class IpcRealProcess(unittest.TestCase):
                 while not (os.path.exists(report) and os.path.getsize(report)) and time.monotonic() < deadline:
                     time.sleep(0.02)                        # the arm link is up …
                 time.sleep(0.3)                             # … and the engine's hello, sent at its start, arrived
-                engine.send_signal(signal.SIGKILL)
-                engine.wait(timeout=HANG_GUARD_S)
+                engine.kill()
                 if close_copies:
-                    self.assertEqual(armlink.wait(timeout=HANG_GUARD_S), 0, "the survivor sees EOF")
+                    self.assertEqual(armlink.wait(HANG_GUARD_S), 0, ["the survivor sees EOF", *armlink.said])
                 else:
                     time.sleep(1.0)
                     self.assertIsNone(armlink.poll(), "a dead peer is never seen while the station holds both ends")
                     armlink.kill()
-                    armlink.wait(timeout=HANG_GUARD_S)
                     armlink_end.close()
                     engine_end.close()
 
+    @unittest.skipIf(ON_WINDOWS, "a Windows pipe hands over whole messages, so a frame cannot stop in its middle: "
+                                 "test_a_cut_off_frame_is_a_whole_message_on_windows")
     def test_a_half_frame_ends_it_with_exit_4(self):
         engine_end, child_end = socket.socketpair()
-        process = armlink_child(child_end.fileno())
-        self.addCleanup(process.kill)
+        child = self.arm_link(child_end)
         child_end.close()
         self.addCleanup(engine_end.close)
         engine_end.sendall(b"\x00\x00\x00\x40\x01\x80")       # a length header and two bytes of its body
         started = time.monotonic()
-        self.assertEqual(process.wait(timeout=HANG_GUARD_S), 4)
+        self.assertEqual(child.wait(HANG_GUARD_S), 4, child.said)
         waited = time.monotonic() - started
         self.assertGreater(waited, ipc.FRAME_COMPLETE_S - 0.2)
         self.assertLess(waited, ipc.FRAME_COMPLETE_S + 5.0, "process start included; the deadline is 2.0 s")
 
+    @unittest.skipUnless(ON_WINDOWS, "a socket is a stream: test_a_half_frame_ends_it_with_exit_4")
+    def test_a_cut_off_frame_is_a_whole_message_on_windows(self):
+        engine_end, child_end = Pipe()
+        child = self.arm_link(child_end)
+        child_end.close()
+        engine_end.send_bytes(ipc.encode("I_HELLO", {"ipc_version": ipc.IPC_VERSION, "engine_pid": 1})[:2])
+        time.sleep(ipc.FRAME_COMPLETE_S + 0.5)
+        client = C.ArmLinkClient.from_connection(engine_end)
+        self.addCleanup(client.close)
+        self.assertTrue(client.connect(timeout_s=HANG_GUARD_S).ok, ["dropped as a bad frame, nobody waits", *child.said])
+        self.assertTrue(client.shutdown().ok)
+        self.assertEqual(child.wait(HANG_GUARD_S), 0, child.said)
+
     def test_exit_codes_for_arguments_and_handles(self):
-        bad = spawn(["-m", "edubotics_armlink", "--follower", "auto"], ())
-        self.assertEqual(bad.wait(timeout=HANG_GUARD_S), 2, "no --ipc-handle: bad arguments")
+        def ends_with(*args, ends=()):
+            child = children.start_module("edubotics_armlink", *args, ends=ends)
+            self.addCleanup(child.kill)
+            return child.wait(HANG_GUARD_S)
+
+        class Handle:
+            """A file's own number for a child: on Windows the handle behind the C runtime's."""
+
+            def __init__(self, fh):
+                self.fh = fh
+
+            def fileno(self):
+                if not ON_WINDOWS:
+                    return self.fh.fileno()
+                import msvcrt
+                return msvcrt.get_osfhandle(self.fh.fileno())
+
+        self.assertEqual(ends_with("--follower", "auto"), 2, "no --ipc-handle: bad arguments")
         with tempfile.TemporaryFile() as fh:
-            notapipe = spawn(["-m", "edubotics_armlink", "--ipc-handle", str(fh.fileno())], (fh.fileno(),))
-            self.assertEqual(notapipe.wait(timeout=HANG_GUARD_S), 3, "a file is no pipe end")
+            self.assertEqual(ends_with("--ipc-handle", Handle(fh).fileno(), ends=[Handle(fh)]), 3, "a file is no pipe end")
         listener = socket.socket()
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
         self.addCleanup(listener.close)
-        unconnected = spawn(["-m", "edubotics_armlink", "--ipc-handle", str(listener.fileno())],
-                            (listener.fileno(),))
-        self.assertEqual(unconnected.wait(timeout=HANG_GUARD_S), 3, "a listening socket is no pipe end")
+        self.assertEqual(ends_with("--ipc-handle", listener.fileno(), ends=[listener]), 3, "a listening socket is no pipe end")
 
 
 if __name__ == "__main__":

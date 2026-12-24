@@ -698,6 +698,22 @@ def test_an_arm_nobody_holds_is_warned_of_until_the_board_has_let_go(tmp_path):
         assert rig.ask("look anew").outcome == supervisor.LOOKED and station.arm_is_alone, "and a look that cannot say"
 
 
+def test_a_look_that_cannot_be_ended_puts_no_hand_at_risk(tmp_path, monkeypatch):
+    """Its arm link never puts an arm under power: „schalte sein Netzteil aus“ is for a part of the environment."""
+    monkeypatch.setattr(supervisor, "LOOK_S", 0.3)
+    monkeypatch.setattr(supervisor, "KILL_WAIT_S", 0.3)
+    kill = supervisor._Child.kill
+    with Rig(tmp_path) as rig:
+        rig.stage.wait_for("arm-link", "exits")
+        rig.wait_for(supervisor.DOWN)
+        rig.stage.order(arm_link={"look_hangs": True})
+        monkeypatch.setattr(supervisor._Child, "kill", lambda child: None)
+        assert rig.ask("look anew").outcome == supervisor.STUCK
+        assert rig.supervisor.phase == supervisor.LOOKING and not rig.supervisor.stuck
+        monkeypatch.setattr(supervisor._Child, "kill", kill)
+        rig.wait_for(supervisor.DOWN)
+
+
 def test_the_time_of_the_arm_counts_from_the_last_of_the_pair(tmp_path, monkeypatch):
     """An arm link that hangs may have held the arm until the moment it is gone."""
     monkeypatch.setattr(supervisor, "ARM_LINK_END_S", 0.3)

@@ -237,21 +237,21 @@ def test_an_off_that_did_not_happen_is_none(answer, sampling):
 
 @pytest.mark.parametrize("profile, waits", [("tower_v1", True), ("legacy", False)])
 def test_only_a_tower_makes_the_way_home_wait_for_the_pull_in(monkeypatch, profile, waits):
-    """The claw is squeezed shut, 0.35 rad outside: the servos take a second and more for it."""
+    """The claw is squeezed shut, 0.25 rad outside: the servos take 0.8 s for it."""
     monkeypatch.setenv("EDUBOTICS_SCENE_CAMERA_PROFILE", profile)
-    with rig_at([0.0, 1.2, 1.2, 0.0, 0.0, -0.35], asked_for=False) as rig:
+    with rig_at([0.0, 1.2, 1.2, 0.0, 0.0, -0.25], asked_for=False) as rig:
         limp(rig)
         assert rig.activate().success
         rig.until(lambda: "trajectory" in whats(rig))
         at = {call.what: call.at for call in rig.link.calls}
-        assert (at["trajectory"] - at["energise"] > 0.8) is waits
+        assert (at["trajectory"] - at["energise"] > 0.6) is waits
 
 
 def test_an_arm_that_falls_silent_in_the_pull_in_is_named_so(monkeypatch):
     from edubotics_robot.arm_bridge import driver
 
     monkeypatch.setenv("EDUBOTICS_SCENE_CAMERA_PROFILE", "tower_v1")
-    with rig_at([0.0, 1.2, 1.2, 0.0, 0.0, -0.35], asked_for=False) as rig:
+    with rig_at([0.0, 1.2, 1.2, 0.0, 0.0, -0.25], asked_for=False) as rig:
         limp(rig)
         assert rig.activate().success
         time.sleep(0.3)
@@ -262,7 +262,7 @@ def test_an_arm_that_falls_silent_in_the_pull_in_is_named_so(monkeypatch):
 def test_an_arm_somebody_let_go_of_in_the_pull_in_is_no_fault_of_the_tower(monkeypatch):
     """A limp claw is not drawn in, so the tower cannot judge it. The reason is the student's „off“ all the same."""
     monkeypatch.setenv("EDUBOTICS_SCENE_CAMERA_PROFILE", "tower_v1")
-    with rig_at([0.0, 1.2, 1.2, 0.0, 0.0, -0.35], asked_for=False) as rig:
+    with rig_at([0.0, 1.2, 1.2, 0.0, 0.0, -0.25], asked_for=False) as rig:
         limp(rig)
         assert rig.activate().success
         time.sleep(0.2)

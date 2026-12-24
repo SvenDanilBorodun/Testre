@@ -86,6 +86,7 @@ class FakeLink:
         self._heartbeat_at = None
         self._was_silent = False
         self._heard_at = float("-inf")
+        self._moved_at = time.monotonic()
         self._booted = time.monotonic()
         self._thread = threading.Thread(target=self._run, daemon=True, name="fake-link-reader")
         self._stopped = threading.Event()
@@ -173,6 +174,12 @@ class FakeLink:
         return self._heartbeat_at is not None and now - self._heartbeat_at < HEARTBEAT_LIMIT_S
 
     def _move(self, now: float) -> None:
+        try:
+            self._step(now)
+        finally:
+            self._moved_at = now
+
+    def _step(self, now: float) -> None:
         silent, self._was_silent = self._was_silent or now - (self._heartbeat_at or 0.0) >= HEARTBEAT_LIMIT_S, False
         if self.state in ("moving", "setpoint") and silent:
             self._latch("link_lost" if self.state == "moving" else "setpoint_lost", True)
@@ -187,7 +194,7 @@ class FakeLink:
         elif self.state == "setpoint" and self._setpoint is not None:
             self.position = list(self._setpoint)
         elif self.state == "hold":
-            step = SEED_RAD_S * PERIOD_S
+            step = SEED_RAD_S * (now - self._moved_at)           # by time: a loaded PC has fewer cycles in a second
             self.position = [min(max(q, min(q + step, lo)), max(q - step, hi)) if not lo <= q <= hi else q
                              for q, (lo, hi) in zip(self.position, WINDOW_RAD)]
 

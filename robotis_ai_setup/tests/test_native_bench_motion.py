@@ -188,6 +188,16 @@ class SoundArms(Gates):
             self.assertEqual((verdict, summary["failures"], summary["not_run"]), ("pass", [], {}))
             self.assertTrue(all(0 < n["max_cycle_us"] <= 3000 for n in summary["cases"].values()))
 
+    def test_x9_counts_only_tenths_of_a_second_without_a_lost_reply(self):
+        """A lost or a broken reply costs a timeout the bar is not about (the owner's word); the same cycle with every reply counts, and an
+        arm that loses replies half of the time says nothing about the cycle."""
+        quick = {"max_cycle_us": 2100, "cycle_overruns": 0, "bus_missed": 0, "bus_corrupt": 0}
+        for lost in ({"bus_missed": 1}, {"bus_corrupt": 1}):
+            numbers, failures = x9.hil.judge_cycles([quick] * 9 + [dict(quick, max_cycle_us=4200, **lost)])
+            self.assertEqual((numbers["max_cycle_us"], numbers["with_lost_replies_us"], failures), (2100, 4200, []))
+            self.assertIn("without a lost reply", " ".join(x9.hil.judge_cycles([quick] * 4 + [dict(quick, **lost)] * 6)[1]))
+        self.assertIn("a cycle took 4.2 ms", " ".join(x9.hil.judge_cycles([quick] * 9 + [dict(quick, max_cycle_us=4200)])[1]))
+
     def test_x10_finds_the_planted_dead_zone(self):
         """To a third of a tick, and what the friction may add to it. A step back has to cross it twice: three ticks already with the factory's one."""
         for shape, dead_zone, friction, back in (("plans its goals", 1, 900, 3), ("slow", 1, 900, 2), ("sagging, stiff gears", 3, 2200, None)):

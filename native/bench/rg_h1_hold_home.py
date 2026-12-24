@@ -934,7 +934,7 @@ def announcement(args):
         legs += [_leg(home, pose) for _name, pose in FALL_STARTS if pose is not None]
         what.append(f"{'Then it' if what else 'It'} is let fall {len(FALL_STARTS)} times: from HOME, from the observation pose and from far out. "
                     "Each fall and each way back up has a question of its own.")
-    return announce.Announcement(" ".join(what), announce.claw(*legs), announce.SERVOS, "fall" if args.part == "fall" else "hold")
+    return announce.Announcement(" ".join(what), announce.claw(*legs), announce.ASKS, "fall" if args.part == "fall" else "hold")
 
 
 def _leg(begin, end):

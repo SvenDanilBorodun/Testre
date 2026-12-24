@@ -535,7 +535,8 @@ def ways_out(number):
     said = [(s, announcement_of(s)) for s in SITTINGS[number].steps]
     moving = {a.by for _s, a in said if a.claw is not None}
     out = [PULL] if moving else ["Nothing is under power today but a loose servo. Pull the 12 V plug when something smells, smokes or gets warm."]
-    for by, where in ((announce.SERVOS, "SW1 in the set-up position, today's driver"), (announce.BOARD, "SW1 in the ESP32 position, the board")):
+    for by, where in ((announce.SERVOS, "SW1 in the set-up position, today's driver"), (announce.ASKS, "SW1 in the set-up position, today's driver"),
+                      (announce.BOARD, "SW1 in the ESP32 position, the board")):
         if by in moving:
             names = [s.name for s, a in said if a.claw is not None and a.by == by]
             out.append(f"**{where}** ({', '.join(names)}): {announce.CTRL_C[by]}")

@@ -48,8 +48,9 @@ class PlayMotion(ArmCase):
                          "SETTLE_MOST_S", "STILL_S", "BAR_CYCLE_US", "LOOP_LAG_S", "REST_TICKS", "SAG_FACTOR", "HEALTH_WARN_CURRENT_US",
                          "HEALTH_WARN_VOLTAGE_DV", "DTR_BAR_US", "STOP_KEY_DEBOUNCE_CYCLES", "JOINT_LIMITS_RAD", "TRACKER_STOP_AQ"):
             self.assertEqual(found[constant].word, values.KEEP, (constant, found[constant]))
-        self.assertEqual(found["TRACKER_NV"].word, values.STOP, "the tracker's own overshoot is a question for the owner")
-        self.assertEqual(found["ACCELERATION_TELEOP"].word, values.OPEN)
+        self.assertEqual(found["TRACKER_NV"].word, values.KEEP, "the tracker passes X4 once its stream is let run out")
+        self.assertEqual(found["STOP_MOST_CM"].word, values.DECIDE)
+        self.assertEqual(found["ACCELERATION_TELEOP"].word, values.MISSING)
         self.assertIn("X8 (noise and heat) decides", found["ACCELERATION_TELEOP"].why)
         self.assertEqual(decisions.acceleration(records.load(folder), "V1-TEST")["proposed"]["TELEOP"], None)
 

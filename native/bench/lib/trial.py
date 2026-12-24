@@ -81,20 +81,18 @@ def closed(records_dir=None):
 
 
 def counts(doc, records_dir=None):
-    """Does a run's record count? One without a trial does. One with a trial does when the servos really carried the value: the
-    ``restore`` after it still found it in all six (a power cycle in between would have taken it), or the trial is still open."""
+    """Does a run's record count? One without a trial does. One with a trial does when the servos really carried the value: the first
+    ``restore`` after it still found it in all six (a power cycle in between would have taken it), or none has looked yet."""
     name = doc["parameters"].get("trial")
     if name is None:
         return True
     value = TRIALS[name][1]
-    if any(n["trial"] == name and n["opened_at"] <= doc["started_at"] <= n["closed_at"] and
-           set(n["found_at_restore"].values()) == {value} for n in closed(records_dir)):
-        return True
     try:
         now = note(records_dir)
     except ValueError:
-        return False
-    return now is not None and now["trial"] == name and now["opened_at"] <= doc["started_at"]
+        now = None
+    return any(n["trial"] == name and n["opened_at"] <= doc["started_at"] <= n.get("restore_began_at", doc["started_at"]) and
+               set(n.get("found_at_restore", {"": value}).values()) == {value} for n in [*closed(records_dir), *([now] if now else [])])
 
 
 RESTORE = "python native/bench/trial_registers.py restore --bench --port <the HAT's servo socket>"
@@ -108,11 +106,14 @@ def check(wanted=None, records_dir=None):
         raise TrialOpen(f"The note of a register trial cannot be read ({exc}): the servos may carry a trial value. Run\n"
                         f"  {RESTORE}\nbefore anything else.") from exc
     name = None if found is None else found["trial"]
-    if name == wanted:
+    if name == wanted and not (found and "restore_began_at" in found):
         return found
     if name is None:
         raise TrialOpen(f"--trial {wanted}: the servos do not carry it. First: python native/bench/trial_registers.py set {wanted} …")
     register, value, _why = TRIALS[name]
+    if "restore_began_at" in found:
+        raise TrialOpen(f"The old values are being put back ({name}, since {found['restore_began_at']}), and that did not come to its end. Finish it "
+                        f"first (SW1 in the set-up position, the arm limp and lying):\n  {RESTORE}")
     raise TrialOpen(f"The servos still carry a trial value: register {register} = {value} ({name}, since {found['opened_at']}). "
                     f"Put them back first (SW1 in the set-up position, the arm limp and lying):\n  {RESTORE}")
 

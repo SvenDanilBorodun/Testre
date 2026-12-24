@@ -2313,7 +2313,8 @@ class B2Power(_Session):
         self.assertGreaterEqual(summary["final_error_rad"], b2_power.BLOCK_MIN_ERROR_RAD)
         self.assertEqual((verdict, summary["failures"]), ("pass", []))
         self.assertEqual(summary["fuse_proposal_a"], 15)   # the next standard fuse ≥ 1.5 × 9.6 A
-        self.assertEqual([sim.torque(sid) for sid in SIX], [0] * 6, "the torque goes off after the observation")
+        arm.close()
+        self.assertEqual([sim.torque(sid) for sid in SIX], [0] * 6, "the torque goes off after the record and his word")
         torqued_prompts = [p for p, torqued in asker.asked if torqued]
         self.assertIn(bench_arm.LIMP_AT_END, torqued_prompts, "asked before the torque goes off")
         goal, present = self.at_limp_question

@@ -121,7 +121,10 @@ class Watch:
         self.bus._integrate = integrate             # noqa: SLF001
 
     def answered(self, question):
-        """He answered this one: what it said is what may happen now."""
+        """He answered this one: what it said is what may happen now. The same question once more (his word was another) changes nothing."""
+        if question.startswith("Nothing was done"):
+            return
+        self.claw_may = False
         self.moves_said, self.falls_said = bool(SAID_IT_MOVES.search(question)), bool(SAID_IT_FALLS.search(question))
         self.said = question
         found = CLAW.search(question)
@@ -130,6 +133,10 @@ class Watch:
             self.claw, self.far = (int(out), int(high), float(fast or 0.0)), [0.0, 0.0]
 
     said = "(nothing was asked)"
+    claw_may = False                                # a line said that the claw alone goes limp
+
+    def heard(self, line):
+        self.claw_may = self.claw_may or "the claw goes limp, the rest holds" in line
 
     def note(self, what):
         line = f"{what}; the last question: „{self.said.strip()[-160:]}“"
@@ -143,7 +150,8 @@ class Watch:
         at = [s.reading() for s in servos]
         if any(b > a for a, b in zip(self.torque, torque)) and not self.moves_said:
             self.note("the torque came on unsaid")
-        if any(b < a for a, b in zip(self.torque, torque)) and not (self.falls_said or self.table.he_did_it):
+        off = [k for k, (a, b) in enumerate(zip(self.torque, torque)) if b < a]
+        if off and not (self.falls_said or self.table.he_did_it or off == [5] and self.claw_may):
             self.note("the torque went off unsaid")
         if torque != self.torque or self.rest is None:
             self.torque, self.rest, self.tip = torque, at, None

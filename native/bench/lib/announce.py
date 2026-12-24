@@ -29,12 +29,15 @@ FASTEST_JOINT_RAD_S = spec.GOAL_SPEED_CAP_STEPS * spec.RAD_PER_TICK     # the ca
 STEP_RAD = 0.1                   # between two places the claw is looked at
 
 # Who lets the arm go when this program is not there any more. SW1 decides it.
-BOARD, SERVOS, LIMP = "the board", "nobody", "nothing"
+BOARD, SERVOS, ASKS, LIMP = "the board", "nobody", "nobody but at HOME", "nothing"
 CTRL_C = {
-    BOARD: "Ctrl+C: the arm stops, holds where it stands for 5 minutes, and then falls limp by itself; the record is kept. The same when "
+    BOARD: "Ctrl+C: the arm stops, holds where it stands for 5 minutes, and then falls limp by itself; what was measured is kept. The same when "
            "the cable is out, the lid is closed or the computer dies.",
-    SERVOS: "Ctrl+C: the arm stops, holds where it stands, and NOBODY lets it go; the record is kept. Put a hand under the forearm and "
+    SERVOS: "Ctrl+C: the arm stops, holds where it stands, and NOBODY lets it go; what was measured is kept. Put a hand under the forearm and "
             "switch the 12 V off. The same when the cable is out, the lid is closed or the computer dies.",
+    ASKS: "Ctrl+C: the arm stops and holds where it stands; what was measured is kept. At HOME the program then asks before it lets the arm go; anywhere "
+          "else NOBODY lets it go: a hand under the forearm, the 12 V off. When the cable is out, the lid is closed or the computer dies, it holds "
+          "too, and nobody lets it go.",
     LIMP: "Ctrl+C: the program ends; the arm was limp the whole time.",
 }
 STAND = (f"Nobody and nothing within {FREE_CM} cm of the middle of its base. You stand outside that, a hand at the 12 V switch.")
@@ -98,7 +101,7 @@ ANYWHERE = Claw(57, 0, 70, math.ceil(10 * 0.57 * FASTEST_JOINT_RAD_S) / 10)
 class Announcement(NamedTuple):
     what: str                        # what moves, in a sentence or two
     claw: Claw | None                # None: the arm does not move by itself
-    by: str                          # who lets the arm go (BOARD, SERVOS, LIMP), or what Ctrl+C does in its own words
+    by: str                          # who lets the arm go (BOARD, SERVOS, ASKS, LIMP), or what Ctrl+C does in its own words
     word: str = ""                   # what he types
     first: str = FIRST_GLIDE         # "" when the arm stands already
 
@@ -139,4 +142,4 @@ def again(what, word):
     return f"THE ARM MOVES. {what} Hands and head away from it, stand outside the {FREE_CM} cm. Type {word} and Enter "
 
 
-__all__ = ["ANYWHERE", "Announcement", "BOARD", "CTRL_C", "Claw", "FREE_CM", "GOES_ON", "LIMP", "SERVOS", "STAND", "UNDER", "again", "by_hand", "claw", "fingertip", "joined", "jump", "limp"]
+__all__ = ["ANYWHERE", "ASKS", "Announcement", "BOARD", "CTRL_C", "Claw", "FREE_CM", "GOES_ON", "LIMP", "SERVOS", "STAND", "UNDER", "again", "by_hand", "claw", "fingertip", "joined", "jump", "limp"]

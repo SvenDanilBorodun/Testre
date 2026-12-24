@@ -576,9 +576,7 @@ class Rules(unittest.TestCase):
     def test_the_program_itself(self):
         folder = tempfile.mkdtemp(prefix="bench_values_")
         self.addCleanup(shutil.rmtree, folder, True)
-        rig = {"arm_serial": ARM, "arm_role": "follower", "board": "none", "firmware": None}
         args = argparse.Namespace(arm_serial=ARM, supply="t", pc_model="t", os_build="t", cpu="t", ram_gb=8, power="mains", notes="")
-        self.assertTrue(rig)
         for ratio in (0.95, 0.95):
             written = record.write_record("VR16", values.__file__, started_at="2026-12-24T08:00:00Z", rig=record.rig(args), firmware=None, parameters={},
                                           summary={"ratio": ratio}, proposed_bar={}, verdict="pass", raw_tables={"moves": (["a"], [[1]])}, records_dir=folder)
@@ -625,6 +623,22 @@ class Decisions(unittest.TestCase):
         stays = decisions.acceleration([dump(), *NONE_AT_ALL], ARM)
         self.assertEqual(set(stays["proposed"].values()), {50})
         self.assertEqual(set(decisions.acceleration([], ARM)["proposed"].values()), {None})
+
+    def test_how_far_the_claw_may_run_on_is_measured_and_never_proposed(self):
+        """D-20261224-stop-distance-after-the-bench: his number, with the measured ones beside it."""
+        docs = [x5(False), x5()]
+        found = decisions.stop_distance(docs, ARM)
+        self.assertEqual((found["proposed"], found["decided"]), ({"most_cm": None}, None))
+        for brake in ("after a hold", "after the tracker's brake"):
+            self.assertEqual(max(n["claw_ran_on_cm"] for n in found["measured"][brake].values()),
+                             max(n["claw_ran_on_cm"] for n in docs[0]["summary"]["cases"].values() if n["claw_ran_on_cm"] is not None))
+        self.assertIn("decide", found["why"][0])
+        self.assertEqual(decisions.problems(found, docs), [])
+        his = dict(found, decided_by="the owner", date="2027-01-08")
+        self.assertEqual(decisions.problems(dict(his, decided={"most_cm": 12}), docs), [])
+        for wrong in (None, True, 0, "12 cm", 170):
+            self.assertTrue(decisions.problems(dict(his, decided={"most_cm": wrong}), docs), wrong)
+        self.assertEqual(decisions.stop_distance([], ARM)["measured"], {"after a hold": {}, "after the tracker's brake": {}})
 
     def test_a_decision_is_the_owners_and_rests_on_records_that_are_there(self):
         docs = [*x1s(), x8(50), x8()]

@@ -785,8 +785,10 @@ def key_debounce(said, old):
 def restart_time(said, old):
     numbers, _failures, a = said.cases("HIL", ("probe-while-booting",))["probe-while-booting"]
     slowest = number(numbers.get("slowest_answer_s"), "the slowest start", a)
-    if number(numbers.get("starts"), "how many starts", a) < hil.BOOTS or slowest <= 0:
+    if number(numbers.get("starts"), "how many starts", a) < hil.BOOTS:
         raise NoAnswer(NOT_RUN, f"{numbers['starts']} of {hil.BOOTS} starts", a)
+    if slowest <= 0:
+        raise NoAnswer(UNANSWERED, "a board that answers in no time did not start", a)
     if 2 * slowest <= old:
         return Proposal(KEEP, old, f"the slowest of {numbers['starts']} starts answered after {slowest:.2f} s", (a,))
     return Proposal(CHANGE, float(math.ceil(2 * slowest)), f"a start took {slowest:.2f} s: twice that", (a,))

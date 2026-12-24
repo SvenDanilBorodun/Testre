@@ -258,6 +258,50 @@ class Done(SittingCase):
         self.cases("X5", cases[:1], "bench-254", failures=cases[:1])
         self.assertEqual(self.left("stops-254"), cases[:1], "the newest record of a case counts")
 
+    # Each step whose program writes one record for all it does, and what such a program leaves when it was broken off
+    ONE_RECORD = {"bus": ("B1", "diag"), "ports": ("B3", "diag"), "echo": ("S13c", "diag"), "pull-in": ("PULL-IN", None), "stress": ("B2b", None),
+                  "blocked-3": ("B2c", None), "two-hours": ("RG-H1", None)}
+
+    def test_a_step_that_was_broken_off_is_not_done(self):
+        """Ctrl+C after 5 of 1000 openings of the port, at the second half of the bus test, in the stress: the page says he may stop in the
+        middle of one, so it comes again."""
+        for name, (gate, image) in self.ONE_RECORD.items():
+            parameters = {"B2b": {}, "B2c": {"joint": 3}, "RG-H1": {"part": "both", "hold_s": 7200.0, "payload_g": 0.0, "pose": {"name": "home", "arm_rad": [0.0]}}}.get(gate, {})
+            version = None if image is None else self.rig["versions"][image]
+            with self.subTest(step=name):
+                self.assertTrue(self.left(name))
+                for says in ({"ended_by": "Ctrl+C"}, {"not_run": {"with pyserial's defaults": "the program was ended"}}, {"interrupted": True}):
+                    self.write(gate, says, parameters, "no_bar", image=version)
+                    self.assertTrue(self.left(name), says)
+                self.write(gate, {}, parameters, image=version)
+                self.assertEqual(self.left(name), [])
+
+    def test_an_arm_that_was_changed_is_measured_again(self):
+        """A servo replaced after sitting 3: nothing measured before says anything of this arm; the loose servos' records stay."""
+        for number in (1, 2, 3):
+            self.play(number)
+        self.assertEqual([s for s in ("order", "registers", "loops", "loose-3215-registers") if self.left(s)], [])
+        said = iter(["", "servo 3 replaced"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            folder = sitting.note_change(lambda _q: next(said), self.rig)
+        with open(os.path.join(folder, "record.json"), encoding="utf-8") as fh:
+            self.assertEqual((json.load(fh)["gate"]), records.CHANGED)
+        again = [s.name for n in (1, 2, 3) for s in sitting.SITTINGS[n].steps if s.left(self.docs(), self.rig)]
+        self.assertIn("order", again)
+        self.assertIn("loops", again)
+        self.assertEqual([s for s in again if s.startswith("loose-")], [])
+        self.assertGreater(len(again), 25)
+
+    def test_a_new_build_is_tested_again(self):
+        """„b1-prod" once more, from another commit, or the same commit and other bytes: what the build before did counts no more."""
+        cases = list(sitting.FIRST_ITEMS)
+        self.cases("HIL", cases, "prod")
+        self.assertEqual(self.left("checklist"), [])
+        self.rig["commits"]["prod"] = "22" * 20
+        self.assertEqual(self.left("checklist"), cases)
+        self.rig["commits"]["prod"], self.rig["hashes"]["prod"] = "11" * 20, "cd" * 32
+        self.assertEqual(self.left("checklist"), cases)
+
     def test_an_interrupted_fit_is_asked_for_whole_joints(self):
         """A joint its model does not explain is measured all the same: it is not asked for again and again."""
         fit = {"loop": {}, "validation_rms_ticks": 1.0}
@@ -271,8 +315,10 @@ class Done(SittingCase):
         docs = self.docs()
         argv = sitting.command_of(self.step("two-hours"), self.rig, self.left("two-hours"))
         self.assertEqual(argv[1:3], ["--part", "hold"])
-        for name in ("home-20g", "stretched-100g", "far-0g"):
-            self.assertIn("1240 g", self.step(name).needed(docs, self.rig))
+        self.assertLess(self.step("two-hours").minutes, 200)
+        for name in ("home-20g", "stretched-100g", "far-0g", "planner-50", "planner-254", "jumps-254", "stops-254t"):   # the last four load the
+            self.assertIn("1240 g", self.step(name).needed(docs, self.rig))                                         # shoulder as the far reach does
+        self.assertIsNone(self.step("checklist").needed(docs, self.rig))
 
     def test_a_trial_step_only_for_a_capped_arm(self):
         for maximum, needed in ((254, False), (150, True)):
@@ -350,6 +396,67 @@ class Runner(SittingCase):
         self.assertEqual(self.play(3), 0, self.said[-2:])
         stops = next(a for a in self.started if a[0] == "x5_stops.py")
         self.assertEqual(stops[stops.index("--cases") + 1].split(","), list(sitting.x5.CASES[4:]))
+
+    def test_only_go_starts_a_step(self):
+        """„n" and an Enter alone started it once."""
+        self.assertEqual(self.play(1, {"go starts it": ["", "n", "no", "y", "q"]}), 1)
+        self.assertEqual(self.started, [])
+
+    def test_a_board_of_an_older_build_is_flashed(self):
+        """It says the right version: a repaired image is „b1" again. What it was built from, and at the last its chip, say which it is."""
+        self.play(1)
+        prod = dict(fw_version="v-prod", git_sha=bytes.fromhex("33" * 20))
+        step = self.step("checklist")
+        for name, ack, flashes in (("the same build, read back already", self.ack, 0), ("an older one", lambda: prod, 1)):
+            with self.subTest(board=name):
+                self.board, flashed = "prod", []
+                runner = sitting.Runner(3, self.rig, ask=patient(), say=self.said.append, board=ack,
+                                        start=lambda argv, flashed=flashed: flashed.append(argv) or 0)
+                runner.on_chip = ("prod", "ab" * 32)
+                self.assertIs(runner.ready(step), not flashes, "one that still names the old commit after the flashing is not used")
+                self.assertEqual(len(flashed), flashes)
+
+    def test_a_hat_from_the_shop_is_erased_once(self):
+        for new in ("y", "n"):
+            with self.subTest(new=new):
+                self.board, flashed = None, []
+
+                def start(argv, flashed=flashed):
+                    flashed.append(argv)
+                    self.board = "diag"
+                    return 0
+                runner = sitting.Runner(1, self.rig, ask=patient(lambda p, new=new: new if "new from the shop" in p else ""), say=self.said.append,
+                                        board=self.ack, start=start)
+                self.assertTrue(runner.ready(self.step("echo")))
+                self.assertEqual(["--erase" in argv for argv in flashed], [new == "y"])
+
+    def test_the_plugs_of_the_loose_servos_are_said_and_taken_back(self):
+        self.play(1)
+        plugs = [a for a in self.asked if "12 V off." in a and "Press Enter when that is done" in a]
+        self.assertEqual([next(w for w in ("STS3215", "STS3250", "BACK INTO THE HAT") if w in a) for a in plugs], ["STS3215", "STS3250", "BACK INTO THE HAT"])
+        ran = [a[0] for a in self.started]
+        self.assertLess(ran.index("spare_number.py"), ran.index("hil_checklist.py"), "the spare servo has its number before the item that wants it")
+
+    def test_without_reboot_nothing_waits_for_it(self):
+        """The board of today knows no REBOOT: the item is named and left out, sitting 3 is complete, and sitting 4's warm half is not needed;
+        with the firmware that has it (another build) both come."""
+        self.play(1), self.play(2)
+
+        def start(argv):
+            if argv[0] == "hil_checklist.py" and sitting.RESTART in ",".join(argv):
+                names = [i for i in sitting.OTHER_ITEMS if i != sitting.RESTART]
+                self.started.append(argv)
+                self.write("HIL", {"cases": {c: {"failures": []} for c in names}, "not_run": {sitting.RESTART: "no REBOOT"}, "not_in_firmware": [sitting.RESTART]},
+                           {}, "no_bar", image="v-prod")
+                return 1
+            return self.works(argv)
+        self.assertEqual(self.play(3, start=start), 0, self.said[-2:])
+        self.assertIn("no REBOOT yet", self.step("warm-restart").needed(self.docs(), self.rig))
+        self.assertEqual(self.play(4, start=start), 0, self.said[-2:])
+        self.assertIn("left out today", sitting.page(3))
+        self.rig["commits"]["prod"] = "22" * 20
+        self.assertIn(sitting.RESTART, self.left("checklist-rest"))
+        self.assertIsNone(self.step("warm-restart").needed(self.docs(), self.rig))
 
     def test_q_and_s(self):
         self.assertEqual(self.play(1, {"go starts it": ["s", "q"]}), 1)

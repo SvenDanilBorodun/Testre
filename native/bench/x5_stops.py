@@ -33,7 +33,7 @@ GATE = "X5"
 SPEEDS = (1.0, 2.0, 3.0)
 BAR_SWING_TICKS = 10
 # How far the claw may run on after a stop from full speed, in cm. None: not decided. The owner sets it with the numbers of this program
-# in hand; his number gets a decision of its own. As long as it is None it stands in unmeasured.json, and no release is signed.
+# in hand; his number gets a decision of its own. As long as it is None it stands in unmeasured.json, and no release may be signed.
 DECISION = "D-20261224-stop-distance-after-the-bench"
 STOP_MOST_CM = None
 AFTER_S = 1.6

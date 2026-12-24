@@ -30,6 +30,7 @@ from native_bench_rig import Gauge, NoBus, Rig
 from native_bench_watch import Hands, Watch
 
 import b4_link_loss as b4
+import b9_register_dump as b9
 import sitting
 from edubotics_boardproto import _generated as G
 from edubotics_devboard.rig import HOME
@@ -59,10 +60,19 @@ class Lost(AssertionError):
     """He does not know what to do."""
 
 
+def its_arm(clock=None):
+    """The arm on the table, limp and lying, its servos' motion limits as the vendor's samples have them."""
+    bus = fs.v1_arm(present=LAID_DOWN, clock=clock)
+    for servo in bus.servos:
+        for address, value in ((85, 254), (84, 80), (86, 1)):
+            servo.reg[address] = value
+    return bus
+
+
 class Table(Rig):
     def __init__(self, case, *, grams=940, answers=None, core=None, slip=None, wall=False, hasty=False, terminal=False):
         """``terminal``: the programs talk to this process's real stdin and stdout (``native_bench_child.py``)."""
-        super().__init__(case, core=core, bus=fs.v1_arm(present=LAID_DOWN, clock=PacedClock() if wall else None))
+        super().__init__(case, core=core, bus=its_arm(PacedClock() if wall else None))
         self.grams, self.said, self.prompts = grams, [], []
         self.turned = {}                     # {joint: how far he turns it, when it is not 230 ticks}
         self.answers = answers or {}         # {words of a prompt: what he does instead (a string, an exception, a function)}
@@ -172,6 +182,7 @@ class Table(Rig):
     def hears(self, text):
         """What a program writes; a stop rule makes him switch the 12 V off at once, once; and „NOW turn joint 3" makes him turn it."""
         self.said.append(text)
+        self.watch.heard(text)
         now = re.search(r"NOW turn joint (\d)", text)
         if now:
             self.turns(int(now.group(1)), self.turned.get(int(now.group(1)), 230))
@@ -240,7 +251,7 @@ class Table(Rig):
             ("wait 5 seconds, switch it on", self.off_and_on), ("Set the padded fixture", lambda: self.in_the_way(int(prompt.split("joint ")[1][0]), 130)),
             ("+180° stop", lambda: self.to_its_stop(prompt)), ("Turn the joint back", self.back_from_its_stop),
             ("The lever", lambda: "62"), ("The contact area", lambda: "100"), ("Claw: the arm stands at HOME", lambda: self.in_the_way(6, -120)),
-            ("peak in newtons", self.pinched), ("sound meter", lambda: "31,5"),
+            ("peak in newtons", self.pinched), ("type its level", lambda: "31,5"),
             ("Press Enter when it rests", lambda: self.lay_as_told(prompt)),
             ("Did the arm touch the tower kit", lambda: "n"), ("Lay the ", lambda: self.lie() or ""),
             ("(y/n)", lambda: self.hand(prompt)), ("Which", lambda: self.hand(prompt)), ("Enter", lambda: self.hand(prompt)),
@@ -319,7 +330,9 @@ def seed(case, folder, *, third=False):
     """The records the later sittings' steps wait for, as a day before left them: only that they are there, not what they measured
     (``SEEDED``: the values that rest on them alone). ``third``: sitting 3's too."""
     args = case.args(records_dir=folder)
-    case.dump(args, model=777)
+    record.write_record("B9", b9.__file__, started_at="2026-12-23T00:00:00Z", rig=record.rig(args), firmware=None, parameters={"servos": "arm"},
+                        summary={"servos": {str(s.id): b9.named(s.reg[:87]) for s in its_arm().servos}}, proposed_bar={}, verdict="no_bar",
+                        records_dir=folder)
 
     def write(gate, summary, verdict="pass", image=None, **parameters):
         record.write_record(gate, sitting.__file__, started_at="2026-12-23T00:00:00Z", rig=record.rig(args), firmware=None,

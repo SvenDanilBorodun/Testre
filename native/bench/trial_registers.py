@@ -29,7 +29,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import announce, bench_bus, keyboard, record, trial  # noqa: E402
+import b9_register_dump as b9  # noqa: E402
+from lib import announce, bench_bus, keyboard, record, records, trial  # noqa: E402
 
 GATE = "TRIAL"
 IDS = (1, 2, 3, 4, 5, 6)
@@ -95,10 +96,31 @@ def stamp():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def the_arms_own_or_stop(now, args, register, value):
+    """What ``set`` calls the old values is written back for good, so it has to be the arm's own: no servo carries the trial value
+    already (a trial of another records folder), and every setting is what this arm's own dump says."""
+    carry = [sid for sid in IDS if now[sid][register] == value]
+    if carry:
+        raise Stop(f"servo(s) {carry} read register {register} = {value} already, so nobody knows here what they had before. Switch the 12 V off, "
+                   "wait 5 seconds, switch it on again: a value that was only tried is gone then. Start this again; if it says so once more, "
+                   "tell the build session")
+    doc = records.newest(records.load(args.records_dir), b9.GATE, args.arm_serial, servos="arm")
+    if doc is None:
+        raise Stop(f"no register dump of {args.arm_serial} since its last change: nobody could tell its old values from a trial's. First: "
+                   f"python native/bench/b9_register_dump.py --servos arm --bench --port {args.port} --arm-serial {args.arm_serial}")
+    settled = {name for addr, name in b9.NAMED.items() if addr not in LIVE}
+    other = [f"servo {sid} {name}: {found}, the dump has {was}" for sid in IDS for name, found in b9.named(now[sid]).items()
+             if name in settled and (was := doc["summary"]["servos"].get(str(sid), {}).get(name, found)) != found]
+    if other:
+        raise Stop(f"this arm is not what its dump {doc['record_id']} says: {'; '.join(other[:4])}. Is it another arm, or was a servo changed? "
+                   "Then: python native/bench/sitting.py changed, and the dump again")
+
+
 def set_trial(bus, args, say=print):
     register, value, why = trial.TRIALS[args.what]
     now = dump(bus)
     limp_or_stop(now)
+    the_arms_own_or_stop(now, args, register, value)
     note = {"schema": trial.SCHEMA, "trial": args.what, "register": register, "value": value, "why": why, "opened_at": stamp(),
             "arm_serial": args.arm_serial, "old": {str(sid): now[sid] for sid in IDS}, "written": []}
     trial.write(note, records_dir=args.records_dir)
@@ -125,6 +147,9 @@ def restore(bus, args, ask=keyboard.ask, say=print):
         if register != note["register"]:
             raise Stop(f"servo {sid} reads register {register} = {value}, before the trial it was {old}: this program changed only "
                        f"register {note['register']}. Is this another arm? Tell the build session")
+    if "found_at_restore" not in note:      # on the disk before the first write: whether the run counts, whatever happens to the 12 V now
+        note.update(restore_began_at=stamp(), found_at_restore={str(sid): found[sid][note["register"]] for sid in IDS})
+        trial.write(note, records_dir=args.records_dir)
     for sid in IDS:
         write_one(bus, sid, note["register"], note["old"][str(sid)][note["register"]], lasting=True)
     say("The old values are back in all six servos.")
@@ -143,7 +168,7 @@ def restore(bus, args, ask=keyboard.ask, say=print):
         raise Stop("after the power cycle these registers are not what they were: "
                    + ", ".join(f"servo {sid} register {a}: {now} instead of {old}" for sid, a, old, now in wrong)
                    + ". The trial stays open; run restore once more, and tell the build session if it says so again")
-    note.update(closed_at=stamp(), found_at_restore={str(sid): found[sid][note["register"]] for sid in IDS})
+    note.update(closed_at=stamp())
     path = trial.close(note, f"{note['trial']}-{re.sub('[^0-9]', '', note['opened_at'])}.json", args.records_dir)
     say(f"The trial is closed: every register is what it was. Its note: {path}")
     if set(note["found_at_restore"].values()) != {note["value"]}:

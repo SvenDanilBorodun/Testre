@@ -158,7 +158,7 @@ class Items:
             arm.ready()
         else:
             if self.near:
-                self.go(announce.again("It glides back to HOME in 3 s, and the item goes on.", "home"))
+                self.go(announce.again("It glides back to HOME in 3 s, and then does what the line above says.", "home"))
             arm.clear_latches()
             arm.glide_home()
         arm.compare_clocks()              # afresh: two good clocks part by tens of ms in the hour this list takes
@@ -445,6 +445,7 @@ class Items:
         if abs(lay[0] - before) < TURN_TICKS:
             raise NotDone(f"the base was turned by {abs(lay[0] - before)} ticks only")
         self.go(announce.again("Its torque comes on where it lies. It should hold there and not move at all.", "on"))
+        self.near = True                  # what he was told is this torque-on, and nothing after it
         mark = arm.mark()
         arm.energise()
         arm.run(2.0)
@@ -474,6 +475,7 @@ class Items:
                               "the claw is not soft, or another joint is")
         self.go(announce.again("The claw's torque comes on again: it holds where it stands, and nothing else moves.", "on"))
         arm.energise()
+        self.near = True
         return {"torque_mask": state["torque_mask"]}, failures, []
 
     def stops(self, motion):

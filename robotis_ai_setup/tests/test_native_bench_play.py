@@ -43,7 +43,7 @@ class Play(ArmCase):
         for constant, word in (("JOINT_SIGNS", values.KEEP), ("STS_ACCEPTED_MODELS", values.KEEP), ("GRIPPER_OPEN_RAD", values.KEEP),
                                ("SEED_SPEED_STEPS", values.KEEP), ("BUS_BAUD", values.KEEP), ("LINK_BAUD", values.KEEP), ("HOME_JOINTS_RAD", values.KEEP),
                                ("HEALTH_WARN_TEMP_C", values.MISSING), ("BP_BUS_REPLY_MARGIN_US", values.KEEP), ("PHASE_EXPECTED", values.CHANGE),
-                               ("RESTART_S", values.KEEP)):
+                               ("RESTART_S", values.UNANSWERED)):             # the simulated board starts in no time
             self.assertEqual(found[constant].word, word, (constant, found[constant]))
         for constant, proposal in found.items():
             self.assertNotIn("does not hold what the rule reads", proposal.why, constant)

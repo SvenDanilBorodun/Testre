@@ -13,7 +13,6 @@ forces are measured at the bench; here the procedure, its safety and its arithme
 from __future__ import annotations
 
 import argparse
-import ast
 import contextlib
 import csv
 import dataclasses
@@ -26,7 +25,6 @@ import shutil
 import signal
 import sys
 import tempfile
-import types
 import unittest
 from unittest import mock
 
@@ -43,7 +41,7 @@ import reference_paths  # noqa: E402
 import rg_h1_hold_home as rg  # noqa: E402
 from edubotics_devboard import arm_cases  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
-from lib import bench_arm, bench_bus, driver_ast, record  # noqa: E402
+from lib import bench_arm, bench_bus, driver_ast, keyboard, record  # noqa: E402
 
 SIX = (1, 2, 3, 4, 5, 6)
 STARTED = "2026-12-21T09:00:00Z"
@@ -178,6 +176,9 @@ class PF1Session:
         self.log.append(("ask", prompt, bool(self.arm.node._torque_on), len(self.sim.packets), written))
         keys = [key for key in self.by_prompt if prompt.startswith(key)]
         answer = self.by_prompt.pop(keys[0]) if keys else self.default
+        word = keyboard.WORD.search(prompt)
+        if word and isinstance(answer, str):
+            return word.group(1)
         if isinstance(answer, type) and issubclass(answer, BaseException):
             raise answer
         return answer(self) if callable(answer) else answer
@@ -708,7 +709,7 @@ class ThePress(_Case):
         self.assertEqual(len(levels), 4)
         self.assertEqual(levels[0], levels[1])
         self.assertEqual(levels[2], levels[3])
-        self.assertEqual(len([p for p in session.prompts() if p.startswith("Close ") and "Enter to close" in p]), 4)
+        self.assertEqual(len([p for p in session.prompts() if p.startswith("Close ") and "Type close" in p]), 4)
         self.assertEqual(pf1.parse_args(["--bench", "--port", "COM7", "--point", "claw"]).levels, pf1.LEVELS)
         self.assertEqual((pf1.LEVELS, pf1.REPEATS), (3, 1))
 
@@ -1526,10 +1527,10 @@ class BeforeAnythingIsSent(_Case):
             self.assertEqual(ctx.exception.code, 2)
 
     def test_the_question_comes_before_any_packet_and_ctrl_c_there_sends_nothing(self):
-        session = PF1Session(self, "claw", by_prompt={"Press Enter to go on": KeyboardInterrupt})
+        session = PF1Session(self, "claw", by_prompt={"\nTHE ARM MOVES": KeyboardInterrupt})
         with self.assertRaises(KeyboardInterrupt):
             session.run()
-        self.assertTrue(session.of("ask")[0][0].startswith("Press Enter to go on"))
+        self.assertEqual(session.prompts(), [pf1.announcement(session.args).question()])
         self.assertEqual(session.sim.packets, [], "nothing was sent")
         self.assertEqual(os.listdir(session.records), [])
 
@@ -1559,15 +1560,7 @@ class BeforeAnythingIsSent(_Case):
         self.assertIn("no level", doc["summary"]["refused"])
         self.assertFalse([w for w in session.sim.write_log if w.addr == TORQUE_LIMIT])
 
-    def test_main_asks_through_the_one_keyboard_reader_and_keeps_the_torque(self):
-        with open(os.path.join(_BENCH, "pf1_pinch_force.py"), encoding="utf-8") as fh:
-            tree = ast.parse(fh.read())
-        main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
-        calls = [n for n in ast.walk(main) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "run"]
-        self.assertEqual(len(calls), 1)
-        keywords = {k.arg: ast.dump(k.value) for k in calls[0].keywords}
-        self.assertEqual(keywords.get("ask"), ast.dump(ast.Attribute(ast.Name("lines", ast.Load()), "ask",
-                                                                   ast.Load())))
+    def test_main_keeps_the_torque(self):
         sim = fs.v1_arm(state="provisioned", present=arm_cases.HOME_TICKS, clock=self.clock, torque=True)
         real_open, real_arm = bench_bus.open_bus, bench_arm.BenchArm
         with mock.patch.object(bench_bus, "open_bus",
@@ -1576,7 +1569,6 @@ class BeforeAnythingIsSent(_Case):
                 mock.patch.object(bench_arm, "BenchArm",
                                   lambda bus, **kw: real_arm(bus, time_module=self.clock.time_module(), **kw)), \
                 mock.patch.object(bench_arm, "protect", lambda arm: arm), \
-                mock.patch.object(bench_arm, "OperatorLines", lambda: types.SimpleNamespace(ask=input)), \
                 mock.patch.object(pf1, "run", side_effect=KeyboardInterrupt), \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(pf1.main(self.BASE + ["--records-dir", self.tmp, "--arm-serial", "V1-SIM"]), 130)

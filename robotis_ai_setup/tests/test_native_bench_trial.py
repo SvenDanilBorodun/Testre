@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from native_bench_arms import ArmCase, ImagePort, image, lying, v1  # noqa: E402
 
+import b9_register_dump as b9  # noqa: E402
 import flash_image  # noqa: E402
 import trial_registers as tr  # noqa: E402
 import x1_planner as x1  # noqa: E402
@@ -43,6 +44,16 @@ class TrialCase(ArmCase):
             for register, value in ((85, 150), (84, 80), (86, 1)):
                 servo.reg[register] = value
         self.records_dir = self.tmp()
+        self.args_of_it = types.SimpleNamespace(records_dir=self.records_dir, arm_serial="V1-TEST", trial=None, supply="t", pc_model="t", os_build="t",
+                                                cpu="t", ram_gb=8, power="mains", image_sha256="")
+        self.dumped()
+
+    def dumped(self, **other):
+        """The arm's register dump, as sitting 1 makes it."""
+        servos = {str(sid): dict(b9.named(self.arm_bus.servo(sid).reg[:87]), **other) for sid in tr.IDS}
+        return record.write_record("B9", b9.__file__, started_at="2026-12-23T00:00:00Z", rig=record.rig(self.args_of_it), firmware=None,
+                                   parameters={"servos": "arm"}, summary={"servos": servos}, proposed_bar={}, verdict="no_bar",
+                                   records_dir=self.records_dir)
 
     def run_it(self, *words, power=True, ask=None, arm="V1-TEST"):
         """The program from its command line on the simulated arm: (its exit code, all it said)."""
@@ -200,6 +211,61 @@ class Trials(TrialCase):
             with self.subTest(program=program.__name__), self.assertRaises(SystemExit) as stopped, contextlib.redirect_stdout(io.StringIO()):
                 program.main([*words, *more])
             self.assertIn("trial", str(stopped.exception).lower())
+
+    def test_a_trials_value_never_becomes_the_old_one(self):
+        """``set`` from another records folder while the trial of the first is open: 16 would be „the old value", and written for good."""
+        self.run_it("set", "p16")
+        first, self.records_dir = self.records_dir, self.tmp()
+        for dumped in (False, True):
+            if dumped:
+                self.args_of_it.records_dir = self.records_dir
+                self.dumped()                                               # even a dump taken with the trial value in the servos
+            code, said = self.run_it("set", "p16")
+            self.assertEqual((code, trial.note(self.records_dir)), (2, None))
+            self.assertIn("read register 21 = 16 already", said)
+        self.records_dir = first
+        self.assertEqual(self.run_it("restore")[0], 0)
+        self.assertEqual(self.reads(21), [32] * 6)
+
+    def test_an_arm_that_is_not_what_its_dump_says(self):
+        """Another arm under this one's name, a servo changed since, and an arm nobody has dumped: nothing is written."""
+        self.arm_bus.servo(4).reg[21] = 30
+        code, said = self.run_it("set", "p16")
+        self.assertEqual((code, trial.note(self.records_dir), self.reads(21)), (2, None, [32, 32, 32, 30, 32, 32]))
+        self.assertIn("servo 4 p_coefficient: 30, the dump has 32", said)
+        self.arm_bus.servo(4).reg[21] = 32
+        code, said = self.run_it("set", "p16", arm="V1-OTHER")
+        self.assertEqual((code, trial.note(self.records_dir)), (2, None))
+        self.assertIn("no register dump of V1-OTHER", said)
+        self.assertEqual(self.reads(21), [32] * 6)
+
+    def test_the_12_v_lost_during_the_restore_throws_no_run_away(self):
+        """What was in the servos is on the disk before the first write; the second ``restore`` finds the old values and says nothing against
+        the run. From the first ``restore`` on no run of the trial starts, and none that was begun later counts."""
+        self.run_it("set", "p16")
+        doc = {"parameters": {"trial": "p16"}, "started_at": trial.note(self.records_dir)["opened_at"]}
+        real, done = tr.write_one, []
+
+        def cut(bus, sid, *more, **kw):
+            if len(done) == 3:
+                for servo in self.arm_bus.servos:
+                    servo.power_on()
+                raise Pulled("the 12 V went")
+            done.append(sid)
+            return real(bus, sid, *more, **kw)
+        with mock.patch.object(tr, "write_one", cut):
+            self.assertEqual(self.run_it("restore")[0], 2)
+        self.assertTrue(trial.counts(doc, self.records_dir), "while it is still open")
+        with self.assertRaisesRegex(SystemExit, "being put back"):
+            trial.check("p16", self.records_dir)
+        with self.assertRaisesRegex(SystemExit, "being put back"):
+            trial.check(None, self.records_dir)
+        self.assertFalse(trial.counts(dict(doc, started_at="2099-01-01T00:00:00Z"), self.records_dir))
+        code, said = self.run_it("restore")
+        self.assertEqual((code, self.reads(21)), (0, [32] * 6), said)
+        self.assertNotIn("counts for nothing", said)
+        self.assertTrue(trial.counts(doc, self.records_dir))
+        self.assertFalse(trial.counts(dict(doc, started_at="2099-01-01T00:00:00Z"), self.records_dir))
 
     def test_a_run_counts_only_when_the_value_was_there_all_the_time(self):
         """The 12 V off between ``set`` and the run takes P 16 away; nothing on the board can see it."""

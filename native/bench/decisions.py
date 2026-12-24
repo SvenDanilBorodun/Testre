@@ -119,7 +119,7 @@ def stop_distance(docs, arm):
         c: {k: n.get(k) for k in ("speed_rad_s", "claw_ran_on_cm", "went_on_degrees", "claw_from_the_axis_cm", "computed_cm", "computed_today_cm")}
         for c, (n, _a) in records.cases(said.of("X5", tracker=tracker, acceleration=254)).items() if n.get("claw_ran_on_cm") is not None} for tracker in (False, True)}
     return _draft("STOP_DISTANCE", "How many centimetres may the claw run on after a stop at full speed?", arm, measured, found.records, {"most_cm": None},
-                  [f"{found.word}: {found.why}"], {"until_then": "no release is signed: STOP_MOST_CM stands in unmeasured.json"},
+                  [f"{found.word}: {found.why}"], {"until_then": "no release may be signed: STOP_MOST_CM stands in unmeasured.json"},
                   [f"the owner's word ({x5.DECISION}), as a decision of its own", "x5_stops.STOP_MOST_CM is that number"])
 
 

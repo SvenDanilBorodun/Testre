@@ -185,9 +185,12 @@ def stress(arm, args, ask, say):
     if ended is not None:
         return _ended(summary, ended, {"stress": f"ended after {summary['stress_s']:.0f} of {args.duration_s:.0f} s"}), _servo_failures(summary), \
             bar, tables
-    p999 = _number(ask("The meter's 12 V input current, p99.9 or peak (A), or Enter: "))
-    rating = _number(ask("The supply's rated current (A, its label), or Enter: "))
-    rise = _number(ask("The connector's temperature rise (K, IR thermometer), or Enter: "))
+    try:
+        p999 = _number(ask("The meter's 12 V input current, p99.9 or peak (A), or Enter: "))
+        rating = _number(ask("The supply's rated current (A, its label), or Enter: "))
+        rise = _number(ask("The connector's temperature rise (K, IR thermometer), or Enter: "))
+    except (KeyboardInterrupt, EOFError) as exc:
+        return _ended(summary, exc, {"meter": "ended before the meter's numbers were typed"}), _servo_failures(summary), bar, tables
     needed, failures, summary["not_read"] = _judge_supply(p999, rating, rise)
     summary.update(input_current_p999_a=p999, supply_rating_a=rating, supply_rating_needed_a=needed,
                    connector_rise_k=rise)
@@ -266,8 +269,6 @@ def blocked(arm, args, ask, say):
     if ended is not None:
         return _ended({"joint": joint, "direction": args.direction, "eased_to_final": eased, "blocked_servo": mine,
                        "others": {k: v for k, v in per.items() if k != str(joint)}}, ended, {"blocked": "ended before the joint had pressed"}), [], bar, tables
-    keyboard.go(ask, bench_arm.LIMP_AT_END)
-    arm.torque_off()
     # How far short of its target the fixture held the joint (positive: short of it, in the driven direction).
     error = None if final is None else round(args.direction * (target[index] - final[index]), 4)
     summary = {"joint": joint, "direction": args.direction, "glide": glide.ok, "refused": None if glide.ok else
@@ -376,10 +377,15 @@ def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, say=prin
     glide = arm.glide_home()
     if not glide.ok:
         raise SystemExit(glide.message)
+    on_the_way = False
     if args.profile == "stress":
         summary, failures, bar, tables = stress(arm, args, ask, say)
         if summary["stopped"] is None and "ended_by" not in summary and arm.node._torque_on:
-            arm.glide_home()          # the duration may end anywhere in the cycle; never after a stop
+            try:
+                arm.glide_home()      # the duration may end anywhere in the cycle; never after a stop
+            except KeyboardInterrupt:
+                arm.halt()
+                on_the_way = True     # measured whole, and left where it stands
     elif args.profile == "blocked":
         summary, failures, bar, tables = blocked(arm, args, ask, say)
     else:
@@ -394,10 +400,10 @@ def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, say=prin
                                    summary=summary, proposed_bar=bar, verdict=verdict, raw_tables=tables, notes=args.notes,
                                    records_dir=args.records_dir)
 
-    folder = write() if ended else bench_arm.write_then_release(arm, ask, write)
+    folder = write() if ended or on_the_way else bench_arm.write_then_release(arm, ask, write)
     print(f"verdict by script: {verdict}" + "".join(f"\n  - {f}" for f in failures + not_read) + f"\nrecord: {folder}",
           flush=True)
-    if ended:
+    if ended or on_the_way:
         raise KeyboardInterrupt
     return verdict
 

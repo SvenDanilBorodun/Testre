@@ -11,7 +11,10 @@ The programs run from their command lines on the simulated table (``native_bench
 
 from __future__ import annotations
 
+import contextlib
 import errno
+import importlib
+import io
 import json
 import os
 import shutil
@@ -23,11 +26,11 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from native_bench_arms import ArmCase  # noqa: E402
+from native_bench_arms import ArmCase, patient  # noqa: E402
 from native_bench_play import Table  # noqa: E402
 
 import sitting  # noqa: E402
-from lib import hat_arm, record, records  # noqa: E402
+from lib import announce, bench_arm, hat_arm, keyboard, record, records  # noqa: E402
 
 WORDS = ["--bench", "--port", "COM5", "--arm-serial", "V1-TEST"]
 VR11 = ["vr11_joint4.py", *WORDS]
@@ -98,7 +101,7 @@ class WaysOut(ArmCase):
 
     def test_ctrl_c_in_a_motion(self):
         table = self.table()
-        table.answers["Does anything touch"] = lambda t, _p: t.plan.append((t.clock.now_us + 900_000, self.interrupt)) or "n"
+        table.answers["Joint 4 turns back"] = lambda t, _p: t.plan.append((t.clock.now_us + 900_000, self.interrupt)) or "back"
         code = self.start(table)
         doc = self.doc()
         self.assertEqual((code, doc["verdict_by_script"]), (2, "no_bar"))
@@ -112,7 +115,7 @@ class WaysOut(ArmCase):
     def in_motion(self, act):
         """``act(table)`` 0.9 s into the way to the second case."""
         table = self.table()
-        table.answers["smallest gap"] = lambda t, _p: t.plan.append((t.clock.now_us + 900_000, lambda: act(t))) or "4,2"
+        table.answers["Joint 4 turns back"] = lambda t, _p: t.plan.append((t.clock.now_us + 900_000, lambda: act(t))) or "back"
         return table, self.start(table)
 
     def test_the_cable_out_of_the_computer(self):
@@ -153,12 +156,119 @@ class WaysOut(ArmCase):
         self.assertEqual(self.doc()["verdict_by_script"], "pass")
 
     def test_nonsense_is_no_answer(self):
+        """It is asked again until there is one; a word that is not the question's own moves nothing."""
         table = self.table()
-        table.answers.update({"(y/n)": "maybe", "smallest gap": "about so"})
+        said = iter(["maybe", "", "n"] * 2)
+        moved = iter(["", "vr", "yes", "vr11"])
+        table.answers.update({"(y/n)": lambda _t, _p: next(said), "smallest gap": "about so", "vr11 and Enter": lambda _t, _p: next(moved)})
         code = self.start(table)
         doc = self.doc()
-        self.assertEqual((code, doc["verdict_by_script"], doc["summary"]["failures"]), (1, "no_bar", []))
-        self.assertEqual(set(doc["summary"]["not_run"]), {"plus", "minus"})
+        self.assertEqual((code, doc["verdict_by_script"], next(said, None), next(moved, None)), (0, "pass", None, None))
+        self.assertIsNone(doc["summary"]["cases"]["plus"]["gap_mm"])
+        self.assertEqual(table.watch.wrong, [])
+
+    # What is on the bus, the program and its own words, where Ctrl+C comes (s after the arm began to move)
+    MOVING = {
+        "the first glide": ("usb", ["pull_in_check.py"], 1.0), "the stress": ("usb", ["b2_power.py", "--profile", "stress"], 9.0),
+        "the joint at the pad": ("usb", ["b2_power.py", "--profile", "blocked", "--joint", "3"], 8.0),
+        "the joint pressing": ("usb", ["b2_power.py", "--profile", "blocked", "--joint", "3"], 15.0),
+        "a hold away from HOME": ("usb", ["rg_h1_hold_home.py", "--part", "hold", "--hold-s", "60", "--pose", "stretched"], 6.0),
+        "a hold at HOME": ("usb", ["rg_h1_hold_home.py", "--part", "hold", "--hold-s", "60"], 9.0),
+        "the board's checklist": ("prod", ["hil_checklist.py", "--items", "stops-in-replay"], 9.0), "a stream": ("prod", ["b5_stall_smoothness.py"], 30.0),
+        "the wrist": ("bench-50", ["vr11_joint4.py"], 8.0), "a ramp": ("bench-50", ["x1_planner.py"], 12.0),
+    }
+
+    def test_ctrl_c_in_the_middle_of_a_motion_does_what_was_said(self):
+        """For every way there is of holding the arm: the sentence he read before, what the servos do then and six minutes later, the last
+        words on the screen, and the record."""
+        for name, (runs, argv, after_s) in self.MOVING.items():
+            with self.subTest(program=name):
+                table = self.table("prod" if runs == "usb" else runs)
+                self.dump(self.args(records_dir=self.records_dir))
+                before = len(records.load(self.records_dir))
+                if runs == "usb":
+                    table.at = sitting.USB
+                    table.sw1(True)
+                began, look = [None], table.watch.look
+
+                def watched(t_us, began=began, look=look, after_s=after_s):
+                    look(t_us)
+                    if began[0] is None and any(table.watch.torque):
+                        began[0] = t_us
+                    if began[0] and t_us - began[0] > after_s * 1e6:
+                        began[0] = 0
+                        if runs == "usb":
+                            raise KeyboardInterrupt
+                        table.plan.insert(0, (0, self.interrupt))       # out of the board's own clock, which swallows it
+                table.watch.look = watched
+                table.answers["Type limp"] = lambda t, p: None if began[0] == 0 else "limp"
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code = table.start([*argv, *WORDS, "--records-dir", self.records_dir])
+                self.assertEqual(began[0], 0, "it was interrupted")
+                self.assertIn(code, (2, 130))
+                said = "".join(table.said)
+                (doc,) = records.load(self.records_dir)[before:]
+                self.assertNotEqual(doc["verdict_by_script"], "pass")
+                self.assertFalse(records.whole(doc), "a run broken off is never a whole one")
+                by = next(w for w in (announce.BOARD, announce.SERVOS, announce.ASKS) if announce.CTRL_C[w] in said)
+                asks_at_home = by == announce.ASKS and name == "a hold at HOME"
+                if asks_at_home:
+                    self.assertIn("Type limp", table.prompts[-1], "it asks before it lets the arm go")
+                    self.assertEqual(self.torqued(table), [0] * 6)
+                    continue
+                self.assertEqual(self.torqued(table), [1] * 6, "it holds where it stands")
+                self.assertNotIn("Type limp", " ".join(table.prompts[-1:]))
+                self.assertIn(hat_arm.HOLDS_ALONE if by == announce.BOARD else bench_arm.LEFT_ENERGISED, said + err.getvalue())
+                self.assertEqual(by == announce.BOARD, runs != "usb")
+                self.assertEqual(table.watch.wrong, [])
+                table.answers.clear()
+                table.watch.look = look
+                table.clock.advance(1) if runs == "usb" else table.sb.advance(1)
+                (table.clock if runs == "usb" else table.sb).advance(360_000_000)
+                self.assertEqual(self.torqued(table), [0 if by == announce.BOARD else 1] * 6, "six minutes later")
+
+    def test_every_program_says_in_a_sentence_that_its_port_does_not_open(self):
+        """The wrong number, or the app holds it: no traceback, exit code 2, and what to look at."""
+        class SerialException(OSError):
+            pass
+
+        class Serial:
+            def __init__(self, *args, **_kw):
+                if args and args[0]:
+                    self.open()
+
+            def open(self):
+                raise SerialException("could not open port 'COM9': PermissionError(13, 'Zugriff verweigert', None, 5)")
+
+            def close(self):
+                pass
+        fake = types.ModuleType("serial")
+        fake.Serial, fake.SerialException = Serial, SerialException
+        self.records_dir = self.tmp()
+        args = self.args(records_dir=self.records_dir)
+        self.dump(args)
+        self.loops(args, "plans its goals")
+        rig = dict(sitting.BY_HAND, arm_serial="V1-TEST", board_port="COM9", servo_port="COM9", leader_port="COM9", records_dir=self.records_dir, supply="t", pc_model="t",
+                   os_build="t", cpu="t", ram_gb=8.0, power="mains")
+        tried = set()
+        with mock.patch.dict(sys.modules, {"serial": fake}), mock.patch.object(hat_arm, "CONNECT_S", 0.2), \
+                mock.patch.object(keyboard, "KEYBOARD", types.SimpleNamespace(ask=patient(), listen=lambda: None, drain=list)):
+            for step in sitting.every_step().values():
+                argv = sitting.command_of(step, rig, step.left([], rig))
+                key = (argv[0], argv[1] if argv[0] == "trial_registers.py" else "")
+                if key in tried or "--manual" in argv or "--trial" in argv or argv[0].startswith(("x3", "x12", "b12", "b13")):
+                    continue                          # C0 opens no port; the pair's port is the arm link's own process
+                tried.add(key)
+                out = io.StringIO()
+                with self.subTest(program=" ".join(argv[:3])), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    code = importlib.import_module(argv[0][:-3]).main(argv[1:])
+                    self.assertEqual(code, 2, out.getvalue()[-300:])
+                    self.assertRegex(out.getvalue(), r"STOPPED: .*(COM9|does not open)")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(importlib.import_module("b3_port_open_reset").main(["--port", "COM9", "--records-dir", self.records_dir]), 2)
+        self.assertGreater(len(tried), 24)
 
     def test_the_wrong_port_and_no_board(self):
         for name, spoil in (("nobody answers", lambda t: setattr(t, "rom", True)), ("the port is not there", lambda t: setattr(t, "cut", True))):

@@ -868,7 +868,7 @@ def announcement(args):
     home = bench_arm.HOME_ARM_RAD + (bench_arm.CLAW_OPEN_RAD,)
     there, close = rg._leg(home, point.start), [(list(point.start), 0.0), (close_target(point), close_duration(point))]
     return announce.Announcement(f"From HOME it goes to the {point.name}'s start pose. Then joint {point.joint} closes slowly on the gauge, {args.levels * args.repeats} "
-                                 "times, each after a question of its own.", announce.claw(there, close), announce.SERVOS, "pinch")
+                                 "times, each after a question of its own.", announce.claw(there, close), announce.ASKS, "pinch")
 
 
 def run(arm, args, started_at, ask=keyboard.ask, script=__file__, out=None):

@@ -183,7 +183,7 @@ def test_what_a_reader_does_to_a_writer(tmp_path, record_property):
     assert answers["as Python opens it"].startswith("refused")
 
 
-def arm_check(number: int) -> dict:
+def numbered(number: int) -> dict:
     import calibrations  # noqa: F401 - the server package's place
 
     from physical_ai_server.workflow import scene_fixture
@@ -197,7 +197,7 @@ def arm_check(number: int) -> dict:
 def test_the_node_s_own_readers_stop_no_write_of_the_store(tmp_path, monkeypatch, record_property):
     """The node reads its calibration once a second, and Windows replaces no file somebody has open. Four threads that do
     nothing else: with the store's turns every write succeeds; without them they do stop one, or this would show nothing."""
-    first = arm_check(0)
+    first = numbered(0)
     from physical_ai_server.workflow.autocal import store
 
     ours, over, reads = store.Store(str(tmp_path)), threading.Event(), [0]
@@ -212,7 +212,7 @@ def test_the_node_s_own_readers_stop_no_write_of_the_store(tmp_path, monkeypatch
     try:
         began = time.monotonic()
         for number in range(1, 301):
-            ours.write(arm_check(number))
+            ours.write(numbered(number))
             assert ours.read("v1_studio").data["rms"] == number
         record_property("a_write_between_four_readers_s", round((time.monotonic() - began) / 300, 4))
         assert reads[0] > 0
@@ -220,7 +220,7 @@ def test_the_node_s_own_readers_stop_no_write_of_the_store(tmp_path, monkeypatch
             patch.setattr(store, "_files", contextlib.nullcontext())
             for number in range(1, 5001):
                 try:
-                    ours.write(arm_check(number))
+                    ours.write(numbered(number))
                 except PermissionError as error:
                     record_property("without_turns_write_number", number)
                     assert error.winerror == 5
@@ -236,7 +236,7 @@ def test_the_node_s_own_readers_stop_no_write_of_the_store(tmp_path, monkeypatch
 def test_another_program_s_reader_is_waited_for_or_told(tmp_path, record_property):
     """A scanner, a backup: with time given to the thread the store waits, and no reader of ours waits with it; without, the old
     one stands and the caller knows."""
-    first = arm_check(1)
+    first = numbered(1)
     from physical_ai_server.utils import platform_compat
     from physical_ai_server.workflow.autocal import store
 
@@ -248,11 +248,11 @@ def test_another_program_s_reader_is_waited_for_or_told(tmp_path, record_propert
     try:
         assert reader.stdout.readline().strip() == "open"
         with pytest.raises(PermissionError):
-            ours.write(arm_check(2))
+            ours.write(numbered(2))
         with pytest.raises(PermissionError):
             ours.retire_arm_check()
         assert ours.read("v1_studio").data["rms"] == 1 and os.listdir(Path(ours.path).parent) == ["arm_check.json"]
-        third = arm_check(3)
+        third = numbered(3)
 
         def wait():
             with platform_compat.patience(60):
@@ -281,7 +281,7 @@ def test_an_arm_check_that_was_waiting_when_the_robot_was_stopped_is_taken_by_th
     from edubotics_robot import kit_state
 
     folder = folder_of(tmp_path, me, me)
-    inside, first, second = folder / kit_calib.CALIBRATION, calibrations.arm_check("2030-01-01T00:00:00Z"), calibrations.arm_check(
+    inside, first, second = folder / kit_calib.CALIBRATION, calibrations.an_arm_check("2030-01-01T00:00:00Z"), calibrations.an_arm_check(
         "2020-01-01T00:00:00Z")                              # by the clock the new one is the older one
     from physical_ai_server.workflow.autocal import store
 

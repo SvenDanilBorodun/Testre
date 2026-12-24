@@ -26,6 +26,21 @@ skip acts for the whole kit. A stale record of one's own would have been moved a
 was never measured. The station may load neither numpy nor the server package, so the „same `select`“ the spec wanted there judges
 by the contract's hash alone until a tier ran.
 
+**A finished arm check could be lost on Windows at the moment it is written.** The store replaced its files with a bare
+`os.replace`, the node reads the same files once a second for its state, and Windows refuses to replace a file that anybody has
+open. The first guess, a sharing mode for the reader, was measured and does not help; even a handle that only asks for a file's
+attributes is in the way. So reads and replaces of `autocal/store.py` take turns, and the threads of the arm check and of the
+lens step wait up to a minute for another program. That minute made an old untruth large: „Abbrechen“ answered that nothing had
+been saved while the file was about to land; it refuses now. And a session that ends in that minute leaves the arm check whole
+beside its place, so such a file counts as measured and the next start finishes it. The robot's public key had the same fault:
+the station reads its file for every page of another device, a refused write left the old key there until the next start, and
+such a page then handed over no token at all.
+
+**What the checks caught in this package itself.** The two-account probe's junction never took place (Python's `CreateJunction`
+asks for the process's token, which a thread acting as a standard user is refused): the row after it had proven nothing, and
+Windows' refusal looked like a wall. Twelve random years passed and two hundred did not: our copy, standing in for an original
+that cannot be read, claimed more than its start knew. A full disk made a good record count as unfit.
+
 **Measured** (macOS, native 3.13.18): a start with 300 accounts that each measured takes 0.3 s for the choice. Whether the mat
 check notices another robot, simulated over 24 V1 kits: with another whole kit (arm, plate, tower, mat, camera) it refused 489 of
 552 pairs and passed 63; another arm alone on the same plate it cannot see at all, and the joint offsets of two arms differ by

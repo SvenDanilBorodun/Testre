@@ -41,6 +41,7 @@ paths:
   - "native/tests/tools/recorded_paths.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
+  - "native/engine/edubotics_robot/kit_state.py"
   - "native/engine/edubotics_sources.py"
   - "native/engine/edubotics_station/front.py"
   - "native/engine/edubotics_station/settings.py"

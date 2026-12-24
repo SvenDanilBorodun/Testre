@@ -2141,10 +2141,13 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
      at each start it writes the fingerprints of all records that lie there into `calibration\seen.json` of its own
      folder, in the order it first saw them, its own new ones first; a record is newer than what stands before it in its
      account's list, and one that stands in no list yet is newer than all of it. Two that claim each other prove
-     nothing. Where neither knows the other: the document's `created_utc`, then the camera-only record, then the smaller
-     folder name. The own folder then holds exactly ONE working record, of the winner's kind:
+     nothing. The list also names the folders that could not be read at that start: that a record of theirs is not in it
+     says nothing. Where neither knows the other: the document's `created_utc`, then the camera-only record, then the smaller
+     folder name. A record the store has written whole beside its place, and could not put there before the session ended
+     (Windows refuses it while any program has the old file open), counts from that moment, for every account; its own
+     account's next start puts it in its place. The own folder then holds exactly ONE working record, of the winner's kind:
      - an old copy is deleted; then `seen.json` = `{"v": 1, "seen": […], "holds": {"fingerprint", "folder"} | null,
-       "code"}` is written; then what this account measured itself and is not the winner is set aside, never deleted, as
+       "code", "unread", "blind"}` is written; then what this account measured itself and is not the winner is set aside, never deleted, as
        `<kind>.superseded-<16 hex>.json` or, unfit, `<kind>.rejected-<16 hex>.json`, the digits being its content's;
        then another account's winner takes the place. The next start comes to the same record from between any two
        steps. (Changed: one file instead of two markers, and no time in a name.)
@@ -2168,7 +2171,10 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   another one than `holds`', so it IS an original the moment it exists. `Store.set_target_removed` changes only the
   volatile key, so a copy stays a copy. Never candidates, never copied and never moved: `arm_check.before_skip.json`,
   `mat_check_last.json`, what was set aside, and a pending hand-held lens `intrinsics_handheld.json`, which stays its
-  account's. No file under `PKG` changes.
+  account's. Under `PKG` three files changed (2026-12-24): `autocal/store.py` replaces a file only while the process reads none,
+  `autocal/service.py` gives the arm check's and the lens step's thread a minute for a file another program has and refuses a
+  cancel from then on, `data_processing/hf_token_crypto.py` puts the robot's public key in its place later when Windows refuses
+  it; on POSIX the same operations in the same order.
 - **dependsOn** C4-09, C4-10, C4-10b (revision 10: T2's and T4's rows are carried by C4-10 and C4-10b) · **externalGates** `RIG-V1-HAT` + the kit (the arm check itself)
 - **layers** native-engine, 9
 - **files.may** `native/tests/test_tower_kit_inventory.py`, `native/tests/test_tower_kit_e2e.py`,

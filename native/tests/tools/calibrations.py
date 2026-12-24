@@ -47,7 +47,7 @@ def _arm_check(kind: str, seed: int, quiet: bool, sag: float) -> str:
     return json.dumps(result.calibration)                    # „null“ where a gate refused this kit
 
 
-def arm_check(at: str = "2026-11-20T09:00:00Z", kind: str = "v1", seed: int = 3, quiet: bool = True, sag: float = 0.0) -> dict:
+def an_arm_check(at: str = "2026-11-20T09:00:00Z", kind: str = "v1", seed: int = 3, quiet: bool = True, sag: float = 0.0) -> dict:
     found = json.loads(_arm_check(kind, seed, quiet, sag))
     return found and {**found, "created_utc": at}
 
@@ -70,7 +70,7 @@ def _camera_only(kind: str, trial: int, source: str, shift_mm: float, f_px: floa
         camera_profile_id=real.CAM_ID, lens_source=source, created_utc=real.UTC).record)
 
 
-def camera_only(at: str = "2026-11-29T08:00:00Z", kind: str = "v1", trial: int = 0, source: str = "handheld",
+def a_skip_s_record(at: str = "2026-11-29T08:00:00Z", kind: str = "v1", trial: int = 0, source: str = "handheld",
                 shift_mm: float = 0.0, f_px: float = 0.0) -> dict:
     found = json.loads(_camera_only(kind, trial, source, shift_mm, f_px))
     return found and {**found, "created_utc": at}
@@ -119,14 +119,14 @@ class Pc:
 
     def measure(self, sid: str, **how) -> dict:
         """As ``service._solve`` ends."""
-        record = arm_check(self.utc(), **how)
+        record = an_arm_check(self.utc(), **how)
         self.store(sid).write(record)
         self.store(sid).discard_camera_only()
         return record
 
     def skip(self, sid: str, **how) -> dict:
         """As ``service.skip_arm_check`` ends."""
-        record = camera_only(self.utc(), **how)
+        record = a_skip_s_record(self.utc(), **how)
         self.store(sid).write_camera_only(record)
         self.store(sid).retire_arm_check()
         return record
@@ -134,7 +134,7 @@ class Pc:
     def stopped_while_saving(self, sid: str, kind: str = "arm_check", **how) -> dict:
         """The store has written it whole, another program has the file it is to replace, and the robot is stopped: what the
         real store leaves behind then."""
-        record = {"arm_check": arm_check, "camera_only": camera_only}[kind](self.utc(), **how)
+        record = {"arm_check": an_arm_check, "camera_only": a_skip_s_record}[kind](self.utc(), **how)
         store = self.store(sid)
 
         def gone(*_):

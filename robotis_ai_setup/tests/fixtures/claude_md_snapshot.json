@@ -298,6 +298,7 @@
     "88acc4b3f2eb69f5",
     "cea421ee618653c2",
     "4af8c64ea9b49991",
+    "dc21fc67e28c82dd",
     "df3931a2e6bd8028",
     "a17495e35bf61510",
     "e3b0c44298fc1c14"
@@ -965,7 +966,7 @@
     "927e6c8c12dd95d1",
     "0b842054ed87a0c5",
     "638fc2af0acb468c",
-    "181bfcccf4b8e3ed",
+    "b63569a5959f66a0",
     "c02011e5e1f8d546",
     "04291bb0c89a1431",
     "54313648e8cb702d",
@@ -1196,7 +1197,7 @@
     "cd8699569a231cad",
     "381f1ef5b1b32a2e",
     "376bf0a42bcd44a1",
-    "4455a42daa5eee6c",
+    "5dd19580c6002d5c",
     "3478a839e7340127",
     "e3b0c44298fc1c14",
     "08a2f0de0104c431",
@@ -1282,6 +1283,54 @@
     "b96195849246868d",
     "ed31994fc90483b8",
     "ab1ee5c0e40e7432",
+    "e3b0c44298fc1c14"
+   ]
+  },
+  ".claude/rules/native-kit-calibration.md": {
+   "paths": [
+    "native/engine/edubotics_robot/kit_state.py",
+    "native/engine/edubotics_station/calibration.py",
+    "native/engine/edubotics_proc/kit_calib.py",
+    "native/tests/test_kit_admit.py",
+    "native/tests/test_kit_admit_windows.py",
+    "native/tests/test_station_calibration.py",
+    "native/tests/test_kit_calib_folders.py",
+    "native/tests/tools/calibrations.py",
+    "native/tests/tools/kit_acl_probe.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/store.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/arm_check.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/camera_only.py"
+   ],
+   "mentions": [
+    "native/engine/edubotics_robot/bootstrap.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/utils/platform_compat.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/service.py",
+    "physical_ai_tools/physical_ai_server/test/test_autocal_store.py",
+    "native/engine/edubotics_station/texts_de.py"
+   ],
+   "lines": [
+    "e3b0c44298fc1c14",
+    "2b71df421441469a",
+    "e3b0c44298fc1c14",
+    "feaaeca285fc53d5",
+    "e3b0c44298fc1c14",
+    "9aedb0a76145c950",
+    "9724e91842a35daf",
+    "fd9298f03f68d556",
+    "87e58d8706dba681",
+    "97a3e4a54ae79fb5",
+    "bec71da9c325cb3d",
+    "e9caef2f3b82e5d8",
+    "634308271519c299",
+    "432f7c02fba4e9a4",
+    "101c7b7a3900d5bd",
+    "ee444c393e8ee301",
+    "7dfaf4a22c6b38be",
+    "136125d4809b0324",
+    "78abc2a0ff0fd6b2",
+    "fc80daaaa883caec",
+    "caaecf0d1e3a3790",
+    "b58eda2391075cf6",
     "e3b0c44298fc1c14"
    ]
   },
@@ -1584,6 +1633,7 @@
     "native/tests/tools/recorded_paths.py"
    ],
    "mentions": [
+    "native/engine/edubotics_robot/kit_state.py",
     "native/engine/edubotics_sources.py",
     "native/engine/edubotics_station/front.py",
     "native/engine/edubotics_station/settings.py",
@@ -1621,7 +1671,7 @@
     "2f77d6f9b16c39f3",
     "520d8e7480b6e11a",
     "dfea15b63a9dba45",
-    "8ab0ac7cd8080315",
+    "fc0fccd56261d92c",
     "e3b0c44298fc1c14",
     "bf21584d278c610d",
     "e3b0c44298fc1c14",

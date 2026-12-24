@@ -166,7 +166,7 @@ def test_the_install_of_one_account_is_the_same_with_one_folder(tmp_path, monkey
     assert account.choose()["code"] == "none" and os.listdir(own) == []
     from physical_ai_server.workflow.autocal import store
 
-    store.Store(str(own)).write(calibrations.arm_check())
+    store.Store(str(own)).write(calibrations.an_arm_check())
     assert account.choose()["code"] == "own" and store.Store(str(own)).read(V1, SIZE).status == "ok"
 
 
@@ -234,7 +234,7 @@ def test_an_interrupted_skip_completes(pc):
     pc.start(A)
     pc.measure(A)
     pc.start(A)
-    record = calibrations.camera_only(pc.utc())
+    record = calibrations.a_skip_s_record(pc.utc())
     pc.store(A).write_camera_only(record)
     assert set(pc.lies_in(A)) == {"arm_check", "camera_only"} and pc.store(A).read(V1, SIZE).status == "ok"
     assert pc.start(A)["kind"] == "camera_only" and pc.lies_in(A) == {"camera_only": record}
@@ -245,7 +245,7 @@ def test_an_interrupted_arm_check_completes(pc):
     pc.start(A)
     pc.skip(A)
     pc.start(A)
-    measured = calibrations.arm_check(pc.utc())
+    measured = calibrations.an_arm_check(pc.utc())
     pc.store(A).write(measured)
     pc.start(A)
     assert pc.lies_in(A) == {"arm_check": measured} and pc.aside(A)[0].startswith("camera_only.superseded-")
@@ -342,7 +342,7 @@ def test_two_that_know_nothing_of_each_other_go_by_the_time_in_the_document(pc):
     for sid in (A, B):
         with contextlib.suppress(FileNotFoundError):
             pc.file(sid, "seen.json").unlink()
-    older = calibrations.arm_check("2025-01-01T00:00:00Z")
+    older = calibrations.an_arm_check("2025-01-01T00:00:00Z")
     pc.store(B).write(older)
     os.utime(pc.file(B, "arm_check.json"), (4e9, 4e9))
     assert pc.start(C)["folder"] == A
@@ -360,7 +360,7 @@ def test_a_list_that_was_forged_reaches_no_measurement_that_comes(pc):
     pc.file(B, "seen.json").write_text(json.dumps({"v": 1, "seen": everything, "holds": None, "code": ""}))
     assert pc.start(A)["folder"] == C and pc.reads(A) == third, "each calls itself the newer one: the document's time"
     pc.disk.account = B
-    forged = {**calibrations.arm_check("2099-01-01T00:00:00Z")}
+    forged = {**calibrations.an_arm_check("2099-01-01T00:00:00Z")}
     pc.store(B).write(forged)
     assert pc.start(A)["folder"] == B, "as it can measure anew: it counts under its own name (owner R17)"
     pc.start(C)
@@ -397,7 +397,7 @@ def test_a_reset_leaves_what_the_others_measured(pc):
 @pytest.mark.parametrize("kind", ["v1", "omx"])
 def test_every_real_arm_check_is_admitted(kind):
     """Quiet kits and ordinary ones, whatever noise, tilt and place a gate still let through."""
-    records = [calibrations.arm_check(kind=kind, seed=seed, quiet=quiet) for quiet in (True, False) for seed in range(12)]
+    records = [calibrations.an_arm_check(kind=kind, seed=seed, quiet=quiet) for quiet in (True, False) for seed in range(12)]
     passed = [record for record in records if record]
     assert len(passed) > 15 and passed[0]["mount"]["t"] != [0.0, 0.0, 0.0]
     assert [kit_state.why_not("arm_check", record, kind) for record in passed] == [""] * len(passed)
@@ -410,14 +410,14 @@ def test_a_drooping_arm_check_is_admitted(kind):
     """D42: the droop is a warning. Refused here, that arm would be measured anew at every start."""
     from physical_ai_server.workflow.autocal import arm_check
 
-    record = calibrations.arm_check(kind=kind, sag=0.12)
+    record = calibrations.an_arm_check(kind=kind, sag=0.12)
     assert record["droop_warning"] and max(record["droop_envelope_rad"]) > arm_check.DROOP_ENVELOPE_MAX_RAD
     assert kit_state.why_not("arm_check", record, kind) == ""
 
 
 @pytest.mark.parametrize("kind", ["v1", "omx"])
 def test_every_real_camera_only_record_is_admitted(kind):
-    records = [calibrations.camera_only(kind=kind, trial=trial, source=source, shift_mm=shift) for trial in range(12)
+    records = [calibrations.a_skip_s_record(kind=kind, trial=trial, source=source, shift_mm=shift) for trial in range(12)
                for source in ("handheld", "camera_only", "arm_check") for shift in (0.0, 8.0, 13.0)]
     passed = [record for record in records if record]
     assert len(passed) > 60 and {record["lens_source"] for record in passed} == {"handheld", "camera_only", "arm_check"}
@@ -434,7 +434,7 @@ def test_a_lens_is_judged_by_the_gate_it_had_passed():
     between, beyond = (most + more) / 2, more + 1
     assert set(camera_only.LENS_SOURCES) == {"handheld", "camera_only", "arm_check"}, "a new source says who judged its lens"
     for source in ("camera_only", "arm_check"):
-        record = calibrations.camera_only(source=source, f_px=between)
+        record = calibrations.a_skip_s_record(source=source, f_px=between)
         assert record["kb"]["f"] == between and kit_state.why_not("camera_only", record, "v1") == ""
         assert "lens_f=" in kit_state.why_not("camera_only", {**record, "kb": {**record["kb"], "f": beyond}}, "v1")
         assert "lens_field=" in kit_state.why_not("camera_only", {**record, "kb": {**record["kb"], "k2": -0.6}}, "v1")
@@ -471,7 +471,7 @@ def test_an_arm_check_beyond_a_gate_is_not_taken(pc, lines, path, value):
     pc.start(B)
     if value is None:
         value = good["mount"]["t"][0] + 0.006
-    bad = changed(calibrations.arm_check(pc.utc()), path, value)
+    bad = changed(calibrations.an_arm_check(pc.utc()), path, value)
     pc.store(B).write(bad)
     word = pc.start(C)
     assert (word["folder"], word["refused"]) == (A, [B]) and pc.reads(C) == good
@@ -513,7 +513,7 @@ def test_behind_one_that_is_not_fit_the_order_still_counts(pc):
     pc.now -= datetime.timedelta(days=400)
     second = pc.measure(B)
     pc.start(D)
-    pc.store(D).write(changed(calibrations.arm_check(pc.utc()), "print_scale", 1.03))
+    pc.store(D).write(changed(calibrations.an_arm_check(pc.utc()), "print_scale", 1.03))
     word = pc.start(C)
     assert (word["folder"], word["refused"]) == (B, [D]) and pc.reads(C) == second
 
@@ -525,7 +525,7 @@ def test_a_number_too_large_to_be_reckoned_with_ends_nothing(pc, path, value):
     pc.start(A)
     good = pc.measure(A)
     pc.start(B)
-    pc.store(B).write(changed(calibrations.arm_check(pc.utc()), path, value))
+    pc.store(B).write(changed(calibrations.an_arm_check(pc.utc()), path, value))
     assert pc.start(C)["refused"] == [B] and pc.reads(C) == good
 
 
@@ -562,7 +562,7 @@ def test_a_camera_that_moved_with_its_whole_record_is_still_outside_the_gates():
         return changed(record, "lens_w", [float(a + b) for a, b in zip(record["lens_w"], by)])
     axis = mat_check.contract_axis()
     across = mat_check.contract_camera(chain.BASE_AXIS_X["v1"])[0][0]
-    for kind, record in (("arm_check", calibrations.arm_check()), ("camera_only", calibrations.camera_only())):
+    for kind, record in (("arm_check", calibrations.an_arm_check()), ("camera_only", calibrations.a_skip_s_record())):
         assert kit_state.why_not(kind, moved(record, 0.001 * axis), "v1") == ""
         assert "lens_along=" in kit_state.why_not(kind, moved(record, 0.03 * axis), "v1"), "along the axis"
         assert "lens_across=" in kit_state.why_not(kind, moved(record, 0.013 * across), "v1"), "across it"
@@ -592,13 +592,13 @@ def test_a_mat_that_lies_too_far_off_is_outside_the_gates_with_everything_that_b
     from physical_ai_server.workflow import scene_fixture
     from physical_ai_server.workflow.autocal import chain
 
-    record = calibrations.camera_only()
+    record = calibrations.a_skip_s_record()
     assert kit_state.why_not("camera_only", moved_mat(record, (0.004, -0.003, 0.01)), "v1") == ""
     assert "mat_shift=" in kit_state.why_not("camera_only", moved_mat(record, (0.02, 0.0, 0.0)), "v1")
     turned = kit_state.why_not("camera_only", moved_mat(record, (0.0, 0.0, 0.06)), "v1")
     assert "mat_turn=" in turned and "lens_w=" not in turned and "tower_pose=" not in turned
-    assert "mat_dx=" in kit_state.why_not("arm_check", moved_mat(calibrations.arm_check(), (0.03, 0.0, 0.0)), "v1")
-    for kind, record in (("camera_only", record), ("arm_check", calibrations.arm_check())):
+    assert "mat_dx=" in kit_state.why_not("arm_check", moved_mat(calibrations.an_arm_check(), (0.03, 0.0, 0.0)), "v1")
+    for kind, record in (("camera_only", record), ("arm_check", calibrations.an_arm_check())):
         tags = [[x + (0.004 if number < 4 else 0.0), y] for number, (x, y) in enumerate(record["fixture_xy_mat"])]
         mat = mat_of(record)
         fit = scene_fixture.tower_pose_fit([(mat[0][0] * x + mat[0][1] * y + mat[0][3], mat[1][0] * x + mat[1][1] * y + mat[1][3])
@@ -627,7 +627,7 @@ EITHER = {"camera_profile_id": {str, type(None)}, "quality.sharpness": {float, t
 @pytest.mark.parametrize("kind", ["arm_check", "camera_only"])
 def test_another_kind_of_value_is_refused_wherever_it_stands(kind):
     """The store answers „ok“ to each of them, and one runs into the arm model, the guard or, once a second, the page."""
-    record, refused = calibrations.arm_check(sag=0.12) if kind == "arm_check" else calibrations.camera_only(), 0
+    record, refused = calibrations.an_arm_check(sag=0.12) if kind == "arm_check" else calibrations.a_skip_s_record(), 0
     for path, value in leaves(record):
         others = [None, True, "1", 7, 0.5, 10 ** 400, [], {}, [value], [[[value]]], {"x": value}]
         others = [other for other in others if type(other) not in EITHER.get(path, {type(value)})]
@@ -648,11 +648,11 @@ def test_another_kind_of_value_is_refused_wherever_it_stands(kind):
 
 
 def test_a_key_of_a_later_version_is_left_alone_unless_it_could_end_a_reader():
-    record = {**calibrations.arm_check(), "board": {"mac": "aa:bb", "seen": [1, 2, [3]]}}
+    record = {**calibrations.an_arm_check(), "board": {"mac": "aa:bb", "seen": [1, 2, [3]]}}
     assert kit_state.why_not("arm_check", record, "v1") == ""
     assert "no product writes .quality.more" in kit_state.why_not("arm_check", changed(record, "quality.more", [[[[[[[[[1]]]]]]]]]), "v1")
     assert kit_state.why_not("arm_check", {**record, "kind": "camera_only"}, "v1") == "it is of the other kind"
-    assert kit_state.why_not("camera_only", calibrations.arm_check(), "v1") == "it is of the other kind"
+    assert kit_state.why_not("camera_only", calibrations.an_arm_check(), "v1") == "it is of the other kind"
 
 
 # ── what a file can hold ─────────────────────────────────────────────────────────────────────────────────────
@@ -680,8 +680,8 @@ def test_what_no_product_wrote_is_as_if_it_were_not_there(pc, how):
     pc.start(A)
     good = pc.measure(A)
     pc.start(B)
-    raw = how(text_of(calibrations.arm_check(pc.utc()))).encode("utf-8", "surrogateescape")
-    assert raw != text_of(calibrations.arm_check(pc.now.strftime("%Y-%m-%dT%H:%M:%SZ"))).encode(), "it was planted"
+    raw = how(text_of(calibrations.an_arm_check(pc.utc()))).encode("utf-8", "surrogateescape")
+    assert raw != text_of(calibrations.an_arm_check(pc.now.strftime("%Y-%m-%dT%H:%M:%SZ"))).encode(), "it was planted"
     pc.file(B, "arm_check.json").write_bytes(raw)
     assert pc.start(C)["folder"] == A and pc.reads(C) == good
     pc.start(B)
@@ -693,7 +693,7 @@ def test_what_no_product_wrote_is_as_if_it_were_not_there(pc, how):
 def test_a_key_twice_is_what_the_store_makes_of_it(pc):
     """One parser: the later value counts for the judge as it does for the node."""
     pc.start(A)
-    record = calibrations.arm_check(pc.utc())
+    record = calibrations.an_arm_check(pc.utc())
     text = text_of(record).rstrip()[:-1] + f', "print_scale": {record["print_scale"]!r}}}'
     pc.file(A, "arm_check.json").parent.mkdir()
     pc.file(A, "arm_check.json").write_text(text.replace('"print_scale": 1', '"print_scale": 7', 1))
@@ -789,7 +789,7 @@ def test_a_second_folder_of_one_account_is_another_folder(pc):
     assert second.name == f"{A}.2"
     from physical_ai_server.workflow.autocal import store
 
-    measured = calibrations.arm_check(pc.utc())
+    measured = calibrations.an_arm_check(pc.utc())
     kit_state.Account(second, V1).choose()
     store.Store(str(second)).write(measured)
     shutil.rmtree(pc.root / "calib" / A)
@@ -802,7 +802,7 @@ def test_a_second_folder_of_one_account_is_another_folder(pc):
 # ── after an update that moved the tower's contract ──────────────────────────────────────────────────────────
 
 def of_an_older_contract(pc, sid: str) -> dict:
-    record = {**calibrations.arm_check(pc.utc()), "contract_hash": "0" * 64}
+    record = {**calibrations.an_arm_check(pc.utc()), "contract_hash": "0" * 64}
     pc.store(sid).write(record)
     return record
 
@@ -846,7 +846,7 @@ def test_what_the_store_does_not_take_is_never_in_force(pc, path, value, verdict
     pc.start(A)
     pc.store(A)
     pc.file(A, "x").parent.mkdir(exist_ok=True)
-    pc.file(A, "arm_check.json").write_text(text_of(changed(calibrations.arm_check(pc.utc()), path, value)))
+    pc.file(A, "arm_check.json").write_text(text_of(changed(calibrations.an_arm_check(pc.utc()), path, value)))
     word = pc.start(A)
     assert (word["present"], word["code"]) == (False, verdict) and pc.reads(A) is None
 
@@ -1119,7 +1119,7 @@ def test_what_never_came_to_its_place_is_held_to_every_bound(pc):
     good = pc.measure(B)
     pc.start(A)
     folder = pc.file(A, "x").parent
-    forged = changed(calibrations.arm_check(pc.utc()), "print_scale", 1.03)
+    forged = changed(calibrations.an_arm_check(pc.utc()), "print_scale", 1.03)
     (folder / ".arm_check.json.abcd1234.tmp").write_text(text_of(forged))
     word = pc.start(C)
     assert (word["folder"], word["refused"]) == (B, [A]) and pc.reads(C) == good
@@ -1163,7 +1163,7 @@ def test_the_real_process_is_killed_while_it_waits(pc, tmp_path):
     """The names and the bytes are the real store's: another process waits in it and is ended there."""
     pc.start(A)
     pc.measure(A)
-    second = calibrations.arm_check(pc.utc())
+    second = calibrations.an_arm_check(pc.utc())
     child = subprocess.Popen([sys.executable, "-c", """if True:
         import json, os, sys
         sys.path.insert(0, sys.argv[1])
@@ -1344,7 +1344,7 @@ class School:
         self.made[kit_calib.fingerprint(record)] = (len(self.made), sid, record)
         self.measured = True
 
-    def in_place(self) -> list:
+    def on_the_disk(self) -> list:
         """What its own maker's folder still has, by number."""
         found = []
         for sid in (A, B, C, D):
@@ -1371,7 +1371,7 @@ class School:
             self.start_of(sid, shut)
 
     def start_of(self, sid: str, shut) -> None:
-        folder, before = self.pc.folder(sid), self.in_place()
+        folder, before = self.pc.folder(sid), self.on_the_disk()
         there = {made[0] for made in before}
         copies = [self.made[kit_calib.fingerprint(record)] for record in self.pc.lies_in(sid).values()]
         before = sorted([made for made in before if made[1] != shut] + [made for made in copies if made[1] == shut],
@@ -1382,7 +1382,7 @@ class School:
                 kit_state.Account(folder, V1).choose()
             self.done["cut"] += steps["steps"] > 0
             newest = {made[0] for made in before[-1:]} & there       # not of a copy whose original is gone and cannot be asked for
-            assert newest <= {made[0] for made in self.in_place()}, "the newest stays where it is"
+            assert newest <= {made[0] for made in self.on_the_disk()}, "the newest stays where it is"
             return
         word = self.pc.start(sid)
         self.at_the_robot, self.measured, self.shut = sid, False, shut
@@ -1404,7 +1404,7 @@ class School:
                 assert {**record, "target_removed": 0} in [{**one, "target_removed": 0} for one in kept], "nothing measured is lost"
 
     def measure(self) -> None:
-        sid, record = self.at_the_robot, calibrations.arm_check(self.pc.utc())
+        sid, record = self.at_the_robot, calibrations.an_arm_check(self.pc.utc())
         self.pc.store(sid).write(record)
         self.note(sid, record)
         if self.dice.random() < 0.7:
@@ -1414,7 +1414,7 @@ class School:
             self.done["cut in the store"] += 1
 
     def skip(self) -> None:
-        sid, record = self.at_the_robot, calibrations.camera_only(self.pc.utc())
+        sid, record = self.at_the_robot, calibrations.a_skip_s_record(self.pc.utc())
         self.pc.store(sid).write_camera_only(record)
         self.note(sid, record)
         if self.dice.random() < 0.7:
@@ -1473,7 +1473,7 @@ def test_a_forger_can_only_bring_his_own(pc, monkeypatch, seed):
     holds is the last honest measurement or one that lies in D's folder under D's name, never an older one of somebody else;
     and D's no longer than until somebody measures."""
     school, dice = School(pc, seed, monkeypatch), random.Random(seed + 100)
-    monkeypatch.setattr(school, "in_place", lambda: [])
+    monkeypatch.setattr(school, "on_the_disk", lambda: [])
     taken = collections.Counter()
 
     def honest() -> list:
@@ -1482,7 +1482,7 @@ def test_a_forger_can_only_bring_his_own(pc, monkeypatch, seed):
 
     def forge() -> None:
         pc.folder(D)
-        everybody = [record for sid in (A, B, C) for record in pc.lies_in(sid).values()] or [calibrations.arm_check()]
+        everybody = [record for sid in (A, B, C) for record in pc.lies_in(sid).values()] or [calibrations.an_arm_check()]
         record = {**dice.choice(everybody), **dice.choice(({}, {"created_utc": "2099-01-01T00:00:00Z"}))}
         kind = "camera_only" if "kind" in record else "arm_check"
         pc.file(D, "x").parent.mkdir(exist_ok=True)
@@ -1583,7 +1583,7 @@ def test_the_real_tier_takes_it_on_the_real_disk_before_the_node_is_there(tmp_pa
     own = kit_calib.ensure_own_folder(tmp_path / "kit", me, False)
     other = own.with_name(f"{me}.2")
     kit_calib.SYSTEM.make_folder(other, f"O:{me}" + kit_calib.PRIVATE_SDDL.format(sid=me))
-    measured = calibrations.arm_check()
+    measured = calibrations.an_arm_check()
     store.Store(str(other)).write(measured)
     env = dict(os.environ, EDUBOTICS_ROBOT_TYPE=V1, EDUBOTICS_CALIB_DIR=str(own), EDUBOTICS_DATA_ROOT=str(tmp_path / "datasets"),
                HF_HOME=str(tmp_path / "hf"), HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_DISABLE_IMPLICIT_TOKEN="1", HOME=str(tmp_path),

@@ -1052,7 +1052,7 @@ def test_a_frame_goes_out_whole_however_little_one_write_takes():
     assert taken == bytes(range(100))
 
 
-def test_a_stub_that_finds_every_instance_taken_waits_for_the_next(student):
+def test_a_stub_that_finds_every_instance_taken_waits_for_the_next(student, capsys):
     stub, _session, ctx, reachable = student
     reachable()
     opened, real = [], open
@@ -1091,6 +1091,9 @@ def test_a_stub_that_finds_every_instance_taken_waits_for_the_next(student):
             stub.log('x')
         assert str(raised.value) == stub._NO_CONNECTION_DE
         assert time.monotonic() - t0 <= most, error
+        # The student reads the sentence; Windows' reason is for the log, which reads stderr.
+        [line] = capsys.readouterr().err.splitlines()
+        assert line.startswith('the robot\'s pipe does not open: ') and str(error) in line
 
 
 @pytest.mark.parametrize('address', ['/run/edubotics/code/rpc.sock', '\\\\.\\pipe\\x'])

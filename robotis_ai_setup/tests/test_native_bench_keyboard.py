@@ -383,7 +383,8 @@ class BehindARealTerminal(unittest.TestCase):
 
     def test_a_double_press_at_the_sitting_does_not_reach_its_child(self):
         """``sitting.Runner`` and a program it starts, on one terminal: „go" twice and three Enters answer nothing in the child; every line
-        typed while it runs is the child's; Ctrl+C at its question ends the child alone, and one at the runner's own question the runner."""
+        typed while it runs is the child's; Ctrl+C at its question ends the child alone, and one at the runner's own question the sitting: no program is started while the read that
+        such a Ctrl+C leaves open would take its lines."""
         folder = tempfile.mkdtemp(prefix="bench_keyboard_")
         self.addCleanup(shutil.rmtree, folder, True)
         with open(os.path.join(folder, "asks.py"), "w", encoding="utf-8") as fh:
@@ -393,10 +394,10 @@ class BehindARealTerminal(unittest.TestCase):
         with open(os.path.join(folder, "parent.py"), "w", encoding="utf-8") as fh:
             fh.write(f"import signal, sys\nsys.path.insert(0, {HERE!r})\nimport native_bench_arms, sitting\nsitting.BENCH = {folder!r}\n"
                      "signal.signal(signal.SIGINT, signal.default_int_handler)\n"         # a shell's background job ignores it
-                     "from lib import keyboard\nsays = keyboard.choose(keyboard.ask, 'go starts it: ', ('go', 's'))\n"
-                     "runner = sitting.Runner(1, {'board_port': 'x'})\nprint('CODE', runner._start(['asks.py']), flush=True)\n"
-                     "print('GOES ON', keyboard.choose(runner.ask, 'next goes on: ', ('next',)), flush=True)\n"
-                     "try:\n    runner.ask('The runner once more ')\nexcept KeyboardInterrupt:\n    print('STOPPED', flush=True)\n")
+                     "from lib import keyboard\n"
+                     "def run(self):\n    keyboard.choose(self.ask, 'go starts it: ', ('go', 's'))\n    print('CODE', self._start(['asks.py']), flush=True)\n"
+                     "    print('GOES ON', keyboard.choose(self.ask, 'next goes on: ', ('next',)), flush=True)\n    self.ask('The runner once more ')\n"
+                     f"sitting.Runner.run, sitting.with_images, sitting.load_rig = run, dict, lambda _path: dict(records_dir={folder!r})\nprint('ENDS', sitting.main(['1']), flush=True)\n")
         master, slave = pty.openpty()
         child = subprocess.Popen([sys.executable, "-c", "import fcntl, os, sys, termios; fcntl.ioctl(0, termios.TIOCSCTTY, 0); os.execv(sys.executable, sys.argv[1:])",
                                   sys.executable, "-u", os.path.join(folder, "parent.py")], stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
@@ -420,7 +421,7 @@ class BehindARealTerminal(unittest.TestCase):
             self.assertFalse(look(b"ANSWERED", 1.5), bytes(said))
             for question, keys, then in ((b"Rests it 0? ", b"yes 0\n", b"ANSWERED 'yes 0'"), (b"Rests it 1? ", b"yes 1\n", b"ANSWERED 'yes 1'"),
                                          (b"Rests it 2? ", b"yes 2\n", b"ANSWERED 'yes 2'"), (b"Its last question ", b"\x03", b"CODE 7"),
-                                         (b"next goes on: ", b"next\n", b"GOES ON next"), (b"The runner once more ", b"\x03", b"STOPPED")):
+                                         (b"next goes on: ", b"next\n", b"GOES ON next"), (b"The runner once more ", b"\x03", b"ENDS 1")):
                 self.assertTrue(look(question), (question, bytes(said)))
                 time.sleep(keyboard.READ_S + 0.1)
                 os.write(master, keys)

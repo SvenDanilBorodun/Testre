@@ -66,6 +66,7 @@ class Broker(supervisor.Supervisor):
     def __init__(self, container: Optional[win_spawn.Container], runtime: Runtime, address: str) -> None:
         super().__init__("")
         self.container, self.runtime, self.address = container, runtime, address
+        self._newest: Optional[Run] = None   # the program a student sees: it runs, or waits for its turn
         self.judging = False                 # nobody is served yet, and whoever comes is told to wait
         self.off: dict = {}                  # the languages that do not run here, with the sentence that says so
 
@@ -146,9 +147,10 @@ class Broker(supervisor.Supervisor):
             with self._run_lock:
                 last = self._run
                 if last is None or last.finished.is_set():
-                    self._run = run
+                    self._run = self._newest = run
                     return True
             if not told and last.process_done.is_set():
+                self._newest = run
                 run.send({"ev": "started"})
                 end, told = time.monotonic() + CLEAN_UP_S, True
             if self.stopping or not self._still_there(run):
@@ -161,7 +163,8 @@ class Broker(supervisor.Supervisor):
         return False
 
     def _still_there(self, run: Run) -> bool:
-        """Whether anybody waits for ``run`` any more, looked at for ``CLAIM_EVERY_S``: a „Stopp" closes its connection."""
+        """Whether anybody waits for ``run`` any more, looked at for ``CLAIM_EVERY_S``: a „Stopp" closes its connection. The
+        robot side sends nothing on it after „start"; a „Stopp" and new breakpoints come on connections of their own."""
         try:
             return supervisor.read_frame(run.conn, L.CONTROL_MAX_FRAME_BYTES, timeout_s=CLAIM_EVERY_S) is not None
         except socket.timeout:
@@ -172,6 +175,10 @@ class Broker(supervisor.Supervisor):
     def _handle_request(self, conn, frame: dict) -> None:
         if self.judging and frame.get("ev") == "kill":       # a „Stopp" of before: what runs now is a trial of ours
             self._reply(conn, {"ev": "killed", "run_id": frame.get("run_id")})
+            return
+        if frame.get("ev") == "breakpoints" and self._newest is not None:
+            self._reply(conn, {"ev": "breakpoints_set", "run_id": frame.get("run_id"),
+                               "applied": self._newest.set_breakpoints(frame.get("lines"))})
             return
         super()._handle_request(conn, frame)
 

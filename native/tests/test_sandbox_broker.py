@@ -374,6 +374,18 @@ def test_a_breakpoint_set_while_the_program_runs_reaches_it(rig):
 
 
 @pytest.mark.depsfree
+def test_a_breakpoint_set_while_the_program_is_laid_down_reaches_it(rig, monkeypatch):
+    """It runs already for whoever pressed „Start", and has no process yet."""
+    begun, may_go, stage = threading.Event(), threading.Event(), product.Run._stage
+    monkeypatch.setattr(product.Run, "_stage", lambda run: (begun.set(), may_go.wait(sandbox_rig.RUN_S), stage(run))[2])
+    program = rig.start("wert = 1\nwert = 2\n", answers=PAUSES)
+    assert begun.wait(sandbox_rig.RUN_S)
+    applied = rig.ask({"ev": "breakpoints", "run_id": program.run_id, "lines": {"main.py": [2]}})["applied"]
+    may_go.set()
+    assert applied is True and program.wait().called("__paused")[:2] == ["main.py", 2], program.story()
+
+
+@pytest.mark.depsfree
 def test_a_program_that_does_not_read_its_breakpoints_holds_nobody(rig):
     """Its thread for them never runs while one call of C holds the interpreter. Far more sets than the pipe takes are given
     meanwhile, each answered at once, and the last one is the one that counts."""
@@ -416,7 +428,8 @@ def test_a_line_the_pipe_takes_in_parts_arrives_whole():
         def close(self) -> None:
             self.closed.set()
     stream = Sip()
-    writer = run._BreakpointWriter(stream)
+    writer = run._BreakpointWriter()
+    writer.begin(stream)
     assert writer.give(b"0123456789\n") is True
     end = time.monotonic() + 30.0
     while len(stream.got) < 11 and time.monotonic() < end:

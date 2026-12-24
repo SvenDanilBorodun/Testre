@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "native-sandbox.md: breakpoints set before the program runs are kept, and go to the newest run",
+ "changes": [
+  ".claude/rules/native-sandbox.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

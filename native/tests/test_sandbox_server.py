@@ -149,6 +149,43 @@ def test_a_start_right_after_the_last_program_runs(tier, rig, monkeypatch):
         clearing.may_end.set()
 
 
+def test_a_breakpoint_set_while_a_start_waits_pauses_the_program(tier, rig, monkeypatch):
+    """Whatever the robot side says it says on a connection of its own; after its „start" there comes nothing the broker, which
+    waits on that one, could lose."""
+    from physical_ai_server.workflow import code_program
+
+    said, heard, write, read_frame = [], [], code_program.write_frame, code_program.read_frame
+
+    def hears(*asked, **more):
+        frame = read_frame(*asked, **more)
+        if frame is not None and frame["ev"] != "stderr":        # Windows' Python has a word there at every start
+            heard.append(frame["ev"])
+        return frame
+    monkeypatch.setattr(code_program, "read_frame", hears)
+    monkeypatch.setattr(code_program, "write_frame",
+                        lambda conn, frame, *rest, **more: (said.append((conn, frame["ev"])), write(conn, frame, *rest, **more))[1])
+    clearing = sandbox_rig.Clearing(monkeypatch)
+    try:
+        assert tier.run("print('erstes')\n") == (["erstes"], None) and clearing.began.wait(sandbox_rig.RUN_S)
+        read: dict = {}
+        heard.clear()
+        second = threading.Thread(target=lambda: read.update(said=tier.run("wert = 1\nwert = 2\n")), daemon=True)
+        second.start()
+        end = time.monotonic() + sandbox_rig.RUN_S
+        while heard != ["started"]:
+            assert time.monotonic() < end, heard
+            time.sleep(0.01)
+        assert tier.program.set_breakpoints({"main.py:L2"}) is True
+        clearing.may_end.set()
+        second.join(sandbox_rig.RUN_S)
+    finally:
+        clearing.may_end.set()
+    log, fault = read["said"]
+    assert fault is None and "Haltepunkt erreicht: main.py:L2" in log, log
+    assert [event for _, event in said] == ["start", "start", "breakpoints"] and len({id(conn) for conn, _ in said}) == 3
+    assert heard == ["started", "breakpoints_set", "started", "exited"], "the second one changes nothing for it"
+
+
 def test_without_a_broker_a_program_is_refused_as_today(tier, rig):
     rig.broker.shutdown()
     assert tier.run("print(1)\n")[1] == tier.sentence("runner_down")

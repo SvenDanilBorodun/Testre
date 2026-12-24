@@ -301,6 +301,9 @@ class Rig:
         self._thread.join(RUN_S)
         self.broker.cleaned_up()
         assert not self._thread.is_alive()
+        for thread in threading.enumerate():     # one that woke late would close its pipe in the next test's model
+            if thread.name in ("control-conn", "start-conn-watch"):
+                thread.join(10.0)
 
 
 @contextlib.contextmanager

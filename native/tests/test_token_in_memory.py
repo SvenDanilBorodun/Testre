@@ -378,7 +378,8 @@ def test_a_sign_out_in_the_middle_is_remembered_or_ends_the_transfer(story):
     assert story.during["busy"] is True and story.after_the_kill["fp"] is None
     assert story.library_signed_out == "no_token"
     assert story.answers["sign-out while it downloads"]["success"] is True
-    assert (story.cut_off["code"], story.cut_off["message"]) == ("token_changed", texts_de.DOWNLOAD_TOKEN_CHANGED_DE)
+    assert (story.cut_off["code"], story.cut_off["message"]) == (
+        "token_changed", f"{texts_de.DOWNLOAD_TOKEN_CHANGED_DE} {texts_de.UNCHANGED_DE}")
     assert story.cut_off_s < SOON_S
     assert not list((story.app / "datasets" / "max-weber" / "v1_studio_max").rglob("info.json"))
 

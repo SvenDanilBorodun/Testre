@@ -20,6 +20,7 @@ nothing else), and this one with the simulated world, which writes down every pa
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import math
 import multiprocessing
@@ -105,12 +106,15 @@ class App:
         from edubotics_armlink import client  # noqa: PLC0415 - this process alone needs it
 
         self._lock = threading.Lock()
-        self._last = self._state = None
+        self._last = self._state = self._teleop = None
+        self._events = collections.deque(maxlen=8)
         self._stamps = {"follower": [], "leader": []}
         self.client = client.ArmLinkClient.from_handle(
             link_handle, on_follower=lambda sample: self._heard("follower", sample, sample.arrival_mono_ns),
             on_leader=lambda sample: self._heard("leader", sample, sample.request_mono_ns),
-            on_link_state=lambda *state: setattr(self, "_state", state))
+            on_link_state=lambda *state: setattr(self, "_state", state),
+            on_teleop_state=lambda *state: setattr(self, "_teleop", state),
+            on_event=lambda event: self._events.append(event.code))
         threading.Thread(target=self._beat, daemon=True).start()
 
     def _beat(self):
@@ -125,6 +129,10 @@ class App:
 
     def state(self):
         return self._state
+
+    def story(self):
+        """What the app knows when something went wrong."""
+        return {"link": self._state, "teleop": self._teleop, "events": list(self._events)}
 
     def pose(self):
         with self._lock:
@@ -211,13 +219,13 @@ __main__.entry()
         """An order of the app's whose answer has to be ``ok``."""
         ok, said = self.ask("call", name, *args)
         if not ok:
-            raise Wrong(f"{name}: {said}; the board is {self.kernel()}, the link {self.ask('state')}")
+            raise Wrong(f"{name}: {said}; {self.story()}")
 
     def until(self, there, what, within_s=WITHIN_S):
         end = time.monotonic() + within_s
         while not there():
             if time.monotonic() > end:
-                raise Wrong(f"not within {within_s:.0f} s: {what}; {self.ask('state')} {self.link.poll()} {self.link.said[-5:]}")
+                raise Wrong(f"not within {within_s:.0f} s: {what}; {self.story()}")
             time.sleep(0.02)
 
     def pose(self):
@@ -225,11 +233,16 @@ __main__.entry()
 
     # ── what a lesson does ─────────────────────────────────────────────────
     def ready(self):
-        """The arm holds and nothing is latched, whatever the last round left."""
+        """The arm holds, nothing is latched and no leader leads, whatever the last round left."""
+        if self.kernel()[0] == "teleop":
+            self.must("teleop_off")
         latched = set(self.kernel()[1])
         if latched:
             self.must("clear_latch", latched)
         self.must("energise")
+
+    def story(self):
+        return f"the board is {self.kernel()}; the app: {self.ask('story')}; the arm link: {self.link.poll()} {self.link.said[-5:]}"
 
     def kernel(self):
         with self.port.lock:
@@ -265,13 +278,12 @@ __main__.entry()
         self.until(lambda: self.ask("state")[1] == "ok", "the leader is there")
         self.must("teleop_prepare")
         self.must("teleop_on")
-        servo, turn = self.leader.servos[0], self.convert.JOINT_SIGNS[0] / self.convert.spec.RAD_PER_TICK
-        begun = self.pose()[0][0]
+        servo, sign = self.leader.servos[0], self.convert.JOINT_SIGNS[0]
         for way in (0.02, -0.02):
             for _ in range(15):
-                servo.p += way * turn
+                servo.p += way * sign / self.convert.spec.RAD_PER_TICK
                 time.sleep(0.04)
-            self.moved_to(0, begun + (0.3 if way > 0 else 0.0))
+            self.moved_to(0, self.convert.tick_to_rad(round(servo.p), sign))         # where the leader is
         self.must("teleop_off")
 
     def a_stop(self):

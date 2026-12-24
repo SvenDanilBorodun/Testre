@@ -4,13 +4,18 @@
 # Licence Agreement; see LICENSE at the repository root.
 """The policy and the record of ``sign_release.sh`` (spec B, B03, B10; D-B19). Stdlib only; never sees a key.
 
+``take``: copies the image and the two files build.sh left beside it into the script's own folder. Everything below, the
+signature included, is of that copy.
+
 ``check``: before anything is signed, the image and the ``BUILD-MANIFEST.json`` and
 ``verification_pub.pem`` build.sh left beside it must agree (the image's sha256; the public key
 named by the manifest, whose raw X‖Y the image carries exactly once), a scratch-key build is
 refused, and the bench channel signs only bench images built with a bench key — never with the
 release key's public half. The pilot channel signs only a prod image that carries the two committed
-public keys, passed every check of build.sh, comes from a committed state and is newer than every
-firmware released before; and only while ``pilot_gate.py`` has nothing left. Writes the image's public
+public keys, passed every check of build.sh and is newer than every firmware released before, by no more
+than ``MAX_JUMP``; built from the very commit this checkout stands on, with nothing under native/ changed,
+hidden or linked from outside (``committed_state``), so that whatever is read here can be looked up later; and
+only while ``pilot_gate.py`` has nothing left. Writes the image's public
 key (the one the signature is then verified against) to ``--pub-out``.
 
 ``record``: the signed file must be the unsigned image plus espsecure's 68-byte V1 block (a
@@ -30,6 +35,8 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -47,8 +54,47 @@ CHECKS = {"repro": "identical", "map_check": "pass", "config_check": "pass", "ke
           "qemu_board": "pass"}
 
 
+BESIDE = ("BUILD-MANIFEST.json", "verification_pub.pem")
+# A board never goes back to a lower number (core/dfu.h): one slip of the finger here would lock every arm out of every later
+# update. The first pilot counts from 0.
+MAX_JUMP = 100
+# Where what is read may not be there for this checkout alone, not even as a file git was told to ignore.
+READ_BY_THE_GATE = ("native/bench", "native/protocol", "native/firmware/keys", "native/firmware/releases")
+
+
 class Refused(Exception):
     """A policy refusal: nothing is signed (exit 3)."""
+
+
+def take(image_path, folder):
+    """The image, its manifest and its public key, each read once."""
+    source = os.path.dirname(os.path.abspath(image_path))
+    for name in (os.path.basename(image_path), *BESIDE):
+        if os.path.isfile(os.path.join(source, name)):         # what is missing the check names
+            shutil.copyfile(os.path.join(source, name), os.path.join(folder, name))
+
+
+def git(*args):
+    done = subprocess.run(["git", "-C", pilot_gate.ROOT, *args], capture_output=True, text=True)  # noqa: S603, S607
+    if done.returncode:
+        raise Refused(f"git {args[0]} failed: {done.stderr.strip()}")
+    return done.stdout
+
+
+def committed_state(commit):
+    """native/ in this checkout is, file for file, the commit the image was built from."""
+    head = git("rev-parse", "HEAD").strip()
+    if head != commit:
+        raise Refused(f"the image was built from {commit[:12]}, this checkout stands on {head[:12]}: sign from the commit it was built from")
+    changed = git("status", "--porcelain", "--untracked-files=all", "--", "native").splitlines()
+    ignored = git("ls-files", "--others", "--ignored", "--exclude-standard", "--", *READ_BY_THE_GATE).splitlines()
+    changed += [f"ignored by git: {name}" for name in ignored if "__pycache__" not in name and not name.endswith(".DS_Store")]
+    changed += [f"git was told not to look at it: {line[2:]}" for line in git("ls-files", "-v", "--", "native").splitlines() if line[0] != "H"]
+    top = os.path.realpath(pilot_gate.ROOT) + os.sep
+    changed += [f"a link out of the checkout: {name}" for name in git("ls-files", "--", "native").splitlines()
+                if not os.path.realpath(os.path.join(pilot_gate.ROOT, name)).startswith(top)]
+    if changed:
+        raise Refused("native/ is not as it was committed:\n  " + "\n  ".join(changed))
 
 
 def load_manifest(image_path):
@@ -85,12 +131,26 @@ def compiled_public_key(image_path: str, image: bytes, fingerprint: str) -> byte
     return pem
 
 
-def released():
+def released(folder=RELEASES):
     """The build numbers of every firmware signed before."""
-    names = os.listdir(RELEASES) if os.path.isdir(RELEASES) else []
+    names = os.listdir(folder) if os.path.isdir(folder) else []
     if not all(re.fullmatch(r"[1-9][0-9]*", name) for name in names):
-        raise Refused(f"{RELEASES} holds something else than build numbers: {sorted(names)}")
+        raise Refused(f"{folder} holds something else than build numbers: {sorted(names)}")
     return sorted(map(int, names))
+
+
+def released_anywhere():
+    """And those on any other branch or in any other worktree of this repository. Another clone is not seen; there the
+    release channel refuses the second upload, for the tag exists."""
+    found = set(released())
+    for line in git("worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            found |= set(released(os.path.join(line[len("worktree "):], "native", "firmware", "releases")))
+    for name in git("log", "--all", "--format=", "--name-only", "--", "native/firmware/releases").splitlines():
+        number = re.match(r"native/firmware/releases/([1-9][0-9]*)/", name)
+        if number:
+            found.add(int(number[1]))
+    return sorted(found)
 
 
 def committed_key(name):
@@ -115,9 +175,13 @@ def check_pilot(manifest, image):
             raise Refused(f"{name}: {manifest.get(name)!r}, not {want!r}: build with every check")
     if not re.fullmatch(r"[0-9a-f]{40}", manifest["commit"]):
         raise Refused(f"commit {manifest['commit']!r}: a pilot is built from a committed state")
-    build = manifest["build_number"]
-    if type(build) is not int or build <= max(released(), default=0):
-        raise Refused(f"build {build!r} is not newer than every firmware released before ({released()})")
+    build, before = manifest["build_number"], released_anywhere()
+    if type(build) is not int or build <= max(before, default=0):
+        raise Refused(f"build {build!r} is not newer than every firmware released before ({before})")
+    if build > max(before, default=0) + MAX_JUMP:
+        raise Refused(f"build {build} is more than {MAX_JUMP} above the last one ({max(before, default=0)}): is that a slip? No board "
+                      "that takes it goes back to a lower number")
+    committed_state(manifest["commit"])
     if int.from_bytes(image[DESC_AT + 4:DESC_AT + 8], "little") != build:
         raise Refused("the image carries another build number than its BUILD-MANIFEST.json")
     left = pilot_gate.problems()
@@ -230,6 +294,9 @@ def check_layout(data_path, signed_path):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="sign_release.sh's policy and record (never sees a key)")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    k = sub.add_parser("take")
+    k.add_argument("--image", required=True)
+    k.add_argument("--out", required=True)
     c = sub.add_parser("check")
     c.add_argument("--channel", required=True)
     c.add_argument("--image", required=True)
@@ -248,7 +315,9 @@ def main(argv=None):
     layout.add_argument("--signed", required=True)
     args = ap.parse_args(argv)
     try:
-        if args.cmd == "check":
+        if args.cmd == "take":
+            take(args.image, args.out)
+        elif args.cmd == "check":
             pem = check(args.channel, args.image, args.release_pub)
             with open(args.pub_out, "wb") as fh:
                 fh.write(pem)

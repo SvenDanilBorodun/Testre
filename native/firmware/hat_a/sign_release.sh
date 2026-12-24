@@ -9,7 +9,9 @@
 # PEM prompts for its passphrase), sig_der_to_raw.py turns the DER into r‖s, and only the public
 # key, the unsigned image and the raw signature enter the pinned container, where espsecure
 # assembles the signed image and verifies it. The key's path is used by exactly one command and
-# printed nowhere; the temporary files (umask 077) hold the signature and the image's public key.
+# printed nowhere; the temporary files (umask 077) hold the signature and a copy of the image with
+# what build.sh left beside it: that copy is checked, signed, verified and recorded, so a build that
+# lands while openssl waits for the passphrase changes nothing.
 #
 #   sign_release.sh --channel bench --image <build/bench/edubotics_hat_a.bin> --key <path on the medium>
 #   sign_release.sh --channel pilot --image <build/prod/edubotics_hat_a.bin> --key <path on the medium>
@@ -185,13 +187,20 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/bp_sign.XXXXXX") || refuse 1 "no temporary dir
 WORK=$(cd -P "$WORK" && pwd -P)
 T="$WORK"
 
+# From here on the copy, never the build folder again.
+NAME=$(basename "$IMAGE_REAL")
+mkdir "$T/in" || refuse 1 "cannot copy the image"
+python3 "$HERE/tools/fwsign.py" take --image "$IMAGE_REAL" --out "$T/in"
+rc=$?
+[ "$rc" = 0 ] || exit "$rc"
+COPY="$T/in/$NAME"
+
 # Policy, before signing: the image is the one its manifest describes, built for this channel.
-python3 "$HERE/tools/fwsign.py" check --channel "$CHANNEL" --image "$IMAGE_REAL" \
+python3 "$HERE/tools/fwsign.py" check --channel "$CHANNEL" --image "$COPY" \
     --release-pub "$TOP/native/firmware/keys/release_pub.pem" --pub-out "$T/pub.pem"
 rc=$?
 [ "$rc" = 0 ] || exit "$rc"
 
-NAME=$(basename "$IMAGE_REAL")
 if [ "$CHANNEL" = pilot ]; then
     OUTDIR="$T/out" # fwsign.py keeps it once everything has been checked
 else
@@ -201,10 +210,10 @@ fi
 mkdir "$OUTDIR" || refuse 1 "cannot create the output folder"
 
 # The one use of the key: the host signs (openssl prompts for the passphrase).
-openssl dgst -sha256 -sign "$KEY" -out "$T/sig.der" "$IMAGE_REAL" || refuse 1 "openssl could not sign"
+openssl dgst -sha256 -sign "$KEY" -out "$T/sig.der" "$COPY" || refuse 1 "openssl could not sign"
 python3 "$HERE/sig_der_to_raw.py" "$T/sig.der" "$T/sig.raw" || refuse 1 "DER → r‖s failed"
 
-run_container -v "$T/pub.pem:/in/pub.pem:ro" -v "$IMAGE_REAL:/in/image.bin:ro" -v "$T/sig.raw:/in/sig.raw:ro" \
+run_container -v "$T/pub.pem:/in/pub.pem:ro" -v "$COPY:/in/image.bin:ro" -v "$T/sig.raw:/in/sig.raw:ro" \
     -v "$OUTDIR:/out" "$IMAGE_REF" espsecure sign-data --version 1 --pub-key /in/pub.pem --signature /in/sig.raw \
     --output "/out/$NAME" /in/image.bin >"$T/sign.log" 2>&1 ||
     { tail -5 "$T/sign.log" >&2; refuse 1 "espsecure could not assemble the signed image"; }
@@ -215,7 +224,7 @@ case "$verify" in
     *) printf '%s\n' "$verify" | tail -5 >&2; refuse 1 "the signed image does not verify against its own key" ;;
 esac
 if [ "$CHANNEL" = pilot ]; then
-    kept=$(python3 "$HERE/tools/fwsign.py" record --channel pilot --image "$IMAGE_REAL" --signed "$OUTDIR/$NAME") ||
+    kept=$(python3 "$HERE/tools/fwsign.py" record --channel pilot --image "$COPY" --signed "$OUTDIR/$NAME") ||
         refuse 1 "could not write the release's SIGNED-MANIFEST.json"
     build=${kept##*-b}
     build=${build%.bin}
@@ -230,6 +239,6 @@ if [ "$CHANNEL" = pilot ]; then
     echo "then: sign_release.sh --upload-done $build"
     exit 0
 fi
-python3 "$HERE/tools/fwsign.py" record --channel "$CHANNEL" --image "$IMAGE_REAL" --signed "$OUTDIR/$NAME" \
+python3 "$HERE/tools/fwsign.py" record --channel "$CHANNEL" --image "$COPY" --signed "$OUTDIR/$NAME" \
     --out "$OUTDIR/SIGNED-MANIFEST.json" >/dev/null || refuse 1 "could not write SIGNED-MANIFEST.json"
 echo "signed and verified: $OUTDIR/$NAME (SIGNED-MANIFEST.json beside it)"

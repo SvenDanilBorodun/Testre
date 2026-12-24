@@ -298,7 +298,9 @@ class Custody(unittest.TestCase):
                 self.assertTrue(cpath in ("/in/pub.pem", "/in/image.bin", "/in/sig.raw"), spec)
                 data = bytes.fromhex(content)
                 if cpath == "/in/image.bin":
-                    self.assertEqual(os.path.realpath(hostpath), os.path.realpath(tree.image))
+                    with open(tree.image, "rb") as fh:
+                        self.assertEqual(data, fh.read())
+                    self.assertFalse(os.path.exists(hostpath), "the script's own copy outlived the run")
                 elif cpath == "/in/pub.pem":
                     self.assertEqual(_fingerprint(data), _fingerprint(pem))
                     self.assertNotIn(b"PRIVATE", data)
@@ -375,6 +377,11 @@ class Custody(unittest.TestCase):
         self.assertEqual(tree.calls(), [])
 
 
+def accepted_records(gate, **changes):
+    return dict({"gate": gate, "record_ids": [f"{gate}-20270105-1"], "decision": "approved", "bars": {}, "owner_text": "yes",
+                 "date": "2027-01-05"}, **changes)
+
+
 OWNER_FW_CI = {"gate": "OWNER-FW-CI", "record_ids": [], "decision": "approved", "bars": {}, "owner_text": "yes", "date": "2026-12-24"}
 BENCH = os.path.join("native", "bench")
 
@@ -393,6 +400,11 @@ class _PilotTree(_Tree):
                 self.put(f"native/bench/{name}", fh.read())
         self.put("native/bench/unmeasured.json", b"[]")
         self.signoff("OWNER-FW-CI-1", OWNER_FW_CI)
+        for gate in ("P7", "HIL"):
+            self.signoff(f"{gate}-1", accepted_records(gate))
+        self.put("native/firmware/core/generated/bp_msgs.h", b"#define BP_PROTOCOL_FROZEN 1\n")
+        self.put("native/protocol/FROZEN-DFU.json", {})
+        self.put(".gitignore", b"native/**/build/\n__pycache__/\nnative/**/*.pem\n!native/firmware/keys/*_pub.pem\n")
         self.write_manifest(dict(self.manifest(), authority_key=_fingerprint(authority), repro="identical", map_check="pass",
                                  config_check="pass", key_check="pass", qemu_vectors="pass", qemu_board="pass"))
 
@@ -406,12 +418,33 @@ class _PilotTree(_Tree):
     def signoff(self, name, doc):
         return self.put(f"native/bench/signoffs/{name}.json", doc)
 
-    def sign(self):
-        der = ""
-        if self.private:
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false", *args],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def commit(self):
+        """What is there now is the state the image was built from."""
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", "built")
+        return self.git("rev-parse", "HEAD")
+
+    def signature(self, image):
+        return self.private.sign(image, ec.ECDSA(hashes.SHA256())).hex() if self.private else _STUB_DER_HEX
+
+    def sign(self, committed=True, der=None):
+        """``committed``: with the tree as it is now committed, and an image built from that."""
+        before = self.manifest()
+        if committed:
+            head = self.commit()
+            if before.get("commit") == "0" * 40:
+                self.write_manifest(dict(before, commit=head))
+        if der is None:
             with open(self.image, "rb") as fh:
-                der = self.private.sign(fh.read(), ec.ECDSA(hashes.SHA256())).hex()
-        return self.run("--channel", "pilot", "--image", self.image, "--key", self.key, env_extra={"STUB_DER_HEX": der or _STUB_DER_HEX})
+                der = self.signature(fh.read())
+        result = self.run("--channel", "pilot", "--image", self.image, "--key", self.key, env_extra={"STUB_DER_HEX": der})
+        if committed:
+            self.write_manifest(before)
+        return result
 
     def releases(self):
         path = os.path.join(self.repo, "native", "firmware", "releases")
@@ -421,8 +454,8 @@ class _PilotTree(_Tree):
 class PilotGate(unittest.TestCase):
     """No firmware reaches a school before everything holds; a refusal is exit 3, says why, and calls nothing."""
 
-    def refused(self, tree, *names):
-        result = tree.sign()
+    def refused(self, tree, *names, **kw):
+        result = tree.sign(**kw)
         said = result.stdout + result.stderr
         self.assertEqual(result.returncode, 3, said)
         for name in names:
@@ -443,6 +476,152 @@ class PilotGate(unittest.TestCase):
         tree.signoff("OWNER-FW-CI-1", dict(OWNER_FW_CI, decision="rejected"))
         self.assertEqual(tree.sign().returncode, 0, "asked, not presumed: a no is an answer")
 
+    def test_pilot_refused_without_the_benches_and_the_freeze(self):
+        tree = _PilotTree(self)
+        for gate in ("P7", "HIL"):
+            path = os.path.join(tree.repo, BENCH, "signoffs", f"{gate}-1.json")
+            os.remove(path)
+            self.refused(tree, f"{gate}: no ")
+            for name, doc in (("a no", accepted_records(gate, decision="rejected")), ("no record named", accepted_records(gate, record_ids=[]))):
+                with self.subTest(gate=gate, signoff=name):
+                    tree.signoff(f"{gate}-1", doc)
+                    self.refused(tree, f"{gate}: no ")
+            tree.signoff(f"{gate}-1", accepted_records(gate))
+            tree.signoff(f"{gate}-10", accepted_records(gate, decision="rejected"))
+            tree.signoff(f"{gate}-9", accepted_records(gate))
+            self.refused(tree, f"{gate}: no ")                      # the last word counts, and 10 comes after 9
+            tree.signoff(f"{gate}-11", accepted_records(gate, decision="changed"))
+        frozen = "native/firmware/core/generated/bp_msgs.h"
+        tree.put(frozen, b"#define BP_PROTOCOL_FROZEN 0\n")
+        self.refused(tree, "the protocol: the protocol's version is not frozen")
+        tree.put(frozen, b"#define BP_PROTOCOL_FROZEN 1\n")
+        os.remove(os.path.join(tree.repo, "native", "protocol", "FROZEN-DFU.json"))
+        self.refused(tree, "FROZEN-DFU.json")
+        tree.put("native/protocol/FROZEN-DFU.json", {})
+        self.assertEqual(tree.sign().returncode, 0)
+
+    def test_what_is_read_is_what_was_committed(self):
+        """The checker's attacks: a condition met in this checkout alone, by a file nobody else has."""
+        waiting = [{"constant": "X_WAITS", "file": "a", "value": 1, "why": "nobody measured it", "bench": "X1"}]
+        listed, signoff = "native/bench/unmeasured.json", os.path.join("native", "bench", "signoffs", "OWNER-FW-CI-1.json")
+
+        def emptied(tree):
+            tree.put(listed, b"[]")
+
+        def linked(tree):
+            os.remove(os.path.join(tree.repo, listed))
+            with open(os.path.join(tree.root, "empty.json"), "w", encoding="utf-8") as fh:
+                fh.write("[]")
+            os.symlink(os.path.join(tree.root, "empty.json"), os.path.join(tree.repo, listed))
+
+        def hidden(flag):
+            def do(tree):
+                tree.git("update-index", flag, listed)
+                emptied(tree)
+            return do
+
+        def excluded(tree):
+            with open(os.path.join(tree.repo, ".git", "info", "exclude"), "a", encoding="utf-8") as fh:
+                fh.write("native/bench/signoffs/\n")
+            tree.signoff("OWNER-FW-CI-1", dict(OWNER_FW_CI, owner_text="x"))
+        for name, change, want in (
+                ("emptied by hand", emptied, "native/bench/unmeasured.json"), ("a link to an empty list", linked, "native/bench/unmeasured.json"),
+                ("changed, and git told to assume it is not", hidden("--assume-unchanged"), "told not to look"),
+                ("changed, and git told to skip it", hidden("--skip-worktree"), "told not to look"),
+                ("a sign-off nobody committed", lambda tree: tree.signoff("OWNER-FW-CI-1", OWNER_FW_CI), "?? native/bench/signoffs/OWNER-FW-CI-1.json"),
+                ("a sign-off git ignores", excluded, "ignored by git: native/bench/signoffs/OWNER-FW-CI-1.json")):
+            with self.subTest(change=name):
+                tree = _PilotTree(self)
+                if "sign-off" in name:
+                    os.remove(os.path.join(tree.repo, signoff))
+                else:
+                    tree.put(listed, waiting)
+                tree.write_manifest(dict(tree.manifest(), commit=tree.commit()))
+                self.refused(tree, "OWNER-FW-CI" if "sign-off" in name else "X_WAITS", committed=False)
+                change(tree)
+                self.refused(tree, "not as it was committed", want, committed=False)
+        with self.subTest(change="a committed link out of the checkout"):
+            tree = _PilotTree(self)
+            linked(tree)
+            self.refused(tree, "a link out of the checkout: native/bench/unmeasured.json")
+
+    def test_the_image_is_built_from_the_commit_that_is_checked_out(self):
+        tree = _PilotTree(self)
+        good = tree.manifest()
+        first = tree.commit()
+        for name, commit in (("one nobody has", "1" * 40), ("an older one", first)):
+            with self.subTest(commit=name):
+                if commit == first:
+                    tree.put("native/bench/notes.md", b"later")
+                tree.write_manifest(dict(good, commit=commit))
+                self.refused(tree, "this checkout stands on")
+        tree.write_manifest(good)
+        self.assertEqual(tree.sign().returncode, 0)
+
+    def test_a_build_that_lands_while_openssl_waits_changes_nothing(self):
+        _need_crypto(self)
+        tree = _PilotTree(self)
+        with open(tree.image, "rb") as fh:
+            good = fh.read()
+        other = good[:-5] + bytes([good[-5] ^ 0xFF]) + good[-4:]
+        tree.write_manifest(dict(tree.manifest(), commit=tree.commit()))
+        stub = os.path.join(tree.stubs, "openssl")
+        with open(stub, encoding="utf-8") as fh:
+            text = fh.read()
+        waits = f"""if name == "openssl":
+    with open({tree.image!r}, "wb") as fh:
+        fh.write(bytes.fromhex({other.hex()!r}))
+    with open({tree.manifest_path!r}, "w") as fh:
+        json.dump({dict(tree.manifest(), app_sha256=hashlib.sha256(other).hexdigest(), qemu_board="fail")!r}, fh)
+"""
+        with open(stub, "w", encoding="utf-8") as fh:
+            fh.write(text.replace('if name == "openssl":\n', waits, 1))
+        result = tree.sign(committed=False, der=tree.signature(good))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with open(tree.image, "rb") as fh:
+            self.assertEqual(fh.read(), other, "the other build did land")
+        with open(os.path.join(tree.repo, "native", "firmware", "releases", "7", "SIGNED-MANIFEST.json"), encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["unsigned_sha256"], hashlib.sha256(good).hexdigest())
+        with open(os.path.join(tree.repo, "native", "firmware", "hat_a", "build", "release", "edubotics-hat_a-prod-b7.bin"), "rb") as fh:
+            self.assertEqual(fh.read(len(good)), good)
+
+    def test_a_number_that_would_lock_every_board_out(self):
+        for before, build, signs in ((None, 7, True), (None, 101, False), ("6", 107, False), ("1", 101, True), ("6", 2_000_000_000, False)):
+            with self.subTest(before=before, build=build):
+                tree = _PilotTree(self)
+                if before:
+                    tree.put(f"native/firmware/releases/{before}/SIGNED-MANIFEST.json", {})
+                with open(tree.image, "rb") as fh:
+                    image = bytearray(fh.read())
+                image[292:296] = build.to_bytes(4, "little")
+                with open(tree.image, "wb") as fh:
+                    fh.write(image)
+                tree.write_manifest(dict(tree.manifest(), build_number=build, app_sha256=hashlib.sha256(image).hexdigest()))
+                if signs:
+                    self.assertEqual(tree.sign().returncode, 0)
+                else:
+                    result = tree.sign()
+                    self.assertEqual((result.returncode, tree.calls()), (3, []), result.stderr)
+                    self.assertIn("more than 100 above the last one", result.stderr)
+
+    def test_a_number_signed_on_another_branch_or_in_another_worktree(self):
+        for name in ("a branch", "a worktree"):
+            with self.subTest(signed_in=name):
+                tree = _PilotTree(self)
+                tree.commit()
+                if name == "a branch":
+                    main = tree.git("rev-parse", "--abbrev-ref", "HEAD")
+                    tree.git("checkout", "-q", "-b", "other")
+                    tree.put("native/firmware/releases/8/SIGNED-MANIFEST.json", {})
+                    tree.commit()
+                    tree.git("checkout", "-q", main)
+                else:
+                    other = os.path.join(tree.root, "other")
+                    tree.git("worktree", "add", "-q", "--detach", other)
+                    os.makedirs(os.path.join(other, "native", "firmware", "releases", "8"))     # not committed yet
+                self.assertEqual(tree.releases(), [])
+                self.refused(tree, "is not newer than every firmware released before ([8])")
+
     def test_pilot_refused_while_a_value_waits_for_a_bench(self):
         tree = _PilotTree(self)
         entry = {"constant": "X_WAITS", "file": "a", "value": 1, "why": "nobody measured it", "bench": "X1"}
@@ -456,7 +635,8 @@ class PilotGate(unittest.TestCase):
     def test_this_checkout_signs_no_pilot_today(self):
         """The real list is not empty: whoever empties it changes this line, with the bench records in hand."""
         import pilot_gate
-        self.assertTrue(any(text.startswith("unmeasured values:") for text in pilot_gate.problems(_REPO)), pilot_gate.problems(_REPO))
+        left = pilot_gate.problems(_REPO)
+        self.assertEqual({text.split(":")[0] for text in left}, {"unmeasured values", "P7", "HIL", "the protocol"}, left)
 
     def test_pilot_refused_unless_repro_map_and_qemu_passed(self):
         tree = _PilotTree(self)
@@ -466,7 +646,7 @@ class PilotGate(unittest.TestCase):
                              ("qemu_board", "fail"), ("qemu_board", None), ("key_check", "fail"), ("config_check", "fail"),
                              ("variant", "bench"), ("key_kind", "scratch"), ("key_kind", "bench"), ("key", "f" * 64),
                              ("authority_key", "f" * 64), ("authority_key", None), ("app_sha256", "0" * 64),
-                             ("commit", "0" * 40 + "-dirty"), ("build_number", 8), ("build_number", "7")):
+                             ("commit", "0" * 40 + "-dirty"), ("commit", "f" * 40), ("build_number", 8), ("build_number", "7")):
             with self.subTest(field=field, value=value):
                 tree.write_manifest({k: v for k, v in dict(good, **{field: value}).items() if v is not None})
                 self.refused(tree)
@@ -560,6 +740,7 @@ class PilotGate(unittest.TestCase):
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertRegex(again.stdout, r'--latest=false --title "HAT \(A\) firmware b7" "/[^"]+/build/release/edubotics-hat_a-prod-b7\.bin"\n$')
         self.assertEqual(tree.sign().returncode, 3, "one build number is signed once")
+        self.assertEqual(tree.sign(committed=False).returncode, 3)
         self.assertEqual(tree.run("--upload-done", "8").returncode, 3)
         self.assertTrue(os.path.exists(kept))
         self.assertEqual(tree.run("--upload-done", "7").returncode, 0)

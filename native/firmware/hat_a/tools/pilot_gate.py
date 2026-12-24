@@ -18,6 +18,7 @@ import glob
 import importlib.util
 import json
 import os
+import re
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".."))
 
@@ -64,9 +65,32 @@ def nothing_unmeasured(root):
     return [f"{len(left)} values still wait for a bench (native/bench/unmeasured.json), the first is {left[0]['constant']}"] if left else []
 
 
+def accepted(gate):
+    """The owner's last word on a gate names bench records, and it is not no."""
+    def condition(root):
+        found = sorted(signoffs(root, gate), key=lambda item: int(item[0].rsplit("-", 1)[1].split(".")[0]))
+        if found and found[-1][1]["decision"] != "rejected" and found[-1][1]["record_ids"]:
+            return []
+        return [f"no native/bench/signoffs/{gate}-<n>.json in which the owner accepts its bench records"]
+    return condition
+
+
+def protocol_frozen(root):
+    """What a school's board speaks is spoken for ever: the version, and the messages that update it."""
+    with open(os.path.join(root, "native", "firmware", "core", "generated", "bp_msgs.h"), encoding="utf-8") as fh:
+        frozen = re.search(r"^#define BP_PROTOCOL_FROZEN 1$", fh.read(), re.M)
+    left = [] if frozen else ["the protocol's version is not frozen (B18)"]
+    if not os.path.isfile(os.path.join(root, "native", "protocol", "FROZEN-DFU.json")):
+        left.append("the update's messages are not frozen: no native/protocol/FROZEN-DFU.json (after P7)")
+    return left
+
+
 PILOT_CONDITIONS = (
     ("OWNER-FW-CI", owner_fw_ci),
     ("unmeasured values", nothing_unmeasured),
+    ("P7", accepted("P7")),
+    ("HIL", accepted("HIL")),
+    ("the protocol", protocol_frozen),
 )
 
 

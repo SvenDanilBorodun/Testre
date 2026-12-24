@@ -595,6 +595,27 @@ def test_a_split_whose_worker_was_killed_is_taken_back_at_once(service, hub, tmp
     assert library(hub, tmp_path)['omx_f_a']['meta_digest'] == before['meta_digest']
 
 
+@pytest.mark.parametrize('ids', [None, [f'{NS_NAME}/omx_f_a', f'{NS_NAME}/omx_f_teil']])
+def test_a_look_during_the_split_never_shows_an_episode_twice(service, hub, tmp_path, monkeypatch, ids):  # noqa: F811
+    """The old dataset is read, then the split is made, then the new one would be read: a page kept both, and what the
+    student then took out of the new one was in the old one no more."""
+    ds, part = _local(hub), dataset(hub, 'omx_f_teil')
+    build_dataset(P.generation_dir(part, G2), lengths=(20,))
+    S.write_json_atomic(P.part_path(part, G2), {'of': S.folder_id(ds), 'generation': G1})
+    HS.point_to(part, G2)
+    entry = L.Library.entry
+
+    def then_it_is_made(self, dataset_id):
+        out = entry(self, dataset_id)
+        HS.point_to(ds, 'gen-0000000f')
+        return out
+    look = L.Library(root=hub.root, clip_tmp_dir=tmp_path / 'clips')
+    with monkeypatch.context() as meanwhile:
+        meanwhile.setattr(L.Library, 'entry', then_it_is_made)
+        assert [e['name'] for e in look.scan([NS_NAME], ids)] == ['omx_f_a']
+    assert 'omx_f_teil' in {e['name'] for e in look.scan([NS_NAME], ids)}, 'with the next look'
+
+
 DIES_BETWEEN = '''
 import os, sys
 from physical_ai_server.data_processing import edit_worker, hub_sync as H

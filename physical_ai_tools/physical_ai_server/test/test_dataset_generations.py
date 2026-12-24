@@ -595,7 +595,8 @@ def test_a_split_that_dies_anywhere_is_done_or_undone(tmp_path, held):
         ds, part = ns / 'ds', ns / 'part'
         now = (content(ds), content(part))
         assert now in {('old', None), ('rest', 'part')}, f'step {step}: {now}'
-        assert S.listed_names(ns) == (['ds'] if now[1] is None else ['ds', 'part']), f'step {step}'
+        assert [n for n in S.listed_names(ns) if not P.waits_for_its_split(ns / n)] == (
+            ['ds'] if now[1] is None else ['ds', 'part']), f'step {step}'
         for dataset in (part, ds) if step % 2 else (ds, part):            # each for itself, in any order
             H.recover(dataset)
             assert (content(ds), content(part)) == now, f'step {step}'
@@ -638,10 +639,10 @@ def test_the_other_dataset_that_cannot_be_read_is_no_answer(ns):
     source, part = make(ns), make(ns, 'part', content='part')
     S.write_json_atomic(P.part_path(part, G1), {'of': S.folder_id(source), 'generation': G1})
     with NtfsLike(shut=[P.pointer_path(source)]):
-        assert P.is_listed(part)
-        with pytest.raises(PermissionError):
-            H.recover(part)
-    assert content(part) is None and (part / G1).is_dir() and not P.is_listed(part)
+        for asks in (P.waits_for_its_split, H.recover):
+            with pytest.raises(PermissionError):
+                asks(part)
+    assert content(part) is None and (part / G1).is_dir() and P.waits_for_its_split(part)
     assert H.leftover_datasets(ns) == {'part'}, 'the next start has work there'
     H.recover(part)
     assert settled(part, None) and settled(source, 'old')

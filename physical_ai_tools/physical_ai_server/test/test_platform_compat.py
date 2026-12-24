@@ -345,6 +345,8 @@ def test_an_open_file_is_replaced_under_its_readers(monkeypatch, tmp_path):
         raise error
     monkeypatch.setattr(ctypes, 'WinDLL', lambda name: dll, raising=False)
     monkeypatch.setattr(PC, 'WINDOWS', True)
+    assert PC.ACCESS_DELETE == 65536 and PC.FILE_SHARE_ALL == 7 and PC.OPEN_EXISTING == 3
+    assert PC.FILE_RENAME_INFO_EX == 22 and PC.FILE_RENAME_REPLACE_IF_EXISTS == 1 and PC.FILE_RENAME_POSIX_SEMANTICS == 2
     monkeypatch.setattr(os, 'replace', refused)
     PC.replace_with_retry(new, old)
     assert asked == [(str(new), 0x10000, 7, None, 3, 0, None), (7, 22, 3, 0, str(old), bytes(2), True), 7]

@@ -543,19 +543,23 @@ def is_listed(folder) -> bool:
     """A dataset's or an account's folder is shown by a list, but for one that is empty or
     only holds what a delete or a first download left. The names alone say so: a list
     opens no file and waits for nobody, since the node answers one between two commands
-    to a moving arm (one try at two small files where a split is under way or died). A
-    folder that cannot be listed now is shown."""
+    to a moving arm. So it also names what ``waits_for_its_split``, which the page's
+    library, a process of its own, leaves out. A folder that cannot be listed now is
+    shown."""
     if not generations_on():
         return True
     try:
         there = _look(folder)
-        waiting = {name for name in there.parts if _waits_for_its_split(folder, name)}
     except OSError:
         return True
-    folders = there.folders - waiting
-    whole = folders - there.marked - there.deleted
-    return bool(whole or there.pointer and folders or not (
-        waiting or there.marked or there.deleted or there.empty))
+    whole = there.folders - there.marked - there.deleted
+    return bool(whole or there.pointer and there.folders or not (there.marked or there.deleted or there.empty))
+
+
+def waits_for_its_split(dataset) -> bool:
+    """A split made it and has not taken the episodes from the other dataset yet: it is
+    nobody's (``read_layout``). Raises OSError when that cannot be read."""
+    return generations_on() and any(_waits_for_its_split(dataset, name) for name in _look(dataset).parts)
 
 
 def walk(root):

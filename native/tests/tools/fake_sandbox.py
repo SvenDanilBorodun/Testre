@@ -20,6 +20,7 @@ import queue
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -233,7 +234,7 @@ def install(monkeypatch, broker, folder: str):
     for name in ("Job", "spawn", "pipe_to_child", "close_handle"):
         monkeypatch.setattr(broker.win_spawn, name, globals()[name])
     monkeypatch.setattr(self_test, "Outside", Outside)
-    monkeypatch.setattr(broker.win_acl, "_lets_in", lambda sid, path: os.access(path, os.R_OK))
+    monkeypatch.setattr(broker.win_acl, "_lets_in", lambda sid, path: bool(os.stat(path).st_mode & stat.S_IRUSR))
     monkeypatch.setattr(broker.win_spawn, "open_container", lambda: open_container(folder))
     monkeypatch.setattr(broker.code_transport, "_winapi", kernel.winapi)
     monkeypatch.setattr(broker.code_transport, "listen_for_run", listen_for_run)

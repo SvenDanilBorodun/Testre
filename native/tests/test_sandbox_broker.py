@@ -277,9 +277,9 @@ print(Path.home().is_dir(), os.path.expanduser('~/x.txt') != '~/x.txt')
 """
 
 
-@pytest.mark.depsfree
-@pytest.mark.skipif(not WINDOWS, reason="Windows' names; elsewhere the stand-in's program has this system's")
+@pytest.mark.windows
 def test_a_program_is_at_home_as_it_is_today(rig):
+    """Windows' names; elsewhere the stand-in's program has this system's."""
     program = rig.run(PYTHON_AT_HOME)
     assert program.said == ["Größe", "Größe", "hallo", "0", "runner", "True True"], program.story()
 

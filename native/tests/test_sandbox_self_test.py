@@ -123,7 +123,7 @@ def test_one_language_that_does_not_start_leaves_the_other_one_on(rig, monkeypat
 
 @pytest.fixture
 def planted(rig):
-    """A file of the runtime the container may not read; the stand-in's container is this account."""
+    """A file of the runtime the container may not read: the stand-in goes by the owner's right in its mode, so root is refused too."""
     path = rig.runtime / "runner" / "zu.txt"
     path.touch()
     path.chmod(0)
@@ -133,7 +133,7 @@ def planted(rig):
 
 
 @pytest.mark.depsfree
-@pytest.mark.skipif(WINDOWS or os.geteuid() == 0, reason="Windows' own: test_a_file_that_was_moved_into_the_runtime_or_…")
+@pytest.mark.skipif(WINDOWS, reason="Windows' own: test_a_file_that_was_moved_into_the_runtime_or_…")
 def test_a_file_the_container_cannot_read_is_found_at_the_start_and_let_in(rig, monkeypatch, planted, caplog):
     monkeypatch.setattr(self_test, "LANGUAGES", ("python",))
     monkeypatch.setattr(product.win_acl, "grant_runtime", lambda sid, folder: planted.chmod(0o600))
@@ -143,7 +143,7 @@ def test_a_file_the_container_cannot_read_is_found_at_the_start_and_let_in(rig, 
 
 
 @pytest.mark.depsfree
-@pytest.mark.skipif(WINDOWS or os.geteuid() == 0, reason="Windows' own: test_the_installers_entry_…")
+@pytest.mark.skipif(WINDOWS, reason="Windows' own: test_the_installers_entry_…")
 def test_a_file_nobody_here_can_share_is_named_beside_what_does_not_run(rig, monkeypatch, planted):
     """Under Program Files only an administrator can: IT reads the name in the broker's log and in the station's event."""
     def refuse(sid, folder):

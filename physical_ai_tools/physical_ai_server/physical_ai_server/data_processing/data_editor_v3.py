@@ -449,20 +449,20 @@ def split_episodes_v3(
                                  display_name=display_name or None,
                                  private=old_rec.get('private') if old_rec else None)
     _progress(progress, 'swap', 0, 1)
-    journal = S.journal_path(src_path)
-    S.write_json_atomic(journal, {'op': 'split', 'path': str(src_path), 'new': str(new_path),
-                                  'records': {'path': rec_rest, 'new': rec_new}})
+    journal = {'op': 'split', 'path': str(src_path), 'new': str(new_path),
+               'records': {'path': rec_rest, 'new': rec_new}}
+    S.write_json_atomic(S.journal_path(src_path), journal)
     try:
         src_path.rename(bak)
         tmp_rest.rename(src_path)
         tmp_new.rename(new_path)
     except Exception as e:  # noqa: BLE001 — the journal rolls it back right now
         logger.error(f'split promotion failed, rolling back: {e!r}')
-        recover_split(src_path)
+        recover_split(src_path, journal)
         raise DataEditError(
             'Beim Ersetzen des Datensatzes ist ein Fehler aufgetreten. '
             'Der ursprüngliche Datensatz wurde wiederhergestellt.', code='internal') from e
-    recover_split(src_path)          # the roll forward: records promoted, bak and journal removed
+    recover_split(src_path, journal)          # the roll forward: records promoted, bak and journal removed
     _progress(progress, 'swap', 1, 1)
     logger.info(f'split_episodes_v3: {len(chosen)} episodes -> {new_path.name}, {len(rest)} stay')
     return len(rest), len(chosen)
@@ -565,21 +565,21 @@ def _repaired(intact, kept, left_out) -> dict:
     return {'intact': intact, 'rebuilt': not intact, 'kept': kept, 'lost': len(left_out), 'left_out': list(left_out)}
 
 
-def recover_split(dataset_path) -> Optional[str]:
+def recover_split(dataset_path, note=None) -> Optional[str]:
     """Finish or undo a split from its journal (R-19, §D3): while the new
     output's ``.tmp_edit`` still exists the split is rolled BACK (the original
     restored from ``.bak_edit``, both tmps removed, the prepared records
     dropped); once it is promoted the split is rolled FORWARD (both records
     promoted, the bak removed). The journal is removed either way. Returns
-    ``'back'``, ``'forward'`` or None (no journal). Caller holds the lock."""
+    ``'back'``, ``'forward'`` or None (no journal). ``note``: what the journal says, for the
+    split that wrote it. One that is there and cannot be read just now raises and
+    stays: it knows where the moved episodes are. Caller holds the lock."""
     S = _load_sibling('data_processing', 'dataset_sync')
     src_path = Path(dataset_path)
     journal = S.journal_path(src_path)
-    try:
-        j = json.loads(journal.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        if journal.exists():
-            journal.unlink(missing_ok=True)
+    j = note or S.read_json(journal)
+    if j is None:
+        journal.unlink(missing_ok=True)
         return None
     new_path = Path(j.get('new') or '')
     bak = src_path.parent / (src_path.name + _BAK_SUFFIX)

@@ -574,7 +574,7 @@ class DataEditorV3ModuleTest(_Base):
                     raise Crash()
             return real_rename(self_path, target)
         with mock.patch.object(Path, 'rename', renames), \
-                mock.patch.object(self.v3, 'recover_split', lambda p: None):
+                mock.patch.object(self.v3, 'recover_split', lambda *a: None):
             if n_ok < 3:
                 with self.assertRaises(Crash):
                     self.v3.split_episodes_v3(str(src), [0, 2], str(new))
@@ -594,6 +594,36 @@ class DataEditorV3ModuleTest(_Base):
                 for leftover in ('ds.tmp_edit', 'ds_neu.tmp_edit', 'ds.bak_edit', '.ds.journal.json'):
                     self.assertFalse((src.parent / leftover).exists(), leftover)
                 shutil.rmtree(src.parent)
+
+    def test_a_journal_that_cannot_be_read_just_now_stays(self):
+        """One „too many open files“ at the boot removed it, and with it the way back to the episodes the split had moved."""
+        src, new = self._split_until_rename(2)
+        real = Path.read_text
+
+        def read_text(path, *a, **k):
+            if path == S.journal_path(src):
+                raise OSError(24, 'Too many open files')
+            return real(path, *a, **k)
+        with mock.patch.object(Path, 'read_text', read_text), self.assertRaises(OSError):
+            self.v3.recover_split(src)
+        self.assertEqual(self.v3.recover_split(src), 'back')
+        self.assertEqual(_ids(src), ['ds:0', 'ds:1', 'ds:2', 'ds:3'])
+        S.journal_path(src).write_text('{', encoding='utf-8')           # a damaged one says nothing, and goes
+        self.assertIsNone(self.v3.recover_split(src))
+        self.assertFalse(S.journal_path(src).exists())
+
+    def test_a_split_needs_its_own_journal_only_after_a_crash(self):
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 4)
+        sync = self.v3._load_sibling('data_processing', 'dataset_sync')
+        real = sync.read_json
+
+        def read_json(path):
+            if path == S.journal_path(src):
+                raise OSError(24, 'Too many open files')
+            return real(path)
+        with mock.patch.object(sync, 'read_json', read_json):
+            self.v3.split_episodes_v3(str(src), [0, 2], str(self.tmpdir / 'student' / 'neu'))
+        self.assertEqual((_ids(src), S.journal_path(src).exists()), (['ds:1', 'ds:3'], False))
 
     def test_a_crash_after_the_last_rename_rolls_forward(self):
         src, new = self._split_until_rename(3)     # never raises: all three renames done

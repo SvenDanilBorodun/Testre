@@ -42,10 +42,10 @@ def _venv_python(venv: Path) -> Path:
 
 @pytest.mark.depsfree
 def test_the_list_is_existing_packages_and_never_the_shim():
-    assert import_roots.ROOTS == ("native/engine",)
+    assert import_roots.ROOTS == ("native/engine", "native/capture")
     assert len(set(import_roots.ROOTS)) == len(import_roots.ROOTS)
     lines = import_roots.pth_lines(REPO)
-    assert lines == [str(REPO / "native" / "engine")]
+    assert lines == [str(REPO / "native" / "engine"), str(REPO / "native" / "capture")]
     for line in lines:
         assert "compat_ros" not in Path(line).parts
 
@@ -58,7 +58,7 @@ def test_the_list_is_existing_packages_and_never_the_shim():
     ("/native/engine", "not a repository-relative path"),
     ("native\\engine", "not a repository-relative path"),
     (" native/engine", "not a repository-relative path"),
-    ("native/capture", "is no directory"),
+    ("native/host", "is no directory"),
     ("native/packaging", "holds no package"),
 ])
 def test_the_writer_refuses_a_root_it_must_not_write(root, reason):
@@ -159,11 +159,37 @@ def test_the_stage_writes_the_roots_after_the_product_lines_and_probes_them():
 
 
 @pytest.mark.depsfree
+def test_the_stage_gives_the_capture_process_an_interpreter_of_its_own():
+    """Its path is written down whole, and a start of it is held to exactly that; every file beside it is the base's.
+    ``test_capture_sites.py`` asks it what it loads, on the Windows leg."""
+    stage = (PACKAGING / "stage_base.ps1").read_text(encoding="utf-8-sig")
+    code = [line.strip() for line in stage.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    assert "$CaptureInterpreter = @('python.exe', 'python3.dll', 'python313.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')" in code
+    assert "$sites['capture'] = @{ lock = $CaptureLock; dir = (Join-Path $Destination 'site-capture') }" in code
+    assert "if (-not $CaptureLock) { $CaptureLock = Join-Path $Packaging 'requirements-capture.win.lock' }" in code
+    lines = next(line for line in code if line.startswith("$capturePth = "))
+    assert lines == ("$capturePth = @(('..\\{0}\\Lib' -f $pin.archive_root), ('..\\{0}\\DLLs' -f $pin.archive_root), "
+                     "'..\\site-capture') + $captureRoots")
+    assert "..\\site'" not in lines and "site-test" not in lines
+    copied = "foreach ($name in $CaptureInterpreter) { Copy-Item -LiteralPath (Join-Path $baseDir $name) -Destination $captureDir -ErrorAction Stop }"
+    held = next(line for line in code if line.startswith("if (($probe -join '|') -ne ($expected -join '|'))"))
+    assert code.index(copied) < code.index(lines) < code.index(held) and " { throw " in held
+
+
+@pytest.mark.depsfree
+def test_the_writer_prints_the_capture_process_s_lines():
+    result = subprocess.run([sys.executable, "-I", str(WRITER), "--capture-pth-lines", str(REPO)], capture_output=True,
+                            text=True, timeout=CHILD_TIMEOUT_S)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [os.path.join(str(REPO), "native", name) for name in ("engine", "capture")]
+
+
+@pytest.mark.depsfree
 def test_the_writer_prints_the_stage_lines_for_a_given_checkout():
     result = subprocess.run([sys.executable, "-I", str(WRITER), "--pth-lines", str(REPO)], capture_output=True,
                             text=True, timeout=CHILD_TIMEOUT_S)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [os.path.join(str(REPO), "native", "engine")]
+    assert result.stdout.splitlines() == [os.path.join(str(REPO), "native", name) for name in ("engine", "capture")]
     refused = subprocess.run([sys.executable, "-I", str(WRITER), "--pth-lines", str(REPO / "native")],
                              capture_output=True, text=True, timeout=CHILD_TIMEOUT_S)
     assert refused.returncode == 1 and refused.stdout == ""

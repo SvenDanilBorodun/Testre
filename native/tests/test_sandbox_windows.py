@@ -447,6 +447,39 @@ def test_measure_what_java_offers_here(rig, record_property):
     record_property("java_end", json.dumps([program.end, program.errors[-5:]], ensure_ascii=False))
 
 
+# What teachers are told is different from today's container: a line of a program for each row, and what it says.
+TOLD_TO_TEACHERS = {
+    "a CSV file without newline=''": (
+        "import csv\nwith open('m.csv', 'w') as f:\n    csv.writer(f).writerows([[1, 2], [3, 4]])\nprint(list(csv.reader(open('m.csv'))))",
+        "[['1', '2'], [], ['3', '4'], []]"),
+    "a time in a file's name": ("open('messung 10:15:30.txt', 'w')", "OSError 22"),
+    "one colon in it": ("open('messung 10:15.txt', 'w').close()\nprint(os.listdir())", "['main.py', 'messung 10']"),
+    "a question mark in it": ("open('was?.txt', 'w')", "OSError 22"),
+    "deleting an open file": ("f = open('a.txt', 'w')\nos.remove('a.txt')", "PermissionError 13"),
+    "renaming onto a file": ("open('a', 'w').close()\nopen('b', 'w').close()\nos.rename('a', 'b')", "FileExistsError 17"),
+    "replacing it": ("open('a', 'w').close()\nopen('b', 'w').close()\nos.replace('a', 'b')\nprint(os.listdir())", "['b', 'main.py']"),
+    "a day without its zero": ("print(datetime.date(2026, 3, 5).strftime('%-d.%-m.'))", "ValueError None"),
+    "a time before 1970": ("print(datetime.datetime(1965, 5, 3).timestamp())", "OSError 22"),
+    "counting days before 1970": ("print((datetime.date(2026, 12, 24) - datetime.date(1965, 5, 3)).days)", "22515"),
+    "a command of Linux": ("subprocess.run(['ls'])", "FileNotFoundError 2"),
+    "names that differ in case": ("open('Daten.txt', 'w').close()\nopen('daten.txt', 'w').close()\nprint(os.listdir())",
+                                  "['Daten.txt', 'main.py']"),
+    "a temporary file opened twice": ("with tempfile.NamedTemporaryFile('w') as f:\n    open(f.name)", "PermissionError 13"),
+    "modules that are gone": ("for name in ('imghdr', 'telnetlib', 'cgi', 'crypt', 'curses'):\n    try:\n        importlib.import_module(name)\n"
+                              "    except ImportError:\n        print(name)", "imghdr\ntelnetlib\ncgi\ncrypt\ncurses"),
+    "German numbers": ("locale.setlocale(locale.LC_ALL, 'de_DE.UTF-8')\nprint(locale.format_string('%.2f', 1234.5, True))", "1.234,50"),
+    "many threads": ("ts = [threading.Thread(target=time.sleep, args=(0.3,)) for _ in range(60)]\n[t.start() for t in ts]\nprint(len(ts))", "60"),
+}
+
+
+def test_what_teachers_are_told_is_so(rig):
+    """A row that Windows answers otherwise is a wrong line on the teachers' page."""
+    around = ("import datetime, importlib, locale, os, subprocess, tempfile, threading, time\ntry:\n    exec({!r}, globals())\n"
+              "except Exception as error:\n    print(type(error).__name__, getattr(error, 'errno', None))\n")
+    said = {row: "\n".join(rig.run(around.format(line)).said) for row, (line, _) in TOLD_TO_TEACHERS.items()}
+    assert said == {row: expected for row, (_, expected) in TOLD_TO_TEACHERS.items()}
+
+
 # The robot's pipe, opened as ``RpcClient`` does and as ``robot.py`` does, each three times: what Windows says to it.
 AT_THE_PIPE = {"java": """public class Main { public static void main(String[] args) throws Exception {
     for (int i = 0; i < 3; i++) {

@@ -20,6 +20,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import DatenPage from '../DatenPage';
 import COPY from '../../../features/editDataset/datenCopy';
+import { UNREADABLE_DIGEST } from '../../../features/editDataset/datenContract';
+import { HINT_POLL_MAX_MS, UNREADABLE_SLOW_MS } from '../../../features/editDataset/hooks/useDatenSession';
 import { fill } from '../../../features/editDataset/model/format';
 import {
   FP, OWN, PARTNER, hubEntry, installSidecar, local, makeCommand, makeStore, wrap,
@@ -281,6 +283,45 @@ describe('cards (§C3, §G10, H-1, H-3, §G14)', () => {
     expect(cardText(id('held'))).not.toContain('Unvollständig');
     expect(card(id('held')).querySelectorAll('button')).toHaveLength(0);
     expect(card(id('cur'))).not.toBeNull();
+  });
+
+  const H = id('held');
+  const thatNeverAnswers = async () => {
+    world.local = [...world.local, { id: H, ns: OWN, name: 'omx_f_held', state: 'unreadable' }];
+    world.hub = [...world.hub, hubEntry(H)];
+    world.sync = { ...world.sync, [H]: { state: 'unknown', reason: 'not_asked', head: null } };
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await mount();
+      await waitFor(() => expect(card(H)).not.toBeNull());
+      await act(async () => { await vi.advanceTimersByTimeAsync(HINT_POLL_MAX_MS + UNREADABLE_SLOW_MS); });
+      await waitFor(() => expect(cardText(H)).toContain(COPY.card.unreadableStill));
+    } finally { vi.useRealTimers(); }
+  };
+
+  it('one that never answers can be deleted unseen', async () => {
+    await thatNeverAnswers();
+    fireEvent.click(within(card(H)).getByText(COPY.card.deleteWhole));
+    const dlg = await screen.findByRole('dialog');
+    expect(dlg.textContent).toContain('Niemand kann gerade sehen, was in „omx_f_held“ steht.');
+    expect(dlg.textContent).not.toContain('nur hier');
+    const go = within(dlg).getByRole('button', { name: COPY.confirm.deleteDatasetButton });
+    expect(go).toBeDisabled();
+    fireEvent.click(within(dlg).getByRole('checkbox'));
+    fireEvent.click(go);
+    await waitFor(() => expect(commandCalls('delete_dataset')).toEqual([{ dataset: H, meta_digest: UNREADABLE_DIGEST }]));
+  });
+
+  it('or replaced by the online version', async () => {
+    await thatNeverAnswers();
+    fireEvent.click(within(card(H)).getByText(COPY.card.loadOnline));
+    const dlg = await screen.findByRole('dialog');
+    expect(dlg.textContent).toContain(COPY.conflict.losesHere);
+    fireEvent.click(within(dlg).getByRole('button', { name: COPY.pull.button }));
+    await waitFor(() => expect(commandCalls('download')).toEqual([expect.objectContaining(
+      { repo_id: H, target: H, mode: 'replace', revision: `head-${H}`, meta_digest: UNREADABLE_DIGEST },
+    )]));
+    expect(requests.filter((u) => u.includes('hubstate'))).toEqual([]); // the robot could not say anything of the copy here
   });
 
   it('partner cards offer no upload: aria-disabled and the German sentence on a click (H-3)', async () => {

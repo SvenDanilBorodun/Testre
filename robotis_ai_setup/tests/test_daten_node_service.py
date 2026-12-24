@@ -56,6 +56,7 @@ import threading
 import time
 import types
 import unittest
+from unittest import mock
 
 from timeout_guard import BoundedTestCase  # V1-3: a hang fails within the limit
 
@@ -555,6 +556,23 @@ class DeleteDataset(ServiceCase):
                      T.STALE_ACTION_DE)
         self.assertTrue(path.is_dir(), 'nothing renamed')
         self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_one_whose_files_never_answer_can_still_go(self):
+        """A bad block under info.json: „Gerade nicht lesbar“ for ever, and not even the deletion (2026-12-24)."""
+        path = self.dataset('lena/omx_f_a')
+        self.svc._spawn = lambda fn, *a: fn(*a)
+
+        def delete():
+            return self.cmd('delete_dataset', dataset='lena/omx_f_a', meta_digest=C.UNREADABLE_DIGEST)
+        self.refused(delete(), 'stale', T.STALE_ACTION_DE)              # it answers: nobody has seen what it holds
+        for error in (OSError(24, 'Too many open files'), MemoryError()):   # nothing opens: that is not this dataset
+            with mock.patch.object(S, 'meta_digest', side_effect=error):
+                self.refused(delete(), 'internal', T.NOT_NOW_DE)
+        self.assertTrue(path.is_dir())
+        with mock.patch.object(S, 'meta_digest', side_effect=OSError(5, 'Input/output error')):
+            self.refused(self.cmd('delete_dataset', dataset='lena/omx_f_a', meta_digest='old'), 'internal', T.NOT_NOW_DE)
+            job = self.job(delete()['result']['job_id'])
+        self.assertEqual((job['state'], list(path.parent.iterdir())), ('done', []))
 
     def test_the_whole_dataset_and_its_siblings_go(self):
         path = self.dataset('lena/omx_f_a')

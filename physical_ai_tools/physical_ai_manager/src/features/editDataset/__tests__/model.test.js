@@ -206,6 +206,17 @@ describe('a dataset the robot cannot read just now', () => {
     });
   });
 
+  it('after two minutes it offers what needs no look into it: the online version and the deletion', () => {
+    const hub = { id, head: 'h', private: false };
+    const m = cardModel(card({ hub }), ctx({ neverAnswers: true }));
+    expect(m.kind).toBe('unreadable');
+    expect(m.hint).toMatchObject({ kind: 'bad', text: COPY.card.unreadableStill });
+    expect(m.actions.map((a) => [a.id, !!a.disabled])).toEqual([['load_online', false], ['delete_whole', false]]);
+    expect(cardModel(card({ hub }), ctx({ neverAnswers: true, inSync: false })).actions[0].disabled).toBe(true);
+    expect(cardModel(card(), ctx({ neverAnswers: true })).actions.map((a) => a.id)).toEqual(['delete_whole']);
+    expect(cardModel(card({ hub }), ctx({ neverAnswers: true, busyKinds: ['download'] })).actions).toEqual([]);
+  });
+
   it('is no longer part of a merge while it cannot be read', () => {
     const m = cardModel(card(), ctx({ mergeMode: true, mergeSelected: true }));
     expect(m.mergePick).toEqual({ selected: false, disabled: true, title: COPY.card.unreadable });

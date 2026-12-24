@@ -111,6 +111,7 @@ function hintOf(entry) {
  * @param {object} ctx.lib the library state (stamps, entrySeq)
  * @param {boolean} ctx.inSync the robot holds this student's token
  * @param {boolean} ctx.hubLoading the whole online list is being read (it fills an online card's numbers)
+ * @param {boolean} ctx.neverAnswers the robot could not read it for two minutes (useDatenSession::neverAnswering)
  * @param {boolean} ctx.mergeMode / ctx.mergeSelected
  */
 export function cardModel(card, ctx) {
@@ -232,12 +233,10 @@ export function cardModel(card, ctx) {
     };
   }
   const repair = { id: 'repair', label: COPY.card.repair, icon: 'refresh', variant: 'primary', title: COPY.card.repairTitle };
+  const loadOnline = { id: 'load_online', label: COPY.card.loadOnline, icon: 'cloudDownload', disabled: hfOff, title: hfTitle };
+  const deleteWhole = { id: 'delete_whole', label: COPY.card.deleteWhole, icon: 'trash', variant: 'danger' };
   if (phase === 'crashed') {
-    const actions = [repair];
-    if (card.hub && sync.head) {
-      actions.push({ id: 'load_online', label: COPY.card.loadOnline, icon: 'cloudDownload', disabled: hfOff, title: hfTitle });
-    }
-    actions.push({ id: 'delete_whole', label: COPY.card.deleteWhole, icon: 'trash', variant: 'danger' });
+    const actions = [repair, ...(card.hub && sync.head ? [loadOnline] : []), deleteWhole];
     return {
       ...base,
       kind: 'crashed',
@@ -251,14 +250,18 @@ export function cardModel(card, ctx) {
   }
 
   // ---- a dataset the robot cannot read just now: nothing is known of it, so
-  // nothing is offered, and it never looks like a broken one
+  // nothing is offered, and it never looks like a broken one. After two minutes
+  // it offers what needs no look into it
   if (local && local.state === 'unreadable') {
+    const offers = ctx.neverAnswers && !busyKind;
     return {
       ...base,
       kind: 'unreadable',
       badge: null,
       thumb: 'none',
-      hint: { kind: 'state', text: COPY.card.unreadable, icon: 'info' },
+      hint: ctx.neverAnswers ? { kind: 'bad', text: COPY.card.unreadableStill, icon: 'failed' }
+        : { kind: 'state', text: COPY.card.unreadable, icon: 'info' },
+      actions: offers ? [...(card.hub && hubHead ? [loadOnline] : []), deleteWhole] : [],
       mergePick: ctx.mergeMode ? { selected: false, disabled: true, title: COPY.card.unreadable } : null,
     };
   }
@@ -272,8 +275,7 @@ export function cardModel(card, ctx) {
       badge: null,
       thumb: 'none',
       hint: local.state === 'empty' ? { kind: 'state', text, icon: 'info' } : { kind: 'bad', text, icon: 'failed' },
-      actions: [...(local.state === 'incomplete' ? [repair] : []),
-        { id: 'delete_whole', label: COPY.card.deleteWhole, icon: 'trash', variant: 'danger' }],
+      actions: [...(local.state === 'incomplete' ? [repair] : []), deleteWhole],
       menu: menuItems({ merge: false, training: !!card.hub }),
       mergePick: mergePick(text),
     };

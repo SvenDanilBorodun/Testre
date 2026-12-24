@@ -30,6 +30,7 @@ export const UNREADABLE_SLOW_MS = 60000;
 export const SIDECAR_RETRY_MS = 5000;
 export const IDS_REFETCH_DELAYS_MS = Object.freeze([2000, 4000, 8000]);
 const RENEW_FRACTION = 2 / 3;
+const EMPTY_LIST = Object.freeze([]);
 
 function reducer(state, action) {
   switch (action.type) {
@@ -293,15 +294,23 @@ export default function useDatenSession({
     () => Object.values(lib.local).filter((e) => e.state === 'unreadable').map((e) => e.id),
     [lib.local],
   );
-  const unreadableSinceRef = useRef(null);
+  const unreadableSinceRef = useRef({}); // id → the first reply that called it unreadable
   const [unanswered, setUnanswered] = useState(0); // a reply changes `lib`, a failed request nothing
+  // Those that stayed unreadable for all of the two minutes: their cards offer what needs no look into them.
+  const [neverAnswering, setNeverAnswering] = useState(EMPTY_LIST);
   useEffect(() => {
     if (!enabled || status !== 'ready' || !unreadableIds.length) {
-      if (!unreadableIds.length) unreadableSinceRef.current = null;
+      if (!unreadableIds.length) {
+        unreadableSinceRef.current = {};
+        setNeverAnswering(EMPTY_LIST);
+      }
       return undefined;
     }
-    if (unreadableSinceRef.current === null) unreadableSinceRef.current = now();
-    const slow = now() - unreadableSinceRef.current > HINT_POLL_MAX_MS;
+    const since = Object.fromEntries(unreadableIds.map((i) => [i, unreadableSinceRef.current[i] ?? now()]));
+    unreadableSinceRef.current = since;
+    const long = unreadableIds.filter((i) => now() - since[i] > HINT_POLL_MAX_MS);
+    const slow = long.length === unreadableIds.length;
+    setNeverAnswering((was) => (was.length === long.length && long.every((i) => was.includes(i)) ? was : long));
     const id = setTimeout(async () => {
       const ok = await loadLibrary({ hub: !!inSyncRef.current, ids: unreadableIds });
       if (!ok && aliveRef.current) setUnanswered((n) => n + 1);
@@ -400,6 +409,7 @@ export default function useDatenSession({
     status,
     lib,
     getLib,
+    neverAnswering,
     hubLoading,
     refresh,
     refetchIds,

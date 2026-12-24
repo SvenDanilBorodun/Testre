@@ -55,6 +55,7 @@ from daten_timeout import per_test_time_limit  # noqa: E402,F401 — V1-3: a han
 # burners (2026-12-14); the default 120 s is not 2x that.
 TEST_TIMEOUT_S = 240.0
 
+from physical_ai_server.daten import contract as C  # noqa: E402
 from physical_ai_server.daten import node_service as NS  # noqa: E402
 from physical_ai_server.daten import download_worker as W  # noqa: E402
 from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
@@ -228,6 +229,22 @@ def test_replace_needs_the_digest_and_refuses_a_stale_one_before_any_request(hub
     assert r['code'] == 'stale'
     assert tree_digest(target) == before
     assert not HS.tmp_path_of(target, 'replace').exists()
+
+
+def test_the_online_version_replaces_a_copy_that_never_answers_and_no_other(hub, tmp_path):
+    head, src = seed(hub, 'omx_f_a', tmp_path)
+    target = hub.root / 'lena-schmidt/omx_f_a'
+    shutil.copytree(src, target)
+
+    def replace():
+        return run_worker(hub, request(hub, 'lena-schmidt/omx_f_a', target, 'replace', head, meta_digest=C.UNREADABLE_DIGEST))
+    assert replace()['code'] == 'stale'
+    stats = target / 'meta/stats.json'
+    stats.chmod(0)
+    if os.access(stats, os.R_OK):
+        pytest.skip('this account reads everything')
+    assert replace()['ok']
+    assert S.read_record(target)['hub_sha'] == head and (target / 'meta/stats.json').read_bytes()
 
 
 # ── the modes ────────────────────────────────────────────────────────────────

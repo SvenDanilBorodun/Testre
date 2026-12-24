@@ -41,6 +41,7 @@ from __future__ import annotations
 
 from collections import Counter
 import datetime
+import errno
 import hashlib
 import importlib
 import importlib.util
@@ -116,6 +117,22 @@ def session_marker_path(root) -> Path:
     present while a session runs and after one that never finalized."""
     root = Path(root)
     return root.parent / (root.name + SESSION_MARKER_SUFFIX)
+
+
+UNREADABLE = 'unreadable'                 # daten/contract.py::UNREADABLE_DIGEST
+
+
+def is_what_was_shown(folder, digest) -> bool:
+    """Is the dataset still what the student decided on? ``digest``: its content's, as the page got it, or ``UNREADABLE`` for
+    one whose files the robot could not read for minutes; then they still must not be. Where nothing at all can be opened,
+    nothing is known of this dataset: that is raised, as every other trouble is."""
+    try:
+        return meta_digest(folder) == digest
+    except OSError as e:
+        if (digest != UNREADABLE or not platform_compat.unreadable(e)
+                or e.errno in (errno.EMFILE, errno.ENFILE, errno.ENOMEM)):
+            raise
+        return True
 
 
 def holds_no_take(folder) -> bool:

@@ -750,7 +750,7 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
         if mode == 'replace':                             # T-1: never over a copy the page did not see
             if not target.exists():
                 raise Refused('not_found', 'no local copy')
-            if S.meta_digest(target) != meta_digest:
+            if not S.is_what_was_shown(target, meta_digest):
                 raise Refused('stale')
         if mode == 'keep':                                # an upload path: refused before anything is fetched
             local_gate(target, S.own_record(target, repo))

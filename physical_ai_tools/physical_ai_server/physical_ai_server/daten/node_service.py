@@ -696,7 +696,7 @@ class DatenService:
     def _digest_ok(self, path, digest, message=T.STALE_DE):
         if not isinstance(digest, str) or not digest:
             raise _invalid()
-        if S.meta_digest(path) != digest:
+        if not S.is_what_was_shown(path, digest):
             raise Refusal('stale', message)
 
     def _state_ok(self, path):
@@ -948,7 +948,7 @@ class DatenService:
             if not path.exists():
                 self._job_finish(job_id, False, 'not_found', T.NOT_FOUND_DE)
                 return
-            if S.meta_digest(path) != digest:                              # U-4, under the lock
+            if not S.is_what_was_shown(path, digest):                      # U-4, under the lock
                 self._job_finish(job_id, False, 'stale', T.STALE_ACTION_DE)
                 return
             self._job_update(job_id, stage='swap')

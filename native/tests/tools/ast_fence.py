@@ -27,8 +27,8 @@ type's module, C4-03).
 
 Still unseen, by construction: a computed ``getattr`` on an object reached through a variable whose origin is
 unknown (a parameter, a call's result), a callable handed in as an argument, code loaded from a file by
-``importlib.util.spec_from_file_location`` (the engine's one use loads ``native/protocol/reference_paths.py``),
-and C extensions.
+``importlib.util.spec_from_file_location`` (the engine's one use is ``edubotics_sources.load``, whose callers name a
+constant of that table), and C extensions.
 """
 
 from __future__ import annotations

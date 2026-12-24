@@ -89,10 +89,13 @@ class DataConverter:
         # Bit-equal to cv_bridge for a COMPLETE JPEG. One cut short or
         # without its EOI is refused here (OpenCV 4.13) where the fleet's
         # OpenCV 4.10 decodes part of it. No producer hands the recorder such
-        # a frame: every recorded camera frame is a fresh cv2.imencode output
-        # (camera_bridge._SenderWorker), sent with its length (the >BIQ
-        # header), and the ingest publishes a frame only once it has read
-        # all of it (camera_ingest_node._recv_exact); the phone camera, which
+        # a frame: in the fleet every recorded camera frame is a fresh
+        # cv2.imencode output (camera_bridge._SenderWorker), sent with its
+        # length (the >BIQ header), and the ingest publishes a frame only once
+        # it has read all of it (camera_ingest_node._recv_exact); the native
+        # app sends the camera's own JPEG, and its ingest drops one that is
+        # not whole or that this OpenCV cannot read
+        # (edubotics_robot.capture_ingest); the phone camera, which
         # forwarded an upload verbatim, is retired in the native app.
         try:
             if desired_encoding not in ('bgr8', 'rgb8'):

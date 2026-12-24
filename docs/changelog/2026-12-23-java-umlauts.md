@@ -1,0 +1,6 @@
+# 2026-12-23 — „Gr??e" that no student ever read
+
+- **The finding was wrong.** A Java program's `System.out.println("Größe")` was said to print `Gr??e` in the code runner. Twice it was reproduced by starting `java` with an empty environment, and there it is so. A student's program is not started like that: `sandbox_exec.py` stands in front of `java` and `javac` for their limits, it is a Python, and CPython puts `LC_CTYPE=C.UTF-8` into an empty environment (PEP 538). Through the real supervisor every umlaut arrives: output, exceptions, javac's words, files and their names, classes, both languages.
+- **The proposed repair would have been the weaker one.** `-Dstdout.encoding=UTF-8` mends the output alone. Without the shim a class `Tür` does not even compile, because its class file's name crosses the same border, and no flag sets that coding.
+- **What was missing is that nobody held it.** The self-test's umlaut runs only in the full self-test, which no workflow starts; the image's build started `java` past the shim and looked for no umlaut. Now the build's rung (d) asks a Java started as a run starts it for all five codings, and a test holds that both programs go through the shim.
+- **One border was broken, in both languages:** a line over 2000 bytes was cut inside an umlaut and ended in `�`. The cut now stops before the character.

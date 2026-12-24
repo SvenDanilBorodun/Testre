@@ -25,6 +25,7 @@ verifier found (MAJOR-A).
 from __future__ import annotations
 
 import ast
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -205,16 +206,16 @@ def is_daten_port(event: dict) -> bool:
 
 
 def tier_environment(tmp_path: Path, **changes) -> dict:
-    """What the station hands the tier (C4-08a computes it): this environment with the V1 and the account's
-    folders, its home and its user root under ``tmp_path``. A ``None`` value drops a name."""
+    """What the station hands the tier (``robot_env``): what a child gets of this environment, with the V1 and the
+    account's folders, its home and its user root under ``tmp_path``. A ``None`` value drops a name."""
+    from edubotics_station import robot_env
+
     home = tmp_path / "home"
-    env = dict(os.environ)
+    env = robot_env.handed_on(os.environ)
     env.update({"EDUBOTICS_ROBOT_TYPE": V1, "EDUBOTICS_CALIB_DIR": str(tmp_path / "calib"),
                 "EDUBOTICS_DATA_ROOT": str(tmp_path / "datasets"), "HF_HOME": str(tmp_path / "hf"),
                 "HF_HUB_DISABLE_TELEMETRY": "1", "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1", "HOME": str(home),
                 "USERPROFILE": str(home)})
-    for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
-        env.pop(name, None)
     for name, value in changes.items():
         if value is None:
             env.pop(name, None)
@@ -331,7 +332,10 @@ class Tier:
         return time.monotonic() - since
 
     def kill(self) -> None:
-        if self.process.poll() is None:
+        if self.process.poll() is None:              # a test went red: killed at once, it leaves its worker behind here
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                self.parent.send("shutdown")
+                self.process.wait(10)
             self.process.kill()
             self.process.wait(CHILD_TIMEOUT_S)
         for reader in self._readers:
@@ -652,6 +656,7 @@ def test_the_test_children_write_windows_line_ends_and_no_engine_module_writes_a
 SOCKET_CRLF = {
     "edubotics_robot/mjpeg.py": "the multipart MJPEG response: CRLF ends each part header and the boundary "
                                 "(RFC 2046 section 5.1.1; web_video_server 2.1.1's bytes, C4-06)",
+    "edubotics_station/camera_pictures.py": "the same of a camera's preview (C4-10)",
 }
 
 
@@ -852,7 +857,7 @@ def test_ready_waits_for_the_nodes_executor_and_never_follows_a_shutdown(monkeyp
         monkeypatch.setattr(runtime_context, "get_default_context", lambda fake=fake: fake)
         sent = _Sent()
         tier = control.Control(sent)
-        watcher = threading.Thread(target=tier._announce_ready, args=("physical_ai_server",), daemon=True)
+        watcher = threading.Thread(target=tier._announce_ready, args=("physical_ai_server", lambda: None), daemon=True)
         watcher.start()
         watcher.join(WATCHER_BOUND_S)
         assert not watcher.is_alive() and sent.events == events and fake.script == []

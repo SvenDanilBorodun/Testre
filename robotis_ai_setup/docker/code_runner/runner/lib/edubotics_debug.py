@@ -486,8 +486,9 @@ def project_relpath(path, project_root: str) -> str | None:
     ``str`` subclass would run its own ``startswith``."""
     if type(path) is not str:
         return None
-    root = project_root.rstrip('/') + '/'
-    if not path.startswith(root):
+    root = project_root.rstrip(os.sep) + os.sep
+    # normcase: Windows' two separators and its letter case; nothing on Linux.
+    if not os.path.normcase(path).startswith(os.path.normcase(root)):
         return None
     return path[len(root):].replace(os.sep, '/')
 

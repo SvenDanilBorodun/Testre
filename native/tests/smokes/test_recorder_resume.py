@@ -186,8 +186,8 @@ def test_a_dataset_whose_data_no_longer_loads_is_never_recorded_into(dataset, us
     data = dataset / "data" / "chunk-000" / "file-000.parquet"
     data.write_bytes(data.read_bytes()[:-200])          # its footer is gone; the metadata is whole
     report = _refusal("unreadable", dataset, user_root, layout)
-    assert report["started"] is False and report["sentence"].startswith("Der Datensatz „alt“ auf dem Roboter lässt "
-                                                                        "sich nicht öffnen"), report
+    assert report["started"] is False and report["sentence"].startswith("Der Datensatz „alt“ auf dem Roboter ist "
+                                                                        "beschädigt"), report
 
 
 @pytest.mark.stack

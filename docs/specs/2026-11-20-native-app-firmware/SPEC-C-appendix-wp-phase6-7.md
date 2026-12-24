@@ -218,7 +218,9 @@ C4-10c and C6-01b.
   created the pipe without the prefix and the container's open found nothing; Microsoft's form is
   `\\.\pipe\Sessions\SessionNumber\AppContainerNamedObjectPath\name`)
   (`\\.\pipe\Sessions\<n>\AppContainerNamedObjects\<package SID>\edubotics-rpc-<run id>`) and opened
-  by the client as `\\.\pipe\LOCAL\edubotics-rpc-<run id>`; its security descriptor is the constant
+  by the client as `\\.\pipe\LOCAL\edubotics-rpc-<run id>` (**changed 2026-12-24**: the pipe lies OUTSIDE that
+  folder, `\\.\pipe\edubotics-rpc-<32 hex>` for both, `docs/decisions/D-20261224-run-pipe-outside-the-container.md`);
+  its security descriptor is the constant
   `DATA_PIPE_SDDL` = `D:P(A;;GA;;;<user SID>)(A;;GRGW;;;<package SID>)S:(ML;;NW;;;LW)`. The CONTROL pipe
   is created OUTSIDE that namespace with `CONTROL_PIPE_SDDL` = `D:P(A;;GA;;;<user SID>)` — the package
   SID is never on it. The package SID is a pure function of the container's name (one fixed constant, so every
@@ -317,9 +319,10 @@ C4-10c and C6-01b.
   3. **The memory limit has a named mechanism.** `JOB_OBJECT_LIMIT_JOB_MEMORY` makes an allocation
      FAIL; nothing "is ended" by Windows. CPython then raises `MemoryError` (today's `memory`
      sentence); the JVM is started with `-Xmx` (and `-XX:MaxRAM`) BELOW the job limit so that it
-     throws `OutOfMemoryError` instead of dying on a failed commit with an `hs_err` file; and the
-     broker listens on the job's completion port and ends the run with `TerminateJobObject` on
-     `JOB_OBJECT_MSG_JOB_MEMORY_LIMIT`, so a program that swallows the error is ended too.
+     throws `OutOfMemoryError` instead of dying on a failed commit with an `hs_err` file. A program
+     that catches the error goes on, as in today's container
+     (`docs/decisions/D-20261224-caught-memory-error.md`); shared memory, which no limit of a job
+     counts, is looked at by the broker and bounded at the language's own memory.
   4. **The user interface is closed as far as a Job can close it.** Every `JOB_OBJECT_UILIMIT_*`
      flag is set (handles, clipboard read and write, global atoms, system parameters, display
      settings, desktop, exit windows). What a Job cannot stop — a window the student program itself
@@ -509,8 +512,9 @@ C4-10c and C6-01b.
   files).
   **Memory:** a Python program that allocates past the limit ends with the `memory` sentence; a Java
   one with `OutOfMemoryError` and the same sentence, and no `hs_err` file is left in the run
-  directory; a program that catches the error and goes on allocating is ended by the completion-port
-  path within 2 s. A program that forks past the process limit, or fills the run directory, is ended
+  directory; a program that catches the error goes on and the robot's clock stays under its bar beside
+  it (`docs/decisions/D-20261224-caught-memory-error.md`); one that takes more shared memory than its
+  language may hold is ended with the `memory` sentence within 2 s. A program that forks past the process limit, or fills the run directory, is ended
   and the run reports the existing German sentence (`killed`). The broker dying kills every student
   process. **Self-test:** with the runtime's ACL removed in the test, `self_test()` fails, the broker
   does not start, `/status.sandbox.ok` is false and a `language: python` start is refused with the
@@ -546,7 +550,13 @@ C4-10c and C6-01b.
   window a student program creates is visible; what the container refuses of `asyncio` / loopback, if
   anything; revision 7: Java programs using modules beyond `java.base` — e.g. `java.util.logging`, `java.net.http`,
   `java.desktop` — compile in today's container product, whose runner is the full `eclipse-temurin:21-jdk-noble`, but
-  not on Windows, where `jlink.ps1` keeps `java.base`, `java.compiler`, `jdk.compiler`) with a signature line each. This smoke runs from a CHECKOUT; that one Python and one Java
+  not on Windows, where `jlink.ps1` keeps `java.base`, `java.compiler`, `jdk.compiler`) with a signature line each.
+  **Added 2026-12-24 (C6-03):** nothing is signed while a row of `native/tests/test_sandbox_escape_matrix.py` is expected to
+  fail (`xfail`, a gap nobody has answered for; none today): `test_four_conditions.py` refuses one. A gap the owner has
+  accepted has a row that is green because the program DOES get through (`open_by_decision`), and it blocks nothing: it is a
+  residual with its own signature line, and the document says that no wall holds there. Today that is one, a drive without
+  access lists (FAT, FAT32, exFAT: nearly every stick and card; `D-20261224-usb-stick-open-to-programs`). This smoke runs
+  from a CHECKOUT; that one Python and one Java
   program also run in the sandbox from the INSTALLED location, in both installers, is C7-01's
   `--selftest` (acceptance 1 and 2 there).
 - **Failing test** the job (red until C6-03) and `native/tests/test_four_conditions.py::test_condition_4_token`.
@@ -555,6 +565,10 @@ C4-10c and C6-01b.
 ## C6-05 — Phase 6 documentation
 - **Summary / files / acceptance** as C4-13, for Phase 6: the interim CLAUDE.md section, changelog,
   known issues (sandbox residuals, `SCHOOL-PC` results).
+  **Added 2026-12-24 (C6-03):** and `docs/NATIVE-PYTHON-JAVA.md`, the German page for teachers: what differs from today's
+  Python and Java, and that a program reads, changes and deletes files on a normal USB stick
+  (`D-20261224-usb-stick-open-to-programs`). Its text is C6-03's `FUER-LEHRKRAEFTE-python-java.md`, whose table
+  `test_sandbox_windows.py::TOLD_TO_TEACHERS` holds to Windows; the switch guide `docs/NATIVE-UMSTIEG.md` (C7-05) names it.
 - **dependsOn** C6-04 · **risk** low · **lenses** combined · **testCommands** `python .github/scripts/german_detail_lint.py`
 
 ---
@@ -653,14 +667,16 @@ C4-10c and C6-01b.
   (`PrivilegesRequired=lowest`, into `%LOCALAPPDATA%\Programs\EduBotics Station`) and
   `EduBotics_Setup_Machine.exe` (admin, into `{autopf}\EduBotics Station`, writes the policy key's
   defaults — **always `UpdateMode = managed`**: a standard user cannot run the machine installer
-  (F-31) —, creates `%ProgramData%\EduBoticsStation\`, `kit\` and `kit\calib\` and applies the two
-  ACLs of Appendix 4 B6 by running, elevated, the staged interpreter with
-  `-I -m edubotics_proc.kit_calib --apply-installer-acl "<kit root>"` (owner R8 and **R17**: the
-  constants `KIT_ROOT_SDDL` and `KIT_CALIB_SDDL` are C4-08a's and are never restated in the installer
+  (F-31) —, creates `%ProgramData%\EduBoticsStation\`, `kit\`, `kit\calib\` and the files `kit\owner.lock` and
+  `kit\kit.json` and applies the ACLs of Appendix 4 B6 by running, elevated, the staged interpreter with
+  `-X utf8 -I -m edubotics_proc.kit_calib --apply-installer-acl "<kit root>"` (its lines are UTF-8; owner R8 and **R17**: the
+  constants `KIT_ROOT_SDDL`, `KIT_CALIB_SDDL` and `KIT_FILE_SDDL` are C4-08a's and are never restated in the installer
   script; Inno Setup's own `Permissions:` cannot say „create a sub-folder here, and only its creator
   may write in it"; the step runs on every install and upgrade, is idempotent, leaves every existing
   `calib\<sid>\` folder and its owner as they are, and a failure ABORTS the install with a German
-  message — a kit root with a wrong ACL is never left behind), grants the sandbox's package SID read and execute on the runtime directories
+  message — a kit root with a wrong ACL is never left behind. What a user made first in one of these places is moved aside,
+  also when he shut it to everybody; only what is in use cannot be moved: then the command ends with 1 and its LAST line on
+  stderr is the German sentence to show, which says what to do (`kit_calib.IN_THE_WAY_DE`), the line before it the cause), grants the sandbox's package SID read and execute on the runtime directories
   (`win_acl.grant_runtime`, C6-03), offers the task „iPad als Bildschirm erlauben"). The script runs
   in **64-bit install mode** (`ArchitecturesAllowed=x64compatible`,
   `ArchitecturesInstallIn64BitMode=x64compatible`): so `{autopf}` is `C:\Program Files` and the app's own uninstall
@@ -816,8 +832,8 @@ C4-10c and C6-01b.
   default), the unsigned installer refuses with `SAC_BLOCKS_PILOT_DE`; then, with it switched off, both installers'
   self-tests pass (owner OQ-C2, revision 7, owner answers 2026-12-06; `SCHOOL-PC`; recorded in
   `docs/NATIVE-SCHOOL-PC.md` with the PC's Smart-App-Control and AppLocker state). (15) **The kit root's ACL (owner
-  R17):** after the per-machine install `kit\` and `kit\calib\` carry exactly `KIT_ROOT_SDDL` and `KIT_CALIB_SDDL`
-  (read back as SDDL and compared with the constants of `edubotics_proc/kit_calib.py`), both owned by
+  R17):** after the per-machine install `kit\` and `kit\calib\` carry exactly `KIT_ROOT_SDDL` and `KIT_CALIB_SDDL`, `kit\owner.lock` and `kit\kit.json`
+  exactly `KIT_FILE_SDDL` (read back as SDDL and compared with the constants of `edubotics_proc/kit_calib.py`), all owned by
   Administrators; the two-account probe of C4-08a passes against the INSTALLED kit root (the build
   job runs it with two local standard users); an upgrade install keeps an existing `calib\<sid>\`
   with its owner and its arm check; `test_packaging_shape.py` finds no SDDL string and no `icacls`

@@ -377,14 +377,14 @@ class CiWorkflow(unittest.TestCase):
         cls.boto3, cls.botocore = _shipped("boto3"), _shipped("botocore")
 
     def test_python_tests_install_boto3_and_botocore(self):
-        runs = _runs(self.jobs["python-tests"]).replace("\\\n", " ")
+        runs = _runs(self.jobs["python-unit-tests"]).replace("\\\n", " ")
         # The test stack's one install line (every package pinned since 2026-11-10).
         install = next(ln for ln in runs.splitlines() if re.search(r"pip install pyyaml==\S+ pytest==", ln))
         self.assertIn(f"boto3=={self.boto3}", install)
         self.assertIn(f"botocore=={self.botocore}", install)
 
     def test_runpod_training_is_a_compileall_root(self):
-        self.assertIn("robotis_ai_setup/runpod_training", _runs(self.jobs["python-tests"]))
+        self.assertIn("robotis_ai_setup/runpod_training", _runs(self.jobs["python-unit-tests"]))
 
     def test_modal_import_validate_imports_both_training_variants(self):
         runs = _runs(self.jobs["modal-import-validate"])

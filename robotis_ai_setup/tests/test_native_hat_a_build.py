@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _HAT = os.path.join(_REPO, "native", "firmware", "hat_a")
@@ -146,6 +147,49 @@ CONFIG_ESP32_REV_MIN_FULL=0
                 self.assertTrue(fwbuild.resolved_config_problems(fwbuild.parse_sdkconfig(text), "diag"))
 
 
+class Atomics(unittest.TestCase):
+    def test_an_atomics_library_call_of_the_core_is_a_problem(self):
+        clean = "board.c.obj:\n00000000 T bp_board_init\n         U memcpy\n"
+        self.assertEqual(fwbuild.atomics_problems(clean), [])
+        self.assertEqual(fwbuild.atomics_problems(clean + "         U __atomic_exchange_4\n         U __sync_synchronize\n"),
+                         ["the core calls __atomic_exchange_4", "the core calls __sync_synchronize"])
+
+
+class QemuHooks(unittest.TestCase):
+    """The copy that hangs and crashes the tasks is made by exact edits of the HAL: an edit whose place is gone
+    would otherwise show only when somebody runs --qemu-board."""
+
+    def project(self):
+        root = tempfile.mkdtemp(prefix="hooked_")
+        self.addCleanup(shutil.rmtree, root, True)
+        shutil.copytree(os.path.join(_HAT, "main"), os.path.join(root, "main"))
+        shutil.copytree(os.path.join(_REPO, "native", "firmware", "core"), os.path.join(root, "components", "bp_core", "core"))
+        return root
+
+    def test_every_edit_still_finds_its_place(self):
+        proj = self.project()
+        with mock.patch.object(fwbuild, "SRC", os.path.join(_REPO, "native")):
+            fwbuild.add_hooks(proj)
+        with open(os.path.join(proj, "main", "hal_bus.c"), encoding="utf-8") as fh:
+            self.assertIn("qemu_bus_hook();", fh.read())
+        self.assertTrue(os.path.exists(os.path.join(proj, "main", "qemu_hooks.c")))
+        # and the image that ships has none of it
+        for name in os.listdir(os.path.join(_HAT, "main")):
+            with open(os.path.join(_HAT, "main", name), encoding="utf-8") as fh:
+                self.assertNotIn("qemu", fh.read().lower(), name)
+
+    def test_a_place_that_is_gone_is_an_error(self):
+        proj = self.project()
+        path = os.path.join(proj, "main", "hal_bus.c")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text.replace("bp_board_bus_tick(board);", "bp_board_bus_tick( board );"))
+        with mock.patch.object(fwbuild, "SRC", os.path.join(_REPO, "native")):
+            with self.assertRaises((SystemExit, ValueError, RuntimeError)):
+                fwbuild.add_hooks(proj)
+
+
 class VectorComparison(unittest.TestCase):
     BOARD = """QEMU-VECTORS begin
 family=fbus cases=636 mismatches=0 hash=32c49ee0
@@ -262,6 +306,12 @@ with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as fh:
             "a private key": ["--variant", "bench", "--bench-key", private],
             "both kinds": ["--variant", "bench", "--scratch-key", "--bench-key", bench_outside],
             "unknown option": ["--variant", "diag", "--scratch-key", "--sign"],
+            "another acceleration for prod": ["--variant", "prod", "--scratch-key", "--acceleration", "254"],
+            "another acceleration for diag": ["--variant", "diag", "--scratch-key", "--acceleration", "0"],
+            "the tracker for prod": ["--variant", "prod", "--scratch-key", "--tracker"],
+            "an acceleration the register has not": ["--variant", "bench", "--scratch-key", "--acceleration", "255"],
+            "an acceleration that is no number": ["--variant", "bench", "--scratch-key", "--acceleration", "fast"],
+            "an acceleration left out": ["--variant", "bench", "--scratch-key", "--acceleration"],
         }
         for name, args in cases.items():
             with self.subTest(case=name):
@@ -289,6 +339,21 @@ with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as fh:
         self.assertIn("--check-key", args)
         # The scratch key's temporary folder is gone, and nothing private was ever written there.
         self.assertEqual(os.listdir(self.outside), [])
+
+    def test_the_bench_image_takes_its_acceleration_and_tracker(self):
+        if shutil.which("openssl") is None:
+            self.skipTest("no openssl")
+        result = self.run_build("--variant", "bench", "--scratch-key", "--acceleration", "254", "--tracker")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = self.calls()[0]["argv"]
+        self.assertEqual(argv[argv.index("--acceleration") + 1], "254")
+        self.assertIn("--tracker", argv)
+
+    def test_the_images_name_says_what_was_chosen_and_fits_the_wire(self):
+        self.assertEqual([fwbuild.version_name(*a) for a in (("prod", None, False), ("bench", None, False),
+                                                            ("bench", 254, False), ("bench", 0, True), ("bench", None, True))],
+                         ["prod", "bench", "bench-254", "bench-0t", "bench-t"])
+        self.assertLess(len("b999-" + fwbuild.version_name("bench", 254, True)), 16, "HELLO_ACK fw_version char[16]")
 
     def test_the_release_key_when_committed(self):
         keys = os.path.join(self.repo, "native", "firmware", "keys")

@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-24",
+ "reason": "every run of the server suite over several workers names --max-worker-restart=0: both legs of the native proof and the documented commands too",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

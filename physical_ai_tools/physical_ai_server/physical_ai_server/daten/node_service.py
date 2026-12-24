@@ -93,6 +93,7 @@ DL_PROGRESS = 'DL_PROGRESS::'
 UPLOAD_STATUS_GRACE_S = 3.0          # the HF worker idle with no status for this long: the upload is lost
 ACCOUNT_RETRY_S = 30.0               # a failed account lookup is asked again after this long
 COMMAND_WAIT_S = 1.0                 # a command's answer waits this long for files another program holds
+JOURNAL_TRIES = 5                    # one a second
 LOCK_AFTER_KILL_S = 5.0              # Windows names no time in which a killed process's lock is free
 
 # (code, message) of each busy kind
@@ -101,7 +102,7 @@ _BUSY = {'record': ('busy_record', T.BUSY_RECORD_DE), 'upload': ('busy_upload', 
          'delete': ('busy_edit', T.BUSY_EDIT_DE)}
 # a dataset state that refuses an edit-class action
 _STATE_REFUSAL = {'in_session': T.IN_SESSION_DE, 'old_format': T.OLD_FORMAT_DE,
-                  'unsupported': T.UNSUPPORTED_DE, 'incomplete': T.INCOMPLETE_DE}
+                  'unsupported': T.UNSUPPORTED_DE, 'incomplete': T.INCOMPLETE_DE, 'empty': T.EMPTY_DE}
 
 
 class Refusal(Exception):
@@ -309,6 +310,8 @@ class DatenService:
         self._upload_waiters = {}             # repo_id -> {'event', 'status'}
         self._seq = 0
         self.last_state = None
+        self.lost_at_boot = []                # the datasets whose last session ended inside a save: that episode is gone
+        self.boot_judged = not start_threads  # the recovery thread has looked at every dead session
         self._popen = popen or subprocess.Popen
         self._kill = kill or PC.kill_tree
         self._token_reader = token_reader
@@ -686,8 +689,8 @@ class DatenService:
             return {'success': False, 'code': r.code, 'message': r.message, 'result': {}}
         except Exception as e:  # noqa: BLE001
             self._log(f'command {action!r} failed: {e!r}')
-            message = T.DATASET_FILE_BUSY_DE if PC.is_busy(e) else \
-                T.DOWNLOAD_FAILED_DE if action in ('download', 'keep_both') else T.RUN_EDIT_FAILED_DE
+            message = T.failure_de(e, PC, T.DOWNLOAD_FAILED_DE if action in ('download', 'keep_both')
+                                   else T.RUN_EDIT_FAILED_DE)
             return {'success': False, 'code': 'internal', 'message': message, 'result': {}}
 
     # link
@@ -713,14 +716,14 @@ class DatenService:
     def _digest_ok(self, path, digest, message=T.STALE_DE):
         if not isinstance(digest, str) or not digest:
             raise _invalid()
-        if S.meta_digest(self._folder(path)) != digest:
+        if not S.is_what_was_shown(self._folder(path), digest):
             raise Refusal('stale', message)
 
     def _state_ok(self, path):
         state = self._state(path)
         if state != 'ok':
-            raise Refusal(state if state in _STATE_REFUSAL else 'unsupported',
-                          _STATE_REFUSAL.get(state, T.UNSUPPORTED_DE))
+            code = 'incomplete' if state == 'empty' else state if state in _STATE_REFUSAL else 'unsupported'
+            raise Refusal(code, _STATE_REFUSAL.get(state, T.UNSUPPORTED_DE))
 
     def _total_episodes(self, path):
         info = S.read_json(self._folder(path) / 'meta' / 'info.json')
@@ -822,11 +825,14 @@ class DatenService:
         self._spawn(self._edit_job, job_id, payload, out_keys)
         return {'job_id': job_id, 'outputs': outputs}
 
-    def _edit_job(self, job_id, payload, keys):
+    def _edit_job(self, job_id, payload, keys, no_rebuild=None):
+        """``no_rebuild``: (code, message) of a repair that was not allowed to rebuild and would have had to."""
         try:
             res = self.run_edit_process(payload, job_id=job_id)
-            if res.get('success'):
-                extra = {k: res[k] for k in ('episodes', 'kept', 'moved', 'lost', 'rebuilt', 'intact')
+            if res.get('success') and no_rebuild and not res.get('intact'):
+                self._job_finish(job_id, False, *no_rebuild)
+            elif res.get('success'):
+                extra = {k: res[k] for k in ('episodes', 'kept', 'moved', 'lost', 'left_out', 'rebuilt', 'intact')
                          if k in res}
                 self._job_finish(job_id, True, **extra)
             else:
@@ -910,12 +916,13 @@ class DatenService:
 
     # repair (F1, 2026-12-11)
     def _repair(self, args):
-        """„Reparieren“ of a dataset a hard end left with its crash marker: the
-        edit worker's ``repair`` mode (the readable episodes rebuilt by the
-        lossless engine, or — intact — only the marker and the encoder's temp
-        folders removed). A live session is ``busy_record`` before its marker
-        counts (R2-4); a dataset that is no longer crashed (the boot's judgement
-        cleared it meanwhile) is ``stale``."""
+        """„Reparieren“ of a dataset a hard end left with its crash marker, of one
+        that was found damaged, and of one Daten cannot open: the edit worker's
+        ``repair`` mode (every whole take kept, or — intact — only the marker and
+        the encoder's temp folders removed). A live session is ``busy_record``
+        before its marker counts (R2-4); a dataset that is none of the three any
+        more (the boot's judgement cleared it meanwhile) is ``stale``. A dead
+        session's note needs no room, so only a rebuild is refused for want of it."""
         dataset_id = args.get('dataset')
         if not valid_id(dataset_id) or not isinstance(args.get('meta_digest'), str) or not args['meta_digest']:
             raise _invalid()
@@ -923,11 +930,10 @@ class DatenService:
         if self.busy_kind(path) == 'record':
             raise Refusal(*_BUSY['record'])
         self._digest_ok(path, args['meta_digest'], T.STALE_ACTION_DE)
-        if self._state(path) != 'in_session':
+        if self._state(path) not in ('in_session', 'incomplete') and not S.is_damaged(
+                S.own_record(path, dataset_id), args['meta_digest']):
             raise Refusal('stale', T.STALE_ACTION_DE)
         short = self._disk_for([path])
-        if short:
-            raise Refusal('disk', T.disk_edit_de(*short))
         key = self._key(path)
         job_id = self._new_job('repair', [dataset_id], [dataset_id])
         try:
@@ -937,7 +943,8 @@ class DatenService:
                 self._jobs.pop(job_id, None)
             raise
         self.publish_state()
-        self._spawn(self._edit_job, job_id, {'mode': 'repair', 'dataset_path': str(path)}, [key])
+        self._spawn(self._edit_job, job_id, {'mode': 'repair', 'dataset_path': str(path), 'rebuild': not short}, [key],
+                    ('disk', T.disk_edit_de(*short)) if short else None)
         return {'job_id': job_id}
 
     # delete_dataset
@@ -971,7 +978,7 @@ class DatenService:
             if not folder.exists():
                 self._job_finish(job_id, False, 'not_found', T.NOT_FOUND_DE)
                 return
-            if S.meta_digest(folder) != digest:                            # U-4, under the lock
+            if not S.is_what_was_shown(folder, digest):                    # U-4, under the lock
                 self._job_finish(job_id, False, 'stale', T.STALE_ACTION_DE)
                 return
             self._job_update(job_id, stage='swap')
@@ -1020,7 +1027,9 @@ class DatenService:
         if state == 'in_session':
             raise Refusal('in_session', R.UPLOAD_IN_SESSION_DE)
         if state == 'incomplete':
-            raise Refusal('incomplete', R.UPLOAD_BROKEN_DE)
+            raise Refusal('incomplete', R.UPLOAD_DAMAGED_DE)
+        if state == 'empty':
+            raise Refusal('incomplete', T.EMPTY_DE)
         if state in ('unsupported', 'old_format'):
             raise Refusal('unsupported', T.OLD_FORMAT_DE if state == 'old_format' else T.UNSUPPORTED_DE)
         account = self._account()
@@ -1188,7 +1197,7 @@ class DatenService:
             'stalled': ('stalled', R.DOWNLOAD_STALL_DE), 'timeout': ('timeout', R.DOWNLOAD_STALL_DE),
             'stale': ('stale', T.STALE_ACTION_DE), 'auth': ('auth', hf['auth']),
             'unreachable': ('unreachable', hf['network']), 'cancelled': ('cancelled', ''),
-            'in_session': ('broken', R.UPLOAD_IN_SESSION_DE), 'local_broken': ('broken', R.UPLOAD_BROKEN_DE),
+            **{code: ('broken', text) for code, text in R.LOCAL_GATE_REFUSALS_DE.items()},
             'namespace': ('auth', R.NAMESPACE_REFUSED_DE), 'file_busy': ('internal', T.DATASET_FILE_BUSY_DE),
         }
         job_code, message = table.get(code, ('internal', T.DOWNLOAD_FAILED_DE))
@@ -1321,7 +1330,7 @@ class DatenService:
         code = status.get('upload_code') or ''
         if code in ('hub_changed', 'hub_differs', 'auth', 'unreachable'):
             return code
-        if code in ('in_session', 'local_broken'):
+        if code in R.LOCAL_GATE_REFUSALS_DE:
             return 'broken'
         if status.get('message') == R.UPLOAD_STALL_DE:
             return 'stalled'
@@ -1387,10 +1396,13 @@ class DatenService:
         tmp/bak/trash directories removed. Holds an ``edit`` lease on X while it
         works (U-5). Journals FIRST: a split's new output must not lose its
         ``.tmp_edit`` to its own recovery before the journal decided the split."""
-        if not self.root.is_dir():
-            return []
-        with PC.patience(PC.ACTION_WAIT_S):
-            return self._recover_all()
+        try:
+            if not self.root.is_dir():
+                return []
+            with PC.patience(PC.ACTION_WAIT_S):
+                return self._recover_all()
+        finally:
+            self.boot_judged = True
 
     def _recover_all(self):
         found = []
@@ -1400,7 +1412,8 @@ class DatenService:
         with_journal = [p for p in found if S.journal_path(p).exists()]
         done = []
         for path in with_journal + [p for p in found if p not in with_journal]:
-            outcome = self._recover_one(path)
+            undecided = path not in with_journal and any(S.journal_path(p).exists() for p in with_journal)
+            outcome = self._recover_one(path, keep_builds=undecided)
             if outcome:
                 done.append((S.folder_id(path), outcome))
         for path in self._interrupted():
@@ -1454,6 +1467,8 @@ class DatenService:
             self._log(f'interrupted session of {S.folder_id(path)} not judged: {res.get("code")}')
             return None
         outcome = 'intact' if res.get('intact') else 'broken'
+        if res.get('lost'):
+            self.lost_at_boot.append(path.name)
         self._log(f'interrupted session of {S.folder_id(path)}: {outcome}')
         return outcome
 
@@ -1473,10 +1488,21 @@ class DatenService:
             names = {DP.on_disk(ns / n).name for n in names | HS.leftover_datasets(ns)}
         return {n for n in names if _PART.fullmatch(n)}
 
-    def _recover_one(self, path):
+    def _journal_of(self, path):
+        """A split's journal, None without one. It is read again for some seconds when this PC cannot read it just now:
+        until it is, nothing of the split can be decided. Raises then."""
+        for _ in range(JOURNAL_TRIES - 1):
+            try:
+                return S.read_json(S.journal_path(path))
+            except (OSError, MemoryError):
+                self._sleep(1.0)
+        return S.read_json(S.journal_path(path))
+
+    def _recover_one(self, path, keep_builds=False):
+        """``keep_builds``: a split is not decided, and a build may be its other half."""
         try:
-            journal = S.read_json(S.journal_path(path))
-        except OSError as e:                                       # held (Windows): it names a dataset to hold too
+            journal = self._journal_of(path)
+        except (OSError, MemoryError) as e:                        # it names a dataset to hold too
             self._log(f'recovery of {path.name} waits for the next start: {e!r}')
             return None
         partner = Path(journal['new']) if journal and journal.get('new') else None
@@ -1487,14 +1513,14 @@ class DatenService:
             for k in keys:
                 self._leases[k] = 'edit'
         try:
-            return self._recover_held(path, partner)
+            return self._recover_held(path, partner, keep_builds)
         finally:
             with self._lock:
                 for k in keys:
                     if self._leases.get(k) == 'edit':
                         self._leases.pop(k, None)
 
-    def _recover_held(self, path, partner):
+    def _recover_held(self, path, partner, keep_builds=False):
         """``_recover_one`` of a dataset, and the one a split made of it, whose leases the
         caller holds."""
         paths = [path] + ([partner] if partner is not None else [])
@@ -1509,7 +1535,7 @@ class DatenService:
             with PC.patience(PC.ACTION_WAIT_S):
                 if partner is not None or S.journal_path(path).exists():
                     outcome = _mod('data_processing', 'data_editor_v3').recover_split(path) or outcome
-                HS.recover(path)
+                HS.recover(path, keep_builds=keep_builds)
             trash = Path(f'{path}{HS.TRASH_SUFFIX}')
             if trash.exists():
                 shutil.rmtree(trash, ignore_errors=True)

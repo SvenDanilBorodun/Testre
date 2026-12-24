@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "ci-guardrails mentions the arm link's suite-time module",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: mentions added ['robotis_ai_setup/tests/test_native_armlink_zz_suite_time.py']"
+ ]
+}

@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "Main (e6c986b1: the app's first pages, the sandbox) merged into the recording repair; CLAUDE.md's snapshot of 2026-09-16, never measured again, is cut to the names that skip off Windows, to make room",
+ "changes": [
+  "CLAUDE.md: 5 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

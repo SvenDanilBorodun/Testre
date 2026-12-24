@@ -17,7 +17,10 @@ a non-zero exit. The rungs:
       hook and the hit count is 0.
   (c) rate floor — 400 back-to-back stub calls against a null server take at
       least ``(400 - BURST) / MAX_CALLS_PER_S`` seconds of wall clock.
-  (d) the compiled Java tree's ``SmokeMain`` prints ``JAVA SMOKE OK``.
+  (d) the compiled Java tree's ``SmokeMain`` prints ``JAVA SMOKE OK``, and a
+      Java started as a run starts it speaks UTF-8 at every border (output,
+      file names), or a student's „Größe" is „Gr??e" and a class ``Tür`` does
+      not compile.
   (e) end to end — the real supervisor over ``runner.sock`` against a fake
       ``physical_ai_server`` on ``rpc.sock``: a clean Python run, a faulting
       one, a misspelled robot method, a Java run, a faulting Java run (the
@@ -267,7 +270,14 @@ def rung_java_smoke() -> None:
     out = proc.stdout.decode('utf-8', 'replace')
     _check(proc.returncode == 0 and 'JAVA SMOKE OK' in out,
            f'SmokeMain rc={proc.returncode} out={out!r} err={proc.stderr[-500:]!r}')
-    _ok('d', 'java: SmokeMain against the compiled tree printed JAVA SMOKE OK')
+    proc = S.spawn_as_student(
+        [L.PYTHON_BIN, '-I', os.path.join(_ROOT, 'sandbox_exec.py'), 'java', L.JAVA_BIN,
+         *L.JAVA_FLAGS, '-XshowSettings:properties', '-version'],
+        env={}, cwd='/', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    said = proc.communicate(timeout=120)[0].decode('utf-8', 'replace')
+    for border in ('file', 'native', 'stderr', 'stdout', 'sun.jnu'):
+        _check(f' {border}.encoding = UTF-8\n' in said, f'java {border}.encoding is not UTF-8: {said}')
+    _ok('d', 'java: SmokeMain against the compiled tree printed JAVA SMOKE OK; UTF-8 at every border')
 
 
 # ── (e) end to end ──────────────────────────────────────────────────────────
@@ -497,11 +507,13 @@ def rung_end_to_end() -> None:
         kill_s = time.monotonic() - t0
         _check(tail and tail[-1].get('ev') == 'exited' and tail[-1].get('code') != 0,
                f'kill: {tail}')
-        _check(not any(_alive(p) for p in S.student_pids()), 'a student process survived the kill')
-        # `exited` precedes the remove helper; the slot is released after it.
+        # `exited` precedes the remove helper, which runs as the student's user
+        # too; the slot is released after it.
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and os.listdir(L.WORK_DIR):
+        while time.monotonic() < deadline and (
+                os.listdir(L.WORK_DIR) or any(_alive(p) for p in S.student_pids())):
             time.sleep(0.05)
+        _check(not any(_alive(p) for p in S.student_pids()), 'a student process survived the kill')
         _check(not os.listdir(L.WORK_DIR), f'/work not cleared: {os.listdir(L.WORK_DIR)}')
 
         # 7. a run whose start connection is DROPPED is killed too

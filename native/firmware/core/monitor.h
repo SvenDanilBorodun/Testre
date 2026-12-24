@@ -6,8 +6,8 @@
  */
 /*
  * The bus-cycle monitor rule and the flash rule (spec B, B08 acceptance 15; appendix protocol §3.6,
- * §5.2; FX-A3, FX-B5). Pure: the counters and the clock are the caller's (B09's link task samples
- * them every 50 ms on the HAT). Portable C11, <stdint.h> fixed-width types only.
+ * §5.2; FX-A3, FX-B5). Pure: the counters and the clock are the caller's (the link task samples them
+ * every 50 ms, bp_board_link_monitor). Portable C11, <stdint.h> fixed-width types only.
  *
  * bus_progress: one counter, the HAL's (bp_hal_t.progress), counted in one place, core/busio.c:
  * once per bus transaction of every caller (the boot probe, the diagnostics, the kernel) and once
@@ -38,9 +38,11 @@ typedef struct {
 
 void bp_monitor_init(bp_monitor_t *m);
 
-/* One sample: 1 when the chip must be restarted. */
-int bp_monitor_should_restart(bp_monitor_t *m, uint32_t bus_progress, uint32_t flash_epoch, int64_t now_us,
-                              uint8_t kernel_state);
+/* One sample: 1 when the chip must be restarted. The clock was read before and after the counters: a
+ * quiet span is counted from the later reading to the earlier one, so a sampler held up between two of
+ * its readings never makes a running bus look quiet. */
+int bp_monitor_should_restart(bp_monitor_t *m, uint32_t bus_progress, uint32_t flash_epoch, int64_t before_us,
+                              int64_t after_us, uint8_t kernel_state);
 
 /* May flash be written in this state? */
 int bp_flash_allowed(uint8_t kernel_state, uint8_t torque_mask);

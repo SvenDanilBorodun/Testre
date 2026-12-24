@@ -18,11 +18,13 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import sysconfig
 
 import pytest
 
@@ -42,10 +44,11 @@ def _venv_python(venv: Path) -> Path:
 
 @pytest.mark.depsfree
 def test_the_list_is_existing_packages_and_never_the_shim():
-    assert import_roots.ROOTS == ("native/engine",)
+    assert import_roots.ROOTS == ("native/engine", "native/capture", "native/sandbox")
     assert len(set(import_roots.ROOTS)) == len(import_roots.ROOTS)
     lines = import_roots.pth_lines(REPO)
-    assert lines == [str(REPO / "native" / "engine")]
+    assert lines == [str(REPO / "native" / "engine"), str(REPO / "native" / "capture"),
+                     str(REPO / "native" / "sandbox")]
     for line in lines:
         assert "compat_ros" not in Path(line).parts
 
@@ -58,7 +61,7 @@ def test_the_list_is_existing_packages_and_never_the_shim():
     ("/native/engine", "not a repository-relative path"),
     ("native\\engine", "not a repository-relative path"),
     (" native/engine", "not a repository-relative path"),
-    ("native/capture", "is no directory"),
+    ("native/host", "is no directory"),
     ("native/packaging", "holds no package"),
 ])
 def test_the_writer_refuses_a_root_it_must_not_write(root, reason):
@@ -114,7 +117,7 @@ def test_the_dev_venv_gets_one_pth_and_python_i_finds_the_engine_and_no_rclpy(tm
              "print(json.dumps([sys.flags.isolated, sysconfig.get_path('purelib'),\n"
              "    {n: getattr(importlib.util.find_spec(n), 'origin', None) for n in sys.argv[1:]}]))\n")
     result = subprocess.run([str(python), "-X", "utf8", "-I", "-c", probe, "edubotics_robot", "edubotics_proc",
-                             "rclpy", "compat_ros"], capture_output=True, text=True, timeout=CHILD_TIMEOUT_S,
+                             "edubotics_sandbox", "rclpy", "compat_ros"], capture_output=True, text=True, timeout=CHILD_TIMEOUT_S,
                             cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     isolated, purelib, found = json.loads(result.stdout)
@@ -125,6 +128,7 @@ def test_the_dev_venv_gets_one_pth_and_python_i_finds_the_engine_and_no_rclpy(tm
     engine = REPO / "native" / "engine"
     assert Path(found["edubotics_robot"]) == engine / "edubotics_robot" / "__init__.py"
     assert Path(found["edubotics_proc"]) == engine / "edubotics_proc" / "__init__.py"
+    assert Path(found["edubotics_sandbox"]) == REPO / "native" / "sandbox" / "edubotics_sandbox" / "__init__.py"
     assert found["rclpy"] is None and found["compat_ros"] is None   # a namespace package at most, never rclpy
 
 
@@ -159,12 +163,159 @@ def test_the_stage_writes_the_roots_after_the_product_lines_and_probes_them():
 
 
 @pytest.mark.depsfree
+def test_the_stage_gives_the_capture_process_an_interpreter_of_its_own():
+    """Its path is written down whole, and a start of it is held to exactly that; every file beside it is the base's.
+    ``test_capture_sites.py`` asks it what it loads, on the Windows leg."""
+    stage = (PACKAGING / "stage_base.ps1").read_text(encoding="utf-8-sig")
+    code = [line.strip() for line in stage.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    assert "$CaptureInterpreter = @('python.exe', 'python3.dll', 'python313.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')" in code
+    assert "$sites['capture'] = @{ lock = $CaptureLock; dir = (Join-Path $Destination 'site-capture') }" in code
+    assert "if (-not $CaptureLock) { $CaptureLock = Join-Path $Packaging 'requirements-capture.win.lock' }" in code
+    lines = next(line for line in code if line.startswith("$capturePth = "))
+    assert lines == ("$capturePth = @(('..\\{0}\\Lib' -f $pin.archive_root), ('..\\{0}\\DLLs' -f $pin.archive_root), "
+                     "'..\\site-capture') + $captureRoots")
+    assert "..\\site'" not in lines and "site-test" not in lines
+    copied = "foreach ($name in $CaptureInterpreter) { Copy-Item -LiteralPath (Join-Path $baseDir $name) -Destination $captureDir -ErrorAction Stop }"
+    held = next(line for line in code if line.startswith("if (($probe -join '|') -ne ($expected -join '|'))"))
+    assert code.index(copied) < code.index(lines) < code.index(held) and " { throw " in held
+
+
+@pytest.mark.depsfree
+def test_the_writer_prints_the_capture_process_s_lines():
+    result = subprocess.run([sys.executable, "-I", str(WRITER), "--capture-pth-lines", str(REPO)], capture_output=True,
+                            text=True, timeout=CHILD_TIMEOUT_S)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [os.path.join(str(REPO), "native", name) for name in ("engine", "capture")]
+
+
+@pytest.mark.depsfree
 def test_the_writer_prints_the_stage_lines_for_a_given_checkout():
     result = subprocess.run([sys.executable, "-I", str(WRITER), "--pth-lines", str(REPO)], capture_output=True,
                             text=True, timeout=CHILD_TIMEOUT_S)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [os.path.join(str(REPO), "native", "engine")]
+    assert result.stdout.splitlines() == [os.path.join(str(REPO), "native", name) for name in (
+        "engine", "capture", "sandbox")]
     refused = subprocess.run([sys.executable, "-I", str(WRITER), "--pth-lines", str(REPO / "native")],
                              capture_output=True, text=True, timeout=CHILD_TIMEOUT_S)
     assert refused.returncode == 1 and refused.stdout == ""
     assert refused.stderr.startswith("import_roots: refused: ")
+
+
+# ── what each root may lean on, asked of an interpreter that has nothing else ──────────────────────────────────────────
+
+# Who may import whom. The tests of the engine and the processes they start have the engine's root alone, on GitHub's machines;
+# in the dev venv the path file names every root, and there nobody sees what a root takes from another one.
+LEANS_ON = {"native/engine": ["native/engine"], "native/capture": ["native/capture", "native/engine"],
+            "native/sandbox": ["native/sandbox", "native/engine"]}
+# What only the robot tier imports, once ``bootstrap.install()`` put today's files on its path, and what it takes from there.
+AFTER_INSTALL = {"native/engine": {"edubotics_robot.capture_ingest": "camera_ingest_node"}}
+IMPORT_ALL = """
+import importlib, pkgutil, sys
+for package in sys.argv[1:]:
+    for found in pkgutil.walk_packages(importlib.import_module(package).__path__, package + "."):
+        if not found.name.endswith(".__main__"):
+            try:
+                importlib.import_module(found.name)
+            except ImportError as error:
+                if error.name not in ("_winapi", "msvcrt"):          # Windows' own, on another platform
+                    print(found.name, error)
+"""
+
+
+def _packages(root: str) -> list[str]:
+    return sorted(path.parent.name for path in (REPO / root).glob("*/__init__.py"))
+
+
+def _staged_interpreter(folder: Path, roots: list[str]) -> Path:
+    """An interpreter that reads its path as the product's does, from a ``._pth`` beside it: no ``site``, so no ``.pth`` of
+    anybody, and exactly these roots of the app. CPython's ``getpath.py`` does so on every platform; on Windows the base's
+    library is found beside it, on POSIX it is named."""
+    venv = folder / "staged"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True, timeout=CHILD_TIMEOUT_S)
+    packages = [path for path in sys.path if Path(path).name in ("site-packages", "dist-packages")]
+    lines = [sysconfig.get_path("stdlib"), sysconfig.get_config_var("DESTSHARED"), *packages, *roots]
+    for name in ("python", "python3", f"python3.{sys.version_info[1]}"):
+        (venv / "bin" / f"{name}._pth").write_text("\n".join(filter(None, lines)) + "\n", encoding="utf-8")
+    return _venv_python(venv)
+
+
+def _asked(python: Path, *command: str, **how) -> subprocess.CompletedProcess:
+    return subprocess.run([str(python), "-X", "utf8", "-I", *command], capture_output=True, text=True, encoding="utf-8",
+                          timeout=CHILD_TIMEOUT_S, **how)
+
+
+@pytest.mark.stack
+@pytest.mark.skipif(sys.platform == "win32", reason="a program of Windows' own finds its DLL beside itself; there every test "
+                                                    "runs on the staged interpreter")
+@pytest.mark.parametrize("root", LEANS_ON)
+def test_a_root_loads_with_what_it_may_lean_on_and_nothing_else(tmp_path, root):
+    python = _staged_interpreter(tmp_path, [str(REPO / one) for one in LEANS_ON[root]])
+    alone = _asked(python, "-c", "import sys; print(sys.flags.no_site, *sys.path[-len(sys.argv[1:]):], sep=chr(10))", *LEANS_ON[root])
+    assert alone.stdout.split("\n")[:-1] == ["1", *(str(REPO / one) for one in LEANS_ON[root])], alone.stderr
+    loaded = _asked(python, "-c", IMPORT_ALL, *(name for name in _packages(root) if name != import_roots.SHIM))
+    later = AFTER_INSTALL.get(root, {})
+    assert (loaded.returncode, loaded.stdout.splitlines()) == (
+        0, [f"{name} No module named {taken!r}" for name, taken in later.items()]), loaded.stdout + loaded.stderr
+    if later:
+        installed = _asked(python, "-c", "import importlib, sys\nfrom edubotics_robot import bootstrap\nbootstrap.install()\n"
+                                         "for name in sys.argv[1:]: importlib.import_module(name)", *later)
+        assert installed.returncode == 0, installed.stderr
+
+
+@pytest.mark.stack
+@pytest.mark.skipif(sys.platform == "win32", reason="there every test runs on the staged interpreter, and starts them for real")
+def test_the_apps_children_start_with_the_roots_the_product_stages(tmp_path, monkeypatch):
+    """Their own command lines, each up to its own first word. The broker needs a root its starter does without."""
+    monkeypatch.syspath_prepend(str(REPO / "native" / "engine"))
+    from edubotics_proc import sandbox
+    from edubotics_robot import sidecar
+    from edubotics_station import capture_adapter, supervisor
+    commands = {"robot tier": supervisor.tier_argv(0, 0), "sandbox": sandbox.broker_argv(0, "x"), "sidecar": sidecar.child_argv(),
+                "capture": capture_adapter.Capture().argv(0, 0)}
+    environment = {name: value for name, value in os.environ.items() if not name.startswith(("EDUBOTICS_", "CODE_", "PYTHON"))}
+
+    def said(name: str) -> str:
+        command = commands[name]
+        return _asked(python, *command[command.index("-I") + 1:], env=environment, stdin=subprocess.DEVNULL).stderr
+    python = _staged_interpreter(tmp_path, import_roots.pth_lines(REPO))
+    assert "refusing to start: the parent did not hand over" in said("robot tier")
+    assert "ChannelError: fd 0 is not a socket" in said("sandbox")
+    assert "refusing to start: --native needs the internal secret" in said("sidecar")
+    python = _staged_interpreter(tmp_path / "engine", [str(REPO / "native" / "engine")])
+    assert "No module named" in said("sandbox") and "refusing to start" in said("robot tier"), "the control"
+    assert "No module named" in said("capture"), "the control"
+    python = _staged_interpreter(tmp_path / "capture", import_roots.pth_lines(REPO, import_roots.CAPTURE_ROOTS))
+    assert "edubotics_capture: refusing to start" in said("capture"), "its own interpreter has its own roots alone"
+
+
+def _imports_of(text: str) -> set[str]:
+    """Every package a module imports, in a function as well."""
+    found = set()
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Import):
+            found |= {alias.name.split(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            found.add(node.module.split(".")[0])
+    return found
+
+
+def _leans_on_another(root: str, source: Path) -> dict:
+    others = {name for other in import_roots.ROOTS if other not in LEANS_ON[root] for name in _packages(other)}
+    return {path.relative_to(source).as_posix(): sorted(taken) for path in source.rglob("*.py")
+            if (taken := _imports_of(path.read_text(encoding="utf-8")) & others)}
+
+
+@pytest.mark.depsfree
+def test_no_root_imports_what_it_may_not_lean_on():
+    """Also where only a function imports it, which the test above does not run."""
+    assert set(LEANS_ON) == set(import_roots.ROOTS), "a new root says whom it leans on"
+    assert {root: _leans_on_another(root, REPO / root) for root in LEANS_ON} == {root: {} for root in LEANS_ON}
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("planted", ["import edubotics_sandbox\n", "def later():\n    from edubotics_sandbox import broker\n",
+                                     "import edubotics_sandbox.win_acl as acl\n"])
+def test_a_planted_import_of_the_other_root_is_seen(tmp_path, planted):
+    (tmp_path / "station").mkdir()
+    (tmp_path / "station" / "supervisor.py").write_text("import json\n" + planted, encoding="utf-8")
+    assert _leans_on_another("native/engine", tmp_path) == {"station/supervisor.py": ["edubotics_sandbox"]}

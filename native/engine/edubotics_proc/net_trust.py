@@ -14,6 +14,10 @@ cloud): Windows may lack an authority until Windows Update, which a school may b
 
 from __future__ import annotations
 
+import ssl
+
+PythonsOwnContext = ssl.SSLContext           # what the hook replaces: „Netzwerk prüfen“ asks it whether a school inspects
+
 
 def trust_the_system_store() -> None:
     """Call it first in every process that makes HTTPS calls: aiohttp makes its TLS contexts when it is imported, and

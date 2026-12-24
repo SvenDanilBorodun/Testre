@@ -214,7 +214,9 @@ def build_dataset(root, *, lengths=(20, 21, 22), cameras=('gripper', 'scene'), j
         r['meta/episodes/file_index'] = 0
         rows.append(r)
     pq.write_table(pa.Table.from_pylist(rows), root / 'meta' / 'episodes' / 'chunk-000' / 'file-000.parquet')
-    stats = {}
+    stats = {}                                          # an entry per feature, as LeRobot's; the values are nobody's
+    for column in (c for c in rows[0] if c.startswith('stats/')):
+        stats.setdefault(column.split('/')[1], {})[column.split('/')[2]] = rows[0][column]
     (root / 'meta' / 'stats.json').write_text(json.dumps(stats), encoding='utf-8')
     return root
 

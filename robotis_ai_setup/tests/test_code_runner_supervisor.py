@@ -100,11 +100,13 @@ class KillSequence(_Base):
 
     def test_every_run_end_runs_the_sequence_not_only_a_kill(self):
         """A daemon the program left behind would otherwise survive into the
-        next run; ``_execute`` therefore calls kill_sequence after wait."""
+        next run; ``_execute`` therefore runs ``_kill`` after wait, which
+        is kill_sequence here (Windows' sandbox ends a job instead)."""
         fn = _function(self.tree, '_execute', cls='Run')
         names = _call_names(fn)
-        self.assertIn('kill_sequence', names)
-        self.assertLess(names.index('proc.wait'), len(names) - 1 - names[::-1].index('kill_sequence'))
+        self.assertIn('self._kill', names)
+        self.assertLess(names.index('proc.wait'), len(names) - 1 - names[::-1].index('self._kill'))
+        self.assertEqual(_call_names(_function(self.tree, '_kill', cls='Run')), ['kill_sequence'])
 
     def test_a_kill_after_the_post_exit_sequence_is_a_no_op(self):
         """The uid sweep is GLOBAL. Measured 2026-09-21 in the image: the
@@ -224,6 +226,19 @@ class StudentProcessContract(_Base):
                                          'clear_work_dir')), None)
             self.assertIsNotNone(first_write, name)
             self.assertLess(names.index('limits.apply_rlimits'), first_write, name)
+
+    def test_both_java_programs_start_through_the_shim(self):
+        """It lowers their limits, and its Python is what gives them UTF-8
+        (sandbox_exec.py; the image's own proof is selftest.py's rung d)."""
+        starts = {}
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.List):
+                argv = [ast.unparse(part) for part in node.elts]
+                for program in ('L.JAVAC_BIN', 'L.JAVA_BIN'):
+                    if program in argv:
+                        starts[program] = argv[:argv.index(program)]
+        shim = ['L.PYTHON_BIN', "'-I'", '_SANDBOX_EXEC', "'java'"]
+        self.assertEqual(starts, {'L.JAVAC_BIN': shim, 'L.JAVA_BIN': shim})
 
     def test_interpreters_are_invoked_by_absolute_path(self):
         # The student process has no PATH (two env names only).
@@ -452,6 +467,19 @@ class OutputPump(_Base):
         self.assertTrue(emitted[0].endswith(' …'))
         self.assertLessEqual(len(emitted[0].encode('utf-8')), self.L.STDOUT_MAX_LINE_BYTES + 4)
         self.assertEqual(emitted[1], 'next')
+
+    def test_a_line_cut_inside_a_character_ends_before_it(self):
+        """The bound counts bytes and an umlaut has two, an apple four: half
+        of one reads „�". Bytes that are no text still do."""
+        bound = self.L.STDOUT_MAX_LINE_BYTES
+        for char in ('ü', '€', '🍎'):
+            for before in range(bound - len(char.encode()) + 1, bound):
+                pump, emitted, _ = self._pump()
+                pump._feed(b'a' * before + char.encode() + b'b\n')
+                self.assertEqual(emitted, ['a' * before + ' …'], (char, before))
+        pump, emitted, _ = self._pump()
+        pump._feed('ganz: ü'.encode() + b' kaputt: \xfc\n\xc3\n')
+        self.assertEqual(emitted, ['ganz: ü kaputt: \ufffd', '\ufffd'])
 
     def test_the_bucket_drops_the_surplus_and_reports_every_cut(self):
         """M2 (owner decision OQ-2 A): a token bucket of STDOUT_BURST_LINES

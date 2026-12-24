@@ -8,10 +8,11 @@ Guidance for Claude Code (claude.ai/code) working in this repository.
 - **After `/compact` this file is re-read at once, a rule file at the next matching read or edit.**
 - **Rule files reach only files inside this checkout**, `.claude/worktrees/<name>/` included (the documented place for an agent's worktree), **but a session started in this checkout, and every agent it spawns, loads the CHECKOUT's copy, this file and its `.claude/rules/`, never the worktree's** (measured 2026-12-14 in a session and in a subagent; Claude Code's worktree documentation says the same for subagents). Working in a worktree on another branch, such an agent gets the checkout's version: older, or nothing where its branch added a rule file. It Reads its worktree's own `CLAUDE.md` and the rule files the index names for its area before changing code, and the worktree's copy wins; keep the checkout itself on a current `main`. A session STARTED in a worktree, or moved into one, loads that worktree's own copy instead, and by the documented rule that every `CLAUDE.md` above the working directory also loads, this checkout's copy of this file too, read before the worktree's (not measured). Work in a git worktree anywhere else (a session scratchpad, a sibling folder) gets this file but no rule file, and a session STARTED inside a scratchpad gets no memory at all: create worktrees under `.claude/worktrees/`, or Read the rule files the index names for the area before changing code there.
 
-Five companions carry what does not belong in the memory:
+Six companions carry what does not belong in the memory:
 
 | File | Holds | Read it when |
 |---|---|---|
+| `docs/AGENT-RULES.md` | How agents build, check and fix a package here | You build, check or fix a package, or start an agent that does: whole, FIRST |
 | `docs/KNOWN-ISSUES.md` | Living status: rig gates VR1-VR16 (with the V1 gaps VG1/VG5) / A-R1-A-R7 / G1-G5 / CI-1-CI-6, open work, dead code, deliberate non-fixes | The task touches V1 bring-up, Orange-Pi parity, or you need to know what is currently broken or unproven |
 | `docs/changelog/` + `docs/CLAUDE-CHANGELOG.md` | Dated narratives: why each rule exists, what it cost, the measurements behind it; one file per entry under `docs/changelog/` (`<YYYY-MM-DD>-<slug>.md`), the older file frozen with every story up to 2026-12-15 | You need the history behind a rule before changing it |
 | `docs/decisions/` | Every owner decision from 2026-12-13 on, and an older one a later decision amends, one file each (`D-<YYYYMMDD>-<slug>.md`, template and id rule in its `README.md`) | You need what the owner decided, and when |
@@ -43,7 +44,7 @@ Students run Windows 11 PCs without GPUs; a managed ACT training runs on a RunPo
 | `tools/` | Operator utilities: `docker-hub-cleanup.sh`, `modal-cleanup.sh`, URDF export, the tower kit's print generators, every one reading the fixture contract (`generate_scene_mat.py --arm v1|omx`, `generate_calibration_target.py --arm v1|omx` / `--fixture-tags`, the Kamera-Tafel `generate_kamera_tafel.py` (it reads `scene_fixture.HANDHELD_BOARD`, below the contract block), and the object-tag sheet `generate_apriltags.py`, which refuses the calibration's reserved ids 400–586 in every mode), the classroom safety poster `generate_safety_page.py` (it reads the kit guide's „Sicherheit an der Roboterstation“ and embeds the OFL faces `tools/fonts/`), the contract's React export `export_scene_fixture.py`, the tower guard's arm-cell generator `export_arm_cells.py`, `build_v1_urdf_assets.py` (+ `v1_fullres_link_extents.py`, the box test's full-resolution fixture), `feetech_provision.py` |
 | `classroom_kit/` | The tower kit's generated print files (`scene_mat_v1.pdf`, `scene_mat_omx.pdf`, `calibration_target_v1.pdf`, `calibration_target_omx.pdf`, `fixture_tags.pdf`; printed by a print shop and shipped with each kit, D26), the Kamera-Tafel `kamera_tafel.pdf` (A4, printed by the school on any printer at any size; byte for byte also `physical_ai_manager/public/kamera_tafel.pdf`, the panel's „Kamera-Tafel drucken (PDF)“), the object-tag sheet `apriltags.pdf/.png`, and the safety poster `sicherheit_im_unterricht.pdf` (A3, its fonts embedded, printed and laminated by the print shop, one per robot station); the teacher's kit guide is `tools/classroom_kit_README.md`, the tower assembly `docs/TURM-KIT-AUFBAU.md` |
 | `native/` | The native arm kit (spec B/C; `native/README.md`): the board protocol, the HAT firmware, the arm link, the development doubles, the bench tools and the Windows spikes. Its tests are `robotis_ai_setup/tests/test_native_*.py` (CI job `native-tests`) |
-| `.github/` | `ci.yml` (30 validator jobs), 9 deploy/build workflows (`trainer-image.yml` and the installer's read-only build `installer-build.yml` among them), the native app's `native-proof.yml`, the weekly canary on the newest runner images `canary-latest-images.yml`, the nightly full-history secret scan `secret-scan-nightly.yml`, lint/parity scripts |
+| `.github/` | `ci.yml` (32 validator jobs), 9 deploy/build workflows (`trainer-image.yml` and the installer's read-only build `installer-build.yml` among them), the native app's `native-proof.yml`, the weekly canary on the newest runner images `canary-latest-images.yml`, the nightly full-history secret scan `secret-scan-nightly.yml`, lint/parity scripts |
 
 Never treat as source: `robotis_ai_setup/gui/dist/` and `installer/output/` (build output, absent from the tree), `installer/assets/edubotics-rootfs.tar.gz(+.sha256)` (gitignored, produced by `wsl_rootfs/build_rootfs.sh`). `docker/versions.env` is CI-generated and absent from the tree (GUI readers fall back to `latest`; the Pi's `pi_agent/constants.py` falls back to `APP_VERSION`). `supabase/_archive/` holds 20 pre-squash `.sql` files (19 numbered 002-021, 014 absent, plus `migration.sql`): git-blame reference only, never applied; its README's "21" count is wrong. The parent `C:\Users\svend\cloud\CLAUDE.md` is a 2-line pointer stub; leave it alone.
 
@@ -134,11 +135,8 @@ Test counts are dated snapshots (re-measured 2026-11-21 at release 2.41.0 on a m
 cd robotis_ai_setup && python -m unittest discover -s tests -v
 # tests/ has no __init__.py: dotted paths FAIL; use discover. In CI's pinned venv without pwsh and tkinter it ends
 # `FAILED (errors=5, skipped=76)`: the 5 are test_gui_theme (no tkinter; that is the environment, not a regression), and the
-# executed installer tests skip without pwsh (under GitHub Actions a missing pwsh fails). The 2026-09-16 macOS snapshot
-# (1532 tests) ended `OK (skipped=9)` with pwsh + cv2/numpy on PATH, not re-measured. Of those 9,
-# 4 are whole Windows-only modules (test_device_manager, test_docker_manager, test_docker_manager_wsl,
-# test_wsl_path_convert), 2 are Windows-only in test_usbipd_resolver, 3 are test_gui_layout's opt-in
-# Tk-render class behind EDUBOTICS_GUI_RENDER_TESTS=1.
+# executed installer tests skip without pwsh (under GitHub Actions a missing pwsh fails). Skipped off Windows:
+# test_device_manager, test_docker_manager(_wsl), test_wsl_path_convert; opt-in: EDUBOTICS_GUI_RENDER_TESTS=1 (Tk render).
 
 # Orange Pi agent (deps-free; also NO __init__.py)
 cd robotis_ai_setup/pi_agent && python -m unittest discover -s tests -v   # Ran 769, OK (skipped=1), ~65 s
@@ -151,9 +149,9 @@ cd robotis_ai_setup/pi_agent && python -m unittest discover -s tests -v   # Ran 
 # Python 3.12: pyarrow==25.0.0 av==15.1.0 huggingface_hub==1.23.0). A Python without those three still collects and runs
 # everything else: each dependent module skips through pytest.importorskip. The LeRobot-only tests skip outside the server
 # image; CI runs them inside it (docker-publish.yml::smoke-test).
-cd physical_ai_tools/physical_ai_server && python -m pytest test/ -q -n auto --dist loadfile   # pytest-xdist; serially ~20 min on an M5 Pro
+cd physical_ai_tools/physical_ai_server && python -m pytest test/ -q -n auto --dist loadfile --max-worker-restart=0   # pytest-xdist; serially ~20 min on an M5 Pro
 
-# Cloud API tests (Ran 1374, OK on 2026-11-21, Python 3.12 with CI's pins (ci.yml python-tests) incl. boto3/botocore and, since
+# Cloud API tests (Ran 1374, OK on 2026-11-21, Python 3.12 with CI's pins (ci.yml python-unit-tests) incl. boto3/botocore and, since
 # the local token check, "PyJWT[crypto]==2.15.1"; stubs fastapi/supabase via sys.modules). EDUBOTICS_HF_TOKEN_KEY is
 # CI's dummy (32 zero bytes, base64): a required secret since 2026-10-04, so app.main does not import without it.
 cd robotis_ai_setup/cloud_training_api
@@ -163,7 +161,7 @@ EDUBOTICS_HF_TOKEN_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
 python -m unittest discover -s app/tests -v
 
 # Cloud-Inferenz Modal app, Modal-free (server core under TestClient, session backend against a fake PostgREST, the app
-# file read as an AST). Needs numpy + fastapi, httpx, aiohttp and "uvicorn[standard]" at CI's pins (ci.yml python-tests);
+# file read as an AST). Needs numpy + fastapi, httpx, aiohttp and "uvicorn[standard]" at CI's pins (ci.yml python-unit-tests);
 # pytest, not unittest (shared conftest.py fixtures). The robot-side cloud tests are in the server suite (aiohttp: importorskip).
 cd robotis_ai_setup/modal_inference && python -m pytest tests -q
 
@@ -265,6 +263,7 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/cloud-api.md` | Cloud API invariants: one worker, schema fingerprint, /health and /version, GDPR deletion and export, rate limits, CORS, routes, admin MFA, passwords |
 | `.claude/rules/supabase-migrations.md` | The migration list, rollback order, timestamp ordering |
 | `.claude/rules/daten-datasets.md` | Daten 2.0: sidecar, link tokens, download worker, node service, sync model, guarded uploads, the edit engine, the Daten tab |
+| `.claude/rules/dataset-repair.md` | A damaged dataset: what proves a take, what „Reparieren“ keeps, what a removal waits for, an edit that was cut off |
 | `.claude/rules/dataset-generations.md` | How a dataset is stored on Windows: generation folders behind a pointer file, `platform_compat`, the native data root, the workers and their clean-up there |
 | `.claude/rules/recording-session.md` | Recording: path confinement, private uploads, the FSM, environment-stop finalize, checkpoints, the recorder lock |
 | `.claude/rules/recording-capture.md` | Capture: decided slots, the record rules, never overwriting a dataset, names and disk floors, signal status |
@@ -286,9 +285,14 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/react-app-core.md` | React app core: build, Sucher, primitives, rosbridge, the MJPEG reader, dual build and CSP, lazy chunks, icons, self-update |
 | `.claude/rules/react-home-record.md` | The Startseite, the V1 tower placement hint, the Aufnahme page |
 | `.claude/rules/react-session-pi.md` | Tab gating, the login gate, legal links, Pi mode, port-80 nginx rules, browser storage, handover, sign-out |
+| `.claude/rules/react-station-pages.md` | The page in the native app's window (spec C, C4-08b): which of four hosts a page is, the System tab of a Windows PC, refusals, the arm under power |
 | `.claude/rules/ci-guardrails.md` | The ci.yml jobs and the deploy-workflow hardening |
+| `.claude/rules/native-firmware.md` | The HAT firmware: two tasks and what crosses between them, what each may do, restarts, the QEMU proofs and their limits, the bench programs that move its arm, the unmeasured list |
 | `.claude/rules/native-wire-inventory.md` | The wire inventory (spec C, C4-02, C4-02b): the typed manifest of every ROS name between React and the robot, both halves that hold the code to it, what each refuses |
 | `.claude/rules/native-engine.md` | Spec C's native engine: messages built from the IDL text, the `compat_ros` shim packages, rosbridge's JSON conversion, the compatibility runtime under rclpy's vendored scheduler, the differential proof, the robot tier and how every process is spawned |
 | `.claude/rules/native-rosbridge-mjpeg.md` | Spec C's robot-tier HTTP: the internal secret and the exclusive listener, the rosbridge 2.4.2 subset, the MJPEG source, their transcripts against the reference image |
 | `.claude/rules/native-station-front.md` | Spec C's station front: the rules of a request in their order, the window's session, static files by manifest, the hops to the robot tier and the Daten sidecar, the account's port, what its log may hold |
+| `.claude/rules/native-station-supervisor.md` | Spec C's station behind the front: the owner of every child process and its budgets, whether somebody holds the arm, `/api/system` held to the Pi agent's answers, the robot kit shared by a PC's accounts, the IT's policy, the environment of a start, the Protokoll |
+| `.claude/rules/native-capture.md` | Spec C's cameras: the capture process and its own OpenCV, which camera has which role, what a picture must be, the proof between camera and robot tier, the previews |
 | `.claude/rules/native-network-trust.md` | The engine's own HTTPS calls in a school's network (P17): Windows' certificate store in every process, the school's proxy through WinHTTP, what stays on loopback |
+| `.claude/rules/native-sandbox.md` | The wall around a student's Python and Java on Windows (C6-03): AppContainer and Job Object, the broker and its self-test, the one folder a program reads and the one it writes |

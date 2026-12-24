@@ -1,0 +1,10 @@
+{
+ "date": "2026-12-23",
+ "reason": "LeRobot never repairs a dataset from the Hub: lerobot_local closes the way",
+ "changes": [
+  ".claude/rules/hf-token.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/lerobot_local.py']",
+  ".claude/rules/hf-token.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/recording-session.md: paths added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/lerobot_local.py', 'physical_ai_tools/physical_ai_server/test/test_lerobot_never_asks_the_hub.py']",
+  ".claude/rules/recording-session.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

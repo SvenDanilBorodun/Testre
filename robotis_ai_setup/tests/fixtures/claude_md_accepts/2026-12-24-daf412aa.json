@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-24",
+ "reason": "C6-03: the server package's lines that read the broker's kind of an end are in the branch",
+ "changes": [
+  ".claude/rules/native-sandbox.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/workflow/code_program.py']",
+  ".claude/rules/native-sandbox.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

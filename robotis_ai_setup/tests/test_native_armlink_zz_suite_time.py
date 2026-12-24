@@ -6,9 +6,12 @@
 
 **CPU, not wall time** (the coordinator's decision, round 2): the wall clock of the same logic tests read 43.7 s
 alone, 69.4 s inside the native partition and 84.6 s beside a parallel job, so a wall-time bar judged the machine's
-load, not the tests. ``test_native_armlink_00_cpu_clock`` (the first arm-link module) records, per test, the CPU time
-of the test process (every thread) and of the child processes it reaped; this module (``zz``: the last arm-link
-module in discover's sorted order) sums them per kind:
+load, not the tests. A clock (``unit_test_partition.py::install_clock``) records, per test, the CPU time of the test
+process (every thread) and of the child processes it reaped; this module sums them per kind. In CI every module runs in
+a process of its own (since 2026-12-24): the partition script runs this one last and names the file with every
+module's times in ``TIMES_ENV``. In one ``unittest discover`` the clock is on the run's own result
+(``test_native_armlink_00_cpu_clock``, the first arm-link module) and this module is the last in the sorted order
+(``zz``). The kinds:
 
 - the LOGIC tests of every ``test_native_armlink_*`` module: at most ``LOGIC_BUDGET_CPU_S`` (160 s: the coordinator's
   bar of 2026-12-12 — about 45 s here × 3.4, main's measured CI factor; back under 90 s once ``feetech_sim``'s 1 ms
@@ -23,22 +26,26 @@ wait that grew, never a busy machine.
 **Never silently unjudged on CI** (round 3, verifier MINOR-2): a run without the clock module, without the clock's
 record on its result, or without every arm-link module (one module alone, a ``-k`` filter) is skipped on a
 workstation and FAILS under GitHub Actions — ``hostbuild.need_compiler``'s rule —, where native-tests runs the whole
-native partition. ``ModuleOrder`` holds the clock module first and this one last in the order the partition script
-and ``unittest discover`` run them.
+native partition. ``ModuleOrder`` holds the clock module first and this one last in ``unittest discover``'s order, and
+this one to the partition script's last stage, the arm-link modules to a stage where no two of them share a
+processor core.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
+import tempfile
 import unittest
 from unittest import mock
 
 LOGIC_BUDGET_CPU_S = 160.0
 REAL_PROCESS_BUDGET_CPU_S = 60.0
 WALL_CEILING_S = 900.0            # ≥ 3 × 84 s (the most measured here: beside six parallel test runs) × 3.4 = 859
-CPU_ATTR = "edubotics_armlink_cpu_s"              # test_native_armlink_00_cpu_clock.CPU_ATTR
+CPU_ATTR = "edubotics_cpu_s"                      # unit_test_partition.CPU_ATTR
+TIMES_ENV = "EDUBOTICS_TEST_TIMES"                # unit_test_partition.TIMES_ENV
 PREFIX = "test_native_armlink_"
 CLOCK_MODULE = PREFIX + "00_cpu_clock"
 _TESTS = os.path.dirname(os.path.abspath(__file__))
@@ -70,6 +77,15 @@ def split_times(recorded: dict, modules) -> tuple:
     return logic, real, wall, seen
 
 
+def recorded_times(result):
+    """The clock's record: the file the partition script names (a process per module), or the run's own result."""
+    path = os.environ.get(TIMES_ENV)
+    if path:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    return getattr(result, CPU_ATTR, None)
+
+
 def not_judged(case: unittest.TestCase, reason: str) -> None:
     """The budget cannot be judged in this run: skipped on a workstation, a failure under GitHub Actions."""
     if os.environ.get("GITHUB_ACTIONS"):
@@ -82,7 +98,7 @@ def judge(case: unittest.TestCase, result, modules) -> tuple:
     ``(logic CPU s, RealProcess CPU s, wall s)``."""
     if CLOCK_MODULE not in modules:
         not_judged(case, f"{CLOCK_MODULE} is missing: nothing records the tests' time")
-    recorded = getattr(result, CPU_ATTR, None)
+    recorded = recorded_times(result)
     if recorded is None:
         not_judged(case, f"no CPU clock on this run ({CLOCK_MODULE} did not run first)")
     judged = [m for m in modules if m != CLOCK_MODULE]
@@ -132,6 +148,7 @@ class NeverSkippedOnCi(unittest.TestCase):
 
     def verdict(self, result, modules, ci: bool) -> str:
         with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"} if ci else {}):
+            os.environ.pop(TIMES_ENV, None)           # the results made here, not this run's own record
             if not ci:
                 os.environ.pop("GITHUB_ACTIONS", None)
             try:
@@ -178,6 +195,13 @@ def discover_module_order(pattern: str) -> list:
     return order
 
 
+def load_partition():
+    loaded = importlib.util.spec_from_file_location("unit_test_partition", PARTITION_SCRIPT)
+    partition = importlib.util.module_from_spec(loaded)
+    loaded.loader.exec_module(partition)
+    return partition
+
+
 class ModuleOrder(unittest.TestCase):
     """The clock module runs first and this module last among the arm-link modules (verifier MINOR-2)."""
 
@@ -186,10 +210,23 @@ class ModuleOrder(unittest.TestCase):
         self.assertEqual((armlink[0], armlink[-1]), (CLOCK_MODULE, _ME), armlink)
 
     def test_in_the_native_partition(self):
-        loaded = importlib.util.spec_from_file_location("unit_test_partition", PARTITION_SCRIPT)
-        partition = importlib.util.module_from_spec(loaded)
-        loaded.loader.exec_module(partition)
-        self.assertClockFirstBudgetLast(partition.modules(_TESTS, "native"))
+        """A process per module: this one alone at the end with every module's times, the arm-link modules before it with
+        a processor core each (two processes on one core read more CPU time for the same work), all in one part."""
+        partition = load_partition()
+        self.assertEqual((partition.JUDGE, partition.TIMED, partition.CPU_ATTR, partition.TIMES_ENV),
+                         (_ME, PREFIX, CPU_ATTR, TIMES_ENV))
+        names = partition.modules(_TESTS, "native-1")
+        *_rest, (timed, at_once), (judge, alone) = partition.stages(names, 4)
+        self.assertEqual((timed, at_once, judge, alone), (armlink_modules(), 2, [_ME], 1))
+
+    def test_the_record_of_a_run_in_many_processes(self):
+        modules = [CLOCK_MODULE, PREFIX + "a", PREFIX + "b"]
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "times.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({f"{m}.Logic.test_a": [1.0, 0.5, 2.0] for m in modules[1:]}, fh)
+            with mock.patch.dict(os.environ, {TIMES_ENV: path}):
+                self.assertEqual(judge(self, object(), modules), (3.0, 0.0, 4.0))
 
     def test_in_discover(self):
         self.assertClockFirstBudgetLast(discover_module_order(PREFIX + "*.py"))

@@ -1871,8 +1871,8 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   source stop, not a crash. (7) `test_station_lifecycle.py::test_capture_follows_a_respawned_robot_tier`
   now with the real process: after a robot-tier respawn the bridge connects to the NEW ingest port
   with the NEW preamble. (8) `test_capture_sites.py`, on the Windows leg, run with the staged
-  interpreter and each site: in the capture site `cv2.videoio_registry.getBackends()` contains
-  `cv2.CAP_MSMF` and `cv2.__version__` is the lock's, and `RAS/tests/test_capture_clock.py`, `test_win_camera.py`,
+  interpreter and each site: in the capture site `cv2.videoio_registry.isBackendBuiltIn(cv2.CAP_MSMF)` is true and in the
+  engine's false (measured 2026-12-24: `getBackends()`, this text's question before, contains it in both) and `cv2.__version__` is the lock's, and `RAS/tests/test_capture_clock.py`, `test_win_camera.py`,
   `test_scene_capture_worker.py` and `test_camera_bridge*.py` pass there (revision 7); each site directory holds
   exactly one
   distribution that provides `cv2` (`importlib.metadata`), `opencv-python` there,
@@ -1882,10 +1882,20 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
 - **Decided, no alternative left.** Two OpenCV providers in two site directories. If `B-S16`'s
   confirmation fails on the runner or on `SCHOOL-PC`, that is a finding for the owner; `win_camera`'s
   existing `EDUBOTICS_CAMERA_BACKEND=dshow` (forwarded to the capture process) stays the diagnostic
-  rollback it is today, never a silent fallback.
+  rollback it is today, never a silent fallback. C4-08a's `robot_env.py` does the forwarding (`CAPTURE_VARIABLES`, to that process
+  alone), and `test_robot_env.py` scans `native/capture/**` as well: a variable read there joins one of its tables.
 - **Failing tests** `native/tests/test_capture_ingest.py::test_a_connection_without_the_preamble_publishes_nothing`
   and `native/tests/test_capture_handover.py::test_the_previews_stop_before_the_bridge_claims_a_device`.
 - **risk** high · **lenses** correctness, delivery, regression
+
+- **As built (2026-12-24), where it differs; the reasons are in `docs/changelog/2026-12-24-native-capture.md` and the rules in
+  `.claude/rules/native-capture.md`.** The preamble is never sent: both ends prove that they know it (a hook `greet` in
+  `_ConnectMixin`, `None` for the old GUI, instead of `CONNECT_PREAMBLE`). The preview's pictures come over an inherited pipe.
+  `getBackends()` proves nothing. C4-10b: `mf_devices.py` lies in the capture package; a camera is its link AND its time of
+  arrival, `kit.json`'s entry has both and how sure it is (`arrived`, `sure`); the only camera of its model is found again in
+  any socket, two of one model only by proof, and are asked for otherwise, also when both links are there again; no role is
+  changed while the environment runs; `CAPTURE_JPEG_QUALITY` is 95, because C5-00 landed first; the first picture's wait is
+  10 s and two failed reads; an open's bound is 120 s.
 
 ## C4-10b — Capture fidelity on OpenCV: cameras by device link, a time-based reopen, the camera's own JPEG with a frame check, read split from derivation, the ingest fixes (revision 10)
 - **Why (owner N1, 2026-12-11; reviewer A's MA-1, MA-3, MA-4, mi-1, mi-2, mi-3, mi-6 and the delegated OD-CAM-3 (b),
@@ -2283,6 +2293,14 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   framework-dependent .NET build), which of `webview2_native.py`'s hooks map one to one, and what signing it adds. It
   decides nothing by itself: where it shows the ramp cheaper or safer than pywebview, that is a finding for the owner
   before this package is built — never a silent switch of the host.
+- **From C4-08b (2026-12-24): what the station still has to write into the page it serves.** `index.html` is one file for
+  the Pi, today's Windows page and the teacher web as well, so it changes only on its way out of the station
+  (`edubotics_station/static.py`), never in the file. (1) `crossorigin="use-credentials"` on `<link rel="manifest">`: without
+  it each load costs one 401 and one line in the log (`docs/KNOWN-ISSUES.md`, the station's front, (1)). (2) Who serves the
+  page, as a data block (`<script type="application/json">`, which no Content Security Policy counts as a script), read by
+  `utils/piMode.js` before it asks for the marker: then no page of the station can take itself for another host's, nor wait
+  for the answer. (3) A page whose marker is never answered shows „System wird gestartet...“ for ever: the crash page has to
+  come before that.
 - **Summary.** Write `native/host/edubotics_host/` and RC-8, and the Playwright run
   `native/tests/e2e/phase4.spec.mjs`. Revision 4 names the host's channel and its failure modes
   (F-14), the port rule (F-11) and the ends of a session (F-13):

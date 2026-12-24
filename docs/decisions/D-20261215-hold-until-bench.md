@@ -1,9 +1,10 @@
 ---
 id: D-20261215-hold-until-bench
 date: 2026-12-15
-status: accepted
+status: superseded
 decided-by: owner
 title: No agent work until the bench results are in
+superseded-by: D-20261223-native-build-before-bench
 amended-by: D-20261215-review-fixes-released, D-20261222-native-parts-without-bench-start
 ---
 

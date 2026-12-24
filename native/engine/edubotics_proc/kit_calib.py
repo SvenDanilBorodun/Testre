@@ -1,0 +1,535 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""One calibration folder per Windows account inside the kit root (spec C, C4-08a; Appendix 4 B6, owner R17). The
+standard library only.
+
+The arm model and the tower guard act on a stored arm check, and a school PC has many accounts. So each account has its
+own folder ``<kit root>\\calib\\<sid>``, which every account may read and nobody but its owner, Administrators and SYSTEM
+may change. The per-machine installer makes the three folders above it and the kit's two files, once, elevated:
+
+    python -X utf8 -I -m edubotics_proc.kit_calib --apply-installer-acl <kit root>
+
+What another account of the PC can do, and what not:
+
+* It can make the folder with OUR name first, before we do. Then its owner is not the account its name says
+  (``owner_mismatch``); nothing in it is read or written, and we take the next name, ``<sid>.2`` to ``<sid>.9``. With all
+  nine taken there is no calibration folder (``Blocked``): a nuisance, said in German, never a wrong arm check.
+* It can not put another folder or a junction in the place of ours once it is there: that takes the right to delete ours
+  or a child of ``calib``, which only our account and Administrators have. So nothing can change between a verdict and the
+  use of the folder but what our own account does. What is asked of one folder is asked of ONE open handle.
+* It can loosen the access list of its own folder, as every owner can; so the list is judged at every use, and our own
+  folder's is put back.
+
+Our own folder has a list of its own from the moment it is made, and takes nothing from above: a school's image may let a
+teachers' group write in every profile, and Python's ``mkdir(mode=0o700)`` hands down entries as well. Judged like one
+somebody else made, such a folder would lock a whole class out.
+
+``SYSTEM`` is what the file system is asked: its owner, its access list, whether it is a reparse point. On POSIX, which is
+development only, the owner is the user id and the access list the mode.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import struct
+import sys
+import time
+from typing import NamedTuple, Optional
+
+ADMINISTRATORS, LOCAL_SYSTEM, CREATOR_OWNER = "S-1-5-32-544", "S-1-5-18", "S-1-3-0"
+# Users may read what lies in the kit root and in the folder above it, and make, rename and delete nothing: any user can
+# make a folder in %ProgramData%, and its owner could rename the kit root away.
+KIT_ROOT_SDDL = "O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)"
+# The kit's two files, which the installer makes: users may read them and write IN them (FILE_WRITE_DATA), no more. Without
+# the right to delete, to change the access list or the attributes, no account can take them from the others: not by one
+# made elsewhere and moved in, not by „Schreibgeschützt“, not by encrypting it for itself (EncryptFile asks for the
+# attributes). Such a file does not open for GENERIC_WRITE: ``kit_state`` asks for the two rights it needs.
+KIT_FILE_SDDL = "O:BAG:BAD:PAI(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x12008b;;;BU)"
+KIT_FILES = ("owner.lock", "kit.json")
+# Users may read everything and make a folder in ``calib`` itself, nothing else; what somebody made is theirs to change.
+KIT_CALIB_SDDL = "O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)(A;;0x4;;;BU)(A;OICIIO;0x1301bf;;;CO)"
+# A folder of one account: a user root outside the profile (policy.DataRoot), a calibration folder. In a kit the accounts
+# of a PC share, all of them read each other's arm check.
+PRIVATE_SDDL = "D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+OTHERS_READ_SDDL = "(A;OICI;0x1200a9;;;BU)"
+# Read and execute, as FILE_GENERIC_* and as GENERIC_*. Every other right in an entry for a stranger is one too many.
+READ_ONLY = 0x1200A9 | 0x80000000 | 0x20000000
+READS = 0x1 | 0x80000000 | 0x10000000        # FILE_READ_DATA, GENERIC_READ, GENERIC_ALL
+INHERIT_ONLY, INHERITED = 0x08, 0x10
+ALLOWED, DENIED = 0, 1                       # ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE
+SPARE_NAMES = range(2, 10)
+IN_THE_WAY_DE = ("EduBotics kann nicht installiert werden: „{path}“ stammt von einem Benutzer dieses PCs und lässt sich nicht "
+                 "wegräumen. Bitte den PC neu starten und EduBotics dann noch einmal installieren. Hilft das nicht, bitte "
+                 "„{path}“ von Hand löschen.")
+KIT_FILE_MAX = 1 << 15                       # kit_state's two slots
+SETTLED = ("ok", "name", "reparse", "owner_mismatch", "dacl")
+NOT_OURS = ("reparse", "owner_mismatch", "owner_unreadable")        # the owner of a folder can always ask for its list
+PATIENCE_S, POLL_S = 1.0, 0.05               # a scanner or a backup that has it for a moment
+# Who may write in a folder and is no stranger: its owner by Windows' name for whoever owns it (OWNER RIGHTS), and the
+# administrators of a PC under other names (TrustedInstaller; the Domain and Enterprise Admins of a school's domain, which
+# joining it makes administrators). No account a PC makes itself has a number below 1000.
+_NO_STRANGER = re.compile(r"S-1-3-4|S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464|S-1-5-21(?:-[0-9]+){3}-51[29]")
+# Whoever has an account: Everyone, Local, Interactive, Authenticated Users, Users, Guests, a domain's Users and Guests.
+_EVERYBODY = re.compile(r"S-1-1-0|S-1-2-0|S-1-5-4|S-1-5-11|S-1-5-32-54[56]|S-1-5-21(?:-[0-9]+){3}-51[34]")
+_NAME = re.compile(r"(S-1(?:-[0-9]+){2,}|[0-9]+)(?:\.[2-9])?")      # a SID; on POSIX a user id
+
+
+class Ace(NamedTuple):
+    kind: int
+    flags: int
+    mask: int
+    sid: str
+
+
+class Facts(NamedTuple):
+    """What the file system says of one path; ``dacl`` ``None`` is a list that is not there: everybody may do anything."""
+
+    folder: bool
+    reparse: bool
+    owner: Optional[str]
+    dacl: Optional[list]
+
+
+class InTheWay(OSError):
+    """What a user made cannot be moved out of the installer's way; the text is for whoever installs."""
+
+
+class Blocked(Exception):
+    """No folder can be this account's: each name is somebody else's, or cannot be made. The text is for the log."""
+
+
+def folder_verdict(path) -> str:
+    """``ok``, or why nothing in a calibration folder may be read: ``name``, ``reparse``, ``owner_unreadable``,
+    ``owner_mismatch``, ``dacl``."""
+    named = _NAME.fullmatch(Path(path).name)
+    if named is None:
+        return "name"
+    try:
+        facts = SYSTEM.facts(path)
+    except OSError:
+        return "owner_unreadable"
+    if facts.reparse or not facts.folder:
+        return "reparse"
+    if facts.owner is None:
+        return "owner_unreadable"
+    if facts.owner != named[1]:
+        return "owner_mismatch"
+    return "ok" if _only_the_owner_writes(facts, facts.owner) else "dacl"
+
+
+def described(path, sid=None, private: bool = False) -> str:
+    """Owner and access list of ``path`` in one line, for the log, and which entries are in the way of its being the
+    account ``sid``'s (its owner's): with it an IT can help."""
+    try:
+        facts = SYSTEM.facts(path)
+    except OSError as error:
+        return _named(error)
+    if facts.dacl is None:
+        return f"owner {facts.owner}, no access list: everybody may do anything"
+    entries = [(f"{ace.sid or 'an entry of kind ' + str(ace.kind)} {'may not' if ace.kind == DENIED else 'may'} {ace.mask:#x}"
+                + (" (from above)" if ace.flags & INHERITED else ""), _in_the_way(ace, sid or facts.owner, private))
+               for ace in facts.dacl]
+    way = "; ".join(text for text, stranger in entries if stranger)
+    return (f"owner {facts.owner}{', a link' if facts.reparse else ''}, "
+            + "; ".join(text for text, _ in entries) + (f"; in the way: {way}" if way else ""))
+
+
+def _named(error: OSError) -> str:
+    return f"{type(error).__name__} {getattr(error, 'winerror', None) or error.errno}"
+
+
+def file_verdict(path, sid: str) -> str:
+    """``ok``, or why a file in the account ``sid``'s folder is not to be read, in ``folder_verdict``'s words. The folder's own
+    verdict says nothing about it: a file that is MOVED in keeps the list it had."""
+    try:
+        facts = SYSTEM.facts(path)
+    except OSError:
+        return "owner_unreadable"
+    if facts.reparse or facts.folder:
+        return "reparse"
+    if facts.owner != sid:
+        return "owner_mismatch"
+    return "ok" if _only_the_owner_writes(facts, sid) else "dacl"
+
+
+def _only_the_owner_writes(facts: Facts, owner: str, private: bool = False) -> bool:
+    return facts.dacl is not None and not any(_in_the_way(ace, owner, private) for ace in facts.dacl)
+
+
+def _in_the_way(ace: Ace, owner, private: bool = False) -> bool:
+    """Whether this entry lets somebody else change what lies in a folder of ``owner``, or, in a ``private`` one, lets
+    everybody with an account read it. A group somebody named is that somebody's decision."""
+    if ace.kind != ALLOWED:
+        return ace.kind != DENIED
+    if ace.sid in (owner, ADMINISTRATORS, LOCAL_SYSTEM) or _NO_STRANGER.fullmatch(ace.sid):
+        return False
+    if private and ace.mask & READS and _EVERYBODY.fullmatch(ace.sid):
+        return True
+    return bool(ace.mask & ~READ_ONLY) and not (ace.sid == CREATOR_OWNER and ace.flags & INHERIT_ONLY)
+
+
+def ensure_own_folder(kit_root, sid: str, shared: bool) -> Path:
+    """This account's folder, made at the first call; ``Blocked`` when there can be none. ``shared``: the other accounts of
+    the PC may read in it. The next name is for a folder that is somebody else's, never for one of ours that cannot be
+    asked for a moment or cannot be repaired."""
+    own, tried = PRIVATE_SDDL.format(sid=sid) + (OTHERS_READ_SDDL if shared else ""), []
+    for name in (sid, *(f"{sid}.{number}" for number in SPARE_NAMES)):
+        path, end = Path(kit_root, "calib", name), time.monotonic() + PATIENCE_S
+        while (verdict := _take(path, sid, own)) not in SETTLED and time.monotonic() < end:
+            time.sleep(POLL_S)
+        if verdict == "ok":
+            return path
+        tried.append(f"{path}: {verdict}, {described(path)}")
+        if verdict not in NOT_OURS:
+            break
+    raise Blocked(" | ".join(tried))
+
+
+def _take(path, sid: str, own: str) -> str:
+    """Make the folder, or judge the one that is there; one of ours that was loosened gets its list again."""
+    try:
+        SYSTEM.make_folder(path, f"O:{sid}" + own)
+    except OSError as error:
+        return "it cannot be made: " + _named(error)
+    verdict = folder_verdict(path)
+    if verdict == "dacl":
+        try:
+            SYSTEM.set_security(path, own)
+        except OSError as error:
+            return "dacl, and the list cannot be set: " + _named(error)
+        verdict = folder_verdict(path)
+    return verdict
+
+
+def untrusted_folders(kit_root) -> list:
+    """``[(name, verdict), …]`` of what lies in ``calib`` and is not used."""
+    try:
+        names = sorted(os.listdir(Path(kit_root, "calib")))
+    except OSError:
+        return []
+    verdicts = ((name, folder_verdict(Path(kit_root, "calib", name))) for name in names)
+    return [(name, verdict) for name, verdict in verdicts if verdict != "ok"]
+
+
+def ensure_private_folder(path, sid: str) -> bool:
+    """Whether ``path`` is, or now became, a folder nobody but the account ``sid`` can write in and not everybody can read:
+    made by it, or by the IT for it. An open one of its own is closed."""
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        SYSTEM.make_folder(path, f"O:{sid}" + PRIVATE_SDDL.format(sid=sid))
+        facts = SYSTEM.facts(path)
+        if facts.owner == sid and not facts.reparse and not _only_the_owner_writes(facts, sid, private=True):
+            SYSTEM.set_security(path, PRIVATE_SDDL.format(sid=sid))
+            facts = SYSTEM.facts(path)
+    except OSError:
+        return False
+    return (facts.folder and not facts.reparse and facts.owner in (sid, ADMINISTRATORS, LOCAL_SYSTEM)
+            and _only_the_owner_writes(facts, sid, private=True))
+
+
+def is_administrators(path) -> bool:
+    """A real folder that no standard user can have made."""
+    facts = SYSTEM.facts(path)
+    return facts.folder and not facts.reparse and facts.owner in (ADMINISTRATORS, LOCAL_SYSTEM)
+
+
+def is_administrators_file(path) -> bool:
+    """A plain file that no standard user can have made. One with a second name is somebody's link to a file of the PC,
+    which would get the kit's open list."""
+    facts = SYSTEM.facts(path)
+    return (not facts.folder and not facts.reparse and facts.owner in (ADMINISTRATORS, LOCAL_SYSTEM)
+            and os.lstat(path).st_nlink == 1)
+
+
+def apply_installer_acl(kit_root) -> None:
+    """The kit root, ``calib``, the folder above both and the kit's two files, as the per-machine installer leaves them; run
+    elevated. What is there and is not Administrators' was made by a user, who may still hold it open with every right a
+    new access list would take away: it is moved aside, and a new one made. What it says is a user's word, and stays there."""
+    root = Path(kit_root)
+    root.parent.parent.mkdir(parents=True, exist_ok=True)
+    for path, sddl in ((root.parent, KIT_ROOT_SDDL), (root, KIT_ROOT_SDDL), (root / "calib", KIT_CALIB_SDDL)):
+        _make(path, sddl, SYSTEM.make_folder, is_administrators)
+    for name in KIT_FILES:
+        if _make(root / name, KIT_FILE_SDDL, SYSTEM.make_file, is_administrators_file):
+            with open(root / name, "wb") as file:
+                file.write(b" " * KIT_FILE_MAX)              # its whole length: a full disk never stops a change
+
+
+def _make(path: Path, sddl: str, make, is_ours) -> bool:
+    """Whether it was made anew; ``PermissionError`` without an administrator's rights."""
+    def ours() -> bool:
+        try:
+            return is_ours(path)
+        except OSError:                          # whoever made it shut the administrators out as well
+            return False
+    new = False
+    for _ in range(100):                         # a user can put the next one there at once
+        if new := make(path, sddl):
+            break
+        if ours():
+            SYSTEM.set_security(path, sddl)
+            os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)               # Windows: not read-only
+            break
+        try:
+            SYSTEM.move(path, path.with_name(f"{path.name}.untrusted-{secrets.token_hex(8)}"))     # nobody takes it first
+        except OSError as error:
+            raise InTheWay(IN_THE_WAY_DE.format(path=path)) from error
+    if not ours():
+        raise PermissionError(f"{path} is not Administrators': this needs an administrator's rights")
+    return new
+
+
+# ── what the file system is asked ────────────────────────────────────────────────────────────────────────────
+
+def sid_text(data: bytes) -> str:
+    """The string form of a binary SID: revision, count, a six-byte authority, ``count`` numbers."""
+    revision, count = data[0], data[1]
+    authority = int.from_bytes(data[2:8], "big")
+    return "-".join(map(str, ("S", revision, authority, *struct.unpack_from(f"<{count}I", data, 8))))
+
+
+def aces(acl: bytes) -> list:
+    """The entries of a binary access list. Of a kind that is neither allowed nor denied only the kind is kept: its fields
+    lie elsewhere, and nobody guesses what it grants."""
+    (count,) = struct.unpack_from("<H", acl, 4)
+    found, at = [], 8
+    for _ in range(count):
+        kind, flags, size = struct.unpack_from("<BBH", acl, at)
+        plain = kind in (ALLOWED, DENIED)
+        found.append(Ace(kind, flags, struct.unpack_from("<I", acl, at + 4)[0] if plain else 0,
+                         sid_text(acl[at + 8:at + size]) if plain else ""))
+        at += size
+    return found
+
+
+class Posix:
+    """Development: who owns a folder and what its mode lets others do. The user a mode names is root for Administrators."""
+
+    def facts(self, path) -> Facts:
+        import stat
+
+        info = os.lstat(path)
+        others = [Ace(ALLOWED, 0, 0x2, "others")] if info.st_mode & 0o022 else []
+        owner = str(info.st_uid) if info.st_uid else ADMINISTRATORS
+        return Facts(stat.S_ISDIR(info.st_mode), stat.S_ISLNK(info.st_mode), owner, others)
+
+    def make_folder(self, path, sddl: str) -> bool:
+        try:
+            os.mkdir(path)
+        except FileExistsError:
+            return False
+        os.chmod(path, 0o755)
+        return True
+
+    def make_file(self, path, sddl: str) -> bool:
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666))
+        except OSError:                          # on Windows, for the tests: „denied“ where a folder is in the way
+            if os.path.lexists(path):
+                return False
+            raise
+        os.chmod(path, 0o666)
+        return True
+
+    def move(self, path, new) -> None:
+        os.rename(path, new)
+
+    def set_security(self, path, sddl: str) -> None:
+        os.chmod(path, 0o666 if sddl == KIT_FILE_SDDL else 0o755)
+
+
+class Windows:
+    """Microsoft's own calls. Each path is opened once, itself and not what a junction in its place points to."""
+
+    def __init__(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        pointer, out = ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+        self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        for dll, name, restype, *argtypes in (
+                (self._kernel32, "CreateFileW", wintypes.HANDLE, wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, pointer,
+                 wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE),
+                (self._kernel32, "GetFileInformationByHandleEx", wintypes.BOOL, wintypes.HANDLE, ctypes.c_int, pointer,
+                 wintypes.DWORD),
+                (self._kernel32, "SetFileInformationByHandle", wintypes.BOOL, wintypes.HANDLE, ctypes.c_int, pointer,
+                 wintypes.DWORD),
+                (self._kernel32, "CreateDirectoryW", wintypes.BOOL, wintypes.LPCWSTR, pointer),
+                (self._kernel32, "CloseHandle", wintypes.BOOL, wintypes.HANDLE),
+                (self._kernel32, "LocalFree", pointer, pointer),
+                (self._advapi32, "OpenProcessToken", wintypes.BOOL, wintypes.HANDLE, wintypes.DWORD, out),
+                (self._advapi32, "LookupPrivilegeValueW", wintypes.BOOL, wintypes.LPCWSTR, wintypes.LPCWSTR, pointer),
+                (self._advapi32, "AdjustTokenPrivileges", wintypes.BOOL, wintypes.HANDLE, wintypes.BOOL, pointer, wintypes.DWORD,
+                 pointer, pointer),
+                (self._advapi32, "GetSecurityInfo", wintypes.DWORD, wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, out, out,
+                 out, out, out),
+                (self._advapi32, "SetNamedSecurityInfoW", wintypes.DWORD, wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD,
+                 pointer, pointer, pointer, pointer),
+                (self._advapi32, "ConvertStringSecurityDescriptorToSecurityDescriptorW", wintypes.BOOL, wintypes.LPCWSTR,
+                 wintypes.DWORD, out, pointer),
+                (self._advapi32, "GetSecurityDescriptorOwner", wintypes.BOOL, pointer, out, pointer),
+                (self._advapi32, "GetSecurityDescriptorDacl", wintypes.BOOL, pointer, ctypes.POINTER(wintypes.BOOL), out,
+                 pointer)):
+            function = getattr(dll, name)
+            function.restype, function.argtypes = restype, argtypes
+
+    def _must(self, done) -> None:
+        import ctypes
+
+        if not done:
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def _code(self, code: int) -> None:
+        import ctypes
+
+        if code:
+            raise ctypes.WinError(code)
+
+    def facts(self, path) -> Facts:
+        import ctypes
+
+        handle = self._kernel32.CreateFileW(
+            str(path), 0x20000 | 0x80, 0x7, None, 3, 0x02000000 | 0x00200000, None)
+        # READ_CONTROL and FILE_READ_ATTRIBUTES, every sharing, OPEN_EXISTING; FILE_FLAG_BACKUP_SEMANTICS opens a folder,
+        # FILE_FLAG_OPEN_REPARSE_POINT the junction itself
+        if handle in (None, ctypes.c_void_p(-1).value):
+            raise ctypes.WinError(ctypes.get_last_error())
+        descriptor = ctypes.c_void_p()
+        try:
+            tag = (ctypes.c_uint32 * 2)()                     # FILE_ATTRIBUTE_TAG_INFO: the attributes, the reparse tag
+            self._must(self._kernel32.GetFileInformationByHandleEx(handle, 9, ctypes.byref(tag), ctypes.sizeof(tag)))
+            owner, dacl = ctypes.c_void_p(), ctypes.c_void_p()
+            self._code(self._advapi32.GetSecurityInfo(handle, 1, 0x1 | 0x4, ctypes.byref(owner), None, ctypes.byref(dacl), None,
+                                                      ctypes.byref(descriptor)))      # SE_FILE_OBJECT; OWNER and DACL
+            return Facts(bool(tag[0] & 0x10), bool(tag[0] & 0x400), _sid_at(owner.value), _acl_at(dacl.value))
+        finally:
+            self._kernel32.LocalFree(descriptor)
+            self._kernel32.CloseHandle(handle)
+
+    def _described(self, sddl: str):
+        """The security descriptor of an SDDL text; ``LocalFree`` it."""
+        import ctypes
+
+        descriptor = ctypes.c_void_p()
+        self._must(self._advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl, 1, ctypes.byref(descriptor), None))                                                    # SDDL_REVISION_1
+        return descriptor
+
+    def make_folder(self, path, sddl: str) -> bool:
+        """``False`` when something of that name is there. The owner stands in the descriptor of the CREATION: setting it
+        later takes WRITE_OWNER, which nobody has on a folder an elevated process made for them."""
+        return self._made(path, sddl, lambda attributes: self._kernel32.CreateDirectoryW(str(path), attributes))
+
+    def make_file(self, path, sddl: str) -> bool:
+        """As ``make_folder``, an empty file."""
+        import ctypes
+
+        def create(attributes) -> bool:
+            handle = self._kernel32.CreateFileW(str(path), 0x40000000, 0x7, attributes, 1, 0x80, None)
+            # GENERIC_WRITE, every sharing, CREATE_NEW, FILE_ATTRIBUTE_NORMAL
+            if handle in (None, ctypes.c_void_p(-1).value):
+                return False
+            self._kernel32.CloseHandle(handle)
+            return True
+        return self._made(path, sddl, create)
+
+    def _made(self, path, sddl: str, create) -> bool:
+        import ctypes
+
+        class SecurityAttributes(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_uint32), ("descriptor", ctypes.c_void_p), ("inherit", ctypes.c_int)]
+
+        descriptor = self._described(sddl)
+        try:
+            if create(ctypes.byref(SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, 0))):
+                return True
+            error = ctypes.WinError(ctypes.get_last_error())
+            if os.path.lexists(path):            # whatever the number: 80, 183, or 5 where a folder stands in a file's place
+                return False
+            raise error
+        finally:
+            self._kernel32.LocalFree(descriptor)
+
+    def move(self, path, new) -> None:
+        """Give what stands there another name, whoever it belongs to and whatever list it has; run elevated. An administrator
+        may back up and restore any file, and Windows then asks no list (FILE_FLAG_BACKUP_SEMANTICS): a rename by name does
+        not say that it is for that, and is refused. One handle, on the thing itself and not on what a junction points to:
+        nobody puts another one in its place in between."""
+        import ctypes
+
+        self._ask_no_list()
+        handle = self._kernel32.CreateFileW(str(path), 0x10000 | 0x100000, 0x7, None, 3, 0x02000000 | 0x00200000, None)
+        # DELETE, which a rename needs, and SYNCHRONIZE; the rest as in ``facts``
+        if handle in (None, ctypes.c_void_p(-1).value):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            name = str(new).encode("utf-16-le")
+            wanted = struct.pack("<IxxxxQI", 0, 0, len(name)) + name + bytes(4)        # FILE_RENAME_INFO, its name ended by NUL
+            self._must(self._kernel32.SetFileInformationByHandle(handle, 3, wanted, len(wanted)))
+        finally:
+            self._kernel32.CloseHandle(handle)
+
+    def _ask_no_list(self) -> None:
+        """Switch on the two rights an elevated administrator's token has and does not use. Both: the second grants DELETE, and
+        the first the FILE_READ_ATTRIBUTES every CreateFileW asks for as well. A token without them is refused later."""
+        import ctypes
+
+        token, luid = ctypes.c_void_p(), ctypes.create_string_buffer(8)
+        self._must(self._advapi32.OpenProcessToken(-1, 0x20, ctypes.byref(token)))            # TOKEN_ADJUST_PRIVILEGES
+        try:
+            for name in ("SeBackupPrivilege", "SeRestorePrivilege"):
+                self._must(self._advapi32.LookupPrivilegeValueW(None, name, luid))
+                wanted = struct.pack("<I8sI", 1, luid.raw, 2)                                 # SE_PRIVILEGE_ENABLED
+                self._must(self._advapi32.AdjustTokenPrivileges(token, False, wanted, 0, None, None))
+        finally:
+            self._kernel32.CloseHandle(token)
+
+    def set_security(self, path, sddl: str) -> None:
+        """The whole access list of ``sddl``, cut off from the folder above, and its owner if it names one; Windows hands
+        the inheritable entries on to what lies in it."""
+        import ctypes
+        from ctypes import wintypes
+
+        descriptor = self._described(sddl)
+        try:
+            owner, dacl, there, given = ctypes.c_void_p(), ctypes.c_void_p(), wintypes.BOOL(), wintypes.BOOL()
+            self._must(self._advapi32.GetSecurityDescriptorOwner(descriptor, ctypes.byref(owner), ctypes.byref(given)))
+            self._must(self._advapi32.GetSecurityDescriptorDacl(descriptor, ctypes.byref(there), ctypes.byref(dacl),
+                                                                ctypes.byref(given)))
+            what = 0x4 | 0x80000000 | (0x1 if owner else 0)          # the DACL, protected; the owner
+            self._code(self._advapi32.SetNamedSecurityInfoW(str(path), 1, what, owner, None, dacl, None))
+        finally:
+            self._kernel32.LocalFree(descriptor)
+
+
+def _sid_at(address) -> Optional[str]:
+    import ctypes
+
+    return sid_text(ctypes.string_at(address, 8 + 4 * ctypes.string_at(address, 2)[1])) if address else None
+
+
+def _acl_at(address) -> Optional[list]:
+    import ctypes
+
+    return aces(ctypes.string_at(address, struct.unpack("<H", ctypes.string_at(address, 4)[2:])[0])) if address else None
+
+
+SYSTEM = Windows() if sys.platform == "win32" else Posix()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] != "--apply-installer-acl":
+        sys.exit("usage: python -X utf8 -I -m edubotics_proc.kit_calib --apply-installer-acl <kit root>")
+    try:
+        apply_installer_acl(sys.argv[2])
+    except InTheWay as error:                    # its sentence is the last line, for the installer to show
+        sys.exit(f"kit_calib: {error.__cause__}\n{error}")
+    except OSError as error:
+        sys.exit(f"kit_calib: {sys.argv[2]} could not be prepared: {error}")

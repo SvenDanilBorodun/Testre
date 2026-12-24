@@ -18,6 +18,7 @@ mentions:
   - "native/engine/edubotics_runtime/shutdown.py"
   - "native/engine/edubotics_runtime/logger.py"
   - "native/tests/test_exclusive_listener.py"
+  - "native/tests/tools/station_rig.py"
   - "native/tests/differential/rosbridge_transcript.py"
   - "robotis_ai_setup/tests/test_student_nginx_rebinding.py"
   - "physical_ai_tools/physical_ai_manager/nginx.conf"
@@ -40,7 +41,7 @@ _Spec C, C4-07: the station's front, the page's web server on 127.0.0.1: its por
 
 ## Paths
 
-- Routes match the path as it was sent; a path spelled any other way is the page. `/rosbridge`, `/video/stream` (GET), `/daten-api/` (GET, HEAD), `/pi-mode.json` (`{"pi": false, "station": "windows"}`); `/api/system/` (C4-08a) and `/pair/` are 404 JSON, never the page.
+- Routes match the path as it was sent; a path spelled any other way is the page. `/rosbridge`, `/video/stream` (GET), `/daten-api/` (GET, HEAD), `/pi-mode.json` (`{"pi": false, "station": "windows"}`); `/api/system/` is `system_api.py`'s (`native-station-supervisor.md`); `/pair/` is 404 JSON, never the page.
 - **Static files** (`static.py::StaticFiles`): only what the build's `web-manifest.json` names, `{"files": ["index.html", …]}` (the build writes it, C7-01), read once into a table; a request is a lookup in it and never a path on disk. A name that is no plain relative path, or no `index.html`, refuses the start; a listed file that is missing is logged and becomes the page. The cache rule follows the file that is SERVED (a hashed name that is gone gets the page and its `no-store`); what is neither the page, `version.json` nor under `static/` is `no-cache`, so an update of the app reaches the window. A compressed copy beside a listed file is never served, though aiohttp looks for one. The content types are `static.CONTENT_TYPES`, never Python's `mimetypes`, which reads the Windows registry; a new kind of file in `public/` needs an entry.
 
 ## The hops (`proxy.py::Hops`)
@@ -54,7 +55,7 @@ _Spec C, C4-07: the station's front, the page's web server on 127.0.0.1: its por
 ## Port and process
 
 - **The port is the page's origin, so an account keeps it** (`ports.py`): `stable_port(SID)` in 29184–29951, the first free one from there at the first start, stored as `port` in `%LOCALAPPDATA%\EduBoticsStation\settings.json` beside the other settings. A stored port is waited for `PORT_RELEASE_S` and then `bind_failed {port}`: nothing bound, stored or served until `rebind`; only `new_port: true` moves on and writes one German `[WARNUNG]` line (another one when the new port could not be stored). `LAN_PORT` lies outside the range.
-- **`settings.json` is lost to nobody** (`settings.py`, for every writer: C4-08a adds its keys there). Only `FileNotFoundError` is a first start. A file that cannot be read is waited for (`PATIENCE_S`) and then `settings.Unreadable`: exit 4, the German sentence is the last line of stderr, the file stays as it is. A damaged one is kept as `settings.json.damaged-<n>` and said in German. A writer holds `locked` from its read to its store and stores every key it read (a lock file that is there and cannot be opened is waited for, then `Unreadable`; without a lock only where that file cannot even be made); the port is chosen under the same lock, so two first starts at once store the port that is served.
+- **`settings.json` is lost to nobody** (`settings.py`, for every writer). Only `FileNotFoundError` is a first start. A file that cannot be read is waited for (`PATIENCE_S`) and then `settings.Unreadable`: exit 4, the German sentence is the last line of stderr, the file stays as it is. A damaged one is kept as `settings.json.damaged-<n>` and said in German. A writer holds `locked` from its read to its store and stores every key it read (a lock file that is there and cannot be opened is waited for, then `Unreadable`; without a lock only where that file cannot even be made); the port is chosen under the same lock, so two first starts at once store the port that is served.
 - `python -X utf8 -I -m edubotics_station --control <n> --web <dir>`: `port`, then `ready`; `shutdown` or the channel's end is exit 0; refusals are one English line, exit 2 or 3; exit 5 is a station whose listener ended, which nobody could reach any more. A line that is no event is skipped, as in the robot tier's `ControlChannel`, and never quoted: an event may carry a key (`new_session`, C4-12).
 - The loop is `listening_loop.py::new_event_loop`, never asyncio's own (`native-rosbridge-mjpeg.md`).
 - **The station loads nothing of the robot's stack** (no `edubotics_robot`, no numpy): the System page comes up when that stack does not. `__main__` loads no aiohttp before `main()`: aiohttp makes its TLS contexts at import, and Windows' certificate store must go in first (P17).

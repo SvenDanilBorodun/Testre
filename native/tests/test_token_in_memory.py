@@ -289,6 +289,13 @@ def story(tmp_path_factory, product_python):  # noqa: F811
         finally:
             again.stop("shutdown") if again.process.poll() is None else again.kill()
         told.lines += again.stdout + again.stderr
+        # The station writes each of these lines into the tier's log (C4-08a), and one that quotes the token as a server
+        # might that sends a request's headers back.
+        from edubotics_station import protokoll
+        station = protokoll.Protokoll(app / "logs")
+        for line in [*told.lines, f"401 for a request with authorization: Bearer {LENA}", f"[FEHLER] {LENA} abgelehnt"]:
+            station.add(line, "robot-tier")
+        told.shown = station.since(0)
         yield told
 
 
@@ -315,6 +322,9 @@ def test_nothing_the_app_wrote_said_or_shows_holds_a_token(story):
     if sys.platform != "win32":
         assert list((story.app / "hf" / "xet" / "logs").glob("*.log")), "hf_xet was not there"
     assert (story.app / "run" / "robot-key" / "hf_token_key.json").is_file()
+    log = "".join(path.read_text("utf-8") for path in (story.app / "logs").iterdir())
+    assert "401 for a request with authorization: Bearer hf_" in log and len(log.splitlines()) > len(story.lines)
+    assert story.shown[-1][1].startswith("[FEHLER] ") and story.LENA not in str(story.shown)
     for token in (story.LENA, story.MAX):
         assert story.holding(token, story.app) == []
         assert [line for line in story.lines if token in line] == []

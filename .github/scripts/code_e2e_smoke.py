@@ -8,7 +8,7 @@ the same run is up beside it, the two sharing ONE volume at
 server's CodeRpcServer / CodeProgram / WorkflowManager and handlers, the
 runner's supervisor, both launchers (student_main.py, edubotics.Launcher) and
 both generated stubs. Only what needs BOTH containers runs here (spec m13);
-the Blockly rows and the unit fences run in ci.yml::python-tests.
+the Blockly rows and the unit fences run in ci.yml::python-unit-tests.
 
 1. The fault matrix (area C): Java and Python programs that fail in every way
    a student's program can, each with its phase and its exact German sentence

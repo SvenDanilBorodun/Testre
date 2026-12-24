@@ -2,19 +2,20 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""ci.yml builds the HAT (A) firmware for real when the firmware or the protocol changes (owner Q8, 2026-12-15).
+"""ci.yml builds the HAT (A) firmware for real when the firmware, the protocol or the simulated arm changes (owner Q8,
+2026-12-15).
 
 Until then nobody but one Mac had run the ESP-IDF compile, the resolved-config check and the QEMU vectors; a
 Kconfig dependency that drops an option, a toolchain-only error or a non-reproducible image would first show at the
 owner's flash (E2E-11). The job ``firmware-build`` runs ``native/firmware/hat_a/build.sh`` for the ``bench`` variant
-with a throwaway key and the reproducibility, key and QEMU checks, gated on a change under ``native/firmware/`` or
-``native/protocol/``. This holds:
+with a throwaway key and the reproducibility, key and QEMU checks, gated on a change under ``native/firmware/``,
+``native/protocol/`` or ``native/devboard/`` (the arm on the bus of ``--qemu-board``). This holds:
 
 - the job exists, names a pinned runner and a timeout, checks out without credentials and with the history, asks
   for no permission of its own and carries no ``continue-on-error`` anywhere;
 - its ``decide`` step, run with bash against a real git history (``TheDecision``, as native-proof's ``changes``
   job is run), builds exactly when a pull request's merge base or a push's ``before`` shows a change under those
-  two folders — however large the diff (a ``grep -q`` behind a pipe SIGPIPEd ``git diff`` under ``pipefail``
+  three folders — however large the diff (a ``grep -q`` behind a pipe SIGPIPEd ``git diff`` under ``pipefail``
   and read a firmware change as none, RVC-1), a file moved out of a folder or deleted from it included — and
   builds whenever it has no base to diff against or git fails; its inputs are exactly the event's own SHAs, and
   neither the job nor the step carries an ``if``; the disk step, the build and the manifest are gated on its
@@ -22,6 +23,9 @@ with a throwaway key and the reproducibility, key and QEMU checks, gated on a ch
 - the build is the bench variant with ``--scratch-key``, ``--check-repro``, ``--check-key`` and ``--qemu-vectors``,
   never ``--bench-key`` or a release key, and nothing in the job names a secret, a token or the signing script
   (owner Q-B3: the keys stay offline);
+- the step after it builds the prod variant, the one that ships, and runs that image under QEMU with a simulated arm
+  (``--qemu-board``: the only place in CI where the HAL's two tasks, ``hal_bus.c`` and ``hal_link.c``, run), with a
+  bound of its own; both manifests go into the run summary;
 - ``build.sh`` builds in an image pinned by digest, and no longer says it never runs in CI;
 - ci.yml's concurrency group cancels an older run of the same pull request only: two pushes to a branch never
   share a group, so no push goes unjudged (``TheConcurrency``, RV2C-4).
@@ -41,6 +45,8 @@ CI = REPO / '.github' / 'workflows' / 'ci.yml'
 BUILD_SH = REPO / 'native' / 'firmware' / 'hat_a' / 'build.sh'
 JOB = 'firmware-build'
 CHECKS = ('--check-repro', '--check-key', '--qemu-vectors')
+BENCH = 'bash native/firmware/hat_a/build.sh --variant bench --scratch-key --check-repro --check-key --qemu-vectors'
+QEMU_BOARD = 'bash native/firmware/hat_a/build.sh --variant prod --scratch-key --qemu-board'
 
 
 def _job():
@@ -84,24 +90,34 @@ class TheFirmwareBuildJob(unittest.TestCase):
             'BEFORE_SHA': '${{ github.event.before }}',
         })
 
-    def test_the_build_step_is_the_one_command(self):
-        (build,) = [s for s in _job()['steps'] if 'build.sh' in s.get('run', '')]
-        self.assertEqual(build['run'].strip(), 'bash native/firmware/hat_a/build.sh --variant bench --scratch-key '
-                         '--check-repro --check-key --qemu-vectors')
-        self.assertNotIn('shell', build)
+    def test_the_two_build_steps_are_one_command_each(self):
+        builds = [s for s in _job()['steps'] if 'build.sh' in s.get('run', '')]
+        self.assertEqual([s['run'].strip() for s in builds], [BENCH, QEMU_BOARD])
+        for step in builds:
+            self.assertNotIn('shell', step)
+
+    def test_the_image_under_qemu_has_a_bound_of_its_own(self):
+        job = _job()
+        (step,) = [s for s in job['steps'] if '--qemu-board' in s.get('run', '')]
+        self.assertGreaterEqual(step['timeout-minutes'], 20)
+        self.assertGreaterEqual(job['timeout-minutes'], step['timeout-minutes'] + 40, 'the rest of the job keeps its room')
 
     def test_every_step_after_the_decision_is_gated_on_it_exactly(self):
         steps = _job()['steps']
         self.assertEqual([s.get('id') for s in steps[:2]], [None, 'decide'])
         want = ["steps.decide.outputs.build == 'true'", "steps.decide.outputs.build == 'true'",
-                "always() && steps.decide.outputs.build == 'true'"]
-        self.assertEqual([s.get('if') for s in steps[2:]], want)
+                "steps.decide.outputs.build == 'true'", "always() && steps.decide.outputs.build == 'true'"]
+        self.assertEqual([s.get('if') for s in steps[2:-1]], want)
+        self.assertIn('bound_notice.py', steps[-1]['run'])   # test_ci_time_bounds.py holds it
         self.assertIn('free-disk-space', steps[2]['uses'])
         self.assertIn('build.sh', steps[3]['run'])
-        self.assertIn('BUILD-MANIFEST.json', steps[4]['run'])
+        self.assertIn('--qemu-board', steps[4]['run'])
+        self.assertIn('BUILD-MANIFEST.json', steps[5]['run'])
+        for variant in ('bench', 'prod'):
+            self.assertRegex(steps[5]['run'], r'for variant in [a-z ]*\b%s\b' % variant)
 
     def test_the_build_is_the_bench_variant_with_a_throwaway_key_and_every_check(self):
-        (build,) = [s['run'] for s in _job()['steps'] if 'build.sh' in s.get('run', '')]
+        build = next(s['run'] for s in _job()['steps'] if 'build.sh' in s.get('run', ''))
         words = build.split()
         self.assertEqual(words[:2], ['bash', 'native/firmware/hat_a/build.sh'])
         self.assertEqual(words[words.index('--variant') + 1], 'bench')
@@ -174,8 +190,9 @@ class TheDecision(unittest.TestCase):
     def _pr(self, files):
         return self._decide('pull_request', self._commit(files, parent=self.base), base_sha=self.base)
 
-    def test_a_pull_request_touching_the_firmware_or_the_protocol_builds(self):
-        for path in ('native/firmware/hat_a/main.c', 'native/firmware/core/x.h', 'native/protocol/vectors/x.json'):
+    def test_a_pull_request_touching_what_the_job_runs_builds(self):
+        for path in ('native/firmware/hat_a/main.c', 'native/firmware/core/x.h', 'native/protocol/vectors/x.json',
+                     'native/devboard/edubotics_devboard/feetech_sim.py'):
             with self.subTest(path=path):
                 self.assertEqual(self._pr({path: 'changed\n'}), 'build=true')
 

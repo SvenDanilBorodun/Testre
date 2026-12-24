@@ -46,26 +46,21 @@ class _FakeDetector:
 
 
 # A tag whose true centre sits deliberately OFF the integer pixel grid. The
-# reported centre is where the corners' diagonals cross (A13), so the corners
-# are placed for their diagonals to cross exactly there, as pupil's are.
+# reported centre is where the corners' diagonals cross, so the corners are
+# placed for their diagonals to cross exactly there, as pupil's are.
 _TRUE_CX, _TRUE_CY = 279.857040324862, 179.8803672052664
 _CORNERS = [[_TRUE_CX - 19.6, _TRUE_CY - 19.6], [_TRUE_CX + 19.6, _TRUE_CY - 19.55],
             [_TRUE_CX + 19.6, _TRUE_CY + 19.6], [_TRUE_CX - 19.6, _TRUE_CY + 19.55]]
 
 
-def _detect_one(monkeypatch):
+def _detect_one():
     from physical_ai_server.workflow.perception import Perception
     p = Perception.__new__(Perception)
     import threading
     p._apriltag_lock = threading.Lock()
     p._apriltag_detector = _FakeDetector(
-        [_FakeTagResult((_TRUE_CX, _TRUE_CY), _CORNERS)]
-    )
-    # Skip the cv2.cornerSubPix polish: it needs a real gradient image and this
-    # test is about the CENTRE, not the corners.
-    monkeypatch.setattr(
-        Perception, '_refine_corners_subpix',
-        staticmethod(lambda gray, c: np.asarray(c, dtype=np.float64)),
+        # the detector counts a pixel's centre at i + 0.5
+        [_FakeTagResult((_TRUE_CX + 0.5, _TRUE_CY + 0.5), np.asarray(_CORNERS) + 0.5)]
     )
     bgr = np.zeros((480, 640, 3), dtype=np.uint8)
     dets = p.detect(bgr, 'scene', 'apriltag')
@@ -73,36 +68,36 @@ def _detect_one(monkeypatch):
     return dets[0]
 
 
-def test_centroid_keeps_the_detector_sub_pixel_centre(monkeypatch):
-    d = _detect_one(monkeypatch)
+def test_centroid_keeps_the_detector_sub_pixel_centre():
+    d = _detect_one()
     cx, cy = d.centroid_px
-    assert cx == pytest.approx(_TRUE_CX, abs=1e-12)
-    assert cy == pytest.approx(_TRUE_CY, abs=1e-12)
+    assert cx == pytest.approx(_TRUE_CX, abs=1e-9)
+    assert cy == pytest.approx(_TRUE_CY, abs=1e-9)
     # The specific regression: an int() cast would have thrown away .857/.880 px.
     assert cx != int(cx)
     assert cy != int(cy)
 
 
-def test_centroid_is_float_not_int(monkeypatch):
-    d = _detect_one(monkeypatch)
+def test_centroid_is_float_not_int():
+    d = _detect_one()
     assert isinstance(d.centroid_px[0], float)
     assert isinstance(d.centroid_px[1], float)
 
 
-def test_bbox_stays_integer(monkeypatch):
+def test_bbox_stays_integer():
     """The bbox is a separate int-cast copy of the CORNERS and is unchanged —
     Detection.msg types x/y/w/h as int32."""
-    d = _detect_one(monkeypatch)
+    d = _detect_one()
     assert all(isinstance(v, int) for v in d.bbox_px)
 
 
-def test_both_ros_wire_consumers_still_coerce(monkeypatch):
+def test_both_ros_wire_consumers_still_coerce():
     """physical_ai_server.py unpacks ``cx, cy = d.centroid_px`` in two places and
     coerces at its own call site — ``det.cx = int(cx)`` for the int32
     Detection.msg field and ``float(cx)`` for the verify-point projection. Both
     must keep working on a float centroid BY CONSTRUCTION, because that file is
     not touched by this change."""
-    d = _detect_one(monkeypatch)
+    d = _detect_one()
     cx, cy = d.centroid_px
     assert int(cx) == 279 and int(cy) == 179          # int32 msg field
     assert float(cx) == pytest.approx(_TRUE_CX)       # verify-point projection

@@ -222,6 +222,21 @@ def test_a_camera_that_hangs_never_holds_another_one_up(tmp_path):
         assert capture.process.wait(30) == program.EXIT_HUNG
 
 
+def test_a_tower_that_opens_slowly_is_waited_for_beside_a_camera_that_hangs(tmp_path):
+    """The process itself, with its two looks a second apart: it ended when the tower was open and its first pictures were being
+    looked at. The next one opened it as slowly, beside the same sick camera, and so on until the lesson was over."""
+    with CaptureProcess(tmp_path, [{**TOWER, "open_s": 7.0, "first_s": 1.5, "fps": 10.0}, WRIST], HUNG_S=3) as capture, Ingest() as ingest:
+        cameras = scanned(capture)
+        bridge(capture, ingest, "tower_v1", scene=cameras["tower"], gripper=cameras["wrist"])
+        ingest.wait_for(0)
+        capture.stage.do("set", "wrist", {"hangs": True})
+        capture.wait_for_state("gripper", camera_owner.HUNG)
+        assert not ingest.of(1) and capture.process.poll() is None
+        ingest.wait_for(1, 10)
+        time.sleep(2.5)                                      # two more looks
+        assert capture.process.poll() is None, capture.log[-600:].decode()
+
+
 def test_the_probe_of_a_camera_that_hangs_says_so(tmp_path):
     with CaptureProcess(tmp_path, [TOWER, WRIST], HUNG_S=2) as capture:
         camera = scanned(capture)["tower"]

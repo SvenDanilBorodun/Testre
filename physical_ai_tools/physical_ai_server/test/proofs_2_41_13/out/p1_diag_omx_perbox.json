@@ -1,0 +1,127 @@
+{
+ "commit": "b3bcfab78db26d35106b0eb1b3a164295daa5cef",
+ "dirty_tree": true,
+ "python": "3.12.16",
+ "numpy": "1.26.4",
+ "tool": "run_tower_residual_mc.py",
+ "contract": "r6",
+ "contract_hash": "0087eb45f8e74b0c831d11123ea3c48ed5e9c2a6a39c30ac6d8ff0fa0c8ce79c",
+ "population": "r6",
+ "remount": false,
+ "labels": false,
+ "kits": 150,
+ "seeds": [
+  1
+ ],
+ "uncal_kits": 150,
+ "uncal_seeds": [
+  0
+ ],
+ "cells": [
+  "skew02",
+  "zero2x",
+  "p14"
+ ],
+ "probe_sha256": "c4a1ff6da2bee62cb27d0d5a773306571c944774747391387de239b38209bfad",
+ "seconds": 61.0,
+ "summary": {
+  "omx": {
+   "calibrated": {
+    "res_a_p51_max_mm": 10.211,
+    "res_a_p51_by_group_mm": {
+     "upper": 7.951,
+     "column": 9.038,
+     "base": 10.211
+    },
+    "res_a_route_max_mm": 6.54,
+    "res_a_all_max_mm": 10.211,
+    "res_w_p51_max_mm": 11.042,
+    "res_w_all_max_mm": 11.042,
+    "res_a_all_kits_p51_max_mm": 10.211,
+    "gabs_ratio_max": 1.78,
+    "gabs_ratio_max_p51": 1.78,
+    "product_ratio_max": 1.842,
+    "kappa_excess_max_mm": 0.005,
+    "lens_solve_across_max_mm": 2.534,
+    "lens_solve_across": {
+     "n": 442,
+     "p50": 0.861,
+     "p95": 1.878,
+     "p99": 2.236,
+     "max": 2.534
+    },
+    "lens_solve_along": {
+     "n": 442,
+     "p50": 2.004,
+     "p95": 5.75,
+     "p99": 7.145,
+     "max": 8.376
+    },
+    "lens_gate_across": {
+     "n": 442,
+     "p50": 2.201,
+     "p95": 4.395,
+     "p99": 4.948,
+     "max": 5.913
+    },
+    "fit_rms_mm": {
+     "n": 442,
+     "p50": 0.119,
+     "p95": 0.249,
+     "p99": 0.307,
+     "max": 0.349
+    },
+    "res_a_p51_per_kit": {
+     "n": 442,
+     "p50": 4.292,
+     "p95": 6.582,
+     "p99": 8.123,
+     "max": 10.211
+    },
+    "worst_kit": {
+     "cell": "zero2x",
+     "trial": 124,
+     "res_a_mm": {
+      "upper": 6.699302335511744,
+      "column": 9.037828899743536,
+      "base": 10.210799890797352,
+      "route": 5.067556994124669
+     }
+    },
+    "per_cell": {
+     "skew02": {
+      "accepted": "150/150",
+      "res_a_p51_max_mm": 9.198,
+      "res_a_route_max_mm": 5.573,
+      "res_w_p51_max_mm": 10.114,
+      "gabs_ratio_max": 1.78,
+      "product_ratio_max": 1.842,
+      "refused": {}
+     },
+     "zero2x": {
+      "accepted": "142/150",
+      "res_a_p51_max_mm": 10.211,
+      "res_a_route_max_mm": 6.053,
+      "res_w_p51_max_mm": 11.042,
+      "gabs_ratio_max": 1.703,
+      "product_ratio_max": 1.79,
+      "refused": {
+       "joint": 5,
+       "mount": 2,
+       "tower": 1
+      }
+     },
+     "p14": {
+      "accepted": "150/150",
+      "res_a_p51_max_mm": 8.151,
+      "res_a_route_max_mm": 6.54,
+      "res_w_p51_max_mm": 9.625,
+      "gabs_ratio_max": 1.682,
+      "product_ratio_max": 1.761,
+      "refused": {}
+     }
+    }
+   }
+  }
+ }
+}

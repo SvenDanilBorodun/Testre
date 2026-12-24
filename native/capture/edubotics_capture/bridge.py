@@ -40,6 +40,8 @@ CAPTURE_JPEG_QUALITY = 95
 STALE_NS = 500_000_000
 JUDGE_S = 1.0
 DELIVERS_S = 5.0                 # a camera whose last good picture is older gives none; after 3 s it is opened again
+TRIED_S = 30.0                   # without pictures that flow: so long one more try is begun that is waited for
+TRIES = 2                        # and so many of a lesson are waited for whatever they take: a camera may need the second
 OPENS_S = 3.0                    # a camera of a lesson that has not given its first picture by then is said to be opening
 RETRY_S = 2.0                    # after an open that failed, as today's bridge
 CLOSING_S = 0.5                  # between a camera's release and its next open, as today's bridge
@@ -149,7 +151,15 @@ class Reading:
 
 
 class Seat:
-    """The camera of one role, wherever it is plugged in, and what its thread said of it last."""
+    """The camera of one role, wherever it is plugged in, and what its thread said of it last.
+
+    ``may_work``: pictures have flowed in the last ``TRIED_S``, or a try to get some that was begun in that time is not over: it
+    is waited for to its end, since an open takes up to a minute, the first read some seconds, and a tower's first pictures are
+    only looked at. The first ``TRIES`` of a lesson are always waited for, and so is the next of them: whoever needs the second
+    needs it in every process anew, and one too many ends by itself. The first begins the time; its worker may have waited for
+    Windows' list before it. Pictures flow once they have come for ``DELIVERS_S`` without a pause that their reader would call a
+    silence; one picture is none that flows, and neither it nor a plug that went and came begins the time or the count anew.
+    Never for one that has been out for ``DELIVERS_S``."""
 
     def __init__(self, role: str, tower: bool, cameras: _cameras.Cameras, roles: _roles.Roles, look) -> None:
         self.role, self.tower = role, tower
@@ -160,6 +170,13 @@ class Seat:
         self.state = OPENING
         self.sentence = ""
         self.is_compressed = True
+        self._flowed_at: Optional[float] = None  # when pictures last flowed, or the first try to get some began
+        self._tries = 0                          # to get pictures, in this lesson
+        self._has_given: Optional[bool] = None   # the one that is on: any picture yet; ``None`` between two
+        self._is_waited_for = False              # it, or the next one
+        self._out_since: Optional[float] = None
+        self.good_at = float("-inf")             # when the last good picture came
+        self.flows_since = float("-inf")         # and since when they come without a pause
         self.first_path = ""                     # where it was when it moved for the first time in this lesson
         self.has_moved = False                   # and it is not there now
 
@@ -180,25 +197,67 @@ class Seat:
     def was_there(self) -> bool:
         """At the last look."""
         state, _ = self._roles.camera(self.role)
-        if state != _roles.HERE:
-            self.is_(state)
-        return state == _roles.HERE
+        if state == _roles.HERE:
+            self._out_since = None
+            return True
+        self.is_(state)
+        self._out_since = time.monotonic() if self._out_since is None else self._out_since
+        self._is_over()
+        return False
+
+    @property
+    def may_work(self) -> bool:
+        out = self._out_since                    # its worker may find the camera again meanwhile
+        return (out is None or time.monotonic() - out < DELIVERS_S) and (self._is_waited_for or self._has_time())
+
+    def _has_time(self) -> bool:
+        return self._flowed_at is None or time.monotonic() - self._flowed_at < TRIED_S
 
     def open(self, stopped: threading.Event) -> _cameras.Camera:
         """``cameras.Unavailable`` or ``cameras.Stopped``."""
         state, device = self._roles.camera(self.role)
         if state != _roles.HERE:
             raise _cameras.Unavailable(state)
+        self._begins()
         self.is_opening = True
         try:
             camera = self._cameras.open(device, self.tower, stopped)
-        except _cameras.Unavailable as why:
-            self.is_(why.cause)
+        except BaseException as why:
+            self.is_given_up()
+            if isinstance(why, _cameras.Unavailable):
+                self.is_(why.cause)
             raise
         finally:
             self.is_opening = False
         self.camera, self.is_compressed = camera, camera.mode.passthrough
         return camera
+
+    def gives(self) -> None:
+        """A good picture came: nothing else says that it streams."""
+        now = time.monotonic()
+        if now - self.good_at >= camera_bridge._SILENCE_REOPEN_S:
+            self.flows_since = now
+            if self._has_given:                  # some before: they do not flow
+                self._is_waited_for = False
+        self.good_at, self._has_given = now, True
+        if now - self.flows_since >= DELIVERS_S:
+            self._flowed_at = now
+        if self.state != STREAMING:              # after the time of its picture, or whoever looks in between misses one
+            self.is_(STREAMING)
+
+    def is_given_up(self) -> None:
+        """This try: it did not open, is silent, sends damaged pictures or is no tower, or its worker failed."""
+        if self._has_given is None:              # before it could try: that counts as one, or it would never end
+            self._begins()
+        self._is_over()
+
+    def _begins(self) -> None:
+        self._tries += 1
+        self._has_given, self._is_waited_for = False, self._tries <= TRIES or self._has_time()
+        self._flowed_at = time.monotonic() if self._flowed_at is None else self._flowed_at
+
+    def _is_over(self) -> None:
+        self._has_given, self._is_waited_for = None, self._tries < TRIES
 
     def has(self, camera: _cameras.Camera) -> bool:
         state, device = self._roles.camera(self.role)
@@ -214,7 +273,6 @@ class RoleWorker(threading.Thread):
         self._halt = threading.Event()           # never ``_stop``: camera_bridge._CaptureWorker says why
         self.pictures = Mailbox()
         self.reading: Optional[Reading] = None
-        self.good_at = float("-inf")             # when the last good picture came
         self._refused = 0
         # what CameraBridge.status() reads
         self.fps = self.negotiated_fps = 0.0
@@ -251,18 +309,19 @@ class RoleWorker(threading.Thread):
                 self._read(seat, camera)
             except Exception as error:   # noqa: BLE001 - a role never loses its camera for good
                 _LOGGER.error(f"the camera of {self.role} failed ({type(error).__name__}): it is opened again")
+                seat.is_given_up()
                 self._halt.wait(RETRY_S)
 
     def _read(self, seat: Seat, camera: _cameras.Camera) -> None:
         self.reading = Reading(camera, self._halt, lambda: seat.has(camera))
         try:
             for got, capture_ns in self.reading:
-                if seat.state != STREAMING:
-                    seat.is_(STREAMING)
-                self.good_at = time.monotonic()
+                seat.gives()
                 self.pictures.put((got, capture_ns))
         finally:
             why, self._refused, self.reading = self.reading.why, self.refused, None
+            if why:
+                seat.is_given_up()
             camera.release()
         if why and seat.is_there():
             seat.is_(why)
@@ -320,9 +379,9 @@ class TowerWorker(camera_bridge._SceneCaptureWorker):
     def __init__(self, cam_id: int, role: str, seat: Seat, log=None) -> None:
         super().__init__(cam_id, role, seat, log=log, verifier=new_verifier())
         self.pictures = Mailbox()                # what the read thread released: (now, frame, capture_ns)
-        self.good_at = float("-inf")
         self._refusals = Refusals()              # beside today's verifier, which knows a missing end and another size
         self._was_away = False
+        self._told = None                        # the generation of the verifier the seat knows of
         self._derives = threading.Thread(target=self._derive, name=f"cam-{role}-tower-derive", daemon=True)
 
     @property
@@ -357,21 +416,22 @@ class TowerWorker(camera_bridge._SceneCaptureWorker):
         return AsCapture(camera, lambda: self.index.has(camera))
 
     def _note(self, now) -> None:
-        """What the verifier found, once: what ``Seat`` says after it (the camera is gone) stands until the next."""
-        before = self._seen_generation
+        """What the verifier found, once, whether its reader or the timer of its state comes with it: what ``Seat`` says after it
+        (the camera is gone) stands until the next."""
         super()._note(now)
-        if self._seen_generation == before:
-            return
-        state, fault = self.verifier.state, self.verifier.fault
-        if state == scene_split.STATE_STREAMING:
-            self.index.is_(STREAMING)
-        elif state == scene_split.STATE_FAULT and fault != scene_split.FAULT_OPEN_FAILED:
+        with self._lock:
+            if self._seen_generation == self._told:
+                return
+            self._told = self._seen_generation
+            state, fault = self.verifier.state, self.verifier.fault
+        if state == scene_split.STATE_FAULT and fault != scene_split.FAULT_OPEN_FAILED:
             self.index.is_(fault, self.last_error_de)
+            self.index.is_given_up()
         elif state == scene_split.STATE_CLOSED and self.last_error_de:      # its loop ended by an error: it stays off
             self.index.is_(state, self.last_error_de)
 
     def _hand_over(self, now, frame, capture_ns) -> None:
-        self.good_at = time.monotonic()
+        self.index.gives()
         self.pictures.put((now, frame, capture_ns))
 
     def _derive(self) -> None:
@@ -409,7 +469,7 @@ class Sender(camera_bridge._SenderWorker):
         super().__init__(*given)
         self.sent = 0
         self._refusals = Refusals()
-        self.sent_at = time.monotonic()          # the first one has as long as every other
+        self.sent_at = float("-inf")
 
     @property
     def refused(self) -> int:
@@ -477,9 +537,9 @@ class Bridge(camera_bridge.CameraBridge):
         self._judges.start()
 
     def has_a_camera(self) -> bool:
-        """Whether any gives pictures, or is being opened: that takes some of them a minute."""
-        now, hung = time.monotonic(), self._cameras.hung
-        return any(now - worker.good_at < DELIVERS_S or worker.index.is_opening and worker.ident not in hung
+        """Whether any may work (``Seat``). Not one whose call hangs, nor whose worker is over."""
+        hung = self._cameras.hung
+        return any(worker.index.may_work and worker.ident not in hung and (worker.ident is None or worker.is_alive())
                    for worker in self.workers)
 
     # ── once a second ──────────────────────────────────────────────────────
@@ -509,10 +569,10 @@ class Bridge(camera_bridge.CameraBridge):
         """What its thread said last; that it streams and that it opens is looked at, since a thread that hangs says nothing."""
         seat, state, sentence, brightness = worker.index, worker.index.state, worker.index.sentence, None
         since = time.monotonic()
-        if state == STREAMING and since - worker.good_at < DELIVERS_S:
+        if state == STREAMING and since - seat.good_at < DELIVERS_S:
             newest = worker.newest()
             brightness = picture.brightness(newest) if newest is not None else None
-            if since - sender.sent_at >= DELIVERS_S:
+            if since - max(sender.sent_at, seat.flows_since) >= DELIVERS_S:
                 state, sentence = UNSENT, seat.says(UNSENT)
         elif worker.ident in self._cameras.hung:
             state, sentence = _cameras.HUNG, seat.says(_cameras.HUNG)

@@ -64,6 +64,7 @@ import importlib
 import importlib.util
 import json
 import logging
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -683,6 +684,19 @@ def _repaired(intact, kept, left_out) -> dict:
     return {'intact': intact, 'rebuilt': not intact, 'kept': kept, 'lost': len(left_out), 'left_out': list(left_out)}
 
 
+def _is_whole(bak: Path, rest: Path) -> bool:
+    """Has the backup every file its tables name, and every one directly in ``meta/`` that ``rest``, made from it, has?
+    Nothing names the two stamps (``scene_provenance``, ``record_rule``), and a dataset without one is another kind. A
+    folder that cannot be listed just now raises: it is no emptied one."""
+    if not _load_sibling('data_processing', 'v3_surgery').has_its_files(bak):
+        return False
+    try:
+        named = os.listdir(rest / 'meta')
+    except FileNotFoundError:                                # it lost its tables: nothing left to compare with
+        return True
+    return {n for n in named if n.endswith('.json')} <= set(os.listdir(bak / 'meta'))
+
+
 def recover_split(dataset_path, note=None) -> Optional[str]:
     """Finish or undo a split from its journal (R-19, §D3): once the new
     output is promoted the split is rolled FORWARD (both records promoted, the bak
@@ -721,7 +735,7 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
         _load_sibling('data_processing', 'hub_sync').drop_backup(bak, src_path, new_path)
         outcome = 'forward'
     elif src_path.exists() and not any(build and build.exists() for build in (tmp_rest, tmp_new)) and not (
-            bak.exists() and _load_sibling('data_processing', 'v3_surgery').has_its_files(bak)):
+            bak.exists() and _is_whole(bak, src_path)):
         _load_sibling('data_processing', 'hub_sync').drop_backup(bak, src_path)   # it was done, and the new one deleted since
         outcome = 'forward'
     else:                                                               # roll back

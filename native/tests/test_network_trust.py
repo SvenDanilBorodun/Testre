@@ -26,6 +26,7 @@ ENGINE = REPO / "native" / "engine"
 sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(HERE / "tools"))
 sys.path.insert(0, str(REPO / "native" / "protocol"))
+import product_path  # noqa: E402
 import reference_paths  # noqa: E402
 from school_network import SchoolNetwork, engine_child  # noqa: E402
 from test_robot_tier_boot import product_python  # noqa: E402,F401 - a fixture
@@ -68,7 +69,7 @@ EACH_CALL = pytest.mark.parametrize("call", CALLS)
 
 
 def _child(code: str, **how) -> dict:
-    return engine_child(sys.executable, [ENGINE, SERVER], code, **how)
+    return engine_child(sys.executable, [*product_path.ROOTS, SERVER], code, **how)
 
 
 @pytest.fixture

@@ -77,6 +77,7 @@ class ContextHandle(Handle):
     def shutdown(self) -> None:
         with self._state_lock:
             self._ok = False
+        self.deadlines.close()
 
     def add_node(self, node) -> None:
         name = node.get_name()

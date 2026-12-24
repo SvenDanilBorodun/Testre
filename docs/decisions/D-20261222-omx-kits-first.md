@@ -3,7 +3,7 @@ id: D-20261222-omx-kits-first
 date: 2026-12-22
 status: accepted
 decided-by: owner
-amends: D-20261214-tower-d13-location-v1-only
+amends: D-20261214-tower-d13-location-v1-only, D-20261221-tower-2-41-14-omx-base-deferred
 title: The first tower kits go to schools with an OMX; its new base is designed now
 ---
 

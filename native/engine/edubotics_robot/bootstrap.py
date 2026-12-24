@@ -36,7 +36,7 @@ import secrets
 import sys
 
 import edubotics_sources
-from edubotics_robot import sidecar
+from edubotics_robot import arm_bridge, sidecar
 
 COMPAT_ROS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "compat_ros")
 NODE_NAME = "physical_ai_server"
@@ -102,12 +102,15 @@ def _take_pictures(control, preamble) -> None:
         control.ready_fields["ingest_port"] = NativeCameraIngest(preamble).port
 
 
-def boot(control, files=None, *, internal_secret, preamble=None) -> None:
-    """The one bootstrap order (module docstring), the Daten sidecar with ``internal_secret``; returns when the
+def boot(control, files=None, *, internal_secret, arm_link=None, asked_for=False, preamble=None) -> None:
+    """The one bootstrap order (module docstring), the Daten sidecar with ``internal_secret`` and the arm bridge over
+    ``arm_link``, the inherited end of its pipe (``asked_for``: a student's click brought this tier up); returns when the
     node's ``main()`` returned and the sidecar is stopped."""
     install()
     sys.argv = [sys.argv[0], *ros_arguments(parameter_files() if files is None else files)]
     control.attach(NODE_NAME, functools.partial(_take_pictures, control, preamble))
+    if arm_link is not None:                 # a tier without one is a developer's: no arm, and no arm's topics
+        arm_bridge.connect(arm_link, control, asked_for)
     from physical_ai_server.daten import link_tokens       # stdlib only; the shim is on the path, imported by nothing
     link_secret = secrets.token_bytes(link_tokens.SECRET_BYTES)
     link_tokens.use_process_secret(link_secret)

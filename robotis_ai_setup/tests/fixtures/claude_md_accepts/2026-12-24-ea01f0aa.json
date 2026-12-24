@@ -1,0 +1,10 @@
+{
+ "date": "2026-12-24",
+ "reason": "a stamp that cannot be read just now is raised by every reader; a backup without its stamps is not whole",
+ "changes": [
+  ".claude/rules/dataset-provenance.md: paths added ['physical_ai_tools/physical_ai_server/test/test_framing_after_an_edit.py']",
+  ".claude/rules/dataset-provenance.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/utils/platform_compat.py']",
+  ".claude/rules/dataset-provenance.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/dataset-repair.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

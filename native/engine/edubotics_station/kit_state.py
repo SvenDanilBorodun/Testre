@@ -20,6 +20,11 @@ does not lose it to whoever locked the screen first. ``owner.lock`` is open mean
 account's station cannot open it for itself but can read in it whose robot it is. Windows lets go of it when the process
 ends, however it ends. That another account HAS the file and that nobody can open it are two different things to say.
 
+Behind the name stands a word that changes exactly when the robot changes hands (``robot``): what a station saw of the arm is
+true of the robot as it was under that word, and under no other. It is drawn at random by whoever takes the robot from
+somebody else, before anything of the robot is asked or moved, and stays when the lock is let go of or its owner dies. Never
+a time: two accounts can have the robot one after the other within one tick of a file system's clock.
+
 An arm outlives the station that drove it: its board holds it for minutes, and by then another account may stand beside it.
 So who lets go of the robot leaves in ``owner.lock``, far behind the name, until when (``arm_watch.ArmWatch.until``), and
 whoever takes it over knows it from there. Who takes it writes since when: that is what a station leaves that died with the
@@ -64,7 +69,8 @@ ARRIVED_MAX = (1 << 64) - 1              # a time of Windows (FILETIME)
 SURE = ("alone", "counted", "twin", "serial", "nobody")      # how sure it is which camera it is: edubotics_capture/roles.py
 SLOT = kit_calib.KIT_FILE_MAX // 2
 ROUND = 1 << 32                          # the numbers of the slots go round, so that every one has a next one (RFC 1982)
-HOLDER = 2048                            # the one line of owner.lock
+HOLDER = 2048                            # the one line of owner.lock; behind it the word
+WORD = 32
 ARM_AT = 2 * HOLDER                      # what the last one who had the robot left of its arm, as long a line
 READ, WRITE, ALL_OTHERS = 0x1, 0x2, 0x7               # FILE_READ_DATA, FILE_WRITE_DATA; the same as sharing, and deleting
 LOCK_AT = 0x7FFF_FFF0                    # the byte whose lock is the right to write: far behind what the file holds
@@ -95,6 +101,7 @@ class KitState:
         self.untrusted_folders = 0
         self._taking = threading.Lock()                       # a look and a reset ask at the same moment
         self._held = None
+        self._robot: Optional[tuple] = None                   # ``robot()`` while this account had it last
         self._untold = False                                  # what it left of the arm could not be written into the lock
         self._died = (b"", 0.0)                               # what a dead station left, and when it was first seen
         self.arm = arm_watch.ArmWatch()                       # what this station knows of the arm: its supervisor's
@@ -129,8 +136,6 @@ class KitState:
         while True:
             try:
                 self._held = _hold(path, make=not self.for_machine)
-                if not self._untold:
-                    self.arm.was_left(self._left_in(self._held))
                 break
             except OSError as error:
                 if not _is_held(error):
@@ -141,6 +146,16 @@ class KitState:
                 self.refused = ""
                 return texts_de.KIT_IN_USE_DE.format(name=_name_in(path))
             time.sleep(POLL_S)
+        try:
+            if not self._untold_in(self._held):               # before a word of ours makes an empty lock look written
+                self.arm.was_left(self._left_in(self._held))
+            self._take_from_whoever_had_it()
+        except OSError as error:                              # a full disk: nobody else would know that the arm had moved
+            os.close(self._held)
+            self._held = None
+            self._say_blocked(path, error)
+            self.refused = texts_de.KIT_LOCK_BLOCKED_DE.format(path=path)
+            return self.refused
         self.refused = ""
         self.untrusted_folders = len(kit_calib.untrusted_folders(self.root))
         self._write_into_the_lock(ARM_AT, _arm_line("had_since", time.monotonic(), time.time()))
@@ -159,11 +174,37 @@ class KitState:
                 os.close(self._held)
                 self._held = None
 
+    def robot(self) -> Optional[tuple]:
+        """The robot as it is until somebody else has it: equal to an earlier answer exactly when nobody had in between.
+        ``None``: it cannot be read, and is equal to nothing that was seen."""
+        with self._taking:
+            if self._held is not None:
+                return self._robot
+            try:
+                number = _open_as_it_is(self.root / "owner.lock", READ, READ | WRITE, False)
+            except OSError:
+                return None
+            try:
+                return _robot_in(number)
+            except OSError:
+                return None
+            finally:
+                os.close(number)
+
+    def _take_from_whoever_had_it(self) -> None:
+        """A file that was put back from a copy is another one, whatever stands in it."""
+        if self._robot is None or _robot_in(self._held) != self._robot:
+            os.lseek(self._held, HOLDER, os.SEEK_SET)
+            word = secrets.token_hex(WORD // 2).encode("ascii")
+            if os.write(self._held, word) != WORD:
+                raise OSError(errno.ENOSPC, "the word was cut off")
+            self._robot = _robot_in(self._held)
+
     def arm_left_s(self) -> Optional[float]:
         """For how many seconds yet the board alone may hold the arm, by whoever had the robot last; 0.0 while somebody else has
         it, which is theirs to say. ``None``: this station has it, or its lock cannot be written or read: its own watch knows."""
         with self._taking:
-            if self._held is not None or self._untold:
+            if self._held is not None:
                 return None
             try:
                 number = self._ask_for_the_lock()
@@ -172,9 +213,15 @@ class KitState:
             if number is None:
                 return 0.0
             try:
-                return self._left_in(number)
+                return None if self._untold_in(number) else self._left_in(number)
+            except OSError:
+                return None
             finally:
                 os.close(number)
+
+    def _untold_in(self, number: int) -> bool:
+        """What this station could not write down is of the robot it left: whoever had that since left a note of their own."""
+        return self._untold and _robot_in(number) == self._robot
 
     def _left_in(self, number: int) -> float:
         """What the last one who had the robot left of the arm: nothing, where the note is blank and no name stands over it.
@@ -423,8 +470,11 @@ def _slot(number: int, kit: Kit) -> bytes:
 def _kit_in(slot: bytes) -> Optional[tuple]:
     """``(number, kit)`` when these are the very bytes ``_slot`` writes for the two, else ``None``. The writer is the one
     definition of a slot, for the reader as well: a letter that cannot be written, a length in another unit, a number without
-    a next one, one key twice, a sum that does not fit all differ from it. A key a later version adds does too, so that
-    version has to read this form as well."""
+    a next one, one key twice, a sum that does not fit all differ from it.
+
+    So does a key a later version adds, and an older app beside it on the same PC takes the newer file for none at all: only
+    showing its status, it writes its own over it. That app is out by then and nobody repairs it. **A form that changes after
+    the first release gets a file of its own**, and the new app reads this one as well."""
     with contextlib.suppress(Exception):
         _, number, text = slot.split(b" ", 2)
         number, kit = int(number), _kit(json.loads(text))
@@ -439,6 +489,13 @@ def _newest(raw: bytes) -> Optional[tuple]:
     if not found:
         return None
     return found[-1] if 0 < (found[-1][0] - found[0][0]) % ROUND < ROUND // 2 else found[0]
+
+
+def _robot_in(number: int) -> tuple:
+    """``KitState.robot`` of an open lock: the file itself, and the word in it."""
+    os.lseek(number, HOLDER, os.SEEK_SET)
+    file = os.fstat(number)
+    return file.st_dev, file.st_ino, os.read(number, WORD)
 
 
 def _holder_line(name: str, sid: str) -> bytes:

@@ -138,6 +138,8 @@ public final class RpcClient {
                 // The one exception for every reason, a pipe whose instances
                 // are all taken for a moment among them.
                 if ((System.nanoTime() - start) / 1e9 >= PIPE_WAIT_S) {
+                    // For the log: the student reads no stderr.
+                    System.err.println("the robot's pipe does not open: " + e.getMessage());
                     throw e;
                 }
             }

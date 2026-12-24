@@ -1064,6 +1064,8 @@ class _Pipe:
                 # Else every instance of the pipe is taken for a moment, or all
                 # of them just ended and the next is being made.
                 if isinstance(exc, PermissionError) or time.monotonic() >= give_up:
+                    # For the log: the student reads no stderr.
+                    print("the robot's pipe does not open:", exc, file=sys.stderr, flush=True)
                     raise RobotError(_NO_CONNECTION_DE) from None
             time.sleep(0.01)
 
@@ -1846,6 +1848,8 @@ public final class RpcClient {{
                 // The one exception for every reason, a pipe whose instances
                 // are all taken for a moment among them.
                 if ((System.nanoTime() - start) / 1e9 >= PIPE_WAIT_S) {{
+                    // For the log: the student reads no stderr.
+                    System.err.println("the robot's pipe does not open: " + e.getMessage());
                     throw e;
                 }}
             }}

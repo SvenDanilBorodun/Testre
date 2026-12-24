@@ -73,6 +73,8 @@ SENTENCES: dict[str, str] = {
     'memory': 'Das Programm braucht zu viel Speicher und wurde beendet.',
     'timeout': 'Das Programm läuft seit 10 Minuten und wurde beendet.',
     'killed': 'Programm wurde gestoppt.',
+    # The native app's broker: said after its own line, which holds the reason.
+    'refused': 'Das Programm wurde nicht gestartet.',
     'compile': ('Zeile {line} in {file}: Der Java-Compiler meldet einen Fehler — '
                 'bitte die Meldung unten lesen.'),
     'busy': ('Die Programmier-Umgebung ist gerade belegt — bitte kurz warten und '

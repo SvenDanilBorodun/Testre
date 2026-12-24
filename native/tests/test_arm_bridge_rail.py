@@ -212,7 +212,7 @@ def ends_with_a_bad_action(rig, publish) -> None:
     assert len(rows(rig)) == sent and rig.states[-1]["state"] == "idle", "the arm is well"
 
 
-def test_the_run_s_end_is_one_hold_and_a_late_message_is_dropped(rig):
+def test_a_late_tick_message_after_the_end_is_dropped(rig):
     """Also the rows that waited while the link took its time, and those behind them, whoever gets the lock first."""
     a_run(rig)
     before = rig.asked()

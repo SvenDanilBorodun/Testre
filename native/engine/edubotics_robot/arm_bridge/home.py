@@ -6,7 +6,7 @@
 
 ``run_home`` step by step, and what became of each:
 
-* A limp arm is put under power first. The board does it without a motion.
+* A limp arm is put under power first (``begin``). The board does it without a motion.
 * The pose is read anew after that. The driver took the pose from before when that one reading failed; here readings come a
   hundred times a second, so none for ``READING_S`` is a fault and no luck, and a limp arm sinks. Without a new reading
   there is no glide.
@@ -65,7 +65,8 @@ class Home:
             node.create_service(Trigger, name, self._on_request, callback_group=group)
 
     def _on_request(self, _request, response):
-        glide = self.glide()
+        since, refusal = self.begin()
+        glide = self.glide(since) if refusal is None else Glide(refused_de=refusal.sentence_de)
         if glide.generation is not None:
             threading.Thread(target=self._arrive_and_say, args=(glide.generation,), daemon=True, name="home-arrival").start()
         response.success = glide.generation is not None
@@ -76,15 +77,14 @@ class Home:
         if warning := self.arrived(generation):
             _LOGGER.warning(warning)
 
-    def glide(self, clear=lambda latches: None) -> Glide:
-        """``clear(latches)`` is asked for once nothing speaks against the glide any more; what it answers does."""
-        since = self._rail.generation
+    def begin(self):
+        """``(the generation the glide belongs to, None)`` with the arm under power, or ``(…, why it has none)``."""
+        answer = self._power.now() if self._power.wanted() else None
+        return self._rail.generation, None if answer is None or answer.ok else answer
+
+    def glide(self, since: int, clear=lambda latches: "") -> Glide:
+        """``clear(latches)`` is asked once nothing speaks against the glide any more; a sentence of its ends it."""
         reading = self._readings.after(time.monotonic(), READING_S)
-        if reading is not None and not reading.torqued:
-            answer = self._power.now()
-            if not answer.ok:
-                return Glide(refused_de=answer.sentence_de)
-            reading = self._readings.after(time.monotonic(), READING_S)
         if reading is None:
             return Glide(refused_de=driver.agent.MSG_NO_JOINTS)
         pose = list(reading.position)

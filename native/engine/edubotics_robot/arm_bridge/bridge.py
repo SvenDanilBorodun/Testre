@@ -72,7 +72,7 @@ class ArmBridge:
         self.heartbeat.attach(node, MutuallyExclusiveCallbackGroup())
         self.readings.attach(node, self._publish)
         self.activation.attach(node, self._publish, services, ticks)
-        Services(self._link, self.rail, self.power).attach(node, services)
+        Services(self.rail, self.power).attach(node, services)
         self.home.attach(node, services)
         self.tower.attach(node)
         node.create_timer(TICK_S, self._tick, callback_group=ticks)

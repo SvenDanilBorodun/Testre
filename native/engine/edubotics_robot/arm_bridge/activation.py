@@ -44,7 +44,7 @@ class Activation:
         self._link, self._home, self._power, self._why_not = link, home, power, why_not
         self._lock = threading.RLock()           # over a publish too: the order of ``seq`` is the order on the wire
         self._number = 0                         # of what set the state last
-        self._about_power = 0                    # the ``_number`` of a state that says why the arm has none
+        self._about_power = None                 # the ``_number`` of a state that says why the arm has none
         self._seq = 0
         self.state, self.message = agent.STATE_IDLE, agent.MSG_IDLE
         self._step = ""
@@ -109,12 +109,13 @@ class Activation:
                 return self._refuse(response, refused_de)
             self._set(agent.STATE_ACTIVATING, agent.MSG_STEP_HOME, "home")
             number = self._number
-        if self._power.wanted() and not (answer := self._power.now()).ok:
+        since, refusal = self._home.begin()
+        if refusal is not None:
             with self._lock:
-                if self._refused(answer.sentence_de, number):
+                if self._refused(refusal.sentence_de, number):
                     self._about_power = self._number
-            return self._refuse(response, answer.sentence_de)
-        threading.Thread(target=self._run, args=(number,), daemon=True, name="activation").start()
+            return self._refuse(response, refusal.sentence_de)
+        threading.Thread(target=self._run, args=(number, since), daemon=True, name="activation").start()
         response.success, response.message = True, agent.MSG_STEP_HOME
         return response
 
@@ -127,17 +128,16 @@ class Activation:
         _LOGGER.error(reason_de)
         return self._set(agent.STATE_FAILED, reason_de, "home", number)
 
-    def _run(self, number: int) -> None:
+    def _run(self, number: int, since: int) -> None:
         try:
-            glide = self._home.glide(self._clear)
+            glide = self._home.glide(since, self._clear)
             if glide.refused_de:
                 self._refused(glide.refused_de, number)
                 return
             self._power.decided()
             warning = None if glide.generation is None else self._home.arrived(glide.generation)
-            if warning is None:                  # somebody else moved the arm, or let go of it
-                self._set(agent.STATE_IDLE, agent.MSG_IDLE, number=number)
-            elif self._set(agent.STATE_ACTIVE, warning or agent.MSG_ACTIVE, number=number):
+            # ``None``: a program has the arm, or the student does, and an activated robot is what they were given
+            if self._set(agent.STATE_ACTIVE, warning or agent.MSG_ACTIVE, number=number):
                 _LOGGER.info("the robot is activated")
         except Exception as error:   # noqa: BLE001 - the card must not say „wird aktiviert“ for ever
             _LOGGER.error(f"the activation failed ({type(error).__name__}: {error})")

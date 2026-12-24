@@ -256,6 +256,26 @@ def test_a_start_without_the_12_volts_keeps_no_port(bench):
     assert bench.station().links[-1][0] == "ok"
 
 
+@pytest.mark.stack
+def test_two_cables_that_change_places(bench):
+    """Both out, and each back in where the other was. Whoever searches passes over the port the other arm HAS, not the one
+    it had when the environment began."""
+    station = bench.station(leader=True)
+    station.until(lambda: station.links[-1][:2] == ("ok", "ok"), "both arms")
+    lines = bench.follower_line, bench.leader_line
+    for line in lines:
+        line.pull()
+    station.until(lambda: "ok" not in station.links[-1][:2], "both gone", 8.0)
+    lines[0]._device, lines[1]._device = lines[1]._device, lines[0]._device
+    for line in lines:
+        line.plug()
+    station.until(lambda: station.links[-1][:2] == ("ok", "ok"), "both again", 12.0)
+    seen = len(station.followers)
+    station.until(lambda: len(station.followers) > seen + 20, "and read", 5.0)
+    assert station.client.energise().ok and station.client.teleop_prepare().result.ok
+    assert station.ends() == 0
+
+
 @pytest.mark.windows
 def test_the_machine_s_own_port():
     """A serial driver of Windows itself: GitHub's runner has a port (a 16550 of its virtual machine, nobody at the other

@@ -109,7 +109,6 @@ def main(argv=None, *, discover=None, clock=None) -> int:
         log.error("%s", exc)
         return 3
 
-    leader_device = None
     core = None
 
     def rediscover():
@@ -120,8 +119,9 @@ def main(argv=None, *, discover=None, clock=None) -> int:
             result = discovery.discover(ports=_explicit_ports(args.follower), clock=clock, bench=args.bench,
                                         client_factory=core.board_client_factory)
         else:
+            leader = core.leader
             result = discovery.discover(clock=clock, bench=args.bench, client_factory=core.board_client_factory,
-                                        skip=() if leader_device is None else (leader_device,))
+                                        skip=() if leader is None else (leader.device,))
         if result.leader is not None:
             discovery.let_go(result.leader.bus)         # the scan's to find
         return result.follower
@@ -138,13 +138,9 @@ def main(argv=None, *, discover=None, clock=None) -> int:
             found = discovery.discover(ports=_explicit_ports(args.leader), clock=clock, bench=args.bench,
                                        client_factory=core.board_client_factory)
             leader = found.leader
-        owned = {d for d in (None if follower is None else follower.device,) if d}
-        scan = discovery.LeaderScan(owned=lambda: owned | {None if core.leader is None else core.leader.device},
-                                    clock=clock, leader=leader,
+        scan = discovery.LeaderScan(owned=lambda: {core.follower_device}, clock=clock, leader=leader,
                                     on_event=lambda code: log.info("leader %s", code))
         core.set_leader_scan(scan)
-    if leader is not None:
-        leader_device = leader.device
     if follower is not None and follower_code != "ok":
         discovery.let_go(follower.client)               # the app hears why there is no arm, and starts nothing
     core.attach_follower(None if follower is None else follower.device,

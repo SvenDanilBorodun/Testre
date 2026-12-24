@@ -154,6 +154,7 @@ class ArmLink:
         # the follower
         self._client: Optional[bc.BoardClient] = None
         self._rail: Optional[R.Rail] = None
+        self.follower_device: Optional[str] = None      # the port the board has, or had last
         self._follower_code = "no_board"
         self.reader_threads = False         # run(): every board client reads on a thread of its own
         self._forwarding = False            # False while the remembered CONFIG is applied to a new client
@@ -221,7 +222,7 @@ class ArmLink:
         replaces another (O3) reads on its own thread from here on when the process runs threaded."""
         log.info("follower %s on %s", code if client is None else "ok", device)
         with self._lock:
-            self._client = client
+            self._client, self.follower_device = client, device
             self._follower_code = code if client is None else "ok"
             self._rail = None if client is None else R.Rail(client)
             if self._rail is not None:

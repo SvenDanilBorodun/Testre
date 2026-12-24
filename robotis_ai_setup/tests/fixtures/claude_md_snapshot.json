@@ -270,6 +270,7 @@
     "67baec1188d85f00",
     "7afaa4dd438e282a",
     "2a6b0bcbc32f82c9",
+    "f5c56775b57894b9",
     "b78f7f168f5ba960",
     "d2650def6b93b160",
     "43d81a242962e903",
@@ -744,7 +745,7 @@
     "f44dbe36682bd202",
     "69f2adfbe50d4304",
     "a9cbdb4bb47b45ef",
-    "0447571472afd231",
+    "6931affd154cc080",
     "e3e4e51c50f432a9",
     "4918329d70809aab",
     "e3b0c44298fc1c14",
@@ -821,6 +822,49 @@
     "e3b0c44298fc1c14"
    ]
   },
+  ".claude/rules/dataset-repair.md": {
+   "paths": [
+    "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/v3_surgery.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_editor_v3.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/hub_sync.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/dataset_sync.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_manager.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/daten/node_service.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/utils/platform_compat.py",
+    "physical_ai_tools/physical_ai_server/test/test_v3_surgery_salvage.py",
+    "physical_ai_tools/physical_ai_server/test/test_v3_cut_episode.py",
+    "robotis_ai_setup/tests/test_data_editor_v3_gate.py",
+    "native/tests/smokes/test_every_take_stays_reachable.py",
+    "native/tests/fence/test_every_take_on_lerobot051.py"
+   ],
+   "mentions": [
+    "physical_ai_tools/physical_ai_manager/src/components/Daten/dialogs/ProgressDialog.jsx",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/save_journal.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py"
+   ],
+   "lines": [
+    "e3b0c44298fc1c14",
+    "1d12b47e21aaa595",
+    "e3b0c44298fc1c14",
+    "51acdb5805ec3f30",
+    "e3b0c44298fc1c14",
+    "b10bcf99c9d4d852",
+    "e3b0c44298fc1c14",
+    "12e350236d8360d2",
+    "936580d9cff01989",
+    "bb58adf6666d7868",
+    "cadf6a3a6006d05d",
+    "581b3ec5152188dd",
+    "4a14e9632cab8b5e",
+    "658fe341d3ad1a8b",
+    "4a797bb7ded3c9b7",
+    "873c9d292754eb6c",
+    "3478d02c6e432068",
+    "9f5d4a685b3b4e48",
+    "fcb65136735a0c50",
+    "e3b0c44298fc1c14"
+   ]
+  },
   ".claude/rules/daten-datasets.md": {
    "paths": [
     "physical_ai_tools/physical_ai_server/physical_ai_server/daten/**",
@@ -884,10 +928,7 @@
     "b40f09367f1b9dce",
     "e3b0c44298fc1c14",
     "4ed21397f4059f20",
-    "e7d7ac0dcb3bd358",
-    "936580d9cff01989",
-    "7cee4273526112e4",
-    "cadf6a3a6006d05d",
+    "81b73dd5325e79ce",
     "ecc6db455ae624e6",
     "e3b0c44298fc1c14",
     "1b948e2806c7a89b",
@@ -2030,7 +2071,7 @@
     "f883d7a7a7d78579",
     "5530e1a6422eade6",
     "a9061690b8660a37",
-    "1f6c686d5487d74d",
+    "89097c589ee3f48b",
     "8ea93b4220bd80fa",
     "b44084230b3bc9c3",
     "e3b0c44298fc1c14",

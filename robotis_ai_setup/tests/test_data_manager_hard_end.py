@@ -20,7 +20,8 @@ fake writer and clock:
   re-stamping a run that „Jetzt starten" opened meanwhile;
 * an ending session (FINISH, STOP, an error stop, the shutdown) never reopens;
 * a reopen that fails ends the session like „Beenden" with its German sentence,
-  a finalize that fails ends it with the finalize failure (no upload);
+  a finalize that fails ends it with the finalize failure (no upload; what is
+  taken back then: test_data_manager_failed_save.py);
 * the Start (D-2, D-3): a crash marker is judged by the Daten integrity gate —
   intact: the encoder's temp folders and the marker go and the dataset resumes;
   broken: a sentence that names the interruption and the Daten tab, nothing
@@ -266,25 +267,28 @@ class AFailedCheckpointEndsTheSession(F._FsmTestCase):
                 return True, seen
         return False, seen
 
-    def test_a_reopen_that_fails_finishes_with_the_saved_episodes(self):
+    def test_a_reopen_that_fails_ends_the_session_and_leaves_the_marker(self):
+        # Until 2026-12-23 the episodes were uploaded and the marker removed,
+        # though LeRobot had just failed to open the dataset.
         dm, uploads, chain = make(n=3)
         chain[0].reopen_raises = True
         latched_save(dm)
         done, seen = self._warnings_until_done(dm)
         self.assertTrue(done)
-        sentence = FSM.record_texts_de.checkpoint_failed_de(1)
-        self.assertIn(f'[WARNUNG] {sentence}', seen)
-        self.assertTrue(sentence.startswith(FSM.record_texts_de.SOURCE_STOP_PREFIX_DE))
+        self.assertIn(f'[WARNUNG] {FSM.record_texts_de.FINALIZE_FAILED_DE}', seen)
         self.assertEqual(len(chain), 1)
         self.assertEqual(dm._record_episode_count, 1)
         self.assertEqual(chain[0].committed, 1)
-        self.assertEqual(len(uploads), 1, 'the finalized episodes are uploaded as at any end')
-        self.assertTrue(dm._dataset_finalized)
+        self.assertEqual(uploads, [])
+        self.assertTrue(dm._session_marker_path().exists())
 
-    def test_a_finalize_that_fails_once_still_says_why_the_session_ended(self):
-        # The verifier's probe (fix round 1, m2): a transient finalize failure
-        # in the checkpoint, the finish branch's retry succeeds — the session
-        # ends after episode 1 of 3 and must say why.
+    def test_a_finalize_that_fails_once_is_not_believed_the_second_time(self):
+        # The verifier's probe (fix round 1, m2): the checkpoint's finalize
+        # fails on a full disk and the finish's returns, as pyarrow's second
+        # close() does without the footer (2026-12-23). The session ends after
+        # episode 1 of 3 and must say why; here nobody noted what the dataset
+        # held, so nothing can be taken back (test_data_manager_failed_save.py)
+        # and the crash marker offers „Reparieren“.
         dm, uploads, chain = make(n=3)
         ds = chain[0]
         real = ds.finalize
@@ -300,10 +304,9 @@ class AFailedCheckpointEndsTheSession(F._FsmTestCase):
         latched_save(dm)
         done, seen = self._warnings_until_done(dm)
         self.assertTrue(done)
-        self.assertEqual(dm._record_episode_count, 1)
-        self.assertIn(f'[WARNUNG] {FSM.record_texts_de.checkpoint_failed_de(1)}', seen)
-        self.assertEqual(len(uploads), 1, 'the retry finalized the episode: it is uploaded')
-        self.assertFalse(dm._session_marker_path().exists())
+        self.assertIn(f'[WARNUNG] {FSM.record_texts_de.FINALIZE_FAILED_DE}', seen)
+        self.assertEqual(uploads, [])
+        self.assertTrue(dm._session_marker_path().exists())
 
     def test_a_finalize_that_fails_ends_it_without_an_upload(self):
         dm, uploads, chain = make(n=3)
@@ -398,6 +401,20 @@ class TheStartJudgesACrashMarker(_StartCase):
         self.assertIsNone(self.dm._lerobot_dataset)
         self.assertTrue(self.marker.exists(), 'the Start never repairs; Daten does')
         self.assertEqual(START.dataset_sync.meta_digest(self.path), digest)
+
+    def test_the_note_of_the_dead_session_decides_before_the_gate(self):
+        """The gate would judge this PC and every old take too. An episode the hard end cost is named once."""
+        journal, texts = START.save_journal, self.texts()
+        for settled, goes_on, said in (
+                (journal.WHOLE, True, ''), (journal.KEPT, True, ''), (journal.UNDONE, True, texts.last_episode_lost_de(self.name)),
+                (journal.UNFIT, False, texts.dataset_interrupted_de(self.name))):
+            with self.subTest(settled=settled), mock.patch.object(journal, 'settle', lambda dataset: settled):
+                self.crash_marker()
+                self.dm._last_warning_message = self.dm._start_notice_de = ''
+                self.dm._lerobot_dataset, self.opened[:] = None, []
+                self.assertEqual(self.check(), goes_on)
+                self.assertEqual(self.dm._last_warning_message, said)
+                self.assertEqual((self.judged, len(self.opened), self.marker.exists()), ([], int(goes_on), not goes_on))
 
     def test_a_dataset_nobody_could_check_is_not_called_interrupted(self):
         # LeRobot's own cache has no room or no path here: „Reparieren“ would

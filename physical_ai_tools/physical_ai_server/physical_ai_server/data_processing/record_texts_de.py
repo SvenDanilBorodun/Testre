@@ -171,15 +171,41 @@ ERROR_STOP_SAVED_DE = ('Die schon gespeicherten Episoden sind gesichert; du kann
 
 # F3 (round 6): an error stop whose finalize FAILED. The crash marker stays, and
 # the page shows an incomplete dataset instead of „gesichert".
-ERROR_STOP_INCOMPLETE_DE = ('Der Datensatz ist unvollständig: Er konnte nicht abgeschlossen '
-                            'werden. Nimm die Episoden neu auf.')
+ERROR_STOP_INCOMPLETE_DE = ('Der Datensatz konnte nicht abgeschlossen '
+                            'werden. Öffne den Tab Daten und wähle dort „Reparieren“.')
 
 # The finalize failure at the end of a session (the terminating [WARNUNG]). The
 # page recognises it by its first words
 # (features/tasks/recordSession.js::FINALIZE_FAILED_PREFIX_DE, lockstep-tested).
 FINALIZE_FAILED_PREFIX_DE = 'Datensatz konnte nicht abgeschlossen werden'
-FINALIZE_FAILED_DE = (FINALIZE_FAILED_PREFIX_DE + ' — die Aufnahme ist unvollständig und muss '
-                      'neu aufgenommen werden.')
+FINALIZE_FAILED_DE = (FINALIZE_FAILED_PREFIX_DE + '. Öffne den Tab Daten und wähle dort '
+                      '„Reparieren“.')
+
+# A save did not come through, and its episode is lost (2026-12-23, save_journal). The page finds which one by the first
+# sentence, wherever it stands (features/tasks/recordSession.js::EPISODE_LOST_DE, lockstep-tested).
+EPISODE_LOST_DE = 'Episode {n} wurde nicht gespeichert.'
+TRY_AGAIN_DE = ' Prüfe, ob noch genug Speicher frei ist, und nimm sie neu auf.'
+EARLIER_EPISODES_SAVED_DE = (' Alle Episoden davor sind gesichert; du kannst sie im Tab Daten '
+                             'hochladen.')
+
+
+def episode_not_saved_de(episode: int) -> str:
+    """The dataset is whole without it."""
+    return (EPISODE_LOST_DE.format(n=int(episode)) + TRY_AGAIN_DE
+            + (EARLIER_EPISODES_SAVED_DE if episode > 1 else ''))
+
+
+def finalize_failed_de(episode=None) -> str:
+    """What the save left could not all be put back. ``episode``: the one that was being saved."""
+    if episode is None:
+        return FINALIZE_FAILED_DE
+    return FINALIZE_FAILED_DE.replace('.', ': ' + EPISODE_LOST_DE.format(n=int(episode)), 1)
+
+
+def error_stop_episode_de(episode: int) -> str:
+    """Why the node stopped a recording whose save raised; what is safe follows it."""
+    return 'Aufnahme gestoppt: ' + EPISODE_LOST_DE.format(n=int(episode)) + TRY_AGAIN_DE
+
 
 # F1 (round 6): a FINISH the server accepted while the recorder was busy; it is
 # applied the moment the official discard releases the recorder.
@@ -188,13 +214,15 @@ FINISH_QUEUED_DE = 'Die Aufnahme wird beendet, sobald die verworfene Episode auf
 
 # ── a hard end (F1, 2026-12-11, review D-1/D-2) ───────────────────────────────
 
-# The per-episode checkpoint (finalize, then reopen) failed: the session ends
-# like „Beenden“. It claims nothing about the saved episodes — after a failed
-# reopen they are finalized and uploaded, after a failed finalize the finish
-# retries it and FINALIZE_FAILED_DE follows if that fails too; the finish card
-# says which.
-CHECKPOINT_FAILED_DE = (SOURCE_STOP_PREFIX_DE + 'Nach Episode {n} konnte der Datensatz nicht für '
-                        'die nächste Episode vorbereitet werden.')
+# The dataset is closed and whole after an episode, and LeRobot cannot open it for the next one (its cache has no room,
+# most likely): the session ends like „Beenden“, with everything saved and uploaded.
+CHECKPOINT_FAILED_DE = (SOURCE_STOP_PREFIX_DE + 'Nach Episode {n} konnte der Datensatz nicht für die nächste '
+                        'Episode vorbereitet werden. Prüfe, ob noch genug Speicher frei ist.')
+
+
+def checkpoint_failed_de(episode: int) -> str:
+    return CHECKPOINT_FAILED_DE.format(n=int(episode))
+
 
 # D-2: the Start of a dataset whose last session never finished (its crash
 # marker) and which the Daten integrity gate finds broken.
@@ -217,8 +245,13 @@ INTERRUPTED_SESSIONS_DE = ('Eine frühere Aufnahme wurde unterbrochen und nicht 
                            '{names}. Öffne den Tab Daten und wähle dort „Reparieren“.')
 
 
-def checkpoint_failed_de(episode: int) -> str:
-    return CHECKPOINT_FAILED_DE.format(n=int(episode))
+# A session ended inside a save (a power cut, a kill): that episode was taken back at the next boot or Start.
+LAST_EPISODE_LOST_DE = ('Eine Aufnahme wurde mitten im Speichern unterbrochen: In {names} fehlt deshalb die letzte '
+                        'Episode. Alle davor sind gesichert.')
+
+
+def last_episode_lost_de(names) -> str:
+    return LAST_EPISODE_LOST_DE.format(names=names)
 
 
 def dataset_interrupted_de(name) -> str:

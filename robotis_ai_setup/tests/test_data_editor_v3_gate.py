@@ -725,6 +725,20 @@ class DataEditorV3ModuleTest(_Base):
         self.assertEqual(str(ctx.exception), T.VERIFY_FAILED_DE)
         self._untouched(src, ['ds:0', 'ds:1', 'ds:2'])
 
+    def test_the_note_of_the_dead_session_decides_before_any_judgement(self):
+        """The gate says „damaged“ all the same (an old take): nothing is judged, nothing copied (2026-12-23)."""
+        journal = self.v3._load_sibling('data_processing', 'save_journal')
+        for settled, lost in ((journal.WHOLE, []), (journal.KEPT, []), (journal.UNDONE, [6])):
+            src = self._crashed()
+            for rebuild in (True, False):
+                S.session_marker_path(src).write_text('{}')
+                with mock.patch.object(journal, 'settle', lambda dataset: settled):
+                    self.assertEqual(self.v3.repair_dataset_v3(str(src), rebuild=rebuild),
+                                     {'intact': True, 'rebuilt': False, 'kept': 5, 'lost': len(lost), 'left_out': lost})
+                self.assertFalse(S.session_marker_path(src).exists())
+                self.assertFalse((src / 'tmpab12cd_9').exists())
+            self.assertEqual(ENGINE.assemble_calls, [])
+            shutil.rmtree(src.parent)
 
     def test_a_repair_whose_result_does_not_verify_keeps_the_dataset_as_it_was(self):
         src = self._crashed()

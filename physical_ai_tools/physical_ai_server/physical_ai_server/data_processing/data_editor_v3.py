@@ -481,13 +481,15 @@ def repair_dataset_v3(
     caller holds the dataset's stage lock and the Daten ``edit`` lease (nothing
     records into it).
 
-    Intact (the integrity gate passes): only the crash marker and the streaming
-    encoder's temp folders go; nothing is rewritten. Damaged: the whole takes
-    (``v3_surgery.salvage``) are rebuilt by the lossless engine into
-    ``<dataset>.tmp_edit``, verified and swapped in like a delete (the record keeps
-    every key but ``files``); a take whose copy does not decode is left out too. When
-    nothing can be built, that is said and nothing is touched. ``rebuild=False`` (the
-    node's boot judgement, or no room for a copy) never rebuilds.
+    A dead session's note decides first (``save_journal.settle``): what it settles
+    needs no judgement, no copy and no room. Without one the integrity gate judges.
+    Then only the crash marker and the streaming encoder's temp folders go; nothing
+    is rewritten. Damaged: the whole takes (``v3_surgery.salvage``) are rebuilt by
+    the lossless engine into ``<dataset>.tmp_edit``, verified and swapped in like a
+    delete (the record keeps every key but ``files``); a take whose copy does not
+    decode is left out too. When nothing can be built, that is said and nothing is
+    touched. ``rebuild=False`` (the node's boot judgement, or no room for a copy)
+    never rebuilds.
 
     Returns ``{'intact', 'rebuilt', 'kept', 'lost', 'left_out'}``: ``left_out`` are
     the numbers (from 1) of the episodes that are gone, as the student knows them,
@@ -508,7 +510,16 @@ def repair_dataset_v3(
             S.update_record(src_path, S.folder_id(src_path), damaged=None)
         return _repaired(True, kept, left_out)
 
+    J = _load_sibling('data_processing', 'save_journal')
+    settled = J.settle(src_path)
+    if settled:
+        logger.info(f'repair_dataset_v3: {src_path.name}: {settled} by its session\'s note')
+    if settled in (J.WHOLE, J.KEPT, J.UNDONE):
+        kept = read_dataset_info(src_path)['total_episodes']
+        return intact(kept, [kept + 1] if settled == J.UNDONE else ())
     try:
+        if settled == J.UNFIT:
+            raise V.SurgeryError('broken', 'a whole take, and a small file that does not count it')
         kept = len(V.integrity(src_path).episodes)
         logger.info(f'repair_dataset_v3: {src_path.name} is intact')
         return intact(kept)

@@ -66,3 +66,18 @@ def files_below(path) -> list:
             raise error
     return [file for folder, _, names in os.walk(path, onerror=refused)
             for file in (Path(folder, name) for name in names) if file.is_file()]
+
+
+def fsync_file(path):
+    with open(path, 'r+b') as f:
+        os.fsync(f.fileno())
+
+
+def fsync_folder(path):
+    """The names in the folder on the disk: a file's own flush does not promise them
+    (fsync(2))."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)

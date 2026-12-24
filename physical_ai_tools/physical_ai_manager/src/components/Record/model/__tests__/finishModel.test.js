@@ -141,7 +141,7 @@ describe('finishSteps', () => {
     const why = 'Aufnahme gestoppt: Frame konnte nicht gespeichert werden.';
     const c = finishSteps(session({ state: 'stopped_error' }, { errorText: `${why} ${ERROR_STOP_INCOMPLETE_DE}` }));
     expect(states(c)).toEqual(['finalize:failed', 'upload:skipped', 'register:skipped']);
-    expect(c.title).toBe('Datensatz unvollständig');
+    expect(c.title).toBe('Datensatz nicht abgeschlossen');
     expect(c.steps[0].detail).toBe(ERROR_STOP_INCOMPLETE_DE);
     expect(c.note).toBe(why);
     expect(c.savedAs).toBeNull();
@@ -170,8 +170,11 @@ describe('finishSteps', () => {
     ['HUB_CHANGED_SINCE_CHECK_DE', 'Auf Hugging Face hat sich der Datensatz inzwischen geändert. Es wurde nichts hochgeladen. Öffne den Tab Daten und entscheide, welche Version du behalten willst. Dort steht auch, was „Beide behalten“ bei diesem Datensatz behält.'],
     ['UPLOAD_HUB_DIFFERS_DE', 'Auf Hugging Face gibt es diesen Datensatz schon in einer anderen Version. Es wurde nichts überschrieben. Öffne den Tab Daten, vergleiche beide Versionen und entscheide dort.'],
     // T1-3: neither assumes an online version (the local gate refuses a copy that was never uploaded too)
-    ['UPLOAD_IN_SESSION_DE', 'Nicht hochgeladen: Die Aufnahme dieses Datensatzes wurde unterbrochen und nicht sauber beendet. Auf Hugging Face wurde nichts verändert. Lösche ihn im Tab Daten oder lade dort die Online-Version, falls es eine gibt.'],
-    ['UPLOAD_BROKEN_DE', 'Nicht hochgeladen: Der Datensatz auf dem Roboter ist unvollständig oder beschädigt. Auf Hugging Face wurde nichts verändert. Lösche ihn im Tab Daten oder lade dort die Online-Version, falls es eine gibt.'],
+    ['UPLOAD_IN_SESSION_DE', 'Nicht hochgeladen: Der Datensatz ist nicht vollständig gespeichert. Auf Hugging Face wurde nichts verändert. Wähle im Tab Daten „Reparieren“ oder lade dort die Online-Version, falls es eine gibt.'],
+    ['UPLOAD_DAMAGED_DE', 'Nicht hochgeladen: Der Datensatz ist beschädigt. Auf Hugging Face wurde nichts verändert. Wähle im Tab Daten „Reparieren“: Alle heilen Episoden bleiben erhalten.'],
+    ['UPLOAD_NOT_KNOWN_DE', 'Nicht hochgeladen: Der Datensatz lässt sich nicht öffnen, und der Grund ist nicht bekannt. Er ist unverändert. Wähle im Tab Daten „Reparieren“.'],
+    ['UPLOAD_BROKEN_DE', 'Nicht hochgeladen: Der Datensatz auf dem Roboter ist unvollständig oder beschädigt. Auf Hugging Face wurde nichts verändert. Lade im Tab Daten die Online-Version, falls es eine gibt.'],
+    ['UPLOAD_NOT_CHECKED_DE', 'Nicht hochgeladen: Der Datensatz konnte gerade nicht geprüft werden. Er ist unverändert. Sieh im Tab Daten nach, ob noch genug Speicher frei ist, und versuche es dann noch einmal.'],
     ['SYNC_CONFLICT_DE', 'Dieser Datensatz wurde hier geändert, und auf Hugging Face gibt es inzwischen eine neuere Version. Entscheide im Tab Daten, welche du behalten willst, und starte dann die Aufnahme neu.'],
     ['SYNC_UNKNOWN_DE', 'Der Datensatz hier und der auf Hugging Face sind verschieden, und EduBotics kann nicht erkennen, welcher neuer ist. Entscheide im Tab Daten, welche Version du behalten willst, und starte dann die Aufnahme neu.'],
     ['AUTO_UPLOAD_NO_WORKER_DE', 'Automatisches Hochladen fehlgeschlagen: Der Hugging-Face-Dienst des Roboters konnte nicht starten. Lade den Datensatz später im Tab Daten hoch.'],
@@ -208,11 +211,11 @@ describe('finishSteps', () => {
   });
 
   it('finalize_failed (V1-2): step 1 failed with the server text, nothing uploaded, nothing claimed ready', () => {
-    const why = 'Datensatz konnte nicht abgeschlossen werden — die Aufnahme ist unvollständig und muss neu aufgenommen werden.';
+    const why = 'Datensatz konnte nicht abgeschlossen werden. Öffne den Tab Daten und wähle dort „Reparieren“.';
     const local = finishSteps(session({ state: 'finalize_failed', message: why }, { snapshot: { ...SNAP, pushToHub: false } }));
     expect(states(local)).toEqual(['finalize:failed', 'upload:skipped', 'register:skipped']);
     expect(local.steps[0].detail).toBe(why);
-    expect(local.title).toBe('Datensatz unvollständig');
+    expect(local.title).toBe('Datensatz nicht abgeschlossen');
     expect(local.title).not.toBe(F.titleDone);
     expect(local.savedAs).toBeNull();
     expect(actionIds(local)).toEqual(['newRecording']);
@@ -311,6 +314,56 @@ describe('sessionView', () => {
   });
 });
 
+// The robot's own sentences (record_texts_de.py), as the robot sends them.
+const LOST = (n) => `Episode ${n} wurde nicht gespeichert.`;
+const AGAIN = ' Prüfe, ob noch genug Speicher frei ist, und nimm sie neu auf.';
+const EARLIER = ' Alle Episoden davor sind gesichert; du kannst sie im Tab Daten hochladen.';
+
+describe('an episode whose save failed (2026-12-23): the dataset is whole without it', () => {
+  const taken = (n) => Array.from({ length: n }, (_, i) => (
+    { n: i + 1, outcome: 'saved', durationS: 20, wallMs: NOW - 60000 + i, early: false }));
+  const lost = (n, patch = {}) => session({ state: 'episode_lost', message: LOST(n) + AGAIN + (n > 1 ? EARLIER : '') }, {
+    savedCount: n, episodes: taken(n), ...patch });
+
+  it('the card closes the dataset, names the episode and claims no failed upload', () => {
+    const c = finishSteps(lost(3));
+    expect(c.title).toBe('Episode 3 fehlt');
+    expect(c.eyebrow).toBe('Mit Fehler beendet');
+    expect(states(c)).toEqual(['finalize:done', 'upload:skipped', 'register:skipped']);
+    expect(c.note).toBe(LOST(3) + AGAIN + EARLIER);
+    expect(c.savedAs).toEqual({ label: F.savedLocal, repoId: REPO });
+    expect(actionIds(c)).toEqual(['newRecording']);
+  });
+
+  it('the very first one: nothing is saved, and nothing says so', () => {
+    const c = finishSteps(lost(1));
+    expect(c.title).toBe('Episode 1 fehlt');
+    expect(c.savedAs).toBeNull();
+    expect(sessionView(lost(1)).chip).toEqual({ text: '0 gespeichert', ok: false });
+  });
+
+  it('its row says so, the others stay saved, and it counts nowhere', () => {
+    const v = sessionView(lost(3), { nowWallMs: NOW });
+    expect(v.rows.map((r) => [r.num, r.title, r.sub.split(' · ')[0]])).toEqual([
+      ['–', 'Nicht gespeichert', 'Episode 3'], ['2', 'Episode 2', 'Gespeichert'], ['1', 'Episode 1', 'Gespeichert']]);
+    expect(v.chip.text).toBe('2 gespeichert');
+    expect(v.sum).toEqual({ left: '2 von 3 Episoden', right: 'Gesamt 0:40 min' });
+  });
+
+  it('the same row when the save itself raised, or when its files could not be removed', () => {
+    const raised = lost(3, { errorText: `Aufnahme gestoppt: ${LOST(3)}${AGAIN} ${ERROR_STOP_SAVED_DE}` });
+    raised.finish = { ...EMPTY_FINISH, state: 'stopped_error', endedAt: NOW };
+    expect(sessionView(raised).rows[0].title).toBe('Nicht gespeichert');
+    expect(finishSteps(raised).note).toBe(`Aufnahme gestoppt: ${LOST(3)}${AGAIN}`);
+    const held = lost(3);
+    held.finish = { ...held.finish, state: 'finalize_failed',
+      message: `Datensatz konnte nicht abgeschlossen werden: ${LOST(3)} Öffne den Tab Daten und wähle dort „Reparieren“.` };
+    expect(sessionView(held).rows.map((r) => r.sub.split(' · ')[0])).toEqual([
+      'Episode 3', 'Aufgenommen, Datensatz nicht abgeschlossen', 'Aufgenommen, Datensatz nicht abgeschlossen']);
+    expect(finishSteps(held).title).toBe('Datensatz nicht abgeschlossen');
+  });
+});
+
 describe('sessionView, round 7: an incomplete dataset', () => {
   const rows = (finish, patch = {}) => sessionView(session(finish, {
     episodes: [
@@ -322,13 +375,13 @@ describe('sessionView, round 7: an incomplete dataset', () => {
 
   it('a failed finalize marks every saved row', () => {
     const subs = rows({ state: 'finalize_failed', message: 'Datensatz konnte nicht abgeschlossen werden …' });
-    expect(subs.every((t) => t.startsWith('Gespeichert, Datensatz unvollständig'))).toBe(true);
+    expect(subs.every((t) => t.startsWith('Aufgenommen, Datensatz nicht abgeschlossen'))).toBe(true);
   });
 
   it('an error stop whose finalize failed marks them too; a safe one does not', () => {
     const bad = rows({ state: 'stopped_error' }, { errorText: `Gestoppt. ${ERROR_STOP_INCOMPLETE_DE}` });
-    expect(bad.every((t) => t.startsWith('Gespeichert, Datensatz unvollständig'))).toBe(true);
+    expect(bad.every((t) => t.startsWith('Aufgenommen, Datensatz nicht abgeschlossen'))).toBe(true);
     const ok = rows({ state: 'stopped_error' }, { errorText: `Gestoppt. ${ERROR_STOP_SAVED_DE}` });
-    expect(ok.some((t) => t.includes('unvollständig'))).toBe(false);
+    expect(ok.some((t) => t.includes('nicht abgeschlossen'))).toBe(false);
   });
 });

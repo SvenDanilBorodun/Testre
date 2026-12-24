@@ -226,6 +226,7 @@ class QuotesAndTabNames(unittest.TestCase):
             for name, text in vars(module).items():
                 if isinstance(text, str) and re.search(r'[Ll]ösche ihn|ihn (hier )?(nur )?ganz (ge)?lösch', text):
                     self.assertIn(name, ('OLD_FORMAT_DE', 'UNSUPPORTED_DE', 'REPAIR_IMPOSSIBLE_DE'))
+        self.assertNotIn('neu auf', R.ERROR_STOP_INCOMPLETE_DE + R.FINALIZE_FAILED_DE)
 
     def test_a_refused_upload_during_a_recording_says_upload_not_edit(self):
         """T1-3: an upload refused because the dataset records has its own

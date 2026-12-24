@@ -6,7 +6,7 @@
 
 ``run_home`` step by step, and what became of each:
 
-* A limp arm is put under power first (``begin``). The board does it without a motion.
+* A limp arm is put under power first (``begin``), after the driver's look at it (``torque.Power``).
 * The pose is read anew after that. The driver took the pose from before when that one reading failed; here readings come a
   hundred times a second, so none for ``READING_S`` is a fault and no luck, and a limp arm sinks. Without a new reading
   there is no glide.
@@ -19,6 +19,10 @@
   floor and the tower allow it, and then a warning. The driver wrote that into its log; here it stands on the activation's
   card. Whoever takes the rail meanwhile has it, and the check is over.
 
+Whoever asks takes ``set_out()`` before anything else. What stops the arm, lets go of it or moves it from then on wins,
+whatever this way home waits for at that moment: ``since`` is held against ``Rail.generation`` again before the torque comes
+on, before the latches are cleared and before the glide is sent.
+
 ``/v1/home`` and ``/edubotics/home_arm`` are the driver's two names for it. They clear no latch: that is the activation's."""
 
 from __future__ import annotations
@@ -30,18 +34,20 @@ from typing import NamedTuple, Optional
 from std_srvs.srv import Trigger
 
 from edubotics_robot.arm_bridge import driver
+from edubotics_robot.arm_bridge.torque import OVERTAKEN, READING_S
 from edubotics_runtime.logger import Logger
 
-READING_S = 0.5
 CHECKED_AFTER_S = driver.node.BOOT_HOME_DURATION_S + driver.node.BOOT_HOME_VERIFY_SETTLE_S
 _LOGGER = Logger("edubotics_arm_bridge")
 
 
 class Glide(NamedTuple):
-    """``generation``: the arm is on its way home. ``refused_de``: it is not, and why. Neither: somebody else moves it."""
+    """``generation``: the arm is on its way home. ``refused_de``: it is not, and why. Neither: somebody else moves it, or
+    stopped it. ``freed``: ``clear`` was asked and did it."""
 
     generation: Optional[int] = None
     refused_de: str = ""
+    freed: bool = False
 
 
 class _Reader:
@@ -65,22 +71,30 @@ class Home:
             node.create_service(Trigger, name, self._on_request, callback_group=group)
 
     def _on_request(self, _request, response):
-        since, refusal = self.begin()
+        since = self.set_out()
+        refusal = self.begin(since)
         glide = self.glide(since) if refusal is None else Glide(refused_de=refusal.sentence_de)
         if glide.generation is not None:
             threading.Thread(target=self._arrive_and_say, args=(glide.generation,), daemon=True, name="home-arrival").start()
         response.success = glide.generation is not None
-        response.message = glide.refused_de
+        response.message = glide.refused_de or ("" if response.success else OVERTAKEN.sentence_de)
         return response
 
     def _arrive_and_say(self, generation: int) -> None:
         if warning := self.arrived(generation):
             _LOGGER.warning(warning)
 
-    def begin(self):
-        """``(the generation the glide belongs to, None)`` with the arm under power, or ``(…, why it has none)``."""
-        answer = self._power.now() if self._power.wanted() else None
-        return self._rail.generation, None if answer is None or answer.ok else answer
+    def set_out(self) -> int:
+        """What everything newer is told apart by."""
+        return self._rail.generation
+
+    def _still(self, since: int) -> bool:
+        return self._rail.generation == since
+
+    def begin(self, since: int):
+        """``None`` with the arm under power, or the ``Answer`` why it has none."""
+        answer = self._power.now(lambda: self._still(since)) if self._power.wanted() else None
+        return None if answer is None or answer.ok else answer
 
     def glide(self, since: int, clear=lambda latches: "") -> Glide:
         """``clear(latches)`` is asked once nothing speaks against the glide any more; a sentence of its ends it."""
@@ -92,9 +106,11 @@ class Home:
             pose = driver.node.FeetechArmNode._reading_after_pull_in(_Reader(self._readings), pose)
         if refused := self._refusal(pose):
             return Glide(refused_de=refused)
+        if not self._still(since):
+            return Glide()                       # the latch of what came after the press is a later press's to clear
         if refused := clear(reading.latches):
             return Glide(refused_de=refused)
-        return self._send(pose, since)
+        return self._send(pose, since)._replace(freed=True)
 
     @staticmethod
     def _refusal(pose) -> str:

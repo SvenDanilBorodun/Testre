@@ -112,6 +112,7 @@ class Machine:
         self.number = 0                  # of the pair, from its preparation on: an event of an older one is nothing
         self.arm_link = self.robot_tier = False                   # alive, as far as anybody told
         self.wanted = False              # somebody started the environment and nobody stopped it
+        self.asked_for = False           # „Umgebung starten“ was clicked, and no pair started since
         self.killed = False              # what this phase waits for was killed and is still there
         self.stuck = False               # it was still there ``KILL_WAIT_S`` later
         self.crashes = 0
@@ -149,6 +150,7 @@ class Machine:
             self._answer(request, BUSY)
         else:
             self.starting = request
+            self.asked_for = self.phase is not STARTING          # the pair on its way there was not this click's
             if not self.wanted:
                 self.wanted, self.crashes = True, 0
                 if self.phase is DOWN:
@@ -224,7 +226,8 @@ class Machine:
         if done:
             self.arm_link = self.robot_tier = True
             self._enter(STARTING, READY_S)
-            self._do(START_PAIR)
+            self._do(START_PAIR, self.asked_for)
+            self.asked_for = False
         else:
             self._no_start()
 
@@ -519,8 +522,9 @@ def _give(answer: Future, value) -> None:
         answer.set_result(value)
 
 
-def tier_argv(control: int, arm_link: int) -> list[str]:
-    return spawn.python_argv("-m", "edubotics_robot", "--control", str(control), "--arm-link", str(arm_link))
+def tier_argv(control: int, arm_link: int, asked_for: bool) -> list[str]:
+    return spawn.python_argv("-m", "edubotics_robot", "--control", str(control), "--arm-link", str(arm_link),
+                             *(["--asked-for"] if asked_for else []))
 
 
 def children() -> dict:
@@ -786,9 +790,10 @@ class Supervisor:
             self._step(self._machine.prepared, number, prepared is not None)
         self._events.put(came_back)
 
-    def _start_pair(self) -> None:
+    def _start_pair(self, asked_for: bool) -> None:
         """The arm link first, then the tier, each with one end of ONE new pipe; then the station keeps neither end, or
-        the one would never see the other die."""
+        the one would never see the other die. ``asked_for``: the click's first pair; one that comes back by itself leaves a
+        limp arm limp, for somebody may be holding it."""
         number = self._machine.number
         secret, preamble = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         self._bridge = {"preamble": preamble, "roles": self._prepared.camera_roles,
@@ -801,7 +806,7 @@ class Supervisor:
             self._spawn(ARM_LINK, number, self._arm_link.argv(ends[0].number), [ends[0].number], environment)
             missing.remove(ARM_LINK)
             self._hops.open(secret)
-            self._spawn(ROBOT_TIER, number, self._tier(theirs.number, ends[1].number), [theirs.number, ends[1].number],
+            self._spawn(ROBOT_TIER, number, self._tier(theirs.number, ends[1].number, asked_for), [theirs.number, ends[1].number],
                         environment, (secret, preamble), control)
             missing.remove(ROBOT_TIER)
         except Exception as error:   # noqa: BLE001 - the kind alone: a message may quote the secret

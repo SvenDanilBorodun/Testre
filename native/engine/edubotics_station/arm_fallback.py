@@ -71,12 +71,12 @@ class Session:
     def firmware(self) -> FirmwareInfo:
         return self._client.firmware_info()
 
-    def pose(self) -> Optional[tuple]:
-        """The six joints of one new reading, in radians, or ``None``: the board gives none that is whole."""
+    def reading(self):
+        """One new reading of all six servos (spec B's ``FollowerSample``), or ``None``: the board gives none that is whole."""
         with self._came:
             before = self._reading
             self._came.wait_for(lambda: self._reading is not before, READING_S)
-            return None if self._reading is before else self._reading.q_rad
+            return None if self._reading is before else self._reading
 
     def torque_off(self) -> Result:
         return self._client.torque_off()
@@ -110,10 +110,10 @@ class Fallback:
 
     def falls(self) -> str:
         """``forward``, ``back`` or ``unknown``: today's driver's own answer for where the arm stands."""
-        pose = self._session.pose()
-        if pose is None:
+        reading = self._session.reading()
+        if reading is None:
             return "unknown"
-        return edubotics_sources.load(edubotics_sources.DRIVER_GEOMETRY).limp_fall_direction(pose[:5])
+        return edubotics_sources.load(edubotics_sources.DRIVER_GEOMETRY).limp_fall_direction(reading.q_rad[:5])
 
     def let_go(self) -> Result:
         """The arm goes limp and falls: only on the word of whoever holds it."""

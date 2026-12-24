@@ -5,7 +5,8 @@
 """An arm link and its arm for the tests of the bridge (spec C, C4-09): ``link_iface.ArmLink`` on one thread of its own, on
 every platform, where spec B's soft board needs a C compiler. ``test_arm_bridge_link.py`` holds it and the real one to one
 contract. It writes down every call with its time and its thread, answers as the board does (SPEC-B appendix protocol §5.1),
-and on order differently: ``answer("energise", "read", "read")`` for the next two."""
+and on order differently: ``answer("energise", "read", "read")`` for the next two; ``lose("mode")``: the board does the next
+one, and nobody hears of it (at once here, where the real one takes its two seconds)."""
 
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from typing import NamedTuple
 from edubotics_boardproto import _generated as wire
 from edubotics_boardproto import arm_spec_gen as spec
 from edubotics_boardproto import codes, texts_de
+from edubotics_proc.board_finding import Finding
 from edubotics_robot.arm_bridge.link_iface import REQUEST_S, Answer, Event, LinkState, Sample
 
 PERIOD_S = 0.01
@@ -27,6 +29,7 @@ SEED_RAD_S = 200 * spec.RAD_PER_TICK         # how fast the torque-on pulls a jo
 HEARTBEAT_LIMIT_S = 1.0
 LATCHES = frozenset(wire.BITS["latch"])
 EVENT_OF = {"runaway": "runaway_torque_off", "bus_fault": "bus_fault_latched"}       # every other latch's is its own name
+EDGE = spec.EDGE_REFUSE_MARGIN_TICKS
 WINDOW_RAD = tuple(((lo - 2048) * spec.RAD_PER_TICK, (hi - 2048) * spec.RAD_PER_TICK) for lo, hi in spec.WINDOWS)
 PARAMETERS = {"collision": {"joints": "2"}, "runaway_torque_off": {"joint": 2}, "tracking_stop": {"joint": 2},
               "servo_torque_lost": {"ids": [2]}, "servo_torque_unexpected": {"ids": [2]},
@@ -66,10 +69,12 @@ class FakeLink:
         self.boot_id, self.missed = next(_BOOTS), 0
         self.sampling = True                  # ``False``: no whole reading comes, as with a servo that is silent
         self.gone = False
+        self.found = Finding()                # what the board found on its servos when the session began
         self.calls: list = []
         self._verdict, self._leader, self._connects = verdict, leader, connects
         self._orders = collections.defaultdict(collections.deque)
         self._delay = collections.defaultdict(float)
+        self._lost: collections.Counter = collections.Counter()
         self._todo: queue.Queue = queue.Queue()
         self._session = threading.Event()
         self._path, self._begun = [], 0.0
@@ -82,6 +87,9 @@ class FakeLink:
     # ── what a test orders ─────────────────────────────────────────────────
     def answer(self, what: str, *codes_) -> None:
         self._orders[what].extend(codes_)
+
+    def lose(self, what: str) -> None:
+        self._lost[what] += 1
 
     def delay(self, what: str, seconds: float) -> None:
         self._delay[what] = seconds
@@ -131,7 +139,7 @@ class FakeLink:
 
     def asked(self, *leaving_out) -> list:
         """``(what, given)`` of every call but the heartbeats and what is named."""
-        return [(call.what, call.given) for call in list(self.calls) if call.what not in ("heartbeat", *leaving_out)]
+        return [(call.what, call.given) for call in list(self.calls) if call.what not in ("heartbeat", "finding", *leaving_out)]
 
     # ── its one thread ─────────────────────────────────────────────────────
     def _run(self) -> None:
@@ -194,7 +202,11 @@ class FakeLink:
         time.sleep(self._delay[what])
         self._todo.put(respond)
         try:
-            return answers.get(timeout=REQUEST_S)
+            answer = answers.get(timeout=REQUEST_S)
+            if not self._lost[what]:
+                return answer
+            self._lost[what] -= 1
+            return Answer(False, "busy", sentence("busy"))
         except queue.Empty:
             return Answer(False, "busy", sentence("busy"))
 
@@ -280,6 +292,9 @@ class FakeLink:
                 return "provision_fault"
             if self.state == "setpoint":
                 return "bad_mode"
+            if self.state == "limp" and any(not EDGE <= 2048 + round(q / spec.RAD_PER_TICK) < spec.TICKS_PER_REV - EDGE
+                                            for q in self.position):
+                return "edge"
             self.latches -= {"runaway", "servo_torque_lost", "idle_torque_off"}
             self.state, self._path = "hold", []
             return "ok"
@@ -297,6 +312,10 @@ class FakeLink:
             self.latches -= set(keys)
             return "ok"
         return self._ask("clear_latch", (tuple(sorted(keys)),), clear)
+
+    def finding(self) -> Finding:
+        self._note("finding")
+        return self.found
 
     def latch_sentence(self, latch: str) -> str:
         code = EVENT_OF.get(latch, latch)

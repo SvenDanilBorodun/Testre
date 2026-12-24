@@ -66,7 +66,7 @@ def test_nothing_is_sent_before_activate(rig):
     assert list(rig.bridge.readings.newest.position) == START
     first = next(call for call in rig.link.calls if call.what == "heartbeat")
     assert first.at <= energised(rig)[0], "the engine sees the arm before it puts it under power"
-    assert rig.states[-1] == {**agent().state_payload("idle", "", agent().MSG_IDLE, "v1_studio", False, True, 0),
+    assert rig.states[-1] == {**agent().state_payload("idle", "", ours.ARM_IS_STIFF_DE, "v1_studio", False, True, 0),
                               "seq": rig.states[-1]["seq"]}
 
 
@@ -149,20 +149,23 @@ def test_a_joint_that_stands_wrong_is_said_at_once_and_not_tried_again(rig, code
     assert len(energised(rig)) == 1
 
 
-def test_a_board_without_all_its_servos_says_which_and_goes_on_by_itself(rig):
-    """It gives no whole reading at all: what a student reads is the refusal, and so does who presses anyway."""
+def test_a_board_without_all_its_servos_says_which_and_goes_on_by_itself():
+    """It gives no whole reading at all: what a student reads is what the board found, and so does who presses anyway."""
     import fake_link
+    from bridge_rig import Rig
+    from edubotics_proc.board_finding import Finding
 
-    rig.link.sampling = False
-    rig.link.answer("energise", "missing")
     sentence = fake_link.sentence("missing")
-    rig.until(lambda: rig.states and rig.states[-1]["message"] == sentence)
-    rig.row(follower_state="ok", follower_code="missing", follower_message=sentence, torqued=None)
-    answer = rig.activate()
-    assert (answer.success, answer.message, len(energised(rig))) == (False, sentence, 1)
-    rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", True))
-    rig.until(lambda: rig.bridge.readings.newest and rig.bridge.readings.newest.state == "hold")
-    assert len(energised(rig)) == 2 and rig.state("idle")
+    link = fake_link.FakeLink(START)
+    link.sampling, link.found = False, Finding("missing", sentence)
+    with Rig(link) as rig:
+        rig.until(lambda: rig.states and rig.states[-1]["message"] == sentence)
+        rig.row(follower_state="ok", follower_code="missing", follower_message=sentence, torqued=None)
+        answer = rig.activate()
+        assert (answer.success, answer.message, energised(rig)) == (False, sentence, []), "nobody saw how the arm stands"
+        link.on_its_thread(lambda: setattr(link, "sampling", True))
+        rig.until(lambda: rig.bridge.readings.newest and rig.bridge.readings.newest.state == "hold")
+        assert len(energised(rig)) == 1 and rig.state("idle")
 
 
 @pytest.mark.parametrize("code", ["read", "provision_fault", "not_probed", "bad_mode", "edge"])
@@ -259,7 +262,7 @@ def test_a_try_that_waited_for_the_student_s_off_is_none():
             tick.start()
             time.sleep(0.2)
             assert tick.is_alive()
-            rig.bridge.power.decided()
+            rig.bridge.power.by_itself = False
         tick.join(5)
         assert energised(rig) == []
 
@@ -271,7 +274,7 @@ def test_a_student_s_on_leaves_nothing_to_try():
     with Rig(fake_link.FakeLink(START), spins=False) as rig:
         rig.bridge.heartbeat.flows = True
         rig.until(lambda: rig.bridge.readings.newest)
-        assert rig.bridge.power.now().ok
+        assert rig.bridge.power.now(lambda: True).ok
         rig.bridge.power.tick()
         assert len(energised(rig)) == 1
 
@@ -281,7 +284,7 @@ def test_a_refused_energise_is_the_service_s_answer_byte_for_byte(rig):
     from std_srvs.srv import SetBool
 
     rig.ready()
-    for code in ("edge", "provision_fault", "busy", "bad_mode"):
+    for code in ("edge", "provision_fault", "bad_mode"):
         rig.link.answer("energise", code)
         answer = rig.call(SetBool, "/v1/set_torque", data=True)
         assert (answer.success, answer.message) == (False, fake_link.sentence(code))

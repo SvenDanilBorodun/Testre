@@ -50,6 +50,11 @@ class Board:
     def held(self):
         return self.port.lock
 
+    def lose(self, what: str) -> None:
+        """The board does the next one of these, and every answer to it gets lost on the way."""
+        with self.held():
+            self.softboard.answer_late({"clear_latch": "CLEAR_LATCH", "trajectory": "TRAJ_COMMIT"}.get(what, what.upper()), None)
+
     def restart(self) -> None:
         with self.held():
             self.softboard.reset()

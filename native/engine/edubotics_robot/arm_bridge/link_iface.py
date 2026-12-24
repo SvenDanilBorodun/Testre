@@ -10,11 +10,16 @@ is a moment is the engine's ``time.monotonic()``, which the arm link's process s
 
 ``heartbeat`` and ``setpoint`` never wait and never raise; ``False``: the arm link is gone. Every other call waits for its
 answer, 2.0 s at most (``REQUEST_S``, then ``busy``). The three callbacks come on one thread of the link's, in order; the
-answers come on it as well, so a callback that waits for one, or for whoever waits for one, stops everything."""
+answers come on it as well, so a callback that waits for one, or for whoever waits for one, stops everything.
+
+``busy`` is no „no“: the answer was lost or is late, and the board may have done it (SPEC-B §8.12). What came of it the next
+reading says, never the answer."""
 
 from __future__ import annotations
 
 from typing import Callable, NamedTuple, Optional, Protocol
+
+from edubotics_proc.board_finding import Finding
 
 REQUEST_S = 2.0
 
@@ -77,5 +82,6 @@ class ArmLink(Protocol):
     def energise(self) -> Answer: ...
     def torque_off(self) -> Answer: ...
     def clear_latch(self, keys) -> Answer: ...
+    def finding(self) -> Finding: ...                                           # the board's, when this session began
     def latch_sentence(self, latch: str) -> str: ...                            # when its event did not say it
     def partial_samples(self) -> int: ...                                       # readings that missed a servo, so far

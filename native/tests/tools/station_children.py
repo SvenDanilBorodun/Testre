@@ -112,7 +112,8 @@ class Capture:
 
 def tier_argv(folder: Path):
     """A stand-in for ``supervisor.tier_argv``."""
-    return lambda control, arm_link: _argv("robot", folder, "--control", str(control), "--arm-link", str(arm_link))
+    return lambda control, arm_link, asked_for: _argv("robot", folder, "--control", str(control), "--arm-link", str(arm_link),
+                                                      *(["--asked-for"] if asked_for else []))
 
 
 # ── the children ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -230,6 +231,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     for name in ("--ipc-handle", "--control", "--arm-link"):
         parser.add_argument(name, type=int)
+    parser.add_argument("--asked-for", action="store_true")
     arguments = parser.parse_args(own)
     stage = Stage(Path(folder))
     orders = stage.orders().get(who, {})

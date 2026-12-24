@@ -11,6 +11,13 @@ CLOUD_ARM_LINK_LOST_DE = ("Die Cloud-Inferenz wurde beendet, weil die Verbindung
 CLOUD_BAD_ACTION_DE = ("Die Cloud-Inferenz wurde beendet, weil eine Aktion nicht zu diesem Roboter passt. Bitte starte die "
                        "Inferenz neu.")
 ARM_BOARD_RESTARTED_DE = ("Die Steuerplatine des Roboterarms wurde neu gestartet. Bitte aktiviere den Roboter erneut.")
+ARM_IS_STIFF_DE = ("Der Arm ist bestromt und steht still. Er fährt erst in die Grundstellung, wenn du auf der Startseite auf "
+                   "„Roboter aktivieren“ drückst.")
+ARM_IS_LIMP_DE = ("Der Arm ist weich und bleibt es, bis du auf der Startseite auf „Roboter aktivieren“ drückst. Dann wird er fest "
+                  "und fährt in die Grundstellung.")
+CAME_BACK_DE = "Die Roboter-Umgebung ist nach einem Fehler von selbst neu gestartet."
+OVERTAKEN_DE = ("Der Arm wurde inzwischen angehalten, losgelassen oder von etwas anderem bewegt. Bitte versuche es noch "
+                "einmal, wenn er ruhig steht.")
 RUN_IS_ON_DE = "Gerade läuft eine Cloud-Inferenz. Bitte stoppe sie zuerst und aktiviere dann den Roboter."
 ACTIVATION_FAILED_DE = ("[FEHLER] Die Aktivierung ist fehlgeschlagen. Bitte noch einmal auf „Roboter aktivieren“ drücken. "
                         "Hilft das nicht, bitte die Umgebung neu starten.")

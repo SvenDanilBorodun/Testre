@@ -35,6 +35,7 @@ from edubotics_runtime.logger import Logger
 
 SAID_AGAIN_S = 5.0
 MENDED_S = 2.0
+TOLD_S = 0.2                     # a station that lives takes a line within a millisecond
 ROWS_S = 0.5                     # the count of half readings can change a hundred times a second
 FRESH_S = 1.0
 NO_LEADER = "leader_absent"
@@ -48,6 +49,7 @@ class Events:
         self._activation, self._readings, self._changed = activation, readings, changed
         self.link_state: Optional[LinkState] = None
         self.verdicts = {"follower": ("connecting", ""), "leader": (NO_LEADER, "")}      # (code, sentence)
+        self.bus_fault_de = ""                   # which servo does not answer, while that is so
         self._mending_since: Optional[float] = None
         self._latches: frozenset = frozenset()
         self._said: dict = {}
@@ -81,12 +83,15 @@ class Events:
                 self._rail.interrupted(texts_de.ARM_BOARD_RESTARTED_DE)
                 self._activation.fail(texts_de.ARM_BOARD_RESTARTED_DE)
             return
+        if event.latch == "bus_fault":
+            self.bus_fault_de = event.sentence_de
         if event.latch is not None:
             self._latches |= {event.latch}
             self._latched(event.latch, event.sentence_de)
         self.notice(event.code, event.sentence_de)           # last: a node on its way out may no longer publish
 
     def on_sample(self, sample: Sample) -> None:
+        self.bus_fault_de = ""                   # this is a reading of all six
         new, self._latches = sample.latches - self._latches, sample.latches
         for latch in sorted(new):
             self._latched(latch, self._link.latch_sentence(latch))
@@ -134,19 +139,28 @@ class Rows:
 
     def __init__(self, control, compose, closing: threading.Event) -> None:
         self._control, self._compose, self._closing = control, compose, closing
-        self._new = threading.Event()
+        self._new, self._now, self._told = threading.Event(), threading.Event(), threading.Event()
         self._sent: Optional[dict] = None
         threading.Thread(target=self._run, daemon=True, name="arm-rows").start()
 
     def changed(self) -> None:
         self._new.set()
 
+    def tell_now(self) -> None:
+        """The station has the row as it is now, or takes longer than ``TOLD_S`` and is not waited for."""
+        self._told.clear()
+        self._now.set()
+        self._new.set()
+        self._told.wait(TOLD_S)
+
     def _run(self) -> None:
         while not self._closing.is_set():
             self._new.wait()
             self._new.clear()
+            self._now.clear()
             row = self._compose()
             if row != self._sent:
                 self._sent = row
                 self._control.send("arm_state", **row)
-            self._closing.wait(ROWS_S)
+            self._told.set()
+            self._now.wait(ROWS_S)

@@ -126,6 +126,9 @@ def main(argv=None) -> int:
     parser.add_argument("--arm-link", type=int,
                         help="the inherited end of the pipe to this tier's arm link, which lives as long as this process "
                              "holds it (the arm bridge; without one the tier has no arm)")
+    parser.add_argument("--asked-for", action="store_true",
+                        help="a student's click brought this tier up, not the end of the one before: a limp arm comes under "
+                             "power by itself")
     args = parser.parse_args(argv)
     missing = bootstrap.missing_environment(os.environ)
     if missing:
@@ -146,7 +149,7 @@ def main(argv=None) -> int:
     server = internal_http.InternalServer(secret, end_tier=control.end_tier)
     control.ready_fields["internal_port"] = server.start()
     try:
-        bootstrap.boot(control, internal_secret=secret, arm_link=args.arm_link)
+        bootstrap.boot(control, internal_secret=secret, arm_link=args.arm_link, asked_for=args.asked_for)
     except Exception as error:
         if not _stopped_while_building(error, control):
             raise

@@ -658,8 +658,8 @@ def test_the_real_tier_starts_and_stops(tmp_path, product_python, record_propert
     place = robot_env.Place(root, root / "settings.json", kit_state.KitState(
         tmp_path / "kit", False, policy.Account(ports.user_sid(), ports.account_name())))
 
-    def tier(control, arm_link):
-        return [str(product_python), *supervisor.tier_argv(control, arm_link)[1:]]
+    def tier(*given):
+        return [str(product_python), *supervisor.tier_argv(*given)[1:]]
     with Rig(tmp_path, place=place, tier=tier, capture={}) as rig:
         rig.stage.wait_for("arm-link", "exits")
         started = time.monotonic()

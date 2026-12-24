@@ -92,14 +92,14 @@ def ros_arguments(files) -> list[str]:
     return arguments
 
 
-def boot(control, files=None, *, internal_secret, arm_link=None) -> None:
+def boot(control, files=None, *, internal_secret, arm_link=None, asked_for=False) -> None:
     """The one bootstrap order (module docstring), the Daten sidecar with ``internal_secret`` and the arm bridge over
-    ``arm_link``, the inherited end of its pipe; returns when the node's ``main()`` returned and the sidecar is stopped."""
+    ``arm_link``, the inherited end of its pipe (``asked_for``: by a student's click); returns when the node's ``main()`` returned and the sidecar is stopped."""
     install()
     sys.argv = [sys.argv[0], *ros_arguments(parameter_files() if files is None else files)]
     control.attach(NODE_NAME)
     if arm_link is not None:                 # a tier without one is a developer's: no arm, and no arm's topics
-        arm_bridge.connect(arm_link, control)
+        arm_bridge.connect(arm_link, control, asked_for)
     from physical_ai_server.daten import link_tokens       # stdlib only; the shim is on the path, imported by nothing
     link_secret = secrets.token_bytes(link_tokens.SECRET_BYTES)
     link_tokens.use_process_secret(link_secret)

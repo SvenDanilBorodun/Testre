@@ -18,6 +18,7 @@ from edubotics_armlink import client as _client
 from edubotics_armlink import teleop as _teleop
 from edubotics_boardproto import _generated as _wire
 from edubotics_boardproto import codes, texts_de
+from edubotics_proc import board_finding
 from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState, Sample
 
 ALL_SERVOS = 0x3F
@@ -114,3 +115,9 @@ class LinkAdapter:
 
     def clear_latch(self, keys) -> Answer:
         return self._answer(self._client.clear_latch(keys))
+
+    def finding(self) -> board_finding.Finding:
+        try:
+            return board_finding.of(self._client.firmware_info())
+        except ConnectionError:                  # the session ends just now: the link's state says why
+            return board_finding.Finding()

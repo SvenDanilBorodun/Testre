@@ -16,11 +16,11 @@ from edubotics_robot.arm_bridge import driver
 from edubotics_robot.arm_bridge.activation import Activation
 from edubotics_robot.arm_bridge.events import FRESH_S, Events, Rows
 from edubotics_robot.arm_bridge.heartbeat import Heartbeat
-from edubotics_robot.arm_bridge.home import READING_S, Home
-from edubotics_robot.arm_bridge.link_iface import Event, LinkState, Sample
+from edubotics_robot.arm_bridge.home import Home
+from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState, Sample
 from edubotics_robot.arm_bridge.rail import Rail
 from edubotics_robot.arm_bridge.readings import Readings
-from edubotics_robot.arm_bridge.torque import Power, Services
+from edubotics_robot.arm_bridge.torque import READING_S, Power, Services
 from edubotics_robot.arm_bridge.tower_state import TowerState
 from edubotics_runtime import cospin
 from edubotics_runtime.context import get_default_context
@@ -32,24 +32,28 @@ NODE_NAME, SERVER_NODE = "edubotics_arm_bridge", "physical_ai_server"
 CONNECT_S = 5.0
 TICK_S = 0.05
 COUNTED_S = 10.0                 # one line for the half readings of this long
+NOT_SEEN = Answer(False, "no_readings", driver.agent.MSG_NO_JOINTS)
 _LOGGER = Logger(NODE_NAME)
 
 
 class ArmBridge:
-    def __init__(self, link, control, context=None) -> None:
-        """``control``: the tier's end of its channel to the station. ``context``: a test's own."""
-        self._link, self._context = link, context
+    def __init__(self, link, control, asked_for: bool, context=None) -> None:
+        """``control``: the tier's end of its channel to the station. ``asked_for``: a student's click brought this tier up,
+        and not its own end before. ``context``: a test's own."""
+        self._link, self._asked_for, self._context = link, asked_for, context
         self._closing = threading.Event()
         self.readings = Readings()
         self.heartbeat = Heartbeat(link, self._server)
         self.rail = Rail(link, self._server, lambda answer: self.events.refused(answer))
-        self.power = Power(link, self.readings, self._sees_the_arm, self._power_changed)
+        self.power = Power(link, self.readings, asked_for, ready=self._sees_the_arm, unseen=self._why_unseen,
+                           before=lambda: self.rows.tell_now(), changed=self._power_changed, stiff=self._stands_stiff)
         self.home = Home(link, self.readings, self.rail, self.power, self._closing)
-        self.activation = Activation(link, self.home, self.power, self._why_not)
+        self.activation = Activation(link, self.home, self.readings, self._why_not, self._at_rest)
         self.rows = Rows(control, self._row, self._closing)
         self.events = Events(link, self._server, self.rail, self.activation, self.readings, self.rows.changed)
         self.tower = TowerState(self.readings, self._closing)
         self._counted, self._count_at = 0, 0.0
+        self._noted = False                      # the board's notes on its servos were said
         link.on_sample, link.on_event, link.on_link_state = self._on_sample, self._on_event, self._on_link_state
 
     def connect(self) -> None:
@@ -84,6 +88,9 @@ class ArmBridge:
         self.readings.on_sample(sample)
         self.power.on_sample(sample)
         self.events.on_sample(sample)
+        if was is None and not self._asked_for:
+            _LOGGER.warning(f"[WARNUNG] {texts_de.CAME_BACK_DE} "
+                            f"{texts_de.ARM_IS_STIFF_DE if sample.powered else texts_de.ARM_IS_LIMP_DE}")
         if was is None or was.powered != sample.powered:
             self.rows.changed()
 
@@ -98,6 +105,7 @@ class ArmBridge:
     def _tick(self) -> None:
         self.rail.watch()
         self.events.tick()
+        self._say_the_notes()
         self.power.tick()
         now, partial = time.monotonic(), self._link.partial_samples()
         if partial != self._counted and now - self._count_at >= COUNTED_S:
@@ -122,6 +130,31 @@ class ArmBridge:
         state = self.events.link_state
         return state is not None and state.follower == "ok" and self.heartbeat.flows
 
+    def _say_the_notes(self) -> None:
+        """What today's driver says of its servos at every start and goes on."""
+        if not self._noted and self._sees_the_arm():
+            self._noted = True
+            for note in self._link.finding().notes_de:
+                _LOGGER.warning(note)
+
+    def _why_unseen(self) -> Answer:
+        """Why there is no reading of all six servos."""
+        if self.events.bus_fault_de:
+            return Answer(False, "bus_fault_latched", self.events.bus_fault_de)
+        found = self._link.finding()
+        return Answer(False, found.code, found.sentence_de) if found.sentence_de else NOT_SEEN
+
+    def _stands_stiff(self) -> None:
+        _LOGGER.info(f"[INFO] {texts_de.ARM_IS_STIFF_DE}")
+        self.activation.power("")
+
+    def _at_rest(self) -> str:
+        """How the arm of a robot stands that nobody activated."""
+        newest = self.readings.now(FRESH_S)
+        if newest is None or not newest.powered and self.power.by_itself:
+            return driver.agent.MSG_IDLE         # nobody knows, or it is about to change
+        return texts_de.ARM_IS_STIFF_DE if newest.powered else texts_de.ARM_IS_LIMP_DE
+
     def _power_changed(self) -> None:
         self.activation.power("" if self.power.refusal is None else self.power.refusal.sentence_de)
         self.rows.changed()
@@ -134,11 +167,13 @@ class ArmBridge:
         if self.rail.in_setpoint or getattr(self._server(), "on_inference", False):
             return texts_de.RUN_IS_ON_DE, False
         if self.readings.now(READING_S) is None:
-            refusal = self.power.refusal
-            return driver.agent.MSG_NO_JOINTS if refusal is None else refusal.sentence_de, True
+            refusal = self.power.refusal or NOT_SEEN
+            return refusal.sentence_de, True
         return None
 
     def _row(self) -> dict:
+        """``torqued`` is true before the arm is: a tier that dies in that moment leaves an arm that is held, and its last word
+        is what the station believes then (``Supervisor``'s docstring)."""
         state, verdicts, refusal = self.events.link_state, self.events.verdicts, self.power.refusal
         code, sentence_de = verdicts["follower"]
         if code == "ok" and refusal is not None:
@@ -147,5 +182,5 @@ class ArmBridge:
         return {"follower_state": state.follower if state else "connecting", "follower_code": code,
                 "follower_message": sentence_de, "leader_state": state.leader if state else "absent",
                 "leader_code": verdicts["leader"][0], "leader_message": verdicts["leader"][1],
-                "torqued": None if newest is None else newest.powered, "partial_samples": self._link.partial_samples()}
+                "torqued": True if self.power.coming else None if newest is None else newest.powered, "partial_samples": self._link.partial_samples()}
 

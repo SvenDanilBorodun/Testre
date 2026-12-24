@@ -105,9 +105,14 @@ def test_the_tower_judges_the_reading_after_the_pull_in(tower, monkeypatch):
 
 
 def test_a_joint_that_cannot_be_pulled_in_is_judged_at_once(tower):
-    with rig_at([*START[:5], -450 * TICK]) as rig:
-        rig.link.answer("energise", "edge")
-        rig.until(lambda: rig.states and rig.states[-1]["state"] == "failed")
+    """After hand guiding, the one torque-on nobody looks at first (``torque.Power``): the claw 40° below its window."""
+    from std_srvs.srv import SetBool
+
+    with rig_at(START) as rig:
+        rig.ready()
+        assert rig.call(SetBool, "/v1/set_torque", data=False).success
+        rig.link.on_its_thread(lambda: rig.link.position.__setitem__(5, -450 * TICK))
+        rig.until(lambda: rig.bridge.readings.newest.position[5] < 0)
         begun = time.monotonic()
         assert rig.activate().success
         rig.until(lambda: rig.states[-1]["message"] == driver().TOWER_GLIDE_UNJUDGEABLE_DE)
@@ -163,7 +168,8 @@ def test_a_program_that_moves_the_arm_meanwhile_is_not_glided_over():
 
     with rig_at(START) as rig:
         rig.ready()
-        since, refusal = rig.bridge.home.begin()
+        since = rig.bridge.home.set_out()
+        refusal = rig.bridge.home.begin(since)
         rig.server.rail.publish(message([(0.5, NEXT := [0.3, *START[1:]])]))
         rig.until(lambda: rig.asked()[-1][0] == "trajectory")
         glide = rig.bridge.home.glide(since)

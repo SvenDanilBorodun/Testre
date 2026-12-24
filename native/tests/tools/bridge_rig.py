@@ -110,7 +110,9 @@ class Control:
 class Rig:
     """``with Rig(link) as rig``: the bridge is connected, its node made before the server's, and eight workers run."""
 
-    def __init__(self, link, *, node_after_s: float = 0.0, spins: bool = True) -> None:
+    def __init__(self, link, *, node_after_s: float = 0.0, spins: bool = True, asked_for: bool = True) -> None:
+        """``asked_for``: „Umgebung starten“ brought the tier up, and not the end of the one before."""
+        self.asked_for = asked_for
         self.link, self.control = link, Control()
         self._node_after_s, self._spins = node_after_s, spins
         self.context = Context()
@@ -121,7 +123,7 @@ class Rig:
         self.broke: list = []                    # what a callback raised: it ends the node's executor
 
     def __enter__(self) -> "Rig":
-        self.bridge = ArmBridge(self.link, self.control, self.context)
+        self.bridge = ArmBridge(self.link, self.control, self.asked_for, self.context)
         self.bridge.connect()
         rclpy.init(context=self.context)
         self.bridge.create_node()

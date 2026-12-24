@@ -37,11 +37,12 @@ class World:
         self.bridge = None             # the pair the living capture process sends pictures to
         self.asked = 0                 # requests get numbers; which one is which does not change a state
         self.open: tuple = ()          # requests that nobody has answered
+        self.clicked = False           # „Umgebung starten“, and no pair since
         self.wrong: tuple = ()
 
     def key(self) -> tuple:
         m = self.machine
-        return (m.phase, m.deadline is not None, m.arm_link, m.robot_tier, m.wanted, m.killed, m.stuck, m.crashes, m.leaving,
+        return (m.phase, m.deadline is not None, m.arm_link, m.robot_tier, m.wanted, m.asked_for, self.clicked, m.killed, m.stuck, m.crashes, m.leaving,
                 m.starting is not None, len(m.stopping), len(m.looking), m.capture, m.bridge, m.capture_crashes,
                 m.capture_deadline is not None, self.alive, self.bridge == m.number if self.bridge else None,
                 tuple(sorted(kind for kind, _ in self.open)), self.wrong)
@@ -64,6 +65,8 @@ class World:
                 if given is s.CAPTURE:
                     world.bridge = None
             method, *arguments = change
+            if method == "start" and world.machine.starting is None:
+                world.clicked = True
             actions = world.machine.step(now, getattr(world.machine, method), *arguments)
             told = told or bool({action for action, *_ in actions} & {s.ANSWER, s.SAY, s.NOT_BACK})
             world.did(actions)
@@ -90,6 +93,9 @@ class World:
                     self.wrong += ("two arm links",)
                 if s.ROBOT_TIER in self.alive:
                     self.wrong += ("two robot tiers",)
+                if given[0] and not self.clicked:
+                    self.wrong += ("a pair nobody clicked for switches the arm on",)
+                self.clicked = False
                 self.alive |= {s.ARM_LINK, s.ROBOT_TIER}
             elif action is s.START_CAPTURE:
                 if s.CAPTURE in self.alive:

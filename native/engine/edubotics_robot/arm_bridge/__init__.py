@@ -22,13 +22,14 @@ before it sends."""
 from __future__ import annotations
 
 
-def connect(number: int, control):
-    """The bridge over the inherited end ``number``; its node follows with ``rclpy.init()``. Once ``bootstrap.install()`` ran."""
+def connect(number: int, control, asked_for: bool):
+    """The bridge over the inherited end ``number``; its node follows with ``rclpy.init()``. Once ``bootstrap.install()`` ran.
+    ``asked_for``: a student's click brought this tier up, so its arm comes under power by itself (``torque.Power``)."""
     from edubotics_robot.arm_bridge.bridge import ArmBridge
     from edubotics_robot.arm_bridge.link_adapter import LinkAdapter
     from edubotics_runtime import cospin
 
-    bridge = ArmBridge(LinkAdapter.from_handle(number), control)
+    bridge = ArmBridge(LinkAdapter.from_handle(number), control, asked_for)
     cospin.at_init(bridge.create_node)
     bridge.connect()
     return bridge

@@ -16,12 +16,17 @@ another robot, and a guess would move this one. No slope, span or limit is judge
 
 **A run ends once**, by the node's own ``_end_inference``, in the node's default group like its tick: by a timer that runs
 once. Whatever latched the board, or the arm link that is gone, ended the setpoint mode too, so that run gets no setpoint
-and no ``mode`` any more. A run that ended otherwise is followed by ``mode('hold')`` from the 20 Hz watch, asked again until
+and no ``mode`` any more. A run whose first row waited for that mode while somebody stopped it sends no row, and a mode
+whose answer was lost counts as entered (SPEC-B §8.12): the board may stand in it. A run that ended otherwise is followed by ``mode('hold')`` from the 20 Hz watch, asked again until
 the board has answered. What a run has left on its way here is dropped, for as a trajectory it would run after the end: a
 message is a run's while the watch has not seen that end with nothing waiting (``_run``).
 
 ``_lock`` keeps the two changes of mode, the setpoints and a glide apart. It is held for as long as a request takes, so the
-link's own thread, which brings the answer, never waits for it: ``interrupted`` only sets what the others look at."""
+link's own thread, which brings the answer, never waits for it: ``interrupted`` only sets what the others look at.
+
+**``generation``** is the number of whoever moved or stopped the arm last. What sets out for more than one request (a press, a
+service) takes it before its first wait and looks at it again right before each step: another number, and something newer
+stopped the arm, or has it. That is the one rule against a stop that is wiped out by what was asked for before it."""
 
 from __future__ import annotations
 
@@ -100,10 +105,9 @@ class Rail:
 
     def _run_along(self, names, points, purpose: str):
         answer = self._link.trajectory(list(names), points, purpose)
-        if answer.ok:
+        if answer.ok or answer.code == "busy":               # „busy“: it may be on its way all the same
             self.generation = next(self._changes)
-            return None
-        return answer
+        return None if answer.ok else answer
 
     def _set(self, message):
         run = getattr(self._server(), "_cloud_run", None)
@@ -118,15 +122,16 @@ class Rail:
             return None
         if not self.in_setpoint:
             answer = self._link.mode("setpoint")
-            if answer.overtaken or run is self._over:           # a stop came first; the next message asks again, or none does
+            if answer.overtaken:                 # a stop came first; the next message asks again, or none does
                 return None
             if not answer.ok:
-                self._left = run
                 self.end(run, answer.sentence_de)
-                return None
+                if answer.code != "busy":
+                    return None
             self.generation = next(self._changes)
-        self._entered = run
-        self._link.setpoint(*row)
+        self._entered = run                      # on „busy“ as well: then the watch says ``hold``
+        if run is not self._over and self._inferring() and self._server()._cloud_run is run:
+            self._link.setpoint(*row)
         return None
 
     # ── the bridge's other callbacks ───────────────────────────────────────
@@ -149,18 +154,19 @@ class Rail:
                 return None, None
             mine = self.generation = next(self._changes)     # before it is asked: who interrupts meanwhile is seen
             answer = self._link.trajectory(JOINT_NAMES, points, "home")
-            if answer.ok and not answer.overtaken:
+            if answer.ok and not answer.overtaken or answer.code == "busy":      # then the check of the arrival tells
                 return mine, None
             return None, None if answer.overtaken else answer
 
-    def interrupted(self, reason_de=None) -> None:
+    def interrupted(self, reason_de=None) -> int:
         """Whatever moved the arm does so no longer, by the board's word or by somebody's; from any thread. ``reason_de``:
-        the board, or the link to it, gave up by itself, and with that a cloud run is over."""
-        self.generation = next(self._changes)
+        the board, or the link to it, gave up by itself, and with that a cloud run is over. The new generation."""
+        mine = self.generation = next(self._changes)
         run = getattr(self._server(), "_cloud_run", None)
         if reason_de is not None and run is not None:
             self._left = run
             self.end(run, reason_de)
+        return mine
 
     def end(self, run, reason_de: str) -> None:
         """Once for a run, by whoever asks first: in the node's default group, so it never runs beside the node's tick."""

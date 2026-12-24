@@ -831,6 +831,7 @@ export default function DatenPage() {
           sub={prog.meta.sub || ''}
           steps={prog.meta.steps || []}
           step={prog.row ? stepOfStage(prog.meta.op, prog.row.stage) : 0}
+          row={prog.row}
         />
       ) : null}
     </div>

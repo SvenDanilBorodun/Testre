@@ -399,7 +399,8 @@ const DATEN_COPY = deepFreeze({
   },
 
   progress: {
-    wait: 'Bitte warte kurz. Der Roboter bleibt währenddessen nutzbar.',
+    wait: 'Bitte warte. Bei einem großen Datensatz kann das einige Minuten dauern. Der Roboter bleibt währenddessen nutzbar.',
+    count: '{done} von {total}',
     deleteTitle: 'Episoden werden gelöscht …',
     deleteSteps: ['Daten neu schreiben', 'Videos schneiden – ohne Qualitätsverlust', 'Ergebnis prüfen'],
     mergeTitle: 'Datensätze werden zusammengeführt …',

@@ -19,6 +19,7 @@ import toast from 'react-hot-toast';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import DatenPage from '../DatenPage';
+import ProgressDialog from '../dialogs/ProgressDialog';
 import COPY from '../../../features/editDataset/datenCopy';
 import { UNREADABLE_DIGEST } from '../../../features/editDataset/datenContract';
 import { HINT_POLL_MAX_MS, UNREADABLE_SLOW_MS } from '../../../features/editDataset/hooks/useDatenSession';
@@ -794,6 +795,19 @@ describe('conflict: „Beide behalten" first and default (§E10)', () => {
     act(() => setDaten({ jobs: [{ job_id: 'job-1', op: 'keep_both', state: 'done', datasets: [C], outputs: [C], stage: null, done: 3, total: 3, unit: 'steps' }] }));
     await waitFor(() => expect(screen.queryByTestId('dat-progress')).toBeNull());
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Beide Versionen sind zusammengeführt und hochgeladen (15 Episoden).', expect.anything()));
+  });
+
+  it('a job that takes minutes counts within its step: the page showed no sign of life while a torn table was made again', () => {
+    const steps = COPY.progress.repairSteps;
+    const shown = (row) => {
+      const { container, unmount } = render(<ProgressDialog title="t" steps={steps} step={0} row={row} />);
+      const text = [...container.ownerDocument.querySelectorAll('[data-step-state]')].map((li) => li.textContent);
+      unmount();
+      return text;
+    };
+    expect(shown({ done: 12, total: 50 })).toEqual([`${steps[0]} (12 von 50)`, steps[1], steps[2]]);
+    [null, { done: 0, total: 50 }, { done: 1, total: 1 }].forEach((row) => expect(shown(row)).toEqual(steps));
+    expect(COPY.progress).toMatchObject({ wait: expect.stringContaining('einige Minuten') });
   });
 
   it('the upload compare dialog: „Beide behalten" first and FOCUSED, sending the dialog\'s head', async () => {

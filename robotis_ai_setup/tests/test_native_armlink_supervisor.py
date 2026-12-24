@@ -17,6 +17,7 @@ JUMP a newer motion command overtook (``ok``, ``detail`` 1: no code, no sentence
 from __future__ import annotations
 
 import gc
+import logging
 import os
 import sys
 import threading
@@ -107,6 +108,8 @@ class Rediscovery(RigCase):
 
     def test_a_client_whose_board_was_unplugged_is_forgotten(self):
         """Else each pulled cable leaves one behind, 14 KB with all it knew (the long run, 2026-12-24)."""
+        logging.disable(logging.CRITICAL)                # pytest keeps each record, and with its error the client's frame
+        self.addCleanup(logging.disable, logging.NOTSET)
         rig = self.rig(leader_pose=None, rediscover=lambda rig: D.FollowerLink(
             "follower-sim", *(lambda client, result: (client, result.hello_ack))(*rig.new_port_client())))
         gone = []

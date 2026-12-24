@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import ctypes
 import gc
-import os
 from pathlib import Path
 import sys
 import threading
@@ -146,7 +145,7 @@ def windows(monkeypatch):
         monkeypatch.setattr(win_api, "api", lambda: fake)
         monkeypatch.setattr(win_spawn, "open", lambda file, *_a, **_k: file, raising=False)
         monkeypatch.setattr(win_spawn, "os", types.SimpleNamespace(
-            set_handle_inheritable=fake.set_handle_inheritable, O_RDONLY=0, path=os.path, environ={"SYSTEMROOT": "C:\\Windows"}))
+            set_handle_inheritable=fake.set_handle_inheritable, O_RDONLY=0))
         monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
         monkeypatch.setattr(ctypes, "WinError", lambda code, text: OSError(code, text), raising=False)
         return fake
@@ -202,63 +201,6 @@ def test_a_start_that_fails_anywhere_leaves_nothing_open(windows, fail):
 def test_an_environment_entry_that_is_none_is_refused(entry):
     with pytest.raises(ValueError):
         win_spawn.environment_block(entry)
-
-
-@pytest.fixture
-def held(windows, monkeypatch):
-    """The start of the one program whose token is kept, on a Windows that keeps its books."""
-    def install(fail=None, ends=True):
-        fake = windows(None if fail == "OpenProcessToken" else fail)
-        fake.waits = []
-
-        def open_token(process, access, out):
-            assert process in fake.open and access == 0x8, "TOKEN_QUERY of the program that was started"
-            if fail == "OpenProcessToken":
-                return 0
-            out._obj.value = fake.token = fake._handle()
-            return 1
-
-        def wait(handle, milliseconds):
-            assert handle in fake.open
-            fake.waits.append(milliseconds)
-            return 0 if ends else fake.WAIT_TIMEOUT
-        fake.OpenProcessToken, fake.WaitForSingleObject, fake.GetExitCodeProcess = open_token, wait, lambda handle: 1
-        jobs = []
-
-        class Job:
-            handle = 0x90
-
-            def __init__(self, limits) -> None:
-                jobs.append(limits)
-
-            def close(self) -> None:
-                assert not fake.waits, "ended first, then waited for"
-                jobs.append("closed")
-        monkeypatch.setattr(win_spawn, "Job", Job)
-        fake.jobs = jobs
-        return fake
-    return install
-
-
-@pytest.mark.parametrize("ends", [True, False], ids=["it ends", "it does not end in time"])
-def test_a_token_of_the_container_is_held_and_nothing_else_of_its_program(held, ends):
-    fake = held(ends=ends)
-    folder = win_spawn.HeldFolder(win_spawn.Container(SID, "C:\\Local/Packages/x/AC"), "C:\\app\\python.exe")
-    call = next(call for call in fake.calls if call[0] == "CreateProcessW")
-    assert call[2] == 'C:\\app\\python.exe -I -c ""' and call[6] == "C:\\Local/Packages/x/AC"
-    assert call[5] == "LOCALAPPDATA=C:\\Local\0SYSTEMROOT=C:\\Windows\0\0"
-    assert fake.jobs == [win_limits.limits("python", 1), "closed"] and len(fake.waits) == 1
-    assert fake.open == {fake.token} and all(file.closed for file in fake.files)
-    del folder
-    assert fake.open == set()
-
-
-@pytest.mark.parametrize("fail", ["CreateProcessW", "OpenProcessToken"])
-def test_a_token_that_is_not_to_be_had_leaves_nothing_open(held, fail):
-    fake = held(fail)
-    with pytest.raises(OSError):
-        win_spawn.HeldFolder(win_spawn.Container(SID, "C:\\Local/Packages/x/AC"), "C:\\app\\python.exe")
-    assert fake.open == set() and fake.jobs[-1] == "closed" and all(file.closed for file in fake.files)
 
 
 class JobWindows:

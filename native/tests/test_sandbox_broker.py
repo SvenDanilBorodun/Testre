@@ -681,8 +681,8 @@ def test_names_windows_cannot_hold_are_refused_in_german(rig, files, sentence):
 # ── what the robot side must send ──────────────────────────────────────────
 
 @pytest.mark.depsfree
-@pytest.mark.parametrize("pipe", [None, 7, "", "/run/edubotics/code/rpc.sock", "\\\\.\\pipe\\LOCAL\\edubotics-rpc-1",
-                                  "\\\\.\\pipe\\edubotics-rpc-" + "0" * 32, "\\\\.\\pipe\\LOCAL\\edubotics-rpc-" + "0" * 32 + "\n"])
+@pytest.mark.parametrize("pipe", [None, 7, "", "/run/edubotics/code/rpc.sock", "\\\\.\\pipe\\edubotics-rpc-1",
+                                  "\\\\.\\pipe\\LOCAL\\edubotics-rpc-" + "0" * 32, "\\\\.\\pipe\\edubotics-rpc-" + "0" * 32 + "\n"])
 def test_a_start_without_its_pipe_is_refused(rig, pipe):
     program = rig.start("print(1)\n", rpc_pipe=pipe)
     program.wait()
@@ -716,7 +716,6 @@ def test_the_fake_wall_has_the_real_ones_shape():
         fake = inspect.signature(getattr(fake_sandbox, name))
         assert list(fake.parameters) == list(inspect.signature(getattr(real, name)).parameters), name
     assert list(inspect.signature(fake_sandbox._Program.shared).parameters) == list(inspect.signature(real.Contained.shared).parameters)
-    assert list(inspect.signature(fake_sandbox.HeldFolder).parameters) == list(inspect.signature(real.HeldFolder).parameters)
     for name in ("__init__", "next_message", "standing", "terminate", "close"):
         assert list(inspect.signature(getattr(fake_sandbox.Job, name)).parameters) == list(
             inspect.signature(getattr(real.Job, name)).parameters), name
@@ -884,6 +883,14 @@ def test_a_compiler_that_met_a_limit_made_no_compile_error(rig, monkeypatch):
     program = rig.run("public class Main { }\n", "java")
     assert [event["ev"] for _, event in program.events] == ["started", "exited"], program.story()
     assert program.end == {"ev": "exited", "code": -9, "kind": "memory"}
+
+
+@needs_java
+def test_java_says_that_its_memory_is_full_though_the_look_at_the_fault_finds_none(rig):
+    program = rig.run("public class Main {\n  static class Voll extends OutOfMemoryError {\n    @Override\n"
+                      "    public StackTraceElement[] getStackTrace() { throw new OutOfMemoryError(); }\n  }\n"
+                      "  public static void main(String[] a) { throw new Voll(); }\n}\n", "java")
+    assert program.end == {"ev": "exited", "code": 1} and (program.report or {}).get("kind") == "memory", program.story()
 
 
 @needs_java

@@ -21,7 +21,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import sandbox_rig  # noqa: E402
-from sandbox_rig import WINDOWS, product  # noqa: E402
+from sandbox_rig import WINDOWS, fake_sandbox, product  # noqa: E402
 
 from edubotics_sandbox import run_folder, self_test, texts_de  # noqa: E402
 
@@ -199,6 +199,22 @@ def test_programs_that_follow_each_other_at_once_all_reach_the_robot(rig):
         closing[-1].start()
     for one in closing:
         one.join(sandbox_rig.RUN_S)
+
+
+@pytest.mark.depsfree
+@pytest.mark.skipif(WINDOWS, reason="there programs do it: test_nothing_a_program_shuts_…")
+def test_programs_that_shut_the_containers_folder_take_nothing_from_the_next(rig):
+    """What run 51482940508 let a program do: with the folder kept alive for the pipes, one student switched text programs off
+    for everybody at that PC until „Umgebung starten"."""
+    for _ in range(2):
+        for _ in range(2):
+            program = rig.start("import time\nprint('da')\ntime.sleep(600)\n")
+            program.line("da")
+            fake_sandbox.containers_folder.shut = True
+            rig.ask({"ev": "kill", "run_id": program.run_id})
+            program.until(lambda program=program: program.end["ev"] == "exited")
+        program = rig.run(CALLS["python"][0])
+        assert program.said == ["da"] and ("log", ["x"]) in program.calls, program.story()
 
 
 # What the broker's token keeps alive between two students besides the pipes' folder: the container's folder of named objects

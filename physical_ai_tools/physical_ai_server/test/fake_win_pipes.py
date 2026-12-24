@@ -52,8 +52,6 @@ from collections import deque
 
 INFINITE = 0xFFFFFFFF
 USER_SID = 'S-1-5-21-1111111111-2222222222-3333333333-1001'
-SESSION = 3
-_SID = re.compile(r'S-1(-\d+)+')
 _ERRNO = {2: 2, 5: 13, 109: 32, 232: 32}          # PC/errmap.h; every other one is EINVAL
 
 
@@ -438,9 +436,8 @@ class Kernel:
 
 
 _DLLS = {
-    'kernel32': {'GetCurrentProcess', 'GetCurrentProcessId', 'ProcessIdToSessionId', 'CloseHandle', 'LocalFree',
-                 'GetAppContainerNamedObjectPath'},
-    'advapi32': {'OpenProcessToken', 'GetTokenInformation', 'ConvertSidToStringSidW', 'ConvertStringSidToSidW',
+    'kernel32': {'GetCurrentProcess', 'CloseHandle', 'LocalFree'},
+    'advapi32': {'OpenProcessToken', 'GetTokenInformation', 'ConvertSidToStringSidW',
                  'ConvertStringSecurityDescriptorToSecurityDescriptorW', 'GetSecurityInfo'},
 }
 
@@ -493,13 +490,6 @@ class _Security:
     def GetCurrentProcess(self):
         return 2**64 - 1
 
-    def GetCurrentProcessId(self):
-        return 4711
-
-    def ProcessIdToSessionId(self, _pid, session):
-        session.value = SESSION
-        return 1
-
     def OpenProcessToken(self, process, access, token):
         assert process == 2**64 - 1 and access == 0x0008
         token.value = self.kernel.new_handle('token')
@@ -522,12 +512,6 @@ class _Security:
         text.value = ctypes.addressof(block)
         return 1
 
-    def ConvertStringSidToSidW(self, text, sid):
-        if not _SID.fullmatch(text):
-            return self._fail(1337)                 # ERROR_INVALID_SID
-        sid.value = self.kernel.allocate(text)
-        return 1
-
     def ConvertStringSecurityDescriptorToSecurityDescriptorW(self, text, revision, descriptor, _size):
         if revision != 1 or not re.fullmatch(r'(O:S[-\d]+)?D:P(\(A;;(GA|GRGW|0x[0-9a-f]+);;;S(-\d+)+\))+', text):
             return self._fail(1336)                 # ERROR_INVALID_ACL
@@ -542,15 +526,6 @@ class _Security:
         owner.value = descriptor.value + 32         # inside the descriptor, freed with it
         self.kernel.descriptors[owner.value] = (None, found[1] if found else USER_SID)
         return 0
-
-    def GetAppContainerNamedObjectPath(self, token, sid, length, path, needed):
-        assert token is None
-        text = 'AppContainerNamedObjects\\' + self._sid(sid)
-        needed.value = len(text) + 1
-        if path is None or length <= len(text):
-            return self._fail(122)
-        path.value = text
-        return 1
 
     def LocalFree(self, address):
         if self.kernel.descriptors.pop(address, None) is None:

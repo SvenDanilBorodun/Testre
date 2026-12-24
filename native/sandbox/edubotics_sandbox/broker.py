@@ -53,7 +53,7 @@ CONTROL_CONNECTIONS = 8                      # at a time: a run's own, its kill,
 RETRY_S = 0.1                                # a control pipe that has no free place
 CLEAN_UP_S = 10.0                            # the last run's folder, when the broker ends
 HELD_AGAIN_S = 10.0                          # after a folder somebody held; the sentence says „in einer Minute"
-_DATA_PIPE = re.compile(re.escape(code_transport.LOCAL_PREFIX) + r"edubotics-rpc-[0-9a-f]{32}")
+_DATA_PIPE = re.compile(re.escape(code_transport.PIPE_PREFIX) + r"edubotics-rpc-[0-9a-f]{32}")
 _log = logging.getLogger("edubotics_sandbox")
 
 
@@ -65,7 +65,6 @@ class Broker(supervisor.Supervisor):
         self.container, self.runtime, self.address = container, runtime, address
         self.judging = False                 # nobody is served yet, and whoever comes is told to wait
         self.off: dict = {}                  # the languages that do not run here, with the sentence that says so
-        self._folder: Optional[win_spawn.HeldFolder] = None      # of the container's pipes; never let go of
 
     @property
     def stopping(self) -> bool:
@@ -151,22 +150,12 @@ class Broker(supervisor.Supervisor):
         """Judge both languages; those that do not run are refused from then on, each start with the true sentence. The
         failures are answered."""
         self.judging = True
-        self.hold_the_folder()
         in_the_way = self._share_the_runtime()
         failures = {language: failure._replace(detail=f"{failure.detail}{in_the_way}")
                     for language, failure in self_test.judge(self, self_test.LANGUAGES).items()}
         self.off = dict.fromkeys(failures, self_test.outage(failures))
         self.judging = False
         return failures
-
-    def hold_the_folder(self) -> None:
-        """Before the first pipe of a run is made. A broker that cannot goes on: programs run without it, but one that starts
-        right after another may find no robot."""
-        if self._folder is None:
-            try:
-                self._folder = win_spawn.HeldFolder(self.container, self.runtime.python)
-            except OSError as error:
-                _log.error("the folder of the container's pipes is not held: %s", error)
 
     def _share_the_runtime(self) -> str:
         """Every file of the runtime has to name the container, or a program meets the one that does not in the middle of a

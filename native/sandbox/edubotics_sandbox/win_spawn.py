@@ -14,9 +14,6 @@ folder it may write, is each account's own.
 processors, nothing of the user interface outside it, no way out (no breakaway is allowed), and an end for all of them
 at once - when the broker says so, or when the broker is gone and Windows closes the one handle there is.
 
-**The pipes' folder** is Windows' own, and it is there as long as a token of the container is; so the broker holds one
-(``HeldFolder``).
-
 The program is IN the job from its creation (``PROC_THREAD_ATTRIBUTE_JOB_LIST``, as Chromium starts its targets), so there
 is no moment, suspended or not, in which it exists outside. It inherits its three standard handles, the breakpoint
 pipe's end, and no other handle of the broker.
@@ -27,7 +24,6 @@ This module and ``edubotics_proc.spawn`` are the only two places of the native a
 
 from __future__ import annotations
 
-import contextlib
 import ctypes
 import math
 import os
@@ -48,7 +44,6 @@ if sys.platform == "win32":
     import msvcrt
 
 _ALREADY_EXISTS = 183
-ENDS_WITHIN_S = 5.0                          # a program whose job was closed
 
 _HANDLE_LIST, _SECURITY_CAPABILITIES, _JOB_LIST = 0x20002, 0x20009, 0x2000D      # PROC_THREAD_ATTRIBUTE_…
 _CREATE_UNICODE_ENVIRONMENT = 0x00000400
@@ -58,7 +53,6 @@ _STARTF_USESTDHANDLES = 0x00000100
 _FILE_SHARE_READ_WRITE = 0x3
 
 _UI_RESTRICTIONS, _ASSOCIATE_COMPLETION_PORT, _ACCOUNTING, _EXTENDED_LIMITS, _CPU_RATE_CONTROL = 4, 7, 8, 9, 15   # JOBOBJECTINFOCLASS
-_TOKEN_QUERY = 0x8
 _APP_MEMORY = 2                              # PROCESS_INFORMATION_CLASS
 ACTIVE_PROCESS_LIMIT = 3                     # JOB_OBJECT_MSG_…
 
@@ -201,26 +195,6 @@ class Contained:
             raise subprocess.TimeoutExpired(self.args, timeout)
         self.stdout.close()
         return b"".join(read), None
-
-
-class HeldFolder:
-    """One folder for the container's pipes (``\\\\.\\pipe\\LOCAL\\``) as long as this object lives. Windows drops it with the last
-    token of the container, and every pipe that was made in it is lost with it: made while the last program was still being
-    cleared away, a run's pipe was found by nobody (run 51470047706). The token is that of a program that ends at once; whether
-    it could read its own files does not matter, it is made before it looks."""
-
-    def __init__(self, container: Container, program: str) -> None:
-        token, job = win_api.HANDLE(), Job(win_limits.limits("python", 1))
-        try:
-            first = spawn([program, "-I", "-c", ""], container=container, job=job, cwd=container.folder,
-                          env={"SYSTEMROOT": os.environ["SYSTEMROOT"], "LOCALAPPDATA": container.local}, stderr_to_stdout=True)
-            first.stdout.close()
-            check(api().OpenProcessToken(first._process, _TOKEN_QUERY, ctypes.byref(token)), "OpenProcessToken")
-        finally:
-            job.close()
-        weakref.finalize(self, _winapi.CloseHandle, token.value)
-        with contextlib.suppress(subprocess.TimeoutExpired):     # the folder it stands in is about to be moved away
-            first.wait(ENDS_WITHIN_S)
 
 
 def pipe_to_child():

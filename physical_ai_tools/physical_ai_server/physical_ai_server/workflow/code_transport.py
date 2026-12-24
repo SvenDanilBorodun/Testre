@@ -25,14 +25,19 @@ below, each with its declared types. The rules that remain are this module's:
 * a ``sendall`` that timed out leaves a cut frame, as on a socket: the caller closes the connection.
 
 **Two pipes, two descriptors** (``test_code_transport.py`` reads them back). A run's DATA pipe
-(``listen_for_run``) lives in the named-object folder of the sandbox's container, where Microsoft puts
-a container's pipes (the student process opens it as ``\\\\.\\pipe\\LOCAL\\<name>``), under a random name
-nobody held before, and admits the user and the container's package SID, so every contained process
-of the account: the run token stays the gate in front of every call. The CONTROL pipe lies outside
-that folder, under a name the station makes up for the broker and the robot tier alone, and admits the
-user alone. Neither takes a remote client, and no integrity label is set: the container needs none, and
-a low one would admit every low-integrity process of the user. Both name their owner, because a name can
-change hands: only a pipe of our own account is spoken to (``connect``) or served (``PipeListener``).
+(``listen_for_run``) has a random name nobody held before and admits the user and the container's
+package SID, so every contained process of the account: the run token stays the gate in front of every
+call. The CONTROL pipe has a name the station makes up for the broker and the robot tier alone, and
+admits the user alone. Neither takes a remote client, and no integrity label is set: the container needs
+none, and a low one would admit every low-integrity process of the user. Both name their owner, because
+a name can change hands: only a pipe of our own account is spoken to (``connect``) or served
+(``PipeListener``).
+
+**Neither lies in the container's own folder** (``\\\\.\\pipe\\LOCAL\\``), where Microsoft puts the pipes a
+container MAKES. That folder goes with the container's last program and takes every pipe in it along, so a
+program that started right after another one found no robot; and one that is kept alive can be shut by a
+program for all later ones (both measured, docs/decisions/D-20261224-run-pipe-outside-the-container.md).
+Any process can list a pipe's name wherever it lies; what keeps it out is the list and the token.
 
 Standard library only: the sandbox broker (C6-03) loads this file by itself.
 """
@@ -44,6 +49,7 @@ import ctypes
 import errno
 import functools
 import math
+import re
 import secrets
 import socket
 import sys
@@ -56,13 +62,13 @@ else:
     _winapi = None            # test/fake_win_pipes.py stands in for it
 
 PIPE_PREFIX = '\\\\.\\pipe\\'
-LOCAL_PREFIX = PIPE_PREFIX + 'LOCAL\\'
 # What the station hands the robot tier: the package SID of the sandbox's container, and the control
 # pipe's address, random per start, which it hands the sandbox broker too.
 PACKAGE_SID_ENV = 'CODE_PACKAGE_SID'
 CONTROL_PIPE_ENV = 'CODE_CONTROL_PIPE'
 # O: the owner; GA: everything; 0x12019b: read and write, without the right to make instances of the
 # pipe that GRGW holds (FILE_CREATE_PIPE_INSTANCE).
+_A_CONTAINER = re.compile(r'S-1-15-2(-[0-9]{1,10}){7}')     # S-1-15-2-1 is every container of the PC
 DATA_PIPE_SDDL = 'O:{user}D:P(A;;GA;;;{user})(A;;0x12019b;;;{package})'
 CONTROL_PIPE_SDDL = 'O:{user}D:P(A;;GA;;;{user})'
 # What a pipe takes unread before a write waits (nOutBufferSize, nInBufferSize): one largest data frame.
@@ -86,17 +92,13 @@ _OUT = ctypes.POINTER
 _PROTOTYPES = {
     'kernel32': {
         'GetCurrentProcess': (_HANDLE, ()),
-        'GetCurrentProcessId': (_DWORD, ()),
-        'ProcessIdToSessionId': (_BOOL, (_DWORD, _OUT(_DWORD))),
         'CloseHandle': (_BOOL, (_HANDLE,)),
         'LocalFree': (_POINTER, (_POINTER,)),
-        'GetAppContainerNamedObjectPath': (_BOOL, (_HANDLE, _POINTER, _DWORD, _TEXT, _OUT(_DWORD))),
     },
     'advapi32': {
         'OpenProcessToken': (_BOOL, (_HANDLE, _DWORD, _OUT(_HANDLE))),
         'GetTokenInformation': (_BOOL, (_HANDLE, ctypes.c_int, _POINTER, _DWORD, _OUT(_DWORD))),
         'ConvertSidToStringSidW': (_BOOL, (_POINTER, _OUT(_POINTER))),
-        'ConvertStringSidToSidW': (_BOOL, (_TEXT, _OUT(_POINTER))),
         'ConvertStringSecurityDescriptorToSecurityDescriptorW': (
             _BOOL, (_TEXT, _DWORD, _OUT(_POINTER), _OUT(_DWORD))),
         'GetSecurityInfo': (_DWORD, (_HANDLE, ctypes.c_int, _DWORD, _OUT(_POINTER), _OUT(_POINTER),
@@ -314,13 +316,12 @@ def _await_client(handle: int):
 
 def listen_for_run(package_sid: str, max_instances: int) -> tuple[PipeListener, str]:
     """A new run's data pipe: its listener, and the name the container ``package_sid`` opens it by."""
+    if _A_CONTAINER.fullmatch(package_sid) is None:      # everybody, or every container of the PC
+        raise OSError(errno.EINVAL, 'no SID of one container', package_sid)
     # Random, never the run's id: a killed run's last handle may still hold that name.
-    name = 'edubotics-rpc-' + secrets.token_hex(16)
-    folder = _container_folder(package_sid).strip('\\')
-    if not folder.lower().startswith('sessions\\'):
-        folder = f'Sessions\\{_session_id()}\\{folder}'
+    address = f'{PIPE_PREFIX}edubotics-rpc-{secrets.token_hex(16)}'
     sddl = DATA_PIPE_SDDL.format(user=current_user_sid(), package=package_sid)
-    return PipeListener(f'{PIPE_PREFIX}{folder}\\{name}', sddl, max_instances), LOCAL_PREFIX + name
+    return PipeListener(address, sddl, max_instances), address
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -389,24 +390,3 @@ def _owner_sid(handle: int) -> str:
         return _sid_text(owner)
     finally:
         _api().LocalFree(descriptor)
-
-
-def _session_id() -> int:
-    session = _DWORD()
-    _check(_api().ProcessIdToSessionId(_api().GetCurrentProcessId(), ctypes.byref(session)), 'ProcessIdToSessionId')
-    return session.value
-
-
-def _container_folder(package_sid: str) -> str:
-    """``GetAppContainerNamedObjectPath``: ``AppContainerNamedObjects\\<package SID>``; ``OSError`` for
-    what is no SID."""
-    api, sid, length = _api(), _POINTER(), _DWORD()
-    _check(api.ConvertStringSidToSidW(package_sid, ctypes.byref(sid)), 'the package SID')
-    try:
-        api.GetAppContainerNamedObjectPath(None, sid, 0, None, ctypes.byref(length))
-        path = ctypes.create_unicode_buffer(length.value)
-        _check(api.GetAppContainerNamedObjectPath(None, sid, length, path, ctypes.byref(length)),
-               'GetAppContainerNamedObjectPath')
-        return path.value
-    finally:
-        api.LocalFree(sid)

@@ -164,6 +164,16 @@ def test_after_the_student_s_off_one_servo_under_power_ends_the_hand_guiding(tod
         assert switch(there.rig, True).message == today.says(with_joint(2, 50))
 
 
+@pytest.mark.parametrize("unread", [True, False])
+def test_an_off_without_an_answer_is_confirmed_by_nobody_who_has_not_read_the_servos(unread):
+    with rig_at(START) as rig:
+        rig.ready()
+        rig.link.unread = unread
+        rig.link.lose("torque_off")
+        assert switch(rig, False).success is not unread
+        assert rig.bridge.power.in_the_hand is not unread
+
+
 def test_what_was_said_of_the_arm_stands_until_somebody_has_read_it():
     """For a moment after an „off“ nobody knows. The card says no „limp“ then, and the station hears that nobody knows."""
     with rig_at(START) as rig:

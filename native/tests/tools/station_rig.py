@@ -82,14 +82,14 @@ class Rig:
     behaves."""
 
     def __init__(self, folder: Path, *, has_arm_link=True, has_capture=True, place=None, hops=None, tier=None,
-                 broker=None, **orders) -> None:
+                 broker=None, arm=None, **orders) -> None:
         self.stage = station_children.Stage(folder / "stage")
         self.stage.order(**orders)
         self.place = place or Place()
         self.logs = folder / "logs"
         self.protokoll = protokoll.Protokoll(self.logs)
         self.supervisor = supervisor.Supervisor(
-            hops or Hops(self.stage), self.place, self.protokoll,
+            hops or Hops(self.stage), self.place, self.protokoll, arm=arm,
             arm_link=station_children.ArmLink(self.stage.folder) if has_arm_link else None,
             capture=station_children.Capture(self.stage.folder) if has_capture else None,
             tier=tier or station_children.tier_argv(self.stage.folder))

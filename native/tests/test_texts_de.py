@@ -72,6 +72,14 @@ def test_every_sentence_is_used_and_every_placeholder_is_filled():
             assert re.search(rf"\b{name}\.format\(|refuse\(texts_de\.{name}\)", everything), f"{name} keeps its {fields}"
 
 
+@pytest.mark.parametrize("name", ["TIER_NOT_READY_DE", "TIER_KEEPS_ENDING_DE", "NOT_BACK_DE", "STOPPED_DE", "CANCELLED_DE",
+                                  "START_FAILED_DE", "NOTHING_RAN_DE", "BROKE_DE", "LOOK_FAILED_DE"])
+def test_no_sentence_about_an_end_says_what_the_arm_does_then(name):
+    """These are read an hour later as well. ``ARM_DE`` says it, and the station takes that back when it is over."""
+    assert not [word for word in ("Strom", "weich", "sinkt", "Minuten lang", "stütze") if word in getattr(texts_de, name)]
+    assert not re.search(r"\d|zwei|drei|vier|fünf", " ".join(texts_de.ARM_DE.values())), "read late, a number would be wrong"
+
+
 def test_the_protokoll_s_lines_belong_to_phases_that_exist():
     phases = {supervisor.DOWN, supervisor.LOOKING, supervisor.PREPARING, supervisor.STARTING, supervisor.UP,
               supervisor.STOPPING, supervisor.ENDING, supervisor.WAITING, supervisor.LEAVING, supervisor.GONE}

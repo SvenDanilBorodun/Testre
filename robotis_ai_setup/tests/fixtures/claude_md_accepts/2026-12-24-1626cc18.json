@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-24",
+ "reason": "C4-08b: the station pages' rule names the supervisor by its folder and robotLocality",
+ "changes": [
+  ".claude/rules/react-station-pages.md: mentions added ['physical_ai_tools/physical_ai_manager/src/utils/robotLocality.js']",
+  ".claude/rules/react-station-pages.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

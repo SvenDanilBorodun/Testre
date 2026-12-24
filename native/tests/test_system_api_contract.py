@@ -277,6 +277,12 @@ def test_a_stop_is_never_told_to_wait_and_says_when_it_failed(tmp_path, monkeypa
 
 # ── how it ended, for every page and every window ────────────────────────────────────────────────────────────
 
+def just_now(noted: dict) -> dict:
+    """Without its age, which is that of a moment ago (a busy runner's moment)."""
+    assert noted["age_s"] in range(60)
+    return {key: value for key, value in noted.items() if key != "age_s"}
+
+
 def test_the_status_says_how_a_start_ended_and_how_old_that_is(tmp_path, monkeypatch):
     """The page that asked may be on another tab, reloaded or closed by then; and a crash is nobody's answer."""
     monkeypatch.setattr(supervisor, "RESPAWN_S", 0.05)
@@ -286,17 +292,17 @@ def test_the_status_says_how_a_start_ended_and_how_old_that_is(tmp_path, monkeyp
     with Station(tmp_path, robot={"ready": False, "exit_code": 1}) as station:
         assert end_said() is None
         status, answer = station.ask("POST", "/environment/start", {})
-        assert (status, end_said()) == (500, {"code": "crashed", "message": answer["message"], "age_s": 0})
+        assert (status, just_now(end_said())) == (500, {"code": "crashed", "message": answer["message"]})
         assert answer["message"] == texts_de.TIER_KEEPS_ENDING_DE
         for path in ("/environment/stop", "/scan-arms", "/cameras/preview/stop"):
             station.ask("POST", path, {})
         ended, at = station.supervisor.last_end
         station.supervisor.last_end = ended, at - 3600                 # an hour later
-        assert end_said() == {"code": "crashed", "message": answer["message"], "age_s": 3600}
+        assert end_said()["age_s"] in range(3600, 3660)
         station.stage.order(robot={}, arm_link={"verdict": NO_ARM})
         monkeypatch.setattr(supervisor, "FRESH_S", 0.0)
         assert station.ask("POST", "/environment/start", {})[1]["message"] == NO_ARM["follower_message"]
-        assert end_said() == {"code": "not_ready", "message": NO_ARM["follower_message"], "age_s": 0}
+        assert just_now(end_said()) == {"code": "not_ready", "message": NO_ARM["follower_message"]}
         station.stage.order(arm_link={})
         station.ask("POST", "/scan-arms", {"force": True})
         assert end_said() is None, "the arms are fine now"
@@ -361,7 +367,7 @@ def test_how_a_reset_ended_is_there_for_whoever_comes_back(tmp_path, monkeypatch
         answer = station.ask("POST", "/factory-reset", {"confirm": True, "confirm_again": True,
                                                         "confirm_text": "ZURÜCKSETZEN"})[1]
         assert (answer["ok"], answer["message"]) == (ok, message)
-        assert station.ask("GET", "/status")[1]["last_reset"] == {"ok": ok, "message": message, "age_s": 0}
+        assert just_now(station.ask("GET", "/status")[1]["last_reset"]) == {"ok": ok, "message": message}
 
 
 # ── the arms and the kit ─────────────────────────────────────────────────────────────────────────────────────

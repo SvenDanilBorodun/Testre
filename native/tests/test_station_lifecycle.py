@@ -755,6 +755,9 @@ def test_a_station_that_starts_beside_an_arm_under_power_warns_of_it(tmp_path):
         rig.stage.wait_for("arm-link", "exits")
         rig.wait_for(supervisor.DOWN)
         assert rig.supervisor.last_end is None and rig.supervisor.arm_is_alone
+        lets_go_at = rig.supervisor._arm_lets_go_at
+        assert rig.ask("look anew").outcome == supervisor.LOOKED
+        assert rig.supervisor._arm_lets_go_at == lets_go_at, "a look is no heartbeat: the board lets go when it would have"
 
 
 def test_the_arm_is_held_as_long_as_the_board_says():

@@ -174,7 +174,7 @@ describe('finishSteps', () => {
     ['UPLOAD_DAMAGED_DE', 'Nicht hochgeladen: Der Datensatz ist beschädigt. Auf Hugging Face wurde nichts verändert. Wähle im Tab Daten „Reparieren“: Alle heilen Episoden bleiben erhalten.'],
     ['UPLOAD_NOT_KNOWN_DE', 'Nicht hochgeladen: Der Datensatz lässt sich nicht öffnen, und der Grund ist nicht bekannt. Er ist unverändert. Wähle im Tab Daten „Reparieren“.'],
     ['UPLOAD_BROKEN_DE', 'Nicht hochgeladen: Der Datensatz auf dem Roboter ist unvollständig oder beschädigt. Auf Hugging Face wurde nichts verändert. Lade im Tab Daten die Online-Version, falls es eine gibt.'],
-    ['UPLOAD_NOT_CHECKED_DE', 'Nicht hochgeladen: Der Datensatz konnte gerade nicht geprüft werden. Er ist unverändert. Sieh im Tab Daten nach, ob noch genug Speicher frei ist, und versuche es dann noch einmal.'],
+    ['UPLOAD_NOT_CHECKED_DE', 'Nicht hochgeladen: Der Datensatz konnte gerade nicht geprüft werden. Er ist unverändert. Versuche es gleich noch einmal. Hilft das nicht, prüfe im Tab Daten, ob noch genug Speicher frei ist, und starte die Umgebung neu.'],
     ['SYNC_CONFLICT_DE', 'Dieser Datensatz wurde hier geändert, und auf Hugging Face gibt es inzwischen eine neuere Version. Entscheide im Tab Daten, welche du behalten willst, und starte dann die Aufnahme neu.'],
     ['SYNC_UNKNOWN_DE', 'Der Datensatz hier und der auf Hugging Face sind verschieden, und EduBotics kann nicht erkennen, welcher neuer ist. Entscheide im Tab Daten, welche Version du behalten willst, und starte dann die Aufnahme neu.'],
     ['AUTO_UPLOAD_NO_WORKER_DE', 'Automatisches Hochladen fehlgeschlagen: Der Hugging-Face-Dienst des Roboters konnte nicht starten. Lade den Datensatz später im Tab Daten hoch.'],

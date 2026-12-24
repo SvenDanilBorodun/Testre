@@ -70,8 +70,8 @@ RUN_EDIT_FAILED_DE = ('Beim Bearbeiten des Datensatzes ist ein unerwarteter Fehl
 DATASET_FILE_BUSY_DE = ('Eine Datei des Datensatzes wird gerade von einem anderen Programm benutzt, zum '
                         'Beispiel vom Virenscanner. Bitte in ein paar Sekunden erneut versuchen.')
 # Something this PC cannot do just now (platform_compat.unreadable): no memory, no file handle, a full disk.
-NOT_NOW_DE = ('Das ging gerade nicht. Der Datensatz ist unverändert. Sieh im Tab Daten nach, ob noch genug '
-              'Speicher frei ist, und versuche es dann noch einmal.')
+NOT_NOW_DE = ('Das ging gerade nicht. Der Datensatz ist unverändert. Versuche es gleich noch einmal. Hilft das nicht, '
+              'prüfe im Tab Daten, ob noch genug Speicher frei ist, und starte die Umgebung neu.')
 
 
 def failure_de(error, platform, otherwise):

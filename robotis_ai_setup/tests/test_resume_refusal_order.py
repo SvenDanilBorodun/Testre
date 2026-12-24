@@ -48,7 +48,9 @@ class TheOrder(S.ProvenanceCase):
         S.write_complete(self.path)
         (self.path / 'meta' / 'info.json').write_text(json.dumps({
             'codebase_version': 'v3.0', 'fps': 30, 'total_episodes': 2, 'features': {
-                'observation.images.scene': {'dtype': 'video', 'info': {'video.codec': codec}}}}), encoding='utf-8')
+                'observation.images.scene': {'dtype': 'video', 'info': {'video.codec': codec}}},
+            'data_path': 'data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet',
+            'video_path': 'videos/{video_key}/chunk-{chunk_index:03d}/file-{file_index:03d}.mp4'}), encoding='utf-8')
 
     def start(self, *, lease=None, camera=S.legacy, rule='phase'):
         S.Calls.reset()

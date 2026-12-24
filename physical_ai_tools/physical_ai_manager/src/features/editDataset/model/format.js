@@ -176,7 +176,7 @@ export function joinAnd(items, andTemplate) {
 /** Episode numbers as a student reads them: `[4]` → „4", `[1, 5]` → „1 und 5", `[4, 5, 6, 9]` → „4 bis 6 und 9". */
 export function episodeNumbers(numbers, copy) {
   const runs = [];
-  (numbers || []).forEach((n) => {
+  new Set(numbers).forEach((n) => { // an old fault gave two takes one number
     const last = runs[runs.length - 1];
     if (last && n === last[1] + 1) last[1] = n;
     else runs.push([n, n]);

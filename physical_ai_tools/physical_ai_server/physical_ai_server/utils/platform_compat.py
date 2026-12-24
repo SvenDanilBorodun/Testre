@@ -88,7 +88,10 @@ def unreadable(error) -> bool:
     is one (held by another program, its content not on this PC)."""
     if any(isinstance(e, MemoryError) for e in _chain(error)):
         return True
-    number = getattr(_os_error(error), 'errno', None)
+    error = _os_error(error)
+    if type(error).__module__ == 'av.error' and error.errno == errno.EPERM:
+        return False                    # FFmpeg's plain -1: there is no such place in the video. A forbidden file is EACCES
+    number = getattr(error, 'errno', None)
     if DATASET_GENERATIONS:
         return number is not None and number not in (errno.ENOENT, errno.ENOTDIR)
     return number in _THE_PCS
@@ -204,11 +207,17 @@ def remove_tree(path):
     shutil.rmtree('\\\\?\\' + path if WINDOWS else path, ignore_errors=True)
 
 
-def fsync_tree(path):
-    """The content of every file below ``path`` on the disk. They were written a moment
-    ago, so a scanner may be reading them."""
-    for file in files_below(path):
+def fsync_tree(path, progress=None):
+    """Everything below ``path`` on the disk: the content of every file, and the names of all of them.
+    They were written a moment ago, so a scanner may be reading them. ``progress(done, total)`` after
+    every file: a slow disk needs minutes for a big dataset."""
+    files = files_below(path)
+    for done, file in enumerate(files, 1):
         retry_busy(fsync_file, file, wait_s=SCAN_WAIT_S)
+        if progress is not None:
+            progress(done, len(files))
+    for folder, _, _ in os.walk(path):
+        fsync_folder(folder)
 
 
 def fsync_file(path):

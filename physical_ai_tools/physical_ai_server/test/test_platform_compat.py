@@ -23,6 +23,7 @@ from pathlib import Path
 import queue
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import textwrap
@@ -342,18 +343,22 @@ def _callers(names):
 
 
 def test_a_file_is_flushed_through_a_handle_that_may_write(tmp_path, monkeypatch):
-    """Windows' FlushFileBuffers refuses a handle opened for reading; ``os.fsync`` then raises EBADF."""
+    """Windows' FlushFileBuffers refuses a handle opened for reading; ``os.fsync`` then raises EBADF. On POSIX the names in
+    every folder are flushed too."""
     flushed = []
 
     def fsync(fd):
-        os.write(fd, b'')                                               # EBADF on a descriptor opened for reading
-        flushed.append(fd)
+        folder = stat.S_ISDIR(os.fstat(fd).st_mode)
+        if not folder:
+            os.write(fd, b'')                                           # EBADF on a descriptor opened for reading
+        flushed.append(folder)
     monkeypatch.setattr(os, 'fsync', fsync)
     for name in ('a', 'sub/b'):
         (tmp_path / name).parent.mkdir(exist_ok=True)
         (tmp_path / name).write_bytes(b'content')
     PC.fsync_tree(tmp_path)
-    assert len(flushed) == 2 and (tmp_path / 'a').read_bytes() == b'content'
+    assert flushed == [False, False] + [True, True] * (not PC.WINDOWS)
+    assert (tmp_path / 'a').read_bytes() == b'content'
 
 
 def test_no_retry_can_hold_up_a_frame():
@@ -373,7 +378,7 @@ def test_no_retry_can_hold_up_a_frame():
     recorder = ast.parse((PKG / 'data_processing' / 'data_manager.py').read_text(encoding='utf-8'))
     # These read the pointer, or hold the dataset's lock: at a START, and where an upload answers in its own process.
     asking = _callers({'live_dir', '_with_stage_lock'})['data_processing/data_manager.py']
-    assert asking == {'_folder_at_start', '_check_dataset_exists', '_settle_interrupted_session', '_ask',
+    assert asking == {'_folder_at_start', '_check_dataset_exists', '_settle_edit', '_settle_interrupted_session', '_ask',
                       '_open_or_create_dataset', '_why_it_does_not_open_de', '_create_dataset', '_write_create_record',
                       '_upload_info_json'}
     opening = next(n for n in ast.walk(recorder) if isinstance(n, ast.FunctionDef) and n.name == '_open_or_create_dataset')

@@ -31,6 +31,8 @@ import stat
 import sys
 import time
 
+from physical_ai_server.utils import platform_compat
+
 
 def refusal(winerror, path):
     error = PermissionError(errno.EACCES, 'refused like NTFS', str(path))
@@ -138,6 +140,8 @@ class NtfsLike:
         os.open = self._open
         self._real_rmtree = shutil.rmtree
         shutil.rmtree = self._rmtree
+        self._real_fsync_folder = platform_compat.fsync_folder
+        platform_compat.fsync_folder = lambda path: None                # as on Windows, where no folder opens
         return self
 
     def __exit__(self, *exc):
@@ -145,6 +149,7 @@ class NtfsLike:
         for name, real in self._real.items():
             setattr(os, name, real)
         shutil.rmtree = self._real_rmtree
+        platform_compat.fsync_folder = self._real_fsync_folder
 
     def _rmtree(self, path, ignore_errors=False, **_):
         """Every file that can go goes; the first refusal is raised at the end."""

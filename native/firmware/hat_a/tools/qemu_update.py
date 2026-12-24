@@ -160,9 +160,10 @@ class Life:
         """The power goes. Nothing is asked first."""
         self.board.reason_read()
         worst_s = self.board.computer_worst()
+        too_often = qb.TALLY.add(self.board, worst_s)
         self.excused |= qb.held_up(self.board, worst_s)
-        self.own_fault |= qb.own_fault(self.board, worst_s)
-        restarted = qb.by_itself(self.board, worst_s)
+        self.own_fault |= too_often or qb.own_fault(self.board, worst_s)
+        restarted = qb.by_itself(self.board, worst_s, too_often)
         if restarted:
             self.restarts.append(restarted)
         self.board.close()

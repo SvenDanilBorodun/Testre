@@ -40,16 +40,19 @@ busy the computer was. Measured 2026-12-24 over 3 632 lost slots, most of them o
 that very cycle 3 579 times, QEMU's threads alone 52, neither once. What no witness sees is a virtual machine that is
 itself kept waiting: Linux inside it counts nothing then (load 3 there, 73 on the computer around it).
 
-And now and then one emulated core stands still, and a watchdog or our monitor would restart the chip: it sleeps in WAITI
-while its tick is pending and enabled, which no ESP32 can. This QEMU did not wake it, or the computer around the virtual
-machine did not run the processor it sat on, which no witness in here sees. So whenever a board sends no STATE, the machine
-is frozen every ``SILENT_S`` for the 2 ms of a look and let go again (``_watch_silence``): its time stands still until both
-its cores do, and a core that should be awake is awake afterwards. Nothing the firmware could be guilty of is changed by
-that: a core whose tick is switched off or masked sleeps on. A restart on a quiet computer therefore needs no excuse and
-gets none. (Until 2026-12-24 it had one, on the word of ESP-IDF's panic record, which always names core 0: v6.1.1's
-``highint_hdl.S`` reads the one byte ``int_wdt_cpu1_ticked`` as a word, whose other three are never all zero in our image. The
-byte itself is read here. And registers are read of a machine that stands still only: QEMU's ``info registers`` writes the
-register window back while it prints, and crashes a core that runs.)
+And now and then, on a quiet computer too, one emulated core stands still, and the interrupt watchdog or our own monitor
+restarts the chip. Read with a debugger (2026-12-24): a core asleep in WAITI while its tick was pending and enabled, which no
+ESP32 can; at another time one in the middle of plain computing. This QEMU did not wake it, or the computer around the
+virtual machine did not run the processor it sat on, which no witness in here sees. Afterwards a core whose tick our
+firmware had switched off or masked looks the same, and a restart by our monitor leaves nothing to read at all. What tells
+them apart is how often. So such a restart (``unexplained``) is begun again, but counted over the whole run, and more than
+``UNEXPLAINED``, and one more for every hundred starts, are the board's fault (``Tally``). A panic, the task watchdog, a
+reason nobody could read are the board's at once.
+
+Which core it was says the byte ``int_wdt_cpu1_ticked``, never the panic record's EXCCAUSE, which names core 0 always:
+v6.1.1's ``highint_hdl.S`` reads the byte as a word, whose other three are never all zero in our image. And do not ask
+QEMU for the registers of a machine that runs: ``info registers`` writes the register window back while it prints and
+crashes it; stopped for each look, machines stood still for 7 to 10 s now and then (both tried, 2026-12-24).
 """
 
 from __future__ import annotations
@@ -64,6 +67,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import NamedTuple, Optional
@@ -88,18 +92,17 @@ HELD_UP_S = 0.002      # three times a servo's reply window: a program held up s
 # How long something must stand still before the chip restarts itself: CONFIG_ESP_TASK_WDT_TIMEOUT_S,
 # CONFIG_ESP_INT_WDT_TIMEOUT_MS, core/monitor.h BP_MONITOR_HANG_US. A reason that is none of these counts like the longest.
 RESTARTS_S = {"task_wdt": 1.0, "int_wdt": 0.3, "sw": 0.2}
-SILENT_S = 0.05        # five STATEs that did not come: a quarter of the shortest of them
-SILENCE_S = 2.0        # after so long it has nothing to say, or never will again; one that starts has ``BOOT_S``
+# A sound image: 3 in 1 040 starts at load 19 to 28 (2026-12-24). With these two, a build of 640 starts is red by the emulator alone once in 50 to 300; a
+# fault of ours in 2 of 100 starts is found in 95 of 100 such builds, one in half of all starts at about the fifth.
+UNEXPLAINED, STARTS_PER_UNEXPLAINED = 2, 100
 LATE_S = 0.0007        # just above the window: one reply missed, and with it several more (each is asked for again). On a
                        # quiet computer a program is this late about once in 5 s, so by chance in 1 of 200 cycles
 SLOT_US = 10_000
 POWERON = 1
 RST = {0: "sw", 4: "panic", 5: "int_wdt", 6: "task_wdt"}  # esp_reset_reason_t as the RTC register's hint
-TICK = 1 << 6          # CCOMPARE0's interrupt, FreeRTOS' tick on both cores
-ROM = 0x40000000, 0x40070000
 RESET_HINT = 0x3FF480B8  # RTC_CNTL_STORE6_REG, where ESP-IDF's esp_reset_reason_set_hint leaves the reason
 SEND_S = 5             # how long a board may take no bytes before it counts as dead
-MONITOR_S = 20.0       # an answer of QEMU's console: 1 ms, up to 1 s with a ``stop`` in it at load 46 (2026-12-24)
+MONITOR_S = 20.0       # an answer of QEMU's console: 1 ms, and seconds from a machine that has just crashed
 REASON_S = 60.0        # the answers that say why the chip restarted, on such a computer
 BOOT_S = 30.0          # until the board answers PROBE: 1 s on an idle computer, over 6 s seen on an overloaded one
 
@@ -283,11 +286,12 @@ class QemuBoard:
             if os.path.exists(path):
                 os.unlink(path)
         serials = [arg for path in paths[:3] for arg in ("-serial", f"unix:{path},server=on,wait=on")]
+        self._words_of_qemu = tempfile.TemporaryFile()     # noqa: SIM115 - what QEMU says of itself, closed with the board
         path, self._symbols = qemu if isinstance(qemu, Emulator) else (qemu, None)
         self._proc = subprocess.Popen(
             [path, "-nographic", "-machine", "esp32", "-drive", drive, *serials,
              "-monitor", f"unix:{paths[3]},server=on,wait=off"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=self._words_of_qemu)
         self._link, self._bus_line, self._ctl_line = (_connect(path) for path in paths[:3])
         self._link.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", SEND_S, 0))
         self._monitor = paths[3]
@@ -295,11 +299,8 @@ class QemuBoard:
         self.waited = []                       # (host s, s) QEMU's threads stood ready and did not run
         self.lost_itself = 0                   # slots lost while nobody saw this computer late
         self.first_reason = None               # why the chip restarted the first time, and
-        self.where = ""                        # where the panic handler found the cores then, and the last look
-        self._heard = 0.0                      # when the last STATE came: it takes both cores to make one; or the start began
-        self._starts = True                    # no STATE has come since that start
-        self._looked = None                    # (pc, ps, enabled interrupts) of core 0 and of core 1, in the silence after it
-        for target in (self._read_link, self._read_ctl, self._beat, self._watch_qemu, self._watch_silence):
+        self.where = ""                        # where the panic handler found the cores then
+        for target in (self._read_link, self._read_ctl, self._beat, self._watch_qemu):
             threading.Thread(target=target, daemon=True).start()
 
     @property
@@ -310,10 +311,20 @@ class QemuBoard:
     def instructions(self):
         return self.bus.told()[1]
 
+    def qemu_ended(self):
+        """In words: that QEMU has ended by itself; None while it runs. Asked before ``close``."""
+        code = self._proc.poll()
+        if code is None:
+            return None
+        self._words_of_qemu.seek(0)
+        said = self._words_of_qemu.read().decode(errors="replace").split("\n")
+        return f"QEMU itself has ended ({code}): {' / '.join(line for line in said if line)[-300:]}"
+
     def close(self):
         self.bus.stop()
         self._proc.kill()
         self._proc.wait()
+        self._words_of_qemu.close()
         for s in (self._link, self._bus_line, self._ctl_line):
             s.close()
 
@@ -335,13 +346,11 @@ class QemuBoard:
             if self.starts > 1 and self.first_reason is None:
                 # now: the next start writes over the first, and those that follow end in QEMU's own crash
                 reason = self.reset_reason()
-                self.where = self._where(reason)
+                self._read_the_cores(reason)
                 self.first_reason = reason     # last: it says that all of it is read
             for packet in decoder.feed(data):
                 name, fields = unpack(packet)
                 self.frames.append((self.now(), name, fields, packet.seq))
-                if name == "STATE":
-                    self._heard, self._starts = self.now(), False
             self.bad_frames = decoder.bad_frames
 
     def _read_ctl(self):
@@ -480,16 +489,14 @@ class QemuBoard:
             time.sleep(0.005)
         return None
 
-    def _ask_monitor(self, *commands):
-        """QEMU's own console: what it says to the commands. They go out in one piece, so that every one of them is carried
-        out however late its answer comes: on a busy computer ``stop`` has to wait for both processors, and a machine whose
-        ``cont`` was never sent would stand still for good."""
+    def _ask_monitor(self, command):
+        """QEMU's own console: what it says to the command."""
         s = _connect(self._monitor)
         s.settimeout(MONITOR_S)
         said = b""
         try:
-            s.sendall("".join(f"{command}\n" for command in commands).encode())
-            while said.count(b"(qemu) ") <= len(commands):     # its greeting ends in the first prompt
+            s.sendall(command.encode() + b"\n")
+            while said.count(b"(qemu) ") < 2:                  # its greeting ends in the first prompt
                 data = s.recv(65536)
                 if not data:
                     break
@@ -504,7 +511,6 @@ class QemuBoard:
         """The machine's reset line, as the RESET key's EN pulse."""
         self.resets_asked += 1
         self._ask_monitor("system_reset")
-        self._heard, self._starts = self.now(), True
 
     def software_reset(self, timeout):
         """The chip restarts itself within ``timeout``: why, by ESP-IDF's own hint (None: it did not). The
@@ -529,46 +535,16 @@ class QemuBoard:
         told = re.findall(r"0x([0-9a-f]{8})\b", self._ask_monitor(f"xp /{n}wx {address:#x}").partition(f"{address:08x}:")[2])
         return [int(word, 16) for word in told] if len(told) == n else None
 
-    def _look(self):
-        """Both cores' registers, of a machine that stands still for it; None when the monitor does not say them."""
-        text = self._ask_monitor("stop", "info registers -a", "cont")
-        told = [dict(re.findall(r"\b(PC|PS|INTENABLE)=([0-9a-f]{8})\b", part)) for part in text.split("CPU#")[1:]]
-        if len(told) != 2 or any(len(words) != 3 for words in told):
-            return None
-        return tuple(tuple(int(words[name], 16) for name in ("PC", "PS", "INTENABLE")) for words in told)
-
-    def _watch_silence(self):
-        """While the board sends no STATE: freezes it for a look, again and again, and lets it go on."""
-        while self._proc.poll() is None:
-            time.sleep(SILENT_S)
-            silent, longest = self.now() - self._heard, BOOT_S if self._starts else SILENCE_S
-            if self._symbols is None or self.first_reason is not None or not SILENT_S <= silent <= longest:
-                continue
-            try:
-                looked = self._look()
-            except RuntimeError:               # closed meanwhile
-                return
-            if looked is not None and not self._begins(looked):
-                self._looked = looked
-
-    @staticmethod
-    def _begins(looked):
-        """The chip has just been reset: core 1 waits in the ROM for core 0."""
-        return ROM[0] <= looked[1][0] < ROM[1]
-
-    def _where(self, reason):
-        """Asked at the chip's restart, for people: where the panic handler found the cores, which one's tick had not come, and
-        what the last look in the silence before it saw."""
+    def _read_the_cores(self, reason):
+        """Asked at the chip's restart: where the panic handler found the cores, and which one's tick had not come."""
         frames = (self._words(self._symbols.frames, 2) if self._symbols else None) or (0, 0)
         saved = [self._words(frame, 2) if frame else None for frame in frames]
-        text = " and ".join("unread" if words is None else f"{words[1]:#x}" for words in saved)
+        self.where = " and ".join("unread" if words is None else f"{words[1]:#x}" for words in saved)
         word = self._words(self._symbols.ticked & ~3, 1) if self._symbols and reason == "int_wdt" else None
         if word is not None:
-            text += f", core {0 if word[0] >> 8 * (self._symbols.ticked & 3) & 0xFF else 1}'s tick missing"
-        for core, (pc, ps, enabled) in enumerate(self._looked or ()):
-            text += (f"; before it core {core} at {pc:#x}{' asleep' if pc in self._symbols.asleep else ''}, its tick "
-                     f"{'enabled' if enabled & TICK and not ps & 0xF else 'OFF'}")
-        return text
+            missing = 0 if word[0] >> 8 * (self._symbols.ticked & 3) & 0xFF else 1
+            slept = saved[missing] is not None and saved[missing][1] in self._symbols.asleep
+            self.where += f", core {missing}'s tick missing{', and it slept' if slept else ''}"
 
     def reason_read(self, timeout=REASON_S):
         """Before a run is judged: a restart that was seen is read to its end. A machine that has just crashed answers its
@@ -1043,26 +1019,57 @@ HOOKED = {
 }
 
 
+class Tally:
+    """Over a whole run: the starts, and the restarts nobody can explain."""
+
+    def __init__(self):
+        self.starts = self.unexplained = 0
+        self._lock = threading.Lock()
+
+    def add(self, board, worst_s):
+        """A board that is judged, once. True: it restarted, nobody can say why, and that has happened too often by now."""
+        with self._lock:
+            self.starts += 1
+            if not unexplained(board, worst_s):
+                return False
+            self.unexplained += 1
+            return self.unexplained > UNEXPLAINED + self.starts // STARTS_PER_UNEXPLAINED
+
+
+TALLY = Tally()
+
+
+def unexplained(board, worst_s):
+    """A restart on a computer on time that this emulator is known for: a core missed its tick, or our monitor saw the bus
+    task stand still."""
+    return (board.restarted_by_itself() > 0 and board.first_reason in ("int_wdt", "sw")
+            and worst_s < RESTARTS_S[board.first_reason] / 2)
+
+
 def own_fault(board, worst_s):
     """The board failed by itself, however late this computer was besides."""
     if board.lost_itself:
         return True
-    if board.resets_asked or not board.restarted_by_itself():
+    if board.resets_asked or not board.restarted_by_itself() or unexplained(board, worst_s):
         return False
     return board.first_reason == "panic" or worst_s < RESTARTS_S.get(board.first_reason, max(RESTARTS_S.values())) / 2
 
 
-def by_itself(board, worst_s):
+def by_itself(board, worst_s, too_often=False):
     """In words: that the chip restarted although nobody asked it to; None when it did not."""
-    if not board.restarted_by_itself():
+    ended = board.qemu_ended()
+    if not board.restarted_by_itself() and not ended:
         return None
-    return f"{board.first_reason}, the cores at {board.where}, this computer late by {worst_s * 1000:.0f} ms at the worst"
+    return (f"{board.first_reason}, the cores at {board.where}, this computer late by {worst_s * 1000:.0f} ms at the worst"
+            f"{'; ' + ended if ended else ''}{f'; {TALLY.unexplained} such in {TALLY.starts} starts: too many' if too_often else ''}")
 
 
 def held_up(board, worst_s):
     """This computer, or its QEMU, and not the board, may have failed the scenario."""
     if own_fault(board, worst_s):
         return False
+    if unexplained(board, worst_s) and not board.resets_asked:
+        return True
     missed = (any(h["bus_missed"] for h in board.named("HEALTH")) or
               any(CODE.get(a["probe_code"]) in LATE for a in board.named("HELLO_ACK")) or
               any(CODE.get(a["result"]) in LATE for a in board.named("ACK")))
@@ -1084,8 +1091,9 @@ def run(name, scenario, bus, qemu, flash, work, features):
             p.append(f"{type(exc).__name__}: {exc}")
         board.reason_read()
         worst_s = board.computer_worst()
-        excused, restarted = held_up(board, worst_s), by_itself(board, worst_s)
-        if restarted and not p and own_fault(board, worst_s):
+        too_often = TALLY.add(board, worst_s)
+        excused, restarted = held_up(board, worst_s) and not too_often, by_itself(board, worst_s, too_often)
+        if restarted and not p and (too_often or own_fault(board, worst_s)):
             p.append("nothing else went wrong, but")
         board.close()
         if restarted:

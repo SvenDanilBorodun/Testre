@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "the QEMU harness counts every restart nobody can explain, two in a run and one for every hundred starts",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

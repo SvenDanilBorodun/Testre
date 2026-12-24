@@ -44,6 +44,7 @@ public final class Launcher {
     // Let go of before a fault is looked at: a program that filled its memory
     // leaves none to report it with.
     static byte[] reserve = new byte[1 << 20];
+    static final Map<String, Object> FULL = classify(new OutOfMemoryError(), new String[0]);
 
     private Launcher() {
     }
@@ -75,7 +76,7 @@ public final class Launcher {
         if (fault == null) {
             return;
         }
-        report(classify(unwrap(fault), sources));
+        report(classified(unwrap(fault), sources));
         System.exit(1);
     }
 
@@ -98,6 +99,21 @@ public final class Launcher {
             fault = cause;
         }
         return fault;
+    }
+
+    /**
+     * {@link #classify}, and for a full program the report that was made
+     * before it ran, should there be too little left to look at the fault.
+     */
+    static Map<String, Object> classified(Throwable t, String[] sources) {
+        try {
+            return classify(t, sources);
+        } catch (OutOfMemoryError e) {
+            if (t instanceof OutOfMemoryError) {
+                return FULL;
+            }
+            throw e;
+        }
     }
 
     /** The exit dict of one fault (pure; SmokeMain asserts it). */

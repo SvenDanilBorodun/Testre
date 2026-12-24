@@ -114,13 +114,11 @@ class LauncherClassification(unittest.TestCase):
         java = re.search(r'\} catch \(Throwable t\) \{\s*(\S[^\n]*)', self.src).group(1)
         self.assertEqual(java, 'reserve = null;')
         self.assertIn('static byte[] reserve = new byte[1 << 20];', self.src)
-        main = next(node for node in ast.parse(_STUDENT_MAIN.read_text(encoding='utf-8')).body
-                    if isinstance(node, ast.FunctionDef) and node.name == 'main')
-        run = next(node for node in main.body if isinstance(node, ast.Try) and node.finalbody)
-        before = main.body[main.body.index(run) - 1]
-        self.assertEqual(ast.unparse(before), 'reserve = bytearray(16 * 1024 * 1024)')
-        fault = next(h for h in run.handlers if ast.unparse(h.type) == 'BaseException')
-        self.assertEqual([ast.unparse(node) for node in fault.body[:2]], ['del reserve', 'info = None'])
+        # And a report that was made before, should there be too little even so.
+        self.assertIn('report(classified(unwrap(fault), sources));', self.src)
+        # Python's, held to what it does: test_code_runner_debug_hook.py::
+        # test_a_full_program_says_why_it_ended_whatever_ended_it.
+        self.assertIn('bytearray(16 * 1024 * 1024)', _STUDENT_MAIN.read_text(encoding='utf-8'))
 
     def test_the_launcher_reports_and_never_prints_a_stack_trace(self):
         self.assertNotIn('printStackTrace', self.src)

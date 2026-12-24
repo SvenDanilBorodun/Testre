@@ -710,6 +710,51 @@ def test_an_arm_nobody_holds_is_warned_of_until_the_board_has_let_go(tmp_path):
         assert rig.ask("look anew").outcome == supervisor.LOOKED and station.arm_is_alone, "and a look that cannot say"
 
 
+def looks(rig) -> int:
+    return len(rig.stage.journal("arm-link", "starts"))
+
+
+def test_the_station_looks_once_more_when_the_board_has_let_go(tmp_path, monkeypatch):
+    """„Stoppen“ leaves an arm that is held; minutes later it is limp, and only a look knows it (C4-09)."""
+    monkeypatch.setattr(arm_watch, "LETS_GO_S", 1.0)
+    with Rig(tmp_path, robot={"arm": HELD}) as rig:
+        rig.up()
+        assert rig.ask("stop").outcome == supervisor.STOPPED
+        before = looks(rig)
+        assert rig.supervisor.verdict.torqued is None and rig.supervisor.arm_is_alone
+        rig.stage.wait_for("arm-link", "exits", before + 1)
+        rig.wait_for(supervisor.DOWN)
+        assert rig.supervisor.verdict.torqued is False and not rig.supervisor.arm_is_alone
+        time.sleep(1.5)
+        assert looks(rig) == before + 1, "once, and it knows"
+
+
+def test_a_board_that_was_started_anew_is_warned_of_again(tmp_path, monkeypatch):
+    """Its key was pressed, and its 300 s began again: no clock of the station's can tell."""
+    monkeypatch.setattr(arm_watch, "LETS_GO_S", 1.0)
+    with Rig(tmp_path, arm_link={"verdict": {**station_children.FOUND, "torqued": True}}) as rig:
+        rig.stage.wait_for("arm-link", "exits", 3)
+        rig.stage.order(arm_link={"verdict": {**station_children.FOUND, "torqued": None}})
+        rig.stage.wait_for("arm-link", "exits", 4)
+        time.sleep(1.5)
+        before = looks(rig)
+        time.sleep(1.5)
+        assert looks(rig) == before, "a look that cannot say is not repeated"
+
+
+def test_no_look_comes_beside_an_environment(tmp_path, monkeypatch):
+    monkeypatch.setattr(arm_watch, "LETS_GO_S", 1.0)
+    monkeypatch.setattr(arm_watch, "BLIP_S", 0.1)
+    with Rig(tmp_path, robot={"arm": HELD}) as rig:
+        rig.up()
+        rig.stage.order(robot={"arm": CUT})
+        until(rig, arm_watch.CUT_OFF)
+        before = looks(rig)
+        until(rig, "")
+        time.sleep(1.5)
+        assert rig.supervisor.phase == supervisor.UP and looks(rig) == before
+
+
 def test_a_cable_that_is_pulled_in_a_lesson_is_told_and_one_that_is_back_is_not(tmp_path, monkeypatch):
     """Its tier lives on and looks for the board; nobody but the tier can say that no heartbeat goes out (R1-M1)."""
     monkeypatch.setattr(arm_watch, "BLIP_S", 0.3)

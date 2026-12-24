@@ -85,6 +85,19 @@ def test_a_tier_that_speaks_as_seldom_as_it_may_is_believed(clocked):
         assert clocked.after(w.WORD_S + w.STALL_S) == "" and clocked.says(True) == ""
 
 
+def test_a_silence_that_nobody_reckoned_with_is_in_the_log(clocked, monkeypatch):
+    """``STALL_S`` is assumed: a school's log is what can show that it is too short."""
+    said = []
+    monkeypatch.setattr(w, "_LOGGER", type("Log", (), {"warning": staticmethod(said.append)}))
+    clocked.up()
+    clocked.after(w.WORD_S + w.STALL_S)
+    clocked.says(True)
+    assert said == []
+    clocked.after(w.WORD_S + w.STALL_S + 1)
+    clocked.says(True)
+    assert said == ["the robot tier said nothing of its arm for 16 s"]
+
+
 def test_a_tier_that_hangs_is_told_while_the_arm_still_has_four_minutes(clocked):
     clocked.up()
     assert clocked.after(w.SILENT_S) == "" and clocked.after(0.1) == w.SILENT
@@ -177,6 +190,22 @@ def test_a_look_is_no_heartbeat(clocked):
     assert clocked.arm.alone() == w.ALONE, "it is held against the clock: the board was started anew"
     clocked.arm.looked(False)
     assert clocked.arm.alone() == ""
+
+
+def test_when_the_board_has_let_go_somebody_looks_once(clocked):
+    """Not while a tier lives, and not at an arm that is known to be limp."""
+    clocked.up()
+    for _ in range(34):
+        clocked.says(False, torqued=None, follower_state="absent")
+        clocked.now += 10
+    assert not clocked.arm.alone() and not clocked.arm.over()
+    clocked.arm.tier_is_gone()
+    assert clocked.arm.over() and not clocked.arm.over()
+    clocked.arm.looked(True)
+    assert not clocked.arm.over() and clocked.after(w.LETS_GO_S - 1) == w.ALONE and not clocked.arm.over()
+    clocked.arm.looked(False)
+    clocked.after(2)
+    assert not clocked.arm.over()
 
 
 def test_a_station_that_died_leaves_an_arm_until_somebody_finds_it_limp(clocked):

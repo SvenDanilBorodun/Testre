@@ -64,13 +64,13 @@ class World:
         self.now, self.board, self.log = 1000.0, Board(), collections.deque(maxlen=14)
         self.wrong: list = []
         self.pair_over = self.woke = float("-inf")
-        self._real = s.time, arm_watch.time, s._LOGGER
-        s._LOGGER = Quiet()
+        self._real = s.time, arm_watch.time, s._LOGGER, arm_watch._LOGGER
+        s._LOGGER = arm_watch._LOGGER = Quiet()
         s.time = arm_watch.time = types.SimpleNamespace(monotonic=lambda: self.now, sleep=lambda _: None)
         self.station_starts(died=False)
 
     def close(self) -> None:
-        s.time, arm_watch.time, s._LOGGER = self._real
+        s.time, arm_watch.time, s._LOGGER, arm_watch._LOGGER = self._real
 
     # ── the real supervisor, without a thread or a process ─────────────────
     def station_starts(self, died: bool) -> None:
@@ -116,9 +116,10 @@ class World:
         for _ in range(40):
             if not station._events.empty():
                 station._events.get()()
-            elif station._machine.deadline is not None and self.now >= station._machine.deadline:
-                station._step(station._machine.tick)
-            else:
+                continue
+            before = station._machine.phase, station._machine.deadline
+            station._due()
+            if station._events.empty() and before == (station._machine.phase, station._machine.deadline):
                 return
 
     # ── what the tier does by itself ───────────────────────────────────────

@@ -3,7 +3,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """Whether somebody holds the arm: a dead man's switch, and the one place that says what a robot tier owes the station
-about it (spec C, C4-08b; the tier's half is C4-09's, laying the arm down is C5-04's). The standard library only.
+about it (spec C, C4-08b; the tier's half is C4-09's, laying the arm down is C5-04's).
 
 The board holds an arm under power for 300 s after the last heartbeat and then lets go of it (spec B §8.5). Nobody announces
 that: a cable that is pulled, a tier that hangs, a line that is lost give no event. So the arm counts as held only while the
@@ -44,7 +44,8 @@ any of them, but the arm was limp the last time     limp: nothing to say
 somebody knew
 =================================================== ======================= ==============================================
 
-``until`` is when the board has let go, for whoever wants to look then (C4-09).
+Then the station looks once (``over``): a board that somebody started anew meanwhile holds for another 300 s, which no clock
+of ours can know.
 """
 
 from __future__ import annotations
@@ -52,6 +53,8 @@ from __future__ import annotations
 import threading
 import time
 from typing import Optional
+
+from edubotics_runtime.logger import Logger
 
 WORD_S = 5.0                 # a tier speaks at least this often
 STALL_S = 10.0               # ASSUMED, no school PC has been measured (docs/KNOWN-ISSUES.md): how long one keeps a sound process
@@ -65,6 +68,7 @@ BLIP_S = 5.0                 # a link that is mended within 2 s (C4-09's ``MENDE
 LETS_GO_S = 330.0
 
 ALONE, CUT_OFF, SILENT = "alone", "cut off", "silent"
+_LOGGER = Logger("edubotics_station")
 
 
 class ArmWatch:
@@ -126,7 +130,10 @@ class ArmWatch:
             comes_on = torqued is True and self._limp           # the board counts from a torque-on as well
             if isinstance(torqued, bool):
                 self._limp = not torqued
-            was, gap = self._held, self._heard is not None and now - self._heard > SILENT_S
+            quiet = 0.0 if self._heard is None else now - self._heard
+            if quiet > WORD_S + STALL_S:         # the PC slept, or STALL_S is too short for it
+                _LOGGER.warning(f"the robot tier said nothing of its arm for {quiet:.0f} s")
+            was, gap = self._held, quiet > SILENT_S
             self._held, self._heard = held, now
             self._saw_it, self._cut = self._saw_it or there, self._saw_it and not there
             if held:
@@ -165,6 +172,14 @@ class ArmWatch:
             if torqued and (self.until is None or time.monotonic() >= self.until):
                 self._cut = False
                 self._nobody_holds_it()
+
+    def over(self) -> bool:
+        """Once, when the board has let go of an arm that nobody took since: what became of it, only a look can tell."""
+        with self._lock:
+            if self._tier is not None or self.until is None or time.monotonic() < self.until:
+                return False
+            self.until = None
+            return not self._limp
 
     def a_station_died(self, gone_s: float = 0.0) -> None:
         """The one before this one ended without a word, so long ago at least; whatever ran in it maybe held the arm."""

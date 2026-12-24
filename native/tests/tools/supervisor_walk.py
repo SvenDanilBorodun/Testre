@@ -26,7 +26,7 @@ from edubotics_station import supervisor as s  # noqa: E402
 
 LOOK_LINK = "the look's arm link"
 MOST_REQUESTS = 2                      # of one kind that wait at once: „two clicks, two pages“
-MOST_STATES = 60_000                   # it has 10 980 today
+MOST_STATES = 60_000                   # it has 13 138 today
 SETTLED = (s.DOWN, s.UP, s.GONE)
 
 

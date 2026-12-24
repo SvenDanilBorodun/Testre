@@ -1,6 +1,7 @@
 ---
 paths:
   - "native/engine/edubotics_station/supervisor.py"
+  - "native/engine/edubotics_station/arm_watch.py"
   - "native/engine/edubotics_station/system_api.py"
   - "native/engine/edubotics_station/robot_env.py"
   - "native/engine/edubotics_station/kit_state.py"
@@ -16,6 +17,7 @@ paths:
   - "native/tests/system_contract_intentional.py"
   - "native/tests/fixtures/system_api_contract.json"
   - "native/tests/test_supervisor.py"
+  - "native/tests/test_arm_watch.py"
   - "native/tests/test_station_lifecycle.py"
   - "native/tests/test_station_children.py"
   - "native/tests/test_station_sandbox.py"
@@ -32,6 +34,7 @@ paths:
   - "native/tests/test_protokoll.py"
   - "native/tests/test_texts_de.py"
   - "native/tests/tools/supervisor_walk.py"
+  - "native/tests/tools/arm_oracle.py"
   - "native/tests/tools/station_children.py"
   - "native/tests/tools/station_rig.py"
   - "native/tests/tools/fake_ntfs.py"
@@ -66,8 +69,10 @@ _Spec C, C4-08a: the station's owner of every child process, `/api/system`, the 
 - **Four budgets, each inside the next** (`test_stop_budget.py`): the node's own `SHUTDOWN_FINALIZE_WAIT_S`, loaded from `recording_shutdown.py`, never copied; `ROBOT_TIER_STOP_BUDGET_S`; `STATION_STOP_BUDGET_S`, the sum of its parts, which nothing counts down; `STATION_PARENT_GONE_BUDGET_S`, after which the last resort ends the process (exit 6). **The last resort (`_LastResort` in `__main__.py`) depends on nothing**: its threads run before the first child does, the channel's reader arms it, and it acts first and speaks beside that, bounded, since the reader of its line may be dead. No stream of the station waits for a reader (`log_drain.Aside`), and the process ends with `log_drain.end_now` (TerminateProcess), never by the interpreter's own end nor by `os._exit`: that is ExitProcess, which waits for good for a thread that hangs in the loader. They count on `AwakeClock`: a PC that sleeps uses none up.
 - **A logoff** (`shutdown {reason: "session_end"}`, also in the middle of an orderly end) gives the tier `SESSION_END_BUDGET_S`, tells the arm link nothing, and the station is gone within 6 s, also when its host reads nothing any more (`LAST_LINES_S`).
 - **Nothing that can take long runs on the supervisor's thread**: Windows' proxy, a look, a preparation have threads of their own and come back as events; the environment it copies for the capture process reads no file. **Each child has a writer of its own** (`_Child.tell`), because a full pipe holds whoever writes into it: `UNTOLD_MAX` orders not taken are a hung child, which is ended, never a lost line; so is a child that lives on without an order that could not be written, whatever the reason (one that has died says so by its exit, `GONE_S`). A click is never a line to a child. A question to the capture process is one at a time, and `CAPTURE_ANSWER_S` without an answer ends that process.
-- **How it ended stays readable: `Machine.end`**, set by every end nobody asked for and by a start that was cancelled, gone with the next start alone (a refusal by the arms also with the next look); the supervisor notes it with its time before anybody is answered (`Supervisor.last_end`), `/status` gives it with its age, and the walk holds all of that. A new way to end needs its outcome there and its sentence in `system_api._not_started`. „Stoppen“ at rest answers `NOTHING_RAN`.
-- **What the arm does afterwards is no part of a sentence about an end**, which is read an hour later as well (`test_texts_de.py`): `Supervisor.arm_is_alone` is true from the end of a pair for `ARM_HOLDS_S`, the board's own time, or until a tier is ready or a look finds the arm limp, and `/status` says `ARM_LETS_GO_DE` for exactly that long; `stuck` before it. The last look's „limp“ counts for nothing once a tier has run: a tier says `arm_state` with `torqued: true` before it puts the arm under power, and `false` before it ends when it has laid it down.
+- **How it ended stays readable: `Machine.end`**, set by every end nobody asked for and by a start that was cancelled, gone with the next start alone (a refusal by the arms also with the next look); the supervisor notes it with its time before anybody is answered (`Supervisor.last_end`), and `/status` gives it with its age. The walk remembers by itself, from the events, how it must have ended (`World.remembers`), so a reason that is told for another one is seen. A new way to end needs its outcome in the machine and the walk and its sentence in `system_api._not_started` or `_last_end`: a look that hangs (`LOOK_HUNG`) is no stuck part, and a run that broke (`BROKE`) no start that failed. „Stoppen“ at rest answers `NOTHING_RAN`.
+- **Whether somebody holds the arm is a dead man's switch, `arm_watch.py`, and its docstring is the whole contract with a robot tier** (what it says of its arm, how often, what follows): change it there first. The arm counts as held only while its tier said so within `SILENT_S`; a cable that is pulled, a tier that hangs, a station that was killed give no event, so „nobody holds it“ is the default. `/status` says why (`texts_de.ARM_DE`; `STUCK_DE` wins) until the board has let go for certain: `LETS_GO_S` is above the LONGEST the board holds on, read from its own constants by `test_arm_watch.py`. An arm that was limp the last time somebody knew is warned of by nobody. A word counts when it is read, not when the supervisor comes to it (`Supervisor._heard`), and a tier's last one also after its end (`_Child.heard`).
+- **`tools/arm_oracle.py` judges that switch and nothing in it comes from the switch**: a board, an arm and a tier beside the real `Supervisor`. Silent beside an arm that can fall, false beside one that is held, late beside one that is limp: each is a red test. A new way for a tier and its arm to part is a line in its `FAULTS`.
+- **No sentence about an end says what the arm does then** (`test_texts_de.py`): it is read an hour later as well.
 - **The broker of the students' programs (C6-03, `native-sandbox.md`) stands beside the pair and outside the machine**: `_start_sandbox` starts it right after the tier with the tier's environment, `_tier_gone` tells it to end, no start waits for it and none fails without it (Blockly needs none of it). Never two, since each empties the account's one folder: one that is still there is killed, and the event of its END starts the next (`_next_sandbox`), never a wait on this thread. Its last word is `/status.sandbox`.
 - **`arm_link`, `capture` and the tier's events are contracts** (`Supervisor`'s docstring, with the table of `arm_state`: a part of it is added to the last look, and `torqued` is unknown once the tier is gone). `children()` is empty until C4-09 and C4-10 fill it, so a start is refused in German. `test_station_children.py` is the ONE test the stand-ins pass and the real ones run against too; spec B's arm link already does, through its adapter.
 - Every child goes through `_spawn`: secrets on stdin alone, output through `Protokoll.pump`, the kill-on-close job.
@@ -79,7 +84,7 @@ _Spec C, C4-08a: the station's owner of every child process, `/api/system`, the 
 - **The zone is the accepting socket's** (`zone.name`), never the request's: what sets the PC up is `LOCAL` and answers `403 local_only` elsewhere (owner R12). A new route says its rule in `_routes`.
 - **`_beside`, never `asyncio.to_thread`**: a process waits for the executor's threads before it ends, so a network check in a network that swallows everything held a logoff. Each answer has a bound; a click beside another operation waits `system_api.BUSY_WAIT_S` for it.
 - `/status` reads `kit.last_read`: a `kit.json` somebody holds costs a start, never the page. The tower's profile is the probe's to decide (a refusal stores `legacy`). Only a camera of the last scan is ever opened.
-- The factory reset shuts every start out before it waits for anything (`_resetting`), holds the robot itself, stops the environment, goes on when its page is closed, says in `last_reset` how it ended (data that is still there and a student who thinks it is gone), keeps `run/station.lock` and `run/host.lock`, takes a link away and nothing behind it, and leaves another account's arm check (`kit_arm_check_remains`).
+- The factory reset shuts every start out before it waits for anything (`_resetting`), holds the robot itself, stops the environment, goes on when its page is closed, says in `last_reset` how it ended (data that is still there and a student who thinks it is gone; a success is no news after `RESET_SAID_S`), keeps `run/station.lock` and `run/host.lock`, takes a link away and nothing behind it, and leaves another account's arm check (`kit_arm_check_remains`).
 
 ## The robot, its accounts and the IT
 

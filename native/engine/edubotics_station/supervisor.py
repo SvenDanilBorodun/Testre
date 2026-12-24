@@ -676,6 +676,8 @@ class Supervisor:
             _LOGGER.error(f"the capture process gave no answer within {CAPTURE_ANSWER_S:g} s: it is ended")
             self._step(self._machine.capture_silent, self._machine.capture_number)
         machine = self._machine
+        if machine.phase is DOWN and self.arm.over():
+            self._step(machine.look, Future())
         if any(deadline is not None and now >= deadline for deadline in (machine.deadline, machine.capture_deadline)):
             self._step(machine.tick)
 

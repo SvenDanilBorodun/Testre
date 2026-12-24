@@ -48,16 +48,13 @@ HANGS = """
     def test_hangs():
         {in_the_test}
 """
-WAITS = {
-    "a wait": "threading.Event().wait()",
-    # Python runs nothing any more, no handler and no other thread
-    "a call that keeps the interpreter": (
-        "ctypes.PyDLL('kernel32').Sleep(0xFFFFFFFF)" if sys.platform == "win32" else "ctypes.PyDLL(None).pause()")}
-if sys.platform == "win32":
-    # what a library does that waits for something while Windows loads it: the process can start no thread and cannot end
-    # itself (ExitProcess waits for the same lock)
-    WAITS["a library that never finishes loading"] = (
-        "ctypes.WinDLL('ntdll').LdrLockLoaderLock(0, None, ctypes.byref(ctypes.c_size_t())); threading.Event().wait()")
+A_WAIT = "threading.Event().wait()"
+# Python runs nothing any more, no handler and no other thread.
+KEEPS_THE_INTERPRETER = "ctypes.PyDLL('kernel32').Sleep(0xFFFFFFFF) if sys.platform == 'win32' else ctypes.PyDLL(None).pause()"
+# What a library does that waits for something while Windows loads it: the process can start no thread and cannot end itself
+# (ExitProcess waits for the same lock).
+NEVER_FINISHES_LOADING = (
+    "ctypes.WinDLL('ntdll').LdrLockLoaderLock(0, None, ctypes.byref(ctypes.c_size_t())); threading.Event().wait()")
 
 
 def _pytest(folder: Path, text: str, *options: str, stderr=None) -> tuple:
@@ -83,9 +80,12 @@ def _ended(folder: Path, code) -> None:
     assert LIMIT_S < took < 3 * (LIMIT_S + NAMED_S + ENDED_S), "not at its limit"
 
 
+IN_BOTH_PLACES = pytest.mark.parametrize("where", ["in_the_test", "in_the_end"])
+
+
 @pytest.mark.depsfree
-@pytest.mark.parametrize("where", ["in_the_test", "in_the_end"])
-@pytest.mark.parametrize("hangs", WAITS.values(), ids=WAITS)
+@IN_BOTH_PLACES
+@pytest.mark.parametrize("hangs", [A_WAIT, KEEPS_THE_INTERPRETER], ids=["a wait", "a call that keeps the interpreter"])
 def test_what_never_returns_is_ended_named_and_shown_with_every_thread(tmp_path, hangs, where):
     """Also the end of a module's fixture, which the last test of the module carries."""
     code, out = _pytest(tmp_path, HANGS.format(hangs=hangs, **{"in_the_test": "pass", "in_the_end": "pass", where: "hangs()"}))
@@ -94,6 +94,12 @@ def test_what_never_returns_is_ended_named_and_shown_with_every_thread(tmp_path,
     stacks = out[out.index("Timeout (0:00:01.5"):]
     assert " in hangs" in stacks and " in the_other_thread" in stacks, out[-3000:]
     assert "passed" not in out, "the process is gone, no summary follows"
+
+
+@pytest.mark.windows
+@IN_BOTH_PLACES
+def test_a_library_that_never_finishes_loading_is_ended_like_any_other(tmp_path, where):
+    test_what_never_returns_is_ended_named_and_shown_with_every_thread(tmp_path, NEVER_FINISHES_LOADING, where)
 
 
 @pytest.mark.depsfree
@@ -105,7 +111,7 @@ def test_the_end_waits_for_nobody_who_reads_what_is_said(tmp_path):
             os.write(writes, b"x")
     except BlockingIOError:
         os.set_blocking(writes, True)
-    code, _ = _pytest(tmp_path, HANGS.format(hangs=WAITS["a wait"], in_the_test="hangs()", in_the_end="pass"), stderr=writes)
+    code, _ = _pytest(tmp_path, HANGS.format(hangs=A_WAIT, in_the_test="hangs()", in_the_end="pass"), stderr=writes)
     _ended(tmp_path, code)
     os.close(reads)
     os.close(writes)
@@ -114,7 +120,7 @@ def test_the_end_waits_for_nobody_who_reads_what_is_said(tmp_path):
 @pytest.mark.stack
 def test_under_xdist_the_run_ends_with_it_red_and_named(tmp_path):
     """As the server suite runs on the legs."""
-    code, out = _pytest(tmp_path, HANGS.format(hangs=WAITS["a call that keeps the interpreter"], in_the_test="hangs()",
+    code, out = _pytest(tmp_path, HANGS.format(hangs=KEEPS_THE_INTERPRETER, in_the_test="hangs()",
                                                in_the_end="pass"), "-n", "1", "--dist", "loadfile", "--max-worker-restart=0")
     assert code == 1 and "1 failed, 1 passed" in out, f"{code}: {out[-3000:]}"
     assert "crashed while running 'test_child.py::test_hangs'" in out, out[-3000:]

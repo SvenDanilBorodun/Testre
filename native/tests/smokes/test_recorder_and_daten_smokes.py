@@ -100,9 +100,10 @@ GATE = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1])\n
         "from physical_ai_server.data_processing import v3_surgery\n"
         "for root in sys.argv[2:]:\n"
         "    v3_surgery.integrity(Path(root))\n")
-# Each smoke runs with its datasets as the image stores them and as Windows does (C5-05); on Windows only so.
-LAYOUTS = ["--generations"] if sys.platform == "win32" else ["", "--generations"]
-IN_BOTH_LAYOUTS = pytest.mark.parametrize("layout", LAYOUTS, ids=[flag.strip("-") or "today" for flag in LAYOUTS])
+# Each smoke runs with its datasets as the image stores them and as Windows does (C5-05).
+IN_BOTH_LAYOUTS = pytest.mark.parametrize("layout", [
+    pytest.param("", id="today", marks=pytest.mark.skipif(sys.platform == "win32", reason="the image's layout, which Windows never has")),
+    pytest.param("--generations", id="generations")])
 
 
 def _start(argv: list[str], **options) -> subprocess.Popen:

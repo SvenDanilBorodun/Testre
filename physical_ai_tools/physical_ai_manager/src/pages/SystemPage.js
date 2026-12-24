@@ -480,7 +480,12 @@ export default function SystemPage() {
       if (ok && Array.isArray(data.cameras)) {
         // At a station a new list begins with what it knows now: a camera that was moved has another link, and
         // under a link that stayed there may be another camera. What was picked before was picked of an old list.
-        const known = (onWindows && await refreshAgentStatus()) || agentStatus;
+        // Without its word there is no new list.
+        const known = onWindows ? await refreshAgentStatus() : agentStatus;
+        if (onWindows && !known) {
+          refuse('cameras', unreachableDe);
+          return;
+        }
         setScanCameras(data.cameras);
         // Seed the role dropdowns from any roles already persisted in the .env.
         const seed = {};
@@ -508,11 +513,14 @@ export default function SystemPage() {
     // the <select> below already shows it as unassigned), rather than being
     // POSTed for the agent to refuse. A station's camera that is not in the list keeps its role
     // unless one in the list has taken it: each role is given once.
+    // Which plugging-in of the camera the list showed goes along (a station's list has its time, a Pi's none): the
+    // station refuses one that is not there any more, whatever is under its link by now.
     const listed = scanCameras.map(({ path }) => path);
+    const arrivals = Object.fromEntries(scanCameras.map(({ path, arrived }) => [path, arrived]));
     const cameras = Object.entries(roles)
       .filter(([path, r]) => allowedCameraRoles.includes(r)
         && (!onWindows || listed.includes(path) || !listed.some((other) => roles[other] === r)))
-      .map(([path, role]) => ({ path, role }));
+      .map(([path, role]) => ({ path, role, arrived: arrivals[path] }));
     setSavingRoles(true);
     setRefusal(null);
     await stopPreview();
@@ -1096,7 +1104,7 @@ export default function SystemPage() {
               n={onWindows ? 'B' : 'C'}
               title="Kameras"
               right={
-                <Btn size="sm" variant="secondary" onClick={handleScanCameras} disabled={camScanning}>
+                <Btn size="sm" variant="secondary" onClick={handleScanCameras} disabled={camScanning || (onWindows && savingRoles)}>
                   {camScanning ? 'Suche …' : 'Kameras suchen'}
                 </Btn>
               }
@@ -1135,6 +1143,7 @@ export default function SystemPage() {
                         // unfenceable no-op. `handleSaveRoles` is the real
                         // fence, and it drops the stale role.
                         value={roles[cam.path] || ''}
+                        disabled={onWindows && camScanning}
                         onChange={(e) =>
                           setRoles((prev) => ({ ...prev, [cam.path]: e.target.value }))
                         }
@@ -1161,7 +1170,7 @@ export default function SystemPage() {
                     </div>
                   ))}
                   <div className="flex items-center gap-2">
-                    <Btn variant="primary" onClick={handleSaveRoles} disabled={savingRoles}>
+                    <Btn variant="primary" onClick={handleSaveRoles} disabled={savingRoles || (onWindows && camScanning)}>
                       {savingRoles ? 'Wird gespeichert …' : 'Zuordnung speichern'}
                     </Btn>
                   </div>

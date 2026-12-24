@@ -910,11 +910,13 @@
    "cameras": [
     {
      "path": "cam-a",
-     "name": "Turm-Kamera (USB 1)"
+     "name": "Turm-Kamera (USB 1)",
+     "arrived": "11"
     },
     {
      "path": "cam-b",
-     "name": "Kamera (USB 2)"
+     "name": "Kamera (USB 2)",
+     "arrived": "12"
     }
    ]
   }

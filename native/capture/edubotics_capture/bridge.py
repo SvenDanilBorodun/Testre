@@ -160,7 +160,8 @@ class Seat:
         self.state = OPENING
         self.sentence = ""
         self.is_compressed = True
-        self.has_moved = False                   # found again in another socket since this lesson began
+        self.first_path = ""                     # where it was when it moved for the first time in this lesson
+        self.has_moved = False                   # and it is not there now
 
     def is_(self, state: str, sentence: Optional[str] = None) -> None:
         """``sentence``: today's bridge's own, instead of the state's."""

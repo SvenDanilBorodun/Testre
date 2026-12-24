@@ -236,7 +236,14 @@ describe('an OMX Pi renders and posts exactly as it did', () => {
     await userEvent.selectOptions(screen.getByLabelText(`Rolle für ${CAM.name}`), 'gripper');
     scannedCameras = [CAM2];
     refreshAgentStatus.mockClear();
+    let answer;
+    global.fetch.mockImplementationOnce(global.fetch.getMockImplementation())       // the preview's end
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
     await userEvent.click(screen.getByRole('button', { name: 'Kameras suchen' }));
+    await waitFor(() => expect(answer).toBeDefined());
+    expect(screen.getByRole('button', { name: 'Zuordnung speichern' })).toBeEnabled();
+    expect(screen.getByLabelText(`Rolle für ${CAM.name}`)).toBeEnabled();
+    answer(await jsonRes({ ok: true, cameras: scannedCameras }));
     await screen.findByLabelText(`Rolle für ${CAM2.name}`);
     expect(refreshAgentStatus).not.toHaveBeenCalled();
     await userEvent.selectOptions(screen.getByLabelText(`Rolle für ${CAM2.name}`), 'scene');

@@ -46,6 +46,7 @@ from edubotics_runtime.logger import Logger
 
 SIGN_S = 1.0
 _LOGGER = Logger("edubotics_capture")
+_CAN_WAIT_DE = (texts_de.CAPTURE_SLOW_DE, texts_de.CAPTURE_UNCOMPRESSED_DE, texts_de.CAPTURE_REBOUND_DE)
 _WHY_NOT_DE = {_cameras.ABSENT: texts_de.CAPTURE_ABSENT_DE, _cameras.IN_USE: texts_de.CAPTURE_IN_USE_DE,
                _cameras.PRIVACY: texts_de.CAPTURE_PRIVACY_DE, _cameras.UNSTEADY: texts_de.CAPTURE_UNSTEADY_DE,
                _cameras.UNTIMED: texts_de.CAPTURE_UNTIMED_DE, _cameras.HUNG: texts_de.CAPTURE_HUNG_DE}
@@ -93,7 +94,8 @@ class Operations:
     # ── what there is ──────────────────────────────────────────────────────
 
     def tell_state(self, cameras: Optional[list] = None) -> None:
-        """The first sentence that says what is wrong is the state's; without one a warning is."""
+        """The state's sentence is of what is wrong, or else a warning, and of all cameras first the one somebody can do something
+        about: the page has room for one."""
         code, message = self._verdict.code, self._verdict.message
         if cameras is None:                      # no lesson: what the next one would lack
             cameras = [{"role": role, "state": _roles.UNSURE,
@@ -102,9 +104,14 @@ class Operations:
         wrong = [one for one in cameras if one["message"] and one["state"] != bridge.STREAMING]
         warned = [one for one in cameras if one["message"]]
         if not code and (wrong or warned):
-            code, message = ((wrong or warned)[0][key] for key in ("state", "message"))
+            code, message = (min(wrong or warned, key=self._can_wait)[key] for key in ("state", "message"))
         self._send("state", opens=not self._verdict.code, ok=not self._verdict.code and not wrong, code=code, message=message,
                    cameras=cameras)
+
+    def _can_wait(self, camera: dict) -> int:
+        """0 for a sentence that asks for something now."""
+        waits = [sentence.format(role=self._name_of(camera["role"])) for sentence in _CAN_WAIT_DE]
+        return waits.index(camera["message"]) + 1 if camera["message"] in waits else 0
 
     def _name_of(self, role: str) -> str:
         return texts_de.ROLES_DE["tower" if self._tower and role == "scene" else role]
@@ -127,7 +134,9 @@ class Operations:
         elif known.path != known.was[0] and known.role in self._used:
             self._say("[WARNUNG] " + texts_de.CAPTURE_REBOUND_DE.format(role=name))
             if (running := self._bridge) is not None:
-                running.seats[known.role].has_moved = True
+                seat = running.seats[known.role]
+                seat.first_path = seat.first_path or known.was[0]
+                seat.has_moved = known.path != seat.first_path
 
     def _work(self, name: str, question) -> None:
         """One question of the station, on a thread of its own, with a sign of life as long as that one does not hang."""

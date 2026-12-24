@@ -68,6 +68,35 @@ def growth(values, tolerance: float):
     return by > tolerance and tau > CERTAIN, by, tau
 
 
+def holds(pid: int) -> dict:
+    """What process ``pid`` of this user holds. Its memory is what it asked for and did not give back, wherever the system
+    has put it: what is RESIDENT shrinks when macOS compresses idle pages and Windows trims a working set, and a planted
+    leak of 7 MB in half an hour did not show in it."""
+    import psutil  # noqa: PLC0415 - of the engine's lock, for the run only
+
+    process = psutil.Process(pid)
+    if sys.platform == "win32":
+        memory, handles = process.memory_info().private, process.num_handles()
+    elif sys.platform == "darwin":
+        memory, handles = _footprint(pid), process.num_fds()
+    else:
+        full = process.memory_full_info()
+        memory, handles = full.uss + full.swap, process.num_fds()
+    times = process.cpu_times()
+    return {"memory_kb": round(memory / 1024), "handles": handles, "threads": process.num_threads(),
+            "cpu_s": round(times.user + times.system, 2)}
+
+
+def _footprint(pid: int) -> int:
+    """macOS' „physical footprint“, compressed pages at their full size (``proc_pid_rusage``; psutil has none)."""
+    import ctypes  # noqa: PLC0415
+
+    usage = (ctypes.c_uint64 * 64)()                    # rusage_info_v0: a uuid of 16 bytes, then its 10 numbers
+    if ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_pid_rusage(pid, 0, ctypes.byref(usage)):
+        raise OSError(ctypes.get_errno(), f"proc_pid_rusage of {pid}")
+    return usage[2 + 7]                                 # ri_phys_footprint
+
+
 # ── the app's side, a process of its own ─────────────────────────────────────
 class App:
     """The app's client and what it heard since it was last asked; every method is one order over the pipe."""
@@ -103,7 +132,8 @@ class App:
 
     def call(self, name, *args):
         answer = getattr(self.client, name)(*args)
-        return getattr(answer, "result", answer).code
+        answer = getattr(answer, "result", answer)
+        return answer.ok, f"{answer.code} {answer.detail} {answer.sentence_de}"
 
     def intervals(self):
         """How far apart the readings of the last round were, in ms: ``{whose: [p50, p99, longest, how many]}``."""
@@ -179,9 +209,9 @@ __main__.entry()
 
     def must(self, name, *args):
         """An order of the app's whose answer has to be ``ok``."""
-        code = self.ask("call", name, *args)
-        if code != "ok":
-            raise Wrong(f"{name}: {code}")
+        ok, said = self.ask("call", name, *args)
+        if not ok:
+            raise Wrong(f"{name}: {said}; the board is {self.kernel()}, the link {self.ask('state')}")
 
     def until(self, there, what, within_s=WITHIN_S):
         end = time.monotonic() + within_s
@@ -196,12 +226,15 @@ __main__.entry()
     # ── what a lesson does ─────────────────────────────────────────────────
     def ready(self):
         """The arm holds and nothing is latched, whatever the last round left."""
-        with self.port.lock:
-            latched = self.board.view()["latch"]
-        names = {name for name, bit in self.latches.items() if latched & bit}
-        if names:
-            self.must("clear_latch", names)
+        latched = set(self.kernel()[1])
+        if latched:
+            self.must("clear_latch", latched)
         self.must("energise")
+
+    def kernel(self):
+        with self.port.lock:
+            view = self.board.view()
+        return view["state_name"], [name for name, bit in self.latches.items() if view["latch"] & bit]
 
     def goal(self):
         with self.port.lock:
@@ -296,20 +329,7 @@ __main__.entry()
         return wrong
 
     def holds(self) -> dict:
-        import psutil  # noqa: PLC0415 - of the engine's lock, here only
-
-        out = {}
-        for name, child in (("arm link", self.link), ("app", self.app)):
-            process = psutil.Process(child.process.pid)
-            times = process.cpu_times()
-            try:
-                memory = process.memory_full_info().uss             # its own pages, shared with nobody
-            except psutil.AccessDenied:
-                memory = process.memory_info().rss                  # macOS tells no other process
-            out[name] = {"memory_kb": round(memory / 1024),
-                         "handles": process.num_handles() if sys.platform == "win32" else process.num_fds(),
-                         "threads": process.num_threads(), "cpu_s": round(times.user + times.system, 2)}
-        return out
+        return {"arm link": holds(self.link.process.pid), "app": holds(self.app.process.pid)}
 
     def forget(self):
         """The world writes every packet down; a day of them is no property of the product."""

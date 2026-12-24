@@ -5,9 +5,9 @@
 """ci.yml's Python suites run in two jobs, and the check named ``python-tests`` means that both are green.
 
 ``python-tests`` was one job; the server suite took it to 41 of its 45 minutes (2026-12-24). Its steps are now in
-``python-unit-tests`` and ``server-tests``. A ruleset requires the check by its NAME, and GitHub counts a required
-check that was SKIPPED as passed: a job with ``needs`` is skipped when one of them fails, unless its ``if`` says
-``always()``. So this holds:
+``python-unit-tests`` and ``server-tests``. The ruleset of ``release/**`` requires the check by its NAME (``main``
+requires none), and GitHub counts a required check that was SKIPPED as passed: a job with ``needs`` is skipped when
+one of them fails, unless its ``if`` says ``always()``. So this holds:
 
 - ``python-tests`` needs exactly the two parts, always runs, and its script (run here with bash) is green for
   success and success alone: a part that failed, was cancelled (its timeout too), was skipped or gave no result at

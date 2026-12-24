@@ -29,9 +29,12 @@ READ_TIMEOUT_S = 0.01          # a read returns at the latest after this: the re
 WRITE_TIMEOUT_S = 0.5          # a write a stuck driver never takes raises instead of hanging
 JOIN_S = 1.0
 
-# What pyserial says when another holder has the port (Windows: CreateFile without sharing → access
-# denied; POSIX: the exclusive flock). PLAUSIBLE until spike S13 records the real texts.
-_BUSY_MARKERS = ("PermissionError", "Access is denied", "exclusively lock", "resource busy")
+# What pyserial says when another holder has the port. Windows (a COM port of its own, run 51599227116): CreateFile without
+# sharing, „could not open port 'COM2': PermissionError(13, 'Access is denied.', None, 5)“. The words are in the PC's language, the
+# number is not; and other numbers are a PermissionError to Python too, 22 and 31 among them: a port whose driver hangs is
+# broken, not busy. POSIX: the exclusive flock.
+def _is_busy(said: str) -> bool:
+    return "exclusively lock" in said or "resource busy" in said or "PermissionError(13, " in said and said.endswith(", 5)")
 
 
 class PortBusy(OSError):
@@ -57,7 +60,7 @@ def open_serial(port: str, baudrate: int = LINK_BAUD, clock=_clock.SYSTEM) -> "T
     try:
         ser.open()
     except OSError as exc:
-        if any(marker in str(exc) for marker in _BUSY_MARKERS):
+        if _is_busy(str(exc)):
             raise PortBusy(f"{port} is opened by another program") from exc
         raise
     return Transport(ser, clock)

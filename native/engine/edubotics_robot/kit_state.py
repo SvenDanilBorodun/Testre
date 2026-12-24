@@ -210,9 +210,8 @@ class Account:
             if not self._tried("bring in the new calibration", self._stage, staged, winner.raw):
                 staged = None
         now = now._replace(holds=holds, code=self._code)
-        if now != was and not self._tried(
-                "write down what was seen", platform_compat.retry_busy, self._store_module._atomic_write_json,
-                str(self.calibration / kit_calib.SEEN), {"v": 1, **now._asdict()}):
+        if now != was and not self._tried("write down what was seen", self._store_module._atomic_write_json,
+                                          str(self.calibration / kit_calib.SEEN), {"v": 1, **now._asdict()}):
             staged = None                                    # a copy nobody could tell from a measurement of our own
         self._holds = holds
         self._whose |= {holds["fingerprint"]: holds["folder"]} if holds else {}
@@ -293,7 +292,7 @@ class Account:
 
     def watch(self, control) -> None:
         """Tell the station when this account measured: the store counts its writes. The files are read once it has been quiet:
-        Windows replaces no file somebody reads, and a skip and an arm check are two steps."""
+        a skip and an arm check are two steps, and between them neither holds."""
         told = last = self._store_module.version()
         while True:
             time.sleep(WATCH_S)

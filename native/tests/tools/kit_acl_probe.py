@@ -321,7 +321,24 @@ def probe(parent, a, b, said):
         noted("what all of that brings B", newest)
     with as_user(a[0], a[2]):
         noted("what all of that brings A", newest)
+
+    def own_files():
+        """The counter-check: the same three folders, B's own file where the way to A's had been. These count."""
+        for number in (2, 4, 5):
+            inside = calib / "{}.{}".format(b[1], number) / "calibration"
+            if number == 2:
+                (os.rmdir if sys.platform == "win32" else os.unlink)(inside)             # the junction, not what it leads to
+                os.mkdir(inside)
+            else:
+                os.unlink(inside / "arm_check.json")
+            write(inside / "arm_check.json", json.dumps({"created_utc": "20{}-01-01T00:00:00Z".format(20 - number)}))
+        said = newest()
+        for number in (2, 4, 5):
+            os.unlink(calib / "{}.{}".format(b[1], number) / "calibration" / "arm_check.json")
+        return said
     with as_user(b[0], b[2]):
+        noted("what B's own files there bring", own_files)
+        noted("A's is still there", lambda: json.loads(read(check)) == record_a)
         noted("B measures after A", lambda: (os.mkdir(inside_b), write(inside_b / "arm_check.json", json.dumps(record_b)),
                                              write(inside_b / kit_calib.SEEN, seen(kit_calib.fingerprint(record_a)))) and True)
         noted("the newest for B", newest)

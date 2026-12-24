@@ -1378,7 +1378,7 @@ def test_the_station_hears_of_the_choice_and_of_what_is_measured_afterwards(pc, 
 
 
 def test_nothing_is_read_while_the_store_still_writes(pc, monkeypatch):
-    """On Windows the store could not replace a file that is being read, and what was measured would be lost."""
+    """A skip and an arm check are two steps: between them the page would be told of one that is about to go."""
     from physical_ai_server.workflow.autocal import store
 
     monkeypatch.setattr(kit_state, "WATCH_S", 0.05)

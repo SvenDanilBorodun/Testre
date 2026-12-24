@@ -65,7 +65,8 @@ def expected(a: str, b: str) -> dict:
         "repaired": [True, "ok"], "an elevated first start": [True, "ok"],
         "A measures": True, "a junction for the folder inside": True, "a junction for the folder": True,
         "a symbolic link for the file": True, "a second name of the file": True, "what all of that brings B": [a],
-        "what all of that brings A": [a], "B measures after A": True,
+        "what all of that brings A": [a], "what B's own files there bring": [a, b + ".2", b + ".4", b + ".5"],
+        "A's is still there": True, "B measures after A": True,
         "the newest for B": [b, a], "the newest for A": [b, a], "B knows A's name": True, "B shuts its own calibration": None,
         "what A sees of a shut one": [a, "unread: " + b], "whose an elevated app's file is": installer}
 
@@ -154,9 +155,9 @@ def probed(tmp_path, monkeypatch, capsys):
     return run
 
 
-# What this disk cannot answer as Windows does: it lets B write where it may not.
+# What this disk cannot answer as Windows does: it lets B write where it may not, and deletes nothing for a user.
 ONLY_WINDOWS = {"A's arm check", "a folder and a junction in their place", "what A sees of a shut one",
-                "whose an elevated app's file is"}
+                "whose an elevated app's file is", "what B's own files there bring"}
 
 
 @pytest.mark.depsfree

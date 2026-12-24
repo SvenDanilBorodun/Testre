@@ -169,10 +169,11 @@ def test_what_a_reader_does_to_a_writer(tmp_path, record_property):
     which today's store reads with. Written into the leg's record; the first is what the choice relies on."""
     path, new = tmp_path / "arm_check.json", tmp_path / "new"
     answers = {}
-    for what, sharing in (("shared for deleting", 7), ("as Python opens it", 3)):
+    for what, access, sharing in (("shared for deleting", 0x80000000, 7), ("as Python opens it", 0x80000000, 3),
+                                  ("asked for its attributes", 0x80, 7)):
         path.write_text("old")
         new.write_text("new")
-        with opened(path, 0x80000000, sharing):
+        with opened(path, access, sharing):
             try:
                 os.replace(new, path)
                 answers[what] = "replaced"
@@ -180,6 +181,79 @@ def test_what_a_reader_does_to_a_writer(tmp_path, record_property):
                 answers[what] = f"refused, {error.winerror}"
         record_property(what.replace(" ", "_"), answers[what])
     assert answers["as Python opens it"].startswith("refused")
+
+
+def arm_check(number: int) -> dict:
+    from physical_ai_server.workflow import scene_fixture
+    from physical_ai_server.workflow.autocal import store
+
+    return dict.fromkeys(store.REQUIRED_KEYS, 0.0) | {
+        "v": store.FORMAT_VERSION, "fixture_id": scene_fixture.FIXTURE_ID, "contract_hash": scene_fixture.contract_hash(),
+        "profile_id": "v1_studio", "target_removed": False, "rms": number}
+
+
+def test_the_node_s_own_readers_stop_no_write_of_the_store(tmp_path, monkeypatch, record_property):
+    """The node reads its calibration once a second, and Windows replaces no file somebody has open. Four threads that do
+    nothing else: with the store's turns every write succeeds; without them they do stop one, or this would show nothing."""
+    from physical_ai_server.workflow.autocal import store
+
+    ours, over, reads = store.Store(str(tmp_path)), threading.Event(), [0]
+    ours.write(arm_check(0))
+
+    def read():
+        while not over.is_set():
+            reads[0] += ours.read_baseline("v1_studio").status == "ok"
+    threads = [threading.Thread(target=read) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    try:
+        began = time.monotonic()
+        for number in range(1, 301):
+            ours.write(arm_check(number))
+            assert ours.read("v1_studio").data["rms"] == number
+        record_property("a_write_between_four_readers_s", round((time.monotonic() - began) / 300, 4))
+        assert reads[0] > 0
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "_files", contextlib.nullcontext())
+            for number in range(1, 5001):
+                try:
+                    ours.write(arm_check(number))
+                except PermissionError as error:
+                    record_property("without_turns_write_number", number)
+                    assert error.winerror == 5
+                    break
+            else:
+                pytest.fail("5000 writes and no reader was ever in the way: the turns prove nothing here")
+    finally:
+        over.set()
+        for thread in threads:
+            thread.join(30)
+
+
+def test_another_program_s_reader_is_waited_for_or_told(tmp_path):
+    """A scanner, a backup: with time given to the thread the store waits; without, the old one stands and the caller knows."""
+    from physical_ai_server.utils import platform_compat
+    from physical_ai_server.workflow.autocal import store
+
+    ours = store.Store(str(tmp_path))
+    ours.write(arm_check(1))
+    reader = subprocess.Popen(
+        [sys.executable, "-c", "import sys\nwith open(sys.argv[1]): print('open', flush=True); sys.stdin.read(1)", ours.path],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert reader.stdout.readline().strip() == "open"
+        with pytest.raises(PermissionError):
+            ours.write(arm_check(2))
+        with pytest.raises(PermissionError):
+            ours.retire_arm_check()
+        assert ours.read("v1_studio").data["rms"] == 1 and os.listdir(Path(ours.path).parent) == ["arm_check.json"]
+        threading.Timer(1.0, lambda: reader.communicate("x", timeout=30)).start()
+        with platform_compat.patience(30):
+            ours.write(arm_check(3))
+        assert ours.read("v1_studio").data["rms"] == 3
+    finally:
+        reader.kill()
+        reader.wait(30)
 
 
 def test_the_names_of_accounts_by_windows_own_words(me, record_property):

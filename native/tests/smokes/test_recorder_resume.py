@@ -14,7 +14,9 @@ real DataManager on LeRobot 0.6.1, driven by the recorder smoke's ``Session``, e
 * a dataset whose data file no longer loads: refused in German, though LeRobot's own ``resume()``, which reads the
   metadata alone, would record into it;
 * the dataset stored as on Windows (``--generations``, C5-05): edited by Daten's real engine, recorded on, edited
-  again and recorded on once more, with every episode of the sessions and of the edits there at the end.
+  again and recorded on once more, with every episode of the sessions and of the edits there at the end;
+* the dataset with the tower camera's old window in its stamp (2.41.14, P8), in both layouts: a Start with the new window
+  is refused before anything is written, also after a session of today, an edit and a repair behind it.
 
 In both that record on, LeRobot's own way to the Hub, which carries no token, is never taken (C5-06 acceptance 6).
 What x264 wrote into every MP4 is read afterwards. ``stack``; skipped on Windows until C5-08, like the smoke it uses.
@@ -65,6 +67,49 @@ if mode in ('refused', 'unreadable'):
     dm._record_rule = 'grid'
     started = dm.check_lerobot_dataset(frame(0), smoke.JOINTS)
     print(json.dumps({'started': started, 'sentence': dm._last_warning_message, 'calls': calls}))
+    sys.exit(0)
+
+if mode == 'framing':
+    from physical_ai_server import scene_provenance as stamps
+    from physical_ai_server.data_processing import data_editor_v3 as editor, dataset_paths, dataset_sync
+    import hashlib
+    dataset = smoke.ROOT / 'smoke' / 'omx_f_alt'
+    new_id, old_id, old_pi = (hashlib.sha256(stamps.FRAMING_TEMPLATES[n][1].format(q=q).encode()).hexdigest()[:12]
+                              for n, q in ((2, 80), (0, 80), (0, 95)))
+    stamps.write_stamp(dataset_paths.live_dir(dataset), old_id, 'windows')
+
+    def robot_with(profile_id):
+        smoke.DataManager._scene_camera_profile = staticmethod(
+            lambda: {'profile': 'tower_v1', 'profile_id': profile_id, 'platform': 'windows'})
+
+    def refused():
+        robot_with(new_id)
+        def tree():                         # with generations the first Start writes the pointer, before it judges
+            return {str(p): p.read_bytes() for p in (smoke.ROOT / 'smoke').rglob('*')
+                    if p.is_file() and p.name != 'current' and '.lock' not in p.name}
+        before = tree()
+        dm = smoke.DataManager(smoke.ROOT, 'omx_f', smoke.task('alt', warmup=0, episode=1, reset=0, n=1), upload_callback=None)
+        dm._record_rule = 'grid'
+        started = dm.check_lerobot_dataset(frame(0), smoke.JOINTS)
+        return [started, 'anderen Bildausschnitt der Turm-Kamera' in dm._last_warning_message, tree() == before]
+
+    def takes():
+        return LeRobotDataset('smoke/omx_f_alt', root=dataset_paths.live_dir(dataset), video_backend='pyav').num_episodes
+    said = {'as it came': refused()}
+    robot_with(old_pi)
+    session = smoke.Session(smoke.ROOT, 'alt', warmup=0, episode=1, reset=0, n=2, frame_fn=frame, record_rule='grid')
+    session.run_for(30)
+    assert session.completed and takes() == 4, session.warnings
+    said['recorded on'] = refused()
+    editor.delete_episodes_v3(str(dataset), [0])
+    said['edited'] = refused()
+    table = max((dataset_paths.live_dir(dataset) / 'meta' / 'episodes').rglob('*.parquet'))
+    table.write_bytes(table.read_bytes()[:20])
+    dataset_sync.session_marker_path(dataset).write_text('{}', encoding='utf-8')
+    kept = editor.repair_dataset_v3(str(dataset), rebuild=True)['kept']
+    said['repaired'] = refused()
+    print(json.dumps({'said': said, 'kept': kept, 'takes': takes(), 'stamp': stamps.read_stamp(dataset_paths.live_dir(dataset)) == {
+        'v': 1, 'scene_camera_profile': 'tower_v1', 'profile_id': old_id, 'platform': 'windows'}}))
     sys.exit(0)
 
 if mode == 'edited':
@@ -175,3 +220,15 @@ def test_a_dataset_in_generations_is_edited_and_recorded_on_and_loses_nothing(da
         {**whole, "in": name, "folder": ["current", name]} for name in names]}, report
     assert len(set(names)) == 2 and all(name.startswith("gen-") for name in names), "each edit makes a content of its own"
     assert (dataset.with_name(f"{NAME}.sync.json")).is_file() and not dataset.with_name(f"{NAME}.session.json").exists()
+
+
+@pytest.mark.stack
+@WINDOWS_UNTIL_C5_08
+@pytest.mark.parametrize("layout", [(), ("--generations",)], ids=["today", "generations"])
+def test_the_towers_two_windows_never_meet_in_a_dataset_whatever_happened_to_it(dataset, tmp_path, layout):
+    result = _child("framing", tmp_path, *layout)
+    assert result.returncode == 0, _tails(result.stdout, result.stderr)
+    refused = [False, True, True]           # not started, in its own words, nothing changed
+    assert json.loads(result.stdout.splitlines()[-1]) == {
+        "said": {when: refused for when in ("as it came", "recorded on", "edited", "repaired")},
+        "kept": 3, "takes": 3, "stamp": True}

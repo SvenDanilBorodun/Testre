@@ -67,7 +67,7 @@ const ROWS = [
   ['handheld_running', 'handheld_running', VIEWS.HANDHELD_RUNNING, { cancelHandheld: true }],
   ['unknown', 'unknown', VIEWS.CHECKING, { recheck: true }],
 ];
-const NOTE_CODES = ['mat_moved', 'camera_followed', 'tag_dropped', 'droop_above_design'];
+const NOTE_CODES = ['mat_moved', 'camera_followed', 'tag_dropped', 'droop_above_design', 'zone_outside_window'];
 
 function state(stateName, code, extra = {}) {
   return {
@@ -291,6 +291,16 @@ describe('calibrationModel — every state and code of S4', () => {
       'Dieser Arm hängt etwas stärker durch als vorgesehen. Direkt neben der ausgesparten Ecke der Matte kann '
       + 'der Roboter deshalb ein Greifen ablehnen.',
     );
+  });
+
+  it('the zone_outside_window note (2.41.14) reads that part of the work zone lies outside the recorded picture', () => {
+    const v = calibrationView(state('confirm_target_removed', 'confirm_target_removed', {
+      notes: ['zone_outside_window'],
+    }));
+    expect(v.notes).toEqual([
+      'Ein Teil des Arbeitsbereichs liegt außerhalb des Bildausschnitts, den eine Aufnahme speichert. Würfel ganz '
+      + 'am äußeren Rand sind in Aufnahmen nur teilweise zu sehen.',
+    ]);
   });
 
   it('the droop warning is the robot\'s own sentence', () => {

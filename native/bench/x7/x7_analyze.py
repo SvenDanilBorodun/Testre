@@ -87,7 +87,10 @@ LABEL_TOL_RAD = 2e-3                # a pose matches a named one (Positions are 
 MIN_LEG_TRAVEL_RAD = 0.01           # a "leg" shorter than this (a hold at a measured pose) is listed, not judged
 CHUNK = 2048
 BAR_D_MIN_MM = -1.0
-BAR_SWEEP_MM = 13.0
+# MD14's sweep bar IS the V1's calibrated residual (beyond it the dynamics alone could use up as much clearance as the
+# build error the guard allows for), so it follows the contract: 13.0 mm through 2.41.12, 14.5 mm since 2.41.14
+# (test_native_bench_x7.TheBarFollowsTheContract holds it there).
+BAR_SWEEP_MM = round(SF.TOWER_RESIDUAL_SERVER_M["v1"] * 1000.0, 6)
 DEFAULT_LEGS = os.path.join(_X7, "x7_legs.json")
 JOINT_NAMES = ("joint1", "joint2", "joint3", "joint4", "joint5", "RL_joint")
 

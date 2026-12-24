@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-22",
+ "reason": "Corner rule: the 10 px per cell limit names the A3 print of the Kamera-Tafel. The photo rule: its RMS is blind to motion, the rest rule catches a sliding board but not a sway in step with the looks.",
+ "changes": [
+  ".claude/rules/studio-calibration.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/studio-perception-replay.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

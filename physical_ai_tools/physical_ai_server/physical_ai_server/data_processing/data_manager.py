@@ -2509,6 +2509,17 @@ class DataManager:
                     if then is None or live['profile'] is None:
                         print(f'Scene camera of {self._save_repo_name} not judged (dataset: {then}, '
                               f'robot: {live["profile"]}); resuming', file=sys.stderr, flush=True)
+                    # 2.41.14 (P8): the same tower camera with another recorded
+                    # window (the framing its profile_id names) is never continued
+                    # either. After D58, BEFORE the record rule and LeRobot.
+                    then_id = patiently(scene_provenance.dataset_profile_id, folder,
+                                        dataset_paths.platform_compat.unreadable)
+                    if scene_provenance.framing_refused(then_id, live['profile_id']):
+                        print(f'Resume refused for {self._save_repo_name}: framing '
+                              f'{scene_provenance.framing_of(then_id)} -> '
+                              f'{scene_provenance.framing_of(live["profile_id"])}', file=sys.stderr, flush=True)
+                        self._last_warning_message = record_texts_de.resume_scene_framing_de(name)
+                        return False
                     # 2.41.6 (D3/D9): a dataset recorded under the other record
                     # rule is never continued (no stamp = phase). After D14 and
                     # D58, BEFORE LeRobot opens anything and before D4.

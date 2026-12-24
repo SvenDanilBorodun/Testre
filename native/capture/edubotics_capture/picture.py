@@ -116,7 +116,8 @@ def _decoded(jpeg: bytes, how: str = "IMREAD_COLOR"):
     import cv2
     import numpy
 
-    return cv2.imdecode(numpy.frombuffer(jpeg, numpy.uint8), getattr(cv2, how) | cv2.IMREAD_IGNORE_ORIENTATION)
+    kind = getattr(cv2, how)
+    return cv2.imdecode(numpy.frombuffer(jpeg, numpy.uint8), kind | cv2.IMREAD_IGNORE_ORIENTATION)
 
 
 def brightness(picture: Picture) -> Optional[float]:

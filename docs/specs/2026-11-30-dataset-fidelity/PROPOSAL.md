@@ -9,7 +9,7 @@ Baseline: `origin/main` 398753a8 (= tag `v2.41.3`), LeRobot 0.5.1 as shipped in
 archives. Every claim is labelled **CONFIRMED** (observed: the command, test or line is named),
 **PLAUSIBLE** (argued or modelled, not observed) or **REFUTED**. The probes are listed in §17, and
 everything they wrote is under
-`/private/tmp/claude-501/-Users-svenborodun-Desktop-eduboticscode-Testre/1b35773c-86bf-4bdf-b0cc-737fdf101a3a/scratchpad/dataset-fidelity/`
+`<scratchpad>/dataset-fidelity/`
 (`SCR` below).
 
 ## Revision 3 (2026-11-30): owner decisions D2–D8 folded in

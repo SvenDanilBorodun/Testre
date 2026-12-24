@@ -4,7 +4,7 @@ Research architect 2 of 4. Date: 2026-11-24. Repo: HEAD dba3ac81 (release 2.41.0
 
 **Tags.** **VERIFIED** = read in code (`file::symbol`), computed by a script I ran, or read at a cited URL. **REFUTED** = the brief says X, the evidence says Y. **UNVERIFIED-BENCH** = needs hardware (a measurement and a script outline is given). **UNVERIFIED-WINDOWS** = needs a real Windows PC. **UNVERIFIED** (plain) = from background knowledge or a secondary source I could not confirm in this session. **ESTIMATE** = my arithmetic on stated assumptions.
 
-**Scratch evidence** (all under `/private/tmp/claude-501/-Users-svenborodun-Desktop-eduboticscode-Testre/dfe0e2ca-98df-46f4-9a43-9af94cb59472/scratchpad/agent2/`):
+**Scratch evidence** (all under `<scratchpad>/agent2/`):
 `time_geometry.py`, `count_geometry.py` (driver geometry cost), `bus_timing.py` (bus arithmetic), `float32_check.py` (float32/rounding), `gravity_headroom.py` (collision headroom), `dl_hat_sch/` (the HAT (A) schematic PDF rendered at 500 dpi, crops `c_*.png`, `pdftotext` output), `dl_dobot/` (Dobot protocol PDF text).
 
 ---

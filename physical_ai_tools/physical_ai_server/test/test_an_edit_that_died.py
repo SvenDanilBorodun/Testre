@@ -29,7 +29,7 @@ import types
 import pytest
 
 pytest.importorskip('av')
-pytest.importorskip('pyarrow')
+pq = pytest.importorskip('pyarrow.parquet')
 pytest.importorskip('huggingface_hub')
 
 from daten_timeout import per_test_time_limit  # noqa: E402,F401
@@ -278,3 +278,16 @@ def test_nothing_after_an_edit_that_died_costs_a_take_nobody_removed(folder, edi
                                   'never tidied up', left, sorted(p.name for p in moment.iterdir())))
     assert not wrong, '\n'.join(map(str, wrong[:10]))
     assert len(tried) > 3, 'the edit was not caught in its middle'
+
+
+@pytest.mark.parametrize('lost', [None, 'meta/info.json', 'meta/tasks.parquet', 'meta/stats.json', 'the first table', 'the newest table',
+                                  'data/chunk-000/file-000.parquet', 'videos/observation.images.scene/chunk-000/file-000.mp4'])
+def test_a_backup_is_whole_only_with_every_file_it_had(tmp_path, lost):
+    root = build_dataset(tmp_path / OLD, lengths=(6, 7, 8))
+    first = root / 'meta' / 'episodes' / 'chunk-000' / 'file-000.parquet'
+    table = pq.read_table(first)                          # a dataset of several sessions has a table of each
+    pq.write_table(table.slice(2), first.with_name('file-001.parquet'))
+    pq.write_table(table.slice(0, 2), first)
+    if lost:
+        {'the first table': first, 'the newest table': first.with_name('file-001.parquet')}.get(lost, root / lost).unlink()
+    assert V.has_its_files(root) is (lost is None)

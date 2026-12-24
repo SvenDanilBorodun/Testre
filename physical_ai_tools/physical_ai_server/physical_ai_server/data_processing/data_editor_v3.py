@@ -516,6 +516,8 @@ def split_episodes_v3(
     tmp_new = _hub_sync().build_dir(new_path, _TMP_SUFFIX)
     bak = src_path.parent / (src_path.name + _BAK_SUFFIX)
     _clear_stale(tmp_rest, tmp_new, bak, logger=logger)
+    if bak.exists():                          # an older one that does not go: undoing this split would put it back
+        raise DataEditError(_texts().RUN_EDIT_FAILED_DE, code='internal')
     _progress(progress, 'prepare', 1, 1)
     new_path.parent.mkdir(parents=True, exist_ok=True)
     _build(tmp_new, [(src, e) for e in chosen], _derive_repo_id(new_path), progress, logger)

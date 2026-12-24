@@ -163,6 +163,16 @@ def test_the_time_of_a_cable_goes_on_over_the_end_of_its_tier(clocked):
     assert clocked.after(20) and not clocked.after(12), "the board has let go long before five minutes from now"
 
 
+def test_the_time_of_a_tier_that_fell_silent_counts_from_its_end(clocked):
+    """It said that it holds nothing, and then nothing any more: nobody knows whether it held the arm again meanwhile."""
+    clocked.up()
+    clocked.says(False)
+    assert clocked.after(100) == w.SILENT
+    clocked.arm.tier_is_gone()
+    clocked.arm.pair_is_gone()
+    assert clocked.after(320) == w.ALONE and clocked.after(20) == ""
+
+
 @pytest.mark.parametrize("last", [None, True])
 def test_a_limp_arm_is_warned_of_by_no_end(clocked, last):
     """Tiers that die before they put it under power (``None``: they said nothing), after a look that found it limp."""

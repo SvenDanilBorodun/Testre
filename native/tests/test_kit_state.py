@@ -386,63 +386,112 @@ def test_a_second_account_is_told_who_holds_the_kit(machine, record_property, mo
     assert max_s.take("environment") == texts_de.KIT_IN_USE_DE.format(name="eva")
 
 
-def test_whoever_has_the_robot_next_knows_of_the_arm_that_was_left(machine):
+class Clock:
+    """``time.monotonic`` of the PC, for every station on it."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.now = 50_000.0
+        for module in (kit_state, arm_watch):
+            monkeypatch.setattr(module, "time", self)
+        self.sleep = time.sleep
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    return Clock(monkeypatch)
+
+
+LONGEST = arm_watch.LETS_GO_S
+
+
+def test_whoever_has_the_robot_next_knows_of_the_arm_that_was_left(machine, clock):
     """The board holds it for minutes after its account stopped, and another one stands beside it by then."""
     max_s, eva_s = of(MAX, machine), of(EVA, machine)
     assert max_s.arm_left_s() == eva_s.arm_left_s() == 0.0, "nobody had it yet"
     max_s.take("environment")
     max_s.arm.looked(True)
-    assert eva_s.arm_left_s() == 0.0, "while somebody has it, it is theirs to say"
-    assert max_s.arm_left_s() is None, "and theirs alone: its own watch knows"
+    clock.now += 10
+    assert eva_s.arm_left_s() == 0.0 and max_s.arm_left_s() is None, "while somebody has it, it is theirs to say"
     max_s.release("environment")
-    for kit in (max_s, eva_s):
-        assert arm_watch.LETS_GO_S - 5 < kit.arm_left_s() <= arm_watch.LETS_GO_S
-    os.utime(machine / "owner.lock", (time.time() - 100,) * 2)
-    assert arm_watch.LETS_GO_S - 105 < eva_s.arm_left_s() <= arm_watch.LETS_GO_S - 100
-    assert eva_s.arm.alone() == "" and eva_s.take("a look") is None
-    assert eva_s.arm.alone() == arm_watch.ALONE and arm_watch.LETS_GO_S - 105 < eva_s.arm.left_s() <= arm_watch.LETS_GO_S - 100
+    assert max_s.arm_left_s() == eva_s.arm_left_s() == LONGEST - 10
+    clock.now += 100
+    assert eva_s.arm_left_s() == LONGEST - 110 and eva_s.arm.alone() == ""
+    assert eva_s.take("a look") is None and eva_s.arm.alone() == arm_watch.ALONE
+    assert eva_s.arm.left_s() == LONGEST - 110 and eva_s.arm_left_s() is None, "its own watch knows now"
     eva_s.arm.looked(False)
     eva_s.release("a look")
     assert max_s.arm_left_s() == 0.0, "and the first one learns that it is limp"
-    assert max_s.take("a look") is None and max_s.arm.alone() == arm_watch.ALONE, "until it had the robot itself it was not asked"
 
 
-def test_an_arm_that_could_not_be_told_is_still_known_to_its_own_station(machine, monkeypatch):
-    """A full disk: nothing stands in the lock, and the station that wrote it goes by what it knows."""
+def test_the_arm_s_time_goes_on_from_one_station_to_the_next(machine, clock):
+    """Three that cannot tell how the arm is, one after the other: none of them begins its minutes anew."""
+    first = of(MAX, machine)
+    first.take("environment")
+    first.arm.looked(True)
+    first.release("environment")
+    for number in range(1, 4):
+        clock.now += 100
+        kit = of(EVA if number % 2 else MAX, machine)
+        kit.take("a look")
+        kit.arm.looked(None)
+        kit.release("a look")
+        assert kit.arm_left_s() == LONGEST - 100 * number
+    clock.now += 100
+    assert kit.arm_left_s() == 0.0
+
+
+def test_a_station_that_died_with_the_robot_may_have_left_an_arm(machine, clock):
+    """Nobody knows since when; a PC that was started since held it no longer than until then."""
+    dead, next_s = of(MAX, machine), of(EVA, machine)
+    dead.take("environment")
+    os.close(dead._held)
+    clock.now += 4000
+    assert next_s.arm_left_s() == LONGEST
+    clock.now += 200
+    assert next_s.arm_left_s() == LONGEST - 200, "since it was seen first"
+    clock.now = 60.0
+    assert of(EVA, machine).arm_left_s() == LONGEST - 60
+    clock.now = 4000.0
+    assert of(EVA, machine).arm_left_s() == 0.0
+
+
+def test_a_pc_that_was_started_anew_has_another_clock(machine, clock):
+    kit = of(MAX, machine)
+    kit.take("environment")
+    kit.arm.looked(True)
+    kit.release("environment")
+    clock.now = 45.0                             # it was off for a moment, and the arm's supply was not
+    assert of(EVA, machine).arm_left_s() == LONGEST - 45
+    clock.now = LONGEST + 1
+    assert of(EVA, machine).arm_left_s() == 0.0
+
+
+def test_an_arm_that_could_not_be_told_is_still_known_to_its_own_station(machine, clock, monkeypatch):
+    """A full disk: the station that wrote it goes by what it knows, and for the others it is one that died."""
     kit, other = of(MAX, machine), of(EVA, machine)
     kit.take("environment")
     kit.arm.looked(True)
     with monkeypatch.context() as full:
         full.setattr(kit_state.os, "write", lambda number, data: (_ for _ in ()).throw(OSError(errno.ENOSPC, "full")))
         kit.release("environment")
-    assert kit.arm_left_s() is None and other.arm_left_s() > 0, "its name still stands there: for others it died"
-    assert kit.take("a look") is None and kit.arm.alone() == arm_watch.ALONE
+    clock.now += 100
+    assert kit.arm_left_s() is None and kit.arm.left_s() == LONGEST - 100 and other.arm_left_s() == LONGEST
+    assert kit.take("a look") is None and kit.arm.left_s() == LONGEST - 100
     kit.arm.looked(False)
     kit.release("a look")
     assert kit.arm_left_s() == other.arm_left_s() == 0.0
 
 
-def test_a_station_that_died_with_the_robot_may_have_left_an_arm(machine, monkeypatch):
-    """Its name stands in the lock nobody has. Nobody knows since when; a PC that was started since held it no longer."""
-    dead, next_s = of(MAX, machine), of(EVA, machine)
-    dead.take("environment")
-    os.close(dead._held)
-    assert arm_watch.LETS_GO_S - 5 < next_s.arm_left_s() <= arm_watch.LETS_GO_S
-    now = time.monotonic()
-    monkeypatch.setattr(kit_state.time, "monotonic", lambda: now + 200)
-    assert arm_watch.LETS_GO_S - 205 < next_s.arm_left_s() <= arm_watch.LETS_GO_S - 200, "since it was seen first"
-    monkeypatch.setattr(kit_state.time, "monotonic", lambda: 100.0)
-    os.utime(machine / "owner.lock", (time.time() - 5000,) * 2)
-    assert of(EVA, machine).arm_left_s() == arm_watch.LETS_GO_S - 100, "gone with the PC's last start, at the latest"
-    monkeypatch.setattr(kit_state.time, "monotonic", lambda: 4000.0)
-    assert of(EVA, machine).arm_left_s() == 0.0
-
-
-@pytest.mark.parametrize("line", [b"", b"{", b"[1]", b"5", b'{"arm_left_s": "9"}', b'{"arm_left_s": 1e9}', b'{"arm_left_s": -4}',
-                                  b'{"arm_left_s": true}', b'{"arm_left_s": NaN}', b"\xff\xfe", b"[" * 2000], ids=range(11))
-def test_what_anybody_may_have_written_there_is_no_arm(machine, line):
+@pytest.mark.parametrize("line", [b"", b"{", b"[1]", b"5", b'{"until": "9"}', b'{"until": NaN}', b'{"until": true}', b'{"until": 50100}',
+                                  b'{"since": 50100.0}', b'{"until": 50100.0, "x": 1}', b"\xff\xfe", b"[" * 2000], ids=range(12))
+def test_what_anybody_may_have_written_there_is_no_arm(machine, clock, line):
     """The file is every account's to write while nobody has it."""
-    (machine / "owner.lock").write_bytes(line.ljust(kit_state.HOLDER))
+    with open(machine / "owner.lock", "r+b") as lock:
+        lock.seek(kit_state.ARM_AT)
+        lock.write(line.ljust(kit_state.HOLDER))
     kit = of(EVA, machine)
     assert kit.arm_left_s() == 0.0 and kit.take("a look") is None and kit.arm.alone() == ""
 

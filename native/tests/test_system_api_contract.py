@@ -23,6 +23,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 
 import pytest
 
@@ -360,7 +361,7 @@ def test_a_run_that_broke_is_no_start_that_failed(tmp_path, monkeypatch):
         station.kill("robot")
         end = time.monotonic() + 30
         while (said := station.ask("GET", "/status")[1])["last_end"] is None:
-            assert time.monotonic() < end
+            assert time.monotonic() < end, station.log()[-3000:]
             time.sleep(0.02)
         assert just_now(said["last_end"]) == {"code": "broke", "message": texts_de.BROKE_DE}
         assert said["arm"]["warning"] == texts_de.STUCK_DE
@@ -394,7 +395,8 @@ def test_the_status_warns_of_an_arm_while_it_is_true(tmp_path, monkeypatch):
         assert warning() == texts_de.ARM_DE[arm_watch.ALONE], "it is gone, and with it whoever held the arm"
         station.let_go()
         assert warning() == texts_de.ARM_DE[arm_watch.ALONE], "nor does it need the robot for that"
-        os.utime(station.kit.root / "owner.lock", (time.time() - arm_watch.LETS_GO_S,) * 2)
+        monkeypatch.setattr(kit_state, "time", types.SimpleNamespace(
+            sleep=time.sleep, monotonic=lambda: time.monotonic() + arm_watch.LETS_GO_S))
         assert warning() == "", "the board has let go: that sentence is untrue now"
 
 

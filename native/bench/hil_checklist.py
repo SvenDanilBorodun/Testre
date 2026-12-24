@@ -50,7 +50,7 @@ STOP_KINDS = {"path-decel": G.STOP_KIND_PATH_DECEL, "hold-commanded": G.STOP_KIN
               "hold-measured": G.STOP_KIND_HOLD_MEASURED, "mode-hold": None}
 COMMAND_BAR_US = 2 * TICK_US         # the cycle a command falls into, and the one that shows it
 DTR_BAR_US = 60_000                  # three readings of the key, a cycle, and 20 ms for the line to reach the pin over USB
-# One joint at a time: the step, which way it goes, and the other way (test_native_bench_hat_arm.py derives the words from
+# One joint at a time: the step, which way it goes, and the other way (test_native_bench_hil.py derives the words from
 # the arm's URDF). The arm stands at HOME, its claw forward.
 STEP_RAD = math.radians(10)
 MOVED_WITHIN_TICKS = 24              # of the 114 of the step: twice what a resting joint may be off (hat_bars.REST_TICKS)

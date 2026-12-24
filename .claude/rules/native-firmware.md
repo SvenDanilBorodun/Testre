@@ -15,7 +15,11 @@ paths:
   - "native/bench/unmeasured.py"
   - "robotis_ai_setup/tests/test_native_hat_a_*.py"
   - "robotis_ai_setup/tests/test_native_kernel_*.py"
-  - "robotis_ai_setup/tests/test_native_bench_hat_arm.py"
+  - "robotis_ai_setup/tests/native_bench_hat.py"
+  - "robotis_ai_setup/tests/test_native_bench_b4.py"
+  - "robotis_ai_setup/tests/test_native_bench_b5.py"
+  - "robotis_ai_setup/tests/test_native_bench_b10.py"
+  - "robotis_ai_setup/tests/test_native_bench_hil.py"
   - "robotis_ai_setup/tests/test_native_unmeasured.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
@@ -61,5 +65,5 @@ _The HAT (A)'s firmware (spec B, B03, B08, B09): two tasks and what crosses betw
 - **A board is never judged by a run of the same board, nor by its own word alone** (`lib/hat_bars.py`): the goals are the ones the program asked for, how far a joint may rest from or lag behind them comes from the driver's dead zone, the tower kit's design sag and the simulated servo, the board's clock is held against this computer's, and two HIL items have another witness altogether: `servos-asked-directly` (the servos' registers over the HAT's servo socket) and `one-joint-at-a-time` (the operator's eyes).
 - **Every position is counted from its goal the short way round** (`hat_bars.near`): past the end of its map a joint reads 0, 1, 2 …. A program never energises a joint that stands there (`HatArm.energise`).
 - **`lib/hat_arm.py` is the one session they share**: one thread, heartbeats, the driver's own HOME glide and floor check, a path judged by the driver's box model before it is sent. A program that fails leaves the arm holding and says so; only `release`, after the operator's answer, switches the torque off.
-- **A bench program is proven on broken boards, not only on a good one**: `test_native_bench_hat_arm.py` plants each fault in a copy of `core/` (`hostbuild.core_with`) and the program's own run must fail and name it. A new bar comes with its broken board. „pass" needs every case; an operator's missed press is „not done", never a failure and never a pass.
+- **A bench program is proven on broken boards, not only on a good one**: a test module per program (`test_native_bench_b4.py`, `test_native_bench_b5.py`, `test_native_bench_b10.py`, `test_native_bench_hil.py`, all over `native_bench_hat.py`) plants each fault in a copy of `core/` (`hostbuild.core_with`) and the program's own run must fail and name it. A new bar comes with its broken board. „pass" needs every case; an operator's missed press is „not done", never a failure and never a pass.
 - **`native/bench/unmeasured.json` lists every constant that waits for a bench**, with exactly its value; an entry goes only with a signed-off record. Every other number of the arm spec, the core and the HAL has its reason in `test_native_unmeasured.py::ACCOUNTED`; a new number fails until it is in one of the two. `unmeasured.is_empty()` is what a release asks, and a missing or broken file raises.

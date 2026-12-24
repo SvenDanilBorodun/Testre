@@ -13,12 +13,14 @@ one build variant.
 Both builds always use the flags of B01 acceptance 2:
 ``cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined``; UBSan is made to stop
 at its first report (``UBSAN_OPTIONS=halt_on_error=1``), so a sanitizer finding is a failed run.
-``CC`` overrides the compiler. Binaries go to a temporary directory (removed at exit), never into the tree.
+``CC`` overrides the compiler. Binaries go to a temporary directory (removed at exit), never into the tree; the
+processes of one test run share theirs (``SHARED_ENV``).
 """
 
 from __future__ import annotations
 
 import atexit
+import hashlib
 import os
 import shutil
 import subprocess
@@ -71,6 +73,8 @@ LIB_CFLAGS = ["-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fPIC", "
 RUN_ENV = {"UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1", "ASAN_OPTIONS": "abort_on_error=0"}
 
 _BUILT: dict = {}
+# A folder in which the processes of one run share their builds (.github/scripts/unit_test_partition.py sets it).
+SHARED_ENV = "EDUBOTICS_HOST_BUILDS"
 
 
 def compiler():
@@ -149,19 +153,30 @@ def build_core(variant):
     return binary
 
 
-def _compile(key, prefix, out_name, cmd_tail):
+def _compile(key, prefix, out_name, cmd_tail, core=CORE):
     if key in _BUILT:
         return _BUILT[key]
     cc = compiler()
     if cc is None:
         raise FileNotFoundError("no C compiler (cc) on PATH")
+    cmd = [cc, *cmd_tail, "-o"]
+    # A run of many processes shares the builds of the core as it is; a ``core_with`` copy is its process's own.
+    shared = os.environ.get(SHARED_ENV) if core == CORE else None
+    kept = os.path.join(shared, hashlib.sha256(repr(cmd).encode()).hexdigest()[:16] + "_" + out_name) if shared else None
+    if kept and os.path.exists(kept):
+        _BUILT[key] = kept
+        return kept
     outdir = tempfile.mkdtemp(prefix=prefix)
     atexit.register(shutil.rmtree, outdir, True)
     binary = os.path.join(outdir, out_name)
-    cmd = [cc, *cmd_tail, "-o", binary]
+    cmd.append(binary)
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(f"build failed: {' '.join(cmd)}\n{result.stdout}{result.stderr}")
+    if kept:
+        shutil.move(binary, kept + f".{os.getpid()}")    # whole before anybody sees it
+        os.replace(kept + f".{os.getpid()}", kept)
+        binary = kept
     _BUILT[key] = binary
     return binary
 
@@ -200,7 +215,7 @@ def build_kernel_lib(variant=1, tracker=False, defines=(), core=CORE):
     key = ("kernel_lib", int(variant), bool(tracker), tuple(defines), core)
     return _compile(key, "bpkernel_", "libbpkernel" + suffix,
                     [*LIB_CFLAGS, *_kernel_defines(variant, tracker, defines), "-I", core, "-I", HERE,
-                     *_core_sources(core), *GLUE_SOURCES])
+                     *_core_sources(core), *GLUE_SOURCES], core)
 
 
 def build_replay(variant=1, tracker=False, extra_flags=()):
@@ -217,7 +232,7 @@ def build_two_tasks(sanitize="thread", core=CORE, defines=()):
     flags = [flag for flag in CFLAGS if not flag.startswith("-fsanitize")] + ["-O2", f"-fsanitize={sanitize}", "-pthread"]
     return _compile(("two_tasks", sanitize, core, tuple(defines)), "two_tasks_", "two_tasks",
                     [*flags, *_kernel_defines(1, False, defines), "-I", core, "-I", HERE, *_core_sources(core),
-                     os.path.join(HERE, "two_tasks.c")])
+                     os.path.join(HERE, "two_tasks.c")], core)
 
 
 def build_kernel_vectors(tracker=False, extra_flags=(), defines=()):

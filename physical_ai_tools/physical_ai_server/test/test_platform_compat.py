@@ -360,6 +360,22 @@ def test_an_open_file_is_replaced_under_its_readers(monkeypatch, tmp_path):
     assert len(asked) == 7, 'somebody has the new file: that is another refusal'
 
 
+@pytest.mark.parametrize('kind', ['held', 'shut'])
+def test_the_emulated_holder_refuses_both_ways(tmp_path, monkeypatch, kind):
+    """On Windows the second way asked the real file, which nobody held: nine tests of a refusal saw none (2026-12-24)."""
+    old, new, real = tmp_path / 'old', tmp_path / 'new', os.replace
+    old.write_text('old')
+    new.write_text('new')
+    monkeypatch.setattr(PC, 'WINDOWS', True)
+    monkeypatch.setattr(PC, '_replaced_under_its_readers', lambda src, dst: (real(src, dst), True)[1])
+    with NtfsLike(**{kind: [old]}), pytest.raises(PermissionError):
+        PC.replace(new, old)
+    assert old.read_text() == 'old'
+    with NtfsLike(**{kind: [tmp_path / 'another']}):
+        PC.replace(new, old)
+    assert old.read_text() == 'new'
+
+
 REAL_WINDOWS = pytest.mark.skipif(not PC.WINDOWS, reason='what Windows itself refuses and allows')
 
 

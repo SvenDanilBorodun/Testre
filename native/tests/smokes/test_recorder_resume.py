@@ -183,8 +183,10 @@ if mode == 'held':
     what, take = {'info.json': (dataset_paths.live_dir(DATASET) / 'meta' / 'info.json', 1), 'the marker': (marker, 1),
                   'the marker at the end': (marker, 2)}[sys.argv[3]]
     session.run_while(lambda: session.dm._record_episode_count < take or session.dm._buffer_size() < 25)
-    # Python's own open: on Windows nobody may replace or remove that file until it closes
-    program = subprocess.Popen([sys.executable, '-I', '-c', 'import sys, time; f = open(sys.argv[1]); print(); sys.stdout.flush(); '
+    # Python's own open: on Windows nobody may replace or remove that file until it closes. A scanner shares even that.
+    opens = {'a program': 'f = open(sys.argv[1])',
+             'a scanner': 'import _winapi as w; w.CreateFile(sys.argv[1], 0x80000000, 7, 0, 3, 0, 0)'}[sys.argv[4]]
+    program = subprocess.Popen([sys.executable, '-I', '-c', f'import sys, time; {opens}; print(); sys.stdout.flush(); '
                                 'time.sleep(2)', str(what)], stdout=subprocess.PIPE)
     program.stdout.readline()
     if take == 1:
@@ -286,12 +288,15 @@ def test_a_kill_inside_a_save_costs_that_take_alone(dataset, student, layout, no
 
 @pytest.mark.stack
 @IN_BOTH_LAYOUTS
-@pytest.mark.parametrize("what", ["info.json", "the marker", "the marker at the end"])
-def test_a_file_another_program_holds_for_a_moment_costs_the_lesson_nothing(dataset, student, layout, what):
-    """On Windows the recorder can neither write, replace nor remove it meanwhile. The page sees nothing of it, the next
-    take is noted as ever, and the finished lesson carries no crash marker."""
-    report = _report("held", student, layout, what)
-    assert report.pop("waited") is (sys.platform == "win32"), "somebody held it, and the recorder went on without it"
+@pytest.mark.parametrize("what, program", [
+    ("info.json", "a program"), ("the marker", "a program"), ("the marker at the end", "a program"),
+    *(pytest.param(what, "a scanner", marks=pytest.mark.skipif(sys.platform != "win32", reason="how Windows shares a file"))
+      for what in ("the marker", "the marker at the end"))])
+def test_a_file_another_program_holds_for_a_moment_costs_the_lesson_nothing(dataset, student, layout, what, program):
+    """On Windows the recorder can neither write, replace nor remove it meanwhile, but for a scanner's, which it need not wait
+    for. The page sees nothing of it, the next take is noted as ever, and the finished lesson carries no crash marker."""
+    report = _report("held", student, layout, what, program)
+    assert report.pop("waited") is (sys.platform == "win32" and program == "a program"), "the recorder went on without it"
     assert report.pop("noted", 4) == 4
     assert report == _went_on(5, 25 + 3 * 30) | {"saved": 3}
     assert not dataset.with_name(f"{NAME}.session.json").exists()

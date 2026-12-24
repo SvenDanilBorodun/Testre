@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ast
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import errno
 import io
 import json
@@ -458,6 +459,38 @@ def test_a_record_that_cannot_be_read_is_never_replaced_by_an_empty_one(ns):
         with NtfsLike(**holder), pytest.raises(PermissionError):
             S.update_record(dataset, 'lena-schmidt/ds', private=True)
         assert S.read_record(dataset)['hub_sha'] == 'a' * 40 and not list(ns.glob('.*.tmp'))
+
+
+@contextlib.contextmanager
+def another_process_reads(path, sharing):
+    holder = ('import _winapi, sys; _winapi.CreateFile(sys.argv[1], 0x80000000, int(sys.argv[2]), 0, 3, 0, 0); '
+              'print(flush=True); sys.stdin.read()')
+    with subprocess.Popen([sys.executable, '-I', '-c', holder, str(path), str(sharing)],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as reader:
+        assert reader.stdout.readline(), 'it could not open the file'
+        yield
+        assert reader.poll() is None, 'it was gone meanwhile'
+        reader.stdin.close()
+
+
+@pytest.mark.skipif(not PC.WINDOWS, reason='what Windows itself refuses and allows')
+@pytest.mark.parametrize('file', ['the pointer', 'the record'])
+@pytest.mark.parametrize('goes, sharing', [(True, 7), (False, 3)], ids=['a scanner', 'an open of Python'])
+def test_what_another_process_holds(ns, file, goes, sharing):
+    """No emulator (``ntfs_like.py``) between the product and Windows. Who reads a file and shares its removal stops nobody.
+    Who does not keeps the old one there, whole, until he closes it. (The crash marker is the recorder's, held so in
+    ``native/tests/smokes/test_recorder_resume.py``.)"""
+    dataset = make(ns)
+    path, act, now, then = {
+        'the pointer': (P.pointer_path(dataset), lambda: swap(dataset, 'new'), lambda: content(dataset), ('old', 'new')),
+        'the record': (S.record_path(dataset), lambda: S.update_record(dataset, 'lena-schmidt/ds', hub_sha='a' * 40),
+                       lambda: S.read_record(dataset).get('hub_sha'), (None, 'a' * 40))}[file]
+    with another_process_reads(path, sharing):
+        with contextlib.nullcontext() if goes else pytest.raises(PermissionError):
+            act()
+        assert now() == then[goes]
+    act()
+    assert now() == then[True]
 
 
 # ── names ─────────────────────────────────────────────────────────────────────

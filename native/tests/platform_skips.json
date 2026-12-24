@@ -125,6 +125,18 @@
       "closes_by": "owner"
     },
     {
+      "module": "test/test_dataset_generations.py",
+      "platforms": [
+        "linux"
+      ],
+      "kind": "skips_itself",
+      "tests": [
+        "test_what_another_process_holds"
+      ],
+      "reason": "a second process holds the pointer and the record open as only Windows knows it; the refusals are emulated everywhere: test_platform_compat.py::test_the_emulated_holder_refuses_both_ways",
+      "closes_by": "owner"
+    },
+    {
       "module": "test/test_platform_compat.py",
       "platforms": [
         "linux"

@@ -22,6 +22,8 @@ pytestmark = pytest.mark.depsfree
 
 
 class Table:
+    laid: list = []
+
     def __init__(self) -> None:
         self.told: list = []
         self.pictures = camera_pictures.Pictures(lambda event, **fields: self.told.append((event, *fields.values())))
@@ -32,6 +34,7 @@ class Table:
         ours, self.theirs = multiprocessing.Pipe(duplex=False)
         self.reader = threading.Thread(target=self.pictures.read, args=(ours,), daemon=True)
         self.reader.start()
+        self.laid.append(self)
         return self
 
     def sends(self, number: int, picture: bytes = b"") -> None:
@@ -41,6 +44,13 @@ class Table:
         self.theirs.close()
         self.reader.join(10)
         assert not self.reader.is_alive()
+
+
+@pytest.fixture(autouse=True)
+def every_reader_ends():
+    yield
+    while Table.laid:
+        Table.laid.pop().ends()
 
 
 def run(page) -> None:

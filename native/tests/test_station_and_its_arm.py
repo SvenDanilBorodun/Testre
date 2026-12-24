@@ -139,8 +139,7 @@ def test_three_cameras_take_nothing_from_the_heartbeat(robot, tmp_path, product_
     with Station(tmp_path / "anna", robot, product_python, shared=tmp_path / "kit", cameras=tmp_path / "pc") as anna:
         tower, wrist = sorted(anna.asked("GET", "/cameras/scan")["cameras"], key=lambda camera: "1080P" not in camera["name"])
         assert anna.asked("POST", "/wrist-camera", enabled=True)["ok"]
-        assert anna.asked("POST", "/cameras/roles", cameras=[{"path": tower["path"], "role": "scene"},
-                                                              {"path": wrist["path"], "role": "gripper"}])["ok"]
+        assert anna.asked("POST", "/cameras/roles", cameras=[{**tower, "role": "scene"}, {**wrist, "role": "gripper"}])["ok"]
         assert anna.asked("POST", "/scene-camera-profile", profile="tower_v1")["ok"]
         anna.start()
         robot.until(powered=True, beaten=True)

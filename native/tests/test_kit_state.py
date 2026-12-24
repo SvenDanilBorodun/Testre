@@ -64,8 +64,27 @@ def lines(monkeypatch):
     return said
 
 
+STATIONS: list = []
+
+
 def of(account, root, for_machine=True) -> kit_state.KitState:
-    return kit_state.KitState(root, for_machine, account)
+    STATIONS.append(kit_state.KitState(root, for_machine, account))
+    return STATIONS[-1]
+
+
+def dies(station) -> None:
+    """Its descriptors go, and nothing is written."""
+    os.close(station._held)
+    station._held = None
+
+
+@pytest.fixture(autouse=True)
+def every_station_ends():
+    yield
+    while STATIONS:
+        if STATIONS[-1]._held is not None:
+            dies(STATIONS[-1])
+        STATIONS.pop()
 
 
 def test_a_new_kit_has_an_id_and_no_camera(machine):
@@ -404,8 +423,8 @@ def test_whatever_happens_to_the_lock_the_robot_is_the_same_only_if_nobody_else_
                     seen[account.sid] = (station.robot(), turn[account.sid])
             elif what == "release":
                 station.release()
-            elif what == "dies" and station.holds:           # its descriptors go, and nothing is written
-                os.close(station._held)
+            elif what == "dies" and station.holds:
+                dies(station)
                 stations[account.sid] = of(account, machine)
                 seen.pop(account.sid, None)
             elif what == "a copy" and path.exists() and not any(one.holds for one in stations.values()):
@@ -700,7 +719,7 @@ def test_a_station_that_died_with_the_robot_may_have_left_an_arm(machine, clock)
     """Nobody knows since when; a PC that was started since held it no longer than until then."""
     dead, next_s = of(MAX, machine), of(EVA, machine)
     dead.take("environment")
-    os.close(dead._held)
+    dies(dead)
     clock.now += 4000
     assert next_s.arm_left_s() == LONGEST
     clock.now += 200

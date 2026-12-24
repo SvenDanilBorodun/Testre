@@ -35,12 +35,12 @@ class App:
         self.pc, self.said, self.ingest = fake_pc.PC(*cameras), [], Ingest()
         self.list_answers = threading.Event()
         self.list_answers.set()
-        reader, sink = multiprocessing.Pipe(duplex=False)
+        reader, self._sink = multiprocessing.Pipe(duplex=False)
         threading.Thread(target=self._drain, args=(reader,), daemon=True).start()
         self.cameras = camera_owner.Cameras(self.pc.open_source, self._list, self.pc.why_not, lambda: False)
         self.kit = fake_pc.entries(roles.Roles(), self.pc, **roles_of)
         self.ends, self._over = threading.Event(), threading.Event()
-        self.operations = ops.Operations(lambda event, **fields: self.said.append({"event": event, **fields}), self.cameras, sink,
+        self.operations = ops.Operations(lambda event, **fields: self.said.append({"event": event, **fields}), self.cameras, self._sink,
                                          opencv.Verdict(""))
         threading.Thread(target=self._tick, daemon=True).start()
 
@@ -84,6 +84,8 @@ class App:
             camera.let_go.set()
         self.operations.do({"event": "bridge_stop"})
         self.ingest.close()
+        self._sink.close()                       # as the station's end, and the writer finds it so with the next picture
+        self.operations.previews._outbox.end(0)
 
     def of(self, role: str) -> dict:
         states = [said for said in list(self.said) if said["event"] == "state"]

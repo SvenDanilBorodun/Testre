@@ -21,7 +21,7 @@ from typing import NamedTuple
 
 import pytest
 
-THREADS, FILES = 4, 24
+THREADS, FILES = 8, 24           # what a file may keep once; the log's writer and the like
 MEMORY = 400 << 20               # the libraries a file is the first to load: 220 MB on Linux (torch and OpenCV)
 WITHIN_S = 10.0                  # who is just about to end may do so
 

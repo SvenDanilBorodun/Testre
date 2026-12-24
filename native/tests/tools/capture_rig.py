@@ -134,7 +134,7 @@ class Stage:
     """The simulated PC of a process, from outside: ``cameras`` are ``Camera``'s arguments, in their sockets 1, 2, …"""
 
     def __init__(self, folder: Path, cameras: list, verdict=("", ""), **values) -> None:
-        """``values``: constants of ``cameras`` and ``bridge``."""
+        """``values``: constants of the package's modules and of today's, as the process has them."""
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         (self.folder / "pc.json").write_text(json.dumps({"cameras": cameras, "verdict": verdict, "values": values}), "utf-8")
@@ -236,10 +236,13 @@ def _main() -> None:
 
     folder = Path(sys.argv[1])
     given = json.loads((folder / "pc.json").read_text("utf-8"))
-    from edubotics_capture import bridge
+    from edubotics_capture import bridge, today
 
     for name, value in given["values"].items():
-        setattr(bridge if hasattr(bridge, name) else camera_owner, name, value)
+        having = [module for module in (bridge, camera_owner, today.camera_bridge, today.scene_split) if hasattr(module, name)]
+        assert having, name
+        for module in having:
+            setattr(module, name, value)
     drawer = {how["name"]: fake_pc.Camera(**{**how, "kind": tuple(how.get("kind", fake_pc.TOWER_KIND))}) for how in given["cameras"]}
     pc = fake_pc.PC(*drawer.values())
     done = 0

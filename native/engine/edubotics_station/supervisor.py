@@ -544,7 +544,7 @@ class Supervisor:
       end of the pipe its previews' pictures come on (``camera_pictures``). What it hears and says is in
       ``edubotics_capture/ops.py``; ``shutdown`` and the end of the channel end it. ``working`` is its sign of life while a
       question takes long. A camera it finds at another link, or does not know any more, is written into the kit and into
-      what the next capture process is told (``_a_camera_changed``). A line goes to it for a start, a stop, a question or a
+      what the next capture process is told (``_keep_the_camera``). A line goes to it for a start, a stop, a question or a
       camera somebody begins or ceases to look at: whoever takes ``UNTOLD_MAX`` lines too late is ended.
     * The robot tier, on its control channel:
 
@@ -572,8 +572,9 @@ class Supervisor:
       tier (C5-04) take a use of their own.
 
     ``place`` is what a start needs of this PC (``robot_env.Place``): ``take(use)`` and ``let_go(use)``, ``prepare(use)``,
-    ``environment()``, ``capture_environment()`` and ``camera_changed(role, was, now)``. A ``use`` of the robot is everything from ``DOWN`` to ``DOWN``: a look,
-    or an environment with its restarts. In between the other accounts of the PC may have it."""
+    ``environment()``, ``capture_environment()`` and ``camera_changed(role, was, now)``. A ``use`` of the robot is everything
+    from ``DOWN`` to ``DOWN``: a look, or an environment with its restarts. In between the other accounts of the PC may have
+    it."""
 
     def __init__(self, hops, place, protokoll, *, arm_link=None, capture=None, tier=tier_argv) -> None:
         self._hops, self._place, self._protokoll = hops, place, protokoll

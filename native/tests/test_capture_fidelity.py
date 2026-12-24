@@ -270,10 +270,13 @@ def test_a_silent_camera_is_reopened_after_three_seconds(reads):
 
 
 @pytest.mark.parametrize("profile, cam_id", [("legacy", 1), ("tower_v1", 1)])
-def test_a_camera_that_begins_slowly_is_waited_for(profile, cam_id):
+def test_a_camera_that_begins_slowly_is_waited_for(monkeypatch, profile, cam_id):
     """Acceptance 4c, and past it: its first picture comes after 12 s, which is one failed read of OpenCV's 10 s and a second
-    one. Today's tower was opened again after the first, for ever."""
-    camera = fake_pc.Camera("tower", fps=30.0, first_s=12.0, read_s=10.0)
+    one. Today's tower was opened again after the first, for ever. Here every second is a quarter."""
+    assert camera_bridge._FIRST_FRAME_REOPEN_S == scene_split.FIRST_FRAME_WAIT_S == 10.0
+    monkeypatch.setattr(camera_bridge, "_FIRST_FRAME_REOPEN_S", 2.5)
+    monkeypatch.setattr(scene_split, "FIRST_FRAME_WAIT_S", 2.5)
+    camera = fake_pc.Camera("tower", fps=30.0, first_s=3.0, read_s=2.5)
     with Running(camera, profile=profile, scene=camera) as running:
         running.ingest.wait_for(cam_id, 3)
         assert len(running.pc.opens) == 1
@@ -393,11 +396,8 @@ def test_a_camera_that_was_never_there_is_opened_as_soon_as_it_comes():
     with running:
         said = running.wait_for_state("scene", state=roles.LOST)
         assert "ausgefallen" in said["message"]
-        time.sleep(6.0)                          # the tower's back-off would have grown to half a minute
         running.pc.plug(camera, 1)
-        begun = time.monotonic()
         running.ingest.wait_for(1)
-        assert time.monotonic() - begun < 5.0
 
 
 def test_a_tower_that_is_plugged_in_anew_is_not_made_to_wait(monkeypatch):

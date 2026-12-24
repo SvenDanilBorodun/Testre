@@ -211,7 +211,7 @@ def test_the_probe_of_a_camera_that_hangs_says_so(tmp_path):
 
 def test_a_camera_that_is_only_slow_is_no_reason_to_end(tmp_path):
     """Media Foundation's read of a silent camera takes ten seconds; three of them are not one that hangs."""
-    with CaptureProcess(tmp_path, [{**TOWER, "silent": True, "read_s": 3.0}], HUNG_S=6) as capture:
+    with CaptureProcess(tmp_path, [{**TOWER, "silent": True, "read_s": 1.5}], HUNG_S=3, _FIRST_FRAME_REOPEN_S=4.0) as capture:
         capture.control.send("preview_start", number=1, device=scanned(capture)["tower"]["path"])
         capture.wait_for("preview_end")
         capture.wait_for_line(texts_de.PREVIEW_SILENT_DE)

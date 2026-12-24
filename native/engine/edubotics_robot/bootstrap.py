@@ -22,8 +22,8 @@ the node file is imported and is stopped in the ``finally`` around everything af
 leaves it running; it takes the station's internal secret (Appendix 4 B2), which ``boot`` requires: ``__main__`` read
 it from the tier's stdin before the boot, the one read (``internal_http.read_secret``), and refused to start without
 it. The camera ingest (C4-10) is made when the node is up, right before ``ready`` names its port (``control``), with the
-station's ``preamble``; without one (a tier somebody started by hand) there is no ingest. ``boot`` also makes the Daten link-token secret (32 random bytes, E2E-14): the node's ``DatenService`` mints the
-media links with it and the sidecar verifies them, and in the container the two share it through ``/run``, which
+station's ``preamble``; without one (a tier somebody started by hand) there is no ingest. ``boot`` also makes the Daten
+link-token secret (32 random bytes, E2E-14): the node's ``DatenService`` mints the media links with it and the sidecar verifies them, and in the container the two share it through ``/run``, which
 the native app does not have. It lives in memory only: ``link_tokens.use_process_secret`` before the node file is
 imported, and the sidecar's second stdin line; never argv, the environment or a file.
 """

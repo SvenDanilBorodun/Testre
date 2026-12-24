@@ -190,6 +190,7 @@ def test_one_byte_at_a_time_does_not_hold_a_place_for_longer():
 def test_a_crowd_of_strangers_never_keeps_our_camera_out(record_property):
     """Any account of the PC reaches the port. The oldest of them gives way; ours is through long before it would be."""
     with Taker() as taker:
+        arrived = time.monotonic()
         crowd = [taker.connect() for _ in range(60)]
         jpeg = fake_pc.picture("ours")
         begun = time.monotonic()
@@ -199,7 +200,8 @@ def test_a_crowd_of_strangers_never_keeps_our_camera_out(record_property):
             crowd += [taker.connect() for _ in range(60)]
             camera.sendall(frame(0, jpeg))
             assert taker.wait_for_pictures(GRIPPER, 1)[0]["sha"] == sha(jpeg), "who proved itself is not one of them any more"
-            assert all(is_closed(stranger) for stranger in crowd[:-16]), "the oldest gave way"
+            assert all(is_closed(stranger) for stranger in crowd[:-16])
+            assert time.monotonic() - arrived < ingest_handshake.WITHIN_S - 1, "they gave way, and did not only run out of time"
         for stranger in crowd:
             stranger.close()
         knocks = [line for line in taker.log if "did not know this tier's preamble" in line]

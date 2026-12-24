@@ -116,6 +116,18 @@ def test_a_cut_or_wrong_size_jpeg_never_reaches_the_bus(bad):
     assert {frame.jpeg for frame in running.ingest.of(0)} == {good}
 
 
+def test_a_camera_whose_every_picture_is_damaged_is_not_a_silent_one():
+    """The cable, not another program: the student is told which."""
+    camera = fake_pc.Camera("wrist", fps=30.0)
+    with Running(camera, gripper=camera) as running:
+        running.ingest.wait_for(0, 3)
+        camera.cuts = True
+        said = running.wait_for_state("gripper", state=bridge_module.DAMAGED)
+        assert said["message"] == texts_de.CAPTURE_DAMAGED_DE.format(role="Handgelenk-Kamera")
+        camera.cuts = False
+        running.wait_for_state("gripper", state="streaming", message="")
+
+
 @pytest.mark.parametrize("fourcc", ["MJPG", "YUY2"])
 def test_another_size_is_cut_to_the_recorded_shape_and_encoded_once(fourcc):
     """1280 x 720 loses its sides, as the arm container's camera node cuts it, and is never stretched."""
@@ -145,7 +157,7 @@ def test_a_camera_that_leaves_the_huffman_tables_out_is_readable_for_everybody()
     camera = fake_pc.Camera("wrist", frames=[bare])
     with Running(camera, gripper=camera) as running:
         got = running.ingest.wait_for(0, 3)[-1].jpeg
-    assert got.replace(picture.STANDARD_TABLES, b"") == bare
+    assert picture.STANDARD_TABLES in got and got.replace(picture.STANDARD_TABLES, b"") == bare
     assert (pixels(got) == pixels(fake_pc.picture("bare"))).all()
 
 
@@ -328,6 +340,7 @@ def test_a_list_that_changes_while_a_camera_opens_is_not_believed():
         owner.open(link, False, threading.Event())
     assert refused.value.cause == camera_owner.ABSENT
     assert [name for _, name, _ in pc.opens] == ["wrist"] and pc.open == {}, "it was opened, and closed unread"
+    assert owner.why_not(link) == camera_owner.ABSENT, "and one that is gone when Windows is asked is not in use"
 
 
 def test_a_cable_that_comes_and_goes_at_every_open_is_a_broken_cable():
@@ -385,6 +398,34 @@ def test_a_camera_that_was_never_there_is_opened_as_soon_as_it_comes():
         begun = time.monotonic()
         running.ingest.wait_for(1)
         assert time.monotonic() - begun < 5.0
+
+
+def test_a_tower_that_is_plugged_in_anew_is_not_made_to_wait(monkeypatch):
+    """What a student does with a camera that did not work: out and in again. The back-off that had grown is over then."""
+    monkeypatch.setattr(scene_split, "RETRY_FIRST_S", scene_split.RETRY_MAX_S)
+    camera = fake_pc.Camera("tower", refuses=0x80070020)
+    with Running(camera, profile="tower_v1", scene=camera) as running:
+        running.wait_for_state("scene", state=camera_owner.IN_USE)
+        running.pc.pull(camera)
+        running.wait_for_state("scene", state=roles.LOST)
+        camera.refuses = 0
+        running.pc.plug(camera, 1)
+        begun = time.monotonic()
+        running.ingest.wait_for(1)
+        assert time.monotonic() - begun < scene_split.RETRY_MAX_S / 2
+
+
+def test_a_loose_cable_does_not_fill_the_protokoll():
+    """It comes and goes for a whole lesson. Each thing is said again only after half a minute."""
+    said: list = []
+
+    class Table:
+        _say = staticmethod(said.append)
+    seat = type("Seat", (), {"role": "scene", "name_de": "Szenen-Kamera", "state": "x", "camera": None})()
+    told, when = {}, {}
+    for second in range(120):
+        bridge_module.Bridge._note(Table, seat, {"message": "weg" if second % 4 < 2 else ""}, told, when, float(second))
+    assert 6 <= len(said) <= 10 and said[0] == "[WARNUNG] weg", said
 
 
 # ── the light ────────────────────────────────────────────────────────────────────────────────────────────────

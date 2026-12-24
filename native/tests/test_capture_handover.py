@@ -176,6 +176,8 @@ def test_a_lesson_that_starts_cuts_a_probe_off(tmp_path):
         ingest.wait_for(0)
         assert time.monotonic() - begun < 5.0
         assert capture.wait_for("preview_end")[0]["number"] == 1, "nor does the preview come back beside the lesson"
+        capture.control.send("probe", device=cameras["wrist"]["path"])
+        assert capture.wait_for("probe_result", 2)[1]["stopped"] is True and capture.stage.seen("opened_twice") == []
 
 
 def test_a_camera_that_hangs_never_holds_another_one_up(tmp_path):

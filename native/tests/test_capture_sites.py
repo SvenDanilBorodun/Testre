@@ -215,6 +215,21 @@ print(json.dumps([verdict.code, verdict.why, len(there), opens, mf_devices.why_n
 
 
 @pytest.mark.windows
+def test_a_crash_report_holds_no_picture_of_a_classroom():
+    """Windows adds the memory of a program that crashed to its report, and a school may send those on."""
+    program = """
+import ctypes
+from edubotics_capture.__main__ import _keep_pictures_out_of_error_reports
+kernel32, flags = ctypes.WinDLL("kernel32"), ctypes.c_uint32()
+kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+_keep_pictures_out_of_error_reports()
+answer = kernel32.WerGetFlags(ctypes.c_void_p(kernel32.GetCurrentProcess()), ctypes.byref(flags))
+print(answer, flags.value)
+"""
+    assert asked(capture_adapter.FOLDER, program).split() == ["0", "1"]
+
+
+@pytest.mark.windows
 @pytest.mark.parametrize("pattern", ["test_capture_clock.py", "test_win_camera.py", "test_camera_bridge*.py", "test_scene_split.py",
                                      "test_scene_capture_worker.py", "test_scene_capture_owner_guard.py", "test_mf_devices.py"])
 def test_the_camera_modules_own_tests_pass_on_its_opencv(pattern):

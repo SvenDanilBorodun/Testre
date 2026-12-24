@@ -21,6 +21,8 @@ import time
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import capture_rig  # noqa: E402
+import fake_pc  # noqa: E402
 import station_children  # noqa: E402
 import station_rig  # noqa: E402
 from station_rig import Place, Rig, order_of  # noqa: E402
@@ -649,6 +651,45 @@ def test_a_frozen_child_is_killed_when_its_time_is_over(tmp_path, monkeypatch, w
         rig.freeze(who)
         assert rig.ask("stop").outcome == supervisor.STOPPED
         assert rig.alive() == 1
+
+
+def test_a_camera_s_own_bytes_go_through_every_real_process(tmp_path, product_python, monkeypatch, record_property):  # noqa: F811
+    """Camera, capture process, the proof on the wire, the real tier's ingest, its bus, its picture server: what the page's
+    camera tile and the recorder get is what the camera sent, for the camera of that role."""
+    import http.client
+
+    monkeypatch.setattr(policy, "long_paths", lambda: True)             # a test's own folder has a long name
+    root, account = tmp_path / "root", policy.Account(ports.user_sid(), ports.account_name())
+    kit = kit_state.KitState(tmp_path / "kit", False, account)
+    cameras = {"scene": fake_pc.Camera("tower"), "gripper": fake_pc.Camera("wrist", fake_pc.WRIST_KIND)}
+    fake_pc.PC(*cameras.values())
+    kit.take("test")
+    kit.change(wrist_camera=True, camera_roles=[{"path": camera.link(), "name": "", "role": role} for role, camera in cameras.items()])
+    kit.release("test")
+    adapter = capture_rig.Adapter(capture_rig.Stage(tmp_path / "pc", [
+        {"name": "tower", "fps": 30.0}, {"name": "wrist", "kind": fake_pc.WRIST_KIND, "fps": 30.0}]))
+
+    def tier(control, arm_link):
+        return [str(product_python), *supervisor.tier_argv(control, arm_link)[1:]]
+    with Rig(tmp_path, place=robot_env.Place(root, root / "settings.json", kit), tier=tier, capture_process=adapter) as rig:
+        rig.stage.wait_for("arm-link", "exits")
+        begun = time.monotonic()
+        assert rig.ask("start", within_s=supervisor.READY_S).outcome == supervisor.STARTED, rig.files()
+        port = rig.stage.wait_for("hops", "ready")[-1]["event"]["internal_port"]
+        for role, camera in cameras.items():
+            page = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+            page.request("GET", f"/video/stream?type=ros_compressed&topic=/{role}/image_raw", headers={
+                internal_zone.HEADER: rig.supervisor._hops.secrets[-1]})
+            got, answer = b"", page.getresponse()
+            assert answer.status == 200
+            wanted = fake_pc.picture(camera.name)
+            while len(got) < 4 * len(wanted) and wanted not in got:
+                got += answer.read1(65536)
+            assert wanted in got, role
+            page.close()
+        record_property("first_picture_after_the_click_s", round(time.monotonic() - begun, 2))
+        assert rig.ask("stop").outcome == supervisor.STOPPED
+        assert not [line for line in rig.log() if line.startswith("[FEHLER]")]
 
 
 def test_the_real_tier_starts_and_stops(tmp_path, product_python, record_property, monkeypatch):  # noqa: F811

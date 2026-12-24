@@ -98,6 +98,8 @@ class Operations:
 
     def _probe(self, device: str) -> None:
         self._cancel_probe = cancelled = threading.Event()
+        if self._bridge is not None:             # the lesson has the cameras
+            cancelled.set()
         threading.Thread(target=self._try_the_tower, args=(device, cancelled), daemon=True, name="tower-probe").start()
 
     def _try_the_tower(self, device: str, cancelled: threading.Event) -> None:

@@ -64,6 +64,7 @@ import math
 import os
 import sys
 import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -343,8 +344,9 @@ class LivePrinter:
                     self._changed.notify_all()
 
     def flush(self):
-        with self._changed:
-            self._changed.wait_for(lambda: not self._lines and not self._writing, LIVE_CLOSE_S)
+        end = time.monotonic() + LIVE_CLOSE_S
+        while (self._lines or self._writing) and time.monotonic() < end:
+            time.sleep(0.005)            # never a wait on the condition here: a Ctrl+C in the middle of one is a RuntimeError
 
     def close(self):
         """The lines still waiting are written, for at most ``LIVE_CLOSE_S``."""

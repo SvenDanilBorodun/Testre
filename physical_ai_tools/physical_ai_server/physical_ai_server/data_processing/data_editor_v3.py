@@ -710,12 +710,13 @@ def _has_more(rest, files, bak) -> bool:
     return here is None or before is None or not before.holds_all(here)
 
 
-def _is_the_other_half(new, record, bak, rest) -> bool:
+def _is_the_other_half(new, files, bak, rest) -> bool:
     """Is what stands under the new name the split's, whatever was done with it since? An edit writes every file anew, so
     the takes say it: one of the moved ones, which the backup has and the rest has not. A download or a merge, also of the
-    rest, may have taken the name of a split that died before its last rename."""
-    there = _load_sibling('data_processing', 'dataset_sync').read_record(new)
-    if there is None or not bak.exists() or record and there.get('files') == record.get('files'):
+    rest, may have taken the name of a split that died before its last rename. ``files``: what the split wrote, by the
+    journal."""
+    S = _load_sibling('data_processing', 'dataset_sync')
+    if not bak.exists() or files and files.items() <= S.files_manifest(new).items():
         return True
     V = _load_sibling('data_processing', 'v3_surgery')
     here, before, stayed = (V.takes_of(root) if root.exists() else None for root in (new, bak, rest))
@@ -761,7 +762,7 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
         """What the journal says there, or nothing: a damaged one must not keep the episodes hidden for good."""
         return of[key] if isinstance((of or {}).get(key), kind) else None
     rest, moved = said(said(j, 'records'), 'path') or {}, said(said(j, 'records'), 'new') or {}
-    files = said(rest, 'files')
+    files, moved_files = said(rest, 'files'), said(moved, 'files')
     new_path = Path(j['new']) if said(j, 'new', str) else None
     tmp_rest = src_path.parent / (src_path.name + _TMP_SUFFIX)
     tmp_new = new_path and new_path.parent / (new_path.name + _TMP_SUFFIX)
@@ -779,10 +780,12 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
     def keep_the_rest():
         if (S.read_record(src_path) or {}).get('files') != files:       # else an upload since wrote a newer one
             S.write_record(src_path, rest)
-    if new_path and new_path.exists() and not tmp_new.exists() and _is_the_other_half(new_path, moved, bak, src_path):
+    if new_path and new_path.exists() and not tmp_new.exists() and (
+            note is not None or _is_the_other_half(new_path, moved_files, bak, src_path)):
         if note is not None or the_rest_stands():                       # roll forward
             keep_the_rest()
-        if moved and S.read_record(new_path) is None:                   # it may have been used since
+        if moved_files and S.read_record(new_path) is None and (        # it may have been used since, or be another one
+                note is not None or moved_files.items() <= S.files_manifest(new_path).items()):
             S.write_record(new_path, moved)
         stands.append(new_path)
         outcome = 'forward'
@@ -817,7 +820,9 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
         if here and here.holds_all(build):                              # undone, or no name had moved
             outcome = 'back'
         else:
-            stands.append(H.keep_under_a_name(tmp_new, new_path, moved or None))
+            if src_path.exists():             # first: a start cut off here finds the build alone, and not the bak as well
+                H.drop_backup(bak, src_path, tmp_new)
+            H.keep_under_a_name(tmp_new, new_path, moved or None)
     if src_path.exists():                     # else the bak is a later edit's, and all there is of the rest (hub_sync.recover)
         H.drop_backup(bak, src_path, *stands)
     for build in filter(None, (tmp_new, tmp_rest)):

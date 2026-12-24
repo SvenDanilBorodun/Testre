@@ -881,6 +881,30 @@ class DataEditorV3ModuleTest(_Base):
                 self.assertEqual(self._what_is_there(src), {'ds': left})
                 shutil.rmtree(src.parent)
 
+    def test_a_recovery_that_is_cut_off_gives_no_episode_two_names(self):
+        """Its new name was somebody else's, so the build got a number. The next start found the backup, and named it as well."""
+        H = self.v3._load_sibling('data_processing', 'hub_sync')
+        for dies_in in ('remove_backup', 'keep_under_a_name'):
+            for before in (True, False):
+                with self.subTest(dies_in=dies_in, before=before):
+                    src, new = self._split_until_rename(2)
+                    self._lesson(src)
+                    self._by_an_older_release(src.with_name('elsewhere'), ['x:0'])
+                    _write_tree(new, ['x:0'])
+                    real = getattr(H, dies_in)
+
+                    def dead(*args):
+                        if not before:
+                            real(*args)
+                        raise KeyboardInterrupt
+                    with mock.patch.object(H, dies_in, dead), self.assertRaises(KeyboardInterrupt):
+                        self.v3.recover_split(src)
+                    self.v3.recover_split(src)
+                    there = self._what_is_there(src)
+                    self.assertEqual((there['ds'], there['ds_neu'], there['ds_neu_2'], 'ds_neu_3' in there),
+                                     (['ds:1', 'ds:3', 'ds:9'], ['x:0'], ['ds:0', 'ds:2'], False))
+                    shutil.rmtree(src.parent)
+
     def test_equal_episodes_of_one_dataset_never_hide_the_others(self):
         """The student had one twice, and the split parted the two: a common one does not say that all are there."""
         src, new = self._split_until_rename(2)

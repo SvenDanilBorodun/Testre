@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "the engine's rule names tools/whose_threads.py, which the sandbox's rule covers",
+ "changes": [
+  ".claude/rules/native-engine.md: mentions added ['native/tests/tools/whose_threads.py']"
+ ]
+}

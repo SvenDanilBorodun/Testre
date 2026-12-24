@@ -27,6 +27,7 @@ paths:
   - "physical_ai_tools/physical_ai_interfaces/**"
 # Named in this rule but governed by another one: no load from these.
 mentions:
+  - "native/tests/tools/whose_threads.py"
   - "native/tests/conftest.py"
   - "native/tests/tools/leaves.py"
   - "native/tests/test_what_a_file_leaves.py"

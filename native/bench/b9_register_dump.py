@@ -135,7 +135,8 @@ def main(argv=None):
     args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = record.utc_now()
-    bus = bench_bus.open_servos(args.port, ARM_IDS if args.servos == "arm" else SCAN_IDS)
+    bus = bench_bus.open_servos(args.port, ARM_IDS) if args.servos == "arm" else bench_bus.open_servos(
+        args.port, SCAN_IDS, cable="the ONE loose servo's cable", switch="Does it hang on the HAT: does SW1 stand in the set-up position? ")
     try:
         run(bus, args, started_at)
     finally:

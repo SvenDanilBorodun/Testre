@@ -153,6 +153,15 @@ class Rig:
         self.stage.wait_for("arm-link", "starts", self._started["arm-link"])       # nobody waits for it: it writes when it can
         return self
 
+    def the_pair_is_connected(self) -> None:
+        """The arm link has heard its tier. A start does not wait for that, and one that is still loading ends by itself with a
+        tier that dies, whatever it was ordered to do."""
+        end = time.monotonic() + WITHIN_S
+        while not [heard for heard in self.stage.journal("arm-link", "asked")
+                   if heard["message"] == "hello" and heard["pid"] == self._newest["arm-link"].pid]:
+            assert time.monotonic() < end, self.stage.journal()
+            time.sleep(0.01)
+
     def wait_for(self, *phases, within_s: float = WITHIN_S) -> None:
         end = time.monotonic() + within_s
         while self.supervisor.phase not in phases:

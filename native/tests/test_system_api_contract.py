@@ -357,6 +357,7 @@ def test_a_run_that_broke_is_no_start_that_failed(tmp_path, monkeypatch):
         station.wait_for(supervisor.DOWN)
         station.stage.order(arm_link={"ignores_the_end": True})
         assert station.ask("POST", "/environment/start", {})[0] == 200
+        station.the_pair_is_connected()
         monkeypatch.setattr(supervisor._Child, "kill", lambda child: None)
         station.kill("robot")
         end = time.monotonic() + 30
@@ -367,6 +368,46 @@ def test_a_run_that_broke_is_no_start_that_failed(tmp_path, monkeypatch):
         assert said["arm"]["warning"] == texts_de.STUCK_DE
         monkeypatch.setattr(supervisor._Child, "kill", kill)
         station.wait_for(supervisor.DOWN)
+
+
+def test_one_answer_holds_one_moment(tmp_path, monkeypatch):
+    """The tier dies while the answer waits for this PC's address: whatever it says of the environment, the arm fits to it."""
+    monkeypatch.setattr(supervisor, "RESPAWN_S", 60.0)
+    with Station(tmp_path, robot={"arm": {"torqued": True}}) as station:
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        address = system_api._lan_ip
+
+        def it_dies_meanwhile() -> str:
+            station.kill("robot")
+            station.wait_for(supervisor.WAITING)
+            return address()
+        monkeypatch.setattr(system_api, "_lan_ip", it_dies_meanwhile)
+        said = station.ask("GET", "/status")[1]
+        assert (said["environment"], said["robot_tier_up"], said["arm"]["torqued"]) == ("waiting", False, None)
+        assert said["arm"]["warning"] == texts_de.ARM_DE[arm_watch.ALONE]
+
+
+def test_whoever_sees_a_phase_sees_what_belongs_to_it(tmp_path, monkeypatch):
+    """The answer reads the phase first and the supervisor sets it last, so nothing in it is older than its phase."""
+    monkeypatch.setattr(supervisor, "RESPAWN_S", 60.0)
+    seen = {}
+
+    class Watched(supervisor.Supervisor):
+        def __setattr__(self, name, value) -> None:
+            if name == "phase" and value == supervisor.ENDING:
+                seen.update(torqued=self.verdict.torqued, alone=self.arm_is_alone)
+            super().__setattr__(name, value)
+    monkeypatch.setattr(supervisor, "Supervisor", Watched)
+    with Station(tmp_path, robot={"arm": {"torqued": True}}) as station:
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        station.kill("robot")
+        station.wait_for(supervisor.WAITING)
+    assert seen == {"torqued": None, "alone": arm_watch.ALONE}
+    source = Path(system_api.__file__).read_text("utf-8")
+    status = source[source.index("async def _status("):source.index("def _last_end(")]
+    assert status.count("await") == 1, "and after what waits, nothing waits"
+    phase = status.index("self._supervisor.phase")
+    assert phase == status.index("self._supervisor") < status.index("self._last_end()") and status.count("self._supervisor.phase") == 1
 
 
 def test_the_status_warns_of_an_arm_while_it_is_true(tmp_path, monkeypatch):

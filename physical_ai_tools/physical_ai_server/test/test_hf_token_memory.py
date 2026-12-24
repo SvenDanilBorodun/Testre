@@ -109,9 +109,8 @@ def python(code, *args):
 WORKER = '''
 import importlib.util, sys, types
 if importlib.util.find_spec('lerobot') is None:
-    names = ('lerobot', 'lerobot.datasets', 'lerobot.datasets.lerobot_dataset')
-    sys.modules.update({n: types.ModuleType(n) for n in names})
-    sys.modules[names[-1]].LeRobotDataset = lambda *a, **k: None
+    local = sys.modules['physical_ai_server.data_processing.lerobot_local'] = types.ModuleType('lerobot_local')
+    local.LeRobotDataset = lambda *a, **k: None
 from huggingface_hub import constants
 print('GUARD', constants.HF_HUB_DISABLE_IMPLICIT_TOKEN, flush=True)
 from physical_ai_server.daten import download_worker

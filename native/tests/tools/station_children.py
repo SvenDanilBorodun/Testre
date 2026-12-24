@@ -130,8 +130,11 @@ def _hang() -> None:
 
 
 def _arm_link(stage: Stage, orders: dict, arguments) -> int:
-    """Lives as long as its one client, as spec B's does: 0 after a session, 4 without one."""
-    connection = channel.Channel.from_handle(arguments.ipc_handle)._connection
+    """Lives as long as its one client, as spec B's does: 0 after a session, 4 without one, 3 when that was gone before."""
+    try:
+        connection = channel.Channel.from_handle(arguments.ipc_handle)._connection
+    except channel.ChannelError:
+        return 3
     served = False
     while True:
         try:
@@ -181,6 +184,8 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
     for line in control.lines():
         event = json.loads(line)
         stage.note("robot", "told", event=event)
+        if stage.orders().get("robot", {}).get("hangs"):
+            _hang()
         if event["event"] == "shutdown":
             word(held=False)
             break
@@ -202,14 +207,17 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
 def _speaks(stage: Stage, control, orders: dict):
     """``edubotics_station/arm_watch.py``: a word at once when something changes, and one every ``orders["word_s"]`` (half a
     second) although nothing did, until the process ends. ``arm`` in the robot's orders stands over what it says, also when
-    it is ordered later: a cable that is pulled. ``orders["mute"]``: it says nothing of its arm."""
+    it is ordered later: a cable that is pulled. ``orders["mute"]``: it says nothing of its arm. ``hangs``, also ordered later:
+    it says and does nothing any more, whatever it is told."""
     now, last, speaking = {"held": False, "torqued": None, "follower_state": "ok"}, {}, threading.Lock()
 
     def word(at_last=None, **new) -> None:
         with speaking:
             now.update(new)
             last.update(at_last or {})
-            control.send("arm_state", **(now | stage.orders().get("robot", {}).get("arm", {}) | last))
+            ordered = stage.orders().get("robot", {})
+            if not ordered.get("hangs"):
+                control.send("arm_state", **(now | ordered.get("arm", {}) | last))
 
     def often() -> None:
         try:

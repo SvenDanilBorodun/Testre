@@ -194,6 +194,21 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
         self.assertEqual(self.start(), (True, ''))
         self.assertEqual(sorted(os.listdir(self.path)), ['current', G2])
 
+    def test_a_start_leaves_a_split_that_died_to_the_node(self):
+        """Its new dataset is whole and on the page, and may be the one that is recorded into next."""
+        self.edited()
+        part = self.path.with_name('omx_f_teil')
+        self.recorded(part / G1, episodes=1)
+        self.H.point_to(part, G1)
+        sync = S.MOD.dataset_sync
+        sync.write_json_atomic(sync.journal_path(self.path), {
+            'op': 'split', 'path': str(self.path), 'new': str(part), 'was': sync.meta_digest(self.path / G2),
+            'part': sync.meta_digest(part / G1)})
+        self.assertEqual(self.start(), (True, ''))
+        self.assertEqual(self.opened, [('__init__', G2), ('resume', G2)])
+        self.assertEqual(sorted(os.listdir(part)), ['current', G1])
+        self.assertTrue(sync.journal_path(self.path).exists())
+
     def test_a_file_another_program_holds_refuses_in_its_own_words_and_changes_nothing(self):
         """Not „lässt sich nicht öffnen“ and not „Reparieren“: nothing is wrong with the dataset."""
         busy = S.MOD._daten_texts().DATASET_FILE_BUSY_DE
@@ -222,7 +237,7 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
                 self.assertEqual(self.start(), (False, busy))
             self.assertEqual(self.files(), before)
         S.MOD.dataset_sync.session_marker_path(self.path).write_text('{}', encoding='utf-8')
-        engine = types.SimpleNamespace(integrity=raises)
+        engine = types.SimpleNamespace(integrity=raises, SurgeryError=type('SurgeryError', (RuntimeError,), {}))
         with self.subTest('judged after a hard end'), mock.patch.dict(sys.modules, {ENGINE + 'v3_surgery': engine}):
             self.assertEqual(self.start(), (False, busy))
         self.assertTrue(S.MOD.dataset_sync.session_marker_path(self.path).exists())
@@ -393,13 +408,13 @@ class AHeldFileInASession(F._FsmTestCase):
         self.assertTrue(F.run_until(self.dm, 'run'))
         self.assertEqual(len(self.chain), 2)
 
-    def test_a_file_held_for_good_ends_the_session_as_before(self):
+    def test_a_file_held_for_good_ends_the_session(self):
         self.first_episode_saved(1e9)
         began = F._Clock.t
         self.assertTrue(E.run_to_end(self.dm, limit=9000))
         self.assertGreater(F._Clock.t - began, 59.0)
         self.assertEqual(self.dm._record_episode_count, 1)
-        self.assertEqual(self.dm._last_warning_message, F.MOD.record_texts_de.checkpoint_failed_de(1))
+        self.assertEqual(self.dm._last_warning_message, F.MOD.record_texts_de.FINALIZE_FAILED_DE)
 
     def test_finish_is_taken_while_the_file_is_held(self):
         self.first_episode_saved(1e9)

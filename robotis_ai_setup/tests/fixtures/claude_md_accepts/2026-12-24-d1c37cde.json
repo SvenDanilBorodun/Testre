@@ -1,0 +1,11 @@
+{
+ "date": "2026-12-24",
+ "reason": "whose pictures a take's are, and nothing old before the new is on the disk: the rules of a damaged dataset get a file of their own (dataset-repair.md), daten-datasets.md had no room left",
+ "changes": [
+  ".claude/rules/dataset-generations.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/dataset-repair.md: new file",
+  ".claude/rules/daten-datasets.md: 4 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/recording-session.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

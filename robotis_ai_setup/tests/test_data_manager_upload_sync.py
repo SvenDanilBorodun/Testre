@@ -170,6 +170,21 @@ class GuardedUploadThroughTheDataManager(T.HubCase):
         self.assertEqual(self.reason(), self.texts.HF_SERVER_ERROR_DE)
         self.assertEqual(len(self.audit('create_commit')), n)
 
+    def test_a_file_that_cannot_be_read_is_not_the_internets_fault(self):
+        """„Bitte Internetverbindung und Repo-Namen prüfen“ was said about a bad block. The network's own errors keep their
+        sentence: they can have a number too."""
+        T.write_tree(self.root, T.BASE)
+        S, T_ = self.texts.UPLOAD_NOT_CHECKED_DE, self.texts.HF_ERROR_SENTENCES_DE
+        offline = ConnectionError('Failed to resolve huggingface.co')
+        offline.errno = 13
+        for error, sentence, code in ((OSError(5, 'Input/output error'), S, 'not_checked'), (OSError(24, 'Too many open files'), S, 'not_checked'),
+                                      (MemoryError(), S, 'not_checked'), (offline, T_['network'], 'unreachable'),
+                                      (ValueError('something else'), None, 'internal')):
+            hub_sync = mock.Mock(upload=mock.Mock(side_effect=error))
+            with self.subTest(error=error), mock.patch.object(self.MOD, '_sibling', lambda name, it=hub_sync: it):
+                self.assertFalse(self.upload())
+                self.assertEqual((self.reason(), self.DM._last_upload_extras['code']), (sentence, code))
+
     # -- refusals, permission, extras ---------------------------------------------------
 
     def test_every_refusal_is_its_german_sentence(self):
@@ -182,8 +197,19 @@ class GuardedUploadThroughTheDataManager(T.HubCase):
         marker.unlink()
         (self.root / 'BROKEN').write_text('x')                       # the engine stub: integrity fails
         self.assertFalse(self.upload(expected_hub_sha=None))
-        self.assertEqual(self.reason(), self.texts.UPLOAD_BROKEN_DE)
+        self.assertEqual(self.reason(), self.texts.UPLOAD_DAMAGED_DE)
+        self.assertFalse(marker.exists(), 'nothing is locked')
         (self.root / 'BROKEN').unlink()
+        for left, pcs, said in (('NOT_CHECKED', True, self.texts.UPLOAD_NOT_CHECKED_DE),        # LeRobot's cache has no room
+                                ('NOT_KNOWN', False, self.texts.UPLOAD_NOT_KNOWN_DE)):
+            self.S.update_record(self.root, self.S.folder_id(self.root), damaged=None)
+            (self.root / left).write_text('x')
+            self.assertFalse(self.upload(expected_hub_sha=None))
+            self.assertEqual(self.reason(), said)
+            self.assertFalse(marker.exists())
+            self.assertEqual(self.S.is_damaged(self.S.read_record(self.root), self.S.meta_digest(self.root)), not pcs,
+                             '„Reparieren“ is offered unless it is this PC')
+            (self.root / left).unlink()
         self.assertFalse(self.upload('schule-org/omx_f_wuerfel', expected_hub_sha=None))
         self.assertEqual(self.reason(), self.texts.NAMESPACE_REFUSED_DE)
         self.assertTrue(self.upload(expected_hub_sha=None))

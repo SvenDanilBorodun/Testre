@@ -105,6 +105,8 @@ class Calls:
 
 
 class CountingMetadata:
+    episodes, total_episodes, total_frames = [{}], 1, 30
+
     def __init__(self, *a, **k):
         Calls.metadata_init += 1
 
@@ -113,7 +115,7 @@ class CountingDataset:
     """Stands in for LeRobotDataset: opening it builds its metadata (as LeRobot does)."""
 
     def __init__(self, repo_id=None, root=None, **k):
-        self.meta = CountingMetadata(repo_id, root)
+        self.meta, self.hf_dataset = CountingMetadata(repo_id, root), [{}] * 30
         self.fps = 30
         self.robot_type = None
 

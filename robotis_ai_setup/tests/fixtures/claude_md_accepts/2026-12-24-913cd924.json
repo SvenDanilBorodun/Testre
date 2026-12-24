@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-24",
+ "reason": "Main (a2b2529a: the cameras, C4-10) merged into the hand-over of the station: both sides' lines of the supervisor's rule stand",
+ "changes": [
+  ".claude/rules/native-station-supervisor.md: paths added ['native/tests/test_hand_over.py']",
+  ".claude/rules/native-station-supervisor.md: 4 line(s) removed or changed, 4 added or changed (see git diff)"
+ ]
+}

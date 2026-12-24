@@ -59,6 +59,7 @@ this file by path). Student-facing failures raise ``DataEditError`` whose
 from __future__ import annotations
 
 from contextlib import contextmanager
+from functools import partial
 import importlib
 import importlib.util
 import json
@@ -293,7 +294,10 @@ def _clear_stale(*paths: Path, logger) -> None:
     for stale in paths:
         if stale.exists():
             logger.warning(f'Removing stale edit artifact: {stale}')
-            shutil.rmtree(stale, ignore_errors=True)
+            if stale.name.endswith(_BAK_SUFFIX):
+                _load_sibling('data_processing', 'hub_sync').remove_backup(stale)
+            else:
+                shutil.rmtree(stale, ignore_errors=True)
 
 
 def _build(out: Path, parts, repo_id, progress: ProgressFn, logger):
@@ -317,13 +321,12 @@ def _build(out: Path, parts, repo_id, progress: ProgressFn, logger):
         _progress(progress, 'verify', 1, 1)
     except V.SurgeryError as e:
         H.discard(out)
-        raise _as_edit_error(e, logger) from e
+        raise _as_edit_error(_or_damage(e, parts), logger) from e
     except Exception as e:  # noqa: BLE001 — the boundary to LeRobot/PyAV
         H.discard(out)
         logger.error(f'dataset edit build failed: {e!r}')
-        busy = _paths().platform_compat.is_busy(e)
-        raise DataEditError(_texts().DATASET_FILE_BUSY_DE if busy else _texts().RUN_EDIT_FAILED_DE,
-                            code='internal') from e
+        t = _texts()
+        raise DataEditError(t.failure_de(e, _paths().platform_compat, t.RUN_EDIT_FAILED_DE), code='internal') from e
 
 
 @contextmanager
@@ -339,12 +342,73 @@ def _or_discarded(*builds):
         raise
 
 
+def _or_damage(error, parts):
+    """A take the engine could not copy: its damage, noted for its dataset so that Daten offers „Reparieren“; else
+    ``error`` itself (a video of somebody else's recorder that cannot be cut is no damage)."""
+    V = _load_sibling('data_processing', 'v3_surgery')
+    for source, episode in parts if error.code in ('layout', 'unaligned') else ():
+        try:
+            V.prove(source, episode)
+        except V.SurgeryError as e:
+            if e.code != 'unaligned':
+                if getattr(source, 'dataset', None) is not None:
+                    _load_sibling('data_processing', 'dataset_sync').note_damage(source.dataset)
+                return e
+    return error
+
+
+def settle_edit(dataset) -> bool:
+    """An edit of ``dataset`` that was cut off is finished or undone. The node does that at its start; a split's journal it
+    could not read then waits, and the dataset looks like any other meanwhile. A lesson or an edit on it would be on one half,
+    and go with it, or take the backup with the other half away. So both ask here first. True: the dataset is another one than
+    the student saw. Raises when the journal cannot be read now either. The caller holds the lock.
+
+    Never with generations: there a dataset is whole at any moment, and a split that died shows the moved episodes twice. The
+    student may be taking them out of the one because he sees them in the other, or record into that one, whose lock nobody
+    holds here. Only the node takes it back (``recover_split``), which holds both."""
+    if _paths().generations_on() or not _load_sibling('data_processing', 'dataset_sync').edit_was_cut_off(dataset):
+        return False
+    seen = Path(dataset).exists()
+    undone = recover_split(dataset) == 'back'
+    _load_sibling('data_processing', 'hub_sync').recover(dataset)
+    return undone or not seen
+
+
+def _settle_first(*datasets):
+    """Before an edit reads its datasets. The student chose episodes of what the page showed, so it is refused then."""
+    if any([settle_edit(dataset) for dataset in datasets]):
+        raise DataEditError(_texts().STALE_DE, code='stale')
+
+
+def _is_taken(out: Path) -> bool:
+    """A name for a new dataset: there is one, or only the backup of one, whose edit died between its two renames (it is on
+    no page, and its backup went for the new one's sake), or a build that may be the other half of a split nobody could
+    decide yet."""
+    return _live(out).exists() or _load_sibling('data_processing', 'dataset_sync').edit_was_cut_off(out) or (
+        out.with_name(out.name + _TMP_SUFFIX).exists() and any(out.parent.parent.glob('*/.*.journal.json')))
+
+
 def _open_source(path: Path, logger):
     V = _load_sibling('data_processing', 'v3_surgery')
     try:
         return V.Source(path)
     except V.SurgeryError as e:
         raise _as_edit_error(e, logger) from e
+
+
+def _open_dataset(dataset: Path, logger, total=None):
+    """A dataset of the student as the source of an edit. One whose episodes do not fit its data is refused, and Daten
+    offers its repair."""
+    try:
+        src = _open_source(_live(dataset), logger)
+        if total is not None and len(src.episodes) != total:
+            raise DataEditError(_texts().LAYOUT_DE, code='layout')
+    except DataEditError as e:
+        if e.code == 'layout':
+            _load_sibling('data_processing', 'dataset_sync').note_damage(dataset)
+        raise
+    src.dataset = dataset
+    return src
 
 
 def _rename_check(digest_before):
@@ -382,7 +446,8 @@ def _swap(tmp: Path, target: Path, rec, logger, *, progress: ProgressFn = None):
     digest = S.meta_digest(tmp)
     _progress(progress, 'swap', 0, 1)
     try:
-        H.swap_in(tmp, target, rec, _TMP_SUFFIX, _BAK_SUFFIX, check=_rename_check(digest))
+        H.swap_in(tmp, target, rec, _TMP_SUFFIX, _BAK_SUFFIX, check=_rename_check(digest),
+                  progress=partial(_progress, progress, 'swap'))
     except DataEditError:
         raise
     except Exception as e:  # noqa: BLE001
@@ -404,13 +469,12 @@ def delete_episodes_v3(
     logger = logger or _default_logger()
     src_path = Path(dataset_path).resolve()
     _progress(progress, 'prepare', 0, 1)
+    _settle_first(src_path)
     total = _require_dataset(src_path)
     chosen = _validate_indices(episode_indices, total)
     tmp = _hub_sync().build_dir(src_path, _TMP_SUFFIX)
     _clear_stale(tmp, src_path.parent / (src_path.name + _BAK_SUFFIX), logger=logger)
-    src = _open_source(_live(src_path), logger)
-    if len(src.episodes) != total:
-        raise DataEditError(_texts().LAYOUT_DE, code='layout')
+    src = _open_dataset(src_path, logger, total)
     keep = [e for e in range(total) if e not in set(chosen)]
     _progress(progress, 'prepare', 1, 1)
     logger.info(f'delete_episodes_v3: removing {chosen} from {src_path} ({total} -> {len(keep)} episodes)')
@@ -441,18 +505,19 @@ def split_episodes_v3(
     src_path = Path(dataset_path).resolve()
     new_path = Path(new_path).resolve()
     _progress(progress, 'prepare', 0, 1)
-    if _live(new_path).exists():
+    _settle_first(src_path)
+    if _is_taken(new_path):
         raise DataEditError(_texts().EXISTS_DE, code='exists')
     total = _require_dataset(src_path)
     chosen = _validate_indices(episode_indices, total, verb='verschoben')
-    src = _open_source(_live(src_path), logger)
-    if len(src.episodes) != total:
-        raise DataEditError(_texts().LAYOUT_DE, code='layout')
+    src = _open_dataset(src_path, logger, total)
     rest = [e for e in range(total) if e not in set(chosen)]
     tmp_rest = _hub_sync().build_dir(src_path, _TMP_SUFFIX)
     tmp_new = _hub_sync().build_dir(new_path, _TMP_SUFFIX)
     bak = src_path.parent / (src_path.name + _BAK_SUFFIX)
     _clear_stale(tmp_rest, tmp_new, bak, logger=logger)
+    if bak.exists():                          # an older one that does not go: undoing this split would put it back
+        raise DataEditError(_texts().RUN_EDIT_FAILED_DE, code='internal')
     _progress(progress, 'prepare', 1, 1)
     new_path.parent.mkdir(parents=True, exist_ok=True)
     _build(tmp_new, [(src, e) for e in chosen], _derive_repo_id(new_path), progress, logger)
@@ -470,25 +535,27 @@ def split_episodes_v3(
     records = {'path': rec_rest, 'new': rec_new}
     _progress(progress, 'swap', 0, 1)
     if _paths().generations_on():
-        _promote_split(tmp_rest, tmp_new, records, logger)
+        _promote_split(tmp_rest, tmp_new, records, logger, progress)
     else:
-        S.write_json_atomic(S.journal_path(src_path), {'op': 'split', 'path': str(src_path),
-                                                       'new': str(new_path), 'records': records})
-        try:
+        journal = {'op': 'split', 'path': str(src_path), 'new': str(new_path), 'records': records}
+        try:                                  # on the disk before the first name moves (hub_sync.swap_in)
+            for build in (tmp_rest, tmp_new):
+                _paths().platform_compat.fsync_tree(build, partial(_progress, progress, 'swap'))
+            S.write_json_atomic(S.journal_path(src_path), journal)
             src_path.rename(bak)
             tmp_rest.rename(src_path)
             tmp_new.rename(new_path)
         except Exception as e:  # noqa: BLE001 — the journal rolls it back right now
             logger.error(f'split promotion failed, rolling back: {e!r}')
-            recover_split(src_path)
+            recover_split(src_path, journal)
             raise DataEditError(_swap_failure_de(e), code='internal') from e
-        recover_split(src_path)      # the roll forward: records promoted, bak and journal removed
+        recover_split(src_path, journal)      # the roll forward: records promoted, bak and journal removed
     _progress(progress, 'swap', 1, 1)
     logger.info(f'split_episodes_v3: {len(chosen)} episodes -> {new_path.name}, {len(rest)} stay')
     return len(rest), len(chosen)
 
 
-def _promote_split(tmp_rest, tmp_new, records, logger):
+def _promote_split(tmp_rest, tmp_new, records, logger, progress=None):
     """A split's two promotions with generations. The new dataset appears before the old
     one loses its episodes, so no episode is ever in neither. The journal holds what
     both contents are now, so that ``recover_split`` can take the new dataset back after
@@ -500,8 +567,9 @@ def _promote_split(tmp_rest, tmp_new, records, logger):
     try:
         S.write_json_atomic(journal, {'op': 'split', 'path': str(source), 'new': str(new),
                                       'was': S.meta_digest(_live(source)), 'part': S.meta_digest(tmp_new)})
-        H.swap_in(tmp_new, new, records['new'], _TMP_SUFFIX, _BAK_SUFFIX)
-        H.swap_in(tmp_rest, source, records['path'], _TMP_SUFFIX, _BAK_SUFFIX)
+        flushed = partial(_progress, progress, 'swap')
+        H.swap_in(tmp_new, new, records['new'], _TMP_SUFFIX, _BAK_SUFFIX, progress=flushed)
+        H.swap_in(tmp_rest, source, records['path'], _TMP_SUFFIX, _BAK_SUFFIX, progress=flushed)
     except Exception as e:  # noqa: BLE001
         logger.error(f'split promotion failed, taking the new dataset back: {e!r}')
         H.discard(tmp_rest)
@@ -523,102 +591,147 @@ def repair_dataset_v3(
     progress: ProgressFn = None,
     rebuild: bool = True,
 ) -> dict:
-    """„Reparieren" (F1, 2026-12-11, review D-1, owner OD-B1 c): the last
-    consistent state of a dataset a hard end left broken. The caller holds the
-    dataset's stage lock and the Daten ``edit`` lease (nothing records into it).
+    """„Reparieren" (F1, 2026-12-11, review D-1, owner OD-B1 c): every take that
+    can be proven whole, of a dataset a hard end or an old fault left damaged. The
+    caller holds the dataset's stage lock and the Daten ``edit`` lease (nothing
+    records into it).
 
-    Intact (the integrity gate passes): only the crash marker and the streaming
-    encoder's temp folders go — nothing is rewritten. Broken: the readable
-    prefix of episodes (``v3_surgery.salvage``) is rebuilt by the lossless
-    engine into ``<dataset>.tmp_edit``, verified and swapped in like a delete
-    (the record keeps every key but ``files``); what cannot be proven whole is
-    refused with REPAIR_IMPOSSIBLE_DE and nothing is touched. ``rebuild=False``
-    (the node's boot judgement) never rewrites: a broken dataset is left as it
-    is for the student to repair.
+    A dead session's note decides first (``save_journal.settle``): what it settles
+    needs no judgement, no copy and no room. Without one the integrity gate judges.
+    Then only the crash marker and the streaming encoder's temp folders go; nothing
+    is rewritten. Damaged: the whole takes (``v3_surgery.salvage``) are rebuilt by
+    the lossless engine into ``<dataset>.tmp_edit``, verified and swapped in like a
+    delete (the record keeps every key but ``files``); a take whose copy does not
+    decode is left out too. When nothing can be built, that is said and nothing is
+    touched. ``rebuild=False`` (the node's boot judgement, or no room for a copy)
+    never rebuilds.
 
-    Returns ``{'intact', 'rebuilt', 'kept', 'lost'}`` (``lost``: the episodes
-    info.json counted beyond the ones kept; ``kept``/``lost`` None when nothing
-    was decided)."""
+    Returns ``{'intact', 'rebuilt', 'kept', 'lost', 'left_out'}``: ``left_out`` are
+    the numbers (from 1) of the episodes that are gone, as the student knows them,
+    ``lost`` how many; None when nothing was decided. Raises what this PC cannot do
+    just now: then nobody decided anything."""
     logger = logger or _default_logger()
     V = _load_sibling('data_processing', 'v3_surgery')
     S = _load_sibling('data_processing', 'dataset_sync')
     src_path = Path(dataset_path).resolve()
-    root = _live(src_path)
     _progress(progress, 'prepare', 0, 1)
+    settle_edit(src_path)
+    root = _live(src_path)
     if not root.is_dir():
         raise DataEditError(f'Datensatz-Ordner nicht gefunden: {src_path.name}', code='not_found')
-    claimed = read_dataset_info(root).get('total_episodes')
-    try:
-        intact = V.integrity(root)
-    except V.SurgeryError as e:
-        intact = None
-        logger.info(f'repair_dataset_v3: {src_path.name} is broken ({e})')
-    if intact is not None:
+
+    def intact(kept, left_out=()):
         S.remove_encoder_strays(root)
         _paths().platform_compat.unlink_with_retry(S.session_marker_path(src_path))
-        logger.info(f'repair_dataset_v3: {src_path.name} is intact, its crash marker removed')
-        return {'intact': True, 'rebuilt': False, 'kept': len(intact.episodes), 'lost': 0}
-    if not rebuild:
-        return {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None}
+        if S.own_record(src_path, S.folder_id(src_path)).get('damaged'):
+            S.update_record(src_path, S.folder_id(src_path), damaged=None)
+        return _repaired(True, kept, left_out)
+
+    J = _load_sibling('data_processing', 'save_journal')
+    settled = J.settle(src_path)
+    if settled:
+        logger.info(f'repair_dataset_v3: {src_path.name}: {settled} by its session\'s note')
+    if settled in (J.WHOLE, J.KEPT, J.UNDONE):
+        kept = read_dataset_info(root)['total_episodes']
+        return intact(kept, [kept + 1] if settled == J.UNDONE else ())
+    if S.holds_no_take(root):                             # an older release's, killed before its first save
+        return intact(0)
     try:
-        src = V.salvage(root)
+        if settled == J.UNFIT:
+            raise V.SurgeryError('broken', 'a whole take, and a small file that does not count it')
+        kept = len(V.integrity(root).episodes)
+        logger.info(f'repair_dataset_v3: {src_path.name} is intact')
+        return intact(kept)
+    except V.NotChecked as e:
+        if e.pcs:
+            raise
+        logger.info(f'repair_dataset_v3: LeRobot does not load {src_path.name}, and nobody knows why ({e})')
     except V.SurgeryError as e:
-        logger.error(f'repair_dataset_v3: nothing provable in {src_path.name} ({e})')
-        raise DataEditError(_texts().REPAIR_IMPOSSIBLE_DE, code='broken') from e
-    kept = len(src.episodes)
+        logger.info(f'repair_dataset_v3: {src_path.name} is damaged ({e})')
+    if not rebuild:
+        return {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None, 'left_out': None}
+    try:
+        src = V.salvage(root, src_path.name, partial(_progress, progress, 'prepare'))
+    except V.SurgeryError as e:
+        logger.error(f'repair_dataset_v3: nothing to build {src_path.name} from ({e})')
+        raise DataEditError(_texts().REPAIR_UNALIGNED_DE if e.code == 'unaligned' else _texts().REPAIR_IMPOSSIBLE_DE,
+                            code=e.code) from e
     tmp = _hub_sync().build_dir(src_path, _TMP_SUFFIX)
-    _clear_stale(tmp, src_path.parent / (src_path.name + _BAK_SUFFIX), logger=logger)
-    _progress(progress, 'prepare', 1, 1)
-    logger.info(f'repair_dataset_v3: rebuilding {kept} readable episodes of {src_path.name} '
-                f'(skipped {src.skipped})')
-    _build(tmp, [(src, e) for e in range(kept)], _derive_repo_id(src_path), progress, logger)
+    whole = list(range(len(src.episodes)))
+    while True:
+        _clear_stale(tmp, src_path.parent / (src_path.name + _BAK_SUFFIX), logger=logger)
+        _progress(progress, 'prepare', 1, 1)
+        logger.info(f'repair_dataset_v3: rebuilding {len(whole)} episodes of {src_path.name} '
+                    f'(left out {src.left_out}, unreadable {src.skipped})')
+        try:
+            _build(tmp, [(src, ep) for ep in whole], _derive_repo_id(src_path), progress, logger)
+            break
+        except DataEditError as e:
+            bad = {whole[part] for part in getattr(e.__cause__, 'parts', ())}
+            if not bad or len(bad) == len(whole):
+                raise
+            whole = [ep for ep in whole if ep not in bad]
+            src.left_out = sorted([*src.left_out, *(src.episodes[ep]['episode_index'] for ep in bad)])
     with _or_discarded(tmp):
         rec = _record_with_files(src_path, S.own_record(src_path, S.folder_id(src_path)), S.files_manifest(tmp))
     _swap(tmp, src_path, rec, logger, progress=progress)
-    lost = max(0, claimed - kept) if isinstance(claimed, int) and not isinstance(claimed, bool) else None
-    logger.info(f'repair_dataset_v3: success, {kept} episodes kept, {lost} lost')
-    return {'intact': False, 'rebuilt': True, 'kept': kept, 'lost': lost}
+    logger.info(f'repair_dataset_v3: success, {len(whole)} episodes kept, {len(src.left_out)} lost')
+    return _repaired(False, len(whole), [n + 1 for n in src.left_out])
 
 
-def recover_split(dataset_path) -> Optional[str]:
-    """Finish or undo a split from its journal (R-19, §D3): while the new
-    output's ``.tmp_edit`` still exists the split is rolled BACK (the original
-    restored from ``.bak_edit``, both tmps removed, the prepared records
-    dropped); once it is promoted the split is rolled FORWARD (both records
-    promoted, the bak removed). The journal is removed either way. Returns
-    ``'back'``, ``'forward'`` or None (no journal). Caller holds the lock. With
+def _repaired(intact, kept, left_out) -> dict:
+    return {'intact': intact, 'rebuilt': not intact, 'kept': kept, 'lost': len(left_out), 'left_out': list(left_out)}
+
+
+def recover_split(dataset_path, note=None) -> Optional[str]:
+    """Finish or undo a split from its journal (R-19, §D3): once the new
+    output is promoted the split is rolled FORWARD (both records promoted, the bak
+    removed); until then it is rolled BACK (the original restored from
+    ``.bak_edit``, both tmps removed, the prepared records dropped), also when the
+    new output is nowhere or the journal is damaged: then only the bak is known to
+    have its episodes. Never to half a bak while the dataset stands: a bak goes once
+    the split is done, and releases before 2.41.14 removed it under its own name
+    (``hub_sync.remove_backup``). The journal is removed either way. Returns ``'back'``,
+    ``'forward'`` or None (no journal). ``note``: what the journal says, for the
+    split that wrote it. One that is there and cannot be read just now raises and
+    stays: it knows where the moved episodes are. Caller holds the lock. With
     generations: ``_take_split_back``."""
     if _paths().generations_on():
         return _take_split_back(Path(dataset_path))
     S = _load_sibling('data_processing', 'dataset_sync')
     src_path = Path(dataset_path)
     journal = S.journal_path(src_path)
-    try:
-        j = json.loads(journal.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        if journal.exists():
-            journal.unlink(missing_ok=True)
-        return None
-    new_path = Path(j.get('new') or '')
     bak = src_path.parent / (src_path.name + _BAK_SUFFIX)
+    if note is None and not journal.exists():
+        return None
+    j = note or S.read_json(journal)
+    if j is None and not bak.exists():
+        journal.unlink(missing_ok=True)
+        return None
+    j = j or {}
+    new_path = Path(j['new']) if j.get('new') else None
     tmp_rest = src_path.parent / (src_path.name + _TMP_SUFFIX)
-    tmp_new = new_path.parent / (new_path.name + _TMP_SUFFIX)
-    if j.get('new') and tmp_new.exists():                     # roll back
+    tmp_new = new_path and new_path.parent / (new_path.name + _TMP_SUFFIX)
+    if new_path and new_path.exists() and not tmp_new.exists():        # roll forward
+        records = j.get('records') or {}
+        if records.get('path') and src_path.exists():
+            S.write_record(src_path, records['path'])
+        if records.get('new') and S.read_record(new_path) is None:      # it may have been used since
+            S.write_record(new_path, records['new'])
+        _load_sibling('data_processing', 'hub_sync').drop_backup(bak, src_path, new_path)
+        outcome = 'forward'
+    elif src_path.exists() and not any(build and build.exists() for build in (tmp_rest, tmp_new)) and not (
+            bak.exists() and _load_sibling('data_processing', 'v3_surgery').has_its_files(bak)):
+        _load_sibling('data_processing', 'hub_sync').drop_backup(bak, src_path)   # it was done, and the new one deleted since
+        outcome = 'forward'
+    else:                                                               # roll back
         if bak.exists():
             if src_path.exists():
                 shutil.rmtree(src_path, ignore_errors=True)
             bak.rename(src_path)
-        shutil.rmtree(tmp_rest, ignore_errors=True)
-        shutil.rmtree(tmp_new, ignore_errors=True)
+        for build in filter(None, (tmp_rest, tmp_new)):
+            shutil.rmtree(build, ignore_errors=True)
         outcome = 'back'
-    else:                                                     # roll forward
-        records = j.get('records') or {}
-        if records.get('path') and src_path.exists():
-            S.write_record(src_path, records['path'])
-        if records.get('new') and j.get('new') and new_path.exists():
-            S.write_record(new_path, records['new'])
-        shutil.rmtree(bak, ignore_errors=True)
-        outcome = 'forward'
     journal.unlink(missing_ok=True)
     return outcome
 
@@ -664,7 +777,8 @@ def merge_datasets_v3(
     out = Path(output_path).resolve()
     there = _live(out)
     _progress(progress, 'prepare', 0, 1)
-    if there.exists() and (not there.is_dir() or any(there.iterdir())):
+    _settle_first(*sources)
+    if _is_taken(out) and (not there.is_dir() or any(there.iterdir())):
         raise DataEditError(_texts().EXISTS_DE, code='exists')
     if any(out == p or p in out.parents for p in sources):
         raise DataEditError('Der Ziel-Ordner darf keiner der Quell-Datensätze sein.')
@@ -672,7 +786,7 @@ def merge_datasets_v3(
         if not p.is_dir():
             raise DataEditError(f'Datensatz-Ordner nicht gefunden: {p.name}', code='not_found')
         _require_dataset(p)
-    srcs = [_open_source(_live(p), logger) for p in sources]
+    srcs = [_open_dataset(p, logger) for p in sources]
     parts = [(s, e) for s in srcs for e in range(len(s.episodes))]
     if there.exists():
         there.rmdir()                                          # an empty leftover directory
@@ -715,7 +829,8 @@ def union_episodes_v3(
     base_path = Path(base_copy_path).resolve() if base_copy_path else None
     _progress(progress, 'prepare', 0, 1)
     try:
-        loc = _open_source(_live(src_path), logger)
+        _settle_first(src_path)
+        loc = _open_dataset(src_path, logger)
         hub = _open_source(hub_path, logger)
         base = _open_source(base_path, logger) if base_path else None
         bad = [c for ok, c in V.check_compatible([loc, hub]) if not ok]

@@ -22,10 +22,25 @@ wrong; the first line of each problem names what was expected.
 
 A servo's reply has 0.6 ms on the board, and the servos here are a program on a computer that does other things too.
 They run in a process of their own, so that nothing this script does (reading a flood's answers) delays them; a step
-that only prepares a scenario is asked for again when a reply came late, as a host would; a lost slot is held against
-the board only while the servos were on time (``slots_lost``). And a failed scenario is begun again, twice at most, but only with two witnesses: the board missed a reply, overran a cycle or
-was restarted by a watchdog, AND the servos' process itself was held up in that run. How often is in the manifest. A
-failure always says how busy the computer was.
+that only prepares a scenario is asked for again when a reply came late, as a host would.
+
+A lost slot, like any other fault, fails its scenario; none is tolerated. A failed scenario is begun again, twice at most
+(a fault of the board shows in all three), but only when this computer was late and not the board. Three witnesses:
+
+- The servos' process writes down every time it was late: woken late, whether a packet lay there or not, or busy with a
+  question of ours.
+- It knows whether it answered every packet in full. If it did, a reply the board missed was held up between the two.
+- Linux counts how long QEMU's threads stood ready and did not run (/proc/<pid>/task/*/schedstat).
+
+They are not asked when the board lost a slot in whose cycle none of them speaks (``boards_own``), nor when it panicked:
+lateness brings a watchdog, never a panic. How often a scenario was begun again is in the manifest, and a failure says how
+busy the computer was. Measured 2026-12-24 over 3 632 lost slots, most of them on a computer made busy: the servos late in
+that very cycle 3 579 times, QEMU's threads alone 52, neither once. What no witness sees is a virtual machine that is
+itself kept waiting: Linux inside it counts nothing then (load 3 there, 73 on the computer around it).
+
+And in some 1 of 200 starts ESP-IDF's interrupt watchdog (300 ms) restarts the chip while both cores idle: QEMU's main
+loop stood still, both cores' tick lay due for those 300 ms (8 of 1 530 starts, 2026-12-24, read with its debugger, on
+images from before B10 and after). On such a restart the scenario is begun again by the same rule.
 """
 
 from __future__ import annotations
@@ -62,6 +77,9 @@ KEY_DOWN = 1 << G.BITS["state_flags"]["stop_key_down"]
 ARMED = 1 << G.BITS["state_flags"]["detector_armed"]
 REPEATS = 2            # of a scenario that failed while this computer held us up
 HELD_UP_S = 0.002      # three times a servo's reply window: a program held up so long answers too late
+LATE_S = 0.0007        # just above the window: one reply missed, and with it several more (each is asked for again). On a
+                       # quiet computer a program is this late about once in 5 s, so by chance in 1 of 200 cycles
+SLOT_US = 10_000
 POWERON = 1
 RST = {0: "sw", 4: "panic", 5: "int_wdt", 6: "task_wdt"}  # esp_reset_reason_t as the RTC register's hint
 RESET_HINT = 0x3FF480B8  # RTC_CNTL_STORE6_REG, where ESP-IDF's esp_reset_reason_set_hint leaves the reason
@@ -79,6 +97,15 @@ def _connect(path):
         except OSError:
             time.sleep(0.01)
     raise RuntimeError(f"QEMU did not open {path} within {BOOT_S:.0f} s (load {os.getloadavg()[0]:.0f})")
+
+
+def wanted(packet):
+    """How many bytes of replies a packet to the servos asks for."""
+    if packet[4] == fs.PING:
+        return 6
+    if packet[4] == fs.READ:
+        return packet[6] + 6
+    return (packet[6] + 6) * (len(packet) - 8) if packet[4] == fs.SYNC_READ else 0
 
 
 class Servos:
@@ -106,8 +133,9 @@ class Servos:
         return self._call("servo", sid, name, *args)
 
     def told(self):
-        """([(host s, register, servo id, data)] of every WRITE and SYNC_WRITE, the instructions seen, the longest this
-        process was held up, s)."""
+        """([(host s, register, servo id, data)] of every WRITE and SYNC_WRITE, the instructions seen, [(host s, s)] of
+        every time this process was late by ``LATE_S`` or more, the longest it was, s, how many packets were not answered in
+        full)."""
         return self._call("told")
 
     def forget_instructions(self):
@@ -121,25 +149,32 @@ class Servos:
     def _run(bus, line, t0, asked):
         gc.disable()                           # it would take ten reply windows at a time
         line.setblocking(False)
-        clock, lines, pending, writes, instructions, worst = bus.clock, [line, asked], b"", [], set(), 0.0
-        last_byte = 0.0
+        clock, lines, pending, writes, instructions, late, worst = bus.clock, [line, asked], b"", [], set(), [], 0.0
+        last_byte, turn, unanswered = 0.0, None, 0
 
         def up_to_now():
             clock.advance_to(max(clock.now_us, int((time.monotonic() - t0) * 1e6)))
 
         while True:
+            # A turn is the 1 ms this process asks to wait at most, and its work. Whatever else it took, it was late:
+            # woken late although a packet lay there, or busy with a question of this script while one came.
+            now = time.monotonic()
+            if turn is not None:
+                held = now - turn - 0.001
+                worst = max(worst, held)
+                if held >= LATE_S:
+                    late.append((now - t0, held))
+            turn = now
             # the servos move on while nobody asks: what is caught up at the next packet makes its reply late
             up_to_now()
             bus.present(1)
-            before = time.monotonic()
             ready = select.select(lines, [], [], 0.001)[0]
             if not ready:
-                worst = max(worst, time.monotonic() - before - 0.001)
                 continue
             if asked in ready:
                 kind, *what = asked.recv()
                 if kind == "told":
-                    asked.send((writes, instructions, worst))
+                    asked.send((writes, instructions, late, worst, unanswered))
                 elif kind == "forget":
                     asked.send(instructions.clear())
                 elif kind == "servo":
@@ -166,9 +201,9 @@ class Servos:
                 up_to_now()
                 bus.send(raw)
                 replies = bus.take_replies()
+                unanswered += len(replies) < wanted(raw)
                 if replies:
                     line.sendall(replies)
-            worst = max(worst, time.monotonic() - before)
 
 
 class QemuBoard:
@@ -202,7 +237,10 @@ class QemuBoard:
         self._link.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", SEND_S, 0))
         self._monitor = paths[3]
         self.bus = Servos(bus, self._bus_line, self._t0)
-        for target in (self._read_link, self._read_ctl, self._beat):
+        self.waited = []                       # (host s, s) QEMU's threads stood ready and did not run
+        self.lost_itself = 0                   # slots lost while nobody saw this computer late
+        self.first_reason = None               # why the chip restarted the first time
+        for target in (self._read_link, self._read_ctl, self._beat, self._watch_qemu):
             threading.Thread(target=target, daemon=True).start()
 
     @property
@@ -235,6 +273,8 @@ class QemuBoard:
                 return
             self.starts += (self._rom[-5:] + data).count(b"rst:0x")
             self._rom = (self._rom + data)[-4096:]
+            if self.starts > 1 and self.first_reason is None:
+                self.first_reason = self.reset_reason()     # now: the starts that follow it end in QEMU's own crash
             for packet in decoder.feed(data):
                 name, fields = unpack(packet)
                 self.frames.append((self.now(), name, fields, packet.seq))
@@ -255,6 +295,35 @@ class QemuBoard:
             time.sleep(0.05)
             if self.beating:
                 self.send("HEARTBEAT", session_nonce=self.nonce)
+
+    def _watch_qemu(self):
+        """What the servos' process cannot see: QEMU itself was kept waiting for a processor."""
+        folder, before = f"/proc/{self._proc.pid}/task", {}
+        while self._proc.poll() is None:
+            now, held = {}, 0.0
+            try:
+                for thread in os.listdir(folder):
+                    with open(f"{folder}/{thread}/schedstat", encoding="ascii") as fh:
+                        now[thread] = int(fh.read().split()[1]) / 1e9
+                    held = max(held, now[thread] - before.get(thread, now[thread]))
+            except (OSError, IndexError, ValueError):
+                pass                           # a thread that has ended; or a kernel that does not count: no witness
+            if held >= LATE_S:
+                self.waited.append((self.now(), held))
+            before = now
+            time.sleep(SLOT_US / 1e6)
+
+    def computer_late(self, start, end):
+        """How long this computer was seen to be late between two moments of the host's clock, s."""
+        return sum(held for at, held in self.bus.told()[2] + self.waited if at >= start and at - held <= end)
+
+    def answered(self):
+        """Every packet to the servos was answered in full."""
+        return self.bus.told()[4] == 0
+
+    def computer_worst(self):
+        """The longest it was late at once in the whole run, s."""
+        return max([self.bus.told()[3]] + [held for _at, held in self.waited])
 
     # ── the host ───────────────────────────────────────────────────────────
     def raw(self, data):
@@ -440,11 +509,44 @@ def boot(board, p, *, state, mask, probe="ok", nonce=0x71):
 STATE_NAME = {value: name for name, value in STATE.items()}
 
 
-def slots_lost(board, p, lost, slots, what):
-    """The board skips a slot when a cycle ran over it. None on a computer that brought every reply in time; on one that
-    did not (``HELD_UP_S``), late replies make long cycles, and only a board that lost far more than those is wrong."""
-    held_up = board.bus.told()[2] > HELD_UP_S
-    p.expect(lost <= (slots * 0.15 if held_up else 0), f"{what}: {lost} of {slots} slots lost")
+def lost_slots(states):
+    """[(from, to, how many)], on the host's clock, of the slots the board skipped: where its cycle count falls behind its
+    clock and stays behind (a cycle that only begins late catches up). ``states``: [(host s of its arrival, cycle, board
+    µs)]. The frame that travelled fastest ties the two clocks together."""
+    if len(states) < 3:
+        return []
+    zero = min(at - us / 1e6 for at, _cycle, us in states)
+    phase = sorted((us - states[0][2] + SLOT_US // 2) % SLOT_US for _at, _cycle, us in states)[len(states) // 2]
+    behind = [(us - states[0][2] + SLOT_US // 2 - phase + SLOT_US // 2) // SLOT_US - cycle for _at, cycle, us in states]
+    out, level = [], behind[0]
+    for k in range(1, len(states)):
+        new = min(behind[k:k + 3])
+        if new > level:
+            out.append((zero + states[k - 1][2] / 1e6, zero + states[k][2] / 1e6, new - level))
+            level = new
+    return out
+
+
+def boards_own(board, lost):
+    """Those of ``lost`` in whose cycle no witness speaks: nobody was late, and in that tenth of a second (HEALTH's) the
+    board missed no reply that was sent."""
+    slot = SLOT_US / 1e6
+    missed = [at for at, name, f, _seq in board.frames if name == "HEALTH" and f["bus_missed"]] if board.answered() else []
+    return [(start, end, n) for start, end, n in lost if board.computer_late(start - slot, end + slot) < LATE_S and
+            not any(start - slot <= at <= end + 0.1 + 2 * slot for at in missed)]
+
+
+def slots_lost(board, p, since, what):
+    """No slot is lost."""
+    states = [(at, f["cycle"], f["board_us"]) for at, name, f, _seq in board.frames[since:] if name == "STATE"]
+    if not p.expect(len(states) > 2, f"{what}: {len(states)} STATEs"):
+        return
+    lost = lost_slots(states)
+    own = sum(n for _start, _end, n in boards_own(board, lost))
+    board.lost_itself += own
+    slots = round((states[-1][2] - states[0][2]) / SLOT_US) + 1
+    p.expect(not lost, f"{what}: {sum(n for _start, _end, n in lost)} of {slots} slots lost, {own} of them while this "
+                       f"computer was on time")
 
 
 def cycles(board, p, seconds, what):
@@ -457,10 +559,9 @@ def cycles(board, p, seconds, what):
     ran = states[-1]["cycle"] - states[0]["cycle"] + 1
     times = [f["board_us"] for f in states]
     period = sorted(b - a for a, b in zip(times, times[1:]))[len(times) // 2]
-    slots = round((times[-1] - times[0]) / 10_000) + 1
     p.equal(len(states), ran, f"{what}: STATEs of {ran} cycles")
     p.expect(9_900 <= period <= 10_100, f"{what}: {period} µs a cycle by the board's clock")
-    slots_lost(board, p, slots - ran, slots, what)
+    slots_lost(board, p, mark, what)
     p.equal(board.seq_gaps(mark), 0, f"{what}: frames missing on the wire")
 
 
@@ -553,7 +654,7 @@ def shipped_flood(board, p):
     p.expect(ack["uptime_ms"] > 3000 and ack["reset_reason"] == POWERON,
              f"the flood reset the board: {ack['reset_reason']}")
     health = board.named("HEALTH", mark)
-    slots_lost(board, p, sum(h["cycle_overruns"] for h in health), 300, "under the flood")
+    slots_lost(board, p, mark, "under the flood")
     p.expect(sum(h["rx_bad_frames"] for h in health) > 100, "the flood reached the decoder")
     board.beating = True
     cycles(board, p, 1.0, "after the flood")
@@ -755,10 +856,12 @@ def hooked_flood_never_sleeps(board, p):
 
 
 def hooked_long_cycles(board, p):
-    """A cycle of 15 ms runs over one slot: that slot is skipped, and the next cycle starts on time, not at once."""
+    """A cycle of 15 ms runs over one slot: that slot is skipped, and the next cycle starts on time, not at once. And
+    ``slots_lost`` tells whose fault it is: these are the board's."""
     if not ready(board, p):
         return
     rounds = 8
+    mark = len(board.frames)
     before = board.state()
     for _ in range(rounds):
         board.hook("c15", answer=False)
@@ -768,6 +871,10 @@ def hooked_long_cycles(board, p):
     slots = round((after["board_us"] - before["board_us"]) / 10_000)
     # a busy computer loses more slots, never fewer
     p.expect(slots - ran >= rounds, f"{slots} slots and {ran} cycles: {rounds} slots should have been skipped")
+    judged = Problems()
+    slots_lost(board, judged, mark, "ordered")
+    p.expect(judged and board.lost_itself >= rounds / 2,
+             f"of {rounds} slots the board lost by itself {board.lost_itself} were seen as its own: {judged}")
 
 
 def crash(command, reasons, after_s, within_s):
@@ -877,13 +984,16 @@ HOOKED = {
 
 
 def held_up(board, worst_s):
-    """This computer, and not the board, may have failed the scenario: the board waited in vain for a servo's reply (the
-    simulated arm answers every packet), overran a cycle or a watchdog of its bit, and the servos were held up."""
-    healths = board.named("HEALTH")
-    signs = (any(h["bus_missed"] or h["cycle_overruns"] for h in healths) or board.restarted_by_itself() > 0 or
-             any(CODE.get(a["probe_code"]) in LATE for a in board.named("HELLO_ACK")) or
-             any(CODE.get(a["result"]) in LATE for a in board.named("ACK")))
-    return signs and worst_s > HELD_UP_S
+    """This computer, and not the board, may have failed the scenario."""
+    if board.lost_itself or (board.first_reason == "panic" and not board.resets_asked):
+        return False
+    missed = (any(h["bus_missed"] for h in board.named("HEALTH")) or
+              any(CODE.get(a["probe_code"]) in LATE for a in board.named("HELLO_ACK")) or
+              any(CODE.get(a["result"]) in LATE for a in board.named("ACK")))
+    if missed and board.answered():
+        return True
+    slow = any(h["cycle_overruns"] for h in board.named("HEALTH")) or board.restarted_by_itself() > 0
+    return (missed or slow) and worst_s > HELD_UP_S
 
 
 def run(name, scenario, bus, qemu, flash, work, features):
@@ -896,11 +1006,11 @@ def run(name, scenario, bus, qemu, flash, work, features):
             scenario(board, p)
         except Exception as exc:  # noqa: BLE001 - a scenario that breaks is a failed scenario, with its reason
             p.append(f"{type(exc).__name__}: {exc}")
-        worst_s = board.bus.told()[2]
+        worst_s = board.computer_worst()
         excused = held_up(board, worst_s)
         board.close()
-        busy = (f"load {os.getloadavg()[0]:.0f} on {len(os.sched_getaffinity(0))} processors, the servos held up for "
-                f"{worst_s * 1000:.1f} ms at the worst")
+        busy = (f"load {os.getloadavg()[0]:.0f} on {len(os.sched_getaffinity(0))} processors, the servos or QEMU held up "
+                f"for {worst_s * 1000:.1f} ms at the worst")
         if not p:
             break
         if not excused or again == REPEATS:

@@ -218,7 +218,9 @@ C4-10c and C6-01b.
   created the pipe without the prefix and the container's open found nothing; Microsoft's form is
   `\\.\pipe\Sessions\SessionNumber\AppContainerNamedObjectPath\name`)
   (`\\.\pipe\Sessions\<n>\AppContainerNamedObjects\<package SID>\edubotics-rpc-<run id>`) and opened
-  by the client as `\\.\pipe\LOCAL\edubotics-rpc-<run id>`; its security descriptor is the constant
+  by the client as `\\.\pipe\LOCAL\edubotics-rpc-<run id>` (**changed 2026-12-24**: the pipe lies OUTSIDE that
+  folder, `\\.\pipe\edubotics-rpc-<32 hex>` for both, `docs/decisions/D-20261224-run-pipe-outside-the-container.md`);
+  its security descriptor is the constant
   `DATA_PIPE_SDDL` = `D:P(A;;GA;;;<user SID>)(A;;GRGW;;;<package SID>)S:(ML;;NW;;;LW)`. The CONTROL pipe
   is created OUTSIDE that namespace with `CONTROL_PIPE_SDDL` = `D:P(A;;GA;;;<user SID>)` — the package
   SID is never on it. The package SID is a pure function of the container's name (one fixed constant, so every
@@ -317,9 +319,10 @@ C4-10c and C6-01b.
   3. **The memory limit has a named mechanism.** `JOB_OBJECT_LIMIT_JOB_MEMORY` makes an allocation
      FAIL; nothing "is ended" by Windows. CPython then raises `MemoryError` (today's `memory`
      sentence); the JVM is started with `-Xmx` (and `-XX:MaxRAM`) BELOW the job limit so that it
-     throws `OutOfMemoryError` instead of dying on a failed commit with an `hs_err` file; and the
-     broker listens on the job's completion port and ends the run with `TerminateJobObject` on
-     `JOB_OBJECT_MSG_JOB_MEMORY_LIMIT`, so a program that swallows the error is ended too.
+     throws `OutOfMemoryError` instead of dying on a failed commit with an `hs_err` file. A program
+     that catches the error goes on, as in today's container
+     (`docs/decisions/D-20261224-caught-memory-error.md`); shared memory, which no limit of a job
+     counts, is looked at by the broker and bounded at the language's own memory.
   4. **The user interface is closed as far as a Job can close it.** Every `JOB_OBJECT_UILIMIT_*`
      flag is set (handles, clipboard read and write, global atoms, system parameters, display
      settings, desktop, exit windows). What a Job cannot stop — a window the student program itself
@@ -509,8 +512,9 @@ C4-10c and C6-01b.
   files).
   **Memory:** a Python program that allocates past the limit ends with the `memory` sentence; a Java
   one with `OutOfMemoryError` and the same sentence, and no `hs_err` file is left in the run
-  directory; a program that catches the error and goes on allocating is ended by the completion-port
-  path within 2 s. A program that forks past the process limit, or fills the run directory, is ended
+  directory; a program that catches the error goes on and the robot's clock stays under its bar beside
+  it (`docs/decisions/D-20261224-caught-memory-error.md`); one that takes more shared memory than its
+  language may hold is ended with the `memory` sentence within 2 s. A program that forks past the process limit, or fills the run directory, is ended
   and the run reports the existing German sentence (`killed`). The broker dying kills every student
   process. **Self-test:** with the runtime's ACL removed in the test, `self_test()` fails, the broker
   does not start, `/status.sandbox.ok` is false and a `language: python` start is refused with the
@@ -546,7 +550,10 @@ C4-10c and C6-01b.
   window a student program creates is visible; what the container refuses of `asyncio` / loopback, if
   anything; revision 7: Java programs using modules beyond `java.base` — e.g. `java.util.logging`, `java.net.http`,
   `java.desktop` — compile in today's container product, whose runner is the full `eclipse-temurin:21-jdk-noble`, but
-  not on Windows, where `jlink.ps1` keeps `java.base`, `java.compiler`, `jdk.compiler`) with a signature line each. This smoke runs from a CHECKOUT; that one Python and one Java
+  not on Windows, where `jlink.ps1` keeps `java.base`, `java.compiler`, `jdk.compiler`) with a signature line each.
+  **Added 2026-12-24 (C6-03):** nothing is signed while a row of `native/tests/test_sandbox_escape_matrix.py` is expected to
+  fail (`xfail`; today a drive without access lists, `docs/KNOWN-ISSUES.md`): `test_four_conditions.py` refuses one. The
+  owner's answer closes it, or makes it a residual with its own signature line. This smoke runs from a CHECKOUT; that one Python and one Java
   program also run in the sandbox from the INSTALLED location, in both installers, is C7-01's
   `--selftest` (acceptance 1 and 2 there).
 - **Failing test** the job (red until C6-03) and `native/tests/test_four_conditions.py::test_condition_4_token`.

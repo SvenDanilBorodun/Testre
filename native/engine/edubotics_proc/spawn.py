@@ -6,7 +6,8 @@
 
 ``spawn_child`` is the ONE start site of the host, the station, the robot tier and the sandbox broker
 (``test_spawn_child.py``'s AST fence finds no other process start in ``native/engine``, ``native/capture``,
-``native/host`` or ``native/sandbox``; the server package starts its own three workers through its
+``native/host`` or ``native/sandbox``, but for a student's program, whose container needs more than ``subprocess`` can
+carry: ``edubotics_sandbox/win_spawn.py``; the server package starts its own three workers through its
 ``utils/platform_compat.py``, in Job Objects of ``jobs.py`` too).
 Every child gets:
 

@@ -17,7 +17,8 @@ the runner has none (review CI-20).
 | `bench/` | The owner's bench scripts and their records ([README](bench/README.md)) | never |
 | `spikes/` | What Windows must do, measured as a standard user ([README](spikes/README.md)) | never |
 | `engine/` | Spec C's robot-tier engine: `edubotics_idl` (messages built from the IDL text, C4-03), `compat_ros` (the ROS import names: the message packages and `rclpy`, whose scheduler is rclpy 7.1.4's own four files), `edubotics_runtime` (the thin layer beneath them, C4-04), `edubotics_robot` (the robot tier: `python -X utf8 -I -m edubotics_robot --control <n>`, today's node on the runtime, C4-05), `edubotics_station` (the station: the page's web server on 127.0.0.1, `python -X utf8 -I -m edubotics_station --control <n> --web <dir>`, C4-07), `edubotics_proc` (process helpers: `spawn_child`, the control channel, the kill-on-close Job, `win_timing`), `edubotics_sources.py` (today's files the engine imports); the invariants are `.claude/rules/native-engine.md`, `.claude/rules/native-station-front.md` and `.claude/rules/native-network-trust.md` | in the app |
-| `packaging/` | Spec C's Python stack (C4-01): `python.pin` (the python-build-standalone base), the hash locks, `stage_base.ps1`, `make_dev_venv.sh`, `import_roots.py` (C4-05) | the base, the locked sites and the import roots |
+| `sandbox/` | `edubotics_sandbox` (C6-03): the broker of the students' Python and Java programs, their AppContainer and Job Object; the invariants are `.claude/rules/native-sandbox.md` | in the app |
+| `packaging/` | Spec C's Python stack (C4-01): `python.pin` (the python-build-standalone base), the hash locks, `stage_base.ps1`, `make_dev_venv.sh`, `import_roots.py` (C4-05); `stage_sandbox.py` with `jdk.pin` (C6-03): the folder a student's program can read | the base, the locked sites, the import roots and the sandbox's folder |
 | `ci/` | Spec C's proof workflow `.github/workflows/native-proof.yml`: the Windows leg's scripts ([README](ci/README.md)) | never |
 | `tests/` | Fixtures and their tools (spec B's tests are under `robotis_ai_setup/tests/`), and spec C's pytest root on the native stack | never |
 | `KEYS.md` | The custody runbook of every signing key | — |
@@ -103,8 +104,12 @@ library carries a security fix). The `requirements-*.in` inputs are resolved by
 `stage_base.ps1` builds a stage from the pin and the Windows locks (hash-checked, isolated by its
 `._pth`, every site reset to inherit the stage's ACL after pip moved it in); `make_dev_venv.sh`
 builds `.venv-native` from the Linux locks for a workstation. Both put the native app's import roots
-(`import_roots.py`, `native/engine` today) on the interpreter's path, `stage_base.ps1` in its `._pth` and
+(`import_roots.py`: `native/engine`, `native/sandbox`) on the interpreter's path, `stage_base.ps1` in its `._pth` and
 `make_dev_venv.sh` in ONE `.pth`, so `python -X utf8 -I -m edubotics_robot` runs on either (C4-05).
+
+`stage_sandbox.py --destination <dir> --python <the staged base>` makes the students' own runtime (C6-03): an interpreter
+that knows the standard library alone, today's runner, and a Java linked from the JDK `jdk.pin` names. It runs on any
+platform, with that platform's JDK as `--jdk`.
 
 ## Commands (from the repository root)
 
@@ -114,7 +119,7 @@ python3 native/protocol/render.py --check    # what CI's tests also check
 native/packaging/make_dev_venv.sh            # .venv-native: CPython 3.13 with the Linux locks
 .venv-native/bin/python -m pytest native/tests -q
 # The server suite on the native stack; on Linux, EDUBOTICS_NATIVE_STACK=1 judges it as the proof's Linux leg does.
-(cd physical_ai_tools/physical_ai_server && ../../.venv-native/bin/python -m pytest test/ -q -n auto --dist loadfile)
+(cd physical_ai_tools/physical_ai_server && ../../.venv-native/bin/python -m pytest test/ -q -n auto --dist loadfile --max-worker-restart=0)
 cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_*.py' -v
 python3 native/tests/tools/make_rail_fixture.py --check
 native/firmware/host/fuzz/run_fuzz_container.sh frame 10000000   # local, Docker; not CI

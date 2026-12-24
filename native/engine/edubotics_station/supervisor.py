@@ -43,14 +43,16 @@ from concurrent.futures import Future
 import contextlib
 import json
 import multiprocessing
+from pathlib import Path
 import queue
 import secrets
 from subprocess import TimeoutExpired
+import sys
 import threading
 import time
 from typing import NamedTuple, Optional
 
-from edubotics_proc import channel, spawn
+from edubotics_proc import channel, sandbox, spawn
 from edubotics_runtime.logger import Logger
 import edubotics_sources
 from edubotics_station import school_proxy, texts_de
@@ -81,7 +83,8 @@ FRESH_S = 10.0                           # a look at the arms this young is not 
 UNTOLD_MAX = 64                          # orders a child has not taken; a lesson has two
 SLICE_S = 1.0                            # the longest wait of the loop; what a slice takes longer is sleep, not time
 
-ARM_LINK, ROBOT_TIER, CAPTURE = "arm link", "robot tier", "capture process"
+ARM_LINK, ROBOT_TIER, CAPTURE, SANDBOX = "arm link", "robot tier", "capture process", "sandbox"
+SANDBOX_FOLDER = Path(sys.executable).parents[1] / "sandbox"     # stage_sandbox.py's; C7-01 puts it there
 
 DOWN, LOOKING, PREPARING, STARTING, UP, STOPPING, ENDING, WAITING, LEAVING, GONE = (
     "down", "looking", "preparing", "starting", "up", "stopping", "ending", "waiting", "leaving", "gone")
@@ -590,6 +593,9 @@ class Supervisor:
         self.why_not = ""                        # why the last look or preparation let no start go on
         self._verdict_at = float("-inf")
         self.capture_state: dict = {}
+        self.sandbox: dict = {}                  # the broker's last word, „ready" or „unavailable", with its German message;
+        #                                          it lives on after either, and „ready" can follow „unavailable"
+        self._next_sandbox: Optional[dict] = None    # the environment of one that waits until the last one is gone
         self._thread = threading.Thread(target=self._run, daemon=True, name="station-supervisor")
 
     # ── from any thread ────────────────────────────────────────────────────
@@ -810,6 +816,33 @@ class Supervisor:
                 end.close()
         for child in missing:
             self._post(self._machine.ended, child, number)
+        if not missing:
+            self._start_sandbox(environment)
+
+    def _start_sandbox(self, environment: dict) -> None:
+        """The broker of the students' programs (C6-03), with the tier's own environment: the name of its pipe is in it. No
+        start waits for it and none fails without it; one that ends comes back with the next tier, like today's container.
+        Each empties the account's one folder, so never two: one that is still there is killed, and its end starts this."""
+        self.sandbox = {}
+        if SANDBOX in self._children:
+            self._next_sandbox = environment
+            self._kill(SANDBOX)
+            return
+        control, theirs = channel.pair()
+        try:
+            self._spawn(SANDBOX, 0, sandbox.broker_argv(theirs.number, SANDBOX_FOLDER), [theirs.number],
+                        environment, control=control)
+        except Exception as error:   # noqa: BLE001 - Blockly needs none of it
+            _LOGGER.error(f"the {SANDBOX} could not be started ({type(error).__name__})")
+        finally:
+            theirs.close()
+
+    def _sandbox_ended(self) -> None:
+        if self.sandbox.get("event") == "ready":             # why there is none stays to be read
+            self.sandbox = {}
+        if (environment := self._next_sandbox) is not None:
+            self._next_sandbox = None
+            self._start_sandbox(environment)
 
     def _spawn(self, name: str, number: int, argv: list, handles: list, environment=None, lines=(), control=None,
                watched: bool = True) -> _Child:
@@ -835,6 +868,8 @@ class Supervisor:
             _LOGGER.info(f"the {name} (process {child.process.pid}) ended with code {code}")
             if self._children.get(name) is child:
                 del self._children[name]
+            if name == SANDBOX:
+                self._sandbox_ended()
             if name == CAPTURE:
                 self.capture_state = {}
                 self._answer_question(None)
@@ -863,6 +898,8 @@ class Supervisor:
             elif said == "arm_state":                    # its own arm link knows better than the last look
                 self.verdict = (self.verdict or Verdict("not_asked"))._replace(
                     **{key: value for key, value in event.items() if key in Verdict._fields})
+        elif name == SANDBOX:
+            self.sandbox = event
         elif said == "state":
             self.capture_state = event
         elif self._question is not None and said == self._question[0]:
@@ -888,6 +925,9 @@ class Supervisor:
 
     def _tier_gone(self) -> None:
         self._hops.close()
+        self._next_sandbox = None
+        if (broker := self._children.get(SANDBOX)) is not None:
+            broker.tell("shutdown")
         if self.verdict is not None:
             self.verdict = self.verdict._replace(torqued=None, partial_samples=0)       # nobody knows any more
 

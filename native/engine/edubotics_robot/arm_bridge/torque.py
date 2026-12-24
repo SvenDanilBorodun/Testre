@@ -52,7 +52,7 @@ FAULTS = frozenset({"provision_fault", "bus_silent", "boot_probing"})
 LEFT_ALONE = frozenset({"idle_torque_off", "runaway", "servo_torque_lost", "stop_key"})
 ATTEMPTS, RETRY_S = driver.node.BOOT_TORQUE_ON_ATTEMPTS, driver.node.BOOT_TORQUE_ON_RETRY_S
 LOOK_AGAIN_S = 5.0                           # as ``feetech_arm_node.main`` waits between two probes
-SILENT_S = driver.node.READ_FAIL_STOP_S      # without a whole reading for this long the board looks for its servos anew
+UNREAD_S = driver.node.READ_FAIL_STOP_S      # without a whole reading for this long the board looks for its servos anew
 READING_S = 0.5                              # they come a hundred times a second; none for this long is a fault and no luck
 BEFORE_S = 1.5                               # what a torque-on waits for before it asks: another one, readings, the station
 NODE_BEFORE_S = 0.5                          # the node gives its torque service 3.0 s, and the request alone may take 2.0
@@ -194,7 +194,7 @@ class Power:
                 self._stands(None)
         elif before is not None and sample.boot_id != before.boot_id:
             self._in_the_hand = False
-        if sample.state in FAULTS or before is None or sample.arrival_s - before.arrival_s >= SILENT_S:
+        if sample.state in FAULTS or before is None or sample.arrival_s - before.arrival_s >= UNREAD_S:
             self._probing, self._in_the_hand = True, False
         elif self._probing:
             self._probing, self._next, self._left = False, 0.0, ATTEMPTS

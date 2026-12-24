@@ -60,7 +60,8 @@ ROOT_NAMES = {
     "native/engine": {"compat_ros", "edubotics_idl", "edubotics_proc", "edubotics_robot", "edubotics_runtime",
                       "edubotics_sources", "edubotics_station"},
     "native/armlink": {"edubotics_armlink"},
-    "native/protocol": {"arm_spec", "bp_schema", "edubotics_boardproto", "fuzz", "reference_paths", "render", "vectors"}}
+    "native/protocol": {"arm_spec", "bp_schema", "edubotics_boardproto", "fuzz", "reference_paths", "render", "vectors"},
+    "native/sandbox": {"edubotics_sandbox"}}
 TIER_NAMES = {
     edubotics_sources.SERVER_PACKAGE_PARENT: {"config", "launch", "physical_ai_server", "resource", "setup", "test"},
     edubotics_sources.ARM_CONTAINER: {
@@ -103,10 +104,10 @@ def test_no_installed_package_has_a_name_of_ours():
 def test_the_arm_link_is_a_command_of_the_product_s_python(tmp_path):
     """``python -I -m edubotics_armlink`` as the station starts it: found on an interpreter whose path holds the roots and
     nothing else of ours. Without a handle it refuses with spec B's code."""
-    argv = ["-c", "import runpy, sys; sys.path += sys.argv[1:4]; sys.argv[1:] = sys.argv[4:]; "
-                  "runpy.run_module('edubotics_armlink', run_name='__main__', alter_sys=True)", *import_roots.pth_lines(REPO)]
+    source = (f"import runpy, sys; sys.path += {import_roots.pth_lines(REPO)!r}; "
+              "runpy.run_module('edubotics_armlink', run_name='__main__', alter_sys=True)")
     for own, code in (([], 2), (["--ipc-handle", "987654"], 3)):
-        child = subprocess.run([sys.executable, "-X", "utf8", "-I", *argv, *own], capture_output=True, text=True,
+        child = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", source, *own], capture_output=True, text=True,
                                timeout=CHILD_TIMEOUT_S, cwd=tmp_path)
         assert child.returncode == code, child.stderr
 
@@ -287,6 +288,10 @@ def test_the_writer_prints_the_stage_lines_for_a_given_checkout():
 # in the dev venv the path file names every root, and there nobody sees what a root takes from another one.
 LEANS_ON = {"native/engine": ["native/engine", "native/armlink", "native/protocol"], "native/armlink": ["native/armlink", "native/protocol"],
             "native/protocol": ["native/protocol"], "native/sandbox": ["native/sandbox", "native/engine"]}
+# The robot tier's own: its modules lean on what ``bootstrap.install()`` brings as well, today's node and driver and the
+# shim, and that is on the path of no other process. Who else imports one takes the station or the sandbox down with it.
+THE_TIERS_OWN = "edubotics_robot.arm_bridge"
+BOOTED = set().union(importable(REPO / "native" / "engine" / "compat_ros"), *TIER_NAMES.values())
 IMPORT_ALL = """
 import importlib, pkgutil, sys
 for package in sys.argv[1:]:
@@ -296,7 +301,7 @@ for package in sys.argv[1:]:
                 importlib.import_module(found.name)
             except ImportError as error:
                 if error.name not in ("_winapi", "msvcrt"):          # Windows' own, on another platform
-                    print(found.name, error)
+                    print(found.name, error.name)
 """
 
 
@@ -331,6 +336,17 @@ def test_a_root_loads_with_what_it_may_lean_on_and_nothing_else(tmp_path, root):
     alone = _asked(python, "-c", "import sys; print(sys.flags.no_site, *sys.path[-len(sys.argv[1:]):], sep=chr(10))", *LEANS_ON[root])
     assert alone.stdout.split("\n")[:-1] == ["1", *(str(REPO / one) for one in LEANS_ON[root])], alone.stderr
     loaded = _asked(python, "-c", IMPORT_ALL, *(name for name in _packages(root) if name != import_roots.SHIM))
+    lacking = dict(line.split(" ", 1) for line in loaded.stdout.splitlines())
+    assert loaded.returncode == 0, loaded.stderr
+    assert not [name for name in lacking if not name.startswith(THE_TIERS_OWN + ".")], lacking
+    assert set(lacking.values()) <= BOOTED, lacking
+
+
+@pytest.mark.stack
+@pytest.mark.skipif(sys.platform == "win32", reason="there every test runs on the staged interpreter, and the tier for real")
+def test_the_tier_s_own_modules_load_with_what_its_boot_brings_and_nothing_else(tmp_path):
+    python = _staged_interpreter(tmp_path, [str(REPO / one) for one in LEANS_ON["native/engine"]])
+    loaded = _asked(python, "-c", "from edubotics_robot import bootstrap\nbootstrap.install()\n" + IMPORT_ALL, THE_TIERS_OWN)
     assert (loaded.returncode, loaded.stdout) == (0, ""), loaded.stdout + loaded.stderr
 
 
@@ -357,20 +373,31 @@ def test_the_apps_children_start_with_the_roots_the_product_stages(tmp_path, mon
 
 
 def _imports_of(text: str) -> set[str]:
-    """Every package a module imports, in a function as well."""
+    """Every name a module imports, dotted and in a function as well; a relative one begins with its dots."""
     found = set()
     for node in ast.walk(ast.parse(text)):
         if isinstance(node, ast.Import):
-            found |= {alias.name.split(".")[0] for alias in node.names}
-        elif isinstance(node, ast.ImportFrom) and not node.level:
-            found.add(node.module.split(".")[0])
+            found |= {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            found |= {f"{'.' * node.level}{node.module or ''}.{alias.name}" for alias in node.names}
+        elif isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant) \
+                and ast.unparse(node.func).rpartition(".")[2] in ("import_module", "__import__"):
+            found.add(str(node.args[0].value))
     return found
 
 
 def _leans_on_another(root: str, source: Path) -> dict:
     others = {name for other in import_roots.ROOTS if other not in LEANS_ON[root] for name in _packages(other)}
     return {path.relative_to(source).as_posix(): sorted(taken) for path in source.rglob("*.py")
-            if (taken := _imports_of(path.read_text(encoding="utf-8")) & others)}
+            if (taken := {name.split(".")[0] for name in _imports_of(path.read_text(encoding="utf-8"))} & others)}
+
+
+def _takes_the_tiers_own(source: Path) -> dict:
+    """Who outside that package imports it or a part of it, by any of its names."""
+    package = THE_TIERS_OWN.rpartition(".")[2]
+    return {path.relative_to(source).as_posix(): sorted(taken) for path in source.rglob("*.py")
+            if package not in path.relative_to(source).parent.parts
+            and (taken := {name for name in _imports_of(path.read_text(encoding="utf-8")) if package in name.split(".")})}
 
 
 @pytest.mark.depsfree
@@ -378,6 +405,34 @@ def test_no_root_imports_what_it_may_not_lean_on():
     """Also where only a function imports it, which the test above does not run."""
     assert set(LEANS_ON) == set(import_roots.ROOTS), "a new root says whom it leans on"
     assert {root: _leans_on_another(root, REPO / root) for root in LEANS_ON} == {root: {} for root in LEANS_ON}
+
+
+@pytest.mark.depsfree
+def test_only_the_boot_takes_the_tier_s_own_and_never_a_part_of_it():
+    """The package itself loads anywhere; what it brings, only after ``install()``."""
+    assert {root: _takes_the_tiers_own(REPO / root) for root in LEANS_ON} == {
+        **{root: {} for root in LEANS_ON}, "native/engine": {"edubotics_robot/bootstrap.py": [THE_TIERS_OWN]}}
+
+
+@pytest.mark.depsfree
+def test_only_the_tier_and_its_runtime_name_what_the_boot_brings():
+    """Also in a function, which nobody runs until a student's PC does."""
+    who = {path.relative_to(REPO / root).parts[0] for root in LEANS_ON for path in (REPO / root).rglob("*.py")
+           if {name.split(".")[0] for name in _imports_of(path.read_text(encoding="utf-8"))} & BOOTED}
+    assert who - {import_roots.SHIM} == {"edubotics_robot", "edubotics_runtime"}
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("planted, name", [
+    ("def later():\n    from edubotics_robot.arm_bridge import driver\n", THE_TIERS_OWN + ".driver"),
+    ("import edubotics_robot.arm_bridge.torque as torque\n", THE_TIERS_OWN + ".torque"),
+    ("from edubotics_robot import arm_bridge\n", THE_TIERS_OWN), ("from .arm_bridge import home\n", ".arm_bridge.home"),
+    ("import importlib\nimportlib.import_module('edubotics_robot.arm_bridge.rail')\n", THE_TIERS_OWN + ".rail")])
+def test_a_planted_import_of_the_tier_s_own_is_seen(tmp_path, planted, name):
+    (tmp_path / "edubotics_robot" / "arm_bridge").mkdir(parents=True)
+    for inside in ("supervisor.py", "edubotics_robot/arm_bridge/home.py"):
+        (tmp_path / inside).write_text("import json\n" + planted, encoding="utf-8")
+    assert _takes_the_tiers_own(tmp_path) == {"supervisor.py": [name]}
 
 
 @pytest.mark.depsfree

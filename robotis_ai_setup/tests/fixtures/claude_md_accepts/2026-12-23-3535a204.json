@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-23",
+ "reason": "B09 fix round: the third form of a hand-over, the task watchdog over the link task and the idle count across restarts (owner, 2026-12-23), bench bars that do not come from the board, the gap of the edge guard past the end of the map",
+ "changes": [
+  ".claude/rules/native-firmware.md: paths added ['native/bench/lib/hat_bars.py']",
+  ".claude/rules/native-firmware.md: 4 line(s) removed or changed, 8 added or changed (see git diff)",
+  ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

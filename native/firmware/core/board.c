@@ -7,7 +7,6 @@
 /* The board's bootstrap and diagnostics; see board.h. */
 #include "board.h"
 
-#include <stdio.h>
 #include <string.h>
 
 #include "busio.h"
@@ -16,8 +15,9 @@
 static const uint8_t k_schema_hash[8] = BP_SCHEMA_HASH_INIT;
 static const uint8_t k_arm_spec_hash[8] = BP_ARM_SPEC_HASH_INIT;
 
-static void lock(bp_board_t *b) { b->hal->lock(b->hal->ctx); }
-static void unlock(bp_board_t *b) { b->hal->unlock(b->hal->ctx); }
+_Static_assert((BP_OUT_SLOTS & (BP_OUT_SLOTS - 1u)) == 0u && (BP_REQ_SLOTS & (BP_REQ_SLOTS - 1u)) == 0u,
+               "a ring's slots must be a power of two: its positions wrap at 2^32");
+_Static_assert(BP_OUT_ANSWERS + BP_OUT_EVENTS + BP_OUT_RING_SPARE < BP_OUT_SLOTS, "no room left for STATE");
 
 static uint32_t features(void)
 {
@@ -31,22 +31,23 @@ static uint32_t features(void)
     return f;
 }
 
-/* ── sending ─────────────────────────────────────────────────────────────── */
-/* With the lock held: encode one message into a frame and hand it to the link whole. */
-static void send_locked(bp_board_t *b, const bp_msg_t *m)
+/* ── sending (the link task) ─────────────────────────────────────────────── */
+/* One message framed and handed to the link whole: 1, or 0 when there is no room now. */
+static int transmit(bp_board_t *b, uint8_t type, const uint8_t *payload, size_t len)
 {
-    size_t plen = 0, flen = 0;
-    if (bp_msg_encode(m, b->tx_payload, sizeof b->tx_payload, &plen) != BP_MSG_OK) return;
-    if (bp_frame_encode(m->type, b->tx_seq, b->tx_payload, plen, b->tx_frame, sizeof b->tx_frame, &flen) != 0) return;
+    size_t flen = 0;
+    if (bp_frame_encode(type, b->tx_seq, payload, len, b->tx_frame, sizeof b->tx_frame, &flen) != 0) return 1;
+    if (!b->hal->link_write(b->hal->ctx, b->tx_frame, flen)) return 0;
     b->tx_seq++;
-    b->hal->link_write(b->hal->ctx, b->tx_frame, flen);
+    return 1;
 }
 
+/* The link task's own message, now or never. */
 static void send(bp_board_t *b, const bp_msg_t *m)
 {
-    lock(b);
-    send_locked(b, m);
-    unlock(b);
+    size_t len = 0;
+    if (bp_msg_encode(m, b->tx_payload, sizeof b->tx_payload, &len) != BP_MSG_OK) return;
+    if (!transmit(b, m->type, b->tx_payload, len)) b->tx_seq++; /* lost: the host sees the gap */
 }
 
 static void send_ack(bp_board_t *b, bp_msg_t *m, uint32_t cmd_id, uint16_t result, uint16_t detail)
@@ -69,37 +70,106 @@ static void send_error(bp_board_t *b, bp_msg_t *m, uint16_t code, uint8_t type, 
     send(b, m);
 }
 
-void bp_board_send_locked(bp_board_t *b, const bp_msg_t *m)
+void bp_board_link_send(bp_board_t *b, const bp_msg_t *m)
 {
-    if (b->session_active) send_locked(b, m);
+    if (b->session_active) send(b, m);
 }
 
-void bp_board_send(bp_board_t *b, const bp_msg_t *m)
-{
-    lock(b);
-    bp_board_send_locked(b, m);
-    unlock(b);
-}
-
-void bp_board_ack(bp_board_t *b, bp_msg_t *scratch, uint32_t cmd_id, uint16_t result, uint16_t detail)
+void bp_board_link_ack(bp_board_t *b, bp_msg_t *scratch, uint32_t cmd_id, uint16_t result, uint16_t detail)
 {
     send_ack(b, scratch, cmd_id, result, detail);
 }
 
-/* A LOG line (English), only within a session. Bus task only (it uses the bus task's message). */
+uint32_t bp_board_link_session(bp_board_t *b)
+{
+    return b->session_active ? atomic_load_explicit(&b->session, memory_order_relaxed) : 0u;
+}
+
+void bp_board_link_pump(bp_board_t *b)
+{
+    uint32_t lost, session = bp_board_link_session(b);
+    while (bp_spsc_waiting(&b->out_pos) > 0u) {
+        const bp_out_t *o = &b->out[bp_spsc_first(&b->out_pos, BP_OUT_SLOTS)];
+        if (session != 0u && o->session == session && o->answer != BP_ANSWER_DROPPED &&
+            !transmit(b, o->type, o->payload, o->len))
+            break; /* no room: it waits, and so does everything behind it */
+        if (o->answer == BP_ANSWER_REQUEST) {
+            b->req_waiting--;
+        } else if (o->answer != BP_ANSWER_NONE && b->hooks) {
+            (void)bp_msg_decode(BP_TYPE_ACK, o->payload, o->len, &b->link_msg);
+            b->hooks->answered(b->hooks->ctx, o->session, &b->link_msg.u.ack);
+        }
+        bp_spsc_pop(&b->out_pos);
+    }
+    lost = atomic_load_explicit(&b->out_lost, memory_order_relaxed);
+    b->tx_seq = (uint16_t)(b->tx_seq + (lost - b->lost_seen));
+    b->lost_seen = lost;
+}
+
+/* ── sending (the bus task) ──────────────────────────────────────────────── */
+/* A message into the up ring when more than `keep` slots are free, else dropped and counted. */
+static void emit(bp_board_t *b, const bp_msg_t *m, uint32_t session, uint32_t keep, uint8_t kind)
+{
+    bp_out_t *o;
+    size_t len = 0;
+    if (bp_spsc_room(&b->out_pos, BP_OUT_SLOTS) <= keep) {
+        atomic_fetch_add_explicit(&b->out_lost, 1u, memory_order_relaxed);
+        return;
+    }
+    o = &b->out[bp_spsc_next(&b->out_pos, BP_OUT_SLOTS)];
+    if (bp_msg_encode(m, o->payload, sizeof o->payload, &len) != BP_MSG_OK) return;
+    o->session = session;
+    o->type = m->type;
+    o->answer = kind;
+    o->len = (uint16_t)len;
+    bp_spsc_push(&b->out_pos);
+}
+
+uint32_t bp_board_bus_session(bp_board_t *b)
+{
+    return atomic_load_explicit(&b->session, memory_order_acquire);
+}
+
+void bp_board_send(bp_board_t *b, const bp_msg_t *m)
+{
+    uint32_t keep = m->type == BP_TYPE_STATE || m->type == BP_TYPE_HEALTH ? BP_OUT_ANSWERS + BP_OUT_EVENTS
+                                                                          : BP_OUT_ANSWERS;
+    emit(b, m, bp_board_bus_session(b), keep, BP_ANSWER_NONE);
+}
+
+static void answer(bp_board_t *b, uint32_t session, uint32_t cmd_id, uint16_t result, uint16_t detail, uint8_t kind)
+{
+    bp_msg_t *m = &b->bus_msg;
+    memset(m, 0, sizeof *m);
+    m->type = BP_TYPE_ACK;
+    m->u.ack.cmd_id = cmd_id;
+    m->u.ack.result = result;
+    m->u.ack.detail = detail;
+    emit(b, m, session, 0, kind);
+}
+
+void bp_board_answer(bp_board_t *b, uint32_t session, uint32_t cmd_id, uint16_t result, uint16_t detail)
+{
+    answer(b, session, cmd_id, result, detail, BP_ANSWER_COMMAND);
+}
+
+void bp_board_drop(bp_board_t *b, uint32_t session, uint32_t cmd_id)
+{
+    answer(b, session, cmd_id, 0, 0, BP_ANSWER_DROPPED);
+}
+
+/* A LOG line (English). */
 static void log_line(bp_board_t *b, uint8_t level, const char *text)
 {
     bp_msg_t *m = &b->bus_msg;
-    size_t n = strlen(text);
-    if (n > BP_LOG_TEXT_MAX) n = BP_LOG_TEXT_MAX;
+    size_t n = strlen(text), cap = BP_OUT_PAYLOAD - 2u; /* LOG: level, len, text */
+    if (n > cap) n = cap;
     memset(m, 0, sizeof *m);
     m->type = BP_TYPE_LOG;
     m->u.log.level = level;
     m->u.log.len = (uint8_t)n;
     memcpy(m->u.log.text, text, n);
-    lock(b);
-    if (b->session_active) send_locked(b, m);
-    unlock(b);
+    bp_board_send(b, m);
 }
 
 /* ── what each command is ────────────────────────────────────────────────── */
@@ -175,11 +245,12 @@ static void on_probe(bp_board_t *b)
     send(b, m);
 }
 
-/* With the lock held: HELLO_ACK from the published probe. */
+/* HELLO_ACK from the newest probe that has come up. */
 static void fill_hello_ack(bp_board_t *b, bp_hello_ack_t *a, uint8_t accepted, uint16_t refuse_code, uint32_t nonce)
 {
     size_t k;
-    const bp_probe_result_t *p = &b->probe;
+    int probed = bp_board_link_probed(b); /* takes the newest: before p names its slot */
+    const bp_probe_result_t *p = &b->probe_up[b->probe_pos.front];
     uint64_t uptime = (uint64_t)b->hal->now_us(b->hal->ctx) / 1000u;
     memset(a, 0, sizeof *a);
     a->proto_accepted = accepted;
@@ -195,9 +266,9 @@ static void fill_hello_ack(bp_board_t *b, bp_hello_ack_t *a, uint8_t accepted, u
     a->boot_count = b->info.boot_count;
     a->uptime_ms = (uint32_t)uptime;
     a->ota_state = b->info.ota_state;
-    a->kernel_state = b->probed ? p->kernel_state : BP_KERNEL_STATE_BOOT_PROBING;
+    a->kernel_state = probed ? p->kernel_state : BP_KERNEL_STATE_BOOT_PROBING;
     a->n_servos = BP_ARM_N_SERVOS;
-    if (b->probed) {
+    if (probed) {
         a->torque_mask = p->torque_mask;
         a->probe_code = p->probe_code;
         a->seen_ids = p->seen_ids;
@@ -208,7 +279,7 @@ static void fill_hello_ack(bp_board_t *b, bp_hello_ack_t *a, uint8_t accepted, u
         bp_hello_ack_servos_t *s = &a->servos[k];
         const int32_t *v = p->servos[k].v;
         s->id = ids[k];
-        if (!b->probed) continue;
+        if (!probed) continue;
         s->present = v[BP_FP_SLOT_PING] == 1;
         s->model = v[BP_FP_SLOT_MODEL] > 0 ? (uint16_t)v[BP_FP_SLOT_MODEL] : 0u;
         s->fw_major = v[BP_FP_SLOT_FIRMWARE] >= 0 ? (uint8_t)(v[BP_FP_SLOT_FIRMWARE] & 0xFF) : 0u;
@@ -240,29 +311,32 @@ static void on_hello(bp_board_t *b, const bp_hello_t *h)
     else
         update_only = h->host_kind == BP_HOST_KIND_UPDATE_ONLY;
 
-    lock(b);
-    /* A new HELLO starts a new session (a refused one leaves none); latches and the arm are kept. */
+    /* A new HELLO starts a new session (a refused one leaves none); latches and the arm are kept.
+     * What the bus task made for the session before is dropped by its number, an old command's ACK
+     * above all: the new session counts its cmd_ids from the start. */
     b->session_active = refuse_code == 0u;
     b->session_update_only = update_only;
     b->session_nonce = h->session_nonce;
-    if (b->hooks) b->hooks->session(b->hooks->ctx, b->session_active);
+    atomic_store_explicit(&b->session, atomic_load_explicit(&b->session, memory_order_relaxed) + 1u,
+                          memory_order_release);
+    if (b->hooks) b->hooks->session(b->hooks->ctx);
     send_boot = b->session_active && !b->boot_event_sent;
     if (send_boot) b->boot_event_sent = 1;
     memset(m, 0, sizeof *m);
     m->type = BP_TYPE_HELLO_ACK;
     fill_hello_ack(b, &m->u.hello_ack, refuse_code == 0u ? h->proto : 0u, refuse_code, h->session_nonce);
-    send_locked(b, m);
+    send(b, m);
     if (send_boot) {
         /* The first frame after the first accepted HELLO_ACK of each boot (appendix §2): the reset
          * reason and the torque mask the boot adopted (the probe's). */
-        uint8_t mask = b->probed ? b->probe.torque_mask : 0u;
+        uint8_t mask = bp_board_link_probed(b) ? b->probe_up[b->probe_pos.front].torque_mask : 0u;
         memset(m, 0, sizeof *m);
         m->type = BP_TYPE_EVENT;
         m->u.event.board_us = (uint64_t)b->hal->now_us(b->hal->ctx);
         m->u.event.code = BP_CODE_BOOT;
         m->u.event.data[0] = b->info.reset_reason;
         m->u.event.data[1] = mask;
-        send_locked(b, m);
+        send(b, m);
         if (b->hooks) b->hooks->boot_events(b->hooks->ctx);
     }
     if (b->session_active && !update_only) {
@@ -271,33 +345,38 @@ static void on_hello(bp_board_t *b, const bp_hello_t *h)
         memset(m, 0, sizeof *m);
         m->type = BP_TYPE_ARM_SPEC;
         memcpy(m->u.arm_spec.arm_spec_hash, k_arm_spec_hash, sizeof k_arm_spec_hash);
-        send_locked(b, m);
+        send(b, m);
     }
-    unlock(b);
 }
 
 /* ── diagnostics ─────────────────────────────────────────────────────────── */
-static void on_bus_timing(bp_board_t *b, const bp_diag_bus_timing_t *req)
+/* A request of the board's own handed to the bus task, which answers it; `busy` when too many wait. */
+static void request(bp_board_t *b, uint8_t type, const bp_msg_t *m, uint32_t cmd_id)
 {
-    uint16_t result;
-#if BP_VARIANT == BP_VARIANT_PROD
-    result = BP_CODE_NOT_IN_VARIANT;
-#else
-    result = bp_diag_check(req);
-    if (result == BP_RESULT_OK) {
-        lock(b);
-        if (b->diag_pending || b->diag_active) {
-            result = BP_CODE_BUSY;
-        } else if (b->hooks && !b->hooks->diag_allowed(b->hooks->ctx)) {
-            result = BP_CODE_BAD_MODE; /* the bus belongs to the kernel while the arm is torqued */
-        } else {
-            b->diag_request = *req;
-            b->diag_pending = 1;
-        }
-        unlock(b);
+    bp_req_t *r;
+    if (b->req_waiting == BP_REQ_SLOTS) {
+        send_ack(b, &b->link_msg, cmd_id, BP_CODE_BUSY, 0);
+        return;
     }
+    r = &b->req[bp_spsc_next(&b->req_pos, BP_REQ_SLOTS)];
+    r->session = bp_board_link_session(b);
+    r->type = type;
+    if (type == BP_TYPE_DIAG_BUS_TIMING) r->u.timing = m->u.diag_bus_timing;
+    else r->u.ring = m->u.diag_state_ring;
+    b->req_waiting++;
+    bp_spsc_push(&b->req_pos);
+}
+
+static void on_bus_timing(bp_board_t *b, const bp_msg_t *m)
+{
+    uint32_t cmd_id = m->u.diag_bus_timing.cmd_id;
+#if BP_VARIANT == BP_VARIANT_PROD
+    send_ack(b, &b->link_msg, cmd_id, BP_CODE_NOT_IN_VARIANT, 0);
+#else
+    uint16_t result = bp_diag_check(&m->u.diag_bus_timing);
+    if (result == BP_RESULT_OK) request(b, BP_TYPE_DIAG_BUS_TIMING, m, cmd_id);
+    else send_ack(b, &b->link_msg, cmd_id, result, 0);
 #endif
-    send_ack(b, &b->link_msg, req->cmd_id, result, 0);
 }
 
 static void on_echo(bp_board_t *b, const bp_diag_echo_t *req)
@@ -317,50 +396,12 @@ static void on_echo(bp_board_t *b, const bp_diag_echo_t *req)
 #endif
 }
 
-/* Read-only in every variant (FX-D4): what the ring holds is sent, then the ACK with the count. */
-static void on_state_ring(bp_board_t *b, const bp_diag_state_ring_t *req)
-{
-    bp_msg_t *m = &b->link_msg;
-    uint32_t cmd_id = req->cmd_id, first = 0, k;
-    uint16_t n, sent = 0;
-    lock(b);
-    n = bp_ring_range(&b->ring, req->from_index, req->count, &first);
-    unlock(b);
-    for (k = 0; k < n; k++) {
-        uint32_t seq = first + k;
-        bp_ring_snapshot_t snap;
-        int held;
-        lock(b);
-        /* The bus task keeps appending: a snapshot overwritten meanwhile is skipped, never sent stale. */
-        held = b->ring.appended - seq <= BP_RING_ITEMS;
-        snap = *bp_ring_at(&b->ring, seq);
-        unlock(b);
-        if (!held) continue;
-        memset(m, 0, sizeof *m);
-        m->type = BP_TYPE_DIAG_STATE_RING_ITEM;
-        m->u.diag_state_ring_item.cmd_id = cmd_id;
-        m->u.diag_state_ring_item.index = (uint16_t)(seq & 0xFFFFu);
-        m->u.diag_state_ring_item.board_us = (uint64_t)snap.board_us;
-        m->u.diag_state_ring_item.kernel_state = snap.kernel_state;
-        m->u.diag_state_ring_item.mode = snap.mode;
-        m->u.diag_state_ring_item.latch_mask = snap.latch_mask;
-        m->u.diag_state_ring_item.torque_mask = snap.torque_mask;
-        memcpy(m->u.diag_state_ring_item.pos, snap.pos, sizeof snap.pos);
-        memcpy(m->u.diag_state_ring_item.goal, snap.goal, sizeof snap.goal);
-        send(b, m);
-        sent++;
-    }
-    send_ack(b, m, cmd_id, BP_RESULT_OK, sent);
-}
-
 /* ── the link ────────────────────────────────────────────────────────────── */
 static void on_packet(bp_board_t *b, const bp_packet_t *pkt)
 {
     bp_msg_t *m = &b->rx_msg;
     uint8_t type = pkt->type;
     uint32_t cmd_id = raw_cmd_id(pkt);
-    uint8_t active, update_only;
-    uint32_t nonce;
     int64_t rx_us = b->hal->now_us(b->hal->ctx); /* the frame's CRC has just checked */
 
     if (type == BP_TYPE_PROBE) {
@@ -375,12 +416,7 @@ static void on_packet(bp_board_t *b, const bp_packet_t *pkt)
             on_hello(b, &m->u.hello);
         return;
     }
-    lock(b);
-    active = b->session_active;
-    update_only = b->session_update_only;
-    nonce = b->session_nonce;
-    unlock(b);
-    if (!active) {
+    if (!b->session_active) {
         send_error(b, &b->link_msg, BP_CODE_SESSION, type, cmd_id);
         return;
     }
@@ -396,11 +432,11 @@ static void on_packet(bp_board_t *b, const bp_packet_t *pkt)
     }
     if (type == BP_TYPE_HEARTBEAT) {
         /* Accepted silently and handed to the kernel's watchdogs; one of another session is refused. */
-        if (m->u.heartbeat.session_nonce != nonce) send_error(b, &b->link_msg, BP_CODE_SESSION, type, 0);
+        if (m->u.heartbeat.session_nonce != b->session_nonce) send_error(b, &b->link_msg, BP_CODE_SESSION, type, 0);
         else if (b->hooks) b->hooks->heartbeat(b->hooks->ctx, rx_us);
         return;
     }
-    if (update_only) {
+    if (b->session_update_only) {
         /* Only the bootstrap, DFU_* and REBOOT (FX-A2); this build has no update path yet (B10). */
         refuse(b, type, cmd_id, is_update_type(type) ? BP_CODE_NOT_IN_VARIANT : BP_CODE_UPDATE_ONLY_SESSION);
         return;
@@ -408,13 +444,13 @@ static void on_packet(bp_board_t *b, const bp_packet_t *pkt)
     if (b->hooks && is_kernel_type(type) && b->hooks->command(b->hooks->ctx, m, rx_us)) return;
     switch (type) {
     case BP_TYPE_DIAG_BUS_TIMING:
-        on_bus_timing(b, &m->u.diag_bus_timing);
+        on_bus_timing(b, m);
         return;
     case BP_TYPE_DIAG_ECHO:
         on_echo(b, &m->u.diag_echo);
         return;
     case BP_TYPE_DIAG_STATE_RING:
-        on_state_ring(b, &m->u.diag_state_ring);
+        request(b, BP_TYPE_DIAG_STATE_RING, m, cmd_id); /* read-only, in every variant (FX-D4) */
         return;
     default:
         refuse(b, type, cmd_id, BP_CODE_NOT_IN_VARIANT);
@@ -429,102 +465,203 @@ void bp_board_link_rx(bp_board_t *b, const uint8_t *data, size_t n)
         bp_packet_t pkt;
         if (bp_stream_push(&b->rx, data[k], &pkt) == BP_STREAM_FRAME) on_packet(b, &pkt);
     }
+    atomic_store_explicit(&b->rx_bad, b->rx.bad_frames + b->rx_rejects, memory_order_relaxed);
+}
+
+int bp_board_link_probed(bp_board_t *b)
+{
+    if (bp_latest_take(&b->probe_pos)) b->probe_seen = 1;
+    return b->probe_seen;
+}
+
+/* ── the link task's flash rule and bus monitor ──────────────────────────── */
+/* The arm's state as the link task knows it: the kernel's own, else the newest probe's. */
+static uint8_t arm_state(bp_board_t *b, uint8_t *torque_mask)
+{
+    uint8_t state = BP_KERNEL_STATE_BOOT_PROBING;
+    *torque_mask = 0;
+    if (bp_board_link_probed(b)) {
+        state = b->probe_up[b->probe_pos.front].kernel_state;
+        *torque_mask = b->probe_up[b->probe_pos.front].torque_mask;
+    }
+    if (b->hooks) b->hooks->status(b->hooks->ctx, &state, torque_mask);
+    return state;
+}
+
+/* With a command under way the state may be about to change: as good as moving. Asked before the state is
+ * read: an answer that has come up brings the state it made with it. */
+static uint8_t flash_state(bp_board_t *b, uint8_t *torque_mask)
+{
+    int waiting = b->hooks && b->hooks->waiting(b->hooks->ctx) != 0u;
+    uint8_t state = arm_state(b, torque_mask);
+    return waiting ? BP_KERNEL_STATE_BOOT_PROBING : state;
+}
+
+int bp_board_flash_request(bp_board_t *b)
+{
+    uint8_t mask, state = flash_state(b, &mask);
+    return bp_flash_request(&b->flash, state, mask);
+}
+
+int bp_board_flash_poll(bp_board_t *b)
+{
+    uint8_t mask, state = flash_state(b, &mask);
+    return bp_flash_poll(&b->flash, state, mask);
+}
+
+void bp_board_flash_begin(bp_board_t *b)
+{
+    bp_flash_begin(&b->flash);
+}
+
+void bp_board_flash_end(bp_board_t *b)
+{
+    bp_flash_end(&b->flash);
+}
+
+int bp_board_link_monitor(bp_board_t *b, bp_monitor_t *m)
+{
+    uint8_t mask, state = arm_state(b, &mask);
+    int64_t before = b->hal->now_us(b->hal->ctx);
+    uint32_t progress = b->hal->progress ? atomic_load_explicit(b->hal->progress, memory_order_acquire) : 0u;
+    return bp_monitor_should_restart(m, progress, b->flash.epoch, before, b->hal->now_us(b->hal->ctx), state);
 }
 
 /* ── the bus task ────────────────────────────────────────────────────────── */
-static void probe_now(bp_board_t *b)
+/* " name=" and `digits` hexadecimal digits of v at *at (no printf in a bus-task unit). */
+static void put_hex(char *text, size_t *at, const char *name, uint32_t v, unsigned digits)
 {
-    char text[96];
-    int changed;
+    size_t n = strlen(name);
+    text[(*at)++] = ' ';
+    memcpy(text + *at, name, n);
+    *at += n;
+    text[(*at)++] = '=';
+    while (digits-- > 0u) text[(*at)++] = "0123456789abcdef"[(v >> (4u * digits)) & 0xFu];
+}
+
+void bp_board_probe(bp_board_t *b)
+{
+    uint32_t was_seen = b->probe.seen_ids;
+    uint16_t was_code = b->probe.probe_code;
+    uint8_t was_state = b->probe.kernel_state;
     b->probed_at_us = b->hal->now_us(b->hal->ctx);
-    bp_probe_run(b->hal, &b->probe_work);
-    lock(b);
-    changed = !b->probed || b->probe.probe_code != b->probe_work.probe_code ||
-              b->probe.kernel_state != b->probe_work.kernel_state || b->probe.seen_ids != b->probe_work.seen_ids;
-    b->probe = b->probe_work;
-    b->probed = 1;
-    unlock(b);
-    if (changed) {
-        snprintf(text, sizeof text, "probe: code=%u kernel_state=%u seen_ids=0x%04x torque_mask=0x%02x",
-                 (unsigned)b->probe_work.probe_code, (unsigned)b->probe_work.kernel_state,
-                 (unsigned)b->probe_work.seen_ids, (unsigned)b->probe_work.torque_mask);
+    bp_probe_run(b->hal, &b->probe);
+    b->probe_up[b->probe_pos.back] = b->probe;
+    bp_latest_publish(&b->probe_pos);
+    if (!b->probed || was_code != b->probe.probe_code || was_state != b->probe.kernel_state ||
+        was_seen != b->probe.seen_ids) {
+        char text[96] = "probe:";
+        size_t at = 6;
+        put_hex(text, &at, "code", b->probe.probe_code, 4);
+        put_hex(text, &at, "kernel_state", b->probe.kernel_state, 2);
+        put_hex(text, &at, "seen_ids", b->probe.seen_ids, 4);
+        put_hex(text, &at, "torque_mask", b->probe.torque_mask, 2);
+        text[at] = '\0';
         log_line(b, BP_LOG_INFO, text);
     }
+    b->probed = 1;
 }
 
 static void end_run(bp_board_t *b, const bp_diag_result_t *result)
 {
     bp_msg_t *m = &b->bus_msg;
-    lock(b);
     b->diag_active = 0;
-    unlock(b);
     if (result->n == 0u && result->missed > 0u)
         log_line(b, BP_LOG_WARNING, "diag: register 41 of a servo did not read back; nothing written");
     memset(m, 0, sizeof *m);
     m->type = BP_TYPE_DIAG_RESULT;
     m->u.diag_result = *result;
-    lock(b);
-    if (b->session_active) send_locked(b, m);
-    unlock(b);
+    emit(b, m, b->diag_session, BP_OUT_ANSWERS, BP_ANSWER_NONE);
+}
+
+/* DIAG_STATE_RING (FX-D4): the next snapshots the ring holds, then the ACK with their count. The bus
+ * task alone touches the ring, so no snapshot is ever sent half-overwritten; one the ring has lost
+ * meanwhile is skipped. */
+static void ring_step(bp_board_t *b)
+{
+    bp_msg_t *m = &b->bus_msg;
+    uint32_t k;
+    if (b->ring_job.session != bp_board_bus_session(b)) b->ring_job.left = 0; /* nobody waits for it */
+    for (k = 0; k < BP_RING_PER_TICK && b->ring_job.left > 0u; k++) {
+        const bp_ring_snapshot_t *snap = bp_ring_at(&b->ring, b->ring_job.next);
+        if (b->ring.appended - b->ring_job.next > BP_RING_ITEMS) {
+            b->ring_job.next++;
+            b->ring_job.left--;
+            continue;
+        }
+        if (bp_spsc_room(&b->out_pos, BP_OUT_SLOTS) <= BP_OUT_ANSWERS + BP_OUT_EVENTS + BP_OUT_RING_SPARE) return;
+        memset(m, 0, sizeof *m);
+        m->type = BP_TYPE_DIAG_STATE_RING_ITEM;
+        m->u.diag_state_ring_item.cmd_id = b->ring_job.cmd_id;
+        m->u.diag_state_ring_item.index = (uint16_t)(b->ring_job.next & 0xFFFFu);
+        m->u.diag_state_ring_item.board_us = (uint64_t)snap->board_us;
+        m->u.diag_state_ring_item.kernel_state = snap->kernel_state;
+        m->u.diag_state_ring_item.mode = snap->mode;
+        m->u.diag_state_ring_item.latch_mask = snap->latch_mask;
+        m->u.diag_state_ring_item.torque_mask = snap->torque_mask;
+        memcpy(m->u.diag_state_ring_item.pos, snap->pos, sizeof snap->pos);
+        memcpy(m->u.diag_state_ring_item.goal, snap->goal, sizeof snap->goal);
+        emit(b, m, b->ring_job.session, 0, BP_ANSWER_NONE);
+        b->ring_job.next++;
+        b->ring_job.left--;
+        b->ring_job.sent++;
+    }
+    if (b->ring_job.left > 0u) return;
+    b->ring_job.active = 0;
+    answer(b, b->ring_job.session, b->ring_job.cmd_id, BP_RESULT_OK, b->ring_job.sent, BP_ANSWER_REQUEST);
+}
+
+/* The board's own requests, oldest first; one waits while a DIAG_STATE_RING is being answered. */
+static void take_requests(bp_board_t *b)
+{
+    bp_diag_result_t result;
+    while (!b->ring_job.active && bp_spsc_waiting(&b->req_pos) > 0u) {
+        const bp_req_t r = b->req[bp_spsc_first(&b->req_pos, BP_REQ_SLOTS)];
+        bp_spsc_pop(&b->req_pos);
+        if (r.type == BP_TYPE_DIAG_STATE_RING) {
+            memset(&b->ring_job, 0, sizeof b->ring_job);
+            b->ring_job.session = r.session;
+            b->ring_job.cmd_id = r.u.ring.cmd_id;
+            b->ring_job.left = bp_ring_range(&b->ring, r.u.ring.from_index, r.u.ring.count, &b->ring_job.next);
+            b->ring_job.active = 1;
+        } else if (b->diag_active) {
+            answer(b, r.session, r.u.timing.cmd_id, BP_CODE_BUSY, 0, BP_ANSWER_REQUEST);
+        } else if (b->hooks && !b->hooks->diag_allowed(b->hooks->ctx)) {
+            /* the bus belongs to the kernel while the arm is torqued */
+            answer(b, r.session, r.u.timing.cmd_id, BP_CODE_BAD_MODE, 0, BP_ANSWER_REQUEST);
+        } else {
+            answer(b, r.session, r.u.timing.cmd_id, BP_RESULT_OK, 0, BP_ANSWER_REQUEST);
+            b->diag_active = 1;
+            b->diag_session = r.session;
+            if (bp_diag_begin(&b->diag, b->hal, &r.u.timing, &result)) end_run(b, &result);
+        }
+    }
 }
 
 void bp_board_bus_tick(bp_board_t *b)
 {
-    bp_diag_bus_timing_t req;
     bp_diag_result_t result;
-    uint8_t start = 0, active, probed;
-    int ok;
-
     bp_bus_count(b->hal); /* every tick is progress, a BUS_SILENT one too (FW-3; core/monitor.h) */
-    lock(b);
-    probed = b->probed;
-    if (probed && b->diag_pending) {
-        req = b->diag_request;
-        b->diag_pending = 0;
-        b->diag_active = 1;
-        start = 1;
-    }
-    active = b->diag_active;
-    ok = b->probe.probe_code == BP_PROBE_OK;
-    unlock(b);
-
-    if (!probed) {
-        probe_now(b);
+    if (!b->probed) {
+        bp_board_probe(b);
         if (b->hooks) b->hooks->cycle(b->hooks->ctx); /* the kernel takes the probe's verdict */
         return;
     }
-    if (start && bp_diag_begin(&b->diag, b->hal, &req, &result)) {
-        end_run(b, &result);
-        return;
-    }
-    if (active) {
+    take_requests(b);
+    if (b->diag_active) {
         if (bp_diag_tick(&b->diag, b->hal, &result)) end_run(b, &result);
-        return;
-    }
-    if (b->hooks) {
+    } else if (b->hooks) {
         b->hooks->cycle(b->hooks->ctx); /* the kernel's cycle (it re-probes a faulty arm itself) */
-        return;
+    } else if (b->probe.probe_code != BP_PROBE_OK &&
+               b->hal->now_us(b->hal->ctx) - b->probed_at_us >= BP_PROBE_RETRY_US) {
+        bp_board_probe(b);
     }
-    if (!ok && b->hal->now_us(b->hal->ctx) - b->probed_at_us >= BP_PROBE_RETRY_US) probe_now(b);
+    if (b->ring_job.active) ring_step(b);
 }
 
 void bp_board_set_hooks(bp_board_t *b, const bp_board_hooks_t *hooks)
 {
     b->hooks = hooks;
-}
-
-void bp_board_probe(bp_board_t *b)
-{
-    probe_now(b);
-}
-
-int bp_board_probed(bp_board_t *b)
-{
-    int probed;
-    lock(b);
-    probed = b->probed;
-    unlock(b);
-    return probed;
 }
 
 void bp_board_init(bp_board_t *b, const bp_hal_t *hal, const bp_boot_info_t *info)
@@ -533,6 +670,7 @@ void bp_board_init(bp_board_t *b, const bp_hal_t *hal, const bp_boot_info_t *inf
     memset(b, 0, sizeof *b);
     b->hal = hal;
     b->info = *info;
+    bp_latest_init(&b->probe_pos);
     bp_stream_init(&b->rx);
-    hal->link_write(hal->ctx, &flush, 1);
+    (void)hal->link_write(hal->ctx, &flush, 1);
 }

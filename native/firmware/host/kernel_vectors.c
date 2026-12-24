@@ -845,11 +845,12 @@ static int64_t kv_hal_now(void *ctx)
     return kv_stream.now;
 }
 
-static void kv_hal_link(void *ctx, const uint8_t *data, size_t n)
+static int kv_hal_link(void *ctx, const uint8_t *data, size_t n)
 {
     (void)ctx;
     (void)data;
     (void)n;
+    return 1;
 }
 
 static void kv_hal_send(void *ctx, const uint8_t *data, size_t n)
@@ -872,11 +873,6 @@ static size_t kv_hal_recv(void *ctx, uint8_t *buf, size_t n, int64_t deadline_us
     return got;
 }
 
-static void kv_hal_lock(void *ctx)
-{
-    (void)ctx;
-}
-
 static int64_t kv_sync_op;
 static unsigned long kv_skipped;
 
@@ -895,8 +891,6 @@ static int kv_live_row(const int64_t *r, int n, unsigned long index, void *ctx)
     hal.link_write = kv_hal_link;
     hal.bus_send = kv_hal_send;
     hal.bus_recv = kv_hal_recv;
-    hal.lock = kv_hal_lock;
-    hal.unlock = kv_hal_lock;
     len = r[1];
     n_ids = r[2];
     count = r[3];

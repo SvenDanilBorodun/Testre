@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-23",
+ "reason": "B09: the HAT firmware gets a rule file of its own (two tasks and their hand-over, restarts, the QEMU proofs and their limits, the bench programs that move its arm) and its index row",
+ "changes": [
+  ".claude/rules/native-firmware.md: new file",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -38,7 +38,8 @@
 
 #define BP_SP_ACCEPT 255u /* bp_setpoint_check: no rule failed */
 
-/* The link task's side (held under the board's lock by the kernel). */
+/* The frame side: the link task checks a frame against its own one, the bus task keeps the frame it runs
+ * on in another (kernel.c hands the newest across). */
 typedef struct {
     uint8_t mode;      /* BP_MODE_TELEOP / BP_MODE_SETPOINT: frames accepted; BP_MODE_HOLD: none */
     uint8_t has_frame;
@@ -68,8 +69,8 @@ uint8_t bp_setpoint_check(const bp_setpoint_t *f, uint8_t mode, uint8_t *joint_m
  * is held. Returns bp_setpoint_check's verdict. */
 uint8_t bp_gen_offer(bp_gen_inbox_t *in, const bp_setpoint_t *f, int64_t arrival_us, uint8_t *joint_mask);
 
-/* MODE entry into TELEOP or SETPOINT (both sides, the bus task under the lock): the old frame and
- * the rest latch discarded, the held goal kept, the tracker started from it with the scaled limits. */
+/* MODE entry into TELEOP or SETPOINT (the bus task, on its own two sides): the old frame and the
+ * rest latch discarded, the held goal kept, the tracker started from it with the scaled limits. */
 void bp_gen_enter(bp_gen_t *g, bp_gen_inbox_t *in, uint8_t mode, const int32_t held[BP_ARM_N_SERVOS],
                   uint8_t scale_pct);
 

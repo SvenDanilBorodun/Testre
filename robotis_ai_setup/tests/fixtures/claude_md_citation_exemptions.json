@@ -191,6 +191,20 @@
    "reason": "rcl_yaml_param_parser's C source, whose scalar rules the runtime reproduces."
   },
   {
+   "file": ".claude/rules/native-firmware.md",
+   "citation": "esp_ota_end",
+   "count": 1,
+   "kind": "external",
+   "reason": "ESP-IDF's (app_update); the update package (B10) will call it."
+  },
+  {
+   "file": ".claude/rules/native-firmware.md",
+   "citation": "esp_ota_set_boot_partition",
+   "count": 1,
+   "kind": "external",
+   "reason": "ESP-IDF's (app_update); the update package (B10) will call it."
+  },
+  {
    "file": ".claude/rules/orange-pi-agent.md",
    "citation": "POST /hf-token",
    "count": 1,

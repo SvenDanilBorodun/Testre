@@ -14,7 +14,8 @@
 
 void bp_bus_count(const bp_hal_t *hal)
 {
-    if (hal->progress != NULL) (*hal->progress)++;
+    /* one writer, the bus task; nothing else hangs on the value: relaxed */
+    if (hal->progress != NULL) atomic_fetch_add_explicit(hal->progress, 1u, memory_order_relaxed);
 }
 
 int64_t bp_bus_send(const bp_hal_t *hal, const uint8_t *pkt, size_t n)

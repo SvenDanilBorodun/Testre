@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "the native tests' time computed again with this round's modules",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

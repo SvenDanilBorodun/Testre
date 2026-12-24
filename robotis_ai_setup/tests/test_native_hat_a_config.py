@@ -226,30 +226,33 @@ class ProjectFiles(unittest.TestCase):
 class HalDrivesNoDirection(unittest.TestCase):
     """The HAT switches the bus direction from the TX line itself (D-B4, revision 7)."""
 
+    def hal(self, name):
+        return _code(_read(os.path.join("main", name)))
+
     def test_uart1_is_plain_uart_on_pins_19_and_18(self):
-        hal = _code(_read(os.path.join("main", "hal_esp32.c")))
-        self.assertNotIn("UART_MODE_RS485", hal)
-        self.assertNotIn("uart_set_mode", hal)
-        self.assertNotIn("uart_set_rts", hal)
-        self.assertRegex(hal, r"uart_set_pin\(\s*BP_BUS_UART\s*,\s*19\s*,\s*18\s*,\s*UART_PIN_NO_CHANGE\s*,"
+        everything = "".join(self.hal(os.path.basename(p)) for p in glob.glob(os.path.join(_HAT, "main", "*.c")))
+        self.assertNotIn("UART_MODE_RS485", everything)
+        self.assertNotIn("uart_set_mode", everything)
+        self.assertNotIn("uart_set_rts", everything)
+        bus, link = self.hal("hal_bus.c"), self.hal("hal_link.c")
+        self.assertRegex(bus, r"#define BUS_TX_PIN 19\s*\n#define BUS_RX_PIN 18\s*\n")
+        self.assertRegex(bus, r"uart_set_pin\(\s*BUS_UART\s*,\s*BUS_TX_PIN\s*,\s*BUS_RX_PIN\s*,\s*UART_PIN_NO_CHANGE\s*,"
                               r"\s*UART_PIN_NO_CHANGE\s*\)")
-        self.assertRegex(hal, r"BP_BUS_UART\s+UART_NUM_1")
-        self.assertRegex(hal, r"BP_LINK_UART\s+UART_NUM_0")
-        self.assertIn("1000000", hal)
-        self.assertIn("2000000", hal)
+        self.assertRegex(bus, r"#define BUS_UART UART_NUM_1\s*\n#define BUS_BAUD 1000000\s*\n")
+        self.assertRegex(link, r"#define LINK_UART UART_NUM_0\s*\n#define LINK_BAUD 2000000\s*\n")
 
     def test_boot_identity_and_the_boot_key(self):
-        hal = _code(_read(os.path.join("main", "hal_esp32.c")))
+        hal, bus = self.hal("hal_esp32.c"), self.hal("hal_bus.c")
         enable = hal.find("bootloader_random_enable()")
         draw = hal.find("esp_random()")
         disable = hal.find("bootloader_random_disable()")
         self.assertTrue(0 <= enable < draw < disable, "boot_id must be drawn with the entropy source on")
         self.assertIn("RTC_NOINIT_ATTR", hal)
         self.assertIn("esp_reset_reason()", hal)
-        self.assertRegex(hal, r"GPIO_NUM_0")
-        self.assertIn("GPIO_PULLUP_ENABLE", hal)
-        self.assertIn("ESP_TIMER_ISR", hal)
-        self.assertIn("xTaskCreatePinnedToCore", hal)
+        self.assertRegex(bus, r"pin_bit_mask = 1ULL << GPIO_NUM_0,\s*\.mode = GPIO_MODE_INPUT,"
+                              r"\s*\.pull_up_en = GPIO_PULLUP_ENABLE,")
+        self.assertRegex(bus, r"return gpio_get_level\(GPIO_NUM_0\) == 0;")
+        self.assertRegex(bus, r"\.dispatch_method = ESP_TIMER_ISR,")
 
 
 if __name__ == "__main__":

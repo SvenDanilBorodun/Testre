@@ -338,7 +338,7 @@ def test_a_folder_that_gives_no_answer_is_not_moved_away(kit, disk, monkeypatch)
     inside = kit_calib.ensure_own_folder(kit, A, True) / "calibration"
     inside.mkdir()
     (inside / "arm_check.json").write_text("{}")
-    facts, answers = disk.facts, [False, False, True]
+    facts, answers = disk.facts, [False, True, False, True]      # the second is ``set_security``'s own
 
     def asked(path):
         if Path(path) == inside and answers and not answers.pop(0):

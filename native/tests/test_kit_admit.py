@@ -1171,10 +1171,12 @@ def test_what_is_known_by_a_copy_alone_is_older_than_what_lies_there(pc, monkeyp
     A's while C's is."""
     pc.start(A)
     pc.now += datetime.timedelta(days=700)
-    pc.stopped_while_saving(A)
+    pc.stopped_while_saving(A, "camera_only")
     pc.start(C)
     pc.now -= datetime.timedelta(days=700)
-    newest = pc.skip(C)
+    newest = calibrations.an_arm_check(pc.utc())
+    pc.store(C).write(newest)                                # and the copy beside it could not be deleted
+    assert len(pc.lies_in(C)) == 2
     with without(pc, monkeypatch, A):
         assert pc.start(B)["folder"] == C
     with without(pc, monkeypatch, C):

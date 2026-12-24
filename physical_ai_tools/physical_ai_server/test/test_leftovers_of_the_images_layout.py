@@ -135,10 +135,11 @@ def test_a_start_beside_any_leftover_changes_no_dataset(folder, stands, plain):
 @pytest.mark.parametrize('stands', [s for s in STANDS if s != 'none'])
 def test_whatever_the_page_does_beside_a_leftover_costs_only_what_it_says(folder, stands):
     wrong, tried = [], 0
-    for kinds in [(k,) for k in KINDS] + [('X.bak_edit', 'the journal'), ('X.bak_edit', 'X.tmp_edit')]:
+    for kinds in [(k,) for k in KINDS] + [('X.bak_edit', 'the journal'), ('X.bak_edit', 'X.tmp_edit'),
+                                          ('the new one\'s build', 'the journal')]:
         _put(folder, stands, False, *kinds)
         folder.service().recover_all()
-        page, here = folder.page(), folder.base / 'here'
+        page, here, copies = folder.page(), folder.base / 'here', _copied(folder)
         shutil.rmtree(here, ignore_errors=True)
         shutil.copytree(folder.ns, here)
         ever = {t for takes in page.values() for t in takes}
@@ -150,8 +151,10 @@ def test_whatever_the_page_does_beside_a_leftover_costs_only_what_it_says(folder
             now = {t for takes in folder.page().values() for t in takes}
             shown_elsewhere = {t for n in page if n != whose for t in page[n]}
             gone = ever - now - (removes - shown_elsewhere if done else set())
-            if gone or not done:
-                wrong.append((kinds, what, whose, 'gone', gone, 'done', done, page, '->', folder.page()))
+            left = {p: said for p, said in _copied(folder).items() if not p.endswith('.journal.json')}
+            if gone or not done or left != {p: said for p, said in copies.items() if not p.endswith('.journal.json')}:
+                wrong.append((kinds, what, whose, 'gone', gone, 'done', done, page, '->', folder.page(),
+                              'what was copied is another', sorted(p for p in {*left, *copies} if p.count('/') < 1)))
     assert not wrong, '\n'.join(map(str, [f'{len(wrong)} of {tried}', *wrong[:12]]))
     assert tried > 100
 

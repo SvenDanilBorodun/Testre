@@ -208,6 +208,51 @@ def test_the_second_try_is_judged_like_the_first(tower):
         assert len([what for what, _ in rig.asked() if what == "trajectory"]) == 1
 
 
+def stuck_at(rig, position) -> None:
+    """The arm ends every glide here."""
+    def ends(now) -> None:
+        if rig.link.state == "moving":
+            rig.link.position = list(position)
+            if now - rig.link._begun > 0.2:
+                rig.link.state = "hold"
+    rig.link._move = ends
+
+
+@pytest.mark.parametrize("arrives", [True, False])
+def test_a_way_home_that_a_service_asked_for_is_checked_in_the_protokoll(monkeypatch, capfd, arrives):
+    """Nobody waits for the service that long, and no card is about it."""
+    from edubotics_robot.arm_bridge import home
+
+    monkeypatch.setattr(driver().build_boot_home, "__defaults__", (0.2, 50.0))
+    monkeypatch.setattr(home, "CHECKED_AFTER_S", 0.4)
+    with rig_at(START) as rig:
+        rig.ready()
+        if not arrives:
+            stuck_at(rig, [0.0, 1.2, *START[2:]])
+        assert ask_for_home(rig).success
+        time.sleep(1.6)
+        from edubotics_robot.arm_bridge import driver as library
+
+        incomplete = library.agent.MSG_HOME_INCOMPLETE
+    assert capfd.readouterr().err.count(incomplete) == (0 if arrives else 1)
+
+
+@pytest.mark.parametrize("second, said", [("latched", "its sentence"), ("overtaken", None)])
+def test_a_second_try_the_board_does_not_take_ends_the_check(monkeypatch, second, said):
+    import fake_link
+    from edubotics_robot.arm_bridge import home
+
+    monkeypatch.setattr(home, "CHECKED_AFTER_S", 0.4)
+    with rig_at(START) as rig:
+        rig.ready()
+        stuck_at(rig, [0.0, 1.2, *START[2:]])
+        generation, refusal = rig.bridge.rail.glide([(0.0, START), (0.2, START)], rig.bridge.rail.generation)
+        assert refusal is None
+        rig.link.answer("trajectory", second)
+        assert rig.bridge.home.arrived(generation) == (said and fake_link.sentence(second))
+        assert sum(what == "trajectory" for what, _ in rig.asked()) == 2
+
+
 def test_whoever_takes_the_rail_ends_the_check_of_the_arrival():
     from bridge_rig import message
 

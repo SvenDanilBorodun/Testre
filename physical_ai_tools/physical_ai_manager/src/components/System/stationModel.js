@@ -152,7 +152,8 @@ export function readStation(status, { starting = false, stopping = false, silent
     startNeeds: ((textOf(kit.holder) || !follower.absent) && follower.message) || STATION_DE.followerFirst,
     cablesHelp: CABLES.includes(follower.code),
     proxyNotes: Array.isArray(said.proxy_notes) ? said.proxy_notes.filter((line) => textOf(line) !== '') : [],
-    captureLine: problemOf(said.capture, STATION_DE.capture),
+    // Also beside a camera that works: too little light, another socket.
+    captureLine: textOf(objectOf(said.capture).message) || problemOf(said.capture, STATION_DE.capture),
     // The students' programs come and go with the environment: without a word of the station's that is no fault.
     sandboxLine: problemOf(said.sandbox, up && objectOf(said.container_status).code_runner !== 'running' ? STATION_DE.sandbox : ''),
     kitLine: kitLineOf(kit.arm_check),

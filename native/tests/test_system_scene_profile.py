@@ -65,7 +65,7 @@ def test_every_probe_reason_reaches_the_page_unchanged(tmp_path):
         for number, reason in enumerate(answers):
             station.kit.change(camera_roles=[hostile.entry("cam-a", "scene")], scene_camera_profile=kit_state.TOWER)
             path, body = (("/scene-camera-profile", {"profile": "tower_v1"}) if number % 2 else
-                          ("/cameras/roles", {"cameras": [{"path": "cam-b", "role": "scene"}]}))
+                          ("/cameras/roles", {"cameras": [{"path": "cam-b", "arrived": "12", "role": "scene"}]}))
             assert station.ask("POST", path, body) == (
                 409, {"ok": False, "message": reason, "scene_camera_profile": kit_state.LEGACY})
             assert station.kit.read().scene_camera_profile == kit_state.LEGACY
@@ -85,7 +85,7 @@ def test_a_camera_is_judged_as_release_2_41_judges_it(tmp_path, what):
     adapter = capture_rig.Adapter(capture_rig.Stage(tmp_path / "pc", [{"name": "tower", **for_the_process}]))
     with Station(tmp_path, capture_process=adapter) as station:
         (camera,) = station.ask("GET", "/cameras/scan")[1]["cameras"]
-        station.ask("POST", "/cameras/roles", {"cameras": [{"path": camera["path"], "role": "scene"}]})
+        station.ask("POST", "/cameras/roles", {"cameras": [{**camera, "role": "scene"}]})
         status, answer = station.ask("POST", "/scene-camera-profile", {"profile": "tower_v1"})
         assert status == 409 and without_rate(answer["message"]) == without_rate(directly)
         assert answer["scene_camera_profile"] == station.kit.read().scene_camera_profile == kit_state.LEGACY
@@ -98,7 +98,7 @@ def test_a_tower_that_works_is_chosen_and_kept_while_the_lesson_runs(tmp_path):
     adapter = capture_rig.Adapter(capture_rig.Stage(tmp_path / "pc", [{"name": "tower", "fps": 30.0}]))
     with Station(tmp_path, capture_process=adapter) as station:
         (camera,) = station.ask("GET", "/cameras/scan")[1]["cameras"]
-        station.ask("POST", "/cameras/roles", {"cameras": [{"path": camera["path"], "role": "scene"}]})
+        station.ask("POST", "/cameras/roles", {"cameras": [{**camera, "role": "scene"}]})
         tower = {"profile": "tower_v1"}
         assert station.ask("POST", "/scene-camera-profile", tower) == (
             200, {"ok": True, "scene_camera_profile": "tower_v1", "message": station_texts.TOWER_ON_DE})
@@ -142,6 +142,6 @@ def test_windows_own_reason_takes_the_place_of_a_guess(tmp_path):
     adapter = capture_rig.Adapter(capture_rig.Stage(tmp_path / "pc", [{"name": "tower", "refuses": mf_devices.E_ACCESSDENIED}]))
     with Station(tmp_path, capture_process=adapter) as station:
         (camera,) = station.ask("GET", "/cameras/scan")[1]["cameras"]
-        station.ask("POST", "/cameras/roles", {"cameras": [{"path": camera["path"], "role": "scene"}]})
+        station.ask("POST", "/cameras/roles", {"cameras": [{**camera, "role": "scene"}]})
         assert station.ask("POST", "/scene-camera-profile", {"profile": "tower_v1"})[1]["message"] == (
             texts_de.CAPTURE_PRIVACY_DE + " " + camera_bridge._NOT_ACTIVATED_DE)

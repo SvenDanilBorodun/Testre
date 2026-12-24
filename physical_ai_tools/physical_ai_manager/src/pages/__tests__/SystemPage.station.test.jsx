@@ -39,6 +39,12 @@ function mount(status, more = {}) {
   };
   return render(<SystemPage />);
 }
+/** Over a station that answers what it knows when it is asked again. */
+const begin = (status) => {
+  const view = mount(status);
+  mockPi.refreshAgentStatus.mockImplementation(async () => mockPi.agentStatus);
+  return view;
+};
 const become = (view, status) => { mockPi = { ...mockPi, agentStatus: status }; view.rerender(<SystemPage />); };
 const button = (name) => screen.getByRole('button', { name });
 const settled = () => act(async () => { await Promise.resolve(); });
@@ -276,7 +282,7 @@ describe('a refusal of the station', () => {
     answers['POST /cameras/roles'] = [409, { ok: false, message: LONG }];
     answers['POST /scene-camera-profile'] = 'tower: no scene camera';
     answers['POST /factory-reset'] = [409, { ok: false, message: LONG }];
-    mount(statusOf('follower only'));
+    begin(statusOf('follower only'));
     await press('Kameras suchen');
     await press('Zuordnung speichern');
     expect(within(card(/Schritt B/)).getByRole('alert')).toHaveTextContent(LONG);
@@ -774,17 +780,123 @@ describe('the cameras', () => {
     }
   });
 
+  it('a warning about a camera that works is said too, and an answer that says the same is not said twice', async () => {
+    const says = 'Die Szenen-Kamera sieht zu wenig Licht. Bitte den Raum heller machen.';
+    const status = { ...statusOf('follower only'), capture: { ok: true, code: 'streaming', message: says } };
+    answers['GET /cameras/scan'] = [503, { ok: false, message: says }];
+    mount(status);
+    expect(within(card(/Schritt B/)).getByText(says)).toBeInTheDocument();
+    await press('Kameras suchen');
+    expect(screen.getAllByText(says)).toHaveLength(1);
+    expect(refusal()).toHaveTextContent(says);
+    answers['GET /cameras/scan'] = [503, { ok: false, message: 'Etwas anderes.' }];
+    await press('Kameras suchen');
+    expect(refusal()).toHaveTextContent('Etwas anderes.');
+    expect(screen.getByText(says)).toBeInTheDocument();
+  });
+
   it('a role is offered for the kit\'s cameras only', async () => {
     answers['GET /cameras/scan'] = 'cameras: scan';
-    mount(statusOf('follower only'));
+    begin(statusOf('follower only'));
     await press('Kameras suchen');
     const [first] = screen.getAllByRole('combobox');
     expect(within(first).getAllByRole('option').map((option) => option.textContent)).toEqual(['— Rolle —', 'Szene']);
   });
 
+  // The two windows of a class, a cable in another socket, a camera that was replaced: what the page showed before is old then.
+  const TOWER = { path: 'usb-1', name: 'Turm', arrived: '134123456789012345' };
+  const WRIST = { path: 'usb-2', name: 'Handgelenk', arrived: '134123456789012346' };
+  const lessonOf = (...cameras) => {
+    const status = { ...statusOf('follower only'), cameras };
+    status.robot_profiles[0].camera_roles = ['scene', 'gripper'];
+    return status;
+  };
+  const list = (...cameras) => { answers['GET /cameras/scan'] = [200, { ok: true, cameras }]; };
+  const roleOf = (camera) => screen.getByRole('combobox', { name: `Rolle für ${camera.name}` });
+  const give = (camera, role) => fireEvent.change(roleOf(camera), { target: { value: role } });
+  const chosen = (camera, role) => ({ path: camera.path, role, arrived: camera.arrived });
+  const saved = async () => { await press('Zuordnung speichern'); return sent('/cameras/roles').at(-1).cameras; };
+
+  it('a camera that was moved has its new link, and the old one is not sent again', async () => {
+    list(TOWER, WRIST);
+    const view = begin(lessonOf({ ...TOWER, role: 'scene' }, { ...WRIST, role: 'gripper' }));
+    await press('Kameras suchen');
+    expect(roleOf(TOWER)).toHaveValue('scene');
+    const moved = { path: 'usb-4', name: 'Turm', arrived: '134123456999999999' };
+    list(moved, WRIST);
+    mockPi.refreshAgentStatus.mockResolvedValue(lessonOf({ ...moved, role: 'scene' }, { ...WRIST, role: 'gripper' }));
+    await press('Kameras suchen');             // the page's own status is from before
+    expect(view.container.textContent).not.toContain(TOWER.path);
+    expect(roleOf(moved)).toHaveValue('scene');
+    expect(await saved()).toEqual([chosen(moved, 'scene'), chosen(WRIST, 'gripper')]);
+  });
+
+  it('a camera that was replaced gives its role away', async () => {
+    const NEW = { path: 'usb-3', name: 'Neue', arrived: '134123456789012347' };
+    list(TOWER, NEW);
+    begin(lessonOf({ ...TOWER, role: 'scene' }, { ...WRIST, role: 'gripper' }));
+    await press('Kameras suchen');
+    give(NEW, 'gripper');
+    expect(await saved()).toEqual([chosen(TOWER, 'scene'), chosen(NEW, 'gripper')]);
+  });
+
+  it('one that is unplugged just now keeps its role', async () => {
+    list(TOWER);
+    begin(lessonOf({ ...TOWER, role: 'scene' }, { ...WRIST, role: 'gripper' }));
+    await press('Kameras suchen');
+    expect(await saved()).toEqual([chosen(TOWER, 'scene'), { path: 'usb-2', role: 'gripper' }]);      // of no list
+    give(TOWER, '');
+    expect(await saved()).toEqual([{ path: 'usb-2', role: 'gripper' }]);
+  });
+
+  it('a list that is looked up anew shows no role the station is not sure of', async () => {
+    // Two of one model, swapped: under each link is the other one, and „Szene“ from before would be saved without a look.
+    list(TOWER, WRIST);
+    begin(lessonOf());
+    await press('Kameras suchen');
+    give(TOWER, 'scene');
+    await saved();
+    await press('Kameras suchen');
+    expect(roleOf(TOWER)).toHaveValue('');
+    expect(await saved()).toEqual([]);
+  });
+
+  it('a search whose second half fails is a search that failed: no list, or the one before with its own cameras', async () => {
+    list(TOWER);
+    begin(lessonOf({ ...TOWER, role: 'scene' }));
+    mockPi.refreshAgentStatus.mockResolvedValueOnce(null);
+    await press('Kameras suchen');
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(refusal()).toHaveTextContent(STATION_DE.unreachable);
+    await press('Kameras suchen');
+    list({ ...TOWER, arrived: '134123456999999999' });       // another one of its model, in its socket
+    mockPi.refreshAgentStatus.mockResolvedValueOnce(null);
+    await press('Kameras suchen');
+    expect(refusal()).toHaveTextContent(STATION_DE.unreachable);
+    expect(await saved()).toEqual([chosen(TOWER, 'scene')]);                 // the station refuses the one that is gone
+  });
+
+  it('while a list is looked up nothing is picked or saved, and while a choice is saved none is looked up', async () => {
+    list(TOWER, WRIST);
+    begin(lessonOf({ ...TOWER, role: 'gripper' }, { ...WRIST, role: 'scene' }));
+    await press('Kameras suchen');
+    let answer;
+    mockPi.refreshAgentStatus.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    await press('Kameras suchen');
+    expect(button('Zuordnung speichern')).toBeDisabled();
+    for (const box of screen.getAllByRole('combobox')) expect(box).toBeDisabled();
+    await act(async () => { answer(mockPi.agentStatus); });
+    expect(roleOf(TOWER)).toBeEnabled();
+    answers['POST /cameras/roles'] = new Promise((resolve) => { answer = resolve; });
+    await press('Zuordnung speichern');
+    expect(button('Kameras suchen')).toBeDisabled();
+    await act(async () => { answer([200, { ok: true, message: 'x' }]); });
+    expect(button('Kameras suchen')).toBeEnabled();
+  });
+
   it('a preview that does not come is no broken picture', async () => {
     answers['GET /cameras/scan'] = 'cameras: scan';
-    mount(statusOf('follower only'));
+    begin(statusOf('follower only'));
     await press('Kameras suchen');
     fireEvent.click(screen.getAllByRole('button', { name: 'Vorschau' })[0]);
     fireEvent.error(screen.getByAltText('Kameravorschau'));
@@ -824,6 +936,10 @@ describe('a status of an older, a newer or a broken station', () => {
     const inSource = new Set([...answer.matchAll(/"([a-z_]+)":/g)].map(([, key]) => key));
     const recorded = new Set(keysOf({ ...statusOf('both arms'), cameras: [] }));
     expect([...recorded].sort()).toEqual([...inSource].sort());
+    // Without the time of its list the station takes no camera for chosen.
+    const listed = source.slice(source.indexOf('async def _cameras_scan('), source.indexOf('async def _ask_capture('));
+    const [camera] = ANSWERS['cameras: scan'].body.cameras;
+    expect([...listed.matchAll(/"([a-z_]+)": (?:str\()?camera\["\1"\]/g)].map(([, key]) => key)).toEqual(Object.keys(camera));
   });
 
   it('a station that says nothing but its kind', () => {

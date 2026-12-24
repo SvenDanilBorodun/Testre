@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "C4-10's follow-ups: the page's rule names the Pi's test",
+ "changes": [
+  ".claude/rules/react-station-pages.md: mentions added ['physical_ai_tools/physical_ai_manager/src/pages/__tests__/SystemPage.cameraRoles.test.jsx']"
+ ]
+}

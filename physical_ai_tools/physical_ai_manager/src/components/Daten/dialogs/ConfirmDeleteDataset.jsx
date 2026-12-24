@@ -50,8 +50,9 @@ export default function ConfirmDeleteDataset({ card, own, ownerName = null, onCo
       ) : (
         <>
           <p>
-            {ownerName
-              ? <Fill template={COPY.confirm.deleteOnlyHerePartner} values={{ name, owner: <b>{ownerName}</b>, only: <b>{COPY.confirm.onlyHere}</b> }} />
+            {local.state === 'unreadable'
+              ? [fill(COPY.confirm.deleteUnseen, { name }), card.hub && COPY.confirm.deleteUnseenOnline].filter(Boolean).join(' ')
+              : ownerName ? <Fill template={COPY.confirm.deleteOnlyHerePartner} values={{ name, owner: <b>{ownerName}</b>, only: <b>{COPY.confirm.onlyHere}</b> }} />
               : <Fill template={COPY.confirm.deleteOnlyHere} values={{ name, only: <b>{COPY.confirm.onlyHere}</b> }} />}
           </p>
           <label className="dat-ack">

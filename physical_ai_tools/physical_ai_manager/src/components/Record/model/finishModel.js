@@ -13,7 +13,7 @@
 //   skipped after a successful upload (V2-5)
 // sessionView → {title, chip, rows, emptyText, note, sum, raw}
 
-import { ERROR_STOP_INCOMPLETE_DE, ERROR_STOP_SAVED_DE } from '../../../features/tasks/recordSession';
+import { ERROR_STOP_INCOMPLETE_DE, ERROR_STOP_SAVED_DE, lostEpisodeIn } from '../../../features/tasks/recordSession';
 import { datasetRepoId, safeTaskName } from '../../../utils/datasetName';
 import { formatMinSec } from '../../../utils/recordTaskInfo';
 import RECORD_COPY, { clockDe } from './recordCopy';
@@ -52,8 +52,8 @@ const step = (key, label, state = '', detail = '', pct = '') => ({ key, label, s
 // second „Du kannst den Datensatz später im Tab Daten hochladen." (G-9, Daten
 // 2.0): beside the „… später im Tab Daten hochladen" sentences this covers
 // „Öffne den Tab Daten …" (a hub that moved, a hub copy that differs — where
-// „lade später hoch" would nudge an overwrite) and „Lösche ihn im Tab Daten …"
-// (a crashed or broken dataset).
+// „lade später hoch" would nudge an overwrite) and „Wähle im Tab Daten …"
+// (a dataset that is not whole).
 export const POINTS_TO_DATEN_TAB = /\b(im|den) Tab Daten\b/;
 
 /**
@@ -181,6 +181,22 @@ export function finishSteps(session, { nowWallMs = Date.now(), heartbeat = 'conn
       };
     }
 
+    case 'episode_lost': {
+      // Its save failed and was taken back: the dataset is closed and whole
+      // without it. Nothing was uploaded, the student decides about that.
+      const n = lostEpisodeIn(f.message);
+      return {
+        ...base,
+        eyebrow: F.eyebrowFinalizeFailed,
+        title: F.titleEpisodeLost(n),
+        note: f.message,
+        steps: [step('finalize', F.stepFinalize, 'done'), step('upload', upLabel, 'skipped'),
+          step('register', F.stepRegister, 'skipped')],
+        savedAs: n > 1 ? localSaved : null,
+        actions: [NEW()],
+      };
+    }
+
     case 'local_done':
       return {
         ...base,
@@ -239,9 +255,17 @@ export function datasetIncomplete(session) {
   return state === 'stopped_error' && errorStopParts(session?.errorText).kind === 'incomplete';
 }
 
+/** The episode the robot counted and then could not save, or null. */
+function lostEpisodeOf(session) {
+  const f = session?.finish;
+  return f?.state === 'stopped_error' ? lostEpisodeIn(session.errorText) : lostEpisodeIn(f?.message);
+}
+
 export function sessionView(session, { numEpisodes = 0, nowWallMs = Date.now() } = {}) {
   const s = session || {};
-  const episodes = Array.isArray(s.episodes) ? s.episodes : [];
+  const lost = lostEpisodeOf(s);
+  const episodes = (Array.isArray(s.episodes) ? s.episodes : [])
+    .map((e) => (e.outcome === 'saved' && e.n === lost ? { ...e, outcome: 'lost' } : e));
   const incomplete = datasetIncomplete(s);
   const savedSub = (e, hhmm) => {
     if (incomplete) return S.savedIncomplete(hhmm);
@@ -264,7 +288,7 @@ export function sessionView(session, { numEpisodes = 0, nowWallMs = Date.now() }
   const savedRows = episodes.filter((e) => e.outcome === 'saved');
   const k = savedRows.length;
   const total = Number(s.snapshot?.numEpisodes) || Number(numEpisodes) || 0;
-  const savedTotal = Math.max(Number(s.savedCount) || 0, k);
+  const savedTotal = lost === null ? Math.max(Number(s.savedCount) || 0, k) : lost - 1;
   return {
     title: S.title,
     chip: { text: S.chip(k), ok: k > 0 },

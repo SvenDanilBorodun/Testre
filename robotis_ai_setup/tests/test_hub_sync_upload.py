@@ -145,13 +145,20 @@ class _SurgeryError(RuntimeError):
 
 
 def _stub_engine():
-    """v3_surgery: integrity fails on a BROKEN file; Source on meta/UNSUPPORTED."""
+    """v3_surgery: integrity fails on a BROKEN file, and LeRobot's loader on NOT_CHECKED (this PC) and NOT_KNOWN; Source
+    on meta/UNSUPPORTED."""
     eng = types.ModuleType('_stub_v3_surgery')
     eng.SurgeryError = _SurgeryError
+    eng.NotChecked = type('NotChecked', (Exception,), {})
 
     def integrity(root, known_good=frozenset()):
         if (pathlib.Path(root) / 'BROKEN').exists():
             raise _SurgeryError('broken', 'stub')
+        for name, pcs in (('NOT_CHECKED', True), ('NOT_KNOWN', False)):
+            if (pathlib.Path(root) / name).exists():
+                error = eng.NotChecked('LeRobot does not load it')
+                error.pcs = pcs
+                raise error
 
     def source(root):
         if (pathlib.Path(root) / 'meta' / 'UNSUPPORTED').exists():
@@ -163,12 +170,13 @@ def _stub_engine():
 
 
 def _stub_lerobot():
-    mods = {n: types.ModuleType(n) for n in ('lerobot', 'lerobot.datasets', 'lerobot.datasets.lerobot_dataset')}
+    name = 'physical_ai_server.data_processing.lerobot_local'
+    mods = {name: types.ModuleType(name)}
 
     def loader(repo_id, root=None, **kw):
         if (pathlib.Path(root) / 'meta' / 'NOLOAD').exists():
             raise RuntimeError('does not load')
-    mods['lerobot.datasets.lerobot_dataset'].LeRobotDataset = loader
+    mods[name].LeRobotDataset = loader
     return mods
 
 
@@ -706,17 +714,57 @@ class TheLocalGate(HubCase):
         self.assertEqual(self.main(), head)
         self.assertEqual([x for x in self.audit()[n:] if x['op'] in ('create_commit', 'preupload_lfs_files')], [])
 
-    def test_a_dataset_that_does_not_load_is_local_broken(self):
+    def offered(self):
+        """Does Daten show „Reparieren“ for it? And no lock: a crash marker would refuse the view, the edit and the Start."""
+        self.assertFalse(self.S.session_marker_path(self.root).exists())
+        return self.S.is_damaged(self.S.read_record(self.root), self.S.meta_digest(self.root))
+
+    def test_a_broken_dataset_is_offered_for_repair(self):
+        """The upload said „Lösche ihn“ (2026-12-23), and then the crash marker it got locked it for good."""
         self.first_upload()
         write_tree(self.root, {'BROKEN': b'1', 'meta/stats.json': b'{"s": 6}'})
+        before = self.S.read_record(self.root)
         for name, expected in self._paths():
             with self.subTest(path=name):
                 with self.assertRaises(self.H.Refused) as e:
                     self.H.upload(self.root, REPO, expected=expected, api=self.api)
                 if name != 'none':
-                    self.assertEqual(e.exception.code, 'local_broken')
+                    self.assertEqual(e.exception.code, 'damaged')
+                    self.assertTrue(self.offered())
         self.assertEqual(len(self.audit('create_commit')), 1)
+        self.assertEqual({**before, 'damaged': self.S.meta_digest(self.root)}, self.S.read_record(self.root))
+        write_tree(self.root, {'meta/stats.json': b'{"s": 7}'})
+        self.assertFalse(self.offered(), 'whatever changes the dataset voids the note')
 
+    def test_a_disk_that_takes_no_note_changes_no_refusal(self):
+        write_tree(self.root, BASE, {'BROKEN': b'1'})
+        with mock.patch.object(self.S, 'write_json_atomic', side_effect=OSError(28, 'No space left on device')), \
+                self.assertRaises(self.H.Refused) as e:
+            self.H.upload(self.root, REPO, expected=None, api=self.api)
+        self.assertEqual(e.exception.code, 'damaged')
+
+    def test_a_synced_file_that_changed_hides_no_broken_dataset(self):
+        self.first_upload()
+        vid = self.root / 'videos/observation.images.scene/chunk-000/file-000.mp4'
+        vid.write_bytes(b'x' + vid.read_bytes()[1:])
+        write_tree(self.root, {'BROKEN': b'1'})
+        with self.assertRaises(self.H.Refused) as e:
+            self.H.upload(self.root, REPO, api=self.api)
+        self.assertEqual(e.exception.code, 'damaged')
+        self.assertTrue(self.offered())
+
+    def test_a_dataset_nobody_could_check_is_not_called_broken(self):
+        """„Reparieren“ is offered when nobody knows why LeRobot refuses it, and not when it is this PC."""
+        for left, code in (('NOT_CHECKED', 'not_checked'), ('NOT_KNOWN', 'not_known')):
+            write_tree(self.root, BASE, {left: b'1'})
+            for name, expected in (('none', None), ('unset', self.H.UNSET)):
+                with self.subTest(path=name, left=left):
+                    with self.assertRaises(self.H.Refused) as e:
+                        self.H.upload(self.root, REPO, expected=expected, api=self.api)
+                    self.assertEqual(e.exception.code, code)
+                    self.assertEqual(self.offered(), code == 'not_known')
+            (self.root / left).unlink()
+        self.assertEqual(self.audit(), [], 'zero writes')
 
     def test_a_broken_dataset_with_no_repo_yet_creates_none(self):
         """V1-6: with no repository on the hub yet, the gate runs BEFORE
@@ -726,7 +774,7 @@ class TheLocalGate(HubCase):
             with self.subTest(path=name):
                 with self.assertRaises(self.H.Refused) as e:
                     self.H.upload(self.root, REPO, expected=expected, api=self.api)
-                self.assertEqual(e.exception.code, 'local_broken')
+                self.assertEqual(e.exception.code, 'damaged')
                 self.assertFalse(self.api.repo_exists(REPO, repo_type='dataset'))
         self.assertEqual(self.audit(), [], 'zero writes')
 

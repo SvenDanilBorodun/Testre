@@ -24,6 +24,7 @@ import ast
 import hashlib
 import importlib.util
 import json
+import os
 import pathlib
 import shutil
 import sys
@@ -44,6 +45,7 @@ PROVENANCE_PATH = PKG / 'scene_provenance.py'
 REPO = 'maxmuster/omx_f_Wuerfel-in-die-Schale'
 NAME = 'Würfel in die Schale'
 STAMP = 'meta/edubotics_scene_camera.json'
+RULE_STAMP = 'meta/edubotics_record_rule.json'
 TOWER_STAMP = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"3efca10f3a05","platform":"windows"}'
 MOD = None
 
@@ -63,6 +65,21 @@ def tower():
 
 def legacy():
     return {'profile': 'legacy', 'profile_id': None, 'platform': None}
+
+
+# 2.41.14 (P8): the tower camera's two framings, by scene_split.profile_id (q 80 Windows, q 95 Pi); the new window's
+# stage 2 is INTER_LINEAR (owner decision Q1), its INTER_AREA ids (never shipped) are the same framing.
+OLD_W, OLD_PI, NEW_W, NEW_PI = '3efca10f3a05', '8b7f72cb250c', '9ea91e4e21e0', '2596ef50c5e3'
+AREA_W, AREA_PI = '1c54ab754981', '6fd28036e598'
+
+
+def tower_stamp(profile_id, platform='windows'):
+    return ('{"v":1,"scene_camera_profile":"tower_v1","profile_id":%s,"platform":"%s"}'
+            % ('null' if profile_id is None else f'"{profile_id}"', platform)).encode('utf-8')
+
+
+def tower_at(profile_id, platform='windows'):
+    return lambda: {'profile': 'tower_v1', 'profile_id': profile_id, 'platform': platform}
 
 
 def _raises():
@@ -90,6 +107,8 @@ class Calls:
 
 
 class CountingMetadata:
+    episodes, total_episodes, total_frames = [{}], 1, 30
+
     def __init__(self, *a, **k):
         Calls.metadata_init += 1
 
@@ -98,7 +117,7 @@ class CountingDataset:
     """Stands in for LeRobotDataset: opening it builds its metadata (as LeRobot does)."""
 
     def __init__(self, repo_id=None, root=None, **k):
-        self.meta = CountingMetadata(repo_id, root)
+        self.meta, self.hf_dataset = CountingMetadata(repo_id, root), [{}] * 30
         self.fps = 30
         self.robot_type = None
 
@@ -281,6 +300,120 @@ class TheResumeRule(ProvenanceCase):
             with self.subTest(provider=provider):
                 Calls.reset()
                 self.assert_resumed(provider)
+
+
+# ── the framing rule (2.41.14, P8) ───────────────────────────────────────────
+
+class TheFramingRule(ProvenanceCase):
+    """A ``tower_v1`` dataset recorded with another window of the tower camera
+    (the framing its stamp's ``profile_id`` names) is never continued: refused
+    after D58 and before the record rule, before LeRobot opens anything, with
+    nothing written. Refuse on proof: an unknown or missing id on either side
+    resumes, and one framing at two JPEG qualities (Windows q 80, Pi q 95) is
+    one framing (C15)."""
+
+    def assert_refused(self, provider):
+        before = snapshot(self.base)
+        dm = self.dm(provider)
+        self.assertFalse(self.check(dm))
+        self.assertEqual(dm._last_warning_message, texts().resume_scene_framing_de(NAME))
+        self.assertEqual((Calls.wrapper_init, Calls.wrapper_resume, Calls.dataset_resume, Calls.metadata_init),
+                         (0, 0, 0, 0), 'LeRobot opened the dataset before the refusal')
+        self.assertIsNone(dm._lerobot_dataset)
+        self.assertEqual(snapshot(self.base), before, 'a refused resume changed a file')
+
+    def assert_resumed(self, provider):
+        dm = self.dm(provider)
+        self.assertTrue(self.check(dm))
+        self.assertEqual(Calls.wrapper_init, 1, 'resumed as today')
+        self.assertEqual(dm._last_warning_message, '')
+        self.assertEqual(self.created, [])
+
+    def test_an_old_framing_dataset_is_not_continued_with_the_new_window(self):
+        write_complete(self.path)
+        for stamp_id, platform in ((OLD_W, 'windows'), (OLD_PI, 'pi')):
+            for live_id, live_platform in ((NEW_W, 'windows'), (NEW_PI, 'pi')):
+                with self.subTest(dataset=stamp_id, live=live_id):
+                    Calls.reset()
+                    (self.path / STAMP).write_bytes(tower_stamp(stamp_id, platform))
+                    self.assert_refused(tower_at(live_id, live_platform))
+
+    def test_a_new_framing_dataset_is_not_continued_with_the_old_window(self):
+        """A robot rolled back below 2.41.14 does not run this rule (§8), but a
+        2.41.14 robot meeting an old live id refuses as well."""
+        write_complete(self.path)
+        (self.path / STAMP).write_bytes(tower_stamp(NEW_W))
+        self.assert_refused(tower_at(OLD_W))
+
+    def test_one_framing_at_two_qualities_resumes(self):
+        write_complete(self.path)
+        for stamp_id, live_id in ((NEW_W, NEW_PI), (NEW_PI, NEW_W), (OLD_W, OLD_PI), (NEW_W, NEW_W),
+                                  (AREA_W, NEW_W), (AREA_PI, NEW_W), (NEW_PI, AREA_W)):
+            with self.subTest(dataset=stamp_id, live=live_id):
+                Calls.reset()
+                (self.path / STAMP).write_bytes(tower_stamp(stamp_id))
+                self.assert_resumed(tower_at(live_id))
+
+    def test_an_unknown_id_on_either_side_resumes(self):
+        write_complete(self.path)
+        for stamp_id, live_id in ((None, NEW_W), (OLD_W, None), ('000000000000', NEW_W), (OLD_W, '000000000000'),
+                                  (None, None)):
+            with self.subTest(dataset=stamp_id, live=live_id):
+                Calls.reset()
+                (self.path / STAMP).write_bytes(tower_stamp(stamp_id))
+                self.assert_resumed(tower_at(live_id))
+
+    def test_d58_judges_before_the_framing(self):
+        """A stampless (legacy) dataset under a new-window tower session gets
+        D58's sentence, never the framing's."""
+        write_complete(self.path)
+        dm = self.dm(tower_at(NEW_W))
+        self.assertFalse(self.check(dm))
+        self.assertEqual(dm._last_warning_message, texts().resume_scene_camera_de(NAME, 'legacy', 'tower_v1'))
+
+    def test_the_framing_judges_before_the_record_rule(self):
+        """An old-framing dataset that the record rule would refuse too gets the
+        framing's sentence (D14 -> D58 -> framing -> record rule -> D4)."""
+        write_complete(self.path)
+        (self.path / STAMP).write_bytes(tower_stamp(OLD_W))          # and no record-rule stamp = 'phase'
+        dm = self.dm(tower_at(NEW_W))
+        dm._record_rule = 'grid'
+        self.assertFalse(self.check(dm))
+        self.assertEqual(dm._last_warning_message, texts().resume_scene_framing_de(NAME))
+        self.assertEqual(Calls.total(), 0)
+        Calls.reset()
+        (self.path / STAMP).write_bytes(tower_stamp(NEW_PI))           # same framing: now the record rule refuses
+        dm = self.dm(tower_at(NEW_W))
+        dm._record_rule = 'grid'
+        self.assertFalse(self.check(dm))
+        self.assertEqual(dm._last_warning_message, texts().resume_record_rule_de(NAME, 'phase', 'grid'))
+
+    def test_a_stamp_that_does_not_answer_is_not_an_unknown_one(self):
+        """„Unknown“ refuses nothing: one read error, and two framings, or two record rules, were in one dataset for good."""
+        write_complete(self.path)
+        for stamp, provider in ((STAMP, tower_at(NEW_W)), (RULE_STAMP, legacy)):
+            (self.path / STAMP).unlink(missing_ok=True)
+            (self.path / RULE_STAMP).unlink(missing_ok=True)
+            (self.path / stamp).write_bytes(tower_stamp(OLD_W) if stamp == STAMP else b'{"v":1,"record_rule":"grid"}')
+            real = os.open
+
+            def no_answer(path, *args, **kwargs):
+                if str(path).endswith(stamp.rsplit('/', 1)[-1]):
+                    raise OSError(5, 'Input/output error')
+                return real(path, *args, **kwargs)
+            dm = self.dm(provider)
+            dm._record_rule = 'phase'
+            with self.subTest(stamp=stamp), mock.patch('os.open', no_answer):
+                self.assertFalse(self.check(dm))
+                self.assertEqual(dm._last_warning_message, texts().dataset_not_now_de(NAME))
+                self.assertEqual(Calls.total(), 0, 'LeRobot opened the dataset')
+
+    def test_the_sentence(self):
+        self.assertEqual(
+            texts().resume_scene_framing_de(NAME),
+            'Der Datensatz „Würfel in die Schale“ wurde mit einem anderen Bildausschnitt der Turm-Kamera '
+            'aufgenommen und kann deshalb nicht fortgesetzt werden. Er bleibt erhalten – bitte für neue '
+            'Aufnahmen einen neuen Aufgabennamen wählen.')
 
 
 # ── the create rule ──────────────────────────────────────────────────────────

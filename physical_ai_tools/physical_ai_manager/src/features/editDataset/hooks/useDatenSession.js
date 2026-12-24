@@ -26,9 +26,11 @@ import { busyKindsById } from './useDatenState';
 
 export const HINT_POLL_MS = 5000;
 export const HINT_POLL_MAX_MS = 120000;
+export const UNREADABLE_SLOW_MS = 60000;
 export const SIDECAR_RETRY_MS = 5000;
 export const IDS_REFETCH_DELAYS_MS = Object.freeze([2000, 4000, 8000]);
 const RENEW_FRACTION = 2 / 3;
+const EMPTY_LIST = Object.freeze([]);
 
 function reducer(state, action) {
   switch (action.type) {
@@ -285,6 +287,37 @@ export default function useDatenSession({
     return () => clearTimeout(id);
   }, [enabled, status, pending, lib, loadLibrary, now]);
 
+  // ---- a dataset the robot could not read -----------------------------------
+  // Usually for a moment: ask for it again, with the hub (its badge is unknown
+  // too). One that never answers is asked for slowly.
+  const unreadableIds = useMemo(
+    () => Object.values(lib.local).filter((e) => e.state === 'unreadable').map((e) => e.id),
+    [lib.local],
+  );
+  const unreadableSinceRef = useRef({}); // id → the first reply that called it unreadable
+  const [unanswered, setUnanswered] = useState(0); // a reply changes `lib`, a failed request nothing
+  // Those that stayed unreadable for all of the two minutes: their cards offer what needs no look into them.
+  const [neverAnswering, setNeverAnswering] = useState(EMPTY_LIST);
+  useEffect(() => {
+    if (!enabled || status !== 'ready' || !unreadableIds.length) {
+      if (!unreadableIds.length) {
+        unreadableSinceRef.current = {};
+        setNeverAnswering(EMPTY_LIST);
+      }
+      return undefined;
+    }
+    const since = Object.fromEntries(unreadableIds.map((i) => [i, unreadableSinceRef.current[i] ?? now()]));
+    unreadableSinceRef.current = since;
+    const long = unreadableIds.filter((i) => now() - since[i] > HINT_POLL_MAX_MS);
+    const slow = long.length === unreadableIds.length;
+    setNeverAnswering((was) => (was.length === long.length && long.every((i) => was.includes(i)) ? was : long));
+    const id = setTimeout(async () => {
+      const ok = await loadLibrary({ hub: !!inSyncRef.current, ids: unreadableIds });
+      if (!ok && aliveRef.current) setUnanswered((n) => n + 1);
+    }, slow ? UNREADABLE_SLOW_MS : HINT_POLL_MS);
+    return () => clearTimeout(id);
+  }, [enabled, status, unreadableIds, lib, unanswered, loadLibrary, now]);
+
   // ---- busy changes → re-fetch (T-1 a, U-3) -------------------------------
   const prevBusyRef = useRef(null);
   const payload = datenState ? datenState.payload : null;
@@ -376,6 +409,7 @@ export default function useDatenSession({
     status,
     lib,
     getLib,
+    neverAnswering,
     hubLoading,
     refresh,
     refetchIds,

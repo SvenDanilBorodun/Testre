@@ -15,8 +15,16 @@ file lives under ``meta/``: it is uploaded and downloaded with the dataset, part
 of the meta digest, and ignored by LeRobot's loader, writer and the cloud
 training (a key in ``info.json`` would be dropped by LeRobot >= 0.6).
 
-The judge is the profile, never the ``profile_id`` (it also encodes the JPEG
-quality, which differs between Windows and the Pi for one tower view).
+The judge is the profile, never the ``profile_id`` itself (it also encodes the
+JPEG quality, which differs between Windows and the Pi for one tower view).
+Beside the profile, a resume and a merge judge the FRAMING (2.41.14): the
+recorded window of the tower camera, read off the ``profile_id`` through
+:data:`FRAMING_TEMPLATES` (the derivation strings the tower camera's split
+module has named in its ``PROFILE_STRING``, the quality left open; the
+recorder never imports that module, guard G2), so Windows' q 80 and the Pi's q 95 of one
+framing stay one framing while the 1280x960 window of 2.41.12 and the
+1440x1080 window of 2.41.14 never mix. Refuse on proof: an id no template
+produces, or none at all, is never refused.
 
 The robot learns its live profile from ONE provider, a callable answering
 ``{"profile": "legacy" | "tower_v1" | None, "profile_id": <12 hex> | None,
@@ -32,6 +40,8 @@ edit worker and the sidecar load it, some of them by file path.
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -52,6 +62,24 @@ _PROFILE_ID = re.compile(r'[0-9a-f]{12}')
 # In the dataset ROOT, outside meta/: a crash between write and rename never
 # leaves a file the upload sends or the meta digest hashes.
 _TMP_NAME = '.edubotics_scene_camera.json.tmp'
+
+# Every framing the tower camera has recorded with, oldest first: (name, the
+# derivation string the split module's PROFILE_STRING had, its JPEG quality open). The
+# LAST entry is today's PROFILE_STRING (tests/test_scene_provenance_lockstep.py
+# holds it equal; a new window or reduction appends a template, never edits one).
+# One window is one framing, whatever its stage 2: the 1440x1080 window's INTER_AREA
+# string (2.41.14 as built, never shipped) and its INTER_LINEAR string (owner decision
+# Q1, 2026-12-21, what 2.41.14 ships) share the name, so they never refuse each other.
+FRAMING_TEMPLATES = (
+    ('w1280x960+320+60',     # releases 2.41.0 ... 2.41.12
+     'tower_v1|1920x1080@30|MJPG|window=320,60,1280,960|out=640x480|reduce=half_decode_crop|q={q}'),
+    ('w1440x1080+300+0',     # 2.41.14 (decision D4), stage 2 INTER_AREA
+     'tower_v1|1920x1080@30|MJPG|window=300,0,1440,1080|out=640x480|reduce=half_crop_area|q={q}'),
+    ('w1440x1080+300+0',     # 2.41.14, stage 2 INTER_LINEAR (owner decision Q1)
+     'tower_v1|1920x1080@30|MJPG|window=300,0,1440,1080|out=640x480|reduce=half_crop_linear|q={q}'),
+)
+# The JPEG qualities a profile id may encode (the split module's profile_id range).
+_QUALITIES = range(1, 101)
 
 
 def LEGACY_PROVIDER():  # noqa: N802 — a constant of the provider kind
@@ -96,6 +124,32 @@ def live_profile(provider) -> dict:
 def resume_refused(dataset_profile, live) -> bool:
     """True only when both profiles are known and differ (refuse on proof)."""
     return dataset_profile in PROFILES and live in PROFILES and dataset_profile != live
+
+
+@functools.lru_cache(maxsize=1)
+def _framing_table() -> dict:
+    """``{profile_id: framing name}`` of every template at every JPEG quality."""
+    table = {}
+    for name, template in FRAMING_TEMPLATES:
+        for q in _QUALITIES:
+            table[hashlib.sha256(template.format(q=q).encode('utf-8')).hexdigest()[:12]] = name
+    return table
+
+
+def framing_of(profile_id):
+    """The framing a ``profile_id`` names (a :data:`FRAMING_TEMPLATES` name), or
+    None for None, a malformed id or an id no template produces."""
+    if not (type(profile_id) is str and _PROFILE_ID.fullmatch(profile_id)):
+        return None
+    return _framing_table().get(profile_id)
+
+
+def framing_refused(dataset_id, live_id) -> bool:
+    """True only when both profile ids name known framings and those differ
+    (refuse on proof: an unknown id on either side is never refused, and one
+    framing at two JPEG qualities, Windows and the Pi, is one framing)."""
+    then, now = framing_of(dataset_id), framing_of(live_id)
+    return then is not None and now is not None and then != now
 
 
 def _meta_dir(root) -> str:
@@ -160,14 +214,34 @@ def read_stamp(root):
     return stamp
 
 
-def dataset_profile(root):
+def dataset_profile(root, unreadable=None):
     """``'legacy'`` (no stamp), ``'tower_v1'``, or None (a stamp that cannot be
-    read: malformed, too large, a symlink, an unknown ``v`` or value)."""
+    read: malformed, too large, a symlink, an unknown ``v`` or value). An OSError that
+    ``unreadable`` (``platform_compat``'s) says kept a stamp from
+    being read that is there is raised: it says something."""
     try:
         stamp = read_stamp(root)
-    except (OSError, ValueError):
+    except OSError as e:
+        if unreadable is not None and unreadable(e):
+            raise
+        return None
+    except ValueError:
         return None
     return 'legacy' if stamp is None else stamp['scene_camera_profile']
+
+
+def dataset_profile_id(root, unreadable=None):
+    """The stamp's ``profile_id`` (12 hex), read by :func:`dataset_profile`'s
+    rules, or None: no stamp, a damaged one, or a null id."""
+    try:
+        stamp = read_stamp(root)
+    except OSError as e:
+        if unreadable is not None and unreadable(e):
+            raise
+        return None
+    except ValueError:
+        return None
+    return None if stamp is None else stamp['profile_id']
 
 
 def _write_into_meta(root, data: bytes) -> None:
@@ -224,8 +298,15 @@ def copy_stamp(src_roots, dst_root) -> bool:
     """A Daten output carries its sources' stamp: ONE source -> its bytes
     (:func:`copy_stamp_bytes`); several (they passed the merge check
     ``scene_camera``) -> their common stamp, a field the sources do not share
-    as null, or nothing when they are legacy. Raises ValueError when several
-    sources do not share one readable profile. True when a stamp was written."""
+    as null, or nothing when they are legacy. The one exception is the
+    ``profile_id`` of sources that name exactly ONE known framing — at
+    different JPEG qualities (a Windows q 80 and a Pi q 95 dataset) or beside
+    sources of unknown id (a recording started before the camera state
+    arrived): the first such source's id, so the merge keeps its framing for
+    every later judgement (2.41.14, verify m7 / m9; a null id would pass
+    everything, so a known one is never less safe). Raises
+    ValueError when several sources do not share one readable profile, or
+    name two known framings (2.41.14). True when a stamp was written."""
     roots = list(src_roots)
     if len(roots) == 1:
         return copy_stamp_bytes(roots[0], dst_root)
@@ -233,11 +314,18 @@ def copy_stamp(src_roots, dst_root) -> bool:
     profiles = {'legacy' if s is None else s['scene_camera_profile'] for s in stamps}
     if len(profiles) != 1:
         raise ValueError('the sources were recorded with different scene cameras')
+    if len({framing_of(s['profile_id']) for s in stamps if s is not None} - {None}) > 1:
+        raise ValueError('the sources were recorded with different framings of the tower camera')
     if profiles == {'legacy'}:
         return False
 
     def common(key):
         values = {s[key] for s in stamps}
         return values.pop() if len(values) == 1 else None
-    write_stamp(dst_root, common('profile_id'), common('platform'))
+    profile_id = common('profile_id')
+    if profile_id is None:
+        known = [s['profile_id'] for s in stamps if framing_of(s['profile_id']) is not None]
+        if known and len({framing_of(pid) for pid in known}) == 1:
+            profile_id = known[0]
+    write_stamp(dst_root, profile_id, common('platform'))
     return True

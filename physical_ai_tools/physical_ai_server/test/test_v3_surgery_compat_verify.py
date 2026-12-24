@@ -20,6 +20,7 @@ from pathlib import Path
 import shutil
 import sys
 import types
+from unittest import mock
 
 import pytest
 
@@ -41,11 +42,9 @@ def lerobot_or_stub(monkeypatch):
     accepts any root (integrity's own checks are what these tests judge)."""
     if HAS_LEROBOT:
         return
-    for name in ('lerobot', 'lerobot.datasets'):
-        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
-    mod = types.ModuleType('lerobot.datasets.lerobot_dataset')
+    mod = types.ModuleType('physical_ai_server.data_processing.lerobot_local')
     mod.LeRobotDataset = lambda *a, **k: None
-    monkeypatch.setitem(sys.modules, 'lerobot.datasets.lerobot_dataset', mod)
+    monkeypatch.setitem(sys.modules, mod.__name__, mod)
 
 
 # ── without LeRobot ─────────────────────────────────────────────────────────
@@ -190,11 +189,11 @@ def lerobot_calls(monkeypatch):
     for name in ('lerobot', 'lerobot.datasets'):
         if name not in sys.modules:
             monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
-    ld = types.ModuleType('lerobot.datasets.lerobot_dataset')
+    ld = types.ModuleType('physical_ai_server.data_processing.lerobot_local')
     ld.LeRobotDataset = loader
     vu = types.ModuleType('lerobot.datasets.video_utils')
     vu.decode_video_frames = decode
-    monkeypatch.setitem(sys.modules, 'lerobot.datasets.lerobot_dataset', ld)
+    monkeypatch.setitem(sys.modules, ld.__name__, ld)
     monkeypatch.setitem(sys.modules, 'lerobot.datasets.video_utils', vu)
     return calls
 
@@ -220,6 +219,15 @@ def test_verify_loads_with_lerobot_and_decodes_the_first_and_last_frame_of_every
     assert lerobot_calls['decode'] == want
 
 
+def test_a_take_whose_copy_does_not_decode_is_named_so_that_a_repair_can_leave_it_out(tmp_path, lerobot_calls):
+    root = build_dataset(tmp_path / 'ds')
+    for call, parts in ((3, {0}), (9, {2}), (None, set())):                     # two cameras, two frames each
+        lerobot_calls.update(decode=[], decode_error_on=call, load_error=None if call else RuntimeError('does not load'))
+        with pytest.raises(V.SurgeryError) as e:
+            V.verify_or_raise(root, _self_parts(root))
+        assert (e.value.code, e.value.parts) == ('verify_failed', parts), 'none is named when it is the whole output'
+
+
 def test_a_loader_or_a_decoder_failure_is_a_problem_never_an_exception(tmp_path, lerobot_calls):
     root = build_dataset(tmp_path / 'lena' / 'omx_f_v', lengths=(20, 21))
     lerobot_calls['decode_error_on'] = 3                     # episode 0, the scene camera's first frame
@@ -241,10 +249,51 @@ def test_integrity_runs_lerobots_loader_last(tmp_path, lerobot_calls):
     root = build_dataset(tmp_path / 'lena' / 'omx_f_i')
     assert len(V.integrity(root).episodes) == 3
     assert lerobot_calls['load'] == [('integrity/check', root.resolve())]
-    lerobot_calls['load_error'] = RuntimeError('does not load')
+
+
+@pytest.mark.parametrize('error', [
+    OSError(28, 'No space left on device', '/cache/huggingface/datasets/x.lock'),
+    OSError('Not enough disk space. Needed: Unknown size (download: Unknown size)'),     # datasets, on a full ext4 disk
+    FileNotFoundError(2, 'The filename or extension is too long', 'C:/cache/huggingface/datasets/x.lock'),
+    RuntimeError('does not load'), MemoryError()], ids=repr)
+@pytest.mark.parametrize('loads_here', [True, False], ids=['the loader works', 'the loader takes no table'])
+def test_what_keeps_lerobot_from_loading_is_no_verdict(tmp_path, lerobot_calls, monkeypatch, error, loads_here):
+    """Our own checks have passed, and LeRobot's loader writes a cache of its own on this PC. „Beschädigt … Lösche ihn“
+    was said about whole datasets, and then „sieh nach, ob noch genug Speicher frei ist“ about damaged ones: it is the PC
+    only when that is known, by the error's number or because the loader takes no other table either."""
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_i')
+    lerobot_calls['load_error'] = error
+    monkeypatch.setattr(V, '_loads_here', lambda: loads_here)
+    with pytest.raises(V.NotChecked) as e:
+        V.integrity(root)
+    assert not isinstance(e.value, V.SurgeryError) and e.value.__cause__ is error
+    assert e.value.pcs is (not loads_here or isinstance(error, MemoryError) or error.args[0] == 28)
+
+
+@pytest.mark.parametrize('content', ['', '{"action": {"mean": [0.1', '\0' * 400, '[]', '{}', '{"action": 3}'])
+def test_a_damaged_stats_file_is_damage_a_repair_heals(tmp_path, lerobot_calls, content):
+    """LeRobot's save rewrites it in place, a full disk or a power cut empties it, and only LeRobot's loader looked: the
+    dataset was locked and the student sent to look for room (2026-12-23). The takes themselves are whole."""
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_i')
+    (root / 'meta' / 'stats.json').write_text(content, encoding='utf-8')
     with pytest.raises(V.SurgeryError) as e:
         V.integrity(root)
-    assert (e.value.code, e.value.detail) == ('broken', 'RuntimeError')
+    assert e.value.code == 'broken' and lerobot_calls['load'] == [], 'refused before the loader'
+    assert len(V.salvage(root).episodes) == 3
+    (root / 'meta' / 'stats.json').unlink()             # LeRobot takes a dataset without it
+    V.integrity(root)
+
+
+@pytest.mark.parametrize('error', [OSError(24, 'Too many open files'), OSError(12, 'Cannot allocate memory'), MemoryError()],
+                         ids=repr)
+@pytest.mark.parametrize('ask', ['integrity', 'salvage'])
+def test_what_the_pc_has_no_room_for_is_no_damage(tmp_path, lerobot_calls, monkeypatch, ask, error):
+    """„Reparieren“ builds a dataset anew from what it can read: a file it could not open for want of memory would count
+    as damaged, and its episodes be gone."""
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_i')
+    monkeypatch.setattr(V.pq, 'read_table', mock.Mock(side_effect=error))
+    with pytest.raises(type(error)):
+        getattr(V, ask)(root)
 
 
 def test_integrity_refuses_a_hole_in_the_global_index(tmp_path, lerobot_calls):
@@ -417,9 +466,8 @@ def test_integrity_and_verify_refuse_what_only_lerobots_loader_refuses(tmp_path,
     root = tmp_path / 'lena' / 'omx_f_v21'
     shutil.copytree(real, root)
     _v21(root)
-    with pytest.raises(V.SurgeryError) as e:
+    with pytest.raises(V.NotChecked, match='BackwardCompatibilityError'):
         V.integrity(root)
-    assert (e.value.code, e.value.detail) == ('broken', 'BackwardCompatibilityError')
     out, parts = _assembled(tmp_path, real, [0, 1])
     assert V.verify(out, parts) == []
     _v21(out)

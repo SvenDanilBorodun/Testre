@@ -34,6 +34,7 @@ import {
 import './daten.css';
 
 import COPY from '../../features/editDataset/datenCopy';
+import { UNREADABLE_DIGEST } from '../../features/editDataset/datenContract';
 import {
   addTransfer, clearMarks, openPlayer, removeTransfer, setLibraryFilter, showLibrary,
 } from '../../features/editDataset/editDatasetSlice';
@@ -46,7 +47,7 @@ import { libraryCards, syncAfterLocalEdit } from '../../features/editDataset/mod
 import { cardModel } from '../../features/editDataset/model/cardModel';
 import { taskNameOf } from '../../features/editDataset/model/labels';
 import {
-  fill, fmtBytes, knownNumber, plural,
+  episodeNumbers, fill, fmtBytes, knownNumber, plural,
 } from '../../features/editDataset/model/format';
 import { selectHfAccount, selectHfInSync } from '../../features/hfToken/hfTokenSelectors';
 import { setDatasetRepoId, setSelectedDataset, setSelectedUser } from '../../features/training/trainingSlice';
@@ -82,6 +83,9 @@ function StateBox({ icon, text, children }) {
 
 /** What a card is called: its display name, else its folder name. */
 const nameOf = (card) => (card.local && card.local.display_name) || card.name;
+
+/** What the student decides on: this content, or files the robot could not read for minutes. */
+const shownDigest = ({ local }) => (local && local.state === 'unreadable' ? UNREADABLE_DIGEST : (local && local.meta_digest) || '');
 
 /** The running job that touches dataset `id` (as source or output), if any. */
 function jobFor(payload, id) {
@@ -181,12 +185,14 @@ export default function DatenPage() {
         lib: session.lib,
         inSync,
         hubLoading: session.hubLoading,
+        neverAnswers: session.neverAnswering.includes(c.id),
         mergeMode: merge.active,
         mergeSelected: merge.ids.includes(c.id),
       });
     });
     return out;
-  }, [cards, own, group.names, busy, payload, transferRepo, uploadPct, session.lib, session.hubLoading, inSync, merge]);
+  }, [cards, own, group.names, busy, payload, transferRepo, uploadPct, session.lib, session.hubLoading,
+    session.neverAnswering, inSync, merge]);
 
   const counts = useMemo(() => ({
     all: cards.length,
@@ -234,7 +240,7 @@ export default function DatenPage() {
       target: target || card.id,
       mode,
       display_name: displayName,
-      meta_digest: mode === 'replace' && card.local ? card.local.meta_digest : '',
+      meta_digest: mode === 'replace' ? shownDigest(card) : '',
     }, { staleIds: [card.id] });
     if (!r.ok) {
       if (numbers) dropFetchNumbers(tgtKey);
@@ -306,9 +312,7 @@ export default function DatenPage() {
   }, [run, dispatch, view]);
 
   const runDeleteDataset = useCallback(async (card) => {
-    const r = await run('delete_dataset', {
-      dataset: card.id, meta_digest: card.local ? card.local.meta_digest : '',
-    }, { staleIds: [card.id] });
+    const r = await run('delete_dataset', { dataset: card.id, meta_digest: shownDigest(card) }, { staleIds: [card.id] });
     if (!r.ok) return;
     const size = card.local && knownNumber(card.local.size_bytes) !== null ? fmtBytes(card.local.size_bytes) : null;
     trackJob(r.result.job_id, {
@@ -344,9 +348,12 @@ export default function DatenPage() {
       sub: COPY.progress.wait,
       steps: COPY.progress.repairSteps,
       onDone: (row) => {
-        if (row.intact) toastOk(fill(COPY.toast.repairedIntact, { name }));
-        else if (knownNumber(row.lost) > 0) toastOk(fill(COPY.toast.repaired, { name, kept: episodes(row.kept), lost: episodes(row.lost) }));
-        else toastOk(fill(COPY.toast.repairedKept, { name, kept: episodes(row.kept) }));
+        const lost = episodeNumbers(row.left_out, COPY.count);
+        const crashed = card.local && card.local.state === 'in_session';
+        const text = row.intact
+          ? (lost ? COPY.toast.repairedUndone : crashed ? COPY.toast.repairedIntact : COPY.toast.repairedWhole)
+          : (lost ? COPY.toast.repaired : COPY.toast.repairedKept);
+        toastOk(fill(text, { name, kept: episodes(row.kept), lost }));
         dispatch(clearMarks(card.id));
         session.loadLibrary({ hub: true, ids: [card.id] });
       },
@@ -453,9 +460,14 @@ export default function DatenPage() {
         toastWarn(fill(COPY.toast.partnerUpload, { name: (m && m.ownerName) || card.ns }));
         break;
       case 'pull': setDialog({ type: 'pull', card }); break;
-      case 'load_online': setDialog({
-        type: 'pull', card, crashed: !!(m && m.kind === 'crashed'), online: true,
-      }); break;
+      case 'load_online': {
+        const unseen = !!m && m.kind === 'unreadable'; // the robot can compare nothing: the list's numbers have to do
+        setDialog({
+          type: 'pull', card, crashed: unseen || (!!m && m.kind === 'crashed'), online: true,
+          hubState: unseen ? { hub: { ...card.hub, exists: true } } : null,
+        });
+        break;
+      }
       case 'keep_both': runKeepBoth(card, card.sync && card.sync.head ? card.sync.head : (card.hub && card.hub.head)); break;
       case 'load_view':
         runDownload(card, { mode: 'new', revision: (card.sync && card.sync.head) || (card.hub && card.hub.head), open: true });
@@ -498,8 +510,14 @@ export default function DatenPage() {
   }, []);
   const onToggleMerge = useCallback(() => setMerge((m) => (m.active ? { active: false, ids: [] } : { active: true, ids: [] })), []);
 
+  // What is merged is what the panel shows: a picked dataset the robot cannot
+  // read just now is left out, and is back once it can.
+  const mergeEntries = useMemo(
+    () => merge.ids.map((id) => session.lib.local[id]).filter((e) => e && e.state !== 'unreadable'),
+    [merge.ids, session.lib.local],
+  );
   const onMergeGo = useCallback(async ({ name, target }) => {
-    const sel = merge.ids.map((id) => session.lib.local[id]).filter(Boolean);
+    const sel = mergeEntries;
     const eps = sel.reduce((a, e) => a + (Number(e.total_episodes) || 0), 0);
     await runEdit({ id: target }, {
       op: 'merge',
@@ -522,7 +540,7 @@ export default function DatenPage() {
         );
       },
     });
-  }, [merge.ids, session.lib.local, runEdit, own, dispatch]);
+  }, [mergeEntries, runEdit, own, dispatch]);
 
   const openTool = useCallback((kind, data) => setDialog({ type: 'tool', kind, ...data }), []);
   const confirmDeleteMarked = useCallback((data) => setDialog({ type: 'delete_marked', ...data }), []);
@@ -657,7 +675,7 @@ export default function DatenPage() {
         merge={merge}
         onToggleMerge={onToggleMerge}
         onMergePick={onMergePick}
-        mergeEntries={merge.ids.map((id) => session.lib.local[id]).filter(Boolean)}
+        mergeEntries={mergeEntries}
         mergeExisting={localIds}
         onMergeGo={onMergeGo}
         onAction={cardAction}
@@ -701,6 +719,7 @@ export default function DatenPage() {
             online={!!dialog.online}
             partnerNote={c.ns !== own ? fill(COPY.card.partnerNote, { name: (m && m.ownerName) || c.ns }) : null}
             fetchHubState={session.fetchHubState}
+            hubState={dialog.hubState}
             onClose={close}
             onPull={(head) => { close(); runDownload(c, { mode: 'replace', revision: head, open: false }); }}
             onKeepBoth={(head) => { close(); runKeepBoth(c, head); }}
@@ -812,6 +831,7 @@ export default function DatenPage() {
           sub={prog.meta.sub || ''}
           steps={prog.meta.steps || []}
           step={prog.row ? stepOfStage(prog.meta.op, prog.row.stage) : 0}
+          row={prog.row}
         />
       ) : null}
     </div>

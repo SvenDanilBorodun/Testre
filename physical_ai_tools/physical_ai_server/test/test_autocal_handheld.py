@@ -47,7 +47,7 @@ from test_autocal_service import _NODE_SRC, CAMERA_STATE, KINDS, _Camera, _Env, 
 
 W, H = 1920, 1080
 CAM_ID = CAMERA_STATE['profile_id']       # the streaming camera's id, the one _result_file's lens was made under
-LENS = HS.Lens(1100.0, 1.0, 975.0, 528.0, 0.06, -0.08)        # f 6 % above nominal, k well away from 0
+LENS = HS.Lens(1215.0, 1.0, 1005.0, 528.0, -0.16, -0.02)     # in LENS_BAND and away from its nominal (f -2.9 %, cx +25.5 px, cy -11.5 px, k1 -0.16), with room for the plate solve's f error (<= 1.6 % over 100 draws) inside the band (2.41.14; 2.41.12: f 1100, k1 0.06, k2 -0.08)
 NOISE = HS.DETECTOR_PX
 BOARD_IDS = SF.handheld_board_ids()
 LOOK_S = 0.2                              # a capture rate of 5 Hz
@@ -277,21 +277,22 @@ def test_a_tag_at_the_image_border_is_left_out():
 # ══════════════════════════════════════════════════════════════════════════
 
 _PROFILE_OF = {'v1': 'v1_studio', 'omx': 'omx_full'}
-# Table 5.2 of the spec, in the student's order: (name, kind, x_m, y_m, turn_deg, lean_deg) in F.
+# Table 5.2 of the spec, in the student's order: (name, kind, x_m, y_m, turn_deg, lean_deg) in F; P4, R1 and R3 at
+# their 2.41.14 places (BUILD-SPEC P-8; before: P4 (0.15, -0.30), R1 (0.10, -0.20), R3 (0.05, 0.30)).
 _PINNED_SPOTS = (
     ('P1', 'flat', 0.10, -0.25, 0.0, 90.0),
     ('P2', 'stand', 0.05, -0.25, 0.0, 30.0),
     ('P3', 'stand', 0.05, -0.30, 40.0, 30.0),
-    ('P4', 'stand', 0.15, -0.30, -40.0, 50.0),
+    ('P4', 'stand', 0.11, -0.30, -40.0, 50.0),
     ('P5', 'flat', 0.10, 0.35, 0.0, 90.0),
     ('P6', 'stand', 0.05, 0.25, -40.0, 30.0),
     ('P7', 'stand', 0.05, 0.20, 40.0, 30.0),
     ('P8', 'stand', 0.20, 0.25, 0.0, 50.0),
 )
 _PINNED_RESERVES = (
-    ('R1', 'stand', 0.10, -0.20, 0.0, 50.0),
+    ('R1', 'stand', 0.06, -0.20, 0.0, 50.0),
     ('R2', 'stand', 0.05, 0.25, 0.0, 30.0),
-    ('R3', 'stand', 0.05, 0.30, 40.0, 50.0),
+    ('R3', 'stand', 0.08, 0.28, 40.0, 50.0),
     ('R4', 'stand', 0.20, 0.25, -40.0, 50.0),
 )
 def _all_spots():
@@ -372,8 +373,10 @@ def test_every_spot_shows_all_24_tags_at_home_for_both_arms(kind):
         assert HH.spot_seen_tags(s, kind, _home(kind), margin_px=30.0) == 24, s.name
 
 
-# The measured table (spec 5.3, the probes' exact rule, 30 px margin): 24 everywhere but P2 on the V1.
-_OBSERVE_SEEN = {('v1', 'P2'): 20}
+# The measured table (spec 5.3, the probes' exact rule, 30 px margin): 24 everywhere but P2 on the V1, and since
+# 2.41.14's moved spots (BUILD-SPEC P-8: P4 and R1 came 4 cm nearer the arm's side) P4 22 and R1 21 on the V1 at the
+# observation pose, every one above SPOT_MIN_TAGS (20).
+_OBSERVE_SEEN = {('v1', 'P2'): 20, ('v1', 'P4'): 22, ('v1', 'R1'): 21}
 
 
 @pytest.mark.parametrize('kind', KINDS)
@@ -409,8 +412,9 @@ def test_every_sheet_stays_within_50_cm_beside_the_robot():
         assert fp[:, 0].min() >= -0.30 and fp[:, 0].max() <= 0.50 and np.abs(fp[:, 1]).max() <= 0.50, s.name
 
 
-# f.x − d.x of every turned spot (spec 5.2, measured): its sign says „nach hinten" (< 0) or „zum Roboter" (> 0).
-_TURN_FX_MINUS_DX = {'P3': -0.52, 'P4': 0.67, 'P6': -0.29, 'P7': 0.55, 'R3': 0.65, 'R4': -0.08}
+# f.x − d.x of every turned spot (spec 5.2, measured; P4 and R3 at their 2.41.14 places, P-8): its sign says
+# „nach hinten" (< 0) or „zum Roboter" (> 0).
+_TURN_FX_MINUS_DX = {'P3': -0.52, 'P4': 0.68, 'P6': -0.29, 'P7': 0.55, 'R3': 0.62, 'R4': -0.08}
 
 
 def test_the_labels_say_what_the_spot_is():
@@ -735,16 +739,17 @@ def test_a_tag_far_off_the_photo_s_own_fit_is_dropped():
 
 # Every spot's clearance from the arm (m: the sheet's 7 × 9 samples to the arm's link segments minus the 35 mm
 # capsule), at HOME and at the observation pose, both arms. Computed by ``spot_arm_clearance_m`` (2026-12-06) and
-# equal, at its 1 mm rounding, to the probes' independent ``check_plan.py`` (``probes/final/check.log``).
+# equal, at its 1 mm rounding, to the probes' independent ``check_plan.py`` (``probes/final/check.log``); P4, R1 and
+# R3 at their 2.41.14 places (BUILD-SPEC P-8, ``test/proofs_2_41_13/out/p8_spots.json``).
 _CLEARANCES = {
-    ('v1', 'home'): {'P1': 0.0669, 'P2': 0.2151, 'P3': 0.1755, 'P4': 0.2445, 'P5': 0.1667, 'P6': 0.0818,
-                     'P7': 0.1713, 'P8': 0.1834, 'R1': 0.1872, 'R2': 0.1774, 'R3': 0.2620, 'R4': 0.0750},
-    ('v1', 'obs'): {'P1': 0.0669, 'P2': 0.2151, 'P3': 0.1755, 'P4': 0.2445, 'P5': 0.1667, 'P6': 0.0851,
-                    'P7': 0.1713, 'P8': 0.2561, 'R1': 0.1872, 'R2': 0.1774, 'R3': 0.2620, 'R4': 0.1614},
-    ('omx', 'home'): {'P1': 0.0680, 'P2': 0.2014, 'P3': 0.1676, 'P4': 0.2446, 'P5': 0.1673, 'P6': 0.0761,
-                      'P7': 0.1688, 'P8': 0.1618, 'R1': 0.1522, 'R2': 0.1565, 'R3': 0.2631, 'R4': 0.0815},
-    ('omx', 'obs'): {'P1': 0.0680, 'P2': 0.2104, 'P3': 0.1691, 'P4': 0.2446, 'P5': 0.1673, 'P6': 0.0796,
-                     'P7': 0.1688, 'P8': 0.2459, 'R1': 0.1808, 'R2': 0.1693, 'R3': 0.2631, 'R4': 0.1521},
+    ('v1', 'home'): {'P1': 0.0669, 'P2': 0.2151, 'P3': 0.1755, 'P4': 0.2357, 'P5': 0.1667, 'P6': 0.0818,
+                     'P7': 0.1713, 'P8': 0.1834, 'R1': 0.1699, 'R2': 0.1774, 'R3': 0.2516, 'R4': 0.0750},
+    ('v1', 'obs'): {'P1': 0.0669, 'P2': 0.2151, 'P3': 0.1755, 'P4': 0.2357, 'P5': 0.1667, 'P6': 0.0851,
+                    'P7': 0.1713, 'P8': 0.2561, 'R1': 0.1699, 'R2': 0.1774, 'R3': 0.2516, 'R4': 0.1614},
+    ('omx', 'home'): {'P1': 0.0680, 'P2': 0.2014, 'P3': 0.1676, 'P4': 0.2373, 'P5': 0.1673, 'P6': 0.0761,
+                      'P7': 0.1688, 'P8': 0.1618, 'R1': 0.1597, 'R2': 0.1565, 'R3': 0.2501, 'R4': 0.0815},
+    ('omx', 'obs'): {'P1': 0.0680, 'P2': 0.2104, 'P3': 0.1691, 'P4': 0.2373, 'P5': 0.1673, 'P6': 0.0796,
+                     'P7': 0.1688, 'P8': 0.2459, 'R1': 0.1650, 'R2': 0.1693, 'R3': 0.2501, 'R4': 0.1521},
 }
 
 
@@ -1182,12 +1187,27 @@ def test_dropping_photos_that_leave_the_set_incomplete_asks_for_more():
     assert got.ok and set(got.dropped) == {1, 2}, (got.code, got.dropped)
 
 
-@pytest.mark.parametrize('name,lens', [('lens_f_29', HS.Lens(1180.0, 1.0, 959.5, 539.5, 0.03, -0.05)),   # f outside LENS_BAND
-                                       ('lens_pp_29', HS.Lens(1040.0, 1.0, 1040.0, 539.5, 0.03, -0.05))])  # pp 80 px off
-def test_a_lens_outside_the_lens_gates_is_refused(name, lens):
-    result = HH.solve(still_photos(frozen_poses(name), np.random.default_rng(29), lens=lens))
+# 2.41.14 (P4): one lens per LENS_BAND range, the nominal lens with ONE parameter beyond its range (2.41.12's two
+# cases, f 1180 and a principal point 80 px off with k1 0.03, now lie inside f's range and refuse only by k1);
+# photographed at the 2.41.4 call sites' frozen poses.
+_OUTSIDE_THE_BAND = (
+    ('lens_f', 'lens_f_29', HS.Lens(1120.0, 1.0, 979.5, 539.5, -0.135, -0.005)),       # f below 1150
+    ('lens_f', 'lens_f_29', HS.Lens(1330.0, 1.0, 979.5, 539.5, -0.135, -0.005)),       # f above 1300
+    ('lens_cx', 'lens_pp_29', HS.Lens(1251.0, 1.0, 1060.0, 539.5, -0.135, -0.005)),    # cx beyond 1039.5
+    ('lens_cy', 'lens_pp_29', HS.Lens(1251.0, 1.0, 979.5, 595.0, -0.135, -0.005)),     # cy beyond 579.5
+    ('lens_aspect', 'lens_f_29', HS.Lens(1251.0, 1.025, 979.5, 539.5, -0.135, -0.005)),  # aspect beyond 1.015
+    ('lens_k1', 'lens_f_29', HS.Lens(1251.0, 1.0, 979.5, 539.5, -0.02, -0.005)),       # k1 above -0.05
+    ('lens_k2', 'lens_f_29', HS.Lens(1251.0, 1.0, 979.5, 539.5, -0.135, 0.08)),        # k2 above 0.05
+    ('lens_k2', 'lens_f_29', HS.Lens(1251.0, 1.0, 979.5, 539.5, -0.135, -0.08)),       # k2 below -0.05
+)
+
+
+@pytest.mark.parametrize('gate,poses,lens', _OUTSIDE_THE_BAND)
+def test_a_lens_outside_the_lens_gates_is_refused(gate, poses, lens):
+    result = HH.solve(still_photos(frozen_poses(poses), np.random.default_rng(29), lens=lens))
     assert result.rms_px <= HH.RMS_MAX_PX
     assert not result.ok and result.code == 'lens' and result.message_de == T.HANDHELD_FAILED_BY_REASON_DE['lens']
+    assert [g for g, ok in result.gates.items() if not ok] == [gate], result.gates
 
 
 def test_the_solve_still_takes_photos_of_the_plate():
@@ -1420,7 +1440,9 @@ def test_result_dict_keeps_the_plate_era_keys_and_adds_the_board_s():
     assert data['v'] == 1 and data['image_size'] == [W, H] and data['kb'] == result.kb
     assert set(data['kb']) == {'f', 'aspect', 'cx', 'cy', 'k1', 'k2'}
     q = data['quality']
-    assert q['views'] == len(photos) and q['cells'] == 12 and q['rms_px'] == result.rms_px
+    # 11 of the 12 image areas: 2.41.14's in-band test lens (f 1215, the 2.41.12 one f 1100) puts the frozen
+    # guided set's board into 11 of them (every candidate in-band lens tried, f 1215 to 1290, gives 11)
+    assert q['views'] == len(photos) and q['cells'] == 11 and q['rms_px'] == result.rms_px
     assert q['board_views'] == len(photos) and q['plate_views'] == 0 and q['dropped'] == 0
     assert q['grade'] == result.quality and 'bow_mm' in q and 'anisotropy' in q
     assert q['spots'] == [''] * len(photos) and q['skipped'] == []            # the frozen set: photos without spots
@@ -1620,10 +1642,11 @@ def test_a_full_handheld_run_writes_the_lens_and_asks_for_the_arm_check(kind, tm
 
 @pytest.mark.parametrize('kind', KINDS)
 def test_a_handheld_run_that_fails_its_gates_writes_nothing_and_says_why(kind, tmp_path):
-    """A lens whose focal length lies outside the contract's band: the set completes, the solve refuses it,
-    nothing is written, the state and the Protokoll say why."""
+    """A lens whose focal length lies outside the contract's band (f 1330 > 1300; 2.41.12's f 1180 is inside
+    2.41.14's band): the set completes, the solve refuses it, nothing is written, the state and the Protokoll say
+    why."""
     env = _handheld_env(kind, tmp_path)
-    env.lens = HS.Lens(1180.0, 1.0, 959.5, 539.5, 0.03, -0.05)
+    env.lens = HS.Lens(1330.0, 1.0, 979.5, 539.5, -0.135, -0.005)
     assert env.svc.start('handheld')[0]
     _complete(env, np.random.default_rng(24))
     assert HH.read(str(tmp_path), (W, H), camera_profile_id=CAM_ID) is None
@@ -1709,13 +1732,34 @@ def test_cancel_stops_the_handheld_step_writes_nothing_and_releases_everything(k
     assert env.svc.state()['state'] == before['state'] and len(env.detects) == n
 
 
+def test_a_refused_handheld_solve_logs_the_gate_and_its_number(tmp_path):
+    """2.41.14 (WP-R1): a handheld solve refused by the lens gate logs ONE English line naming the failing gate, its
+    reading and its limit (f 1330 against LENS_BAND's 1150..1300); the existing summary line stays."""
+    env = _handheld_env('v1', tmp_path)
+    internal = []
+    env.svc._log_internal = internal.append
+    env.lens = HS.Lens(1330.0, 1.0, 979.5, 539.5, -0.135, -0.005)
+    assert env.svc.start('handheld')[0]
+    _complete(env, np.random.default_rng(24))
+    lines = [x for x in internal if x.startswith('handheld solve refused: ')]
+    assert len(lines) == 1, internal
+    assert lines[0].startswith('handheld solve refused: lens; failed lens_f=') and '(limit 1150..1300)' in lines[0]
+    assert abs(float(lines[0].split('lens_f=', 1)[1].split(' ', 1)[0]) - 1330.0) < 15.0, lines[0]
+    assert any(x.startswith('handheld solve lens: ') for x in internal)
+    readings = HH.gate_readings(HH.Result(False, 'lens', '', {'f': 1330.0, 'aspect': 1.0, 'cx': 979.5, 'cy': 539.5,
+                                                              'k1': -0.135, 'k2': -0.005}, 0.2, {}, bow_m=0.001))
+    assert [r[0] for r in readings] == ['rms', 'bow', 'lens_f', 'lens_cx', 'lens_cy', 'lens_aspect', 'lens_k1',
+                                        'lens_k2', 'lens_field']
+    assert [r[0] for r in AC.failed_readings(readings)] == ['lens_f']
+
+
 def test_after_a_failure_or_a_cancel_the_step_starts_again_from_nothing(tmp_path):
     """„noch einmal starten“: a failed run and a cancelled one leave nothing behind — the next start is a fresh
     capture (no photo, the plan from its first spot, the claim and the camera taken again) and completes to a
     written lens."""
     env = _handheld_env('v1', tmp_path)
     good = env.lens
-    env.lens = HS.Lens(1180.0, 1.0, 959.5, 539.5, 0.03, -0.05)        # outside the band: the first run fails
+    env.lens = HS.Lens(1330.0, 1.0, 979.5, 539.5, -0.135, -0.005)     # f outside the band: the first run fails
     assert env.svc.start('handheld')[0]
     _complete(env, np.random.default_rng(24))
     assert env.svc.state()['code'] == 'handheld_failed'
@@ -2090,7 +2134,10 @@ def test_the_picture_is_green_only_in_place(tmp_path):
     assert env.svc.start('handheld')[0]
     capture = env.svc._handheld.capture
     p1 = capture.spot
-    sequence = [HS.facing(env.lens, 400, 300, 0.5)] * 2 + [_at_current_spot(env, HH.Spot('P1', 'flat', 0.18, -0.25))]
+    # 11 cm beside P1 (0.10, -0.25) is 'close' (6.9° on this kit, between 5° and 10°); 2.41.12 used 8 cm, which
+    # reads 4.9° here — in place — because this kit's true principal point lies 51 px beside the nominal lens the
+    # match assumes (2.41.14's production population, σ 20 px), where 2.41.12's lay nearer
+    sequence = [HS.facing(env.lens, 400, 300, 0.5)] * 2 + [_at_current_spot(env, HH.Spot('P1', 'flat', 0.21, -0.25))]
     sequence += [_at_current_spot(env, p1)] * 3 + [_at_current_spot(env, p1)]
     seen = []
     for pose in sequence:

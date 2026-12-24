@@ -4,7 +4,8 @@ contract in three places, the German words.
 ``data_editor_v3._build`` copies, after ``assemble`` and before
 ``verify_or_raise``, ONE source's stamp file byte for byte (a later ``v``
 survives a delete or a split) and several sources' common stamp (a merge of
-stampless datasets writes none); several sources that do not share one profile
+stampless datasets writes none; sources of one known framing at two JPEG
+qualities keep the first source's id); several sources that do not share one profile
 never produce an output (the engine refuses them first; the copy fails closed).
 Driven through the fake engine of ``test_data_editor_v3_gate.py`` (deps-free).
 
@@ -34,6 +35,10 @@ LINT = REPO_ROOT / '.github' / 'scripts' / 'german_detail_lint.py'
 STAMP = 'meta/edubotics_scene_camera.json'
 TOWER = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"3efca10f3a05","platform":"windows"}'
 TOWER_PI = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"8b7f72cb250c","platform":"pi"}'
+# 2.41.14's window (scene_split.profile_id(80), stage 2 INTER_LINEAR): another framing than TOWER's 1280x960 one
+TOWER_NEW = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"9ea91e4e21e0","platform":"windows"}'
+# the same window with stage 2 INTER_AREA (2.41.14 as built, never shipped): the same framing as TOWER_NEW
+TOWER_AREA = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"6fd28036e598","platform":"pi"}'
 LATER = b'{"v": 2, "scene_camera_profile": "tower_v2", "lens": "wide"}\n'
 NINE = ('version', 'robot', 'fps', 'cameras', 'joints', 'video', 'stats', 'scene_camera', 'record_rule')
 
@@ -119,8 +124,66 @@ class SeveralSourcesCarryTheirCommonStamp(_Daten):
         self.assertEqual(self.stamp_of(out), TOWER)
         out2 = self.tmpdir / 'student' / 'ac'
         self.v3.merge_datasets_v3([str(a), str(c)], str(out2))
+        # one framing at Windows' q 80 and the Pi's q 95: the first source's id keeps the framing (verify m7)
         self.assertEqual(json.loads(self.stamp_of(out2)),
-                         {'v': 1, 'scene_camera_profile': 'tower_v1', 'profile_id': None, 'platform': None})
+                         {'v': 1, 'scene_camera_profile': 'tower_v1', 'profile_id': '3efca10f3a05', 'platform': None})
+        out3 = self.tmpdir / 'student' / 'ca'
+        self.v3.merge_datasets_v3([str(c), str(a)], str(out3))
+        self.assertEqual(json.loads(self.stamp_of(out3))['profile_id'], '8b7f72cb250c')
+
+    def test_a_windows_and_pi_merge_then_never_merges_with_the_new_framing(self):
+        """verify m7: the old-framing Windows + Pi merge keeps its framing, so a later merge with a 2.41.14-window
+        dataset fails closed (with the null id the stamp used to carry, it went through)."""
+        a, c, n = self.tree('a', 2, TOWER), self.tree('c', 2, TOWER_PI), self.tree('n', 2, TOWER_NEW)
+        ac = self.tmpdir / 'student' / 'ac'
+        self.assertEqual(self.v3.merge_datasets_v3([str(a), str(c)], str(ac)), 4)
+        out = self.tmpdir / 'student' / 'acn'
+        with self.assertRaises(self.v3.DataEditError) as ctx:
+            self.v3.merge_datasets_v3([str(ac), str(n)], str(out))
+        self.assertEqual(str(ctx.exception), G.T.RUN_EDIT_FAILED_DE)
+        self.assertFalse(out.exists())
+        self.assertFalse((self.tmpdir / 'student' / 'acn.tmp_edit').exists())
+        self.assertEqual(json.loads(self.stamp_of(ac))['profile_id'], '3efca10f3a05', 'the source is unchanged')
+        self.assert_no_temp_file()
+
+    def test_a_known_framing_beside_a_null_id_keeps_its_framing(self):
+        """verify m9: a tower dataset whose recording began before the camera state arrived carries a null id; merged
+        with a known-framing dataset the output keeps that framing (in either order), and a later merge with the
+        2.41.14 window fails closed."""
+        null = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":null,"platform":"pi"}'
+        a, u = self.tree('a', 2, TOWER), self.tree('u', 2, null)
+        for order, name in (([a, u], 'au'), ([u, a], 'ua')):
+            out = self.tmpdir / 'student' / name
+            self.assertEqual(self.v3.merge_datasets_v3([str(r) for r in order], str(out)), 4)
+            self.assertEqual(json.loads(self.stamp_of(out))['profile_id'], '3efca10f3a05')
+        n = self.tree('n', 2, TOWER_NEW)
+        bad = self.tmpdir / 'student' / 'aun'
+        with self.assertRaises(self.v3.DataEditError) as ctx:
+            self.v3.merge_datasets_v3([str(self.tmpdir / 'student' / 'au'), str(n)], str(bad))
+        self.assertEqual(str(ctx.exception), G.T.RUN_EDIT_FAILED_DE)
+        self.assertFalse(bad.exists())
+        self.assert_no_temp_file()
+
+    def test_two_framings_never_make_one_output(self):
+        """2.41.14 (P8): two tower datasets of two recorded windows; the real
+        engine refuses them first (check_compatible's scene_camera), this fake
+        engine does not, so the stamp copy itself fails closed."""
+        a, b = self.tree('a', 2, TOWER), self.tree('b', 2, TOWER_NEW)
+        out = self.tmpdir / 'student' / 'ab'
+        with self.assertRaises(self.v3.DataEditError) as ctx:
+            self.v3.merge_datasets_v3([str(a), str(b)], str(out))
+        self.assertEqual(str(ctx.exception), G.T.RUN_EDIT_FAILED_DE)
+        self.assertFalse(out.exists())
+        self.assertFalse((self.tmpdir / 'student' / 'ab.tmp_edit').exists())
+
+    def test_the_two_reductions_of_one_window_merge(self):
+        """Owner decision Q1 (2026-12-21): stage 2 became INTER_LINEAR; a dataset stamped with the same window's
+        INTER_AREA id is the same framing, so the merge goes through and keeps the first source's id."""
+        a, n = self.tree('a', 2, TOWER_AREA), self.tree('n', 2, TOWER_NEW)
+        out = self.tmpdir / 'student' / 'an'
+        self.assertEqual(self.v3.merge_datasets_v3([str(a), str(n)], str(out)), 4)
+        self.assertEqual(json.loads(self.stamp_of(out))['profile_id'], '6fd28036e598')
+        self.assert_no_temp_file()
 
     def test_two_scene_cameras_never_make_one_output(self):
         # the real engine refuses them first (check_compatible); this fake engine
@@ -153,7 +216,7 @@ class TheContractInThreePlaces(unittest.TestCase):
 
     def test_the_library_names_every_entrys_profile(self):
         src = (PKG / 'daten' / 'library.py').read_text(encoding='utf-8')
-        self.assertIn("'scene_camera_profile': scene_provenance.dataset_profile(path)", src)
+        self.assertIn("'scene_camera_profile': scene_provenance.dataset_profile(path, PC.unreadable)", src)
 
 
 class TheGermanWords(unittest.TestCase):
@@ -172,6 +235,7 @@ class TheGermanWords(unittest.TestCase):
             'resume legacy->tower': R.resume_scene_camera_de('Würfel', 'legacy', 'tower_v1'),
             'resume tower->legacy': R.resume_scene_camera_de('Würfel', 'tower_v1', 'legacy'),
             'stamp failed': R.scene_stamp_failed_de('Würfel'),
+            'resume framing': R.resume_scene_framing_de('Würfel'),
             'sceneBad': self.page['sceneBad'],
             'sceneUnknown': self.page['sceneUnknown'],
         }

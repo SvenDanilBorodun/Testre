@@ -10,7 +10,7 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import useDatenSession, { HINT_POLL_MS } from '../hooks/useDatenSession';
+import useDatenSession, { HINT_POLL_MAX_MS, HINT_POLL_MS, UNREADABLE_SLOW_MS } from '../hooks/useDatenSession';
 import { cardPhase } from '../model/libraryState';
 
 const FP = 'fp-lena';
@@ -138,6 +138,42 @@ describe('useDatenSession', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(HINT_POLL_MS + 10); });
     await waitFor(() => expect(result.current.lib.local['lena/omx_f_a'].hint_episodes).toBe(3));
     expect(requests.slice(before).some((u) => u.includes('hub=0'))).toBe(true);
+  });
+
+  it('asks again for a dataset the robot could not read, with the hub, until it can', async () => {
+    const unreadable = { id: 'lena/omx_f_a', ns: 'lena', name: 'omx_f_a', state: 'unreadable' };
+    world.local = [unreadable];
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { result } = mount();
+    await waitFor(() => expect(result.current.lib.local['lena/omx_f_a']?.state).toBe('unreadable'));
+    const asked = () => requests.filter((u) => u.includes('ids=lena%2Fomx_f_a')).length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(HINT_POLL_MS + 10); });
+    await waitFor(() => expect(asked()).toBe(1));
+    expect(requests[requests.length - 1]).toBe('/daten-api/v1/lib/LIB/library?ns=lena&hub=1&ids=lena%2Fomx_f_a');
+    global.fetch.mockImplementationOnce((url) => {
+      requests.push(url);
+      return Promise.resolve({ ok: false, status: 500, headers: { get: () => null }, json: () => Promise.resolve({ error: 'internal' }) });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HINT_POLL_MS + 10); });
+    await waitFor(() => expect(asked()).toBe(2));
+    await act(async () => { await vi.advanceTimersByTimeAsync(HINT_POLL_MS + 10); });
+    await waitFor(() => expect(asked()).toBe(3)); // an error for an answer ends nothing
+    expect(result.current.neverAnswering).toEqual([]);
+    // Held for good: it goes on asking, but slowly, and the page may offer what needs no look into it.
+    await act(async () => { await vi.advanceTimersByTimeAsync(HINT_POLL_MAX_MS); });
+    await waitFor(() => expect(result.current.neverAnswering).toEqual(['lena/omx_f_a']));
+    const later = asked();
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNREADABLE_SLOW_MS * 2 + 100); });
+    await waitFor(() => expect(asked()).toBeGreaterThan(later));
+    expect(asked()).toBeLessThanOrEqual(later + 3);
+    world.local = [local('lena/omx_f_a')];
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNREADABLE_SLOW_MS + 10); });
+    await waitFor(() => expect(result.current.lib.local['lena/omx_f_a'].state).toBe('ok'));
+    expect(result.current.lib.sync['lena/omx_f_a'].state).toBe('current');
+    expect(result.current.neverAnswering).toEqual([]);
+    const done = requests.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNREADABLE_SLOW_MS * 2); });
+    expect(requests.length).toBe(done);
   });
 
   it('before the first daten_state message an in_session card is neutral; the first message re-fetches it', async () => {

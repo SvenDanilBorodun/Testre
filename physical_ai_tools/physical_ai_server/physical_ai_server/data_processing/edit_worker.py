@@ -254,7 +254,8 @@ def run_edit(
 
     except Exception as e:  # noqa: BLE001 — boundary to the engine / the legacy editor
         logger.error(f'Error in dataset edit: {e!r}')
-        return {'success': False, 'message': t.RUN_EDIT_FAILED_DE, 'code': 'internal'}
+        return {'success': False, 'code': 'internal',
+                'message': t.failure_de(e, dataset_paths.platform_compat, t.RUN_EDIT_FAILED_DE)}
 
 
 def build_command(python_exe: str, nice_level: str = '19') -> List[str]:

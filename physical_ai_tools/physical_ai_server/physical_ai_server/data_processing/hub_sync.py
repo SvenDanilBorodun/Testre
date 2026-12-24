@@ -98,8 +98,9 @@ _STAGE_LOCK_POLL_S = 0.02
 
 class Refused(Exception):
     """A refusal of the hub side; ``code`` is the machine code (``namespace``,
-    ``hub_changed``, ``hub_differs``, ``in_session``, ``local_broken`` or a
-    download code: ``exists``, ``stale``, ``invalid``, ``disk``, ``broken``,
+    ``hub_changed``, ``hub_differs``, ``in_session``, the local gate's ``damaged``,
+    ``not_known``, ``not_checked`` and ``local_broken``, or a download code:
+    ``exists``, ``stale``, ``invalid``, ``disk``, ``broken``,
     ``old_format``, ``other_robot``, ``unsupported``, ``not_found``,
     ``tmp_stuck``); ``extra`` carries numbers a caller may show
     (``free``/``need``)."""
@@ -157,7 +158,7 @@ def release_lock(fd):
         pass
 
 
-def swap_in(tmp, target, rec, tmp_suffix, bak_suffix, check=None):
+def swap_in(tmp, target, rec, tmp_suffix, bak_suffix, check=None, progress=None):
     """``tmp`` → ``target`` with the record made true in the same transaction
     (H-8): the record that will describe ``target`` is written first as
     ``.<name>.sync.next.json`` (it names the swap's tmp/bak suffixes), then
@@ -165,20 +166,28 @@ def swap_in(tmp, target, rec, tmp_suffix, bak_suffix, check=None):
     removed (H-1: the content it warned about is gone), the bak dropped.
     ``rec`` None writes no record. ``check(target)`` (optional) re-verifies the
     promoted tree before the record is promoted; a failure rolls the swap back
-    and re-raises. ``recover`` finishes or undoes any break."""
+    and re-raises. ``recover`` finishes or undoes any break.
+
+    Nothing old goes before the new is on the disk (2026-12-24): ``tmp`` is flushed
+    before it gets the name, and the names before the bak goes. The system writes a
+    new file up to half a minute late, but its name and the removal of an old one
+    within seconds: a power cut soon after an edit took the whole dataset, and the
+    page had said done. ``progress(done, total)``: the files flushed."""
     target = Path(target)
     nxt = S.record_next_path(target)
-    S.write_json_atomic(nxt, {'record': rec, 'tmp': tmp_suffix, 'bak': bak_suffix})
     bak = Path(f'{target}{bak_suffix}') if target.exists() else None
-    if bak:
-        shutil.rmtree(bak, ignore_errors=True)
-        target.rename(bak)
     promoted = False
     try:
+        S.platform_compat.fsync_tree(tmp, progress)
+        S.write_json_atomic(nxt, {'record': rec, 'tmp': tmp_suffix, 'bak': bak_suffix})
+        if bak:
+            remove_backup(bak)
+            target.rename(bak)
         Path(tmp).rename(target)
         promoted = True
         if check is not None:
             check(target)
+        S.platform_compat.fsync_folder(target.parent)
     except BaseException:
         # roll back: the old copy (or nothing) at target, no next record, no tmp
         if promoted:
@@ -190,21 +199,49 @@ def swap_in(tmp, target, rec, tmp_suffix, bak_suffix, check=None):
         raise
     _promote_next(target, nxt)
     if bak:
-        shutil.rmtree(bak, ignore_errors=True)
+        remove_backup(bak)
+
+
+def remove_backup(bak):
+    """``X.bak_*`` goes, but first it loses its name, in one rename: what is called a backup is whole at any moment, and
+    whoever finds one may go back to it. Its removal was cut off once, a split was undone afterwards, and the half that was
+    left of the backup took the place of a whole dataset (2026-12-24). What is left of ``X.trash_edit`` is nobody's dataset
+    and goes at the next start, or with the next backup of ``X``."""
+    bak = Path(bak)
+    if not bak.exists():
+        return
+    trash = bak.with_name(bak.name.removesuffix(bak.suffix) + TRASH_SUFFIX)
+    shutil.rmtree(trash, ignore_errors=True)
+    try:
+        bak.rename(trash)
+        S.platform_compat.fsync_folder(bak.parent)
+    except OSError:                                   # it stays, and it is whole
+        return
+    shutil.rmtree(trash, ignore_errors=True)
+
+
+def drop_backup(bak, *new):
+    """The old copy of an edit that was cut off goes, once the disk has the ``new`` ones: who
+    made them may have been a release that did not wait for it."""
+    if not Path(bak).exists():
+        return
+    for dataset in new:
+        S.platform_compat.fsync_tree(dataset)
+        S.platform_compat.fsync_folder(Path(dataset).parent)
+    remove_backup(bak)
 
 
 def _promote_next(target, nxt):
-    try:
-        j = json.loads(Path(nxt).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+    j = S.read_json(nxt)
+    if j is None:
         return
-    if isinstance(j, dict) and j.get('record') is not None:
+    if j.get('record') is not None:
         S.write_record(target, j['record'])
     Path(nxt).unlink(missing_ok=True)
     S.session_marker_path(target).unlink(missing_ok=True)
 
 
-def recover(target):
+def recover(target, *, keep_builds=False):
     """One dataset's recovery (boot recovery, and the download supervisor right
     after it killed a worker, H-9), under the dataset's lock (the caller's):
     decided by the rename state alone, never by hashing (P32's four states).
@@ -216,15 +253,13 @@ def recover(target):
       crash marker removed;
     * a next record whose tmp still exists: the swap never started → dropped;
     * ``X.bak_*`` WITH ``X``: removed; every tmp dir of ``X``: removed (LAST, so a
-      caller that recovers before removing the tmp sees the true state, U-1)."""
+      caller that recovers before removing the tmp sees the true state, U-1).
+
+    ``keep_builds``: the tmp dirs stay. One may be the other half of a split that is
+    not decided (``data_editor_v3.recover_split``)."""
     target = Path(target)
     nxt = S.record_next_path(target)
-    try:
-        j = json.loads(nxt.read_text(encoding='utf-8'))
-        if not isinstance(j, dict):
-            j = None
-    except (OSError, ValueError):
-        j = None
+    j = S.read_json(nxt)
     baks = [Path(f'{target}{x}') for x in BAK_SUFFIXES]
     bak = next((b for b in baks if b.exists()), None)
     if bak and not target.exists():                   # broke between the two renames: roll back
@@ -235,9 +270,9 @@ def recover(target):
     else:
         nxt.unlink(missing_ok=True)                   # the swap never started (or never wrote a record)
     for b in baks:
-        if b.exists() and target.exists():
-            shutil.rmtree(b, ignore_errors=True)
-    for x in TMP_SUFFIXES:
+        if target.exists():
+            drop_backup(b, target)
+    for x in () if keep_builds else TMP_SUFFIXES:
         shutil.rmtree(f'{target}{x}', ignore_errors=True)
 
 
@@ -329,7 +364,7 @@ def _gate_cheap(root):
     if S.session_marker_path(root).exists():
         raise Refused('in_session', 'crash marker')
     if not (root / 'meta' / 'info.json').is_file():
-        raise Refused('local_broken', 'no meta/info.json')
+        raise Refused('damaged', 'no meta/info.json')
 
 
 def local_gate(root, rec, sha=None, *, integrity=True):
@@ -337,8 +372,11 @@ def local_gate(root, rec, sha=None, *, integrity=True):
     record vouches for (``files``: data/, meta/episodes/, videos/ as last known
     good) still has its sha256 — an already-synced video included; the dataset
     loads and every episode is whole (``v3_surgery.integrity``, which does not
-    re-read the vouched-for videos). ``sha`` = {path: sha256} when the caller
-    hashed the files anyway (the upload); else the vouched-for files are hashed.
+    re-read the vouched-for videos). A ``damaged`` one, and one that LeRobot alone
+    refuses for a reason nobody knows (``not_known``), is noted for Daten's
+    „Reparieren“ and stays open for everything else; what this PC cannot check is
+    ``not_checked``. ``sha`` = {path: sha256} when the caller hashed the files
+    anyway (the upload); else the vouched-for files are hashed.
     ``integrity=False``: the caller ran the whole gate earlier in the same
     upload (a repo that does not exist yet), only the hashes are compared again."""
     V = _sibling('v3_surgery')
@@ -348,14 +386,19 @@ def local_gate(root, rec, sha=None, *, integrity=True):
     if sha is None:
         sha = {p: S.sha256_file(root / p) for p in known if (root / p).is_file()}
     changed = sorted(p for p, h in known.items() if sha.get(p) != h)
+    if integrity:
+        try:
+            V.integrity(root, known_good=frozenset(known).difference(changed))
+        except V.SurgeryError as e:
+            S.note_damage(root)
+            raise Refused('damaged', str(e)) from e
+        except V.NotChecked as e:
+            if e.pcs:
+                raise Refused('not_checked', str(e)) from e
+            S.note_damage(root)
+            raise Refused('not_known', str(e)) from e
     if changed:
         raise Refused('local_broken', f'changed on disk since the last sync: {changed[0]}')
-    if not integrity:
-        return
-    try:
-        V.integrity(root, known_good=frozenset(known))
-    except V.SurgeryError as e:
-        raise Refused('local_broken', str(e)) from e
 
 
 # ── remember the state first (T2-1) ────────────────────────────────────────────
@@ -373,9 +416,9 @@ def sync_snapshot(root):
         base = root / top
         if not base.is_dir():
             continue
-        for p in base.rglob('*'):
+        for p in S.platform_compat.files_below(base):
             rel = p.relative_to(root)
-            if p.is_file() and '.cache' not in rel.parts:
+            if '.cache' not in rel.parts:
                 s = p.stat()
                 out[rel.as_posix()] = (s.st_size, s.st_mtime_ns, s.st_ino)
     return out
@@ -490,9 +533,9 @@ def _local_ops(root, hub_files):
     from huggingface_hub import CommitOperationAdd, CommitOperationDelete
     root = Path(root)
     adds = []
-    for p in sorted(root.rglob('*')):
+    for p in sorted(S.platform_compat.files_below(root)):
         rel = p.relative_to(root).as_posix()
-        if p.is_file() and (rel.startswith(S.SYNC_TOP) or rel == 'README.md') and '.cache' not in rel.split('/'):
+        if (rel.startswith(S.SYNC_TOP) or rel == 'README.md') and '.cache' not in rel.split('/'):
             adds.append(CommitOperationAdd(path_in_repo=rel, path_or_fileobj=str(p)))
     local = {a.path_in_repo for a in adds}
     dels = [CommitOperationDelete(path_in_repo=f) for f in sorted(hub_files)
@@ -542,7 +585,7 @@ def upload(root, repo, *, expected=UNSET, private=True, api=None, progress=None,
 
     Returns ``{'commit', 'tag': 'ok'|'newer'|'failed'|'unconfirmed', 'tag_ok',
     'unconfirmed', 'private', 'files'}``. Raises ``Refused`` (``in_session``,
-    ``local_broken``, ``namespace``, ``hub_changed``, ``hub_differs``) or the
+    the local gate's codes, ``namespace``, ``hub_changed``, ``hub_differs``) or the
     library's own error (the caller classifies it); in every raising case
     nothing of ours was committed, and a dataset the local gate refuses never
     creates a repo (V1-6: the gate runs before ``create_repo`` when there is
@@ -622,8 +665,8 @@ def _verify_against_listing(tmp, listing, progress=None):
     ``progress(bytes_hashed)`` after every file is the heartbeat the supervisor
     counts as progress while nothing new arrives in the tmp (H-10)."""
     tmp = Path(tmp)
-    have = {p.relative_to(tmp).as_posix() for p in tmp.rglob('*')
-            if p.is_file() and '.cache' not in p.relative_to(tmp).parts}
+    have = {p.relative_to(tmp).as_posix() for p in S.platform_compat.files_below(tmp)
+            if '.cache' not in p.relative_to(tmp).parts}
     if have != set(listing):
         raise Refused('broken', f'files {sorted(have ^ set(listing))[:3]}')
     out, done = {}, 0
@@ -728,7 +771,7 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
     ``'no_base': True`` for a base the hub no longer has). Raises ``Refused``
     (``invalid``, ``exists``, ``stale``, ``not_found``, ``disk`` (with
     ``free``/``need``), ``broken``, ``old_format``, ``other_robot``,
-    ``unsupported``, ``in_session``, ``local_broken``, ``namespace``,
+    ``unsupported``, ``in_session``, the local gate's codes, ``namespace``,
     ``tmp_stuck``) or the library's own error; the tmp is always removed on
     failure."""
     from huggingface_hub import snapshot_download
@@ -742,12 +785,13 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
     tmp = tmp_path_of(target, mode)
     lock = stage_lock(target)                             # this stage's own lock (G-3)
     try:
+        _sibling('data_editor_v3').settle_edit(target)    # else the only old copy goes with the swap
         if mode in ('new', 'copy') and target.exists():
             raise Refused('exists')
         if mode == 'replace':                             # T-1: never over a copy the page did not see
             if not target.exists():
                 raise Refused('not_found', 'no local copy')
-            if S.meta_digest(target) != meta_digest:
+            if not S.is_what_was_shown(target, meta_digest):
                 raise Refused('stale')
         if mode == 'keep':                                # an upload path: refused before anything is fetched
             local_gate(target, S.own_record(target, repo))
@@ -787,18 +831,17 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
         if mode == 'base':
             fetched = _link_base_videos(api, repo, revision, target, tmp_path_of(target, 'keep'), tmp, token)
         else:
-            try:
-                meta = json.loads((tmp / 'meta' / 'info.json').read_text(encoding='utf-8'))
-            except (OSError, ValueError) as e:
-                raise Refused('broken', 'meta/info.json') from e
+            meta = S.read_json(tmp / 'meta' / 'info.json')
+            if meta is None:
+                raise Refused('broken', 'meta/info.json')
             if not str(meta.get('codebase_version', '')).startswith('v3'):
                 raise Refused('old_format')
             if robot_type and meta.get('robot_type') != robot_type:
                 raise Refused('other_robot')
             try:
                 V.Source(tmp)
-                from lerobot.datasets.lerobot_dataset import LeRobotDataset
-                LeRobotDataset('download/check', root=tmp)
+                opened = _sibling('lerobot_local').LeRobotDataset
+                opened('download/check', root=tmp)
             except V.SurgeryError as e:
                 raise Refused('unsupported' if e.code == 'unsupported' else 'broken', str(e)) from e
             except Exception as e:  # noqa: BLE001
@@ -827,7 +870,9 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
             rec = None
         if before_swap is not None:
             before_swap()
-        swap_in(tmp, target, rec, '.tmp_sync', '.bak_sync')
+        checked = sum(e['size'] for e in listing.values())      # the heartbeat goes on: a flush can take as long as a stall
+        swap_in(tmp, target, rec, '.tmp_sync', '.bak_sync',
+                progress=progress and (lambda done, total: progress(checked + done)))
         return {'revision': revision, 'dir': target, 'files': sha, 'trees': trees, 'private': private,
                 'fetched': 0}
     except BaseException:

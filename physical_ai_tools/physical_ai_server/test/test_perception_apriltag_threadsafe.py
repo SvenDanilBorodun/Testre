@@ -8,12 +8,18 @@ shared C detector → possible segfault of the whole ROS node.
 
 These tests assert the per-detector lock serializes concurrent AprilTag
 detection: a fake detector records whether two ``.detect()`` calls ever overlap.
+
+The library also races against itself, inside its FIRST detection (see
+``Perception._init_apriltag``): the last tests hold the empty picture that comes
+before the first real one.
 """
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
+import types
 
 import numpy as np
 import pytest
@@ -118,3 +124,59 @@ def test_unknown_mode_returns_empty():
     than raising."""
     p = Perception()
     assert p.detect(_img(), camera='scene', mode='color') == []
+
+
+def _perception_with(monkeypatch, on_detect):
+    """A ``Perception`` whose ``pupil_apriltags`` is a fake. ``on_detect(perception,
+    detector, image)`` runs inside every detection."""
+    p = Perception.__new__(Perception)
+
+    class _Detector:
+        def __init__(self, **options):
+            self.options = options
+
+        def detect(self, image):
+            on_detect(p, self, image)
+            return []
+
+    monkeypatch.setitem(
+        sys.modules, 'pupil_apriltags', types.SimpleNamespace(Detector=_Detector))
+    p.__init__()
+    return p
+
+
+def test_the_first_detection_is_an_empty_picture_nobody_else_can_reach(monkeypatch):
+    """The library's threads start inside the first detection, and a real picture
+    there can crash the node. So a new detector sees one empty picture before
+    anybody can hand it a real one."""
+    calls = []
+    p = _perception_with(monkeypatch, lambda perception, detector, image: calls.append(
+        (detector, perception._apriltag_detector, image)))
+
+    assert len(calls) == 1
+    detector, published, image = calls[0]
+    assert p._apriltag_detector is detector
+    assert published is None, 'the detector was handed out before its first detection'
+    assert image.dtype == np.uint8 and image.ndim == 2
+    assert image.min() == image.max(), 'only a picture without an edge ends in runs without a task'
+
+    # The library's own arithmetic (apriltag_quad_thresh.c, AprilTag 3.1.0).
+    threads = detector.options['nthreads']
+    rows, cols = image.shape
+    assert rows >= 4, 'threshold() reads beside its 4 x 4 tiles'
+    assert cols == 32767, 'the widest it takes: the threads start while it is thresholded'
+    union_find = len(range(1, rows, 1 + rows // (10 * threads)))
+    step = 1 + (rows - 1) // threads
+    clusters = len(range(1, rows - 1, step))
+    assert max(union_find, clusters) <= 8, 'the ninth task moves the list under a late thread'
+    cluster_map = int(0.2 * cols * rows) // ((rows - 1) // step + 1)
+    assert 8 * 2 * cluster_map // 2048 >= 8, 'do_gradient_clusters() writes past its memory pools'
+
+
+def test_a_first_detection_that_fails_leaves_the_detector_off(monkeypatch):
+    def fail(perception, detector, image):
+        raise RuntimeError('no detection')
+
+    p = _perception_with(monkeypatch, fail)
+    assert not p.apriltag_available()
+    assert p.detect(_img(), camera='scene', mode='apriltag') == []

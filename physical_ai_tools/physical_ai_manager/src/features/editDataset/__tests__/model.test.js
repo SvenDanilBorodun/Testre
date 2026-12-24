@@ -22,7 +22,7 @@ import {
   MAX_CHART_POINTS, columnDegrees, downsampleMinMax, jointChart, spansZero, toDegrees, yDomain,
 } from '../model/chartData';
 import {
-  fill, fillParts, fmtBytes, fmtBytesProgress, fmtDate, fmtDay, fmtFps, fmtGB, fmtKnown, fmtNum, fmtTime, joinAnd,
+  episodeNumbers, fill, fillParts, fmtBytes, fmtBytesProgress, fmtDate, fmtDay, fmtFps, fmtGB, fmtKnown, fmtNum, fmtTime, joinAnd,
   knownNumber, plural,
 } from '../model/format';
 import { cardModel, keepBothTip } from '../model/cardModel';
@@ -131,6 +131,32 @@ describe('„Reparieren" on the crashed card (F1)', () => {
     expect(cardModel(crashed(true), ctx()).actions.map((a) => a.id)).toEqual(['repair', 'load_online', 'delete_whole']);
   });
 
+  it('is there for a dataset that was found damaged, beside everything else (2026-12-23)', () => {
+    const found = (local) => ({ ...crashed(true), local: { ...crashed(true).local, state: 'ok', ...local } });
+    const m = cardModel(found({ damaged: true }), ctx());
+    expect(m.kind).toBe('ok');
+    expect(m.actions.map((a) => a.id)).toEqual(['repair', 'view']);
+    expect(m.hint).toMatchObject({ kind: 'bad', text: COPY.card.damaged });
+    expect(COPY.card.damaged).toContain('„Reparieren“');
+    expect(m.menu.map((i) => i.id)).toContain('delete');
+    expect(cardModel(found({ damaged: false }), ctx()).actions.map((a) => a.id)).toEqual(['view']);
+  });
+
+  it('and for one Daten cannot open: not only the deletion', () => {
+    const cannot = (state) => cardModel({ ...crashed(false), local: { ...crashed(false).local, state } }, ctx());
+    expect(cannot('incomplete').actions.map((a) => a.id)).toEqual(['repair', 'delete_whole']);
+    expect(cannot('incomplete').hint.text).toContain('„Reparieren“');
+    ['old_format', 'unsupported'].forEach((state) => expect(cannot(state).actions.map((a) => a.id)).toEqual(['delete_whole']));
+  });
+
+  it('but not for one without any episode: there is nothing to repair', () => {
+    const m = cardModel({ ...crashed(false), local: { ...crashed(false).local, state: 'empty', total_episodes: 0 } }, ctx());
+    expect(m.actions.map((a) => a.id)).toEqual(['delete_whole']);
+    expect(m.hint).toMatchObject({ kind: 'state', text: 'Noch keine Episode.' });
+    expect(m.stats.episodes).toBe('0');
+    expect(JSON.stringify(m)).not.toMatch(/Unvollständig|Reparieren/);
+  });
+
   it('the crashed line names it', () => {
     expect(COPY.card.repair).toBe('Reparieren');
     expect(COPY.card.crashed).toContain('„Reparieren“');
@@ -155,6 +181,45 @@ describe('„Reparieren" on the crashed card (F1)', () => {
   it('the contract carries the action and its job', () => {
     expect(CONTRACT.ACTIONS).toContain('repair');
     expect(CONTRACT.JOB_OPS).toContain('repair');
+  });
+});
+
+describe('a dataset the robot cannot read just now', () => {
+  const id = 'lena/omx_f_a';
+  const local = { id, ns: 'lena', name: 'omx_f_a', state: 'unreadable' }; // all the robot sends of it
+  const ctx = (patch = {}) => ({
+    own: 'lena', ownerNames: {}, busyKinds: [], job: null, uploadPct: null, stateSeen: true, lib: {}, inSync: true, ...patch,
+  });
+  const card = (patch = {}) => ({
+    id, ns: 'lena', name: 'omx_f_a', local, hub: null, sync: { state: 'unknown', reason: 'not_asked', head: null }, ...patch,
+  });
+
+  it('says so, and offers nothing: no delete, no upload, no menu', () => {
+    [card(), card({ hub: { id, head: 'h', private: false }, sync: { state: 'online', reason: null, head: 'h' } })].forEach((c) => {
+      const m = cardModel(c, ctx());
+      expect(m.kind).toBe('unreadable');
+      expect(m.hint.text).toBe('Gerade nicht lesbar. Die Seite versucht es gleich noch einmal.');
+      expect(m.hint.kind).not.toBe('bad');
+      expect([m.actions, m.actions2, m.menu, m.badge, m.progress, m.note]).toEqual([[], [], null, null, null, null]);
+      expect(m.stats).toEqual({ episodes: '–', duration: '–', size: '–', fps: '–' });
+      expect(JSON.stringify(m)).not.toMatch(/Unvollständig|löschen|Hochladen/);
+    });
+  });
+
+  it('after two minutes it offers what needs no look into it: the online version and the deletion', () => {
+    const hub = { id, head: 'h', private: false };
+    const m = cardModel(card({ hub }), ctx({ neverAnswers: true }));
+    expect(m.kind).toBe('unreadable');
+    expect(m.hint).toMatchObject({ kind: 'bad', text: COPY.card.unreadableStill });
+    expect(m.actions.map((a) => [a.id, !!a.disabled])).toEqual([['load_online', false], ['delete_whole', false]]);
+    expect(cardModel(card({ hub }), ctx({ neverAnswers: true, inSync: false })).actions[0].disabled).toBe(true);
+    expect(cardModel(card(), ctx({ neverAnswers: true })).actions.map((a) => a.id)).toEqual(['delete_whole']);
+    expect(cardModel(card({ hub }), ctx({ neverAnswers: true, busyKinds: ['download'] })).actions).toEqual([]);
+  });
+
+  it('is no longer part of a merge while it cannot be read', () => {
+    const m = cardModel(card(), ctx({ mergeMode: true, mergeSelected: true }));
+    expect(m.mergePick).toEqual({ selected: false, disabled: true, title: COPY.card.unreadable });
   });
 });
 
@@ -355,6 +420,11 @@ describe('format (§J.6 numbers)', () => {
     expect(plural(1, COPY.count.episodeOne, COPY.count.episodeMany)).toBe('1 Episode');
     expect(plural(3, COPY.count.episodeOne, COPY.count.episodeMany)).toBe('3 Episoden');
     expect(plural(0, COPY.count.episodeOne, COPY.count.episodeMany)).toBe('0 Episoden');
+  });
+
+  it('episodeNumbers: a hard end of an older release costs a row of them', () => {
+    [[[], ''], [undefined, ''], [[4], '4'], [[1, 5], '1 und 5'], [[1, 2], '1 und 2'], [[4, 5, 6, 9], '4 bis 6 und 9'],
+      [[1, 3, 5, 6, 7, 8], '1, 3 und 5 bis 8'], [[2, 3, 3, 4], '2 bis 4']].forEach(([list, text]) => expect(episodeNumbers(list, COPY.count)).toBe(text));
   });
 
   it('joinAnd and fmtFps', () => {

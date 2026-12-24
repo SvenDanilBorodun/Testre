@@ -628,6 +628,9 @@ describe('nextPlayerShown (T2-2): a blocked player opens again only after the ro
     [['refreshing', 'ok'], 'ok'],
     [['busy', 'ok'], 'ok'],
     [['broken', 'ok'], 'broken'],
+    [['unreadable'], 'unreadable'],
+    [['unreadable', 'ok'], 'ok'], // its next answer is the re-read itself
+    [['unreadable', 'crashed'], 'crashed'],
   ])('%j → %s', (kinds, shown) => {
     expect(run(kinds)).toBe(shown);
   });

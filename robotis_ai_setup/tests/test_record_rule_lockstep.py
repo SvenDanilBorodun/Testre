@@ -176,7 +176,7 @@ class TheContractInThreePlaces(unittest.TestCase):
 
     def test_the_library_names_every_entrys_rule(self):
         src = (PKG / 'daten' / 'library.py').read_text(encoding='utf-8')
-        self.assertIn("'record_rule': record_rule.dataset_rule(path)", src)
+        self.assertIn("'record_rule': record_rule.dataset_rule(path, PC.unreadable)", src)
         self.assertIn('from physical_ai_server import record_rule', src)
 
 

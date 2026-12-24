@@ -41,11 +41,15 @@ from __future__ import annotations
 
 from collections import Counter
 import datetime
+import errno
 import hashlib
+import importlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import sys
 
 RECORD_VERSION = 1
 SYNC_DIRS = ('data', 'meta', 'videos')
@@ -62,6 +66,29 @@ DATASET_PART_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$')
 RESERVED_SUFFIXES = ('.tmp_edit', '.bak_edit', '.tmp_sync', '.bak_sync', '.tmp_keep', '.tmp_base',
                      '.trash_edit')
 _CHUNK = 1 << 20
+
+
+def _sibling(name):
+    """A sibling module of this package: by package name in the image, by file
+    path when a deps-free test loader gave the package no ``__path__``."""
+    try:
+        return importlib.import_module(f'physical_ai_server.data_processing.{name}')
+    except ImportError:
+        key = f'_edubotics_dp_{name}'
+        module = sys.modules.get(key)
+        if module is None:
+            spec = importlib.util.spec_from_file_location(key, str(Path(__file__).with_name(f'{name}.py')))
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[key] = module
+            try:
+                spec.loader.exec_module(module)
+            except BaseException:
+                sys.modules.pop(key, None)
+                raise
+        return module
+
+
+platform_compat = _sibling('dataset_paths').platform_compat
 
 
 # ── the dataset's sibling files ─────────────────────────────────────────────────
@@ -92,6 +119,42 @@ def session_marker_path(root) -> Path:
     return root.parent / (root.name + SESSION_MARKER_SUFFIX)
 
 
+UNREADABLE = 'unreadable'                 # daten/contract.py::UNREADABLE_DIGEST
+
+
+def is_what_was_shown(folder, digest) -> bool:
+    """Is the dataset still what the student decided on? ``digest``: its content's, as the page got it, or ``UNREADABLE`` for
+    one whose files the robot could not read for minutes; then they still must not be. Where nothing at all can be opened,
+    nothing is known of this dataset: that is raised, as every other trouble is."""
+    try:
+        return meta_digest(folder) == digest
+    except OSError as e:
+        if (digest != UNREADABLE or not platform_compat.unreadable(e)
+                or e.errno in (errno.EMFILE, errno.ENFILE, errno.ENOMEM)):
+            raise
+        return True
+
+
+def holds_no_take(folder) -> bool:
+    """Neither rows nor a video, not even a torn one: what a lesson leaves that ended before its first saved episode."""
+    return not any(platform_compat.files_below(Path(folder) / part) for part in ('data', 'videos'))
+
+
+def note_damage(root) -> None:
+    """A gate, an edit or a Start found this dataset damaged, or LeRobot refuses it and nobody knows why: Daten offers
+    „Reparieren“ beside everything else. No crash marker, which is a dead session's and locks: the student can still
+    look at it and delete the take himself. The note is of the content now (``is_damaged``), so whatever changes the
+    dataset voids it. The caller holds the dataset. Never raises: without the note the next look finds the damage again."""
+    try:
+        update_record(root, folder_id(root), damaged=meta_digest(root))
+    except OSError as e:
+        print(f'{folder_id(root)} is damaged, not noted: {e!r}', file=sys.stderr, flush=True)
+
+
+def is_damaged(record, digest) -> bool:
+    return bool(record) and record.get('damaged') == digest
+
+
 def lock_path(root) -> Path:
     """``<ns>/.<name>.lock``: the per-stage lock file (R-19, G-3)."""
     root = Path(root)
@@ -102,6 +165,13 @@ def journal_path(root) -> Path:
     """``<ns>/.<name>.journal.json``: a split's two promotions as one transaction."""
     root = Path(root)
     return root.parent / f'.{root.name}.journal.json'
+
+
+def edit_was_cut_off(root) -> bool:
+    """An edit or a download of this dataset ended between its renames: a split's journal or the old copy is still beside it.
+    Until it is settled (``data_editor_v3.settle_edit``) only they know where some of the takes are."""
+    return journal_path(root).exists() or any(
+        os.path.exists(f'{root}{suffix}') for suffix in RESERVED_SUFFIXES if suffix.startswith('.bak'))
 
 
 # D-3 (F1, 2026-12-11): LeRobot's streaming encoder makes one
@@ -172,13 +242,20 @@ def now_iso() -> str:
 
 # ── the record ─────────────────────────────────────────────────────────────────
 
-def read_record(root):
-    """The record, read tolerantly: absent, unreadable, not an object, another
-    schema version → None."""
+def read_json(path):
+    """The object in a dataset's small file, None when it is missing or damaged; what this PC
+    cannot read just now is raised."""
     try:
-        rec = json.loads(record_path(root).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+        j = json.loads(platform_compat.read_small(path) or '')
+    except ValueError:
         return None
+    return j if isinstance(j, dict) else None
+
+
+def read_record(root):
+    """The record, read tolerantly: absent, damaged, not an object, another schema
+    version → None. One that is there and cannot be read just now raises."""
+    rec = read_json(record_path(root))
     if not isinstance(rec, dict) or rec.get('v') != RECORD_VERSION:
         return None
     return rec
@@ -263,9 +340,8 @@ def meta_digest(root) -> str:
     lines = []
     meta = root / 'meta'
     if meta.is_dir():
-        for p in sorted(meta.rglob('*')):
-            if p.is_file():
-                lines.append(f'{p.relative_to(root).as_posix()}\0{sha256_file(p)}\n')
+        for p in sorted(platform_compat.files_below(meta)):
+            lines.append(f'{p.relative_to(root).as_posix()}\0{sha256_file(p)}\n')
     return hashlib.sha256(''.join(lines).encode('utf-8')).hexdigest()
 
 
@@ -286,9 +362,9 @@ def files_manifest(root) -> dict:
         base = root / top
         if not base.is_dir():
             continue
-        for p in base.rglob('*'):
+        for p in platform_compat.files_below(base):
             rel = p.relative_to(root).as_posix()
-            if p.is_file() and rel.startswith(EPISODE_TOP) and '.cache' not in p.relative_to(root).parts:
+            if rel.startswith(EPISODE_TOP) and '.cache' not in p.relative_to(root).parts:
                 out[rel] = sha256_file(p)
     return manifest(out)
 
@@ -303,8 +379,8 @@ def local_files(root) -> dict:
         base = root / top
         if not base.is_dir():
             continue
-        for p in base.rglob('*'):
-            if p.is_file() and '.cache' not in p.relative_to(root).parts:
+        for p in platform_compat.files_below(base):
+            if '.cache' not in p.relative_to(root).parts:
                 out[p.relative_to(root).as_posix()] = p.stat().st_size
     return out
 

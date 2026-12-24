@@ -290,28 +290,38 @@ benutzen (Lehrkräfte und Admins sehen am Pi **nur** das System-Fenster):
    „In der Cloud starten". Arm und Kameras bleiben am Pi; der Leader-Arm muss
    dafür in den Follower-Modus geschaltet sein (die Seite sagt es).
 
-## Turm-Kit (ab Version 2.41.0)
+## Turm-Kit (ab Version 2.41.14)
 
 Roboter Studio am echten Roboter braucht ab Version 2.41.0 das **Turm-Kit**
 (Kameraturm mit Turm-Kamera, Szenen-Matte, Kalibrier-Ziel). Die ganze Anleitung
 steht in [`TURM-KIT-AUFBAU.md`](TURM-KIT-AUFBAU.md); für den Pi gilt zusätzlich:
 
-1. **Erst das Update, dann der Umbau.** Das Kit kommt vor dem Update. Bis der Pi
-   2.41.0 hat, bleibt die alte Szenen-Kamera montiert und nimmt wie bisher auf.
-   Woran man es erkennt: Das System-Fenster zeigt bei der Kamera das Kästchen
-   **„Turm-Kamera (Turm-Kit)"** (ältere Versionen haben es nicht).
-2. **Umbauen**: Umgebung stoppen, alte Szenen-Kamera samt Fuß abbauen, Turm-Fuß
-   an die Grundplatte schrauben, Turm-Kamera an einen eigenen USB-Anschluss
-   (siehe „USB-Aufteilung" oben, `lsusb -t`), Matte bis zum Anschlag an die
-   Grundplatte legen.
+1. **Erst das Update, dann der Umbau.** Bis der Pi 2.41.14 hat, bleibt die alte
+   Szenen-Kamera montiert (beim OMX nimmt sie wie bisher auf); eine ältere
+   Version lehnt die versetzten Marker der neuen Grundplatte ab. Woran man es
+   erkennt: Die Web-Oberfläche nennt die laufende Version nur, solange ein
+   Update angeboten wird („Neue Version: … (aktuell: …)“): dann „Jetzt
+   aktualisieren“ drücken. Ist unklar, ob der Pi 2.41.14 hat, bei EduBotics
+   nachfragen.
+2. **Umbauen**: Umgebung stoppen, alte Szenen-Kamera samt Fuß abbauen, den
+   Roboter mit seinem Sockel auf die Grundplatte setzen (der Turm ist fertig
+   montiert; [`TURM-KIT-AUFBAU.md`](TURM-KIT-AUFBAU.md), „Umbau“, Schritt 3 –
+   der OMX braucht den neuen OMX-Sockel), Turm-Kamera an einen eigenen
+   USB-Anschluss (siehe „USB-Aufteilung" oben, `lsusb -t`), Matte bis zum
+   Anschlag an die Grundplatte legen.
 3. Im System-Fenster in Schritt C die Turm-Kamera als **Szene** zuweisen und
    **„Turm-Kamera (Turm-Kit)"** ankreuzen (nur mit Lehrkräfte- oder
    Admin-Konto). Die Einstellung gilt ab dem nächsten „Umgebung starten". Kann
    die angeschlossene Kamera das Turm-Format (MJPEG 1920 × 1080, 30 Bilder/s)
    nicht liefern, lehnt „Umgebung starten" ab und nennt die Turm-Kamera.
-4. **Umgebung starten**, Roboter Studio öffnen, einmal den **Arm-Check** fahren
-   (Kalibrier-Ziel aufklipsen, Tisch frei, 30 cm hinter dem Roboter frei lassen,
-   Abstand halten).
+4. **Beim OMX** vor „Umgebung starten“ den Arm (mit Leader-Arm beide) nach vorne
+   über die Matte legen: „Roboter aktivieren“ und „Grundstellung erneut
+   anfahren“ prüfen den Kameraturm nicht. Dann **Umgebung starten**, Roboter
+   Studio öffnen, bei „OMX – Voll“ **„Leader abschalten (Roboter Studio)“**
+   drücken (Follower-Arm festhalten) und den **Arm-Check** fahren, einen je
+   Robotertyp (erst „Arm in die Grundstellung fahren“, dann das Kalibrier-Ziel
+   aufklipsen; Tisch frei, 30 cm hinter dem Roboter frei lassen, Abstand
+   halten).
 
 Die Belichtung der Kamera bleibt automatisch. Nach dem Umbau **neue Datensätze
 aufnehmen und neu trainieren**: Ein Datensatz der alten Kamera lässt sich mit

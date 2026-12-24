@@ -14,6 +14,8 @@
   detector's order is not the model's for every view).
 * :func:`median_corners` is the per-tag, per-corner median over frames.
 * :func:`centre_from_corners` is where the quad's diagonals cross (A13).
+* :func:`near_border` is the intake's border rule (2.41.14, WP-R4): a tag with
+  a corner within :data:`EDGE_MARGIN_PX` of the frame's border is not used.
 
 What a frame carries is :class:`TagObs` per id inside :class:`Frame`.
 
@@ -30,6 +32,21 @@ import numpy as np
 from physical_ai_server.workflow import scene_fixture as _sf
 
 FIXTURE_IDS = tuple(sorted(_sf.FIXTURE_TAGS_F))
+# A tag cut by the border still decodes, with wrong corners (a rendered tag slid over the border: 0.83 / 2.05 /
+# 5.74 px of corner error at quiet margins of -10 / -12 / -15 px, BUILD-SPEC-2.41.13 §3 WP-R4): within this many
+# pixels of the frame's border it is left out of every look the calibration reads (service.detect_tags), as the
+# handheld step's own looks always did (handheld.EDGE_MARGIN_PX is this value).
+EDGE_MARGIN_PX = 8.0
+
+
+def near_border(corners, width, height, margin=EDGE_MARGIN_PX) -> bool:
+    """True when any of the four corners lies within ``margin`` pixels of the ``width`` x ``height`` frame's
+    border (pixel centres 0 … width − 1), or is not finite."""
+    c = np.asarray(corners, dtype=np.float64).reshape(-1, 2)
+    if not np.all(np.isfinite(c)):
+        return True
+    return bool(c[:, 0].min() < margin or c[:, 1].min() < margin
+                or c[:, 0].max() > width - 1 - margin or c[:, 1].max() > height - 1 - margin)
 
 
 class TagObs(NamedTuple):

@@ -40,6 +40,8 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import sys
+import tempfile
 import time
 
 import av
@@ -57,6 +59,7 @@ FEATURE_KEY_RE = re.compile(r'^[A-Za-z0-9._-]+$')
 MAX_INDEX = 10 ** 6
 TASKS_PATH = 'meta/tasks.parquet'
 INFO_PATH = 'meta/info.json'
+STATS_PATH = 'meta/stats.json'
 EPISODES_DIR = 'meta/episodes'
 # Columns a copy renumbers; every OTHER data column is payload and copied verbatim.
 INDEX_COLUMNS = ('index', 'episode_index', 'task_index')
@@ -105,6 +108,36 @@ def _record_rule():
 record_rule = _record_rule()
 
 
+def _robot_profiles():
+    """``robot_profiles`` (stdlib only), like its two siblings above."""
+    try:
+        return importlib.import_module('physical_ai_server.robot_profiles')
+    except ImportError:
+        spec = importlib.util.spec_from_file_location(
+            '_edubotics_v3_robot_profiles', str(Path(__file__).resolve().parent.parent / 'robot_profiles.py'))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module                  # its dataclasses look themselves up
+        spec.loader.exec_module(module)
+        return module
+
+
+def _platform_compat():
+    """``utils/platform_compat`` (stdlib only): by package name, by file path when
+    this module was loaded without its package."""
+    try:
+        return importlib.import_module('physical_ai_server.utils.platform_compat')
+    except ImportError:
+        spec = importlib.util.spec_from_file_location(
+            '_edubotics_v3_platform_compat',
+            str(Path(__file__).resolve().parent.parent / 'utils' / 'platform_compat.py'))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+platform_compat = _platform_compat()
+
+
 class SurgeryError(RuntimeError):
     """A refusal of the engine. ``code`` is one of ``unsupported``, ``layout``,
     ``unaligned``, ``incompatible``, ``exists``, ``verify_failed``, ``broken``
@@ -114,6 +147,42 @@ class SurgeryError(RuntimeError):
         super().__init__(f'{code}: {detail}' if detail else code)
         self.code = code
         self.detail = detail
+
+
+class NotChecked(RuntimeError):
+    """A dataset passed our own checks and LeRobot could not load it. That is no verdict about the dataset, so it is no
+    ``SurgeryError``. ``pcs``: it is known to be this PC, for the loader writes a cache of its own (a full disk, a path
+    too long). Else nobody knows what it is, and nobody may say so."""
+
+    def __init__(self, error):
+        super().__init__(f'{type(error).__name__}: {error}')
+        self.pcs = platform_compat.unreadable(error) or not _loads_here()
+
+
+def _loads_here() -> bool:
+    """Does LeRobot's loader take a table of one row on this PC? The folders of its cache have names of one length,
+    whatever is in them, so a path too long for a dataset is too long for this one."""
+    try:
+        from datasets import Dataset                    # function-local (sidecar fence)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            table = Path(folder) / 'one_row.parquet'
+            pq.write_table(pa.table({'row': [0]}), table)
+            Dataset.from_parquet(str(table))
+        return True
+    except Exception:  # noqa: BLE001 — whatever it is, no dataset is the reason
+        return False
+
+
+def _parquet_below(folder) -> list:
+    return sorted(f for f in platform_compat.files_below(folder) if f.suffix == '.parquet')
+
+
+def _verdict(error) -> str:
+    """What an error of a read says about the dataset. One that kept the file from being
+    read says nothing and is raised."""
+    if platform_compat.unreadable(error):
+        raise error
+    return type(error).__name__
 
 
 def _noop_progress(stage, done, total):
@@ -161,6 +230,17 @@ def check_layout(info, episodes):
                 raise SurgeryError('unsupported', c)
 
 
+def foreign_format(info) -> str:
+    """``old_format`` (v2.1) or ``unsupported`` when the engine opens no dataset with this ``info.json``, else ''."""
+    if str(info.get('codebase_version', '')).startswith('v2'):
+        return 'old_format'
+    try:
+        check_layout(info, [])
+    except SurgeryError:
+        return 'unsupported'
+    return ''
+
+
 def read_info(root) -> dict:
     """``meta/info.json`` (confined); raises ``SurgeryError('layout')``."""
     try:
@@ -168,7 +248,7 @@ def read_info(root) -> dict:
     except SurgeryError:
         raise
     except Exception as e:  # noqa: BLE001 — every read error is a layout error (G-15)
-        raise SurgeryError('layout', type(e).__name__) from e
+        raise SurgeryError('layout', _verdict(e)) from e
     if not isinstance(info, dict):
         raise SurgeryError('layout', 'info.json is not an object')
     return info
@@ -194,23 +274,27 @@ class Source:
     will make us open — all checked before any output exists. Every error is a
     ``SurgeryError``: ``unsupported`` for a layout we refuse to open, ``layout``
     for anything unreadable (a footer-less parquet, a missing key — never a raw
-    exception, G-15). ``salvage=True`` (see :func:`salvage`) skips an episode
-    file that does not read and names it in ``skipped``."""
+    exception, G-15). ``salvage=True`` (:func:`salvage`) opens what is left of a
+    damaged one: an episode file that does not read is skipped and named in
+    ``skipped``, episodes may be missing, and what the task table does not say is
+    read off the takes. What this PC cannot read just now (``platform_compat.unreadable``) says
+    nothing about the dataset: that error goes through, here and in
+    :func:`integrity`."""
 
-    def __init__(self, root, *, salvage=False):
+    def __init__(self, root, *, salvage=False, info=None):
         try:
-            self._open(root, salvage)
+            self._open(root, salvage, info)
         except SurgeryError:
             raise
         except Exception as e:  # noqa: BLE001 — G-15: production never lets a raw error out
-            raise SurgeryError('layout', type(e).__name__) from e
+            raise SurgeryError('layout', _verdict(e)) from e
 
-    def _open(self, root, salvage=False):
+    def _open(self, root, salvage, info):
         self.root = Path(root)
-        self.info = read_info(self.root)
+        self.info = read_info(self.root) if info is None else info
         base = self.root.resolve()
         ep_dir = confine(self.root, EPISODES_DIR)
-        files = sorted(ep_dir.rglob('*.parquet')) if ep_dir.is_dir() else []
+        files = _parquet_below(ep_dir)
         if not files:
             raise SurgeryError('layout', 'no meta/episodes')
         rows = []
@@ -220,26 +304,47 @@ class Source:
             path = confine(self.root, rel)            # a symlink out of the dataset refuses, never skips
             try:
                 table = pq.read_table(path)
-            except Exception:  # noqa: BLE001 — a footer-less file: skipped only when salvaging
+            except Exception as e:  # noqa: BLE001 — a footer-less file: skipped only when salvaging
+                _verdict(e)                           # the PC's trouble: its episodes would be lost
                 if not salvage:
                     raise
                 self.skipped.append(rel.as_posix())
                 continue
             rows.extend(table.to_pylist())
         rows.sort(key=lambda r: r['episode_index'])
-        if [r['episode_index'] for r in rows] != list(range(len(rows))):
+        if not salvage and [r['episode_index'] for r in rows] != list(range(len(rows))):
             raise SurgeryError('layout', 'episode indices not contiguous')
         check_layout(self.info, rows)
         self.episodes = rows
-        self.task_by_index = _read_task_table(confine(self.root, TASKS_PATH))
         self.video_keys = video_keys_of(self.info)
         self._data_cache = {}
+        try:
+            self.task_by_index = _read_task_table(confine(self.root, TASKS_PATH))
+        except Exception as e:  # noqa: BLE001 — a torn one, G-15
+            _verdict(e)
+            if not salvage:
+                raise
+            self.task_by_index = {}
+        if salvage:                                     # a torn table, or one of before the last take
+            self.task_by_index = {**self._tasks_of_the_takes(), **self.task_by_index}
         # R-2: every file this dataset will make us open is confined NOW (a
         # symlink to outside the dataset is refused here, not mid-write).
         for ep in range(len(rows)):
             self.data_file(ep)
             for k in self.video_keys:
                 self.video_file(ep, k)
+
+    def _tasks_of_the_takes(self) -> dict:
+        """The task table once more: a take's row has the text of its task, its data rows the number."""
+        out = {}
+        for ep in range(len(self.episodes)):
+            try:
+                numbers = set(self.data_rows(ep)['task_index'].to_pylist())
+            except SurgeryError:
+                continue
+            if len(numbers) == 1 and self.task_of(ep):
+                out.setdefault(numbers.pop(), self.task_of(ep))
+        return out
 
     @property
     def fps(self):
@@ -267,12 +372,12 @@ class Source:
             except SurgeryError:
                 raise
             except Exception as e:  # noqa: BLE001 — G-15: a footer-less / unreadable data file
-                raise SurgeryError('layout', type(e).__name__) from e
+                raise SurgeryError('layout', _verdict(e)) from e
             self._data_cache[key] = t
         try:
-            return t.filter(pc.equal(t['episode_index'], ep))
+            return t.filter(pc.equal(t['episode_index'], r['episode_index']))
         except Exception as e:  # noqa: BLE001 — a data file without episode_index
-            raise SurgeryError('layout', type(e).__name__) from e
+            raise SurgeryError('layout', _verdict(e)) from e
 
     def stats(self, ep) -> dict:
         """``{feature: {stat: np.array}}`` from the per-episode ``stats/<feature>/<stat>`` columns."""
@@ -290,6 +395,18 @@ class Source:
     def task_of(self, ep) -> str:
         tasks = self.episodes[ep].get('tasks') or []
         return tasks[0] if tasks else ''
+
+
+def has_its_files(root) -> bool:
+    """Is every file there that the dataset's own tables name? A folder somebody began to remove has lost some, or a table.
+    Only names are looked at: 60 ms for 100 takes, whatever the videos weigh."""
+    try:
+        src = Source(root)
+    except SurgeryError:
+        return False
+    return confine(src.root, STATS_PATH).is_file() and all(
+        path.is_file() for ep in range(len(src.episodes))
+        for path in (src.data_file(ep), *(src.video_file(ep, k) for k in src.video_keys)))
 
 
 # ── compatibility (merge, „Beide behalten") ─────────────────────────────────────
@@ -321,8 +438,11 @@ def check_compatible(sources) -> list:
     does (LeRobot's own metadata writer would crash, P21). ``scene_camera``
     (D58): two or more sources must all have a readable scene-camera profile,
     the same one; ONE source (a delete, a split) is never refused for its stamp,
-    whatever it says. ``record_rule`` (2.41.6, D3): the same for the record-rule
-    stamp (no stamp = ``phase``)."""
+    whatever it says; since 2.41.14 two ``tower_v1`` sources whose stamps name
+    two known, different framings (``scene_provenance.framing_of`` of their
+    ``profile_id``: another recorded window) fail it too, an unknown or null id
+    never. ``record_rule`` (2.41.6, D3): the same for the record-rule stamp (no
+    stamp = ``phase``)."""
     a = sources[0]
     fa = _comparable_features(a.info)
 
@@ -333,8 +453,11 @@ def check_compatible(sources) -> list:
         return {k: v for k, v in f.items() if 'video' not in v}
 
     fs = [_comparable_features(s.info) for s in sources]
-    scenes = [scene_provenance.dataset_profile(s.root) for s in sources] if len(sources) > 1 else []
-    rules = [record_rule.dataset_rule(s.root) for s in sources] if len(sources) > 1 else []
+    unreadable = platform_compat.unreadable
+    scenes = [scene_provenance.dataset_profile(s.root, unreadable) for s in sources] if len(sources) > 1 else []
+    framings = ({scene_provenance.framing_of(scene_provenance.dataset_profile_id(s.root, unreadable))
+                 for s in sources} - {None} if len(sources) > 1 else set())
+    rules = [record_rule.dataset_rule(s.root, unreadable) for s in sources] if len(sources) > 1 else []
     return [
         (all(str(s.info.get('codebase_version', '')).startswith('v3') for s in sources), 'version'),
         (all(s.info.get('robot_type') == a.info.get('robot_type') for s in sources), 'robot'),
@@ -343,47 +466,49 @@ def check_compatible(sources) -> list:
         (all(joints(f) == joints(fa) for f in fs), 'joints'),
         (all(vids(f) == vids(fa) for f in fs), 'video'),
         (all(stat_names(s) == stat_names(a) for s in sources), 'stats'),
-        (None not in scenes and len(set(scenes)) <= 1, 'scene_camera'),
+        (None not in scenes and len(set(scenes)) <= 1 and len(framings) <= 1, 'scene_camera'),
         (None not in rules and len(set(rules)) <= 1, 'record_rule'),
     ]
 
 
 # ── the ONE cutter (R-23) ───────────────────────────────────────────────────────
 
+def _pictures(container, stream):
+    """The packets that are pictures, in DECODE order. A file that ends inside one gives half of it, marked: that is
+    none, and nothing comes after it."""
+    for pkt in container.demux(stream):
+        if pkt.is_corrupt:
+            return
+        if pkt.size and pkt.dts is not None and pkt.pts is not None:
+            yield pkt
+
+
 def cut_episode(container, stream, from_ts, to_ts, length):
     """The packets of one episode, in DECODE order, by stream copy.
 
-    Boundaries are found in decode order: from the keyframe whose pts is the
-    episode's first frame up to (excluding) the next KEYFRAME at or after the
-    episode's end, or EOF (stopping at the first packet with pts >= end drops
-    trailing B-frames of an unaligned source: 5 wrong clips in P20). Refuses
-    (``SurgeryError('unaligned')``) unless the first packet is a keyframe at
-    exactly ``from_pts``, every packet's pts lies in ``[from_pts, to_pts)``, the
-    pts are distinct and there are exactly ``length`` of them. Returns
-    ``(packets, from_pts, to_pts)``."""
+    From the keyframe whose pts is the episode's first frame up to (excluding) the
+    first packet at or after the episode's end, or EOF. What is behind the end is
+    never asked for anything: a neighbour's damaged first packet is no keyframe any
+    more. Refuses (``SurgeryError('unaligned')``) unless there are exactly
+    ``length`` packets with distinct pts in ``[from_pts, to_pts)``: trailing
+    B-frames of an unaligned source come behind that end in decode order, and are
+    then missing (P20). Returns ``(packets, from_pts, to_pts)``."""
     tb = stream.time_base
     from_pts = round(from_ts / tb)
     to_pts = round(to_ts / tb)
     container.seek(from_pts, stream=stream, backward=True, any_frame=False)
     pkts = []
-    started = False
-    for pkt in container.demux(stream):
-        if pkt.dts is None or pkt.pts is None:
-            continue
-        if not started:
-            if pkt.is_keyframe and pkt.pts == from_pts:
-                started = True
-            elif pkt.pts > from_pts and pkt.is_keyframe:
+    for pkt in _pictures(container, stream):
+        if not pkts:
+            if pkt.pts > from_pts and pkt.is_keyframe:
                 break                      # passed the start without a keyframe on it
-            else:
+            if pkt.pts != from_pts or not pkt.is_keyframe:
                 continue
-        elif pkt.is_keyframe and pkt.pts >= to_pts:
+        elif pkt.pts >= to_pts:
             break
         pkts.append(pkt)
-    pts = [p.pts for p in pkts]
-    if (not pkts or not pkts[0].is_keyframe or pkts[0].pts != from_pts
-            or min(pts) < from_pts or max(pts) >= to_pts or len(set(pts)) != len(pts)
-            or len(pts) != length):
+    pts = {p.pts for p in pkts}
+    if not pkts or min(pts) < from_pts or len(pts) != len(pkts) or len(pts) != length:
         raise SurgeryError('unaligned', f'{len(pkts)} packets for {length} frames')
     return pkts, from_pts, to_pts
 
@@ -515,7 +640,7 @@ def assemble(out_root, parts, repo_id, *, progress=None) -> dict:
     bad = [c for ok, c in check_compatible(srcs) if not ok]
     if bad:
         raise SurgeryError('incompatible', ','.join(bad))
-    from lerobot.datasets.dataset_metadata import LeRobotDatasetMetadata   # function-local (sidecar fence)
+    from physical_ai_server.data_processing.lerobot_local import LeRobotDatasetMetadata   # function-local (sidecar fence)
     first = srcs[0].info
     chunks_size = int(_setting(first, 'chunks_size', _DEFAULT_CHUNKS_SIZE))
     data_mb = _setting(first, 'data_files_size_in_mb', _DEFAULT_DATA_FILES_MB)
@@ -544,6 +669,7 @@ def assemble(out_root, parts, repo_id, *, progress=None) -> dict:
             rec = s.episodes[ep]
             length = int(rec['length'])
             # ---- data rows: three index columns renumbered, the payload verbatim
+            check_order(s, ep)
             t = s.data_rows(ep)
             if t.num_rows != length:
                 raise SurgeryError('layout', 'data rows != length')
@@ -650,9 +776,32 @@ def _stats_equal(a, b):
 def _physical_index(root) -> list:
     """The ``index`` column of every data file in (chunk, file) order."""
     phys = []
-    for f in sorted((Path(root) / 'data').rglob('*.parquet')):
+    for f in _parquet_below(Path(root) / 'data'):
         phys += pq.read_table(f, columns=['index'])['index'].to_pylist()
     return phys
+
+
+def check_totals(src) -> None:
+    if src.info.get('total_episodes') != len(src.episodes):
+        raise SurgeryError('broken', 'total_episodes')
+    if src.info.get('total_frames') != sum(int(r['length']) for r in src.episodes):
+        raise SurgeryError('broken', 'total_frames')
+
+
+def check_stats(src, *, exactly=False) -> None:
+    """``meta/stats.json``, by which a training normalises: an object with an entry for every feature the episodes have
+    statistics of; LeRobot takes a dataset without the file. ``exactly``: they are the statistics of these episodes and no
+    others, for LeRobot adds up how many values each was made of."""
+    path = confine(src.root, STATS_PATH)
+    if not path.exists() and not exactly:
+        return
+    stats = json.loads(path.read_text(encoding='utf-8')) if path.exists() else None
+    for feature, names in stat_names(src).items():
+        if not isinstance(stats, dict) or not isinstance(stats.get(feature), dict):
+            raise SurgeryError('broken', 'stats')
+        if exactly and 'count' in names and np.sum(stats[feature].get('count', 0)) != sum(
+                np.sum(row[f'stats/{feature}/count']) for row in src.episodes):
+            raise SurgeryError('broken', 'stats of other episodes')
 
 
 def verify(out_root, parts) -> list:
@@ -669,26 +818,26 @@ def verify(out_root, parts) -> list:
     the task strings equal to the source's) and the per-episode statistics;
     totals."""
     try:
-        from lerobot.datasets.lerobot_dataset import LeRobotDataset
+        from physical_ai_server.data_processing.lerobot_local import LeRobotDataset
         from lerobot.datasets.video_utils import decode_video_frames
         out = Source(out_root)
     except SurgeryError as e:
         return [('source', e.code)]
     except Exception as e:  # noqa: BLE001
-        return [('load', type(e).__name__)]
+        return [('load', _verdict(e))]
     try:
         phys = _physical_index(out_root)
     except Exception as e:  # noqa: BLE001
-        return [('data', type(e).__name__)]
+        return [('data', _verdict(e))]
     if phys != list(range(int(out.info.get('total_frames') or 0))):
         return [('data', 'row_order')]
     try:
         # LeRobot's own loader, LAST (our checks above already proved every file
-        # it reads, so its hub fallback is never reached); a fake repo id, so a
-        # fallback download could only fail, never fetch into the folder.
+        # it reads); the repo id is nobody's, and nobody is asked for it
+        # (lerobot_local).
         LeRobotDataset('verify/check', root=out_root)
     except Exception as e:  # noqa: BLE001
-        return [('load', type(e).__name__)]
+        return [('load', _verdict(e))]
     fps = out.info['fps']
     problems = []
     for new_ep, (s, ep) in enumerate(parts):
@@ -728,7 +877,7 @@ def verify(out_root, parts) -> list:
         except SurgeryError as e:
             problems.append((new_ep, 'verify:' + e.code))
         except Exception as e:  # noqa: BLE001 — a decode error is a problem, not a crash
-            problems.append((new_ep, 'error:' + type(e).__name__))
+            problems.append((new_ep, 'error:' + _verdict(e)))
     if out.info.get('total_episodes') != len(parts):
         problems.append('total_episodes')
     if out.info.get('total_frames') != sum(int(s.episodes[e]['length']) for s, e in parts):
@@ -737,30 +886,384 @@ def verify(out_root, parts) -> list:
 
 
 def verify_or_raise(out_root, parts):
-    """:func:`verify`, raising ``SurgeryError('verify_failed')`` on any problem."""
+    """:func:`verify`, raising ``SurgeryError('verify_failed')`` on any problem;
+    ``parts`` of it names the positions of the parts at fault, none when it is the
+    whole output's."""
     problems = verify(out_root, parts)
     if problems:
-        raise SurgeryError('verify_failed', str(problems[:5]))
+        error = SurgeryError('verify_failed', str(problems[:5]))
+        error.parts = {p[0] for p in problems if isinstance(p, tuple) and isinstance(p[0], int)}
+        raise error
 
 
-def salvage(root) -> 'Source':
-    """The provably whole part of a dataset a hard end left broken (Daten
-    „Reparieren“, F1 2026-12-11, review D-1): the episodes of every READABLE
-    ``meta/episodes`` file, which must be ``0..K-1`` — a hard end only ever
-    loses the newest episodes (LeRobot 0.5.1 closes a session's episode file at
-    its finalize; a resumed session starts a new one). Their data rows and video
-    packets are proven by the ``assemble`` + ``verify`` that rebuild them; the
-    unreadable files are named in ``skipped``. Raises
-    ``SurgeryError('broken', <what>)`` when nothing can be proven: ``info.json``
-    or the task table unreadable, a layout the engine refuses, a path out of
-    the dataset, no readable episode, a readable episode after an unreadable
-    one (never a hard end's shape)."""
+def _check_task(src, rows) -> None:
+    if not set(pc.unique(rows['task_index']).to_pylist()) <= set(src.task_by_index):
+        raise SurgeryError('layout', 'a task without its text')
+
+
+def _innermost(kind):
+    while pa.types.is_list(kind) or pa.types.is_large_list(kind) or pa.types.is_fixed_size_list(kind):
+        kind = kind.value_type
+    return kind
+
+
+def _numbers(kind) -> bool:
+    return pa.types.is_floating(_innermost(kind)) or pa.types.is_integer(_innermost(kind))
+
+
+def _pictures_that_decode(path, from_ts, to_ts) -> int:
+    """How many pictures of that span there really are, for a take the cutter refused: one whose first packet is damaged
+    is no keyframe any more, and looks like a take of somebody else's recorder."""
+    c = av.open(str(path))
+    n = 0
     try:
-        src = Source(root, salvage=True)
+        s = c.streams.video[0]
+        a, b = round(from_ts / s.time_base), round(to_ts / s.time_base)
+        c.seek(a, stream=s, backward=True, any_frame=False)
+        for pkt in _pictures(c, s):
+            if pkt.is_keyframe and pkt.pts >= b:
+                break
+            n += sum(a <= frame.pts < b for frame in pkt.decode())
+        return n + sum(a <= frame.pts < b for frame in s.codec_context.decode(None))
+    except av.error.FFmpegError as e:
+        _verdict(e)
+        return n
+    finally:
+        c.close()
+
+
+def check_order(src, ep) -> None:
+    """Raises ``SurgeryError('layout')`` for a take behind a save that failed while the lesson went on (before the per-episode
+    checkpoint). Its pictures stayed in the video, and LeRobot's own table names those of the take before from there on.
+    What shows it is a number that begins twice in the rows."""
+    src.data_rows(ep)
+    row = src.episodes[ep]
+    table = src._data_cache[row['data/chunk_index'], row['data/file_index']]
+    try:
+        before = table.slice(0, max(0, pc.index(table['episode_index'], row['episode_index']).as_py()))
+        begun = pc.sum(pc.equal(before['frame_index'], 0)).as_py() or 0
+        numbers = pc.count_distinct(before['episode_index']).as_py()
+    except Exception as e:  # noqa: BLE001 — G-15: a data file without these columns
+        raise SurgeryError('layout', type(e).__name__) from e
+    if begun > numbers:
+        raise SurgeryError('layout', 'behind a save that failed: whose pictures they are is not known')
+
+
+def prove(src, ep) -> None:
+    """Raises ``SurgeryError`` unless the take is whole: as many data rows as the
+    episode table says, in their order, of a task that has a text and with numbers in
+    every column of the features, and from every camera exactly its packets.
+    ``unaligned``: they are all there and cannot be cut out without a new encoding (a
+    dataset of somebody else's recorder); that is no damage."""
+    try:
+        r = src.episodes[ep]
+        length = int(r['length'])
+        check_order(src, ep)
+        rows = src.data_rows(ep)
+        if rows['frame_index'].to_pylist() != list(range(length)):
+            raise SurgeryError('layout', 'data rows != length')
+        _check_task(src, rows)
+        for k, feature in src.info['features'].items():
+            if feature.get('dtype') in ('float32', 'float64', 'int64') and not _numbers(rows.schema.field(k).type):
+                raise SurgeryError('layout', f'{k}: {rows.schema.field(k).type}')
+        for k in src.video_keys:
+            clip = src.video_file(ep, k), r[f'videos/{k}/from_timestamp'], r[f'videos/{k}/to_timestamp']
+            try:
+                cut_episode_file(*clip, length)
+            except SurgeryError as e:
+                if _pictures_that_decode(*clip) < length:
+                    raise SurgeryError('layout', f'{k}: {e.detail}') from e
+                raise
+    except SurgeryError:
+        raise
+    except Exception as e:  # noqa: BLE001 — a file that is gone, a video without its index
+        raise SurgeryError('layout', _verdict(e)) from e
+
+
+def info_of_the_files(root, name) -> dict:
+    """An ``info.json`` that a power cut emptied, once more from what else says it: the robot from the dataset's ``name``
+    (``<robot>_<task>``) and its joints from that robot's profile, the rest from the rows and the videos themselves. Raises
+    ``SurgeryError('broken')`` when they do not fit together: then nothing here says which joint a column is."""
+    robot = next((p for p in _robot_profiles().ROBOT_PROFILES.values() if name.startswith(p.data_robot_type + '_')), None)
+    if robot is None:
+        raise SurgeryError('broken', 'info.json, and no robot is known')
+    features, fps = {}, None
+    for path in _parquet_below(Path(root) / 'data'):
+        try:
+            rows = pq.read_table(path)
+            times = rows['timestamp'].to_pylist()[:2]
+            fps = round(1 / (times[1] - times[0]))
+            for column in ('observation.state', 'action'):
+                if len(rows[column][0]) != len(robot.joint_names):
+                    raise SurgeryError('broken', f'info.json, and {column} is not of {robot.data_robot_type}')
+                features[column] = {'dtype': 'float32', 'shape': [len(robot.joint_names)], 'names': list(robot.joint_names)}
+            break
+        except SurgeryError:
+            raise
+        except Exception as e:  # noqa: BLE001 — a damaged one, the next may say it
+            _verdict(e)
+    from lerobot.datasets.video_utils import get_video_info                 # function-local (sidecar fence)
+    videos = Path(root) / 'videos'
+    if not videos.is_dir():
+        raise SurgeryError('broken', 'info.json, and no videos')
+    for folder in sorted(p for p in videos.iterdir() if p.is_dir()):
+        for path in sorted(f for f in platform_compat.files_below(folder) if f.suffix == '.mp4'):
+            try:
+                seen = get_video_info(path)
+                features[folder.name] = {
+                    'dtype': 'video', 'shape': [seen['video.height'], seen['video.width'], seen['video.channels']],
+                    'names': ['height', 'width', 'channels'], 'info': seen}
+                break
+            except Exception as e:  # noqa: BLE001
+                _verdict(e)
+        else:                                            # a take is not whole without one of its cameras
+            raise SurgeryError('broken', f'info.json, and no video of {folder.name}')
+    if not fps or 'action' not in features:
+        raise SurgeryError('broken', 'info.json, and no rows')
+    return {'codebase_version': 'v3.0', 'robot_type': robot.data_robot_type, 'fps': fps, 'features': features,
+            'data_path': DEFAULT_DATA_PATH, 'video_path': DEFAULT_VIDEO_PATH}
+
+
+def _known_by(row) -> tuple:
+    """What tells a take from the others: its number and its files. Two takes can have one number: an old release's save that
+    failed between the episode table and ``info.json`` left its number to the next lesson's first take."""
+    return row['episode_index'], *(row[k] for k in sorted(row) if re.match('(data|videos)/.*(chunk|file)_index$', k))
+
+
+def _takes_with_rows(root) -> tuple:
+    """The number of every take that has rows, whatever counts it, and the files whose rows do not read."""
+    numbers, torn = set(), []
+    for path in _parquet_below(Path(root) / 'data'):
+        try:
+            numbers.update(pq.read_table(path, columns=['episode_index'])['episode_index'].to_pylist())
+        except Exception as e:  # noqa: BLE001 — a damaged one
+            _verdict(e)
+            torn.append(path.relative_to(root).as_posix())
+    return numbers, torn
+
+
+# ── whose pictures they are ────────────────────────────────────────────────────
+#
+# A torn row of the episode table is made again from the take's own files (2026-12-24): a full disk most often costs a take
+# this one small file. The row says which pictures belong to which rows of the arm, and a wrong one teaches a robot something
+# false that nobody ever sees. So THE PROOF is LeRobot's order, and never a number of pictures: the takes of a lesson are
+# equally long, and any count fits by accident.
+#
+# 1. The files. A Start and a checkpoint open the next file of every kind, the table's last, when the pictures are in their
+#    place, and with a torn table no release opens the dataset again. So the next files behind a KNOWN end are one lesson's.
+#    Known is an end that a table row names, and that of a lesson of which every take was found or that had only one.
+# 2. The takes. A save appends its take to the rows, then to the video of every camera, so the n-th take of the rows is the
+#    n-th encoding in each video. Where one begins the encoder says itself. Only the last save of a lesson can have failed
+#    in between: behind any other the next take got the same number again, and then nothing here is known.
+# 3. The count, last. It says that a take is complete and nothing else: one that lost pictures costs itself.
+#
+# What is not proven is left out and named.
+
+# x264 writes its name into the first packet of everything it encodes, and joining and cutting copy the packet (libavcodec's
+# libx264.c: „Write the SEI as part of the first frame“). No other encoder of LeRobot's does: then only a lesson of one take
+# has an order.
+_ENCODER = b'x264 - core'
+
+
+def _encodings(path) -> tuple:
+    """Every encoding in a video, ``[its first second, its pictures]``, whether an encoder named itself at all, and whether
+    the file holds as many pictures as its own index says. What is in front of a damage is as good as ever."""
+    found, named, pictures = [], False, None
+    try:
+        c = av.open(str(path))
+        try:
+            for s in c.streams.video[:1]:
+                pictures = s.frames
+                for pkt in _pictures(c, s):
+                    begins = _ENCODER in bytes(pkt)
+                    named = named or begins
+                    if begins or not found:
+                        found.append([float(pkt.pts * s.time_base), 0])
+                    found[-1][1] += 1
+        finally:
+            c.close()
+    except av.error.FFmpegError as e:
+        _verdict(e)
+    return found, named, bool(found) and sum(n for _, n in found) == pictures
+
+
+def _takes_in_the_videos(src, key, file, takes) -> list:
+    """Of a lesson of so many ``takes`` those in one camera's videos, ``(file, first second, pictures)``, in their order.
+    LeRobot opens the next ``file`` when one is full, while the rows stay in theirs. It is read for two missing takes or
+    more: the first of them was saved then, so LeRobot had put the file there. For one it may be another lesson's, that lay
+    there when this lesson's last save failed."""
+    size = int(_setting(src.info, 'chunks_size', _DEFAULT_CHUNKS_SIZE))
+    found = []
+    while takes - len(found) >= (2 if found else 1):
+        path = confine(src.root, DEFAULT_VIDEO_PATH.format(video_key=key, chunk_index=file // size, file_index=file % size))
+        here, named, whole = _encodings(path)
+        if takes > 1 and not named:
+            break
+        found += [(file, *encoding) for encoding in here]
+        if not whole:                                     # which one the next file begins with is not known any more
+            break
+        file += 1
+    return found
+
+
+def _statistics(path, from_ts, to_ts, length) -> dict:
+    """Of a take's pictures, as LeRobot's encoder takes them while it records. Every one of them must decode."""
+    from lerobot.datasets.compute_stats import RunningQuantileStats, auto_downsample_height_width  # function-local (fence)
+    seen, n = RunningQuantileStats(), 0
+    c = av.open(str(path))
+    try:
+        s = c.streams.video[0]
+        for pkt in [*cut_episode(c, s, from_ts, to_ts, length)[0], None]:
+            for frame in s.codec_context.decode(pkt):
+                small = auto_downsample_height_width(frame.to_ndarray(format='rgb24').transpose(2, 0, 1))
+                seen.update(small.transpose(1, 2, 0).reshape(-1, len(small)))
+                n += 1
+    finally:
+        c.close()
+    if n != length:
+        raise SurgeryError('layout', f'{path.name}: {n} of {length} pictures decode')
+    return {name: value if name == 'count' else value.reshape(-1, 1, 1) / 255.0 for name, value in seen.get_statistics().items()}
+
+
+def _rows_of_a_lesson(src, first, progress) -> tuple:
+    """The table rows of the lesson whose first files ``first`` names, as LeRobot had written them (only the pictures'
+    statistics differ in the last digits: LeRobot took them from the camera's pictures, here they come from the video); for a
+    take that is not proven only what names it. And the last file of every kind, None when that is not known."""
+    size = int(_setting(src.info, 'chunks_size', _DEFAULT_CHUNKS_SIZE))
+    table = pq.read_table(confine(src.root, DEFAULT_DATA_PATH.format(
+        chunk_index=first['data/chunk_index'], file_index=first['data/file_index'])))
+    begins = [n for n, frame in enumerate(table['frame_index'].to_pylist()) if frame == 0]
+    if begins[:1] != [0]:
+        raise SurgeryError('layout', 'rows of no take')
+    takes = [table.slice(a, b - a) for a, b in zip(begins, [*begins[1:], table.num_rows])]
+    rows = [{**first, 'episode_index': take['episode_index'][0].as_py()} for take in takes]
+    if len({row['episode_index'] for row in rows}) < len(rows):              # a save failed, and the lesson went on
+        return rows, None
+    files = {k: first[f'videos/{k}/chunk_index'] * size + first[f'videos/{k}/file_index'] for k in src.video_keys}
+    videos = {k: _takes_in_the_videos(src, k, file, len(takes)) for k, file in files.items()}
+    if any(len(found) > len(takes) for found in videos.values()):            # pictures nobody has rows of: not this lesson's
+        return rows, None
+    known = all(len(found) == len(takes) for found in videos.values())
+    if known:
+        files = {k: found[-1][0] for k, found in videos.items()}
+    for n, take in enumerate(takes):
+        progress(n, len(takes))
+        clips = {k: found[n] for k, found in videos.items() if n < len(found)}
+        if len(clips) < len(videos):
+            break
+        if any(pictures > take.num_rows for _, _, pictures in clips.values()):       # the next one did not say where it begins
+            return rows, None
+        if any(pictures < take.num_rows for _, _, pictures in clips.values()):
+            continue
+        try:
+            rows[n] = _row_of_a_take(src, first, take, clips)
+        except Exception as e:  # noqa: BLE001 — a picture that does not decode, a column LeRobot counts nothing of
+            if not isinstance(e, SurgeryError):
+                _verdict(e)
+    ends = [first['data/chunk_index'] * size + first['data/file_index'], *files.values()]
+    return rows, ends if known or len(takes) == 1 else None
+
+
+def _row_of_a_take(src, first, take, clips) -> dict:
+    from lerobot.datasets.compute_stats import compute_episode_stats                 # function-local (sidecar fence)
+    size = int(_setting(src.info, 'chunks_size', _DEFAULT_CHUNKS_SIZE))
+    length, begins = take.num_rows, take['index'][0].as_py()
+    stats = compute_episode_stats(
+        {c: np.array(take[c].to_pylist(), dtype=_innermost(take.schema.field(c).type).to_pandas_dtype())
+         for c in take.column_names}, {c: {'dtype': 'number'} for c in take.column_names})
+    row = {**first, 'episode_index': take['episode_index'][0].as_py(), 'length': length,
+           'tasks': [src.task_by_index.get(i) for i in pc.unique(take['task_index']).to_pylist()],       # None: prove() refuses it
+           'dataset_from_index': begins, 'dataset_to_index': begins + length}
+    for k, (file, start, _) in clips.items():
+        row.update({f'videos/{k}/chunk_index': file // size, f'videos/{k}/file_index': file % size,
+                    f'videos/{k}/from_timestamp': start, f'videos/{k}/to_timestamp': start + length / src.fps})
+        stats[k] = _statistics(confine(src.root, DEFAULT_VIDEO_PATH.format(
+            video_key=k, chunk_index=file // size, file_index=file % size)), start, start + length / src.fps, length)
+    row.update({f'stats/{k}/{name}': np.asarray(value).tolist() for k, of in stats.items() for name, value in of.items()})
+    if any(set(row) != set(other) for other in src.episodes[:1]):
+        raise SurgeryError('layout', 'not the columns of the other rows')
+    return row
+
+
+def _torn_rows(src, torn, numbers, progress) -> list:
+    """A row for every take behind a torn file of the episode table: the whole one where it is proven, else only what names the
+    take. ``torn``: files with rows that do not read, ``numbers``: of the takes whose rows do."""
+    size = int(_setting(src.info, 'chunks_size', _DEFAULT_CHUNKS_SIZE))
+    kinds = ['meta/episodes', 'data', *(f'videos/{k}' for k in src.video_keys)]
+    known = [([row.get(f'{kind}/chunk_index', 0) * size + row.get(f'{kind}/file_index', 0) for kind in kinds], row['episode_index'])
+             for row in src.episodes]
+    rows = []
+    for name in [*src.skipped, *torn]:
+        place = re.fullmatch(r'(meta/episodes|data)/chunk-(\d+)/file-(\d+)\.parquet', name)
+        if place is None:                                # no file of LeRobot's
+            continue
+        at, there = kinds.index(place[1]), int(place[2]) * size + int(place[3])
+        if any(places[at] == there for places, _ in known):
+            continue
+        before, number = max((end for end in known if end[0][at] < there), default=([-1] * len(kinds), -1))
+        steps = there - before[at]
+        first = {'episode_index': number + steps}
+        for kind, last in zip(kinds, before):
+            first[f'{kind}/chunk_index'], first[f'{kind}/file_index'] = divmod(last + steps, size)
+        if steps == 1 and at == 0:
+            try:
+                made, ends = _rows_of_a_lesson(src, first, progress)
+                rows += made
+                if ends:
+                    known.append(([there, *ends], made[-1]['episode_index']))
+                continue
+            except Exception as e:  # noqa: BLE001 — its rows are gone or damaged too
+                if not isinstance(e, SurgeryError):
+                    _verdict(e)
+        if number + steps not in numbers:                # those are named by their rows
+            rows.append(first)
+    return rows
+
+
+def salvage(root, name='', progress=None) -> 'Source':
+    """What „Reparieren“ builds a damaged dataset again from: a :class:`Source`
+    with every take :func:`prove` finds whole, however old it is, and ``left_out``,
+    the numbers (from 0) of the others: what ``info.json``, the episode table or the
+    rows still count. The videos, the rows and the table row are a take, and the table
+    row alone can be made again (:func:`_torn_rows`); ``stats.json`` and the
+    task table are made again from the takes, and so is ``info.json`` for the dataset of
+    that ``name``. The rebuild itself proves the takes a second time (``assemble`` +
+    ``verify``). Raises ``SurgeryError('broken', <what>)`` when there is nothing to
+    build from: a layout the engine refuses, a path out of the dataset, no whole
+    take; and ``unaligned`` when takes are whole and cannot be cut."""
+    try:
+        try:
+            info = read_info(root)
+        except SurgeryError as e:
+            if e.code != 'layout':
+                raise
+            info = {}
+        if not info.get('fps') or not info.get('features'):
+            info = info_of_the_files(root, name)
+        src = Source(root, salvage=True, info=info)
     except SurgeryError as e:
         raise SurgeryError('broken', f'{e.code}: {e.detail}') from e
-    if not src.episodes:
-        raise SurgeryError('broken', 'no readable episode')
+    numbers, torn = _takes_with_rows(root)
+    src.episodes = sorted(src.episodes + _torn_rows(src, torn, numbers, progress or (lambda done, total: None)), key=_known_by)
+    takes = {}
+    for ep, row in enumerate(src.episodes):
+        take = _known_by(row)
+        if takes.get(take):                              # an old fault wrote its row twice
+            continue
+        try:
+            prove(src, ep)
+            takes[take] = row
+        except SurgeryError as e:
+            if e.code == 'unaligned':
+                raise
+            takes[take] = None
+    if not any(takes.values()):
+        raise SurgeryError('broken', 'no whole episode')
+    counted = src.info.get('total_episodes')
+    uncounted = numbers.union(
+        range(counted if type(counted) is int and 0 < counted < MAX_INDEX else 0)).difference(take[0] for take in takes)
+    src.left_out = sorted([take[0] for take, row in takes.items() if not row] + list(uncounted))
+    src.episodes = [row for row in takes.values() if row]
     return src
 
 
@@ -769,24 +1272,25 @@ def integrity(root, *, known_good=frozenset()) -> 'Source':
     dataset loads, ``info.json``'s totals equal the episodes table, every data
     file under ``data/`` reads (LeRobot loads them by glob) and their ``index``
     columns concatenated are ``0..total_frames-1``, every episode has ``length``
-    data rows, and every video file the episodes reference demuxes to its end
-    with at least as many frames as its episodes claim — except the files in
-    ``known_good`` (byte-equal to the record's ``files``, checked by the caller),
-    so the cost follows what changed since the last sync. LeRobot's own loader
-    runs LAST (a fake repo id; after our checks its hub fallback is never
-    reached). Raises ``SurgeryError('broken', <what>)``."""
+    data rows of a task that has a text, ``stats.json`` covers the features, and
+    every video file the episodes reference demuxes to its end with at least as many
+    frames as its episodes claim — except the files in ``known_good`` (byte-equal to
+    the record's ``files``, checked by the caller), so the cost follows what changed
+    since the last sync. LeRobot's own loader
+    runs LAST (the repo id is nobody's, and nobody is asked for it). Raises
+    ``SurgeryError('broken', <what>)`` for what our checks find, and
+    :class:`NotChecked` when only LeRobot's loader fails."""
     try:
         src = Source(root)
-        if src.info.get('total_episodes') != len(src.episodes):
-            raise SurgeryError('broken', 'total_episodes')
-        if src.info.get('total_frames') != sum(int(r['length']) for r in src.episodes):
-            raise SurgeryError('broken', 'total_frames')
+        check_totals(src)
         if _physical_index(root) != list(range(int(src.info['total_frames']))):
             raise SurgeryError('broken', 'data index')
         need = {}
         for ep, r in enumerate(src.episodes):
-            if src.data_rows(ep).num_rows != int(r['length']):
+            rows = src.data_rows(ep)
+            if rows.num_rows != int(r['length']):
                 raise SurgeryError('broken', f'rows {ep}')
+            _check_task(src, rows)
             for k in src.video_keys:
                 p = src.video_file(ep, k)
                 need[p] = need.get(p, 0) + int(r['length'])
@@ -796,17 +1300,23 @@ def integrity(root, *, known_good=frozenset()) -> 'Source':
                 continue
             c = av.open(str(path))
             try:
-                n = sum(1 for p in c.demux(c.streams.video[0]) if p.size)
+                n = sum(1 for _ in _pictures(c, c.streams.video[0]))
             finally:
                 c.close()
             if n < frames:
                 raise SurgeryError('broken', f'{path.name}: {n} < {frames} frames')
-        from lerobot.datasets.lerobot_dataset import LeRobotDataset
-        LeRobotDataset('integrity/check', root=root)
+        check_stats(src)
+        from physical_ai_server.data_processing.lerobot_local import LeRobotDataset
+        try:
+            LeRobotDataset('integrity/check', root=root)
+        except Exception as e:  # noqa: BLE001
+            raise NotChecked(e) from e
         return src
+    except NotChecked:
+        raise
     except SurgeryError as e:
         if e.code == 'broken':
             raise
         raise SurgeryError('broken', f'{e.code}: {e.detail}') from e
     except Exception as e:  # noqa: BLE001
-        raise SurgeryError('broken', type(e).__name__) from e
+        raise SurgeryError('broken', _verdict(e)) from e

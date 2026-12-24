@@ -1150,9 +1150,9 @@ class CommandMatrixTest(_FsmTestCase):
 
 class SessionMarkerTest(_FsmTestCase):
     """Verifier V1-4: a session that ends before any dataset exists (FINISH or a
-    forced recovery during the <= 5 s wait for sensor data) still removes the
-    crash marker its first tick wrote — else the next boot reports a crashed
-    session that never recorded anything."""
+    forced recovery during the <= 5 s wait for sensor data) leaves no crash
+    marker — else the next boot reports a crashed session that never recorded
+    anything. (Since 2026-12-23 it writes none: test_data_manager_failed_save.py.)"""
 
     def _dm_without_dataset(self):
         dm, up = make()
@@ -1171,8 +1171,7 @@ class SessionMarkerTest(_FsmTestCase):
         dm, up = self._dm_without_dataset()
         dm.record_finish()
         _Clock.t += 1 / 30
-        self.assertFalse(dm.record(None, None, None))   # first tick writes it
-        self.assertTrue(dm._session_marker_path().exists())
+        self.assertFalse(dm.record(None, None, None))
         self.assertTrue(self._finishing_ticks(dm))
         self.assertFalse(dm._session_marker_path().exists())
         self.assertEqual(up, [])
@@ -1686,13 +1685,16 @@ class ShutdownFinalizeTest(_FsmTestCase):
         self.assertEqual(dm._upload_blocked_reason_de, _texts().FINALIZE_FAILED_DE)
         self.assertEqual(up, [])
 
-    def test_a_finalize_that_failed_earlier_is_tried_again(self):
+    def test_a_finalize_that_returns_after_one_that_failed_proves_nothing(self):
+        # pyarrow's second close() returns without the footer the first one
+        # could not write (2026-12-23). What is taken back at a second try:
+        # test_data_manager_failed_save.py.
         dm, up = self._two_saved_and_a_running_take()
         dm._lerobot_dataset.finalize_raises = True
         self.assertEqual(dm.end_for_shutdown(), DataManager.SHUTDOWN_FAILED)
         dm._lerobot_dataset.finalize_raises = False
-        self.assertEqual(dm.end_for_shutdown(), DataManager.SHUTDOWN_FINALIZED)
-        self.assertFalse(dm._session_marker_path().exists())
+        self.assertEqual(dm.end_for_shutdown(), DataManager.SHUTDOWN_FAILED)
+        self.assertTrue(dm._session_marker_path().exists())
         self.assertEqual(up, [])
 
     def test_a_second_call_changes_nothing(self):
@@ -1725,14 +1727,15 @@ class ShutdownFinalizeTest(_FsmTestCase):
         dm, up = make()
         dm._lerobot_dataset = None
         dm._session_marker_enabled = True
-        tick(dm)                                          # the first tick writes the marker
-        self.assertTrue(dm._session_marker_path().exists())
+        tick(dm)
         self.assertEqual(dm.end_for_shutdown(), DataManager.SHUTDOWN_NO_DATASET)
         self.assertEqual(dm.get_status(), 'stop')
         self.assertTrue(dm._upload_enqueued)
         self.assertEqual(up, [])
         # VA-05 (2026-11-12): nothing was recorded, so no crashed session may
-        # be reported at the next boot — the marker goes, as STOP clears it.
+        # be reported at the next boot. Without a dataset none is ever written
+        # (2026-12-23), so there is none to clear: one that is there is the
+        # interrupted session's whose Start was refused.
         self.assertFalse(dm._session_marker_path().exists())
 
     def test_without_a_dataset_stop_and_shutdown_leave_the_same_marker_state(self):
@@ -2208,9 +2211,11 @@ class SourceStopTest(_FsmTestCase):
 
 
 class _OpenedDataset:
-    def __init__(self, repo_id=None, root=None, fps=30):
+    def __init__(self, repo_id=None, root=None, fps=30, episodes=1, counted=1, with_rows=1):
         self.fps = fps
         self.robot_type = None
+        self.meta = types.SimpleNamespace(episodes=[{}] * episodes, total_episodes=counted, total_frames=30 * counted)
+        self.hf_dataset = [{}] * 30 * with_rows
 
     def set_robot_type(self, robot_type):
         self.robot_type = robot_type

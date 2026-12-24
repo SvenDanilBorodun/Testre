@@ -11,9 +11,11 @@
 
 import { useEffect, useState } from 'react';
 
-export default function useHubState(fetchHubState, id) {
-  const [state, setState] = useState({ status: 'loading', data: null });
+/** `known`: what is known without asking, for a dataset whose copy here the robot cannot read. */
+export default function useHubState(fetchHubState, id, known = null) {
+  const [state, setState] = useState(known ? { status: 'ready', data: known } : { status: 'loading', data: null });
   useEffect(() => {
+    if (known) return undefined;
     let cancelled = false;
     setState({ status: 'loading', data: null });
     fetchHubState(id).then((data) => {
@@ -22,6 +24,6 @@ export default function useHubState(fetchHubState, id) {
       if (!cancelled) setState({ status: 'error', data: null });
     });
     return () => { cancelled = true; };
-  }, [fetchHubState, id]);
+  }, [fetchHubState, id, known]);
   return state;
 }

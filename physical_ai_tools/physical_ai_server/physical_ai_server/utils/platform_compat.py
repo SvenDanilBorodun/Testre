@@ -55,7 +55,7 @@ IDLE_PRIORITY_CLASS = 0x00000040
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 WER_FAULT_REPORTING_FLAG_NOHEAP = 1
 STD_INPUT_HANDLE = 0xFFFFFFF6              # (DWORD)-10
-DELETE = 0x00010000
+ACCESS_DELETE = 0x00010000
 FILE_SHARE_ALL = 7                         # reading, writing, deleting
 OPEN_EXISTING = 3
 FILE_RENAME_INFO_EX = 22                   # Windows 10 1607, on NTFS
@@ -211,7 +211,7 @@ def _replaced_under_its_readers(src, dst) -> bool:
     kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
     name = os.path.abspath(dst).encode('utf-16-le')
     info = struct.pack('@IPI', FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS, 0, len(name)) + name + bytes(2)
-    handle = kernel32.CreateFileW(os.path.abspath(src), DELETE, FILE_SHARE_ALL, None, OPEN_EXISTING, 0, None)
+    handle = kernel32.CreateFileW(os.path.abspath(src), ACCESS_DELETE, FILE_SHARE_ALL, None, OPEN_EXISTING, 0, None)
     if handle == wintypes.HANDLE(-1).value:
         return False
     try:

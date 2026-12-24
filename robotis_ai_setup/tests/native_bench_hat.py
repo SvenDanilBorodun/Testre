@@ -224,8 +224,24 @@ def in_the_reading_too(a, b):
 
 
 class BenchCase(unittest.TestCase):
+    swallowed = None
+
+    def hear_the_callbacks(self):
+        """The board's C calls back into the simulated bus, and what goes wrong there Python prints and forgets: the test stayed green with a servo
+        that never answered. Here it fails. (A Ctrl+C planted in the clock is meant to end there.)"""
+        if self.swallowed is None:
+            self.swallowed, real = [], sys.unraisablehook
+
+            def quiet():
+                sys.unraisablehook = real
+                self.assertEqual(self.swallowed[:3], [], "an exception in the simulated bus")
+            sys.unraisablehook = lambda gone: None if isinstance(gone.exc_value, KeyboardInterrupt) else self.swallowed.append(
+                f"{gone.exc_type.__name__}: {gone.exc_value}")
+            self.addCleanup(quiet)
+
     def board(self, bus=None, *, core=None, variant=S.PROD, **kw):
         hostbuild.need_compiler(self)
+        self.hear_the_callbacks()
         sb = S.SoftBoard(bus or fs.v1_arm(present=(2100, 2500, 2400, 2000, 2048, 2300)), variant=variant,
                          core=core or hostbuild.CORE, **kw)
         self.addCleanup(sb.close)

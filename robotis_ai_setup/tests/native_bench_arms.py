@@ -154,8 +154,10 @@ class ShapedBus(fs.SimBus):
         return torque
 
     def _protect(self, s, t):
-        """Once a millisecond, not for every servo at every packet."""
-        if s.protected_ms != s.now_ms:
+        """Once a millisecond, not for every servo at every packet. (A servo from the shop, put in the claw's place, is the simulator's own.)"""
+        if not isinstance(s, ShapedServo):
+            super()._protect(s, t)
+        elif s.protected_ms != s.now_ms:
             s.protected_ms = s.now_ms
             super()._protect(s, t)
 

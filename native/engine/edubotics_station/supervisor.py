@@ -70,6 +70,7 @@ PROXY_S = 20.0                           # Windows' answer about the school's pr
 PREPARE_S = 60.0                         # the proxy, and three files or folders somebody holds (settings.PATIENCE_S each)
 ARM_LINK_END_S = 5.0                     # its client is gone: it ends by itself
 CAPTURE_END_S = 5.0
+GONE_S = 1.0                             # from the end of a child's pipe to its own: milliseconds
 KILL_WAIT_S = 10.0                       # a killed process is gone within milliseconds unless a driver holds it
 RESPAWN_S = 2.0                          # today's launch (respawn_delay)
 CRASHES = 3
@@ -498,6 +499,10 @@ class _Child:
             try:
                 self.control.send(order[0], **order[1])
             except Exception as error:   # noqa: BLE001 - whatever it is, this child does not hear it, and must not live on without
+                if isinstance(error, OSError):
+                    with contextlib.suppress(TimeoutExpired):
+                        self.process.wait(GONE_S)          # its end of the pipe went with it: its exit says so
+                        return
                 _LOGGER.error(f"the {self.name} (process {self.process.pid}) could not be told {order[0]!r} "
                               f"({type(error).__name__}): it is ended")
                 self.kill()

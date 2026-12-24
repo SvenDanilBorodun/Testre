@@ -250,6 +250,24 @@ def test_an_order_that_cannot_be_given_ends_the_child(tmp_path, monkeypatch, fau
         assert f"could not be told 'bridge_stop' ({kind}" in rig.files()["station.log"]
 
 
+def test_a_child_that_dies_while_it_is_told_something_is_no_fault_of_the_station(tmp_path, monkeypatch):
+    """At a logoff Windows ends the children while the station still speaks to them. Its exit says that it is gone; „could not
+    be told“ beside it sends whoever helps the class to the station."""
+    with Rig(tmp_path) as rig:
+        rig.stage.wait_for("capture", "starts")
+        child = rig.supervisor._children[supervisor.CAPTURE]
+
+        def died(event, **fields):
+            child.process.kill()
+            raise BrokenPipeError(32, "Broken pipe")
+        monkeypatch.setattr(child.control, "send", died)
+        child.tell("bridge_stop")
+        rig.stage.wait_for("capture", "starts", 2)
+        rig.log()
+        text = rig.files()["station.log"]
+        assert f"(process {child.process.pid}) ended with code" in text and "could not be told" not in text
+
+
 def test_what_a_child_is_told_arrives_whole_and_in_order(tmp_path):
     with Rig(tmp_path) as rig:
         rig.stage.wait_for("capture", "starts")

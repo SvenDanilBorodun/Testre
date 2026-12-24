@@ -5,11 +5,11 @@
 """Never lock what cannot be unlocked, never remove before it is known that it helps (2026-12-23).
 
 One property and no list of cases: whatever happened to a dataset, and whichever way it was found, the page offers
-afterwards at least one action that leaves the student every take that can be proven whole, and a sentence that names
-„Reparieren“ is only said where that button is and works. Ten kinds of damage, in the dataset's folder as the images store
-it and as Windows does; the ways are the recorder's own Start and lesson, the gate of both uploads, an edit, the judgement
-at boot, and a kill in the middle of a take. The recorder, LeRobot, the Daten service and its edit worker are the real
-ones. LeRobot 0.5.1: ``native/tests/fence/test_every_take_on_lerobot051.py``. ``stack``.
+afterwards at least one action that leaves the student every take that can be proven whole, a sentence that names
+„Reparieren“ is only said where that button is and works, and every take that goes is named. Thirteen kinds of damage and
+three datasets that hold none of the lesson's takes, in the dataset's folder as the images store it and as Windows does; the
+ways are the recorder's own Start and lesson, the gate of both uploads, an edit, the judgement at boot, and a kill in the
+middle of a take. The recorder, LeRobot, the Daten service and its edit worker are the real ones. LeRobot 0.5.1: ``native/tests/fence/test_every_take_on_lerobot051.py``. ``stack``.
 
 What the page offers for a state is ``ACTIONS`` here and ``cardModel.js`` there (``model.test.js`` holds it to the same).
 """
@@ -31,7 +31,7 @@ from edubotics_proc import spawn  # noqa: E402
 sys.path.insert(0, str(REPO / "native" / "protocol"))
 import reference_paths  # noqa: E402
 
-BOUND_S = 900      # measured 74 s on a workstation (Apple M5 Pro)
+BOUND_S = 900      # measured 25 s a layout on a workstation (Apple M5 Pro), 58 s under load
 
 CHILD = r"""
 import hashlib, importlib.util, json, logging, os, shutil, sys, types
@@ -41,6 +41,8 @@ smoke = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(smoke)
 smoke.PERIOD_S = 0.004                      # a take is as long as its frames; nothing here needs their real time
 import av
+import pyarrow as pa
+import pyarrow.parquet as pq
 from physical_ai_server.daten import library, node_service
 from physical_ai_server.data_processing import data_editor_v3, dataset_paths, dataset_sync, edit_worker, hub_sync, save_journal
 from physical_ai_server.data_processing import v3_surgery as V
@@ -68,8 +70,19 @@ def two_frames_short(root):                 # a take of a release that dropped f
             new.mux(packet)
     os.replace(short, path)
 
+def one_number_twice(root):                 # a save that failed before info.json, and the next lesson got its number too
+    for path in (files(root, 'data')[last], files(root, 'meta/episodes')[last]):
+        rows = pq.read_table(path)
+        at = rows.schema.get_field_index('episode_index')
+        pq.write_table(rows.set_column(at, 'episode_index', pa.array([1] * rows.num_rows, rows.schema.field(at).type)), path)
+    change_info(root, total_episodes=TAKES - 1)
+
+def change_info(root, **values):
+    path = root / 'meta/info.json'
+    path.write_text(json.dumps({**json.loads(path.read_text('utf-8')), **values}), encoding='utf-8')
+
 last = -1
-# {damage: (what it does, the takes it costs)}
+# {damage: (what it does, the takes it costs)}. A take's table row alone is none: its own files say all that was in it.
 DAMAGE = {
     'an old video two frames short': (two_frames_short, {0}),
     'the newest rows without their footer': (lambda r: cut(files(r, 'data')[last]), {TAKES - 1}),
@@ -77,11 +90,39 @@ DAMAGE = {
     'the newest video empty': (lambda r: cut(files(r, 'videos/observation.images.scene')[last], 0), {TAKES - 1}),
     'the newest video cut in half': (lambda r: cut(files(r, 'videos/observation.images.scene')[last], 0.5), {TAKES - 1}),
     'the newest video gone': (lambda r: files(r, 'videos/observation.images.scene')[last].unlink(), {TAKES - 1}),
-    'the newest episode table without its footer': (lambda r: cut(files(r, 'meta/episodes')[last]), {TAKES - 1}),
+    'the newest episode table without its footer': (lambda r: cut(files(r, 'meta/episodes')[last]), set()),
+    'the middle episode table empty': (lambda r: cut(files(r, 'meta/episodes')[1], 0), set()),
+    'the newest episode table and info.json empty': (
+        lambda r: (cut(files(r, 'meta/episodes')[last], 0), cut(r / 'meta/info.json', 0)), set()),
+    'one number twice': (one_number_twice, set()),
     'stats.json empty': (lambda r: cut(r / 'meta/stats.json', 0), set()),
     'info.json empty': (lambda r: cut(r / 'meta/info.json', 0), set()),
     'tasks.parquet empty': (lambda r: cut(r / 'meta/tasks.parquet', 0), set()),
 }
+
+
+def without_any_take(at):                   # „Beenden“ in the warm-up
+    shutil.rmtree(at.base)
+    assert start(at)
+    return []
+
+def of_the_old_format(at):
+    change_info(at.root, codebase_version='v2.1')
+    return []
+
+def killed_in_the_first_save(at):
+    first_save = [(p.relative_to(at.root), p.read_bytes()) for part in ('data', 'videos') for p in files(at.root, part)[:1]]
+    without_any_take(at)
+    marker = {'repo_id': at.id, 'episodes_saved': 0, 'holds': json.loads(save_journal.SaveJournal(at.root).note())}
+    for path, content in first_save:
+        (at.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (at.root / path).write_bytes(content)
+    dataset_sync.session_marker_path(at.dataset).write_text(json.dumps(marker), encoding='utf-8')
+    return original[:1]
+
+# What the student knows of (his takes in their order), and nothing of it can be proven whole.
+WITHOUT_ONE = {'a dataset without any take': without_any_take, 'a dataset of the old format': of_the_old_format,
+               'killed in the first save': killed_in_the_first_save}
 
 
 class At:
@@ -90,6 +131,7 @@ class At:
         self.base = base
         self.said = []
         self.deleted = None
+        self.left_out = []
         self.service = node_service.DatenService(
             types.SimpleNamespace(data_manager=None, on_recording=False, robot_type='omx_f'), root=base, ros=False,
             start_threads=False, secret=b'x' * 32, spawn=lambda f, *a: f(*a), disk_free=lambda path: 10 ** 12,
@@ -116,6 +158,7 @@ class At:
             return False
         job = next((j for j in self.service.state_payload()['jobs'] if j['job_id'] == out['result'].get('job_id')), {})
         self.said.append(job.get('message') or '')
+        self.left_out = job.get('left_out') or []
         return job.get('state') != 'failed'
 
     def offered(self):
@@ -136,6 +179,7 @@ def identities(src):
     return [V.episode_identity(src, e) for e in range(len(src.episodes))]
 
 def start(at, n=1):
+    at.base.mkdir(parents=True, exist_ok=True)
     dm = smoke.DataManager(at.base, 'omx_f', smoke.task(NAME, warmup=0, episode=1, reset=0, n=n), upload_callback=None)
     opened = dm.check_lerobot_dataset(smoke.frame(0), smoke.JOINTS)
     at.said.append(dm._last_warning_message)
@@ -153,6 +197,7 @@ def gate(at):
 def lesson_and_upload(at):
     if start(at):
         lesson = session(at.base, n=1)
+        lesson.i = 1000                     # its take is not the first one again
         lesson.run_while(lambda: True)
         assert lesson.completed
     gate(at)
@@ -167,10 +212,13 @@ def healthy(at):
     return all(provable(src, e) for e in range(len(src.episodes)))
 
 def dead_session(at, note):
+    if dataset_sync.session_marker_path(at.dataset).exists():
+        at.service._judge_interrupted(at.dataset)
+        return
     root = at.root
     marker = {'repo_id': at.id, 'episodes_saved': 1}
     if note:
-        marker['holds'] = save_journal.SaveJournal(root).note()
+        marker['holds'] = json.loads(save_journal.SaveJournal(root).note())
     stray = root / 'tmpab12cd_9'            # the take that was running
     stray.mkdir()
     (stray / 'observation.images.scene_streaming.mp4').write_bytes(b'0' * 64)
@@ -186,6 +234,7 @@ WAYS = {
     'a boot after a kill in a take': lambda at: dead_session(at, note=True),
     'only a look at the card': lambda at: None,
 }
+UNJUDGED = 'a boot after a kill in a take', 'only a look at the card'      # the note knows the dataset is as the session found it
 
 
 def fingerprint(at):
@@ -197,7 +246,8 @@ def fingerprint(at):
 KNOWN = {}
 
 def best_action(at, takes):
-    # {action the page offers: how many of ``takes`` the student has after it, None when the dataset is then not whole}
+    # {action the page offers: how many of ``takes`` the student has after it, else why the dataset is then not whole}, and
+    # the numbers of the takes that „Reparieren“ said are gone
     key = fingerprint(at)
     if key not in KNOWN:
         out = {}
@@ -211,12 +261,19 @@ def best_action(at, takes):
                 if bad:
                     then.command('edit', op='delete', episodes=bad)
             try:
+                if library.dataset_state(then.dataset) == 'empty':
+                    out[action] = [], then.left_out
+                    continue
                 hub_sync.local_gate(then.dataset, {})
-                out[action] = [i for i in identities(V.Source(then.root))]
+                out[action] = identities(V.Source(then.root)), then.left_out
             except Exception as e:
                 out[action] = f'{type(e).__name__}: {e}'[:120] + ' | ' + ' '.join(filter(None, then.said))[:160]
         KNOWN[key] = out
-    return {a: len(set(takes) & set(got)) if isinstance(got, list) else got for a, got in KNOWN[key].items()}
+    kept = {a: len(set(takes['whole']) & set(got[0])) if isinstance(got, tuple) else got for a, got in KNOWN[key].items()}
+    if not isinstance(kept.get('repair'), int):
+        return kept, [], []
+    left, named = KNOWN[key]['repair']
+    return kept, [n for n, i in enumerate(takes['of the student'], 1) if i not in left], named
 
 def provable(src, episode):
     try:
@@ -232,24 +289,34 @@ lesson.run_while(lambda: True, 60)
 original = identities(V.Source(At(first).root))
 assert lesson.completed and len(set(original)) == TAKES
 wrong, cases = [], 0
-for damage, (harm, costs) in DAMAGE.items():
-    takes = [i for n, i in enumerate(original) if n not in costs]
+for damage in [*DAMAGE, *WITHOUT_ONE]:
     for way, find in WAYS.items():
+        if damage == 'a dataset of the old format' and way.startswith('a boot'):
+            continue                        # nothing of ours records into one
         cases += 1
         at = At(Path(smoke.ROOT) / 'case')
         shutil.rmtree(at.base, True)
         shutil.copytree(first, at.base, copy_function=shutil.copy2)
-        harm(at.root)
+        if damage in DAMAGE:
+            harm, costs = DAMAGE[damage]
+            harm(at.root)
+            known, takes = original, [i for n, i in enumerate(original) if n not in costs]
+        else:
+            known, takes = WITHOUT_ONE[damage](at), []
         try:
             find(at)
         except Exception as e:
             wrong.append([damage, way, f'raised {type(e).__name__}: {e}'[:200]])
             continue
-        if way == 'only a look at the card' and library.dataset_state(at.dataset) == 'ok':
+        if way in UNJUDGED and library.dataset_state(at.dataset) == 'ok':
             continue                        # nobody has found it, and it locks nothing: the next upload or Start does
         takes = [i for i in takes if i != at.deleted]
-        kept = best_action(at, takes)
-        if not any(got == len(takes) for got in kept.values()):
+        kept, gone, named = best_action(at, {'whole': takes, 'of the student': [i for i in known if i != at.deleted]})
+        if gone != named:
+            wrong.append([damage, way, 'gone and not named, or named and not gone', gone, named])
+        if way == 'a Start' and damage == 'killed in the first save' and not any('fehlt deshalb' in s for s in at.said):
+            wrong.append([damage, way, 'the Start took the episode back and says nothing', at.said])
+        if takes and not any(got == len(takes) for got in kept.values()):
             wrong.append([damage, way, 'no action leaves every whole take', kept])
         if any('Reparieren' in s for s in at.said) and kept.get('repair') != len(takes):
             wrong.append([damage, way, 'a sentence sends the student to „Reparieren“', [s for s in at.said if s], kept])
@@ -267,7 +334,7 @@ def run_child(python, tmp_path, layout="", env=()):
                  EDUBOTICS_SMOKE_ROOT=str(tmp_path / "datasets"), PYTHONUTF8="1", **dict(env)))
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
     said = json.loads(next(line for line in result.stdout.splitlines() if line.startswith("SAID ")).removeprefix("SAID "))
-    assert said["cases"] == 70
+    assert said["cases"] == 13 * 7 + 7 + 5 + 7
     return said["wrong"]
 
 

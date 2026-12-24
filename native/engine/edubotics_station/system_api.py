@@ -128,10 +128,10 @@ class SystemApi:
         kit, holder, left_s, robot, lan_ip = await _beside(
             lambda: (self._kit.last_read(), self._kit.holder(), self._kit.arm_left_s(), self._kit.robot(), _lan_ip()))
         # One moment: from here on nothing waits, and what the supervisor sets last is read first (``Supervisor._step``).
-        phase, ended = self._supervisor.phase, self._last_end()
+        phase, ended, stuck, looked = self._supervisor.phase, self._last_end(), self._supervisor.stuck, self._supervisor.verdict
         alone = self._supervisor.arm_is_alone if left_s is None else arm_watch.ALONE if left_s else ""
-        verdict = self._supervisor.verdict or supervisor.Verdict("not_asked")
-        ready, why_not = self._hardware(holder)
+        verdict = looked or supervisor.Verdict("not_asked")
+        ready, why_not = self._hardware(holder, looked)
 
         def state(child: str) -> str:
             return "running" if self._supervisor.runs(child) else "exited"
@@ -142,8 +142,7 @@ class SystemApi:
                "torqued": verdict.torqued if robot is not None and robot == self._supervisor.robot else None,
                "partial_samples": verdict.partial_samples,
                # for whoever stands beside it, on every tab, while it is true
-               "warning": texts_de.STUCK_DE if self._supervisor.stuck
-               else texts_de.ARM_DE.get(alone, "")}
+               "warning": texts_de.STUCK_DE if stuck else texts_de.ARM_DE.get(alone, "")}
         scene = next((camera["path"] for camera in kit.camera_roles if camera["role"] == "scene"), None)
         return _json(200, {
             "lan_ip": lan_ip, "hostname": socket.gethostname(), "agent_ready": True,
@@ -186,12 +185,11 @@ class SystemApi:
         said = _aged(self._last_reset)
         return None if said is None or said["ok"] and said["age_s"] > RESET_SAID_S else said
 
-    def _hardware(self, holder) -> tuple:
+    def _hardware(self, holder, verdict) -> tuple:
         """Whether a start can go on now, and the German reason why not: a follower that is found, set up and speaks this
         app's protocol, on a PC whose robot no other account has at this moment. Never a leader (owner R6)."""
         if holder is not None and not self._kit.holds:
             return False, texts_de.KIT_IN_USE_DE.format(name=holder)
-        verdict = self._supervisor.verdict
         if verdict is None:
             return False, self._kit.refused or texts_de.ARMS_NOT_ASKED_DE
         return verdict.follower_code == "ok", "" if verdict.follower_code == "ok" else verdict.follower_message
@@ -483,7 +481,7 @@ class SystemApi:
         if body.get("robot_type") != robot_env.ROBOT_TYPE:
             return _refused(400, texts_de.ROBOT_TYPE_DE.format(name=PROFILE.display_name_de))
         return _json(200, {"ok": True, "robot_type": robot_env.ROBOT_TYPE, "display_de": PROFILE.display_name_de,
-                           "scan_requires_leader": False, "hardware_ready": self._hardware(await _beside(self._kit.holder))[0],
+                           "scan_requires_leader": False, "hardware_ready": self._hardware(await _beside(self._kit.holder), self._supervisor.verdict)[0],
                            "message": texts_de.ROBOT_TYPE_SET_DE.format(name=PROFILE.display_name_de)})
 
     async def _update(self, body: dict) -> web.Response:

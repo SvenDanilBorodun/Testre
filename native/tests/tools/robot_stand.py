@@ -61,6 +61,7 @@ class Robot:
         self._port = self._server.getsockname()[1]
         self.url = f"socket://127.0.0.1:{self._port}"
         self.truths: list = []
+        self.beats: list = []                                # when each heartbeat arrived, to a few milliseconds
         self._thread = threading.Thread(target=self._run, daemon=True, name="robot-stand")
 
     def __enter__(self) -> "Robot":
@@ -108,6 +109,7 @@ class Robot:
         now = time.monotonic()
         if any(name == "HEARTBEAT" for _, name, _, _ in self.board.host_frames):
             self._beaten_at = now
+            self.beats.append(now)
         self.board.host_frames.clear()
         self.board._chunks.clear()                           # noqa: SLF001 - what it sent, kept for the tests of its own
         if not self.truths or now - self.truths[-1].at >= SAMPLED_S:
@@ -132,11 +134,14 @@ class Robot:
 
 
 class Station(station_rig.StationProcess):
-    """``account``: its number and its name; ``shared``: the folder of the robot's lock, the same for every account."""
+    """``account``: its number and its name; ``shared``: the folder of the robot's lock, the same for every account;
+    ``cameras``: the folder of a ``capture_rig.Stage``, the PC whose cameras its capture process has."""
 
-    def __init__(self, folder: Path, robot: Robot, python: Path, *, account=("S-1-5-21-1", "Anna"), shared: Path) -> None:
+    def __init__(self, folder: Path, robot: Robot, python: Path, *, account=("S-1-5-21-1", "Anna"), shared: Path,
+                 cameras=None) -> None:
         folder.mkdir(exist_ok=True)
-        super().__init__(folder, {"BOARD": robot.url, "ACCOUNT": [*account, str(shared)]}, python=python)
+        super().__init__(folder, {"BOARD": robot.url, "ACCOUNT": [*account, str(shared)],
+                                  "CAMERAS": cameras and str(cameras)}, python=python)
         self.warnings: list = []                 # (when it was asked, what the page showed)
         self._closed = threading.Event()
         self._tab = threading.Thread(target=self._watches, daemon=True, name="tab")
@@ -185,23 +190,36 @@ class Station(station_rig.StationProcess):
         assert self.process.wait(station_rig.WITHIN_S) == 0, self.output[-20:]
         family.end_these(started)
 
-    def _asked(self, method: str, path: str) -> dict:
-        page = self.click(method, path, b"" if method == "GET" else b"{}")
+    def asked(self, method: str, path: str, **body) -> dict:
+        page = self.click(method, path, b"" if method == "GET" else json.dumps(body).encode())
         try:
             return json.loads(page.getresponse().read())
         finally:
             page.close()
 
     def status(self) -> dict:
-        return self._asked("GET", "/status")
+        return self.asked("GET", "/status")
 
     def start(self) -> None:
-        said = self._asked("POST", "/environment/start")
+        said = self.asked("POST", "/environment/start")
         assert said.get("ok"), (said, self.output[-40:])
 
     def stop(self) -> None:
-        said = self._asked("POST", "/environment/stop")
+        said = self.asked("POST", "/environment/stop")
         assert said.get("ok"), (said, self.output[-40:])
+
+    def pictures_of(self, topic: str, count: int) -> int:
+        """That many pictures of a camera, as an ``<img>`` of the page gets them; the answer's bytes."""
+        page = self.click("GET", f"/video/stream?type=ros_compressed&topic={topic}", b"", under="")
+        try:
+            answer, got = page.getresponse(), b""
+            assert answer.status == 200, (topic, answer.status)
+            while got.count(b"\xff\xd8\xff") < count:
+                assert (more := answer.read1(1 << 20)), topic
+                got += more
+            return len(got)
+        finally:
+            page.close()
 
     def _watches(self) -> None:
         with contextlib.suppress(OSError, ValueError):       # the station is gone, and its page with it

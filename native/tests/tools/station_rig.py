@@ -231,7 +231,7 @@ if account := values.pop("ACCOUNT", None):           # one of this PC's: its num
     kit_calib.ensure_own_folder = lambda root, sid, _: ((own := Path(root, "calib", sid)).mkdir(parents=True, exist_ok=True), own)[1]
     alone = policy.read
     policy.read = lambda *given: alone(*given)._replace(kit_root=Path(account[2]))
-board = values.pop("BOARD", None)
+board, pc = values.pop("BOARD", None), values.pop("CAMERAS", None)
 if values.pop("THREADS", False):                     # which ones there are at the start of each child
     spawned = supervisor.spawn.spawn_child
     def noted(*given, **more):
@@ -248,7 +248,11 @@ if board:                                            # the product's own childre
     class AtThatPort(ArmLink):
         def argv(self, ipc_handle):
             return [*super().argv(ipc_handle), "--follower", board, "--leader", "none"]
-    supervisor.children = lambda: {**the_products(), "arm_link": AtThatPort()}
+    supervisor.children = lambda: {**the_products(), "arm_link": AtThatPort(), **cameras}
+    cameras = {}
+    if pc:                                           # its capture process with the cameras of a simulated PC
+        import capture_rig, types
+        cameras["capture"] = capture_rig.Adapter(types.SimpleNamespace(folder=Path(pc)))
 station.entry(sys.argv[1:])
 """
 
@@ -323,7 +327,7 @@ def a_port_of_its_own() -> int:
 class StationProcess:
     """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
     is stopped, killed or left alone. ``values`` replace constants of ``supervisor``; ``HANGS``, ``REFUSED``
-    and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``, ``ACCOUNT`` and ``BOARD``; without ``reads`` the host lives and
+    and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``, ``ACCOUNT``, ``BOARD`` and ``CAMERAS``; without ``reads`` the host lives and
     reads nothing the station says. ``python``: the interpreter it and its children run on."""
 
     def __init__(self, folder: Path, values=None, reads: bool = True, python=None, **orders) -> None:
@@ -395,7 +399,7 @@ class StationProcess:
                 return event
         raise AssertionError(f"no {name}: {self.output}")
 
-    def click(self, method: str, path: str, body: bytes = b"{}"):
+    def click(self, method: str, path: str, body: bytes = b"{}", under: str = "/api/system"):
         """The window's request, sent; its connection, whose answer is not waited for."""
         import http.client
 
@@ -404,7 +408,7 @@ class StationProcess:
             page.request("GET", f"/__session?k={self.key}&next=%2F")
             self._cookie = page.getresponse().getheader("Set-Cookie").split(";")[0]
             page.close()
-        page.request(method, "/api/system" + path, body,
+        page.request(method, under + path, body,
                      {"Cookie": self._cookie, "Origin": f"http://127.0.0.1:{self.port}"})
         return page
 

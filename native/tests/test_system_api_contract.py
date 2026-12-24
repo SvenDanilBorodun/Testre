@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import collections
 import hashlib
 import json
 import os
@@ -408,6 +409,91 @@ def test_whoever_sees_a_phase_sees_what_belongs_to_it(tmp_path, monkeypatch):
     assert status.count("await") == 1, "and after what waits, nothing waits"
     phase = status.index("self._supervisor.phase")
     assert phase == status.index("self._supervisor") < status.index("self._last_end()") and status.count("self._supervisor.phase") == 1
+
+
+SEEN = ("phase", "last_end", "stuck", "verdict", "robot", "capture_state", "takes_pictures", "sandbox", "arm_is_alone")
+
+
+class Interrupted:
+    """A supervisor whose reader is stopped once: so many ``reads`` of it at one moment, whatever comes after at a later one."""
+
+    def __init__(self, first: dict, reads: int, then: dict) -> None:
+        self._moments, self._reads = (first, then), reads
+
+    def __getattr__(self, name: str):
+        self._reads -= 1
+        return self._moments[self._reads < 0][name]
+
+
+@pytest.mark.parametrize("stuck, hung_s", [(False, 0.0), (True, 0.0), (True, arm_watch.LETS_GO_S)],
+                         ids=["a crash", "a part that cannot be ended", "nor for longer than the board holds"])
+def test_no_answer_tells_of_an_end_without_its_arm(tmp_path, monkeypatch, stuck, hung_s):
+    """A tier dies with the arm under power. What the supervisor sets then is filmed, and the answer read off the film with every
+    interruption there can be."""
+    film, kill = [], supervisor._Child.kill
+
+    def filmed(station) -> None:
+        film.append({**{name: getattr(station, name) for name in SEEN}, "runs": lambda child: False})
+
+    class Filmed(supervisor.Supervisor):
+        def __setattr__(self, name, value) -> None:
+            super().__setattr__(name, value)
+            if name in SEEN and film:
+                filmed(self)
+    monkeypatch.setattr(supervisor, "Supervisor", Filmed)
+    monkeypatch.setattr(supervisor, "CRASHES", 1)
+    monkeypatch.setattr(supervisor, "ARM_LINK_END_S", 0.3)
+    monkeypatch.setattr(supervisor, "KILL_WAIT_S", 0.3)
+    with Station(tmp_path, robot={"arm": {"torqued": True}}) as station:
+        station.stage.order(arm_link={"ignores_the_end": stuck})
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        station.the_pair_is_connected()
+        for name in ("tier_is_gone", "pair_is_gone"):
+            def noted(done=getattr(station.supervisor.arm, name)) -> None:
+                done()
+                filmed(station.supervisor)
+            monkeypatch.setattr(station.supervisor.arm, name, noted)
+        end = time.monotonic() + 30
+        while station.supervisor.arm_is_alone:
+            assert time.monotonic() < end
+            time.sleep(0.01)
+        filmed(station.supervisor)                                   # from here on
+        monkeypatch.setattr(supervisor._Child, "kill", (lambda child: None) if stuck else kill)
+        station.kill("robot")
+        station.wait_for(supervisor.ENDING if stuck else supervisor.DOWN)
+        while station.supervisor.last_end is None:
+            assert time.monotonic() < end
+            time.sleep(0.01)
+        if hung_s:
+            station.supervisor.arm.until -= hung_s
+            film.clear()                                             # no answer takes that long
+            filmed(station.supervisor)
+        monkeypatch.setattr(supervisor._Child, "kill", kill)
+        station.wait_for(supervisor.DOWN)
+        seen, robot = station.kit.last_read(), station.supervisor.robot
+        api = system_api.SystemApi(None, types.SimpleNamespace(
+            last_read=lambda: seen, holder=lambda: None, arm_left_s=lambda: None, robot=lambda: robot, holds=True, refused="",
+            untrusted_folders=0), station.policy, station.protokoll, "3.0.1")
+
+    async def at_once(ask):
+        return ask()
+    monkeypatch.setattr(system_api, "_beside", at_once)
+    monkeypatch.setattr(system_api, "_lan_ip", lambda: "")
+    moments = [now for now, before in zip(film, [None, *film]) if now != {**(before or {}), "runs": now["runs"]}]
+    told, loop = collections.Counter(), asyncio.new_event_loop()
+    for number, first in enumerate(moments):
+        for then in moments[number:]:
+            for reads in range(20):
+                api._supervisor = Interrupted(first, reads, then)
+                said = json.loads(loop.run_until_complete(api._status(None, "local")).body)
+                code = said["last_end"] and said["last_end"]["code"]
+                told[said["environment"], code] += 1
+                if code is not None or said["environment"] in ("ending", "waiting", "down"):
+                    assert said["arm"]["warning"], (said["environment"], code, reads, first, then)
+                    assert said["arm"]["torqued"] is None, (said["environment"], code, reads, first, then)
+    loop.close()
+    how = "broke" if stuck else "crashed"
+    assert {code for _, code in told} == ({how} if hung_s else {None, how}) and told["down", how] and bool(told["up", None]) is not bool(hung_s)
 
 
 def test_the_status_warns_of_an_arm_while_it_is_true(tmp_path, monkeypatch):

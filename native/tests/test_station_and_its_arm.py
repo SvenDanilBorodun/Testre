@@ -11,6 +11,7 @@ servos and the cable."""
 
 from __future__ import annotations
 
+import concurrent.futures
 import os
 import signal
 import sys
@@ -19,6 +20,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import capture_rig  # noqa: E402
+import fake_pc  # noqa: E402
 import family  # noqa: E402
 import robot_stand  # noqa: E402
 from robot_stand import Station  # noqa: E402
@@ -94,6 +97,31 @@ def test_whoever_comes_next_is_told_of_the_arm_that_stands_there(robot, anna, tm
         bert.says("")
         assert robot.now.powered
         assert robot_stand.wrong(robot, anna, arm_watch.BLIP_S) == robot_stand.wrong(robot, bert, arm_watch.BLIP_S) == []
+
+
+def test_three_cameras_take_nothing_from_the_heartbeat(robot, tmp_path, product_python, record_property):  # noqa: F811
+    """The camera ingest is in the process of the arm: the wrist's pictures, the scene's and the tower's own, thirty a second
+    each, from the real capture process to the page. The board waits a second for a heartbeat; half of it is what
+    ``thread_budget.py`` allows (measured over a minute each on a Mac under load: 0.081 s without a camera, 0.093 with three)."""
+    capture_rig.Stage(tmp_path / "pc", [{"name": "tower", "fps": 30.0}, {"name": "wrist", "kind": fake_pc.WRIST_KIND, "fps": 30.0}])
+    with Station(tmp_path / "anna", robot, product_python, shared=tmp_path / "kit", cameras=tmp_path / "pc") as anna:
+        tower, wrist = sorted(anna.asked("GET", "/cameras/scan")["cameras"], key=lambda camera: "1080P" not in camera["name"])
+        assert anna.asked("POST", "/wrist-camera", enabled=True)["ok"]
+        assert anna.asked("POST", "/cameras/roles", cameras=[{"path": tower["path"], "role": "scene"},
+                                                              {"path": wrist["path"], "role": "gripper"}])["ok"]
+        assert anna.asked("POST", "/scene-camera-profile", profile="tower_v1")["ok"]
+        anna.start()
+        robot.until(powered=True, beaten=True)
+        for topic in ("/scene/image_raw", "/gripper/image_raw", "/studio/tower"):
+            anna.pictures_of(topic, 3)
+        since = len(robot.beats)
+        with concurrent.futures.ThreadPoolExecutor() as tabs:
+            list(tabs.map(lambda topic: anna.pictures_of(topic, 100), ("/scene/image_raw", "/gripper/image_raw", "/studio/tower")))
+        beats = robot.beats[since:]
+        gap = max(after - before for before, after in zip(beats, beats[1:]))
+        record_property("largest_gap_s", round(gap, 3))
+        assert gap <= 0.5 and len(beats) > 50
+        assert anna.status()["capture"]["ok"] and robot_stand.wrong(robot, anna, arm_watch.BLIP_S) == []
 
 
 def test_the_judge_sees_a_page_that_is_wrong():

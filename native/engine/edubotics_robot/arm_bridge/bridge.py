@@ -109,6 +109,7 @@ class ArmBridge:
 
     def _on_link_state(self, state: LinkState) -> None:
         self.readings.on_link_state(state)
+        self.power.on_link_state(state)
         self.events.on_link_state(state)
 
     # ── on the node's workers ──────────────────────────────────────────────

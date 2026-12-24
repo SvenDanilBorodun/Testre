@@ -16,7 +16,7 @@ does not happen is taken back (``coming``).
 **The look**: a limp arm is hands' to turn, and a servo that is switched on far outside its window turns the joint back through
 up to half a circle. Without a reading there is no torque: what nobody sees nobody switches on, and why it cannot be seen is
 said instead. An arm that stands under power is not looked at. One torque-on of a limp arm is let through unseen: the one after
-the student's own „off“ (``_in_the_hand``): today's product looks at every start and never there, and so it stays (owner,
+the student's own „off“ (``in_the_hand``): today's product looks at every start and never there, and so it stays (owner,
 2026-12-24). An arm that lost its power in any other way, by the 12 V, a cable, a restarted board or the board's own five
 minutes, is looked at again: today that needs a new start, and a start looks.
 
@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from std_srvs.srv import SetBool
 
@@ -49,7 +49,8 @@ ALIAS = "/dynamixel_hardware_interface/set_dxl_torque"
 MAY_PASS = frozenset({"read", "read_after_energise", "not_probed", "busy"})
 FAULTS = frozenset({"provision_fault", "bus_silent", "boot_probing"})
 # The first three an ``energise`` clears on the board; the last is somebody's word.
-LEFT_ALONE = frozenset({"idle_torque_off", "runaway", "servo_torque_lost", "stop_key"})
+LOST_POWER = frozenset({"idle_torque_off", "runaway", "servo_torque_lost"})          # only an arm that was stiff gets one
+LEFT_ALONE = LOST_POWER | {"stop_key"}
 ATTEMPTS, RETRY_S = driver.node.BOOT_TORQUE_ON_ATTEMPTS, driver.node.BOOT_TORQUE_ON_RETRY_S
 LOOK_AGAIN_S = 5.0                           # as ``feetech_arm_node.main`` waits between two probes
 UNREAD_S = driver.node.READ_FAIL_STOP_S      # without a whole reading for this long the board looks for its servos anew
@@ -59,6 +60,13 @@ NODE_BEFORE_S = 0.5                          # the node gives its torque service
 SEEN_S = 0.1                                 # what a lost answer did, by a reading from after it
 OVERTAKEN = Answer(False, "overtaken", texts_de.OVERTAKEN_DE)
 NOT_NOW = Answer(False, "station_silent", texts_de.STATION_SILENT_DE)
+
+
+class LetGo(NamedTuple):
+    """An „off“ of the student that the board confirmed, for an arm that was under power until then."""
+
+    at: float                    # when it was confirmed
+    happened: int                # how much had happened to the arm when it was asked for
 
 
 class Services:
@@ -93,12 +101,21 @@ class Power:
         self.by_itself = asked_for               # until it worked once, or a student decided
         self._left = ATTEMPTS                    # tries
         self._next = 0.0
-        self._in_the_hand = False                # limp by the student's „off“, and nothing happened to the arm since
+        self._let_go: Optional[LetGo] = None     # the last of them
+        self._happened = 0                       # restarts, faults, silences, power or a connection lost; it only grows
+        self._stiff_at = float("-inf")           # the last reading with a servo under power
         self.coming = False                      # the torque was asked for, and no reading shows yet what came of it
         self._asked_at = self._answered_at = float("inf")
         self._stood_at = 0.0                     # since when ``refusal`` stands
         self._probing = False                    # the board looks for its servos, or did when the last reading came
         self._before_this = None                 # the last reading
+
+    @property
+    def in_the_hand(self) -> bool:
+        """Limp by the student's „off“, and nothing happened to the arm since. Worked out each time it is asked: nobody sets it, so
+        nobody puts an old answer back (a board had restarted while a second „off“ was on its way)."""
+        off = self._let_go
+        return off is not None and off.happened == self._happened and self._stiff_at <= off.at
 
     def now(self, since: int, before_s: float = BEFORE_S) -> Answer:
         """One try, for a student who set out with ``since``; what came of it stands."""
@@ -136,11 +153,13 @@ class Power:
                 self.coming = False              # the next row says so (``Rows`` looks twice a second)
             elif self._offs != offs:             # it was asked in the very moment of an „off“, which is the last word
                 self._link.torque_off()
+                if self._let_go is not None:     # the arm was stiff for a moment after that „off“
+                    self._let_go = self._let_go._replace(at=time.monotonic())
                 return OVERTAKEN, True
             elif answer.code == "busy" and self._seen(lambda sample: sample.torqued):
                 answer = Answer(True)
         if answer.ok:
-            self.by_itself, self._in_the_hand = False, False
+            self.by_itself = False
         if answer is not OVERTAKEN:
             self._stands(None if answer.ok else answer, by_the_look=not asked)
         return answer, asked
@@ -151,7 +170,7 @@ class Power:
 
     def _refusal(self, reading) -> Optional[Answer]:
         """Why the board is not even asked. It computes and waits for nothing."""
-        if self._in_the_hand or reading is not None and reading.torqued:
+        if self.in_the_hand or reading is not None and reading.torqued:
             return None
         if reading is None:
             return self._unseen()
@@ -173,14 +192,12 @@ class Power:
         self._offs += 1
         self.by_itself = False
         self._stands(None)
-        held, was = self._readings.now(READING_S), self._in_the_hand
-        if held is not None and held.powered:
-            self._in_the_hand = True             # before it is asked: whatever happens to the arm from here on ends it
+        happened, asked_at, held = self._happened, time.monotonic(), self._readings.now(READING_S)
         answer = self._link.torque_off()
         if answer.code == "busy" and self._seen(lambda sample: not sample.powered):
             answer = Answer(True)
-        if not answer.ok:
-            self._in_the_hand = was
+        if answer.ok and (held is not None and held.powered or self._stiff_at > asked_at):
+            self._let_go = LetGo(time.monotonic(), happened)
         return answer
 
     def _stands(self, refusal: Optional[Answer], by_the_look: bool = False) -> None:
@@ -195,15 +212,22 @@ class Power:
         before, self._before_this = self._before_this, sample
         if sample.measured_s > (self._asked_at if sample.torqued else self._answered_at):
             self.coming = False
-        if sample.torqued:
-            if self.refusal is not None and sample.measured_s > self._stood_at:
-                self._stands(None)
-        elif before is not None and sample.boot_id != before.boot_id:
-            self._in_the_hand = False
-        if sample.state in FAULTS or before is None or self._silent_s(before, sample) >= UNREAD_S:
-            self._probing, self._in_the_hand = True, False
+        if sample.powered:
+            self._stiff_at = sample.measured_s
+        if sample.torqued and self.refusal is not None and sample.measured_s > self._stood_at:
+            self._stands(None)
+        lost = sample.state in FAULTS or before is None or self._silent_s(before, sample) >= UNREAD_S
+        if lost or sample.boot_id != before.boot_id or sample.latches & LOST_POWER:
+            self._happened += 1
+        if lost:
+            self._probing = True
         elif self._probing:
             self._probing, self._next, self._left = False, 0.0, ATTEMPTS
+
+    def on_link_state(self, state) -> None:
+        """On the link's thread."""
+        if state.follower != "ok":
+            self._happened += 1
 
     @staticmethod
     def _silent_s(before, sample) -> float:

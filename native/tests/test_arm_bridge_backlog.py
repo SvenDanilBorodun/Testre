@@ -170,6 +170,36 @@ def test_readings_that_stop_before_anybody_knows_the_clock_are_none():
         assert energised(rig) == 0 and rig.bridge.readings.shown(1.0) is None
 
 
+def test_a_reconnection_teaches_the_clock_anew():
+    """The first readings after it may be a backlog too, and what was the quickest way before says nothing of the new cable."""
+    from edubotics_robot.arm_bridge.link_iface import LinkState
+
+    with rig_at(START, asked_for=False) as rig:
+        by_hand = ByHand(rig)
+        for follower in ("lost", "ok"):
+            rig.link.on_its_thread(lambda follower=follower: rig.link.on_link_state(LinkState(follower, "absent", "ok")))
+        by_hand.comes("limp", time.monotonic())
+        assert rig.bridge.readings.learns
+        by_hand.flow("limp", times=15)
+        assert not rig.bridge.readings.learns
+
+
+def test_the_arm_counts_as_held_only_by_the_board_s_own_word_from_the_first_reading_on():
+    """While nobody knows how old a reading is, what it says of the heartbeats still counts."""
+    from edubotics_robot.arm_bridge import link_iface
+
+    with rig_at(START, asked_for=False) as rig:
+        by_hand = ByHand(rig)
+        rig.until(rig.bridge.holds)
+        rig.link.restart(holding=False)
+        by_hand.comes("limp", time.monotonic())
+        assert rig.bridge.readings.learns and rig.bridge.holds()
+        silent = rig.bridge.readings.newest._replace(beaten=False)
+        assert isinstance(silent, link_iface.Sample)
+        rig.link.on_its_thread(lambda: rig.link.on_sample(silent._replace(arrival_s=time.monotonic(), board_s=silent.board_s + 0.01)))
+        assert rig.bridge.readings.learns and not rig.bridge.holds(), "it has heard no heartbeat yet"
+
+
 def test_a_press_while_nobody_knows_the_board_s_clock():
     with rig_at(START, asked_for=False) as rig:
         by_hand = ByHand(rig)
@@ -244,7 +274,7 @@ def test_an_off_whose_answer_was_lost():
         time.sleep(0.2)
         rig.link.answer("torque_off", "busy")
         said = by_hand.while_it(lambda: switch(rig, False), lambda: by_hand.comes("limp", by_hand.stopped + 0.05), 0.03)
-        assert not said.success and not rig.bridge.power._in_the_hand
+        assert not said.success and not rig.bridge.power.in_the_hand
 
 
 def test_a_torque_on_whose_answer_was_lost():
@@ -252,7 +282,7 @@ def test_a_torque_on_whose_answer_was_lost():
     with rig_at(START) as rig:
         by_hand = ByHand(rig.ready())
         time.sleep(0.1)
-        assert switch(rig, False).success and rig.bridge.power._in_the_hand
+        assert switch(rig, False).success and rig.bridge.power.in_the_hand
         time.sleep(0.2)
         rig.link.answer("energise", "busy")
         rig.link.meanwhile("energise", lambda: threading.Timer(0.05, by_hand.comes, ("hold", by_hand.stopped + 0.05)).start())
@@ -266,10 +296,10 @@ def test_a_silence_of_the_board_that_the_line_hides_ends_the_hand_guiding():
         assert switch(rig, False).success
         time.sleep(0.9)
         by_hand.comes("limp", by_hand.stopped + 0.05)
-        assert rig.bridge.power._in_the_hand
+        assert rig.bridge.power.in_the_hand
         time.sleep(0.4)
         by_hand.comes("limp", time.monotonic(), with_joint(2, 50))
-        assert not rig.bridge.power._in_the_hand
+        assert not rig.bridge.power.in_the_hand
 
 
 def test_a_line_that_stood_still_ends_no_hand_guiding():
@@ -280,7 +310,7 @@ def test_a_line_that_stood_still_ends_no_hand_guiding():
         time.sleep(1.3)
         for number in range(13):
             by_hand.comes("limp", by_hand.stopped + 0.1 * number)
-        assert rig.bridge.power._in_the_hand
+        assert rig.bridge.power.in_the_hand
 
 
 def test_an_off_for_an_arm_that_nobody_has_seen_lately_is_no_hand_guiding(today):  # noqa: F811
@@ -290,7 +320,7 @@ def test_an_off_for_an_arm_that_nobody_has_seen_lately_is_no_hand_guiding(today)
         rig.link.on_its_thread(lambda: (setattr(rig.link, "state", "limp"), setattr(rig.link, "position", with_joint(2, 50))))
         time.sleep(0.7)
         by_hand.comes("hold", by_hand.stopped + 0.05)        # it stood then
-        assert switch(rig, False).success and not rig.bridge.power._in_the_hand
+        assert switch(rig, False).success and not rig.bridge.power.in_the_hand
         rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", True))
         assert by_hand.stopped and switch(rig, True).message == today.says(with_joint(2, 50))
 

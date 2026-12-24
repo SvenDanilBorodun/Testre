@@ -182,11 +182,11 @@ def test_a_reading_is_judged_before_it_wakes_who_waits_for_it():
         rig.link.latch("tracking_stop", event=False)
         waits.join(10)
         assert seen and seen[0][1] != since
-        assert switch(rig, False).success and rig.bridge.power._in_the_hand
+        assert switch(rig, False).success and rig.bridge.power.in_the_hand
         rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
         time.sleep(1.2)
         rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", True))
-        assert rig.bridge.readings.after(time.monotonic(), 2.0) and not rig.bridge.power._in_the_hand
+        assert rig.bridge.readings.after(time.monotonic(), 2.0) and not rig.bridge.power.in_the_hand
         assert driver.look(START).code == "ok"
 
 

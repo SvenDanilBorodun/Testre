@@ -241,14 +241,14 @@ def test_an_off_that_did_not_happen_is_none(answer, sampling):
         rig.link.meanwhile("torque_off", lambda: rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", sampling)))
         said = switch(rig, False)
         assert (said.success, said.message) == (False, fake_link.sentence(answer))
-        assert not rig.bridge.power._in_the_hand
+        assert not rig.bridge.power.in_the_hand
 
 
 def test_an_off_for_an_arm_nobody_ever_saw_is_answered():
     link = fake_link.FakeLink(START)
     link.sampling = False
     with rig_at(link=link, asked_for=False) as rig:
-        assert switch(rig, False).success and not rig.bridge.power._in_the_hand
+        assert switch(rig, False).success and not rig.bridge.power.in_the_hand
 
 
 @pytest.mark.parametrize("moment", ["before it", "once it is decided", "once it has its number", "after it"])
@@ -260,7 +260,7 @@ def test_an_off_is_the_last_word_whenever_the_start_s_own_try_reads(moment):
     with rig_at(spins=False) as rig:
         power, rail = rig.bridge.power, rig.bridge.rail
         rig.bridge.heartbeat.beat()
-        rig.until(lambda: rig.bridge.readings.newest and rig.bridge.holds())
+        rig.until(lambda: rig.bridge.readings.now(1.0) and rig.bridge.holds())
         has_read, goes_on = threading.Event(), threading.Event()
         holds, interrupted = power._held, rail.interrupted
 

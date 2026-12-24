@@ -55,9 +55,10 @@ GROUPS = {
     # the arm bridge's: a request to the arm link is answered or given up after 2.0 s (``link_iface.REQUEST_S``)
     "bridge:hb": Group(EXCLUSIVE, 0.0, "a heartbeat is handed over, never waited for"),
     "bridge:rail": Group(EXCLUSIVE, 4.0, "a request, and before it the one of whoever has the rail"),
-    "bridge:svc": Group(REENTRANT, _POWER_S + 7.35,
+    "bridge:svc": Group(REENTRANT, _POWER_S + 7.85,
                         "the way home: the torque, 0.5 s for a reading, 2.25 s in which the "
-                        "servos pull a joint into its window, 0.6 s of judging, the rail and its request"),
+                        "servos pull a joint into its window, 0.5 s for the reading after it, 0.6 s of judging, the rail and its "
+                        "request"),
     "bridge:tick": Group(EXCLUSIVE, _POWER_S + 6.0,
                          "the board's mode as the rail's, once the question what it found on its servos, then one try to put "
                          "the arm under power"),

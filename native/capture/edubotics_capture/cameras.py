@@ -6,7 +6,8 @@
 
 A preview, the tower's probe and a role ask here for a camera by its plugging-in, the link and the time (``roles``). ``open``
 waits until whoever had it has let go of it, finds its position, opens that, and looks again: only between two equal looks was
-the position this camera's (``mf_devices``). Nobody else in the process opens a camera, so none is ever open twice.
+the position this camera's (``mf_devices``), and two looks are equal by the times of every camera with a cable: without one a
+plug that bounced in between would not show. Nobody else in the process opens a camera, so none is ever open twice.
 
 **Nothing can end a call that hangs in a driver, but the end of the process.** Every such call is counted here for as long as
 it runs, in seconds this process was awake: a PC that sleeps uses none up. Past its bound (``HUNG_S``; an open has its own,
@@ -36,7 +37,7 @@ SAMPLE_S = 1.0                   # a diagnostic
 
 _LOGGER = Logger("edubotics_capture")
 
-ABSENT, IN_USE, PRIVACY, UNSTEADY, HUNG = "absent", "in_use", "privacy", "unsteady", "hung"
+ABSENT, IN_USE, PRIVACY, UNSTEADY, UNTIMED, HUNG = "absent", "in_use", "privacy", "unsteady", "untimed", "hung"
 
 
 class Unavailable(Exception):
@@ -169,6 +170,8 @@ class Cameras:
             at = next((number for number, device in enumerate(before) if is_the_same(device, camera)), None)
             if at is None:
                 raise Unavailable(ABSENT)
+            if any(mf_devices.can_be_pulled(device) and not device.arrived for device in before):
+                raise Unavailable(UNTIMED)
             source, is_ours = None, False
             try:
                 with self.in_driver(camera.link, OPEN_HUNG_S), contextlib.suppress(Exception):       # OpenCV says no more than

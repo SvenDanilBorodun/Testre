@@ -40,6 +40,7 @@ CAPTURE_JPEG_QUALITY = 95
 STALE_NS = 500_000_000
 JUDGE_S = 1.0
 DELIVERS_S = 5.0                 # a camera whose last good picture is older gives none; after 3 s it is opened again
+OPENS_S = 3.0                    # a camera of a lesson that has not given its first picture by then is said to be opening
 RETRY_S = 2.0                    # after an open that failed, as today's bridge
 CLOSING_S = 0.5                  # between a camera's release and its next open, as today's bridge
 REPORT_S = 5.0                   # the state goes to the station at least this often: its frame rates are looked at
@@ -51,7 +52,7 @@ OPENING, STREAMING, SILENT, DAMAGED, UNSENT = "opening", "streaming", "silent", 
 SENTENCES_DE = {
     _roles.ABSENT: texts_de.CAPTURE_ABSENT_DE, _roles.LOST: texts_de.CAPTURE_LOST_DE, _roles.UNSURE: texts_de.CAPTURE_REASSIGN_DE,
     _cameras.IN_USE: texts_de.CAPTURE_IN_USE_DE, _cameras.PRIVACY: texts_de.CAPTURE_PRIVACY_DE,
-    _cameras.UNSTEADY: texts_de.CAPTURE_UNSTEADY_DE, _cameras.HUNG: texts_de.CAPTURE_HUNG_DE,
+    _cameras.UNSTEADY: texts_de.CAPTURE_UNSTEADY_DE, _cameras.UNTIMED: texts_de.CAPTURE_UNTIMED_DE, _cameras.HUNG: texts_de.CAPTURE_HUNG_DE,
     SILENT: texts_de.CAPTURE_SILENT_DE, DAMAGED: texts_de.CAPTURE_DAMAGED_DE, OPENING: texts_de.CAPTURE_SLOW_DE,
     UNSENT: texts_de.CAPTURE_UNSENT_DE}
 _LOGGER = Logger("edubotics_capture")
@@ -80,6 +81,21 @@ class Mailbox(camera_bridge._Slot):
             return item, seq
 
 
+class Refusals:
+    """How many pictures were refused. A reason goes into the log when it is met first: a camera of which every picture is
+    refused is „damaged“ to the student, and whoever helps has to know by what."""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self._said: set = set()
+
+    def add(self, fault: str) -> None:
+        self.count += 1
+        if fault not in self._said:
+            self._said.add(fault)
+            _LOGGER.warning(f"{threading.current_thread().name} refuses a picture: {fault}")
+
+
 class Reading:
     """The good pictures of an open camera with their stamps, until it falls silent, ``stopped`` is set or it is
     ``is_wanted`` no longer; ``why`` then says which, "" for the last two.
@@ -90,8 +106,12 @@ class Reading:
 
     def __init__(self, camera, stopped: threading.Event, is_wanted=lambda: True, clock=time.monotonic) -> None:
         self._camera, self._stopped, self._is_wanted, self._clock = camera, stopped, is_wanted, clock
-        self.refused = 0
+        self._refusals = Refusals()
         self.why = ""
+
+    @property
+    def refused(self) -> int:
+        return self._refusals.count
 
     def __iter__(self):
         last, any_yet, failed, refused_since = self._clock(), False, 0, 0
@@ -103,13 +123,14 @@ class Reading:
                 ok = False
             capture_ns = capture_clock.capture_clock_ns()
             now = self._clock()
-            if ok and self._is_good(jpeg):
+            fault = self._fault(jpeg) if ok else ""
+            if ok and not fault:
                 last, any_yet, refused_since = now, True, 0
                 yield picture.Picture(jpeg, bgr), capture_ns
                 continue
             failed += 1
             if ok:
-                self.refused += 1
+                self._refusals.add(fault)
                 refused_since += 1
             silent = now - last
             if silent >= camera_bridge._SILENCE_REOPEN_S if any_yet else (
@@ -120,11 +141,11 @@ class Reading:
             if not ok:
                 self._stopped.wait(camera_bridge._FAILED_READ_WAIT_S)
 
-    def _is_good(self, jpeg: Optional[bytes]) -> bool:
+    def _fault(self, jpeg: Optional[bytes]) -> str:
         if jpeg is None:
-            return True                          # decoded by Windows: there is no JPEG to judge
+            return ""                            # decoded by Windows: there is no JPEG to judge
         mode = self._camera.mode
-        return picture.is_whole(jpeg, (mode.width, mode.height))
+        return picture.fault(jpeg, (mode.width, mode.height))
 
 
 class Seat:
@@ -298,13 +319,13 @@ class TowerWorker(camera_bridge._SceneCaptureWorker):
         super().__init__(cam_id, role, seat, log=log, verifier=new_verifier())
         self.pictures = Mailbox()                # what the read thread released: (now, frame, capture_ns)
         self.good_at = float("-inf")
-        self._refused_here = 0
+        self._refusals = Refusals()              # beside today's verifier, which knows a missing end and another size
         self._was_away = False
         self._derives = threading.Thread(target=self._derive, name=f"cam-{role}-tower-derive", daemon=True)
 
     @property
     def refused(self) -> int:
-        return self.verifier.dropped + self._refused_here
+        return self.verifier.dropped + self._refusals.count
 
     def run(self) -> None:
         self._derives.start()
@@ -358,16 +379,19 @@ class TowerWorker(camera_bridge._SceneCaptureWorker):
             if seq != seen:
                 seen = seq
                 now, frame, capture_ns = item
+                if isinstance(frame, bytes) and (fault := picture.fault(frame, picture.STUDIO_SIZE)):
+                    self._refusals.add(fault)    # neither the lesson's picture nor the studio's is made of it
+                    continue
                 try:
                     super()._hand_over(now, picture.plain(frame) if isinstance(frame, bytes) else frame, capture_ns)
                 except Exception as error:   # noqa: BLE001 - one picture less, never the tower
-                    self._refused_here += 1
-                    _LOGGER.error(f"a tower picture could not be derived ({type(error).__name__})")
+                    self._refusals.add(f"nothing could be derived from it ({type(error).__name__})")
 
     def _studio_jpeg(self, frame) -> Optional[bytes]:
         jpeg = super()._studio_jpeg(frame)
-        if jpeg is None or not picture.is_whole(jpeg, picture.STUDIO_SIZE):
-            self._refused_here += 1
+        fault = "nobody could make it" if jpeg is None else picture.fault(jpeg, picture.STUDIO_SIZE)
+        if fault:
+            self._refusals.add(fault)
             return None
         return jpeg
 
@@ -381,19 +405,25 @@ class Sender(camera_bridge._SenderWorker):
 
     def __init__(self, *given) -> None:
         super().__init__(*given)
-        self.sent = self.refused = 0
+        self.sent = 0
+        self._refusals = Refusals()
         self.sent_at = time.monotonic()          # the first one has as long as every other
 
+    @property
+    def refused(self) -> int:
+        return self._refusals.count
+
     def _jpeg(self, item, capture_ns) -> Optional[bytes]:
-        jpeg = None
+        jpeg, fault = None, "it is too old"
         if capture_clock.capture_clock_ns() - capture_ns <= STALE_NS:
             try:
                 jpeg = picture.recorded(item if isinstance(item, picture.Picture) else picture.Picture(None, item),
                                         CAPTURE_JPEG_QUALITY)
+                fault = "nobody could make it" if jpeg is None else picture.fault(jpeg, picture.SIZE)
             except Exception as error:   # noqa: BLE001 - one picture less, never the role
-                _LOGGER.error(f"a picture of {self.worker.role} could not be made ({type(error).__name__})")
-        if jpeg is None or not picture.is_whole(jpeg, picture.SIZE):
-            self.refused += 1
+                fault = f"nobody could make it ({type(error).__name__})"
+        if fault:
+            self._refusals.add(fault)
             return None
         self.sent += 1
         self.sent_at = time.monotonic()
@@ -440,6 +470,7 @@ class Bridge(camera_bridge.CameraBridge):
         self._judges = threading.Thread(target=self._judge, name="cam-judge", daemon=True)
 
     def start(self) -> None:
+        self._began = time.monotonic()
         super().start()
         self._judges.start()
 
@@ -483,6 +514,8 @@ class Bridge(camera_bridge.CameraBridge):
                 state, sentence = UNSENT, seat.says(UNSENT)
         elif worker.ident in self._cameras.hung:
             state, sentence = _cameras.HUNG, seat.says(_cameras.HUNG)
+        elif state == OPENING and since - self._began >= OPENS_S:
+            sentence = seat.says(OPENING)
         elif seat.is_opening and self._cameras.seconds_in(worker.ident) >= _cameras.SLOW_OPEN_S:
             state, sentence = OPENING, seat.says(OPENING)
         elif state == STREAMING:

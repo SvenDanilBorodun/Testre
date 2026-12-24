@@ -39,9 +39,9 @@ class App:
         threading.Thread(target=self._drain, args=(reader,), daemon=True).start()
         self.cameras = camera_owner.Cameras(self.pc.open_source, self._list, self.pc.why_not, lambda: False)
         self.kit = fake_pc.entries(roles.Roles(), self.pc, **roles_of)
+        self.ends, self._over = threading.Event(), threading.Event()
         self.operations = ops.Operations(lambda event, **fields: self.said.append({"event": event, **fields}), self.cameras, sink,
                                          opencv.Verdict(""))
-        self.ends, self._over = threading.Event(), threading.Event()
         threading.Thread(target=self._tick, daemon=True).start()
 
     @staticmethod
@@ -213,6 +213,7 @@ def test_an_open_that_takes_its_time_is_no_crash(short, monkeypatch):
     """40 s are reported for Media Foundation; the process ended after 30, again and again, and the camera never opened. The
     student reads after 10 s that it takes long. Beside it another camera hangs: that is no reason either."""
     monkeypatch.setattr(camera_owner, "SLOW_OPEN_S", 2)
+    monkeypatch.setattr(bridge, "OPENS_S", 0.5)
     lines: list = []
     monkeypatch.setattr(camera_owner._LOGGER, "info", lines.append)
     slow, sick = fake_pc.Camera("tower", fps=30.0, open_s=9.0), fake_pc.Camera("wrist", fake_pc.WRIST_KIND, fps=30.0)
@@ -221,7 +222,6 @@ def test_an_open_that_takes_its_time_is_no_crash(short, monkeypatch):
         app.lesson()
         app.ingest.wait_for(0, 5)
         sick.hangs = True
-        assert app.wait_for("scene", state=bridge.OPENING)["message"] == ""
         said = app.wait_for("scene", state=bridge.OPENING, message=texts_de.CAPTURE_SLOW_DE.format(role=SCENE))
         assert [line for line in lines if texts_de.CAMERA_SLOW_DE in line], "and of a preview and the tower's check, the Protokoll"
         assert said["fps"] == 0.0
@@ -230,6 +230,19 @@ def test_an_open_that_takes_its_time_is_no_crash(short, monkeypatch):
         app.ingest.wait_for(1, 5)
         app.wait_for("scene", state=bridge.STREAMING, message="")
         assert len(app.pc.opens) >= 1 and not app.ends.is_set()
+
+
+@pytest.mark.parametrize("opens_s, is_said", [(2.0, False), (6.0, True)])
+def test_a_camera_that_gives_nothing_yet_is_said_to_be_opening(opens_s, is_said):
+    """„Alles in Ordnung“ for the first ten seconds of an open was not so. A camera that opens in two seconds is never named."""
+    camera = fake_pc.Camera("tower", fps=30.0, open_s=opens_s)
+    with App(camera, scene=camera) as app:
+        app.lesson()
+        app.wait_for("scene", state=bridge.STREAMING)
+        states = [said for said in app.said if said["event"] == "state" and said["cameras"]]
+        said = [state for state in states if state["message"] == texts_de.CAPTURE_SLOW_DE.format(role=SCENE)]
+        assert bool(said) is is_said and all(state["ok"] is False and state["code"] == bridge.OPENING for state in said)
+        assert all(state["ok"] for state in states if state not in said)
 
 
 def test_a_camera_that_is_tried_again_and_again_is_not_said_to_be_back(monkeypatch):
@@ -285,6 +298,38 @@ def test_pictures_nobody_takes_are_said_too(monkeypatch):
         assert app.wait_for("scene", state=bridge.UNSENT)["message"] == texts_de.CAPTURE_UNSENT_DE.format(role=SCENE)
         app.ingest.takes.set()
         app.wait_for("scene", state=bridge.STREAMING, message="")
+
+
+def test_a_loose_plug_of_the_v1_s_comes_back_by_itself():
+    """Each of its two is the only one of its model: out and in again, quickly, several times, in its socket and in another."""
+    tower, wrist = fake_pc.Camera("tower", fps=30.0), fake_pc.Camera("wrist", fake_pc.WRIST_KIND, fps=30.0)
+    with App(tower, wrist, scene=tower, gripper=wrist) as app:
+        app.lesson()
+        app.ingest.wait_for(1, 5), app.ingest.wait_for(0, 5)
+        for socket, pause in ((1, 0.0), (1, 0.3), (1, 1.2), (4, 0.3), (4, 0.0), (1, 0.7)):
+            app.pc.pull(tower)
+            time.sleep(pause)
+            app.pc.plug(tower, socket)
+            time.sleep(0.4)
+        seen = len(app.ingest.of(1))
+        app.ingest.wait_for(1, seen + 30)
+        app.wait_for("scene", state=bridge.STREAMING, message="")
+        names = {fake_pc.picture("tower"): "tower", fake_pc.picture("wrist"): "wrist"}
+        assert {names[frame.jpeg] for frame in app.ingest.of(1)} == {"tower"}
+        assert {names[frame.jpeg] for frame in app.ingest.of(0)} == {"wrist"}
+        assert roles.NOBODY not in [said["sure"] for said in app.said if said["event"] == "camera_is"]
+
+
+def test_a_camera_no_look_can_prove_is_not_opened_and_says_so(monkeypatch):
+    camera = fake_pc.Camera("tower", fps=30.0)
+    with App(camera, scene=camera) as app:
+        times = app.cameras._plugged
+        app.cameras._plugged = lambda: [device._replace(arrived=0) for device in times()]
+        app.lesson()
+        said = app.wait_for("scene", state=camera_owner.UNTIMED)
+        assert said["message"] == texts_de.CAPTURE_UNTIMED_DE.format(role=SCENE) and app.pc.opens == []
+        app.cameras._plugged = times
+        app.ingest.wait_for(1, 2)
 
 
 # ── what Windows does not say ────────────────────────────────────────────────────────────────────────────────

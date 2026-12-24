@@ -54,22 +54,27 @@ class Picture(NamedTuple):
 
 
 def is_whole(jpeg: bytes, size: tuple) -> bool:
-    return scene_split.jpeg_complete(jpeg) and scene_split.jpeg_size(jpeg) == size and _is_one_picture(jpeg)
+    return not fault(jpeg, size)
 
 
-def _is_one_picture(jpeg: bytes) -> bool:
-    """Whether nothing but restart markers, counted from 0 to 7 again and again, stands between the scan and the end. A picture
-    whose components lie in several scans is not judged."""
+def fault(jpeg: bytes, size: tuple) -> str:
+    """Why this is not one whole picture of ``size``, for the log; "" for one that is. Between the scan and the end stands
+    nothing but restart markers, counted from 0 to 7 again and again. A picture whose components lie in several scans is not
+    judged by that."""
+    if not scene_split.jpeg_complete(jpeg):
+        return "it has no end"
+    if (is_size := scene_split.jpeg_size(jpeg)) != size:
+        return "it is {}x{}, not {}x{}".format(*(is_size or (0, 0)), *size)
     frame = scene_split._header_segment(jpeg, _FRAMES)
     _, at, length = scene_split._header_segment(jpeg, frozenset())
     if frame is None or frame[0] not in _FRAMES or jpeg[frame[1] + 7] != jpeg[at + 2]:
-        return True
+        return ""
     for number, marker in enumerate(_MARKER.finditer(jpeg, at + length)):
         if not 0xD0 <= marker[1][0] <= 0xD7:
-            return marker[1] == b"\xd9"
+            return "" if marker[1] == b"\xd9" else "another picture begins inside it"
         if marker[1][0] != 0xD0 + number % 8:
-            return False
-    return False
+            return "its restart markers do not count up: a piece is missing, or this camera counts them in its own way"
+    return "it has no end"
 
 
 def plain(jpeg: bytes) -> bytes:

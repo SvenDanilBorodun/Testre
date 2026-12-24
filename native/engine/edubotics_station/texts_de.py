@@ -124,7 +124,7 @@ CAMERAS_SET_DE = "{count} Kamera(s) zugeordnet."
 CAMERAS_CHANGED_DE = ("Die Kameras wurden inzwischen umgesteckt. Bitte „Kameras suchen“ noch einmal klicken, die Bilder ansehen und "
                       "dann zuordnen.")
 CAMERAS_ALIKE_DE = ("Achtung: Es gibt zwei Kameras vom gleichen Modell, und EduBotics kann sie nicht unterscheiden. Nach jedem "
-                    "Umstecken und nach jedem Neustart des PCs müssen die Rollen neu zugeordnet werden.")
+                    "Umstecken müssen die Rollen neu zugeordnet werden, auch wenn der PC dabei aus war oder geschlafen hat.")
 TIER_TAKES_NO_PICTURES_DE = ("Der Roboter bekommt gerade keine Kamerabilder. Bitte die Umgebung stoppen und noch einmal starten.")
 CAMERA_PROFILE_INVALID_DE = "Dieses Kameraprofil gibt es nicht."
 SCENE_CAMERA_FIRST_DE = "Bitte zuerst eine Kamera als Szenen-Kamera zuordnen."

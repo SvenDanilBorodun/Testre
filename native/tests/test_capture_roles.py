@@ -6,14 +6,13 @@
 ``edubotics_capture.roles``).
 
 ``fake_pc.PC`` gives a camera the link Windows would: from its socket, when it has no serial number of its own. ``Lesson`` is
-the kit, the PC and a clock: what the rules find out goes into the kit's entries, as the station writes it. The walks move
-cameras between sockets at random and hold two rules after each step, by the camera itself, which only the simulation knows.
+the kit, the PC and a clock: what the rules find out goes into the kit's entries, as the station writes it. Whole lives at
+random, held to what the rules promise by a world that knows each camera, are ``test_capture_worlds.py``.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-import random
 import sys
 
 import pytest
@@ -276,25 +275,29 @@ def test_a_twin_that_went_for_longer_than_a_bounce_is_asked_for():
     assert lesson.later(1).of("scene") == (roles.UNSURE, None) and lesson.of("gripper") == (roles.HERE, "two")
 
 
-def test_a_twin_whose_plug_bounces_is_itself():
-    """Between two looks, in its socket, while the other one stood still. With both at once it is a doubt."""
+@pytest.mark.parametrize("out", [0.2, 0.5, 1.0])
+def test_a_twin_out_of_the_hand_is_not_the_one_that_was_pulled(out):
+    """One of the two has been in the hand for a while; the other one is pulled, and it goes into that socket. For 1.5 s that was
+    taken for a plug that bounced: twelve of fourteen times the wrist showed the tower's pictures. At twenty moments between
+    two looks."""
+    for phase in range(20):
+        pc, one, two, _ = twins()
+        rules = roles.Roles()
+        rules.assign(fake_pc.entries(rules, pc, scene=one, gripper=two), pc.plugged(), 0.0)
+        moves = [(5.0, lambda: pc.pull(one)), (8.0, lambda: pc.pull(two)), (8.0 + out, lambda: pc.plug(one, 2))]
+        for second in range(14):
+            while moves and moves[0][0] <= second + phase / 20:
+                moves.pop(0)[1]()
+            rules.look(pc.plugged(), second + phase / 20)
+            assert one.socket != 2 or rules.of("gripper")[0] != roles.HERE
+        assert rules.of("gripper") == (roles.UNSURE, None)
+
+
+def test_a_twin_whose_plug_bounces_is_asked_for():
+    """Nobody can tell it from the other one out of the hand. The V1's two, which are of two models, come back by themselves."""
     pc, one, two, lesson = twins()
-    pc.plug(Camera("wrist", WRIST_KIND), 6)      # which has nothing to say in it
-    lesson.later(1)
-    before = [dict(entry) for entry in lesson.kit]
     pc.pull(one), pc.plug(one, 1)
-    assert lesson.later(1).of("scene") == (roles.HERE, "one") and lesson.sure("scene") == roles.TWIN
-    lesson.kit = before                          # a robot tier that starts again, and a kit that was not written yet
-    assert lesson.start().later(5).of("scene") == (roles.HERE, "one") and lesson.kit[0]["arrived"] == one.arrived
-    pc.pull(one), pc.pull(two), pc.plug(one, 2), pc.plug(two, 1)
-    lesson.later(1)
-    assert lesson.of("scene") == lesson.of("gripper") == (roles.UNSURE, None)
-
-
-def test_a_bounce_beside_another_one_that_came_is_a_doubt():
-    pc, one, _, lesson = twins()
-    pc.pull(one), pc.plug(one, 1), pc.plug(Camera("third"), 4)
-    assert lesson.later(1).of("scene") == (roles.UNSURE, None)
+    assert lesson.later(1).of("scene") == (roles.UNSURE, None) and lesson.of("gripper") == (roles.HERE, "two")
 
 
 def test_a_spare_that_was_there_all_the_time_never_takes_the_role():
@@ -397,22 +400,100 @@ def test_a_camera_the_lesson_does_not_use_is_known_all_the_same():
     assert lesson.of("scene") == (roles.ABSENT, None) and lesson.of("gripper") == (roles.HERE, "two")
 
 
-def test_a_pc_that_does_not_say_when_a_camera_came():
-    """No time is no proof: a twin that was seen to go is asked for, one that never went is there."""
-    pc, one, two, lesson = twins()
+def timed(pc: PC, how: str) -> list:
+    """As a PC lists its cameras that gives no times, or whose times are from before its start (its clock was set since)."""
+    return [device._replace(arrived=0) if how == "none" else device._replace(is_from_before=True) for device in pc.plugged()]
 
-    def timeless(devices: list) -> list:
-        return [device._replace(arrived=0) for device in devices]
+
+@pytest.mark.parametrize("how", ["none", "from before"])
+def test_a_time_that_says_nothing_is_no_proof_but_the_student_s_choice_is(how):
+    """Two of a model. This process heard the choice and saw both there ever since: they are who they are, also for a lesson that
+    starts. The next process knows a kit and no more, and asks; whether it looks first or hears of the kit first."""
+    pc, one, two, _ = twins()
     rules = roles.Roles()
-    entries = [{**choice, "role": role} for choice, role in zip(rules.choices(timeless(pc.plugged())), ("scene", "gripper"))]
-    rules.assign(entries, timeless(pc.plugged()), 0.0)
-    rules.look(timeless(pc.plugged()), 1.0)
-    assert rules.of("scene") == (roles.HERE, one.link())
+    rules.look(timed(pc, how), 0.0)
+    offered = {choice["path"]: choice for choice in rules.choices(timed(pc, how))}
+    kit = [{**offered[one.link()], "role": "scene"}, {**offered[two.link()], "role": "gripper"}]
+    for now in (1.0, 2.0):
+        assert rules.assign([dict(entry) for entry in kit], None, now) == []
+        assert rules.look(timed(pc, how), now + 0.5) == [] and rules.of("scene") == (roles.HERE, one.link())
+    for looks_first in (True, False):
+        later = roles.Roles()
+        news = later.look(timed(pc, how), 3.0) if looks_first else []
+        news += later.assign([dict(entry) for entry in kit], None, 3.0)
+        news += later.look(timed(pc, how), 4.0)
+        assert later.of("scene") == later.of("gripper") == (roles.UNSURE, None)
+        assert [known.sure for known in news] == [roles.NOBODY] * 2
     pc.pull(one)
-    rules.look(timeless(pc.plugged()), 2.0)
+    rules.look(timed(pc, how), 5.0)
     pc.plug(one, 1)
-    rules.look(timeless(pc.plugged()), 5.0)
+    rules.look(timed(pc, how), 6.0)
     assert rules.of("scene") == (roles.UNSURE, None) and rules.of("gripper") == (roles.HERE, two.link())
+
+
+@pytest.mark.parametrize("how", ["none", "from before"])
+def test_the_v1_s_two_need_no_time(how):
+    pc, tower, wrist, _ = v1()
+    rules = roles.Roles()
+    rules.look(timed(pc, how), 0.0)
+    kit = [{**choice, "role": role} for choice, role in zip(rules.choices(timed(pc, how)), ("scene", "gripper"))]
+    later = roles.Roles()
+    later.look(timed(pc, how), 1.0)
+    later.assign(kit, None, 1.0)
+    assert later.of("scene") == (roles.HERE, tower.link()) and later.of("gripper") == (roles.HERE, wrist.link())
+
+
+def test_two_models_under_one_link_with_no_time_are_two_cameras():
+    """One maker's number and one serial number in both: the link is whose who came first. With 0 for a time as well, everything
+    but the name is equal, and one belief served two roles."""
+    tower, wrist = (Camera(name, ("0c45", "6366", name), serial="SN0001") for name in ("tower", "wrist"))
+    pc = PC(tower, wrist)
+    rules = roles.Roles()
+    kit = fake_pc.entries(rules, pc, scene=tower, gripper=wrist)
+    kit = [{**entry, "arrived": 0} for entry in kit]
+    rules.look(timed(pc, "none"), 0.0)
+    rules.assign([dict(entry) for entry in kit], None, 0.0)
+    pc.pull(tower), pc.pull(wrist)
+    rules.look(timed(pc, "none"), 1.0)
+    pc.plug(wrist, 2), pc.plug(tower, 1)         # the wrist's has the number now, and the link the tower's had
+    rules.look(timed(pc, "none"), 2.0)
+    rules.assign([dict(entry) for entry in kit], None, 5.0)
+    rules.look(timed(pc, "none"), 9.0)
+    assert rules.of("scene") == (roles.HERE, tower.link()) and rules.of("gripper") == (roles.HERE, wrist.link())
+
+
+@pytest.mark.parametrize("kind", [("", "", "Kamera"), ("0c45", "6366", "")])
+def test_a_camera_without_a_model_is_only_found_under_its_own_link(kind):
+    """No VID and PID, or no name: two such are not of one model by lacking the same thing. In its own socket it comes back."""
+    numbers = f"vid_{kind[0]}&pid_{kind[1]}" if kind[0] else "integrated"
+
+    def device(socket: int, arrived: int):
+        return mf_devices.Device(rf"\\?\usb#{numbers}#{socket}#{{x}}\global", kind[2], arrived, f"Port_#{socket:04}.Hub_#0001")
+    rules = roles.Roles()
+    rules.look([device(1, 10)], 0.0)
+    rules.assign([{**rules.choices([device(1, 10)])[0], "role": "scene"}], None, 0.0)
+    rules.look([], 1.0)
+    rules.look([device(2, 20)], 2.0)
+    assert rules.look([device(2, 20)], 9.0) == [] and rules.of("scene") == (roles.LOST, None)
+    rules.look([device(1, 30)], 10.0)
+    assert rules.of("scene") == (roles.HERE, device(1, 30).link)
+
+
+def test_a_model_of_which_one_number_is_in_two_cameras_never_goes_by_numbers_again():
+    """Two showed that their numbers differ, and a third one that has one of them was there before. An app that starts anew has
+    not seen that one; the kit says so."""
+    one, two, three = Camera("one", serial="SN1"), Camera("two", serial="SN2"), Camera("three", serial="SN1")
+    pc = PC(one, two)
+    lesson = Lesson(pc, scene=one, gripper=two)
+    assert lesson.sure("scene") == roles.SERIAL
+    pc.plug(three, 5)
+    lesson.later(1)
+    pc.pull(three)
+    assert lesson.app_starts_anew().later(2).sure("scene") == roles.TWIN
+    pc.pull(one)
+    pc.plug(three, 5)
+    assert three.link() == lesson.kit[0]["path"], "the simulated Windows"
+    assert lesson.later(2).of("scene") == (roles.UNSURE, None)
 
 
 def test_a_role_nobody_gave_a_camera_is_nobody_s():
@@ -423,68 +504,6 @@ def test_before_the_first_look_nobody_says_anything():
     rules = roles.Roles()
     assert rules.assign([{"role": "scene", "path": "x", "name": "y", "arrived": 1, "sure": roles.ALONE}], None, 0.0) == []
     assert rules.of("scene") == (roles.ABSENT, None)
-
-
-# ── the walks ────────────────────────────────────────────────────────────────────────────────────────────────
-
-def walk(number: int, cameras: list, steps: int = 300) -> dict:
-    """Cables in and out, new choices, new lessons, new starts of the app. Every choice of a camera that is there is obeyed. A
-    role that is ``HERE`` has the student's camera, but for the two things nobody can see, which are counted: ``unseen``,
-    another one of the model that was never there beside it, and ``quick``, one put into its socket within ``BOUNCE_S``."""
-    dice, met = random.Random(number), {"choices": 0, "unsure": 0, "unseen": 0, "quick": 0}
-    pc = PC(*cameras)
-    lesson = Lesson(pc)
-    truth, drawer, beside, left = {}, [], {}, {}
-    for step in range(steps):
-        what = dice.random()
-        for camera in pc.cameras:
-            beside.setdefault(camera, set()).update(other for other in pc.cameras if other.kind == camera.kind)
-        if what < 0.35 and pc.cameras:
-            camera = dice.choice(pc.cameras)
-            left[camera] = camera.socket, lesson.now
-            pc.pull(camera)
-            drawer.append(camera)
-        elif what < 0.7 and drawer:
-            free = [socket for socket in range(1, 7) if socket not in [camera.socket for camera in pc.cameras]]
-            pc.plug(drawer.pop(dice.randrange(len(drawer))), dice.choice(free))
-        elif what < 0.75:
-            lesson.start()
-        elif what < 0.8:
-            lesson.app_starts_anew()
-            beside = {}
-        elif what < 0.9 and pc.cameras:
-            chosen = dice.sample(pc.cameras, min(len(pc.cameras), dice.choice((1, 2))))
-            truth = dict(zip(("scene", "gripper"), chosen))
-            lesson.choose(**truth)
-            met["choices"] += 1
-            for role, camera in truth.items():
-                assert lesson.of(role) == (roles.HERE, camera.name), (number, step, role, "the choice was not obeyed")
-        lesson.later(dice.choice((1, 1, 3)))
-        for role, camera in list(truth.items()):
-            state, name = lesson.of(role)
-            if state == roles.HERE and name != camera.name:
-                other = next(one for one in pc.cameras if one.name == name)
-                socket, when = left.get(camera, (0, 0.0))
-                assert other not in beside.get(camera, ()) or other.socket == socket and lesson.now - when <= 4, (number, step, role)
-                met["quick" if other in beside.get(camera, ()) else "unseen"] += 1
-                del truth[role]
-            elif state == roles.UNSURE:
-                met["unsure"] += 1
-                del truth[role]
-    return met
-
-
-@pytest.mark.parametrize("number", range(40))
-def test_a_walk_with_the_v1_s_two_cameras_never_errs_and_never_doubts(number):
-    met = walk(number, [Camera("tower"), Camera("wrist", WRIST_KIND)])
-    assert met["choices"] > 5 and met["unsure"] == met["unseen"] == met["quick"] == 0, met
-
-
-@pytest.mark.parametrize("number", range(60))
-def test_a_walk_with_four_of_one_model_obeys_every_choice(number):
-    dice = random.Random(1000 + number)
-    met = walk(number, [Camera(f"c{at}", serial=f"SN{at}" if dice.random() < 0.2 else "") for at in range(4)])
-    assert met["choices"] > 5 and met["unsure"] > 0, met
 
 
 def test_a_name_survives_the_kit():

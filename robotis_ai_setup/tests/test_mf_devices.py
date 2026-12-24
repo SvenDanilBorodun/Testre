@@ -241,16 +241,19 @@ class TheList(unittest.TestCase):
         self.assertEqual([device.serial for device in mf_devices.plugged()], ["200901010001", "", "SN77", ""])
         self._nothing_is_left(world)
 
-    def test_a_time_before_windows_started_is_none(self):
-        """Two of one model may have changed their sockets while the PC was off, and Windows calls each by its socket."""
+    def test_a_time_before_windows_started_stays_and_is_called_so(self):
+        """Two of one model may have changed their sockets while the PC was off, and Windows calls each by its socket. The time
+        stays what it is: a plug that bounces changes it, and 0 would be equal to every other 0."""
         now = int((time.time() + 11_644_473_600) * 10_000_000)
         hour = 3600 * 10_000_000
         world = self._in(Windows([_camera(1, arrived=now - 3 * hour), _camera(2, arrived=now - hour), _camera(3, arrived=now)]))
         world.GetTickCount64 = lambda: 2 * 3600 * 1000
-        self.assertEqual([device.arrived for device in mf_devices.plugged()], [0, now - hour, now])
+        self.assertEqual([(device.arrived, device.is_from_before) for device in mf_devices.plugged()],
+                         [(now - 3 * hour, True), (now - hour, False), (now, False)])
         mf_devices._start_of_windows.cache_clear()
         world.GetTickCount64 = lambda: 3600 * 1000 - 5000        # the clock was put forward by five seconds since
-        self.assertEqual([device.arrived for device in mf_devices.plugged()], [0, now - hour, now])
+        self.assertEqual([(device.arrived, device.is_from_before) for device in mf_devices.plugged()],
+                         [(now - 3 * hour, True), (now - hour, False), (now, False)])
 
     def test_no_camera_is_an_empty_list(self):
         world = self._in(Windows([]))
@@ -413,6 +416,40 @@ class TheRoles(unittest.TestCase):
             self.look()
         self.assertEqual(len(self.pc.opens), opened)
         self.assertIn("neu zuordnen", one.index.sentence)
+
+    def test_a_plug_that_bounces_within_an_open_shows_by_its_time_and_without_one_nothing_opens(self):
+        """Windows lists by socket: the list after is the one before, but for the time. In between position 0 was B's. With 0
+        for a time that is from before Windows' start the two were equal, and the wrist's camera was the tower's."""
+        for how in ("given", "from before", "none", "none of B"):
+            with self.subTest(times=how):
+                pc = fake_pc.PC(self.a, self.b)
+                bounces = [True]
+
+                def plugged():
+                    listed = sorted(pc.plugged(), key=lambda device: device.place)
+                    return [device._replace(is_from_before=how == "from before", arrived=0 if how == "none" or (
+                        how == "none of B" and device.link == self.b.link()) else device.arrived) for device in listed]
+
+                def open_source(at, tower):
+                    bounced = bounces and bounces.pop()
+                    if bounced:
+                        pc.pull(self.a)
+                    pc.cameras.sort(key=lambda camera: camera.socket)
+                    source = pc.open_source(at, tower)
+                    if bounced:
+                        pc.plug(self.a, 1)
+                    return source
+                owner = camera_owner.Cameras(open_source, plugged, pc.why_not, lambda: False)
+                with self.assertRaises(camera_owner.Unavailable) as refused:
+                    owner.open(plugged()[0], False, threading.Event())
+                is_timed = how in ("given", "from before")
+                self.assertEqual(refused.exception.cause, camera_owner.ABSENT if is_timed else camera_owner.UNTIMED)
+                self.assertEqual([name for _, name, _ in pc.opens], ["B"] if is_timed else [])
+                self.assertFalse(pc.open)
+        virtual = mf_devices.Device(r"\\?\root#camera#0000#{x}\global", "Virtuell", 0)
+        pc = fake_pc.PC(self.a)
+        owner = camera_owner.Cameras(pc.open_source, lambda: [*pc.plugged(), virtual], pc.why_not, lambda: False)
+        owner.open(pc.plugged()[0], False, threading.Event()).release()           # one without a cable never arrived, and stays
 
     def test_a_list_that_changes_around_an_open_is_a_close(self):
         pulled = []

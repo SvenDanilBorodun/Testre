@@ -19,6 +19,8 @@ CAPTURE_SILENT_DE = ("Die {role} liefert keine Bilder und wird neu geöffnet. Bi
                      "benutzen, und das USB-Kabel prüfen.")
 CAPTURE_DAMAGED_DE = "Die {role} liefert beschädigte Bilder und wird neu geöffnet. Bitte das USB-Kabel und die Verlängerung prüfen."
 CAPTURE_UNSTEADY_DE = "Die {role} verliert immer wieder die Verbindung. Bitte das USB-Kabel fest einstecken oder austauschen."
+CAPTURE_UNTIMED_DE = ("Windows sagt bei einer Kamera nicht, seit wann sie angesteckt ist. Die {role} wird deshalb nicht geöffnet. Bitte "
+                      "alle Kameras einmal aus- und wieder einstecken.")
 CAPTURE_HUNG_DE = ("Die {role} antwortet nicht mehr. Bitte ihr USB-Kabel einmal aus- und wieder einstecken. Hilft das nicht, bitte "
                    "die Umgebung stoppen und neu starten.")
 CAPTURE_UNCOMPRESSED_DE = "Die {role} liefert kein komprimiertes Bild (MJPG) — die Bildrate kann sinken."

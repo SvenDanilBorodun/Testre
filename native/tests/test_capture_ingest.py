@@ -20,6 +20,8 @@ import sys
 import threading
 import time
 
+import cv2
+import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
@@ -266,14 +268,11 @@ def nobody_can_read() -> bytes:
     gives nothing for it, and the recorder ended the lesson's recording with an error."""
     import random
 
-    import cv2
-    import numpy
-
     dice, whole = random.Random(6), fake_pc.picture("good")
     while True:
         damaged = bytearray(whole)
         damaged[dice.randrange(2, 700)] = dice.randrange(256)
-        if picture.is_whole(bytes(damaged), picture.SIZE) and cv2.imdecode(numpy.frombuffer(damaged, numpy.uint8), cv2.IMREAD_COLOR) is None:
+        if picture.is_whole(bytes(damaged), picture.SIZE) and cv2.imdecode(np.frombuffer(damaged, np.uint8), cv2.IMREAD_COLOR) is None:
             return bytes(damaged)
 
 
@@ -332,6 +331,102 @@ ingest._listener = Failing()"""
         with taker.camera() as camera:
             camera.sendall(frame(1, fake_pc.picture("after them")))
             taker.wait_for_pictures(SCENE, 1)
+
+
+def damaged_inside(jpeg: bytes) -> bytes:
+    middle = len(jpeg) * 2 // 3
+    return jpeg[:middle] + jpeg[middle + len(jpeg) // 20:]
+
+
+@pytest.mark.parametrize("profile, shown", [("legacy", "gripper 1 of 2, scene 0 of 1, tower 1 of 1"),
+                                            ("tower_v1", "gripper 1 of 2, tower 1 of 1")])
+def test_damage_inside_a_picture_is_counted_and_the_picture_goes_on(profile, shown):
+    """A piece lost on the cable: the picture can be read, partly grey, and is recorded. How often is in the log. One picture a
+    second is looked into; what is made here out of the tower's own is not, or it would always be sound."""
+    noise = cv2.GaussianBlur(np.random.default_rng(1).integers(0, 255, (480, 640, 3), np.uint8), (0, 0), 2)
+    sound = cv2.imencode(".jpg", noise)[1].tobytes()
+    studio = damaged_inside(cv2.imencode(".jpg", cv2.resize(noise, (1920, 1080)))[1].tobytes())
+    damaged = damaged_inside(sound)
+    assert picture.is_whole(damaged, picture.SIZE) and picture.is_whole(studio, picture.STUDIO_SIZE), "nobody else sees it"
+    also = "capture_ingest.RATES_S = 0.5"
+    with Taker(profile, also=also) as taker, taker.camera() as camera:
+        camera.sendall(frame(0, sound) + frame(0, damaged) * 9 + frame(1, sound) + frame(16, studio))
+        assert [said["sha"] for said in taker.wait_for_pictures(GRIPPER, 10)][1:] == [sha(damaged)] * 9
+        taker.wait_for_pictures(SCENE, 1), taker.wait_for_pictures(STUDIO, 1)
+        time.sleep(1.1)
+        camera.sendall(frame(0, damaged))
+        taker.wait_for(lambda: any(line.endswith("pictures damaged inside, of those looked into: " + shown) for line in taker.log))
+
+
+@pytest.mark.parametrize("fails", [
+    "capture_ingest._Stranger.__init__ = failing(capture_ingest._Stranger.__init__)",
+    "capture_ingest.ingest_handshake.Admission.hears = failing(capture_ingest.ingest_handshake.Admission.hears)",
+    "ingest._log_rates = failing(ingest._log_rates); capture_ingest.RATES_S = 0.1",
+    "ingest._refuse = failing(ingest._refuse)"])
+def test_no_error_ends_the_thread_that_lets_the_cameras_in(fails):
+    """Something nobody foresaw, three times, wherever it is: said, and a camera gets in afterwards."""
+    also = """
+left = [3]
+def failing(real):
+    def fails(*given, **more):
+        if left[0]:
+            left[0] -= 1
+            raise RuntimeError("nobody foresaw it")
+        return real(*given, **more)
+    return fails
+""" + fails
+    with Taker(also=also) as taker:
+        for _ in range(3):
+            with contextlib.suppress(OSError), taker.connect() as stranger:
+                stranger.sendall(b"\0" * 64)
+                is_closed(stranger)
+
+        def ours():
+            with contextlib.suppress(OSError):
+                return taker.camera()
+        with capture_rig.wait_until(ours) as camera:
+            camera.sendall(frame(1, fake_pc.picture("after them")))
+            taker.wait_for_pictures(SCENE, 1)
+        said = taker.wait_for(lambda: [line for line in taker.log if "listener failed (RuntimeError: nobody foresaw it)" in line])
+        assert len(said) == 1 and "1 so far; it goes on" in said[0]
+
+
+def test_one_connection_that_always_fails_keeps_nobody_out():
+    """It is among those who are heard first, turn after turn, and its time would never be looked at."""
+    also = """
+wants, made = ingest_handshake.Admission.wants.fget, []
+def asked(self):
+    made.append(self) if not made else None
+    if self is made[0]:
+        raise RuntimeError("this one, always")
+    return wants(self)
+ingest_handshake.Admission.wants = property(asked)"""
+    with Taker(also="from edubotics_proc import ingest_handshake" + also) as taker, taker.connect() as stranger:
+        stranger.sendall(b"\0" * 32)
+        assert is_closed(stranger)
+        with taker.camera() as camera:
+            camera.sendall(frame(1, fake_pc.picture("ours")))
+            taker.wait_for_pictures(SCENE, 1)
+
+
+def test_an_error_that_stays_is_no_loop_that_runs_away():
+    """Beside the arm: four turns a second at most, and a line for the first, the tenth, the hundredth."""
+    also = """
+def fails(waiting):
+    global turns
+    turns += 1
+    raise RuntimeError("for good")
+turns = 0
+ingest._turn = fails
+def tell():
+    import time
+    time.sleep(2.0)
+    say(turns=turns)
+threading.Thread(target=tell, daemon=True).start()"""
+    with Taker(also=also) as taker:
+        (said,) = taker.wait_for(lambda: [said for said in taker.said if "turns" in said])
+        assert 3 <= said["turns"] <= 9, "one every 0.25 s"
+        assert len([line for line in taker.log if "listener failed" in line]) == 1
 
 
 def test_what_is_no_picture_of_a_role_never_reaches_the_bus():

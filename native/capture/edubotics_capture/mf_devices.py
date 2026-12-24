@@ -41,9 +41,10 @@ _MODEL = re.compile(r"vid_([0-9a-f]{4})&pid_([0-9a-f]{4})")
 class Device(NamedTuple):
     link: str                    # MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK
     name: str                    # what Windows calls it, the same for two of one kind
-    arrived: int = 0             # DEVPKEY_Device_LastArrivalDate, a FILETIME; 0 when Windows does not say
+    arrived: int = 0             # DEVPKEY_Device_LastArrivalDate, a FILETIME, as Windows gives it; 0 when it gives none
     place: str = ""              # "Port_#0003.Hub_#0001"
     serial: str = ""             # what its maker wrote into it, "" for none
+    is_from_before: bool = False             # it arrived before Windows started: who was under the link while the PC was off?
 
 
 def _shown(name: str) -> str:
@@ -195,8 +196,13 @@ _LAST_ARRIVAL = _property_key("83da6326-97a6-4088-9453-a1923f573b29", 102)      
 _LOCATION = _property_key("a45c254e-df1c-4efd-8020-67d146a850e0", 15)            # DEVPKEY_Device_LocationInfo
 
 
+def can_be_pulled(device: Device) -> bool:
+    """A camera on a cable. One of Windows' own making (a virtual one) never arrives and never goes."""
+    return device.link.lower().startswith(r"\\?\usb#")
+
+
 def _known_behind(link: str) -> tuple:
-    """``(arrived, place, serial)`` of the device behind ``link``."""
+    """``(arrived, place, serial, is_from_before)`` of the device behind ``link``."""
     manager = ctypes.WinDLL("cfgmgr32")
     instance = _text_of(_property(manager.CM_Get_Device_Interface_PropertyW, ctypes.c_wchar_p(link), _INSTANCE_ID))
     return _known_of(manager, instance)
@@ -206,21 +212,16 @@ def _known_of(manager, instance: str) -> tuple:
     """The socket and the serial number are the parent's for a camera with more than one part."""
     node, parent = ctypes.c_uint32(), ctypes.c_uint32()
     if not instance or manager.CM_Locate_DevNodeW(ctypes.byref(node), ctypes.c_wchar_p(instance), 0):
-        return 0, "", ""
-    arrived = _in_this_start(int.from_bytes(_property(manager.CM_Get_DevNode_PropertyW, node, _LAST_ARRIVAL)[:8], "little"))
+        return 0, "", "", False
+    arrived = int.from_bytes(_property(manager.CM_Get_DevNode_PropertyW, node, _LAST_ARRIVAL)[:8], "little")
     if "&MI_" in instance.upper() and not manager.CM_Get_Parent(ctypes.byref(parent), node, 0):
         node = parent
         instance = _text_of(_property(manager.CM_Get_DevNode_PropertyW, node, _INSTANCE_ID))
     place = _text_of(_property(manager.CM_Get_DevNode_PropertyW, node, _LOCATION))
     own = instance.rpartition("\\")[2]
     serial = "" if "&" in own else own           # one of Windows' own invention has an „&“
-    return arrived, place if _PLACE.fullmatch(place) else "", serial
-
-
-def _in_this_start(arrived: int) -> int:
-    """``arrived``, or 0, which is none, for a time before Windows started: nobody knows what was plugged in where while the PC
-    was off. A minute is the clock's, which is set right after a start."""
-    return arrived if arrived >= _start_of_windows() - 60 * _SECOND else 0
+    is_from_before = 0 < arrived < _start_of_windows() - 60 * _SECOND        # a minute is the clock's, set right after a start
+    return arrived, place if _PLACE.fullmatch(place) else "", serial, is_from_before
 
 
 @functools.cache                                 # one answer for this process: a clock that is set later changes no camera

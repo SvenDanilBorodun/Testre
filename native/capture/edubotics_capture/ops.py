@@ -48,7 +48,7 @@ SIGN_S = 1.0
 _LOGGER = Logger("edubotics_capture")
 _WHY_NOT_DE = {_cameras.ABSENT: texts_de.CAPTURE_ABSENT_DE, _cameras.IN_USE: texts_de.CAPTURE_IN_USE_DE,
                _cameras.PRIVACY: texts_de.CAPTURE_PRIVACY_DE, _cameras.UNSTEADY: texts_de.CAPTURE_UNSTEADY_DE,
-               _cameras.HUNG: texts_de.CAPTURE_HUNG_DE}
+               _cameras.UNTIMED: texts_de.CAPTURE_UNTIMED_DE, _cameras.HUNG: texts_de.CAPTURE_HUNG_DE}
 
 
 def _not_opened_de(cause: str) -> str:

@@ -9,25 +9,29 @@ plugging-in, and that is proof**: whoever was under them when the student chose 
 names both. A link alone proves nothing: a camera without a serial number has it from its socket, so two of one model that
 change sockets come back under each other's.
 
+**What is missing proves nothing either**, and never by being equal to another missing thing. A camera Windows gives no time
+for, or one from before its start (what was changed while the PC was off, nobody saw), is known only to the process that heard
+the choice, for as long as it sees the camera there (``Roles._is_proven``). A camera without VID, PID or name has no model.
+
 A camera whose plugging-in is over is looked for among those of its model (``mf_devices.model``), and one word of the entry
 says how much the model proves (``sure``):
 
 * ``ALONE``: no other camera of its model was seen since the student chose it. Then the one that comes is the one that was
-  missing, in whatever socket; in another one after ``LINK_REBIND_S``, so that a cable that goes back needs no new link.
-  ``COUNTED`` is the same once that has happened: should another one of the model turn up now, nobody can say any more which
-  of the two it was.
-* ``TWIN``: two of the model are known. A new plugging-in is anybody's then. Only a plug that bounces is none: back in the
-  same socket within ``BOUNCE_S`` while nothing else of the model came or went.
+  missing, in whatever socket and however its plug bounces; in another socket after ``LINK_REBIND_S``, so that a cable that
+  goes back needs no new link. ``COUNTED`` is the same once that has happened: should another one of the model turn up now,
+  nobody can say any more which of the two it was.
+* ``TWIN``: two of the model are known. A new plugging-in is anybody's then, also in the old socket and at once: the other one
+  may have been in the hand.
 * ``SERIAL``: two of the model were there at once, with serial numbers of their own. The link is made from the number then, in
   every socket, and is proof by itself.
 * ``NOBODY``: nobody can say which camera it is. Nothing is opened for the role until the student chooses again.
 
 **The student's newest choice always wins**: an entry that names a plugging-in that is there is that camera, whatever was
-believed before. What was seen is only asked for an entry whose plugging-in is over: a tier that starts again may bring one
-that is older than what this process knows.
+believed before. What was seen is only asked for an entry whose plugging-in is over: a tier that starts again brings the ones
+this process knows.
 
-Nobody can see that two of a model were swapped while the app was off, if Windows does not say that they were plugged in anew,
-nor that a camera nobody ever saw beside the missing one of its model is another one: it is taken for it.
+Nobody can see that a camera nobody ever saw beside the missing one of its model is another one: it is taken for it. Nor that
+two of a model changed places while the PC slept, should Windows keep their old times.
 """
 
 from __future__ import annotations
@@ -38,7 +42,6 @@ from typing import NamedTuple, Optional
 from edubotics_capture import mf_devices
 
 LINK_REBIND_S = 2.0
-BOUNCE_S = 1.5                   # nobody has pulled one camera and put another one into its socket by then
 HERE, ABSENT, LOST, UNSURE = "here", "absent", "lost", "unsure"      # LOST: it was here since the student chose it
 ALONE, COUNTED, TWIN, SERIAL, NOBODY = "alone", "counted", "twin", "serial", "nobody"
 
@@ -60,9 +63,7 @@ class _Camera:
     def __init__(self, entry: dict) -> None:
         self.kind = mf_devices.model(entry["path"], entry["name"])
         self.name, self.at, self.sure = entry["name"], (entry["path"], entry["arrived"]), entry["sure"]
-        self.known_as = {self.at}                # every plugging-in it was seen under
         self.is_here = self.was_here = False
-        self.last_here = float("-inf")
         self.others: frozenset = frozenset()     # what else of its model was plugged in when it was last here
         self.is_told(self.at, self.name, self.sure)
 
@@ -73,8 +74,7 @@ class _Camera:
 
     def is_at(self, device: mf_devices.Device, others: frozenset, now: float) -> None:
         self.at, self.name, self.others = _plugged_in(device), mf_devices.title(device), others
-        self.known_as.add(self.at)
-        self.is_here, self.was_here, self.last_here = True, True, now
+        self.is_here = self.was_here = True
         if self.at[0] == self.told[0][0]:
             self.last_there = now
 
@@ -92,6 +92,7 @@ class Roles:
         self._cameras: dict = {}                 # role: _Camera
         self._devices: Optional[list] = None     # of the last look
         self._now = float("-inf")
+        self._offered: set = set()               # what this process gave the student to choose from, while it is there
         # every model of which two were there at once while this process ran: whether serial numbers tell them apart
         self._twins: dict = {}
 
@@ -101,6 +102,7 @@ class Roles:
         """The plugged cameras as the page offers and the kit keeps them, ``[{path, name, arrived, sure}]``."""
         with self._lock:
             self._count(devices)
+            self._offered = {(_plugged_in(device), mf_devices.model_of(device)) for device in devices}
             return [{"path": device.link, "name": mf_devices.title(device), "arrived": device.arrived,
                      "sure": {None: ALONE, False: TWIN, True: SERIAL}[self._twins.get(mf_devices.model_of(device))]}
                     for device in devices]
@@ -112,13 +114,19 @@ class Roles:
             devices = self._devices if devices is None else devices
             for entry in entries:
                 camera = _Camera(entry)
-                if any(_plugged_in(device) == camera.at for device in devices or ()):
-                    camera.is_here = True
-                elif (seen := next((one for one in before if camera.at in one.known_as), None)):
+                seen = next((one for one in before if one.at == camera.at and one.kind == camera.kind), None)
+                camera.is_here = any(self._is_proven(device, camera, seen is not None and seen.is_here) for device in devices or ())
+                if seen is not None and not camera.is_here:
                     seen.is_told(*camera.told)
                     camera = seen
                 self._cameras[entry["role"]] = camera
             return self._look(devices, now)
+
+    def _is_proven(self, device: mf_devices.Device, camera: _Camera, was_here: bool) -> bool:
+        """``device`` is ``camera``: the same plugging-in, by a time that says so, or by this process having seen it ever since."""
+        this = _plugged_in(device), mf_devices.model_of(device)
+        return this == (camera.at, camera.kind) and (
+            bool(device.arrived) and not device.is_from_before or was_here or this in self._offered)
 
     def look(self, devices: list, now: float) -> list:
         """What a look at the plugged cameras changes: a ``Known`` for each entry of the kit that is not so any more."""
@@ -152,19 +160,22 @@ class Roles:
             return []
         self._devices, self._now = devices, now
         self._count(devices)
+        self._offered &= {(_plugged_in(device), mf_devices.model_of(device)) for device in devices}
         cameras = [camera for camera in self._cameras.values() if camera.sure != NOBODY]
         for camera in cameras:                   # those that are where they were, before anybody is looked for
             there = [device for device in devices if mf_devices.model_of(device) == camera.kind]
             was_here, camera.is_here = camera.is_here, False
-            for device in there:                 # a time of 0 is none: only one that never went is known by it
-                if _plugged_in(device) == camera.at and (device.arrived or was_here):
+            for device in there:
+                if self._is_proven(device, camera, was_here):
                     camera.is_at(device, frozenset(_plugged_in(one) for one in there if one is not device), now)
             numbered = self._twins.get(camera.kind)
             has_a_twin = camera.kind in self._twins or sum(one.kind == camera.kind for one in cameras) > 1
             if has_a_twin and camera.sure == COUNTED:
                 camera.sure = NOBODY
-            elif has_a_twin and (camera.sure != SERIAL or numbered is False):
+            elif has_a_twin and camera.sure == ALONE:
                 camera.sure = SERIAL if numbered and camera.is_here else TWIN
+            elif camera.sure == SERIAL and numbered is False:
+                camera.sure = TWIN               # and never back: a third one with the same number may lie in the drawer
         taken = {camera.at for camera in cameras if camera.is_here}
         for camera in cameras:
             if not camera.is_here and camera.sure != NOBODY:
@@ -184,20 +195,16 @@ class Roles:
     def _look_for(self, camera: _Camera, there: list, taken: set, now: float) -> None:
         """The camera's plugging-in is over: is one of ``there``, all of its model, it?"""
         back = next((device for device in there if device.link == camera.at[0] and _plugged_in(device) not in taken), None)
-        new = [device for device in there if _plugged_in(device) not in taken | camera.others]
-        others = camera.others <= {_plugged_in(device) for device in there}
-        bounced = back is not None and new == [back] and others and now - camera.last_here <= BOUNCE_S
-        if camera.sure == SERIAL:
+        found = None
+        if camera.sure == TWIN:
+            if any(_plugged_in(device) not in taken | camera.others for device in there):
+                camera.sure = NOBODY
+        elif camera.sure == SERIAL or not all(camera.kind):            # without a model there is only its own link to go by
             found = back
-        elif bounced:
-            found = back
-        elif camera.sure in (ALONE, COUNTED):    # ``there`` is one at most: two would have made it a twin
-            found = there[0] if there else None
-            camera.sure = COUNTED if found else camera.sure
-        else:
-            found = None
-            camera.sure = NOBODY if new else camera.sure
+        elif there:                              # one: two would have made it a twin
+            found = there[0]
         if found is not None:
+            camera.sure = COUNTED if camera.sure == ALONE else camera.sure
             camera.is_at(found, frozenset(_plugged_in(one) for one in there if one is not found), now)
 
     def _news(self) -> list:
@@ -209,5 +216,5 @@ class Roles:
             if (at, name, camera.sure) != camera.told:
                 said.append(Known(role, camera.told[0], at[0], name, at[1], camera.sure))
                 camera.is_told(at, name, camera.sure)
-                camera.last_there = camera.last_here
+                camera.last_there = self._now if camera.is_here else float("-inf")
         return said

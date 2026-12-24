@@ -245,6 +245,37 @@ def test_a_lost_packet_is_found_in_a_picture_that_counts_its_rows():
             assert scene_split.jpeg_complete(damaged) and not picture.is_whole(damaged, picture.SIZE), (first, lost)
 
 
+def test_why_pictures_are_refused_is_in_the_log(monkeypatch):
+    """A webcam that counts its restart markers in its own way has every picture refused, for good. To the student it is
+    „damaged“; whoever helps has to read by what, and once."""
+    lines: list = []
+    monkeypatch.setattr(bridge_module._LOGGER, "warning", lines.append)
+    counted = cv2.imencode(".jpg", np.zeros((480, 640, 3), np.uint8), [cv2.IMWRITE_JPEG_RST_INTERVAL, 40])[1].tobytes()
+    backwards = counted.replace(b"\xff\xd1", b"\xff\xd7")
+    camera = fake_pc.Camera("wrist", fps=30.0, frames=[backwards, backwards, cut(counted), fake_pc.picture("x", 800, 600), backwards, counted])
+    with Running(camera, gripper=camera) as running:
+        assert running.ingest.wait_for(0, 1)[0].jpeg == counted
+    refused = [line.partition("refuses a picture: ")[2] for line in lines if line.startswith("cam-gripper refuses")]
+    assert refused == ["its restart markers do not count up: a piece is missing, or this camera counts them in its own way",
+                       "it has no end", "it is 800x600, not 640x480"]
+
+
+@pytest.mark.parametrize("damaged, says", [(lambda jpeg: jpeg[:len(jpeg) // 2] + jpeg, "another picture begins inside it")])
+def test_nothing_of_a_damaged_tower_picture_is_used(monkeypatch, damaged, says):
+    """The lesson's picture is cut out of it and encoded anew: whole, whatever the tower's was."""
+    lines: list = []
+    monkeypatch.setattr(bridge_module._LOGGER, "warning", lines.append)
+    good = fake_pc.picture("tower", 1920, 1080)
+    camera = fake_pc.Camera("tower", fps=30.0, frames=[good] * 20 + [damaged(good)] * 5 + [good])
+    with Running(camera, profile="tower_v1", scene=camera) as running:
+        wait_until(lambda: running.bridge.workers[0]._refusals.count >= 5)
+        seen = len(running.ingest.of(1))
+        running.ingest.wait_for(1, seen + 5)
+        one = {frame.jpeg for frame in running.ingest.of(1)}
+        assert len(one) == 1 and {frame.jpeg for frame in running.ingest.of(16)} == {good}
+    assert [line for line in lines if says in line]
+
+
 def test_a_picture_in_several_scans_is_one_picture_too():
     """A camera may send its colours one after the other: more markers than one, and nothing wrong with it."""
     def scan(components: int, data: bytes) -> bytes:

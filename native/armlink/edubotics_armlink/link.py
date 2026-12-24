@@ -599,7 +599,7 @@ class ArmLink:
         try:
             sample = L.sample(link.bus, self._clock)
         except OSError as exc:
-            self._leader_lost(exc)
+            self._leader_lost(exc, link)
             return
         finally:
             self._leader_lock.release()
@@ -653,12 +653,16 @@ class ArmLink:
                                        "ok_mask": sample.ok_mask, "leader_tick": ticks, "action_q": action_q,
                                        "status": list(sample.status)})
 
-    def _leader_lost(self, exc) -> None:
-        log.warning("the leader's port failed: %s", exc)
+    def _leader_lost(self, exc, link) -> None:
+        """The port of ``link`` failed. Relay, PREPARE and the look can meet the same dead port: the first one says it, and
+        a leader found again meanwhile is none of theirs."""
         with self._lock:
-            link, self._leader = self._leader, None
+            if self._leader is not link:
+                return
+            self._leader = None
             self._leader_state = "lost"
             self._leader_reading = None
+        log.warning("the leader's port failed: %s", exc)
         if self._leader_scan is not None:
             self._leader_scan.leader = link
             self._leader_scan.lost()                       # closes the bus, event leader_lost
@@ -717,7 +721,8 @@ class ArmLink:
 
     def _look_after_the_leader(self, now_ns: int) -> None:
         """Only the relay and PREPARE read the leader. Between two lessons a PING asks for its PORT: one that failed is let
-        go, the app hears it, and the scan finds the leader when its cable is back. An unanswered PING says nothing."""
+        go, the app hears it, and the scan finds the leader when its cable is back. An unanswered PING says nothing. So
+        too after a teleoperation that was lost: that state lasts until somebody ends it, and a pulled cable leads there."""
         if now_ns < self._next_leader_look_ns:
             return
         self._next_leader_look_ns = now_ns + int(REDISCOVER_S * _NS_PER_S)
@@ -733,7 +738,7 @@ class ArmLink:
         finally:
             self._leader_lock.release()
         if lost is not None:
-            self._leader_lost(lost)
+            self._leader_lost(lost, link)
 
     def set_leader_scan(self, scan) -> None:
         """The leader re-scan of owner R6 (``discovery.LeaderScan``), wired once discovery has run."""
@@ -959,7 +964,7 @@ class ArmLink:
             except OSError as exc:
                 lost = exc
         if lost is not None:
-            self._leader_lost(lost)
+            self._leader_lost(lost, link)
             return Reply("leader_absent", payload=ipc.encode_prepare(follower_q, None, follower_age, None, False,
                                                                      None))
         if verdict.code != "ok":

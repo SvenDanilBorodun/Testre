@@ -68,7 +68,7 @@ def test_the_arm_link_is_started_before_the_tier(tmp_path, monkeypatch):
     monkeypatch.setattr(supervisor.spawn, "spawn_child", noted)
     with Rig(tmp_path) as rig:
         rig.up()
-        assert order == ["capture", "arm-link", "arm-link", "robot"]
+        assert order == ["capture", "arm-link", "arm-link", "robot", "sandbox"]
 
 
 def test_the_secrets_are_on_stdin_and_new_for_every_tier(tmp_path):
@@ -635,7 +635,8 @@ def test_every_child_is_started_with_no_other_handle_of_the_station(tmp_path, mo
     monkeypatch.setattr(supervisor.spawn, "spawn_child", noted)
     with Rig(tmp_path) as rig:
         rig.up()
-    assert given == [("capture", 1, "dshow"), ("arm-link", 1, None), ("arm-link", 1, None), ("robot", 2, None)], (
+    assert given == [("capture", 1, "dshow"), ("arm-link", 1, None), ("arm-link", 1, None), ("robot", 2, None),
+                     ("sandbox", 1, None)], (
         "and each with an environment the station made, the look's arm link too; the camera's is the capture process's alone")
 
 

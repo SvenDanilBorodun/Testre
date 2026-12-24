@@ -141,7 +141,7 @@ class SystemApi:
             "agent_version": self._version, "system_files_stale": False, "system_files_version": None, "manager_up": True,
             "robot_tier_up": up, "gateway_bound": True,
             "container_status": {"physical_ai_manager": "running", "open_manipulator": state(supervisor.ARM_LINK),
-                                 "physical_ai_server": state(supervisor.ROBOT_TIER), "code_runner": "not found"},
+                                 "physical_ai_server": state(supervisor.ROBOT_TIER), "code_runner": state(supervisor.SANDBOX)},
             "arms_identified": {"leader": verdict.leader_port, "follower": verdict.follower_port,
                                 "both": verdict.leader_port is not None and verdict.follower_port is not None},
             "robot_type": robot_env.ROBOT_TYPE,
@@ -160,7 +160,8 @@ class SystemApi:
             "kit": {"scope": "machine" if self._policy.for_machine else "user", "holder": holder, "arm_check": None,
                     "untrusted_folders": self._kit.untrusted_folders},
             "capture": {"ok": capture_ok, "code": capture_code, "message": capture_says},
-            "sandbox": {"ok": False, "message": texts_de.SANDBOX_MISSING_DE}})
+            "sandbox": {"ok": self._supervisor.sandbox.get("event") == "ready",
+                        "message": self._supervisor.sandbox.get("message", "")}})
 
     def _last_end(self):
         """How the last start, or what it brought up, came to an end nobody asked for; ``None`` from the next start on."""

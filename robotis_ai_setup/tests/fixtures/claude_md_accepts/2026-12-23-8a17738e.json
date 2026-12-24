@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-23",
+ "reason": "C6-03: rule file for the native app's sandbox, its index row, the runner's platform seam in studio-code-runtime.md and native-engine.md",
+ "changes": [
+  ".claude/rules/native-sandbox.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/workflow/code_errors_de.py']",
+  ".claude/rules/native-sandbox.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/studio-code-runtime.md: mentions added ['native/tests/test_sandbox_runner_seams.py']"
+ ]
+}

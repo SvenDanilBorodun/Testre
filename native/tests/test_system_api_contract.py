@@ -506,8 +506,9 @@ def test_every_page_answers_whatever_lies_in_kit_json(tmp_path, disk):
             assert [camera["path"] for camera in cameras] == [path] and wrist is not good["wrist_camera"], what
             if number % 15 == 7:
                 asked("POST", "/environment/start", {})
-                bridges = station.stage.wait_for("capture", "bridge_start", number // 15 + 1)       # told after the answer
-                assert bridges[-1]["roles"] == cameras
+                starts = number // 15 + 1
+                told = station.stage.wait_for("capture", "bridge_start", starts)
+                assert len(told) == starts and told[-1]["roles"] == cameras
                 asked("POST", "/environment/stop", {})
             if number % 15 == 8:
                 with open(root / "kit.json", "r+b") as file:
@@ -1146,3 +1147,35 @@ def test_the_key_of_a_tier_that_is_gone_is_nobody_s(tmp_path):
         station.ask("POST", "/environment/stop", {})
         assert (station.root / "run" / "robot-key" / robot_env.KEY_FILE).exists()
         assert station.ask("GET", "/robot-key") == (200, {"ok": True, "key": None})
+
+
+def test_the_page_reads_whether_own_programs_run_and_why_not(tmp_path):
+    """C6-03: the last word of their broker as it is. A reason stays to be read when the environment is gone, until the
+    next one begins; a „ready" does not."""
+    def reads() -> tuple:
+        status, said = station.ask("GET", "/status")
+        assert status == 200
+        return said["sandbox"]["ok"], said["sandbox"]["message"], said["container_status"]["code_runner"]
+
+    def will_read(*wanted) -> None:
+        end = time.monotonic() + 30
+        while reads() != wanted:
+            assert time.monotonic() < end, (reads(), wanted)
+            time.sleep(0.02)
+    with Station(tmp_path, sandbox={"says": {"event": "unavailable", "reason": "wall", "message": "Heute nicht."}}) as station:
+        assert reads() == (False, "", "exited")
+        station.up()
+        will_read(False, "Heute nicht.", "running")
+        assert station.ask("stop").outcome == supervisor.STOPPED
+        will_read(False, "Heute nicht.", "exited")
+        station.stage.order(sandbox={"hangs": True})
+        station.up()
+        assert reads() == (False, "", "running")
+        station.kill("sandbox")
+        will_read(False, "", "exited")
+        assert station.ask("stop").outcome == supervisor.STOPPED
+        station.stage.order(sandbox={"says": {"event": "ready", "message": "Java nicht."}})
+        station.up()
+        will_read(True, "Java nicht.", "running")
+        assert station.ask("stop").outcome == supervisor.STOPPED
+        will_read(False, "", "exited")

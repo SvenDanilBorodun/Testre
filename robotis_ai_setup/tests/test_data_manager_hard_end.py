@@ -481,8 +481,8 @@ class TheStartJudgesACrashMarker(_StartCase):
 
     def test_a_dataset_that_does_not_hold_what_it_counts_is_not_recorded_on(self):
         """An old fault's: LeRobot opens it and records on, and then nothing repairs it, both lessons are gone."""
-        for episodes, counted in ((2, 1), (1, 2)):
-            self.opened_dataset = F._OpenedDataset(episodes=episodes, counted=counted)
+        for episodes, counted, with_rows in ((2, 1, 1), (1, 2, 2), (1, 1, 2), (1, 1, 0)):
+            self.opened_dataset = F._OpenedDataset(episodes=episodes, counted=counted, with_rows=with_rows)
             self.assertFalse(self.check())
             self.assertEqual(self.dm._last_warning_message, self.texts().dataset_damaged_de(self.name))
             self.assertIsNone(self.dm._lerobot_dataset)

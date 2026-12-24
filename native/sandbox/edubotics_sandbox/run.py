@@ -185,8 +185,8 @@ class Run(supervisor.Run):
         rest is what a lesson finds in today's container: a Python it starts itself writes its umlauts, ``os.system`` finds
         its shell, and there is a home and a user, neither of them the student's own."""
         root = os.environ["SYSTEMROOT"]
-        return {"SYSTEMROOT": root, "LOCALAPPDATA": self._container.local, "TEMP": self.run_dir, "TMP": self.run_dir, "PYTHONUTF8": "1",
-                "COMSPEC": root + "\\System32\\cmd.exe", "USERPROFILE": self.run_dir, "USERNAME": "runner"}
+        return {"SYSTEMROOT": root, "LOCALAPPDATA": self._container.local, "TEMP": self.run_dir, "TMP": self.run_dir,
+                "PYTHONUTF8": "1", "COMSPEC": root + "\\System32\\cmd.exe", "USERPROFILE": self.run_dir, "USERNAME": "runner"}
 
     def _spawn_python(self) -> win_spawn.Contained:
         theirs, ours = win_spawn.pipe_to_child()

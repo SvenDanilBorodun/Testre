@@ -17,12 +17,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from native_bench_hat import BenchCase, CablePort, PUT, REPO, in_the_reading_too, swapped  # noqa: E402
 
-from native_bench_rig import Rig  # noqa: E402
+from native_bench_rig import NoBus, Rig  # noqa: E402
 
 import b5_stall_smoothness as b5  # noqa: E402
 import hil_checklist as hil  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
-from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard.rig import HOME  # noqa: E402
 from lib import hat_arm  # noqa: E402
 

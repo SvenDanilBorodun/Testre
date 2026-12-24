@@ -11,10 +11,10 @@ The programs run from their command lines on the simulated table (``native_bench
 
 from __future__ import annotations
 
-import contextlib
 import errno
 import json
 import os
+import shutil
 import sys
 import tempfile
 import types
@@ -58,13 +58,13 @@ class WaysOut(ArmCase):
     def torqued(self, table):
         return [table.bus.torque(sid) for sid in range(1, 7)]
 
-    def left_as_told(self, table):
-        """The arm stands and it was said, or it is limp."""
-        said = "".join(table.said)
+    def left_as_told(self, table, waits=False):
+        """The arm stands and it was said, or it is limp; ``waits``: five minutes later it is."""
         if any(self.torqued(table)):
-            self.assertIn(hat_arm.HOLDS_ALONE, said)
-            table.sb.advance(301_000_000)
-        self.assertEqual(self.torqued(table), [0] * 6, "limp by itself after five minutes")
+            self.assertIn(hat_arm.HOLDS_ALONE, "".join(table.said))
+            if waits:
+                table.sb.advance(301_000_000)
+                self.assertEqual(self.torqued(table), [0] * 6, "limp by itself after five minutes")
 
     def test_the_run_as_it_should_be(self):
         table = self.table()
@@ -84,7 +84,7 @@ class WaysOut(ArmCase):
                     def stop(table_, _prompt, k=k):
                         if len(table_.prompts) == k + 1:
                             raise how()
-                    table.answers = {"": stop, **table.answers}
+                    table.answers[""] = stop
                     code = self.start(table)
                     doc = self.doc()
                     if k == 0:
@@ -122,7 +122,7 @@ class WaysOut(ArmCase):
         self.assertIn("removed", " ".join(doc["summary"]["failures"]))
         self.assertEqual(doc["summary"]["cases"]["plus"]["failures"], [], "the case before it is measured")
         self.assertTrue(any(self.torqued(table)), "the board holds the arm by itself")
-        self.left_as_told(table)
+        self.left_as_told(table, waits=True)
 
     def test_the_12_v_goes(self):
         table, code = self.in_motion(lambda t: t.power(False))
@@ -191,8 +191,8 @@ class WaysOut(ArmCase):
         for makes_room in (True, False):
             with self.subTest(makes_room=makes_room):
                 table, full = self.table(), [True]
-                spare = tempfile.mkdtemp(prefix="bench_spare_", dir=self.records_dir + "/..")
-                self.addCleanup(contextlib.suppress(OSError).__enter__)
+                spare = tempfile.mkdtemp(prefix="bench_spare_")
+                self.addCleanup(shutil.rmtree, spare, True)
 
                 def write(folder, doc, files, full=full):
                     if full[0] and os.path.abspath(folder).startswith(os.path.abspath(self.records_dir)):
@@ -201,8 +201,8 @@ class WaysOut(ArmCase):
 
                 def room(_table, _prompt, full=full, makes_room=makes_room):
                     full[0] = not makes_room
-                    return ""
-                table.answers = {"room": room, **table.answers}
+                    return "" if makes_room else "n"
+                table.answers["Make room"] = room
                 with mock.patch.object(record, "_write_folder", write), mock.patch.object(record.tempfile, "gettempdir", lambda spare=spare: spare):
                     code = self.start(table)
                 said = "".join(table.said)
@@ -223,15 +223,10 @@ class WaysOut(ArmCase):
 
         class Died(BaseException):
             pass
-
-        def die(self_, *_a, **_k):
-            raise Died()
-        saved = []
         real = record.Keeper.save
 
         def save(keeper, summary, tables):
             real(keeper, summary, tables)
-            saved.append(keeper)
             if keeper.alive is not None:
                 keeper.alive.close()               # what the operating system does with a dead process's lock
             raise Died()

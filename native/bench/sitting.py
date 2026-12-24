@@ -573,8 +573,8 @@ class Runner:
         return True
 
     def put_back_first(self):
-        """A trial that is open when a sitting begins is one of another day, or of a sitting that broke off: the 12 V may have been off
-        since, so nobody knows what the servos carry. It is put back before anything else."""
+        """A trial that is open when a sitting begins is one of another day, or of a sitting that broke off, and one that is open
+        when its own steps are over was not put back: nobody knows what the servos carry. It is put back before anything else."""
         name = open_trial(self.rig)
         back = every_step().get({"acc85": "trial-85-back", "p16": "trial-p16-back"}.get(name))
         while back is not None and open_trial(self.rig) is not None:
@@ -593,6 +593,9 @@ class Runner:
             for line in overview(self.number, self.docs(), self.rig):
                 self.say(line)
             step = self.next()
+            if step is not None and open_trial(self.rig) is not None and not step.name.startswith("trial-"):
+                self.put_back_first()     # his „put back" was left out or failed: every other program would refuse
+                continue
             if step is None:
                 left = [s.name for s in self.steps if state_of(s, self.docs(), self.rig)[0] in ("next", "waits")]
                 self.say("This sitting is complete. Lay the arm down, 12 V off." if not left else

@@ -474,11 +474,18 @@ def brief(numbers):
     return "".join(f"\n    {k}: {v}" for k, v in short.items())
 
 
-def run_cases(arm, cases, one, between, keep=None):
+def stand_again(arm, ask):
+    """An answer that took too long: the arm let itself go meanwhile, and the next case needs it at HOME."""
+    if not arm.state()["torque_mask"]:
+        ask(LIMP_MEANWHILE)
+        arm.ready()
+
+
+def run_cases(arm, cases, one, between, keep=None, late=None):
     """Every case's ``one(case)`` = (numbers, failures, raw rows), then ``between()`` to be ready for the next. A
     session that cannot go on, also one whose port fails, ends the list; what was found so far is kept, and ``keep(summary,
     rows)`` hears of it after every case. After each case the arm must stand where ``between`` sent it, whatever the case
-    itself judged. Ctrl+C, a closed console or a defect in the program end the list too: ``arm.ended`` holds the
+    itself judged; ``late()`` runs before it when the case was not done (``stand_again``). Ctrl+C, a closed console or a defect in the program end the list too: ``arm.ended`` holds the
     exception until the record is written (``write_record`` raises it). (summary, rows)."""
     summary = {"cases": {}, "failures": [], "not_run": {}}
     rows = []
@@ -511,6 +518,8 @@ def run_cases(arm, cases, one, between, keep=None):
         try:
             if arm.link is None:          # the case gave the port away and ended before it took it back
                 arm.connect()
+            if late is not None and case in summary["not_run"]:
+                late()
             between()
             summary["failures"] += [f"after {case}: {f}" for f in arm.rest_failures()]
         except (BenchStop, OSError) as exc:
@@ -594,6 +603,8 @@ def add_arguments(parser, port_required=True):
     hat_link.add_rig_arguments(parser)
 
 
+LIMP_MEANWHILE = ("The arm has fallen limp by itself. Lay it forward as before a lesson, nobody beside it, a hand near the 12 V switch. "
+                  "Press Enter: it energises and glides to HOME ")
 READY_QUESTION = ("The arm energises and moves. The camera tower is taken off, nobody is beside the arm, a hand is near "
                   "the 12 V switch. Press Enter to go on, or Ctrl+C to stop ")
 
@@ -635,7 +646,8 @@ def cases_run(gate, script, arm, args, started_at, ask, *, parameters, bar, case
     for folder in record.adopt_open(args.records_dir):
         arm.say(f"an earlier run ended without a word; its record up to then: {folder}")
     keeper = record.Keeper(gate, script, say=arm.say, **facts)
-    summary, rows = run_cases(arm, cases, one, between, keep=lambda s, r: keeper.save(s, tables(r)))
+    summary, rows = run_cases(arm, cases, one, between, keep=lambda s, r: keeper.save(s, tables(r)),
+                              late=(lambda: stand_again(arm, ask)) if arm.torque_mask else None)
     late = []
     with record.signals_held(late):
         try:
@@ -662,8 +674,12 @@ def main(run, args, gate, script, parameters, opener=None):
     the exit code."""
     bench_bus.require_bench(args)
     started_at = hat_link.utc_now()
-    record.preflight(gate, script, started_at=started_at, rig=hat_link.rig_from(args), parameters=parameters,
-                     notes=args.notes, records_dir=args.records_dir)
+    try:
+        record.preflight(gate, script, started_at=started_at, rig=hat_link.rig_from(args), parameters=parameters,
+                         notes=args.notes, records_dir=args.records_dir)
+    except record.RecordRefused as exc:
+        print(f"STOPPED: {exc}")
+        return 2
     with HatArm(opener or (lambda: hat_link.open_port(args.port, timeout=READ_TIMEOUT_S))) as arm:
         try:
             verdict = run(arm, args, started_at)

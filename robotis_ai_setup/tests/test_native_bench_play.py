@@ -1,0 +1,81 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""Sittings 1 and 2 played whole by a simulated person, from the runner's own command lines (``native_bench_play.py``): the limp arm, the
+first glides, two hours at HOME, three falls. Sittings 3 and 4: ``test_native_bench_play_motion.py``."""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from native_bench_arms import ArmCase  # noqa: E402
+from native_bench_play import Lost, Table  # noqa: E402
+
+import proposed_values as values  # noqa: E402
+import sitting  # noqa: E402
+from lib import records  # noqa: E402
+
+
+class Play(ArmCase):
+    def ran(self, table):
+        return [argv[0] for argv, _code in table.programs]
+
+    def test_the_first_two(self):
+        table, folder = Table(self), self.tmp()
+        for number in (1, 2):
+            self.assertEqual(table.sit(number, folder), 0, "".join(table.said)[-1500:])
+        self.assertEqual(records.damaged(folder), [])
+        self.assertGreater(table.clock.now_us / 1e6, 7200, "two hours are two hours")
+        self.assertEqual([table.bus.torque(sid) for sid in range(1, 7)], [0] * 6, "the arm lies limp at the end")
+        self.assertEqual(sum("Then SW1" in p for p in table.prompts), 3, "to the servo socket, to the board, and back for sitting 2")
+        before = len(table.programs)
+        for number in (1, 2):
+            self.assertEqual(table.sit(number, folder), 0)
+        self.assertEqual(len(table.programs), before, "nothing is asked twice")
+        found = {e["constant"]: p for e, _r, p in values.propose(records.load(folder), "V1-TEST")}
+        for constant, word in (("JOINT_SIGNS", values.KEEP), ("STS_ACCEPTED_MODELS", values.KEEP), ("GRIPPER_OPEN_RAD", values.KEEP),
+                               ("SEED_SPEED_STEPS", values.KEEP), ("BUS_BAUD", values.KEEP), ("LINK_BAUD", values.KEEP), ("HOME_JOINTS_RAD", values.KEEP),
+                               ("HEALTH_WARN_TEMP_C", values.KEEP), ("BP_BUS_REPLY_MARGIN_US", values.KEEP), ("PHASE_EXPECTED", values.CHANGE),
+                               ("RESTART_S", values.KEEP)):
+            self.assertEqual(found[constant].word, word, (constant, found[constant]))
+        for constant, proposal in found.items():
+            self.assertNotIn("does not hold what the rule reads", proposal.why, constant)
+
+    def test_a_heavy_arm_is_held_and_never_dropped(self):
+        """1.24 kg: the two hours, and no fall."""
+        table, folder = Table(self, grams=1240), self.tmp()
+        table.sit(1, folder)
+        table.answers["Enter starts it"] = lambda t, _p: "" if t.programs[-1][0][0] != "pull_in_check.py" else "q"
+        self.assertEqual(table.sit(2, folder), 1)
+        command = next(line for line in reversed(table.said) if "rg_h1_hold_home.py" in line)
+        self.assertIn("--part hold", command)
+
+    def test_a_wrong_way_joint_ends_the_first_sitting_and_the_second_never_begins(self):
+        """Joint 2's reading falls when it is turned forward: a mirrored servo."""
+        table, folder = Table(self), self.tmp()
+        table.answers["Joint 2 (joint2): turn it"] = lambda t, _p: t.bus.move_by(2, -230) or ""
+        table.sit(1, folder)
+        self.assertIn("order", table.said[-1])
+        before = len(table.programs)
+        for number in (2, 3, 4):
+            self.assertEqual(table.sit(number, folder), 1)
+        self.assertEqual(self.ran(table)[before:], [], "no program that energises the arm ran")
+        found = {e["constant"]: p for e, _r, p in values.propose(records.load(folder), "V1-TEST")}
+        self.assertEqual((found["JOINT_SIGNS"].word, found["JOINT_SIGNS"].value), (values.STOP, [1, -1, 1, 1, 1, 1]))
+
+    def test_a_question_he_does_not_know_stops_him(self):
+        table = Table(self)
+        with self.assertRaises(Lost):
+            table.answer("Is the moon out? ")
+        table.bus.servo(1).reg[40] = 1
+        with self.assertRaises(Lost):
+            table.answer(f"The arm lies limp? Then SW1 to the {sitting.ESP32}. Press Enter when it stands there ")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -15,6 +15,7 @@ a few minutes.
 
 from __future__ import annotations
 
+import _thread
 import builtins
 import contextlib
 import importlib
@@ -65,6 +66,7 @@ class Table(Rig):
         self.flash("diag")
         self.loose = None
         self.programs = []                   # [(argv, exit code)]
+        self.switched_off = False
         self.gauge = None                    # what a joint runs into: the padded block, the force gauge
         self.slip = slip or (lambda argv: None)
 
@@ -116,6 +118,10 @@ class Table(Rig):
         if self.gauge is not None:
             self.gauge.remove()
             self.gauge = None
+        if self.switched_off:                # the arm lies, the cause is gone: 12 V on again for the next step
+            self.power(True)
+            self.lie()
+            self.switched_off = False
         self.programs.append((argv, code))
         return code
 
@@ -142,7 +148,7 @@ class Table(Rig):
             sleep = staticmethod(lambda seconds: SimClock(table.sb).sleep(seconds))
 
         self.real = {"open_bus": bench_bus.open_bus, "BenchArm": bench_arm.BenchArm, "HatArm": hat_arm.HatArm, "HatLink": hat_link.HatLink}
-        out = types.SimpleNamespace(write=lambda text: self.said.append(text) or len(text), flush=lambda: None, isatty=lambda: False)
+        out = types.SimpleNamespace(write=self.hears, flush=lambda: None, isatty=lambda: False)
         with mock.patch.object(bench_bus, "open_bus", self.servo_socket), \
                 mock.patch.object(bench_arm, "BenchArm", lambda bus, **kw: self.real["BenchArm"](bus, time_module=time_module, **kw)), \
                 mock.patch.object(bench_arm, "protect", lambda arm: arm), \
@@ -165,9 +171,18 @@ class Table(Rig):
         return beats, jitter
 
     # ── the person ──────────────────────────────────────────────────────────
+    def hears(self, text):
+        """What a program writes; a stop rule makes him switch the 12 V off at once, once."""
+        self.said.append(text)
+        if "SWITCH THE 12 V OFF NOW" in text and not self.switched_off:
+            self.switched_off = True
+            self.power(False)
+            _thread.interrupt_main()         # and Ctrl+C, as it says on the page; the line may come from the program's printer
+        return len(text)
+
     def answer(self, prompt=""):
         self.prompts.append(prompt)
-        for words, does in self.answers.items():
+        for words, does in reversed(self.answers.items()):          # the newest first
             if words in prompt:
                 if isinstance(does, type) and issubclass(does, BaseException):
                     raise does()
@@ -195,7 +210,7 @@ class Table(Rig):
             ("turn it by hand", lambda: self.turn(prompt)), ("move the limp arm by hand", lambda: ""),
             ("provisioned with Max_Torque_Limit 0", lambda: self.no_torque(prompt)),
             ("The meter's 12 V input current", lambda: "4,1"), ("rated current", lambda: "10"), ("temperature rise", lambda: "12"),
-            ("Set the padded fixture", lambda: self.in_the_way(int(prompt.split("joint ")[1][0]), 130)),
+            ("wait 5 seconds, switch it on", self.off_and_on), ("Set the padded fixture", lambda: self.in_the_way(int(prompt.split("joint ")[1][0]), 130)),
             ("+180° stop", lambda: self.to_its_stop(prompt)), ("Turn the joint back", self.back_from_its_stop),
             ("The lever", lambda: "62"), ("The contact area", lambda: "100"), ("Claw: the arm stands at HOME", lambda: self.in_the_way(6, -120)),
             ("peak in newtons", self.pinched), ("sound meter", lambda: "31,5"),
@@ -220,6 +235,12 @@ class Table(Rig):
         """The joint it names, the way it says: what the reading does is the servo's own."""
         joint = int(prompt.split("Joint ")[1][0])
         self.bus.move_by(joint, 230)
+        return ""
+
+    def off_and_on(self):
+        self.power(False)
+        self.clock.advance(5_000_000)
+        self.power(True)
         return ""
 
     def no_torque(self, prompt):

@@ -10,7 +10,6 @@ one). A case is done when its newest record holds it without a failure; one that
 
 from __future__ import annotations
 
-import json
 import os
 
 from . import record, trial
@@ -25,12 +24,8 @@ def load(records_dir=None):
     for name in sorted(os.listdir(root)) if os.path.isdir(root) else ():
         if name[0] in "_." or not os.path.isdir(os.path.join(root, name)):
             continue
-        try:
-            with open(os.path.join(root, name, "record.json"), encoding="utf-8") as fh:
-                doc = json.load(fh)
-        except (OSError, ValueError):
-            continue
-        if not record.record_problems(doc) and trial.counts(doc, records_dir):
+        doc = record.read_record(os.path.join(root, name))
+        if doc is not None and not record.record_problems(doc) and trial.counts(doc, records_dir):
             doc["folder"] = os.path.join(root, name)
             out.append(doc)
     return sorted(out, key=lambda d: (d["started_at"], int(d["record_id"].rsplit("-", 1)[1])))

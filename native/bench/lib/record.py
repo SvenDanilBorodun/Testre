@@ -441,6 +441,15 @@ def signals_held(late):
             signal.signal(sig, handler)
 
 
+def read_record(folder):
+    """The document of a record's folder, or None when there is none that can be read."""
+    try:
+        with open(os.path.join(folder, "record.json"), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
 def verify_record_folder(folder):
     """Every problem of a written record folder: its document, and every raw file present with its listed hash
     and size, nothing unlisted beside them."""

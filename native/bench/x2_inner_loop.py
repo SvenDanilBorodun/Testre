@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import x1_planner as x1  # noqa: E402
 from lib import hat_arm, hat_bars, hat_link, moves, records, trial  # noqa: E402
-from lib.hat_arm import N, convert, spec  # noqa: E402
+from lib.hat_arm import N, spec  # noqa: E402
 
 GATE = "X2"
 BAR_RMS_TICKS = 8.0

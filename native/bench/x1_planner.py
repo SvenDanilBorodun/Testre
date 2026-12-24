@@ -38,7 +38,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import hat_arm, hat_bars, hat_link, moves, record, records, trial  # noqa: E402
+from lib import hat_arm, hat_bars, hat_link, moves, records, trial  # noqa: E402
 from lib.hat_arm import N, convert, spec  # noqa: E402
 
 GATE = "X1"

@@ -341,6 +341,14 @@ class Runner(SittingCase):
         self.assertEqual(self.started[0][:2], ["trial_registers.py", "restore"])
         self.assertIsNone(trial.note(self.records_dir))
 
+    def test_a_trial_that_was_not_put_back_is_put_back_before_the_next_step(self):
+        self.play(1), self.play(2)
+        self.started.clear()
+        self.assertEqual(self.play(3, {"Enter starts it": [""] * 19 + ["s"]}), 0, self.said[-2:])
+        ran = [a[0] if a[0] != "trial_registers.py" else a[1] for a in self.started if a[0] != "flash"]
+        self.assertEqual(self.asked.count("x"), 0)
+        self.assertEqual(ran[ran.index("set"):][:4], ["set", "x2_inner_loop.py", "restore", "x5_stops.py"], ran)
+
     def test_a_missing_image_or_a_flash_that_failed_leaves_the_step(self):
         del self.rig["versions"]["diag"]
         self.assertEqual(self.play(1, board="prod"), 1)

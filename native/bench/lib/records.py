@@ -60,6 +60,17 @@ def newest(docs, gate, arm_serial, image=None, **parameters):
     return found[-1] if found else None
 
 
+def holds(docs, arm_serial, pose=None, payload_g=None):
+    """RG-H1's holds (a run of the falls alone is none), of one ``pose``: its name, or a typed pose's five joints."""
+    out = []
+    for doc in of(docs, "RG-H1", arm_serial):
+        about = doc["parameters"]
+        if about["part"] == "fall" or payload_g not in (None, about["payload_g"]) or pose not in (None, about["pose"]["name"], about["pose"]["arm_rad"]):
+            continue
+        out.append(doc)
+    return out
+
+
 def cases(docs):
     """{case: (its numbers with their ``failures``, the record's id)}, the newest of each, over ``docs`` (oldest first)."""
     out = {}

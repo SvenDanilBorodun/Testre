@@ -113,7 +113,7 @@ def run(arm, args, started_at, ask=input, script=__file__):
                 numbers["went_on_ticks"].append(one_["went_on_ticks"])
                 numbers["research_ticks"].append(one_.get("research_ticks"))
                 swing = max(swing, one_["swung_back_ticks"])
-                failures += found
+                failures += found + stops.goals_beside(states, j, [g[j] for g in right], arm.jitter_us)
                 beyond.extend(f"{case}: {b}" for b in more)
         numbers["swung_back_ticks"] = swing
         if case == "relay-stall" and swing > BAR_SWING_TICKS:

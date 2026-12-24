@@ -27,7 +27,6 @@ import x9_cycle_time as x9  # noqa: E402
 from lib import bench_arm  # noqa: E402
 
 SPEC = "generated/bp_arm_spec.h"
-WRITTEN = "        b[0] = accel;\n"
 # Beyond an owner's bar, and no worse than the research's own slow servos: a question about the bar, so „no_bar".
 SLOW_ONES = {"slow", "heavy", "heavy, plans nothing"}
 
@@ -101,14 +100,14 @@ class SoundArms(Gates):
             self.assertTrue(all(0 < n["max_cycle_us"] <= 3000 for n in summary["cases"].values()))
 
     def test_x10_finds_the_planted_dead_zone(self):
-        """Within half a tick, the friction in it. A step back has to cross it twice: three ticks already with the factory's one."""
+        """To a third of a tick, and what the friction may add to it. A step back has to cross it twice: three ticks already with the factory's one."""
         for shape, dead_zone, friction, back in (("plans its goals", 1, 900, 3), ("slow", 1, 900, 2), ("sagging, stiff gears", 3, 2200, None)):
             with self.subTest(shape=shape):
                 verdict, summary = self.gate(x10, shape, cases=["5"])
                 numbers = summary["cases"]["5"]
                 self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
                 stiff = SHAPES[shape].get("wn", 52.0) ** 2
-                self.assertAlmostEqual(numbers["dead_zone_ticks"], dead_zone + friction / stiff, delta=0.5)
+                self.assertTrue(dead_zone - 0.3 <= numbers["dead_zone_ticks"] <= dead_zone + friction / stiff + 0.3, numbers)
                 self.assertEqual((numbers["smallest_step_onward_ticks"], numbers["smallest_step_back_ticks"]), (1, back), numbers)
 
     def test_vr11_the_wrist_at_both_ends(self):
@@ -145,14 +144,19 @@ class BrokenOnes(Gates):
 
     def test_the_boards_faults(self):
         faults = {
-            "the image writes no acceleration limit": (x4, [("kernel.c", WRITTEN, "        b[0] = 0;\n")], "peak", dict(cases=["blend:5"])),
-            "a stop brakes at a third": (x5, [(SPEC, "#define BP_A_STOP_TICKS_S2 5000", "#define BP_A_STOP_TICKS_S2 1600")],
-                                         "went on for", dict(cases=["5:2", "5:3"])),
+            "the tracker lets a jump through": (x4, [(SPEC, "#define BP_TRACKER_AQ_INIT {216, 608, 339, 404, 475, 384}",
+                                                      "#define BP_TRACKER_AQ_INIT {2160, 6080, 3390, 4040, 4750, 3840}"),
+                                                     (SPEC, "#define BP_TRACKER_JQ_INIT {88, 203, 113, 179, 263, 154}",
+                                                      "#define BP_TRACKER_JQ_INIT {880, 2030, 1130, 1790, 2630, 1540}")],
+                                                "peak acceleration", dict(cases=["first-row:1"], tracker=True)),
+            "a stop does not stop at once": (x5, [("kernel.c", "        if (c->kind == BP_STOP_KIND_PATH_DECEL) path_decel(k);\n",
+                                                   "        if (c->kind != 99) path_decel(k);\n")],
+                                             "beside those its own rule gives", dict(cases=["5:3"])),
             "the tracker brakes at a quarter": (x5, [(SPEC, "#define BP_TRACKER_STOP_AQ 650", "#define BP_TRACKER_STOP_AQ 160"),
                                                      (SPEC, "#define BP_TRACKER_STOP_JQ 512", "#define BP_TRACKER_STOP_JQ 128")],
-                                                "went on for", dict(cases=["5:2", "5:3"], tracker=True)),
+                                                "beside those its own rule gives", dict(cases=["5:2"], tracker=True)),
             "a lost stream runs on for 200 ms": (x6, [(SPEC, "#define BP_H_TELE_US 30000", "#define BP_H_TELE_US 200000")], "went on for",
-                                                 dict(cases=["teleop-loss"])),
+                                                 dict(cases=["teleop-loss"], tracker=True)),
         }
         cores = self.broken_cores([fault for _p, fault, _s, _kw in faults.values()], variant=S.BENCH)
         for (name, (program, _fault, says, kw)), core in zip(faults.items(), cores):
@@ -163,16 +167,13 @@ class BrokenOnes(Gates):
         """One servo of six plans nothing while X1 found a planner: its jump is a knock."""
         self.found_by(x4, "peak", shape={"by": {5: {"planner": "none"}}}, cases=["first-row:5"])
 
-    def test_a_joint_with_a_dead_motor_swings_or_coasts(self):
-        self.found_by(x5, "joint 5", shape={"by": {5: {"wn": 11.0, "damping": 14.0}}}, cases=["5:3"])
+    def test_a_joint_whose_motor_cannot_brake(self):
+        self.found_by(x5, "joint 5 went on for", shape={"by": {5: {"am": 3000.0}}}, cases=["5:3"])
 
     def test_a_knock_the_operator_heard(self):
         self.found_by(x4, "knock", cases=["blend:5"], answer=lambda p: "y" if "knock" in p else "")
 
     def test_slow_servos_fill_the_cycle(self):
-        class Late:
-            def on_reply(self, _sim, _servo, _pkt):
-                return None
         with mock.patch.object(x9.hil, "BAR_CYCLE_US", 1500):
             self.found_by(x9, "cycle", cases=["path"])
 

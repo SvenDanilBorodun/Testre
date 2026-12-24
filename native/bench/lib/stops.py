@@ -20,6 +20,8 @@ run is no pass —, and only what none of them would do is a failure.
 
 from __future__ import annotations
 
+import math
+
 from . import servo_model
 from .hat_arm import N, spec, convert
 
@@ -77,6 +79,18 @@ def after_stop(states, joint, stop):
     rest = sorted(way[-REST_CYCLES:])[REST_CYCLES // 2]
     side = 1 if rest >= way[0] else -1
     return abs(rest - way[0]), max(0, max((x - rest) * side for x in way)), rest
+
+
+def goals_beside(states, joint, goals, jitter_us):
+    """[a failure when the board wrote other goals than its own rule gives for the rows it got (``goals``, one a state)]. A row may
+    have come a cycle earlier or later than the two clocks say. What a slow servo makes of a right goal is a question about a bar;
+    a wrong goal is the board's fault, whatever the servo makes of it."""
+    wide = 1 + math.ceil(jitter_us / 10_000)
+    worst = 0
+    for k, f in enumerate(states):
+        near = goals[max(0, k - wide):k + wide + 1]
+        worst = max(worst, min(near) - f["goal"][joint], f["goal"][joint] - max(near))
+    return [f"joint {joint + 1}: the board wrote goals up to {worst:.0f} ticks beside those its own rule gives"] if worst > FLOOR_TICKS else []
 
 
 def judge(states, joint, stop, goals, servos, swing_bar):
@@ -146,4 +160,4 @@ def ramp_rows(place, begin_rad, end_rad, speed, begin_s, teleop, tracker):
     return rows
 
 
-__all__ = ["FACTOR", "N", "Servos", "after_stop", "judge", "note_beyond", "reference_goals", "ramp_rows"]
+__all__ = ["FACTOR", "N", "Servos", "after_stop", "goals_beside", "judge", "note_beyond", "reference_goals", "ramp_rows"]

@@ -115,6 +115,7 @@ def run(arm, args, started_at, ask=input, script=__file__):
         numbers, failures, more = judge(states, joint, stop, right, servos, speed * moves.PER_RAD)
         beyond.extend(f"{case}: {b}" for b in more)
         numbers["speed_rad_s"] = round(speed, 2)
+        failures += stops.goals_beside(states, joint, [g[joint] for g in right], arm.jitter_us)
         failures += moves.followed(states[:stop], joint, speed * moves.PER_RAD, register)
         return numbers, failures, moves.rows(case, states, arm)
 

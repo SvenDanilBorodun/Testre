@@ -43,6 +43,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import hil_checklist  # noqa: E402
 from lib import bench_bus, driver_ast, hat_bars, record  # noqa: E402
 
 BENCH_GATES = ("VR1", "VR3", "VR4", "VR9", "VR11", "VR16")
@@ -52,6 +53,9 @@ MOST_G = 1100                        # for the falls and the payloads
 MANUAL_GATES = (WEIGHT, "VR5", "VR6", "VR7", "VR8", "VR10", "VR12", "VR13", "VR14", "VR15", LEADER_SAMPLES)
 ARM_IDS = (1, 2, 3, 4, 5, 6)
 SILENT_IDS = (7, 8)
+# What a joint does when its reading rises: the checklist's words, which its test takes from the arm's URDF.
+RISES = tuple(("it turns " if "clockwise" in words else "") + words.replace("went", "goes").replace("opened", "opens") for words in
+              (way if sign > 0 else other for sign, way, other in hil_checklist.WAYS))
 MOVE_MIN_TICKS = 40                  # a hand turn of ~20° moves ~230 ticks; 40 (3.5°) is the least that counts
 BASE_HEIGHT_MM = 50.2
 BAR_BASE_MM = 1.0
@@ -79,8 +83,8 @@ def order_and_signs(bus, driver, ask):
     moves = []
     for index, name in enumerate(driver["JOINT_NAMES"]):
         before = _ticks(bus)
-        ask(f"Joint {index + 1} ({name}): turn it by hand about 20° toward its positive direction "
-            f"({'opening' if index == len(ARM_IDS) - 1 else 'see the bring-up sheet'}), hold it there, press Enter ")
+        ask(f"Hold the limp arm up by its forearm, the claw forward. Joint {index + 1} ({name}): turn it by hand about 20° so that "
+            f"{RISES[index]}; hold it there, press Enter ")
         after = _ticks(bus)
         # past the end of its map a servo reads 0, 1, 2 …: the turn is the short way round
         diffs = {sid: hat_bars.near(after[sid], before[sid]) - before[sid] for sid in ARM_IDS

@@ -212,7 +212,7 @@ def accepted_models(said, old):
 
 # ── torque, current, heat ───────────────────────────────────────────────────
 def _holds(said):
-    return [d for d in said.of("RG-H1") if d["parameters"].get("part") != "fall" and "whole" in d["summary"]]
+    return [d for d in records.holds(said.docs, said.arm) if d["summary"].get("whole")]
 
 
 def _worst(holds, key):
@@ -222,7 +222,7 @@ def _worst(holds, key):
 
 
 def _hold_of(said, pose, grams):
-    found = [d for d in _holds(said) if d["parameters"].get("pose") == pose and d["parameters"].get("payload_g") == grams]
+    found = records.holds(said.docs, said.arm, pose, grams)
     return found[-1] if found else None
 
 
@@ -284,7 +284,7 @@ def overload_torque(said, old):
 
 
 def warn_temperature(said, old):
-    long = [d for d in _holds(said) if d["parameters"].get("hold_s", 0) >= 7200 and d["summary"].get("held_s", 0) >= 7200]
+    long = [d for d in _holds(said) if d["parameters"]["hold_s"] >= 7200 and d["summary"]["held_s"] >= 7200]
     if not long:
         return nothing("RG-H1's two hours")
     warm, sid, a = _worst(long, "max_temperature_c")
@@ -365,7 +365,7 @@ def warn_voltage(said, old):
 
 
 def home_pose(said, old):
-    long = [d for d in _holds(said) if d["parameters"].get("pose") == "home" and d["parameters"].get("hold_s", 0) >= 7200]
+    long = [d for d in records.holds(said.docs, said.arm, "home") if d["parameters"]["hold_s"] >= 7200]
     if not long:
         return nothing("RG-H1's two hours")
     doc = long[-1]

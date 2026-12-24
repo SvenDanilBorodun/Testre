@@ -196,6 +196,7 @@ def run(arm, args, started_at, ask=input, script=__file__):
         way_ticks = way * moves.PER_RAD * spec.JOINT_SIGNS[place.joint]
         numbers, found, more = judge(track, targets, way_ticks, bound, most_speed, speed * moves.PER_RAD,
                                      servos.past(place.joint, goals, targets, way_ticks) if servos.known else 0.0)
+        failures += stops.goals_beside(states, place.joint, goals, arm.jitter_us)
         if judged_here:
             failures += found
             beyond.extend(f"{case}: {b}" for b in more)

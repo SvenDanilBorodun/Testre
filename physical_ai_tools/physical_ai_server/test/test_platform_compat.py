@@ -287,6 +287,10 @@ def test_an_unlink_waits_too_and_takes_a_missing_file(monkeypatch, given_time, t
     assert not (tmp_path / 'f').exists()
 
 
+def _name_of(node):
+    return node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else None
+
+
 def _callers(names):
     """``{file: {function}}`` that name one of ``names``, the innermost function of each use."""
     out = {}
@@ -329,7 +333,10 @@ def test_no_retry_can_hold_up_a_frame():
     assert set(callers) == {'utils/platform_compat.py', 'data_processing/dataset_paths.py',
                             'data_processing/dataset_sync.py', 'data_processing/hub_sync.py',
                             'data_processing/data_editor_v3.py', 'data_processing/v3_surgery.py',
-                            'daten/library.py'}, callers
+                            'daten/library.py',
+                            'workflow/autocal/store.py'}, callers       # the tower's calibration: it gives itself no time
+    calibration = ast.parse((PKG / 'workflow' / 'autocal' / 'store.py').read_text(encoding='utf-8'))
+    assert not {'patience', 'sleep'} & {_name_of(node) for node in ast.walk(calibration)}
     recorder = ast.parse((PKG / 'data_processing' / 'data_manager.py').read_text(encoding='utf-8'))
     # These read the pointer, or hold the dataset's lock: at a START, and where an upload answers in its own process.
     asking = _callers({'live_dir', '_with_stage_lock'})['data_processing/data_manager.py']

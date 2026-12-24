@@ -906,6 +906,41 @@ def test_a_good_run_writes_the_arm_check_and_real_starts_wait_for_the_target_rem
 
 
 @pytest.mark.parametrize('kind', KINDS)
+def test_an_arm_check_that_could_not_be_saved_never_reads_as_saved(kind, tmp_path, monkeypatch):
+    """Windows, another program has the old file: the sentence says that nothing was saved, and the old one stands."""
+    env = _Env(kind, calib_dir=tmp_path)
+    assert env.svc.start('arm_check')[0]
+
+    def held(path, new):
+        raise PermissionError(13, 'Zugriff verweigert', new)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'replace', held)
+        assert env.play() == 'finished'
+    state = env.svc.state()
+    assert (state['state'], state['message_de']) == ('needs_arm_check', T.STOPPED_DE)
+    assert 'nichts gespeichert' in T.STOPPED_DE and _stored(env).status == 'none' and env.camera.holds == 0
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_an_arm_check_is_saved_although_a_skip_s_record_cannot_be_deleted(kind, tmp_path, monkeypatch):
+    """FAILS FIRST (native C4-11a): it ended as „Es wurde nichts gespeichert“ with the arm check on the disk."""
+    env = _Env(kind, calib_dir=tmp_path)
+    assert env.svc.start('arm_check')[0]
+    unlink = os.unlink
+
+    def held(path, *more):
+        if str(path).endswith(ST.CAMERA_ONLY_FILE):
+            error = PermissionError(13, 'Zugriff verweigert', str(path))
+            error.winerror = 5
+            raise error
+        return unlink(path, *more)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'unlink', held)
+        assert env.play() == 'finished'
+    assert _stored(env).status == 'ok' and env.svc.state()['state'] == 'confirm_target_removed'
+
+
+@pytest.mark.parametrize('kind', KINDS)
 def test_a_drooping_pose_is_not_captured_yet_reaches_the_solve_as_a_rested_record(kind, tmp_path, monkeypatch):
     """FAILS FIRST (D33, D42): at one pose the arm stands still 0.20 rad from its contract pose (joint 2): not
     captured, yet its joint error reaches the solve as a rested record; the run (every other gate passing)

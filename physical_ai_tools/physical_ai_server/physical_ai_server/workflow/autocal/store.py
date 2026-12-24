@@ -29,6 +29,15 @@
 The legacy YAML files are never read and are left on disk. The calibration
 directory is the caller's (the service resolves it); nothing here reads the
 environment. Pure standard library.
+
+**A file is replaced while nobody of this process reads it** (the native app).
+Windows refuses to replace, move or delete a file that somebody has open, however
+it is shared (``ERROR_ACCESS_DENIED``, measured on Windows Server 2025), and the
+node reads these files once a second for its state: an arm check of five minutes
+would be lost at the moment it is written. So a read and a replace take turns
+(:data:`_files`), each for the moment of that one call. Another program's hold is
+waited for as ``platform_compat`` does it: where the caller gave its thread the
+time (``patience``), else the first refusal stands, raised to the caller.
 """
 
 from __future__ import annotations
@@ -40,6 +49,7 @@ import os
 import tempfile
 import threading
 
+from physical_ai_server.utils import platform_compat as _pc
 from physical_ai_server.workflow import scene_fixture as _sf
 
 SUBDIR = 'calibration'
@@ -66,6 +76,7 @@ CAMERA_ONLY_REQUIRED_KEYS = (
 
 _lock = threading.Lock()
 _version = 0
+_files = threading.Lock()          # held for one read of a file, or one try to replace, move or delete it
 
 
 def version() -> int:
@@ -97,6 +108,14 @@ def _finite(value) -> bool:
     return False
 
 
+def _alone(operation):
+    """``operation`` while no read of this process is under way; a wait between two tries holds up nobody."""
+    def tried(*args):
+        with _files:
+            return operation(*args)
+    return tried
+
+
 def _atomic_write_json(path: str, data: dict) -> None:
     text = json.dumps(data, indent=1, sort_keys=True, allow_nan=False)
     directory = os.path.dirname(path)
@@ -107,7 +126,7 @@ def _atomic_write_json(path: str, data: dict) -> None:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, path)
+        _pc.retry_busy(_alone(os.replace), tmp, path, wait_s=_pc.SCAN_WAIT_S)      # a scanner looks at what is new
     except BaseException:
         try:
             os.unlink(tmp)
@@ -146,8 +165,9 @@ def is_camera_only(data) -> bool:
 
 def _read_json(path: str):
     try:
-        with open(path, encoding='utf-8') as fh:
-            data = json.load(fh)
+        with _files, open(path, encoding='utf-8') as fh:
+            text = fh.read()
+        data = json.loads(text)
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
@@ -257,7 +277,7 @@ class Store:
         replaces it; nothing is deleted) and bump :func:`version`, so the arm model and the
         tower guard stop using it. ``False`` when there was none."""
         try:
-            os.replace(self.path, os.path.join(self._dir, RETIRED_ARM_CHECK_FILE))
+            _pc.retry_busy(_alone(os.replace), self.path, os.path.join(self._dir, RETIRED_ARM_CHECK_FILE))
         except FileNotFoundError:
             return False
         _fsync_dir(self._dir)
@@ -266,10 +286,15 @@ class Store:
 
     def discard_camera_only(self) -> bool:
         """Remove the camera-only record (a real arm check was written) and bump :func:`version`.
-        ``False`` when there was none."""
+        ``False`` when there was none, or when another program has it (Windows): then it stays. The arm
+        check is written by now and comes first in every read, so that is no reason to call it lost."""
         try:
-            os.unlink(self.camera_only_path)
+            _pc.retry_busy(_alone(os.unlink), self.camera_only_path)
         except FileNotFoundError:
+            return False
+        except OSError as e:
+            if not _pc.is_busy(e):
+                raise
             return False
         _fsync_dir(self._dir)
         _bump()

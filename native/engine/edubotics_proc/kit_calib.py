@@ -327,24 +327,27 @@ def _mend_inside(path: Path, sid: str, own: str) -> None:
     """The folder the store writes in, once somebody loosened it by hand: its list again, or, for what is no folder of this
     account, another name. Left as it is, nothing that is measured into it would ever count."""
     end = time.monotonic() + PATIENCE_S
-    while not inside_is_fit(path.parent, sid) and time.monotonic() < end:
+    while inside_verdict(path.parent, sid) != "ok" and time.monotonic() < end:
         with contextlib.suppress(OSError):       # somebody has it: once more, and then the start goes on without it
             SYSTEM.set_security(path, own)
-            if not inside_is_fit(path.parent, sid):
+            if inside_verdict(path.parent, sid) not in ("ok", "owner_unreadable"):
                 SYSTEM.move(path, path.with_name(f"{path.name}.untrusted-{secrets.token_hex(8)}"))
                 return
         time.sleep(POLL_S)
 
 
-def inside_is_fit(folder, sid: str = "") -> bool:
-    """Whether the folder the store writes in is one, and only its account may write there; one that is not made yet is."""
+def inside_verdict(folder, sid: str = "") -> str:
+    """``ok`` when the folder the store writes in is one and only its account may write there, or when it is not made yet;
+    else why not, in ``folder_verdict``'s words."""
     try:
         facts = SYSTEM.facts(Path(folder, CALIBRATION))
     except FileNotFoundError:
-        return True
+        return "ok"
     except OSError:
-        return False
-    return facts.folder and not facts.reparse and _inside_verdict(facts, sid or sid_of(Path(folder).name)) == "ok"
+        return "owner_unreadable"
+    if facts.reparse or not facts.folder:
+        return "reparse"
+    return _inside_verdict(facts, sid or sid_of(Path(folder).name))
 
 
 def untrusted_folders(kit_root) -> list:

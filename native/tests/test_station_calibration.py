@@ -99,7 +99,7 @@ def test_why_it_holds_is_what_the_last_start_wrote_down(kit, disk):
     put(kit, disk, B, record)
     put(kit, disk, A, None, seen=[kit_calib.fingerprint(record)], code="replaced",
         holds={"fingerprint": kit_calib.fingerprint(record), "folder": B})
-    assert looked(kit)["code"] == "replaced" and "beiseitegelegt" in looked(kit)["message"]
+    assert looked(kit)["code"] == "replaced" and "gilt nicht mehr" in looked(kit)["message"]
 
 
 def test_none_that_never_was_and_one_that_is_gone_are_two_things(kit, disk):
@@ -156,6 +156,24 @@ def test_what_could_not_be_read_is_said_and_nothing_against_it(kit, disk, lines)
     assert said["message"] == texts_de.CALIBRATION_UNREAD_DE.format(names="„max“, „eva“, einem hier nicht bekannten Konto (…-2000) …")
     said = heard(kit, {"code": "adopted", "unread": [B]})
     assert texts_de.CALIBRATION_NEWEST_DE not in said["message"] and said["message"].endswith("Vielleicht liegt dort eine neuere.")
+
+
+def test_our_copy_answers_for_a_folder_that_cannot_be_read(kit, disk, monkeypatch):
+    """Else the page said that the calibration is gone, while the next start takes it from our copy."""
+    record = {**TODAY, "created_utc": AT}
+    put(kit, disk, B, record)
+    mark = {"fingerprint": kit_calib.fingerprint(record), "folder": B}
+    put(kit, disk, A, record, seen=[mark["fingerprint"]], code="adopted", holds=mark)
+    listed = kit / "calib" / A / kit_calib.CALIBRATION / kit_calib.SEEN
+    listed.write_text(json.dumps({**json.loads(listed.read_text("utf-8")), "copies": {mark["fingerprint"]: B}}))
+    hold = disk.held
+    monkeypatch.setattr(disk, "held", lambda path: disk.held_by_another(path) if B in str(path) else hold(path), raising=False)
+    monkeypatch.setattr(disk, "held_by_another", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied", str(path))),
+                        raising=False)
+    said = looked(kit)
+    assert (said["present"], said["account"], said["code"]) == (True, "eva", "adopted")
+    assert said["message"] == ("Es gilt die Kalibrierung von „eva“ vom 24.12.2026. "
+                               + texts_de.CALIBRATION_UNREAD_DE.format(names="„eva“"))
 
 
 def test_a_look_leaves_the_minute_to_the_arm(kit, disk, monkeypatch):

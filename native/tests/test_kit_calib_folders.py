@@ -332,6 +332,23 @@ def test_a_private_folder_is_not_everybody_s_to_read(tmp_path, disk, sid, ours, 
         assert kit_calib.ensure_private_folder(path, A)
 
 
+def test_a_folder_that_gives_no_answer_is_not_moved_away(kit, disk, monkeypatch):
+    """Everything this account has measured lies in it. Whose it is could not be asked just then: that is no verdict."""
+    disk.account = A
+    inside = kit_calib.ensure_own_folder(kit, A, True) / "calibration"
+    inside.mkdir()
+    (inside / "arm_check.json").write_text("{}")
+    facts, answers = disk.facts, [False, False, True]
+
+    def asked(path):
+        if Path(path) == inside and answers and not answers.pop(0):
+            raise PermissionError(13, "held", str(path))
+        return facts(path)
+    monkeypatch.setattr(disk, "facts", asked)
+    kit_calib.ensure_own_folder(kit, A, True)
+    assert not answers and os.listdir(inside) == ["arm_check.json"] and os.listdir(inside.parent) == ["calibration"]
+
+
 def test_a_private_folder_of_our_own_that_is_open_is_closed(tmp_path, disk):
     """Made by hand under ``D:\\``, where every account may change what lies there."""
     path = tmp_path / "max"
@@ -937,6 +954,23 @@ def test_its_place_in_the_list_says_what_came_before_it(kit, disk):
     assert [folder for folder, _ in newest(kit)] == [A, B]
 
 
+@pytest.mark.parametrize("list_of_ours, first", [((0, 1), "2030"), ((1, 0), "2020")])
+def test_our_list_says_what_came_after_the_copy_we_hold(kit, disk, monkeypatch, list_of_ours, first):
+    """B's original cannot be read, and our copy stands in. C's we could not read when we took it, but had seen before: as our
+    list has the two, so they were made, whatever C's own says and whatever the dates are."""
+    C = f"{A.rpartition('-')[0]}-1077"
+    marks = [put(kit, disk, B, "2020-01-01T00:00:00Z"), put(kit, disk, C, "2030-01-01T00:00:00Z")]
+    put(kit, disk, A, "2020-01-01T00:00:00Z", seen=[marks[one] for one in list_of_ours],
+        holds={"fingerprint": marks[0], "folder": B})
+    path = kit / "calib" / A / "calibration" / "seen.json"
+    path.write_text(json.dumps({**json.loads(path.read_text("utf-8")), "copies": {marks[0]: B}, "unread": [C]}))
+    hold = disk.held
+    monkeypatch.setattr(disk, "held", lambda at: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(at) else hold(at))
+    found = kit_calib.survey(kit / "calib", A)
+    newest = next(kit_calib.originals(found.records + kit_calib.stand_ins(found, A)))
+    assert newest.created_utc[:4] == first and newest.stands_in is (first == "2020")
+
+
 def test_a_text_no_store_would_read_is_no_record(kit, disk):
     """A byte order mark in front: the store calls that no JSON, and so does the look."""
     put(kit, disk, A, "2030-01-01T00:00:00Z")
@@ -996,6 +1030,10 @@ def test_a_slow_disk_misses_other_folders_at_the_next_start(kit, disk, monkeypat
         unread, late = list(found.unread), [name for name, why in found.unread.items() if why == kit_calib.LATE]
         read |= {record.folder for record in found.records}
     assert read == set(sids) - {hung}, "nobody is left out for ever"
+    path.write_text(json.dumps({**json.loads(path.read_text("utf-8")), "unread": [hung], "late": []}))
+    order = asked(monkeypatch, each=0.0)
+    kit_calib.survey(kit / "calib", ours)
+    assert order[0] == ours and order[-1] == hung and len(order) == len(sids), "who gave no answer waits for the others"
 
 
 def test_whatever_one_folder_does_to_us_the_others_count(kit, disk, monkeypatch):

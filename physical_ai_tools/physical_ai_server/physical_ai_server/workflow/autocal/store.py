@@ -136,10 +136,12 @@ def _alone(operation, path: str, holds=None):
     return tried
 
 
-def remember(path: str, holds) -> None:
-    """What stands in ``path``, from whoever has just read or placed it in this process (the native app's start)."""
+def remember(path: str, holds, void: bool = False) -> None:
+    """What stands in ``path``, from whoever has just read or placed it in this process (the native app's start). ``void``:
+    what lies there is not fit to be used, and may still be there because another program has it."""
     with _files:
         _known[path] = holds
+        (_void.add if void else _void.discard)(path)
 
 
 def void_name(path: str, raw: bytes) -> str:

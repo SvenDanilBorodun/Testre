@@ -739,7 +739,7 @@ SAID = {
     "another's is cut off": (lambda pc: (both(pc, A, B), damage(pc, B, None)), C, "adopted", True,
                              "Nicht lesbar war zuletzt der Ordner von „ben“. Vielleicht liegt dort eine neuere.", NEWEST),
     "only its own, and damaged": (lambda pc: (pc.start(B), pc.measure(B), damage(pc, B)), B, "rejected", False,
-                                  "Die Kalibrierung dieses Kontos ist nicht verwendbar und wurde beiseitegelegt.", "gilt"),
+                                  "Die Kalibrierung dieses Kontos ist nicht verwendbar. Bitte neu kalibrieren.", "gilt"),
     "only another's, and damaged": (lambda pc: (pc.start(A), pc.measure(A), damage(pc, A)), B, "unfit", False,
                                     "Die Kalibrierung von „anna“ ist nicht verwendbar.", "gilt"),
     "the newest is gone": (lambda pc: (both(pc, B, A), pc.start(C), shutil.rmtree(pc.root / "calib" / A)), C, "older", True,
@@ -959,19 +959,22 @@ def mat_of(record: dict) -> list:
     return mat_check.w_from_m(chain.BASE_AXIS_X["v1"], record["mat_pose"]).tolist()
 
 
-def moved_tower(record: dict, by) -> dict:
-    """The same record of a tower that stands ``by`` (x, y in the robot's frame) further off, with its camera: every part of it
-    still belongs to the others."""
+def moved_tower(record: dict, by=(0.0, 0.0), turned: float = 0.0) -> dict:
+    """The same record of a tower that stands ``by`` (x, y in the robot's frame) further off and is ``turned`` where it stands,
+    with its camera: every part of it still belongs to the others."""
     import numpy as np
     from physical_ai_server.workflow import scene_fixture
     from physical_ai_server.workflow.autocal import arm_check, chain, mat_check
 
     mat = mat_check.w_from_m(base := chain.BASE_AXIS_X["v1"], record["mat_pose"])
     off = mat[:2, :2].T @ np.array(by)
-    tags = np.asarray(record["fixture_xy_mat"]) + off
+    tags = np.asarray(record["fixture_xy_mat"])
+    middle, spin = tags.mean(axis=0), chain.rodrigues(np.array([0.0, 0.0, turned]))
+    tags = (tags - middle) @ spin[:2, :2].T + middle + off
     turn, at = chain.rodrigues(np.asarray(record["camera_pose_mat"]["rvec"])), np.asarray(record["camera_pose_mat"]["t"])
-    record = {**record, "fixture_xy_mat": tags.tolist(),
-              "camera_pose_mat": {**record["camera_pose_mat"], "t": (at - turn @ np.array([*off, 0.0])).tolist()}}
+    record = {**record, "fixture_xy_mat": tags.tolist(), "camera_pose_mat": {
+        "rvec": chain.rvec_of(turn @ spin.T).tolist(),
+        "t": (at + turn @ (np.array([*middle, 0.0]) - spin.T @ np.array([*(middle + off), 0.0]))).tolist()}}
     *pose, rms = scene_fixture.tower_pose_fit(tags @ mat[:2, :2].T + mat[:2, 3], base)
     rotation, translation, _ = arm_check.camera_of_record(record, "v1")
     return {**record, "lens_w": mat_check.camera_centre(rotation, translation).tolist(), "tower_pose": pose, "tower_fit_rms_m": rms}
@@ -985,6 +988,10 @@ def test_a_tower_stands_where_the_plate_lets_it():
     assert kit_state.why_not("arm_check", moved_tower(record, (0.007, -0.007)), "v1") == ""
     for by in ((0.05, 0.0), (-0.3, 0.3), (0.0, 5.0)):
         assert "tower_place=" in kit_state.why_not("arm_check", moved_tower(record, by), "v1"), by
+    assert "tower_turn=" not in kit_state.why_not("arm_check", moved_tower(record, turned=0.03), "v1")
+    for turned in (0.2, -0.2, 3.0):
+        why = kit_state.why_not("arm_check", moved_tower(record, turned=turned), "v1")
+        assert "tower_turn=" in why and "tower_place=" not in why, (turned, why)
     from physical_ai_server.workflow.autocal import arm_check, mat_check
 
     assert arm_check.MAT_SHIFT_MAX_M + mat_check.MAT_MISPLACED_M == pytest.approx(0.035)
@@ -1144,6 +1151,69 @@ def test_a_folder_inside_that_was_opened_by_hand_is_closed_again(pc):
     assert pc.start(A)["present"] is False and [name for name in os.listdir(inside.parent) if ".untrusted-" in name]
     again = pc.measure(A)
     assert pc.start(C)["folder"] == A and pc.reads(C) == again
+
+
+def test_what_was_measured_here_stays_that_whoever_else_has_it(pc):
+    """Another account has the very same file, by a backup or by hand. Its folder goes away; ours was measured here."""
+    pc.start(B)
+    record = pc.measure(B)
+    pc.folder(A)
+    pc.file(A, "x").parent.mkdir()
+    pc.file(A, "arm_check.json").write_text(text_of(record))
+    assert pc.start(B)["folder"] == A, "the first of two alike"
+    shutil.rmtree(pc.root / "calib" / A)
+    word = pc.start(B)
+    assert (word["present"], word["folder"]) == (True, B) and pc.reads(B) == record and pc.start(C)["folder"] == B
+
+
+def test_what_is_known_by_a_copy_alone_is_older_than_what_lies_there(pc, monkeypatch):
+    """The first is A's and waits there, the second is C's, who had taken A's. B reads both while A's folder is shut, and then
+    A's while C's is."""
+    pc.start(A)
+    pc.now += datetime.timedelta(days=700)
+    pc.stopped_while_saving(A)
+    pc.start(C)
+    pc.now -= datetime.timedelta(days=700)
+    newest = pc.skip(C)
+    with without(pc, monkeypatch, A):
+        assert pc.start(B)["folder"] == C
+    with without(pc, monkeypatch, C):
+        assert pc.start(B)["folder"] == C and pc.reads(B) == newest
+    assert pc.start(B)["folder"] == C and pc.reads(B) == newest
+
+
+def test_the_node_knows_what_the_start_put_there(pc, monkeypatch):
+    """Its first read can find the file held: a scanner looks at what was just written."""
+    from physical_ai_server.workflow.autocal import store
+
+    pc.start(A)
+    record = pc.measure(A)
+    pc.start(B)
+    monkeypatch.setattr(store, "open", lambda path, *_, **__: (_ for _ in ()).throw(held(path)), raising=False)
+    assert pc.reads(B) == record
+
+
+@pytest.mark.parametrize("newer", [False, True], ids=["alone", "the newest cannot be brought in"])
+def test_what_is_not_fit_is_not_used_even_where_it_cannot_be_moved(pc, monkeypatch, newer):
+    """A joint offset no arm check lets through, in a file another program has. The store would have read it."""
+    pc.start(B)
+    pc.measure(B)
+    pc.start(B)
+    damage(pc, B)
+    if newer:
+        pc.start(A)
+        pc.measure(A)
+        monkeypatch.setattr(kit_state.Account, "_stage", lambda *_: (_ for _ in ()).throw(OSError(errno.ENOSPC, "full")))
+    replace = os.replace
+    with monkeypatch.context() as patch:
+        patch.setattr(kit_state, "HELD_S", 0.1)
+        patch.setattr(os, "replace", lambda path, new: (_ for _ in ()).throw(held(path)) if str(path).endswith("/arm_check.json")
+                      else replace(path, new))
+        word = pc.start(B)
+    assert (word["present"], word["code"]) == (False, "missing" if newer else "rejected") and pc.reads(B) is None
+    assert pc.file(B, "arm_check.json").exists(), "it lies there all the same"
+    pc.measure(B)
+    assert pc.reads(B) is not None and pc.start(B)["code"] == "own", "the next one counts"
 
 
 def test_a_folder_that_cannot_be_closed_again_costs_no_measurement(pc, monkeypatch):

@@ -131,8 +131,8 @@ class Account:
         except OSError as error:
             _LOGGER.error(f"the calibration folders cannot be read ({_named(error)})")
             return self.kept()
-        if own not in found.unread and not kit_calib.inside_is_fit(self.folder):
-            found.unread[own] = "others may write where the store does, and it cannot be closed"
+        if own not in found.unread and (verdict := kit_calib.inside_verdict(self.folder)) != "ok":
+            found.unread[own] = f"others may write where the store does, or nobody knows ({verdict}), and it cannot be closed"
         if own in found.unread:
             _LOGGER.error(f"this account's own calibration folder cannot be read ({found.unread[own]}): what lies there stays")
             return self.kept()
@@ -283,7 +283,10 @@ class Account:
                         word_for(record))
         self._lies = lies
         for kind in kit_calib.RECORDS:
-            self._store_module.remember(str(self._path(kind)), lies.get(kind))
+            unfit = goes.get(kind) == "rejected"             # it is not used, whether or not it could be moved
+            if unfit:
+                lies.pop(kind, None)
+            self._store_module.remember(str(self._path(kind)), lies.get(kind), unfit)
         self._sweep({record.waits for record in own if record.waits})
         return aside
 

@@ -85,8 +85,8 @@ CALIBRATION_DE = {
     "none": "",
     "own": "",
     "adopted": "Es gilt die Kalibrierung von {name}{day}.",
-    "replaced": ("Es gilt die neuere Kalibrierung von {name}{day}. Die Kalibrierung dieses Kontos ist älter und wurde "
-                 "beiseitegelegt."),
+    "replaced": ("Es gilt die neuere Kalibrierung von {name}{day}. Die Kalibrierung dieses Kontos ist älter und gilt "
+                 "nicht mehr."),
     "older": ("Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden. Es gilt wieder eine ältere: die von {name}{day}. "
               + _CHANGED_DE),
     "newer_unfit": ("Die neuere Kalibrierung von {newer} ist nicht verwendbar. Es gilt eine ältere: die von {name}{day}. "
@@ -99,7 +99,7 @@ CALIBRATION_DE = {
              "es eine neuere. " + _AGAIN_DE),
     "next": "Beim nächsten Start gilt die Kalibrierung von {name}{day}, wenn sie verwendbar ist.",
     "gone": "Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden. Bitte neu kalibrieren.",
-    "rejected": "Die Kalibrierung dieses Kontos ist nicht verwendbar und wurde beiseitegelegt. Bitte neu kalibrieren.",
+    "rejected": "Die Kalibrierung dieses Kontos ist nicht verwendbar. Bitte neu kalibrieren.",
     "unfit": "Die Kalibrierung von {newer} ist nicht verwendbar. Bitte neu kalibrieren.",
     "contract_changed": "Die gespeicherte Kalibrierung passt nicht zu dieser Version von EduBotics. Bitte neu kalibrieren.",
 }

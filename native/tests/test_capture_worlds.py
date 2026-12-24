@@ -98,7 +98,8 @@ class World:
                                   self.gives_times and glass.arrived < self.windows_began - 60 * SECOND) for glass in self.there()]
 
     def night(self, windows_starts: bool) -> set:
-        """An hour without the app looking; sometimes two cameras change places. The glass that did under kept times."""
+        """An hour without the app looking; sometimes two cameras change places. The glass that did while the PC only slept and
+        Windows kept the times: what nobody can see. After a real start the old times say so themselves."""
         before = {glass.socket: (glass, glass.arrived, glass.has_the_number) for glass in self.there()}
         moved = set()
         if len(before) > 1 and self.dice.random() < 0.5:
@@ -112,7 +113,7 @@ class World:
         for glass in self.there():
             was, arrived, had_the_number = before[glass.socket]
             looks_the_same = was is glass or was.kind == glass.kind and not had_the_number and not glass.serial
-            if self.keeps_times and looks_the_same and not (windows_starts and self.dice.random() < 0.9):
+            if self.keeps_times and looks_the_same:
                 glass.arrived, glass.has_the_number = arrived, had_the_number
                 kept.add(glass)
             else:

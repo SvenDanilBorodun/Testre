@@ -245,6 +245,21 @@ def test_a_camera_that_gives_nothing_yet_is_said_to_be_opening(opens_s, is_said)
         assert all(state["ok"] for state in states if state not in said)
 
 
+def test_a_camera_that_is_back_and_opens_slowly_is_not_called_lost(monkeypatch):
+    """The student has just plugged it in again; „ausgefallen“ would have them pull it out once more."""
+    monkeypatch.setattr(camera_owner, "SLOW_OPEN_S", 2)
+    camera = fake_pc.Camera("tower", fps=30.0)
+    with App(camera, scene=camera) as app:
+        app.lesson()
+        app.ingest.wait_for(1, 5)
+        camera.open_s = 6.0
+        app.pc.pull(camera)
+        app.wait_for("scene", state=roles.LOST)
+        app.pc.plug(camera, 1)
+        app.wait_for("scene", state=bridge.OPENING, message=texts_de.CAPTURE_SLOW_DE.format(role=SCENE))
+        app.wait_for("scene", state=bridge.STREAMING, message="")
+
+
 def test_a_camera_that_is_tried_again_and_again_is_not_said_to_be_back(monkeypatch):
     """Teams has it. Each try is an open, and the page and the Protokoll keep saying what is wrong."""
     monkeypatch.setattr(bridge, "RETRY_S", 0.05)

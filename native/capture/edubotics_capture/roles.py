@@ -86,6 +86,10 @@ def _plugged_in(device: mf_devices.Device) -> tuple:
     return device.link, device.arrived
 
 
+def _of_its_model(camera: _Camera, devices: Optional[list]) -> list:
+    return [device for device in devices or () if mf_devices.model_of(device) == camera.kind]
+
+
 class Roles:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -115,18 +119,17 @@ class Roles:
             for entry in entries:
                 camera = _Camera(entry)
                 seen = next((one for one in before if one.at == camera.at and one.kind == camera.kind), None)
-                camera.is_here = any(self._is_proven(device, camera, seen is not None and seen.is_here) for device in devices or ())
-                if seen is not None and not camera.is_here:
-                    seen.is_told(*camera.told)
+                if seen is not None and not any(self._is_proven(device, camera) for device in _of_its_model(camera, devices)):
+                    seen.is_told(*camera.told)   # no newer choice: what is known of it stays
                     camera = seen
                 self._cameras[entry["role"]] = camera
             return self._look(devices, now)
 
-    def _is_proven(self, device: mf_devices.Device, camera: _Camera, was_here: bool) -> bool:
-        """``device`` is ``camera``: the same plugging-in, by a time that says so, or by this process having seen it ever since."""
-        this = _plugged_in(device), mf_devices.model_of(device)
-        return this == (camera.at, camera.kind) and (
-            bool(device.arrived) and not device.is_from_before or was_here or this in self._offered)
+    def _is_proven(self, device: mf_devices.Device, camera: _Camera, was_here: bool = False) -> bool:
+        """``device``, of its model, is ``camera``: the same plugging-in, by a time that says so, or since this process has seen it
+        there from the student's choice on."""
+        return _plugged_in(device) == camera.at and (
+            bool(device.arrived) and not device.is_from_before or was_here or (camera.at, camera.kind) in self._offered)
 
     def look(self, devices: list, now: float) -> list:
         """What a look at the plugged cameras changes: a ``Known`` for each entry of the kit that is not so any more."""
@@ -163,7 +166,7 @@ class Roles:
         self._offered &= {(_plugged_in(device), mf_devices.model_of(device)) for device in devices}
         cameras = [camera for camera in self._cameras.values() if camera.sure != NOBODY]
         for camera in cameras:                   # those that are where they were, before anybody is looked for
-            there = [device for device in devices if mf_devices.model_of(device) == camera.kind]
+            there = _of_its_model(camera, devices)
             was_here, camera.is_here = camera.is_here, False
             for device in there:
                 if self._is_proven(device, camera, was_here):
@@ -179,7 +182,7 @@ class Roles:
         taken = {camera.at for camera in cameras if camera.is_here}
         for camera in cameras:
             if not camera.is_here and camera.sure != NOBODY:
-                self._look_for(camera, [device for device in devices if mf_devices.model_of(device) == camera.kind], taken, now)
+                self._look_for(camera, _of_its_model(camera, devices), taken, now)
         return self._news()
 
     def _count(self, devices: list) -> None:

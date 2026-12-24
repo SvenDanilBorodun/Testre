@@ -208,6 +208,19 @@ def test_a_kit_that_lags_behind_is_brought_up_to_date():
     assert lesson.of("scene") == (roles.HERE, "tower") and lesson.kit[0]["path"] == tower.link()
 
 
+def test_a_choice_of_the_very_camera_that_had_become_doubtful_counts():
+    """It never moved: another one of its model came, and it had been found by its model alone. The student looks and chooses it."""
+    pc, tower, _, lesson = v1()
+    pc.pull(tower)
+    lesson.later(1)
+    pc.plug(tower, 3)
+    assert lesson.later(4).sure("scene") == roles.COUNTED
+    pc.plug(Camera("another"), 5)
+    assert lesson.later(1).of("scene") == (roles.UNSURE, None)
+    assert lesson.choose(scene=tower).of("scene") == (roles.HERE, "tower") and lesson.sure("scene") == roles.TWIN
+    assert lesson.start().later(9).of("scene") == (roles.HERE, "tower")
+
+
 def test_what_nobody_can_say_stays_so_until_the_student_chooses():
     pc, one, two, lesson = twins()
     pc.pull(one)
@@ -353,14 +366,16 @@ def test_twins_with_numbers_of_their_own_are_known_by_them():
 
 
 def test_a_number_is_only_believed_of_a_camera_that_was_seen_with_it():
-    """The role's camera was away when two others showed that their numbers differ. Its own link may be a socket's."""
-    pc, one, two, lesson = twins()
-    pc.pull(one), pc.pull(two)
-    lesson.app_starts_anew().later(1)
+    """The role's camera, the only one then, was away when two others showed that their numbers differ. Its own link is a
+    socket's, and anybody's who is in it."""
+    one = Camera("one")
+    pc = PC(one)
+    lesson = Lesson(pc, scene=one)
+    pc.pull(one)
+    lesson.later(1)
     for number, socket in ((1, 3), (2, 4)):
         pc.plug(Camera(f"numbered {number}", serial=f"SN{number}"), socket)
-    lesson.later(1)
-    assert roles.SERIAL not in (lesson.sure("scene"), lesson.sure("gripper"))
+    assert lesson.later(1).sure("scene") != roles.SERIAL
     pc.plug(Camera("in its socket"), 1)
     assert lesson.later(5).of("scene") == (roles.UNSURE, None)
 

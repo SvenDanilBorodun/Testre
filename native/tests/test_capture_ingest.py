@@ -328,6 +328,7 @@ ingest._listener = Failing()"""
     with Taker(also=also) as taker:
         for _ in range(3):
             assert is_closed(taker.connect())
+        assert not [line for line in taker.log if "listener failed" in line], "nobody else is closed for it"
         with taker.camera() as camera:
             camera.sendall(frame(1, fake_pc.picture("after them")))
             taker.wait_for_pictures(SCENE, 1)

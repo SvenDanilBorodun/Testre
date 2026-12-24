@@ -518,7 +518,7 @@ variable decides how:
 docker login                                                    # nettername account
 docker buildx create --name edubotics --use --bootstrap         # named amd64 builder
 
-cd /Users/svenborodun/Documents/EduBotics/Testre/robotis_ai_setup/docker
+cd robotis_ai_setup/docker   # in your checkout
 
 export SUPABASE_URL='https://<project-ref>.supabase.co'
 export SUPABASE_ANON_KEY='<anon key — NOT service-role>'

@@ -1060,17 +1060,18 @@ def test_a_result_printed_into_an_unfinished_progress_bar_is_the_result(hub, tmp
 
 
 @renames_only
-@pytest.mark.parametrize('mode', ['new', 'replace'])
-def test_a_download_first_settles_an_edit_that_was_cut_off(hub, tmp_path, mode):
+def test_a_download_first_settles_an_edit_that_was_cut_off(hub, tmp_path):
     """Between its two renames an edit leaves only the backup: the card is „Nur online“ then, and loading that one would
     have taken the takes that are nowhere else."""
     head, src = seed(hub, 'omx_f_a', tmp_path)
     target = hub.root / 'lena-schmidt/omx_f_a'
-    shutil.copytree(src, f'{target}.bak_edit')
-    (Path(f'{target}.bak_edit') / 'meta' / 'only here.txt').write_text('x', encoding='utf-8')
-    r = run_worker(hub, request(hub, 'lena-schmidt/omx_f_a', target, mode, head, meta_digest='what the page showed' if mode == 'replace' else None))
-    assert (r['ok'], r['code']) == (False, 'exists' if mode == 'new' else 'stale')
-    assert (target / 'meta' / 'only here.txt').exists() and not Path(f'{target}.bak_edit').exists()
+    for mode, seen, code in (('new', None, 'exists'), ('replace', 'what the page showed', 'stale')):
+        shutil.rmtree(target, ignore_errors=True)
+        shutil.copytree(src, f'{target}.bak_edit')
+        (Path(f'{target}.bak_edit') / 'meta' / 'only here.txt').write_text('x', encoding='utf-8')
+        r = run_worker(hub, request(hub, 'lena-schmidt/omx_f_a', target, mode, head, meta_digest=seen))
+        assert (r['ok'], r['code']) == (False, code)
+        assert (target / 'meta' / 'only here.txt').exists() and not Path(f'{target}.bak_edit').exists()
 
 
 def _old_copy(target):

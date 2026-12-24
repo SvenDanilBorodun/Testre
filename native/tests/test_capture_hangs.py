@@ -223,7 +223,7 @@ def test_an_open_that_takes_its_time_is_no_crash(short, monkeypatch):
         app.ingest.wait_for(0, 5)
         sick.hangs = True
         said = app.wait_for("scene", state=bridge.OPENING, message=texts_de.CAPTURE_SLOW_DE.format(role=SCENE))
-        assert [line for line in lines if texts_de.CAMERA_SLOW_DE in line], "and of a preview and the tower's check, the Protokoll"
+        wait_until(lambda: [line for line in lines if texts_de.CAMERA_SLOW_DE in line])      # also of a preview and the tower's check
         assert said["fps"] == 0.0
         app.wait_for("gripper", state=camera_owner.HUNG)
         assert not app.ingest.of(1), "it is not open yet"

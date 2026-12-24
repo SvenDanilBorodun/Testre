@@ -1143,6 +1143,7 @@
     "physical_ai_tools/physical_ai_interfaces/**"
    ],
    "mentions": [
+    "native/tests/conftest.py",
     "physical_ai_tools/physical_ai_manager/src/features/cloudInference/taskInfoWire.js",
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_manager.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_converter.py",
@@ -1194,6 +1195,7 @@
     "08a2f0de0104c431",
     "e3b0c44298fc1c14",
     "289d825e8c57ca68",
+    "9677e8aa60cf2929",
     "a44b06c439618f48",
     "9fe734b4e266d2a2",
     "76502a6f6523a94f",
@@ -1392,10 +1394,12 @@
     "native/tests/test_sandbox_*.py",
     "native/tests/tools/fake_sandbox.py",
     "native/tests/tools/sandbox_probes.py",
+    "native/tests/tools/sandbox_verdict.py",
     "native/tests/tools/sandbox_rig.py",
     "native/tests/tools/sandbox_at_the_screen.py"
    ],
    "mentions": [
+    "native/engine/edubotics_proc/sandbox.py",
     "robotis_ai_setup/docker/code_runner/runner/supervisor.py",
     "robotis_ai_setup/docker/code_runner/runner/runner_limits.py",
     "robotis_ai_setup/docker/code_runner/runner/student_main.py",
@@ -1427,7 +1431,7 @@
     "1904648288bed2f4",
     "5689927245719cb0",
     "8b9150f3ecf6f861",
-    "fde6236167bfe15a",
+    "c85e634ff2e6b7f4",
     "e223d800fc0d7174",
     "0fea736735cf8080",
     "02b9df4405eb3689",
@@ -1454,7 +1458,8 @@
     "e3b0c44298fc1c14",
     "8b1a2bca483ccee0",
     "e3b0c44298fc1c14",
-    "324bddc82ce6a300",
+    "d423bf7c8e6db44d",
+    "59fe26c1284fbba5",
     "ea56b3adfbc8c33f",
     "e3b0c44298fc1c14"
    ]

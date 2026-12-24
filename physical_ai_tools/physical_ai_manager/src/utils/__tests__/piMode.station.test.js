@@ -105,7 +105,7 @@ function network() {
     if (path === '/api/system/status') return status ? json(status) : json({}, 502);
     if (path === '/api/system/roboter-studio/status') return json({ follower_only: true, has_leader: false });
     if (path === '/api/system/auth/state') return json({}, 404);
-    // The OLD product on the same PC: its control bridge answers everybody.
+    // The OLD product on the same PC: its control bridge answers a GET to every page.
     if (path === 'http://localhost:8769/roboter-studio/status') return json({ follower_only: false });
     return json({}, 404);
   });

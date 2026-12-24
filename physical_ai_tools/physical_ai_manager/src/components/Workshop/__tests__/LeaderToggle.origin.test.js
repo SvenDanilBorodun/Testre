@@ -41,7 +41,7 @@ describe('the leader switch always carries an Origin', () => {
 });
 
 // RC-5 (spec C): in the native app's window the switch belongs to the station that serves the page. :8769 on that PC is the
-// old product's, and it would switch a robot nobody looks at.
+// old product's: it would answer with the state of its own robot, and refuse the switch.
 describe('where the leader switch sends its requests', () => {
   const requests = async (of) => {
     page.of = { piModeResolved: true, ...of };

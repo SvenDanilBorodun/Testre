@@ -635,6 +635,8 @@ select.su-field {
   background: #232322;
   box-shadow: inset 0 2px 3px rgba(0, 0, 0, .6);
 }
+/* „Der Arm wird weich“ stands above every tab (ArmWarning.jsx; three lines at 200 % zoom): no toast on its words. */
+:root[data-ui='sucher']:has(.arm-warning) [data-rht-toaster] { margin-top: 84px; }
 
 /* ── EbUI hooks (§3.4): paint only, never geometry ──────────────────────────── */
 

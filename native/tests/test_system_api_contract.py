@@ -281,29 +281,29 @@ def test_the_status_says_how_a_start_ended_and_how_old_that_is(tmp_path, monkeyp
     """The page that asked may be on another tab, reloaded or closed by then; and a crash is nobody's answer."""
     monkeypatch.setattr(supervisor, "RESPAWN_S", 0.05)
 
-    def last_end():
+    def end_said():
         return station.ask("GET", "/status")[1]["last_end"]
     with Station(tmp_path, robot={"ready": False, "exit_code": 1}) as station:
-        assert last_end() is None
+        assert end_said() is None
         status, answer = station.ask("POST", "/environment/start", {})
-        assert (status, last_end()) == (500, {"code": "crashed", "message": answer["message"], "age_s": 0})
+        assert (status, end_said()) == (500, {"code": "crashed", "message": answer["message"], "age_s": 0})
         assert answer["message"] == texts_de.TIER_KEEPS_ENDING_DE
         for path in ("/environment/stop", "/scan-arms", "/cameras/preview/stop"):
             station.ask("POST", path, {})
         ended, at = station.supervisor.last_end
         station.supervisor.last_end = ended, at - 3600                 # an hour later
-        assert last_end() == {"code": "crashed", "message": answer["message"], "age_s": 3600}
+        assert end_said() == {"code": "crashed", "message": answer["message"], "age_s": 3600}
         station.stage.order(robot={}, arm_link={"verdict": NO_ARM})
         monkeypatch.setattr(supervisor, "FRESH_S", 0.0)
         assert station.ask("POST", "/environment/start", {})[1]["message"] == NO_ARM["follower_message"]
-        assert last_end() == {"code": "not_ready", "message": NO_ARM["follower_message"], "age_s": 0}
+        assert end_said() == {"code": "not_ready", "message": NO_ARM["follower_message"], "age_s": 0}
         station.stage.order(arm_link={})
         station.ask("POST", "/scan-arms", {"force": True})
-        assert last_end() is None, "the arms are fine now"
+        assert end_said() is None, "the arms are fine now"
         assert station.ask("POST", "/environment/start", {}) == (200, {"ok": True, "message": texts_de.STARTED_DE})
-        assert last_end() is None
+        assert end_said() is None
         station.ask("POST", "/environment/stop", {})
-        assert last_end() is None
+        assert end_said() is None
 
 
 @pytest.mark.parametrize("outcome", [supervisor.NOT_READY, supervisor.NOT_PREPARED, supervisor.LOST, supervisor.CANCELLED,

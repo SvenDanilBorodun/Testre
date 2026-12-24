@@ -1,6 +1,6 @@
 {
  "date": "2026-12-24",
- "reason": "C4-08b round 2: whether somebody holds the arm is a dead man's switch with its contract in arm_watch.py; the walk remembers by itself how a start ended",
+ "reason": "C4-08b round 2: whether somebody holds the arm is a dead man's switch with its contract in arm_watch.py, what is known of the arm goes to the next station in the robot's lock, and the walk remembers by itself how a start ended",
  "changes": [
   ".claude/rules/native-station-supervisor.md: paths added ['native/engine/edubotics_station/arm_watch.py', 'native/tests/test_arm_watch.py', 'native/tests/tools/arm_oracle.py']",
   ".claude/rules/native-station-supervisor.md: 3 line(s) removed or changed, 5 added or changed (see git diff)",

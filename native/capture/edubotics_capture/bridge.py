@@ -39,8 +39,8 @@ from edubotics_runtime.logger import Logger
 CAPTURE_JPEG_QUALITY = 95
 STALE_NS = 500_000_000
 JUDGE_S = 1.0
-GIVEN_UP = 2                     # tries in a row without a picture make a camera that does not work: one may be a slow start
 DELIVERS_S = 5.0                 # a camera whose last good picture is older gives none; after 3 s it is opened again
+TRIED_S = 30.0                   # without pictures that flow: time for a try that gives none (two reads of 10 s) and another
 OPENS_S = 3.0                    # a camera of a lesson that has not given its first picture by then is said to be opening
 RETRY_S = 2.0                    # after an open that failed, as today's bridge
 CLOSING_S = 0.5                  # between a camera's release and its next open, as today's bridge
@@ -152,10 +152,11 @@ class Reading:
 class Seat:
     """The camera of one role, wherever it is plugged in, and what its thread said of it last.
 
-    ``may_work``: it does, or it is on its way to. A try to get pictures counts from its begin until it has shown that there are
-    none: the camera is not there, does not open, or its reader gave it up ``GIVEN_UP`` times in a row. In between nobody asks how
-    old the last picture is: an open takes up to a minute, the first read some seconds, and a tower's first pictures are only
-    looked at."""
+    ``may_work``: pictures have flowed in the last ``TRIED_S``, the lesson's start counting as such, or a try to get some that
+    was begun in that time is not over: it is waited for to its end, since an open takes up to a minute, the first read some
+    seconds, and a tower's first pictures are only looked at. Pictures flow once they have come for ``DELIVERS_S`` without a pause
+    that their reader would call a silence; one picture is none that flows, and neither it nor a plug that went and came begins
+    the time anew. Never for one that does not open or has been out for ``DELIVERS_S``."""
 
     def __init__(self, role: str, tower: bool, cameras: _cameras.Cameras, roles: _roles.Roles, look) -> None:
         self.role, self.tower = role, tower
@@ -167,9 +168,11 @@ class Seat:
         self.sentence = ""
         self.is_compressed = True
         self.may_work = True
-        self._given_up = 0                       # times in a row, since the last good picture or since it was plugged in
+        self._flowed_at = time.monotonic()       # when pictures last flowed, or the lesson's start
+        self._waits_for_first = False            # a try to get pictures has not given any yet
+        self._out_since: Optional[float] = None
         self.good_at = float("-inf")             # when the last good picture came
-        self.flows_since = float("-inf")         # and since when they come without a pause the judge could see
+        self.flows_since = float("-inf")         # and since when they come without a pause
         self.first_path = ""                     # where it was when it moved for the first time in this lesson
         self.has_moved = False                   # and it is not there now
 
@@ -190,17 +193,24 @@ class Seat:
     def was_there(self) -> bool:
         """At the last look."""
         state, _ = self._roles.camera(self.role)
-        if state != _roles.HERE:
-            self.is_(state)
-            self.may_work, self._given_up = False, 0
-        return state == _roles.HERE
+        if state == _roles.HERE:
+            self._out_since = None
+            return True
+        self.is_(state)
+        now = time.monotonic()
+        self._out_since = now if self._out_since is None else self._out_since
+        self.may_work = self._has_time() and now - self._out_since < DELIVERS_S
+        return False
+
+    def _has_time(self) -> bool:
+        return time.monotonic() - self._flowed_at < TRIED_S
 
     def open(self, stopped: threading.Event) -> _cameras.Camera:
         """``cameras.Unavailable`` or ``cameras.Stopped``."""
         state, device = self._roles.camera(self.role)
         if state != _roles.HERE:
             raise _cameras.Unavailable(state)
-        self.is_opening, self.may_work = True, self._given_up < GIVEN_UP
+        self.is_opening, self._waits_for_first, self.may_work = True, True, self._has_time()
         try:
             camera = self._cameras.open(device, self.tower, stopped)
         except BaseException as why:
@@ -216,16 +226,19 @@ class Seat:
     def gives(self) -> None:
         """A good picture came: nothing else says that it streams."""
         now = time.monotonic()
-        if now - self.good_at >= JUDGE_S:
+        if now - self.good_at >= camera_bridge._SILENCE_REOPEN_S:
             self.flows_since = now
-        self.good_at, self._given_up, self.may_work = now, 0, True
+            if not self._waits_for_first:        # this try has given some before: they do not flow
+                self.may_work = self._has_time()
+        self.good_at, self._waits_for_first = now, False
+        if now - self.flows_since >= DELIVERS_S:
+            self._flowed_at, self.may_work = now, True
         if self.state != STREAMING:              # after the time of its picture, or whoever looks in between misses one
             self.is_(STREAMING)
 
     def is_given_up(self) -> None:
         """By its reader: it is silent, sends damaged pictures or is no tower."""
-        self._given_up += 1
-        self.may_work = self._given_up < GIVEN_UP
+        self.may_work = self._has_time()
 
     def has(self, camera: _cameras.Camera) -> bool:
         state, device = self._roles.camera(self.role)
@@ -505,11 +518,10 @@ class Bridge(camera_bridge.CameraBridge):
         self._judges.start()
 
     def has_a_camera(self) -> bool:
-        """Whether any may work (``Seat``), or did a moment ago and is being plugged in again. Not one whose call hangs, nor whose
-        worker is over."""
-        now, hung = time.monotonic(), self._cameras.hung
-        return any((worker.index.may_work or now - worker.index.good_at < DELIVERS_S) and worker.ident not in hung
-                   and (worker.ident is None or worker.is_alive()) for worker in self.workers)
+        """Whether any may work (``Seat``). Not one whose call hangs, nor whose worker is over."""
+        hung = self._cameras.hung
+        return any(worker.index.may_work and worker.ident not in hung and (worker.ident is None or worker.is_alive())
+                   for worker in self.workers)
 
     # ── once a second ──────────────────────────────────────────────────────
 

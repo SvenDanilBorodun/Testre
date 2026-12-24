@@ -16,17 +16,20 @@ from __future__ import annotations
 import ast
 import contextlib
 import errno
+import gc
 import io
 import os
 from pathlib import Path
 import queue
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import textwrap
 import threading
 import types
+import weakref
 
 import pytest
 
@@ -84,6 +87,26 @@ class Clock:
     def sleep(self, seconds):
         self.slept += 1
         self.now += seconds
+
+
+def test_an_error_that_is_passed_on_keeps_no_caller_in_memory():
+    """On Windows the look for a pointer file that is not there ends here, and kept the dataset of a session that was over
+    in memory: LeRobot's object wrote and closed in the next test (run 51438598490)."""
+    class Caller:
+        def start(self):
+            PC.retry_busy(Path(__file__, 'nothing').read_text)
+    caller = Caller()
+    still_there = weakref.ref(caller)
+    gc.disable()
+    try:
+        try:
+            caller.start()
+        except OSError:
+            pass
+        del caller
+        assert still_there() is None
+    finally:
+        gc.enable()
 
 
 @pytest.mark.parametrize('code', [5, 32, 33])
@@ -150,7 +173,7 @@ def test_a_held_file_is_known_behind_the_error_that_wraps_it(windows_like):
     assert PC.is_busy(loads(PermissionError(errno.EACCES, 'x'))) and PC.unreadable(loads(OSError(errno.EMFILE, 'x')))
     for verdict in (FileNotFoundError(errno.ENOENT, 'x'), OSError("Couldn't deserialize thrift: No more data")):
         assert not PC.is_busy(loads(verdict)) and not PC.unreadable(loads(verdict)), verdict
-    assert not PC.unreadable(ValueError('no parquet'))
+    assert not PC.unreadable(ValueError('no parquet')) and PC.unreadable(MemoryError())
 
 
 def test_the_retry_ends_after_its_bound_with_the_programs_error(monkeypatch, given_time):
@@ -190,10 +213,14 @@ def test_the_stand_in_knows_a_held_file_by_its_extended_path(tmp_path):
     assert [p.name for p in folder.iterdir()] == ['held'] and len(disk.refused) >= 3
 
 
-@pytest.mark.parametrize('number', [errno.EMFILE, errno.EIO, errno.EINVAL])
-def test_only_a_file_that_is_not_there_is_missing(monkeypatch, windows_like, tmp_path, number):
-    """No file handle left, a damaged sector, a placeholder whose content is in the cloud (EINVAL): the pointer is
-    there and says something. „Missing“ would let the recovery choose another content."""
+@pytest.mark.parametrize('number, generations', [
+    (errno.EMFILE, True), (errno.EIO, True), (errno.EINVAL, True), (errno.EMFILE, False), (errno.ENFILE, False),
+    (errno.ENOMEM, False), (errno.EIO, False), (errno.EACCES, False)])
+def test_only_a_file_that_is_not_there_is_missing(monkeypatch, tmp_path, number, generations):
+    """No file handle left, a damaged sector, a placeholder whose content is in the cloud (EINVAL, Windows): the file is
+    there and says something. „Missing“ would let the recovery choose another content, and an info.json that could not
+    be read for once made its dataset „Unvollständig“, the state that offers the deletion."""
+    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', generations)
     path = tmp_path / 'current'
     path.write_text('text', encoding='utf-8')
 
@@ -203,8 +230,23 @@ def test_only_a_file_that_is_not_there_is_missing(monkeypatch, windows_like, tmp
     with pytest.raises(OSError) as unreadable:
         PC.read_small(path)
     assert unreadable.value.errno == number
-    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', False)               # POSIX reads it tolerantly, as before
-    assert PC.read_small(path) is None
+
+
+@pytest.mark.parametrize('number', [5, 13, 24])
+def test_a_folder_that_cannot_be_listed_is_not_empty(monkeypatch, tmp_path, number):
+    """``Path.rglob`` passes over it: the videos in it would be missing, and an upload deletes on the hub what is missing."""
+    (tmp_path / 'videos' / 'scene').mkdir(parents=True)
+    (tmp_path / 'videos' / 'scene' / 'file-000.mp4').touch()
+    real = os.scandir
+
+    def scandir(path):
+        if str(path).endswith('scene'):
+            raise OSError(number, os.strerror(number), str(path))
+        return real(path)
+    monkeypatch.setattr(os, 'scandir', scandir)
+    with pytest.raises(OSError):
+        PC.files_below(tmp_path)
+    assert PC.files_below(tmp_path / 'not there') == []
 
 
 def test_a_refused_open_carries_no_windows_code_and_is_tried_again(monkeypatch, windows_like, given_time, tmp_path):
@@ -221,16 +263,13 @@ def test_a_refused_open_carries_no_windows_code_and_is_tried_again(monkeypatch, 
     monkeypatch.setattr(PC, 'REPLACE_RETRY_S', 0.1)
     with NtfsLike(shut=[tmp_path / 'current']), pytest.raises(PermissionError):
         PC.read_small(tmp_path / 'current')
-    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', False)               # POSIX: 13 is the account's right, as ever
-    with NtfsLike(shut=[tmp_path / 'current']):
-        assert PC.read_small(tmp_path / 'current') is None
 
 
 def test_a_fresh_file_waits_as_long_as_a_scan_may_take(monkeypatch, windows_like, given_time, tmp_path):
     """Defender holds a file 10 s for its cloud, and an administrator may add 50."""
     (tmp_path / 'new.mp4').write_bytes(b'x')
     clock = Clock(monkeypatch)
-    monkeypatch.setattr(PC, '_fsync_file', lambda p: (_ for _ in ()).throw(PermissionError(errno.EACCES, 'x', p)))
+    monkeypatch.setattr(PC, 'fsync_file', lambda p: (_ for _ in ()).throw(PermissionError(errno.EACCES, 'x', p)))
     with pytest.raises(PermissionError):
         PC.fsync_tree(tmp_path)
     assert PC.SCAN_WAIT_S == 60.0 and 60.0 <= clock.now - 100.0 <= 60.06
@@ -304,18 +343,22 @@ def _callers(names):
 
 
 def test_a_file_is_flushed_through_a_handle_that_may_write(tmp_path, monkeypatch):
-    """Windows' FlushFileBuffers refuses a handle opened for reading; ``os.fsync`` then raises EBADF."""
+    """Windows' FlushFileBuffers refuses a handle opened for reading; ``os.fsync`` then raises EBADF. On POSIX the names in
+    every folder are flushed too."""
     flushed = []
 
     def fsync(fd):
-        os.write(fd, b'')                                               # EBADF on a descriptor opened for reading
-        flushed.append(fd)
+        folder = stat.S_ISDIR(os.fstat(fd).st_mode)
+        if not folder:
+            os.write(fd, b'')                                           # EBADF on a descriptor opened for reading
+        flushed.append(folder)
     monkeypatch.setattr(os, 'fsync', fsync)
     for name in ('a', 'sub/b'):
         (tmp_path / name).parent.mkdir(exist_ok=True)
         (tmp_path / name).write_bytes(b'content')
     PC.fsync_tree(tmp_path)
-    assert len(flushed) == 2 and (tmp_path / 'a').read_bytes() == b'content'
+    assert flushed == [False, False] + [True, True] * (not PC.WINDOWS)
+    assert (tmp_path / 'a').read_bytes() == b'content'
 
 
 def test_no_retry_can_hold_up_a_frame():
@@ -324,24 +367,27 @@ def test_no_retry_can_hold_up_a_frame():
     checkpoint or before a save is tried again by the next tick (``test_data_manager_generations.py``)."""
     callers = _callers({'retry_busy', 'replace_with_retry', 'unlink_with_retry', 'fsync_tree', 'read_small'})
     assert callers.pop('data_processing/data_manager.py') == {
-        'check_lerobot_dataset', '_settle_interrupted_session',         # a START, before the first frame
+        '_open_or_create_dataset', '_settle_interrupted_session',       # a START, before the first frame
         '_create_dataset_card'}                                         # an upload, in its own process
     assert set(callers) == {'utils/platform_compat.py', 'data_processing/dataset_paths.py',
                             'data_processing/dataset_sync.py', 'data_processing/hub_sync.py',
                             'data_processing/data_editor_v3.py', 'data_processing/v3_surgery.py',
-                            'daten/library.py'}, callers
+                            'data_processing/save_journal.py', 'daten/library.py'}, callers
+    assert callers['data_processing/save_journal.py'] == {'settle'} == _callers({'settle'})['data_processing/data_manager.py'] \
+        - {'_settle_interrupted_session'} | {'settle'}, 'a dead session\'s note: at a START, never on a tick'
     recorder = ast.parse((PKG / 'data_processing' / 'data_manager.py').read_text(encoding='utf-8'))
     # These read the pointer, or hold the dataset's lock: at a START, and where an upload answers in its own process.
     asking = _callers({'live_dir', '_with_stage_lock'})['data_processing/data_manager.py']
-    assert asking == {'_folder_at_start', '_check_dataset_exists', '_settle_interrupted_session', '_ask',
-                      'check_lerobot_dataset', '_create_dataset', '_write_create_record', '_upload_info_json'}
-    opening = next(n for n in ast.walk(recorder) if isinstance(n, ast.FunctionDef) and n.name == 'check_lerobot_dataset')
+    assert asking == {'_folder_at_start', '_check_dataset_exists', '_settle_edit', '_settle_interrupted_session', '_ask',
+                      '_open_or_create_dataset', '_why_it_does_not_open_de', '_create_dataset', '_write_create_record',
+                      '_upload_info_json'}
+    opening = next(n for n in ast.walk(recorder) if isinstance(n, ast.FunctionDef) and n.name == '_open_or_create_dataset')
     once = next(n for n in ast.walk(opening) if isinstance(n, ast.If) and ast.unparse(n.test) == 'dataset is None')
     inside = set(ast.walk(once))
     assert not [n.lineno for n in ast.walk(opening) if isinstance(n, ast.Attribute)
                 and n.attr in ('live_dir', 'retry_busy') and n not in inside], \
         'every tick calls it: only the first one, which opens the dataset, may wait'
-    marker = next(n for n in ast.walk(recorder) if isinstance(n, ast.FunctionDef) and n.name == '_write_session_marker')
+    marker = next(n for n in ast.walk(recorder) if isinstance(n, ast.FunctionDef) and n.name == '_put_session_marker')
     assert 'os.replace' in ast.unparse(marker) and 'write_json_atomic' not in ast.unparse(marker)
 
 

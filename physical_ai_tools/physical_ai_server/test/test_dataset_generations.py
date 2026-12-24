@@ -599,6 +599,19 @@ def test_a_split_that_dies_anywhere_is_done_or_undone(tmp_path, held):
     assert ends == {('old', None), ('rest', 'part')}
 
 
+def test_whoever_comes_next_leaves_a_split_that_died_to_the_node(tmp_path):
+    """A Start, an edit and a download ask first, for in the images' layout half a split is half a dataset. Here both are
+    whole, the page shows both, and whoever asks holds one lock of the two."""
+    between = 0
+    for step, ns in every_crash(tmp_path, 'split', make):
+        ds, part = ns / 'ds', ns / 'part'
+        now, there = (content(ds), content(part)), sorted(ns.rglob('*'))
+        between += now == ('old', 'part')
+        assert E.settle_edit(ds) is False, f'step {step}'
+        assert (content(ds), content(part)) == now and sorted(ns.rglob('*')) == there, f'step {step}: {now}'
+    assert between, 'no crash point between the two swaps was seen'
+
+
 @pytest.mark.parametrize('changed', ['ds', 'part'])
 def test_a_split_that_died_never_takes_a_later_recording_back(tmp_path, changed):
     """Nobody recovered the dead worker, and the student went on: into the old dataset, or into the new one."""
@@ -1264,7 +1277,7 @@ def test_the_daten_suites_pass_with_every_dataset_in_generations(tmp_path):
     worker_tests = ast.parse(STEPS.with_name('test_daten_download_worker.py').read_text(encoding='utf-8'))
     renames_only = {node.name for node in worker_tests.body if isinstance(node, ast.FunctionDef)
                     and 'renames_only' in map(ast.unparse, node.decorator_list)}
-    assert skipped == renames_only and len(skipped) == 16, 'only the swap by two renames and its cleaner'
+    assert skipped == renames_only and len(skipped) == 17, 'only the swap by two renames and its cleaner'
     named = [p.name for p in runs.rglob('*gen-*')]
     assert sum(1 for n in named if P.name_of(n)) > 50, 'the run was not in generations'
     assert [n for n in named if re.fullmatch(r'\.?gen-\w+\.(sync|session|journal|lock).*', n)] == [], \

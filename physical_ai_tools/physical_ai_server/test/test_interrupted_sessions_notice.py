@@ -90,6 +90,20 @@ def test_no_browser_yet_waits(tmp_path):
     assert published == [] and node._stale_notice_timer is not None
 
 
+def test_an_episode_the_boot_had_to_take_back_is_named(tmp_path):
+    """A hard end inside a save (2026-12-23): the dataset is whole again without it, and nobody said so. The notice waits
+    for the judgement: before it nobody knows, and a marker it is about to clear would send the student to „Reparieren“."""
+    _mark(tmp_path, 'lena', 'omx_f_a')
+    node, published = _node(tmp_path)
+    node.daten = types.SimpleNamespace(boot_judged=False, lost_at_boot=[])
+    node._stale_session_poll()
+    assert published == [] and node._stale_notice_timer is not None
+    node.daten = types.SimpleNamespace(boot_judged=True, lost_at_boot=['omx_f_b'])
+    node._stale_session_poll()
+    assert [s.error for s in published] == [
+        f"{record_texts_de.last_episode_lost_de('omx_f_b')} {record_texts_de.interrupted_sessions_de('omx_f_a')}"]
+
+
 def test_the_dataset_being_recorded_is_never_named(tmp_path):
     _mark(tmp_path, 'lena', 'omx_f_a')
     _mark(tmp_path, 'lena', 'omx_f_live')

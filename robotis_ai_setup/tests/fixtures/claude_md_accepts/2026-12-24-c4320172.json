@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-24",
+ "reason": "second look at the recording repair: a take is known by its files, a torn table row is made again, no repair is named where none helps, a dataset that never answers can go",
+ "changes": [
+  ".claude/rules/dataset-generations.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/daten-datasets.md: 4 line(s) removed or changed, 4 added or changed (see git diff)",
+  ".claude/rules/recording-session.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

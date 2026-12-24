@@ -621,10 +621,24 @@ describe('ending (R9, R13)', () => {
     r.phase(RECORDING, 10);
     r.saving(0);
     r.saving(1);
-    const why = 'Datensatz konnte nicht abgeschlossen werden — die Aufnahme ist unvollständig und muss neu aufgenommen werden.';
+    const why = 'Datensatz konnte nicht abgeschlossen werden. Öffne den Tab Daten und wähle dort „Reparieren“.';
     r.notice({ kind: 'warn', text: why });
     r.ready({ currentEpisodeNumber: 1, recordWarn: why });
     expect(r.s.finish).toMatchObject({ state: 'finalize_failed', message: why, endNote: null });
+  });
+
+  it('an episode whose save was taken back is neither a failed finalize nor a failed upload', () => {
+    [true, false].forEach((pushToHub) => {
+      const r = sim({ snapshot: { ...SNAPSHOT, pushToHub } });
+      r.start();
+      r.phase(RECORDING, 10);
+      r.saving(0);
+      r.saving(1);
+      const why = 'Episode 1 wurde nicht gespeichert. Prüfe, ob noch genug Speicher frei ist, und nimm sie neu auf.';
+      r.notice({ kind: 'warn', text: why });
+      r.ready({ currentEpisodeNumber: 1, recordWarn: why });
+      expect(r.s.finish).toMatchObject({ state: 'episode_lost', message: why, endNote: null });
+    });
   });
 
   it('… and with upload ON, the server\'s finalize sentence is a failed finalize too', () => {
@@ -633,7 +647,7 @@ describe('ending (R9, R13)', () => {
     r.phase(RECORDING, 10);
     r.saving(0);
     r.saving(1);
-    const why = 'Datensatz konnte nicht abgeschlossen werden — die Aufnahme ist unvollständig und muss neu aufgenommen werden.';
+    const why = 'Datensatz konnte nicht abgeschlossen werden. Öffne den Tab Daten und wähle dort „Reparieren“.';
     r.ready({ currentEpisodeNumber: 1, recordWarn: why });
     expect(r.s.finish).toMatchObject({ state: 'finalize_failed', message: why });
   });
@@ -991,7 +1005,7 @@ describe('round 6 (F4): a session that runs without upload says so and ends loca
     r.notice({ kind: 'warn', text: UPLOAD_OFF_DE });
     r.saving(0);
     r.saving(1);
-    const why = 'Datensatz konnte nicht abgeschlossen werden — die Aufnahme ist unvollständig und muss neu aufgenommen werden.';
+    const why = 'Datensatz konnte nicht abgeschlossen werden. Öffne den Tab Daten und wähle dort „Reparieren“.';
     r.notice({ kind: 'warn', text: why });
     r.ready({ currentEpisodeNumber: 1, recordWarn: why });
     expect(r.s.finish).toMatchObject({ state: 'finalize_failed', message: why });

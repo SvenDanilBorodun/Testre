@@ -133,8 +133,8 @@ def dataset_rule(root, unreadable=None):
     """``'phase'`` (no stamp), ``'grid'``, or None (a file that is not a valid
     stamp: not a regular file, a symlink, too large, not JSON, nested too deep,
     other keys, an unknown ``v`` or rule, or a ``meta/`` outside the dataset).
-    Never raises, but for an OSError that ``unreadable`` (``platform_compat``'s, true
-    only on Windows) says kept a stamp from being read that is there: „unknown“ would
+    Never raises, but for an OSError that ``unreadable`` (``platform_compat``'s)
+    says kept a stamp from being read that is there: „unknown“ would
     let a session of the other rule into the dataset."""
     try:
         return _read_rule(root)

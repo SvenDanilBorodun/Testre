@@ -12,10 +12,11 @@
  * eFuse, so the board writes one 0x00 before its first frame). No flow control: what the PC does not read is
  * lost there, and the line always drains.
  * The task runs on core 0. It takes the host's bytes, sends what the bus task has made, samples the bus
- * monitor every 50 ms, and it alone may write flash (bp_board_flash_*; nothing here does yet). The 1 s task
+ * monitor every 50 ms, and it alone may write flash (an update, the kept record: hal_update.c). The 1 s task
  * watchdog watches it as it watches the bus task (D-20261223-link-task-watchdog): a link task that hangs would
  * leave a held arm nobody can reach, a restart keeps the arm and answers again. So nothing on this task may take a
- * second: the longest today is a sector erase, 400 ms by the flash's datasheet.
+ * second: a sector erase is 400 ms by the flash's datasheet. The one call that may, the check of a whole new image, is
+ * hal_update.c's unwatched().
  */
 #include "hal_esp32.h"
 
@@ -36,6 +37,7 @@
 #define LINK_TX_BUF 2048
 #define LINK_PRIORITY (configMAX_PRIORITIES - 3)
 #define LINK_STACK 8192
+#define LINK_LAST_WORD_MS 100 /* ten times what a full LINK_TX_BUF takes */
 
 static StackType_t s_link_stack[LINK_STACK];
 static StaticTask_t s_link_tcb;
@@ -77,6 +79,10 @@ static void link_task(void *arg)
                 slept = 1;
             }
             bp_board_link_pump(board);
+            if (bp_board_link_restart(board)) { /* a host's command, whose ACK leaves first */
+                uart_wait_tx_done(LINK_UART, pdMS_TO_TICKS(LINK_LAST_WORD_MS));
+                esp_restart();
+            }
         }
         if (esp_timer_get_time() < next_sample) continue;
         next_sample = esp_timer_get_time() + BP_MONITOR_SAMPLE_US;

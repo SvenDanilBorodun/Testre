@@ -198,6 +198,33 @@ def test_a_file_another_program_has_is_waited_for_where_there_is_time(tmp_path, 
     assert windows.refused and s.read('v1_studio').data['print_scale'] == 1.0
 
 
+@pytest.mark.parametrize('operation', ['write', 'retire_arm_check', 'discard_camera_only'])
+def test_who_waits_for_another_program_holds_up_no_reader(tmp_path, windows, operation):
+    """The arm check's thread waits up to a minute; the state's reader, a program's start and Stopp must not wait with it.
+    The other program holds the file for two seconds, and every read meanwhile is timed."""
+    s = store.Store(str(tmp_path))
+    s.write(_cal())
+    s.write_camera_only(_camera_only())
+    held = s.camera_only_path if operation == 'discard_camera_only' else s.path
+    windows[held] += 1
+    done = []
+
+    def wait():
+        with platform_compat.patience(30):
+            done.append(getattr(s, operation)(*([_cal(print_scale=1.0)] if operation == 'write' else [])))
+    thread = threading.Thread(target=wait)
+    thread.start()
+    longest, reads, end = 0.0, 0, time.monotonic() + 2.0
+    while time.monotonic() < end:
+        began = time.monotonic()
+        assert s.read_baseline('v1_studio').status == 'ok'
+        longest, reads = max(longest, time.monotonic() - began), reads + 1
+    assert not done and len(windows.refused) > 20, 'it did wait, trying again and again'
+    windows[held] -= 1
+    thread.join(30)
+    assert done and longest < 0.5 and reads > 50, (longest, reads)
+
+
 def test_a_file_that_could_not_be_written_is_an_error_and_the_old_one_stands(tmp_path, windows):
     """Whoever wrote is told, so nobody says that it is saved; and no thread waits that was not given the time."""
     s = store.Store(str(tmp_path))

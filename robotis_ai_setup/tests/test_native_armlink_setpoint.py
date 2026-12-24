@@ -162,28 +162,30 @@ class RelaySetpoints(RigCase):
 
     def test_tracker_on_sends_the_ema_slope(self):
         rig = self.rig(tracker=True)
-        order = []                                         # I_TELEOP_STATE and I_LEADER share one queue: in order
+        order, sent, relay = [], [], rig.link._relay       # I_TELEOP_STATE and I_LEADER share one queue: in order
         rig.engine.on_leader = lambda s: order.append(("leader", s))
         rig.engine.on_teleop_state = lambda state, code: (order.append(("teleop", state)),
                                                           rig.teleop_states.append((state, code)))
+        rig.link._relay = lambda client, action, asked_ns: (sent.append(asked_ns), relay(client, action, asked_ns))[1]
         self.assertTrue(rig.activate_teleop().ok)
         frames = self._moving(rig, speed=0.3)
         rig.run_for(0.05)
         self.assertTrue(all(f["span_us"] == 0 for f in frames))
-        # Recompute the EMA from the leader's readings, the one the start judged and sent first and every one after it: commanded
-        # ticks at the moment of the question.
         self.assertEqual(teleop.VFF_EMA, 0.5, "a compiled constant (X12 re-tunes it)")
-        on_at = max(k for k, (kind, _s) in enumerate(order[:order.index(("teleop", "on"))]) if kind == "leader")
+        since = [s.request_mono_ns for kind, s in order[order.index(("teleop", "on")):] if kind == "leader"]
+        self.assertEqual(sent[2:], since, "the start's two setpoints, then every reading of the leader, once")
+        # Recompute the EMA from the readings that were sent: commanded ticks at the moment of the question.
+        reading = {s.request_mono_ns: s for kind, s in order if kind == "leader"}
         expected, v, prev = [], [0.0] * 6, None              # v ← 0.5·v + 0.5·Δtick/Δt, from scratch
-        for kind, s in order[on_at:]:
-            if kind == "leader":
-                ticks = convert.command_ticks(s.action_rad)
-                if prev is not None:
-                    dt = (s.request_mono_ns - prev[1]) / 1e9
-                    v = [0.5 * a + 0.5 * (b - c) / dt for a, b, c in zip(v, ticks, prev[0])]
-                prev = (ticks, s.request_mono_ns)
-                rad = [x * spec.RAD_PER_TICK * sign for x, sign in zip(v, convert.JOINT_SIGNS)]
-                expected.append(convert.setpoint_frame(s.action_rad, rad, 0, mode="teleop").v_ff)
+        for asked_ns in sent:
+            action = reading[asked_ns].action_rad
+            ticks = convert.command_ticks(action)
+            if prev is not None and asked_ns > prev[1]:
+                dt = (asked_ns - prev[1]) / 1e9
+                v = [0.5 * a + 0.5 * (b - c) / dt for a, b, c in zip(v, ticks, prev[0])]
+            prev = (ticks, asked_ns)
+            rad = [x * spec.RAD_PER_TICK * sign for x, sign in zip(v, convert.JOINT_SIGNS)]
+            expected.append(convert.setpoint_frame(action, rad, 0, mode="teleop").v_ff)
         got = [f["v_ff"] for _t, f in rig.board_frames("SETPOINT")]
         self.assertGreater(len(got), 40)
         self.assertEqual(got, expected, "the EMA-0.5 slope of the commanded ticks, frame by frame")

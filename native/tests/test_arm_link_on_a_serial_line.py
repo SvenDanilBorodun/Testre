@@ -205,8 +205,8 @@ def test_the_leader_leads(bench):
 @pytest.mark.stack
 def test_a_leader_that_is_elsewhere_when_the_arm_begins_to_follow(bench):
     """The arm link's process stands still a few milliseconds after the app asked for the teleoperation, and somebody turns the
-    leader meanwhile: 39 of 40 starts followed with that step (the third look at this package). Wherever the moment falls, the
-    first setpoint lies where the arm stands, or there is none and the start is answered with why."""
+    leader meanwhile: 39 of 40 starts followed with that step (the third look at this package). Wherever the moment falls, a
+    start that is refused has sent nothing far from where the arm stands, and the arm holds."""
     import psutil
 
     station = bench.station(leader=True)
@@ -237,12 +237,58 @@ def test_a_leader_that_is_elsewhere_when_the_arm_begins_to_follow(bench):
             assert station.client.teleop_off().ok
             by = -by
         else:
-            assert (answer.code, first) == ("teleop_not_synced", []), station.events[-3:]
-            assert (bench.kernel()["state_name"], bench.kernel()["latch"], bench.kernel()["goal"]) == ("hold", 0, stands)
+            assert answer.code == "teleop_not_synced", station.events[-3:]
+            assert (bench.kernel()["state_name"], bench.kernel()["latch"]) == ("hold", 0)
+            assert max(abs(a - b) for a, b in zip(bench.kernel()["goal"], stands)) * convert.spec.RAD_PER_TICK <= 0.301
             bench.lead(0, -by)
         answers.append("follows" if answer.ok else "refused before the board was asked" if bench.told("MODE") == asked else "taken back")
     assert answers.count("taken back") >= 3, f"the stand-still did fall between the two judgements: {answers}"
     assert station.client.teleop_prepare().result.ok and station.client.teleop_on().ok, "and it can begin at once"
+    assert station.client.teleop_off().ok and station.ends() == 0
+
+
+@pytest.mark.stack
+def test_a_way_to_the_board_that_stands_still_while_the_arm_begins_to_follow(bench):
+    """What the arm link sends waits on its way to the board, nobody here sees it, and somebody turns the leader. The setpoints
+    queued up, and the board took the newest of them as its first: 13 of 19 starts followed with that step. Whatever the moment:
+    the arm never takes a far one before it follows, and a start that gave up leaves nothing behind."""
+    station = bench.station(leader=True)
+    station.until(lambda: station.links[-1][:2] == ("ok", "ok"), "both arms")
+    assert station.client.energise().ok
+    by, answers = 0.8, []
+    for delay_s in (0.0, 0.002, 0.004, 0.006, 0.008, 0.010, 0.012, 0.016):
+        assert station.client.teleop_prepare().result.ok
+        stands, asked, told, had = bench.kernel()["goal"], bench.told("MODE"), bench.told("SETPOINT"), []
+
+        def meanwhile():
+            time.sleep(delay_s)
+            bench.follower_line.held = True
+            time.sleep(0.02)
+            had.append(bench.told("SETPOINT") > told)
+            bench.lead(0, by)
+            time.sleep(0.6)
+            bench.follower_line.held = False
+
+        somebody = threading.Thread(target=meanwhile)
+        somebody.start()
+        answer = station.client.teleop_on()
+        somebody.join()
+        time.sleep(1.4)                                  # longer than the board waits before it latches
+        goal, kernel = bench.kernel()["goal"], bench.kernel()
+        if answer.ok:
+            assert had == [True], f"„ok“, and the board had no setpoint yet: what queues up now is its first ({delay_s} s)"
+            station.client.teleop_off()
+            if kernel["latch"]:                          # its setpoints stayed away for a second: the board's watchdog, as for any arm
+                assert station.client.clear_latch({"teleop_lost"}).ok
+            by = -by
+        else:
+            assert max(abs(a - b) for a, b in zip(goal, stands)) * convert.spec.RAD_PER_TICK <= 0.301, answer
+            assert (kernel["state_name"], kernel["latch"]) == ("hold", 0), (answer, delay_s)
+            bench.lead(0, -by)
+            station.until(lambda: station.links[-1][0] == "ok", "the session, if it was lost", 5.0)
+        answers.append("follows" if answer.ok else "refused" if bench.told("MODE") > asked else "before the board was asked")
+    assert answers.count("refused") >= 3, answers
+    assert station.client.teleop_prepare().result.ok and station.client.teleop_on().ok
     assert station.client.teleop_off().ok and station.ends() == 0
 
 

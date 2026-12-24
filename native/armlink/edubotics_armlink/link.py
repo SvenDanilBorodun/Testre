@@ -32,9 +32,9 @@ a PREPARE at most 10 s old (``teleop_prepare_stale``), a whole follower STATE (`
 (``leader_lost``) at most 50 ms old, every joint — the claw included — within the bound of the mapped leader
 (``teleop_not_synced``, ``detail`` the first joint), then the board's MODE TELEOP. **The same is judged once more, by what
 the first setpoint is made of and in the hold that sends it** (owner, 2026-12-24,
-``D-20261224-first-step-of-a-teleop-start``). With it teleop is ON and the answer ``ok``. Without it nothing was sent, teleop
-stays PREPARED, and a MODE HOLD puts the board back where the start found it: the one MODE the arm link sends by itself, to
-take its own back. While ON every relay read sends one SETPOINT of the clamped mapped leader, and none of them is judged
+``D-20261224-first-step-of-a-teleop-start``), and a third time when the board has answered that it arrived; with that teleop is
+ON and the answer ``ok`` (``op_teleop_on``). Refused, teleop stays PREPARED, and a MODE HOLD puts the board back: the one MODE
+the arm link sends by itself, to take its own back, also when the board hears of a given-up start only later. While ON every relay read sends one SETPOINT of the clamped mapped leader, and none of them is judged
 (a read with a servo missing sends nothing: the board holds and
 its stream watchdog latches after ``T_STREAM``). ON is set only when nothing changed teleop while the MODE was on its way (a
 generation counter): a latch, a lost link or the engine's stop during that wait leaves teleop as it left it. The
@@ -188,6 +188,8 @@ class ArmLink:
         self._teleop_gen = 0                # moves with every change of the teleop state
         self._on_cmd_id = 0                 # the MODE TELEOP that began ON: STATEs before it are never judged
         self._teleop_cmd_pending = 0        # a MODE TELEOP no STATE reflects yet: the board may be entering TELEOP
+        self._gave_up = False               # the last start was refused after the board had been asked: a TELEOP is nobody's
+        self._taking_back = None            # the MODE HOLD that ends such a one (Pending)
         # the engine's stop-class requests (stop, torque_off, mode hold, teleop_off): handled on receipt
         self._fence = 0                     # moves with each; a motion request received before it is never sent
         self._req_fence = 0                 # the fence the request being answered was received under
@@ -475,6 +477,9 @@ class ArmLink:
                 lost = "teleop_lost"            # TELEOP ended without a latch and without the engine asking
             if self._teleop_cmd_pending and R.applied(self._teleop_cmd_pending, f["last_cmd_id"]):
                 self._teleop_cmd_pending = 0    # the board answered it: from here the STATE's kernel_state tells
+            if (self._gave_up and f["kernel_state"] == _KERNEL_TELEOP and not self._priority      # no stop of the engine's under way
+                    and (self._taking_back is None or self._taking_back.done)):
+                self._taking_back = client.submit("MODE", {"mode": G.MODE_HOLD})
             forward = self._forwarding and self._session
         if lost is not None:
             self._lose(lost)
@@ -1012,34 +1017,51 @@ class ArmLink:
         return Reply("ok", payload=prep)
 
     def op_teleop_on(self, payload: bytes) -> Reply:
-        """PREPARED → ON. Judged twice by one rule (``_in_step``): before the board is asked, and once more by what the first
-        setpoint is made of, in the hold that sends it (owner, 2026-12-24): between the two lie the board's answer and a
-        reading, and a program that stands still just then finds the leader somewhere else. ``ok`` means that the arm follows.
-        Else no setpoint was sent, and the board leaves TELEOP again."""
+        """PREPARED → ON, in three steps, each of them only while the leader is in step (``_in_step``, one rule): MODE TELEOP;
+        the first setpoint with the same MODE again behind it; the next setpoint, with which the relay takes over.
+
+        The first setpoint is held to the start's own bound (owner, 2026-12-24): between a judgement and what follows from it a
+        program can stand still, and then the leader is somewhere else. The way to the board can stand still as well, where nobody
+        here sees it: what queued up would come at once, and the board takes the newest of it. So only one setpoint is under way
+        until the board has answered the MODE behind it: a board in TELEOP answers ``ok`` and does nothing, and what was sent
+        before a command is known to it with that command (``kernel.c::take_down``). ``ok`` here means that the arm follows; else
+        ``_take_back``."""
         begun = self._clock.monotonic_ns()
 
         def left_s() -> float:
             return max(0.0, REQUEST_WAIT_S - (self._clock.monotonic_ns() - begun) / _NS_PER_S)
         with self._lock:
             gen, on = self._teleop_gen, self.teleop_state == T.ON and not self._fenced()
-        if on:
-            return Reply("ok")
-        asked = self._in_step(gen, T.FRESH_WITHIN_S, self._ask_for_teleop, self.before_mode_teleop)
-        if isinstance(asked, Reply):
-            return asked
-        client, pending = asked
-        client.wait(pending, left_s())
-        reply = self._result_reply(pending.result) if pending.done else Reply("busy")
-        if reply.code != "ok":
-            return reply
-        reply = self._in_step(gen, min(T.FRESH_WITHIN_S, left_s()),
-                              lambda client, reading: self._begin_to_follow(client, reading, pending))
-        if reply.code != "ok":
-            with self._lock:                              # an engine's stop has already said what the board does
-                back = None if self._fenced() or not self._board_may_be_in_teleop() else client.submit(
-                    "MODE", {"mode": G.MODE_HOLD})
-            if back is not None:
-                client.wait(back, left_s())               # the next request finds the board where this one found it
+            if on:
+                return Reply("ok")
+            self._gave_up = False
+        entered = False
+        for step, between in ((self._ask_for_teleop, self.before_mode_teleop), (self._first_setpoint, None)):
+            asked = self._in_step(gen, min(T.FRESH_WITHIN_S, left_s()), step, between)
+            if isinstance(asked, Reply):
+                return self._take_back(asked, left_s()) if entered else asked
+            client, pending = asked
+            client.wait(pending, left_s())
+            reply = self._result_reply(pending.result) if pending.done else Reply("busy")
+            if reply.code != "ok":
+                if entered:
+                    return self._take_back(reply, left_s())
+                self._gave_up = reply.code == "busy"      # unanswered: the board may hear of it later. A refusal: it never will
+                return reply
+            entered = True
+        reply = self._in_step(gen, min(T.FRESH_WITHIN_S, left_s()), self._begin_to_follow)
+        return reply if reply.code == "ok" else self._take_back(reply, left_s())
+
+    def _take_back(self, reply: Reply, left_s: float) -> Reply:
+        """A start that is refused after the board entered TELEOP: the board is put back into HOLD, and ``reply`` waits until it
+        is there, so the next request finds it as this one did. An engine's stop has already said what the board does. And should
+        the board hear of the start only later, its STATE says so, and ``_on_board_state`` takes that TELEOP back."""
+        with self._lock:
+            self._gave_up, client, back = True, self._client, None
+            if client is not None and not self._fenced():
+                self._taking_back = back = client.submit("MODE", {"mode": G.MODE_HOLD})
+        if back is not None:
+            client.wait(back, left_s)
         return reply
 
     def _in_step(self, gen: int, within_s: float, act, between=None):
@@ -1090,16 +1112,20 @@ class ArmLink:
     def _ask_for_teleop(self, client, _reading):
         """MODE TELEOP on its way (the lock is held): the board enters it and holds until a setpoint comes."""
         pending = client.submit("MODE", {"mode": G.MODE_TELEOP})
-        self._teleop_cmd_pending = pending.cmd_id
+        self._teleop_cmd_pending = self._on_cmd_id = pending.cmd_id
         return client, pending
 
-    def _begin_to_follow(self, client, reading, pending) -> Reply:
-        """The first setpoint, and ON (the lock is held); every later one is the relay's, and none of them is judged."""
+    def _first_setpoint(self, client, reading):
+        """… and the same MODE again: its answer says that the setpoint has arrived (the lock is held)."""
         asked_ns, action, _ok_mask = reading
         self._ema.reset()
+        return self._ask_for_teleop(client, reading) if self._relay(client, action, asked_ns) else Reply("busy")
+
+    def _begin_to_follow(self, client, reading) -> Reply:
+        """The next setpoint, and ON (the lock is held); every later one is the relay's, and none of them is judged."""
+        asked_ns, action, _ok_mask = reading
         if not self._relay(client, action, asked_ns):
             return Reply("busy")
-        self._on_cmd_id = pending.cmd_id
         self._set_teleop(T.ON, "ok")
         return Reply("ok")
 

@@ -727,7 +727,8 @@ def cases_run(gate, script, arm, args, started_at, ask, *, parameters, bar, case
             raise
         keeper.done()
     notes = summary["notes"]
-    arm.say(f"{gate}: verdict by script {verdict}" + "".join(f"\n  - {f}" for f in summary["failures"])
+    # an arm that hangs low fails the same way in every case: one sentence says it, the record has them all
+    arm.say(f"{gate}: verdict by script {verdict}" + ("" if summary["hangs"] else "".join(f"\n  - {f}" for f in summary["failures"]))
             + "".join(f"\n  note: {n}" for n in notes[:SAID_NOTES])
             + (f"\n  and {len(notes) - SAID_NOTES} more notes, in the record" if len(notes) > SAID_NOTES else "")
             + (f"\n{hat_bars.hanging(summary['hangs'])}" if summary["hangs"] else "") + f"\nrecord: {folder}")

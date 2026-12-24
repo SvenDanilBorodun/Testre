@@ -140,6 +140,7 @@ class Asking(unittest.TestCase):
     def test_ctrl_c_ends_every_question_also_while_a_record_is_written(self):
         """``signals_held`` keeps Ctrl+C away from the record; a question in it is his way out all the same."""
         late, seen = [], []
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))       # a shell's background job ignores it
 
         class Pressed:
             def isatty(self):

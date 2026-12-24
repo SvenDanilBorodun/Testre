@@ -94,6 +94,21 @@ class Hil(BenchCase):
         cases = self.check(Rig(self, bus=bus), self.STANDING)
         self.assertGreater(cases["stops-in-teleop"]["hold-measured"]["settled_after_us"], 500_000)
 
+    def test_an_arm_that_hangs(self):
+        """2.4 times the tower guard's design passes: the guard counts on 2.6. One that hangs lower is a finding about the product: every stop
+        stopped, and that is what is said, once."""
+        import native_bench_arms as arms  # noqa: PLC0415
+        items = ["torque-on-in-place", "stops-in-glide", "stops-in-teleop", "boot-key-replay"]
+        cases = self.check(Rig(self, bus=arms.v1({"sag": 2.4}, present=HOME)), items)
+        self.assertGreater(cases["stops-in-teleop"]["path-decel"]["rests_from_goal_ticks"], 35)
+        _verdict, summary, said = self.run_hil(Rig(self, bus=arms.v1({"sag": 3.8}, present=HOME)), items)
+        self.assertGreater(len(summary["failures"]), 10)
+        self.assertEqual(sorted(summary["hangs"]), ["3", "4"])
+        end = next(line for line in said if line.startswith("HIL: verdict by script fail"))
+        self.assertIn("The board did everything right. But the arm hangs low: joint 3 up to 6", end)
+        self.assertEqual(end.count("hangs"), 1, end)
+        self.assertIn("no program beside the tower", end)
+
     def test_the_board_as_it_is_with_the_arm_standing(self):
         cases = self.check(Rig(self), self.STANDING)
         self.assertGreater(cases["boot-key-glide"]["speed_ticks_s"], 100)

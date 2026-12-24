@@ -187,6 +187,16 @@ class Pages(SittingCase):
             with open(os.path.join(PAGES, f"{number}.md"), encoding="utf-8") as fh:
                 self.assertEqual(fh.read(), sitting.page(number), f"python native/bench/sitting.py {number} --page > native/bench/sittings/{number}.md")
 
+    def test_nobody_reaches_into_a_moving_arm(self):
+        """The plug at once, and the arm falls; a hand under it only when it stands still. The other way round a frightened man read it as „first a
+        hand under the forearm"."""
+        for number in (2, 3, 4, 5):
+            text = sitting.page(number)
+            (pull,) = [line for line in text.splitlines() if line.startswith("- Pull the 12 V plug")]
+            places = [pull.index(words) for words in ("at once and let the arm fall", "There is a cushion", "Only when the arm stands still", "a hand under the forearm", "then the plug")]
+            self.assertEqual(places, sorted(places), pull)
+            self.assertNotIn("First a hand", text)
+
     def test_no_sitting_is_longer_than_three_hours_and_a_bit(self):
         for number, one in sitting.SITTINGS.items():
             minutes = sitting.with_reserve(s for s in one.steps if s.needed is not sitting.capped)

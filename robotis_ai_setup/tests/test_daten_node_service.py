@@ -813,16 +813,23 @@ class DatenResolvesTheAccount(ServiceCase):
         self.assertEqual(len(calls), 1, 'one lookup per token')
 
     def test_the_lookup_never_runs_inside_a_command(self):
-        gate = threading.Event()
+        """By order, not by time: the answer comes once the command is over. One that ran it, or waited for it, would be
+        over only after the answer."""
+        gate, order = threading.Event(), []
         self.addCleanup(gate.set)
-        svc = self.service(lambda: gate.wait(10) and ['lena'])
+
+        def resolver():
+            gate.wait(0 if threading.current_thread() is threading.main_thread() else 60)
+            order.append('answered')
+            return ['lena']
+        svc = self.service(resolver)
         self.dataset('max/omx_f_x')
-        t0 = time.monotonic()
         out = self.keep_both(svc, 'max/omx_f_x')                 # unknown yet: refused on proof only
-        self.assertLess(time.monotonic() - t0, 1.0)
+        order.append('the command is over')
         self.assertTrue(out['success'], out)
         gate.set()
         self.assertTrue(wait_for(lambda: svc._account() == 'lena'))
+        self.assertEqual(order, ['the command is over', 'answered'])
 
     def test_an_answer_for_a_token_that_changed_meanwhile_is_dropped(self):
         def resolver():

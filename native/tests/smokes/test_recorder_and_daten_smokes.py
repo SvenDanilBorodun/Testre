@@ -91,8 +91,11 @@ LAUNCHER = ("import faulthandler, os, runpy, sys\n"
             "sys.path[:0] = filter(None, sys.argv[2].split(os.pathsep))\n"
             "sys.argv = sys.argv[3:]\n"
             "runpy.run_path(sys.argv[0], run_name='__main__')\n")
-# What every encoded video writes to stderr (a dozen lines each): a failure's own words would drown in it.
-CODEC_CHATTER = re.compile(r"^(\[(libx26[45]|swscaler|mp4|hevc) @ |x265 \[)")
+# What every encoded video writes to stderr (a dozen lines each): a failure's own words would drown in it. Not a codec's
+# or a muxer's other lines: after a failed recording those are what one wants to read.
+CODEC_CHATTER = re.compile(
+    r"^(x265 \[info\]|\[swscaler @ \S+ No accel|\[mp4 @ \S+ Starting second pass|\[libx264 @ \S+ (using |profile |frame |mb |"
+    r"consecutive |8x8 |coded |i\d+c? |Weighted |ref |kb/s))")
 GATE = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1])\n"
         "from physical_ai_server.data_processing import v3_surgery\n"
         "for root in sys.argv[2:]:\n"
@@ -180,12 +183,12 @@ def test_an_overdue_smoke_says_where_it_stands_and_what_it_left(tmp_path, monkey
     (tmp_path / "lena").mkdir()
     (tmp_path / "lena" / "half.mp4").write_bytes(b"x" * 7)
     script = tmp_path / "stands.py"
-    script.write_text("import sys, time\nprint('[libx264 @ 0x1] kb/s:1', file=sys.stderr)\n"
+    script.write_text("import sys, time\nprint('[libx264 @ 0x1] kb/s:1\\n[mp4 @ 0x2] no moov', file=sys.stderr)\n"
                       "def stands_still():\n    time.sleep(60)\nstands_still()\n", encoding="utf-8")
     with pytest.raises(pytest.fail.Exception) as said:
         _run(_script(str(script), bound_s=4), tmp_path, dict(os.environ), 4)
     said = str(said.value)
-    assert " in stands_still" in said and f"7 {Path('lena', 'half.mp4')}" in said and "libx264" not in said
+    assert " in stands_still" in said and f"7 {Path('lena', 'half.mp4')}" in said and "libx264" not in said and "no moov" in said
 
 
 def _x264_options():

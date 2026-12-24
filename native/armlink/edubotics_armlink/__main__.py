@@ -21,8 +21,8 @@ thread starts; then the Windows power-throttling opt-out (no-op elsewhere), the 
 **Threads**: the board reader (the transport's), the IPC reader (``poll`` + ``recv_bytes``; a heartbeat goes to the
 board on this thread at once), the request worker (one request at a time: a request waiting for the board never
 holds back a heartbeat), the relay (MMCSS „Pro Audio" on Windows; its tick ``RELAY_TICK``), ONE outbound sender,
-and the supervisor (a failed follower searched for every 2.0 s, a missing leader scanned for, one that nobody reads
-asked for its port). The main thread runs the timers every ``POLL_S`` and ends the process with the code ``poll`` names; ``os._exit`` after the logs are
+the supervisor (a failed follower searched for every 2.0 s, a missing leader scanned for: seconds at a time) and the
+look (a leader that nobody reads asked for its port every 2.0 s, whoever searches). The main thread runs the timers every ``POLL_S`` and ends the process with the code ``poll`` names; ``os._exit`` after the logs are
 flushed, because a reader blocked on a half frame cannot be woken.
 """
 
@@ -199,21 +199,22 @@ def run(core, clock) -> int:
         finally:
             teleop.mmcss_leave(token)
 
-    def supervisor():
+    def again_and_again(duty):
         while not stop.is_set():
             try:
-                core.supervise(clock.monotonic_ns())
+                duty(clock.monotonic_ns())
             except Exception:  # noqa: BLE001
-                log.exception("supervisor failed")
+                log.exception("%s failed", duty.__name__)
             stop.wait(SUPERVISE_S)
 
     core.reader_threads = True
     client = core.client
     if client is not None:
         client.start()
-    threads = [threading.Thread(target=t, name=n, daemon=True) for t, n in (
-        (ipc_reader, "armlink-ipc-reader"), (request_worker, "armlink-requests"), (sender, "armlink-sender"),
-        (relay, "armlink-relay"), (supervisor, "armlink-supervisor"))]
+    threads = [threading.Thread(target=t, args=a, name=n, daemon=True) for t, a, n in (
+        (ipc_reader, (), "armlink-ipc-reader"), (request_worker, (), "armlink-requests"), (sender, (), "armlink-sender"),
+        (relay, (), "armlink-relay"), (again_and_again, (core.supervise,), "armlink-supervisor"),
+        (again_and_again, (core.look_after_the_leader,), "armlink-look"))]
     for thread in threads:
         thread.start()
     code = None

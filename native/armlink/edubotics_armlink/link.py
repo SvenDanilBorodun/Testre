@@ -66,7 +66,7 @@ lock so it can never land after the stop.
 
 **Threads and stepping.** The same methods run on the process's threads (``run``) and stepped on one thread under
 an injected clock (the logic tests): ``on_frame`` (the IPC reader: heartbeats, setpoints, the stop class),
-``run_requests`` (the request worker: every other request, one at a time, in order; one that waits for the board
+``look_after_the_leader`` (its own thread), ``supervise`` (the searches), ``run_requests`` (the request worker: every other request, one at a time, in order; one that waits for the board
 never holds back a heartbeat or a stop), ``relay_tick`` (the relay), the board client's callbacks (its reader),
 ``poll`` (the supervisor's timers and the stop class's replies), ``flush_outbound`` (the sender; the process ends
 after ``shutdown`` only once its reply is written, ``Outbound.idle``). Nothing here holds the core's lock across a
@@ -712,8 +712,9 @@ class ArmLink:
         return None
 
     def supervise(self, now_ns: int) -> None:
-        """The slow duties: a failed follower searched for again (O3), a missing leader scanned for (R6), one that nobody
-        reads looked after."""
+        """The two searches: for a failed follower (O3) and for a missing leader (R6). Both open ports that are nobody's yet, so
+        they run in one thread, one after the other. That can take long (3 s for a port that answers nothing, more for one that
+        opens slowly), so nothing that has a time of its own waits here."""
         client = self._client
         if (self._rediscover is not None and client is not None and client.failed
                 and self._next_rediscover_ns is not None and now_ns >= self._next_rediscover_ns):
@@ -730,13 +731,13 @@ class ArmLink:
             if found is not None:
                 self.attach_leader(found)
                 self.outbound.put("I_EVENT", ipc.armlink_event("leader_ok", self._clock.monotonic_ns()))
-        elif self._leader is not None:
-            self._look_after_the_leader(now_ns)
 
-    def _look_after_the_leader(self, now_ns: int) -> None:
+    def look_after_the_leader(self, now_ns: int) -> None:
         """Only the relay and PREPARE read the leader. Between two lessons a PING asks for its PORT: one that failed is let
         go, the app hears it, and the scan finds the leader when its cable is back. An unanswered PING says nothing. So
-        too after a teleoperation that was lost: that state lasts until somebody ends it, and a pulled cable leads there."""
+        too after a teleoperation that was lost: that state lasts until somebody ends it, and a pulled cable leads there. In a
+        thread of its own: beside a search it would come when that is over, and a student with both plugs out is sent to the
+        wrong cable. On the leader's port it meets the relay and PREPARE, under the one lock they have."""
         if now_ns < self._next_leader_look_ns:
             return
         self._next_leader_look_ns = now_ns + int(REDISCOVER_S * _NS_PER_S)

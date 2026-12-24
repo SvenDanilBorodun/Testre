@@ -302,6 +302,7 @@ class TeleopRig:
             self.link.relay_tick(now)
         self.link.poll(self.now_ns())
         self.link.supervise(self.now_ns())
+        self.link.look_after_the_leader(self.now_ns())
         if not self.engine_paused:
             self.link.flush_outbound()                          # a paused engine's full pipe blocks the sender
             self.engine.pump_io()

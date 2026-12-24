@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -24,6 +25,13 @@ import fwbuild  # noqa: E402
 import hostbuild  # noqa: E402
 
 pytestmark = pytest.mark.stack
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _whose_build(record_testsuite_property):
+    """The leg's file says which compiler this was."""
+    said = subprocess.run([hostbuild.compiler(), "--version"], capture_output=True, text=True, timeout=60)
+    record_testsuite_property("C compiler", f"{hostbuild.compiler()}: {said.stdout.splitlines()[0]}")
 
 
 @pytest.mark.parametrize("tracker", [0, 1])

@@ -1,7 +1,7 @@
 # native/devboard — development and CI doubles (never shipped)
 
 `edubotics_devboard` simulates the hardware the native kit talks to, so the firmware kernel (B08),
-the provisioning tool's board transport (B11) and the bench tools (B02) can be proven in CI. Stdlib only.
+the provisioning tool's board transport (B11) and the bench tools (B02) can be proven in CI. Stdlib only, but for the serial line, which has pyserial open it.
 
 | Module | What |
 |---|---|
@@ -13,6 +13,11 @@ the provisioning tool's board transport (B11) and the bench tools (B02) can be p
 | `armlink_rig.py` | B13's rail on the soft board, and today's driver as its oracle (`DriverRail`). |
 | `teleop_rig.py` | B14's world on one injected time line: the engine (the real `ArmLinkClient` without threads), the arm link's core (`ArmLink`, stepped), the soft board on the simulated V1 and a simulated leader whose bus runs on the board's clock (`BoardDrivenClock`); a port that can be pulled or that rewrites HELLO_ACK `features` (a firmware update). |
 | `armlink_child.py` | The arm link's real `main` as a child process on a real pipe end, the soft board in it on a `PacedClock` (simulated time paced by the wall clock: a `RealClock` makes every tick look overrun) behind a thread-safe `WallPort`; reports its switch interval, open files and temp directory. B14's `RealProcess` tests. |
+| `children.py` | A module of `native/` as a real child with ends of its parent's pipes, started as the station starts one, on POSIX and on Windows. |
+| `serial_line.py`, `protocol_pipe.py` | A line the system carries with a simulated device at its far end, which any process opens by name and whose cable can be pulled and put back: a pseudo-terminal, on Windows a named pipe under pyserial's own Windows port. The docstring says what no line shows. |
+
+**On Windows** the soft board builds with MinGW-w64's GCC as `cc.exe` on PATH (`native/firmware/host/hostbuild.py`); the arm
+link's tests run there in the native proof (`native/tests/test_arm_link_suites.py`).
 
 Every simulator value the vendor does not document is marked ASSUMPTION where it is set; the bench
 records (B1 bus timing, B7 the goal-write auto-torque, B9 the register dump, LEADER-LIMP) and the

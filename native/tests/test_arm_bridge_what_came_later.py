@@ -497,6 +497,35 @@ def test_a_press_with_a_silent_servo_keeps_its_name_on_the_card():
         assert rig.states[-1]["message"] == named
 
 
+def test_a_servo_that_answers_again_is_not_named_any_more():
+    """The next silence has another reason, or none anybody knows."""
+    from edubotics_robot.arm_bridge import driver
+
+    with rig_at() as rig:
+        rig.ready()
+        rig.link.latch("bus_fault", sample=False)
+        rig.until(lambda: rig.bridge.events.bus_fault_de)
+        rig.link.on_its_thread(lambda: (setattr(rig.link, "latches", frozenset()), setattr(rig.link, "sampling", True)))
+        rig.until(lambda: rig.bridge.readings.now(0.1))
+        rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
+        time.sleep(0.6)
+        assert rig.activate().message == driver.agent.MSG_NO_JOINTS
+
+
+def test_an_arm_that_is_seen_a_moment_late_comes_on_at_once():
+    """The first try found nobody to look at. The first reading is the reason to try again, not the end of five seconds."""
+    from bridge_rig import Rig
+
+    link = fake_link.FakeLink(START)
+    link.sampling = False
+    with Rig(link) as rig:
+        rig.until(lambda: rig.bridge.power.refusal is not None)
+        begun = time.monotonic()
+        link.on_its_thread(lambda: setattr(link, "sampling", True))
+        rig.ready()
+        assert time.monotonic() - begun < 2.0
+
+
 def test_a_station_that_reads_nothing_holds_up_no_torque():
     with rig_at() as rig:
         rig.ready()

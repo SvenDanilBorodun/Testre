@@ -35,10 +35,18 @@ HOLDS = 0x3F
 
 
 ARM_LINK = product_path.CODE.replace("{", "{{").replace("}", "}}") + serial_line.SETUP + """
+import time
 from types import SimpleNamespace
 from edubotics_armlink import __main__, discovery
 vid, pid = discovery.ARMLINK_USB_IDS[0]
 discovery.list_usb_ports = lambda: [SimpleNamespace(device=port, vid=vid, pid=pid) for port in {ports!r}]
+opens, tried = discovery.open_serial, []
+def opened(device, *rest):
+    tried.append(device)
+    if device == {slow!r} and tried.count(device) > 1:      # not at the start, which the test waits for
+        time.sleep({slow_s})
+    return opens(device, *rest)
+discovery.open_serial = opened
 __main__.entry()
 """
 
@@ -46,9 +54,11 @@ __main__.entry()
 class Station:
     """What the app has of the arm link: its process and the engine's client, whose heartbeats a thread sends."""
 
-    def __init__(self, ports):
+    def __init__(self, ports, slow=None, slow_s=0.0):
+        """``slow``: one more adapter at the PC, which takes ``slow_s`` to open and is none of ours."""
         ours, theirs = multiprocessing.Pipe()
-        self.child = children.start_code(ARM_LINK.format(ports=ports), "--ipc-handle", theirs.fileno(), ends=[theirs])
+        code = ARM_LINK.format(ports=ports + [slow] * (slow is not None), slow=slow, slow_s=slow_s)
+        self.child = children.start_code(code, "--ipc-handle", theirs.fileno(), ends=[theirs])
         theirs.close()
         self.followers, self.leaders, self.events, self.links = [], [], [], []
         self.client = client.ArmLinkClient.from_connection(
@@ -111,8 +121,8 @@ def bench():
             self.leader_line = serial_line.Line(serial_line.FeetechBus(self.leader))
             self.stations = []
 
-        def station(self, leader=False):
-            self.stations.append(Station([self.follower_line.port] + [self.leader_line.port] * leader))
+        def station(self, leader=False, **slow):
+            self.stations.append(Station([self.follower_line.port] + [self.leader_line.port] * leader, **slow))
             return self.stations[-1].meets()
 
         def kernel(self):
@@ -256,6 +266,39 @@ def test_a_start_without_the_12_volts_keeps_no_port(bench):
     bench.twelve_volts(True)
     bench.board_starts()
     assert bench.station().links[-1][0] == "ok"
+
+
+@pytest.mark.stack
+def test_the_leader_is_looked_after_while_the_board_is_searched_for(bench):
+    """Both plugs out, and the search hangs in a port that opens slowly: the app went on showing a leader for as long, and sent
+    the student to the wrong cable. And the end of the environment waits for no search."""
+    station = bench.station(leader=True, slow="COM99", slow_s=8.0)
+    station.until(lambda: station.links[-1][:2] == ("ok", "ok"), "both arms")
+    bench.follower_line.pull()
+    station.until(lambda: station.links[-1][0] == "lost", "the board is missed at once", 2.0)
+    time.sleep(0.5)                                         # the search has begun
+    bench.leader_line.pull()
+    gone = time.monotonic()
+    station.until(lambda: station.links[-1][1] != "ok", "the leader is missed, too", 20.0)
+    assert time.monotonic() - gone < 4.4, "a look every two seconds, whoever searches"
+    asked = time.monotonic()
+    assert station.ends() == 0
+    assert time.monotonic() - asked < 3.0, "the end waits for no search"
+
+
+@pytest.mark.stack
+def test_a_stop_waits_for_no_search(bench):
+    """No leader, and the scan for one hangs in a port that opens slowly, while a program moves the arm."""
+    station = bench.station(slow="COM99", slow_s=8.0)
+    time.sleep(2.5)                                         # the second scan is there
+    assert station.client.energise().ok
+    station.move(0, 0.8, 4.0)
+    time.sleep(0.5)
+    asked = time.monotonic()
+    assert station.client.stop("hold").ok
+    assert time.monotonic() - asked < 0.5
+    station.until(lambda: bench.kernel()["state_name"] == "hold", "the arm stands", 0.5)
+    assert station.ends() == 0
 
 
 @pytest.mark.stack

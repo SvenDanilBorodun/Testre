@@ -64,12 +64,13 @@ TIER_NAMES = {
         "feetech_geometry", "identify_arm", "overlays", "scene_camera_node", "scene_split"}}
 
 
-def importable(directory: Path) -> set:
-    """The top-level names ``directory`` answers for once it is on ``sys.path``; a folder without ``__init__.py`` is a
-    namespace package."""
+def importable(directory: Path, hiding: bool = False) -> set:
+    """The top-level names ``directory`` answers for once it is on ``sys.path``; ``hiding``: those that hide the same name
+    behind them. A folder without ``__init__.py`` does not: Python takes it only when nothing else has the name."""
     names = {path.stem for path in directory.glob("*.py")}
-    return {name for name in names | {path.name for path in directory.iterdir() if path.is_dir()}
-            if name.isidentifier() and name != "__pycache__"}
+    folders = {path.name for path in directory.iterdir()
+               if path.is_dir() and not (hiding and not (path / "__init__.py").exists())}
+    return {name for name in names | folders if name.isidentifier() and name != "__pycache__"}
 
 
 @pytest.mark.depsfree
@@ -83,8 +84,8 @@ def test_a_root_brings_the_names_it_is_there_for_and_hides_no_other():
     everything = [name for names in brought.values() for name in names]
     everything += importable(REPO / "native" / "engine" / "compat_ros")
     assert sorted(everything) == sorted(set(everything)), "a name two directories answer for"
-    hidden = set(everything) & set(sys.stdlib_module_names)
-    assert hidden == {"test"}, "the server package's own tests, on the tier's path since C4-05; nobody imports CPython's"
+    hiding = set().union(*(importable(REPO / root, hiding=True) for root in brought))
+    assert not hiding & (set(sys.stdlib_module_names) | {"test"})
 
 
 @pytest.mark.stack
@@ -92,7 +93,7 @@ def test_no_installed_package_has_a_name_of_ours():
     """A root stands behind the locked packages on the path, a directory of the robot tier before them."""
     from importlib import metadata
 
-    ours = set().union(*ROOT_NAMES.values(), *TIER_NAMES.values()) - {"test"}
+    ours = set().union(*ROOT_NAMES.values(), *TIER_NAMES.values())
     assert not ours & set(metadata.packages_distributions())
 
 

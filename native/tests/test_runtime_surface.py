@@ -12,7 +12,7 @@
   them to what the runtime implements; it counts those call sites per root into
   ``fixtures/shim_callers.json`` (``EDUBOTICS_WRITE_SHIM_CALLERS=1`` rewrites it). An rclpy name the runtime does
   not serve raises ``NotImplementedError``, a name rclpy lacks too ``AttributeError``.
-* The logger (A1 rule 5), the name rules (A1 rule 6), the control channel (R14), the three runtime-only
+* The logger (A1 rule 5), the name rules (A1 rule 6), the control channel (R14), the runtime-only
   extension points (A1 rule 4), ``Publisher.publish`` from a foreign thread, and the one pacing wait of the timer
   path (R11, IDEA-C1 condition d).
 """
@@ -721,6 +721,47 @@ def test_cospin_register_spins_with_the_named_node_and_leaves_with_it(context):
     host.destroy_node()
     assert context.find_node("host") is None
     executor.shutdown()
+
+
+AT_INIT_CHILD = """
+    import sys, threading
+    sys.path.insert(0, sys.argv[1])
+    from edubotics_robot import bootstrap
+    bootstrap.install()
+    import rclpy
+    from edubotics_runtime import context, cospin, shutdown
+    said = []
+    def make():
+        said.append(("made", threading.current_thread() is threading.main_thread(), context.get_default_context().ok(),
+                     shutdown._configured is not None))
+        rclpy.create_node("made_at_init")
+    cospin.at_init(make)
+    rclpy.init(args=[], context=context.Context())        # another context's start is not the tier's
+    assert said == []
+    shutdown.configure(iter([b'{"event": "shutdown"}']))   # a stop that is already waiting
+    rclpy.init(args=[])
+    assert said == [("made", True, True, True)], said      # before the channel is read, or there were no context to make it in
+    rclpy.try_shutdown()
+    rclpy.init(args=[])
+    assert len(said) == 1, "once"
+    def fails():
+        raise LookupError("no arm")
+    rclpy.try_shutdown()
+    cospin.at_init(fails)
+    try:
+        rclpy.init(args=[])
+    except LookupError:
+        print("raised")
+"""
+
+
+@pytest.mark.stack
+def test_what_is_made_at_init_is_there_before_main_goes_on():
+    """C4-09: the command rail's subscription must exist before the server node does (R9d), and a node needs a context,
+    which only ``main()`` initialises. What cannot be made ends the start: a tier without its arm would look healthy."""
+    result = subprocess.run([sys.executable, "-c", textwrap.dedent(AT_INIT_CHILD), str(ENGINE)], capture_output=True,
+                            text=True, timeout=CHILD_TIMEOUT_S)
+    assert result.returncode == 0 and result.stdout.split() == ["raised"], result.stderr
 
 
 @pytest.mark.stack

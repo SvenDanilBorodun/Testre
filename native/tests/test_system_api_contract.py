@@ -506,7 +506,8 @@ def test_every_page_answers_whatever_lies_in_kit_json(tmp_path, disk):
             assert [camera["path"] for camera in cameras] == [path] and wrist is not good["wrist_camera"], what
             if number % 15 == 7:
                 asked("POST", "/environment/start", {})
-                assert station.stage.journal("capture", "bridge_start")[-1]["roles"] == cameras
+                bridges = station.stage.wait_for("capture", "bridge_start", number // 15 + 1)       # told after the answer
+                assert bridges[-1]["roles"] == cameras
                 asked("POST", "/environment/stop", {})
             if number % 15 == 8:
                 with open(root / "kit.json", "r+b") as file:

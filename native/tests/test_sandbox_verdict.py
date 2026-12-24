@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+import re
+import subprocess
 import sys
 
 import pytest
@@ -109,3 +111,43 @@ def test_an_open_gap_expects_the_hole_itself_and_says_when_it_is_closed():
     marks = [mark for row in _rows().values() for mark in row.decorator_list if "xfail" in ast.unparse(mark)]
     assert [ast.unparse(mark) for mark in marks if not isinstance(mark, ast.Call) or not
             {"strict=True", "raises=Hole"} <= {f"{k.arg}={ast.unparse(k.value)}" for k in mark.keywords}] == []
+
+
+UNHEARD = r"""import threading
+import pytest
+pytestmark = pytest.mark.depsfree
+meant = pytest.mark.filterwarnings(r"ignore:Exception in thread broker\n:pytest.PytestUnhandledThreadExceptionWarning")
+
+def dies(name):
+    thread = threading.Thread(target=lambda: 1 / 0, name=name)
+    thread.start()
+    thread.join()
+
+def test_unheard():
+    dies("broker")
+
+@meant
+def test_meant():
+    dies("broker")
+
+@meant
+def test_meant_but_another_one_died():
+    dies("broker")
+    dies("broker 2")
+"""
+
+
+def test_an_error_in_a_thread_is_the_tests(tmp_path):
+    """Of the broker or of the rig: it ends the thread, and the test beside it would be green over what never took place. One
+    that a test means is said there, for the thread it is about."""
+    (tmp_path / "conftest.py").write_text(
+        "import importlib.util\n"
+        f"spec = importlib.util.spec_from_file_location('ours', {str(TESTS / 'conftest.py')!r})\n"
+        "ours = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(ours)\n"
+        "pytest_configure, pytest_collection_modifyitems = ours.pytest_configure, ours.pytest_collection_modifyitems\n",
+        encoding="utf-8")
+    (tmp_path / "test_sandbox_planted.py").write_text(UNHEARD, encoding="utf-8")
+    ran = subprocess.run([sys.executable, "-m", "pytest", "-rA", "-p", "no:cacheprovider", "--rootdir", str(tmp_path),
+                          str(tmp_path)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    assert {name: how for how, name in re.findall(r"^(PASSED|FAILED) \S+::(\w+)", ran.stdout, re.MULTILINE)} == {
+        "test_unheard": "FAILED", "test_meant": "PASSED", "test_meant_but_another_one_died": "FAILED"}, ran.stdout + ran.stderr

@@ -17,6 +17,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -244,6 +245,27 @@ def test_a_torn_info_json_is_made_again_from_the_robot_and_the_files(tmp_path, n
             assert made['features'][key]['names'] == feature['names'] and list(made['features'][key]['shape']) == list(feature['shape'])
 
 
+
+def test_an_info_json_is_never_made_for_another_robots_rows(tmp_path):
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_a', joints=7)
+    (root / 'meta' / 'info.json').write_bytes(b'')
+    with pytest.raises(V.SurgeryError) as e:
+        V.salvage(root, 'omx_f_a')
+    assert 'is not of omx_f' in str(e.value)
+
+
+@needs_lerobot
+@pytest.mark.parametrize('harm', [lambda videos: shutil.rmtree(videos), lambda videos: next(videos.rglob('*.mp4')).write_bytes(b'')],
+                         ids=['no videos', 'no video of one camera'])
+def test_an_info_json_is_never_made_without_a_camera(tmp_path, harm):
+    """Without any videos it is what a power cut in the first lesson of an old release leaves, and „ein unerwarteter Fehler“
+    sent nobody to the deletion. With those of one camera the takes of two would have been whole with one."""
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_a')
+    (root / 'meta' / 'info.json').write_bytes(b'')
+    harm(root / 'videos')
+    with pytest.raises(V.SurgeryError) as e:
+        V.salvage(root, 'omx_f_a')
+    assert e.value.code == 'broken'
 
 def test_a_symlink_out_of_the_dataset_is_refused_never_skipped(tmp_path):
     root = build_dataset(tmp_path / 'lena' / 'omx_f_link')

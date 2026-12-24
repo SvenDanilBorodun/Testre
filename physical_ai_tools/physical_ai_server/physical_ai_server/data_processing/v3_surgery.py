@@ -951,7 +951,10 @@ def info_of_the_files(root, name) -> dict:
         except Exception as e:  # noqa: BLE001 — a damaged one, the next may say it
             _verdict(e)
     from lerobot.datasets.video_utils import get_video_info                 # function-local (sidecar fence)
-    for folder in sorted(p for p in (Path(root) / 'videos').iterdir() if p.is_dir()):
+    videos = Path(root) / 'videos'
+    if not videos.is_dir():
+        raise SurgeryError('broken', 'info.json, and no videos')
+    for folder in sorted(p for p in videos.iterdir() if p.is_dir()):
         for path in sorted(f for f in platform_compat.files_below(folder) if f.suffix == '.mp4'):
             try:
                 seen = _patiently(get_video_info, path)
@@ -961,6 +964,8 @@ def info_of_the_files(root, name) -> dict:
                 break
             except Exception as e:  # noqa: BLE001
                 _verdict(e)
+        else:                                            # a take is not whole without one of its cameras
+            raise SurgeryError('broken', f'info.json, and no video of {folder.name}')
     if not fps or 'action' not in features:
         raise SurgeryError('broken', 'info.json, and no rows')
     return {'codebase_version': 'v3.0', 'robot_type': robot.data_robot_type, 'fps': fps, 'features': features,

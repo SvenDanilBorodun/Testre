@@ -35,7 +35,7 @@ from aiohttp import web
 
 from edubotics_runtime.logger import Logger
 import edubotics_sources
-from edubotics_station import kit_state, netcheck, robot_env, settings, supervisor, texts_de
+from edubotics_station import arm_watch, camera_pictures, kit_state, netcheck, robot_env, settings, supervisor, texts_de
 from edubotics_station.school_proxy import SCHOOL_PROXY
 
 PUBLIC, SESSION, LOCAL = "public", "session", "local"
@@ -43,12 +43,15 @@ BUSY_WAIT_S = 3.0                # the Pi agent's _LIFECYCLE_LOCK_WAIT_S
 BUSY_POLL_S = 0.1
 START_ANSWER_S = 240.0           # a look, a preparation and a start that needs all of READY_S; then the page is told it goes on
 STOP_ANSWER_S = supervisor.STATION_STOP_BUDGET_S
-CAPTURE_ANSWER_S = supervisor.CAPTURE_ANSWER_S + 5.0
+# Neither is what ends a wait: a capture process that gives no sign of life for supervisor.CAPTURE_ANSWER_S is ended, and with
+# it its previews. An open that takes its two minutes, tried three times, is an honest one.
+CAPTURE_ANSWER_S = FIRST_PICTURE_S = 900.0
 BODY_S = 10.0
 BODY_BYTES = 256 * 1024
 NET_CACHE_S = 20.0               # the Pi agent's _NETCHECK_CACHE_S
 PING_S, TAIL_S = 15.0, 0.3       # the Protokoll's stream: how often it is looked at, and a sign of life
 RESET_WORD = "ZURÜCKSETZEN"
+RESET_SAID_S = 3600                      # then it is another class
 KEPT_IN_RUN = ("station.lock", "host.lock")           # of the app that is running; host.lock is held open by it (C4-12)
 KEY_BYTES = 4096
 PROFILE = edubotics_sources.load(edubotics_sources.ROBOT_PROFILES).resolve(robot_env.ROBOT_TYPE)
@@ -69,9 +72,11 @@ class SystemApi:
     def __init__(self, supervised: supervisor.Supervisor, kit: kit_state.KitState, policy, protokoll, version: str) -> None:
         self._supervisor, self._kit, self._policy = supervised, kit, policy
         self._protokoll, self._version = protokoll, version
-        self._cameras: dict = {}                 # id: name, of the last scan: the only ones that are ever opened
+        self._cameras: dict = {}                 # path: camera (kit_state), of the last scan: the only ones ever opened
         self._resetting = False
         self._reset_running = None               # its task, which nobody else keeps
+        self._last_reset = None                  # (its answer, when): the page that asked may be gone by then
+        self._no_tower = None                    # (the camera the probe refused for the tower's profile, its words)
         self._net = None                         # the check that runs, or the last one's answer
         self._net_at = float("-inf")
         self._routes = {
@@ -111,14 +116,8 @@ class SystemApi:
             if request.method == "GET":
                 return await handler(request, zone)
             return await handler(await _body(request))
-        except (settings.Unreadable, OSError) as error:
-            _LOGGER.error(f"a request of the System page failed on a file ({type(error).__name__})")
-            return _refused(500, texts_de.FILE_FAILED_DE)
-        except kit_state.Untrusted as refusal:
-            return _refused(409, str(refusal))
         except Exception as error:   # noqa: BLE001 - the last answer is German as well
-            _LOGGER.error(f"{request.method} {path} failed ({type(error).__name__}: {error})")
-            return _refused(500, texts_de.UNFORESEEN_DE)
+            return _refused(*_failed(f"{request.method} {path}", error))
 
     # ── what is so ─────────────────────────────────────────────────────────
 
@@ -126,8 +125,12 @@ class SystemApi:
         return _json(200, {"ok": True, "agent_ready": True})
 
     async def _status(self, request, zone: str) -> web.Response:
-        kit, holder = await _beside(lambda: (self._kit.last_read(), self._kit.holder()))
-        verdict, up = self._supervisor.verdict or supervisor.Verdict("not_asked"), self._supervisor.phase == supervisor.UP
+        kit, holder, left_s, lan_ip = await _beside(
+            lambda: (self._kit.last_read(), self._kit.holder(), self._kit.arm_left_s(), _lan_ip()))
+        # One moment: from here on nothing waits, and what the supervisor sets last is read first (``Supervisor._step``).
+        phase, ended = self._supervisor.phase, self._last_end()
+        alone = self._supervisor.arm_is_alone if left_s is None else arm_watch.ALONE if left_s else ""
+        verdict = self._supervisor.verdict or supervisor.Verdict("not_asked")
         ready, why_not = self._hardware(holder)
 
         def state(child: str) -> str:
@@ -136,11 +139,15 @@ class SystemApi:
         arm = {"follower": {"state": verdict.follower_state, "code": verdict.follower_code, "message": why_not},
                "leader": {"state": verdict.leader_state, "code": verdict.leader_code,
                           "message": "" if verdict.leader_code == "leader_absent" else verdict.leader_message},
-               "torqued": verdict.torqued, "partial_samples": verdict.partial_samples}
+               "torqued": verdict.torqued, "partial_samples": verdict.partial_samples,
+               # for whoever stands beside it, on every tab, while it is true
+               "warning": texts_de.STUCK_DE if self._supervisor.stuck
+               else texts_de.ARM_DE.get(alone, "")}
+        scene = next((camera["path"] for camera in kit.camera_roles if camera["role"] == "scene"), None)
         return _json(200, {
-            "lan_ip": await _beside(_lan_ip), "hostname": socket.gethostname(), "agent_ready": True,
+            "lan_ip": lan_ip, "hostname": socket.gethostname(), "agent_ready": True,
             "agent_version": self._version, "system_files_stale": False, "system_files_version": None, "manager_up": True,
-            "robot_tier_up": up, "gateway_bound": True,
+            "robot_tier_up": phase == supervisor.UP, "gateway_bound": True,
             "container_status": {"physical_ai_manager": "running", "open_manipulator": state(supervisor.ARM_LINK),
                                  "physical_ai_server": state(supervisor.ROBOT_TIER), "code_runner": state(supervisor.SANDBOX)},
             "arms_identified": {"leader": verdict.leader_port, "follower": verdict.follower_port,
@@ -148,11 +155,12 @@ class SystemApi:
             "robot_type": robot_env.ROBOT_TYPE,
             "robot_profiles": [{"id": robot_env.ROBOT_TYPE, "display_de": PROFILE.display_name_de,
                                 "scan_requires_leader": False, "camera_roles": _roles_of(kit)}],
-            "hardware_ready": ready, "cameras": kit.camera_roles, "follower_only": True, "images": None,
-            "scene_camera_profile": kit.scene_camera_profile, "scene_camera_hint": None,
+            "hardware_ready": ready, "cameras": kit_state.shown(kit.camera_roles), "follower_only": True, "images": None,
+            "scene_camera_profile": kit.scene_camera_profile, "scene_camera_hint": self._no_tower[1] if self._no_tower and self._no_tower[0] == scene else None,
             # what the Pi does not say
             "host_kind": "windows", "zone": zone, "phone_supported": False, "wrist_camera": kit.wrist_camera, "arm": arm,
-            "environment": self._supervisor.phase, "proxy_notes": SCHOOL_PROXY.lines,
+            "environment": phase, "proxy_notes": SCHOOL_PROXY.lines,
+            "last_end": ended, "last_reset": self._reset_said(),
             "lan_mode": {"enabled": self._policy.lan_mode, "url": None, "paired_clients": 0},
             "update_mode": self._policy.update_mode,
             "firmware": {"version": verdict.firmware_version, "protocol": verdict.firmware_protocol,
@@ -162,6 +170,20 @@ class SystemApi:
             "capture": {"ok": capture_ok, "code": capture_code, "message": capture_says},
             "sandbox": {"ok": self._supervisor.sandbox.get("event") == "ready",
                         "message": self._supervisor.sandbox.get("message", "")}})
+
+    def _last_end(self):
+        """How the last start, or what it brought up, came to an end nobody asked for; ``None`` from the next start on."""
+        if (ended := self._supervisor.last_end) is None:
+            return None
+        answer, at = ended
+        # That something is stuck is ``arm.warning``'s, for as long as it is; what is left of it then is that nothing runs.
+        message = {supervisor.STUCK: texts_de.START_FAILED_DE, supervisor.BROKE: texts_de.BROKE_DE}.get(answer.outcome)
+        return _aged(({"code": answer.outcome.replace(" ", "_"), "message": message or _not_started(answer)[1]}, at))
+
+    def _reset_said(self):
+        """How the last reset ended: a success for ``RESET_SAID_S``, data that is still there until it is gone."""
+        said = _aged(self._last_reset)
+        return None if said is None or said["ok"] and said["age_s"] > RESET_SAID_S else said
 
     def _hardware(self, holder) -> tuple:
         """Whether a start can go on now, and the German reason why not: a follower that is found, set up and speaks this
@@ -174,13 +196,13 @@ class SystemApi:
         return verdict.follower_code == "ok", "" if verdict.follower_code == "ok" else verdict.follower_message
 
     def _capture(self) -> tuple:
+        """In the capture process's own words: the station holds no copy of them (Appendix 2 T3)."""
         said = self._supervisor.capture_state
-        if not self._supervisor.has_capture:
-            return False, "not_built", texts_de.CAPTURE_MISSING_DE
         if not self._supervisor.runs(supervisor.CAPTURE):
             return False, "down", texts_de.CAPTURE_DOWN_DE
-        code = str(said.get("code", ""))
-        return said.get("ok", True) is True, code, texts_de.CAPTURE_CODES_DE.get(code, "")
+        if not self._supervisor.takes_pictures:
+            return False, "no_ingest", texts_de.TIER_TAKES_NO_PICTURES_DE
+        return said.get("ok", True) is True, str(said.get("code", "")), str(said.get("message", ""))
 
     async def _protokoll_stream(self, request: web.BaseRequest, zone) -> web.StreamResponse:
         """The German lines, the ones there were first, then each as it comes, as Server-Sent Events."""
@@ -229,8 +251,8 @@ class SystemApi:
             return None
 
     async def _studio_status(self, request, zone) -> web.Response:
-        verdict = self._supervisor.verdict
-        return _json(200, {"follower_only": True, "ready": self._supervisor.phase == supervisor.UP, "busy": False,
+        phase, verdict = self._supervisor.phase, self._supervisor.verdict          # in this order, as in ``_status``
+        return _json(200, {"follower_only": True, "ready": phase == supervisor.UP, "busy": False,
                            "has_leader": verdict is not None and verdict.leader_code == "ok"})
 
     async def _update_check(self, request, zone) -> web.Response:
@@ -258,21 +280,17 @@ class SystemApi:
         except TimeoutError:
             return _refused(500, texts_de.START_SLOW_DE)
         if answer.outcome == supervisor.STARTED:
-            return _json(200, {"ok": True, "message": texts_de.STARTED_DE})
+            sees, _, why_not = self._capture()               # it runs, and nobody shall think that a camera does that does not
+            return _json(200, {"ok": True, "message": texts_de.STARTED_DE if sees else f"{texts_de.STARTED_DE} {why_not}"})
         if answer.outcome == supervisor.ALREADY_UP:
             return _json(200, {"ok": True, "already_running": True, "message": texts_de.ALREADY_UP_DE})
-        return _refused(*{
-            supervisor.NOT_READY: (400, answer.message or texts_de.ARMS_NOT_ASKED_DE),
-            supervisor.NOT_PREPARED: (409, answer.message or texts_de.START_FAILED_DE),
-            supervisor.CANCELLED: (409, texts_de.CANCELLED_DE), supervisor.BUSY: (503, texts_de.BUSY_DE),
-            supervisor.CLOSING: (503, texts_de.CLOSING_DE), supervisor.STUCK: (500, texts_de.STUCK_DE),
-            supervisor.NO_READY: (500, texts_de.TIER_NOT_READY_DE),
-            supervisor.CRASHED: (500, texts_de.TIER_KEEPS_ENDING_DE)}[answer.outcome])
+        return _refused(*_not_started(answer))
 
     async def _stop(self, body: dict) -> web.Response:
         answer = await self._ask("stop", STOP_ANSWER_S)
-        if answer.outcome == supervisor.STOPPED:
-            return _json(200, {"ok": True, "message": texts_de.STOPPED_DE})
+        if answer.outcome in (supervisor.STOPPED, supervisor.NOTHING_RAN):
+            return _json(200, {"ok": True, "message": texts_de.STOPPED_DE if answer.outcome == supervisor.STOPPED
+                               else texts_de.NOTHING_RAN_DE})
         return _refused(*{supervisor.STUCK: (500, texts_de.STUCK_DE), supervisor.BUSY: (503, texts_de.BUSY_DE),
                           supervisor.CLOSING: (503, texts_de.CLOSING_DE)}[answer.outcome])
 
@@ -282,7 +300,7 @@ class SystemApi:
         if answer.outcome != supervisor.LOOKED:
             return _refused(*{supervisor.TIER_UP: (409, texts_de.SCAN_WHILE_RUNNING_DE),
                               supervisor.BUSY: (503, texts_de.BUSY_DE), supervisor.CLOSING: (503, texts_de.CLOSING_DE),
-                              supervisor.STUCK: (500, texts_de.LOOK_FAILED_DE)}[answer.outcome])
+                              supervisor.LOOK_HUNG: (500, texts_de.LOOK_FAILED_DE)}[answer.outcome])
         verdict = self._supervisor.verdict
         if verdict is None:                      # another account has the robot
             return _refused(409, self._supervisor.why_not, leader=None, follower=None, notice="")
@@ -291,9 +309,9 @@ class SystemApi:
             return _refused(404, verdict.follower_message, notice="")
         if verdict.follower_code != "ok":
             return _refused(409, verdict.follower_message, notice="", **found)
-        both = verdict.leader_code == "ok"
-        return _json(200, {"ok": True, "notice": "", **found,
-                           "message": texts_de.ARMS_FOUND_DE if both else texts_de.FOLLOWER_FOUND_DE})
+        return _json(200, {"ok": True, "notice": "", **found, "message": {
+            "ok": texts_de.ARMS_FOUND_DE, "leader_absent": texts_de.FOLLOWER_FOUND_DE}.get(
+                verdict.leader_code, texts_de.LEADER_NOT_READY_DE.format(why=verdict.leader_message))})
 
     async def _leader(self, body: dict) -> web.Response:
         """Teleoperation is C5-02's; until then there is nothing to switch."""
@@ -309,38 +327,70 @@ class SystemApi:
         answer = await self._ask_capture("scan", "scan_result")
         if not isinstance(answer, dict):
             return self._no_answer(answer)
-        cameras = list(filter(None, (kit_state.camera_of(camera["path"], camera["name"]) for camera in answer["cameras"])))
-        self._cameras = {camera["path"]: camera["name"] for camera in cameras}
-        return _json(200, {"ok": True, "cameras": cameras})
+        if answer.get("message"):                # Windows did not say, which is not „none"
+            return _refused(503, answer["message"])
+        cameras = _cameras_in(answer)
+        self._cameras = {camera["path"]: camera for camera in cameras}
+        return _json(200, {"ok": True, "cameras": [{"path": camera["path"], "name": camera["name"]} for camera in cameras]})
 
     async def _ask_capture(self, event: str, answered_by: str, **fields):
+        """``None`` also from a process that can open no camera on this PC: ``_no_answer`` says its reason."""
         with contextlib.suppress(TimeoutError):
-            return await asyncio.wait_for(asyncio.wrap_future(
+            answer = await asyncio.wait_for(asyncio.wrap_future(
                 self._supervisor.ask_capture(event, answered_by, **fields)), CAPTURE_ANSWER_S)
+            return answer if self._supervisor.capture_state.get("opens", True) else None
         return None
 
     def _no_answer(self, answer) -> web.Response:
         return _refused(503, texts_de.BUSY_DE if answer == supervisor.BUSY else self._capture()[2] or texts_de.CAPTURE_DOWN_DE)
 
-    async def _cameras_preview(self, request: web.BaseRequest, zone) -> web.Response:
-        """The picture itself comes with the capture process (C4-10)."""
+    async def _cameras_preview(self, request: web.BaseRequest, zone) -> web.StreamResponse:
+        """The camera's pictures as they come, until the page ends the connection or there are no more. The page shows its
+        „no picture“ for an answer that is none, so nothing is said before the first one is there."""
         device = request.query.get("device", "")
         if not device:
             return _refused(400, texts_de.NO_CAMERA_NAMED_DE)
         if device not in self._cameras:
             return _refused(400, texts_de.UNKNOWN_CAMERA_DE)
-        return web.Response(status=503, text=texts_de.CAPTURE_MISSING_DE)
+        if self._is_a_lesson():
+            return _refused(409, texts_de.STOP_FIRST_DE)              # the robot's environment has the cameras
+        if not self._supervisor.runs(supervisor.CAPTURE):
+            return _refused(503, texts_de.CAPTURE_DOWN_DE)
+        view = self._supervisor.pictures.open(device, self._cameras[device]["arrived"])
+        try:
+            try:
+                jpeg = await asyncio.wait_for(view.next(), FIRST_PICTURE_S)
+            except TimeoutError:
+                jpeg = None
+            if jpeg is None:
+                return _refused(503, self._capture()[2] or texts_de.NO_PICTURE_DE)
+            response = web.StreamResponse(headers={"Content-Type": camera_pictures.CONTENT_TYPE, "Cache-Control": "no-store"})
+            await response.prepare(request)
+            await response.write(camera_pictures.BEGIN)
+            with contextlib.suppress(ConnectionError):
+                while jpeg is not None:
+                    await response.write(camera_pictures.part(jpeg))
+                    jpeg = await view.next()
+            return response
+        finally:
+            self._supervisor.pictures.close(view)
 
     async def _cameras_preview_stop(self, body: dict) -> web.Response:
-        """There is no preview yet. C4-10's must never be a line per click to a process that may hang: a full channel
-        holds whoever writes into it, and that is the supervisor."""
+        self._supervisor.pictures.stop()
         return _json(200, {"ok": True})
 
+    def _is_a_lesson(self) -> bool:
+        return self._supervisor.phase not in (supervisor.DOWN, supervisor.LOOKING)
+
     async def _cameras_roles(self, body: dict) -> web.Response:
+        """What the student chooses is a camera they saw: the one that was plugged in at the last scan, or that the kit has. The
+        newest choice is the one that counts, and none is taken while a lesson records with the one before."""
         given, kit = body.get("cameras"), await _beside(self._kit.read)
         if not isinstance(given, list) or not all(isinstance(entry, dict) for entry in given):
             return _refused(400, texts_de.CAMERA_ROLES_INVALID_DE)
-        known = {camera["path"]: camera["name"] for camera in kit.camera_roles} | self._cameras
+        if self._is_a_lesson():
+            return _refused(409, texts_de.STOP_FIRST_DE)
+        known = {camera["path"]: camera for camera in kit.camera_roles if camera["sure"] != "nobody"} | self._cameras
         roles = []
         for entry in given:
             path, role = entry.get("path"), entry.get("role")
@@ -349,33 +399,53 @@ class SystemApi:
             if role not in _roles_of(kit):
                 return _refused(400, texts_de.CAMERA_ROLE_REFUSED_DE.format(
                     roles=" oder ".join(f"„{texts_de.CAMERA_ROLES_DE[name]}“" for name in _roles_of(kit))))
-            roles.append({"path": path, "name": known[path], "role": role})
+            roles.append({**known[path], "role": role})
         if len({camera["path"] for camera in roles}) < len(roles) or len({camera["role"] for camera in roles}) < len(roles):
             return _refused(400, texts_de.CAMERA_ROLES_TWICE_DE)
+        if any(camera["path"] in self._cameras for camera in roles):
+            answer = await self._ask_capture("scan", "scan_result")
+            if not isinstance(answer, dict) or answer.get("message"):
+                return self._no_answer(answer) if not isinstance(answer, dict) else _refused(503, answer["message"])
+            now = {camera["path"]: camera for camera in _cameras_in(answer)}
+            if any(now.get(camera["path"], {}).get("arrived") != camera["arrived"] for camera in roles
+                   if camera["path"] in self._cameras):
+                return _refused(409, texts_de.CAMERAS_CHANGED_DE)              # another one may be there by now
+            roles = [{**camera, "sure": now.get(camera["path"], camera)["sure"]} for camera in roles]
         refusal = await self._judge_the_tower(kit.scene_camera_profile, roles, kit.camera_roles)
         if refusal is not None:
             return refusal
+        if self._is_a_lesson():                  # it began while the cameras were asked
+            return _refused(409, texts_de.STOP_FIRST_DE)
         await _beside(lambda: self._kit.change(camera_roles=roles))
+        self._supervisor.tell_the_cameras([camera for camera in roles if camera["path"] in self._cameras])
+        message = texts_de.CAMERAS_SET_DE.format(count=len(roles))
+        if any(camera["sure"] == "twin" for camera in roles):
+            message = f"{message} {texts_de.CAMERAS_ALIKE_DE}"
+            _LOGGER.warning("[WARNUNG] " + texts_de.CAMERAS_ALIKE_DE)
         return _json(200, {"ok": True, "cameras": [{"path": camera["path"], "role": camera["role"]} for camera in roles],
-                           "message": texts_de.CAMERAS_SET_DE.format(count=len(roles))})
+                           "message": message})
 
     async def _judge_the_tower(self, profile: str, roles: list, before: list):
         """The tower's profile stands for one camera, so that camera is tried: when the profile is chosen, and when another
         camera takes the scene's place. The probe's own words are the answer, and a refused one is no tower."""
-        scene, was = (next((camera["path"] for camera in cameras if camera["role"] == "scene"), None)
-                      for cameras in (roles, before))
+        scene, was = (next(((camera["path"], camera["arrived"]) for camera in cameras
+                            if camera["role"] == "scene" and camera["sure"] != "nobody"), None) for cameras in (roles, before))
         if profile != kit_state.TOWER or scene is None or scene == was:
             return None
-        if self._supervisor.phase not in (supervisor.DOWN, supervisor.LOOKING):
-            return _refused(409, texts_de.STOP_FIRST_DE)              # the bridge has the camera the probe would open
-        answer = await self._ask_capture("probe", "probe_result", device=scene)
+        if self._is_a_lesson():                  # its bridge has the camera the probe would open
+            return _refused(409, texts_de.STOP_FIRST_DE)
+        answer = await self._ask_capture("probe", "probe_result", device=scene[0], arrived=scene[1])
         if not isinstance(answer, dict):
             return self._no_answer(answer)
         if line := answer.get("log_de"):
             _LOGGER.info(line if line.startswith("[") else f"[INFO] {line}")
         if not answer.get("reason_de"):
             return None
+        if answer.get("stopped"):                # it was cut off, and judged nothing: everything stays as it is
+            return _refused(409, answer["reason_de"], scene_camera_profile=self._kit.seen.scene_camera_profile)
         await _beside(lambda: self._kit.change(camera_roles=roles, scene_camera_profile=kit_state.LEGACY))
+        self._no_tower = scene[0], answer["reason_de"]
+        self._supervisor.tell_the_cameras()
         return _refused(409, answer["reason_de"], scene_camera_profile=kit_state.LEGACY)
 
     async def _scene_camera_profile(self, body: dict) -> web.Response:
@@ -384,12 +454,14 @@ class SystemApi:
             return _refused(400, texts_de.CAMERA_PROFILE_INVALID_DE)
         kit = await _beside(self._kit.read)
         if wanted == kit_state.TOWER:
-            if not any(camera["role"] == "scene" for camera in kit.camera_roles):
+            if not any(camera["role"] == "scene" for camera in kit_state.shown(kit.camera_roles)):
                 return _refused(400, texts_de.SCENE_CAMERA_FIRST_DE)
             refusal = await self._judge_the_tower(wanted, kit.camera_roles, [])
             if refusal is not None:
                 return refusal
         await _beside(lambda: self._kit.change(scene_camera_profile=wanted))
+        self._no_tower = None
+        self._supervisor.tell_the_cameras()
         return _json(200, {"ok": True, "scene_camera_profile": wanted,
                            "message": texts_de.TOWER_ON_DE if wanted == kit_state.TOWER else texts_de.TOWER_OFF_DE})
 
@@ -397,9 +469,10 @@ class SystemApi:
         enabled = body.get("enabled")
         if not isinstance(enabled, bool):
             return _refused(400, texts_de.WRIST_CAMERA_INVALID_DE)
-        if self._supervisor.phase not in (supervisor.DOWN, supervisor.LOOKING):
+        if self._is_a_lesson():
             return _refused(409, texts_de.STOP_FIRST_DE)
         await _beside(lambda: self._kit.change(wrist_camera=enabled))
+        self._supervisor.tell_the_cameras()
         return _json(200, {"ok": True, "wrist_camera": enabled,
                            "message": texts_de.WRIST_CAMERA_ON_DE if enabled else texts_de.WRIST_CAMERA_OFF_DE})
 
@@ -426,27 +499,36 @@ class SystemApi:
             return _refused(503, texts_de.BUSY_DE)
         self._resetting = True                   # before anything is waited for: from here on nothing else starts
         self._reset_running = asyncio.create_task(self._reset())
-        return await asyncio.shield(self._reset_running)     # a page that is closed cancels its answer, not the reset
+        return _json(*await asyncio.shield(self._reset_running))     # a closed page cancels its answer, not the reset
 
-    async def _reset(self) -> web.Response:
+    async def _reset(self) -> tuple:
+        try:
+            status, message, more = await self._emptied()
+        except Exception as error:   # noqa: BLE001 - whoever asked may be gone, and the data is not
+            (status, message), more = _failed("the reset", error), {}
+        said = {"ok": status == 200, "message": message}
+        self._last_reset = said, time.monotonic()
+        return status, said | more
+
+    async def _emptied(self) -> tuple:
         """It holds the robot itself: the environment lets go of it when it stops."""
         try:
             if (held := await _beside(lambda: self._kit.take("reset"))) is not None:
-                return _refused(409, held)
+                return 409, held, {}
             answer = await self._ask("stop", STOP_ANSWER_S, for_the_reset=True)
-            if answer.outcome != supervisor.STOPPED:
-                return _refused(500, texts_de.STUCK_DE) if answer.outcome == supervisor.STUCK else _refused(
-                    503, texts_de.BUSY_DE)
+            if answer.outcome not in (supervisor.STOPPED, supervisor.NOTHING_RAN):
+                return (500, texts_de.STUCK_DE, {}) if answer.outcome == supervisor.STUCK else (503, texts_de.BUSY_DE, {})
             left, remains = await _beside(self._wipe)
+            self._supervisor.tell_the_cameras()
         finally:
             self._resetting = False
             await _beside(lambda: self._kit.release("reset"))
         if left:
             _LOGGER.error(f"{len(left)} parts could not be deleted at the reset: {left[:5]}")
-            return _refused(500, texts_de.RESET_LEFT_DE)
+            return 500, texts_de.RESET_LEFT_DE, {}
         _LOGGER.info("[INFO] " + texts_de.RESET_DONE_DE)
-        return _json(200, {"ok": True, "kit_arm_check_remains": remains,
-                           "message": texts_de.RESET_DONE_DE + (" " + texts_de.RESET_REMAINS_DE if remains else "")})
+        return 200, texts_de.RESET_DONE_DE + (" " + texts_de.RESET_REMAINS_DE if remains else ""), {
+            "kit_arm_check_remains": remains}
 
     def _wipe(self) -> tuple:
         """``(what is still there, whether another account's arm check is)``. A link in a folder's place is taken away, and
@@ -476,6 +558,34 @@ class SystemApi:
         return left, self._kit.reset()
 
 
+def _not_started(answer: supervisor.Answer) -> tuple:
+    """Why no environment runs: the status and the sentence."""
+    return {supervisor.NOT_READY: (400, answer.message or texts_de.ARMS_NOT_ASKED_DE),
+            supervisor.NOT_PREPARED: (409, answer.message or texts_de.START_FAILED_DE),
+            supervisor.LOST: (409, texts_de.NOT_BACK_DE.format(why=answer.message)),
+            supervisor.CANCELLED: (409, texts_de.CANCELLED_DE), supervisor.BUSY: (503, texts_de.BUSY_DE),
+            supervisor.CLOSING: (503, texts_de.CLOSING_DE), supervisor.STUCK: (500, texts_de.STUCK_DE),
+            supervisor.LOOK_HUNG: (500, texts_de.LOOK_FAILED_DE),
+            supervisor.NO_READY: (500, texts_de.TIER_NOT_READY_DE),
+            supervisor.CRASHED: (500, texts_de.TIER_KEEPS_ENDING_DE)}[answer.outcome]
+
+
+def _aged(noted):
+    """``(what was said, when)`` as a page reads it: its clock may be another one."""
+    return None if noted is None else {**noted[0], "age_s": int(time.monotonic() - noted[1])}
+
+
+def _failed(what: str, error: Exception) -> tuple:
+    """The status and the German sentence for a request that raised."""
+    if isinstance(error, kit_state.Untrusted):
+        return 409, str(error)
+    if isinstance(error, (settings.Unreadable, OSError)):
+        _LOGGER.error(f"{what} failed on a file ({type(error).__name__})")
+        return 500, texts_de.FILE_FAILED_DE
+    _LOGGER.error(f"{what} failed ({type(error).__name__}: {error})")
+    return 500, texts_de.UNFORESEEN_DE
+
+
 def _beside(function) -> asyncio.Future:
     """What ``function`` returns, from a daemon thread. Not ``asyncio.to_thread``: a process waits for its threads before it
     ends, and a network check in a network that swallows everything would hold a logoff."""
@@ -498,6 +608,12 @@ def _is_link(path: Path) -> bool:
 def _long(path: Path) -> str:
     """A dataset's files lie deeper than the 260 characters Windows' ordinary paths have."""
     return f"\\\\?\\{path}" if sys.platform == "win32" else os.fspath(path)
+
+
+def _cameras_in(answer: dict) -> list:
+    """The cameras of a scan that the page can show and the kit can keep."""
+    return list(filter(None, (kit_state.camera_of(camera["path"], camera["name"], camera["arrived"], camera["sure"])
+                              for camera in answer["cameras"])))
 
 
 def _roles_of(kit: kit_state.Kit) -> list:

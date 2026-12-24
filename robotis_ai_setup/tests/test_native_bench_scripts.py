@@ -2666,6 +2666,13 @@ class VrChecks(_Session):
                 weights.append(json.load(fh)["summary"])
         self.assertEqual(weights, [{"arm_g": 940.0, "others": "base 410 g"}, {"arm_g": 1240.0, "others": "base 410 g"}])
 
+    def test_the_darkness(self):
+        """The two brightnesses of the cameras' runbook, asked until they are some; the second one may never have come."""
+        for typed, wants in ((["dark", "300", "33", "36,5"], (33.0, 36.5)), (["0", ""], (0.0, None))):
+            said = iter(typed)
+            with self.quiet():
+                self.assertEqual(tuple(vr_checks.darkness(lambda _q, said=said: next(said)).values()), wants)
+
     def test_a_turn_through_the_end_of_the_map_is_still_a_rise(self):
         """Joint 2 at tick 3990 turned 20 degrees further reads 124: it rose by 230, it did not fall by 3866."""
         sim = self.sim_arm(present=(2048, 3990, 2465, 2048, 2048, 2048))

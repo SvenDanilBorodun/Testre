@@ -907,6 +907,17 @@ def still_time(said, old):
     return Proposal(CHANGE, 2 * old, f"an arm that seemed to stand moved {most} ticks more: look twice as long", (a,))
 
 
+def dark_luma(said, old):
+    """The scene is called too dark below it, so nothing may be lost above it; and it warns no more than 10 too early."""
+    doc = said.newest("S-CAM-9")
+    a, seen = doc["record_id"], doc["summary"]
+    lost = number(seen.get("tag_lost_at"), "the brightness at which a tag was lost", a)
+    worst = max(lost, lost if seen["slow_at"] is None else number(seen["slow_at"], "the brightness at which the pictures came slowly", a))
+    if worst <= old <= worst + 10:
+        return Proposal(KEEP, old, f"the first tag was lost, or the pictures came slowly, at {worst:g} of 255", (a,))
+    return Proposal(CHANGE, math.ceil(worst), f"the first tag was lost, or the pictures came slowly, at {worst:g} of 255", (a,))
+
+
 # ── the leader ──────────────────────────────────────────────────────────────
 def leader_models(said, old):
     docs = said.loose("C0")
@@ -1051,6 +1062,8 @@ RULES = {
                             "another clock source", rtc_share),
     "STOP_MOST_CM": Rule(("X5",), "summary.cases.*.claw_ran_on_cm, on bench-254 and bench-254t", "the owner's number: this list only shows what was measured",
                          "no release", stop_distance),
+    "DARK_LUMA": Rule(("S-CAM-9",), "summary.tag_lost_at, slow_at (native/bench/CAMERAS.md, B19)", "kept when it lies up to 10 above the brightness at which a tag was lost or the "
+                      "pictures came slowly, else that brightness", "light on the mat", dark_luma),
     "DTR_BAR_US": Rule(("HIL",), "summary.cases.dtr-alone.latched_after_us", "kept with a quarter of room, else half as much again", "call the build session",
                        dtr_bar),
 }

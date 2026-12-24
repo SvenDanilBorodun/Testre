@@ -217,6 +217,10 @@ def keys(**failures):
     return cases("HIL", {f"boot-key-{m}": {} for m in hil.KEY_MOTIONS}, "fail" if failures else "no_bar", {f"boot-key-{m}": f for m, f in failures.items()})
 
 
+def dark(tag=33.0, slow=36.0):
+    return doc("S-CAM-9", {"tag_lost_at": tag, "slow_at": slow}, "no_bar")
+
+
 def rtc(cold, warm):
     return [item("idle-across-restart", {"rtc_rate": r}) for r in (cold, warm)]
 
@@ -259,6 +263,7 @@ def sound(case):
         "GRIPPER_OPEN_RAD": [doc("VR16", {"ratio": 0.95})], "STOP_KEY_DEBOUNCE_CYCLES": [keys()], "REST_TICKS": [x10()], "SAG_FACTOR": [x2()], "LOOP_LAG_S": x1s(),
         "STILL_S": [b4()], "SETTLE_MOST_S": [b4()], "BAR_CYCLE_US": x9(), "RESTART_S": [item("probe-while-booting", {"slowest_answer_s": 0.9, "starts": 20})],
         "BP_IDLE_RTC_PCT": rtc(1.004, 1.012), "DTR_BAR_US": [item("dtr-alone", {"latched_after_us": 31_000})], "STOP_MOST_CM": [x5(False), x5()],
+        "DARK_LUMA": [dark()],
     }
 
 
@@ -347,6 +352,7 @@ TABLE = {
                         ([cases("HIL", {}, not_run={"idle-across-restart": "not needed yet: this firmware has no REBOOT"})], NOT_RUN, None)],
     "DTR_BAR_US": [([item("dtr-alone", {"latched_after_us": 52_000})], CHANGE, 80_000), ([item("dtr-alone", {"latched_after_us": 400_000}, ["400 ms"])], STOP, None),
                    ([item("dtr-alone", {"latched_after_us": 31_000}, ["2 stop_key events for one press"])], FAILED, None)],
+    "DARK_LUMA": [([dark(33.0, None)], KEEP, 40), ([dark(41.0, None)], CHANGE, 41), ([dark(20.0, 44.5)], CHANGE, 45), ([dark(20.0, 12.0)], CHANGE, 20)],
     "STOP_MOST_CM": [([x5(False)], MISSING, None), ([x5(False, cm=None), x5()], UNANSWERED, None)],
 }
 # An oracle of its own, written from the gates' texts and not from the rules: the numbers each value rests on, and one bad reading for each. Every
@@ -380,6 +386,7 @@ NEEDS = {
     "BAR_CYCLE_US": [("X9", "cases.*.max_cycle_us", 3600), ("HIL", "cases.*.max_cycle_us", 3600)],
     "RESTART_S": [("HIL", "cases.*.slowest_answer_s", 2.2), ("HIL", "cases.*.starts", 2)], "BP_IDLE_RTC_PCT": [("HIL", "cases.*.rtc_rate", 1.3)],
     "DTR_BAR_US": [("HIL", "cases.*.latched_after_us", 90_000)], "STOP_MOST_CM": [("X5", "cases.*.claw_ran_on_cm", None)], "STOP_KEY_DEBOUNCE_CYCLES": [],
+    "DARK_LUMA": [("S-CAM-9", "tag_lost_at", 60.0)],
 }
 
 

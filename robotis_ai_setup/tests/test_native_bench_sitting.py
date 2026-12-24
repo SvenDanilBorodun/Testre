@@ -255,8 +255,8 @@ class Pages(SittingCase):
                     "C0": "vr_checks", "B9": "b9_", "B10": "b10_", "B1": "b1_", "B4": "b4_", "X": "x"}
         for entry in unmeasured.entries():
             for gate in proposed_values.RULES[entry["constant"]].gates:
-                if gate == "P7":
-                    continue                  # the update package's own bench
+                if gate in ("P7", "S-CAM-9"):
+                    continue                  # the update package's own bench, and the cameras' (native/bench/CAMERAS.md)
                 key = next(k for k in programs if gate == k or gate.startswith(k) and k in ("VR", "B2", "X"))
                 word = f"x{gate[1:]}_" if key == "X" else programs[key]
                 self.assertIn(f"native/bench/{word}", text, (entry["constant"], gate))

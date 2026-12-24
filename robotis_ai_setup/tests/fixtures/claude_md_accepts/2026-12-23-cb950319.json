@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-23",
+ "reason": "The integrity gate judges the dataset and never the PC; nobody is told to delete what can be kept",
+ "changes": [
+  ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

@@ -8,6 +8,11 @@
 // the manager's SAME-ORIGIN /api/system reverse proxy (nginx strips the prefix,
 // so /api/system/scan-arms reaches the agent's /scan-arms). All student-facing
 // strings are German with literal umlauts (Rule §1); code/comments are English.
+//
+// The native app's window shows the same tab (spec C, RC-6): its station answers
+// the agent's contract and says more about itself (`station`, read by
+// components/System/stationModel.js). Where the two hosts differ, `onWindows`
+// chooses; the Pi's page is held to its snapshot (SystemPage.station.test.jsx).
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
@@ -23,11 +28,12 @@ import {
 } from '../features/piAuth/piAuth';
 import LegalLinks from '../components/LegalLinks';
 import { TowerStopDialog } from '../components/TowerHint/TowerHint';
-import ArmFallsDialog, { armContainerRunning } from '../components/ArmFalls/ArmFallsDialog';
+import ArmFallsDialog, { armMayFall } from '../components/ArmFalls/ArmFallsDialog';
 import {
-  RESET_DE, SCAN_ANYWAY_DE, SCAN_DE, SCAN_TITLE_DE, START_ANYWAY_DE, START_DE, START_TITLE_DE, UPDATE_ANYWAY_DE,
-  UPDATE_DE, UPDATE_TITLE_DE,
+  CONNECT_ANYWAY_DE, RESET_DE, SCAN_ANYWAY_DE, SCAN_DE, SCAN_TITLE_DE, START_ANYWAY_DE, START_DE, START_TITLE_DE,
+  STATION_ARM_DE, STATION_ARM_TITLE_DE, UPDATE_ANYWAY_DE, UPDATE_DE, UPDATE_TITLE_DE,
 } from '../components/ArmFalls/armFallsCopy';
+import { armsWordsDe, isSaidByStation, readStation, STATION_DE } from '../components/System/stationModel';
 import useTowerState, {
   stopNeedsTowerWarning, TOWER_ARM_PROFILE, towerTierRunning, useOptionalRosbridgeUrl,
   useRunningSceneProfile,
@@ -133,8 +139,38 @@ function StatusChip({ tone, led, children }) {
   );
 }
 
+// What the native app's station refused, or how something ended, in the card it
+// is about: these sentences name what the IT has to do, so no toast takes them away.
+// `ago` changes every minute and is no news: a screen reader is not told of it.
+function Refusal({ children, ago = '', calm = false }) {
+  return (
+    <div
+      className={`mt-3 rounded-[14px] p-3 text-sm whitespace-pre-line [overflow-wrap:anywhere] ${
+        calm ? 'bg-[var(--bg-sunk)] text-[var(--ink-2)]' : 'bg-[var(--danger-wash)] text-[color:var(--danger)]'}`}
+    >
+      {ago}
+      <span role={calm ? 'status' : 'alert'}>{children}</span>
+    </div>
+  );
+}
+
+// One arm of a station: its port, or that it is there, and the arm link's own sentence.
+function StationArm({ label, arm, says }) {
+  return (
+    <div className="su-sys-well">
+      <div className="su-sys-well__lab">{label}</div>
+      <div className="font-mono text-sm text-[var(--ink)] break-all">{arm.label || (arm.usable ? 'erkannt' : '—')}</div>
+      {says && <p className="mt-1 text-[13px] text-[var(--ink-2)] whitespace-pre-line">{says}</p>}
+    </div>
+  );
+}
+
 export default function SystemPage() {
-  const { agentStatus, agentReachable, refreshAgentStatus } = usePiMode();
+  const { stationMode, agentStatus, agentReachable, refreshAgentStatus } = usePiMode();
+  // Whose page this is: the marker knows before the first answer of /status, and
+  // on a page of another device the station's answer does.
+  const onWindows = !!stationMode || agentStatus?.host_kind === 'windows';
+  const unreachableDe = onWindows ? STATION_DE.unreachable : 'Der Agent ist nicht erreichbar.';
   const maintenanceLocked = maintenanceLockedFor(usePiAuth());
 
   // ── local UI state ─────────────────────────────────────────────────────────
@@ -189,6 +225,25 @@ export default function SystemPage() {
   const [netChecking, setNetChecking] = useState(false);
 
   const previewRef = useRef(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+
+  // What a press came to that was refused: a toast as ever, and on a station the
+  // sentence in the card named `where` (Refusal), until the next press. How a start,
+  // a stop, a reset or the tower's camera ended, the station says itself in /status,
+  // to every window and after every change of the tab: that is never kept here.
+  const [refusal, setRefusal] = useState(null);
+  const refuse = useCallback(async (where, text) => {
+    if (!onWindows) {
+      toast.error(text);
+      return;
+    }
+    const says = typeof text === 'string' ? text : STATION_DE.unreachable;
+    if (says !== STATION_DE.unreachable && isSaidByStation(await refreshAgentStatus(), says)) return;
+    setRefusal({ where, text: says });
+  }, [onWindows, refreshAgentStatus]);
+  // The text of an answer, or this page's own.
+  const saidBy = useCallback((data, own) => (
+    onWindows && typeof data.message !== 'string' ? own : data.message || own), [onWindows]);
 
   // ── robot profile (declared HERE, above the callbacks that close over it) ───
   //
@@ -287,6 +342,7 @@ export default function SystemPage() {
 
   useEffect(() => {
     previewRef.current = previewDevice;
+    setPreviewFailed(false);
   }, [previewDevice]);
 
   // ── live status: refresh on mount + every 5 s while the page is open ────────
@@ -325,15 +381,16 @@ export default function SystemPage() {
     async (next) => {
       setPendingRobotType(next);
       setSavingRobotType(true);
+      setRefusal(null);
       try {
         const { ok, data } = await sysFetch('/robot-type', {
           method: 'POST',
           body: { robot_type: next },
         });
-        if (ok) toast.success(data.message || 'Robotertyp gespeichert.');
-        else toast.error(data.message || 'Robotertyp konnte nicht gespeichert werden.');
+        if (ok) toast.success(saidBy(data, 'Robotertyp gespeichert.'));
+        else refuse('type', data.message || 'Robotertyp konnte nicht gespeichert werden.');
       } catch {
-        toast.error('Der Agent ist nicht erreichbar.');
+        refuse('type', unreachableDe);
       } finally {
         setSavingRobotType(false);
         // Drop the optimistic value only AFTER the refreshed truth has landed:
@@ -348,7 +405,7 @@ export default function SystemPage() {
         setPendingRobotType(null);
       }
     },
-    [refreshAgentStatus]
+    [refreshAgentStatus, refuse, saidBy, unreachableDe]
   );
 
   // ── Schritt C — Turm-Kamera ────────────────────────────────────────────────
@@ -357,15 +414,16 @@ export default function SystemPage() {
       const next = checked ? SCENE_PROFILE_TOWER : SCENE_PROFILE_LEGACY;
       setPendingSceneProfile(next);
       setSavingSceneProfile(true);
+      setRefusal(null);
       try {
         const { ok, data } = await sysFetch('/scene-camera-profile', {
           method: 'POST',
           body: { profile: next },
         });
-        if (ok) toast.success(data.message || 'Turm-Kamera gespeichert.');
-        else toast.error(data.message || 'Die Turm-Kamera-Einstellung konnte nicht gespeichert werden.');
+        if (ok) toast.success(saidBy(data, 'Turm-Kamera gespeichert.'));
+        else refuse('cameras', data.message || 'Die Turm-Kamera-Einstellung konnte nicht gespeichert werden.');
       } catch {
-        toast.error('Der Agent ist nicht erreichbar.');
+        refuse('cameras', unreachableDe);
       } finally {
         setSavingSceneProfile(false);
         // As for the robot type: drop the optimistic value only once the
@@ -378,7 +436,7 @@ export default function SystemPage() {
         setPendingSceneProfile(null);
       }
     },
-    [refreshAgentStatus]
+    [refreshAgentStatus, refuse, saidBy, unreachableDe]
   );
 
   // ── Schritt A/B — Arme scannen ─────────────────────────────────────────────
@@ -387,6 +445,7 @@ export default function SystemPage() {
       setScanning(true);
       setScanMsg('');
       setScanFailed(false);
+      setRefusal(null);
       await stopPreview();
       const foundMsg = scanRequiresLeader ? 'Beide Arme erkannt.' : 'Roboterarm erkannt.';
       try {
@@ -394,25 +453,27 @@ export default function SystemPage() {
           method: 'POST',
           body: force ? { force: true } : {},
         });
-        setScanMsg(data.message || (ok ? foundMsg : 'Arm-Scan fehlgeschlagen.'));
+        const says = saidBy(data, ok ? foundMsg : 'Arm-Scan fehlgeschlagen.');
+        if (ok || !onWindows) setScanMsg(says);
         setScanFailed(!ok);
-        if (ok) toast.success(data.message || foundMsg);
-        else toast.error(data.message || 'Arm-Scan fehlgeschlagen.');
+        if (ok) toast.success(says);
+        else refuse('arms', says);
       } catch {
-        setScanMsg('Der Agent ist nicht erreichbar. Bitte kurz warten und erneut versuchen.');
+        if (!onWindows) setScanMsg('Der Agent ist nicht erreichbar. Bitte kurz warten und erneut versuchen.');
         setScanFailed(true);
-        toast.error('Der Agent ist nicht erreichbar.');
+        refuse('arms', unreachableDe);
       } finally {
         setScanning(false);
         refreshAgentStatus();
       }
     },
-    [stopPreview, refreshAgentStatus, scanRequiresLeader]
+    [stopPreview, refreshAgentStatus, scanRequiresLeader, onWindows, refuse, saidBy, unreachableDe]
   );
 
   // ── Schritt C — Kameras ────────────────────────────────────────────────────
   const handleScanCameras = useCallback(async () => {
     setCamScanning(true);
+    setRefusal(null);
     await stopPreview();
     try {
       const { ok, data } = await sysFetch('/cameras/scan');
@@ -426,14 +487,15 @@ export default function SystemPage() {
         setRoles((prev) => ({ ...seed, ...prev }));
         if (data.cameras.length === 0) toast('Keine Kamera gefunden.', { icon: toastIcon('info') });
       } else {
-        toast.error('Kameras konnten nicht gesucht werden.');
+        const says = 'Kameras konnten nicht gesucht werden.';
+        refuse('cameras', onWindows ? data.message || says : says);
       }
     } catch {
-      toast.error('Der Agent ist nicht erreichbar.');
+      refuse('cameras', unreachableDe);
     } finally {
       setCamScanning(false);
     }
-  }, [stopPreview, agentStatus]);
+  }, [stopPreview, agentStatus, onWindows, refuse, unreachableDe]);
 
   const handleSaveRoles = useCallback(async () => {
     // Drop anything the profile does not allow, which on a both-role profile is
@@ -446,18 +508,19 @@ export default function SystemPage() {
       .filter(([, r]) => allowedCameraRoles.includes(r))
       .map(([path, role]) => ({ path, role }));
     setSavingRoles(true);
+    setRefusal(null);
     await stopPreview();
     try {
       const { ok, data } = await sysFetch('/cameras/roles', { method: 'POST', body: { cameras } });
-      if (ok) toast.success(data.message || 'Kameras zugeordnet.');
-      else toast.error(data.message || 'Zuordnung fehlgeschlagen.');
+      if (ok) toast.success(saidBy(data, 'Kameras zugeordnet.'));
+      else refuse('cameras', data.message || 'Zuordnung fehlgeschlagen.');
     } catch {
-      toast.error('Der Agent ist nicht erreichbar.');
+      refuse('cameras', unreachableDe);
     } finally {
       setSavingRoles(false);
       refreshAgentStatus();
     }
-  }, [roles, allowedCameraRoles, stopPreview, refreshAgentStatus]);
+  }, [roles, allowedCameraRoles, stopPreview, refreshAgentStatus, refuse, saidBy, unreachableDe]);
 
   // ── Umgebung starten / stoppen ─────────────────────────────────────────────
   // `armFallsConfirmed`: the student confirmed that the start recreates the
@@ -465,44 +528,58 @@ export default function SystemPage() {
   // page whose status did not know the arm runs learns it from the agent's 409.
   const handleStartEnv = useCallback(async (armFallsConfirmed = false) => {
     setStartingEnv(true);
+    setRefusal(null);
     await stopPreview();
     try {
       const { ok, data } = await sysFetch('/environment/start', {
         method: 'POST',
         body: armFallsConfirmed ? { cloud_only: cloudOnly, arm_falls_confirmed: true } : { cloud_only: cloudOnly },
       });
-      if (ok) toast.success(data.message || 'Roboter-Umgebung gestartet.');
+      if (ok) toast.success(saidBy(data, 'Roboter-Umgebung gestartet.'));
       else if (data.code === 'arm_running' && !armFallsConfirmed) setStartFallsOpen(true);
-      else toast.error(data.message || 'Start fehlgeschlagen.');
+      else refuse('start', data.message || 'Start fehlgeschlagen.');
     } catch {
-      toast.error('Der Agent ist nicht erreichbar.');
+      refuse('start', unreachableDe);
     } finally {
       setStartingEnv(false);
       refreshAgentStatus();
     }
-  }, [cloudOnly, stopPreview, refreshAgentStatus]);
+  }, [cloudOnly, stopPreview, refreshAgentStatus, refuse, saidBy, unreachableDe]);
 
   const stopEnvironment = useCallback(async () => {
     setStoppingEnv(true);
+    setRefusal(null);
     try {
       const { ok, data } = await sysFetch('/environment/stop', { method: 'POST' });
-      if (ok) toast.success(data.message || 'Roboter-Umgebung gestoppt.');
-      else toast.error(data.message || 'Stopp fehlgeschlagen.');
+      if (ok) toast.success(saidBy(data, 'Roboter-Umgebung gestoppt.'));
+      else refuse('stop', data.message || 'Stopp fehlgeschlagen.');
     } catch {
-      toast.error('Der Agent ist nicht erreichbar.');
+      refuse('stop', unreachableDe);
     } finally {
       setStoppingEnv(false);
       refreshAgentStatus();
     }
-  }, [refreshAgentStatus]);
+  }, [refreshAgentStatus, refuse, saidBy, unreachableDe]);
 
+  // The pressed button is shut while it works, and the keyboard would begin again
+  // at the page's top: it goes on where the state is said.
+  const envStateRef = useRef(null);
+  useEffect(() => {
+    const { activeElement } = document;
+    if (onWindows && (startingEnv || stoppingEnv) && (activeElement === document.body || activeElement?.disabled)) {
+      envStateRef.current?.focus({ preventScroll: true });
+    }
+  }, [onWindows, startingEnv, stoppingEnv]);
+
+  // A station says when the arm lies limp already: then no stop lets it fall.
+  const armLiesLimp = agentStatus?.arm?.torqued === false;
   const handleStopEnv = useCallback(() => {
-    if (towerStopApplies && stopNeedsTowerWarning(towerState)) {
+    if (towerStopApplies && !armLiesLimp && stopNeedsTowerWarning(towerState)) {
       setTowerStopOpen(true);
       return;
     }
     stopEnvironment();
-  }, [towerStopApplies, towerState, stopEnvironment]);
+  }, [towerStopApplies, armLiesLimp, towerState, stopEnvironment]);
 
   const cancelTowerStop = useCallback(() => setTowerStopOpen(false), []);
   const confirmTowerStop = useCallback(() => {
@@ -521,13 +598,14 @@ export default function SystemPage() {
   // ── Factory reset (double confirm) ─────────────────────────────────────────
   const handleReset = useCallback(async () => {
     setResetting(true);
+    setRefusal(null);
     try {
       const { ok, data } = await sysFetch('/factory-reset', {
         method: 'POST',
         body: { confirm: true, confirm_again: true, confirm_text: resetWord },
       });
       if (ok) {
-        toast.success(data.message || 'Daten zurückgesetzt.', { duration: 8000 });
+        toast.success(saidBy(data, 'Daten zurückgesetzt.'), { duration: 8000 });
         // The reset returned the Pi to UNCLAIMED and answered its new setup
         // code once: hand it to the claim screen (memory only), which the page
         // shows next, prefilled.
@@ -535,35 +613,37 @@ export default function SystemPage() {
           setPiResetCode(data.setup_code);
         }
       } else {
-        toast.error(data.message || 'Zurücksetzen fehlgeschlagen.');
+        refuse('reset', data.message || 'Zurücksetzen fehlgeschlagen.');
       }
     } catch {
-      toast.error('Der Agent ist nicht erreichbar.');
+      refuse('reset', unreachableDe);
     } finally {
       setResetting(false);
       setResetStep(0);
       setResetWord('');
       refreshAgentStatus();
     }
-  }, [refreshAgentStatus, resetWord]);
+  }, [refreshAgentStatus, resetWord, refuse, saidBy, unreachableDe]);
 
   // ── Netzwerk-Check ─────────────────────────────────────────────────────────
   const handleNetCheck = useCallback(async () => {
     setNetChecking(true);
+    setRefusal(null);
     try {
       const { ok, data } = await sysFetch('/netzwerk-check');
       if (ok) setNetCheck(data);
       else {
+        const says = 'Netzwerk-Check fehlgeschlagen.';
         setNetCheck(null);
-        toast.error('Netzwerk-Check fehlgeschlagen.');
+        refuse('network', onWindows ? data.message || says : says);
       }
     } catch {
       setNetCheck(null);
-      toast.error('Der Agent ist nicht erreichbar.');
+      refuse('network', unreachableDe);
     } finally {
       setNetChecking(false);
     }
-  }, []);
+  }, [onWindows, refuse, unreachableDe]);
 
   // ── Protokoll (SSE) ────────────────────────────────────────────────────────
   useEffect(() => {
@@ -587,14 +667,25 @@ export default function SystemPage() {
   const armsBoth = !!arms.both;
   const robotTierUp = !!agentStatus?.robot_tier_up;
   const managerUp = !!agentStatus?.manager_up;
+  const station = onWindows
+    ? readStation(agentStatus, { starting: startingEnv && !cloudOnly, stopping: stoppingEnv, silent: agentReachable === false })
+    : null;
+  const silent = !!station && agentReachable === false;
+  const underWay = !silent && (startingEnv || stoppingEnv || (!!station?.environment.line && station.active));
+  const envRuns = station ? station.up : robotTierUp;
+  // The answer to a press stands in the refusal; the same sentence is not said twice.
+  const followerSays = station && !(station.looking && station.follower.code === 'not_asked')
+    && !(refusal?.where === 'arms' && refusal.text === station.follower.message)
+    ? station.follower.message : '';
   // „Arm(e) scannen", „Jetzt aktualisieren" and „Daten zurücksetzen" stop the
   // robot tier and „Umgebung starten" recreates what of it runs, which takes
   // the arm's torque off: while the ARM container runs they ask first
   // (ArmFallsDialog; warning only, Rule §2), also when the rest of the tier is
   // down (RV2P-2). With no arm container there is no torque to lose, so no
-  // question.
-  const armRunning = armContainerRunning(agentStatus);
-  const askScanArms = (force) => (armRunning ? setScanFalls({ force }) : handleScanArms(force));
+  // question. A station asks by its own word for the arm (armMayFall), and not
+  // before a scan while the environment runs: it refuses that and stops nothing.
+  const armRunning = armMayFall(agentStatus);
+  const askScanArms = (force) => (armRunning && !station?.active ? setScanFalls({ force }) : handleScanArms(force));
   const askUpdate = () => (armRunning ? setUpdateFallsOpen(true) : handleUpdate());
   const askStartEnv = () => (!cloudOnly && armRunning ? setStartFallsOpen(true) : handleStartEnv());
   // PROFILE-AWARE readiness, computed by the agent against the selected
@@ -636,16 +727,34 @@ export default function SystemPage() {
     ? `/api/system/cameras/preview?device=${encodeURIComponent(previewDevice)}`
     : null;
 
+  const refusedAt = (where) => refusal?.where === where && <Refusal>{refusal.text}</Refusal>;
+  // On a station the arms' card shows what the arm link found, whatever the
+  // profile's row says of a leader: it always offers one (owner R6).
+  const armsTitle = onWindows ? 'Arme verbinden' : (scanRequiresLeader ? 'Arme scannen' : 'Arm scannen');
+  const startNeeds = station
+    ? station.startNeeds
+    : scanRequiresLeader
+    ? 'Bitte zuerst beide Arme scannen (oder Cloud-Modus wählen).'
+    : 'Bitte zuerst den Roboterarm scannen (oder Cloud-Modus wählen).';
+
   return (
     <div className="h-full w-full overflow-y-auto">
       <div className="eb-shell">
         <SectionHeader
           size="md"
-          eyebrow={<span className="su-sys-eyebrow">Orange Pi</span>}
+          eyebrow={<span className="su-sys-eyebrow">{onWindows ? 'Windows-PC' : 'Orange Pi'}</span>}
           title="System"
-          description="Richte deinen Roboter ein: Arme und Kameras scannen, Umgebung starten, aktualisieren."
+          description={onWindows
+            ? 'Richte deinen Roboter ein: Arme verbinden, Kameras zuordnen, Umgebung starten.'
+            : 'Richte deinen Roboter ein: Arme und Kameras scannen, Umgebung starten, aktualisieren.'}
           className="mb-6 md:mb-8"
         />
+
+        {silent && (
+          <p role="status" className="mb-4 rounded-[var(--radius-sm)] bg-[var(--bg-sunk)] p-3 text-sm text-[var(--ink-2)]">
+            {STATION_DE.silent}
+          </p>
+        )}
 
         {/* System-files drift the agent could NOT repair. `system_files_stale`
             is set at exactly ONE place in agent.py — the branch where a repair
@@ -679,7 +788,7 @@ export default function SystemPage() {
             The origin version is resolved by `driftOriginVersion` above (null
             = omit): suppressed when it equals `agent_version` or is absent, and
             type-gated so a malformed payload cannot leak or throw. */}
-        {agentStatus?.system_files_stale && (
+        {!onWindows && agentStatus?.system_files_stale && (
           <div
             role="status"
             className="mb-4 rounded-[var(--radius-sm)] bg-[var(--bg-sunk)] p-3 text-sm text-[var(--ink-2)]"
@@ -705,7 +814,9 @@ export default function SystemPage() {
         <div className="su-sys-grid">
         {/* Pi-IP-Anzeige + Verbindungszustand. A grid item of its own (D29):
             below 1500 px it takes the full row above both columns, so the
-            address stays large; from 1500 px it heads the first column. */}
+            address stays large; from 1500 px it heads the first column. The
+            Pi's alone: a station's window is on the PC it speaks of. */}
+        {!onWindows && (
         <Card className="su-sys-card su-sys-addr" padded={false}>
           <div className="su-sys-addr__main">
             <div className="su-lab">
@@ -746,8 +857,10 @@ export default function SystemPage() {
             </StatusChip>
           </div>
         </Card>
+        )}
 
-        <div className="su-sys-col su-sys-col--a">
+        {/* Without the address plate the first column takes its row too. */}
+        <div className="su-sys-col su-sys-col--a" style={onWindows ? { gridRow: '1 / span 2' } : undefined}>
 
         {/* Modus — Robotertyp + Cloud-Modus.
             ONE card, deliberately: the Windows twin puts both in a single
@@ -763,7 +876,7 @@ export default function SystemPage() {
             type is hardset at start and the arm container branches on it) and
             in cloud-only mode (no robot, so the type is irrelevant). */}
         <Step title="Modus">
-          {robotProfiles.length > 0 && (
+          {robotProfiles.length > (onWindows ? 1 : 0) && (
             <div className="mb-4">
               <label
                 htmlFor="eb-robot-type"
@@ -819,13 +932,16 @@ export default function SystemPage() {
               </span>
               </div>
               <p className="mt-2 text-[13px] text-[var(--ink-2)]">
-                Wähle, welcher Roboter an diesem Pi angeschlossen ist.{' '}
+                {onWindows
+                  ? 'Wähle, welcher Roboter an diesem PC angeschlossen ist.'
+                  : 'Wähle, welcher Roboter an diesem Pi angeschlossen ist.'}{' '}
                 {scanRequiresLeader
                   ? 'Dieser Typ braucht beide Arme — Leader und Follower.'
                   : 'Dieser Typ braucht nur einen Arm — ein Leader-Arm wird nicht benötigt.'}{' '}
                 Der Typ lässt sich nur ändern, solange die Roboter-Umgebung
                 gestoppt ist.
               </p>
+              {refusedAt('type')}
               {maintenanceLocked && (
                 <p className="mt-1 text-[13px] text-[var(--ink-2)]" data-testid="maintenance-only-type">
                   {MAINTENANCE_ONLY_DE}
@@ -861,11 +977,13 @@ export default function SystemPage() {
                 `omx_full` is unchanged. Do not "re-sync" this with the GUI. */}
             <Step
               n="A"
-              title={scanRequiresLeader ? 'Arme scannen' : 'Arm scannen'}
+              title={armsTitle}
               right={
-                <Pill tone={hardwareReady ? 'success' : 'neutral'}>
-                  <Led tone={hardwareReady ? 'ok' : 'off'} size={7} />
-                  {hardwareReady
+                <Pill tone={hardwareReady && !silent ? 'success' : 'neutral'}>
+                  <Led tone={hardwareReady && !silent ? 'ok' : 'off'} size={7} />
+                  {station
+                    ? (silent ? 'Unbekannt' : armsWordsDe(station))
+                    : hardwareReady
                     ? (scanRequiresLeader ? 'Beide Arme erkannt' : 'Arm erkannt')
                     : 'Nicht erkannt'}
                 </Pill>
@@ -878,12 +996,18 @@ export default function SystemPage() {
                   „Follower" only means anything opposite a leader. */}
               <div className="su-sys-scan">
               {/* The radar (decorative): it sweeps while scanning; a found arm is a blip. */}
-              <Screen className={`su-sys-radar${scanning ? ' su-sys-radar--on' : ''}`} aria-hidden="true">
+              <Screen className={`su-sys-radar${scanning || station?.looking ? ' su-sys-radar--on' : ''}`} aria-hidden="true">
                 <span className="su-sys-radar__sweep" />
-                {scanRequiresLeader && arms.leader ? <span className="su-sys-radar__blip su-sys-radar__blip--l" /> : null}
-                {arms.follower ? <span className="su-sys-radar__blip su-sys-radar__blip--f" /> : null}
+                {(station ? station.leader.usable : scanRequiresLeader && arms.leader) ? <span className="su-sys-radar__blip su-sys-radar__blip--l" /> : null}
+                {(station ? station.follower.usable : arms.follower) ? <span className="su-sys-radar__blip su-sys-radar__blip--f" /> : null}
               </Screen>
               <div className="su-sys-scan__side">
+              {station ? (
+                <div className="grid grid-cols-1 gap-3 mb-3">
+                  <StationArm label="Leader" arm={station.leader} says={station.leader.message} />
+                  <StationArm label="Follower" arm={station.follower} says={followerSays} />
+                </div>
+              ) : (
               <div className={`grid grid-cols-1 ${scanRequiresLeader ? 'lg:grid-cols-1' : ''} gap-3 mb-3`}>
                 {scanRequiresLeader && (
                   <div className="su-sys-well">
@@ -902,14 +1026,13 @@ export default function SystemPage() {
                   </div>
                 </div>
               </div>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 <Btn variant="primary" onClick={() => askScanArms(false)} disabled={scanning}>
-                  {scanning
-                    ? 'Wird gescannt …'
-                    : (scanRequiresLeader ? 'Arme scannen' : 'Arm scannen')}
+                  {scanning ? (onWindows ? 'Wird verbunden …' : 'Wird gescannt …') : armsTitle}
                 </Btn>
                 <Btn variant="secondary" onClick={() => askScanArms(true)} disabled={scanning}>
-                  Vollständig neu scannen
+                  {onWindows ? 'Vollständig neu suchen' : 'Vollständig neu scannen'}
                 </Btn>
               </div>
               </div>
@@ -919,10 +1042,30 @@ export default function SystemPage() {
                   {scanMsg}
                 </p>
               )}
-              {scanFailed && (
+              {refusedAt('arms')}
+              {station && (
+                <div className="mt-3 space-y-1 text-sm text-[var(--ink-2)] empty:hidden">
+                  {station.looking && <p>{STATION_DE.looking}</p>}
+                  {station.follower.usable && !station.leader.usable && <p>{STATION_DE.withoutLeader}</p>}
+                  {station.kitLine && (
+                    <p data-testid="kit-line" className={station.kitLine.skipped ? 'text-[color:var(--amber)]' : undefined}>
+                      {station.kitLine.text}
+                    </p>
+                  )}
+                  {station.untrustedLine && <p className="text-[color:var(--amber)]">{station.untrustedLine}</p>}
+                </div>
+              )}
+              {scanFailed && (!station || station.cablesHelp) && (
                 <div className="mt-3 rounded-[14px] bg-[var(--amber-wash)] p-3 text-sm text-[color:var(--amber)]">
                   <div className="font-medium mb-1">Hilfe bei Problemen</div>
                   <ul className="list-disc pl-5 space-y-1">
+                    {station ? (
+                      <>
+                        <li>USB-Kabel und 12-V-Netzteil prüfen.</li>
+                        <li>Danach „Arme verbinden“ noch einmal klicken.</li>
+                      </>
+                    ) : (
+                      <>
                     <li>
                       {scanRequiresLeader
                         ? 'Beide Arme über USB anschließen und einschalten (12-V-Netzteil).'
@@ -934,6 +1077,8 @@ export default function SystemPage() {
                       {' '}<span className="font-mono">video</span> sein.
                     </li>
                     <li>USB-Kabel neu einstecken und erneut scannen.</li>
+                      </>
+                    )}
                   </ul>
                 </div>
               )}
@@ -941,7 +1086,7 @@ export default function SystemPage() {
 
             {/* Schritt C — Kameras */}
             <Step
-              n="C"
+              n={onWindows ? 'B' : 'C'}
               title="Kameras"
               right={
                 <Btn size="sm" variant="secondary" onClick={handleScanCameras} disabled={camScanning}>
@@ -951,7 +1096,9 @@ export default function SystemPage() {
             >
               {scanCameras.length === 0 ? (
                 <p className="text-sm text-[var(--ink-2)]">
-                  Noch keine Kameras gesucht. „Kameras suchen" klicken.
+                  {onWindows
+                    ? 'Noch keine Kameras gesucht. „Kameras suchen“ klicken.'
+                    : 'Noch keine Kameras gesucht. „Kameras suchen" klicken.'}
                 </p>
               ) : (
                 <div className="space-y-3">
@@ -1019,12 +1166,17 @@ export default function SystemPage() {
                   <div className="su-lab mb-1">
                     Vorschau
                   </div>
+                  {previewFailed ? (
+                    <p className="text-sm text-[var(--ink-2)]">{STATION_DE.noPreview}</p>
+                  ) : (
                   <img
                     src={previewSrc}
                     alt="Kameravorschau"
                     className="max-w-full rounded-[var(--radius-sm)] border border-[var(--line)] bg-black"
                     style={{ maxHeight: 320 }}
+                    onError={onWindows ? () => setPreviewFailed(true) : undefined}
                   />
+                  )}
                 </div>
               )}
 
@@ -1066,6 +1218,8 @@ export default function SystemPage() {
                   {sceneCameraHint}
                 </div>
               )}
+              {station?.captureLine && <p className="mt-3 text-sm text-[color:var(--amber)]">{station.captureLine}</p>}
+              {refusedAt('cameras')}
             </Step>
           </>
         )}
@@ -1074,9 +1228,13 @@ export default function SystemPage() {
         <div className="su-sys-col su-sys-col--b">
         {/* Umgebung starten / stoppen */}
         <Card title="Roboter-Umgebung" titleStyle="serif" className="su-sys-card">
-          <p className="text-sm text-[var(--ink-2)] mb-3">
+          <p ref={envStateRef} tabIndex={station ? -1 : undefined} className="text-sm text-[var(--ink-2)] mb-3" aria-live={station ? 'polite' : undefined}>
             {cloudOnly
               ? 'Im Cloud-Modus läuft die Weboberfläche bereits — Roboter-Start nicht nötig.'
+              : station
+              ? (station.environment.line || (station.up
+                ? `Die Roboter-Umgebung läuft.${station.leader.usable ? ' Zum Aufnehmen wechsle zur Aufnahme.' : ''}`
+                : 'Startet den Roboterarm und die Kameras. Voraussetzung: Follower-Arm erkannt.'))
               : robotTierUp
               ? 'Die Roboter-Umgebung läuft. Zum Aufnehmen wechsle zur Aufnahme.'
               : scanRequiresLeader
@@ -1087,12 +1245,14 @@ export default function SystemPage() {
               while it starts or stops. Words from the page's own chips. */}
           <Screen className="su-sys-env" aria-hidden="true">
             <Led
-              tone={startingEnv || stoppingEnv ? 'sig' : robotTierUp ? 'ok' : 'off'}
-              pulse={startingEnv || stoppingEnv || robotTierUp ? 'breathe' : 'none'}
+              tone={underWay ? 'sig' : envRuns ? 'ok' : 'off'}
+              pulse={underWay || envRuns ? 'breathe' : 'none'}
               size={12}
             />
-            <span className="su-sys-env__word su-dot">{robotTierUp ? 'läuft' : 'gestoppt'}</span>
-            <span className={`su-sys-env__dots${startingEnv || stoppingEnv ? ' su-sys-env__dots--on' : ''}`}>
+            <span className="su-sys-env__word su-dot">
+              {station ? station.environment.word : robotTierUp ? 'läuft' : 'gestoppt'}
+            </span>
+            <span className={`su-sys-env__dots${underWay ? ' su-sys-env__dots--on' : ''}`}>
               {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => <i key={i} style={{ '--i': i }} />)}
             </span>
           </Screen>
@@ -1100,21 +1260,15 @@ export default function SystemPage() {
             <Btn
               variant="primary"
               onClick={askStartEnv}
-              disabled={startingEnv || (!cloudOnly && robotTierUp) || !canStart}
-              title={
-                !canStart
-                  ? (scanRequiresLeader
-                      ? 'Bitte zuerst beide Arme scannen (oder Cloud-Modus wählen).'
-                      : 'Bitte zuerst den Roboterarm scannen (oder Cloud-Modus wählen).')
-                  : undefined
-              }
+              disabled={startingEnv || (!cloudOnly && (station ? station.active : robotTierUp)) || !canStart}
+              title={!canStart ? startNeeds : undefined}
             >
-              {startingEnv ? 'Wird gestartet …' : 'Umgebung starten'}
+              {startingEnv || station?.starting ? 'Wird gestartet …' : 'Umgebung starten'}
             </Btn>
             <Btn
               variant="secondary"
               onClick={handleStopEnv}
-              disabled={stoppingEnv || (!robotTierUp && !cloudOnly)}
+              disabled={stoppingEnv || (!(station ? station.canStop : robotTierUp) && !cloudOnly)}
             >
               {stoppingEnv ? 'Wird gestoppt …' : 'Stoppen'}
             </Btn>
@@ -1128,9 +1282,9 @@ export default function SystemPage() {
           <ArmFallsDialog
             open={!!scanFalls}
             idPrefix="scan-falls"
-            title={SCAN_TITLE_DE}
-            text={SCAN_DE}
-            confirmLabel={SCAN_ANYWAY_DE}
+            title={onWindows ? STATION_ARM_TITLE_DE : SCAN_TITLE_DE}
+            text={onWindows ? STATION_ARM_DE : SCAN_DE}
+            confirmLabel={onWindows ? CONNECT_ANYWAY_DE : SCAN_ANYWAY_DE}
             onCancel={() => setScanFalls(null)}
             onConfirm={() => { const { force } = scanFalls; setScanFalls(null); handleScanArms(force); }}
           />
@@ -1146,18 +1300,30 @@ export default function SystemPage() {
           <ArmFallsDialog
             open={startFallsOpen}
             idPrefix="start-falls"
-            title={START_TITLE_DE}
-            text={START_DE}
+            title={onWindows ? STATION_ARM_TITLE_DE : START_TITLE_DE}
+            text={onWindows ? STATION_ARM_DE : START_DE}
             confirmLabel={START_ANYWAY_DE}
             onCancel={() => setStartFallsOpen(false)}
-            onConfirm={() => { setStartFallsOpen(false); handleStartEnv(true); }}
+            onConfirm={() => { setStartFallsOpen(false); handleStartEnv(!onWindows); }}
           />
           {!cloudOnly && !canStart && (
             <p className="mt-2 text-[13px] text-[var(--ink-2)]">
-              {scanRequiresLeader
+              {station
+                ? station.startNeeds
+                : scanRequiresLeader
                 ? 'Bitte zuerst beide Arme scannen (Schritt A) oder oben „Cloud-Modus" wählen.'
                 : 'Bitte zuerst den Roboterarm scannen (Schritt A) oder oben „Cloud-Modus" wählen.'}
             </p>
+          )}
+          {station?.ended && <Refusal ago={station.ended.ago} calm={station.endedAsAsked}>{station.ended.message}</Refusal>}
+          {/* A start that was refused is history once the environment runs. */}
+          {!station?.up && refusedAt('start')}
+          {refusedAt('stop')}
+          {station && (
+            <div className="mt-3 space-y-1 text-[13px] text-[var(--ink-2)] [overflow-wrap:anywhere] empty:hidden">
+              {station.proxyNotes.map((line, i) => <p key={i}>{line}</p>)}
+              {station.sandboxLine && <p>{station.sandboxLine}</p>}
+            </div>
           )}
         </Card>
 
@@ -1166,10 +1332,14 @@ export default function SystemPage() {
           title="Aktualisierung"
           titleStyle="serif"
           right={
-            <span className="text-[13px] text-[var(--ink-2)]">{fmtAge(agentStatus?.images)}</span>
+            <span className="text-[13px] text-[var(--ink-2)]">
+              {station ? station.version && `Version ${station.version}` : fmtAge(agentStatus?.images)}
+            </span>
           }
           className="su-sys-card"
         >
+          {station ? <p className="text-sm text-[var(--ink-2)]">{station.updateLine}</p> : (
+          <>
           <p className="text-sm text-[var(--ink-2)] mb-3">
             Lädt die neuesten Container-Images. Die Weboberfläche wird zuletzt neu
             gestartet — die Seite lädt sich danach kurz selbst neu.
@@ -1177,6 +1347,8 @@ export default function SystemPage() {
           <Btn variant="secondary" onClick={askUpdate} disabled={updating}>
             {updating ? 'Aktualisierung läuft …' : 'Jetzt aktualisieren'}
           </Btn>
+          </>
+          )}
           {updateJob && (
             <div className="su-sys-well mt-3 text-sm">
               <div className="text-[var(--ink)]">{updateJob.message}</div>
@@ -1204,9 +1376,11 @@ export default function SystemPage() {
           className="su-sys-card"
         >
           <p className="text-sm text-[var(--ink-2)] mb-3">
-            Prüft, ob Cloud, Registry und Hugging Face erreichbar sind und ob die
-            Uhrzeit stimmt — die häufigsten Ursachen für Fehler im Schulnetz.
+            {onWindows
+              ? 'Prüft, ob der Cloud-Dienst, die Anmeldung, Hugging Face und die Cloud-Inferenz erreichbar sind und ob die Uhrzeit stimmt — die häufigsten Ursachen für Fehler im Schulnetz.'
+              : 'Prüft, ob Cloud, Registry und Hugging Face erreichbar sind und ob die Uhrzeit stimmt — die häufigsten Ursachen für Fehler im Schulnetz.'}
           </p>
+          {refusedAt('network')}
           {netCheck && Array.isArray(netCheck.checks) ? (
             <ul className="space-y-2">
               {netCheck.checks.map((c) => (
@@ -1269,9 +1443,12 @@ export default function SystemPage() {
         {/* Daten zurücksetzen */}
         <Card title="Daten zurücksetzen" titleStyle="serif" className="su-sys-card">
           <p className="text-sm text-[var(--ink-2)] mb-3">
-            Löscht Datensätze, den Hugging-Face-Zwischenspeicher und die
-            Roboter-Studio-Kalibrierung. Das kann nicht rückgängig gemacht werden.
+            {onWindows
+              ? 'Löscht die Datensätze, den Hugging-Face-Zwischenspeicher und die Kalibrierung dieses Windows-Kontos sowie die Einstellungen des Roboters. Das kann nicht rückgängig gemacht werden.'
+              : 'Löscht Datensätze, den Hugging-Face-Zwischenspeicher und die Roboter-Studio-Kalibrierung. Das kann nicht rückgängig gemacht werden.'}
           </p>
+          {station?.reset && <Refusal ago={station.reset.ago} calm={!station.resetFailed}>{station.reset.message}</Refusal>}
+          {refusedAt('reset')}
           {maintenanceLocked && (
             <p className="text-sm text-[var(--ink-2)]" data-testid="maintenance-only-reset">
               {MAINTENANCE_ONLY_DE}
@@ -1288,7 +1465,9 @@ export default function SystemPage() {
           {!maintenanceLocked && resetStep === 1 && (
             <div className="rounded-[14px] bg-[var(--danger-wash)] p-3">
               <p className="text-sm text-[color:var(--danger)] mb-2">
-                Wirklich alle Daten löschen? Datensätze und Kalibrierung gehen verloren.
+                {onWindows
+                  ? 'Wirklich alle EduBotics-Daten dieses Windows-Kontos löschen? Datensätze und Kalibrierung gehen verloren.'
+                  : 'Wirklich alle Daten löschen? Datensätze und Kalibrierung gehen verloren.'}
               </p>
               {armRunning && (
                 <p className="text-sm font-semibold text-[color:var(--danger)] mb-2" data-testid="reset-arm-falls">
@@ -1304,9 +1483,9 @@ export default function SystemPage() {
           {!maintenanceLocked && resetStep === 2 && (
             <div className="rounded-[14px] bg-[var(--danger-wash)] p-3 shadow-[inset_0_0_0_1px_#F1C4C4]">
               <p className="text-sm font-medium text-[color:var(--danger)] mb-2">
-                Letzte Bestätigung: Dies löscht endgültig alle lokalen Daten. Danach
-                ist der Roboter nicht mehr eingerichtet und braucht den neuen
-                Einrichtungscode, den du gleich siehst.
+                {onWindows
+                  ? 'Letzte Bestätigung: Dies löscht endgültig alle EduBotics-Daten dieses Windows-Kontos. Danach müssen die Kameras neu zugeordnet werden.'
+                  : 'Letzte Bestätigung: Dies löscht endgültig alle lokalen Daten. Danach ist der Roboter nicht mehr eingerichtet und braucht den neuen Einrichtungscode, den du gleich siehst.'}
               </p>
               <label className="block mb-2">
                 <span className="text-xs text-[var(--ink-2)] block mb-1">

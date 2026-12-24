@@ -14,12 +14,19 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import LeaderToggle from '../LeaderToggle';
+
+vi.mock('react-redux', () => ({ __esModule: true, useSelector: (sel) => sel({ tasks: { taskStatus: {} } }) }));
+const page = vi.hoisted(() => ({ of: {} }));
+vi.mock('../../../utils/piMode', async (importOriginal) => ({ ...(await importOriginal()), usePiMode: () => page.of }));
 
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'LeaderToggle.jsx'), 'utf8');
 
 describe('the leader switch always carries an Origin', () => {
   it('posts through rsFetch with the default (CORS) mode and nothing that strips Origin', () => {
-    expect(SRC).toMatch(/rsFetch\(rsControlBase\(piMode\), path, \{ method: 'POST' \}, TOGGLE_TIMEOUT_MS\)/);
+    expect(SRC).toMatch(/rsFetch\(rsControlBase\(systemHost\), path, \{ method: 'POST' \}, TOGGLE_TIMEOUT_MS\)/);
     expect(SRC).toMatch(/await fetch\(`\$\{base\}\$\{path\}`, \{ \.\.\.options, signal: ctrl\.signal \}\)/);
     expect(SRC).not.toMatch(/\bmode\s*:/);
     expect(SRC).not.toMatch(/referrerPolicy/);
@@ -30,5 +37,29 @@ describe('the leader switch always carries an Origin', () => {
     const { rsControlBase } = await import('../../../utils/piMode');
     expect(rsControlBase(false)).toBe('http://localhost:8769');
     expect(rsControlBase(true)).toBe('/api/system');
+  });
+});
+
+// RC-5 (spec C): in the native app's window the switch belongs to the station that serves the page. :8769 on that PC is the
+// old product's: it would answer with the state of its own robot, and refuse the switch.
+describe('where the leader switch sends its requests', () => {
+  const requests = async (of) => {
+    page.of = { piModeResolved: true, ...of };
+    global.fetch = vi.fn(() => Promise.resolve({
+      ok: true, status: 200, json: () => Promise.resolve({ ok: true, follower_only: true, has_leader: true }),
+    }));
+    render(<LeaderToggle isActive />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Leader verbinden' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Verbinden' }));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(2));
+    return global.fetch.mock.calls.map(([url]) => url);
+  };
+
+  it.each([
+    ['the native app\'s window', { piMode: false, stationMode: true, systemHost: true }, '/api/system'],
+    ['an Orange Pi', { piMode: true, stationMode: false, systemHost: true }, '/api/system'],
+    ['today\'s Windows window', { piMode: false, stationMode: false, systemHost: false }, 'http://localhost:8769'],
+  ])('%s', async (_, of, base) => {
+    expect(await requests(of)).toEqual([`${base}/roboter-studio/status`, `${base}/roboter-studio/leader-enable`]);
   });
 });

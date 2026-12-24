@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "At the end of a session the flush passes over the one file another program holds and does not wait",
+ "changes": [
+  ".claude/rules/recording-session.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

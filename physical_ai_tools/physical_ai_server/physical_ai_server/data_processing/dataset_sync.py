@@ -41,6 +41,7 @@ from __future__ import annotations
 
 from collections import Counter
 import datetime
+import errno
 import hashlib
 import importlib
 import importlib.util
@@ -119,6 +120,42 @@ def session_marker_path(root) -> Path:
     return root.parent / (root.name + SESSION_MARKER_SUFFIX)
 
 
+UNREADABLE = 'unreadable'                 # daten/contract.py::UNREADABLE_DIGEST
+
+
+def is_what_was_shown(folder, digest) -> bool:
+    """Is the dataset still what the student decided on? ``digest``: its content's, as the page got it, or ``UNREADABLE`` for
+    one whose files the robot could not read for minutes; then they still must not be. Where nothing at all can be opened,
+    nothing is known of this dataset: that is raised, as every other trouble is."""
+    try:
+        return meta_digest(folder) == digest
+    except OSError as e:
+        if (digest != UNREADABLE or not P.platform_compat.unreadable(e)
+                or e.errno in (errno.EMFILE, errno.ENFILE, errno.ENOMEM)):
+            raise
+        return True
+
+
+def holds_no_take(folder) -> bool:
+    """Neither rows nor a video, not even a torn one: what a lesson leaves that ended before its first saved episode."""
+    return not any(P.platform_compat.files_below(Path(folder) / part) for part in ('data', 'videos'))
+
+
+def note_damage(root) -> None:
+    """A gate, an edit or a Start found this dataset damaged, or LeRobot refuses it and nobody knows why: Daten offers
+    „Reparieren“ beside everything else. No crash marker, which is a dead session's and locks: the student can still
+    look at it and delete the take himself. The note is of the content now (``is_damaged``), so whatever changes the
+    dataset voids it. The caller holds the dataset. Never raises: without the note the next look finds the damage again."""
+    try:
+        update_record(root, folder_id(root), damaged=meta_digest(P.live_dir(root)))
+    except OSError as e:
+        print(f'{folder_id(root)} is damaged, not noted: {e!r}', file=sys.stderr, flush=True)
+
+
+def is_damaged(record, digest) -> bool:
+    return bool(record) and record.get('damaged') == digest
+
+
 def lock_path(root) -> Path:
     """``<ns>/.<name>.lock``: the per-stage lock file (R-19, G-3)."""
     root = Path(root)
@@ -129,6 +166,13 @@ def journal_path(root) -> Path:
     """``<ns>/.<name>.journal.json``: a split's two promotions as one transaction."""
     root = Path(root)
     return root.parent / f'.{root.name}.journal.json'
+
+
+def edit_was_cut_off(root) -> bool:
+    """An edit or a download of this dataset ended between its renames: a split's journal or the old copy is still beside it.
+    Until it is settled (``data_editor_v3.settle_edit``) only they know where some of the takes are."""
+    return journal_path(root).exists() or any(
+        os.path.exists(f'{root}{suffix}') for suffix in RESERVED_SUFFIXES if suffix.startswith('.bak'))
 
 
 # D-3 (F1, 2026-12-11): LeRobot's streaming encoder makes one

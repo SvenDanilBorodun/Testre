@@ -19,8 +19,11 @@ import toast from 'react-hot-toast';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import DatenPage from '../DatenPage';
+import ProgressDialog from '../dialogs/ProgressDialog';
 import COPY from '../../../features/editDataset/datenCopy';
-import { fill, plural } from '../../../features/editDataset/model/format';
+import { UNREADABLE_DIGEST } from '../../../features/editDataset/datenContract';
+import { HINT_POLL_MAX_MS, UNREADABLE_SLOW_MS } from '../../../features/editDataset/hooks/useDatenSession';
+import { fill } from '../../../features/editDataset/model/format';
 import {
   FP, OWN, PARTNER, hubEntry, installSidecar, local, makeCommand, makeStore, wrap,
 } from './datenHarness';
@@ -277,10 +280,49 @@ describe('cards (§C3, §G10, H-1, H-3, §G14)', () => {
     world.local = [...world.local, { id: id('held'), ns: id('held').split('/')[0], name: 'omx_f_held', state: 'unreadable' }];
     await mount();
     await waitFor(() => expect(card(id('held'))).not.toBeNull());
-    expect(cardText(id('held'))).toContain('Gerade nicht lesbar – ein anderes Programm benutzt diesen Datensatz.');
+    expect(cardText(id('held'))).toContain('Gerade nicht lesbar. Die Seite versucht es gleich noch einmal.');
     expect(cardText(id('held'))).not.toContain('Unvollständig');
     expect(card(id('held')).querySelectorAll('button')).toHaveLength(0);
     expect(card(id('cur'))).not.toBeNull();
+  });
+
+  const H = id('held');
+  const thatNeverAnswers = async () => {
+    world.local = [...world.local, { id: H, ns: OWN, name: 'omx_f_held', state: 'unreadable' }];
+    world.hub = [...world.hub, hubEntry(H)];
+    world.sync = { ...world.sync, [H]: { state: 'unknown', reason: 'not_asked', head: null } };
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await mount();
+      await waitFor(() => expect(card(H)).not.toBeNull());
+      await act(async () => { await vi.advanceTimersByTimeAsync(HINT_POLL_MAX_MS + UNREADABLE_SLOW_MS); });
+      await waitFor(() => expect(cardText(H)).toContain(COPY.card.unreadableStill));
+    } finally { vi.useRealTimers(); }
+  };
+
+  it('one that never answers can be deleted unseen', async () => {
+    await thatNeverAnswers();
+    fireEvent.click(within(card(H)).getByText(COPY.card.deleteWhole));
+    const dlg = await screen.findByRole('dialog');
+    expect(dlg.textContent).toContain('Niemand kann gerade sehen, was in „omx_f_held“ steht.');
+    expect(dlg.textContent).not.toContain('nur hier');
+    const go = within(dlg).getByRole('button', { name: COPY.confirm.deleteDatasetButton });
+    expect(go).toBeDisabled();
+    fireEvent.click(within(dlg).getByRole('checkbox'));
+    fireEvent.click(go);
+    await waitFor(() => expect(commandCalls('delete_dataset')).toEqual([{ dataset: H, meta_digest: UNREADABLE_DIGEST }]));
+  });
+
+  it('or replaced by the online version', async () => {
+    await thatNeverAnswers();
+    fireEvent.click(within(card(H)).getByText(COPY.card.loadOnline));
+    const dlg = await screen.findByRole('dialog');
+    expect(dlg.textContent).toContain(COPY.conflict.losesHere);
+    fireEvent.click(within(dlg).getByRole('button', { name: COPY.pull.button }));
+    await waitFor(() => expect(commandCalls('download')).toEqual([expect.objectContaining(
+      { repo_id: H, target: H, mode: 'replace', revision: `head-${H}`, meta_digest: UNREADABLE_DIGEST },
+    )]));
+    expect(requests.filter((u) => u.includes('hubstate'))).toEqual([]); // the robot could not say anything of the copy here
   });
 
   it('partner cards offer no upload: aria-disabled and the German sentence on a click (H-3)', async () => {
@@ -601,12 +643,22 @@ describe('„Reparieren" (F1): the crashed card asks the robot to rebuild its la
     act(() => setDaten({ busy: [{ id: K, kind: 'edit' }], jobs: [{ job_id: 'job-r', op: 'repair', state: 'running', datasets: [K], outputs: [K], stage: 'copy', done: 1, total: 3, unit: 'steps' }] }));
     expect((await screen.findByRole('dialog')).textContent).toContain(COPY.progress.repairTitle);
     world.local = [local(K, { display_name: 'Würfel', total_episodes: 3 })];
-    finish({ state: 'done', rebuilt: true, intact: false, kept: 3, lost: 2 });
+    finish({ state: 'done', rebuilt: true, intact: false, kept: 3, lost: 2, left_out: [1, 5] });
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith(
-      fill(COPY.toast.repaired, { name: 'Würfel', kept: plural(3, COPY.count.episodeOne, COPY.count.episodeMany), lost: plural(2, COPY.count.episodeOne, COPY.count.episodeMany) }),
-      expect.anything(),
+      '„Würfel“ ist repariert und hat jetzt 3 Episoden. Entfernt, weil nicht mehr vollständig: Episode 1 und 5.', expect.anything(),
     ));
     await waitFor(() => expect(cardText(K)).not.toContain(COPY.card.crashed));
+  });
+
+  it('a save the interruption cut short: its episode is named', async () => {
+    mockCommand = makeCommand({ repair: () => ({ ok: true, code: '', message: '', result: { job_id: 'job-r' } }) });
+    await crashedCard();
+    fireEvent.click(within(card(K)).getByText(COPY.card.repair));
+    await waitFor(() => expect(commandCalls('repair')).toHaveLength(1));
+    world.local = [local(K, { display_name: 'Würfel' })];
+    finish({ state: 'done', rebuilt: false, intact: true, kept: 2, lost: 1, left_out: [3] });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(
+      '„Würfel“ ist wieder in Ordnung. Nur Episode 3 fehlt: Sie wurde nicht fertig gespeichert.', expect.anything()));
   });
 
   it('an intact dataset: nothing was lost but the take that was running', async () => {
@@ -743,6 +795,19 @@ describe('conflict: „Beide behalten" first and default (§E10)', () => {
     act(() => setDaten({ jobs: [{ job_id: 'job-1', op: 'keep_both', state: 'done', datasets: [C], outputs: [C], stage: null, done: 3, total: 3, unit: 'steps' }] }));
     await waitFor(() => expect(screen.queryByTestId('dat-progress')).toBeNull());
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Beide Versionen sind zusammengeführt und hochgeladen (15 Episoden).', expect.anything()));
+  });
+
+  it('a job that takes minutes counts within its step: the page showed no sign of life while a torn table was made again', () => {
+    const steps = COPY.progress.repairSteps;
+    const shown = (row) => {
+      const { container, unmount } = render(<ProgressDialog title="t" steps={steps} step={0} row={row} />);
+      const text = [...container.ownerDocument.querySelectorAll('[data-step-state]')].map((li) => li.textContent);
+      unmount();
+      return text;
+    };
+    expect(shown({ done: 12, total: 50 })).toEqual([`${steps[0]} (12 von 50)`, steps[1], steps[2]]);
+    [null, { done: 0, total: 50 }, { done: 1, total: 1 }].forEach((row) => expect(shown(row)).toEqual(steps));
+    expect(COPY.progress).toMatchObject({ wait: expect.stringContaining('einige Minuten') });
   });
 
   it('the upload compare dialog: „Beide behalten" first and FOCUSED, sending the dialog\'s head', async () => {

@@ -23,6 +23,7 @@ On the pilot V1 on its plain adapter, the arm LIMP throughout (nothing here swit
   outcome and values entered and recorded (no bench hardware access; ``--port`` is not opened).
 - ``--manual C0``: the arm on a scale, unpowered (owner D-20261214-bench-c0-c1b-added): grams, and what else was weighed. Above
   1.1 kg the limp falls and the payload holds are not run (RG-H1's far reach would load the shoulder beyond its overload line).
+- ``--manual S-CAM-9``: the brightness at which the tower camera loses a tag, from the capture process's log (``CAMERAS.md``, B19).
 - ``--manual LEADER-SAMPLES``: the turning force of the loose leader samples (appendix proofs §2), entered as the
   values and recorded the same way.
 
@@ -50,7 +51,8 @@ from lib import announce, bench_bus, driver_ast, hat_bars, keyboard, record  # n
 BENCH_GATES = ("VR1", "VR3", "VR4", "VR9", "VR11", "VR16")
 LEADER_SAMPLES = "LEADER-SAMPLES"
 WEIGHT = "C0"
-MANUAL_GATES = (WEIGHT, "VR5", "VR6", "VR7", "VR8", "VR10", "VR12", "VR13", "VR14", "VR15", LEADER_SAMPLES)
+DARK = "S-CAM-9"
+MANUAL_GATES = (WEIGHT, DARK, "VR5", "VR6", "VR7", "VR8", "VR10", "VR12", "VR13", "VR14", "VR15", LEADER_SAMPLES)
 ARM_IDS = (1, 2, 3, 4, 5, 6)
 SILENT_IDS = (7, 8)
 # What a joint does when its reading rises: the checklist's words, which its test takes from the arm's URDF.
@@ -299,9 +301,24 @@ def weight(ask):
     return {"arm_g": grams, "others": more}
 
 
+def darkness(ask):
+    """At which brightness the picture is too dark (``CAMERAS.md``, B19): the highest one at which a tag was lost, and at which it came too slowly."""
+    def brightness(question, or_never=False):
+        while True:
+            said = ask(question)
+            value = _number(said)
+            if value is not None and 0 <= value <= 255 or or_never and not said.strip():
+                return value
+            print("that is no brightness from the log (0 to 255): type it again")
+    return {"tag_lost_at": brightness("The brightness in the log at which the first tag at the mat's far edge was lost (0 to 255): "),
+            "slow_at": brightness("The highest brightness at which the pictures came slower than 29 a second, or Enter if they never did: ", or_never=True)}
+
+
 def manual_gate(gate, ask):
     if gate == WEIGHT:
         return weight(ask)
+    if gate == DARK:
+        return darkness(ask)
     if gate == LEADER_SAMPLES:
         about = f"{gate}: could the sample be turned and the force read (pass/fail): "
         values = "The force that turns it, per sample (free text, e.g. C001 0.9 N at 100 mm): "

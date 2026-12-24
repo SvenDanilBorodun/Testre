@@ -75,6 +75,8 @@ A value is `keep` or `change` only when the data show it. `STOP`: they show that
 D-20261224-stop-distance-after-the-bench: X5 prints the number in sitting 3, you tell the build session yours). `missing`,
 `older than a change`, `unanswered`, `failed`, `not run`: no answer, and which program gives one.
 
+The app's cameras have a runbook of their own: `CAMERAS.md` (spec C, C4-10).
+
 ## Safety, every session
 
 - A hand near the 12 V switch. Nobody under or beside the arm's fall direction.
@@ -405,6 +407,7 @@ python native/bench/vr_checks.py --manual VR6 --arm-serial V1-0001
 - VR9 (caliper: joint 1's axis above the table), VR11 (joint 4 jogged to ±110° in Roboter Studio — under the
   product, so run that first), VR16 (open the limp claw by hand to about half and hold it; the script reads
   the servo, you read both blades by protractor).
+- `--manual S-CAM-9`: the brightness at which the tower camera loses a tag (`CAMERAS.md`, row B19); no arm is needed for it.
 - `--manual VR5|VR6|VR7|VR8|VR10|VR12|VR13|VR14|VR15`: a gate you ran under today's product; enter its outcome
   and values.
 

@@ -71,6 +71,18 @@ def files_below(path) -> list:
             for file in (Path(folder, name) for name in names) if file.is_file()]
 
 
+def fsync_tree(path, progress=None):
+    """Everything below ``path`` on the disk: the content of every file, and the names of all of them.
+    ``progress(done, total)`` after every file: a slow disk needs minutes for a big dataset."""
+    files = files_below(path)
+    for done, file in enumerate(files, 1):
+        fsync_file(file)
+        if progress is not None:
+            progress(done, len(files))
+    for folder, _, _ in os.walk(path):
+        fsync_folder(folder)
+
+
 def fsync_file(path):
     with open(path, 'r+b') as f:
         os.fsync(f.fileno())

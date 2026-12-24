@@ -546,6 +546,53 @@ class TheStartJudgesACrashMarker(_StartCase):
         self.assertEqual(self.dm._last_warning_message, self.texts().last_episode_lost_de(self.name))
 
 
+class TheStartSettlesAnEditThatWasCutOff(_StartCase):
+    """The boot could not read a split's journal. A lesson on the half that is there was rolled away at the next boot, with
+    the episodes just recorded, and nobody said so (T-m2, 2026-12-24)."""
+
+    def setUp(self):
+        super().setUp()
+        self.bak = pathlib.Path(f'{self.path}.bak_edit')
+        self.build = self.path.with_name('omx_f_neu.tmp_edit')
+        self.journal = START.dataset_sync.journal_path(self.path)
+
+    def half_a_split(self):
+        shutil.copytree(self.path, self.bak)
+        shutil.copytree(self.path, self.build)
+        (self.path / 'REST').write_text('x')
+        START.dataset_sync.write_json_atomic(self.journal, {
+            'op': 'split', 'path': str(self.path), 'new': str(self.path.with_name('omx_f_neu')), 'records': {}})
+
+    def test_the_lesson_is_recorded_on_the_whole_dataset(self):
+        self.half_a_split()
+        self.assertTrue(self.check())
+        self.assertEqual(len(self.opened), 1)
+        self.assertEqual([p.exists() for p in (self.path / 'REST', self.bak, self.build, self.journal)], [False] * 4)
+        self.assertTrue((self.path / 'meta' / 'info.json').is_file())
+
+    def test_while_the_journal_does_not_answer_the_start_is_refused_and_nothing_changes(self):
+        self.half_a_split()
+        self.dm._task_info.push_to_hub = True
+        real = pathlib.Path.read_text
+
+        def read_text(path, *a, **k):
+            if path == self.journal:
+                raise OSError(5, 'Input/output error')
+            return real(path, *a, **k)
+        with mock.patch.object(pathlib.Path, 'read_text', read_text):
+            self.assertFalse(self.check())
+        self.assertEqual(self.dm._last_warning_message, self.texts().dataset_not_now_de(self.name))
+        self.assertEqual((self.opened, self.hub.calls), ([], []))
+        self.assertTrue(all(p.exists() for p in (self.path / 'REST', self.bak, self.build, self.journal)))
+
+    def test_an_old_copy_without_its_dataset_is_the_dataset(self):
+        """An edit ended between its two renames. A new dataset under that name, and the next boot had removed the old one."""
+        self.path.rename(self.bak)
+        self.assertTrue(self.check())
+        self.assertTrue((self.path / 'meta' / 'info.json').is_file())
+        self.assertFalse(self.bak.exists())
+
+
 class TheStartRemovesTheEncodersTempFolders(_StartCase):
     """D-3: LeRobot's streaming encoder makes ``tempfile.mkdtemp(dir=<dataset
     root>)`` per camera and take; a hard end leaves them. Only exactly those

@@ -405,7 +405,7 @@ class TheFramingRule(ProvenanceCase):
             dm._record_rule = 'phase'
             with self.subTest(stamp=stamp), mock.patch('os.open', no_answer):
                 self.assertFalse(self.check(dm))
-                self.assertEqual(dm._last_warning_message, texts().dataset_not_now_de(REPO.split('/')[-1]))
+                self.assertEqual(dm._last_warning_message, texts().dataset_not_now_de(NAME))
                 self.assertEqual(Calls.total(), 0, 'LeRobot opened the dataset')
 
     def test_the_sentence(self):

@@ -2009,6 +2009,7 @@ class DataManager:
             raise HubCheckRefused(repo_id)
 
         # 1./2. The local copy.
+        self._settle_edit(repo_id, root)
         if os.path.exists(root):
             missing = [f for f in ('meta', 'videos', 'data') if not os.path.exists(os.path.join(root, f))]
             if not missing:
@@ -2057,6 +2058,26 @@ class DataManager:
                 return True
             self._sync_base = None                        # absent: the hub holds no dataset
         return False
+
+    def _settle_edit(self, repo_id, root):
+        """An edit of this dataset that was cut off is finished or undone before a lesson is recorded on one half of it
+        (data_editor_v3.settle_edit). Refused while that cannot be decided."""
+        if not dataset_sync.edit_was_cut_off(root):
+            return
+        try:
+            lock = _sibling('hub_sync').stage_lock(root)
+            try:
+                _sibling('data_editor_v3').settle_edit(root)
+            finally:
+                _sibling('hub_sync').release_lock(lock)
+        except (OSError, MemoryError) as e:
+            print(f'Start refused for {repo_id}: an edit of it is not settled: {e!r}', file=sys.stderr, flush=True)
+            self._last_warning_message = record_texts_de.dataset_not_now_de(self._students_name())
+            raise HubCheckRefused(repo_id) from e
+
+    def _students_name(self):
+        """The dataset as the student called it."""
+        return str(getattr(self._task_info, 'task_name', '') or '').strip() or self._save_repo_name
 
     def _settle_interrupted_session(self, repo_id, root):
         """F1 (2026-12-11, review D-1/D-2/D-3), before the hub is asked and
@@ -2484,7 +2505,7 @@ class DataManager:
         except Exception as e:
             print(f'Error checking lerobot dataset: {e}')
             if dataset_sync.platform_compat.unreadable(e) and not self._last_warning_message:
-                self._last_warning_message = record_texts_de.dataset_not_now_de(self._save_repo_name.split('/')[-1])
+                self._last_warning_message = record_texts_de.dataset_not_now_de(self._students_name())
             return False
 
     @staticmethod

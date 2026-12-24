@@ -1374,10 +1374,8 @@ class DatenService:
         with_journal = [p for p in found if S.journal_path(p).exists()]
         done = []
         for path in with_journal + [p for p in found if p not in with_journal]:
-            if path not in with_journal and any(S.journal_path(p).exists() for p in with_journal):
-                self._log('leftovers wait for the next start: one may be the other half of a split that is not decided')
-                break
-            outcome = self._recover_one(path)
+            undecided = path not in with_journal and any(S.journal_path(p).exists() for p in with_journal)
+            outcome = self._recover_one(path, keep_builds=undecided)
             if outcome:
                 done.append((f'{path.parent.name}/{path.name}', outcome))
         for path in self._interrupted():
@@ -1454,7 +1452,8 @@ class DatenService:
                 self._sleep(1.0)
         return S.read_json(S.journal_path(path))
 
-    def _recover_one(self, path):
+    def _recover_one(self, path, keep_builds=False):
+        """``keep_builds``: a split is not decided, and a build may be its other half."""
         try:
             journal = self._journal_of(path)
         except (OSError, MemoryError) as e:                        # it names a dataset to hold too
@@ -1478,7 +1477,7 @@ class DatenService:
             outcome = 'recovered'
             if partner is not None or S.journal_path(path).exists():
                 outcome = _mod('data_processing', 'data_editor_v3').recover_split(path) or outcome
-            HS.recover(path)
+            HS.recover(path, keep_builds=keep_builds)
             trash = Path(f'{path}{HS.TRASH_SUFFIX}')
             if trash.exists():
                 shutil.rmtree(trash, ignore_errors=True)

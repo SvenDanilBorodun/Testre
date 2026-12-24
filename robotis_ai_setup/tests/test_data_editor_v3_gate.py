@@ -20,9 +20,11 @@ German, and maps DataEditError to a German response.message.
 """
 
 import ast
+import contextlib
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -634,6 +636,163 @@ class DataEditorV3ModuleTest(_Base):
         self.assertEqual(S.read_record(src)['files'], _files(src))
         self.assertFalse((src.parent / 'ds.bak_edit').exists())
         self.assertFalse(S.journal_path(src).exists())
+
+    # -- an edit that was cut off is settled before the next one (T-m2, 2026-12-24) ------
+
+    def _unread(self, src):
+        """The boot could not read the split's journal: it waits, and ``src`` looks like any other dataset."""
+        sync, real = self.v3._load_sibling('data_processing', 'dataset_sync'), S.read_json
+
+        def read_json(path):
+            if path == S.journal_path(src):
+                raise OSError(5, 'Input/output error')
+            return real(path)
+        return mock.patch.object(sync, 'read_json', read_json)
+
+    def test_an_edit_on_half_a_split_dataset_settles_it_first_and_is_refused(self):
+        """It cleared the backup away, and the moved episodes were nowhere."""
+        whole = ['ds:0', 'ds:1', 'ds:2', 'ds:3']
+        for edit in (lambda src: self.v3.delete_episodes_v3(str(src), [0]),
+                     lambda src: self.v3.split_episodes_v3(str(src), [0], str(src.with_name('anders'))),
+                     lambda src: self.v3.merge_datasets_v3([str(src), str(_make_v3_tree(src.with_name('b'), 2))], str(src.with_name('m'))),
+                     lambda src: self.v3.union_episodes_v3(str(src), str(_make_v3_tree(src.with_name('ds.tmp_keep'), 2)), None)):
+            src, new = self._split_until_rename(2)
+            self.assertEqual(_ids(src), ['ds:1', 'ds:3'], 'what the student sees')
+            with self._unread(src), self.assertRaises(OSError):
+                edit(src)
+            self.assertTrue(S.journal_path(src).exists() and Path(f'{src}.bak_edit').exists() and Path(f'{new}.tmp_edit').exists())
+            with self.assertRaises(self.v3.DataEditError) as e:
+                edit(src)
+            self.assertEqual((e.exception.code, str(e.exception)), ('stale', T.STALE_DE))
+            self.assertEqual((_ids(src), S.journal_path(src).exists(), Path(f'{src}.bak_edit').exists()), (whole, False, False))
+            shutil.rmtree(src.parent)
+
+    def test_a_repair_of_half_a_split_dataset_repairs_the_whole_one(self):
+        src, _ = self._split_until_rename(2)
+        S.session_marker_path(src).write_text('{}', encoding='utf-8')
+        self.assertEqual(self.v3.repair_dataset_v3(str(src))['kept'], 4)
+        self.assertFalse(S.session_marker_path(src).exists())
+
+    def test_a_finished_split_only_loses_what_is_left_beside_it(self):
+        src, new = self._split_until_rename(3)
+        used = dict(S.read_record(new) or {'v': 1, 'repo_id': S.folder_id(new)}, files={'data/x': 'of a lesson since'})
+        S.write_record(new, used)
+        self.assertEqual(self.v3.delete_episodes_v3(str(src), [0]), 1, 'the student saw exactly this dataset')
+        self.assertEqual((_ids(src), _ids(new), S.read_record(new)), (['ds:3'], ['ds:0', 'ds:2'], used))
+        self.assertFalse(S.journal_path(src).exists() or Path(f'{src}.bak_edit').exists())
+
+    def test_the_backup_stays_until_the_moved_episodes_are_known_to_be_somewhere(self):
+        for harm in (lambda src, new: shutil.rmtree(new), lambda src, new: S.journal_path(src).write_text('{', encoding='utf-8'),
+                     lambda src, new: S.write_json_atomic(S.journal_path(src), {'op': 'split'})):
+            src, new = self._split_until_rename(3)
+            harm(src, new)
+            self.assertEqual(self.v3.recover_split(src), 'back')
+            self.assertEqual(_ids(src), ['ds:0', 'ds:1', 'ds:2', 'ds:3'])
+            self.assertFalse(S.journal_path(src).exists())
+            shutil.rmtree(src.parent)
+
+    def test_a_swap_that_was_cut_off_is_undone_before_the_next_edit(self):
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 3, marker='ORIGINAL')
+        src.rename(f'{src}.bak_edit')
+        with self.assertRaises(self.v3.DataEditError) as e:
+            self.v3.delete_episodes_v3(str(src), [0])
+        self.assertEqual((e.exception.code, _ids(src)), ('stale', ['ds:0', 'ds:1', 'ds:2']))
+
+    def test_a_name_whose_build_may_be_the_other_half_is_taken(self):
+        src, new = self._split_until_rename(2)
+        other = _make_v3_tree(self.tmpdir / 'student' / 'other', 3)
+        third = _make_v3_tree(self.tmpdir / 'anna' / 'third', 2)
+        for edit in (lambda out: self.v3.split_episodes_v3(str(other), [0], str(out)),
+                     lambda out: self.v3.merge_datasets_v3([str(other), str(third)], str(out))):
+            with self.assertRaises(self.v3.DataEditError) as e:
+                edit(new)
+            self.assertEqual(e.exception.code, 'exists')
+        self.assertEqual(self.v3.recover_split(src), 'back')
+        _make_v3_tree(Path(f'{new}.tmp_edit'), 1)                          # with no split undecided it is anybody's leftover
+        self.assertEqual(self.v3.merge_datasets_v3([str(other), str(third)], str(new)), 5)
+
+    # -- nothing old goes before the new is on the disk (T-M2, 2026-12-24) ---------------
+
+    def _watched(self):
+        """A model of the disk: what was flushed since it was written, and which folder's names since the last rename. Every
+        time an old copy is removed, everything of the datasets beside it must be there."""
+        flushed, names, removed, wrong = {}, {}, [], []
+        sync, rename, rmtree = os.fsync, os.rename, shutil.rmtree
+
+        def fsync(fd):
+            sync(fd)
+            st = os.fstat(fd)
+            flushed[st.st_ino] = (st.st_size, st.st_mtime_ns)
+            names[st.st_ino] = True
+
+        def renamed(old, new, **k):
+            rename(old, new, **k)
+            names[os.stat(Path(new).parent).st_ino] = False
+
+        def removes(path, *a, **k):
+            path = Path(path)
+            if path.name.endswith(('.bak_edit', '.bak_sync')) and path.exists():
+                removed.append(path.name)
+                if not names.get(os.stat(path.parent).st_ino):
+                    wrong.append(f'the names in {path.parent.name}')
+                for new in (p for p in path.parent.iterdir() if p.is_dir() and p.name in self.swapped):
+                    for file in (p for p in new.rglob('*') if p.is_file()):
+                        st = file.stat()
+                        if flushed.get(st.st_ino) != (st.st_size, st.st_mtime_ns):
+                            wrong.append(file.relative_to(path.parent).as_posix())
+            return rmtree(path, *a, **k)
+        stack = contextlib.ExitStack()
+        for patch in (mock.patch('os.fsync', fsync), mock.patch('os.rename', renamed), mock.patch('shutil.rmtree', removes)):
+            stack.enter_context(patch)
+        return stack, removed, wrong
+
+    def test_no_edit_removes_an_old_copy_before_the_new_one_is_on_the_disk(self):
+        """A power cut half a minute after „repariert“ took the whole dataset: 42 of 42 times (2026-12-24)."""
+        def repair(src):
+            ENGINE.broken.add('ds')
+            ENGINE.salvage_keep['ds'] = 3
+            self.v3.repair_dataset_v3(str(src))
+
+        def cut_off(src):
+            """Of a release that did not wait for the disk: the split is done, and the start finishes it."""
+            self.v3.recover_split(src)
+
+        def swapped_by_an_older_release(src):
+            _make_v3_tree(Path(f'{src}.bak_edit'), 4)
+            H = self.v3._load_sibling('data_processing', 'hub_sync')
+            S.write_json_atomic(S.record_next_path(src), {'record': None, 'tmp': '.tmp_edit', 'bak': '.bak_edit'})
+            H.recover(src)
+        for name, edit in {
+                'delete': lambda src: self.v3.delete_episodes_v3(str(src), [0]), 'repair': repair,
+                'split': lambda src: self.v3.split_episodes_v3(str(src), [0], str(src.with_name('neu'))),
+                'union': lambda src: self.v3.union_episodes_v3(str(src), str(_make_v3_tree(src.with_name('ds.tmp_keep'), 2)), None),
+                'split, cut off': cut_off, 'swap, cut off': swapped_by_an_older_release}.items():
+            with self.subTest(edit=name):
+                ENGINE.reset()
+                src = self._split_until_rename(3)[0] if edit is cut_off else _make_v3_tree(self.tmpdir / 'student' / 'ds', 4)
+                self.swapped = ('ds', 'neu', 'ds_neu')
+                watched, removed, wrong = self._watched()
+                with watched:
+                    edit(src)
+                self.assertEqual((removed, wrong), (['ds.bak_edit'], []))
+                shutil.rmtree(self.tmpdir / 'student')
+
+    def test_a_disk_that_does_not_take_the_new_copy_keeps_the_old_one(self):
+        for edit in (lambda src: self.v3.delete_episodes_v3(str(src), [0]),
+                     lambda src: self.v3.split_episodes_v3(str(src), [0], str(src.with_name('neu')))):
+            src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 3, marker='ORIGINAL')
+            before = {p.relative_to(src): p.read_bytes() for p in src.rglob('*') if p.is_file()}
+            with mock.patch('os.fsync', side_effect=OSError(5, 'Input/output error')), self.assertRaises(self.v3.DataEditError):
+                edit(src)
+            self.assertEqual({p.relative_to(src): p.read_bytes() for p in src.rglob('*') if p.is_file()}, before)
+            self.assertEqual([p.name for p in src.parent.iterdir()], ['ds'])
+            shutil.rmtree(src.parent)
+
+    def test_the_page_hears_of_every_file_that_is_flushed(self):
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 3)
+        said = []
+        self.v3.delete_episodes_v3(str(src), [0], progress=lambda *p: said.append(p))
+        self.assertEqual([p for p in said if p[0] == 'swap'], [('swap', 0, 1), *(('swap', n, 6) for n in range(1, 7)), ('swap', 1, 1)])
 
     # -- union: the three-way plan ----------------------------------------------------
 

@@ -361,7 +361,7 @@ def test_a_run_that_broke_is_no_start_that_failed(tmp_path, monkeypatch):
         station.kill("robot")
         end = time.monotonic() + 30
         while (said := station.ask("GET", "/status")[1])["last_end"] is None:
-            assert time.monotonic() < end, station.log()[-3000:]
+            assert time.monotonic() < end, station.log()[-40:]
             time.sleep(0.02)
         assert just_now(said["last_end"]) == {"code": "broke", "message": texts_de.BROKE_DE}
         assert said["arm"]["warning"] == texts_de.STUCK_DE

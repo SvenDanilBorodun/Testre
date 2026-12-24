@@ -54,6 +54,7 @@ from edubotics_boardproto import frame, pack, unpack
 from . import board_client as bc
 from . import clock as _clock
 from . import leader_bus as lb
+from .leader import Questions
 from .transport import FEETECH_BAUD, LINK_BAUD, PortBusy, open_serial
 
 log = logging.getLogger("edubotics_armlink.discovery")
@@ -113,18 +114,14 @@ def candidates(ports) -> list:
 # ── step 1: a Feetech bus ────────────────────────────────────────────────────
 def scan_feetech(bus) -> str:
     """PING ids 11–16 and 1–6 on ``bus`` (a port opened at 1 Mbaud): ``leader``, ``leader_partial``,
-    ``follower_ids`` or ``silent``."""
-    leader_ok = 0
-    leader_seen = 0
-    for sid in LEADER_IDS:
-        if bus.ping(sid):
-            leader_seen += 1
-            if bus.read_u16(sid, REG_MODEL) in spec.LEADER_ACCEPTED_MODELS:
-                leader_ok += 1
+    ``follower_ids`` or ``silent``. One answer that comes late makes no leader a partial one (``Questions``)."""
+    asked = Questions(bus)
+    leader_seen = asked.there(LEADER_IDS)
+    leader_ok = [sid for sid in leader_seen if asked.read_u16(sid, REG_MODEL) in spec.LEADER_ACCEPTED_MODELS]
     follower_seen = sum(1 for sid in FOLLOWER_IDS if bus.ping(sid))
     if follower_seen:
         return "follower_ids"
-    if leader_ok == len(LEADER_IDS):
+    if len(leader_ok) == len(LEADER_IDS):
         return "leader"
     if leader_seen:
         return "leader_partial"

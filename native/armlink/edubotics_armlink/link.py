@@ -912,7 +912,8 @@ class ArmLink:
         lost = None
         with self._leader_lock:
             try:
-                verdict = L.fingerprint(link.bus)
+                asked = L.Questions(link.bus)
+                verdict = L.fingerprint(link.bus, asked=asked)
                 readings, times, last, beyond = [], [], None, 0
                 if verdict.code == "ok":
                     start = self._clock.monotonic_ns()
@@ -920,14 +921,13 @@ class ArmLink:
                         wait = start + i * int(T.PREPARE_PERIOD_S * _NS_PER_S) - self._clock.monotonic_ns()
                         if wait > 0:
                             self._sleep(wait / _NS_PER_S)
-                        last = L.sample(link.bus, self._clock)
+                        last = asked.sample(self._clock)
                         ticks = mapping.follower_ticks(last.ticks)
                         action = mapping.radians(ticks)
                         self._publish_leader(last, action)
                         if action is None:
-                            missing = next(sid for sid, t in zip(L.LEADER_IDS, last.ticks) if t is None)
-                            verdict = L.LeaderVerdict("leader_fingerprint", "read_failed", missing,
-                                                      spec.STS_REGISTERS["PRESENT_POSITION"][0])
+                            verdict = L.unanswered("read_failed", L.without_answer(last),
+                                                   spec.STS_REGISTERS["PRESENT_POSITION"][0])
                             break
                         beyond = beyond or T.beyond_margin_joint(ticks)
                         readings.append(action)
@@ -1083,6 +1083,9 @@ class ArmLink:
 
     @staticmethod
     def _leader_params(verdict) -> dict:
+        if verdict.silent:                      # all of them: its supply or its USB cable; else one servo's cable
+            return {"sentence": "leader_lost"} if len(verdict.silent) == len(L.LEADER_IDS) else {
+                "sentence": "leader_silent", "sid": verdict.silent[0]}
         if verdict.code == "leader_fingerprint":
             if verdict.fp_code == "torque_limit_ram":
                 return {"sentence": "torque_limit_ram", "sid": verdict.sid, "read": verdict.read}

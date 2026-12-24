@@ -105,19 +105,24 @@ class LeaderBus:
         return self._clock.monotonic_ns() + self._timeout_ns * servos
 
     # ── the reads ──────────────────────────────────────────────────────────
-    def ping(self, sid: int) -> bool:
-        """Whether servo ``sid`` answers a PING."""
+    def _answer(self, sid: int, size: int, within_ns: Optional[int] = None) -> Optional[tuple]:
+        """``(error byte, data)`` of servo ``sid``'s answer with ``size`` data bytes, or None by the deadline. Any other
+        packet answers an older question, come late, and is passed over."""
+        deadline = self._clock.monotonic_ns() + (within_ns or self._timeout_ns)
+        while (packet := self._status(deadline)) is not None:
+            if packet[0] == sid and len(packet[2]) == size:
+                return packet[1], packet[2]
+        return None
+
+    def ping(self, sid: int, within_s: Optional[float] = None) -> bool:
+        """Whether servo ``sid`` answers a PING (its answer alone carries no data), by ``REPLY_TIMEOUT_S`` or ``within_s``."""
         self._send(INSTR_PING, sid)
-        reply = self._status(self._deadline())
-        return reply is not None and reply[0] == sid
+        return self._answer(sid, 0, None if within_s is None else int(within_s * _NS_PER_S)) is not None
 
     def read(self, sid: int, addr: int, size: int) -> Optional[tuple]:
         """``(error byte, data)`` of a READ, or None when the servo does not answer it whole."""
         self._send(INSTR_READ, sid, bytes([addr, size]))
-        reply = self._status(self._deadline())
-        if reply is None or reply[0] != sid or len(reply[2]) != size:
-            return None
-        return reply[1], reply[2]
+        return self._answer(sid, size)
 
     def read_u16(self, sid: int, addr: int) -> Optional[int]:
         reply = self.read(sid, addr, 2)

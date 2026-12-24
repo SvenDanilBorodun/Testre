@@ -45,12 +45,33 @@ def test_a_python_program_that_takes_too_much_ends_in_its_own_memory_error(rig):
     assert (program.end["ev"], program.end["code"]) == ("exited", 1), program.story()
 
 
-@pytest.mark.parametrize("filled_with", ["bytearray(10 ** 7)", "bytearray(2 * 10 ** 8)", "[None] * 100"])
-def test_a_program_out_of_memory_never_ends_without_the_reason(rig, record_property, filled_with):
-    """Pieces of every size: the small ones leave no memory to report the fault with."""
-    program = rig.run(f"held = []\nwhile True:\n    held.append({filled_with})\n")
-    record_property(filled_with, json.dumps([program.end, program.report]))
-    assert "memory" in (program.end.get("kind"), (program.report or {}).get("kind")), program.story()
+FILLS_ITSELF = {
+    "large pieces": "held = []\nwhile True:\n    held.append(bytearray(2 * 10 ** 8))\n",
+    "small lists": "held = []\nwhile True:\n    held.append([None] * 100)\n",
+    "objects": "class X: pass\nheld = []\nwhile True:\n    held.append(X())\n",
+    "in a function": "def fuelle():\n    held = []\n    while True:\n        held.append([None] * 100)\nfuelle()\n",
+    "tuples": "held = ()\nwhile True:\n    held = (held,)\n",
+    "a dictionary": "held, n = {}, 0\nwhile True:\n    n += 1\n    held[n] = str(n)\n",
+    "a dictionary of lists": "held, n = {}, 0\nwhile True:\n    n += 1\n    held[n] = [n]\n",
+    "with the robot": "import robot\nheld, n = {}, 0\nwhile True:\n    n += 1\n    held[n] = str(n)\n    if n % 200000 == 0:\n"
+                      "        robot.log('x')\n",
+}
+
+
+@pytest.mark.parametrize("shape", FILLS_ITSELF)
+def test_a_program_out_of_memory_never_ends_without_the_reason(rig, shape):
+    """The small pieces leave no memory to report the fault with: the launcher lets go of a reserve first."""
+    program = rig.run(FILLS_ITSELF[shape])
+    assert program.report and (program.report["kind"], program.report["file"]) == ("memory", "main.py"), program.story()
+    assert program.end == {"ev": "exited", "code": 1}, program.story()
+
+
+@pytest.mark.parametrize("held, adds", [("List<Object[]> held = new LinkedList<>()", "held.add(new Object[10])"),
+                                        ("Map<Integer, String> held = new HashMap<>()", "held.put(held.size(), \"\" + held.size())")])
+def test_nor_does_one_in_java(rig, held, adds):
+    program = rig.run(f"import java.util.*;\npublic class Main {{\n  static final {held};\n  public static void main(String[] a) {{\n"
+                      f"    while (true) {{ {adds}; }}\n  }}\n}}\n", "java")
+    assert program.report and (program.report["kind"], program.end) == ("memory", {"ev": "exited", "code": 1}), program.story()
 
 
 @pytest.fixture(params=["with Windows' messages", "without one of them"])
@@ -60,24 +81,57 @@ def told(request, monkeypatch):
         monkeypatch.setattr(win_spawn.Job, "next_message", lambda self, timeout_s: time.sleep(timeout_s))
 
 
-@pytest.mark.parametrize("piece", [10 ** 7, 2 * 10 ** 8])
-def test_a_program_that_catches_its_memory_error_and_goes_on_is_ended(rig, record_property, told, piece):
-    if piece > 10 ** 7 and win_spawn.Job.next_message.__name__ == "<lambda>":
-        pytest.skip("three quarters full and never told of a refusal: nobody can know, and no memory is lost to anybody")
-    program = rig.start("held = []\nsaid = False\nwhile True:\n    try:\n"
-                        f"        held.append(bytearray({piece}))\n"
-                        "    except MemoryError:\n        if not said:\n            said = True\n            print('voll')\n")
-    full = program.line("voll")
+@pytest.mark.parametrize("then, report, code", [("print(len(bytearray(10 ** 7)))", "ok", 0), ("import sys; sys.exit(3)", "ok", 3),
+                                                ("print(1 / 0)", "zero_division", 1), ("import os; os._exit(3)", None, 3)])
+def test_a_program_that_was_refused_memory_and_does_without_goes_on(rig, then, report, code):
+    """And what comes after it reads as itself."""
+    program = rig.run(f"import time\ntry:\n    x = bytearray(10 ** 9)\nexcept MemoryError:\n    print('zu viel')\ntime.sleep(1.5)\n{then}\n")
+    assert program.said[0] == "zu viel" and program.end == {"ev": "exited", "code": code}, program.story()
+    assert (program.report or {}).get("kind") == report, program.story()
+
+
+AT_THE_LIMIT = {
+    "python": "import time\nheld, end, refused = [], time.monotonic() + 11, 0\nprint('da')\nwhile time.monotonic() < end:\n    try:\n"
+              "        held.append(bytearray(10 ** 6))\n    except MemoryError:\n        refused += 1\nheld.clear()\nprint(refused > 0)\n",
+    "java": "import java.util.*;\npublic class Main {\n  public static void main(String[] a) {\n    List<byte[]> held = new ArrayList<>();\n"
+            "    long end = System.nanoTime() + 11_000_000_000L;\n    int refused = 0;\n    System.out.println(\"da\");\n"
+            "    while (System.nanoTime() < end) {\n      try { held.add(new byte[1_000_000]); } catch (OutOfMemoryError e) { refused++; }\n"
+            "    }\n    held.clear();\n    System.out.println(refused > 0 ? \"True\" : \"False\");\n  }\n}\n"}
+
+
+@pytest.mark.parametrize("language", AT_THE_LIMIT)
+def test_a_program_that_lives_at_its_limit_goes_on_and_the_robots_clock_stays(rig, record_property, language):
+    """docs/decisions/D-20261224-caught-memory-error.md: as in today's container, and nobody pays for it."""
+    program = rig.start(AT_THE_LIMIT[language], language)
+    program.line("da")
+    record_property("clock_late_ms", _clock_beside(program, 10.0))
+    assert program.wait().said == ["da", "True"] and program.end == {"ev": "exited", "code": 0}, program.story()
+    assert _clock_beside.p99 < sandbox_rig.CLOCK_BAR_MS
+
+
+SHARES = {
+    "700 MB, a piece at a time": "for _ in range(7):\n    held.append(mmap.mmap(-1, 100 * 2 ** 20))\n"
+                                 "    for at in range(0, 100 * 2 ** 20, 4096):\n        held[-1][at] = 1\n",
+    "3 GB at one go, untouched": "held.append(mmap.mmap(-1, 3 * 2 ** 30))\n",
+    "700 MB in a child": "held.append(subprocess.Popen([sys.executable, '-I', '-c', "
+                         "'import mmap, time; m = mmap.mmap(-1, 700 * 2 ** 20); time.sleep(60)']))\n",
+}
+
+
+@pytest.mark.parametrize("how", SHARES)
+def test_shared_memory_ends_a_program_that_takes_more_than_its_own_limit(rig, record_property, how):
+    """Windows counts it for nobody's limit, and without a bound a program takes the PC's (run 51450109919: 700 MB beside 512)."""
+    program = rig.start("import mmap, subprocess, sys, time\nheld = []\nprint('da')\n" + SHARES[how] + "time.sleep(60)\n")
+    began = program.line("da")
     program.wait()
-    seconds = program.events[-1][0] - full
-    record_property("seconds_after_the_first_memory_error", round(seconds, 2))
-    assert program.end == {"ev": "exited", "code": -9, "kind": "memory"} and seconds < 2.0, (seconds, program.story())
+    record_property("seconds", round(program.events[-1][0] - began, 2))
+    assert program.end == {"ev": "exited", "code": -9, "kind": "memory"} and program.events[-1][0] - began < 2.0, program.story()
 
 
-def test_a_program_that_catches_it_and_does_without_goes_on(rig):
-    program = rig.run("import time\ntry:\n    x = bytearray(10 ** 9)\nexcept MemoryError:\n    print('zu viel')\n"
-                      "time.sleep(1.5)\nprint(len(bytearray(10 ** 7)))\n")
-    assert program.said == ["zu viel", "10000000"] and program.end == {"ev": "exited", "code": 0}, program.story()
+def test_shared_memory_within_it_harms_nobody(rig):
+    program = rig.run("from multiprocessing import shared_memory\nimport time\ns = shared_memory.SharedMemory(create=True, size=200 * 2 ** 20)\n"
+                      "s.buf[0] = 1\ntime.sleep(1.5)\ns.close()\nprint('ende')\n")
+    assert program.said == ["ende"] and program.end == {"ev": "exited", "code": 0}, program.story()
 
 
 def test_a_java_program_that_takes_too_much_ends_in_its_own_error_and_leaves_no_crash_report(rig, monkeypatch,
@@ -478,41 +532,3 @@ def test_what_teachers_are_told_is_so(rig):
               "except Exception as error:\n    print(type(error).__name__, getattr(error, 'errno', None))\n")
     said = {row: "\n".join(rig.run(around.format(line)).said) for row, (line, _) in TOLD_TO_TEACHERS.items()}
     assert said == {row: expected for row, (_, expected) in TOLD_TO_TEACHERS.items()}
-
-
-# The robot's pipe, opened as ``RpcClient`` does and as ``robot.py`` does, each three times: what Windows says to it.
-AT_THE_PIPE = {"java": """public class Main { public static void main(String[] args) throws Exception {
-    for (int i = 0; i < 3; i++) {
-        try (var pipe = new java.io.RandomAccessFile(System.getenv("CODE_RPC_SOCKET"), "rw")) { System.out.println("offen"); }
-        catch (java.io.IOException e) { System.out.println(e.getMessage()); }
-        Thread.sleep(300);
-    } } }
-""", "python": """import _winapi, os, time
-for how, share, disposition, flags in ("wie Python", 0, 3, 0x40100000), ("wie Java", 3, 4, 0x80):
-    for _ in range(3):
-        try:
-            _winapi.CloseHandle(_winapi.CreateFile(os.environ["CODE_RPC_SOCKET"], 0xC0000000, share, 0, disposition, flags, 0))
-            print(how, "offen")
-        except OSError as error:
-            print(how, error.winerror)
-        time.sleep(0.3)
-"""}
-
-
-def test_measure_what_a_program_meets_at_the_robots_pipe(rig, monkeypatch, record_property):
-    """Run 51463300540: the self-test's Java found no pipe for four seconds when a Python had run just before it, in the same
-    stage where it found it alone. As students' programs, and as the self-test's own, in the order the product has."""
-    for number, language in enumerate(("java", "python", "java", "java", "python", "java"), 1):
-        program = rig.run(AT_THE_PIPE[language], language)
-        record_property(f"program_{number}_{language}", json.dumps([program.said, program.end, program.errors[-2:]]))
-    monkeypatch.setattr(self_test, "_JAVA", AT_THE_PIPE["java"])
-    for number in range(2):
-        record_property(f"self_test_{number}", str(self_test.judge(rig.broker, self_test.LANGUAGES)))
-    record_property("self_test_java_alone", str(self_test.judge(rig.broker, ("java",))))
-
-
-def test_measure_memory_that_is_nobodys(rig, record_property):
-    """Shared memory is Windows' to count, not the process's: 700 MB of it beside a job of 512."""
-    program = rig.run("import mmap, time\nheld = []\nfor number in range(7):\n    held.append(mmap.mmap(-1, 10 ** 8))\n"
-                      "    for at in range(0, 10 ** 8, 4096):\n        held[-1][at] = 1\n    print((number + 1) * 100)\ntime.sleep(2)\n")
-    record_property("shared_memory", json.dumps([program.said, program.end, program.report]))

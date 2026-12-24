@@ -46,7 +46,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
 
-NOTHING_YET = win_spawn.Standing(fullest=0.0, turned_away=0, written=0)
+NOTHING_YET = win_spawn.Standing(turned_away=0, written=0)
 
 
 class Job:

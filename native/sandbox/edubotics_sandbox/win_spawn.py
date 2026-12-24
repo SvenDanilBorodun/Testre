@@ -59,7 +59,8 @@ _FILE_SHARE_READ_WRITE = 0x3
 
 _UI_RESTRICTIONS, _ASSOCIATE_COMPLETION_PORT, _ACCOUNTING, _EXTENDED_LIMITS, _CPU_RATE_CONTROL = 4, 7, 8, 9, 15   # JOBOBJECTINFOCLASS
 _TOKEN_QUERY = 0x8
-ACTIVE_PROCESS_LIMIT, JOB_MEMORY_LIMIT = 3, 10                                                   # JOB_OBJECT_MSG_…
+_APP_MEMORY = 2                              # PROCESS_INFORMATION_CLASS
+ACTIVE_PROCESS_LIMIT = 3                     # JOB_OBJECT_MSG_…
 
 
 class Container(NamedTuple):
@@ -103,7 +104,6 @@ def open_container() -> Container:
 class Standing(NamedTuple):
     """How a job stands, by its own counters."""
 
-    fullest: float                           # the most memory it ever held, as a share of what it may
     turned_away: int                         # the processes that were one too many
     written: int                             # the bytes it wrote to anything, a pipe included
 
@@ -144,12 +144,10 @@ class Job:
         return None
 
     def standing(self) -> Standing:
-        memory, counted = jobs._types()[0](), win_api.JobAccounting()
-        for kind, found in ((_EXTENDED_LIMITS, memory), (_ACCOUNTING, counted)):
-            check(api().QueryInformationJobObject(self.handle, kind, ctypes.byref(found), ctypes.sizeof(found), None),
-                  f"QueryInformationJobObject({kind})")
-        return Standing(memory.PeakJobMemoryUsed / memory.JobMemoryLimit, counted.TotalTerminatedProcesses,
-                        counted.IoInfo.WriteTransferCount)
+        counted = win_api.JobAccounting()
+        check(api().QueryInformationJobObject(self.handle, _ACCOUNTING, ctypes.byref(counted), ctypes.sizeof(counted), None),
+              "QueryInformationJobObject")
+        return Standing(counted.TotalTerminatedProcesses, counted.IoInfo.WriteTransferCount)
 
     def terminate(self) -> None:
         """End every process in it."""
@@ -180,6 +178,16 @@ class Contained:
             code = _winapi.GetExitCodeProcess(self._process)
             self.returncode = code - 2 ** 32 if code >= 2 ** 31 else code
         return self.returncode
+
+    def shared(self) -> int:
+        """The shared memory that everything in its job holds, in bytes, which the job's own limit does not count."""
+        found = win_api.AppMemory()
+        if not api().GetProcessInformation(self._process, _APP_MEMORY, ctypes.byref(found), ctypes.sizeof(found)):
+            error = ctypes.WinError(ctypes.get_last_error(), "GetProcessInformation")
+            if _winapi.WaitForSingleObject(self._process, 0) == _winapi.WAIT_TIMEOUT:
+                raise error
+            return 0                         # it ended between two looks
+        return found.TotalCommitUsage - found.PrivateCommitUsage
 
     def communicate(self, timeout: float):
         """All it wrote and its end, both within ``timeout``."""

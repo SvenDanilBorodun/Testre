@@ -31,7 +31,8 @@ CONTAINER = win_spawn.Container(SID, "C:\\AC")
 
 def test_the_structures_have_the_sdks_x64_layout():
     sizes = {win_api.SecurityCapabilities: 24, win_api.StartupInfoEx: 112, win_api.ProcessInformation: 24,
-             win_api.CompletionPort: 16, win_api.CpuRate: 8, win_api.JobAccounting: 96, win_api.ExplicitAccess: 48, win_api.StreamData: 600}
+             win_api.CompletionPort: 16, win_api.CpuRate: 8, win_api.JobAccounting: 96, win_api.ExplicitAccess: 48, win_api.StreamData: 600,
+             win_api.AppMemory: 32}
     assert {kind: ctypes.sizeof(kind) for kind in sizes} == sizes
     offsets = {(win_api.StartupInfoEx, "dwFlags"): 60, (win_api.StartupInfoEx, "hStdInput"): 80,
                (win_api.StartupInfoEx, "lpAttributeList"): 104, (win_api.SecurityCapabilities, "CapabilityCount"): 16,
@@ -315,16 +316,13 @@ def test_a_job_is_asked_how_it_stands(job_windows):
     def query(job, kind, value, size, returned):
         found = value._obj
         assert job == 0x50 and size == ctypes.sizeof(found) and returned is None
-        if kind == 9:
-            found.JobMemoryLimit, found.PeakJobMemoryUsed = 512, 384
-        else:
-            assert kind == 8
-            found.TotalProcesses, found.ActiveProcesses, found.TotalTerminatedProcesses = 40, 32, 3
-            found.IoInfo.WriteTransferCount, found.IoInfo.ReadTransferCount = 4711, 1
+        assert kind == 8
+        found.TotalProcesses, found.ActiveProcesses, found.TotalTerminatedProcesses = 40, 32, 3
+        found.IoInfo.WriteTransferCount, found.IoInfo.ReadTransferCount = 4711, 1
         return 1
     fake.QueryInformationJobObject = query
     job = win_spawn.Job(win_limits.Limits(memory=512, processes=32, cpu_rate=1250))
-    assert job.standing() == win_spawn.Standing(fullest=0.75, turned_away=3, written=4711)
+    assert job.standing() == win_spawn.Standing(turned_away=3, written=4711)
 
 
 def test_the_broker_steps_behind_the_engine(monkeypatch):
@@ -362,6 +360,28 @@ def test_the_programs_handle_is_closed_once_nobody_asks_for_it(a_program):
     assert a_program == [0x51]
 
 
+@pytest.mark.parametrize("answers, runs, found", [(1, True, 700), (0, False, 0), (0, True, OSError)],
+                         ids=["it says", "it ended meanwhile", "it runs and nobody can say"])
+def test_the_shared_memory_of_a_program_and_all_it_started(a_program, monkeypatch, answers, runs, found):
+    """What the account of the job leaves out: all that is committed but what is private. A program that ends between two looks
+    is no program nobody can watch."""
+    def information(process, kind, out, size):
+        memory = out._obj
+        assert (process, kind, size) == (0x51, 2, 32)
+        memory.AvailableCommit, memory.PrivateCommitUsage, memory.PeakPrivateCommitUsage, memory.TotalCommitUsage = 1, 20, 9999, 720
+        return answers
+    monkeypatch.setattr(win_spawn, "api", lambda: types.SimpleNamespace(GetProcessInformation=information))
+    monkeypatch.setattr(win_spawn._winapi, "WaitForSingleObject", lambda handle, ms: 258 if runs else 0)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 31, raising=False)
+    monkeypatch.setattr(ctypes, "WinError", lambda code, text: OSError(code, text), raising=False)
+    program = win_spawn.Contained(["x"], 0x51, 2, None, None)
+    if found is OSError:
+        with pytest.raises(OSError):
+            program.shared()
+    else:
+        assert program.shared() == found
+
+
 def test_output_that_does_not_end_holds_nobody(a_program):
     """javac is gone and something it left keeps its output open."""
     never = threading.Event()
@@ -375,7 +395,7 @@ def test_output_that_does_not_end_holds_nobody(a_program):
 
 def test_a_message_of_the_job_arrives_and_a_silence_is_none(job_windows):
     fake, job = job_windows(), win_spawn.Job(win_limits.limits("python", 4))
-    said = [win_spawn.JOB_MEMORY_LIMIT]
+    said = [win_spawn.ACTIVE_PROCESS_LIMIT]
 
     def answer(_port, message, _key, _value, _milliseconds):
         if not said:
@@ -383,7 +403,7 @@ def test_a_message_of_the_job_arrives_and_a_silence_is_none(job_windows):
         message._obj.value = said.pop()
         return 1
     fake.GetQueuedCompletionStatus = answer
-    assert job.next_message(0.1) == win_spawn.JOB_MEMORY_LIMIT and job.next_message(0.1) is None
+    assert job.next_message(0.1) == win_spawn.ACTIVE_PROCESS_LIMIT and job.next_message(0.1) is None
 
 
 # ── the container and the entry on the app's folder ────────────────────────

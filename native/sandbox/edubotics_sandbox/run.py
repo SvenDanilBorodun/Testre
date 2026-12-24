@@ -26,8 +26,6 @@ from edubotics_sandbox.todays import L, supervisor
 
 
 WATCH_EVERY_S = 0.25                         # the folder is measured this often; a fast disk takes 500 MB in it
-MEMORY_GRACE_S = 1.0                         # a program that met its MemoryError has this long to end by itself
-FULL = 31 / 32                               # of its memory: as good as refused, whether anybody said so or not
 STAGE_TRIES = 5                              # for a new folder: the robot tier waits two seconds for „started"
 _RESERVED = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", re.IGNORECASE)
 _log = logging.getLogger("edubotics_sandbox")
@@ -127,7 +125,6 @@ class Run(supervisor.Run):
         self._allowed = win_limits.FOLDER_BYTES     # what the container's folder may hold
         self._ended_as: Optional[str] = None        # the limit that ended it: "memory" or "killed"
         self._ended_line: Optional[str] = None      # and what the student reads about it
-        self._refused = False                       # it was refused memory a moment ago
 
     # ── what the robot tier hears ───────────────────────────────────────────
 
@@ -142,15 +139,7 @@ class Run(supervisor.Run):
             event["code"] = supervisor.KILLED_CODE
         elif event["ev"] == "exited" and self._refusal is not None:
             event["kind"] = "refused"        # nothing was started, so nothing „ended with an error" either
-        elif event["ev"] == "exited" and event["code"] and self._was_out_of_memory():
-            event["kind"] = "memory"         # it may have had none left to say so itself
         super().send(event)
-
-    def _was_out_of_memory(self) -> bool:
-        try:
-            return self._refused or (self._job is not None and self._job.standing().fullest >= FULL)
-        except OSError:
-            return False
 
     # ── the platform ────────────────────────────────────────────────────────
 
@@ -279,23 +268,16 @@ class Run(supervisor.Run):
 
     def _look_until_the_end(self) -> None:
         """Ask the job itself how it stands, every ``WATCH_EVERY_S``. Its messages only make this quicker: Microsoft promises
-        the delivery of none, and of a refused allocation Windows sends one for the whole life of a program."""
-        refused_at = None
+        the delivery of none. A program's own memory needs no look: the job refuses what is too much, and a program that
+        catches that goes on, as in today's container."""
         measure_at, free = time.monotonic(), run_folder.free_bytes(self._container.folder)
         while not self.process_done.is_set() and self._ended_as is None:
             message = self._job.next_message(WATCH_EVERY_S)
             now, standing = time.monotonic(), self._job.standing()
             if message == win_spawn.ACTIVE_PROCESS_LIMIT or standing.turned_away:
                 self._end("killed", texts_de.PROCESSES_DE.format(count=win_limits.MAX_PROCESSES))
-            if refused_at is None and (message == win_spawn.JOB_MEMORY_LIMIT or standing.fullest >= FULL):
-                refused_at = now
-            self._refused = refused_at is not None
-            if refused_at is not None and now - refused_at >= MEMORY_GRACE_S:
-                # It got a MemoryError, caught it and runs on. Whoever was refused before half was taken asked for more than
-                # the other half at one go, and may do without; anybody else had filled it, whatever the size of the pieces.
-                refused_at = None
-                if standing.fullest > 0.5:
-                    self._end("memory", None)
+            if (program := self._proc) is not None and program.shared() > win_limits.MEMORY_BYTES[self.language]:
+                self._end("memory", None)
             if now >= measure_at:
                 measure_at = now + WATCH_EVERY_S
                 # A file that was deleted while it is open has no name to find it by. What the program wrote is no proof, it

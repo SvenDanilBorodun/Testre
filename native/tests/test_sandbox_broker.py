@@ -715,6 +715,7 @@ def test_the_fake_wall_has_the_real_ones_shape():
     for name in ("spawn", "pipe_to_child", "close_handle"):
         fake = inspect.signature(getattr(fake_sandbox, name))
         assert list(fake.parameters) == list(inspect.signature(getattr(real, name)).parameters), name
+    assert list(inspect.signature(fake_sandbox._Program.shared).parameters) == list(inspect.signature(real.Contained.shared).parameters)
     assert list(inspect.signature(fake_sandbox.HeldFolder).parameters) == list(inspect.signature(real.HeldFolder).parameters)
     for name in ("__init__", "next_message", "standing", "terminate", "close"):
         assert list(inspect.signature(getattr(fake_sandbox.Job, name)).parameters) == list(
@@ -723,20 +724,14 @@ def test_the_fake_wall_has_the_real_ones_shape():
 
 # What Windows would say and count, played; ``test_sandbox_windows.py`` makes the real thing.
 played = pytest.mark.skipif(WINDOWS, reason="Windows counts for itself; test_sandbox_windows.py makes it")
-FULL = win_spawn.Standing(fullest=0.98, turned_away=0, written=0)
 
 
 @pytest.mark.depsfree
 @played
-@pytest.mark.parametrize("message, standing, kind, said", [
-    (win_spawn.ACTIVE_PROCESS_LIMIT, fake_sandbox.NOTHING_YET, "killed", [TOO_MANY]),
-    (None, fake_sandbox.NOTHING_YET._replace(turned_away=1), "killed", [TOO_MANY]),
-    (win_spawn.JOB_MEMORY_LIMIT, fake_sandbox.NOTHING_YET._replace(fullest=0.6), "memory", []),
-    (None, FULL, "memory", []),
-], ids=["a process, told", "a process, never told", "memory, told once", "memory, never told"])
-def test_a_limit_ends_the_program_whether_windows_tells_of_it_or_not(rig, message, standing, kind, said):
-    """Microsoft promises the delivery of no such message, and of a refused allocation it sends one for the whole life of a
-    program (run 51416650373). So the job is asked at every look; a message only makes it quicker."""
+@pytest.mark.parametrize("message, standing", [(win_spawn.ACTIVE_PROCESS_LIMIT, fake_sandbox.NOTHING_YET),
+                                               (None, fake_sandbox.NOTHING_YET._replace(turned_away=1))], ids=["told", "never told"])
+def test_one_process_too_many_ends_the_program_whether_windows_tells_of_it_or_not(rig, message, standing):
+    """Microsoft promises the delivery of no such message. So the job is asked at every look; a message only makes it quicker."""
     program = rig.start("import time\nprint('da')\ntime.sleep(600)\n")
     program.line("da")
     met = time.monotonic()
@@ -744,40 +739,51 @@ def test_a_limit_ends_the_program_whether_windows_tells_of_it_or_not(rig, messag
     if message is not None:
         fake_sandbox.Job.made[-1].messages.put(message)
     program.wait()
-    assert program.end == {"ev": "exited", "code": -9, "kind": kind} and program.said == ["da", *said]
+    assert program.end == {"ev": "exited", "code": -9, "kind": "killed"} and program.said == ["da", TOO_MANY]
     assert program.events[-1][0] - met < 2.0, "the package's bound"
 
 
 @pytest.mark.depsfree
 @played
-def test_a_program_that_asked_for_too_much_at_one_go_may_do_without(rig):
-    """And is judged anew when it is refused a second time, by then half full."""
-    program = rig.start("import time\nprint('da')\ntime.sleep(2)\nprint('weiter')\ntime.sleep(600)\n")
+@pytest.mark.parametrize("ends_with, end", [("pass", {"ev": "exited", "code": 0}), ("raise SystemExit(3)", {"ev": "exited", "code": 3}),
+                                            ("import os; os._exit(3)", {"ev": "exited", "code": 3})])
+def test_a_program_that_was_refused_memory_goes_on_and_ends_as_itself(rig, ends_with, end):
+    """As in today's container (docs/decisions/D-20261224-caught-memory-error.md). Windows says of the job that it met its limit
+    whatever became of it, and what the job held at most counts what was refused: neither says why a program ended."""
+    program = rig.start(f"import time\nprint('da')\ntime.sleep(1.5)\nprint('weiter')\n{ends_with}\n")
     program.line("da")
-    job = fake_sandbox.Job.made[-1]
-    for message in (win_spawn.JOB_MEMORY_LIMIT, 6, 7, 4):
-        job.messages.put(message)
-    program.line("weiter")
-    job.standing_now = fake_sandbox.NOTHING_YET._replace(fullest=0.6)
-    job.messages.put(win_spawn.JOB_MEMORY_LIMIT)
+    for message in (10, 6, 7, 4, 10):        # JOB_OBJECT_MSG_JOB_MEMORY_LIMIT among others
+        fake_sandbox.Job.made[-1].messages.put(message)
     program.wait()
-    assert program.end == {"ev": "exited", "code": -9, "kind": "memory"}
+    assert program.said == ["da", "weiter"] and program.end == end, program.story()
+
+
+def _ends_above(rig, monkeypatch, text: str, language: str) -> None:
+    held = [win_limits.MEMORY_BYTES[language]]
+    monkeypatch.setattr(fake_sandbox._Program, "shared", lambda self: held[0])
+    program = rig.start(text, language)
+    program.line("da")
+    time.sleep(1.0)
+    assert len(program.events) == 2, program.story()
+    held[0] += 1
+    met = time.monotonic()
+    program.wait()
+    assert program.end == {"ev": "exited", "code": -9, "kind": "memory"} and program.said == ["da"], program.story()
+    assert program.events[-1][0] - met < 2.0
 
 
 @pytest.mark.depsfree
 @played
-@pytest.mark.parametrize("standing, end", [
-    (FULL, {"ev": "exited", "code": 1, "kind": "memory"}),
-    (FULL, {"ev": "exited", "code": 0}),
-    (fake_sandbox.NOTHING_YET, {"ev": "exited", "code": 1}),
-], ids=["its memory was full", "full, and it came through", "any other end"])
-def test_a_program_that_died_of_its_memory_says_so_though_it_could_not(rig, standing, end):
-    """Small objects fill the last page, and then there is no memory left to report the fault with."""
-    program = rig.start(f"import os, time\nprint('da')\ntime.sleep(0.4)\nos._exit({end['code']})\n")
-    program.line("da")
-    fake_sandbox.Job.made[-1].standing_now = standing
-    program.wait()
-    assert program.end == end
+def test_shared_memory_is_bounded_at_the_languages_own(rig, monkeypatch):
+    """No limit of the job counts it."""
+    _ends_above(rig, monkeypatch, "import time\nprint('da')\ntime.sleep(600)\n", "python")
+
+
+@needs_java
+@played
+def test_and_so_is_javas(rig, monkeypatch):
+    _ends_above(rig, monkeypatch, "public class Main { public static void main(String[] a) throws Exception {"
+                " System.out.println(\"da\"); Thread.sleep(600000); } }\n", "java")
 
 
 @pytest.mark.depsfree

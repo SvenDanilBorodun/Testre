@@ -51,6 +51,13 @@ class CpuRate(ctypes.Structure):
     _fields_ = [("ControlFlags", DWORD), ("CpuRate", DWORD)]
 
 
+class AppMemory(ctypes.Structure):
+    """APP_MEMORY_INFORMATION, since Windows 10 1511."""
+
+    _fields_ = [(name, ctypes.c_uint64) for name in ("AvailableCommit", "PrivateCommitUsage", "PeakPrivateCommitUsage",
+                                                     "TotalCommitUsage")]
+
+
 class JobAccounting(ctypes.Structure):       # JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION
     class IoCounters(ctypes.Structure):
         _fields_ = [(name, ctypes.c_uint64) for name in (
@@ -80,6 +87,7 @@ _WIN32_CALLS = {
     "kernel32": {
         "CloseHandle": (BOOL, (HANDLE,)),
         "LocalFree": (POINTER, (POINTER,)),
+        "GetProcessInformation": (BOOL, (HANDLE, ctypes.c_int, OUT(AppMemory), DWORD)),
         "FindFirstStreamW": (HANDLE, (TEXT, ctypes.c_int, OUT(StreamData), DWORD)),
         "FindNextStreamW": (BOOL, (HANDLE, OUT(StreamData))),
         "FindClose": (BOOL, (HANDLE,)),

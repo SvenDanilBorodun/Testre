@@ -313,6 +313,7 @@ class Teeth(unittest.TestCase):
     FAULTS = {
         "malloc in the generated codec": ("bus", {"core/generated/bp_msgs.c": (None, "\nvoid *bp_x(void) { return malloc(4); }\n")},
                                           "bp_msgs.c"),
+        "malloc in the gravity model": ("bus", {"core/gravity.c": (None, "\nvoid *bp_g(void) { return malloc(4); }\n")}, "gravity.c"),
         "calloc in an inline function of a header": ("bus", {"core/xcore.h": ("#endif /* BP_XCORE_H */",
                                                      "static inline void *bp_y(void) { return calloc(1, 4); }\n#endif")}, "xcore.h"),
         "printf behind a macro": ("bus", {"core/guards.h": ("#endif /* BP_GUARDS_H */", "#define BP_SAY printf\n#endif")}, "guards.h"),
@@ -412,7 +413,8 @@ class Teeth(unittest.TestCase):
 
 
 class QemuCoversEveryIntegerFamily(unittest.TestCase):
-    """Acceptance 6: what the two host runners can run is what --qemu-vectors runs on the ESP32."""
+    """Acceptance 6: what the two host runners can run is what --qemu-vectors runs on the ESP32, the collision stop's float
+    families (B16) too."""
 
     NATIVE = os.path.join(_REPO, "native")
 
@@ -422,13 +424,14 @@ class QemuCoversEveryIntegerFamily(unittest.TestCase):
             with open(os.path.join(_FIRMWARE, "host", runner), encoding="utf-8") as fh:
                 # any comparison of the family's name, not only fwbuild's own pattern
                 known |= set(re.findall(r'strcmp\(family,\s*"(\w+)"\)', fh.read()))
-        self.assertLessEqual({"stop", "generator", "setpoint_validate", "tracker", "wrong_way", "clamp"}, known)
+        self.assertLessEqual({"stop", "generator", "setpoint_validate", "tracker", "wrong_way", "clamp", "gravity",
+                              "collision"}, known)
         plain, tracker = (fwbuild.qemu_families(self.NATIVE, t) for t in (0, 1))
         self.assertEqual({name for _k, name, _f in plain + tracker}, known)
         self.assertIn("tracker", [name for _k, name, _f in tracker])
         self.assertIn("generator", [name for _k, name, _f in plain])
         files = {os.path.join(folder, name) for folder in (os.path.join(self.NATIVE, "protocol", "vectors", part)
-                                                          for part in ("guards", "executor"))
+                                                          for part in ("guards", "executor", "collision"))
                  for name in os.listdir(folder) if name.endswith(".json")}
         self.assertEqual({path for _k, _n, path in plain + tracker if path}, files, "a vector file no family reads")
 

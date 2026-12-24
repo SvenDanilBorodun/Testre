@@ -48,7 +48,7 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_bus, driver_ast, hat_link  # noqa: E402
+from lib import bench_bus, driver_ast, hat_arm, hat_link  # noqa: E402
 from lib.bench_arm import TORQUE_OFF_ATTEMPTS, TORQUE_OFF_FAILED  # noqa: E402
 
 import reference_paths  # noqa: E402  (native/protocol, on the path through lib)
@@ -433,7 +433,7 @@ def run_contact(board, points=CONTACT_POINTS, repeats=CONTACT_REPEATS, ask=input
                 board.command("MODE", {"mode": 0, "reserved": 0})
                 continue
             latency = trip_latency_ms(board.states[first:], event["joint_mask"])
-            force = float(ask("Peak force read on the gauge, in newtons: ").replace(",", "."))
+            force = peak_force(board, ask)
             words, overload = model.event_residuals(event["data"])
             trials.append({"point": point, "repeat": rep + 1, "tripped": True, "force_n": force,
                            "latency_ms": latency, "joint_mask": event["joint_mask"], "overload_mask": overload,
@@ -444,6 +444,19 @@ def run_contact(board, points=CONTACT_POINTS, repeats=CONTACT_REPEATS, ask=input
             if board.command("ENERGISE") != "ok":
                 raise RuntimeError("ENERGISE was refused")
     return judge_contact(trials), trials
+
+
+def peak_force(board, ask):
+    """The gauge's reading, asked again until it is a number. The arm holds meanwhile and this program is silent
+    (``hat_arm.HatArm.asks``): the question says when the board lets go, and an answer after that ends the run."""
+    while True:
+        said = ask(hat_arm.UNDER_POWER + "Peak force read on the gauge, in newtons: ")
+        if board.clock() - (board.next_hb - HEARTBEAT_S) >= hat_arm.HOLD_S:
+            raise RuntimeError("the answer took longer than the board holds the arm without a word: it is limp")
+        try:
+            return float(said.replace(",", "."))
+        except ValueError:
+            pass
 
 
 def judge_contact(trials):

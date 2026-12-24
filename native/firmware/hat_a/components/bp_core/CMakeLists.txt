@@ -10,7 +10,7 @@
 idf_component_register(SRCS "core/bp_frame.c" "core/generated/bp_msgs.c" "core/fbus.c" "core/guards.c"
                             "core/busio.c" "core/probe.c" "core/diag.c" "core/board.c" "core/executor.c"
                             "core/generator.c" "core/tracker.c" "core/watchdog.c" "core/health.c"
-                            "core/monitor.c" "core/kernel.c"
+                            "core/monitor.c" "core/gravity.c" "core/collision.c" "core/kernel.c"
                        INCLUDE_DIRS "core")
 target_compile_definitions(${COMPONENT_LIB} PUBLIC BP_VARIANT=${CONFIG_BP_VARIANT})
 # build.sh --variant bench --acceleration N / --tracker; kernel.c refuses both in any other image.

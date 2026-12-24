@@ -61,6 +61,7 @@ FAMILY_LINE = re.compile(r"^family=(\S+) cases=(\d+) mismatches=(\d+) hash=([0-9
 UNIT_LINE = re.compile(r"^unit: (\d+) failures\s*$", re.M)
 RC_LINE = re.compile(r"^rc (\S+) (-?\d+)\s*$", re.M)
 INFO_LINE = re.compile(r"^(char_min=\S+ sizeof_long=\S+)", re.M)
+MAX_ERR_LINE = re.compile(r"^(\w+) max_err=(\d+)\s*$", re.M)  # a float family's worst deviation, in its own unit
 
 
 # ── pure checks (host-tested) ───────────────────────────────────────────────
@@ -199,12 +200,14 @@ def atomics_problems(nm_text: str) -> list:
 
 
 def parse_vector_run(text: str) -> dict:
-    """{families: {name: (cases, mismatches, hash)}, units: [failures], rcs: {name: rc}, info: str|None}."""
+    """{families: {name: (cases, mismatches, hash)}, units: [failures], rcs: {name: rc}, info: str|None, max_err: {name:
+    n}}."""
     return {
         "families": {m.group(1): (int(m.group(2)), int(m.group(3)), m.group(4)) for m in FAMILY_LINE.finditer(text)},
         "units": [int(m.group(1)) for m in UNIT_LINE.finditer(text)],
         "rcs": {m.group(1): int(m.group(2)) for m in RC_LINE.finditer(text)},
         "info": (INFO_LINE.search(text).group(1) if INFO_LINE.search(text) else None),
+        "max_err": {m.group(1): int(m.group(2)) for m in MAX_ERR_LINE.finditer(text)},
     }
 
 
@@ -212,7 +215,8 @@ def compare_vector_runs(board: dict, host: dict, files: dict, families: list = (
     """Problems of a QEMU run against the host runner and the vector files ({family: file json}).
 
     Every family must report 0 mismatches on the board; a family with a file must equal the file's
-    hash (the driver's outputs) and count; every family must equal the host runner's hash; the unit
+    hash (the driver's outputs) and count; every family must equal the host runner's hash (the collision
+    stop's float families judge their tolerance themselves, their hashes cover what is exact); the unit
     checks (guard_vectors.c's) must report 0 failures; every family must return 0, and each of
     ``families`` must have run."""
     problems = [f"{name}: not run on the board" for name in families if name not in board["rcs"]]
@@ -262,9 +266,10 @@ def run(cmd, logname, cwd=None, timeout=None):
         proc = subprocess.run(cmd, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, text=True, timeout=timeout)
     if proc.returncode != 0:
         with open(path, encoding="utf-8", errors="replace") as fh:
-            tail = fh.read()[-4000:]
-        raise SystemExit(f"[fwbuild] {' '.join(cmd[:3])} … failed (exit {proc.returncode}); "
-                         f"log logs/{logname}:\n{tail}")
+            text = fh.read()
+        errors = "\n".join([line for line in text.splitlines() if "error:" in line][:5])
+        raise SystemExit(f"[fwbuild] {' '.join(cmd[:3])} … failed (exit {proc.returncode}): {errors}\n"
+                         f"log logs/{logname}:\n{text[-4000:]}")
 
 
 def stage(root, variant, key_path):
@@ -400,7 +405,7 @@ def runner_families(source: str) -> list:
 
 
 # A family's vector file is <family>.json; these read another one, or none.
-FILE_OF = {"sync_read_live": "fbus.json", "sm_decode": None, "unit": None, "info": None}
+FILE_OF = {"sync_read_live": "fbus.json", "collision": "detector.json", "sm_decode": None, "unit": None, "info": None}
 # What one build of the kernel's runner has and the other has not (kernel_vectors.c, KV_TRACKER).
 ONLY_WITH_TRACKER = {"tracker": 1, "generator": 0}
 
@@ -419,7 +424,7 @@ def qemu_families(native: str, tracker: int) -> list:
             if file is None:
                 out.append((kernel, name, None))
                 continue
-            found = [path for folder in ("guards", "executor")
+            found = [path for folder in ("guards", "executor", "collision")
                      for path in [os.path.join(native, "protocol", "vectors", folder, file)] if os.path.exists(path)]
             if len(found) != 1:
                 raise ValueError(f"family {name}: {len(found)} files named {file}")
@@ -488,9 +493,11 @@ def qemu_vectors(tracker: int):
                 data = fh.read()
             idents[path] = f"qv_{len(idents)}"
             chunks.append(f"static const char {idents[path]}[] = {{{','.join(str(b) for b in data + bytes(1))}}};\n")
-        if path is not None and family not in FILE_OF:
+        if path is not None:
             with open(path, "rb") as fh:
-                files[family] = json.load(fh)
+                doc = json.load(fh)
+            if doc["family"] == family:       # sync_read_live reads another family's file
+                files[family] = doc
         table.append(f'    {{{kernel}, "{family}", {idents[path] if path else "NULL"}}},\n')
     chunks.append("typedef struct { int kernel; const char *family; const char *text; } qv_family_t;\n")
     chunks.append("const qv_family_t qv_families[] = {\n" + "".join(table) + "};\n")
@@ -500,12 +507,13 @@ def qemu_vectors(tracker: int):
     # The host runners, the same sources with the image's gcc: every family's hash is held to theirs.
     host_text = []
     units = [os.path.join(core, name) for name in ("fbus.c", "guards.c", "busio.c", "executor.c", "generator.c",
-                                                   "tracker.c", "watchdog.c", "generated/bp_msgs.c")]
+                                                   "tracker.c", "watchdog.c", "gravity.c", "collision.c",
+                                                   "generated/bp_msgs.c")]
     runners = []
     for name in ("guard_vectors", "kernel_vectors"):
         runners.append(os.path.join(root, name))
         run(["gcc", "-std=c11", "-O1", "-DBP_HOST_BUILD", f"-DBP_TRACKER={tracker}", "-I", core, *units,
-             os.path.join(host_dir, f"{name}.c"), "-o", runners[-1]], f"host_{name}_{tracker}.log")
+             os.path.join(host_dir, f"{name}.c"), "-o", runners[-1], "-lm"], f"host_{name}_{tracker}.log")
     for kernel, family, path in families:
         proc = subprocess.run([runners[kernel], family, *([path] if path else [])], capture_output=True, text=True)
         host_text.append(proc.stdout)
@@ -607,12 +615,13 @@ def main(argv=None):
             failures.append(f"key locations {where}")
 
     if args.qemu_vectors:
-        log("every integer family under QEMU, without and with the tracker")
-        problems, families, info = [], {}, []
+        log("every family under QEMU, without and with the tracker")
+        problems, families, info, max_err = [], {}, [], {}
         for tracker in (0, 1):
             found, board = qemu_vectors(tracker)
             problems += [f"BP_TRACKER={tracker}: {p}" for p in found]
             info.append(board["info"])
+            max_err.update(board["max_err"])
             suffix = " (BP_TRACKER)" if tracker else ""
             families.update({name + suffix: h for name, (_, _, h) in board["families"].items()})
             for name, (cases, mismatches, digest) in sorted(board["families"].items()):
@@ -620,7 +629,8 @@ def main(argv=None):
         manifest["qemu_vectors"] = "fail" if problems else "pass"
         manifest["qemu_families"] = dict(sorted(families.items()))
         manifest["qemu_info"] = info[0]
-        print(f"qemu info: {info[0]}", flush=True)
+        manifest["qemu_max_err"] = max_err
+        print(f"qemu info: {info[0]}, max_err {max_err}", flush=True)
         failures += problems
         for p in problems:
             log(f"QEMU: {p}")

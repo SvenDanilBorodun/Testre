@@ -426,6 +426,32 @@ class OnTheSoftBoard(unittest.TestCase):
         self.assertEqual(result["failures"], [])
         self.assertTrue(b6.judge_contact([{**trials[0], "force_n": 15.5}])["failures"][0].endswith("15.5 N > 15.0 N"))
 
+    def test_the_force_is_asked_again_and_never_after_the_board_let_go(self):
+        """The arm holds the gauge while the question waits: it says that the arm falls limp by itself (the board's 300 s
+        without a word), an answer that is no number is asked for again, and one that came later ends the run."""
+        asked = []
+
+        def answers(*said, after_s=0):
+            left = list(said)
+
+            def ask(prompt):
+                asked.append(prompt)
+                self.sb.bus.set_external_load(2, 0.0)
+                self.sb.clock.advance(int(after_s * 1e6))
+                return left.pop(0)
+            return ask
+
+        def press(text):
+            if text.startswith("Press"):
+                self.sb.bus.set_external_load(2, 400.0)
+
+        _result, trials = b6.run_contact(self.board, points=b6.CONTACT_POINTS[:1], repeats=1,
+                                         ask=answers("", "12 N", "12,5"), say=press)
+        self.assertEqual(([t["force_n"] for t in trials], len(asked)), ([12.5], 3))
+        self.assertTrue(all("falls limp by itself in 5 minutes" in q for q in asked))
+        with self.assertRaisesRegex(RuntimeError, "it is limp"):
+            b6.run_contact(self.board, points=b6.CONTACT_POINTS[:1], repeats=1, ask=answers("12", after_s=301), say=press)
+
     def test_a_contact_record_is_no_fit_data(self):
         _result, _trials, folder = self.contact_record(points=b6.CONTACT_POINTS[:1])
         with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stdout(io.StringIO()):

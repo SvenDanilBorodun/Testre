@@ -81,11 +81,11 @@ A worker of the node ran, and the node's sensor loop (`_sensor_alive_mono`) turn
 
 - Spec B's sentence, unchanged, for every code it shows: a notice (a task status with an error, once in 5 s for a code), the arm rows, the activation's state. There is no `/edubotics/arm_events`: nothing would read it. Names of latches and events come from spec B's tables; the two are not always the same word (`runaway` and `runaway_torque_off`).
 - `boot` after the first reading is a restart (`ARM_BOARD_RESTARTED_DE`, then `restart_hold`'s own); before it, the bridge met the board.
-- **The station's sentence about an environment that ended says what the arm does** (`texts_de._AND_THE_ARM`): it holds for about five minutes and then goes limp.
+- **No sentence about an environment that ended says what the arm does then**: such a sentence is read an hour later as well. That is `/status`' `arm.warning` alone, for exactly as long as it is true (C4-08b).
 
 ## The station's side
 
-- **The tier says `torqued: true` before the torque comes on** (`Rows.tell_now`, at most 0.2 s), so its last „limp“ holds after its end. After any other end the station looks once by itself when the board has let go (`supervisor.LET_GO_S`): `Verdict.torqued` is false only when somebody saw the arm limp, never because time went by (a board without power lets go of nothing), and unknown once another account had the robot (`KitState.was_another_s`).
+- **No torque comes on that the station has not heard of** (`Rows.tell_now`; `torque.NOT_TOLD` when it takes nothing for a second), and `false` goes out only from a reading that shows the arm limp. So a tier's last „limp“ holds after its end. `Verdict.torqued` is false only when somebody saw the arm limp, never because time went by (a board without power lets go of nothing), and unknown once another account had the robot (`KitState.was_another_s`).
 - `edubotics_proc/board_finding.py` reads what a board found on its servos, for the look and for the bridge: the reason why no torque can come, and today's two warnings (another firmware, an angular resolution that is not 1), said once for an environment.
 - `armlink_adapter.ArmLink.look` asks the board for its own finding on the servos as well; `HEALS` (a joint a hand can turn back) is no reason to refuse a start. Spec B's pipe carries no port names, so `follower_port` stays empty.
 - `arm_fallback.Fallback` lets go of an arm whose tier is dead: an arm link of its own each time, never beside a tier, `let_go` only on the student's word. C5-04 builds the way around it.

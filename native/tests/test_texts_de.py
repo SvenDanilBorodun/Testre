@@ -73,12 +73,6 @@ def test_every_sentence_is_used_and_every_placeholder_is_filled():
             assert re.search(rf"\b{name}\.format\(|refuse\(texts_de\.{name}\)", everything), f"{name} keeps its {fields}"
 
 
-def test_every_sentence_of_the_robot_tier_is_used():
-    code = "".join(path.read_text("utf-8") for path in (STATION.parent / "edubotics_robot").rglob("*.py"))
-    names = [name for name in vars(robot_texts_de) if name.endswith("_DE")]
-    assert len(names) >= 5 and [name for name in names if f"texts_de.{name}" not in code] == []
-
-
 def test_the_protokoll_s_lines_belong_to_phases_that_exist():
     phases = {supervisor.DOWN, supervisor.LOOKING, supervisor.PREPARING, supervisor.STARTING, supervisor.UP,
               supervisor.STOPPING, supervisor.ENDING, supervisor.WAITING, supervisor.LEAVING, supervisor.GONE}
@@ -93,3 +87,9 @@ def test_no_answer_of_the_station_is_a_literal():
               and lint.GERMAN_CHARS.search(node.value) and not node.value.startswith(("The ", "``", "This", "Tele", "The\n"))
               and "\n" not in node.value and node.value != "ZURÜCKSETZEN" and " " in node.value and "„" not in node.value]
     assert german == []
+
+
+def test_every_sentence_of_the_robot_tier_is_used():
+    code = "".join(path.read_text("utf-8") for path in (STATION.parent / "edubotics_robot").rglob("*.py"))
+    names = [name for name in vars(robot_texts_de) if name.endswith("_DE")]
+    assert len(names) >= 5 and [name for name in names if f"texts_de.{name}" not in code] == []

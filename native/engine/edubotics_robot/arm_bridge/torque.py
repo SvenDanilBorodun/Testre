@@ -44,6 +44,7 @@ ATTEMPTS, RETRY_S = driver.node.BOOT_TORQUE_ON_ATTEMPTS, driver.node.BOOT_TORQUE
 LOOK_AGAIN_S = 5.0                           # as ``feetech_arm_node.main`` waits between two probes
 SILENT_S = driver.node.READ_FAIL_STOP_S      # without a whole reading for this long the board looks for its servos anew
 READING_S = 0.5                              # they come a hundred times a second; none for this long is a fault and no luck
+NOT_TOLD = Answer(False, "station_silent", texts_de.STATION_SILENT_DE)
 OVERTAKEN = Answer(False, "overtaken", texts_de.OVERTAKEN_DE)
 
 
@@ -65,8 +66,8 @@ class Services:
 class Power:
     def __init__(self, link, readings, asked_for: bool, *, ready, unseen, before, changed, stiff) -> None:
         """``asked_for``: a student's click brought this environment up. ``ready()``: the arm is there and the engine sees it.
-        ``unseen()``: why there is no reading. ``before()`` is called while the torque is ``coming``, ``changed()`` when
-        ``refusal`` is another one, ``stiff()`` when the arm came under power by itself."""
+        ``unseen()``: why there is no reading. ``before()``: whether the station knows that the torque is ``coming``, or it does
+        not come. ``changed()`` is called when ``refusal`` is another one, ``stiff()`` when the arm came under power by itself."""
         self._link, self._readings = link, readings
         self._ready, self._unseen, self._before, self._changed, self._stiff = ready, unseen, before, changed, stiff
         self.refusal: Optional[Answer] = None    # what stands between the arm and its power
@@ -94,7 +95,9 @@ class Power:
             if not still():
                 return OVERTAKEN, False
             self.coming, self._answered_at = True, float("inf")
-            self._before()
+            if not self._before():
+                self.coming, refusal = False, NOT_TOLD
+        if refusal is None:
             answer = self._link.energise()
             self._answered_at = time.monotonic()
             if answer.code == "busy" and self._seen(lambda sample: sample.torqued):

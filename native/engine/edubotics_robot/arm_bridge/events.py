@@ -35,7 +35,7 @@ from edubotics_runtime.logger import Logger
 
 SAID_AGAIN_S = 5.0
 MENDED_S = 2.0
-TOLD_S = 0.2                     # a station that lives takes a line within a millisecond
+TOLD_S = 1.0                     # a station that lives takes a line within a millisecond
 ROWS_S = 0.5                     # the count of half readings can change a hundred times a second
 FRESH_S = 1.0
 NO_LEADER = "leader_absent"
@@ -147,8 +147,8 @@ class Rows:
     def changed(self) -> None:
         self._new.set()
 
-    def tell_now(self) -> None:
-        """The station has the row as it is now, or takes longer than ``TOLD_S`` and is not waited for."""
+    def tell_now(self) -> bool:
+        """Whether the station has the row as it is now; one that takes nothing for ``TOLD_S`` has it not."""
         self._asked = mine = self._asked + 1
         self._now.set()
         self._new.set()
@@ -156,6 +156,7 @@ class Rows:
         while self._served < mine and (left := end - time.monotonic()) > 0:
             self._told.wait(left)
             self._told.clear()
+        return self._served >= mine
 
     def _run(self) -> None:
         while not self._closing.is_set():

@@ -315,49 +315,6 @@ def test_a_limp_arm_is_still_limp_when_its_tier_is_gone(tmp_path, last, kept):
         assert rig.ask("stop").outcome == supervisor.STOPPED and rig.supervisor.verdict.torqued is kept
 
 
-def test_the_station_looks_once_more_when_the_board_has_let_go(tmp_path, monkeypatch):
-    """„Stoppen“ leaves an arm that is held; five minutes later it is limp, and only a look knows it."""
-    monkeypatch.setattr(supervisor, "LET_GO_S", 1.0)
-    with Rig(tmp_path, robot=says_limp({"torqued": True})) as rig:
-        rig.up()
-        assert rig.ask("stop").outcome == supervisor.STOPPED
-        looks = len(rig.stage.journal("arm-link", "starts"))
-        assert rig.supervisor.verdict.torqued is None
-        end = time.monotonic() + 30
-        while rig.supervisor.verdict is None or rig.supervisor.verdict.torqued is not False:
-            assert time.monotonic() < end, rig.supervisor.verdict
-            time.sleep(0.01)
-        rig.wait_for(supervisor.DOWN)
-        time.sleep(1.5)
-        assert len(rig.stage.journal("arm-link", "starts")) == looks + 1, "once, and it knows"
-
-
-def test_no_look_comes_in_between_when_another_environment_runs(tmp_path, monkeypatch):
-    monkeypatch.setattr(supervisor, "LET_GO_S", 1.0)
-    with Rig(tmp_path, robot=says_limp({"torqued": True})) as rig:
-        rig.up()
-        rig.ask("stop")
-        rig.up()
-        starts = len(rig.stage.journal("arm-link", "starts"))
-        time.sleep(2.0)
-        assert rig.supervisor.phase == supervisor.UP and len(rig.stage.journal("arm-link", "starts")) == starts
-        assert rig.supervisor._look_after is not None, "it is still owed when nothing runs"
-
-
-def test_an_arm_that_is_held_at_a_look_is_looked_at_again(tmp_path, monkeypatch):
-    """The station came back from a crash and finds the arm its last tier left: held, for less than five minutes."""
-    monkeypatch.setattr(supervisor, "LET_GO_S", 1.0)
-    held = {**station_children.FOUND, "torqued": True}
-    with Rig(tmp_path, arm_link={"verdict": held}) as rig:
-        rig.stage.wait_for("arm-link", "exits", 2)
-
-
-def test_the_station_waits_longer_than_the_board_holds():
-    from edubotics_boardproto import arm_spec_gen
-
-    assert supervisor.LET_GO_S * 1e6 >= arm_spec_gen.T_IDLE_TORQUE_OFF_US + 5e6
-
-
 def test_the_first_pair_alone_is_told_that_a_student_asked_for_it(tmp_path, monkeypatch):
     """On the command line, where a forgotten word means: leave a limp arm limp."""
     monkeypatch.setattr(supervisor, "RESPAWN_S", 0.05)

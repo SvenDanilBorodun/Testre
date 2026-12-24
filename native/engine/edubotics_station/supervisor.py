@@ -69,7 +69,6 @@ LOOK_S = 60.0                            # up to 2.8 s a port (discovery.py) aft
 PROXY_S = 20.0                           # Windows' answer about the school's proxy; then the tier starts with what is there
 PREPARE_S = 60.0                         # the proxy, and three files or folders somebody holds (settings.PATIENCE_S each)
 ARM_LINK_END_S = 5.0                     # its client is gone: it ends by itself
-LET_GO_S = 310.0                         # the board has let go of the arm by then (arm_spec.T_IDLE_TORQUE_OFF_US)
 CAPTURE_END_S = 5.0
 GONE_S = 1.0                             # from the end of a child's pipe to its own: milliseconds
 KILL_WAIT_S = 10.0                       # a killed process is gone within milliseconds unless a driver holds it
@@ -564,12 +563,12 @@ class Supervisor:
       ends the tier of today. One that knows ``session_end`` (C4-12, C5-04) acts on the first and must not begin the long
       way of a stop on the second.
     * A stop's part of the station ends with ``shutdown``, or with the end of the channel, and then with the kill after
-      ``ROBOT_TIER_STOP_BUDGET_S``. The tier's heartbeats end with the first of the three, however long its node takes for
-      the rest, and the board's own time limit runs from there.
-    * What the ARM does then stands in every sentence about such an end (``texts_de._AND_THE_ARM``): the board holds it for
-      300 s after the last heartbeat and lets go (spec B §8.5). C5-04 lays it down first.
-    * ``Verdict.torqued`` is false only when somebody saw the arm limp: the clock alone proves nothing, since a board without
-      power lets go of nothing. So the station looks once more by itself when the board has let go (``LET_GO_S``).
+      ``ROBOT_TIER_STOP_BUDGET_S``: it says nothing about the board's heartbeats. Whether they go on while an orderly end
+      hangs is the tier's own arm link's to decide (C4-09, C5-04); after the kill nobody sends one, and the board's own time
+      limit runs.
+    * No sentence says yet what the ARM does. After „Stoppen“, three ends in a row or a start without ``ready`` the board
+      holds it for up to 300 s and then lets go (spec B §8.5): C5-04 brings that sentence, and before it C4-09 must not
+      show ``STOPPED_DE``, ``TIER_KEEPS_ENDING_DE`` or ``TIER_NOT_READY_DE`` by themselves beside a real arm.
     * Whoever talks to the board holds the robot (``place``): a firmware update (C7-02) and an arm that is lowered without a
       tier (C5-04) take a use of their own.
 
@@ -597,7 +596,6 @@ class Supervisor:
         self.verdict: Optional[Verdict] = None
         self.why_not = ""                        # why the last look or preparation let no start go on
         self._verdict_at = float("-inf")
-        self._look_after: Optional[float] = None         # the arm was held, and by then the board has let go of it
         self.capture_state: dict = {}
         self._thread = threading.Thread(target=self._run, daemon=True, name="station-supervisor")
 
@@ -658,9 +656,6 @@ class Supervisor:
             _LOGGER.error(f"the capture process gave no answer within {CAPTURE_ANSWER_S:g} s: it is ended")
             self._step(self._machine.capture_silent, self._machine.capture_number)
         machine = self._machine
-        if self._look_after is not None and time.monotonic() >= self._look_after and machine.phase is DOWN:
-            self._look_after = None
-            self._step(machine.look, Future())
         if any(deadline is not None and now >= deadline for deadline in (machine.deadline, machine.capture_deadline)):
             self._step(machine.tick)
 
@@ -739,8 +734,6 @@ class Supervisor:
             self._verdict_at = time.monotonic()
             why = verdict.follower_message if verdict.follower_code != "ok" else None
             _LOGGER.info(f"the arms: follower {verdict.follower_code}, leader {verdict.leader_code}")
-            if verdict.torqued and self._look_after is None:
-                self._look_after = self._verdict_at + LET_GO_S
         self.verdict = verdict
         self.why_not = why or ""
         self._post(self._machine.looked, why is None)
@@ -907,9 +900,8 @@ class Supervisor:
     def _tier_gone(self) -> None:
         self._hops.close()
         if self.verdict is not None:
-            limp = self.verdict.torqued is False         # what else it was nobody knows any more
+            limp = self.verdict.torqued is False         # its last word; what else the arm was nobody knows any more
             self.verdict = self.verdict._replace(torqued=False if limp else None, partial_samples=0)
-            self._look_after = None if limp else time.monotonic() + LET_GO_S
 
     def _start_capture(self) -> None:
         number = self._machine.capture_number

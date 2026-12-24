@@ -77,9 +77,9 @@ def test_the_numbers_are_the_code_s_own():
 
     from edubotics_robot.arm_bridge import events
 
-    assert link_iface.REQUEST_S == 2.0 and events.TOLD_S == 0.2
+    assert link_iface.REQUEST_S == 2.0 and events.TOLD_S == 1.0
     torque = (REPO / "native/engine/edubotics_robot/arm_bridge/torque.py").read_text("utf-8")
-    assert "READING_S = 0.5 " in torque and budget._POWER_S == 0.5 + 0.2 + 2.0 + 0.5
+    assert "READING_S = 0.5 " in torque and budget._POWER_S == 0.5 + 1.0 + 2.0 + 0.5
 
 
 @pytest.fixture

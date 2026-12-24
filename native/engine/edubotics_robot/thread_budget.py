@@ -29,9 +29,9 @@ class Group(NamedTuple):
 
 # The torque service, asked by the node: 2.0 s for it to be there, 3.0 s for its answer.
 _TORQUE_S = 5.0
-# The bridge's own torque-on: 0.5 s for a reading to judge, 0.2 s to tell the station, the request, 0.5 s to see what a lost
+# The bridge's own torque-on: 0.5 s for a reading to judge, 1.0 s to tell the station, the request, 0.5 s to see what a lost
 # answer did. It stands behind one that is on its way.
-_POWER_S = 3.2
+_POWER_S = 4.0
 
 GROUPS = {
     # the node's own (the lane snapshot's names; ``own:`` is a group for one timer alone)

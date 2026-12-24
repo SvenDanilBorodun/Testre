@@ -530,11 +530,37 @@ def test_an_arm_that_is_seen_a_moment_late_comes_on_at_once():
         assert time.monotonic() - begun < 2.0
 
 
-def test_a_station_that_reads_nothing_holds_up_no_torque():
+def test_no_torque_comes_on_that_the_station_has_not_heard_of():
+    """It would believe in a limp arm when this tier dies, and tell nobody that one is held. Nothing is stuck by it: the next
+    try is another one, and the refusal goes when the station listens again."""
     with rig_at() as rig:
         rig.ready()
         switch(rig, False)
         rig.row(torqued=False)
-        rig.control.send = lambda *given, **fields: time.sleep(30)
+        listens, send = threading.Event(), rig.control.send
+        rig.control.send = lambda *given, **fields: (listens.wait(30), send(*given, **fields))
         begun = time.monotonic()
-        assert switch(rig, True).success and time.monotonic() - begun < 1.5
+        answer = switch(rig, True)
+        assert (answer.success, answer.message) == (False, ours.STATION_SILENT_DE) and time.monotonic() - begun < 2.5
+        assert whats(rig) == ["energise", "torque_off"] and not rig.bridge.readings.newest.powered
+        listens.set()
+        rig.row(torqued=False, follower_code="ok")
+        assert switch(rig, True).success and rig.row(torqued=True)
+
+
+def test_a_start_waits_for_a_station_that_does_not_listen_yet(monkeypatch):
+    from edubotics_robot.arm_bridge import torque
+
+    monkeypatch.setattr(torque, "LOOK_AGAIN_S", 0.3)
+    with rig_at(spins=False) as rig:
+        listens, send = threading.Event(), rig.control.send
+        rig.control.send = lambda *given, **fields: (listens.wait(30), send(*given, **fields))
+        rig.until(lambda: rig.bridge.readings.newest)
+        rig.bridge.heartbeat.flows = True
+        for _ in range(4):                       # more often than the three tries a refusal of the board has
+            rig.bridge.power.tick()
+            time.sleep(0.35)
+        assert "energise" not in whats(rig)
+        listens.set()
+        rig.bridge.power.tick()
+        assert whats(rig) == ["energise"]

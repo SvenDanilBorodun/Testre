@@ -8,18 +8,14 @@ the settings stay with ``ports`` and ``settings``."""
 
 from __future__ import annotations
 
-# The robot's environment. Once it is gone nobody sends the board a heartbeat, and nobody is told how the arm stands: the
-# board holds it for five minutes more and then lets go (spec B §8.5).
-_AND_THE_ARM = (" Steht der Arm noch unter Strom, hält er seine Stellung etwa fünf Minuten lang. Danach wird er weich und sinkt "
-                "ab. Bitte stütze ihn vorher.")
+# The robot's environment.
 TIER_NOT_READY_DE = ("Die Roboter-Umgebung ist nach zwei Minuten noch nicht bereit und wurde beendet. Bitte „Umgebung "
-                     "starten“ noch einmal klicken. Hilft das nicht, bitte den PC neu starten." + _AND_THE_ARM)
+                     "starten“ noch einmal klicken. Hilft das nicht, bitte den PC neu starten.")
 TIER_KEEPS_ENDING_DE = ("Die Roboter-Umgebung hat sich dreimal hintereinander beendet und wird nicht mehr von selbst neu "
-                        "gestartet. Bitte USB-Kabel und 12-V-Netzteil des Arms prüfen und „Umgebung starten“ klicken."
-                        + _AND_THE_ARM)
+                        "gestartet. Bitte USB-Kabel und 12-V-Netzteil des Arms prüfen und „Umgebung starten“ klicken.")
 CHILD_BLOCKED_DE = ("Windows hat ein Programm von EduBotics nicht gestartet. Vielleicht blockiert es eine Schutzsoftware. "
                     "Bitte die IT ansprechen.")
-NOT_BACK_DE = "Die Roboter-Umgebung hat sich beendet und startet nicht wieder. {why}" + _AND_THE_ARM
+NOT_BACK_DE = "Die Roboter-Umgebung hat sich beendet und startet nicht wieder. {why}"
 CAPTURE_KEEPS_ENDING_DE = ("Die Kameras lassen sich gerade nicht verwenden: Das Kamera-Programm beendet sich immer wieder. "
                            "Bitte die Kameras einmal aus- und wieder einstecken.")
 PHASES_DE = {                                # (from, to): the Protokoll line, supervisor.py's names of its phases
@@ -33,8 +29,8 @@ PHASES_DE = {                                # (from, to): the Protokoll line, s
 }
 STARTED_DE = "Roboter-Umgebung gestartet."
 ALREADY_UP_DE = "Die Roboter-Umgebung läuft bereits."
-STOPPED_DE = "Roboter-Umgebung gestoppt." + _AND_THE_ARM
-CANCELLED_DE = "Der Start wurde abgebrochen, weil „Stoppen“ geklickt wurde." + _AND_THE_ARM
+STOPPED_DE = "Roboter-Umgebung gestoppt."
+CANCELLED_DE = "Der Start wurde abgebrochen, weil „Stoppen“ geklickt wurde."
 BUSY_DE = "Ein anderer Vorgang läuft gerade. Bitte kurz warten und erneut versuchen."
 CLOSING_DE = "EduBotics wird gerade beendet."
 START_FAILED_DE = "Die Roboter-Umgebung konnte nicht gestartet werden. Bitte das Protokoll prüfen."

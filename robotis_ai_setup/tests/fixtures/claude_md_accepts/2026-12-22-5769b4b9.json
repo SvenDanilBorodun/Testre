@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-22",
+ "reason": "The kit is installed from 2.41.14 on (plate 13b); the OMX stands on its own base; one arm check per robot type (port of c5dad278).",
+ "changes": [
+  ".claude/rules/cameras.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

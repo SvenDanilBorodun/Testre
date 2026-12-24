@@ -4,7 +4,7 @@ Date 2026-11-24 · repo HEAD `dba3ac81` (release 2.41.0) · read-only study, not
 
 **Tags.** **VERIFIED** = read in the code (`file::symbol`), run here (command + output in Appendix A) or quoted from a cited URL. **REFUTED** = the claim is false. **UNVERIFIED-WINDOWS** = needs a Windows run; the deciding spike is named (§15). **UNVERIFIED-BENCH** = needs the arm/board.
 
-**Host limits.** macOS, Python 3.13.13, uv 0.11.16, pip 26.0.1, pdftotext. No Windows, no pwsh, no JDK runtime (`/usr/bin/java` is the macOS stub: "Unable to locate a Java Runtime"), no hardware. Scratch: `/private/tmp/claude-501/-Users-svenborodun-Desktop-eduboticscode-Testre/dfe0e2ca-98df-46f4-9a43-9af94cb59472/scratchpad/agent3/`.
+**Host limits.** macOS, Python 3.13.13, uv 0.11.16, pip 26.0.1, pdftotext. No Windows, no pwsh, no JDK runtime (`/usr/bin/java` is the macOS stub: "Unable to locate a Java Runtime"), no hardware. Scratch: `<scratchpad>/agent3/`.
 
 ---
 

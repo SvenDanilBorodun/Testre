@@ -55,7 +55,7 @@ from typing import NamedTuple, Optional
 from edubotics_proc import channel, sandbox, spawn
 from edubotics_runtime.logger import Logger
 import edubotics_sources
-from edubotics_station import school_proxy, texts_de
+from edubotics_station import arm_watch, camera_pictures, capture_adapter, kit_state, school_proxy, texts_de
 
 # The four budgets of a stop, each inside the next (test_stop_budget.py). The node waits this long for a recording's end:
 SHUTDOWN_FINALIZE_WAIT_S = edubotics_sources.load(edubotics_sources.RECORDING_SHUTDOWN).SHUTDOWN_FINALIZE_WAIT_S
@@ -78,7 +78,7 @@ RESPAWN_S = 2.0                          # today's launch (respawn_delay)
 CRASHES = 3
 STABLE_S = 60.0
 CAPTURE_PAUSE_S = 30.0                   # the capture process is tried for the whole session, then this seldom
-CAPTURE_ANSWER_S = 30.0                  # the tower probe opens a camera three times, seconds each; then it is hung
+CAPTURE_ANSWER_S = 30.0                  # without an answer or a sign of life (``working``): it hangs. One read takes 10 s
 FRESH_S = 10.0                           # a look at the arms this young is not repeated by a start
 UNTOLD_MAX = 64                          # orders a child has not taken; a lesson has two
 SLICE_S = 1.0                            # the longest wait of the loop; what a slice takes longer is sleep, not time
@@ -92,8 +92,11 @@ ORDERLY, SESSION_END = "orderly", "session end"
 
 # What a request is answered with.
 STARTED, ALREADY_UP, STOPPED, LOOKED = "started", "already up", "stopped", "looked"
-BUSY, CLOSING, TIER_UP, NOT_READY, NOT_PREPARED, CANCELLED, CRASHED, NO_READY, STUCK = (
-    "busy", "closing", "tier up", "not ready", "not prepared", "cancelled", "crashed", "no ready", "stuck")
+BUSY, CLOSING, TIER_UP, NOT_READY, NOT_PREPARED, CANCELLED, CRASHED, NO_READY, STUCK, LOOK_HUNG, NOTHING_RAN = (
+    "busy", "closing", "tier up", "not ready", "not prepared", "cancelled", "crashed", "no ready", "stuck", "look hung",
+    "nothing ran")
+# No answers, for nobody waits: it ran, ended by itself, and could not be prepared once more, or not be ended whole.
+LOST, BROKE = "lost", "broke"
 
 # What the machine asks for.
 ANSWER, LOOK, KILL_LOOK, PREPARE, START_PAIR, STOP_TIER, END_SESSION, KILL_TIER, KILL_ARM_LINK, TIER_GONE = (
@@ -119,6 +122,7 @@ class Machine:
         self.stuck = False               # it was still there ``KILL_WAIT_S`` later
         self.crashes = 0
         self.leaving: Optional[str] = None
+        self.end: Optional[str] = None   # how what somebody started came to its end, until the next start; None: as asked
         self.starting = None             # the request that waits for the start; one at a time
         self.stopping: list = []
         self.looking: list = []
@@ -153,7 +157,7 @@ class Machine:
         else:
             self.starting = request
             if not self.wanted:
-                self.wanted, self.crashes = True, 0
+                self.wanted, self.crashes, self.end = True, 0, None
                 if self.phase is DOWN:
                     self._prepare() if fresh else self._look()
 
@@ -162,6 +166,7 @@ class Machine:
         if self.leaving:
             self._answer(request, CLOSING)
             return
+        ran = self.wanted
         self._unwanted(CANCELLED)
         if self.phase in (STARTING, UP):
             self._end_the_pair()
@@ -170,7 +175,7 @@ class Machine:
             return
         if self.phase is not LOOKING:
             self._enter(DOWN)
-        self._answer(request, STOPPED)
+        self._answer(request, STOPPED if ran else NOTHING_RAN)
 
     def look(self, request) -> None:
         """„Arme verbinden“."""
@@ -213,6 +218,8 @@ class Machine:
         if self.phase is not LOOKING:
             return
         self._answer_all(self.looking, LOOKED)
+        if self.end is NOT_READY:                # this look says what the arms are now
+            self.end = None
         if self.leaving:
             self._leave()
         elif self.wanted and ready:
@@ -316,6 +323,8 @@ class Machine:
             self.starting = None
 
     def _unwanted(self, outcome: str) -> None:
+        if self.wanted and outcome is not CLOSING:
+            self.end = None if outcome is CANCELLED and self.starting is None else outcome
         self.wanted = False
         self._answer_start(outcome)
 
@@ -323,7 +332,7 @@ class Machine:
         """The preparation failed. Whoever clicked is answered; of a restart nobody clicked it is said."""
         if self.starting is None:
             self._do(NOT_BACK)
-        self._unwanted(NOT_PREPARED)
+        self._unwanted(LOST if self.starting is None else NOT_PREPARED)
         self._enter(DOWN)
 
     def _enter(self, phase: str, seconds: Optional[float] = None) -> None:
@@ -334,9 +343,10 @@ class Machine:
         """Kill what this phase waits for, and again every ``KILL_WAIT_S`` while it is still there: a driver can hold a
         killed process. Nobody waits for that, nothing new is started beside it, and nothing comes back after it."""
         if self.killed:
-            self._unwanted(STUCK)
+            looks = self.phase is LOOKING        # its arm link never puts an arm under power
+            self._unwanted(LOOK_HUNG if looks else STUCK if self.starting is not None else BROKE)
             self._answer_all(self.stopping, STUCK)
-            self._answer_all(self.looking, STUCK)
+            self._answer_all(self.looking, LOOK_HUNG)
             if self.phase in (STOPPING, ENDING) and not self.stuck:
                 self._do(SAY, texts_de.STUCK_DE)
             self.stuck = True
@@ -454,11 +464,11 @@ class Verdict(NamedTuple):
 
 
 class Prepared(NamedTuple):
-    """What a start needs besides the arms: the whole environment of the pair, and the cameras' roles and profile."""
+    """What a start needs besides the arms: the whole environment of the pair, and what the capture process has to know of the
+    kit's cameras (``robot_env.cameras_of``)."""
 
     environment: dict
-    camera_roles: list
-    camera_profile: str
+    cameras: dict
 
 
 class Refused(Exception):
@@ -480,7 +490,10 @@ class _Child:
     def __init__(self, name: str, process, number: int, control: Optional[channel.Channel]) -> None:
         self.name, self.process, self.number, self.control = name, process, number, control
         self._untold: queue.Queue = queue.Queue(UNTOLD_MAX)
-        if control is not None:
+        self.heard = threading.Event()           # its last line, or there is no line to hear
+        if control is None:
+            self.heard.set()
+        else:
             threading.Thread(target=self._write, daemon=True, name=f"{name.replace(' ', '-')}-orders").start()
 
     def tell(self, event: str, **fields) -> None:
@@ -516,6 +529,11 @@ class _Child:
             self.process.kill()
 
 
+def _camera(event: dict) -> tuple:
+    """``(role, was, camera)`` of the capture process's ``camera_is``, for ``kit_state``."""
+    return event["role"], tuple(event["was"]), kit_state.camera_of(event["path"], event["name"], event["arrived"], event["sure"])
+
+
 def _give(answer: Future, value) -> None:
     """Answer a request, unless whoever asked is gone (its page was closed)."""
     if answer.set_running_or_notify_cancel():
@@ -528,7 +546,7 @@ def tier_argv(control: int, arm_link: int) -> list[str]:
 
 def children() -> dict:
     """The children other packages bring, as ``Supervisor`` takes them: ``arm_link`` (C4-09) and ``capture`` (C4-10)."""
-    return {}
+    return {"capture": capture_adapter.Capture()}
 
 
 class Supervisor:
@@ -538,11 +556,12 @@ class Supervisor:
     * ``arm_link.argv(ipc_handle) -> [str]``: the arm link's command line for one end of a pre-connected pipe; it ends by
       itself when the other end is closed. ``arm_link.look(connection) -> Verdict``: ask such a process, freshly started
       on the other end, which arms are there, and end the session; it may raise, and does once the process is gone.
-    * ``capture.argv(control) -> [str]``: the capture process for its end of a control channel. It takes ``bridge_start
-      {ingest_port, preamble, roles, profile}``, ``bridge_stop``, ``shutdown`` and the end of the channel, answers
-      ``scan`` with ``scan_result`` and ``probe`` with ``probe_result``, and says ``state {ok, code}`` when that changes.
-      A line goes to it for a start, a stop or a question, never for a click: whoever takes ``UNTOLD_MAX`` lines too late
-      is ended.
+    * ``capture.argv(control, pictures) -> [str]``: the capture process for its end of a control channel and for the writing
+      end of the pipe its previews' pictures come on (``camera_pictures``). What it hears and says is in
+      ``edubotics_capture/ops.py``; ``shutdown`` and the end of the channel end it. ``working`` is its sign of life while a
+      question takes long. It hears of the kit's cameras (``roles``) when it starts and whenever the page changes them; what
+      it finds out about one is written into the kit and into what the next one is told (``_keep_the_camera``). A line goes to it for a start, a stop, a question or a
+      camera somebody begins or ceases to look at: whoever takes ``UNTOLD_MAX`` lines too late is ended.
     * The robot tier, on its control channel:
 
       ============== ======================================= ============================================================
@@ -550,9 +569,10 @@ class Supervisor:
       ============== ======================================= ============================================================
       ``port``       ``name``, ``port``, ``code``            its sidecar's port, before or after ``ready``
       ``ready``      ``internal_port``, ``ingest_port``      once
-      ``arm_state``  any fields of ``Verdict``, by name      C4-09: when its arm link connected, and when one of them
-                                                             changes. What it leaves out stays as the last look said;
-                                                             ``torqued`` and ``partial_samples`` count while it lives
+      ``arm_state``  any fields of ``Verdict``, by name;     C4-09: at once when one of them changes, and at least every
+                     ``held``                                ``arm_watch.WORD_S``: that module says what it owes. What it
+                                                             leaves out stays as the last look said; ``partial_samples``
+                                                             counts while it lives
       ============== ======================================= ============================================================
 
       It hears ``shutdown``, and at a logoff ``session_end {budget_s}`` with a ``shutdown`` right behind it, which is what
@@ -562,17 +582,17 @@ class Supervisor:
       ``ROBOT_TIER_STOP_BUDGET_S``: it says nothing about the board's heartbeats. Whether they go on while an orderly end
       hangs is the tier's own arm link's to decide (C4-09, C5-04); after the kill nobody sends one, and the board's own time
       limit runs.
-    * No sentence says yet what the ARM does. After „Stoppen“, three ends in a row or a start without ``ready`` the board
-      holds it for up to 300 s and then lets go (spec B §8.5): C5-04 brings that sentence, and before it C4-09 must not
-      show ``STOPPED_DE``, ``TIER_KEEPS_ENDING_DE`` or ``TIER_NOT_READY_DE`` by themselves beside a real arm.
+    * Whether somebody holds the ARM is ``arm``'s (``arm_watch.py``), and no part of a sentence about an end, which is read an
+      hour later as well.
     * Whoever talks to the board holds the robot (``place``): a firmware update (C7-02) and an arm that is lowered without a
       tier (C5-04) take a use of their own.
 
     ``place`` is what a start needs of this PC (``robot_env.Place``): ``take(use)`` and ``let_go(use)``, ``prepare(use)``,
-    ``environment()`` and ``capture_environment()``. A ``use`` of the robot is everything from ``DOWN`` to ``DOWN``: a look,
-    or an environment with its restarts. In between the other accounts of the PC may have it."""
+    ``environment()``, ``capture_environment()``, ``cameras()`` and ``camera_is(role, was, camera)``. A ``use`` of the robot is everything
+    from ``DOWN`` to ``DOWN``: a look, or an environment with its restarts. In between the other accounts of the PC may have
+    it."""
 
-    def __init__(self, hops, place, protokoll, *, arm_link=None, capture=None, tier=tier_argv) -> None:
+    def __init__(self, hops, place, protokoll, *, arm=None, arm_link=None, capture=None, tier=tier_argv) -> None:
         self._hops, self._place, self._protokoll = hops, place, protokoll
         self._arm_link, self._capture, self._tier = arm_link, capture, tier
         self._machine = Machine(capture is not None)
@@ -591,8 +611,14 @@ class Supervisor:
         self.phase = DOWN
         self.verdict: Optional[Verdict] = None
         self.why_not = ""                        # why the last look or preparation let no start go on
+        self.last_end: Optional[tuple] = None    # (its ``Answer``, when) of ``Machine.end``, for whoever opens the page later
+        self.stuck = False                       # a child of the pair that no kill ends: the arm may be under power
+        self.arm = arm or arm_watch.ArmWatch()
         self._verdict_at = float("-inf")
         self.capture_state: dict = {}
+        self.takes_pictures = True               # false: this tier's camera ingest did not start
+        self._reading_cameras = threading.Lock()
+        self.pictures = camera_pictures.Pictures(self.tell_capture)
         self.sandbox: dict = {}                  # the broker's last word, „ready" or „unavailable", with its German message;
         #                                          it lives on after either, and „ready" can follow „unavailable"
         self._next_sandbox: Optional[dict] = None    # the environment of one that waits until the last one is gone
@@ -618,12 +644,38 @@ class Supervisor:
         self._events.put(lambda: self._ask_capture(event, answered_by, fields, answer))
         return answer
 
+    def tell_capture(self, event: str, **fields) -> None:
+        self._events.put(lambda: self._tell_the_capture_process(event, **fields))
+
+    def tell_the_cameras(self, chosen=()) -> None:
+        """The kit's cameras are others now, ``chosen`` by the student just now. Beside whoever says so: a file is read."""
+        threading.Thread(target=self._tell_the_cameras, args=(chosen,), daemon=True, name="station-cameras").start()
+
+    def _tell_the_cameras(self, chosen) -> None:
+        with self._reading_cameras:              # what is told last was read last
+            try:
+                cameras = self._place.cameras()
+            except Exception as error:   # noqa: BLE001 - a start brings them as well
+                _LOGGER.error(f"the kit's cameras could not be read ({type(error).__name__}: {error})")
+                return
+            self._events.put(lambda: self._know_the_cameras(cameras, chosen))
+
+    def _know_the_cameras(self, cameras: dict, chosen) -> None:
+        if self._bridge:                         # chosen in the moment a lesson began: the next capture process has it too
+            self._bridge["roles"] = cameras["roles"]
+        self._tell_the_capture_process("roles", **cameras, chosen=list(chosen))
+
     def leave(self, session_end: bool = False) -> None:
         """End every child; ``done`` says when."""
         self._post(self._machine.leave, SESSION_END if session_end else ORDERLY)
 
     def runs(self, name: str) -> bool:
         return name in self._children
+
+    @property
+    def arm_is_alone(self) -> str:
+        """Why nobody holds an arm that may be under power (``arm_watch``), ``""`` while somebody does."""
+        return self.arm.alone()
 
     # ── on the supervisor's thread ─────────────────────────────────────────
 
@@ -652,16 +704,28 @@ class Supervisor:
         now = self._clock.now()
         if self._question is not None and now >= self._question[2]:
             self._answer_question(None)
-            _LOGGER.error(f"the capture process gave no answer within {CAPTURE_ANSWER_S:g} s: it is ended")
+            _LOGGER.error(f"the capture process gave no sign of life for {CAPTURE_ANSWER_S:g} s: it is ended")
             self._step(self._machine.capture_silent, self._machine.capture_number)
         machine = self._machine
+        if machine.phase is DOWN and self.arm.over():
+            self._step(machine.look, Future())
         if any(deadline is not None and now >= deadline for deadline in (machine.deadline, machine.capture_deadline)):
             self._step(machine.tick)
 
     def _step(self, event, *details) -> None:
-        before = self._machine.phase
+        before, had_a_tier = self._machine.phase, self._machine.robot_tier
         actions = self._machine.step(self._clock.now(), event, *details)
-        self.phase = self._machine.phase
+        after = self._machine.phase
+        if had_a_tier and not self._machine.robot_tier:
+            self.arm.tier_is_gone()
+        if before is ENDING is not after:
+            self.arm.pair_is_gone()
+        self.stuck = self._machine.stuck and after in (STOPPING, ENDING)
+        if actions[:1] == [(TOO_SLOW,)]:         # the reason of an end, before that is noted
+            actions.pop(0)
+            self._too_slow()
+        self._note_the_end()
+        self.phase = after                       # last: whoever sees it, or is answered, finds all this as it is now
         if self.phase is not before:
             if before is DOWN:
                 self._use += 1
@@ -691,8 +755,14 @@ class Supervisor:
     # ── the machine's actions ──────────────────────────────────────────────
 
     def _answer(self, request: Future, outcome: str) -> None:
-        why = self.why_not if outcome in (NOT_READY, NOT_PREPARED) else ""
-        _give(request, Answer(outcome, why))
+        _give(request, self._answer_of(outcome))
+
+    def _answer_of(self, outcome: str) -> Answer:
+        return Answer(outcome, self.why_not if outcome in (NOT_READY, NOT_PREPARED, LOST) else "")
+
+    def _note_the_end(self) -> None:
+        if (how := self._machine.end) != (self.last_end and self.last_end[0].outcome):
+            self.last_end = None if how is None else (self._answer_of(how), time.monotonic())
 
     def _say(self, sentence: str) -> None:
         _LOGGER.error("[FEHLER] " + sentence)
@@ -730,6 +800,7 @@ class Supervisor:
             self._verdict_at = time.monotonic()
             why = verdict.follower_message if verdict.follower_code != "ok" else None
             _LOGGER.info(f"the arms: follower {verdict.follower_code}, leader {verdict.leader_code}")
+            self.arm.looked(verdict.torqued)
         self.verdict = verdict
         self.why_not = why or ""
         self._post(self._machine.looked, why is None)
@@ -794,8 +865,7 @@ class Supervisor:
         the one would never see the other die."""
         number = self._machine.number
         secret, preamble = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-        self._bridge = {"preamble": preamble, "roles": self._prepared.camera_roles,
-                        "profile": self._prepared.camera_profile}
+        self._bridge = {"preamble": preamble, **self._prepared.cameras}
         environment = self._prepared.environment
         ends = [channel.ChildEnd(end) for end in multiprocessing.Pipe(duplex=True)]
         control, theirs = channel.pair()
@@ -804,11 +874,13 @@ class Supervisor:
             self._spawn(ARM_LINK, number, self._arm_link.argv(ends[0].number), [ends[0].number], environment)
             missing.remove(ARM_LINK)
             self._hops.open(secret)
+            self.arm.tier_starts(number)
             self._spawn(ROBOT_TIER, number, self._tier(theirs.number, ends[1].number), [theirs.number, ends[1].number],
                         environment, (secret, preamble), control)
             missing.remove(ROBOT_TIER)
         except Exception as error:   # noqa: BLE001 - the kind alone: a message may quote the secret
             _LOGGER.error(f"the {missing[0]} could not be started ({type(error).__name__})")
+            self.arm.tier_never_was()
             if self._machine.crashes == 0:
                 self._say(texts_de.CHILD_BLOCKED_DE)
         finally:
@@ -863,6 +935,7 @@ class Supervisor:
     def _watch(self, name: str, child: _Child) -> None:
         code = child.process.wait()
         child.over()
+        child.heard.wait(GONE_S)                 # what it said last still counts: that the arm is limp
 
         def it_ended() -> None:
             _LOGGER.info(f"the {name} (process {child.process.pid}) ended with code {code}")
@@ -877,6 +950,12 @@ class Supervisor:
         self._events.put(it_ended)
 
     def _listen(self, name: str, child: _Child) -> None:
+        try:
+            self._read(name, child)
+        finally:
+            child.heard.set()
+
+    def _read(self, name: str, child: _Child) -> None:
         for line in child.control.lines():
             try:
                 event = json.loads(line)
@@ -884,7 +963,15 @@ class Supervisor:
             except (ValueError, TypeError, KeyError):
                 _LOGGER.error(f"the {name} sent a line that is no event: it was skipped")
                 continue
-            self._events.put(lambda event=event, said=said: self._told(name, child, said, event))
+            if name == CAPTURE and said == "camera_is":
+                self._keep_the_camera(event)
+            self._heard(name, child, said, event)
+
+    def _heard(self, name: str, child: _Child, said: str, event: dict) -> None:
+        """On the thread that listens: whether the arm is held counts from here, however long the supervisor starts a process."""
+        if name == ROBOT_TIER and said == "arm_state":
+            self.arm.word(child.number, event)
+        self._events.put(lambda: self._told(name, child, said, event))
 
     def _told(self, name: str, child: _Child, said: str, event: dict) -> None:
         if self._children.get(name) is not child:
@@ -894,16 +981,33 @@ class Supervisor:
                 self._hops.tier_event(event)
             if said == "ready":
                 self._bridge["ingest_port"] = event.get("ingest_port")
+                self.takes_pictures = event.get("ingest_port") is not None               # the answer to a start asks for it
+                self.arm.tier_is_ready(child.number)
                 self._step(self._machine.ready, child.number)
             elif said == "arm_state":                    # its own arm link knows better than the last look
-                self.verdict = (self.verdict or Verdict("not_asked"))._replace(
-                    **{key: value for key, value in event.items() if key in Verdict._fields})
+                before = self.verdict or Verdict("not_asked")
+                says = {key: value for key, value in event.items() if key in Verdict._fields}
+                if says.get("torqued", True) is None and before.torqued is False:
+                    del says["torqued"]                  # what was limp stays limp until somebody says otherwise
+                self.verdict = before._replace(**says)
         elif name == SANDBOX:
             self.sandbox = event
         elif said == "state":
             self.capture_state = event
+        elif said == "camera_is" and self._bridge:
+            self._bridge["roles"] = kit_state.with_camera(self._bridge["roles"], *_camera(event))
+        elif said == "working" and self._question is not None:
+            self._question = (*self._question[:2], self._clock.now() + CAPTURE_ANSWER_S)
         elif self._question is not None and said == self._question[0]:
             self._answer_question(event)
+
+    def _keep_the_camera(self, event: dict) -> None:
+        """Into the kit, on the thread that reads the capture process: one change after the other, and a file somebody holds
+        keeps nobody waiting but that process's next line."""
+        try:
+            self._place.camera_is(*_camera(event))
+        except Exception as error:   # noqa: BLE001 - the lesson goes on; the next start asks the kit as it is
+            _LOGGER.error(f"where a camera is now could not be stored ({type(error).__name__}: {error})")
 
     def _stop_tier(self) -> None:
         self._tell_tier("shutdown")
@@ -924,24 +1028,31 @@ class Supervisor:
             child.kill()
 
     def _tier_gone(self) -> None:
+        self.takes_pictures = True
         self._hops.close()
         self._next_sandbox = None
         if (broker := self._children.get(SANDBOX)) is not None:
             broker.tell("shutdown")
         if self.verdict is not None:
-            self.verdict = self.verdict._replace(torqued=None, partial_samples=0)       # nobody knows any more
+            limp = self.verdict.torqued is False         # its last word; what else the arm was nobody knows any more
+            self.verdict = self.verdict._replace(torqued=False if limp else None, partial_samples=0)
 
     def _start_capture(self) -> None:
         number = self._machine.capture_number
         control, theirs = channel.pair()
+        pictures, sink = multiprocessing.Pipe(duplex=False)
+        sink = channel.ChildEnd(sink)
         try:
-            self._spawn(CAPTURE, number, self._capture.argv(theirs.number), [theirs.number],
+            self._spawn(CAPTURE, number, self._capture.argv(theirs.number, sink.number), [theirs.number, sink.number],
                         self._place.capture_environment(), control=control)
         except Exception as error:   # noqa: BLE001 - tried again like one that ended
             _LOGGER.error(f"the capture process could not be started ({type(error).__name__})")
             self._post(self._machine.ended, CAPTURE, number)
         finally:
             theirs.close()
+            sink.close()
+        threading.Thread(target=self.pictures.read, args=(pictures,), daemon=True, name="capture-pictures").start()
+        self.tell_the_cameras()
 
     def _ask_capture(self, event: str, answered_by: str, fields: dict, answer: Future) -> None:
         if CAPTURE not in self._children or self._question is not None:
@@ -961,7 +1072,7 @@ class Supervisor:
             capture.tell(event, **fields)
 
     def _bridge_start(self) -> None:
-        if self._bridge.get("ingest_port") is None:
+        if not self.takes_pictures:
             _LOGGER.warning("the robot tier takes no pictures: the capture process is not told to send any")
             return
         self._tell_the_capture_process("bridge_start", **self._bridge)
@@ -969,7 +1080,7 @@ class Supervisor:
     def _finish(self) -> None:
         self.done.set_result(None)
 
-    _DOES = {ANSWER: _answer, SAY: _say, TOO_SLOW: _too_slow, NOT_BACK: _not_back,
+    _DOES = {ANSWER: _answer, SAY: _say, NOT_BACK: _not_back,
              LOOK: _look, KILL_LOOK: _kill_look, PREPARE: _prepare, START_PAIR: _start_pair,
              STOP_TIER: _stop_tier, END_SESSION: _end_session, TIER_GONE: _tier_gone, DONE: _finish,
              KILL_TIER: lambda self: self._kill(ROBOT_TIER), KILL_ARM_LINK: lambda self: self._kill(ARM_LINK),

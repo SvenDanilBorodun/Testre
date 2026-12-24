@@ -399,6 +399,23 @@ class TheChangesJobDecidesByTheMergeBase(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self._pr({path: "1\n"})["windows"], "true")
 
+    def test_the_camera_modules_the_app_runs_start_it(self):
+        # C4-10: taken from where the app takes them, so a sixth module that is imported is missed here first.
+        with open(REPO / "native/capture/edubotics_capture/today.py", encoding="utf-8") as fh:
+            (names,) = [node.names for node in ast.walk(ast.parse(fh.read())) if isinstance(node, ast.ImportFrom)
+                        and node.module == "edubotics_capture.gui_app"]
+        gui = [f"{reference_paths.GUI_APP}/{alias.name}.py" for alias in names]
+        ingest = [os.path.dirname(reference_paths.DRIVER_NODE) + name for name in ("/camera_ingest_node.py", "/scene_split.py")]
+        self.assertGreaterEqual(len(gui), 5)
+        for path in gui + ingest:
+            with self.subTest(path=path):
+                self.assertTrue((REPO / path).is_file())
+                self.assertEqual(self._pr({path: "1\n"}), {"windows": "true", "packaging": "false", "differential": "false"})
+        for path in (reference_paths.GUI_APP + "/gui_app.py", reference_paths.WIN_CAMERA + ".txt",
+                     os.path.dirname(reference_paths.DRIVER_NODE) + "/x.py"):
+            with self.subTest(path=path):
+                self.assertEqual(self._pr({path: "1\n"})["windows"], "false")
+
     def test_nothing_else_starts_it(self):
         # R13: an interfaces-only change, a smoke script or the workflow file alone runs the Linux leg only.
         for path in ("physical_ai_tools/physical_ai_interfaces/msg/X.msg", reference_paths.DATEN_SMOKE,

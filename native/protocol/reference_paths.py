@@ -50,7 +50,9 @@ CLOUD_CLIENT = SERVER_PACKAGE + "/inference/cloud_client.py"
 CLOUD_PROTOCOL = SERVER_PACKAGE + "/inference/cloud_protocol.py"
 DATEN_SMOKE = ".github/scripts/daten_smoke.py"
 RECORD_FSM_SMOKE = ".github/scripts/record_fsm_smoke.py"
-WIN_CAMERA = "robotis_ai_setup/gui/app/win_camera.py"
+# The old GUI's modules: the capture process runs its camera modules as a package (``edubotics_capture.today``, C4-10).
+GUI_APP = "robotis_ai_setup/gui/app"
+WIN_CAMERA = GUI_APP + "/win_camera.py"
 # The camera tower's guard, whose margin function bench X7 evaluates (B02; its sha256 goes into X7's record).
 FIXTURE_GUARD = SERVER_PACKAGE + "/workflow/fixture_guard.py"
 # The runner of the students' Python and Java: the native sandbox's broker runs on its files (C6-03); its Java tree (S-J).
@@ -69,12 +71,13 @@ PRODUCT_PATHS = {
     "CLOUD_PROTOCOL": CLOUD_PROTOCOL,
     "DATEN_SMOKE": DATEN_SMOKE,
     "RECORD_FSM_SMOKE": RECORD_FSM_SMOKE,
+    "GUI_APP": GUI_APP,
     "WIN_CAMERA": WIN_CAMERA,
     "FIXTURE_GUARD": FIXTURE_GUARD,
     "CODE_RUNNER": CODE_RUNNER,
     "CODE_RUNNER_JAVA": CODE_RUNNER_JAVA,
 }
-DIRECTORIES = frozenset({"SERVER_PACKAGE_PARENT", "SERVER_PACKAGE", "CODE_RUNNER", "CODE_RUNNER_JAVA"})
+DIRECTORIES = frozenset({"SERVER_PACKAGE_PARENT", "SERVER_PACKAGE", "GUI_APP", "CODE_RUNNER", "CODE_RUNNER_JAVA"})
 
 
 def abspath(rel: str) -> str:

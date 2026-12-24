@@ -930,8 +930,8 @@ class DatenResolvesTheAccount(ServiceCase):
         self.assertEqual(len(calls), 1, 'one lookup per token')
 
     def test_the_lookup_never_runs_inside_a_command(self):
-        """By order, not by time: the answer comes once the command is over. One that ran it, or waited for it, would be
-        over only after the answer."""
+        """The answer comes once the command is over: one that ran it, or waited for it, would be over only after the answer.
+        And one that waited with a bound of its own is over first as well, but not at once."""
         gate, order = threading.Event(), []
         self.addCleanup(gate.set)
 
@@ -941,8 +941,10 @@ class DatenResolvesTheAccount(ServiceCase):
             return ['lena']
         svc = self.service(resolver)
         self.dataset('max/omx_f_x')
+        begun = time.monotonic()
         out = self.keep_both(svc, 'max/omx_f_x')                 # unknown yet: refused on proof only
         order.append('the command is over')
+        self.assertLess(time.monotonic() - begun, 3.0, 'it asks a dictionary, and „Stopp“ waits behind it')
         self.assertTrue(out['success'], out)
         gate.set()
         self.assertTrue(wait_for(lambda: svc._account() == 'lena'))
@@ -1132,6 +1134,7 @@ class SyncDownloads(ServiceCase):
         queued = self.svc.start_sync_download('lena/omx_f_rec', HEAD, str(path), 'fp')
         queued.cancel()
         self.assertEqual(queued.poll(), {'ok': False, 'code': 'cancelled'})
+        self.assertTrue(wait_for(lambda: self.procs))
         self.procs[0].end()
         self.assertTrue(wait_for(lambda: self.svc._download_slot is None))
         self.assertEqual(len(self.procs), 1, 'a cancelled queued download never starts')

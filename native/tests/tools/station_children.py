@@ -2,7 +2,7 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Stand-ins for the station's three children (spec C, C4-08a): real processes on the real pipes, started by the product's
+"""Stand-ins for the station's children (spec C, C4-08a): real processes on the real pipes, started by the product's
 own supervisor, that do what a test tells them and write down what happens to them.
 
 ``Stage`` is one folder: ``orders.json`` says how a child behaves (read at its start, so the next one can behave
@@ -10,7 +10,7 @@ otherwise), ``journal`` gets one JSON line per thing that happened, in the order
 and ``Capture`` have the interface ``Supervisor`` names and the real ones will have (C4-09, C4-10):
 ``test_station_children.py`` holds both to one contract.
 
-    python station_children.py <arm-link|robot|capture> <engine> <folder> [the child's own arguments]
+    python station_children.py <arm-link|robot|capture|sandbox> <engine> <folder> [the child's own arguments]
 """
 
 from __future__ import annotations
@@ -113,6 +113,11 @@ class Capture:
 def tier_argv(folder: Path):
     """A stand-in for ``supervisor.tier_argv``."""
     return lambda control, arm_link: _argv("robot", folder, "--control", str(control), "--arm-link", str(arm_link))
+
+
+def broker_argv(folder: Path):
+    """A stand-in for ``edubotics_sandbox.broker_argv``."""
+    return lambda control, runtime: _argv("sandbox", folder, "--control", str(control))
 
 
 # ── the children ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -225,6 +230,22 @@ def _capture(stage: Stage, orders: dict, arguments) -> int:
     return 0
 
 
+def _sandbox(stage: Stage, orders: dict, arguments) -> int:
+    """The broker of the students' programs (C6-03): its last word, and another one once the test lays ``later`` there."""
+    control = channel.Channel.from_handle(arguments.control)
+    control.send(**orders.get("says", {"event": "ready", "message": ""}))
+    if "says_later" in orders:
+        while not (stage.folder / "later").exists():
+            time.sleep(0.01)
+        control.send(**orders["says_later"])
+    for line in control.lines():
+        if json.loads(line)["event"] == "shutdown":
+            if orders.get("ignores_shutdown"):
+                _hang()
+            return 0
+    return 0
+
+
 def main() -> int:
     who, _, folder, *own = sys.argv[1:]
     parser = argparse.ArgumentParser()
@@ -241,7 +262,8 @@ def main() -> int:
         print(f"{number}: " + "x" * 1000, flush=True)
     if orders.get("hangs"):
         _hang()
-    child = {"arm-link": _arm_link, "robot": _watch_the_peer if orders.get("only_watches") else _robot, "capture": _capture}
+    child = {"arm-link": _arm_link, "robot": _watch_the_peer if orders.get("only_watches") else _robot, "capture": _capture,
+             "sandbox": _sandbox}
     code = child[who](stage, orders, arguments)
     stage.note(who, "exits", code=code)
     return code

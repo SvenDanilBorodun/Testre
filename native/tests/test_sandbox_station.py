@@ -5,8 +5,8 @@
 """The broker as the station starts it: a process of its own, the control channel, the two folders it can find itself in
 (spec C, C6-03).
 
-``Station`` is the contract. It does with the broker exactly what ``edubotics_station/supervisor.py`` is to do (C4-08a's file;
-the lines are in this package's report), and nothing else is said between the two.
+``Station`` is the contract. It does with the broker exactly what ``edubotics_station/supervisor.py`` does
+(``_start_sandbox``), and nothing else is said between the two; the last test is that supervisor itself.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import sandbox_rig  # noqa: E402
+import station_rig  # noqa: E402
 from sandbox_rig import RUN_S, WINDOWS, product  # noqa: E402
 from test_sandbox_next_program import ALL_IS_WELL, shuts, what_the_next_ones_meet  # noqa: E402
 from test_robot_tier_boot import product_python  # noqa: E402,F401  (a fixture)
@@ -35,6 +36,7 @@ from test_robot_tier_boot import product_python  # noqa: E402,F401  (a fixture)
 from edubotics_proc import channel, spawn  # noqa: E402
 import edubotics_sandbox  # noqa: E402
 from edubotics_sandbox import self_test, texts_de, win_acl, win_spawn  # noqa: E402
+from edubotics_station import kit_state, policy, ports, robot_env, supervisor  # noqa: E402
 
 # Two self-tests, each with a Python and a Java program, on a runner with two cores behind a scanner.
 JUDGED_WITHIN_S = 4 * self_test.TRIAL_S
@@ -346,3 +348,42 @@ def test_a_broker_that_dies_takes_every_program_with_it(station, record_property
     assert successor.hears() == {"event": "ready", "message": ""}, successor.log
     successor.control.close()                # the station is gone
     assert successor.end() == 0, successor.log
+
+
+@pytest.mark.windows
+def test_the_stations_own_start_serves_every_program_and_its_stop_leaves_none(
+        tmp_path, monkeypatch, product_python, record_property):  # noqa: F811
+    """The app's own way, twice: its supervisor, the environment it makes for a start (``robot_env.Place``), the broker
+    beside a tier that is a stand-in; the programs come over the pipe that environment names, as the tier's do. „Stoppen"
+    in the middle of one leaves nothing of it, and the broker of the next start serves like the first."""
+    monkeypatch.setattr(policy, "long_paths", lambda: True)             # a test's own folder has a long name
+    monkeypatch.setattr(supervisor, "SANDBOX_FOLDER", sandbox_rig.windows_runtime())
+    sandbox_rig.granted_window_station()
+    environments, start, argv = [], supervisor.Supervisor._start_sandbox, edubotics_sandbox.broker_argv
+    monkeypatch.setattr(supervisor.Supervisor, "_start_sandbox",
+                        lambda self, environment: (environments.append(environment), start(self, environment)))
+    place = robot_env.Place(tmp_path / "root", tmp_path / "root" / "settings.json", kit_state.KitState(
+        tmp_path / "kit", False, policy.Account(ports.user_sid(), ports.account_name())))
+    with station_rig.Rig(tmp_path, place=place, broker=lambda *given: [str(product_python), *argv(*given)[1:]]) as rig:
+        for number in range(2):
+            began = time.monotonic()
+            rig.up()
+            while rig.supervisor.sandbox != {"event": "ready", "message": ""}:
+                assert time.monotonic() - began < JUDGED_WITHIN_S, (rig.supervisor.sandbox, rig.files())
+                time.sleep(0.05)
+            record_property(f"seconds_until_ready_{number}", round(time.monotonic() - began, 2))
+            address = environments[-1][product.code_transport.CONTROL_PIPE_ENV]
+            account = types.SimpleNamespace(
+                container=win_spawn.Container(environments[-1][product.code_transport.PACKAGE_SID_ENV], ""),
+                connect=lambda address=address: product.code_transport.connect(address, 10.0))
+
+            def run(text: str, language: str = "python", account=account):
+                return sandbox_rig.Program(account, {"main.py" if language == "python" else "Main.java": text}, language).wait()
+            assert what_the_next_ones_meet(run) == ALL_IS_WELL, rig.files()
+            conn = _start(address, STAYS)
+            pids = [int(line) for line in _lines(conn, 2)]
+            assert all(map(_alive, pids))
+            assert rig.ask("stop").outcome == supervisor.STOPPED
+            assert _all_gone(pids), "a student's program outlived the environment"
+            conn.close()
+    assert len({one[product.code_transport.CONTROL_PIPE_ENV] for one in environments}) == 2, "a new name for every start"

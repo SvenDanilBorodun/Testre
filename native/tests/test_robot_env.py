@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import fake_ntfs  # noqa: E402
 from edubotics_proc import kit_calib  # noqa: E402
 from edubotics_runtime.logger import SINK  # noqa: E402
+import edubotics_sandbox  # noqa: E402
 from edubotics_station import kit_state, policy, robot_env, settings, supervisor, texts_de  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
@@ -311,16 +312,9 @@ def test_a_start_that_could_not_record_is_refused_and_says_what_the_it_can_do(pl
 def test_the_sandbox_s_names(place):
     """C6-02: the container's SID is a function of its name alone; the control pipe is new for every start."""
     first, second = place.prepare(1).environment, place.prepare(1).environment
-    assert first["CODE_PACKAGE_SID"] == second["CODE_PACKAGE_SID"] == robot_env.package_sid(robot_env.SANDBOX_CONTAINER)
+    assert first["CODE_PACKAGE_SID"] == second["CODE_PACKAGE_SID"] == edubotics_sandbox.package_sid()
     pipes = {given["CODE_CONTROL_PIPE"] for given in (first, second)}
     assert len(pipes) == 2 and all(re.fullmatch(r"\\\\\.\\pipe\\edubotics-code-[A-Za-z0-9_-]{22,}", pipe) for pipe in pipes)
-
-
-def test_a_container_s_sid_is_windows_own():
-    """Raymond Chen, „What are these SIDs of the form S-1-15-2-xxx-xxx-xxx-xxx-xxx-xxx-xxx?“ (2022-05-02): the first 28
-    bytes of the SHA-256 of the name. The value is the calculator's of every Windows 10 and 11."""
-    assert robot_env.package_sid("Microsoft.WindowsCalculator_8wekyb3d8bbwe") == (
-        "S-1-15-2-466767348-3739614953-2700836392-1801644223-4227750657-1087833535-2488631167")
 
 
 def test_no_module_of_the_tier_sets_a_variable():

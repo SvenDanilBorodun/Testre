@@ -32,6 +32,7 @@ import fake_ntfs  # noqa: E402
 import kit_acl_probe  # noqa: E402
 from edubotics_proc import identity, kit_calib  # noqa: E402
 from edubotics_runtime.logger import SINK  # noqa: E402
+import edubotics_sandbox  # noqa: E402
 from edubotics_station import kit_state, policy, ports, robot_env, texts_de  # noqa: E402
 
 ALLOWED = {"A sets the wrist camera", "A takes the robot and lets go", "B reads A's arm check", "B sets the tower's profile",
@@ -383,9 +384,9 @@ def test_the_disk_and_the_container_by_windows_own_words(tmp_path):
     userenv, advapi32 = ctypes.WinDLL("userenv"), ctypes.WinDLL("advapi32")
     sid, text = ctypes.c_void_p(), ctypes.c_wchar_p()
     advapi32.ConvertSidToStringSidW.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p))
-    assert userenv.DeriveAppContainerSidFromAppContainerName(robot_env.SANDBOX_CONTAINER, ctypes.byref(sid)) == 0
+    assert userenv.DeriveAppContainerSidFromAppContainerName(edubotics_sandbox.CONTAINER_NAME, ctypes.byref(sid)) == 0
     assert advapi32.ConvertSidToStringSidW(sid, ctypes.byref(text))
-    assert text.value == robot_env.package_sid(robot_env.SANDBOX_CONTAINER)
+    assert text.value == edubotics_sandbox.package_sid()
 
 
 @pytest.mark.windows

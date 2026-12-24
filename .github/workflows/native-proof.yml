@@ -14,7 +14,8 @@
 #   native-windows  only when the change touches native/** or physical_ai_tools/physical_ai_server/**
 #                   (R13's two paths), and always on a dispatch and on a spike/c-** push: python.pin's
 #                   base staged exactly as the product stages it (native/packaging/stage_base.ps1),
-#                   the same two roots run on THAT interpreter as a freshly created local standard user
+#                   the same two roots run on THAT interpreter as a freshly created local standard user, in the
+#                   same two parts side by side (the tower guard's budget behind the server suite)
 #
 # The file is written ONCE (owner R13, revision 4's independent check): later packages add TESTS
 # under native/tests and extend the scripts this file calls, never a job, a step or a path here.
@@ -176,9 +177,9 @@ jobs:
       matrix:
         part: [server, native]
     runs-on: ${{ inputs.runner-linux || 'ubuntu-26.04' }}
-    # At least twice the longest part so far (28 minutes, the server suite); native/ci/README.md holds
-    # the measured ones. Within 15 minutes of this bound is a finding for the owner.
-    timeout-minutes: 60
+    # Twice the longer part: the worst measured is 2 786 s (run 51545527783, `native` with the arm
+    # bridge's tests; `server` 2 039 s in run 51561740681). Over half of it the run summary says so.
+    timeout-minutes: 120
     env:
       # The server suite's real-detector tests: a lost detector fails, never skips.
       EDUBOTICS_REQUIRE_PUPIL: "1"
@@ -248,6 +249,7 @@ jobs:
         if: ${{ always() }}
         env:
           PART: ${{ matrix.part }}
+          BOUND_MINUTES: "120"
           JOB_STATUS: ${{ job.status }}
           CHANGES_WINDOWS: ${{ needs.changes.outputs.windows }}
           CHANGES_PACKAGING: ${{ needs.changes.outputs.packaging }}
@@ -289,6 +291,8 @@ jobs:
           with open(os.path.join(out, f"summary-{job}.json"), "w", encoding="utf-8") as fh:
               json.dump(summary, fh, indent=2)
           print(json.dumps(summary))
+          if summary["seconds"] > 30 * int(os.environ["BOUND_MINUTES"]):
+              print(f"::notice title=Raise a bound::{job} took {summary['seconds']} s, over half of its {os.environ['BOUND_MINUTES']} minutes: raise the bound (native/ci/README.md, Budget)")
           PY
 
       - name: Upload the run summary
@@ -301,16 +305,20 @@ jobs:
           if-no-files-found: warn
 
   native-windows:
-    name: The native stack on Windows as a standard user
+    name: The native stack on Windows as a standard user (${{ matrix.part }})
     needs: changes
     if: ${{ needs.changes.outputs.windows == 'true' }}
+    strategy:
+      # One part's failure never hides the other's result.
+      fail-fast: false
+      matrix:
+        part: [server, native]
     runs-on: ${{ inputs.runner-windows || 'windows-2025' }}
-    # At least each step's own bound, so a step's bound always fires first and the summary is still
-    # uploaded (owner rule 2026-12-13: every bound >= 2x its measured worst case): checkout to prepare
-    # 16 s and the stage 127 s at 2x (the worst of runs 49098577330, 49104414649, 49115332483), the
-    # three standard-user steps' bounds 4 200 + 2 700 + 900 s with 60 s each to set their user up and
-    # remove it (measured at most 15 s), the summary 10 s: 8 280 s. native/ci/README.md has the legs.
-    timeout-minutes: 150
+    # Holds either part's step bounds, so a step's bound always fires first and the summary is still
+    # uploaded: `server` 6 000 + 900 s, `native` 9 000 s, 60 s a step to set its user up and remove it
+    # (measured at most 15 s), and twice the other steps' 202 s (the worst of each in 97 legs of
+    # 2026-12-20 to 24, the stage's 162 s in run 50775391829 the longest): 9 464 s.
+    timeout-minutes: 180
     defaults:
       run:
         shell: powershell
@@ -335,25 +343,25 @@ jobs:
           & "$env:GITHUB_WORKSPACE\native\packaging\stage_base.ps1" -Destination C:\ebproof\stage -TestLock "$env:GITHUB_WORKSPACE\native\packaging\requirements-test.win.lock" -ProofPath "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server"
           exit $LASTEXITCODE
 
-      # Bound 4 200 s, >= 2x the measured worst case (owner rule 2026-12-13): in run 49115332483 the
-      # two xdist workers (-n auto = psutil's physical cores, 2 of the runner's 4 vCPUs) were busy
-      # 1 334 s and 615 s (the second then hung in one test until this step's old 3 600 s bound),
-      # 1 949 s of work, plus 22 s to set the user up: 1 971 s even if one worker had run it all.
+      # Bound 6 000 s; the worst measured is 2 210 s (run 51561740681) on its two xdist workers (-n auto =
+      # psutil's physical cores, 2 of the runner's 4 vCPUs).
       - name: Run the server suite as a standard user
+        if: ${{ matrix.part == 'server' }}
         run: |
-          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name server-suite -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server" -Log C:\ebproof\results\server.log -Work C:\ebproof\work -TimeoutSeconds 4200 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_REQUIRE_PUPIL=1','EDUBOTICS_PROOF_DIAGNOSTICS=C:\ebproof\results\server-diagnostics' -Arguments '-m','pytest','test/','-q','-rfEs','-n','auto','--dist','loadfile','--max-worker-restart=0','-p','no:cacheprovider','--deselect','test/test_tower_guard.py::test_runtime_budget_here','--junitxml=C:\ebproof\results\server.xml'
+          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name server-suite -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server" -Log C:\ebproof\results\server.log -Work C:\ebproof\work -TimeoutSeconds 6000 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_REQUIRE_PUPIL=1','EDUBOTICS_PROOF_DIAGNOSTICS=C:\ebproof\results\server-diagnostics' -Arguments '-m','pytest','test/','-q','-rfEs','-n','auto','--dist','loadfile','--max-worker-restart=0','-p','no:cacheprovider','--deselect','test/test_tower_guard.py::test_runtime_budget_here','--junitxml=C:\ebproof\results\server.xml'
           exit $LASTEXITCODE
 
-      # Bound 2 700 s, >= 2x the measured worst case: 829 s in run 51223857504, and the recorder smoke
-      # (170 s) and the resume tests (55 s) that run there since C5-08 (run 51401943431): 1 054 s.
+      # Bound 9 000 s; the worst measured is 2 627 s (run 51575558102, with the cameras' tests). Room for the
+      # packages being built, about 1 250 s more (native/ci/README.md).
       - name: Run the native tests as a standard user
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ matrix.part == 'native' }}
         run: |
-          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name native-tests -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE" -Log C:\ebproof\results\native.log -Work C:\ebproof\work -TimeoutSeconds 2700 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_WINDOWS_LEG_EVIDENCE=C:\ebproof\evidence\windows-leg.json' -Arguments '-m','pytest','native/tests','-q','-rfEs','-p','no:cacheprovider','--junitxml=C:\ebproof\results\native.xml'
+          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name native-tests -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE" -Log C:\ebproof\results\native.log -Work C:\ebproof\work -TimeoutSeconds 9000 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_WINDOWS_LEG_EVIDENCE=C:\ebproof\evidence\windows-leg.json' -Arguments '-m','pytest','native/tests','-q','-rfEs','-p','no:cacheprovider','--junitxml=C:\ebproof\results\native.xml'
           exit $LASTEXITCODE
 
+      # Bound 900 s; the worst measured is 34 s (run 51496545916).
       - name: The tower guard's runtime budget as a standard user (report-only)
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ matrix.part == 'server' && !cancelled() && steps.stage.outcome == 'success' }}
         run: |
           & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name tower-budget -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server" -Log C:\ebproof\results\budget.log -Work C:\ebproof\work -TimeoutSeconds 900 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_PROOF_DIAGNOSTICS=C:\ebproof\results\budget-diagnostics' -Arguments '-m','pytest','test/test_tower_guard.py::test_runtime_budget_here','-q','-p','no:cacheprovider','--junitxml=C:\ebproof\results\budget.xml'
           Write-Host "::notice::The tower guard's runtime budget on Windows ended with exit code $LASTEXITCODE (report-only on this leg, spec C, C4-01)."
@@ -362,6 +370,7 @@ jobs:
       - name: Write the run summary
         if: ${{ always() }}
         env:
+          PART: ${{ matrix.part }}
           JOB_STATUS: ${{ job.status }}
           CHANGES_WINDOWS: ${{ needs.changes.outputs.windows }}
           CHANGES_PACKAGING: ${{ needs.changes.outputs.packaging }}
@@ -404,7 +413,7 @@ jobs:
               $stack = if ($LASTEXITCODE -eq 0) { $raw | ConvertFrom-Json } else { [ordered]@{ error = "exit $LASTEXITCODE" } }
           }
           $summary = [ordered]@{
-              schema = 'edubotics-native-proof-summary/1'; job = 'native-windows'
+              schema = 'edubotics-native-proof-summary/1'; job = "native-windows-$env:PART"
               run_id = $env:GITHUB_RUN_ID; run_attempt = $env:GITHUB_RUN_ATTEMPT
               sha = $env:GITHUB_SHA; event = $env:GITHUB_EVENT_NAME; ref = $env:GITHUB_REF; status = $env:JOB_STATUS
               seconds = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $started
@@ -413,14 +422,14 @@ jobs:
               suites = $suites
           }
           $json = $summary | ConvertTo-Json -Depth 5
-          [IO.File]::WriteAllText((Join-Path $out 'summary-native-windows.json'), $json, (New-Object System.Text.UTF8Encoding $false))
+          [IO.File]::WriteAllText((Join-Path $out "summary-native-windows-$env:PART.json"), $json, (New-Object System.Text.UTF8Encoding $false))
           Write-Host $json
 
       - name: Upload the run summary
         if: ${{ always() && !inputs.skip-upload }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: native-proof-windows
+          name: native-proof-windows-${{ matrix.part }}
           path: ${{ runner.temp }}/native-proof/
           retention-days: 7
           if-no-files-found: warn

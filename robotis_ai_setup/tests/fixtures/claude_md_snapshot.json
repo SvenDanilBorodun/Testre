@@ -373,6 +373,7 @@
   ".claude/rules/ci-guardrails.md": {
    "paths": [
     ".github/**",
+    "native/ci/run_proof_as_standard_user.ps1",
     "robotis_ai_setup/tests/test_ci_*.py",
     "robotis_ai_setup/tests/test_deploy_approval_gate.py",
     "robotis_ai_setup/tests/test_native_proof_workflow.py",
@@ -454,7 +455,7 @@
     "a86ae7783f77cda0",
     "bb8b8b36a0f3b7ce",
     "ba0d0362a1e778eb",
-    "0bc490529d6892a1",
+    "56b6865f54e6da4d",
     "50016a9318bb74a4",
     "e3b0c44298fc1c14",
     "76c29ee1582debb4",
@@ -2625,6 +2626,7 @@
     "43c8ae5539035bb4",
     "bdc0634a4c62d0dc",
     "48aa124e08efef75",
+    "d4af8c89163d7e5c",
     "f9d8afe5cc646830",
     "f7d9d6814ee0e2c0",
     "443e2d474d27e514",

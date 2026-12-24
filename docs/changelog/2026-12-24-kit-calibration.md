@@ -52,7 +52,7 @@ a note beside it now. Also from the check: the arm check holds the calibration m
 bound against the plate, and „Arme verbinden“ waits five seconds for the page's look and not forty.
 
 **Two more of the same kind came up in the repair.** Our copy, standing in for an original that cannot be read, was judged by
-what its account had seen last; four hundred random years with starts that see nothing took that apart three times, until each
+what its account had seen last; four hundred random years with starts that see nothing took that apart several times, until each
 list said only what it can know. And what has no answer now stays in force instead of giving way to a date.
 
 **Measured** (macOS, native 3.13.18): a start with 300 accounts that each measured takes 0.3 s for the choice. Whether the mat

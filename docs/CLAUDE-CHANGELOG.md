@@ -6,6 +6,15 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-24, `release/2.41` on top of 2.41.14: recordings that call themselves safe are safe (port of `main`'s)
+
+- **What was wrong.** A recording's save is one step for a student and a dozen changes on the disk for LeRobot. When one of them failed (a full disk is enough), the recorder closed the rest, took „closed“ for „whole“, removed the crash marker and said „gesichert“; LeRobot could not load that dataset and the upload said to delete it. A power cut took up to the last half minute of saved episodes, in 18 of 94 cuts after a lesson the whole dataset. A lost old file made LeRobot fetch the Hub's older copy over the newer one. „Reparieren“ gave up on a whole dataset for one bad take, and one „too many open files“ cost it an episode it called damaged.
+- **The save.** What SQLite does with its rollback journal (`save_journal`): the recorder notes what the dataset holds at a Start and after every closed episode, and after a failure puts exactly that back. The proof is the comparison with the note, no answer of LeRobot's. The order on the disk is SQLite's too: the episode, its files flushed, the note in the crash marker, and only then LeRobot opens the dataset again. After a hard end the note decides before anybody looks at the data.
+- **Damage locks nothing.** Who finds a dataset damaged notes it in the sync record, bound to the content; the card offers „Reparieren“ beside everything else, and that keeps every take that proves whole, names the others, and makes `stats.json`, the task table and even an emptied `info.json` again from the takes. A Start records on no dataset that does not hold what it counts: that made two lessons unrepairable.
+- **What the robot cannot read just now is no verdict**, by one list for every reader (`utils/platform_compat.py`, the part of `main`'s module the images need). Two readers are this release's own: the framing of the tower camera and the merge check. „Unknown“ refuses nothing there, so one read error would have put two framings into one dataset.
+- **Measured with this code** and LeRobot 0.5.1. The numbers and how they were made: `main`'s changelog, 2026-12-23 and 24.
+- **What stayed out:** everything for the native Windows app (generations, files another program holds). The robot and the page of this release belong together.
+
 ### 2026-12-23, `release/2.41` on top of 2.41.14: an upload asked for while the idle worker ends is no longer lost (port of `main`'s)
 
 - **What was wrong.** The node stops its upload process 2.5 s after the last task. It asked the process to stop, waited for its end (0.29 s measured, at most two seconds) and let go of it only then; in between it looked alive and idle, so an upload the student started in that moment went into the queue behind the shutdown signal. The page said „wird hochgeladen“ and then nothing. The recording stayed on the PC. The fault is as old as the idle shutdown; 6 of 6 uploads placed into the moment were lost in `main`'s robot tier, and the worker of this branch loses them the same way.

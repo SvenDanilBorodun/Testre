@@ -46,7 +46,7 @@ class Bars(NamedTuple):
     lag_s: float = LOOP_LAG_S
 
 
-DEFAULT = Bars()
+AS_DRAWN = Bars()
 # No arm sets its own bar beyond these (the tower guard's most, and a loop that is ill): there the constants stay, and it fails.
 OWN_SAG_MOST, OWN_LAG_MOST_S, OWN_ROOM = 2.6, 0.15, 1.25
 
@@ -91,12 +91,12 @@ def sag_signed(goal):
     return out
 
 
-def rest_bar(goal, bars=DEFAULT):
+def rest_bar(goal, bars=AS_DRAWN):
     """Per joint, the ticks a resting joint may be from ``goal``."""
     return [REST_TICKS + bars.sag_factor * sag for sag in sag_ticks(goal)]
 
 
-def rest_failures(goal, pos, bars=DEFAULT):
+def rest_failures(goal, pos, bars=AS_DRAWN):
     """A sentence for every joint that rests too far from its goal."""
     return [f"joint {j + 1} rests {abs(near(p, g) - g)} ticks ({degrees(abs(near(p, g) - g)):.1f} degrees) from its goal, "
             f"{bar:.0f} is a good arm's most"
@@ -109,7 +109,7 @@ def peak_speeds(waypoints):
             for j in range(N)]
 
 
-def follow_bar(goals, speeds, acceleration=spec.ACCELERATION_MOVING, bars=DEFAULT):
+def follow_bar(goals, speeds, acceleration=spec.ACCELERATION_MOVING, bars=AS_DRAWN):
     """Per joint, the ticks a joint may lag its goal in a motion through ``goals`` at ``speeds`` (ticks/s)."""
     rest = [max(column) for column in zip(*(rest_bar(g, bars) for g in goals[::25] or goals))]
     ramp = max(1, acceleration) * 100.0      # register 41: 100 steps/s² a count
@@ -121,7 +121,7 @@ def lags(items):
     return [[abs(near(f["pos"][j], f["goal"][j]) - f["goal"][j]) for f in items] for j in range(N)]
 
 
-def follow_failures(items, speeds, acceleration=spec.ACCELERATION_MOVING, bars=DEFAULT):
+def follow_failures(items, speeds, acceleration=spec.ACCELERATION_MOVING, bars=AS_DRAWN):
     """``({numbers}, [a sentence for every joint that does not follow])`` of a motion's snapshots: 99 in 100 of a joint's
     lags lie within its bar at the image's ``acceleration``."""
     if not items:

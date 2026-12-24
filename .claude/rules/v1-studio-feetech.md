@@ -51,6 +51,9 @@ paths:
   - "native/bench/lib/bench_arm.py"
   - "native/bench/lib/driver_ast.py"
   - "native/bench/lib/record.py"
+# Named in this rule but governed by another one: no load from these.
+mentions:
+  - "native/bench/lib/hat_arm.py"
 ---
 
 # v1-studio-feetech

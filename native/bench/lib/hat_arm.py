@@ -134,7 +134,7 @@ class HatArm:
         self.ended = None               # the Ctrl+C or the defect that ended the run, raised again after its record
         self._driver = None
         self.geometry = driver_ast.load_geometry()
-        self.bars = hat_bars.DEFAULT    # what this arm may hang and trail by: its own once X2 has measured it
+        self.bars = hat_bars.AS_DRAWN    # what this arm may hang and trail by: its own once X2 has measured it
 
     @property
     def driver(self):

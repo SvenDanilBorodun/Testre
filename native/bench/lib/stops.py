@@ -32,7 +32,7 @@ class Servos:
     """This arm's servos: ``planner`` ("vc" or "none"), ``acceleration(joint)`` (ticks/s² at the image's register), ``own``: {joint "1" to "6": its
     loop by X2}, without the joints whose loop X2 could not explain; ``bars``: what this arm may hang and trail by."""
 
-    def __init__(self, verdict, register, own, bars=hat_bars.DEFAULT):
+    def __init__(self, verdict, register, own, bars=hat_bars.AS_DRAWN):
         """``verdict``: X1's (``x1_planner.judge``); ``register``: the image's Acceleration."""
         self.planner = verdict["planner"]
         self.own, self.bars = own, bars

@@ -86,8 +86,8 @@ class Loop(ArmCase):
         fit = summary["loops"]["3"]
         bars = hat_bars.own([fit["sag_share"]], [fit["lag_ms"] / 1000])
         self.assertAlmostEqual(bars.sag_factor, 3.0, delta=0.25)
-        self.assertEqual(hat_bars.own([2.9], [0.2]), hat_bars.DEFAULT, "an ill arm sets no bar of its own")
-        self.assertEqual(hat_bars.own([0.9], [0.04]), hat_bars.DEFAULT)
+        self.assertEqual(hat_bars.own([2.9], [0.2]), hat_bars.AS_DRAWN, "an ill arm sets no bar of its own")
+        self.assertEqual(hat_bars.own([0.9], [0.04]), hat_bars.AS_DRAWN)
 
     def test_an_arm_with_another_gain_is_not_the_arm_that_ships(self):
         args = self.args(trial=None, cases=list(x2.CASES))

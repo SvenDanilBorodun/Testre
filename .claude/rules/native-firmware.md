@@ -32,6 +32,7 @@ paths:
   - "native/bench/lib/bench_bus.py"
   - "native/bench/lib/hat_arm.py"
   - "native/bench/lib/hat_bars.py"
+  - "native/bench/lib/hat_link.py"
   - "native/bench/unmeasured.json"
   - "native/bench/unmeasured.py"
   - "robotis_ai_setup/tests/test_native_hat_a_*.py"

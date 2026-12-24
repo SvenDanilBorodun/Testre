@@ -115,7 +115,8 @@ def test_without_salvage_an_unreadable_episode_file_still_refuses(tmp_path):
 
 def test_nothing_readable_is_refused(tmp_path):
     root = build_dataset(tmp_path / 'lena' / 'omx_f_none')
-    (root / EPISODES / 'file-000.parquet').write_bytes(b'PAR1' + b'\x00' * 64)
+    for path in (root / EPISODES / 'file-000.parquet', root / 'data' / 'chunk-000' / 'file-000.parquet'):
+        path.write_bytes(b'PAR1' + b'\x00' * 64)
     with pytest.raises(V.SurgeryError) as e:
         V.salvage(root)
     assert e.value.code == 'broken'
@@ -364,7 +365,10 @@ def _file(root, part, n):
     (((12,), (13,), (14,)), [1, 2], 'stats.json'),
     (((12,), (13,), (14,)), [0, 1, 2], 'info.json'),
     (((12, 13), (14,), (15,)), [1, 2], None),
-], ids=['the newest', 'the first', 'the middle one', 'two', 'all, and info.json', 'behind an edited dataset'])
+    (((12, 13), (14, 15)), [1], None),
+    (((12, 13, 14),), [0], 'info.json'),
+], ids=['the newest', 'the first', 'the middle one', 'two', 'all, and info.json', 'behind an edited dataset',
+        'of a whole session before 2.41.10', 'of all there is'])
 def test_a_table_row_that_alone_is_torn_is_made_again(tmp_path, sessions, torn, also):
     """The commonest damage of a full disk: of the newest take only the table row is torn. The take was dropped, and its rows
     and its videos went with the old copy (2026-12-24)."""
@@ -402,6 +406,21 @@ def _one_row_less(root):
     _tear(_file(root, 'meta/episodes', 2))
 
 
+def _the_last_was_never_appended(root):
+    """A session before the per-episode checkpoint has one file of each kind; its last save got no further than one camera."""
+    video = _file(root, 'videos/observation.images.scene', 0)
+    V.write_clip(video, 0.0, 25 / 30, 25, video.with_name('shorter.mp4'))
+    os.replace(video.with_name('shorter.mp4'), video)
+    _tear(_file(root, 'meta/episodes', 0))
+
+
+def _the_video_ends_inside_a_take(root):
+    video = _file(root, 'videos/observation.images.scene', 0)
+    V.write_clip(video, 0.0, 24 / 30, 24, video.with_name('shorter.mp4'))
+    os.replace(video.with_name('shorter.mp4'), video)
+    _tear(_file(root, 'meta/episodes', 0))
+
+
 def _no_text_for_its_task(root):
     _tear(_file(root, 'meta/episodes', 2))
     (root / 'meta' / 'tasks.parquet').write_bytes(b'')
@@ -436,7 +455,9 @@ def _its_save_was_killed_at_the_rows(root):
     (((12,), (13,), (14,)), _nothing_counts_it_and_it_has_no_rows, [2]),
     (((12,), (13,), (14,)), _its_save_was_killed_at_the_rows, [2]),
     (((12,), (13,), (14,)), lambda root: _tear(_file(root, 'data', 1)), [1]),
-    (((12,), (13, 14)), lambda root: _tear(_file(root, 'meta/episodes', 1)), [1, 2]),
+    (((12, 13, 14),), _the_last_was_never_appended, [2]),
+    (((12,), (13, 14)), lambda root: (_tear(_file(root, 'meta/episodes', 1)), _tear(root / 'meta' / 'tasks.parquet')), [2]),
+    (((12, 13, 14), (15,)), _the_video_ends_inside_a_take, [0, 1, 2]),
     (((12,), (13,), (14,)), lambda root: (root / EPISODES / 'notes.parquet').write_bytes(b'x'), []),
 ], ids=lambda v: getattr(v, '__name__', '').strip('_') or None)
 def test_a_row_is_only_made_of_what_the_files_prove(tmp_path, sessions, harm, left_out):
@@ -445,7 +466,7 @@ def test_a_row_is_only_made_of_what_the_files_prove(tmp_path, sessions, harm, le
     dataset = tmp_path / 'lena' / 'omx_f_a'
     root = build_real_dataset(dataset, sessions=sessions, tasks={0: 'Hebe.', 1: 'Hebe.', 2: 'Lege.'})
     was = V.Source(root)
-    identities = [V.episode_identity(was, e) for e in range(3)]
+    identities = [V.episode_identity(was, e) for e in range(len(was.episodes))]
     harm(root)
     src = V.salvage(root, dataset.name)
     assert src.left_out == left_out

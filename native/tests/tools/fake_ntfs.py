@@ -18,6 +18,7 @@ from pathlib import Path
 import re
 import sys
 
+import product_path  # noqa: F401  (the app's roots)
 from edubotics_proc import kit_calib
 from edubotics_proc.kit_calib import Ace, Facts
 

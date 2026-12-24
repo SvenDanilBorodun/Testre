@@ -187,6 +187,7 @@ def test_what_could_not_be_read_is_said_and_nothing_against_it(kit, disk, lines)
     many = [f"{A}.2", B, *(f"{A.rpartition('-')[0]}-{number}" for number in range(2000, 2100))]
     said = heard(kit, {"code": "own", "folder": A, "unread": many})
     assert said["message"] == texts_de.CALIBRATION_UNREAD_DE.format(names="„max“, „eva“, einem hier nicht bekannten Konto (…-2000) …")
+    assert len(lines) == 1 and said["message"] in lines[0], "in the Protokoll as well, although nothing changed"
     said = heard(kit, {"code": "adopted", "unread": [B]})
     assert texts_de.CALIBRATION_NEWEST_DE not in said["message"] and said["message"].endswith("Vielleicht liegt dort eine neuere.")
 

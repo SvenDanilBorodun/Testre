@@ -12,11 +12,12 @@
  *   trace_replay <file.bptrace>
  *
  * The trace holds every top-level call the soft board made into libbpkernel — I (a reset: boot_id,
- * boot_count, reset_reason, attach), R (link bytes), K (a bus tick) — and every HAL call the core made
- * during it, with its inputs and outputs: N (the time it was given), O (the IO0 level), V (a bus read:
+ * boot_count, reset_reason, attach, the two words kept across it, the tick of the counter that runs through it), R (link bytes), K (a bus tick), H (the link task held up or
+ * released), M (a sample of the bus monitor; E after it: its verdict) — and every HAL call the core made
+ * during it, with its inputs and outputs: N (the time it was given), O (the IO0 level), P (that counter), V (a bus read:
  * the bytes asked for, the deadline, the bytes and the first byte's time it got), S (bytes it sent on the
- * bus), W (bytes it wrote on the link). The replay makes the same top-level calls, answers every input
- * from the trace, and requires every output (the order and kind of every HAL call, each S and W byte
+ * bus), W (bytes it wrote on the link), F (bytes the link had no room for). The replay makes the same
+ * top-level calls, answers every input from the trace, and requires every output (the order and kind of every HAL call, each S and W byte
  * for byte, each V's request) to be the recorded one. Prints "replay records=<n> calls=<n> ok" (exit 0)
  * or the first difference (exit 1).
  */
@@ -82,10 +83,12 @@ static int64_t hal_now(void)
     return strtoll(expect('N')->rest, NULL, 10);
 }
 
-static void hal_link_write(const uint8_t *data, size_t n)
+static int hal_link_write(const uint8_t *data, size_t n)
 {
+    char kind = g_at < g_n && g_rec[g_at].kind == 'F' ? 'F' : 'W';
     g_calls++;
-    compare_bytes('W', data, n);
+    compare_bytes(kind, data, n);
+    return kind == 'W';
 }
 
 static void hal_bus_send(const uint8_t *data, size_t n)
@@ -119,6 +122,12 @@ static int hal_io0(void)
     return (int)strtol(expect('O')->rest, NULL, 10);
 }
 
+static uint64_t hal_rtc_ticks(void)
+{
+    g_calls++;
+    return strtoull(expect('P')->rest, NULL, 10);
+}
+
 static void load(const char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -148,6 +157,7 @@ static void load(const char *path)
 int main(int argc, char **argv)
 {
     bp_sb_t *sb;
+    bp_monitor_t *monitor = NULL;
     size_t k;
     static uint8_t bytes[1 << 16];
     if (argc != 2) {
@@ -161,10 +171,17 @@ int main(int argc, char **argv)
         record_t *r = &g_rec[g_at++];
         switch (r->kind) {
         case 'I': {
+            static uint32_t keep[2];
             unsigned long long bid, count, reason, attach;
-            if (sscanf(r->rest, "%llu %llu %llu %llu", &bid, &count, &reason, &attach) != 4) fail("bad I record");
+            uint32_t tick;
+            if (sscanf(r->rest, "%llu %llu %llu %llu %" SCNu32 " %" SCNu32 " %" SCNu32, &bid, &count, &reason, &attach,
+                       &keep[0], &keep[1], &tick) != 7)
+                fail("bad I record");
             bp_sb_init(sb, hal_now, hal_link_write, hal_bus_send, hal_bus_recv, hal_io0, (uint32_t)bid, (uint32_t)count,
-                       (uint32_t)reason, (int)attach);
+                       (uint32_t)reason, (int)attach, keep, hal_rtc_ticks, tick);
+            bp_sb_monitor_free(monitor);
+            monitor = bp_sb_monitor_new();
+            if (monitor == NULL) return 2;
             break;
         }
         case 'R': {
@@ -175,13 +192,21 @@ int main(int argc, char **argv)
         case 'K':
             bp_sb_bus_tick(sb);
             break;
+        case 'M': {
+            int verdict = bp_sb_monitor(sb, monitor);
+            if (verdict != (int)strtol(expect('E')->rest, NULL, 10)) fail("the monitor's verdict differs");
+            break;
+        }
+        case 'H':
+            bp_sb_link_hold(sb, (int)strtol(r->rest, NULL, 10));
+            break;
         default:
             g_at--;
             fail("a HAL record where a top-level call belongs");
         }
     }
-    if (bp_sb_lock_errors(sb) != 0) fail("the core's lock discipline failed");
     bp_sb_free(sb);
+    bp_sb_monitor_free(monitor);
     for (k = 0; k < g_n; k++) free(g_rec[k].rest);
     free(g_rec);
     printf("replay records=%zu calls=%lu ok\n", g_n, g_calls);

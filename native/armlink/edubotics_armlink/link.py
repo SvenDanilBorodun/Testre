@@ -93,7 +93,7 @@ from . import teleop as T
 log = logging.getLogger("edubotics_armlink.link")
 
 ENGINE_SILENT_S = 1.0               # main spec §8.5
-REDISCOVER_S = 2.0                  # O3: a failed follower link is searched for again this often
+REDISCOVER_S = 2.0                  # O3: a failed follower link is searched for again this often, an idle leader asked for
 REQUEST_WAIT_S = 1.8                # the arm link's own wait for one board answer (inside REQUEST_TIMEOUT_S 2.0)
 RING_CHUNK = 50                     # read_state_ring: snapshots per DIAG_STATE_RING command
 RING_ITEMS = 1000                   # the board's ring (10 s at 100 Hz)
@@ -168,6 +168,7 @@ class ArmLink:
         # the leader
         self._leader: Optional[L.LeaderLink] = None if leader_scan is None else leader_scan.leader
         self._leader_scan = leader_scan
+        self._next_leader_look_ns = 0
         self._leader_lock = threading.Lock()  # one leader transaction at a time (PREPARE, a relay read)
         self._leader_state = "absent"
         self._leader_reading = None         # (t_ns, action_q or None, ok_mask) of the newest relay read
@@ -693,7 +694,8 @@ class ArmLink:
         return None
 
     def supervise(self, now_ns: int) -> None:
-        """The slow duties: a failed follower searched for again (O3), a missing leader scanned for (R6)."""
+        """The slow duties: a failed follower searched for again (O3), a missing leader scanned for (R6), one that nobody
+        reads looked after."""
         client = self._client
         if (self._rediscover is not None and client is not None and client.failed
                 and self._next_rediscover_ns is not None and now_ns >= self._next_rediscover_ns):
@@ -710,6 +712,28 @@ class ArmLink:
             if found is not None:
                 self.attach_leader(found)
                 self.outbound.put("I_EVENT", ipc.armlink_event("leader_ok", self._clock.monotonic_ns()))
+        elif self._leader is not None:
+            self._look_after_the_leader(now_ns)
+
+    def _look_after_the_leader(self, now_ns: int) -> None:
+        """Only the relay and PREPARE read the leader. Between two lessons a PING asks for its PORT: one that failed is let
+        go, the app hears it, and the scan finds the leader when its cable is back. An unanswered PING says nothing."""
+        if now_ns < self._next_leader_look_ns:
+            return
+        self._next_leader_look_ns = now_ns + int(REDISCOVER_S * _NS_PER_S)
+        with self._lock:
+            link = None if self.teleop_state in T.RELAYING else self._leader
+        if link is None or not self._leader_lock.acquire(blocking=False):
+            return                                        # the relay or PREPARE has it
+        lost = None
+        try:
+            link.bus.ping(L.LEADER_IDS[0])
+        except OSError as exc:
+            lost = exc
+        finally:
+            self._leader_lock.release()
+        if lost is not None:
+            self._leader_lost(lost)
 
     def set_leader_scan(self, scan) -> None:
         """The leader re-scan of owner R6 (``discovery.LeaderScan``), wired once discovery has run."""

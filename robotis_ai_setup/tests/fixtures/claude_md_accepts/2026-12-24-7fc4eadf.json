@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "native-sandbox.md: a Stopp is for the start that waits too, because the kill comes before its connection closes",
+ "changes": [
+  ".claude/rules/native-sandbox.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -38,7 +38,7 @@ import fake_sandbox  # noqa: E402
 
 from edubotics_proc import sandbox  # noqa: E402
 from edubotics_sandbox import broker as product  # noqa: E402
-from edubotics_sandbox import run, win_acl, win_spawn  # noqa: E402
+from edubotics_sandbox import run, run_folder, win_acl, win_spawn  # noqa: E402
 
 WINDOWS = sys.platform == "win32"
 # A program's whole run took 0.1 to 1.5 s on a workstation. A two-core runner behind a virus scanner is far slower, and a
@@ -240,6 +240,20 @@ class Program:
         return f"events {[event for _, event in self.events]!r}; calls {self.calls!r}"
 
 
+class Clearing:
+    """What an ended program left is cleared away no sooner than the test says: a disk that takes its time."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.began, self.may_end = threading.Event(), threading.Event()
+        throw_away = run_folder.throw_away
+
+        def held(folder):
+            self.began.set()
+            assert self.may_end.wait(RUN_S)
+            return throw_away(folder)
+        monkeypatch.setattr(run_folder, "throw_away", held)
+
+
 class Rig:
     """The broker, serving in this process."""
 
@@ -287,6 +301,10 @@ class Rig:
         self._thread.join(RUN_S)
         self.broker.cleaned_up()
         assert not self._thread.is_alive()
+        for thread in threading.enumerate():     # one that woke late would close its pipe in the next test's model
+            if thread.name in ("control-conn", "start-conn-watch"):
+                thread.join(RUN_S)
+                assert not thread.is_alive(), f"{thread.name} never ends"
 
 
 @contextlib.contextmanager
@@ -312,4 +330,4 @@ def rig(monkeypatch, folder: Path):
     finally:
         made.close()
         product.code_transport._api.cache_clear()
-        assert kernel is None or kernel.misuse == []
+        assert kernel is None or kernel.misuse == [], f"what the model of the pipes objects to: {kernel.misuse}"

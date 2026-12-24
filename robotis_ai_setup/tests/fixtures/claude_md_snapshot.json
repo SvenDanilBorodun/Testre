@@ -1573,6 +1573,7 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/code_program.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/code_transport.py",
     "native/tests/test_spawn_child.py",
+    "native/tests/conftest.py",
     "native/packaging/stage_base.ps1",
     "native/spikes/windows/sandbox/winsta.py",
     "docs/KNOWN-ISSUES.md",
@@ -1616,8 +1617,9 @@
     "93a0e4015a1394d8",
     "e3b0c44298fc1c14",
     "594dbfb389b423cc",
+    "2394ef7a20e95b89",
     "8f7b30c7d1355ad0",
-    "773c6e47eb049b2d",
+    "9791752c0c94d40d",
     "bc7693011d357014",
     "be5a787c3b703463",
     "e3b0c44298fc1c14",
@@ -1625,6 +1627,7 @@
     "e3b0c44298fc1c14",
     "d423bf7c8e6db44d",
     "f45ac636a47ae50d",
+    "3aedb0377482898a",
     "ea56b3adfbc8c33f",
     "e3b0c44298fc1c14"
    ]
@@ -1786,7 +1789,7 @@
     "c8487b75633ab785",
     "2f77d6f9b16c39f3",
     "520d8e7480b6e11a",
-    "73e31ff1ebe20a98",
+    "1653593575ccc8eb",
     "bd0635ac608b1409",
     "e3b0c44298fc1c14",
     "bf21584d278c610d",
@@ -2147,6 +2150,7 @@
     "physical_ai_tools/physical_ai_manager/src/pages/__tests__/stationAnswers.fixtures.json"
    ],
    "mentions": [
+    "physical_ai_tools/physical_ai_manager/src/pages/__tests__/SystemPage.cameraRoles.test.jsx",
     "physical_ai_tools/physical_ai_manager/src/components/sucher/sucher.css",
     "physical_ai_tools/physical_ai_manager/src/StudentApp.js",
     "physical_ai_tools/physical_ai_manager/src/components/PiUpdateGate.jsx",
@@ -2185,6 +2189,8 @@
     "c00ffba3a1d7e087",
     "260ea47fa268699c",
     "6be4c35b52d860f2",
+    "e2188f19b697f08c",
+    "c0329247a75894cd",
     "8c445ac2338e142d",
     "e3b0c44298fc1c14"
    ]

@@ -478,13 +478,21 @@ export default function SystemPage() {
     try {
       const { ok, data } = await sysFetch('/cameras/scan');
       if (ok && Array.isArray(data.cameras)) {
+        // At a station a new list begins with what it knows now: a camera that was moved has another link, and
+        // under a link that stayed there may be another camera. What was picked before was picked of an old list.
+        // Without its word there is no new list.
+        const known = onWindows ? await refreshAgentStatus() : agentStatus;
+        if (onWindows && !known) {
+          refuse('cameras', unreachableDe);
+          return;
+        }
         setScanCameras(data.cameras);
         // Seed the role dropdowns from any roles already persisted in the .env.
         const seed = {};
-        (agentStatus?.cameras || []).forEach((c) => {
+        (known?.cameras || []).forEach((c) => {
           if (c.path) seed[c.path] = c.role || '';
         });
-        setRoles((prev) => ({ ...seed, ...prev }));
+        setRoles((prev) => (onWindows ? seed : { ...seed, ...prev }));
         if (data.cameras.length === 0) toast('Keine Kamera gefunden.', { icon: toastIcon('info') });
       } else {
         const says = 'Kameras konnten nicht gesucht werden.';
@@ -495,7 +503,7 @@ export default function SystemPage() {
     } finally {
       setCamScanning(false);
     }
-  }, [stopPreview, agentStatus, onWindows, refuse, unreachableDe]);
+  }, [stopPreview, agentStatus, refreshAgentStatus, onWindows, refuse, unreachableDe]);
 
   const handleSaveRoles = useCallback(async () => {
     // Drop anything the profile does not allow, which on a both-role profile is
@@ -503,10 +511,16 @@ export default function SystemPage() {
     // matters when the student changes Robotertyp AFTER assigning roles: the
     // now-invalid selection is dropped exactly like an unassigned camera (and
     // the <select> below already shows it as unassigned), rather than being
-    // POSTed for the agent to refuse.
+    // POSTed for the agent to refuse. A station's camera that is not in the list keeps its role
+    // unless one in the list has taken it: each role is given once.
+    // Which plugging-in of the camera the list showed goes along (a station's list has its time, a Pi's none): the
+    // station refuses one that is not there any more, whatever is under its link by now.
+    const listed = scanCameras.map(({ path }) => path);
+    const arrivals = Object.fromEntries(scanCameras.map(({ path, arrived }) => [path, arrived]));
     const cameras = Object.entries(roles)
-      .filter(([, r]) => allowedCameraRoles.includes(r))
-      .map(([path, role]) => ({ path, role }));
+      .filter(([path, r]) => allowedCameraRoles.includes(r)
+        && (!onWindows || listed.includes(path) || !listed.some((other) => roles[other] === r)))
+      .map(([path, role]) => ({ path, role, arrived: arrivals[path] }));
     setSavingRoles(true);
     setRefusal(null);
     await stopPreview();
@@ -520,7 +534,7 @@ export default function SystemPage() {
       setSavingRoles(false);
       refreshAgentStatus();
     }
-  }, [roles, allowedCameraRoles, stopPreview, refreshAgentStatus, refuse, saidBy, unreachableDe]);
+  }, [roles, scanCameras, allowedCameraRoles, stopPreview, refreshAgentStatus, onWindows, refuse, saidBy, unreachableDe]);
 
   // ── Umgebung starten / stoppen ─────────────────────────────────────────────
   // `armFallsConfirmed`: the student confirmed that the start recreates the
@@ -677,6 +691,7 @@ export default function SystemPage() {
   const followerSays = station && !(station.looking && station.follower.code === 'not_asked')
     && !(refusal?.where === 'arms' && refusal.text === station.follower.message)
     ? station.follower.message : '';
+  const captureSays = station && !(refusal?.where === 'cameras' && refusal.text === station.captureLine) ? station.captureLine : '';
   // „Arm(e) scannen", „Jetzt aktualisieren" and „Daten zurücksetzen" stop the
   // robot tier and „Umgebung starten" recreates what of it runs, which takes
   // the arm's torque off: while the ARM container runs they ask first
@@ -1089,7 +1104,7 @@ export default function SystemPage() {
               n={onWindows ? 'B' : 'C'}
               title="Kameras"
               right={
-                <Btn size="sm" variant="secondary" onClick={handleScanCameras} disabled={camScanning}>
+                <Btn size="sm" variant="secondary" onClick={handleScanCameras} disabled={camScanning || (onWindows && savingRoles)}>
                   {camScanning ? 'Suche …' : 'Kameras suchen'}
                 </Btn>
               }
@@ -1128,6 +1143,7 @@ export default function SystemPage() {
                         // unfenceable no-op. `handleSaveRoles` is the real
                         // fence, and it drops the stale role.
                         value={roles[cam.path] || ''}
+                        disabled={onWindows && camScanning}
                         onChange={(e) =>
                           setRoles((prev) => ({ ...prev, [cam.path]: e.target.value }))
                         }
@@ -1154,7 +1170,7 @@ export default function SystemPage() {
                     </div>
                   ))}
                   <div className="flex items-center gap-2">
-                    <Btn variant="primary" onClick={handleSaveRoles} disabled={savingRoles}>
+                    <Btn variant="primary" onClick={handleSaveRoles} disabled={savingRoles || (onWindows && camScanning)}>
                       {savingRoles ? 'Wird gespeichert …' : 'Zuordnung speichern'}
                     </Btn>
                   </div>
@@ -1218,7 +1234,7 @@ export default function SystemPage() {
                   {sceneCameraHint}
                 </div>
               )}
-              {station?.captureLine && <p className="mt-3 text-sm text-[color:var(--amber)]">{station.captureLine}</p>}
+              {captureSays && <p className="mt-3 text-sm text-[color:var(--amber)]">{captureSays}</p>}
               {refusedAt('cameras')}
             </Step>
           </>

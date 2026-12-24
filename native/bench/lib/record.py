@@ -52,6 +52,7 @@ SCHEMA_ID = "edubotics-bench-record/1"
 MAX_RAW_BYTES = 5 * 1024 * 1024
 REFUSED_DIR = "_refused"            # beside the records: the data of a refused record, never a record itself
 REFUSED_RECORD = "refused-record.json"
+ALIVE = "alive"
 OPEN_DIR = "_open"                  # beside the records: the record so far of a run that has not ended
 MIN_FREE_BYTES = 200 * 1024 * 1024  # a day's records are far less; a disk this full is about to refuse one
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]")
@@ -325,6 +326,23 @@ def write_record(gate, script_path, *, started_at, rig, firmware, parameters, su
 
 
 # ── a run that ends without a word ────────────────────────────────────────────
+def _hold(path):
+    """An open file nobody else can take while this process lives (Windows and POSIX alike), or None when somebody has it."""
+    fh = open(path, "a+b")                                     # noqa: SIM115 - held for the run's life
+    try:
+        if os.name == "nt":
+            import msvcrt  # noqa: PLC0415
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl  # noqa: PLC0415
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    return fh
+
+
 class Keeper:
     """The record so far of a long run, saved under ``_open/<gate>-<begin>/`` after every case, each time whole. A program that
     ends itself writes its record and calls ``done``; one that was ended (the window closed, the battery flat) leaves it
@@ -337,6 +355,7 @@ class Keeper:
         self.folder = os.path.join(phase_dir(records_dir), OPEN_DIR, f"{gate}-{re.sub('[^0-9]', '', started_at)}-{os.getpid()}")
         self.saved = 0
         self.told = False
+        self.alive = None             # locked while this process lives: nobody takes a running run for a dead one
 
     def save(self, summary, raw_tables):
         gate, script_path, started_at, rig, firmware, parameters = self.fixed
@@ -345,6 +364,8 @@ class Keeper:
                         files, summary, self.bar, "no_bar", self.notes)
         try:
             os.makedirs(self.folder, exist_ok=True)
+            if self.alive is None:
+                self.alive = _hold(os.path.join(self.folder, ALIVE))
             _write_folder(os.path.join(self.folder, str(self.saved + 1)), json.loads(json.dumps(doc)), files)
         except OSError as exc:
             if not self.told:
@@ -355,6 +376,8 @@ class Keeper:
         self.saved += 1
 
     def done(self):
+        if self.alive is not None:
+            self.alive.close()
         shutil.rmtree(self.folder, ignore_errors=True)
 
 
@@ -368,6 +391,10 @@ def adopt_open(records_dir=None):
     out = []
     for name in sorted(os.listdir(waiting)) if os.path.isdir(waiting) else ():
         run = os.path.join(waiting, name)
+        alive = _hold(os.path.join(run, ALIVE)) if os.path.isdir(run) else None
+        if alive is None:                 # its program still runs, in another window
+            continue
+        alive.close()
         for save in sorted((n for n in os.listdir(run) if n.isdigit()), key=int, reverse=True):
             try:
                 with open(os.path.join(run, save, "record.json"), encoding="utf-8") as fh:

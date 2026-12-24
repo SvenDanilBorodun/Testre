@@ -24,7 +24,7 @@ import edubotics_sources  # noqa: E402
 sys.path.insert(0, edubotics_sources.abspath(edubotics_sources.SERVER_PACKAGE_PARENT))
 from sandbox_rig import WINDOWS, fake_sandbox, product  # noqa: E402
 
-from edubotics_sandbox import win_limits, win_spawn  # noqa: E402
+from edubotics_sandbox import texts_de, win_limits, win_spawn  # noqa: E402
 
 pytestmark = pytest.mark.stack
 needs_java = pytest.mark.skipif(not WINDOWS and sandbox_rig.java_home() is None, reason="no JDK 21 on this machine")
@@ -142,10 +142,17 @@ def test_without_a_broker_a_program_is_refused_as_today(tier, rig):
     assert tier.run("print(1)\n")[1] == tier.sentence("runner_down")
 
 
-def test_the_sentences_a_limit_ends_in_are_todays(tier):
-    """``exited`` names them by their keys (``kind``); the robot side's three lines that read it are the server package's."""
-    assert tier.sentence("memory") == "Das Programm braucht zu viel Speicher und wurde beendet."
-    assert tier.sentence("killed") == "Programm wurde gestoppt."
+def test_a_program_that_was_not_started_or_ended_at_a_limit_is_told_in_words(tier, rig, monkeypatch):
+    """Never „mit einem Fehler abgebrochen (Code -9)" after the broker's own sentence."""
+    monkeypatch.setattr(win_limits, "FREE_FLOOR_BYTES", 1 << 62)
+    assert tier.run("print(1)\n") == ([texts_de.DRIVE_FULL_DE], "Das Programm wurde nicht gestartet.")
+    rig.broker.off = {"python": "Heute nicht."}
+    assert tier.run("print(1)\n") == (["Heute nicht."], "Das Programm wurde nicht gestartet.")
+    rig.broker.off = {}
+    monkeypatch.setattr(win_limits, "FREE_FLOOR_BYTES", 0)
+    monkeypatch.setattr(win_limits, "FOLDER_BYTES", 1 << 20)
+    log, fault = tier.run("import time\nopen('voll', 'wb').write(bytes(1 << 22))\ntime.sleep(60)\n")
+    assert fault == "Programm wurde gestoppt." and log == [texts_de.FOLDER_DE.format(megabytes=1)]
 
 
 # What is left of an ended run: it opens the pipe it is given, greets with the token it had, and asks for something.

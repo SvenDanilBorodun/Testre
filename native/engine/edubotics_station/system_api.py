@@ -123,7 +123,7 @@ class SystemApi:
         return _json(200, {"ok": True, "agent_ready": True})
 
     async def _status(self, request, zone: str) -> web.Response:
-        kit, holder, left_s = await _beside(lambda: (self._kit.last_read(), self._kit.holder(), self._kit.left_by_another()))
+        kit, holder, left_s = await _beside(lambda: (self._kit.last_read(), self._kit.holder(), self._kit.arm_left_s()))
         alone = self._supervisor.arm_is_alone if left_s is None else arm_watch.ALONE if left_s else ""
         verdict, up = self._supervisor.verdict or supervisor.Verdict("not_asked"), self._supervisor.phase == supervisor.UP
         ready, why_not = self._hardware(holder)

@@ -389,22 +389,37 @@ def test_a_second_account_is_told_who_holds_the_kit(machine, record_property, mo
 def test_whoever_has_the_robot_next_knows_of_the_arm_that_was_left(machine):
     """The board holds it for minutes after its account stopped, and another one stands beside it by then."""
     max_s, eva_s = of(MAX, machine), of(EVA, machine)
-    assert max_s.left_by_another() == eva_s.left_by_another() == 0.0, "nobody had it yet"
+    assert max_s.arm_left_s() == eva_s.arm_left_s() == 0.0, "nobody had it yet"
     max_s.take("environment")
     max_s.arm.looked(True)
-    assert eva_s.left_by_another() == 0.0, "while somebody has it, it is theirs to say"
+    assert eva_s.arm_left_s() == 0.0, "while somebody has it, it is theirs to say"
+    assert max_s.arm_left_s() is None, "and theirs alone: its own watch knows"
     max_s.release("environment")
-    assert max_s.left_by_another() is None, "nobody else had it since: this station knows by itself"
-    assert arm_watch.LETS_GO_S - 5 < eva_s.left_by_another() <= arm_watch.LETS_GO_S
+    for kit in (max_s, eva_s):
+        assert arm_watch.LETS_GO_S - 5 < kit.arm_left_s() <= arm_watch.LETS_GO_S
     os.utime(machine / "owner.lock", (time.time() - 100,) * 2)
-    assert arm_watch.LETS_GO_S - 105 < eva_s.left_by_another() <= arm_watch.LETS_GO_S - 100
+    assert arm_watch.LETS_GO_S - 105 < eva_s.arm_left_s() <= arm_watch.LETS_GO_S - 100
     assert eva_s.arm.alone() == "" and eva_s.take("a look") is None
     assert eva_s.arm.alone() == arm_watch.ALONE and arm_watch.LETS_GO_S - 105 < eva_s.arm.left_s() <= arm_watch.LETS_GO_S - 100
     eva_s.arm.looked(False)
     eva_s.release("a look")
-    assert max_s.left_by_another() == 0.0, "and the first one learns that it is limp"
-    os.utime(machine / "owner.lock", (time.time() - 1000,) * 2)
-    assert max_s.left_by_another() == 0.0
+    assert max_s.arm_left_s() == 0.0, "and the first one learns that it is limp"
+    assert max_s.take("a look") is None and max_s.arm.alone() == arm_watch.ALONE, "until it had the robot itself it was not asked"
+
+
+def test_an_arm_that_could_not_be_told_is_still_known_to_its_own_station(machine, monkeypatch):
+    """A full disk: nothing stands in the lock, and the station that wrote it goes by what it knows."""
+    kit, other = of(MAX, machine), of(EVA, machine)
+    kit.take("environment")
+    kit.arm.looked(True)
+    with monkeypatch.context() as full:
+        full.setattr(kit_state.os, "write", lambda number, data: (_ for _ in ()).throw(OSError(errno.ENOSPC, "full")))
+        kit.release("environment")
+    assert kit.arm_left_s() is None and other.arm_left_s() > 0, "its name still stands there: for others it died"
+    assert kit.take("a look") is None and kit.arm.alone() == arm_watch.ALONE
+    kit.arm.looked(False)
+    kit.release("a look")
+    assert kit.arm_left_s() == other.arm_left_s() == 0.0
 
 
 def test_a_station_that_died_with_the_robot_may_have_left_an_arm(machine, monkeypatch):
@@ -412,15 +427,15 @@ def test_a_station_that_died_with_the_robot_may_have_left_an_arm(machine, monkey
     dead, next_s = of(MAX, machine), of(EVA, machine)
     dead.take("environment")
     os.close(dead._held)
-    assert arm_watch.LETS_GO_S - 5 < next_s.left_by_another() <= arm_watch.LETS_GO_S
+    assert arm_watch.LETS_GO_S - 5 < next_s.arm_left_s() <= arm_watch.LETS_GO_S
     now = time.monotonic()
     monkeypatch.setattr(kit_state.time, "monotonic", lambda: now + 200)
-    assert arm_watch.LETS_GO_S - 205 < next_s.left_by_another() <= arm_watch.LETS_GO_S - 200, "since it was seen first"
+    assert arm_watch.LETS_GO_S - 205 < next_s.arm_left_s() <= arm_watch.LETS_GO_S - 200, "since it was seen first"
     monkeypatch.setattr(kit_state.time, "monotonic", lambda: 100.0)
     os.utime(machine / "owner.lock", (time.time() - 5000,) * 2)
-    assert of(EVA, machine).left_by_another() == arm_watch.LETS_GO_S - 100, "gone with the PC's last start, at the latest"
+    assert of(EVA, machine).arm_left_s() == arm_watch.LETS_GO_S - 100, "gone with the PC's last start, at the latest"
     monkeypatch.setattr(kit_state.time, "monotonic", lambda: 4000.0)
-    assert of(EVA, machine).left_by_another() == 0.0
+    assert of(EVA, machine).arm_left_s() == 0.0
 
 
 @pytest.mark.parametrize("line", [b"", b"{", b"[1]", b"5", b'{"arm_left_s": "9"}', b'{"arm_left_s": 1e9}', b'{"arm_left_s": -4}',
@@ -429,7 +444,7 @@ def test_what_anybody_may_have_written_there_is_no_arm(machine, line):
     """The file is every account's to write while nobody has it."""
     (machine / "owner.lock").write_bytes(line.ljust(kit_state.HOLDER))
     kit = of(EVA, machine)
-    assert kit.left_by_another() == 0.0 and kit.take("a look") is None and kit.arm.alone() == ""
+    assert kit.arm_left_s() == 0.0 and kit.take("a look") is None and kit.arm.alone() == ""
 
 
 def test_a_station_that_was_killed_leaves_no_lock(machine):

@@ -392,7 +392,9 @@ def test_the_status_warns_of_an_arm_while_it_is_true(tmp_path, monkeypatch):
         monkeypatch.setattr(supervisor._Child, "kill", kill)
         station.wait_for(supervisor.DOWN)
         assert warning() == texts_de.ARM_DE[arm_watch.ALONE], "it is gone, and with it whoever held the arm"
-        station.supervisor.arm.until -= arm_watch.LETS_GO_S
+        station.let_go()
+        assert warning() == texts_de.ARM_DE[arm_watch.ALONE], "nor does it need the robot for that"
+        os.utime(station.kit.root / "owner.lock", (time.time() - arm_watch.LETS_GO_S,) * 2)
         assert warning() == "", "the board has let go: that sentence is untrue now"
 
 
@@ -406,7 +408,7 @@ def test_an_arm_another_account_left_is_warned_of_in_every_window(tmp_path):
         station.ask("POST", "/environment/start", {})
         station.ask("POST", "/environment/stop", {})
         station.let_go()
-        assert warning() == left and other.left_by_another() > 0
+        assert warning() == left and other.arm_left_s() > 0
         assert other.take("environment") is None and warning() == "", "somebody has it: it is theirs to say"
         other.release()
         assert warning() == left, "and it was left again"

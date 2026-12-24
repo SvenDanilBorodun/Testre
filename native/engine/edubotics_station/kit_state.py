@@ -89,7 +89,7 @@ class KitState:
         self.untrusted_folders = 0
         self._taking = threading.Lock()                       # a look and a reset ask at the same moment
         self._held = None
-        self._left: Optional[int] = None                      # when this station let go of it last, by the lock's own time
+        self._untold = False                                  # what it left of the arm could not be written into the lock
         self._died = (None, 0.0)                              # the lock of a dead station, and when it was first seen
         self.arm = arm_watch.ArmWatch()                       # what this station knows of the arm: its supervisor's
         self._users: set = set()
@@ -135,8 +135,9 @@ class KitState:
             time.sleep(POLL_S)
         self.refused = ""
         self.untrusted_folders = len(kit_calib.untrusted_folders(self.root))
-        if self._written() != self._left:                     # else this station had it last, and knows better
+        if not self._untold:
             self.arm.was_left(self._left_in(self._held))
+        self._untold = False
         self._name_the_holder(_holder_line(line_of(self.account.name, NAME_MAX), self.account.sid))
         return None
 
@@ -146,27 +147,16 @@ class KitState:
             self._users = set() if user is None else self._users - {user}
             if self._held is not None and not self._users:
                 left_s = self.arm.left_s()                    # no name: a program that has the file next is nobody's lesson
-                self._name_the_holder(_arm_line(left_s) if left_s else b" " * HOLDER)
+                self._untold = not self._name_the_holder(_arm_line(left_s) if left_s else b" " * HOLDER)
                 os.close(self._held)
                 self._held = None
-                self._left = self._written()
 
-    def was_another_s(self) -> bool:
-        """Whether another account had the robot since this one let go of it: whoever takes it writes its name."""
+    def arm_left_s(self) -> Optional[float]:
+        """For how many seconds yet the board alone may hold the arm, by whoever had the robot last; 0.0 while somebody else has
+        it, which is theirs to say. ``None``: this station has it, or could not write down what it knows: its own watch does."""
         with self._taking:
-            return self._held is None and self._written() != self._left
-
-    def _written(self) -> Optional[int]:
-        with contextlib.suppress(OSError):
-            return os.stat(self.root / "owner.lock").st_mtime_ns
-        return None
-
-    def left_by_another(self) -> Optional[float]:
-        """For how many seconds yet the board alone may hold the arm, by whoever had the robot since this station did; 0.0 while
-        somebody has it, which is theirs to say. ``None``: nobody had, and this station's own watch knows."""
-        if not self.was_another_s():
-            return None
-        with self._taking:
+            if self._held is not None or self._untold:
+                return None
             try:
                 number = _hold(self.root / "owner.lock", make=False)
             except OSError:
@@ -211,10 +201,11 @@ class KitState:
                     return _name_in(path)
                 time.sleep(POLL_S)
 
-    def _name_the_holder(self, line: bytes) -> None:
+    def _name_the_holder(self, line: bytes) -> bool:
         with contextlib.suppress(OSError):                    # a full disk: the lock holds without a name in it
             os.lseek(self._held, 0, os.SEEK_SET)
-            os.write(self._held, line)
+            return os.write(self._held, line) == len(line)
+        return False
 
     def _say_blocked(self, path: Path, error: OSError) -> None:
         """A file of the kit that is there and cannot be opened, though nobody uses the robot. Said once in the log, with what

@@ -179,10 +179,13 @@ def test_what_is_not_whole_is_left_out_and_named_and_the_rest_is_kept(tmp_path, 
         i for n, i in enumerate(identities) if n not in left_out]
 
 
-def test_a_row_that_was_written_twice_counts_once(tmp_path):
+@pytest.mark.parametrize('wrong', [None, 0, 1], ids=['equal', 'the first is wrong', 'the second is wrong'])
+def test_a_row_that_was_written_twice_counts_once(tmp_path, wrong):
     root = build_dataset(tmp_path / 'lena' / 'omx_f_a')
-    table = pq.read_table(root / EPISODES / 'file-000.parquet')
-    pq.write_table(table.slice(2), root / EPISODES / 'file-001.parquet')
+    rows = pq.read_table(root / EPISODES / 'file-000.parquet').to_pylist()
+    for n, part in enumerate((rows, rows[2:])):
+        part = [{**row, 'length': row['length'] + (n == wrong and row['episode_index'] == 2)} for row in part]
+        pq.write_table(pa.Table.from_pylist(part), root / EPISODES / f'file-00{n}.parquet')
     src = V.salvage(root)
     assert [r['episode_index'] for r in src.episodes] == [0, 1, 2] and src.left_out == []
 

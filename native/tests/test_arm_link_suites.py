@@ -27,7 +27,7 @@ import unit_test_partition as partition  # noqa: E402
 
 MODULES = [name for name in partition.all_modules(str(SUITE)) if name.startswith(partition.TIMED)]
 AT_ONCE = 2                      # as in native-tests: half of the runner's four processors
-MODULE_BOUND_S = 900.0           # the slowest: test_native_armlink_teleop
+MODULE_BOUND_S = 900.0           # the slowest, test_native_armlink_teleop: 54 s (run 51604829693)
 NOT_HERE = {
     "test_native_armlink_ipc.IpcRealProcess.test_a_half_frame_ends_it_with_exit_4":
         "a Windows pipe hands over whole messages, so a frame cannot stop in its middle; what a cut-off message does there is "
@@ -38,20 +38,21 @@ NOT_HERE = {
 
 
 @pytest.fixture(scope="module")
-def outcomes(tmp_path_factory):
+def outcomes(tmp_path_factory, record_testsuite_property):
     """``{module: what became of it}``, each run once."""
     env = {**os.environ, partition.BUILDS_ENV: str(tmp_path_factory.mktemp("builds"))}
     with contextlib.chdir(SUITE.parent), concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
-        return {out.name: out for out in pool.map(
+        done = {out.name: out for out in pool.map(
             lambda name: partition.run_in_process(name, str(SUITE), MODULE_BOUND_S, env), MODULES)}
+    for out in done.values():
+        record_testsuite_property(out.name, f"{out.report['ran']} tests, {out.wall_s:.1f} s")
+    return done
 
 
 @pytest.mark.windows
 @pytest.mark.parametrize("module", MODULES)
-def test_the_arm_link_s_own_tests(outcomes, module, record_property):
+def test_the_arm_link_s_own_tests(outcomes, module):
     out = outcomes[module]
-    record_property("tests", out.report["ran"])
-    record_property("seconds", round(out.wall_s, 1))
     assert out.why is None, f"{out.why}\n{out.output[-6000:]}"
     assert set(out.report["skips"]) == {test for test in NOT_HERE if test.startswith(module + ".")}, out.report["skips"]
 

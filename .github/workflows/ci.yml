@@ -203,10 +203,11 @@ jobs:
         # against the old 50 ms (58e1c484), so the owner set 75 ms (D98). The wiring's budget
         # (1.5 s of process time per 120 s take, both arms) is measured alone too: under -n auto
         # it failed at 1.54 s on release/2.41 (run 48978299539). Each own run fails if its test
-        # is gone (pytest exits 4 on an unknown node id).
+        # is gone (pytest exits 4 on an unknown node id). --max-worker-restart=0: a test that
+        # kills its process ends the run, red and named; loadfile otherwise waits for ever.
         run: |
           cd physical_ai_tools/physical_ai_server
-          python -m pytest test/ -q -n auto --dist loadfile --deselect test/test_tower_guard.py::test_runtime_budget_here --deselect test/test_tower_guard.py::test_wiring_a_replay_is_one_polyline_with_the_rules_own_verdict_within_the_budget
+          python -m pytest test/ -q -n auto --dist loadfile --max-worker-restart=0 --deselect test/test_tower_guard.py::test_runtime_budget_here --deselect test/test_tower_guard.py::test_wiring_a_replay_is_one_polyline_with_the_rules_own_verdict_within_the_budget
           python -m pytest test/test_tower_guard.py::test_runtime_budget_here -q
           python -m pytest test/test_tower_guard.py::test_wiring_a_replay_is_one_polyline_with_the_rules_own_verdict_within_the_budget -q
 

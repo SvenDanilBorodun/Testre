@@ -314,6 +314,92 @@ def test_an_arm_check_that_was_waiting_when_the_robot_was_stopped_is_taken_by_th
     assert sorted(name.partition("-")[0] for name in os.listdir(inside)) == ["arm_check.json", "arm_check.superseded", "seen.json"]
 
 
+# Another program: opens the file its pattern finds, as soon as it is there, by the given access and sharing, says so, and has
+# it until its stdin ends.
+HOLDS = """if True:
+    import ctypes, glob, sys, time
+    folder, pattern, access, sharing = sys.argv[1], sys.argv[2], int(sys.argv[3], 0), int(sys.argv[4], 0)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = ctypes.c_void_p
+    kernel32.CreateFileW.argtypes = (ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
+                                     ctypes.c_uint32, ctypes.c_void_p)
+    end = time.monotonic() + 60
+    while time.monotonic() < end:
+        for path in glob.glob(pattern, root_dir=folder, include_hidden=True):
+            handle = kernel32.CreateFileW(folder + chr(92) + path, access, sharing, None, 3, 0x80, None)
+            if handle not in (None, ctypes.c_void_p(-1).value):
+                print("held", path, flush=True)
+                sys.stdin.read()
+                sys.exit()
+        time.sleep(0.002)"""
+
+
+@contextlib.contextmanager
+def another_program(folder: Path, pattern: str, access: int, sharing: int):
+    child = subprocess.Popen([sys.executable, "-c", HOLDS, str(folder), pattern, hex(access), hex(sharing)],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        yield child
+    finally:
+        with contextlib.suppress(OSError):
+            child.stdin.close()
+        child.wait(30)
+        child.stdout.close()
+
+
+def test_our_newest_stays_although_another_program_has_it_all_the_while(tmp_path, me):
+    """With the right to delete it, and every sharing: the look's open passes and CPython's does not. Opened again to be judged,
+    our newest had been called old, and another account's older one came into force."""
+    import calibrations
+    from edubotics_robot import kit_state
+
+    folder, other = folder_of(tmp_path, me, me), folder_of(tmp_path, f"{me}.2", me)
+    old, newest = calibrations.an_arm_check("2040-01-01T00:00:00Z"), calibrations.an_arm_check("2020-01-01T00:00:00Z")
+    from physical_ai_server.workflow.autocal import store
+
+    store.Store(str(other)).write(old)
+    kit_state.Account(folder, calibrations.V1).choose()
+    ours = store.Store(str(folder))
+    ours.write(newest)
+    inside = folder / kit_calib.CALIBRATION
+    with another_program(inside, "arm_check.json", 0x00010000 | 0x80000000, 7) as child:
+        assert child.stdout.readline().split() == ["held", "arm_check.json"]
+        with pytest.raises(PermissionError):
+            open(ours.path, "rb").close()
+        word = kit_state.Account(folder, calibrations.V1).choose()
+        assert (word["present"], word["code"], word["created_utc"]) == (True, "own", newest["created_utc"])
+        assert ours.read(calibrations.V1).data == newest, "and the node works with it meanwhile"
+    assert sorted(os.listdir(inside)) == ["arm_check.json", "seen.json"]
+    assert kit_state.Account(folder, calibrations.V1).choose()["created_utc"] == newest["created_utc"]
+
+
+def test_an_arm_check_that_was_told_to_have_failed_counts_for_nobody(tmp_path, me):
+    """A scanner has the new file, without sharing its deletion: the store can neither place it nor take it away."""
+    import calibrations
+    from edubotics_robot import kit_state
+
+    folder, other = folder_of(tmp_path, me, me), folder_of(tmp_path, f"{me}.2", me)
+    first, failed = calibrations.an_arm_check("2020-01-01T00:00:00Z"), calibrations.an_arm_check("2040-01-01T00:00:00Z")
+    from physical_ai_server.utils import platform_compat
+    from physical_ai_server.workflow.autocal import store
+
+    ours, inside = store.Store(str(folder)), folder / kit_calib.CALIBRATION
+    ours.write(first)
+    kit_state.Account(folder, calibrations.V1).choose()
+    with another_program(inside, ".arm_check.json.*.tmp", 0x80000000, 1) as child:
+        with open(ours.path, "rb"), platform_compat.patience(10), pytest.raises(PermissionError):      # until the scanner has it
+            ours.write(failed)
+        assert child.stdout.readline().startswith("held .arm_check.json.")
+        left = os.listdir(inside)
+        (tmp,) = [name for name in left if name.endswith(".tmp")]
+        assert kit_calib.void_name(tmp, (inside / tmp).read_bytes()) in left
+        for one in (other, folder):
+            word = kit_state.Account(one, calibrations.V1).choose()
+            assert (word["present"], word["created_utc"]) == (True, first["created_utc"])
+    assert kit_state.Account(folder, calibrations.V1).choose()["created_utc"] == first["created_utc"]
+    assert sorted(os.listdir(inside)) == ["arm_check.json", "seen.json"]
+
+
 def test_the_names_of_accounts_by_windows_own_words(me, record_property):
     name_of = kit_calib.SYSTEM.name_of
     assert name_of(me).lower() == os.environ["EDUBOTICS_PROOF_USER"].lower()

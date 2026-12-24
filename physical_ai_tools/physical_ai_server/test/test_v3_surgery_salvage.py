@@ -437,11 +437,12 @@ def _one_row_less(root):
     _tear(_file(root, 'meta/episodes', 2))
 
 
-def _the_last_was_never_appended(root, before=25):
+def _the_last_was_never_appended(root, before=25, cameras=('scene',)):
     """A session before the per-episode checkpoint has one file of each kind; its last save got no further than one camera."""
-    video = _file(root, 'videos/observation.images.scene', 0)
-    V.write_clip(video, 0.0, before / 30, before, video.with_name('shorter.mp4'))
-    os.replace(video.with_name('shorter.mp4'), video)
+    for camera in cameras:
+        video = _file(root, f'videos/observation.images.{camera}', 0)
+        V.write_clip(video, 0.0, before / 30, before, video.with_name('shorter.mp4'))
+        os.replace(video.with_name('shorter.mp4'), video)
     _tear(_file(root, 'meta/episodes', 0))
 
 
@@ -456,7 +457,7 @@ def _rows_that_begin_inside_a_take(root):
     """And the last save failed before its pictures: two takes of 12, and the video's first is not the first of the rows."""
     rows = _file(root, 'data', 0)
     pq.write_table(pq.read_table(rows).slice(1), rows)
-    _the_last_was_never_appended(root, 12)
+    _the_last_was_never_appended(root, 12, ('gripper', 'scene'))
 
 
 def _two_tables_and_a_video_of_the_first(root):

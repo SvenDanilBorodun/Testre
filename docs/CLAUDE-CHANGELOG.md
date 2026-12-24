@@ -6,6 +6,14 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-24, `release/2.41` on top of 2.41.14: a take is its files, neither its number nor its table row (port of `main`'s)
+
+- **What the second look found.** The repair below closed what it was made for (kills, power cuts and full disks lost no take any more), and „Reparieren“ itself threw two kinds of whole takes away.
+- **A torn table row.** On a really full disk 2.41.13 broke 55 of 70 datasets, and in 28 of them the only torn file was one small one: the newest take's row in the episode table. Its rows and its videos are whole, and the repair deleted them with the old copy, for good. The row is made again from the take's own files. LeRobot numbers them, and it opens the table's file when the last video is in its place; with a torn one no release opens the dataset for another lesson (tried with 2.41.9 to 2.41.13), so rows and videos of one number are of one save. Where no table file is there at all, that proof is missing, and the take stays out and is named: rows of one take with the pictures of another would train without a word.
+- **Two takes with one number**, left by a save that failed between the table and `info.json` and the lesson after it: the second was taken for a row written twice, four of five were kept and nothing was said. A take is known by its number and its files now.
+- **What the student is told.** A dataset without a take (every „Beenden“ in the warm-up leaves one) says „Noch keine Episode.“ and no longer „Unvollständig … Reparieren“; one of the old format is no longer sent to a button its card does not have; an upload no longer blames the internet for a bad block; a dataset that never answers can be deleted after two minutes; an episode a Start took back is named although that Start is then refused.
+- **What the made row says:** all 107 columns; the numbers of the arm to less than a millionth, the pictures' mean to 0.0075 of 1, because it comes from the video. No training of ours reads those: LeRobot normalises pictures by ImageNet's numbers.
+
 ### 2026-12-24, `release/2.41` on top of 2.41.14: recordings that call themselves safe are safe (port of `main`'s)
 
 - **What was wrong.** A recording's save is one step for a student and a dozen changes on the disk for LeRobot. When one of them failed (a full disk is enough), the recorder closed the rest, took „closed“ for „whole“, removed the crash marker and said „gesichert“; LeRobot could not load that dataset and the upload said to delete it. A power cut took up to the last half minute of saved episodes, in 18 of 94 cuts after a lesson the whole dataset. A lost old file made LeRobot fetch the Hub's older copy over the newer one. „Reparieren“ gave up on a whole dataset for one bad take, and one „too many open files“ cost it an episode it called damaged.

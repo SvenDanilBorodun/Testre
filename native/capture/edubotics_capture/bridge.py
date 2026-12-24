@@ -490,8 +490,8 @@ class Bridge(camera_bridge.CameraBridge):
                 "dropped": worker.refused + sender.refused + worker.pictures.missed, "dark": dark}
 
     def _note(self, seat: Seat, state: dict, told: dict, said: dict, now: float) -> None:
-        """A new sentence goes into the Protokoll, and that a camera is back; into the log how Media Foundation's clock runs
-        beside ours (e), which nobody is sent."""
+        """A new sentence goes into the Protokoll, and that a camera is back. Into the log: the rate, and how Media
+        Foundation's clock runs beside ours (e), which nobody is sent."""
         sentence, before = state["message"], told.get(seat.role, "")
         told[seat.role] = sentence
         line = "[WARNUNG] " + sentence if sentence else "[INFO] " + texts_de.CAPTURE_BACK_DE.format(role=seat.name_de)
@@ -499,4 +499,5 @@ class Bridge(camera_bridge.CameraBridge):
             said[seat.role, line] = now
             self._say(line)
         if seat.state == STREAMING and seat.camera is not None and seat.camera.sample is not None:
-            _LOGGER.info("{}: Media Foundation's time {:.1f} ms, ours {} ns".format(seat.role, *seat.camera.sample))
+            _LOGGER.info("{}: {} pictures a second, {} dropped; Media Foundation's time {:.1f} ms, ours {} ns".format(
+                seat.role, state["fps"], state["dropped"], *seat.camera.sample))

@@ -49,6 +49,7 @@ def without_rate(text: str) -> str:
 def test_every_probe_reason_reaches_the_page_unchanged(tmp_path):
     """Each sentence there is, the two with a rate in both forms, over the page's two ways to a probe."""
     reasons = [text.format(rate=rate) for text in SENTENCES.values() for rate in ("", " (nur 12)")]
+    reasons.append(f"{camera_bridge.SCENE_OPEN_FAILED_DE} {camera_bridge._NOT_ACTIVATED_DE}")
     assert len(set(reasons)) >= len(SENTENCES) + 2 >= 8
     with Station(tmp_path) as station:
         station.ask("GET", "/cameras/scan")
@@ -124,13 +125,14 @@ def test_a_probe_that_raises_is_said_as_the_setup_window_said_it(monkeypatch, tm
     assert result == {"reason_de": SENTENCES[sentence], "log_de": "", "stopped": False}
 
 
-@pytest.mark.parametrize("root", ["native/engine", "native/capture"])
-def test_nobody_holds_a_copy_of_a_probe_s_sentence(root):
-    parts = {part.strip() for text in SENTENCES.values() for part in re.split(r"\{\w+(?::[^}]*)?\}", text) if len(part.strip()) > 25}
-    assert len(parts) >= len(SENTENCES)
-    literals = [(path, node.value) for path in (REPO / root).rglob("*.py") for node in ast.walk(ast.parse(path.read_text("utf-8")))
+def test_nobody_holds_a_copy_of_a_probe_s_sentence():
+    sentences = [*SENTENCES.values(), camera_bridge.SCENE_OPEN_FAILED_DE, camera_bridge._NOT_ACTIVATED_DE]
+    parts = {part.strip() for text in sentences for part in re.split(r"\{\w+(?::[^}]*)?\}", text) if len(part.strip()) > 25}
+    assert len(parts) >= len(sentences)
+    files = [path for path in (REPO / "native").rglob("*.py") if path.relative_to(REPO / "native").parts[0] != "tests"]
+    assert {"engine", "capture"} <= {path.relative_to(REPO / "native").parts[0] for path in files}
+    literals = [(path, node.value) for path in files for node in ast.walk(ast.parse(path.read_text("utf-8")))
                 if isinstance(node, ast.Constant) and isinstance(node.value, str)]
-    assert len(literals) > 100
     assert [(path.name, part) for path, value in literals for part in parts if part in value] == []
 
 

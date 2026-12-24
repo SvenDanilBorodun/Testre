@@ -27,6 +27,7 @@ NATIVE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import capture_rig  # noqa: E402
 import station_children  # noqa: E402
+from test_robot_tier_boot import product_python  # noqa: E402,F401
 from edubotics_proc import channel, spawn  # noqa: E402  (station_children put native/engine on the path)
 from edubotics_station import capture_adapter, robot_env, supervisor  # noqa: E402
 
@@ -154,7 +155,10 @@ def test_a_look_at_an_arm_link_that_dies_raises(arm_link):
 
 
 @pytest.fixture(params=CAPTURES)
-def capture(request, tmp_path):
+def capture(request, tmp_path, product_python, monkeypatch):  # noqa: F811
+    """The product's runs on the interpreter staged for it, or where there is none on one whose path the product wrote."""
+    if capture_adapter.interpreter() == sys.executable:
+        monkeypatch.setattr(capture_adapter, "interpreter", lambda: str(product_python))
     return CAPTURES[request.param](tmp_path)
 
 

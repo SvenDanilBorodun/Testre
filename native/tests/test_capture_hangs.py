@@ -76,10 +76,11 @@ class App:
                   used=[entry["role"] for entry in self.kit], profile=profile)
 
     def does(self, event: str, **fields) -> None:
-        """The thread that hears the station waits for nobody."""
+        """The thread that hears the station waits for nobody: a millisecond, 0.6 s on a machine that was held up, and 2 s for
+        the shortest call that hangs."""
         begun = time.monotonic()
         self.operations.do({"event": event, **fields})
-        assert time.monotonic() - begun < 0.5, event
+        assert time.monotonic() - begun < 1.5, event
 
     def __enter__(self) -> "App":
         return self
@@ -157,6 +158,21 @@ def test_a_list_that_does_not_come_back_holds_nobody_who_hears_the_station(short
         assert app.ended.wait(15)
         answer = wait_until(lambda: next((said for said in app.said if said["event"] == "scan_result"), None))
         assert answer["message"] == texts_de.CAMERAS_UNLISTED_DE and answer["cameras"] == []
+
+
+def test_a_list_that_takes_longer_than_a_try_may_costs_no_camera(monkeypatch):
+    """No camera can be tried before it. The time for it was over by then, in every process anew."""
+    monkeypatch.setattr(camera_owner, "HUNG_S", 4)
+    monkeypatch.setattr(bridge, "TRIED_S", 3.0)
+    camera = fake_pc.Camera("tower", fps=30.0)
+    with App(camera, scene=camera) as app:
+        wait_until(lambda: app.operations._watch._done)
+        app.list_answers.clear()
+        app.lesson()
+        assert not app.ended.wait(6.0)
+        app.list_answers.set()
+        app.ingest.wait_for(1, 5)
+        assert not app.ended.is_set()
 
 
 def test_a_question_that_hangs_gives_no_sign_of_life(short, monkeypatch):
@@ -319,6 +335,7 @@ def test_beside_a_camera_that_does_not_work_nothing_is_lost(short, monkeypatch, 
 
 def test_a_worker_that_fails_again_and_again_is_no_camera_that_may_work(short, monkeypatch):
     """A fault of ours, not the driver's: it is tried for ever, and holds the other camera's end up no longer."""
+    monkeypatch.setattr(bridge, "TRIED_S", 6.0)
     scene, sick = fake_pc.Camera("tower", fps=30.0), fake_pc.Camera("wrist", fake_pc.WRIST_KIND, fps=30.0)
     real = bridge.RoleWorker._read
 
@@ -331,6 +348,49 @@ def test_a_worker_that_fails_again_and_again_is_no_camera_that_may_work(short, m
     with App(scene, sick, scene=scene, gripper=sick) as app:
         beside_one_that_hangs(app, scene)
         assert app.ended.wait(10)
+
+
+def test_a_tower_whose_worker_ends_while_it_streams_counts_no_longer(short, monkeypatch):
+    """Its loop ends by an error of ours and it stays off: nobody is left who could end its try."""
+    is_over, real = threading.Event(), bridge.TowerWorker._hand_over
+
+    def hand_over(worker, *picture_of_it) -> None:
+        if is_over.is_set():
+            raise RuntimeError("nobody foresaw it")
+        real(worker, *picture_of_it)
+    monkeypatch.setattr(bridge.TowerWorker, "_hand_over", hand_over)
+    scene, sick = fake_pc.Camera("tower", fps=30.0), fake_pc.Camera("wrist", fake_pc.WRIST_KIND, fps=30.0)
+    with App(scene, sick, scene=scene, gripper=sick) as app:
+        beside_one_that_hangs(app, scene, "tower_v1")
+        app.wait_for("scene", state=bridge.STREAMING)
+        assert not app.ended.is_set()
+        is_over.set()
+        assert app.ended.wait(10)
+
+
+@pytest.mark.parametrize("profile", ["legacy", "tower_v1"])
+def test_a_camera_given_up_while_windows_answers_nobody_is_waited_for_no_longer(monkeypatch, profile):
+    """Its next try would say so too, and waits half a minute for the list before it."""
+    monkeypatch.setattr(bridge, "TRIED_S", 3.0)
+    camera = fake_pc.Camera("tower", fps=30.0, read_s=0.2)
+    with App(camera, scene=camera) as app:
+        app.lesson(profile)
+        app.wait_for("scene", state=bridge.STREAMING)
+        app.list_answers.clear()
+        camera.silent = True
+        wait_until(lambda: not app.operations._bridge.seats["scene"].may_work, 15.0)
+
+
+def test_a_worker_that_fails_before_it_can_try_is_waited_for_no_longer_either(monkeypatch):
+    """The time begins with the first try, and it never comes to one."""
+    def fails(seat) -> bool:
+        raise RuntimeError("nobody foresaw it")
+    monkeypatch.setattr(bridge.Seat, "is_there", fails)
+    monkeypatch.setattr(bridge, "TRIED_S", 3.0)
+    camera = fake_pc.Camera("tower", fps=30.0)
+    with App(camera, scene=camera) as app:
+        app.lesson()
+        wait_until(lambda: not app.operations._bridge.seats["scene"].may_work, 15.0)
 
 
 def test_a_bridge_that_has_not_begun_has_its_cameras_before_it():

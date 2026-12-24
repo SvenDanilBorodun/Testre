@@ -9,8 +9,8 @@ Said too soon, a camera that opens slowly never opens. Never said, the hung one 
 after every second, by what the world knows and not by how ``Seat`` does it:
 
 * **Pictures that flow work**, and so may a try to get them that was begun while there was time: it is waited for to its end.
-* **Without pictures that flow it is over** once the time is up and the try of that moment has ended, whatever came in between:
-  one picture, a plug that went and came, an open that failed.
+* **Without pictures that flow it is over** in the second in which the time is up and the try of that moment has ended, whatever
+  came in between: one picture, a plug that went and came, an open that failed.
 """
 
 from __future__ import annotations
@@ -33,14 +33,15 @@ DEVICE = mf_devices.Device("link", "Kamera", 1)
 
 
 class World:
-    """One camera, its seat, and the worker's calls in the worker's order. ``flowed_at``: when pictures last flowed."""
+    """One camera, its seat, and the worker's calls in the worker's order. ``flowed_at``: when pictures last flowed, or the first
+    try to get some began: its worker may have to wait for Windows' list before it."""
 
     def __init__(self, monkeypatch) -> None:
         self.now, self.state = 1000.0, roles.HERE
         monkeypatch.setattr(bridge, "time", types.SimpleNamespace(monotonic=lambda: self.now))
         self.opens_s, self.fails = 0.0, False
         self.seat = bridge.Seat("scene", False, self, self, lambda: None)
-        self.flowed_at = self.began = self.now
+        self.began, self.flowed_at = self.now, None
         self.run_since = self.last = float("-inf")           # of the pictures that come without a pause
         self.try_since, self.away_since, self.is_owed = None, None, False
         self.said: list = []                                  # (second, may_work), for a failure's message
@@ -65,20 +66,22 @@ class World:
         may = self.seat.may_work
         self.said.append((round(self.now - self.began, 1), may))
         flows = self.last - self.run_since >= FLOW_S and self.now - self.last < PAUSE_S
-        if flows or self.is_owed:
+        if flows or self.is_owed or (self.flowed_at is None and self.state == roles.HERE):
             assert may, ("it works, or its try is not over", self.said[-12:])
-        elif self.try_since is None and self.now - self.flowed_at > TIME_S + 1.5:
+        elif self.flowed_at is not None and self.try_since is None and self.now - self.flowed_at >= TIME_S:
             assert not may, ("no picture has flowed for so long", self.now - self.flowed_at, self.said[-12:])
 
     # what happens to it, as its worker finds it out
     def tries(self, opens_s: float = 1.0, fails: bool = False) -> bool:
         assert self.seat.was_there()
         self.opens_s, self.fails, self.try_since = opens_s, fails, self.now
-        self.is_owed = self.now - self.flowed_at < TIME_S
+        self.is_owed = self.flowed_at is None or self.now - self.flowed_at < TIME_S
+        self.flowed_at = self.now if self.flowed_at is None else self.flowed_at
         try:
             self.seat.open(None)
         except camera_owner.Unavailable:
             self.ends()
+            self.passes(bridge.RETRY_S)
             return False
         return True
 
@@ -91,7 +94,7 @@ class World:
         while True:
             if self.now - self.last >= PAUSE_S:
                 self.run_since = self.now
-                self.is_owed = self.is_owed and (self.try_since > self.last or self.now - self.flowed_at < TIME_S)
+                self.is_owed = self.is_owed and self.try_since > self.last       # it gave some before: they do not flow
             self.last = self.now
             if self.now - self.run_since >= FLOW_S:
                 self.flowed_at = self.now
@@ -105,6 +108,13 @@ class World:
         self.seat.is_given_up()
         self.ends()
         self.passes(0.5)
+
+    def errs(self) -> None:
+        """A fault of ours in its worker, before or in a try."""
+        self.flowed_at = self.now if self.flowed_at is None else self.flowed_at
+        self.seat.is_given_up()
+        self.ends()
+        self.passes(bridge.RETRY_S)
 
     def is_out(self, seconds: float) -> None:
         self.state = roles.LOST
@@ -154,6 +164,10 @@ def out_while_it_opens(world: World) -> None:
     world.tries(2.0, fails=True), world.is_out(1.0)
 
 
+def a_fault_of_ours_before_any_try(world: World) -> None:
+    world.errs()
+
+
 def a_picture_every_four_seconds(world: World) -> None:
     if world.try_since is None:
         world.tries(0.5)
@@ -162,7 +176,7 @@ def a_picture_every_four_seconds(world: World) -> None:
 
 @pytest.mark.parametrize("life", [one_picture_for_each_open, one_at_once_for_each_open, four_seconds_for_each_open,
                                   never_and_a_plug_that_drops_out, never_and_a_plug_that_blinks, out_while_it_opens,
-                                  a_picture_every_four_seconds], ids=lambda life: life.__name__)
+                                  a_fault_of_ours_before_any_try, a_picture_every_four_seconds], ids=lambda life: life.__name__)
 @pytest.mark.parametrize("worked_before", [False, True])
 def test_what_gives_no_pictures_that_flow_is_over_in_time(world, life, worked_before):
     if worked_before:
@@ -177,6 +191,19 @@ def test_a_slow_start_is_waited_for_and_then_it_works(world, opens_s, first_s):
     world.falls_silent()
     world.tries(opens_s), world.passes(first_s), world.gives(10.0)
     assert world.seat.may_work
+
+
+def test_a_first_try_that_begins_late_is_waited_for_too(world):
+    """Windows' list took 35 s: no camera could be tried before, and each process anew would have given up all of them."""
+    world.passes(35.0), world.tries(45.0), world.passes(5.0), world.gives(10.0)
+    assert world.seat.may_work
+
+
+def test_an_open_that_is_refused_once_ends_nothing_and_a_long_one_does(world):
+    world.tries(1.0), world.gives(8.0), world.is_out(1.0), world.tries(1.0, fails=True)
+    assert world.seat.may_work, "another program let it go a moment later"
+    world.tries(45.0, fails=True)
+    assert not world.seat.may_work
 
 
 def test_a_second_try_after_a_quick_one_that_gave_nothing(world):
@@ -200,7 +227,7 @@ def test_a_picture_that_comes_late_once_ends_nothing(world):
 
 
 def test_random_lives(monkeypatch):
-    for seed in range(400):
+    for seed in range(1000):
         dice, world = random.Random(seed), World(monkeypatch)
         while world.now - world.began < 400.0:
             if world.tries(dice.choice((0.2, 1.0, 1.0, 8.0, 45.0)), fails=dice.random() < 0.2):

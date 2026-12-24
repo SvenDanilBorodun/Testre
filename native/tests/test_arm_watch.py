@@ -106,6 +106,12 @@ def test_a_tier_that_hangs_is_told_while_the_arm_still_has_four_minutes(clocked)
     assert clocked.says(True) == "", "it was a stall"
 
 
+def test_a_tier_that_comes_back_without_the_arm_makes_no_pause(clocked):
+    """It was warned of a moment ago, for its silence: no five seconds of nothing now."""
+    clocked.up()
+    assert clocked.after(w.SILENT_S + 1) == w.SILENT and clocked.says(False) == w.ALONE
+
+
 def test_a_cable_that_is_pulled_is_told_until_the_board_has_let_go(clocked):
     clocked.up()
     assert clocked.says(False, torqued=None, follower_state="absent") == ""

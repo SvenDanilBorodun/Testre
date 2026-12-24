@@ -197,6 +197,25 @@ def test_a_camera_that_hangs_never_holds_another_one_up(tmp_path):
         assert capture.process.wait(30) == program.EXIT_HUNG
 
 
+def test_the_probe_of_a_camera_that_hangs_says_so(tmp_path):
+    with CaptureProcess(tmp_path, [TOWER], CLAIM_S=0.5) as capture:
+        camera = scanned(capture)["tower"]
+        capture.control.send("preview_start", number=1, device=camera["path"])
+        wait_until(lambda: capture.shown)
+        capture.stage.do("set", "tower", {"hangs": True})
+        capture.control.send("probe", device=camera["path"])
+        assert capture.wait_for("probe_result")[0]["reason_de"].startswith("Die Turm-Kamera antwortet nicht mehr.")
+
+
+def test_a_camera_that_is_only_slow_is_no_reason_to_end(tmp_path):
+    """Media Foundation's read of a silent camera takes ten seconds; three of them are not one that hangs."""
+    with CaptureProcess(tmp_path, [{**TOWER, "silent": True, "read_s": 3.0}], HUNG_S=6) as capture:
+        capture.control.send("preview_start", number=1, device=scanned(capture)["tower"]["path"])
+        capture.wait_for("preview_end")
+        capture.wait_for_line(texts_de.PREVIEW_SILENT_DE)
+        assert capture.process.poll() is None
+
+
 def test_the_end_does_not_wait_for_a_camera_that_hangs(tmp_path):
     with CaptureProcess(tmp_path, [TOWER]) as capture:
         capture.control.send("preview_start", number=1, device=scanned(capture)["tower"]["path"])
@@ -280,7 +299,7 @@ def parts(client, count: int) -> list:
     return [part.partition(b"\r\n\r\n")[2][:-2] for part in these[:count]]
 
 
-def camera_of(station: Station, name: str) -> dict:
+def camera_named(station: Station, name: str) -> dict:
     return next(camera for camera in station.ask("GET", "/cameras/scan")[1]["cameras"] if name in camera["name"])
 
 
@@ -288,7 +307,7 @@ def test_the_page_sees_a_camera_and_leaves_it_by_closing_the_connection(tmp_path
     """The whole way: camera, process, pipe, station, browser. Nobody says „stop“ for a page that is closed."""
     adapter = with_cameras(tmp_path, TOWER, WRIST)
     with Station(tmp_path, capture_process=adapter) as station:
-        path = camera_of(station, "1080P")["path"]
+        path = camera_named(station, "1080P")["path"]
         with preview(station, path) as client, preview(station, path) as other:
             assert parts(client, 3) == parts(other, 3) == [fake_pc.picture("tower")] * 3
             assert len(adapter.stage.seen("opens")) == 1, "two pages share one camera"
@@ -298,7 +317,7 @@ def test_the_page_sees_a_camera_and_leaves_it_by_closing_the_connection(tmp_path
 def test_a_start_ends_the_page_s_preview_and_refuses_another_one(tmp_path):
     adapter = with_cameras(tmp_path, TOWER)
     with Station(tmp_path, capture_process=adapter) as station:
-        camera = camera_of(station, "1080P")
+        camera = camera_named(station, "1080P")
         assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": camera["path"], "role": "scene"}]})[0] == 200
         with preview(station, camera["path"]) as client, Tier(station).ingest as ingest:
             parts(client, 1)
@@ -316,7 +335,7 @@ def test_a_start_ends_the_page_s_preview_and_refuses_another_one(tmp_path):
 def test_no_picture_is_an_answer_and_no_empty_stream(tmp_path):
     adapter = with_cameras(tmp_path, {**TOWER, "refuses": mf_devices.E_ACCESSDENIED})
     with Station(tmp_path, capture_process=adapter) as station:
-        with preview(station, camera_of(station, "1080P")["path"]) as client:
+        with preview(station, camera_named(station, "1080P")["path"]) as client:
             assert client.recv(4096).startswith(b"HTTP/1.1 503 ")
 
 
@@ -346,7 +365,7 @@ def test_a_capture_process_that_dies_costs_a_gap_and_nothing_else(tmp_path):
     goes on in the same time: its stamps are later than every one before."""
     adapter = with_cameras(tmp_path, TOWER)
     with Station(tmp_path, capture_process=adapter) as station, Tier(station).ingest as ingest:
-        camera = camera_of(station, "1080P")
+        camera = camera_named(station, "1080P")
         station.ask("POST", "/cameras/roles", {"cameras": [{"path": camera["path"], "role": "scene"}]})
         station.stage.order(robot={"ingest_port": ingest.port})
         station.ask("POST", "/environment/start", {})

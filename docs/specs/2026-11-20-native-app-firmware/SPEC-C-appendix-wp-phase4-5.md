@@ -1871,8 +1871,8 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   source stop, not a crash. (7) `test_station_lifecycle.py::test_capture_follows_a_respawned_robot_tier`
   now with the real process: after a robot-tier respawn the bridge connects to the NEW ingest port
   with the NEW preamble. (8) `test_capture_sites.py`, on the Windows leg, run with the staged
-  interpreter and each site: in the capture site `cv2.videoio_registry.getBackends()` contains
-  `cv2.CAP_MSMF` and `cv2.__version__` is the lock's, and `RAS/tests/test_capture_clock.py`, `test_win_camera.py`,
+  interpreter and each site: in the capture site `cv2.videoio_registry.isBackendBuiltIn(cv2.CAP_MSMF)` is true and in the
+  engine's false (measured 2026-12-24: `getBackends()`, this text's question before, contains it in both) and `cv2.__version__` is the lock's, and `RAS/tests/test_capture_clock.py`, `test_win_camera.py`,
   `test_scene_capture_worker.py` and `test_camera_bridge*.py` pass there (revision 7); each site directory holds
   exactly one
   distribution that provides `cv2` (`importlib.metadata`), `opencv-python` there,
@@ -1887,6 +1887,14 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
 - **Failing tests** `native/tests/test_capture_ingest.py::test_a_connection_without_the_preamble_publishes_nothing`
   and `native/tests/test_capture_handover.py::test_the_previews_stop_before_the_bridge_claims_a_device`.
 - **risk** high · **lenses** correctness, delivery, regression
+
+- **As built (2026-12-24), where it differs; the reasons are in `docs/changelog/2026-12-24-native-capture.md` and the rules in
+  `.claude/rules/native-capture.md`.** The preamble is never sent: both ends prove that they know it (a hook `greet` in
+  `_ConnectMixin`, `None` for the old GUI, instead of `CONNECT_PREAMBLE`). The preview's pictures come over an inherited pipe.
+  `getBackends()` proves nothing. C4-10b: `mf_devices.py` lies in the capture package; a role is rebound only when the ONE
+  missing camera of a kind meets the ONE that came, so two identical ones that are swapped are asked for also when both links
+  are there again; `kit.json` gets no key, since kind and name are read out of the link and the title; `CAPTURE_JPEG_QUALITY`
+  is 95, because C5-00 landed first; the first picture's wait is 10 s and two failed reads.
 
 ## C4-10b — Capture fidelity on OpenCV: cameras by device link, a time-based reopen, the camera's own JPEG with a frame check, read split from derivation, the ingest fixes (revision 10)
 - **Why (owner N1, 2026-12-11; reviewer A's MA-1, MA-3, MA-4, mi-1, mi-2, mi-3, mi-6 and the delegated OD-CAM-3 (b),

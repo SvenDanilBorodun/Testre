@@ -29,12 +29,12 @@ from edubotics_runtime.logger import SINK, Logger
 
 EXIT_REFUSED, EXIT_BAD_PIPE, EXIT_HUNG = 2, 3, 7
 GIVE_BACK_S = 2.0                # of supervisor.CAPTURE_END_S; a read of a camera that delivers takes 33 ms
-LAST_LINES_S = 0.5
+LOG_END_S = 0.5
 _LOGGER = Logger("edubotics_capture")
 
 
 def _end(code: int) -> None:
-    log_drain.drain(SINK.pending, LAST_LINES_S)
+    log_drain.drain(SINK.pending, LOG_END_S)
     log_drain.end_now(code)
 
 

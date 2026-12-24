@@ -103,7 +103,7 @@ class Operations:
     def _try_the_tower(self, device: str, cancelled: threading.Event) -> None:
         """Release 2.41.2's probe, in its own words, on the camera's link instead of a number."""
         lines: list = []
-        signed = 0.0
+        signed, cause = 0.0, _cameras.IN_USE
 
         def alive(*_) -> None:
             nonlocal signed
@@ -122,8 +122,13 @@ class Operations:
             cancelled.wait(seconds)
 
         def open_device(_) -> bridge.AsCapture:
+            nonlocal cause
             alive()
-            return bridge.AsCapture(self._cameras.open(device, True, cancelled))
+            try:
+                return bridge.AsCapture(self._cameras.open(device, True, cancelled))
+            except _cameras.Unavailable as why:
+                cause = why.cause
+                raise
         self.previews.pause()
         self._say("[INFO] " + texts_de.PROBE_STARTED_DE)
         try:
@@ -133,7 +138,6 @@ class Operations:
             if cancelled.is_set():
                 raise _Cancelled
             if reason.startswith(camera_bridge.SCENE_OPEN_FAILED_DE):          # it names two causes; Windows knows which
-                cause = self._cameras.why_not(device)
                 reason = f"{_WHY_NOT_DE[cause].format(role=texts_de.ROLES_DE['tower'])} {camera_bridge._NOT_ACTIVATED_DE}"
         except _Cancelled:
             reason = texts_de.PROBE_STOPPED_DE

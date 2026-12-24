@@ -158,6 +158,16 @@ def test_a_picture_nobody_may_turn():
     assert got == fake_pc.picture("oben")
 
 
+def test_a_picture_of_another_size_is_turned_by_nobody_either():
+    image = np.zeros((720, 1280, 3), np.uint8)
+    image[:360] = 255
+    jpeg = cv2.imencode(".jpg", image)[1].tobytes()
+    camera = fake_pc.Camera("wrist", size=(1280, 720), fps=30.0, frames=[turned(jpeg)])
+    with Running(camera, gripper=camera) as running:
+        got = pixels(running.ingest.wait_for(0)[-1].jpeg)
+    assert got[:200].mean() > 250 and got[280:].mean() < 5, "what was up is up"
+
+
 def test_a_tower_s_picture_is_turned_by_nobody_either():
     upright = fake_pc.picture("oben", 1920, 1080)
     camera = fake_pc.Camera("tower", fps=30.0, frames=[turned(upright)])
@@ -271,7 +281,7 @@ def test_a_picture_that_is_too_old_is_not_sent():
         running.ingest = again = Ingest(port=port)
         wait_until(lambda: again.connections)
         time.sleep(0.5)
-        assert again.frames == []
+        assert again.frames == [] and running.bridge._senders[0].refused <= 2, "it is judged once, not without end"
         running.pc.plug(camera, 1)
         frame = again.wait_for(0)[0]
         assert capture_clock.capture_clock_ns() - frame.capture_ns < 2 * bridge_module.STALE_NS
@@ -330,10 +340,11 @@ def test_a_cable_that_comes_and_goes_at_every_open_is_a_broken_cable():
     assert refused.value.cause == camera_owner.UNSTEADY and len(pc.opens) == camera_owner.LOOKS and pc.open == {}
 
 
-def test_two_that_were_swapped_send_nothing_from_that_moment_on():
+@pytest.mark.parametrize("profile", ["legacy", "tower_v1"])
+def test_two_that_were_swapped_send_nothing_from_that_moment_on(profile):
     """Acceptance 4b's second half, through the bridge: not one picture of the wrong camera, and both roles say it."""
     one, two = fake_pc.Camera("one"), fake_pc.Camera("two")
-    with Running(one, two, scene=one, gripper=two) as running:
+    with Running(one, two, profile=profile, scene=one, gripper=two) as running:
         running.ingest.wait_for(1, 5), running.ingest.wait_for(0, 5)
         with running.pc._lock:                   # quicker than any look
             running.pc.pull(one), running.pc.pull(two), running.pc.plug(one, 2), running.pc.plug(two, 1)
@@ -341,7 +352,10 @@ def test_two_that_were_swapped_send_nothing_from_that_moment_on():
             state = running.wait_for_state(role, state=roles.UNSURE)
             assert "neu zuordnen" in state["message"]
         time.sleep(1.0)
-        assert all(frame.jpeg == fake_pc.picture({1: "one", 0: "two"}[frame.cam_id]) for frame in running.ingest.frames)
+        ours = {0: {fake_pc.picture("two")}, 1: {fake_pc.picture("one")}, 16: {fake_pc.picture("one", 1920, 1080)}}
+        if profile == "tower_v1":
+            ours[1] = {picture.encoded(scene_split.outside_from_jpeg(*ours[16]), bridge_module.CAPTURE_JPEG_QUALITY)}
+        assert all({frame.jpeg for frame in running.ingest.of(cam_id)} <= allowed for cam_id, allowed in ours.items())
         assert sorted(change.role for change in running.changes) == ["gripper", "scene"]
 
 

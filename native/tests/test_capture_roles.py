@@ -137,6 +137,19 @@ def test_the_first_of_two_that_comes_back_is_not_believed_either():
     assert lesson.of("scene") == (roles.UNSURE, None)
 
 
+def test_two_of_different_kinds_never_make_each_other_doubtful():
+    """The V1's two cameras, both pulled at once and both plugged in elsewhere: each kind is a question of its own."""
+    tower, wrist = Camera("tower"), Camera("wrist", WRIST_KIND)
+    pc = PC(tower, wrist)
+    lesson = Lesson(pc, scene=tower, gripper=wrist)
+    pc.pull(tower), pc.pull(wrist)
+    lesson.later(1.0)
+    pc.plug(tower, 3)
+    assert lesson.later(3).of("scene") == (roles.HERE, "tower") and lesson.of("gripper") == (roles.LOST, None)
+    pc.plug(wrist, 4)
+    assert lesson.later(3).of("gripper") == (roles.HERE, "wrist")
+
+
 def test_one_of_two_that_goes_and_comes_back_is_itself():
     one, two = Camera("one"), Camera("two")
     pc = PC(one, two)

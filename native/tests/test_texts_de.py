@@ -22,8 +22,8 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 STATION = REPO / "native" / "engine" / "edubotics_station"
-CAPTURE = REPO / "native" / "capture" / "edubotics_capture"
-sys.path[:0] = [str(STATION.parent), str(CAPTURE.parent)]
+CAPTURE_SOURCES = REPO / "native" / "capture" / "edubotics_capture"
+sys.path[:0] = [str(STATION.parent), str(CAPTURE_SOURCES.parent)]
 from edubotics_capture import texts_de as capture_texts  # noqa: E402
 from edubotics_robot import control  # noqa: E402
 from edubotics_station import ports, school_proxy, settings, supervisor, texts_de  # noqa: E402
@@ -66,7 +66,7 @@ def test_most_sentences_are_recognisably_german():
 
 def test_every_sentence_of_the_capture_process_is_used():
     """Its placeholder is ``{role}`` everywhere but at the end of a preview; what fills it is ``ROLES_DE``."""
-    everything = "".join(path.read_text("utf-8") for path in CAPTURE.glob("*.py"))
+    everything = "".join(path.read_text("utf-8") for path in CAPTURE_SOURCES.glob("*.py"))
     for (name, _), text in sentences(capture_texts).items():
         assert len(re.findall(rf"\b{name}\b", everything)) > 1, f"{name} is said nowhere"
         fields = {field for _, field, _, _ in string.Formatter().parse(text) if field}

@@ -506,7 +506,7 @@ def _its_save_was_killed_at_the_rows(root):
     (((12, 13), (14, 15), (12, 13)), lambda root: (_tear(_file(root, 'meta/episodes', 1)), _tear(_file(root, 'data', 1))), [2, 3]),
     (((12, 13, 14),), _the_last_was_never_appended, [2]),
     (((12,), (13, 14)), lambda root: (_tear(_file(root, 'meta/episodes', 1)), _tear(root / 'meta' / 'tasks.parquet')), [2]),
-    (((12, 13, 14), (15,)), _the_video_ends_inside_a_take, [0, 1, 2]),
+    (((12, 13, 14), (15,)), _the_video_ends_inside_a_take, [1, 2]),
     (((12,), (13,), (14,)), lambda root: (root / EPISODES / 'notes.parquet').write_bytes(b'x'), []),
 ], ids=lambda v: getattr(v, '__name__', '').strip('_') or None)
 def test_a_row_is_only_made_of_what_the_files_prove(tmp_path, sessions, harm, left_out):
@@ -521,6 +521,196 @@ def test_a_row_is_only_made_of_what_the_files_prove(tmp_path, sessions, harm, le
     assert src.left_out == left_out
     assert [V.episode_identity(src, e) for e in range(len(src.episodes))] == [
         i for n, i in enumerate(identities) if n not in left_out]
+
+
+# ── whose pictures they are ──────────────────────────────────────────────────
+
+def _losing(monkeypatch, take, frames, cameras):
+    """An encoder too slow for some pictures of one take: LeRobot drops them, says so in its log and saves the take."""
+    from lerobot.datasets.video_utils import StreamingVideoEncoder as Encoder
+    began, fed = [-1], {}
+    start, feed = Encoder.start_episode, Encoder.feed_frame
+
+    def start_episode(self, *a, **k):
+        began[0] += 1
+        fed.clear()
+        return start(self, *a, **k)
+
+    def feed_frame(self, key, image):
+        fed[key] = fed.get(key, 0) + 1
+        if not (began[0] == take and key.endswith(cameras) and 3 < fed[key] <= 3 + frames):
+            feed(self, key, image)
+    monkeypatch.setattr(Encoder, 'start_episode', start_episode)
+    monkeypatch.setattr(Encoder, 'feed_frame', feed_frame)
+
+
+def _failing(monkeypatch, take, camera, appended):
+    """A save that fails at one camera, before or after its pictures were appended."""
+    from lerobot.datasets.dataset_writer import DatasetWriter
+    save, left = DatasetWriter._save_episode_video, [1]
+
+    def once(self, key, episode, temp_path=None):
+        if episode == take and key.endswith(camera) and left:
+            if appended:
+                save(self, key, episode, temp_path=temp_path)
+            left.clear()
+            raise OSError(28, 'No space left on device')
+        return save(self, key, episode, temp_path=temp_path)
+    monkeypatch.setattr(DatasetWriter, '_save_episode_video', once)
+
+
+def _full_before(monkeypatch, *episodes):
+    """The video files are full before these episodes, as LeRobot finds them at 200 MB."""
+    from lerobot.datasets.dataset_metadata import LeRobotDatasetMetadata
+    from lerobot.datasets.dataset_writer import DatasetWriter
+    save, limit = DatasetWriter._save_episode_video, [200]
+
+    def saved(self, key, episode, temp_path=None):
+        limit[0] = 0 if episode in episodes else 200
+        return save(self, key, episode, temp_path=temp_path)
+    monkeypatch.setattr(DatasetWriter, '_save_episode_video', saved)
+    monkeypatch.setattr(LeRobotDatasetMetadata, 'video_files_size_in_mb', property(lambda self: limit[0]))
+
+
+def _known_identities(root):
+    """Of every take that LeRobot's own table row finds whole: what no repair may ever change."""
+    src, out = V.Source(root), {}
+    for ep in range(len(src.episodes)):
+        try:
+            V.prove(src, ep)
+            out[ep] = V.episode_identity(src, ep)
+        except V.SurgeryError:
+            continue
+    return out
+
+
+def _kept(root, name='omx_f_a'):
+    """{number: identity} of the takes a repair would build from, and the numbers it names."""
+    src = V.salvage(root, name)
+    return {row['episode_index']: V.episode_identity(src, ep) for ep, row in enumerate(src.episodes)}, src.left_out
+
+
+@needs_lerobot
+@pytest.mark.parametrize('cameras', [('scene',), ('scene', 'gripper')], ids=['one camera', 'both'])
+@pytest.mark.parametrize('last', [12, 13])
+def test_lost_pictures_cost_their_own_take_and_move_no_other(tmp_path, monkeypatch, last, cameras):
+    """As many pictures lost in the first take as the last one has: 90 pictures „were“ the first three takes, and each came
+    back under the pictures of the next (T-M1, 2026-12-24). An odd number made the repair refuse everything instead."""
+    _losing(monkeypatch, 0, last, cameras)
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_a', sessions=((30, 30, 30, last),))
+    whole = _known_identities(root)
+    assert sorted(whole) == [1, 2, 3]
+    _tear(_file(root, 'meta/episodes', 0))
+    assert _kept(root) == (whole, [0])
+
+
+@needs_lerobot
+@pytest.mark.parametrize('full, torn, left_out', [
+    ((2, 4), [1], []), ((2, 4), [0], []), ((2, 4), [0, 1], []), ((5,), [0], [5]), ((5,), [0, 1], [5, 6, 7]),
+], ids=['the next lesson', 'the rolled one', 'both', 'only the last take is in the next file', 'and the lesson behind it'])
+def test_a_video_that_was_full_goes_on_in_the_next_file(tmp_path, monkeypatch, full, torn, left_out):
+    """LeRobot opens a new video file at a size, and the rows stay in theirs: the next lesson's takes came back under the
+    second video of the lesson before. One take alone in the next file may be another lesson's, so it is left out, and then
+    nobody knows where the next lesson begins."""
+    _full_before(monkeypatch, *full)
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_a', sessions=((12,) * 6, (12, 12)))
+    whole = _known_identities(root)
+    assert len(whole) == 8 and len(list((root / 'videos').rglob('*.mp4'))) == 2 * (len(full) + 2)
+    for n in torn:
+        _tear(_file(root, 'meta/episodes', n))
+    assert _kept(root) == ({n: i for n, i in whole.items() if n not in left_out}, left_out)
+
+
+@needs_lerobot
+@pytest.mark.parametrize('camera', ['gripper', 'scene'])
+@pytest.mark.parametrize('appended', [False, True], ids=['before its pictures', 'after its pictures'])
+@pytest.mark.parametrize('torn', [False, True], ids=['the table is whole', 'the table is torn'])
+def test_behind_a_save_that_failed_nobody_knows_whose_pictures_they_are(tmp_path, monkeypatch, camera, appended, torn):
+    """Before the per-episode checkpoint a collision could take the error stop, and the lesson went on. The failed save's
+    pictures stay in the video, and LeRobot's own table gives every take behind it those of the take before."""
+    from physical_ai_server.data_processing.lerobot_dataset_wrapper import LeRobotDatasetWrapper
+    _failing(monkeypatch, 1, camera, appended)
+    save = LeRobotDatasetWrapper.save_episode
+
+    def goes_on(self, *a, **k):
+        try:
+            save(self, *a, **k)
+        except OSError:
+            self.clear_episode_buffer(delete_images=False)
+    monkeypatch.setattr(LeRobotDatasetWrapper, 'save_episode', goes_on)
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_a', sessions=((12,) * 5, (12,)))
+    rows = pq.read_table(_file(root, 'data', 0))
+    assert [rows['episode_index'].to_pylist().count(n) for n in range(4)] == [12, 24, 12, 12]
+    first, last = (V.episode_identity(V.Source(root), n) for n in (0, 4))
+    if torn:
+        _tear(_file(root, 'meta/episodes', 0))
+        assert _kept(root) == ({4: last}, [0, 1, 2, 3])
+    else:
+        assert _kept(root) == ({0: first, 4: last}, [1, 2, 3])
+
+
+@needs_lerobot
+@pytest.mark.parametrize('sessions, kept', [(((12, 12, 12),), []), (((12,), (12,)), [0, 1])], ids=['a lesson in one file', 'one take a file'])
+def test_without_the_encoders_name_only_a_lesson_of_one_take_has_an_order(tmp_path, sessions, kept):
+    """Another encoder, a dataset from elsewhere: three takes of 12 pictures, or two of them and one that lost none?"""
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_a', sessions=sessions)
+    whole = _known_identities(root)
+    for video in (root / 'videos').rglob('*.mp4'):
+        video.write_bytes(video.read_bytes().replace(b'x264 - core', b'h264 - name'))
+    for table in (root / EPISODES).glob('*.parquet'):
+        _tear(table)
+    if not kept:
+        with pytest.raises(V.SurgeryError) as e:
+            V.salvage(root, 'omx_f_a')
+        assert e.value.code == 'broken'
+        return
+    takes, left_out = _kept(root)
+    assert sorted(takes) == kept and left_out == [] and len(whole) == 2
+
+
+@needs_lerobot
+@pytest.mark.parametrize('take', [1, 3])
+def test_a_beginning_that_is_missing_ends_the_order(tmp_path, take):
+    """The encoder's name is gone from one packet: from there on every take would be the one behind it."""
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_a', sessions=((12,) * 4, (12,)))
+    whole = _known_identities(root)
+    video = _file(root, 'videos/observation.images.scene', 0)
+    parts = video.read_bytes().split(b'x264 - core')
+    video.write_bytes(b'x264 - core'.join(parts[:take + 1]) + b'h264 - name' + b'x264 - core'.join(parts[take + 1:]))
+    _tear(_file(root, 'meta/episodes', 0))
+    takes, left_out = _kept(root)
+    assert takes == {n: i for n, i in whole.items() if n < take - 1 or n == 4} and left_out == list(range(take - 1, 4))
+
+
+@needs_lerobot
+def test_an_older_lessons_pictures_are_never_the_last_takes(tmp_path, monkeypatch):
+    """A lesson that rolled into a second file and never got its table left it there. The next lesson writes over the first
+    files; its last save fails at the pictures, and its rows are one take more than its video."""
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_a', sessions=((12, 12, 12),))
+    whole = _known_identities(root)
+    for camera in ('gripper', 'scene'):
+        video = _file(root, f'videos/observation.images.{camera}', 0)
+        V.write_clip(video, 12 / 30, 24 / 30, 12, video.with_name('file-001.mp4'))          # somebody else's 12 pictures
+        V.write_clip(video, 0.0, 24 / 30, 24, video.with_name('shorter.mp4'))
+        os.replace(video.with_name('shorter.mp4'), video)
+    _tear(_file(root, 'meta/episodes', 0))
+    assert _kept(root) == ({n: whole[n] for n in (0, 1)}, [2])
+
+
+@needs_lerobot
+@pytest.mark.parametrize('cut, left_out', [('inside', [1, 2, 3]), ('before', [1, 2, 3])])
+def test_a_torn_video_loses_its_place_in_the_lesson(tmp_path, monkeypatch, cut, left_out):
+    """The first of a lesson's two videos ends too early, and the next one's takes would move up."""
+    _full_before(monkeypatch, 2)
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_a', sessions=((12,) * 4,))
+    whole = _known_identities(root)
+    video = _file(root, 'videos/observation.images.scene', 0)
+    with av.open(str(video)) as c:
+        at = [(p.pos, p.size) for p in c.demux(video=0) if p.pts is not None][12]
+    video.write_bytes(video.read_bytes()[:at[0] + (at[1] // 2 if cut == 'inside' else 0)])
+    _tear(_file(root, 'meta/episodes', 0))
+    assert _kept(root) == ({0: whole[0]}, left_out)
+
 
 @needs_lerobot
 def test_an_intact_interrupted_dataset_only_loses_its_marker_and_temp_folders(tmp_path):

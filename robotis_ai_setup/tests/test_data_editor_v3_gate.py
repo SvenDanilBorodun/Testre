@@ -141,7 +141,7 @@ def _fake_integrity(root):
     return _FakeSource(root)
 
 
-def _fake_salvage(root, name=''):
+def _fake_salvage(root, name='', progress=None):
     assert name == Path(root).name
     if name in ENGINE.unsalvageable:
         raise _SurgeryError(ENGINE.unsalvageable[name], 'fake')

@@ -534,7 +534,7 @@ def repair_dataset_v3(
     if not rebuild:
         return {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None, 'left_out': None}
     try:
-        src = V.salvage(src_path, src_path.name)
+        src = V.salvage(src_path, src_path.name, lambda done, total: _progress(progress, 'prepare', done, total))
     except V.SurgeryError as e:
         logger.error(f'repair_dataset_v3: nothing to build {src_path.name} from ({e})')
         raise DataEditError(_texts().REPAIR_UNALIGNED_DE if e.code == 'unaligned' else _texts().REPAIR_IMPOSSIBLE_DE,

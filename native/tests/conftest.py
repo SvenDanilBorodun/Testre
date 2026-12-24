@@ -2,7 +2,7 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""pytest setup of ``native/tests`` (spec C, C4-01): the markers that decide where a test runs.
+r"""pytest setup of ``native/tests`` (spec C, C4-01): the markers that decide where a test runs.
 
 Spec C's native tests live here and run with pytest (spec B's live in
 ``robotis_ai_setup/tests/test_native_*.py`` and run with unittest). Every test carries exactly ONE
@@ -22,6 +22,11 @@ of these markers:
   but where ``EDUBOTICS_REFERENCE_STACK=1`` says they are there: the Linux leg's fence step.
 
 A test without one of these markers, or with two, stops the run before any test runs.
+
+**In ``test_sandbox_*.py`` an error in any thread turns the test red.** The broker serves every program in a thread of its own,
+in the tests' process: an error of a stand-in there ends the thread, nobody hears it, and the test was green over what never
+took place. A test that means such an error says so itself, for the one thread:
+``@pytest.mark.filterwarnings(r"ignore:Exception in thread <name>\n:pytest.PytestUnhandledThreadExceptionWarning")``.
 """
 
 from __future__ import annotations
@@ -64,6 +69,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         elsewhere = (os.environ.get("EDUBOTICS_REFERENCE_STACK") != "1" if placed[0] == "reference"
                      else platform is not None and sys.platform != platform)
         (drop if elsewhere else keep).append(item)
+        if item.path.name.startswith("test_sandbox_"):       # below the test's own marks, or none of them would count
+            item.add_marker(pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning"), append=False)
     if wrong:
         raise pytest.UsageError(
             "every test in native/tests carries exactly one of " + ", ".join(PLACEMENT_MARKERS) + ":\n  "

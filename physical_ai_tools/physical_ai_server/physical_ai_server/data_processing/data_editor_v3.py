@@ -169,14 +169,10 @@ def _progress(progress: ProgressFn, stage: str, done: int, total: int) -> None:
 
 
 def read_dataset_info(dataset_path: Path) -> dict:
-    """Parse meta/info.json; {} when missing/unreadable (caller decides)."""
-    info_path = Path(dataset_path) / 'meta' / 'info.json'
-    try:
-        with open(info_path, encoding='utf-8') as f:
-            info = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    return info if isinstance(info, dict) else {}
+    """Parse meta/info.json; {} when missing or damaged (caller decides). One that
+    cannot be read just now is raised (``dataset_sync.read_json``)."""
+    S = _load_sibling('data_processing', 'dataset_sync')
+    return S.read_json(Path(dataset_path) / 'meta' / 'info.json') or {}
 
 
 def is_v3_dataset(dataset_path: Path) -> bool:
@@ -294,7 +290,8 @@ def _build(out: Path, parts, repo_id, progress: ProgressFn, logger):
     except Exception as e:  # noqa: BLE001 — the boundary to LeRobot/PyAV
         shutil.rmtree(out, ignore_errors=True)
         logger.error(f'dataset edit build failed: {e!r}')
-        raise DataEditError(_texts().RUN_EDIT_FAILED_DE, code='internal') from e
+        t, platform = _texts(), _load_sibling('data_processing', 'dataset_paths').platform_compat
+        raise DataEditError(t.failure_de(e, platform, t.RUN_EDIT_FAILED_DE), code='internal') from e
 
 
 def _open_source(path: Path, logger):

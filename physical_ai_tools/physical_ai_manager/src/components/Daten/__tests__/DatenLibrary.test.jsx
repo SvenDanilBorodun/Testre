@@ -273,6 +273,16 @@ describe('cards (§C3, §G10, H-1, H-3, §G14)', () => {
     expect(cardText(`${PARTNER}/omx_f_p`)).toContain('Max Weber');
   });
 
+  it('a dataset the robot cannot read just now: its sentence, no button, and the others stay', async () => {
+    world.local = [...world.local, { id: id('held'), ns: id('held').split('/')[0], name: 'omx_f_held', state: 'unreadable' }];
+    await mount();
+    await waitFor(() => expect(card(id('held'))).not.toBeNull());
+    expect(cardText(id('held'))).toContain('Gerade nicht lesbar. Die Seite versucht es gleich noch einmal.');
+    expect(cardText(id('held'))).not.toContain('Unvollständig');
+    expect(card(id('held')).querySelectorAll('button')).toHaveLength(0);
+    expect(card(id('cur'))).not.toBeNull();
+  });
+
   it('partner cards offer no upload: aria-disabled and the German sentence on a click (H-3)', async () => {
     await mount();
     await waitFor(() => expect(card(`${PARTNER}/omx_f_p`)).not.toBeNull());

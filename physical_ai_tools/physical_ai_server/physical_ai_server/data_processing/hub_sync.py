@@ -194,11 +194,10 @@ def swap_in(tmp, target, rec, tmp_suffix, bak_suffix, check=None):
 
 
 def _promote_next(target, nxt):
-    try:
-        j = json.loads(Path(nxt).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+    j = S.read_json(nxt)
+    if j is None:
         return
-    if isinstance(j, dict) and j.get('record') is not None:
+    if j.get('record') is not None:
         S.write_record(target, j['record'])
     Path(nxt).unlink(missing_ok=True)
     S.session_marker_path(target).unlink(missing_ok=True)
@@ -219,12 +218,7 @@ def recover(target):
       caller that recovers before removing the tmp sees the true state, U-1)."""
     target = Path(target)
     nxt = S.record_next_path(target)
-    try:
-        j = json.loads(nxt.read_text(encoding='utf-8'))
-        if not isinstance(j, dict):
-            j = None
-    except (OSError, ValueError):
-        j = None
+    j = S.read_json(nxt)
     baks = [Path(f'{target}{x}') for x in BAK_SUFFIXES]
     bak = next((b for b in baks if b.exists()), None)
     if bak and not target.exists():                   # broke between the two renames: roll back
@@ -373,9 +367,9 @@ def sync_snapshot(root):
         base = root / top
         if not base.is_dir():
             continue
-        for p in base.rglob('*'):
+        for p in S.platform_compat.files_below(base):
             rel = p.relative_to(root)
-            if p.is_file() and '.cache' not in rel.parts:
+            if '.cache' not in rel.parts:
                 s = p.stat()
                 out[rel.as_posix()] = (s.st_size, s.st_mtime_ns, s.st_ino)
     return out
@@ -490,9 +484,9 @@ def _local_ops(root, hub_files):
     from huggingface_hub import CommitOperationAdd, CommitOperationDelete
     root = Path(root)
     adds = []
-    for p in sorted(root.rglob('*')):
+    for p in sorted(S.platform_compat.files_below(root)):
         rel = p.relative_to(root).as_posix()
-        if p.is_file() and (rel.startswith(S.SYNC_TOP) or rel == 'README.md') and '.cache' not in rel.split('/'):
+        if (rel.startswith(S.SYNC_TOP) or rel == 'README.md') and '.cache' not in rel.split('/'):
             adds.append(CommitOperationAdd(path_in_repo=rel, path_or_fileobj=str(p)))
     local = {a.path_in_repo for a in adds}
     dels = [CommitOperationDelete(path_in_repo=f) for f in sorted(hub_files)
@@ -622,8 +616,8 @@ def _verify_against_listing(tmp, listing, progress=None):
     ``progress(bytes_hashed)`` after every file is the heartbeat the supervisor
     counts as progress while nothing new arrives in the tmp (H-10)."""
     tmp = Path(tmp)
-    have = {p.relative_to(tmp).as_posix() for p in tmp.rglob('*')
-            if p.is_file() and '.cache' not in p.relative_to(tmp).parts}
+    have = {p.relative_to(tmp).as_posix() for p in S.platform_compat.files_below(tmp)
+            if '.cache' not in p.relative_to(tmp).parts}
     if have != set(listing):
         raise Refused('broken', f'files {sorted(have ^ set(listing))[:3]}')
     out, done = {}, 0
@@ -787,10 +781,9 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
         if mode == 'base':
             fetched = _link_base_videos(api, repo, revision, target, tmp_path_of(target, 'keep'), tmp, token)
         else:
-            try:
-                meta = json.loads((tmp / 'meta' / 'info.json').read_text(encoding='utf-8'))
-            except (OSError, ValueError) as e:
-                raise Refused('broken', 'meta/info.json') from e
+            meta = S.read_json(tmp / 'meta' / 'info.json')
+            if meta is None:
+                raise Refused('broken', 'meta/info.json')
             if not str(meta.get('codebase_version', '')).startswith('v3'):
                 raise Refused('old_format')
             if robot_type and meta.get('robot_type') != robot_type:

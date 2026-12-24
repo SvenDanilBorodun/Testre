@@ -60,6 +60,7 @@ from physical_ai_server.data_processing import dataset_sync as S
 from physical_ai_server.data_processing import hub_sync as HS
 from physical_ai_server.data_processing import v3_surgery as V
 
+PC = S.platform_compat
 _PART = re.compile(C.DATASET_PART_RE)
 _UNREAD = object()
 THUMB_WIDTH = 320
@@ -123,7 +124,7 @@ def dataset_state(path, info=_UNREAD) -> str:
     if not isinstance(info.get('total_episodes'), int) or info.get('total_episodes') < 1:
         return 'incomplete'
     episodes = path / 'meta' / 'episodes'
-    if not episodes.is_dir() or not any(episodes.rglob('*.parquet')):
+    if not any(f.suffix == '.parquet' for f in PC.files_below(episodes)):
         return 'incomplete'
     try:
         V.Source(path)
@@ -137,11 +138,7 @@ def _iso(ts) -> str:
 
 
 def _read_info(path: Path):
-    try:
-        info = json.loads((path / 'meta' / 'info.json').read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return None
-    return info if isinstance(info, dict) else None
+    return S.read_json(path / 'meta' / 'info.json')
 
 
 def camera_list(info) -> list:
@@ -249,6 +246,8 @@ class Library:
         ``record`` does not carry)."""
         out = {}
         for e in local_entries:
+            if e.get('state') == 'unreadable':
+                continue
             try:
                 out[e['id']] = S.own_record(self.path_of(e['id']), e['id'])
             except LibraryError:
@@ -283,10 +282,9 @@ class Library:
         meta = path / 'meta'
         sig = []
         if meta.is_dir():
-            for p in sorted(meta.rglob('*')):
-                if p.is_file():
-                    st = p.stat()
-                    sig.append((p.relative_to(path).as_posix(), st.st_mtime_ns, st.st_size))
+            for p in sorted(PC.files_below(meta)):
+                st = p.stat()
+                sig.append((p.relative_to(path).as_posix(), st.st_mtime_ns, st.st_size))
         sig = tuple(sig)
         key = str(path)
         with self._lock:
@@ -322,9 +320,9 @@ class Library:
             'cameras': camera_list(info) if info else [], 'joints': joint_names(info) if info else
             {'state': [], 'action': []}, 'stat_names': {}, 'tasks': [],
             # D58: 'legacy' | 'tower_v1' | None (a stamp that cannot be read)
-            'scene_camera_profile': scene_provenance.dataset_profile(path),
+            'scene_camera_profile': scene_provenance.dataset_profile(path, PC.unreadable),
             # 2.41.6: 'phase' (no stamp) | 'grid' | None (a stamp that cannot be read)
-            'record_rule': record_rule.dataset_rule(path),
+            'record_rule': record_rule.dataset_rule(path, PC.unreadable),
         }
         if state == 'ok':
             try:
@@ -381,14 +379,27 @@ class Library:
                 wanted += [f'{ns}/{name}' for name in self.dataset_names(ns)]
         out = []
         for dataset_id in wanted:
-            try:
-                out.append(self.entry(dataset_id))
-            except LibraryError:
-                continue
+            entry = self._entry_or_unreadable(dataset_id)
+            if entry is not None:
+                out.append(entry)
         for e in out:
             if e['state'] == 'ok' and e['hint_episodes'] is None:
                 self.queue_hints(e['id'], e['meta_digest'])
         return out
+
+    def _entry_or_unreadable(self, dataset_id):
+        """The entry; None for a dataset that is not there. One whose files cannot be read
+        now is ``unreadable``: its name and nothing else, so that it takes no other dataset
+        out of the list, and nobody can take it for a damaged one."""
+        try:
+            return self.entry(dataset_id)
+        except LibraryError:
+            return None
+        except (OSError, MemoryError) as e:
+            if not PC.unreadable(e):
+                raise
+        ns, name = dataset_id.split('/')
+        return {'id': dataset_id, 'ns': ns, 'name': name, 'state': 'unreadable'}
 
     # ── hints (R-6) ────────────────────────────────────────────────────────
 
@@ -761,11 +772,22 @@ def sync_map(library, local_entries, views, listed, default_view=None):
     for e in local_entries:
         dataset_id = e['id']
         view = views.get(dataset_id, default_view)
+        # Nothing is known of one that cannot be read: never „only online“, whose card
+        # offers a download over it.
+        unread = {'state': 'unknown', 'reason': 'not_asked', 'head': None}
+        if e.get('state') == 'unreadable':
+            out[dataset_id] = unread
+            continue
         try:
             path = library.path_of(dataset_id)
             record = S.own_record(path, dataset_id)
         except LibraryError:
             continue                                         # vanished meanwhile
+        except (OSError, MemoryError) as error:
+            if not PC.unreadable(error):
+                raise
+            out[dataset_id] = unread
+            continue
         try:
             state, reason, _ = S.decide(path, record, view)
         except Exception:  # noqa: BLE001 — the hub listing of a content decision failed

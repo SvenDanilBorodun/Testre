@@ -498,8 +498,14 @@ export default function DatenPage() {
   }, []);
   const onToggleMerge = useCallback(() => setMerge((m) => (m.active ? { active: false, ids: [] } : { active: true, ids: [] })), []);
 
+  // What is merged is what the panel shows: a picked dataset the robot cannot
+  // read just now is left out, and is back once it can.
+  const mergeEntries = useMemo(
+    () => merge.ids.map((id) => session.lib.local[id]).filter((e) => e && e.state !== 'unreadable'),
+    [merge.ids, session.lib.local],
+  );
   const onMergeGo = useCallback(async ({ name, target }) => {
-    const sel = merge.ids.map((id) => session.lib.local[id]).filter(Boolean);
+    const sel = mergeEntries;
     const eps = sel.reduce((a, e) => a + (Number(e.total_episodes) || 0), 0);
     await runEdit({ id: target }, {
       op: 'merge',
@@ -522,7 +528,7 @@ export default function DatenPage() {
         );
       },
     });
-  }, [merge.ids, session.lib.local, runEdit, own, dispatch]);
+  }, [mergeEntries, runEdit, own, dispatch]);
 
   const openTool = useCallback((kind, data) => setDialog({ type: 'tool', kind, ...data }), []);
   const confirmDeleteMarked = useCallback((data) => setDialog({ type: 'delete_marked', ...data }), []);
@@ -657,7 +663,7 @@ export default function DatenPage() {
         merge={merge}
         onToggleMerge={onToggleMerge}
         onMergePick={onMergePick}
-        mergeEntries={merge.ids.map((id) => session.lib.local[id]).filter(Boolean)}
+        mergeEntries={mergeEntries}
         mergeExisting={localIds}
         onMergeGo={onMergeGo}
         onAction={cardAction}

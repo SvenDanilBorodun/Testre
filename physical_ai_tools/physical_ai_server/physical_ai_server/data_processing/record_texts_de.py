@@ -207,6 +207,9 @@ DATASET_INTERRUPTED_DE = ('Die letzte Aufnahme von „{name}“ wurde unterbroch
 DATASET_UNREADABLE_DE = ('Der Datensatz „{name}“ auf dem Roboter lässt sich nicht öffnen und kann '
                          'nicht fortgesetzt werden. Sieh ihn dir im Tab Daten an oder wähle einen '
                          'anderen Aufgabennamen.')
+# … and it is known to be this PC (no room for LeRobot's cache, a path too long, a disk that does not answer).
+DATASET_NOT_NOW_DE = ('Der Datensatz „{name}“ konnte gerade nicht geöffnet werden. Er ist unverändert. Sieh im '
+                      'Tab Daten nach, ob noch genug Speicher frei ist, und starte dann noch einmal.')
 
 # The node's one-shot notice after a boot: datasets whose crash marker is still
 # there (the boot's integrity check cleared every intact one).
@@ -224,6 +227,8 @@ def dataset_interrupted_de(name) -> str:
 
 def dataset_unreadable_de(name) -> str:
     return DATASET_UNREADABLE_DE.format(name=name)
+def dataset_not_now_de(name) -> str:
+    return DATASET_NOT_NOW_DE.format(name=name)
 
 
 def interrupted_sessions_de(names) -> str:

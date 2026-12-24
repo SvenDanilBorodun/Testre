@@ -158,6 +158,34 @@ describe('„Reparieren" on the crashed card (F1)', () => {
   });
 });
 
+describe('a dataset the robot cannot read just now', () => {
+  const id = 'lena/omx_f_a';
+  const local = { id, ns: 'lena', name: 'omx_f_a', state: 'unreadable' }; // all the robot sends of it
+  const ctx = (patch = {}) => ({
+    own: 'lena', ownerNames: {}, busyKinds: [], job: null, uploadPct: null, stateSeen: true, lib: {}, inSync: true, ...patch,
+  });
+  const card = (patch = {}) => ({
+    id, ns: 'lena', name: 'omx_f_a', local, hub: null, sync: { state: 'unknown', reason: 'not_asked', head: null }, ...patch,
+  });
+
+  it('says so, and offers nothing: no delete, no upload, no menu', () => {
+    [card(), card({ hub: { id, head: 'h', private: false }, sync: { state: 'online', reason: null, head: 'h' } })].forEach((c) => {
+      const m = cardModel(c, ctx());
+      expect(m.kind).toBe('unreadable');
+      expect(m.hint.text).toBe('Gerade nicht lesbar. Die Seite versucht es gleich noch einmal.');
+      expect(m.hint.kind).not.toBe('bad');
+      expect([m.actions, m.actions2, m.menu, m.badge, m.progress, m.note]).toEqual([[], [], null, null, null, null]);
+      expect(m.stats).toEqual({ episodes: '–', duration: '–', size: '–', fps: '–' });
+      expect(JSON.stringify(m)).not.toMatch(/Unvollständig|löschen|Hochladen/);
+    });
+  });
+
+  it('is no longer part of a merge while it cannot be read', () => {
+    const m = cardModel(card(), ctx({ mergeMode: true, mergeSelected: true }));
+    expect(m.mergePick).toEqual({ selected: false, disabled: true, title: COPY.card.unreadable });
+  });
+});
+
 describe('the shared contract (§J.2)', () => {
   it('carries the codes and states the page switches on', () => {
     expect(CONTRACT.HTTP_PORT).toBe(8095);

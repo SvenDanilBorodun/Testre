@@ -128,14 +128,20 @@ def _read_rule(root):
     return rule
 
 
-def dataset_rule(root):
+def dataset_rule(root, unreadable=None):
     """``'phase'`` (no stamp), ``'grid'``, or None (a file that is not a valid
     stamp: not a regular file, a symlink, too large, not JSON, nested too deep,
     other keys, an unknown ``v`` or rule, or a ``meta/`` outside the dataset).
-    Never raises."""
+    Never raises, but for an OSError that ``unreadable`` (``platform_compat``'s)
+    says kept a stamp from being read that is there: „unknown“ would
+    let a session of the other rule into the dataset."""
     try:
         return _read_rule(root)
-    except (OSError, ValueError, UnicodeDecodeError):
+    except OSError as e:
+        if unreadable is not None and unreadable(e):
+            raise
+        return None
+    except (ValueError, UnicodeDecodeError):
         return None
     except Exception:  # noqa: BLE001 — a reader never raises
         return None

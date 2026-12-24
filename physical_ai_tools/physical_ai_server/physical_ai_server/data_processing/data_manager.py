@@ -2249,7 +2249,8 @@ class DataManager:
                     # D58: a dataset recorded with another scene camera is never
                     # continued. Judged on the copy D14 settled on, BEFORE LeRobot
                     # opens anything (D4 below is LeRobot's own check).
-                    then = scene_provenance.dataset_profile(self._save_path)
+                    unreadable = dataset_paths.platform_compat.unreadable      # „unknown“ would refuse nothing
+                    then = scene_provenance.dataset_profile(self._save_path, unreadable)
                     if scene_provenance.resume_refused(then, live['profile']):
                         print(f'Resume refused for {self._save_repo_name}: scene camera '
                               f'{then} -> {live["profile"]}', file=sys.stderr, flush=True)
@@ -2262,7 +2263,7 @@ class DataManager:
                     # 2.41.14 (P8): the same tower camera with another recorded
                     # window (the framing its profile_id names) is never continued
                     # either. After D58, BEFORE the record rule and LeRobot.
-                    then_id = scene_provenance.dataset_profile_id(self._save_path)
+                    then_id = scene_provenance.dataset_profile_id(self._save_path, unreadable)
                     if scene_provenance.framing_refused(then_id, live['profile_id']):
                         print(f'Resume refused for {self._save_repo_name}: framing '
                               f'{scene_provenance.framing_of(then_id)} -> '
@@ -2272,7 +2273,7 @@ class DataManager:
                     # 2.41.6 (D3/D9): a dataset recorded under the other record
                     # rule is never continued (no stamp = phase). After D14 and
                     # D58, BEFORE LeRobot opens anything and before D4.
-                    rule_then = record_rule.dataset_rule(self._save_path)
+                    rule_then = record_rule.dataset_rule(self._save_path, unreadable)
                     if record_rule.resume_refused(rule_then, rule_now):
                         print(f'Resume refused for {self._save_repo_name}: record rule '
                               f'{rule_then} -> {rule_now}', file=sys.stderr, flush=True)
@@ -2348,6 +2349,8 @@ class DataManager:
             return True
         except Exception as e:
             print(f'Error checking lerobot dataset: {e}')
+            if dataset_sync.platform_compat.unreadable(e) and not self._last_warning_message:
+                self._last_warning_message = record_texts_de.dataset_not_now_de(self._save_repo_name.split('/')[-1])
             return False
 
     def _write_create_record(self):

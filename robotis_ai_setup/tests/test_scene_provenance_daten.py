@@ -216,7 +216,7 @@ class TheContractInThreePlaces(unittest.TestCase):
 
     def test_the_library_names_every_entrys_profile(self):
         src = (PKG / 'daten' / 'library.py').read_text(encoding='utf-8')
-        self.assertIn("'scene_camera_profile': scene_provenance.dataset_profile(path)", src)
+        self.assertIn("'scene_camera_profile': scene_provenance.dataset_profile(path, PC.unreadable)", src)
 
 
 class TheGermanWords(unittest.TestCase):

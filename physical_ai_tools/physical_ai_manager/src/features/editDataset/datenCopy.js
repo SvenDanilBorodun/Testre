@@ -144,6 +144,7 @@ const DATEN_COPY = deepFreeze({
     incomplete: 'Unvollständig – die Aufnahme wurde unterbrochen.',
     old_format: 'Altes Format (v2.1) – kann hier nicht angesehen werden.',
     unsupported: 'Unbekanntes Format – kann hier nicht angesehen werden.',
+    unreadable: 'Gerade nicht lesbar. Die Seite versucht es gleich noch einmal.',
     partnerOnly: 'Nur {name} kann diesen Datensatz hochladen.',
     partnerNote: 'Nur {name} kann diesen Datensatz hochladen: Er gehört zum Hugging-Face-Konto von {name}.',
   },

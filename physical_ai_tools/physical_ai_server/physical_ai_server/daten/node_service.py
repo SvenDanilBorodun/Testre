@@ -669,7 +669,8 @@ class DatenService:
             return {'success': False, 'code': r.code, 'message': r.message, 'result': {}}
         except Exception as e:  # noqa: BLE001
             self._log(f'command {action!r} failed: {e!r}')
-            message = T.DOWNLOAD_FAILED_DE if action in ('download', 'keep_both') else T.RUN_EDIT_FAILED_DE
+            message = T.failure_de(e, S.platform_compat, T.DOWNLOAD_FAILED_DE if action in ('download', 'keep_both')
+                                   else T.RUN_EDIT_FAILED_DE)
             return {'success': False, 'code': 'internal', 'message': message, 'result': {}}
 
     # link

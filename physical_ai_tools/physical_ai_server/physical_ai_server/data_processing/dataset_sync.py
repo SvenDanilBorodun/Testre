@@ -42,10 +42,13 @@ from __future__ import annotations
 from collections import Counter
 import datetime
 import hashlib
+import importlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import sys
 
 RECORD_VERSION = 1
 SYNC_DIRS = ('data', 'meta', 'videos')
@@ -62,6 +65,29 @@ DATASET_PART_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$')
 RESERVED_SUFFIXES = ('.tmp_edit', '.bak_edit', '.tmp_sync', '.bak_sync', '.tmp_keep', '.tmp_base',
                      '.trash_edit')
 _CHUNK = 1 << 20
+
+
+def _sibling(name):
+    """A sibling module of this package: by package name in the image, by file
+    path when a deps-free test loader gave the package no ``__path__``."""
+    try:
+        return importlib.import_module(f'physical_ai_server.data_processing.{name}')
+    except ImportError:
+        key = f'_edubotics_dp_{name}'
+        module = sys.modules.get(key)
+        if module is None:
+            spec = importlib.util.spec_from_file_location(key, str(Path(__file__).with_name(f'{name}.py')))
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[key] = module
+            try:
+                spec.loader.exec_module(module)
+            except BaseException:
+                sys.modules.pop(key, None)
+                raise
+        return module
+
+
+platform_compat = _sibling('dataset_paths').platform_compat
 
 
 # ── the dataset's sibling files ─────────────────────────────────────────────────
@@ -172,13 +198,20 @@ def now_iso() -> str:
 
 # ── the record ─────────────────────────────────────────────────────────────────
 
-def read_record(root):
-    """The record, read tolerantly: absent, unreadable, not an object, another
-    schema version → None."""
+def read_json(path):
+    """The object in a dataset's small file, None when it is missing or damaged; what this PC
+    cannot read just now is raised."""
     try:
-        rec = json.loads(record_path(root).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+        j = json.loads(platform_compat.read_small(path) or '')
+    except ValueError:
         return None
+    return j if isinstance(j, dict) else None
+
+
+def read_record(root):
+    """The record, read tolerantly: absent, damaged, not an object, another schema
+    version → None. One that is there and cannot be read just now raises."""
+    rec = read_json(record_path(root))
     if not isinstance(rec, dict) or rec.get('v') != RECORD_VERSION:
         return None
     return rec
@@ -263,9 +296,8 @@ def meta_digest(root) -> str:
     lines = []
     meta = root / 'meta'
     if meta.is_dir():
-        for p in sorted(meta.rglob('*')):
-            if p.is_file():
-                lines.append(f'{p.relative_to(root).as_posix()}\0{sha256_file(p)}\n')
+        for p in sorted(platform_compat.files_below(meta)):
+            lines.append(f'{p.relative_to(root).as_posix()}\0{sha256_file(p)}\n')
     return hashlib.sha256(''.join(lines).encode('utf-8')).hexdigest()
 
 
@@ -286,9 +318,9 @@ def files_manifest(root) -> dict:
         base = root / top
         if not base.is_dir():
             continue
-        for p in base.rglob('*'):
+        for p in platform_compat.files_below(base):
             rel = p.relative_to(root).as_posix()
-            if p.is_file() and rel.startswith(EPISODE_TOP) and '.cache' not in p.relative_to(root).parts:
+            if rel.startswith(EPISODE_TOP) and '.cache' not in p.relative_to(root).parts:
                 out[rel] = sha256_file(p)
     return manifest(out)
 
@@ -303,8 +335,8 @@ def local_files(root) -> dict:
         base = root / top
         if not base.is_dir():
             continue
-        for p in base.rglob('*'):
-            if p.is_file() and '.cache' not in p.relative_to(root).parts:
+        for p in platform_compat.files_below(base):
+            if '.cache' not in p.relative_to(root).parts:
                 out[p.relative_to(root).as_posix()] = p.stat().st_size
     return out
 

@@ -64,6 +64,17 @@ VERIFY_FAILED_DE = ('Das Ergebnis der Bearbeitung war nicht in Ordnung. Der Date
                     'verändert.')
 RUN_EDIT_FAILED_DE = ('Beim Bearbeiten des Datensatzes ist ein unerwarteter Fehler aufgetreten. Der '
                       'Datensatz wurde nicht verändert.')
+# Something this PC cannot do just now (platform_compat.unreadable): no memory, no file handle, a full disk.
+NOT_NOW_DE = ('Das ging gerade nicht. Der Datensatz ist unverändert. Sieh im Tab Daten nach, ob noch genug '
+              'Speicher frei ist, und versuche es dann noch einmal.')
+
+
+def failure_de(error, platform, otherwise):
+    """What the student reads about ``error`` when it may be the PC's (``platform``: ``utils.platform_compat``)."""
+    pcs = platform.unreadable(error) or getattr(error, 'pcs', False)            # (v3_surgery.NotChecked)
+    return NOT_NOW_DE if pcs else otherwise
+
+
 # F1 (2026-12-11): „Reparieren“ found nothing it can prove whole (the salvage).
 REPAIR_IMPOSSIBLE_DE = ('Dieser Datensatz lässt sich nicht sicher reparieren – zu viel davon ist '
                         'nicht mehr lesbar. Es wurde nichts verändert. Du kannst ihn ganz löschen '

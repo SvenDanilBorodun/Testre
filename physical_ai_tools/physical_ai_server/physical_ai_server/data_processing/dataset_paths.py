@@ -47,9 +47,32 @@ and must stay importable for compileall and the deps-free unit tests.
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import os
 from pathlib import Path
+import sys
 from typing import Optional, Union
+
+
+def _platform_compat():
+    """``utils/platform_compat``: by package name in the image, by file path for the
+    deps-free loaders (the loaders' usual pair, cached by key)."""
+    try:
+        return importlib.import_module('physical_ai_server.utils.platform_compat')
+    except ImportError:
+        key = '_edubotics_platform_compat'
+        module = sys.modules.get(key)
+        if module is None:
+            path = Path(__file__).resolve().parent.parent / 'utils' / 'platform_compat.py'
+            spec = importlib.util.spec_from_file_location(key, str(path))
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[key] = module
+            spec.loader.exec_module(module)
+        return module
+
+
+platform_compat = _platform_compat()
 
 # Where recorded datasets live: <root>/<hf-user>/<dataset-name>.
 # Single source of truth — PhysicalAIServer.DEFAULT_SAVE_ROOT_PATH is derived

@@ -214,22 +214,32 @@ def read_stamp(root):
     return stamp
 
 
-def dataset_profile(root):
+def dataset_profile(root, unreadable=None):
     """``'legacy'`` (no stamp), ``'tower_v1'``, or None (a stamp that cannot be
-    read: malformed, too large, a symlink, an unknown ``v`` or value)."""
+    read: malformed, too large, a symlink, an unknown ``v`` or value). An OSError that
+    ``unreadable`` (``platform_compat``'s) says kept a stamp from
+    being read that is there is raised: it says something."""
     try:
         stamp = read_stamp(root)
-    except (OSError, ValueError):
+    except OSError as e:
+        if unreadable is not None and unreadable(e):
+            raise
+        return None
+    except ValueError:
         return None
     return 'legacy' if stamp is None else stamp['scene_camera_profile']
 
 
-def dataset_profile_id(root):
+def dataset_profile_id(root, unreadable=None):
     """The stamp's ``profile_id`` (12 hex), read by :func:`dataset_profile`'s
-    rules, or None: no stamp, a stamp that cannot be read, or a null id."""
+    rules, or None: no stamp, a damaged one, or a null id."""
     try:
         stamp = read_stamp(root)
-    except (OSError, ValueError):
+    except OSError as e:
+        if unreadable is not None and unreadable(e):
+            raise
+        return None
+    except ValueError:
         return None
     return None if stamp is None else stamp['profile_id']
 

@@ -26,6 +26,7 @@ import { busyKindsById } from './useDatenState';
 
 export const HINT_POLL_MS = 5000;
 export const HINT_POLL_MAX_MS = 120000;
+export const UNREADABLE_SLOW_MS = 60000;
 export const SIDECAR_RETRY_MS = 5000;
 export const IDS_REFETCH_DELAYS_MS = Object.freeze([2000, 4000, 8000]);
 const RENEW_FRACTION = 2 / 3;
@@ -284,6 +285,29 @@ export default function useDatenSession({
     const id = setTimeout(() => { loadLibrary({ hub: false }); }, HINT_POLL_MS);
     return () => clearTimeout(id);
   }, [enabled, status, pending, lib, loadLibrary, now]);
+
+  // ---- a dataset the robot could not read -----------------------------------
+  // Usually for a moment: ask for it again, with the hub (its badge is unknown
+  // too). One that never answers is asked for slowly.
+  const unreadableIds = useMemo(
+    () => Object.values(lib.local).filter((e) => e.state === 'unreadable').map((e) => e.id),
+    [lib.local],
+  );
+  const unreadableSinceRef = useRef(null);
+  const [unanswered, setUnanswered] = useState(0); // a reply changes `lib`, a failed request nothing
+  useEffect(() => {
+    if (!enabled || status !== 'ready' || !unreadableIds.length) {
+      if (!unreadableIds.length) unreadableSinceRef.current = null;
+      return undefined;
+    }
+    if (unreadableSinceRef.current === null) unreadableSinceRef.current = now();
+    const slow = now() - unreadableSinceRef.current > HINT_POLL_MAX_MS;
+    const id = setTimeout(async () => {
+      const ok = await loadLibrary({ hub: !!inSyncRef.current, ids: unreadableIds });
+      if (!ok && aliveRef.current) setUnanswered((n) => n + 1);
+    }, slow ? UNREADABLE_SLOW_MS : HINT_POLL_MS);
+    return () => clearTimeout(id);
+  }, [enabled, status, unreadableIds, lib, unanswered, loadLibrary, now]);
 
   // ---- busy changes → re-fetch (T-1 a, U-3) -------------------------------
   const prevBusyRef = useRef(null);

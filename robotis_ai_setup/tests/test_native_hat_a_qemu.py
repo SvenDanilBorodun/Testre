@@ -8,6 +8,7 @@ fault a lost slot is, and which failed scenario may be begun again. The harness 
 
 from __future__ import annotations
 
+import ast
 import functools
 import os
 import random
@@ -76,6 +77,28 @@ class Seen:
 
     def qemu_ended(self):
         return self.ended
+
+
+class EveryNameIsThere(unittest.TestCase):
+    def test_what_the_scenarios_ask_of_a_board(self):
+        """They run in the container only, and one asked for an attribute that was gone (2026-12-24)."""
+        trees = {}
+        for module in (qb, qu):
+            with open(module.__file__, encoding="utf-8") as fh:
+                trees[module] = ast.parse(fh.read())
+
+        def attributes(tree, owner, stored):
+            """The names X of ``owner.X`` in it, set or read; ``owner`` a variable or the last name of a chain."""
+            return {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store) is stored
+                    and (getattr(node.value, "id", None) or getattr(node.value, "attr", None)) == owner}
+        for module, name, owner in ((qb, "QemuBoard", "board"), (qu, "Life", "life")):
+            cls = next(node for node in trees[module].body if isinstance(node, ast.ClassDef) and node.name == name)
+            there = attributes(cls, "self", True) | {node.name for node in cls.body if isinstance(node, ast.FunctionDef)}
+            for tree in trees.values():
+                there |= attributes(tree, owner, True)
+            asked = set().union(*(attributes(tree, owner, False) for tree in trees.values())) | attributes(cls, "self", False)
+            self.assertGreater(len(asked), 10)
+            self.assertEqual(asked - there, set(), f"nobody gives a {name} these")
 
 
 class LostSlots(unittest.TestCase):

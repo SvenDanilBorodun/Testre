@@ -932,10 +932,10 @@ def crash(command, reasons, after_s, within_s):
         board.hook(command, answer=False)
         reason = board.software_reset(within_s)
         board.restart_s = round(time.monotonic() - crashed, 3)
-        end = time.monotonic() + 5.0
+        end = time.monotonic() + MONITOR_S
         while board.first_reason is None and time.monotonic() < end:     # the reader's thread asks where the cores were
             time.sleep(0.01)
-        p.expect(not board.asleep, "the harness takes this crash for a core that QEMU let stand still")
+        p.equal(board.first_reason, reason, "the reason by which this harness judges a restart")
         if not p.expect(reason in reasons, f"the chip restarted by {reason}, expected {sorted(reasons)}"):
             return
         p.expect(board.restart_s >= after_s, f"restarted after {board.restart_s} s, not before {after_s} s expected")

@@ -22,6 +22,8 @@ import pytest
 
 NATIVE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(NATIVE / part) for part in ("devboard", "armlink", "protocol", "firmware/host")]
+sys.path.insert(0, str(NATIVE / "tests" / "tools"))
+import product_path  # noqa: E402
 from edubotics_armlink import client, transport  # noqa: E402
 from edubotics_boardproto import codes, convert  # noqa: E402
 from edubotics_devboard import armlink_child, children, feetech_sim, serial_line, softboard  # noqa: E402
@@ -32,7 +34,7 @@ WITHIN_S = 30.0
 HOLDS = 0x3F
 
 
-ARM_LINK = serial_line.SETUP + """
+ARM_LINK = product_path.CODE.replace("{", "{{").replace("}", "}}") + serial_line.SETUP + """
 from types import SimpleNamespace
 from edubotics_armlink import __main__, discovery
 vid, pid = discovery.ARMLINK_USB_IDS[0]

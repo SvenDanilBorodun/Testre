@@ -56,6 +56,7 @@ import threading
 import time
 import types
 import unittest
+from unittest import mock
 
 from timeout_guard import BoundedTestCase  # V1-3: a hang fails within the limit
 
@@ -396,6 +397,9 @@ class EditValidation(ServiceCase):
             self.states['omx_f_a'] = state
             self.refused(self.cmd('edit', op='delete', dataset='lena/omx_f_a', meta_digest=self.d, episodes=[0]),
                          state, message)
+        self.states['omx_f_a'] = 'empty'
+        self.refused(self.cmd('edit', op='delete', dataset='lena/omx_f_a', meta_digest=self.d, episodes=[0]),
+                     'incomplete', T.EMPTY_DE)
 
     def test_the_indices(self):
         for episodes in ([], [5], [-1], ['1'], [True], [0, 1, 2, 3, 4], 'x'):
@@ -553,6 +557,23 @@ class DeleteDataset(ServiceCase):
         self.assertTrue(path.is_dir(), 'nothing renamed')
         self.assertEqual(list(path.parent.iterdir()), [path])
 
+    def test_one_whose_files_never_answer_can_still_go(self):
+        """A bad block under info.json: „Gerade nicht lesbar“ for ever, and not even the deletion (2026-12-24)."""
+        path = self.dataset('lena/omx_f_a')
+        self.svc._spawn = lambda fn, *a: fn(*a)
+
+        def delete():
+            return self.cmd('delete_dataset', dataset='lena/omx_f_a', meta_digest=C.UNREADABLE_DIGEST)
+        self.refused(delete(), 'stale', T.STALE_ACTION_DE)              # it answers: nobody has seen what it holds
+        for error in (OSError(24, 'Too many open files'), MemoryError()):   # nothing opens: that is not this dataset
+            with mock.patch.object(S, 'meta_digest', side_effect=error):
+                self.refused(delete(), 'internal', T.NOT_NOW_DE)
+        self.assertTrue(path.is_dir())
+        with mock.patch.object(S, 'meta_digest', side_effect=OSError(5, 'Input/output error')):
+            self.refused(self.cmd('delete_dataset', dataset='lena/omx_f_a', meta_digest='old'), 'internal', T.NOT_NOW_DE)
+            job = self.job(delete()['result']['job_id'])
+        self.assertEqual((job['state'], list(path.parent.iterdir())), ('done', []))
+
     def test_the_whole_dataset_and_its_siblings_go(self):
         path = self.dataset('lena/omx_f_a')
         S.write_record(path, {'v': 1, 'repo_id': 'lena/omx_f_a'})
@@ -585,7 +606,9 @@ class Uploads(ServiceCase):
         self.states['omx_f_a'] = 'in_session'
         self.refused(self.cmd('upload', dataset='lena/omx_f_a'), 'in_session', R.UPLOAD_IN_SESSION_DE)
         self.states['omx_f_a'] = 'incomplete'
-        self.refused(self.cmd('upload', dataset='lena/omx_f_a'), 'incomplete', R.UPLOAD_BROKEN_DE)
+        self.refused(self.cmd('upload', dataset='lena/omx_f_a'), 'incomplete', R.UPLOAD_DAMAGED_DE)
+        self.states['omx_f_a'] = 'empty'
+        self.refused(self.cmd('upload', dataset='lena/omx_f_a'), 'incomplete', T.EMPTY_DE)
         self.states.clear()
         self.dataset('partner/omx_f_b')
         self.refused(self.cmd('upload', dataset='partner/omx_f_b'), 'namespace', R.NAMESPACE_REFUSED_DE)
@@ -1171,12 +1194,38 @@ class Repair(ServiceCase):
         self.refused(self.repair(meta_digest='x' * 64), 'stale', T.STALE_ACTION_DE)
         self.states['omx_f_a'] = 'ok'                   # the boot's judgement cleared it meanwhile
         self.refused(self.repair(), 'stale', T.STALE_ACTION_DE)
-        self.states['omx_f_a'] = 'in_session'
-        self.free = 0
-        out = self.repair()
-        self.refused(out, 'disk')
-        self.assertIn('GB', out['message'])
+        for state in ('old_format', 'unsupported', 'empty'):
+            self.states['omx_f_a'] = state
+            self.refused(self.repair(), 'stale', T.STALE_ACTION_DE)
         self.assertEqual(self.procs, [])
+
+    def test_it_is_there_for_every_dataset_that_is_offered_it(self):
+        """A dead session's, one Daten cannot open, and one a gate found damaged, as long as it is that content."""
+        self.scripts['edit'] = lambda proc, payload: (proc.emit(EW.RESULT_MARKER + json.dumps(
+            {'success': True, 'code': '', 'intact': False, 'rebuilt': True, 'kept': 3, 'lost': 1, 'left_out': [1]})), proc.end(0))
+        for state, damaged in (('in_session', None), ('incomplete', None), ('ok', self.d)):
+            self.states['omx_f_a'] = state
+            S.update_record(self.path, 'lena/omx_f_a', damaged=damaged)
+            job = self.wait_job(self.repair()['result']['job_id'])
+            self.assertEqual((job['state'], job['kept'], job['left_out']), ('done', 3, [1]), state)
+        self.states['omx_f_a'] = 'ok'
+        S.update_record(self.path, 'lena/omx_f_a', damaged='another content')
+        self.refused(self.repair(), 'stale', T.STALE_ACTION_DE)
+
+    def test_only_a_rebuild_needs_room(self):
+        """The disk is full: that is how it happened. A dead session's note puts its dataset right without a copy."""
+        self.free = 0
+        for intact in (True, False):
+            said = {'success': True, 'code': '', 'intact': intact, 'rebuilt': False, 'kept': 3 if intact else None}
+
+            def script(proc, payload):
+                self.assertFalse(json.loads(payload)['rebuild'])
+                proc.emit(EW.RESULT_MARKER + json.dumps(said))
+                proc.end(0)
+            self.scripts['edit'] = script
+            job = self.wait_job(self.repair()['result']['job_id'])
+            self.assertEqual((job['state'], job['code']), ('done', '') if intact else ('failed', 'disk'))
+            self.assertEqual('GB' in job['message'], not intact)
 
     def test_a_live_session_is_busy_record_before_its_marker_counts(self):
         self.node.on_recording = True
@@ -1190,7 +1239,7 @@ class Repair(ServiceCase):
     def test_the_job_runs_the_workers_repair_under_an_edit_lease(self):
         def script(proc, payload):
             req = json.loads(payload)
-            self.assertEqual(req, {'mode': 'repair', 'dataset_path': str(self.path)})
+            self.assertEqual(req, {'mode': 'repair', 'dataset_path': str(self.path), 'rebuild': True})
             self.assertEqual(self.svc.busy_kind(self.path), 'edit')
             proc.emit(EW.PROGRESS_MARKER + json.dumps({'stage': 'copy', 'done': 1, 'total': 3}))
             proc.emit(EW.RESULT_MARKER + json.dumps({'success': True, 'code': '', 'intact': False,
@@ -1296,6 +1345,37 @@ class BootRecovery(ServiceCase):
         for journal in (S.journal_path(src), S.journal_path(src2)):
             self.assertFalse(journal.exists())
 
+    def test_a_split_whose_journal_cannot_be_read_loses_neither_half(self):
+        """The journal alone knows the other half. Without it that half's build was cleared away as anybody's leftover, and
+        the next boot took the split for finished and removed the old copy: its episodes were nowhere."""
+        ns = self.root / 'lena'
+        src, new = ns / 'omx_f_s', ns / 'omx_f_n'
+        bak, build = pathlib.Path(f'{src}.bak_edit'), pathlib.Path(f'{new}.tmp_edit')
+        real = S.read_json
+        for failures, boots in ((3, ['back']), (99, [None, 'back'])):       # over in a moment, or not before the next boot
+            for folder, tag in ((src, 'rest'), (bak, 'original'), (build, 'moved')):
+                self.tree(folder, tag)
+            S.write_json_atomic(S.journal_path(src), {'op': 'split', 'path': str(src), 'new': str(new), 'records': {}})
+            for folder, tag in ((pathlib.Path(f'{ns}/omx_f_z.bak_edit'), 'cut off'), (pathlib.Path(f'{ns}/omx_f_z.tmp_edit'), 'its build')):
+                self.tree(folder, tag)                          # another dataset, whose edit ended between its two renames
+            left = [failures]
+
+            def trouble(path):
+                if path == S.journal_path(src) and left[0]:
+                    left[0] -= 1
+                    raise OSError(24, 'Too many open files')
+                return real(path)
+            for n, outcome in enumerate(boots):
+                with mock.patch.object(S, 'read_json', trouble if n == 0 else real):
+                    self.assertEqual(dict(self.svc.recover_all()).get('lena/omx_f_s'), outcome)
+                self.assertEqual((ns / 'omx_f_z/meta/info.json').read_text(), 'cut off', 'one split holds up nobody else')
+                if outcome is None:
+                    self.assertTrue(bak.exists() and build.exists() and S.journal_path(src).exists())
+            self.assertEqual((src / 'meta/info.json').read_text(), 'original')
+            self.assertFalse(bak.exists() or build.exists() or S.journal_path(src).exists())
+            self.assertEqual(sorted(p.name for p in ns.iterdir() if '_edit' in p.name), [])
+            shutil.rmtree(ns / 'omx_f_z')
+
     def test_recovery_holds_an_edit_lease_and_skips_a_leased_dataset(self):
         ns = self.root / 'lena'
         x = self.tree(ns / 'omx_f_x', 'x')
@@ -1306,9 +1386,9 @@ class BootRecovery(ServiceCase):
         seen = []
         real = HS.recover
 
-        def spy(target):
+        def spy(target, **k):
             seen.append((pathlib.Path(target).name, self.svc.busy_kind(target), self.svc.claim_record_lease(target)))
-            return real(target)
+            return real(target, **k)
         HS.recover = spy
         self.addCleanup(setattr, HS, 'recover', real)
         self.svc.recover_all()
@@ -1341,13 +1421,14 @@ class BootRecovery(ServiceCase):
                 S.session_marker_path(target).unlink()
             proc.emit(EW.RESULT_MARKER + json.dumps({'success': True, 'code': '', 'intact': intact,
                                                      'rebuilt': False, 'kept': 5 if intact else None,
-                                                     'lost': 0 if intact else None}))
+                                                     'lost': 1 if intact else None}))
             proc.end(0)
         self.scripts['edit'] = script
         done = dict(self.svc.recover_all())
         self.assertEqual(requests, [('omx_f_bad', 'repair', False, 'edit', 'blocking'),
                                     ('omx_f_ok', 'repair', False, 'edit', 'blocking')])
         self.assertEqual((done['lena/omx_f_ok'], done['lena/omx_f_bad']), ('intact', 'broken'))
+        self.assertEqual((self.svc.lost_at_boot, self.svc.boot_judged), (['omx_f_ok'], True), 'the node names its episode')
         self.assertNotIn('lena/omx_f_held', done)
         self.assertNotIn('lena/omx_f_gone', done)
         self.assertFalse(S.session_marker_path(ok).exists())

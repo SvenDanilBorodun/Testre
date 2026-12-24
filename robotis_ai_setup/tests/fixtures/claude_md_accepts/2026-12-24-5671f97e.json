@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "C4-10 repair round 2: what is missing proves nothing, no bounce for two of one model, the worlds as the oracle, damage inside a picture is counted",
+ "changes": [
+  ".claude/rules/native-capture.md: 6 line(s) removed or changed, 7 added or changed (see git diff)"
+ ]
+}

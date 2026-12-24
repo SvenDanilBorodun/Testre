@@ -26,7 +26,7 @@ _FIXTURE = (_REPO_ROOT / 'physical_ai_tools' / 'physical_ai_server' / 'test'
 
 def _step(text, name_start):
     start = text.index(f'      - name: {name_start}')
-    end = text.index('\n      - name: ', start + 1)
+    end = text.index('\n      - ', start + 1)   # the next step, named or not
     return text[start:end]
 
 

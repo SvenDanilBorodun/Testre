@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "an older backup that does not go refuses a split, whose undoing would put it back",
+ "changes": [
+  ".claude/rules/dataset-repair.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

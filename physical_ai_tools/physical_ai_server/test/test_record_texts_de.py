@@ -69,11 +69,25 @@ def _all_texts():
     out['frame_loss_finish_de'] = t.frame_loss_finish_de(2)
     out['saved_length_mismatch_de'] = t.saved_length_mismatch_de(3, ['gripper', 'scene'])
     # F1 (2026-12-11): a hard end
+    out['episode_not_saved_de'] = t.episode_not_saved_de(3)
+    out['finalize_failed_de'] = t.finalize_failed_de(3)
+    out['error_stop_episode_de'] = t.error_stop_episode_de(3)
     out['checkpoint_failed_de'] = t.checkpoint_failed_de(3)
+    out['last_episode_lost_de'] = t.last_episode_lost_de('Würfel')
     out['dataset_interrupted_de'] = t.dataset_interrupted_de('Würfel')
-    out['dataset_unreadable_de'] = t.dataset_unreadable_de('Würfel')
+    out['dataset_damaged_de'] = t.dataset_damaged_de('Würfel')
+    out['dataset_foreign_de'] = t.dataset_foreign_de('Würfel')
+    out['dataset_not_now_de'] = t.dataset_not_now_de('Würfel')
     out['interrupted_sessions_de'] = t.interrupted_sessions_de('omx_f_Wuerfel, omx_f_Becher')
     return out
+
+
+def test_these_sentences_hold_whatever_the_reason_was():
+    """The first episode has none before it, and a disk that answers with an error is not full."""
+    assert t.last_episode_lost_de('Würfel').endswith('fehlt deshalb die letzte Episode, sonst keine.')
+    assert t.dataset_not_now_de('Würfel') == (
+        'Der Datensatz „Würfel“ konnte gerade nicht geöffnet werden. Er ist unverändert. Versuche es gleich noch einmal. Hilft '
+        'das nicht, prüfe im Tab Daten, ob noch genug Speicher frei ist, und starte die Umgebung neu.')
 
 
 def test_module_is_stdlib_only_without_package_imports():
@@ -255,13 +269,28 @@ def test_round6_finalize_and_error_stop_sentences():
     # the long-standing finalize sentence, now in this module; the page keys
     # on its first words (recordSession.js::FINALIZE_FAILED_PREFIX_DE)
     assert t.FINALIZE_FAILED_DE == (
-        'Datensatz konnte nicht abgeschlossen werden — die Aufnahme ist unvollständig und '
-        'muss neu aufgenommen werden.')
+        'Datensatz konnte nicht abgeschlossen werden. Öffne den Tab Daten und wähle dort '
+        '„Reparieren“.')
     assert t.FINALIZE_FAILED_DE.startswith(t.FINALIZE_FAILED_PREFIX_DE)
+    # 2026-12-23: the lost episode is named in the same words wherever it is lost (the page finds its number by them:
+    # recordSession.js::LOST_EPISODE_DE), and the dataset is called unfinished only when it is.
+    lost = 'Episode 3 wurde nicht gespeichert.'
+    again = ' Prüfe, ob noch genug Speicher frei ist, und nimm sie neu auf.'
+    assert t.episode_not_saved_de(1) == lost.replace('3', '1') + again
+    assert t.episode_not_saved_de(3) == (
+        lost + again + ' Alle Episoden davor sind gesichert; du kannst sie im Tab Daten hochladen.')
+    assert t.error_stop_episode_de(3) == 'Aufnahme gestoppt: ' + lost + again
+    assert t.finalize_failed_de() == t.FINALIZE_FAILED_DE
+    assert t.finalize_failed_de(3) == (
+        'Datensatz konnte nicht abgeschlossen werden: ' + lost + ' Öffne den Tab Daten und wähle dort „Reparieren“.')
+    # the dataset is whole and uploaded; LeRobot could not open it for the next take
+    assert t.checkpoint_failed_de(2) == (
+        'Aufnahme beendet: Nach Episode 2 konnte der Datensatz nicht für die nächste Episode vorbereitet werden. '
+        'Prüfe, ob noch genug Speicher frei ist.')
     # D5 + F3: an error stop whose finalize FAILED (the crash marker stays)
     assert t.ERROR_STOP_INCOMPLETE_DE == (
-        'Der Datensatz ist unvollständig: Er konnte nicht abgeschlossen werden. Nimm die '
-        'Episoden neu auf.')
+        'Der Datensatz konnte nicht abgeschlossen werden. Öffne den Tab Daten und wähle dort '
+        '„Reparieren“.')
     assert t.ERROR_STOP_SAVED_DE != t.ERROR_STOP_INCOMPLETE_DE
 
 

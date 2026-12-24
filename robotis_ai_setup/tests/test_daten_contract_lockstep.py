@@ -151,6 +151,7 @@ class PythonCopiesEqualTheContract(unittest.TestCase):
         self.assertEqual(self.S.RESERVED_SUFFIXES, self.C['RESERVED_SUFFIXES'])
         self.assertEqual(self.S.SESSION_MARKER_SUFFIX,
                          _assigned(PKG / 'data_processing' / 'data_manager.py', 'SESSION_MARKER_SUFFIX'))
+        self.assertEqual(self.S.UNREADABLE, self.C['UNREADABLE_DIGEST'])
 
     def test_hub_sync(self):
         self.assertEqual((self.HS.TAG, self.HS.TAG_RETRIES, self.HS.READBACK_TRIES),

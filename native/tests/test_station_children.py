@@ -27,9 +27,11 @@ import pytest
 NATIVE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import arm_words  # noqa: E402
+import capture_rig  # noqa: E402
 import station_children  # noqa: E402
+from test_robot_tier_boot import product_python  # noqa: E402,F401
 from edubotics_proc import channel, spawn  # noqa: E402  (station_children put native/engine on the path)
-from edubotics_station import arm_watch, robot_env, supervisor  # noqa: E402
+from edubotics_station import arm_watch, capture_adapter, robot_env, supervisor  # noqa: E402
 
 pytestmark = pytest.mark.stack
 START_S = 30.0           # a Python that imports the arm link says its first word 0.2 s after its start on a workstation
@@ -79,7 +81,8 @@ class SpecBsArmLink:
 
 
 ARM_LINKS = {"the stand-in": station_children.ArmLink, "spec B's, without a board": SpecBsArmLink}
-CAPTURES = {"the stand-in": station_children.Capture}
+CAPTURES = {"the stand-in": station_children.Capture, "the product": lambda folder: capture_adapter.Capture(),
+            "the product, with cameras": lambda folder: capture_rig.Adapter(capture_rig.Stage(folder, [{"name": "tower"}]))}
 TIERS = {"the stand-in": lambda folder: station_children.tier_argv(folder)}
 
 
@@ -89,8 +92,10 @@ class Started:
     def __init__(self, argv: list, handles: list, lines=()) -> None:
         self.process = spawn.spawn_child(argv, inherit_handles=handles, stdin_lines=lines, env=robot_env.handed_on(os.environ))
         self.said: list = []
-        for stream in (self.process.stdout, self.process.stderr):
-            threading.Thread(target=lambda stream=stream: self.said.extend(stream), daemon=True).start()
+        self.streams = [threading.Thread(target=lambda stream=stream: self.said.extend(stream), daemon=True)
+                        for stream in (self.process.stdout, self.process.stderr)]
+        for stream in self.streams:
+            stream.start()
 
     def __enter__(self) -> "Started":
         return self
@@ -141,6 +146,18 @@ def test_an_arm_link_waits_for_a_client_that_is_slow_and_ends_with_one_that_neve
         assert started.process.wait(supervisor.ARM_LINK_END_S) == 4
 
 
+def test_an_arm_link_whose_client_died_before_it_had_loaded_ends_by_itself(arm_link):
+    """A tier that dies in the first moments of a start: nobody opened a port yet, so the pair is gone at once and comes back
+    as after any other crash. 3, spec B's code for an end that is none, or 4 when it was just fast enough."""
+    started, ours = started_arm_link(arm_link)
+    ours.close()
+    with started:
+        assert started.process.wait(START_S) in (3, 4)
+        for stream in started.streams:
+            stream.join(START_S)
+        assert not [line for line in started.said if b"Traceback" in line], started.said
+
+
 def test_a_look_at_an_arm_link_that_dies_raises(arm_link):
     """The supervisor kills one that takes too long; the thread that looks has to come back from it."""
     started, ours = started_arm_link(arm_link)
@@ -155,14 +172,21 @@ def test_a_look_at_an_arm_link_that_dies_raises(arm_link):
 
 
 @pytest.fixture(params=CAPTURES)
-def capture(request, tmp_path):
+def capture(request, tmp_path, product_python, monkeypatch):  # noqa: F811
+    """The product's runs on the interpreter staged for it, or where there is none on one whose path the product wrote."""
+    if capture_adapter.interpreter() == sys.executable:
+        monkeypatch.setattr(capture_adapter, "interpreter", lambda: str(product_python))
     return CAPTURES[request.param](tmp_path)
 
 
 def started_capture(adapter) -> tuple:
     control, theirs = channel.pair()
-    started = Started(adapter.argv(theirs.number), [theirs.number])
+    pictures, sink = multiprocessing.Pipe(duplex=False)
+    sink = channel.ChildEnd(sink)
+    started = Started(adapter.argv(theirs.number, sink.number), [theirs.number, sink.number])
     theirs.close()
+    sink.close()
+    pictures.close()                             # the station that starts it has gone, for all its previews know
     return started, control
 
 
@@ -179,11 +203,12 @@ def test_a_capture_process_says_how_it_is_and_answers_scan_and_probe(capture):
     started, control = started_capture(capture)
     with started:
         state = answered(control, "state")
-        assert isinstance(state["ok"], bool) and isinstance(state["code"], str)
+        assert isinstance(state["ok"], bool) and all(isinstance(state[name], str) for name in ("code", "message"))
+        assert state["ok"] or state["message"], "whoever opens no camera says why"
         control.send("scan")
         cameras = answered(control, "scan_result")["cameras"]
         assert all(isinstance(camera["path"], str) and isinstance(camera["name"], str) for camera in cameras)
-        control.send("probe", device="cam-a")
+        control.send("probe", device="cam-a", arrived=1)
         result = answered(control, "probe_result")
         assert {type(result["reason_de"]), type(result["log_de"])} <= {str, type(None)}
 
@@ -193,7 +218,7 @@ def test_a_capture_process_takes_a_second_bridge_and_ends_when_told(capture, tmp
     started, control = started_capture(capture)
     with started:
         for port in (41001, 41002):
-            control.send("bridge_start", ingest_port=port, preamble="p" * 43, roles=[], profile="legacy")
+            control.send("bridge_start", ingest_port=port, preamble="p" * 43, roles=[], used=[], profile="legacy")
             control.send("bridge_stop")
         control.send("scan")
         answered(control, "scan_result")

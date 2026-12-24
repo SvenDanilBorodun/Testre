@@ -656,6 +656,7 @@ def test_the_test_children_write_windows_line_ends_and_no_engine_module_writes_a
 SOCKET_CRLF = {
     "edubotics_robot/mjpeg.py": "the multipart MJPEG response: CRLF ends each part header and the boundary "
                                 "(RFC 2046 section 5.1.1; web_video_server 2.1.1's bytes, C4-06)",
+    "edubotics_station/camera_pictures.py": "the same of a camera's preview (C4-10)",
 }
 
 
@@ -856,7 +857,7 @@ def test_ready_waits_for_the_nodes_executor_and_never_follows_a_shutdown(monkeyp
         monkeypatch.setattr(runtime_context, "get_default_context", lambda fake=fake: fake)
         sent = _Sent()
         tier = control.Control(sent)
-        watcher = threading.Thread(target=tier._announce_ready, args=("physical_ai_server",), daemon=True)
+        watcher = threading.Thread(target=tier._announce_ready, args=("physical_ai_server", lambda: None), daemon=True)
         watcher.start()
         watcher.join(WATCHER_BOUND_S)
         assert not watcher.is_alive() and sent.events == events and fake.script == []

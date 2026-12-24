@@ -60,24 +60,41 @@ DATA_ROOT_ENV = 'EDUBOTICS_DATA_ROOT'
 
 # ── files ──────────────────────────────────────────────────────────────────────
 
-def _os_error(error):
-    """The OSError in or behind ``error``: LeRobot reads through libraries that raise
-    their own from it."""
+def _chain(error):
+    """``error`` and what lies behind it: LeRobot reads through libraries that raise their own."""
     for _ in range(10):
-        if error is None or isinstance(error, OSError):
-            return error
+        if error is None:
+            return
+        yield error
         error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
-    return None
+
+
+def _os_error(error):
+    return next((e for e in _chain(error) if isinstance(e, OSError)), None)
+
+
+# What this PC cannot do just now, whatever the file holds: no handle or memory left, a disk
+# that answers with an error, is full or read-only, an account without the right, a path it
+# has no room for. (No EDQUOT on Windows.)
+_THE_PCS = frozenset(getattr(errno, name) for name in (
+    'EMFILE', 'ENFILE', 'ENOMEM', 'EIO', 'EACCES', 'EPERM', 'ENOSPC', 'EDQUOT', 'EROFS', 'ENAMETOOLONG')
+    if hasattr(errno, name))
 
 
 def unreadable(error) -> bool:
-    """With generations: a file that is THERE could not be read, for whatever reason (held
-    by another program, no file handle left, its content not on this PC). That says
-    nothing about its content, so nobody may conclude anything from it: not that it is
-    missing, not that it is damaged, not that it says „no“."""
+    """A file that is THERE could not be read, and not for what it holds. That says nothing
+    about its content, so nobody may conclude anything from it: not that it is missing, not
+    that it is damaged, not that it says „no“. With generations every reason but „not there“
+    is one (held by another program, its content not on this PC)."""
+    if any(isinstance(e, MemoryError) for e in _chain(error)):
+        return True
     error = _os_error(error)
-    return (DATASET_GENERATIONS and error is not None and error.errno is not None
-            and not isinstance(error, (FileNotFoundError, NotADirectoryError)))
+    if type(error).__module__ == 'av.error' and error.errno == errno.EPERM:
+        return False                    # FFmpeg's plain -1: there is no such place in the video. A forbidden file is EACCES
+    number = getattr(error, 'errno', None)
+    if DATASET_GENERATIONS:
+        return number is not None and number not in (errno.ENOENT, errno.ENOTDIR)
+    return number in _THE_PCS
 
 
 def is_busy(error) -> bool:
@@ -89,6 +106,15 @@ def is_busy(error) -> bool:
     if code is None:
         return DATASET_GENERATIONS and getattr(error, 'errno', None) == errno.EACCES
     return code in BUSY_WINERRORS
+
+
+def _may_be_free_soon(error) -> bool:
+    """Asked here and not where the error is passed on: a frame that keeps its error is a
+    ring with its traceback, which holds every caller, and each file one of them has open,
+    until Python's next collection."""
+    held = _os_error(error)
+    return is_busy(held) and not (                                # a folder can never be opened
+        getattr(held, 'winerror', None) is None and os.path.isdir(held.filename or ''))
 
 
 def retry_busy(operation, *args, wait_s=None):
@@ -106,10 +132,8 @@ def retry_busy(operation, *args, wait_s=None):
             except Exception as e:  # noqa: BLE001 — only a held file is tried again
                 now = time.monotonic()
                 began = now if began is None else began
-                held = _os_error(e)
-                if not is_busy(held) or now - began >= wait \
-                        or (getattr(held, 'winerror', None) is None and os.path.isdir(held.filename or '')):
-                    raise                                         # (a folder can never be opened)
+                if now - began >= wait or not _may_be_free_soon(e):
+                    raise
             time.sleep(_RETRY_POLL_S)
     finally:
         if left and began is not None:
@@ -141,10 +165,8 @@ def free_to_write(path):
 
 
 def read_small(path):
-    """The text of one of a dataset's small files, None when there is none. With
-    generations one that is there and cannot be read RAISES, whatever the reason (held
-    past the wait, no file handle left, its content not on this PC): unreadable is not
-    missing."""
+    """The text of one of a dataset's small files, None when there is none. One that is
+    there and cannot be read RAISES (``unreadable``): that is not missing."""
     try:
         return retry_busy(Path(path).read_text, 'utf-8')
     except OSError as e:
@@ -168,12 +190,9 @@ def unlink_with_retry(path):
 
 
 def files_below(path) -> list:
-    """Every file below ``path``; none when it is not there. With generations a folder that
-    IS there and cannot be listed raises: ``Path.rglob`` passes over it in silence, and a
-    file nobody saw is one the upload deletes on the hub."""
-    if not DATASET_GENERATIONS:
-        return [p for p in Path(path).rglob('*') if p.is_file()]
-
+    """Every file below ``path``; none when it is not there. A folder that IS there and
+    cannot be listed raises: ``Path.rglob`` passes over it in silence, and a file nobody saw
+    is one the upload deletes on the hub."""
     def refused(error):
         if unreadable(error):
             raise error
@@ -188,16 +207,33 @@ def remove_tree(path):
     shutil.rmtree('\\\\?\\' + path if WINDOWS else path, ignore_errors=True)
 
 
-def fsync_tree(path):
-    """The content of every file below ``path`` on the disk. They were written a moment
-    ago, so a scanner may be reading them."""
-    for file in files_below(path):
-        retry_busy(_fsync_file, file, wait_s=SCAN_WAIT_S)
+def fsync_tree(path, progress=None):
+    """Everything below ``path`` on the disk: the content of every file, and the names of all of them.
+    They were written a moment ago, so a scanner may be reading them. ``progress(done, total)`` after
+    every file: a slow disk needs minutes for a big dataset."""
+    files = files_below(path)
+    for done, file in enumerate(files, 1):
+        retry_busy(fsync_file, file, wait_s=SCAN_WAIT_S)
+        if progress is not None:
+            progress(done, len(files))
+    for folder, _, _ in os.walk(path):
+        fsync_folder(folder)
 
 
-def _fsync_file(path):
+def fsync_file(path):
     with open(path, 'r+b') as f:                # Windows flushes only a writable handle
         os.fsync(f.fileno())
+
+
+def fsync_folder(path):
+    """The names in the folder on the disk: a file's own flush does not promise them on POSIX
+    (fsync(2)). Windows flushes no folder."""
+    if not WINDOWS:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 def lock_file(fd):

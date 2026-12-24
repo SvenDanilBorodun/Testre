@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-24",
+ "reason": "two ways in which whoever came next after an edit that died took the only copy of a take: on Windows the new dataset of a dead split, in the images' layout half a backup",
+ "changes": [
+  ".claude/rules/dataset-generations.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/dataset-repair.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_generations.py', 'physical_ai_tools/physical_ai_server/test/test_an_edit_that_died.py']",
+  ".claude/rules/dataset-repair.md: 1 line(s) removed or changed, 4 added or changed (see git diff)"
+ ]
+}

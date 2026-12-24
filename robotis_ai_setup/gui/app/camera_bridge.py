@@ -306,14 +306,25 @@ class _ConnectMixin:
     container's TCP server and reconnect identically; only the frame source
     differs. Subclasses set ``self.host`` / ``self.port`` / ``self._halt`` /
     ``self.connected`` / ``self.last_error_de`` and call ``self._connect()``.
+    ``greet`` (none here) gets every new connection before a picture does and
+    raises OSError when it leads to the wrong listener (the native app's
+    capture process, spec C, C4-10).
     """
+
+    greet = None
 
     def _connect(self) -> "socket.socket | None":
         attempt = 0
         while not self._halt.is_set():
             try:
                 sock = socket.create_connection((self.host, self.port), timeout=5.0)
-                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                try:
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    if self.greet is not None:
+                        self.greet(sock)
+                except BaseException:
+                    sock.close()
+                    raise
                 self.connected = True
                 self.last_error_de = ""
                 return sock
@@ -346,9 +357,13 @@ class _SenderWorker(_ConnectMixin, threading.Thread):
         self.connected = False
         self.last_error_de = ""
 
-    def run(self):
+    def _jpeg(self, frame, capture_ns):
+        """The bytes a captured frame is sent as; None for one that is not sent."""
         import cv2
-        jpeg_params = [cv2.IMWRITE_JPEG_QUALITY, constants.CAMERA_JPEG_QUALITY]
+        ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, constants.CAMERA_JPEG_QUALITY])
+        return buf.tobytes() if ok else None
+
+    def run(self):
         # Start at the worker's current sequence so wait_new blocks until a
         # frame exists. Starting below it (the old -1 against the worker's 0)
         # returned at once on every call until the first frame: a busy-spin of
@@ -379,10 +394,10 @@ class _SenderWorker(_ConnectMixin, threading.Thread):
             if latest is None or seq == last_seq:
                 continue  # timeout with no new frame — re-check stop and wait
             frame, ns = latest
-            ok, buf = cv2.imencode(".jpg", frame, jpeg_params)
-            if not ok:
+            jpeg = self._jpeg(frame, ns)
+            if jpeg is None:
+                last_seq = seq  # the next one, not this one again at once
                 continue
-            jpeg = buf.tobytes()
             header = _HEADER.pack(self.worker.cam_id, len(jpeg),
                                   ns & 0xFFFFFFFFFFFFFFFF)
             try:
@@ -531,10 +546,13 @@ class _SceneCaptureWorker(threading.Thread):
     The verifier is driven by the loop and by the timer; every call on it and
     the state message are made under ``_lock``. ``clock`` is the monotonic
     clock the verifier runs on; ``log`` gets the one Protokoll line of the
-    first ``streaming``.
+    first ``streaming``. ``verifier`` replaces the Windows GUI's (its JPEG
+    quality is part of the state message's ``profile_id``), and a subclass
+    opens another device in ``_open_device``.
     """
 
-    def __init__(self, cam_id: int, role: str, index: int, log=None, clock=time.monotonic):
+    def __init__(self, cam_id: int, role: str, index: int, log=None, clock=time.monotonic,
+                 verifier=None):
         super().__init__(name=f"cam-{role}-tower", daemon=True)
         self.cam_id = cam_id
         self.role = role
@@ -543,7 +561,8 @@ class _SceneCaptureWorker(threading.Thread):
         self._log = log
         self._clock = clock
         self._lock = threading.Lock()
-        self.verifier = scene_split.CaptureVerifier("windows", constants.CAMERA_JPEG_QUALITY)
+        self.verifier = verifier or scene_split.CaptureVerifier(
+            "windows", constants.CAMERA_JPEG_QUALITY)
         self._outside = _Slot()   # (outside frame BGR, capture_ns) for camera id 1
         self.studio = _Slot()     # (camera JPEG bytes, capture_ns) for camera id 16
         self.state_slot = _Slot()  # (state message bytes, send time ns) for camera id 17
@@ -632,6 +651,9 @@ class _SceneCaptureWorker(threading.Thread):
             self.last_error_de = SCENE_STOPPED_DE
         self._note(now)
 
+    def _open_device(self):
+        return win_camera.open_scene_capture(self.index)
+
     def _open_when_due(self):
         """The opened device, or None while a fault's back-off runs or when
         the open failed (the fault ``open_failed``)."""
@@ -646,7 +668,7 @@ class _SceneCaptureWorker(threading.Thread):
             self._halt.wait(_IDLE_WAIT_S)
             return None
         try:
-            cap = win_camera.open_scene_capture(self.index)
+            cap = self._open_device()
         except Exception:  # noqa: BLE001 — every open failure is the fault open_failed
             cap = None
         with self._lock:
@@ -849,7 +871,8 @@ class _HelloSenderWorker(_ConnectMixin, threading.Thread):
                 pass
 
 
-def probe_scene_camera(index: int, clock=time.monotonic, log=None, sleep=time.sleep) -> str:
+def probe_scene_camera(index: int, clock=time.monotonic, log=None, sleep=time.sleep,
+                       open_device=None, new_verifier=None) -> str:
     """The „Turm-Kamera" box's capability probe (spec 40 S1): the split's
     self-test, then open the camera as the tower worker does and read until
     the verifier decides (``scene_split.VERIFY_FRAMES`` passing frames within
@@ -858,14 +881,16 @@ def probe_scene_camera(index: int, clock=time.monotonic, log=None, sleep=time.sl
     that fails is tried ``PROBE_OPEN_ATTEMPTS`` times, ``PROBE_OPEN_RETRY_S``
     apart (the previews have just released the device). ``log`` gets one
     German Protokoll line describing the camera (its format, its first frame,
-    its frames). The device is always released."""
+    its frames). The device is always released. ``open_device(index)`` and
+    ``new_verifier()`` take the place of the Windows GUI's own."""
     if scene_split.selftest():
         return SCENE_PROBE_SELFTEST_DE
     for attempt in range(PROBE_OPEN_ATTEMPTS):
-        verifier = scene_split.CaptureVerifier("windows", constants.CAMERA_JPEG_QUALITY)
+        verifier = (scene_split.CaptureVerifier("windows", constants.CAMERA_JPEG_QUALITY)
+                    if new_verifier is None else new_verifier())
         verifier.opening(clock())
         try:
-            cap = win_camera.open_scene_capture(index)
+            cap = (win_camera.open_scene_capture if open_device is None else open_device)(index)
             break
         except Exception:  # noqa: BLE001 — every open failure refuses the box
             if attempt + 1 == PROBE_OPEN_ATTEMPTS:
@@ -962,7 +987,12 @@ class CameraBridge:
     with ``tower_v1`` the scene camera is captured by ``_SceneCaptureWorker``
     and gets the two senders of ids 16 and 17 besides its own; anything else
     is ``legacy``, today's bridge. ``log`` takes the tower camera's Protokoll
-    lines."""
+    lines. A subclass names other threads (``ROLE_WORKER``, ``SCENE_WORKER``,
+    ``SENDER``); they are made as these are."""
+
+    ROLE_WORKER = _CaptureWorker
+    SCENE_WORKER = _SceneCaptureWorker
+    SENDER = _SenderWorker
 
     def __init__(self, role_to_index: dict[str, int],
                  host: str | None = None, port: int | None = None,
@@ -986,7 +1016,7 @@ class CameraBridge:
                 raise ValueError(f"Unbekannte Kamerarolle: {role!r}")
             cam_id = constants.CAMERA_BRIDGE_ROLES.index(role)
             if tower and role == "scene":
-                worker = _SceneCaptureWorker(cam_id, role, index, log=log)
+                worker = self.SCENE_WORKER(cam_id, role, index, log=log)
                 self._tower_senders.append(_HelloSenderWorker(
                     worker.studio, scene_split.STUDIO_CAM_ID, self.host, self.port,
                     self._stop, self._older_image))
@@ -994,10 +1024,10 @@ class CameraBridge:
                     worker.state_slot, scene_split.STATE_CAM_ID, self.host, self.port,
                     self._stop, self._older_image, resend_s=STATE_RESEND_S))
             else:
-                worker = _CaptureWorker(cam_id, role, index)
+                worker = self.ROLE_WORKER(cam_id, role, index)
             self.workers.append(worker)
             self._senders.append(
-                _SenderWorker(worker, self.host, self.port, self._stop))
+                self.SENDER(worker, self.host, self.port, self._stop))
         self.last_error_de = ""
 
     def _older_image(self):

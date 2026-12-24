@@ -151,6 +151,21 @@ class B1AgainstTheCore(_WithBoard):
             self.assertIn("its times mean nothing", b1.judge({"limp": {4: result(took_s=took_s)}})[0]["failures"][0])
 
 
+    def test_ctrl_c_keeps_the_runs_that_were_finished(self):
+        link = hat_link.HatLink(self.board())
+        self.assertIsNotNone(link.probe())
+        tmp = self.tmp()
+
+        def stop(_prompt):
+            raise KeyboardInterrupt
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            b1.run(link, _args(tmp, cycles=8, period_us=10_000, shapes=[1, 4]), "2026-12-07T00:00:00Z", ask=stop)
+        record = self.assert_record(os.path.join(tmp, os.listdir(tmp)[0]), "B1")
+        self.assertEqual(record["verdict_by_script"], "no_bar")
+        self.assertEqual(set(record["summary"]["limp"]), {"1", "4"})
+        self.assertEqual(record["summary"]["not_run"], ["moved_by_hand shape 1", "moved_by_hand shape 4"])
+
+
 class B3AgainstTheCore(_WithBoard):
     def opener(self, fake):
         def open_(deasserted):
@@ -174,6 +189,23 @@ class B3AgainstTheCore(_WithBoard):
         # uptime is only the second signal: a board that restarts at every open answers at nearly the
         # same uptime each time, which is why boot_id is the detector (FX-A6)
         self.assertLessEqual(record["summary"]["pyserial_defaults"]["uptime_back"], 6)
+
+    def test_ctrl_c_keeps_the_cycles_and_is_no_pass(self):
+        fake, tmp, cycles = self.board(), self.tmp(), []
+        real = b3.one_cycle
+
+        def one_cycle(*args, **kw):
+            cycles.append(1)
+            if len(cycles) == 5:
+                raise KeyboardInterrupt
+            return real(*args, **kw)
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(b3, "one_cycle", one_cycle):
+            try:
+                b3.run(self.opener(fake), _args(tmp, cycles=20), "2026-12-07T00:00:00Z")
+            except KeyboardInterrupt:
+                pass
+        record = self.assert_record(os.path.join(tmp, os.listdir(tmp)[0]), "B3")
+        self.assertEqual((record["verdict_by_script"], record["summary"]["deasserted"]["cycles"]), ("no_bar", 4))
 
     def test_count_on_known_rows(self):
         def row(boot_id, uptime, pulse=False, answered=True):

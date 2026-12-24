@@ -168,6 +168,17 @@ class RgH1(_Session):
                          "raw/fall_observation.csv.gz", "raw/fall_far_reach.csv.gz"} <= raw)
         self.assertEqual(sim.torque(3), 0, "limp at the end")
 
+    def test_a_fall_past_the_end_of_the_map_is_counted_on(self):
+        """Joint 2 falls back from tick 4080 through 4095: it reads 5, 40, 90. It fell 106 ticks, it did not turn a turn back."""
+        driver = self.arm(self.sim_arm()).driver
+        rad = driver["RAD_PER_TICK"]
+
+        def pose(ticks):
+            return [q * sign for q, sign in zip([0.0, ticks * rad, *[2048 * rad] * 4], driver["JOINT_SIGNS"])]
+        fall = rg.Falling(types.SimpleNamespace(driver=driver), pose(4080))
+        seen = [round(fall.on(pose(t))[1] / rad) for t in (4090, 5, 40, 90, 60)]
+        self.assertEqual(seen, [4090, 4101, 4136, 4186, 4156])
+
     def test_ctrl_c_during_the_hold_writes_the_record_then_ends_as_at_home(self):
         """Ctrl+C at HOME (owner Q3, 2026-12-20): the record is written, then the question before the torque goes
         off is asked while the arm still holds, and only the way out after it switches the torque off."""
@@ -2716,6 +2727,30 @@ class VrChecks(_Session):
             sim.move_by((mapping or {}).get(joint, joint), sign * 230)
             return ""
         return ask
+
+    def test_the_question_says_which_way(self):
+        """In words, joint by joint: what the checklist calls that way, which its own test takes from the arm's URDF."""
+        import hil_checklist  # noqa: PLC0415
+        asked = []
+        with self.quiet():
+            vr_checks.run(self.bus(self.sim_arm()), _args(self.tmp, gate=["VR3"], manual=None), STARTED, ask=lambda q: asked.append(q) or "")
+        self.assertEqual(len(asked), 6)
+        for question, (sign, way, other) in zip(asked, hil_checklist.WAYS):
+            words = (way if sign > 0 else other).replace("went", "goes").replace("opened", "opens")
+            self.assertIn(f"so that {'it turns ' if 'clockwise' in words else ''}{words};", question)
+
+    def test_the_weight(self):
+        """Grams, asked until it is one; above 1 100 the falls and the payloads are out."""
+        for typed, light in ((["", "0,94", "940"], True), (["1100"], True), (["1240 "], False)):
+            said = iter([*typed, "base 410 g"])
+            with self.quiet():
+                vr_checks.run(None, _args(self.tmp, gate=[], manual="C0", port=None), STARTED, ask=lambda _q, said=said: next(said))
+        found = sorted(os.listdir(self.tmp))
+        weights = []
+        for name in found:
+            with open(os.path.join(self.tmp, name, "record.json"), encoding="utf-8") as fh:
+                weights.append(json.load(fh)["summary"])
+        self.assertEqual([(w["arm_g"], w["falls_and_payloads"]) for w in weights], [(940.0, True), (1100.0, True), (1240.0, False)])
 
     def test_a_turn_through_the_end_of_the_map_is_still_a_rise(self):
         """Joint 2 at tick 3990 turned 20 degrees further reads 124: it rose by 230, it did not fall by 3866."""

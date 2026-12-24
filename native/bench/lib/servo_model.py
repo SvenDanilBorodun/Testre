@@ -18,8 +18,13 @@ motion never reached does not change the prediction, and is named as not identif
 from __future__ import annotations
 
 import math
+import os
 
-import numpy as np
+# The fit solves thousands of systems of a dozen unknowns: handed out over a computer's cores each takes ten times as long. Read
+# by numpy when it is loaded, which is here first.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
+import numpy as np  # noqa: E402
 
 TICK_RAD = 2.0 * math.pi / 4096.0
 STEP_S = 1e-3

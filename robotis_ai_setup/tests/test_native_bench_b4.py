@@ -237,6 +237,18 @@ class B4(BenchCase):
             self.assertIn("ticks after it held", " ".join(json.load(fh)["summary"]["failures"]))
         self.assertEqual(verdict, "fail")
 
+    def test_the_gap_too_is_judged_once_the_arm_stands_still(self):
+        setpoint = hat_arm.G.KERNEL_STATE_SETPOINT
+
+        def gap(off_goal):
+            states = [{"board_us": 10_000 * i, "kernel_state": setpoint, "latch_mask": 0, "torque_mask": 0x3F, "goal": [2000] * 6,
+                       "pos": [2000 + round(off_goal(i / 100))] + [2000] * 5} for i in range(int(b4.GAP_S * 100))]
+            return b4.judge_gap(states)[1]
+        self.assertEqual(gap(lambda s: 0), [])
+        self.assertEqual(gap(lambda s: 200 * math.exp(-s / 0.2)), [], "a slow arm that arrives a second after the last row")
+        self.assertIn("ticks in the gap", " ".join(gap(lambda s: 8 if s > 9 else 0)))
+        self.assertIn("came to rest only", " ".join(gap(lambda s: 200 * math.exp(-s / 0.7))))
+
     def test_the_arm_is_judged_once_it_stands_still(self):
         """How long a sound servo settles is its own: a slow one is not called creeping, and one that never rests, or moves
         again once it rested, is not called sound."""

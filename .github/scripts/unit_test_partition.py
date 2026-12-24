@@ -3,15 +3,15 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Run one part of robotis_ai_setup/tests: ci.yml's python-tests or native-tests.
+"""Run one part of robotis_ai_setup/tests: ci.yml's python-unit-tests or native-tests.
 
     cd robotis_ai_setup
-    python ../.github/scripts/unit_test_partition.py main     # python-tests' „Unit tests"
+    python ../.github/scripts/unit_test_partition.py main     # python-unit-tests' „Unit tests"
     python ../.github/scripts/unit_test_partition.py native   # native-tests
 
 The deps-free suite is one directory, run before as ``python -m unittest
 discover -s tests -v``. Round 1 of the native app added the ``test_native_*``
-modules (C compiles, the soft board), which took the python-tests job past its
+modules (C compiles, the soft board), which took the one Python job past its
 45-minute limit, so they run in a job of their own (owner decision 2026-12-11).
 
 The split is ONE predicate over the module's file name, so every module is in

@@ -23,7 +23,7 @@ nothing.
 
 Needs root, ``ip`` and ``iptables``: skipped otherwise (a developer's
 machine), unless ``EDUBOTICS_REQUIRE_NETNS=1`` turns the skip into a failure.
-CI sets it (verification round B, VB-05): ``ci.yml::python-tests`` runs this
+CI sets it (verification round B, VB-05): ``ci.yml::python-unit-tests`` runs this
 file a second time through the runner's passwordless ``sudo``, so SA-05's only
 behavioural proof runs on every push and cannot skip silently — the same rule
 ``EDUBOTICS_REQUIRE_JAVAC`` gives the JDK. Stdlib only.
@@ -223,13 +223,13 @@ class FirewallInARealKernel(unittest.TestCase):
 
 
 class CiRunsThisAsRoot(unittest.TestCase):
-    """VB-05: ci.yml::python-tests runs this file again through sudo, with
+    """VB-05: ci.yml::python-unit-tests runs this file again through sudo, with
     EDUBOTICS_REQUIRE_NETNS=1, and fails on a skip. Text-only, never skipped."""
 
     def test_the_root_step_exists_and_cannot_skip(self):
         ci = (SETUP_DIR.parent / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        start = ci.index("  python-tests:\n")
-        end = ci.index("\n  shell-lint:\n", start)
+        start = ci.index("  python-unit-tests:\n")
+        end = ci.index("\n  server-tests:\n", start)
         job = ci[start:end]
         self.assertIn("- name: The Pi firewall in a real kernel (as root, SA-05)", job)
         step = job[job.index("The Pi firewall in a real kernel"):]

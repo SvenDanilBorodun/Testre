@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "native", "protocol"),
@@ -28,7 +29,8 @@ import hostbuild  # noqa: E402
 from edubotics_armlink import board_client as bc  # noqa: E402
 from edubotics_armlink import discovery as D  # noqa: E402
 from edubotics_armlink import leader as L  # noqa: E402
-from edubotics_armlink.transport import FEETECH_BAUD, LINK_BAUD, PortBusy  # noqa: E402
+from edubotics_armlink import leader_bus as lb  # noqa: E402
+from edubotics_armlink.transport import FEETECH_BAUD, LINK_BAUD, PortBusy, Transport  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
@@ -317,6 +319,33 @@ class LeaderRescan(DiscoveryCase):
         gaps = [b - a for a, b in zip(times, times[1:])]
         self.assertGreaterEqual(len(gaps), 2)
         self.assertTrue(all(2_000_000 <= g <= 2_200_000 for g in gaps), gaps)
+
+
+class OneAnswerThatIsMissing(DiscoveryCase):
+    """The scan of a port behind a PC that hands one answer over late, or loses it."""
+
+    def scanned(self, late, bus=None):
+        port = fs.LateSerial(bus or leader_bus(), late)
+        clock = mock.Mock(monotonic_ns=lambda: port.bus.clock.now_us * 1000)
+        return D.scan_feetech(lb.LeaderBus(Transport(port, clock), clock=clock)), port
+
+    def test_it_makes_no_leader_a_partial_one(self):
+        kind, port = self.scanned(lambda n: 0.0)
+        self.assertEqual((kind, len(port.asked)), ("leader", 18))
+        for at in range(12):                                    # the six of 11–16, then their models
+            for late in (None, 0.021, 0.060):
+                with self.subTest(question=at, late=late):
+                    self.assertEqual(self.scanned(lambda n: late if n == at else 0.0)[0], "leader")
+
+    def test_a_servo_that_stays_silent_does(self):
+        bus = leader_bus()
+        bus.set_silent(16)
+        self.assertEqual(self.scanned(lambda n: 0.0, bus)[0], "leader_partial")
+
+    def test_a_silent_port_is_asked_nothing_twice(self):
+        kind, port = self.scanned(lambda n: None)
+        self.assertEqual((kind, len(port.asked)), ("silent", 12))
+        self.assertLess(port.bus.clock.now_us, 400_000, "nor waited for: most ports have no leader")
 
 
 class ACableThatGoesWhileItIsAsked(DiscoveryCase):

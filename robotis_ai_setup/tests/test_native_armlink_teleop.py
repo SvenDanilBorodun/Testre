@@ -294,6 +294,73 @@ class LeaderGlitch(fs.Rule):
         return False
 
 
+class LeaderSilence(fs.Rule):
+    """The leader's servo ``sid`` gives no answer to its question number ``which`` (from 0; None: to none)."""
+
+    def __init__(self, sid, which=None):
+        self.sid, self.which, self.heard = sid, which, 0
+
+    def on_reply(self, sim, servo, pkt):
+        if servo.id != self.sid:
+            return None
+        self.heard += 1
+        return "drop" if self.which is None or self.heard - 1 == self.which else None
+
+
+class ASilentLeaderServo(RigCase):
+    """PREPARE and a leader's servo that does not answer: asked once more, and what the student reads when it stays silent."""
+
+    REGISTERS = 10                                      # a servo's questions before the readings: PING, 6 of _structure, 3 of _limp
+
+    def test_one_lost_answer_refuses_nothing(self):
+        for which in (0, 1, self.REGISTERS - 1, *range(self.REGISTERS, self.REGISTERS + teleop.PREPARE_READS)):
+            with self.subTest(which=which):
+                rig = self.rig()
+                rule = rig.leader_bus.add_rule(LeaderSilence(14, which))
+                start = rig.now_s()
+                prep = rig.engine.teleop_prepare()
+                self.assertEqual(prep.code, "ok", prep)
+                self.assertGreater(rule.heard, self.REGISTERS + teleop.PREPARE_READS, "it was asked once more")
+                self.assertLess(rig.now_s() - start, 0.5 * C.REQUEST_TIMEOUT_S)
+
+    def test_every_servo_may_lose_one_and_the_app_still_hears_in_time(self):
+        rig = self.rig()
+        for index, sid in enumerate(spec.LEADER_SERVO_IDS):
+            rig.leader_bus.add_rule(LeaderSilence(sid, 2 + index % 3))
+        start = rig.now_s()
+        self.assertEqual(rig.engine.teleop_prepare().code, "ok")
+        self.assertLess(rig.now_s() - start, 0.5 * C.REQUEST_TIMEOUT_S)
+
+    def test_the_student_reads_about_the_cable_of_that_servo(self):
+        cases = [("from the start", lambda rig: rig.leader_bus.set_silent(14)),
+                 ("in the registers", lambda rig: [rig.leader_bus.add_rule(LeaderSilence(14, n)) for n in (4, 5)]),
+                 ("in the readings", lambda rig: [rig.leader_bus.add_rule(LeaderSilence(14, n)) for n in (15, 16)]),
+                 ("once here, once there", lambda rig: [rig.leader_bus.add_rule(LeaderSilence(14, n)) for n in (4, 17)])]
+        for name, silence in cases:
+            with self.subTest(name):
+                rig = self.rig()
+                silence(rig)
+                result = rig.engine.teleop_prepare().result
+                self.assertEqual((result.ok, result.code), (False, "leader_fingerprint"))
+                self.assertEqual(result.sentence_de, texts_de.sentence("leader_silent", sid=14))
+                self.assertIn("Servo 14", result.sentence_de)
+                self.assertNotIn("EduBotics kontaktieren", result.sentence_de)
+                self.assertEqual(rig.engine.teleop_on().code, "teleop_prepare_stale")
+
+    def test_a_leader_without_power_is_no_servo_s_cable(self):
+        rig = self.rig()
+        for sid in spec.LEADER_SERVO_IDS:
+            rig.leader_bus.set_silent(sid)
+        self.assertEqual(rig.engine.teleop_prepare().result.sentence_de, texts_de.sentence("leader_lost"))
+
+    def test_a_wrong_value_still_sends_to_edubotics(self):
+        rig = self.rig()
+        rig.leader_bus.servo(14).poke(33, 1, 1)                 # wheel mode
+        result = rig.engine.teleop_prepare().result
+        self.assertEqual(result.sentence_de, texts_de.sentence("leader_fingerprint", sid=14))
+        self.assertIn("EduBotics kontaktieren", result.sentence_de)
+
+
 class LeaderRange(RigCase):
     """The leader's range end to end (owner decision A, 2026-12-13): every whole leader reading is mapped on its own;
     up to 10° past a window end the relay follows it and the clamp holds the end, beyond 10° teleop ends LOST

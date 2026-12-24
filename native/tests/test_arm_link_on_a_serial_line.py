@@ -152,8 +152,8 @@ def test_the_leader_leads(bench):
     station.until(lambda: "leader_ok" in [event.code for event in station.events] or station.links[-1][1] == "ok",
                   "the leader, looked for again every two seconds")
     assert station.client.energise().ok
-    # One answer of some sixty that comes later than 20 ms refuses it (``read_failed``); whoever stands there asks again.
-    station.until(lambda: station.client.teleop_prepare().result.ok, "the leader is whole", 10.0)
+    ready = station.client.teleop_prepare()
+    assert ready.result.ok, ready
     assert station.client.teleop_on().ok
     before = station.pose()[0]
     for _ in range(20):

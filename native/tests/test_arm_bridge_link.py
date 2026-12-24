@@ -107,7 +107,8 @@ def the_real_one():
     return link_adapter.LinkAdapter.from_connection(board.connection), board.close, board
 
 
-@pytest.fixture(params=["the fake"] if sys.platform == "win32" else ["the fake", "spec B's"])
+@pytest.fixture(params=["the fake", pytest.param("spec B's", marks=pytest.mark.skipif(
+    sys.platform == "win32", reason="spec B's soft board needs a C compiler"))])
 def heard(request):
     link, close, other = the_fake() if request.param == "the fake" else the_real_one()
     heard = Heard(link, close)

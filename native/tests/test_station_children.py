@@ -67,9 +67,13 @@ class WithABoard(WithoutABoard):
         return spawn.python_argv("-c", code, "--ipc-handle", str(ipc_handle))
 
 
-ARM_LINKS = {"the stand-in": station_children.ArmLink, "spec B's, without a board": WithoutABoard}
-if sys.platform != "win32":                      # the soft board needs a C compiler
-    ARM_LINKS["spec B's, with a soft board"] = WithABoard
+def each_of(kinds: dict) -> list:
+    return [pytest.param(name, marks=pytest.mark.skipif(sys.platform == "win32" and name.endswith("with a soft board"),
+                                                        reason="spec B's soft board needs a C compiler")) for name in kinds]
+
+
+ARM_LINKS = {"the stand-in": station_children.ArmLink, "spec B's, without a board": WithoutABoard,
+             "spec B's, with a soft board": WithABoard}
 CAPTURES = {"the stand-in": station_children.Capture, "the product": lambda folder: capture_adapter.Capture(),
             "the product, with cameras": lambda folder: capture_rig.Adapter(capture_rig.Stage(folder, [{"name": "tower"}]))}
 
@@ -109,9 +113,8 @@ class TierWithABoard(TierWithoutABoard):
     kind, powers = WithABoard, True
 
 
-TIERS = {"the stand-in": StandInTier, "the product's, without a board": TierWithoutABoard}
-if sys.platform != "win32":
-    TIERS["the product's, with a soft board"] = TierWithABoard
+TIERS = {"the stand-in": StandInTier, "the product's, without a board": TierWithoutABoard,
+         "the product's, with a soft board": TierWithABoard}
 
 
 class Started:
@@ -135,7 +138,7 @@ class Started:
         self.process.wait(START_S)
 
 
-@pytest.fixture(params=ARM_LINKS)
+@pytest.fixture(params=each_of(ARM_LINKS))
 def arm_link(request, tmp_path):
     return ARM_LINKS[request.param](tmp_path)
 
@@ -289,7 +292,7 @@ def nobody_is_left(tmp_path):
 
 
 @pytest.mark.usefixtures("nobody_is_left")
-@pytest.mark.parametrize("name", TIERS)
+@pytest.mark.parametrize("name", each_of(TIERS))
 def test_a_robot_tier_speaks_of_its_arm_until_it_is_gone(name, tmp_path):
     """The contract in ``arm_watch.py``, on the wire: at least every ``WORD_S``, before ``ready`` and after ``shutdown``."""
     tier = TIERS[name](tmp_path / "stage")

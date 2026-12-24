@@ -40,11 +40,10 @@ LEAVES = {
     "memory": (9, "KEPT.append(os.urandom(50 << 20))", " MB"),
     "a circle": (leaves.THREADS + 1, "a, b = [open(os.devnull)], []; a.append(b); b.append(a)", ""),
     "nothing": (3, "threading.Thread(target=len, args=((),)).start()", "")}
-if sys.platform == "win32":
-    del LEAVES["files"]                                      # nobody counts them there
 
 
-@pytest.mark.parametrize("what", LEAVES)
+@pytest.mark.parametrize("what", [pytest.param(what, marks=pytest.mark.skipif(
+    what == "files" and sys.platform == "win32", reason="Windows has no list of a process's open files")) for what in LEAVES])
 def test_a_file_that_leaves_something_is_red_itself_and_not_the_next(tmp_path, what):
     times, does, said = LEAVES[what]
     (tmp_path / "conftest.py").write_text(CONFTEST, encoding="utf-8")

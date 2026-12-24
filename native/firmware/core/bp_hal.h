@@ -22,6 +22,43 @@
 
 #include "xcore.h"
 
+/* What the board keeps in flash about updates and provisioning (core/dfu.h, core/passthrough.h): one record, which a
+ * power cut leaves old or new and never mixed. A later firmware adds to its end only: an image reads as much as it
+ * knows, and what a shorter record does not hold is zero. */
+#define BP_RECORD_REJECTED 8u
+
+typedef struct {
+    uint32_t variant; /* BP_VARIANT_*; 0: no image */
+    uint32_t build;
+} bp_image_id_t;
+
+typedef struct {
+    uint32_t challenges;                        /* provisioning challenges ever issued */
+    uint32_t highest[3];                        /* per variant (its number less 1): the highest build ever confirmed */
+    bp_image_id_t rejected[BP_RECORD_REJECTED]; /* builds that proved bad here, the newest first */
+    bp_image_id_t trying;                       /* installed and not confirmed yet */
+    uint32_t trying_probe_ok;                   /* the arm's probe was `ok` when it was installed */
+} bp_record_t;
+
+/* The board's flash, its random numbers and its keys: what an update and the provisioning passthrough need. The link
+ * task's alone; every function that touches flash brackets it with bp_board_flash_begin and _end. 1: done; 0: not. */
+typedef struct {
+    uint32_t slot_size; /* bytes of the slot the running image does not lie in */
+    int (*save)(void *ctx, const bp_record_t *record);
+    /* The other slot, written from its start, one 512-byte chunk after the other, erased as it goes. */
+    int (*begin)(void *ctx);
+    int (*write)(void *ctx, const uint8_t *data, size_t n);
+    int (*digest)(void *ctx, uint8_t sha256[32]); /* of all written since begin */
+    /* Ends the writing: 1 when the slot holds a whole image signed with the key the running image carries. */
+    int (*finish)(void *ctx);
+    void (*abort)(void *ctx); /* ends the writing: what is there is never started */
+    int (*select)(void *ctx); /* the slot's image is started next, once, on trial */
+    int (*confirm)(void *ctx); /* the running image stays: no rollback at the next start */
+    void (*random)(void *ctx, uint8_t *out, size_t n); /* true random numbers */
+    /* 1 when the 64-byte r‖s signs the message with the provisioning authority's key. */
+    int (*authority_signed)(void *ctx, const uint8_t *message, size_t n, const uint8_t signature[64]);
+} bp_update_hal_t;
+
 typedef struct {
     void *ctx;
     /* Board time in µs: monotonic, 0 at boot (esp_timer_get_time on the ESP32). */
@@ -48,6 +85,8 @@ typedef struct {
      * may take a few of its ticks. The bus task alone uses either. */
     bp_word_t *idle_keep;
     uint64_t (*rtc_ticks)(void *ctx);
+    /* NULL: this build takes no update and no provisioning (diag, a harness without them). */
+    const bp_update_hal_t *update;
 } bp_hal_t;
 
 /* What the board knows about itself at boot (HELLO_ACK, PROBE_ACK, EVENT boot). */
@@ -58,10 +97,12 @@ typedef struct {
     uint16_t chip_rev;     /* major * 100 + minor */
     uint8_t reset_reason;  /* esp_reset_reason_t; an EN-pin reset reads power-on: never a reset detector */
     uint8_t ota_state;     /* BP_OTA_STATE_* */
+    uint8_t other_selected; /* the other slot's image is the one the next start takes */
     uint32_t rtc_tick_q19; /* how long one of rtc_ticks takes, µs · 2^19, measured at this start (0: unknown) */
     uint8_t mac[6];
     uint8_t fw_version[16]; /* PROJECT_VER "b<n>-<variant>", NUL-padded */
     uint8_t git_sha[20];
+    bp_record_t record; /* after bp_dfu_judge */
 } bp_boot_info_t;
 
 #endif /* BP_HAL_H */

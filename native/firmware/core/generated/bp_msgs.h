@@ -19,7 +19,7 @@
 #define BP_PROTOCOL_VERSION 1
 #define BP_PROTOCOL_FROZEN 0
 #define BP_IPC_VERSION 1
-#define BP_SCHEMA_HASH_INIT {0x3du, 0x6cu, 0xcfu, 0x89u, 0x16u, 0xbfu, 0xcdu, 0xe4u}
+#define BP_SCHEMA_HASH_INIT {0x50u, 0x3eu, 0x13u, 0x27u, 0x56u, 0x83u, 0xf1u, 0xf2u}
 
 #define BP_FVER 1
 #define BP_HEADER_SIZE 6

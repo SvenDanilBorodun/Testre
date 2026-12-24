@@ -513,7 +513,8 @@ CODES = [
     (25, "dfu_sha_mismatch"), (26, "dfu_signature"), (27, "dfu_offset"), (28, "passthrough_forbidden"),
     (29, "not_in_variant"), (30, "executing"), (31, "app_too_old"), (32, "firmware_too_old"),
     (33, "torque_off_failed"), (34, "link_stale"), (35, "stop_key_held"), (36, "dfu_rejected"),
-    (37, "wrong_variant"), (38, "update_only_session"), (39, "challenge_expired"),
+    (37, "wrong_variant"), (38, "update_only_session"), (39, "challenge_expired"), (40, "dfu_unconfirmed"),
+    (41, "dfu_image"), (42, "dfu_flash"),
     # arm-link refusals 50–99
     (50, "non_finite"), (51, "teleop_not_synced"), (52, "leader_absent"), (53, "leader_fingerprint"),
     (54, "leader_torqued"), (55, "engine_silent"), (56, "port_busy"), (57, "no_board"),

@@ -33,6 +33,10 @@ struct bp_sb {
     int attached;
     int link_held;
     bp_word_t progress; /* the HAL's bus progress counter (core/busio.c; FW-3) */
+    int failed;         /* the image on trial failed its self-test */
+    int updates;
+    bp_sb_update_t up;
+    bp_update_hal_t update;
 };
 
 static int64_t hal_now(void *ctx)
@@ -74,6 +78,32 @@ static int io_io0(void *ctx)
     return sb->io0 ? sb->io0() : 0;
 }
 
+/* ── the update HAL ── */
+static int up_save(void *ctx, const bp_record_t *r) { return ((bp_sb_t *)ctx)->up.save((const uint8_t *)r, sizeof *r); }
+static int up_begin(void *ctx) { return ((bp_sb_t *)ctx)->up.begin(); }
+static int up_write(void *ctx, const uint8_t *data, size_t n) { return ((bp_sb_t *)ctx)->up.write(data, n); }
+static int up_digest(void *ctx, uint8_t sha256[32]) { return ((bp_sb_t *)ctx)->up.digest(sha256); }
+static int up_finish(void *ctx) { return ((bp_sb_t *)ctx)->up.finish(); }
+static void up_abort(void *ctx) { ((bp_sb_t *)ctx)->up.abort(); }
+static int up_select(void *ctx) { return ((bp_sb_t *)ctx)->up.select(); }
+static int up_confirm(void *ctx) { return ((bp_sb_t *)ctx)->up.confirm(); }
+static void up_random(void *ctx, uint8_t *out, size_t n) { ((bp_sb_t *)ctx)->up.random(out, n); }
+static int up_signed(void *ctx, const uint8_t *message, size_t n, const uint8_t signature[64])
+{
+    return ((bp_sb_t *)ctx)->up.authority_signed(message, n, signature);
+}
+
+void bp_sb_set_update(bp_sb_t *sb, const bp_sb_update_t *update)
+{
+    sb->updates = update != NULL;
+    if (update) sb->up = *update;
+}
+
+int bp_sb_restart(bp_sb_t *sb)
+{
+    return sb->failed || bp_board_link_restart(&sb->board);
+}
+
 bp_sb_t *bp_sb_new(void)
 {
     return calloc(1, sizeof(bp_sb_t));
@@ -88,8 +118,15 @@ void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_w
                 bp_sb_recv_fn bus_recv, bp_sb_io0_fn io0, uint32_t boot_id, uint32_t boot_count, uint32_t reset_reason,
                 int attach, uint32_t *idle_keep, bp_sb_ticks_fn rtc_ticks, uint32_t rtc_tick_q19)
 {
+    static const bp_update_hal_t update = {
+        .save = up_save, .begin = up_begin, .write = up_write, .digest = up_digest, .finish = up_finish, .abort = up_abort,
+        .select = up_select, .confirm = up_confirm, .random = up_random, .authority_signed = up_signed};
     bp_boot_info_t info;
+    bp_sb_update_t up = sb->up;
+    int updates = sb->updates;
     memset(sb, 0, sizeof *sb);
+    sb->up = up;
+    sb->updates = updates;
     sb->now = now;
     sb->link_write = link_write;
     sb->bus_send = bus_send;
@@ -117,6 +154,15 @@ void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_w
     info.mac[5] = 0x01;
     memcpy(info.fw_version, "b1-host", 7);
     info.git_sha[19] = 0x01;
+    if (sb->updates) {
+        sb->update = update;
+        sb->update.slot_size = up.slot_size;
+        sb->hal.update = &sb->update;
+        info.build_number = up.build_number;
+        info.other_selected = up.other_selected;
+        memcpy(&info.record, up.record, sizeof info.record);
+        sb->failed = !bp_dfu_start(&info, sb->hal.update, sb, up.pending, up.other_aborted);
+    }
     bp_board_init(&sb->board, &sb->hal, &info);
     sb->attached = attach != 0;
     if (sb->attached) bp_kernel_attach(&sb->kernel, &sb->board, &sb->io);

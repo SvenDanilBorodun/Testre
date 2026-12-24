@@ -59,7 +59,8 @@ CORE_SOURCES = [
 KERNEL_CORE_SOURCES = [
     os.path.join(CORE, name) for name in (
         "bp_frame.c", "generated/bp_msgs.c", "fbus.c", "guards.c", "busio.c", "probe.c", "diag.c", "board.c",
-        "executor.c", "generator.c", "tracker.c", "watchdog.c", "health.c", "monitor.c", "kernel.c")
+        "executor.c", "generator.c", "tracker.c", "watchdog.c", "health.c", "monitor.c", "dfu.c", "passthrough.c",
+        "kernel.c")
 ]
 GLUE_SOURCES = [os.path.join(HERE, "softboard_glue.c")]
 # The kernel's integer families (stop, generator, setpoint_validate, tracker, read_fail).

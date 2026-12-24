@@ -68,6 +68,9 @@ CODES = (
     Code(37, "wrong_variant", "refusal", True, "wrong_variant"),
     Code(38, "update_only_session", "refusal", True, "update_only_session"),
     Code(39, "challenge_expired", "refusal", True, "challenge_expired"),
+    Code(40, "dfu_unconfirmed", "refusal", True, "dfu_unconfirmed"),
+    Code(41, "dfu_image", "refusal", True, "dfu_image"),
+    Code(42, "dfu_flash", "refusal", True, "dfu_flash"),
     Code(50, "non_finite", "armlink", True, "non_finite"),
     Code(51, "teleop_not_synced", "armlink", True, "teleop_not_synced"),
     Code(52, "leader_absent", "armlink", True, "leader_absent"),
@@ -180,6 +183,9 @@ DFU_REJECTED = 36
 WRONG_VARIANT = 37
 UPDATE_ONLY_SESSION = 38
 CHALLENGE_EXPIRED = 39
+DFU_UNCONFIRMED = 40
+DFU_IMAGE = 41
+DFU_FLASH = 42
 NON_FINITE = 50
 TELEOP_NOT_SYNCED = 51
 LEADER_ABSENT = 52

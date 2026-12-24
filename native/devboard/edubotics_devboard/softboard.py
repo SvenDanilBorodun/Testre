@@ -21,6 +21,12 @@ fresh random ``boot_id``. The link task's bus-cycle monitor (``core/monitor.c``)
 of board time when ``monitor=True``; a restart it orders is recorded in ``monitor_restarts`` (and done,
 with ``monitor_resets=True``).
 
+``flash=`` (a ``softflash.SoftFlash``) makes it a board that takes updates (B10): every start runs the image the flash's
+bootloader picks, with that image's build number and keys, and a REBOOT is a real one. ``images`` says what an image does
+that this core does not: ``{build: {"core": …, "defines": …}}`` runs it on another build of the core, ``{"crash": reason}``
+ends every start of it with that reset reason, ``{"mute": True}`` neither hears nor speaks. The stalls of its flash
+writes are ``flash_erase_ms`` a sector; ``verify_ms`` is each of the two checks of a whole image.
+
 The host side: ``SoftBoard.host()`` is a test host (frames out with automatic ``cmd_id``s, every frame
 the board sent decoded with its board time); ``SoftBoard.serial()`` a pyserial-shaped port on the same
 clock (``read`` with a ``timeout`` runs the board until the bytes come); ``serve_socket`` serves the link
@@ -36,7 +42,8 @@ another protocol range. None of these is in the trace: they change what reaches 
 
 Every scenario can record a trace (``trace=True``; ``save_trace``): each top-level call (a reset, link
 bytes, a bus tick) and each HAL call with its inputs and outputs, one record per line —
-``I <boot_id> <boot_count> <reset_reason> <attach> <the two kept words> <the RTC's tick>``, ``R <hex>``, ``K``, ``N <t>``, ``S <hex>``,
+``I <boot_id> <boot_count> <reset_reason> <attach> <the two kept words> <the RTC's tick> <0|1: takes updates> <slot size> <build>
+<pending> <other_aborted> <other_selected> <the record>``, ``U <function> <in> <result> <out>`` (an update function of the HAL), ``R <hex>``, ``K``, ``N <t>``, ``S <hex>``,
 ``V <n> <deadline> <hex> <first>``, ``O <level>``, ``P <the RTC's counter>``, ``W <hex>``, ``F <hex>`` (no room on the link), ``H <0|1>``
 (the link task held up), ``M`` and ``E <0|1>`` (a sample of the bus monitor and its verdict). ``native/firmware/host/trace_replay.c``,
 built with the sanitizers, replays it and must produce the identical outputs (B08 acceptance 9).
@@ -84,6 +91,19 @@ _RECV = ctypes.CFUNCTYPE(ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint8), ctypes
                          ctypes.POINTER(ctypes.c_int64))
 _IO0 = ctypes.CFUNCTYPE(ctypes.c_int)
 _TICKS = ctypes.CFUNCTYPE(ctypes.c_uint64)
+_OUT = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.POINTER(ctypes.c_uint8))
+_SIGNED = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint8))
+_DONE = ctypes.CFUNCTYPE(None)
+RECORD_SIZE = 4 * (1 + 3 + 2 * 8 + 2 + 1)      # bp_hal.h bp_record_t, all 32-bit words
+
+
+class _Update(ctypes.Structure):
+    """softboard_glue.h ``bp_sb_update_t``."""
+    _fields_ = [("save", _LINK), ("begin", _IO0), ("write", _LINK), ("digest", _OUT), ("finish", _IO0), ("abort", _DONE),
+                ("select", _IO0), ("confirm", _IO0), ("random", _WRITE), ("authority_signed", _SIGNED),
+                ("slot_size", ctypes.c_uint32), ("build_number", ctypes.c_uint32), ("pending", ctypes.c_uint8),
+                ("other_aborted", ctypes.c_uint8), ("other_selected", ctypes.c_uint8),
+                ("record", ctypes.c_uint8 * RECORD_SIZE)]
 
 _LIBS: dict = {}
 
@@ -98,6 +118,8 @@ def load_library(variant=PROD, tracker=False, defines=(), core=hostbuild.CORE):
         lib.bp_sb_init.argtypes = [ctypes.c_void_p, _NOW, _LINK, _WRITE, _RECV, _IO0, ctypes.c_uint32,
                                    ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int, ctypes.POINTER(ctypes.c_uint32),
                                    _TICKS, ctypes.c_uint32]
+        lib.bp_sb_set_update.argtypes = [ctypes.c_void_p, ctypes.POINTER(_Update)]
+        lib.bp_sb_restart.argtypes = [ctypes.c_void_p]
         lib.bp_sb_link_rx.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
         lib.bp_sb_bus_tick.argtypes = [ctypes.c_void_p]
         lib.bp_sb_link_hold.argtypes = [ctypes.c_void_p, ctypes.c_int]
@@ -162,11 +184,16 @@ class SoftBoard:
     """One HAT (A) running the firmware core with the kernel on a simulated (or real) servo bus."""
 
     def __init__(self, bus=None, *, variant=PROD, tracker=False, attach=True, flash_erase_ms=0, trace=False,
-                 monitor=False, monitor_resets=False, reset_reason=1, boot_id=None, defines=(), core=hostbuild.CORE):
+                 monitor=False, monitor_resets=False, reset_reason=1, boot_id=None, defines=(), core=hostbuild.CORE,
+                 flash=None, images=None, verify_ms=0, rng=None):
         self.bus = bus if bus is not None else fs.v1_arm()
         self.clock = self.bus.clock
         self.variant, self.tracker, self.attach = variant, bool(tracker), bool(attach)
         self.defines = tuple(defines)
+        self.core = core
+        self.flash, self.images, self.verify_ms = flash, dict(images or {}), verify_ms
+        self.rng = rng if rng is not None else random.SystemRandom().randbytes
+        self.mute = False
         self.lib = load_library(variant, tracker, defines, core)
         self.flash_erase_ms = flash_erase_ms
         self.io0_low = False
@@ -201,6 +228,10 @@ class SoftBoard:
         self._callbacks = (_NOW(self._hal_now), _LINK(self._hal_link_write), _WRITE(self._hal_bus_send),
                            _RECV(self._hal_bus_recv), _IO0(self._hal_io0))
         self._ticks = _TICKS(self._hal_rtc_ticks)
+        self._update = None if flash is None else _Update(
+            _LINK(self._up_save), _IO0(self._up_begin), _LINK(self._up_write), _OUT(self._up_digest),
+            _IO0(self._up_finish), _DONE(self._up_abort), _IO0(self._up_select), _IO0(self._up_confirm),
+            _WRITE(self._up_random), _SIGNED(self._up_signed), 0 if flash is None else flash.slot_size)
         self._epoch = 0
         self._next_tick = 0
         self._next_sample = 0
@@ -230,6 +261,8 @@ class SoftBoard:
 
     def _hal_link_write(self, data, n):
         raw = ctypes.string_at(data, n)
+        if self.mute:
+            return 1
         if self.link_full:
             self._rec("F", raw.hex())
             return 0
@@ -276,6 +309,89 @@ class SoftBoard:
         self._rec("O", level)
         return level
 
+    # ── the update HAL (B10) ───────────────────────────────────────────────
+    def _flashed(self, name, sent, does):
+        """One flash operation of the link task: its epoch, the stall of both cores for the sectors it erased."""
+        self.lib.bp_sb_flash_begin(self._sb)
+        before = len(self.flash.log)
+        ok = int(does())
+        sectors = sum(entry[1] for entry in self.flash.log[before:])
+        self.flash_log.append((self.now_us, name, sectors))
+        self.clock.advance(int(sectors * self.flash_erase_ms * 1000))
+        self._next_sample = max(self._next_sample, self.now_us)
+        self.lib.bp_sb_flash_end(self._sb)
+        self._rec("U", name, sent.hex() or "-", ok, "-")
+        return ok
+
+    def _up_save(self, data, n):
+        raw = ctypes.string_at(data, n)
+        return self._flashed("save", raw, lambda: self.flash.save(raw))
+
+    def _up_begin(self):
+        return self._flashed("begin", b"", self.flash.begin)
+
+    def _up_write(self, data, n):
+        raw = ctypes.string_at(data, n)
+        return self._flashed("write", raw, lambda: self.flash.write(raw))
+
+    def _up_digest(self, out):
+        value = self.flash.digest()
+        ctypes.memmove(out, value, 32)
+        self._rec("U", "digest", "-", 1, value.hex())
+        return 1
+
+    def _up_finish(self):
+        self.clock.advance(int(self.verify_ms * 1000))
+        return self._flashed("finish", b"", self.flash.finish)
+
+    def _up_abort(self):
+        self.flash.abort()
+        self._rec("U", "abort", "-", 1, "-")
+
+    def _up_select(self):
+        self.clock.advance(int(self.verify_ms * 1000))
+        return self._flashed("select", b"", self.flash.select)
+
+    def _up_confirm(self):
+        return self._flashed("confirm", b"", self.flash.confirm)
+
+    def _up_random(self, out, n):
+        value = self.rng(n)
+        ctypes.memmove(out, value, n)
+        self._rec("U", "random", "-", 1, value.hex())
+
+    def _up_signed(self, message, n, signature):
+        sent = ctypes.string_at(message, n) + ctypes.string_at(signature, 64)
+        ok = int(self.flash.authority_signed(sent[:n], sent[n:]))
+        self._rec("U", "signed", sent.hex(), ok, "-")
+        return ok
+
+    def _start_image(self):
+        """The image this start runs: the bootloader's choice, its library, what its start finds."""
+        self.flash.boot()
+        facts = self.flash.facts()
+        what = self.images.get(facts["build_number"], {})
+        self.mute = bool(what.get("mute"))
+        lib = load_library(facts["variant"], self.tracker, what.get("defines", self.defines), what.get("core", self.core))
+        if lib is not self.lib:
+            self.lib.bp_sb_free(self._sb)
+            self.lib.bp_sb_monitor_free(self._monitor)
+            self.lib, self.variant = lib, facts["variant"]
+            self._sb = ctypes.c_void_p(lib.bp_sb_new())
+            self._monitor = ctypes.c_void_p(lib.bp_sb_monitor_new())
+        for name in ("build_number", "pending", "other_aborted", "other_selected"):
+            setattr(self._update, name, int(facts[name]))
+        record = self.flash.record[:RECORD_SIZE].ljust(RECORD_SIZE, b"\0")
+        ctypes.memmove(self._update.record, record, RECORD_SIZE)
+        self.lib.bp_sb_set_update(self._sb, ctypes.byref(self._update))
+        return what.get("crash"), (1, self.flash.slot_size, *(int(facts[n]) for n in (
+            "build_number", "pending", "other_aborted", "other_selected")), record.hex())
+
+    def restart_if_ordered(self):
+        """REBOOT, the passthrough's end, a failed self-test: the chip restarts itself."""
+        while self.flash is not None and self.lib.bp_sb_restart(self._sb):
+            self.reset(reason=3)
+
     # ── life cycle ─────────────────────────────────────────────────────────
     def reset(self, reason=1, boot_id=None, first=False):
         """A power-on or a reset: board time restarts, a fresh random boot_id, the first bus tick runs
@@ -291,14 +407,19 @@ class SoftBoard:
         bid = boot_id if boot_id is not None else random.SystemRandom().randrange(1, 1 << 32)
         self.boot_ids.append(bid)
         tick_q19 = round((1 << 19) * 1e6 / self.rtc_hz)
-        self._rec("I", bid, self.boot_count, reason, int(self.attach), *self.idle_keep, tick_q19)
+        crash, update = (None, (0, 0, 0, 0, 0, 0, "-")) if self.flash is None else self._start_image()
+        self._rec("I", bid, self.boot_count, reason, int(self.attach), *self.idle_keep, tick_q19, *update)
         self.lib.bp_sb_init(self._sb, *self._callbacks, bid, self.boot_count, reason, int(self.attach), self.idle_keep,
                             self._ticks, tick_q19)
         self._next_tick = self.now_us
         self._next_sample = self.now_us + MONITOR_SAMPLE_US
         self.lib.bp_sb_monitor_free(self._monitor)
         self._monitor = ctypes.c_void_p(self.lib.bp_sb_monitor_new())
+        if crash is not None:
+            self.reset(reason=crash)
+            return
         self.tick()
+        self.restart_if_ordered()
 
     @property
     def now_us(self) -> int:
@@ -317,6 +438,7 @@ class SoftBoard:
         if self._flash_pending and self.lib.bp_sb_flash_poll(self._sb):
             self._flash_pending -= 1
             self._run_flash(self._flash_sectors)
+        self.restart_if_ordered()
 
     def advance_to(self, board_us: int):
         """Run the board until board time ``board_us``: every tick whose slot falls at or before it."""
@@ -415,6 +537,8 @@ class SoftBoard:
     def link_rx(self, data: bytes):
         """Host bytes reaching the board now."""
         data = bytes(data)
+        if self.mute:
+            return
         self._rec("R", data.hex())
         for packet in self._host_decoder.feed(data):
             try:
@@ -425,6 +549,7 @@ class SoftBoard:
             if name in self._late_next and "cmd_id" in fields:
                 self._late_ids[fields["cmd_id"]] = self._late_next.pop(name)
         self.lib.bp_sb_link_rx(self._sb, data, len(data))
+        self.restart_if_ordered()
 
     def answer_late(self, name: str, delay_us):
         """Every ACK of the next ``name`` command (by its cmd_id, re-sends included) reaches the host

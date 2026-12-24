@@ -187,8 +187,19 @@ def _provision_fault(probe_code=None, **params) -> str:
     return sentence(probe_code, **params)
 
 
+def _dfu_unconfirmed(probe_code=None, **params) -> str:
+    """A new firmware that runs and is not confirmed yet; with ``probe_code``: because the arm answers worse than before
+    the update."""
+    if probe_code is None:
+        return ("Auf dem Arm wartet noch eine neue Firmware auf ihre Bestätigung. Bitte den Arm ablegen, ihn ganz "
+                "ausschalten (Netzteil und USB-Kabel), wieder einschalten und es dann erneut versuchen.")
+    return ("Die neue Firmware läuft, ist aber noch nicht übernommen, weil der Arm seit der Aktualisierung einen Fehler "
+            f"meldet: {sentence(probe_code, **params)} Bleibt der Fehler, bitte den Arm ablegen und ganz ausschalten "
+            "(Netzteil und USB-Kabel). Danach arbeitet er wieder mit der bisherigen Firmware.")
+
+
 _SENTENCES = {
-    # refusals 1–39
+    # refusals 1–42
     "torque_off": "[WARNUNG] Trajektorie verworfen: Drehmoment ist aus (Hand-Führung aktiv?).",
     "bus_fault": "[WARNUNG] Trajektorie verworfen: Servobus antwortet nicht (siehe Fehlermeldung oben).",
     "bad_mode": ("Der Roboterarm ist gerade in einer anderen Betriebsart und kann diesen Befehl jetzt nicht "
@@ -246,6 +257,10 @@ _SENTENCES = {
     "wrong_variant": SUPPORT_DE,
     "update_only_session": SUPPORT_DE,
     "challenge_expired": SUPPORT_DE,
+    "dfu_unconfirmed": _dfu_unconfirmed,
+    "dfu_image": "Diese Datei ist keine Firmware für diesen Roboterarm und wurde nicht aufgespielt.",
+    "dfu_flash": ("Der Speicher der Steuerplatine lässt sich nicht beschreiben. Der Arm arbeitet mit der bisherigen "
+                  "Firmware weiter. Bitte EduBotics kontaktieren."),
     # arm-link refusals 50–99
     "non_finite": "[WARNUNG] Trajektorie verworfen: nicht-endliche Werte (NaN/Inf) in den Zielpunkten.",
     "teleop_not_synced": ("Follower- und Leader-Arm stehen noch nicht gleich (Abweichung über 17°). Bitte den "

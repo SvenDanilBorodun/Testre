@@ -128,6 +128,44 @@ static uint64_t hal_rtc_ticks(void)
     return strtoull(expect('P')->rest, NULL, 10);
 }
 
+/* An update function of the HAL: it must come where the trace has it, with the recorded input; its result and output. */
+static int hal_up(const char *name, const uint8_t *in, size_t n, uint8_t *out, size_t out_n)
+{
+    static uint8_t want[8192];
+    record_t *r;
+    size_t len = strlen(name);
+    char *p, *end;
+    int ok;
+    g_calls++;
+    r = expect('U');
+    if (strncmp(r->rest, name, len) != 0 || r->rest[len] != ' ') fail("another update function was called");
+    p = r->rest + len + 1;
+    if (unhex(p, want, sizeof want) != n || memcmp(want, in, n) != 0) fail("an update function got other bytes");
+    while (*p && *p != ' ') p++;
+    ok = (int)strtol(p, &end, 10);
+    if (unhex(end + 1, want, sizeof want) != out_n) fail("an update function's output has another length");
+    memcpy(out, want, out_n);
+    return ok;
+}
+
+static uint8_t g_none[1];
+static int up_save(const uint8_t *record, size_t n) { return hal_up("save", record, n, g_none, 0); }
+static int up_begin(void) { return hal_up("begin", g_none, 0, g_none, 0); }
+static int up_write(const uint8_t *data, size_t n) { return hal_up("write", data, n, g_none, 0); }
+static int up_digest(uint8_t *sha256) { return hal_up("digest", g_none, 0, sha256, 32); }
+static int up_finish(void) { return hal_up("finish", g_none, 0, g_none, 0); }
+static void up_abort(void) { (void)hal_up("abort", g_none, 0, g_none, 0); }
+static int up_select(void) { return hal_up("select", g_none, 0, g_none, 0); }
+static int up_confirm(void) { return hal_up("confirm", g_none, 0, g_none, 0); }
+static void up_random(uint8_t *out, size_t n) { (void)hal_up("random", g_none, 0, out, n); }
+static int up_signed(const uint8_t *message, size_t n, const uint8_t *signature)
+{
+    uint8_t both[256];
+    memcpy(both, message, n);
+    memcpy(both + n, signature, 64);
+    return hal_up("signed", both, n + 64u, g_none, 0);
+}
+
 static void load(const char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -173,10 +211,23 @@ int main(int argc, char **argv)
         case 'I': {
             static uint32_t keep[2];
             unsigned long long bid, count, reason, attach;
-            uint32_t tick;
-            if (sscanf(r->rest, "%llu %llu %llu %llu %" SCNu32 " %" SCNu32 " %" SCNu32, &bid, &count, &reason, &attach,
-                       &keep[0], &keep[1], &tick) != 7)
+            uint32_t tick, slot, build;
+            unsigned updates, pending, aborted, selected;
+            int at = 0;
+            bp_sb_update_t up = {.save = up_save, .begin = up_begin, .write = up_write, .digest = up_digest,
+                                 .finish = up_finish, .abort = up_abort, .select = up_select, .confirm = up_confirm,
+                                 .random = up_random, .authority_signed = up_signed};
+            if (sscanf(r->rest, "%llu %llu %llu %llu %" SCNu32 " %" SCNu32 " %" SCNu32 " %u %" SCNu32 " %" SCNu32
+                       " %u %u %u %n", &bid, &count, &reason, &attach, &keep[0], &keep[1], &tick, &updates, &slot, &build,
+                       &pending, &aborted, &selected, &at) != 13)
                 fail("bad I record");
+            up.slot_size = slot;
+            up.build_number = build;
+            up.pending = (uint8_t)pending;
+            up.other_aborted = (uint8_t)aborted;
+            up.other_selected = (uint8_t)selected;
+            if (updates && unhex(r->rest + at, up.record, sizeof up.record) != sizeof up.record) fail("bad record");
+            bp_sb_set_update(sb, updates ? &up : NULL);
             bp_sb_init(sb, hal_now, hal_link_write, hal_bus_send, hal_bus_recv, hal_io0, (uint32_t)bid, (uint32_t)count,
                        (uint32_t)reason, (int)attach, keep, hal_rtc_ticks, tick);
             bp_sb_monitor_free(monitor);

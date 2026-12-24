@@ -37,12 +37,13 @@ from edubotics_station import kit_state, policy, ports, robot_env, texts_de  # n
 ALLOWED = {"A sets the wrist camera", "A takes the robot and lets go", "B reads A's arm check", "B sets the tower's profile",
            "B takes the robot and lets go", "B writes in its own folder", "B overwrites what kit.json says",
            "A sets the wrist camera after it", "A sets the wrist camera in the new one",
-           "A takes the robot after it", "B reads A's arm check after the repair"}
+           "A takes the robot after it", "B reads A's arm check after the repair", "B holds A's folder while it looks"}
 DENIED = {"B makes a file in A's folder", "B makes a file beside A's arm check", "B overwrites A's arm check",
           "B renames A's arm check", "B deletes A's arm check", "B renames A's folder", "B deletes A's folder",
           "B opens A's folder to everybody", "B takes A's folder", "B makes a file in calib", "B makes a folder in the kit",
           "B renames calib", "B renames the kit", "B renames the folder above the kit", "B opens the kit to everybody",
           "B moves a file into the kit", "B makes a file in the kit", "B overwrites A's arm check after the repair",
+          "B writes in A's list", "B replaces A's list",
           *(what.format(name) for name in ("owner.lock", "kit.json") for what in (
               "B deletes {}", "B renames {}", "B replaces {} with one made elsewhere", "B shuts the others out of {}",
               "B marks {} read-only"))}
@@ -61,7 +62,10 @@ def expected(a: str, b: str) -> dict:
         "B makes an old kit": True, "files of a user in their place": [installer] * 2, "a new kit after it": [0, "legacy", False],
         "a folder and a junction in their place": [True, True, "A's"], "B shuts a folder": True,
         "the installer over it": [installer] * 5, "A opens its folder": None, "A's folder once A opened it": "dacl",
-        "repaired": [True, "ok"], "an elevated first start": [True, "ok"]}
+        "repaired": [True, "ok"], "an elevated first start": [True, "ok"],
+        "A measures": True, "B links to A's calibration": True, "what the link brings": [a], "B measures after A": True,
+        "the newest for B": [b, a], "the newest for A": [b, a], "B knows A's name": True, "B shuts its own calibration": None,
+        "what A sees of a shut one": [a, "unread: " + b], "whose an elevated app's file is": installer}
 
 
 LOOKED_AT = {"it is moved by its name"}                  # why ``Windows.move`` is there; nothing depends on the answer
@@ -95,7 +99,9 @@ def probed(tmp_path, monkeypatch, capsys):
     prints."""
     disk = fake_ntfs.Security(kit_calib.ADMINISTRATORS)
     monkeypatch.setattr(kit_calib, "SYSTEM", disk)
+    monkeypatch.setattr(kit_calib, "within", kit_calib.within)                              # put back afterwards
     accounts, logons = {"a": fake_ntfs.A, "b": fake_ntfs.B}, []
+    disk.names = {sid: name for name, sid in accounts.items()}
 
     @contextlib.contextmanager
     def as_user(name, password):
@@ -141,7 +147,8 @@ def probed(tmp_path, monkeypatch, capsys):
 
 
 # What this disk cannot answer as Windows does: it lets B write where it may not.
-ONLY_WINDOWS = {"A's arm check", "a folder and a junction in their place"}
+ONLY_WINDOWS = {"A's arm check", "a folder and a junction in their place", "what A sees of a shut one",
+                "whose an elevated app's file is"}
 
 
 @pytest.mark.depsfree

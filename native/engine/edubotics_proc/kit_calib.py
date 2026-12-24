@@ -28,10 +28,23 @@ somebody else made, such a folder would lock a whole class out.
 
 ``SYSTEM`` is what the file system is asked: its owner, its access list, whether it is a reparse point. On POSIX, which is
 development only, the owner is the user id and the access list the mode.
+
+**Which of the accounts' calibrations is the newest** (C4-11). No clock says it: a school PC's is behind or ahead, a copy and
+a backup write what times they like, and the store itself writes a record anew whenever its target flag changes. What says it
+is what its account had SEEN. One account has the robot at a time (``owner.lock``), and at each start it writes down the
+fingerprints of all records that lie there (``seen.json``, in its own folder, in the order it first saw them). What it
+measures afterwards is newer than all of them, and none of them can say that of it: nobody has seen a record that is not
+measured yet. So a forger can call his own newer than what is there, as he can measure anew, and never than what comes.
+Only where neither had seen the other (a folder put back from a copy, a list that is lost, a file nobody could read that
+day) the time in the document is asked, which no copying changes.
 """
 
 from __future__ import annotations
 
+from concurrent.futures import Future
+import contextlib
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -39,8 +52,9 @@ import secrets
 import stat
 import struct
 import sys
+import threading
 import time
-from typing import NamedTuple, Optional
+from typing import Iterator, NamedTuple, Optional
 
 ADMINISTRATORS, LOCAL_SYSTEM, CREATOR_OWNER = "S-1-5-32-544", "S-1-5-18", "S-1-3-0"
 # Users may read what lies in the kit root and in the folder above it, and make, rename and delete nothing: any user can
@@ -79,6 +93,18 @@ _NO_STRANGER = re.compile(r"S-1-3-4|S-1-5-80-956008885-3418522649-1831038044-185
 _EVERYBODY = re.compile(r"S-1-1-0|S-1-2-0|S-1-5-4|S-1-5-11|S-1-5-32-54[56]|S-1-5-21(?:-[0-9]+){3}-51[34]")
 _NAME = re.compile(r"(S-1(?:-[0-9]+){2,}|[0-9]+)(?:\.[2-9])?")      # a SID; on POSIX a user id
 
+# The calibrations of a folder, by their kind: the names of autocal/store.py, which writes them.
+CALIBRATION = "calibration"
+RECORDS = {"arm_check": "arm_check.json", "camera_only": "camera_only.json"}
+VOLATILE = "target_removed"                  # the one key the store changes in a record that stays the same one
+SEEN = "seen.json"
+FILE_MAX = 1 << 18                           # a record has 3 KB, a list of 300 accounts 40
+OWN_S = 10.0
+ANSWER_S = 5.0                               # an open waits for as long as somebody else's oplock says: then without it
+ALL_S = 40.0                                 # all folders of a PC together
+_FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+UTC = re.compile(r"[0-9]{4}(?:-[0-9]{2}){2}T[0-9]{2}(?::[0-9]{2}){2}Z")
+
 
 class Ace(NamedTuple):
     kind: int
@@ -96,6 +122,44 @@ class Facts(NamedTuple):
     dacl: Optional[list]
 
 
+class Record(NamedTuple):
+    """One calibration file as it was read, once, through a handle whose owner and list were judged on that handle."""
+
+    folder: str                              # the name of the calibration folder it lies in
+    kind: str                                # of RECORDS
+    raw: Optional[bytes]                     # None: it is not the account's own, no plain file or longer than FILE_MAX
+    data: Optional[dict]                     # None as well: no JSON object
+    fingerprint: str
+    seen: dict                               # {fingerprint: its place} of its account's list
+    copy_of: Optional[str]                   # the folder it was copied from; it is nobody's measurement
+
+    @property
+    def created_utc(self) -> str:
+        given = self.data.get("created_utc")
+        return given if isinstance(given, str) and UTC.fullmatch(given) else ""
+
+    def is_newer_than(self, other: "Record") -> bool:
+        """Its account had seen the other one before it made this one."""
+        place = self.seen.get(other.fingerprint)
+        return place is not None and place < self.seen.get(self.fingerprint, len(self.seen))
+
+
+class List(NamedTuple):
+    """An account's ``seen.json``."""
+
+    seen: tuple = ()                         # fingerprints, in the order it first saw them
+    holds: Optional[dict] = None             # {"fingerprint", "folder"}: what its last start took, and whose it is
+    code: str = ""                           # why that one (edubotics_robot.kit_state)
+
+
+class Found(NamedTuple):
+    """What lies in the calibration folders of a PC. A folder in ``unread`` is there and could not be read."""
+
+    records: list
+    lists: dict                              # {folder: List}
+    unread: list
+
+
 class InTheWay(OSError):
     """What a user made cannot be moved out of the installer's way; the text is for whoever installs."""
 
@@ -107,20 +171,27 @@ class Blocked(Exception):
 def folder_verdict(path) -> str:
     """``ok``, or why nothing in a calibration folder may be read: ``name``, ``reparse``, ``owner_unreadable``,
     ``owner_mismatch``, ``dacl``."""
-    named = _NAME.fullmatch(Path(path).name)
-    if named is None:
+    if _NAME.fullmatch(Path(path).name) is None:
         return "name"
     try:
-        facts = SYSTEM.facts(path)
+        return _folder_verdict(path, SYSTEM.facts(path))
     except OSError:
         return "owner_unreadable"
+
+
+def _folder_verdict(path, facts: Facts) -> str:
     if facts.reparse or not facts.folder:
         return "reparse"
     if facts.owner is None:
         return "owner_unreadable"
-    if facts.owner != named[1]:
+    if facts.owner != sid_of(Path(path).name):
         return "owner_mismatch"
     return "ok" if _only_the_owner_writes(facts, facts.owner) else "dacl"
+
+
+def sid_of(folder: str) -> str:
+    """The account whose calibration folder has this name."""
+    return folder.partition(".")[0]
 
 
 def described(path, sid=None, private: bool = False) -> str:
@@ -153,7 +224,13 @@ def file_verdict(path, sid: str) -> str:
         return "owner_unreadable"
     if facts.reparse or facts.folder:
         return "reparse"
-    if facts.owner != sid:
+    return _inside_verdict(facts, sid)
+
+
+def _inside_verdict(facts: Facts, sid: str) -> str:
+    """What lies in an account's folder is Administrators' where that account's app ran with their rights: Windows gives a new
+    file to the group then. Nobody else can give one to it, and who is in it may change every file anyway."""
+    if facts.owner not in (sid, ADMINISTRATORS, LOCAL_SYSTEM):
         return "owner_mismatch"
     return "ok" if _only_the_owner_writes(facts, sid) else "dacl"
 
@@ -215,6 +292,140 @@ def untrusted_folders(kit_root) -> list:
         return []
     verdicts = ((name, folder_verdict(Path(kit_root, "calib", name))) for name in names)
     return [(name, verdict) for name, verdict in verdicts if verdict != "ok"]
+
+
+# ── the calibrations ─────────────────────────────────────────────────────────────────────────────────────────
+
+def fingerprint(data: dict) -> str:
+    """Of a record, whatever its target flag says and however it is written down."""
+    kept = {name: value for name, value in data.items() if name != VOLATILE}
+    return hashlib.sha256(json.dumps(kept, sort_keys=True).encode("ascii")).hexdigest()
+
+
+def survey(calib, own: str = "") -> Found:
+    """Every record of every trusted folder under ``calib``, read once. ``OSError``: the folder itself cannot be read.
+
+    A file that somebody has for a moment is asked for again for ``PATIENCE_S``, all of them together: a scanner costs a start
+    one second and not one for each account. The folder called ``own`` gets ``OWN_S``: without it nothing can be chosen. No
+    look at a folder can hold it for good."""
+    waiting, found = [name for name in sorted(os.listdir(calib)) if _NAME.fullmatch(name)], Found([], {}, [])
+    began = time.monotonic()
+    while waiting:
+        held = []
+        for name in waiting:
+            left = began + ALL_S - time.monotonic()
+            if left <= 0:
+                found.unread.append(name)
+                continue
+            try:
+                records, found.lists[name] = within(min(ANSWER_S, left), lambda name=name: _folder(Path(calib, name)))
+                found.records.extend(records)
+            except OSError as error:         # a TimeoutError is one
+                (held if getattr(error, "winerror", None) in (32, 33) else found.unread).append(name)
+        late = time.monotonic() - began
+        waiting = [name for name in held if late < (OWN_S if name == own else PATIENCE_S)]
+        found.unread.extend(name for name in held if name not in waiting)
+        if waiting:
+            time.sleep(POLL_S)
+    return found
+
+
+def within(seconds: float, action):
+    """What ``action`` returns, from a thread that is left behind when there is no answer in time."""
+    answer: Future = Future()
+
+    def run() -> None:
+        try:
+            answer.set_result(action())
+        except BaseException as error:       # noqa: BLE001 - whoever asked is told
+            answer.set_exception(error)
+    threading.Thread(target=run, daemon=True, name="kit-calib").start()
+    return answer.result(seconds)
+
+
+def _folder(path: Path) -> tuple:
+    """``(records, List)`` of one account; none of one that is not trusted. Its folder and the one inside stay open meanwhile,
+    so nobody puts another one or a link in their place between the verdict and the read."""
+    raws, sid = {}, sid_of(path.name)
+
+    def trusted(facts: Facts) -> bool:
+        return not facts.reparse and not facts.folder and _inside_verdict(facts, sid) == "ok"
+    with contextlib.suppress(FileNotFoundError), SYSTEM.held(path) as facts:
+        verdict = _folder_verdict(path, facts)
+        if verdict == "owner_unreadable":
+            raise PermissionError(f"{path}: whose it is cannot be read")
+        if verdict != "ok":
+            return [], List()
+        with SYSTEM.held(path / CALIBRATION) as facts:
+            if facts.reparse or not facts.folder or _inside_verdict(facts, sid) != "ok":
+                return [], List()
+            for name in (*RECORDS.values(), SEEN):
+                with contextlib.suppress(FileNotFoundError):
+                    raws[name] = SYSTEM.read(path / CALIBRATION / name, trusted, FILE_MAX)
+    own = _list(raws.get(SEEN))
+    seen, records = {mark: place for place, mark in enumerate(own.seen)}, []
+    for kind, name in RECORDS.items():
+        if name in raws:
+            data, mark = _document(raws[name])
+            is_a_copy = own.holds is not None and mark == own.holds["fingerprint"] and own.holds["folder"] != path.name
+            records.append(Record(path.name, kind, raws[name], data, mark, seen, own.holds["folder"] if is_a_copy else None))
+    return records, own
+
+
+def _document(raw: Optional[bytes]) -> tuple:
+    """The object in a file, as ``json.load`` of a text file has it, and its fingerprint; ``(None, "")`` for anything else, one
+    nested without end included."""
+    with contextlib.suppress(ValueError, RecursionError):
+        data = json.loads(raw.decode("utf-8")) if raw is not None else None
+        if isinstance(data, dict):
+            return data, fingerprint(data)
+    return None, ""
+
+
+def _list(raw: Optional[bytes]) -> List:
+    """What an account says it had seen; one that is damaged says nothing."""
+    data = _document(raw)[0] or {}
+    seen, holds, code = data.get("seen"), data.get("holds"), data.get("code")
+    if not isinstance(seen, list) or not all(isinstance(mark, str) and _FINGERPRINT.fullmatch(mark) for mark in seen):
+        return List()
+    if not (isinstance(holds, dict) and set(holds) == {"fingerprint", "folder"} and all(isinstance(value, str)
+            for value in holds.values()) and _FINGERPRINT.fullmatch(holds["fingerprint"]) and _NAME.fullmatch(holds["folder"])):
+        holds = None
+    return List(tuple(seen), holds, code if isinstance(code, str) else "")
+
+
+def originals(records) -> Iterator[Record]:
+    """What was measured, the newest first; a copy never is. Two that each call themselves the newer one prove nothing: one of
+    the two lists is not true. Only what the two say of each other counts, never what a third one says of both."""
+    left = sorted((record for record in records if record.data is not None and record.copy_of is None),
+                  key=lambda record: record.folder)
+    newer = [[one.is_newer_than(other) for other in left] for one in left]
+    beats = [[other for other in range(len(left)) if newer[one][other] and not newer[other][one]] for one in range(len(left))]
+    beaten = [0] * len(left)
+    for losers in beats:
+        for loser in losers:
+            beaten[loser] += 1
+    waiting = set(range(len(left)))
+    while waiting:
+        top = [one for one in sorted(waiting) if not beaten[one]] or sorted(waiting)
+        best = max(top, key=lambda one: (left[one].created_utc, left[one].kind == "camera_only"))
+        waiting.discard(best)
+        for loser in beats[best]:
+            beaten[loser] -= 1
+        yield left[best]
+
+
+def select(records, judge) -> tuple:
+    """``(record, verdict)`` of the one a start takes: the newest that ``judge`` calls „ok“. Without one, the newest that is
+    of another contract, which nothing uses: the node then says why. ``(None, "none")`` when there is neither."""
+    stale = None
+    for record in originals(records):
+        verdict = judge(record)
+        if verdict == "ok":
+            return record, verdict
+        if verdict == "contract_changed" and stale is None:
+            stale = record
+    return (stale, "contract_changed") if stale is not None else (None, "none")
 
 
 def ensure_private_folder(path, sid: str) -> bool:
@@ -312,12 +523,33 @@ class Posix:
     """Development: who owns a folder and what its mode lets others do. The user a mode names is root for Administrators."""
 
     def facts(self, path) -> Facts:
-        import stat
+        return self._facts(os.lstat(path))
 
-        info = os.lstat(path)
+    def _facts(self, info) -> Facts:
         others = [Ace(ALLOWED, 0, 0x2, "others")] if info.st_mode & 0o022 else []
         owner = str(info.st_uid) if info.st_uid else ADMINISTRATORS
         return Facts(stat.S_ISDIR(info.st_mode), stat.S_ISLNK(info.st_mode), owner, others)
+
+    @contextlib.contextmanager
+    def held(self, path):
+        yield self.facts(path)
+
+    def read(self, path, trusted, most: int) -> Optional[bytes]:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return None
+        number = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with open(number, "rb") as file:
+            if not trusted(self._facts(os.fstat(number))):
+                return None
+            raw = file.read(most + 1)
+        return raw if len(raw) <= most else None
+
+    def name_of(self, sid: str) -> Optional[str]:
+        import pwd
+
+        with contextlib.suppress(KeyError, ValueError):
+            return pwd.getpwuid(int(sid)).pw_name
+        return None
 
     def make_folder(self, path, sddl: str) -> bool:
         try:
@@ -361,12 +593,17 @@ class Windows:
                  wintypes.DWORD),
                 (self._kernel32, "SetFileInformationByHandle", wintypes.BOOL, wintypes.HANDLE, ctypes.c_int, pointer,
                  wintypes.DWORD),
+                (self._kernel32, "GetFileSizeEx", wintypes.BOOL, wintypes.HANDLE, pointer),
+                (self._kernel32, "ReadFile", wintypes.BOOL, wintypes.HANDLE, pointer, wintypes.DWORD, pointer, pointer),
                 (self._kernel32, "CreateDirectoryW", wintypes.BOOL, wintypes.LPCWSTR, pointer),
                 (self._kernel32, "CloseHandle", wintypes.BOOL, wintypes.HANDLE),
                 (self._kernel32, "LocalFree", pointer, pointer),
                 (self._advapi32, "OpenProcessToken", wintypes.BOOL, wintypes.HANDLE, wintypes.DWORD, out),
                 (self._advapi32, "LookupPrivilegeValueW", wintypes.BOOL, wintypes.LPCWSTR, wintypes.LPCWSTR, pointer),
                 (self._advapi32, "AdjustTokenPrivileges", wintypes.BOOL, wintypes.HANDLE, wintypes.BOOL, pointer, wintypes.DWORD,
+                 pointer, pointer),
+                (self._advapi32, "ConvertStringSidToSidW", wintypes.BOOL, wintypes.LPCWSTR, out),
+                (self._advapi32, "LookupAccountSidW", wintypes.BOOL, wintypes.LPCWSTR, pointer, pointer, pointer, pointer,
                  pointer, pointer),
                 (self._advapi32, "GetSecurityInfo", wintypes.DWORD, wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, out, out,
                  out, out, out),
@@ -392,15 +629,67 @@ class Windows:
         if code:
             raise ctypes.WinError(code)
 
-    def facts(self, path) -> Facts:
+    @contextlib.contextmanager
+    def _open(self, path, access: int, sharing: int = 0x7):
         import ctypes
 
-        handle = self._kernel32.CreateFileW(
-            str(path), 0x20000 | 0x80, 0x7, None, 3, 0x02000000 | 0x00200000, None)
-        # READ_CONTROL and FILE_READ_ATTRIBUTES, every sharing, OPEN_EXISTING; FILE_FLAG_BACKUP_SEMANTICS opens a folder,
-        # FILE_FLAG_OPEN_REPARSE_POINT the junction itself
+        handle = self._kernel32.CreateFileW(str(path), access, sharing, None, 3, 0x02000000 | 0x00200000, None)
+        # every sharing, OPEN_EXISTING; FILE_FLAG_BACKUP_SEMANTICS opens a folder, FILE_FLAG_OPEN_REPARSE_POINT the junction
+        # itself
         if handle in (None, ctypes.c_void_p(-1).value):
             raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            yield handle
+        finally:
+            self._kernel32.CloseHandle(handle)
+
+    def facts(self, path) -> Facts:
+        with self._open(path, 0x20000 | 0x80) as handle:                     # READ_CONTROL and FILE_READ_ATTRIBUTES
+            return self._facts(handle)
+
+    @contextlib.contextmanager
+    def held(self, path):
+        """The facts of a folder that nobody can rename, delete or replace until the block ends: without FILE_SHARE_DELETE,
+        which counts for a handle that may list the folder (FILE_LIST_DIRECTORY) and not for one that only asks about it."""
+        with self._open(path, 0x20000 | 0x80 | 0x1, 0x1 | 0x2) as handle:
+            yield self._facts(handle)
+
+    def read(self, path, trusted, most: int) -> Optional[bytes]:
+        """What stands in a file, by the one handle its owner and list are judged on; ``None`` for one that is not ``trusted``
+        or longer than ``most``."""
+        import ctypes
+        from ctypes import wintypes
+
+        with self._open(path, 0x80000000) as handle:                         # GENERIC_READ
+            size, got = ctypes.c_int64(), wintypes.DWORD()
+            if not trusted(self._facts(handle)):
+                return None
+            self._must(self._kernel32.GetFileSizeEx(handle, ctypes.byref(size)))
+            if size.value > most:
+                return None
+            buffer = ctypes.create_string_buffer(max(1, size.value))
+            self._must(self._kernel32.ReadFile(handle, buffer, size.value, ctypes.byref(got), None))
+            return buffer.raw[:got.value]
+
+    def name_of(self, sid: str) -> Optional[str]:
+        """The name of an account, ``None`` for one nobody knows here. A domain's is asked of its server, which may take long."""
+        import ctypes
+        from ctypes import wintypes
+
+        binary, use = ctypes.c_void_p(), ctypes.c_int()
+        name, domain = ctypes.create_unicode_buffer(257), ctypes.create_unicode_buffer(257)
+        if not self._advapi32.ConvertStringSidToSidW(sid, ctypes.byref(binary)):
+            return None
+        try:
+            found = self._advapi32.LookupAccountSidW(None, binary, name, ctypes.byref(wintypes.DWORD(257)), domain,
+                                                     ctypes.byref(wintypes.DWORD(257)), ctypes.byref(use))
+            return name.value if found else None
+        finally:
+            self._kernel32.LocalFree(binary)
+
+    def _facts(self, handle) -> Facts:
+        import ctypes
+
         descriptor = ctypes.c_void_p()
         try:
             tag = (ctypes.c_uint32 * 2)()                     # FILE_ATTRIBUTE_TAG_INFO: the attributes, the reparse tag
@@ -411,7 +700,6 @@ class Windows:
             return Facts(bool(tag[0] & 0x10), bool(tag[0] & 0x400), _sid_at(owner.value), _acl_at(dacl.value))
         finally:
             self._kernel32.LocalFree(descriptor)
-            self._kernel32.CloseHandle(handle)
 
     def _described(self, sddl: str):
         """The security descriptor of an SDDL text; ``LocalFree`` it."""

@@ -12,6 +12,7 @@ marshalling against its functions in Python; and by two real accounts on the Win
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import struct
@@ -444,11 +445,12 @@ def test_what_no_administrator_can_move_ends_the_installation_with_what_to_do(tm
 
 
 @pytest.mark.parametrize("facts, verdict", [
-    ({}, "ok"), ({"owner": B}, "owner_mismatch"), ({"owner": kit_calib.ADMINISTRATORS}, "owner_mismatch"),
-    ({"dacl": [Ace(0, 0, MODIFY, USERS)]}, "dacl"), ({"dacl": None}, "dacl"), ({"reparse": True}, "reparse"),
+    ({}, "ok"), ({"owner": B}, "owner_mismatch"), ({"owner": kit_calib.ADMINISTRATORS}, "ok"),
+    ({"owner": kit_calib.LOCAL_SYSTEM}, "ok"), ({"owner": None}, "owner_mismatch"), ({"dacl": [Ace(0, 0, MODIFY, USERS)]}, "dacl"), ({"dacl": None}, "dacl"), ({"reparse": True}, "reparse"),
     ({"folder": True}, "reparse")])
 def test_a_file_in_a_folder_is_judged_by_itself(kit, disk, facts, verdict):
-    """One that is moved in keeps the list it had: the folder's own „ok“ says nothing about it."""
+    """One that is moved in keeps the list it had: the folder's own „ok“ says nothing about it. Administrators' is what an app
+    writes that was started with their rights; nobody else can give them a file."""
     own = kit_calib.ensure_own_folder(kit, A, True)
     check = own / "arm_check.json"
     check.write_text("{}")
@@ -580,6 +582,7 @@ class StandInWindows(fake_dll.FakeDll):
 
     def __init__(self) -> None:
         self.paths = {}                       # path -> [attributes, owner bytes, acl bytes or None]
+        self.contents = {}
         self.calls, self.open, self.memory = [], [], {}
         self.shut, self.privileges, self.has = set(), set(), set(self.GRANTS)               # an administrator's token
 
@@ -670,6 +673,38 @@ class StandInWindows(fake_dll.FakeDll):
         dacl[0] = whole + len(sid) if acl is not None else None
         return 0
 
+    def do_GetFileSizeEx(self, handle, size):
+        import ctypes
+
+        ctypes.memmove(size, struct.pack("<q", len(self.contents[self.open[-1]])), 8)
+        return 1
+
+    def do_ReadFile(self, handle, buffer, length, got, overlapped):
+        import ctypes
+
+        assert handle == self.HANDLE and not overlapped
+        self.calls.append(("ReadFile", self.open[-1], length))
+        data = self.contents[self.open[-1]][:length]
+        ctypes.memmove(buffer, data, len(data))
+        ctypes.memmove(got, struct.pack("<I", len(data)), 4)
+        return 1
+
+    def do_ConvertStringSidToSidW(self, sid, binary):
+        if not sid.startswith("S-1-"):
+            return 0
+        binary[0] = self._held(sid_bytes(sid))
+        return 1
+
+    def do_LookupAccountSidW(self, system, binary, name, name_size, domain, domain_size, use):
+        import ctypes
+
+        assert system is None and all(ctypes.string_at(size, 4) == struct.pack("<I", 257) for size in (name_size, domain_size))
+        if self.memory[binary].raw != sid_bytes(A):
+            self.last_error = 1332                                                          # ERROR_NONE_MAPPED
+            return 0
+        ctypes.memmove(name, ctypes.create_unicode_buffer("Jörg"), 5 * ctypes.sizeof(ctypes.c_wchar))
+        return 1
+
     def do_CloseHandle(self, handle):
         assert handle == self.HANDLE
         self.open.pop()
@@ -749,6 +784,38 @@ def test_the_windows_half_asks_one_handle_and_frees_what_it_was_given(windows):
     assert not stand_in.memory and not stand_in.open
 
 
+def test_the_windows_half_reads_what_it_judged(windows):
+    """Owner, list and content through ONE handle: between two opens the owner of the file can put another one there."""
+    stand_in, system = windows
+    stand_in.paths["record"], stand_in.contents["record"] = [0x80, sid_bytes(A), acl_bytes([])], b"what stands there"
+    judged = []
+    assert system.read("record", lambda facts: judged.append(facts) or True, 100) == b"what stands there"
+    assert judged == [Facts(False, False, A, [])]
+    assert stand_in.calls == [("CreateFileW", "record", 0x80000000, 7, 3, 0x02200000), ("ReadFile", "record", 17)]
+    stand_in.calls.clear()
+    assert system.read("record", lambda facts: False, 100) is None and system.read("record", lambda facts: True, 16) is None
+    assert [call[0] for call in stand_in.calls] == ["CreateFileW"] * 2, "nothing of it is read"
+    stand_in.contents["record"] = b""
+    assert system.read("record", lambda facts: True, 16) == b""
+    with pytest.raises(FileNotFoundError):
+        system.read("nowhere", lambda facts: True, 16)
+    assert not stand_in.open and not stand_in.memory
+
+
+def test_the_windows_half_holds_a_folder_while_it_looks_into_it(windows):
+    """Without FILE_SHARE_DELETE nobody renames or replaces it; that counts only for a handle that may list it."""
+    stand_in, system = windows
+    stand_in.paths["folder"] = [0x10, sid_bytes(A), acl_bytes([])]
+    with system.held("folder") as facts:
+        assert facts == Facts(True, False, A, []) and stand_in.open == ["folder"]
+    assert stand_in.calls == [("CreateFileW", "folder", 0x20081, 3, 3, 0x02200000)] and not stand_in.open
+
+
+def test_the_windows_half_knows_the_name_of_an_account(windows):
+    stand_in, system = windows
+    assert (system.name_of(A), system.name_of(B), system.name_of("nobody's")) == ("Jörg", None, None) and not stand_in.memory
+
+
 @pytest.mark.parametrize("attributes", [0x10, 0x410, 0x80], ids=["a folder", "a junction", "a file"])
 def test_the_windows_half_sees_what_stands_in_a_file_s_place(windows, attributes):
     """Windows says „exists“ of a file and „access denied“ of a folder: neither is a reason to end the installation."""
@@ -793,3 +860,102 @@ def test_the_windows_half_makes_repairs_and_describes(windows):
     with pytest.raises(OSError):
         system.set_security("refused", f"D:P(A;OICI;FA;;;{A})")
     assert not stand_in.memory and not stand_in.open
+
+
+# ── the calibrations in the folders ──────────────────────────────────────────────────────────────────────────
+
+def put(kit, disk, sid: str, at: str, seen=(), holds=None, kind="arm_check", **more) -> str:
+    """A record of ``sid`` and the list beside it; the record's fingerprint. What ``edubotics_robot.kit_state`` makes of them is
+    ``test_kit_admit.py``'s, over real records."""
+    disk.account = sid
+    folder = kit_calib.ensure_own_folder(kit, sid, True) / kit_calib.CALIBRATION
+    folder.mkdir(exist_ok=True)
+    record = {"created_utc": at, **more}
+    (folder / kit_calib.RECORDS[kind]).write_text(json.dumps(record))
+    (folder / kit_calib.SEEN).write_text(json.dumps({"v": 1, "seen": list(seen), "holds": holds, "code": "own"}))
+    return kit_calib.fingerprint(record)
+
+
+def newest(kit) -> list:
+    return [(record.folder, record.created_utc) for record in kit_calib.originals(kit_calib.survey(kit / "calib").records)]
+
+
+def test_the_newest_is_the_one_whose_account_had_seen_the_others(kit, disk):
+    first = put(kit, disk, A, "2030-01-01T00:00:00Z")
+    second = put(kit, disk, B, "2020-01-01T00:00:00Z", seen=[first])
+    assert newest(kit) == [(B, "2020-01-01T00:00:00Z"), (A, "2030-01-01T00:00:00Z")]
+    put(kit, disk, A, "2010-01-01T00:00:00Z", seen=[first, second])
+    assert [folder for folder, _ in newest(kit)] == [A, B]
+    assert put(kit, disk, B, "2020-01-01T00:00:00Z", seen=[first, second], target_removed=True) == second
+    assert [folder for folder, _ in newest(kit)] == [A, B], "in its own list stands a record behind what it was newer than"
+
+
+def test_two_lists_that_contradict_each_other_prove_nothing(kit, disk):
+    first, second = (kit_calib.fingerprint({"created_utc": f"20{year}-01-01T00:00:00Z"}) for year in (10, 20))
+    put(kit, disk, A, "2010-01-01T00:00:00Z", seen=[second])
+    put(kit, disk, B, "2020-01-01T00:00:00Z", seen=[first])
+    assert [folder for folder, _ in newest(kit)] == [B, A], "the time in the document"
+
+
+def test_a_ring_of_claims_ends(kit, disk):
+    """Three lists of which each calls the next one older: no honest three do."""
+    others = [B.replace("1002", str(number)) for number in (1003, 1004)]
+    marks = [kit_calib.fingerprint({"created_utc": f"20{year}-01-01T00:00:00Z"}) for year in (10, 20, 30)]
+    for number, sid in enumerate((A, *others)):
+        put(kit, disk, sid, f"20{(10, 20, 30)[number]}-01-01T00:00:00Z", seen=[marks[(number + 1) % 3]])
+    assert len(newest(kit)) == 3 and newest(kit)[0][0] == others[1]
+
+
+LISTS = {"no JSON": "{", "a list": "[]", "marks that are none": '{"seen": ["x"]}', "a number in it": '{"seen": [7]}',
+         "nested without end": "[" * 100_000, "an object": '{"seen": {"a": 1}}', "nothing": "",
+         "a mark in capitals": json.dumps({"seen": ["A" * 64]}), "too long": '{"seen": []}' + " " * (1 << 18)}
+
+
+@pytest.mark.parametrize("text", LISTS.values(), ids=LISTS)
+def test_a_list_that_is_none_claims_nothing(kit, disk, text):
+    put(kit, disk, A, "2030-01-01T00:00:00Z")
+    put(kit, disk, B, "2020-01-01T00:00:00Z")
+    (kit / "calib" / B / kit_calib.CALIBRATION / kit_calib.SEEN).write_text(text)
+    found = kit_calib.survey(kit / "calib")
+    assert found.lists[B] == kit_calib.List() and [record.folder for record in kit_calib.originals(found.records)] == [A, B]
+
+
+@pytest.mark.parametrize("holds", [7, {}, {"fingerprint": "x", "folder": A}, {"fingerprint": "0" * 64, "folder": 7},
+                                   {"fingerprint": "0" * 64, "folder": "../x"}, {"fingerprint": "0" * 64}])
+def test_a_mark_that_is_none_makes_no_copy(kit, disk, holds):
+    put(kit, disk, B, "2020-01-01T00:00:00Z", holds=holds)
+    assert kit_calib.survey(kit / "calib").lists[B] == kit_calib.List((), None, "own")
+
+
+def test_a_folder_without_calibrations_is_no_error(kit, disk):
+    kit_calib.ensure_own_folder(kit, A, True)
+    (kit / "calib" / "alt").mkdir()
+    found = kit_calib.survey(kit / "calib")
+    assert found == kit_calib.Found([], {A: kit_calib.List()}, [])
+    with pytest.raises(OSError):
+        kit_calib.survey(kit / "nowhere")
+
+
+def test_a_folder_whose_owner_nobody_can_read_is_unread_and_not_empty(kit, disk):
+    own = kit_calib.ensure_own_folder(kit, A, True)
+    disk.change(own, owner=None)
+    assert kit_calib.survey(kit / "calib").unread == [A]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX's answers, for development")
+def test_the_survey_on_the_development_s_own_disk(tmp_path):
+    system, me = kit_calib.Posix(), str(os.getuid())
+    folder = tmp_path / "calib" / me
+    (folder / kit_calib.CALIBRATION).mkdir(parents=True)
+    record = folder / kit_calib.CALIBRATION / "arm_check.json"
+    record.write_text("{}")
+    (found, unread) = (kit_calib.survey(tmp_path / "calib"), [])
+    assert [one.data for one in found.records] == [{}] and found.unread == unread
+    assert system.name_of(me) and system.name_of("99999999") is None and system.name_of("x") is None
+    record.unlink()
+    os.symlink(tmp_path, record)
+    assert kit_calib.survey(tmp_path / "calib").records[0].data is None
+    record.unlink()
+    record.write_text("{}")
+    record.chmod(0o666)
+    assert kit_calib.survey(tmp_path / "calib").records[0].data is None

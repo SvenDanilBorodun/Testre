@@ -256,6 +256,46 @@ def probe(parent, a, b, said):
         tried("B reads A's arm check after the repair", read, check)
         tried("B overwrites A's arm check after the repair", write, check)
 
+    # ── the calibrations of the two (C4-11): each reads the other's and neither can touch it. On this thread, which is the
+    #    one that acts as somebody else ──
+    kit_calib.within = lambda seconds, action: action()
+    record_a, record_b = ({"created_utc": "20{}-01-01T00:00:00Z".format(year)} for year in (30, 20))
+    list_a, inside_b = own_a / "calibration" / kit_calib.SEEN, own_b / "calibration"
+
+    def newest():
+        found = kit_calib.survey(calib)
+        return [record.folder for record in kit_calib.originals(found.records)] + ["unread: " + name for name in found.unread]
+
+    def seen(*marks):
+        return json.dumps({"v": 1, "seen": marks, "holds": None, "code": ""})
+    with as_user(a[0], a[2]):
+        noted("A measures", lambda: (write(check, json.dumps(record_a)), write(list_a, seen())) and True)
+    with as_user(b[0], b[2]):
+        noted("B links to A's calibration", lambda: (
+            kit_calib.SYSTEM.make_folder(calib / (b[1] + ".2"), "O:" + b[1] + kit_calib.PRIVATE_SDDL.format(sid=b[1])),
+            linked(calib / (b[1] + ".2") / "calibration", own_a / "calibration"),
+            (calib / (b[1] + ".2") / "calibration" / "arm_check.json").exists())[-1])
+        noted("what the link brings", newest)
+        noted("B measures after A", lambda: (os.mkdir(inside_b), write(inside_b / "arm_check.json", json.dumps(record_b)),
+                                             write(inside_b / kit_calib.SEEN, seen(kit_calib.fingerprint(record_a)))) and True)
+        noted("the newest for B", newest)
+        noted("B knows A's name", lambda: kit_calib.SYSTEM.name_of(a[1]) == a[0])
+        tried("B holds A's folder while it looks", lambda: kit_calib.SYSTEM.held(own_a / "calibration").__enter__())
+    with as_user(a[0], a[2]):
+        noted("the newest for A", newest)
+    with as_user(b[0], b[2]):
+        tried("B writes in A's list", write, list_a)
+        tried("B replaces A's list", os.replace, inside_b / kit_calib.SEEN, list_a)
+        noted("B shuts its own calibration", kit_calib.SYSTEM.set_security, inside_b / "arm_check.json", "D:P(A;;FA;;;" + b[1] + ")")
+    with as_user(a[0], a[2]):
+        noted("what A sees of a shut one", newest)
+
+    def of_an_administrator():
+        """Whose a file is that an elevated app writes in a folder of its account."""
+        write(own_a / "calibration" / "elevated", "x")
+        return owners(own_a / "calibration" / "elevated")[0]
+    noted("whose an elevated app's file is", of_an_administrator)
+
     def the_administrator_first():
         """The first start of an account that is an administrator, elevated: the folder is the person's, not the group's."""
         from edubotics_station import ports

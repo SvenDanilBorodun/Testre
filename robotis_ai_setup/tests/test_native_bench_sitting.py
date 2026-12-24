@@ -145,6 +145,7 @@ class SittingCase(unittest.TestCase):
 
         def ask(prompt):
             self.asked.append(prompt)
+            self.assertLess(self.asked[-20:].count(prompt), 20, prompt)
             for words, said in list(answers.items()):
                 if words in prompt:
                     if isinstance(said, list):
@@ -421,7 +422,7 @@ class Runner(SittingCase):
 
     def test_only_go_starts_a_step(self):
         """„n" and an Enter alone started it once."""
-        self.assertEqual(self.play(1, {"go starts it": ["", "n", "no", "y", "q"]}), 1)
+        self.assertEqual(self.play(1, {"go starts it": [""], "Please type go": ["n", "no", "y", "", "q"]}), 1)
         self.assertEqual(self.started, [])
 
     def test_a_board_of_an_older_build_is_flashed(self):

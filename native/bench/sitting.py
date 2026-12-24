@@ -637,8 +637,7 @@ class Runner:
     def docs(self):
         return records.load(self.rig.get("records_dir"))
 
-    def next(self):
-        docs = self.docs()
+    def next(self, docs):
         for step in self.steps:
             if step.name not in self.skipped and state_of(step, docs, self.rig)[0] == "next":
                 return step
@@ -695,19 +694,21 @@ class Runner:
             self.say(f"An earlier run ended without a word; its record up to then: {folder}")
         self.say("BEFORE ANYTHING ELSE:\n" + "\n".join(f"  - {line.replace('**', '')}" for line in ways_out(self.number)))
         self.put_back_first()
+        docs = self.docs()                # read again only when a program ran: every raw file of every record is checked in it
         while True:
-            for line in overview(self.number, self.docs(), self.rig):
+            for line in overview(self.number, docs, self.rig):
                 self.say(line)
-            step = self.next()
+            step = self.next(docs)
             if step is not None and open_trial(self.rig) is not None and not step.name.startswith("trial-"):
                 self.put_back_first()     # his „put back" was left out or failed: every other program would refuse
+                docs = self.docs()
                 continue
             if step is None:
-                left = [s.name for s in self.steps if state_of(s, self.docs(), self.rig)[0] in ("next", "waits")]
+                left = [s.name for s in self.steps if state_of(s, docs, self.rig)[0] in ("next", "waits")]
                 self.say("This sitting is complete. Lay the arm down, 12 V off." if not left else
                          f"What is left was skipped or waits for it: {', '.join(left)}. Lay the arm down, 12 V off.")
                 return 1 if left else 0
-            left = step.left(self.docs(), self.rig)
+            left = step.left(docs, self.rig)
             argv = command_of(step, self.rig, left)
             self.say(f"\nNEXT: {step.name}, about {step.minutes} min: {step.what}.\n  You should see: {step.see}.\n  If not: {step.otherwise}.\n"
                      f"  {announcement_of(step, self.rig, left).what}\n  {printable(argv)}")
@@ -721,7 +722,8 @@ class Runner:
             code = self.start(argv)
             if step.name == "checklist-limp":
                 self.on_chip = None       # its item „diag-unsigned" flashes the board itself
-            still = step.left(self.docs(), self.rig)
+            docs = self.docs()
+            still = step.left(docs, self.rig)
             if not still:
                 self.say(f"{step.name}: recorded.")
                 continue
@@ -732,7 +734,7 @@ class Runner:
 
 def note_change(ask, rig, script=__file__):
     """The operator's word that the arm is another one: a record, and everything measured before it is „older“ (``records.changes``)."""
-    what = ask("What was changed (e.g. servo 3 replaced; a new supply)? Everything measured before is measured again. Ctrl+C: nothing was changed. ").strip()
+    what = ask("What was changed (e.g. servo 3 replaced; a new supply)? What was measured before counts no more. Ctrl+C: nothing was changed. ").strip()
     while not what:
         what = ask("In a few words, please: ").strip()
     about = argparse.Namespace(**{key: rig.get(key, "") for key in ("arm_serial", "supply", "pc_model", "os_build", "cpu", "ram_gb", "power")})

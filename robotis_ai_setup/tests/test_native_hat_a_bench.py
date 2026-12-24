@@ -39,7 +39,7 @@ import b1_bus_timing as b1  # noqa: E402
 import b3_port_open_reset as b3  # noqa: E402
 import coreharness as ch  # noqa: E402
 import s13c_echo_latency as s13c  # noqa: E402
-from lib import hat_link  # noqa: E402
+from lib import bench_bus, hat_link  # noqa: E402
 
 DIAG = 3
 RECORD_KEYS = {"schema", "record_id", "gate", "script", "script_sha256", "repo_commit", "started_at", "operator",
@@ -117,7 +117,9 @@ class B1AgainstTheCore(_WithBoard):
         self.assertIsNotNone(link.probe())
         tmp = self.tmp()
         prompts = []
-        with contextlib.redirect_stdout(io.StringIO()):
+        # this board only answers commands: it sends no HEALTH, so nothing tells whether its servos hold
+        off = mock.patch.object(hat_link, "seen", lambda _link: bench_bus.Seen((), ()))
+        with contextlib.redirect_stdout(io.StringIO()), off:
             # 8 cycles: this board runs as fast as the host can, and a longer run would rightly fail against the host's clock
             verdict = b1.run(link, _args(tmp, cycles=8, period_us=10_000, shapes=[1, 2, 3, 4, 5]),
                              "2026-12-07T00:00:00Z", ask=prompts.append)

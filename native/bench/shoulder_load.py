@@ -241,7 +241,8 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     if ended is not None:
         raise ended
     keyboard.go(ask, bench_arm.LIMP_AT_END)
-    arm.torque_off()
+    if not arm.torque_off():
+        raise SystemExit(bench_arm.TORQUE_OFF_FAILED)
     return summary
 
 
@@ -258,11 +259,8 @@ def main(argv=None):
     bench_bus.require_bench(args)
     started_at = record.utc_now()
     arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_servos(args.port, bench_bus.ARM_IDS)))
-    try:
-        with arm:
-            summary = run(arm, args, started_at)
-    except (KeyboardInterrupt, EOFError):
-        return 130
+    with arm:
+        summary = run(arm, args, started_at)
     return 1 if summary.get("not_run") else 0
 
 

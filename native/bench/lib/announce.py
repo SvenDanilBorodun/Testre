@@ -40,7 +40,7 @@ CTRL_C = {
     ASKS: "Ctrl+C: the arm stops and holds where it stands; what was measured is kept. At HOME the program then asks before it lets the arm go; anywhere "
           "else NOBODY lets it go: a hand under the forearm, the 12 V off. When the cable is out, the lid is closed or the computer dies, it holds "
           "too, and nobody lets it go.",
-    LIMP: "Ctrl+C: the program ends; the arm was limp the whole time.",
+    LIMP: "Ctrl+C: the program ends; it switches nothing on.",
 }
 STAND = (f"Nobody and nothing within {FREE_CM} cm of the middle of its base. You stand outside that, a hand at the 12 V switch.")
 UNDER = f"Under the arm lies only the flat cushion, at most {CUSHION_CM} cm high. The camera tower is taken off."

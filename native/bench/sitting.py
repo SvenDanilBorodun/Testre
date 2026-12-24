@@ -576,7 +576,7 @@ def ways_out(number):
     decides who holds the arm."""
     said = [(s, of_the_page(s.name)) for s in SITTINGS[number].steps]
     moving = {a.by for _s, a in said if a.claw is not None}
-    out = [PULL] if moving else ["The arm's servos have 12 V but no torque: they stay limp. One that goes stiff, "
+    out = [PULL] if moving else ["Today no program switches a servo on, but they have 12 V. One that goes stiff, "
                                "or something that smells, smokes or gets warm: pull the 12 V plug."]
     for by, where in ((announce.SERVOS, "SW1 in the set-up position, today's driver"), (announce.ASKS, "SW1 in the set-up position, today's driver"),
                       (announce.BOARD, "SW1 in the ESP32 position, the board")):
@@ -699,7 +699,9 @@ class Runner:
     def ready(self, step):
         """The plugs, the switch and the image as the step needs them; False when they are not. A trial's value is gone with the 12 V: while one is
         open nothing is asked about it, nor about a plug, which would want it off."""
-        want = step.before if open_trial(self.rig) is None else {k: v for k, v in step.before.items() if k != "power" and k not in before.PLUGS}
+        want = step.before
+        if self.have and open_trial(self.rig) is not None:        # a sitting that has heard nothing yet knows of no plug (``put_back_first``)
+            want = {k: v for k, v in want.items() if k != "power" and k not in before.PLUGS}
         for change in before.changes(self.have, want):
             keyboard.go(self.ask, change.question(self.have.get("power")))
             self.have[change.thing] = change.state
@@ -731,6 +733,9 @@ class Runner:
         back = every_step().get({"acc85": "trial-85-back", "p16": "trial-p16-back"}.get(name))
         while back is not None and open_trial(self.rig) is not None:
             self.say(f"The servos may still carry the trial value „{name}“ from before: it is put back first.")
+            # a run made with it counts only if the 12 V was on until now; and on another day nothing is plugged in
+            if not self.have and keyboard.yes(self.ask, "Has the 12 V stayed on since then, and is every plug still in? (y/n) "):
+                self.have = {thing: back.before[thing] for thing in ("usb", "servo")}
             self.ready(back)
             self.start(command_of(back, self.rig, []))
             if open_trial(self.rig) is not None:
@@ -741,6 +746,13 @@ class Runner:
         gate = next((d for d in reversed(docs) if d["rig"]["arm_serial"] == self.rig["arm_serial"]), None)
         low = gate and gate["summary"].get("hangs")
         return hat_bars.hanging(low) if low else f"{step.otherwise}."
+
+    def last_words(self):
+        """Of a sitting he ended with Ctrl+C: what is recorded, whether the arm may still stand, and what the servos carry."""
+        name, words = open_trial(self.rig), "The sitting stops here. What is recorded is not asked again."
+        if self.have and self.have.get("power") is None:
+            words += f"\n{before.POWER['off'].does}." if name is None else f"\n{before.STANDS}"
+        return words + (f"\nThe servos may still carry the trial value „{name}“, as long as the 12 V is on. The next sitting puts the old one back first." if name else "")
 
     def leave_out(self, step):
         """For this sitting. A trial's run that is left out takes its „set" with it, or that one would come again and again."""
@@ -842,7 +854,12 @@ def does(args):
     if args.list:
         print("\n".join(overview(number, records.load(rig.get("records_dir")), rig)))
         return 0
-    return Runner(number, rig).run()
+    runner = Runner(number, rig)
+    try:
+        return runner.run()
+    except (KeyboardInterrupt, EOFError):
+        print(f"\n{runner.last_words()}")
+        return 1
 
 
 if __name__ == "__main__":

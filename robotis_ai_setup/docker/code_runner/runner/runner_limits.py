@@ -20,7 +20,7 @@ a read here would be dead code with a live-looking name.
 
 from __future__ import annotations
 
-import resource
+import sys
 
 # ── RpcLimits twin (robot_api.RPC_LIMITS) ──────────────────────────────────
 MAX_CALLS_PER_S = 200.0
@@ -141,7 +141,12 @@ def apply_rlimits(language: str) -> None:
 
     Called by ``student_main.py`` (Python), ``sandbox_exec.py`` (javac/java)
     and ``work_helper.py`` as their first action; a limit lowered here binds
-    every child they exec or fork because soft and hard are set together."""
+    every child they exec or fork because soft and hard are set together.
+    Windows has none: there the run's Job Object binds it from outside
+    (``native/sandbox``)."""
+    if sys.platform == 'win32':
+        return
+    import resource
     limits = (
         (resource.RLIMIT_AS, RLIMIT_AS_BYTES[language]),
         (resource.RLIMIT_NPROC, RLIMIT_NPROC),

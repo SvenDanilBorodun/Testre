@@ -420,6 +420,8 @@ class CodeProgram:
             # within the bound.
             self.request_stop()
             raise WorkflowError(code_errors_de.sentence('runner_crashed'))
+        if (kind := exited.get('kind')) in ('memory', 'killed', 'refused'):   # the native app's broker: a limit, or no start
+            self._raise_error(ctx, on_block_change, session, {'kind': kind})
         code = exited.get('code')
         if isinstance(code, int) and code != 0:
             self._raise_error(ctx, on_block_change, session,

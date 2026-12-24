@@ -109,7 +109,6 @@ ARMS_FOUND_DE = "Beide Arme erkannt."
 FOLLOWER_FOUND_DE = "Follower-Arm erkannt, kein Leader-Arm."
 LEADER_MISSING_DE = "An diesem Roboter ist kein Leader-Arm angeschlossen."
 TELEOP_MISSING_DE = "Diese Version von EduBotics kann den Leader-Arm noch nicht verwenden."
-SANDBOX_MISSING_DE = "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
 UPDATE_MISSING_DE = "Diese Version von EduBotics kann sich noch nicht selbst aktualisieren."
 STOP_FIRST_DE = "Bitte zuerst die Umgebung stoppen."
 

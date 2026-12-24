@@ -35,6 +35,7 @@ def test_a_logoff_gives_the_recorder_four_seconds_and_leaves_the_arm_alone(tmp_p
     ``session_end``, so ``shutdown`` follows it at once: that is what makes it finalize."""
     with StationProcess(tmp_path, robot={"finalizes_s": 1.0}) as station:
         station.start_the_environment()
+        station.stage.wait_for("arm-link", "asked", 2)                      # the look's „look" and the tier's „hello"
         asked = time.monotonic()
         station.channel.send("shutdown", reason="session_end")
         assert station.ended() == 0

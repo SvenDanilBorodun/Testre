@@ -507,11 +507,13 @@ def rung_end_to_end() -> None:
         kill_s = time.monotonic() - t0
         _check(tail and tail[-1].get('ev') == 'exited' and tail[-1].get('code') != 0,
                f'kill: {tail}')
-        _check(not any(_alive(p) for p in S.student_pids()), 'a student process survived the kill')
-        # `exited` precedes the remove helper; the slot is released after it.
+        # `exited` precedes the remove helper, which runs as the student's user
+        # too; the slot is released after it.
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and os.listdir(L.WORK_DIR):
+        while time.monotonic() < deadline and (
+                os.listdir(L.WORK_DIR) or any(_alive(p) for p in S.student_pids())):
             time.sleep(0.05)
+        _check(not any(_alive(p) for p in S.student_pids()), 'a student process survived the kill')
         _check(not os.listdir(L.WORK_DIR), f'/work not cleared: {os.listdir(L.WORK_DIR)}')
 
         # 7. a run whose start connection is DROPPED is killed too

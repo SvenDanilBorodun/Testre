@@ -41,6 +41,20 @@ asks for the process's token, which a thread acting as a standard user is refuse
 Windows' refusal looked like a wall. Twelve random years passed and two hundred did not: our copy, standing in for an original
 that cannot be read, claimed more than its start knew. A full disk made a good record count as unfit.
 
+**What an independent check found, and what it changed.** The order held against some 13 900 random starts; three things around it
+did not. A good calibration of one's own was opened a second time to be judged, and when a scanner had it for those 20 ms it was
+called old and an older one of another account came into force for good. Judging now needs no file: the bytes the look has read
+go through the store's own verdict. The same class sat in the store, where a held file read as „none“ and would have set the arm
+model back to the nominal arm until the next write. „Sie ist die neueste für diesen Roboter“ was said of older ones, and once of
+none: the sentence came from the choice, not from what the folder held afterwards. And a step that had told the student that it
+had failed came into force at the next start, for the whole kit, when a scanner kept its file from being deleted: such a file has
+a note beside it now. Also from the check: the arm check holds the calibration mode until its result is in force, the tower has a
+bound against the plate, and „Arme verbinden“ waits five seconds for the page's look and not forty.
+
+**Two more of the same kind came up in the repair.** Our copy, standing in for an original that cannot be read, was judged by
+what its account had seen last; four hundred random years with starts that see nothing took that apart three times, until each
+list said only what it can know. And what has no answer now stays in force instead of giving way to a date.
+
 **Measured** (macOS, native 3.13.18): a start with 300 accounts that each measured takes 0.3 s for the choice. Whether the mat
 check notices another robot, simulated over 24 V1 kits: with another whole kit (arm, plate, tower, mat, camera) it refused 489 of
 552 pairs and passed 63; another arm alone on the same plate it cannot see at all, and the joint offsets of two arms differ by

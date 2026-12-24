@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "the arm bridge's rule refers to ClockMap, whose file it does not govern",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/communication/capture_timeline.py']"
+ ]
+}

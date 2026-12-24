@@ -21,12 +21,13 @@ import time
 from typing import Optional
 
 from edubotics_capture import mf_devices
-from edubotics_capture.today import win_camera
+from edubotics_capture.today import capture_clock, win_camera
 
 LOOKS = 3                        # a camera that goes and comes during each of three opens has a broken cable
 HUNG_S = 30                      # a read of a silent camera takes 10 s (OpenCV's wait), the longest open seen 12 s
 CLAIM_S = 12.0                   # whoever has it gives it back within one read
 TICK_S = 1.0
+SAMPLE_S = 1.0                   # a diagnostic
 
 ABSENT, IN_USE, PRIVACY, UNSTEADY, HUNG = "absent", "in_use", "privacy", "unsteady", "hung"
 
@@ -56,13 +57,16 @@ class Camera:
     def __init__(self, cameras: "Cameras", link: str, source) -> None:
         self._cameras, self.link, self._source = cameras, link, source
         self.mode = source.mode
+        self.sample = None                       # (Media Foundation's time in ms, ours in ns) of a picture, a second old at most
+        self._sampled = float("-inf")
 
     def read(self) -> tuple:
         with self._cameras.in_driver(self.link):
-            return self._source.read()
-
-    def sample_ms(self) -> float:
-        return self._source.sample_ms()
+            got = self._source.read()
+        if got[0] and time.monotonic() - self._sampled >= SAMPLE_S:
+            self._sampled = time.monotonic()
+            self.sample = self._source.sample_ms(), capture_clock.capture_clock_ns()
+        return got
 
     def release(self) -> None:
         try:
@@ -73,6 +77,8 @@ class Camera:
 
 
 class Cameras:
+    """``open_source``: a backend's (``backend.open_source``); ``plugged`` counts as it does."""
+
     def __init__(self, open_source, plugged=mf_devices.plugged, why_not=mf_devices.why_not,
                  is_blocked=win_camera.camera_privacy_blocked) -> None:
         self._open_source, self._plugged, self._why_not, self._is_blocked = open_source, plugged, why_not, is_blocked

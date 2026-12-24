@@ -110,7 +110,9 @@ def test_a_cut_or_wrong_size_jpeg_never_reaches_the_bus(bad):
     camera = fake_pc.Camera("wrist", fps=50.0, frames=[good, bad, bad, good, bad, good])
     with Running(camera, gripper=camera) as running:
         running.ingest.wait_for(0, 10)
-        running.wait_for_state("gripper", dropped=3)
+        (reader,) = running.bridge.workers
+        wait_until(lambda: reader.refused == 3)
+        wait_until(lambda: running.states and running.states[-1][1]["gripper"]["dropped"] >= 3)
     assert {frame.jpeg for frame in running.ingest.of(0)} == {good}
 
 
@@ -153,8 +155,16 @@ def test_a_picture_nobody_may_turn():
     camera = fake_pc.Camera("wrist", frames=[turned(fake_pc.picture("oben"))])
     with Running(camera, gripper=camera) as running:
         got = running.ingest.wait_for(0, 3)[-1].jpeg
-    assert b"Exif" not in got
-    assert np.abs(pixels(got).astype(int) - pixels(fake_pc.picture("oben"))).mean() < 3
+    assert got == fake_pc.picture("oben")
+
+
+def test_a_tower_s_picture_is_turned_by_nobody_either():
+    upright = fake_pc.picture("oben", 1920, 1080)
+    camera = fake_pc.Camera("tower", fps=30.0, frames=[turned(upright)])
+    with Running(camera, profile="tower_v1", scene=camera) as running:
+        assert running.ingest.wait_for(16)[-1].jpeg == upright
+        outside = running.ingest.wait_for(1)[-1].jpeg
+    assert outside == picture.encoded(scene_split.outside_from_jpeg(upright), bridge_module.CAPTURE_JPEG_QUALITY)
 
 
 @pytest.mark.parametrize("sampling, restart", [(0x211111, 0), (0x221111, 0), (0x111111, 0), (0x211111, 8)])
@@ -196,12 +206,12 @@ def test_the_stamp_is_the_after_read_clock(monkeypatch):
 def test_a_slow_derivation_never_delays_the_stamps(monkeypatch):
     """Acceptance 6: 40 ms for each tower picture at 30 a second. The read thread goes on in the camera's time; what is not
     derived is counted, and the rate falls for everybody to see."""
-    derive = scene_split.derive_outside
+    derive = scene_split.outside_from_jpeg
 
-    def slowly(frame, **how):
+    def slowly(jpeg):
         time.sleep(0.040)
-        return derive(frame, **how)
-    monkeypatch.setattr(scene_split, "derive_outside", slowly)
+        return derive(jpeg)
+    monkeypatch.setattr(scene_split, "outside_from_jpeg", slowly)
     camera = fake_pc.Camera("tower", fps=30.0)
     stamps: list = []
     put = bridge_module.Mailbox.put
@@ -405,7 +415,7 @@ def test_the_tower_s_three_pictures_come_from_one(tmp_path):
         state = json.loads(running.ingest.wait_for(17)[-1].jpeg)
     assert studio.jpeg == fake_pc.picture("tower", 1920, 1080)
     assert picture.is_whole(outside.jpeg, (640, 480))
-    derived = scene_split.derive_outside(np.frombuffer(studio.jpeg, np.uint8), passthrough=True)
+    derived = scene_split.outside_from_jpeg(studio.jpeg)
     assert outside.jpeg == picture.encoded(derived, bridge_module.CAPTURE_JPEG_QUALITY)
     assert state["profile_id"] == scene_split.profile_id(95) and state["state"] == "streaming", state
 

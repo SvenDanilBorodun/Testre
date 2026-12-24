@@ -101,7 +101,7 @@ def main(argv=None, *, cameras=None, verdict=None) -> None:
 
     verdict = verdict or opencv.check()
     (_LOGGER.error if verdict.code else _LOGGER.info)(verdict.why or "cameras can be opened")
-    cameras = cameras or _cameras.Cameras(backend.open_source(backend.CAPTURE_BACKEND))
+    cameras = cameras or _cameras.Cameras(backend.open_source(backend.CAPTURE_BACKEND), backend.plugged)
     station.operations = operations = Operations(station.send, cameras, pictures, verdict)
     threading.Thread(target=_watch_for_hangs, args=(cameras, operations), daemon=True, name="hangs").start()
     while (event := station.events.get()) is not None:

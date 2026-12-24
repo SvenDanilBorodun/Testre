@@ -6,12 +6,13 @@
 
 A camera that sends JPEGs of the recorded size is passed on byte for byte: two lossy steps to a training picture (the
 camera's own and the video), as LeRobot has. Everything else is decoded, cut to 4:3 and encoded once. What goes out is a
-JPEG that every reader takes: whole, of its one size, with its Huffman tables, and turned by nobody.
+JPEG that every reader takes for the same picture: whole, of its one size, and ``plain``, for which no bit of the picture
+itself changes:
 
 * **Tables.** Many webcams leave the Huffman tables out, as motion JPEG allows. OpenCV and today's Chromium put the
-  standard's in; a reader that does not shows nothing. They are put in here, where the picture leaves: no other bit changes.
-* **Orientation.** The recorder and the cloud ignore an EXIF orientation, a browser follows it: the page would show another
-  picture than the dataset holds. Such a JPEG is not passed on but encoded anew, which drops the tag.
+  standard's in; a reader that does not shows nothing. They are put in here.
+* **Orientation.** The recorder and the cloud ignore an EXIF orientation, a browser and Roboter Studio follow it: the page
+  would show another picture than the dataset holds. The segment it stands in (APP1) is taken out.
 """
 
 from __future__ import annotations
@@ -46,8 +47,11 @@ def is_whole(jpeg: bytes, size: tuple) -> bool:
     return scene_split.jpeg_complete(jpeg) and scene_split.jpeg_size(jpeg) == size
 
 
-def with_tables(jpeg: bytes) -> bytes:
-    """``jpeg`` itself, or with the standard's tables in front of its first scan when it has none."""
+def plain(jpeg: bytes) -> bytes:
+    """``jpeg`` itself, or without its APP1 segments, or with the standard's tables in front of its scan when it has none."""
+    while (found := scene_split._header_segment(jpeg, _APP1)) is not None and found[0] in _APP1:
+        at = found[1]                            # behind the marker, at the segment's length
+        jpeg = jpeg[:at - 2] + jpeg[at + int.from_bytes(jpeg[at:at + 2], "big"):]
     found = scene_split._header_segment(jpeg, _TABLES)
     if found is None or found[0] in _TABLES:
         return jpeg
@@ -55,18 +59,12 @@ def with_tables(jpeg: bytes) -> bytes:
     return jpeg[:scan] + STANDARD_TABLES + jpeg[scan:]
 
 
-def _is_turned(jpeg: bytes) -> bool:
-    """Whether it carries an EXIF block, where an orientation would stand. No webcam we know writes one."""
-    found = scene_split._header_segment(jpeg, _APP1)
-    return found is not None and found[0] in _APP1 and jpeg[found[1] + 2:found[1] + 6] == b"Exif"
-
-
 def recorded(picture: Picture, quality: int) -> Optional[bytes]:
     """The JPEG of ``SIZE`` a role sends for ``picture``; ``None`` for one no decoder takes."""
     jpeg, image = picture
     if jpeg is not None:
-        if scene_split.jpeg_size(jpeg) == SIZE and not _is_turned(jpeg):
-            return with_tables(jpeg)
+        if scene_split.jpeg_size(jpeg) == SIZE:
+            return plain(jpeg)
         image = _decoded(jpeg)
     if image is None:
         return None

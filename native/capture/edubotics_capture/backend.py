@@ -12,6 +12,7 @@ cameras (C4-10c) is another entry of ``open_source`` and nothing else.
 
 from __future__ import annotations
 
+from edubotics_capture import mf_devices
 from edubotics_capture.today import win_camera
 
 CAPTURE_BACKEND = "opencv"
@@ -39,5 +40,13 @@ class OpenCvSource:
 
 
 def open_source(name: str):
-    """``open(index, tower) -> source`` of a backend; the index is ``mf_devices.plugged``'s."""
+    """``open(index, tower) -> source`` of a backend; the index is ``plugged``'s."""
     return {"opencv": OpenCvSource}[name]
+
+
+def plugged() -> list:
+    """The cameras in the order this backend counts them: DirectShow's under ``EDUBOTICS_CAMERA_BACKEND=dshow``, by
+    ``win_camera``'s own reading of it."""
+    import cv2
+
+    return mf_devices.plugged(dshow=win_camera._capture_backend(cv2) == cv2.CAP_DSHOW)

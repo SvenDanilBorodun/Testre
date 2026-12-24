@@ -12,7 +12,7 @@ and ``Sender`` sends; the tower's ``TowerWorker`` is today's tower worker with i
   without a word.
 * **A role's camera is a ``Seat``**, never a number: it is asked for by its link at each open, and a camera nobody is sure of
   any more sends nothing from that moment on (``roles``).
-* **What goes out is whole, of its size, and young** (c). A picture older than ``STALE_NS`` would be placed at another moment
+* **What a role sends is whole, of its size, and young** (c). A picture older than ``STALE_NS`` would be placed at another moment
   than it was taken (``capture_timeline.ClockMap.MAX_LAG_S``): after a connection that broke, the old one is not sent.
 * Nothing goes to a listener that has not proved itself (``ingest_handshake``).
 """
@@ -87,7 +87,6 @@ class Reading:
         self._camera, self._stopped, self._is_wanted, self._clock = camera, stopped, is_wanted, clock
         self.refused = 0
         self.why = ""
-        self.sample = None                       # (Media Foundation's time in ms, our stamp), once a second: a diagnostic
 
     def __iter__(self):
         last, any_yet, failed, refused_since = self._clock(), False, 0, 0
@@ -100,8 +99,6 @@ class Reading:
             capture_ns = capture_clock.capture_clock_ns()
             now = self._clock()
             if ok and self._is_good(jpeg):
-                if not any_yet or now - noted >= 1.0:
-                    noted, self.sample = now, (self._camera.sample_ms(), capture_ns)
                 last, any_yet, refused_since = now, True, 0
                 yield picture.Picture(jpeg, bgr), capture_ns
                 continue
@@ -132,6 +129,7 @@ class Seat:
         self.role, self.tower = role, tower
         self.name_de = texts_de.ROLES_DE["tower" if tower else role]
         self._cameras, self._roles, self._look = cameras, roles, look
+        self.camera: Optional[_cameras.Camera] = None            # the last one that opened
         self.state = OPENING
         self.sentence = ""
         self.is_compressed = True
@@ -165,7 +163,7 @@ class Seat:
         except _cameras.Unavailable as why:
             self.is_(why.cause)
             raise
-        self.is_compressed = camera.mode.passthrough
+        self.camera, self.is_compressed = camera, camera.mode.passthrough
         _LOGGER.info(f"the camera of {self.role} is open: {camera.mode}")
         return camera
 
@@ -230,10 +228,9 @@ class RoleWorker(threading.Thread):
         finally:
             why, self._refused, self.reading = self.reading.why, self.refused, None
             camera.release()
-        if why:
-            if seat.is_there():
-                seat.is_(why)
-            self._halt.wait(CLOSING_S)
+        if why and seat.is_there():
+            seat.is_(why)
+        self._halt.wait(CLOSING_S)
 
     def newest(self) -> Optional[picture.Picture]:
         item, _ = self.pictures.latest()
@@ -323,13 +320,17 @@ class TowerWorker(camera_bridge._SceneCaptureWorker):
         return AsCapture(camera, lambda: self.index.has(camera))
 
     def _note(self, now) -> None:
+        """What the verifier found, once: what ``Seat`` says after it (the camera is gone) stands until the next."""
+        before = self._seen_generation
         super()._note(now)
+        if self._seen_generation == before:
+            return
         state, fault = self.verifier.state, self.verifier.fault
         if state == scene_split.STATE_STREAMING:
             self.index.is_(STREAMING)
         elif state == scene_split.STATE_FAULT and fault != scene_split.FAULT_OPEN_FAILED:
             self.index.is_(fault, self.last_error_de)
-        elif state == scene_split.STATE_CLOSED and self.last_error_de:
+        elif state == scene_split.STATE_CLOSED and self.last_error_de:      # its loop ended by an error: it stays off
             self.index.is_(state, self.last_error_de)
 
     def _hand_over(self, now, frame, capture_ns) -> None:
@@ -341,8 +342,9 @@ class TowerWorker(camera_bridge._SceneCaptureWorker):
             item, seq = self.pictures.wait_new(seen, 0.5)
             if seq != seen:
                 seen = seq
+                now, frame, capture_ns = item
                 try:
-                    super()._hand_over(*item)
+                    super()._hand_over(now, picture.plain(frame) if isinstance(frame, bytes) else frame, capture_ns)
                 except Exception as error:   # noqa: BLE001 - one picture less, never the tower
                     self._refused_here += 1
                     _LOGGER.error(f"a tower picture could not be derived ({type(error).__name__})")
@@ -352,7 +354,7 @@ class TowerWorker(camera_bridge._SceneCaptureWorker):
         if jpeg is None or not picture.is_whole(jpeg, picture.STUDIO_SIZE):
             self._refused_here += 1
             return None
-        return picture.with_tables(jpeg)
+        return jpeg
 
     def newest(self) -> Optional[picture.Picture]:
         item, _ = self._outside.latest()
@@ -469,7 +471,7 @@ class Bridge(camera_bridge.CameraBridge):
                     dark = self._lights[worker.role].look(
                         picture.brightness(worker.newest()) if seat.state == STREAMING and fps and worker.newest() else None, now)
                     states.append(self._state_of(seat, worker, sender, fps, dark))
-                    self._note(seat, worker, states[-1], told, said, now)
+                    self._note(seat, states[-1], told, said, now)
                 last = now
                 key = [(state["role"], state["state"], state["message"], state["dark"]) for state in states]
                 if key != before or now - reported >= REPORT_S:
@@ -487,14 +489,14 @@ class Bridge(camera_bridge.CameraBridge):
         return {"role": seat.role, "state": seat.state, "message": seat.sentence or warning, "fps": round(fps, 1),
                 "dropped": worker.refused + sender.refused + worker.pictures.missed, "dark": dark}
 
-    def _note(self, seat: Seat, worker, state: dict, told: dict, said: dict, now: float) -> None:
-        """A new sentence goes into the Protokoll, and that a camera is back."""
+    def _note(self, seat: Seat, state: dict, told: dict, said: dict, now: float) -> None:
+        """A new sentence goes into the Protokoll, and that a camera is back; into the log how Media Foundation's clock runs
+        beside ours (e), which nobody is sent."""
         sentence, before = state["message"], told.get(seat.role, "")
         told[seat.role] = sentence
         line = "[WARNUNG] " + sentence if sentence else "[INFO] " + texts_de.CAPTURE_BACK_DE.format(role=seat.name_de)
         if sentence != before and now - said.get((seat.role, line), float("-inf")) >= SAME_LINE_S:
             said[seat.role, line] = now
             self._say(line)
-        reading = getattr(worker, "reading", None)
-        if reading is not None and reading.sample is not None:
-            _LOGGER.info("{}: Media Foundation's time {:.1f} ms, ours {} ns".format(seat.role, *reading.sample))
+        if seat.state == STREAMING and seat.camera is not None and seat.camera.sample is not None:
+            _LOGGER.info("{}: Media Foundation's time {:.1f} ms, ours {} ns".format(seat.role, *seat.camera.sample))

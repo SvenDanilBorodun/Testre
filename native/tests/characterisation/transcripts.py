@@ -39,7 +39,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 ENGINE = REPO / "native" / "engine"
 FIXTURES = HERE / "fixtures"
-sys.path.insert(0, str(REPO / "native" / "tests" / "differential"))
+sys.path[:0] = [str(REPO / "native" / "tests" / name) for name in ("differential", "tools")]
+import product_path  # noqa: E402
 import rosbridge_transcript as transcript  # noqa: E402
 
 START_S = 240.0          # the reference node was up 21 s after its container started (emulated on arm64)
@@ -56,9 +57,7 @@ REFERENCE_COMMAND = (
     "HF_HUB_OFFLINE=1 HF_TOKEN_PATH=/run/edubotics-hf/token && "
     "dpkg-query -W -f '${Package} ${Version}\\n' " + " ".join(transcript.ROS_PACKAGES) + " | sed 's/^/PACKAGE /' && "
     "cd /tmp && exec ros2 launch physical_ai_server physical_ai_server_bringup.launch.py")
-TIER_DRIVER = """
-import sys
-sys.path.insert(0, sys.argv.pop(1))
+TIER_DRIVER = product_path.CODE + """
 from edubotics_robot import __main__ as tier
 sys.exit(tier.main(sys.argv[1:]))
 """
@@ -115,8 +114,7 @@ class RobotTier:
                    HOME=str(self.workdir), USERPROFILE=str(self.workdir))
         (self.workdir / "calib").mkdir(parents=True, exist_ok=True)
         self.parent, end = channel.pair()
-        self.process = spawn.spawn_child(spawn.python_argv("-c", TIER_DRIVER, str(ENGINE), "--control",
-                                                           str(end.number)),
+        self.process = spawn.spawn_child(spawn.python_argv("-c", TIER_DRIVER, "--control", str(end.number)),
                                          inherit_handles=[end.number], stdin_lines=[self.secret], env=env)
         end.close()
         for stream in (self.process.stdout, self.process.stderr):

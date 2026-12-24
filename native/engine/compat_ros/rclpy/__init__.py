@@ -16,6 +16,7 @@ What the package and the arm side call here: ``init`` (which also starts the par
 
 import importlib
 
+from edubotics_runtime import cospin as _cospin
 from edubotics_runtime import shutdown as _control
 from edubotics_runtime.context import get_default_context, ok, try_shutdown  # noqa: F401
 from edubotics_runtime.context import shutdown as _shutdown
@@ -29,6 +30,7 @@ def init(*, args=None, context=None, domain_id=None, signal_handler_options=None
     target = get_default_context() if context is None else context
     target.init(args, domain_id=domain_id)
     if target is get_default_context():
+        _cospin.run_at_init()
         _control.start_for(target)
 
 

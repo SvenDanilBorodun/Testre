@@ -220,8 +220,32 @@ def test_a_start_while_a_crashed_pair_comes_back_waits_for_it():
     table.the_pair_ends()
     assert table("start", "a click", True) == [] and table.machine.phase is s.WAITING
     table.wait(s.RESPAWN_S)
-    assert table("prepared", 2, True) == [(s.START_PAIR,)]
+    assert table("prepared", 2, True) == [(s.START_PAIR, True)]
     assert table("ready", 2) == [(s.ANSWER, "a click", s.STARTED)]
+
+
+def test_only_the_pair_of_a_click_may_stiffen_a_limp_arm():
+    """The check's finding m5: a crash of our own process must not stiffen an arm a student had made limp and holds."""
+    table = Table()
+    table("boot")
+    table("looked", False)
+    assert table("start", "a click", True) == [(s.PREPARE,)] and table("prepared", 1, True) == [(s.START_PAIR, True)]
+    table("ready", 1)
+    for number in (2, 3):                        # it ends by itself, and again
+        table.the_pair_ends()
+        table.wait(s.RESPAWN_S)
+        assert table("prepared", number, True) == [(s.START_PAIR, False)], "nobody asked for this one"
+        table("ready", number)
+
+
+def test_a_click_that_comes_while_a_pair_starts_by_itself_is_not_this_pair_s():
+    """Its command line is written; a click „Umgebung starten“ is answered by its ``ready`` and changes nothing in it."""
+    table = Table().up()
+    table.the_pair_ends()
+    table.wait(s.RESPAWN_S)
+    assert table("prepared", 2, True) == [(s.START_PAIR, False)]
+    table("start", "a click", True)
+    assert table("ready", 2) == [(s.ANSWER, "a click", s.STARTED)] and table.machine.asked_for is False
 
 
 def test_a_child_no_kill_ends_is_never_joined_by_a_second_one():

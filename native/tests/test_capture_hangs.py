@@ -37,12 +37,12 @@ class App:
         self.pc, self.said, self.ingest = fake_pc.PC(*cameras), [], Ingest()
         self.list_answers = threading.Event()
         self.list_answers.set()
-        reader, sink = multiprocessing.Pipe(duplex=False)
+        reader, self._sink = multiprocessing.Pipe(duplex=False)
         threading.Thread(target=self._drain, args=(reader,), daemon=True).start()
         self.cameras = camera_owner.Cameras(self.pc.open_source, self._list, self.pc.why_not, lambda: False)
         self.kit = fake_pc.entries(roles.Roles(), self.pc, **roles_of)
         self.ends, self.ended, self._over = threading.Event(), threading.Event(), threading.Event()
-        self.operations = ops.Operations(lambda event, **fields: self.said.append({"event": event, **fields}), self.cameras, sink,
+        self.operations = ops.Operations(lambda event, **fields: self.said.append({"event": event, **fields}), self.cameras, self._sink,
                                          opencv.Verdict(""))
         threading.Thread(target=self._tick, daemon=True).start()
 
@@ -92,6 +92,8 @@ class App:
             camera.let_go.set()
         self.operations.do({"event": "bridge_stop"})
         self.ingest.close()
+        self._sink.close()                       # as the station's end, and the writer finds it so with the next picture
+        self.operations.previews._outbox.end(0)
 
     def of(self, role: str) -> dict:
         states = [said for said in list(self.said) if said["event"] == "state"]
@@ -383,6 +385,7 @@ def test_a_camera_that_works_at_its_second_try_only_is_waited_for(short, monkeyp
         assert not app.ended.is_set()
 
 
+@pytest.mark.filterwarnings(r"ignore:Exception in thread cam-scene-tower\n:pytest.PytestUnhandledThreadExceptionWarning")  # meant
 def test_a_tower_whose_worker_ends_while_it_streams_counts_no_longer(short, monkeypatch):
     """Its loop ends by an error of ours and it stays off: nobody is left who could end its try."""
     is_over, real = threading.Event(), bridge.TowerWorker._hand_over

@@ -175,7 +175,7 @@ def test_a_skip_that_could_not_move_the_arm_check_aside_is_not_done_and_can_be_p
     with monkeypatch.context() as patch:
         patch.setattr(os, 'replace', held)
         assert env.svc.start('skip_arm_check') == (False, T.CHECK_FAILED_DE)
-    assert _camera_only(env).status == 'ok', 'the first of the two steps was made'
+    assert _camera_only(env).status == 'none', 'the first of the two steps was taken back'
     assert store.read(PROFILE[kind]).data == stored == store.read_baseline(PROFILE[kind]).data
     assert env.svc.start('mat_check') == (False, T.NEEDS_ARM_CHECK_FIXTURE_CHANGED_DE)
     assert env.svc.start('skip_arm_check') == (True, T.SKIP_DONE_DE)

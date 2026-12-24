@@ -81,6 +81,7 @@ REFINEMENT_WARNING_DE = ('Achtung: „{ziel}“ liegt am Rand des Arbeitsbereich
 CONFIRM_TARGET_REMOVED_DE = 'Bitte das Kalibrier-Ziel jetzt vom Greifer abnehmen.'
 TARGET_REMOVED_BUTTON_DE = 'Kalibrier-Ziel ist abgenommen'
 STOPPED_DE = 'Arm-Check abgebrochen. Es wurde nichts gespeichert.'
+NOT_SAVED_DE = 'Der Arm-Check konnte nicht gespeichert werden. Bitte noch einmal starten.'
 # A cancel that arrives while the finished arm check is being written: refused.
 ARM_CHECK_ALREADY_ENDED_DE = 'Der Arm-Check ist fertig und wird gerade gespeichert – Abbrechen ändert nichts mehr.'
 HANDHELD_RUNNING_DE = ('Kamera mit der Tafel vermessen: Foto {k} von {n}. Lege die Tafel nacheinander auf die '

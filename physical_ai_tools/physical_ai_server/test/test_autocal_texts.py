@@ -170,6 +170,7 @@ def test_the_sentences_with_fields_and_the_rest_of_the_table():
                                             'Grundstellung fahren“ und dann neu starten.')
     assert t.HANDHELD_NOT_RUNNING_DE == 'Es wird gerade keine Kamera vermessen.'
     assert t.HANDHELD_SOLVING_DE == 'Die Fotos werden gerade ausgewertet – bitte kurz warten.'
+    assert t.NOT_SAVED_DE == 'Der Arm-Check konnte nicht gespeichert werden. Bitte noch einmal starten.'
     assert t.ARM_CHECK_ALREADY_ENDED_DE == ('Der Arm-Check ist fertig und wird gerade gespeichert – Abbrechen ändert '
                                             'nichts mehr.')
     assert t.HANDHELD_ALREADY_ENDED_DE == 'Das Vermessen ist schon zu Ende – Abbrechen ändert nichts mehr.'

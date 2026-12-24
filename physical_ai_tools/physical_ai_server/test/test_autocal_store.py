@@ -278,3 +278,117 @@ def test_an_error_that_is_no_other_program_s_hold_is_raised(tmp_path, monkeypatc
     monkeypatch.setattr(os, 'unlink', broken)
     with pytest.raises(OSError, match='broken'):
         s.discard_camera_only()
+
+
+def _held(path='x', code=32):
+    error = PermissionError(errno.EACCES, 'Zugriff verweigert', str(path))
+    error.winerror = code
+    return error
+
+
+@pytest.mark.parametrize('what', ['write', 'write_camera_only', 'write_mat_check_last'])
+def test_what_a_failed_step_wrote_never_counts_whoever_has_it(tmp_path, monkeypatch, what):
+    """FAILS FIRST (checker's M3): a scanner has the new file, so it can be neither renamed nor deleted. The student is told
+    that the step failed; the native app's next start counts what was written whole, unless a note says that it is void."""
+    s = store.Store(str(tmp_path))
+    replace, unlink = os.replace, os.unlink
+
+    def refuse(operation):
+        def do(path, *more):
+            if str(path).endswith('.tmp'):
+                raise _held(path)
+            return operation(path, *more)
+        return do
+    data = {'write': _cal(), 'write_camera_only': _camera_only(), 'write_mat_check_last': {'ok': True}}[what]
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'replace', refuse(replace))
+        patch.setattr(os, 'unlink', refuse(unlink))
+        with pytest.raises(PermissionError):
+            getattr(s, what)(data)
+    left = sorted(os.listdir(tmp_path / 'calibration'))
+    (tmp,) = [name for name in left if name.endswith('.tmp')]
+    path = str(tmp_path / 'calibration' / tmp)
+    with open(path, 'rb') as fh:
+        raw = fh.read()
+    assert left == sorted([tmp, os.path.basename(store.void_name(path, raw))])
+    assert store.void_name(path, raw) == store.void_name(path, raw.replace(b'\n', b'\r\n')), 'Windows ends its lines so'
+    assert store.void_name(path, raw) != store.void_name(path, raw + b' ')
+    assert s.read_baseline('v1_studio').status == 'none' and s.read_mat_check_last() is None
+
+
+@pytest.mark.parametrize('held', [False, True])
+def test_a_skip_s_record_is_taken_back(tmp_path, monkeypatch, held):
+    s = store.Store(str(tmp_path))
+    s.write_camera_only(_camera_only())
+    version = store.version()
+    with monkeypatch.context() as patch:
+        if held:
+            patch.setattr(os, 'unlink', lambda path, *_: (_ for _ in ()).throw(_held(path)))
+        s.take_back_camera_only()
+    assert s.read_camera_only('v1_studio').status == 'none' and store.version() > version
+    assert os.path.exists(s.camera_only_path) is held
+    with open(s.camera_only_path, 'rb') if held else open(os.devnull, 'rb') as fh:
+        raw = fh.read()
+    assert os.path.exists(store.void_name(s.camera_only_path, raw)) is held
+    s.write_camera_only(_camera_only())
+    assert s.read_camera_only('v1_studio').status == 'ok', 'the next skip counts'
+
+
+def test_a_file_another_program_has_is_answered_from_what_is_known(tmp_path, monkeypatch):
+    """FAILS FIRST (checker's M1, its class): „none“ set the arm model back to the nominal arm until the next write."""
+    s, real = store.Store(str(tmp_path)), open
+    s.write(_cal())
+
+    def busy(path, *how, **more):
+        if str(path) == s.path:
+            raise _held(path)
+        return real(path, *how, **more)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, 'open', busy, raising=False)
+        got = s.read('v1_studio')
+        assert got.status == 'ok' and got.data == _cal()
+        got.data['kb']['f'] = 0.0
+        assert s.read('v1_studio').data == _cal(), 'each reader has its own'
+        assert s.retire_arm_check() and s.read('v1_studio').status == 'none'
+    s.write(_cal(print_scale=1.0))
+    with monkeypatch.context() as patch:
+        patch.setattr(store, 'open', busy, raising=False)
+        assert s.read('v1_studio').data['print_scale'] == 1.0
+
+
+def test_a_first_read_without_an_answer_is_asked_again_by_everybody(tmp_path, monkeypatch):
+    """A process that has read nothing yet knows nothing. Who kept „none“ for an answer hears of the first real one."""
+    s, real, held = store.Store(str(tmp_path)), open, [True]
+    os.makedirs(os.path.dirname(s.path))
+    with open(s.path, 'w', encoding='utf-8') as fh:
+        json.dump(_cal(), fh)
+
+    def busy(path, *how, **more):
+        if held[0]:
+            raise _held(path)
+        return real(path, *how, **more)
+    monkeypatch.setattr(store, 'open', busy, raising=False)
+    version = store.version()
+    assert s.read('v1_studio').status == 'none' and store.version() == version
+    held[0] = False
+    assert s.read('v1_studio').status == 'ok' and store.version() == version + 1
+    assert s.read('v1_studio').status == 'ok' and store.version() == version + 1, 'once'
+
+
+def test_the_arm_model_keeps_the_calibrated_arm_while_the_file_is_held(tmp_path, monkeypatch):
+    """What it is for: the arm check was just written, and a scanner looks at the new file while the model reads it."""
+    pytest.importorskip('numpy')
+    from physical_ai_server.workflow import arm_model
+    from physical_ai_server.workflow.v1_ik import V1IKSolver
+
+    s = store.Store(str(tmp_path))
+    s.write(_cal())
+    want = arm_model.for_robot(V1IKSolver(), 'v1_studio', str(tmp_path)).fk([0.1] * 5 + [0.0])[1]
+    model = arm_model.for_robot(V1IKSolver(), 'v1_studio', str(tmp_path))
+    s.write(_cal())
+    with monkeypatch.context() as patch:
+        patch.setattr(store, 'open', lambda path, *how, **more: (_ for _ in ()).throw(_held(path)), raising=False)
+        got = model.fk([0.1] * 5 + [0.0])[1]
+    assert [round(float(v), 9) for v in got] == [round(float(v), 9) for v in want]
+    nominal = arm_model.for_robot(V1IKSolver(), 'v1_studio', None).fk([0.1] * 5 + [0.0])[1]
+    assert max(abs(float(a) - float(b)) for a, b in zip(got, nominal)) > 1e-4, 'and that is not the nominal one'

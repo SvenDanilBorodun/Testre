@@ -168,6 +168,8 @@ PROGRAM_PREFIX = 'armcheck-'
 HOME_PROGRAM_PREFIX = 'armcheck-home-'
 CAPTURE_THREAD = 'calibration-capture'
 WORK_THREAD = 'calibration-work'
+MODE_WAIT_S = 60.0           # a finished arm check waits that long for whoever has the arm, then it is written all the same
+MODE_POLL_S = 0.25
 
 # ── the arm-check program (S4) ───────────────────────────────────────────────
 ARM_CHECK_TEMPO = 0.5
@@ -473,6 +475,7 @@ class _Run:
         self.ended = False           # the arm-check program ended
         self.home_id = None          # the identity check's way home
         self.final = False           # the arm check is being written: a cancel can no longer undo it
+        self.mode = False            # the calibration mode is held: from the program's end to the result
         self.closed = False
         self.camera_profile_id = None
 
@@ -827,6 +830,9 @@ class SceneCalibration:
             self._approved = None
         if self._camera.profile() == 'legacy':
             return _t.CAMERA_NOT_TOWER_DE
+        busy = self._busy_message()
+        if busy is not None:             # a finished arm check is on its way: the arm model would change under the program
+            return busy
         try:
             calibration, warnings, refusal = self._usable_calibration()
         except Exception as e:  # noqa: BLE001 — a gate that raised refuses, never passes
@@ -1042,7 +1048,11 @@ class SceneCalibration:
             return False, result.message_de
         self._store.write_camera_only(result.record)
         zone_note = ('zone_outside_window',) if self._zone_outside_window(result.record) else ()
-        retired = self._store.retire_arm_check()
+        try:
+            retired = self._store.retire_arm_check()
+        except OSError:                  # Windows, another program has it: the skip has failed, and none of it counts
+            self._store.take_back_camera_only()
+            raise
         if source == 'handheld':
             self._use_up_handheld()
         with self._lock:
@@ -1150,10 +1160,21 @@ class SceneCalibration:
         if failure is not None:
             self._start_thread(lambda: self._go_home(run), WORK_THREAD)
         elif phase == 'finished' and not cancelled:
+            self._hold_mode(run)
             self._start_thread(functools.partial(self._solve, run), WORK_THREAD)
         else:
             self._set_state('needs_arm_check', 'stopped', _t.STOPPED_DE)
             self._close(run)
+
+    def _hold_mode(self, run) -> bool:
+        """Nothing else moves the arm until the result is in force or has failed: its model and the tower guard change
+        with it. The arm check's program has just given the arm back, so somebody may have been quicker."""
+        if not run.mode:
+            try:
+                run.mode = bool(self._claim_mode()[0])
+            except Exception as e:  # noqa: BLE001 — a claim that raised is a claim refused
+                self._log_internal(f'calibration mode not claimed: {type(e).__name__}: {e}')
+        return run.mode
 
     def _close(self, run):
         with self._lock:
@@ -1163,6 +1184,8 @@ class SceneCalibration:
             if self._run is run:
                 self._run = None
         self._camera.release()
+        if run.mode:
+            self._release_mode()
 
     def _go_home(self, run):
         home_id = f'{HOME_PROGRAM_PREFIX}{int(self._wall())}'
@@ -1397,6 +1420,9 @@ class SceneCalibration:
                 if self._zone_outside_window(result.calibration):
                     notes += ('zone_outside_window',)
                     result.calibration['notes'] = list(notes)
+                end = self._clock() + MODE_WAIT_S
+                while not self._hold_mode(run) and self._clock() < end:      # a jog, a way home: seconds
+                    self._sleep(MODE_POLL_S)
                 with _pc.patience(_pc.SCAN_WAIT_S):          # this worker's own time; no callback waits (Windows)
                     self._store.write(result.calibration)
                     # A real arm check replaces a skip's camera-only record.
@@ -1409,7 +1435,7 @@ class SceneCalibration:
                                 notes=notes, quality=result.calibration['quality'], droop=droop)
         except Exception as e:  # noqa: BLE001 — a solve that raised writes nothing
             self._log_internal(f'arm check solve failed: {type(e).__name__}: {e}')
-            self._set_state('needs_arm_check', 'stopped', _t.STOPPED_DE)
+            self._set_state('needs_arm_check', 'stopped', _t.NOT_SAVED_DE if run.final else _t.STOPPED_DE)
         finally:
             self._close(run)
 

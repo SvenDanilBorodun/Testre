@@ -38,11 +38,25 @@ would be lost at the moment it is written. So a read and a replace take turns
 (:data:`_files`), each for the moment of that one call. Another program's hold is
 waited for as ``platform_compat`` does it: where the caller gave its thread the
 time (``patience``), else the first refusal stands, raised to the caller.
+
+**A file that is there and cannot be opened just now is no answer.** Read as
+„none“ it would set the arm model back to the nominal arm, and it would stay
+there until the next write. Only this process writes these files, so what it read
+or wrote last (:data:`_known`) is what stands in one that another program has.
+Before it has read a file once there is nothing to know; the first read that then
+succeeds bumps :func:`version`, so whoever took „none“ for an answer asks again.
+
+**A step that has failed never counts.** What was written for it is deleted; where
+another program has that file too, a note beside it says that it is void
+(:func:`void_name`), and the native app's next start, which counts a record from
+the moment it is written whole, leaves it out.
 """
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
+import hashlib
 import json
 import math
 import os
@@ -77,6 +91,9 @@ CAMERA_ONLY_REQUIRED_KEYS = (
 _lock = threading.Lock()
 _version = 0
 _files = threading.Lock()          # held for one read of a file, or one try to replace, move or delete it
+_known: dict = {}                  # {path: what stands in it}, as this process read or wrote it last; under _files
+_unanswered: set = set()           # read as „none“ because another program had it, and never read since; under _files
+_void: set = set()                 # what a failed step left behind here because another program has it; under _files
 
 
 def version() -> int:
@@ -108,12 +125,47 @@ def _finite(value) -> bool:
     return False
 
 
-def _alone(operation):
-    """``operation`` while no read of this process is under way; a wait between two tries holds up nobody."""
+def _alone(operation, path: str, holds=None):
+    """``operation`` while no read of this process is under way, after which ``path`` holds ``holds``; a wait
+    between two tries holds up nobody."""
     def tried(*args):
         with _files:
-            return operation(*args)
+            operation(*args)
+            _known[path] = holds
+            _void.discard(path)
     return tried
+
+
+def remember(path: str, holds) -> None:
+    """What stands in ``path``, from whoever has just read or placed it in this process (the native app's start)."""
+    with _files:
+        _known[path] = holds
+
+
+def void_name(path: str, raw: bytes) -> str:
+    """The note beside ``path`` that says: with this content it belongs to a step that has failed. (Windows
+    writes a text's line ends its own way.)"""
+    directory, name = os.path.split(path)
+    mark = hashlib.sha256(raw.replace(b'\r\n', b'\n')).hexdigest()[:16]
+    return os.path.join(directory, f'.{name}.{mark}.void')
+
+
+def _take_back(path: str, raw: bytes) -> None:
+    """Delete what a failed step wrote; the note where that is refused as well."""
+    try:
+        with _files:
+            _void.add(path)
+            os.unlink(path)
+            _void.discard(path)
+            _known.pop(path, None)
+    except FileNotFoundError:
+        _void.discard(path)
+    except OSError:
+        try:
+            with open(void_name(path, raw), 'x', encoding='utf-8'):
+                pass
+        except OSError:
+            pass
 
 
 def _atomic_write_json(path: str, data: dict) -> None:
@@ -126,12 +178,10 @@ def _atomic_write_json(path: str, data: dict) -> None:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        _pc.retry_busy(_alone(os.replace), tmp, path, wait_s=_pc.SCAN_WAIT_S)      # a scanner looks at what is new
+        # a scanner looks at what is new
+        _pc.retry_busy(_alone(os.replace, path, json.loads(text)), tmp, path, wait_s=_pc.SCAN_WAIT_S)
     except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        _take_back(tmp, text.encode('utf-8'))
         raise
     try:
         dfd = os.open(directory, os.O_RDONLY)
@@ -164,13 +214,66 @@ def is_camera_only(data) -> bool:
 
 
 def _read_json(path: str):
-    try:
-        with _files, open(path, encoding='utf-8') as fh:
-            text = fh.read()
-        data = json.loads(text)
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
+    data, answered = _read_known(path)
+    if answered:
+        _bump()
+    return data
+
+
+def _read_known(path: str) -> tuple:
+    """``(the object in the file or None, whether an earlier „none“ was no answer)``."""
+    with _files:
+        if path in _void:
+            return None, False
+        try:
+            with open(path, encoding='utf-8') as fh:
+                data = json.loads(fh.read())
+        except OSError as e:
+            if _pc.is_busy(e):
+                if path not in _known:
+                    _unanswered.add(path)
+                return copy.deepcopy(_known.get(path)), False
+            data = None
+        except ValueError:
+            data = None
+        _known[path] = data = data if isinstance(data, dict) else None
+        answered = path in _unanswered and data is not None
+        _unanswered.discard(path)
+    return copy.deepcopy(data), answered
+
+
+def arm_check_of(data, profile_id: str, image_size=None) -> Read:
+    """What the object of an ``arm_check.json`` is worth for ``profile_id`` (and ``image_size`` when given)."""
+    if data is None or any(k not in data for k in REQUIRED_KEYS) or data.get('v') != FORMAT_VERSION:
+        return Read('none')
+    return _of_this_contract(data, profile_id, image_size)
+
+
+def camera_only_of(data, profile_id: str, image_size=None) -> Read:
+    """The same for the object of a ``camera_only.json``."""
+    if (data is None or any(k not in data for k in CAMERA_ONLY_REQUIRED_KEYS)
+            or data.get('v') != FORMAT_VERSION or not is_camera_only(data)):
+        return Read('none')
+    return _of_this_contract(data, profile_id, image_size)
+
+
+def baseline_of(arm: Read, cam: Read) -> Read:
+    """:meth:`Store.read_baseline`'s answer, from the two."""
+    if arm.status == 'ok':
+        return arm
+    if cam.status == 'ok':
+        return cam
+    return Read('contract_changed') if 'contract_changed' in (arm.status, cam.status) else Read('none')
+
+
+def _of_this_contract(data, profile_id, image_size) -> Read:
+    if (data.get('fixture_id') != _sf.FIXTURE_ID
+            or data.get('contract_hash') != _sf.contract_hash()
+            or data.get('profile_id') != profile_id):
+        return Read('contract_changed')
+    if image_size is not None and list(data.get('image_size') or ()) != [int(v) for v in image_size]:
+        return Read('contract_changed')
+    return Read('ok', data)
 
 
 class Store:
@@ -201,16 +304,7 @@ class Store:
 
     def read(self, profile_id: str, image_size=None) -> Read:
         """The stored arm check for ``profile_id`` (and ``image_size`` when given)."""
-        data = _read_json(self.path)
-        if data is None or any(k not in data for k in REQUIRED_KEYS) or data.get('v') != FORMAT_VERSION:
-            return Read('none')
-        if (data.get('fixture_id') != _sf.FIXTURE_ID
-                or data.get('contract_hash') != _sf.contract_hash()
-                or data.get('profile_id') != profile_id):
-            return Read('contract_changed')
-        if image_size is not None and list(data.get('image_size') or ()) != [int(v) for v in image_size]:
-            return Read('contract_changed')
-        return Read('ok', data)
+        return arm_check_of(_read_json(self.path), profile_id, image_size)
 
     def set_target_removed(self, profile_id: str, removed: bool) -> bool:
         """Set the stored arm check's ``target_removed`` flag (the button, or a
@@ -243,30 +337,13 @@ class Store:
     def read_camera_only(self, profile_id: str, image_size=None) -> Read:
         """The stored camera-only record for ``profile_id`` (and ``image_size`` when given), with
         :meth:`read`'s three answers."""
-        data = _read_json(self.camera_only_path)
-        if (data is None or any(k not in data for k in CAMERA_ONLY_REQUIRED_KEYS)
-                or data.get('v') != FORMAT_VERSION or not is_camera_only(data)):
-            return Read('none')
-        if (data.get('fixture_id') != _sf.FIXTURE_ID
-                or data.get('contract_hash') != _sf.contract_hash()
-                or data.get('profile_id') != profile_id):
-            return Read('contract_changed')
-        if image_size is not None and list(data.get('image_size') or ()) != [int(v) for v in image_size]:
-            return Read('contract_changed')
-        return Read('ok', data)
+        return camera_only_of(_read_json(self.camera_only_path), profile_id, image_size)
 
     def read_baseline(self, profile_id: str, image_size=None) -> Read:
         """What the mat check measures against: a valid arm check, else a valid camera-only record;
         otherwise ``'contract_changed'`` when either is stale, else ``'none'``."""
         arm = self.read(profile_id, image_size)
-        if arm.status == 'ok':
-            return arm
-        cam = self.read_camera_only(profile_id, image_size)
-        if cam.status == 'ok':
-            return cam
-        if 'contract_changed' in (arm.status, cam.status):
-            return Read('contract_changed')
-        return Read('none')
+        return arm if arm.status == 'ok' else baseline_of(arm, self.read_camera_only(profile_id, image_size))
 
     def baseline(self):
         """A store whose ``read`` is :meth:`read_baseline` (what ``mat_check.run`` is handed)."""
@@ -277,7 +354,7 @@ class Store:
         replaces it; nothing is deleted) and bump :func:`version`, so the arm model and the
         tower guard stop using it. ``False`` when there was none."""
         try:
-            _pc.retry_busy(_alone(os.replace), self.path, os.path.join(self._dir, RETIRED_ARM_CHECK_FILE))
+            _pc.retry_busy(_alone(os.replace, self.path), self.path, os.path.join(self._dir, RETIRED_ARM_CHECK_FILE))
         except FileNotFoundError:
             return False
         _fsync_dir(self._dir)
@@ -289,7 +366,7 @@ class Store:
         ``False`` when there was none, or when another program has it (Windows): then it stays. The arm
         check is written by now and comes first in every read, so that is no reason to call it lost."""
         try:
-            _pc.retry_busy(_alone(os.unlink), self.camera_only_path)
+            _pc.retry_busy(_alone(os.unlink, self.camera_only_path), self.camera_only_path)
         except FileNotFoundError:
             return False
         except OSError as e:
@@ -299,6 +376,13 @@ class Store:
         _fsync_dir(self._dir)
         _bump()
         return True
+
+    def take_back_camera_only(self) -> None:
+        """The skip that wrote the record has failed: it never counts, whoever has the file open just now."""
+        data = _read_json(self.camera_only_path)
+        if data is not None:
+            _take_back(self.camera_only_path, json.dumps(data, indent=1, sort_keys=True, allow_nan=False).encode('utf-8'))
+            _bump()
 
     def write_mat_check_last(self, result: dict) -> None:
         _atomic_write_json(self.mat_check_path, result)

@@ -918,8 +918,8 @@ def test_an_arm_check_that_could_not_be_saved_never_reads_as_saved(kind, tmp_pat
         patch.setattr(os, 'replace', held)
         assert env.play() == 'finished'
     state = env.svc.state()
-    assert (state['state'], state['message_de']) == ('needs_arm_check', T.STOPPED_DE)
-    assert 'nichts gespeichert' in T.STOPPED_DE and _stored(env).status == 'none' and env.camera.holds == 0
+    assert (state['state'], state['message_de']) == ('needs_arm_check', T.NOT_SAVED_DE)
+    assert 'nicht gespeichert' in T.NOT_SAVED_DE and _stored(env).status == 'none' and env.camera.holds == 0
 
 
 @pytest.mark.parametrize('kind', KINDS)
@@ -963,6 +963,93 @@ def test_an_arm_check_that_failed_its_gates_is_never_said_to_be_saved(tmp_path, 
     assert said == [(True, T.STOPPED_DE)] and _stored(env).status == 'none'
 
 
+class _Mode:
+    """The node's calibration mode (``_claim_calibration_mode``)."""
+
+    def __init__(self, env, refusals=0):
+        self.held, self.refusals, self.log = False, refusals, []
+        env.svc._claim_mode, env.svc._release_mode = self.claim, self.release
+
+    def claim(self):
+        self.log.append('asked')
+        if self.refusals:
+            self.refusals -= 1
+            return False, 'Handbetrieb ist aktiv — bitte zuerst den Handbetrieb beenden.'
+        assert not self.held
+        self.held = True
+        return True, ''
+
+    def release(self):
+        assert self.held
+        self.held = False
+        self.log.append('given back')
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_nothing_else_moves_the_arm_until_the_result_is_in_force(kind, tmp_path, monkeypatch):
+    """FAILS FIRST (checker's m3): while the finished arm check waited for its file, a program could start on the old one, and
+    the arm model and the tower guard changed under it."""
+    assert SV.MODE_WAIT_S == 60.0
+    assert SV.MODE_POLL_S == 0.25
+    env = _Env(kind, calib_dir=tmp_path)
+    mode, during = _Mode(env), []
+    assert env.svc.start('arm_check')[0]
+    replace = os.replace
+
+    def looks(path, new):
+        if str(new).endswith(ST.ARM_CHECK_FILE):
+            during.append(mode.held)
+        return replace(path, new)
+    solve = env.svc._judged
+
+    def judged(*given):
+        during.append((mode.held, env.svc.program_start_gate('{}', 'student-1')))
+        return solve(*given)
+    monkeypatch.setattr(os, 'replace', looks)
+    monkeypatch.setattr(env.svc, '_judged', judged)
+    assert not mode.held                                     # the program itself runs under its own mode
+    assert env.play() == 'finished'
+    assert during == [(True, T.ARM_CHECK_BUSY_DE), True] and _stored(env).status == 'ok'
+    assert mode.log == ['asked', 'given back'] and not mode.held
+
+
+@pytest.mark.parametrize('kind', KINDS)
+@pytest.mark.parametrize('how', ['a gate', 'the file', 'a stop'])
+def test_the_mode_is_given_back_when_there_is_no_result(kind, tmp_path, monkeypatch, how):
+    env = _Env(kind, calib_dir=tmp_path)
+    mode = _Mode(env)
+    if how == 'a gate':
+        env.target_hidden_at = set(range(13, 20))
+    assert env.svc.start('arm_check')[0]
+    if how == 'the file':
+        monkeypatch.setattr(ST.Store, 'write', lambda *_: (_ for _ in ()).throw(PermissionError(13, 'held')))
+    if how == 'a stop':
+        env.play(upto=3, finish=False)
+        assert env.svc.cancel() == (True, T.STOPPED_DE)
+        env.svc.on_program_end(env.wid, 'stopped')
+        assert mode.log == []
+    else:
+        assert env.play() == 'finished' and mode.log == ['asked', 'given back']
+    assert not mode.held and _stored(env).status == 'none' and env.svc._busy_message() is None
+
+
+@pytest.mark.parametrize('refusals', [3, 10_000])
+def test_who_was_quicker_finishes_first_and_the_arm_check_is_not_lost(tmp_path, refusals):
+    """The program has given the arm back a moment before; a jog or a way home may have taken it."""
+    env = _Env('v1', calib_dir=tmp_path)
+    mode = _Mode(env, refusals)
+    assert env.svc.start('arm_check')[0]
+    waited = []
+
+    def sleeps(seconds):
+        waited.append(seconds)
+        env.clock.t += seconds
+    env.svc._sleep = sleeps
+    assert env.play() == 'finished'
+    assert _stored(env).status == 'ok' and not mode.held
+    assert len(waited) == (2 if refusals == 3 else 240), 'a minute at most'
+
+
 @pytest.mark.parametrize('kind', KINDS)
 def test_an_arm_check_nobody_let_be_saved_ends_and_a_new_one_starts_at_once(kind, tmp_path, monkeypatch):
     """The time runs out: „Abbrechen“ is refused while it lasts, and afterwards nothing of the refusal is left."""
@@ -984,7 +1071,7 @@ def test_an_arm_check_nobody_let_be_saved_ends_and_a_new_one_starts_at_once(kind
         assert env.play() == 'finished'
     assert len(during) >= 10 and set(during) == {(False, T.ARM_CHECK_ALREADY_ENDED_DE)}
     state = env.svc.state()
-    assert (state['state'], state['code'], state['message_de']) == ('needs_arm_check', 'stopped', T.STOPPED_DE)
+    assert (state['state'], state['code'], state['message_de']) == ('needs_arm_check', 'stopped', T.NOT_SAVED_DE)
     assert _stored(env).status == 'none' and os.listdir(tmp_path / ST.SUBDIR) == [], 'and that is true'
     assert env.svc.cancel() is None and env.camera.holds == 0
     env.home()

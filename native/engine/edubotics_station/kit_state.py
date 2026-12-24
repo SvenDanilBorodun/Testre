@@ -143,6 +143,8 @@ class KitState:
                 self.refused = ""
                 return texts_de.KIT_IN_USE_DE.format(name=_name_in(path))
             time.sleep(POLL_S)
+        if not self._untold:                                  # before a word of ours makes an empty lock look written
+            self.arm.was_left(self._left_in(self._held))
         try:
             self._take_from_whoever_had_it()
         except OSError as error:                              # a full disk: nobody else would know that the arm had moved
@@ -151,8 +153,6 @@ class KitState:
             self._say_blocked(path, error)
             self.refused = texts_de.KIT_LOCK_BLOCKED_DE.format(path=path)
             return self.refused
-        if not self._untold:
-            self.arm.was_left(self._left_in(self._held))
         self.refused = ""
         self.untrusted_folders = len(kit_calib.untrusted_folders(self.root))
         self._write_into_the_lock(ARM_AT, _arm_line("had_since", time.monotonic(), time.time()))

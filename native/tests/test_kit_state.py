@@ -604,6 +604,23 @@ def test_whoever_has_the_robot_next_knows_of_the_arm_that_was_left(machine, cloc
     assert max_s.arm_left_s() == 0.0, "and the first one learns that it is limp"
 
 
+@pytest.mark.parametrize("for_machine", [True, False], ids=["the installer's lock", "a lock that is not there yet"])
+def test_what_the_last_one_left_is_read_before_anything_of_ours_stands_there(machine, tmp_path, monkeypatch, for_machine):
+    """Our word goes behind the name. In an empty file that fills the name with zeros, which are not blank: read after it, every
+    new kit began with minutes of „hält den Arm nicht mehr“."""
+    root = machine if for_machine else tmp_path / "kit"
+    lock, read, left_in = root / "owner.lock", [], kit_state.KitState._left_in
+    monkeypatch.setattr(kit_state.KitState, "_left_in", lambda kit, number: (read.append(lock.read_bytes()), left_in(kit, number))[1])
+    before = lock.read_bytes() if for_machine else b""
+    for account in (MAX, EVA, MAX):
+        kit = of(account, root, for_machine)
+        assert kit.take("environment") is None and read == [before]
+        assert kit.arm.alone() == "" and kit.arm.left_s() == 0.0, "nobody left an arm"
+        kit.release("environment")
+        before = lock.read_bytes()
+        read.clear()
+
+
 def test_the_arm_s_line_leaves_the_rest_of_the_lock_alone(machine):
     """Right behind the name another word may stand (C4-09's: whose robot it was)."""
     def behind_the_name() -> bytes:

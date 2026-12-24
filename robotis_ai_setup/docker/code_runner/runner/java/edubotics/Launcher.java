@@ -41,6 +41,10 @@ public final class Launcher {
     // Frames whose class starts with one of these are not the student's.
     private static final String[] FOREIGN_PREFIXES = {"edubotics.", "java.", "jdk.", "sun."};
 
+    // Let go of before a fault is looked at: a program that filled its memory
+    // leaves none to report it with.
+    static byte[] reserve = new byte[1 << 20];
+
     private Launcher() {
     }
 
@@ -65,6 +69,7 @@ public final class Launcher {
             main.setAccessible(true);
             main.invoke(null, (Object) new String[0]);
         } catch (Throwable t) {
+            reserve = null;
             fault = t;
         }
         if (fault == null) {

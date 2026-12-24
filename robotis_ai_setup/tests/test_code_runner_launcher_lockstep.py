@@ -108,6 +108,20 @@ class LauncherClassification(unittest.TestCase):
         self.assertEqual(java, python)
         self.assertTrue(python.startswith('Eingaben über die Tastatur gibt es hier nicht'))
 
+    def test_both_launchers_let_go_of_a_reserve_before_they_look_at_the_fault(self):
+        # A program that filled its memory leaves none to report the fault
+        # with: the student read „(Code 1)" instead of the reason.
+        java = re.search(r'\} catch \(Throwable t\) \{\s*(\S[^\n]*)', self.src).group(1)
+        self.assertEqual(java, 'reserve = null;')
+        self.assertIn('static byte[] reserve = new byte[1 << 20];', self.src)
+        main = next(node for node in ast.parse(_STUDENT_MAIN.read_text(encoding='utf-8')).body
+                    if isinstance(node, ast.FunctionDef) and node.name == 'main')
+        run = next(node for node in main.body if isinstance(node, ast.Try) and node.finalbody)
+        before = main.body[main.body.index(run) - 1]
+        self.assertEqual(ast.unparse(before), 'reserve = bytearray(16 * 1024 * 1024)')
+        fault = next(h for h in run.handlers if ast.unparse(h.type) == 'BaseException')
+        self.assertEqual([ast.unparse(node) for node in fault.body[:2]], ['del reserve', 'info = None'])
+
     def test_the_launcher_reports_and_never_prints_a_stack_trace(self):
         self.assertNotIn('printStackTrace', self.src)
         self.assertIn('RpcClient.call("__exit", new Object[] {info}, "call")', self.src)

@@ -277,6 +277,9 @@ def main(argv: list[str]) -> int:
     # other project module is added from sys.modules at the end.
     namespaces: list = []
     os.chdir(run_dir)
+    # Let go of before a fault is looked at: a program that filled its memory
+    # leaves none to report it with.
+    reserve = bytearray(16 * 1024 * 1024)
     try:
         namespaces = [runpy.run_path(os.path.join(run_dir, ENTRY_FILE), run_name='__main__')]
     except edubotics_debug.StopRequested:
@@ -294,6 +297,8 @@ def main(argv: list[str]) -> int:
             print(exc.code, flush=True)
             code = 1
     except BaseException as exc:  # noqa: BLE001 — every fault is reported
+        del reserve
+        info = None     # never „ok", should there be too little left even so
         namespaces = edubotics_debug.project_namespaces(exc.__traceback__, run_dir)
         info = classify_exception(exc, run_dir, robot)
         code = 1

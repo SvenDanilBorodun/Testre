@@ -71,6 +71,9 @@ class Seen:
     def restarted_by_itself(self):
         return self.restarts
 
+    def reason_read(self):
+        """A stand-in knows its reason from the start."""
+
 
 class LostSlots(unittest.TestCase):
     def test_none_is_lost_while_every_slot_runs(self):
@@ -137,6 +140,7 @@ class BegunAgain(unittest.TestCase):
                 ("the same, and replies missed", {"starts": 1, "reason": "sw", "missed": [(9.0, 6)]}, 0.09, 0, False),
                 ("a computer that stood still for half of the monitor's 200 ms", {"starts": 1, "reason": "sw"}, 0.11, 0, True),
                 ("a reason nobody knows, on a late computer", {"starts": 1, "reason": "unread"}, 0.4, 0, False),
+                ("a restart nobody could read to its end, on a late computer", {"starts": 1, "reason": None}, 0.04, 0, False),
                 ("the interrupt watchdog, on a computer on time", {"starts": 1, "reason": "int_wdt"}, 0.001, 0, False),
                 ("a computer that stood still, and the board had lost a slot by itself before", {"starts": 1, "reason": "int_wdt"}, 0.4, 1, False),
                 ("a watchdog on a computer on time", {"starts": 1, "reason": "task_wdt"}, 0.001, 0, False),
@@ -324,6 +328,19 @@ class TheFreeze(unittest.TestCase):
         self.assertIn("core 0 at 0x40084e52 asleep, its tick OFF", self.board(saved, looked=(self.MASKED, self.WAITS))._where("sw"))
         self.assertEqual(self.board({self.FRAMES: (one, 0), one: (0, self.AWAKE)})._where("panic"), "0x400fc3f1 and unread")
         self.assertEqual(self.board({}, symbols=False)._where("int_wdt"), "unread and unread")
+
+    def test_a_restart_is_read_to_its_end_before_it_is_judged(self):
+        """The monitor of a machine that has just crashed takes seconds; without the reason a starved task was excused (2026-12-24)."""
+        for name, starts, asked, late, waits, reason in (("read in time", 2, 0, 0.1, True, "task_wdt"), ("never read", 2, 0, None, True, None),
+                                                         ("no restart", 1, 0, None, False, None), ("one that was asked for", 2, 1, None, False, None)):
+            with self.subTest(board=name):
+                board = self.board({})
+                board.starts, board.resets_asked, board.first_reason = starts, asked, None
+                if late:
+                    threading.Timer(late, setattr, (board, "first_reason", "task_wdt")).start()
+                began = time.monotonic()
+                board.reason_read(timeout=0.4 if late is None else 10.0)
+                self.assertEqual((time.monotonic() - began > 0.05, board.first_reason), (waits, reason))
 
     def test_the_first_restart_is_the_one_that_is_read(self):
         """What the reader's thread makes of the ROM's greeting."""

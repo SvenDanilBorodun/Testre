@@ -162,7 +162,7 @@ class Life:
         self.steps += 1
         rng = self.rng
         name = rng.choices(("begin", "data", "end", "confirm", "reboot", "hello", "arm", "time", "restart", "cut", "key", "hand", "plug", "insist"),
-                           (10, 40, 9, 9, 5, 4, 6, 9, 4, 5, 1, 2, 3, 1))[0]
+                           (10, 40, 9, 9, 5, 4, 6, 9, 4, 5, 1, 2, 3, 3))[0]
         getattr(self, "do_" + name)()
         if self.flash.dead:
             self.hit("cut in " + self.flash.cut_at)
@@ -206,22 +206,34 @@ class Life:
         return kind if kind in ("flipped", "bench", "board", "lie") else "lie", bytes(data), nxt + (kind not in ("flipped", "bench", "board"))
 
     def do_insist(self):
-        """An app that offers the same bad image again and again."""
-        build = self.struck[0] or max([self.confirmed, *self.good, *self.crashing]) + 1
-        if build not in self.good and build not in self.crashing:
+        """An app that offers the same image again and again: one that crashes at its start, or a good one whose trial somebody
+        ends each time, with a REBOOT or by the power switch."""
+        ends = self.rng.choice(("a crash", "a REBOOT", "a switch"))
+        build = (self.struck[0] if ends == "a crash" else None) or max([self.confirmed, *self.good, *self.crashing]) + 1
+        if ends == "a crash" and build not in self.good and build not in self.crashing:
             self.crashing.add(build)
             self.images[build] = {"crash": death(self.rng)}
-        data = self.good.get(build) or F.sign(self.image(build), self.key)
-        for _ in range(4):
-            self.do_begin(("again", data, build))
+        data = self.good.get(build) or F.sign(self.image(build), self.key) if ends == "a crash" else self.signed(build)
+        for _ in range(TRIALS + 1):
+            self.rig.hello(1)
+            self.ask("TORQUE_OFF", mask=0x3F)
+            self.sb.run_cycles(12)
+            self.do_begin(("again", data, build), then=False)
+            while self.began and self.sent < -(-len(data) // CHUNK) and not self.flash.dead:
+                self.do_data(whole=True, then=False)
             if self.began and not self.flash.dead:
-                self.do_data(whole=True)
+                self.do_end(then=False)
             if self.flash.dead:
                 return
-            if self.flash.facts()["other_selected"] or self.pending():
-                self.do_reboot()
+            for _start_and_end in range(2):
+                if self.pending() and ends == "a switch":
+                    self.restart(self.rng.choice((POWERON, BROWNOUT)), "somebody's")
+                    self.rig.hello(1)
+                elif self.pending() or self.flash.facts()["other_selected"]:
+                    self.do_reboot()
 
-    def do_begin(self, candidate=None):
+    def do_begin(self, candidate=None, then=True):
+        """``then``: what most hosts do next follows at once."""
         kind, data, build = candidate or self.candidate()
         view, facts = self.sb.view(), self.flash.facts()
         got = self.rig.begin(data, build)
@@ -238,12 +250,12 @@ class Life:
             self.by_hand = False
             self.began, self.sent = (kind, data, build), 0
             self.well_at_begin = not self.unplugged
-            if self.rng.random() < 0.6:                             # most updates are meant to end well
+            if then and self.rng.random() < 0.6:                    # most updates are meant to end well
                 self.do_data(whole=True)
         elif got[0] == "dfu_rejected" and not self.flash.dead:
             self.rule(build in self.banned, f"b{build} is banned, and it has not ended {TRIALS} trials by itself")
 
-    def do_data(self, whole=False):
+    def do_data(self, whole=False, then=True):
         if self.began is None:
             self.ask("DFU_DATA", offset=0, data=bytes(CHUNK))
             return
@@ -269,10 +281,10 @@ class Life:
                 if got[0] not in ("bad_length", "busy"):
                     self.began, self.sent = None, 0
                 return
-        if self.sent == chunks and rng.random() < 0.7:
+        if then and self.sent == chunks and rng.random() < 0.7:
             self.do_end()
 
-    def do_end(self):
+    def do_end(self, then=True):
         began, sent = self.began, self.sent
         got = self.ask("DFU_END")
         if self.flash.dead and self.flash.cut_at == "select":
@@ -283,6 +295,8 @@ class Life:
             self.rule(began is not None and sent == -(-len(began[1]) // CHUNK), "an image that is not there whole")
             self.rule(began[0] in ("good", "crash", "again"), f"an image nobody may start: {began[0]}")
             self.on_trial(began[2])
+            if not then:
+                return
             if self.rng.random() < 0.2:
                 self.do_plug()
             if self.rng.random() < 0.7:
@@ -328,6 +342,8 @@ class Life:
             self.strike(self.installed)
         self.rule(now["build_number"] not in self.crashing, "an image that crashes at every start runs")
         self.began, self.sent = None, 0
+        if self.rng.random() < 0.8 and not self.flash.dead:
+            self.rig.hello(1)                               # as a host does; without it the board answers nobody
 
     def do_hello(self):
         self.rig.hello(self.rng.choice((1, 1, 4)))

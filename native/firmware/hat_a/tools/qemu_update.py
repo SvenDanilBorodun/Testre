@@ -158,6 +158,7 @@ class Life:
 
     def power_off(self):
         """The power goes. Nothing is asked first."""
+        self.board.reason_read()
         worst_s = self.board.computer_worst()
         self.excused |= qb.held_up(self.board, worst_s)
         self.own_fault |= qb.own_fault(self.board, worst_s)

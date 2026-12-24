@@ -99,6 +99,7 @@ TICK = 1 << 6          # CCOMPARE0's interrupt, FreeRTOS' tick on both cores
 ROM = 0x40000000, 0x40070000
 RESET_HINT = 0x3FF480B8  # RTC_CNTL_STORE6_REG, where ESP-IDF's esp_reset_reason_set_hint leaves the reason
 SEND_S = 5             # how long a board may take no bytes before it counts as dead
+REASON_S = 15.0        # three answers of the monitor, each given up after 5 s
 BOOT_S = 30.0          # until the board answers PROBE: 1 s on an idle computer, over 6 s seen on an overloaded one
 
 
@@ -568,6 +569,13 @@ class QemuBoard:
             text += (f"; before it core {core} at {pc:#x}{' asleep' if pc in self._symbols.asleep else ''}, its tick "
                      f"{'enabled' if enabled & TICK and not ps & 0xF else 'OFF'}")
         return text
+
+    def reason_read(self, timeout=REASON_S):
+        """Before a run is judged: a restart that was seen is read to its end. A machine that has just crashed answers its
+        monitor late, and a restart without a reason must not look like none."""
+        end = time.monotonic() + timeout
+        while self.restarted_by_itself() and self.first_reason is None and time.monotonic() < end:
+            time.sleep(0.02)
 
     def restarted_by_itself(self):
         """How often the chip began again although nobody asked it to (the first start is QEMU's)."""
@@ -1039,7 +1047,7 @@ def own_fault(board, worst_s):
     """The board failed by itself, however late this computer was besides."""
     if board.lost_itself:
         return True
-    if board.resets_asked or board.first_reason is None:
+    if board.resets_asked or not board.restarted_by_itself():
         return False
     return board.first_reason == "panic" or worst_s < RESTARTS_S.get(board.first_reason, max(RESTARTS_S.values())) / 2
 
@@ -1074,6 +1082,7 @@ def run(name, scenario, bus, qemu, flash, work, features):
             scenario(board, p)
         except Exception as exc:  # noqa: BLE001 - a scenario that breaks is a failed scenario, with its reason
             p.append(f"{type(exc).__name__}: {exc}")
+        board.reason_read()
         worst_s = board.computer_worst()
         excused, restarted = held_up(board, worst_s), by_itself(board, worst_s)
         if restarted and not p and own_fault(board, worst_s):

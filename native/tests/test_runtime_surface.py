@@ -908,6 +908,32 @@ def test_a_wait_set_honours_its_own_positive_timeout(context):
 
 
 @pytest.mark.stack
+def test_the_sleepers_end_with_their_context(context):
+    """An idle one waited for ever, and with it everything a wait still on its list belongs to. What asks after the shutdown
+    (a node's last work) is served all the same, by one that ends when it is done."""
+    service = context.handle.deadlines
+    fired = threading.Event()
+
+    def alive() -> list:
+        return [thread for thread in threading.enumerate() if thread.name.startswith(f"edubotics-deadline-{service._name}-")]
+    now = time.monotonic_ns()
+    for late_ms in (120, 80, 40):                            # each earlier than the last: a sleeper of its own
+        service.add(now + late_ms * 1_000_000, lambda: None)
+    service.add(now + 60_000_000_000, lambda: None).cancel()
+    assert len(alive()) == service.sleepers() >= 3
+    context.try_shutdown()
+    end = time.monotonic() + 10
+    while alive():
+        assert time.monotonic() < end, alive()
+        time.sleep(0.01)
+    service.add(time.monotonic_ns() + 20_000_000, fired.set)
+    assert fired.wait(10)
+    while alive():
+        assert time.monotonic() < end, alive()
+        time.sleep(0.01)
+
+
+@pytest.mark.stack
 def test_a_cancelled_deadline_never_wakes(context):
     """Neither a cancelled deadline that a sleeper finds first nor one that falls due beside a live one wakes."""
     service = context.handle.deadlines

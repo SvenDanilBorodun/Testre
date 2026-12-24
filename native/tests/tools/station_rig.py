@@ -107,6 +107,12 @@ class Rig:
             arm_link=station_children.ArmLink(self.stage.folder) if has_arm_link else None,
             capture=capture_process or (station_children.Capture(self.stage.folder) if has_capture else None),
             tier=tier or station_children.tier_argv(self.stage.folder))
+        runs = self.supervisor._run
+
+        def until_the_rig_is_over() -> None:                 # it answers for as long as the station lives, which here is no process
+            with contextlib.suppress(SystemExit):
+                runs()
+        self.supervisor._run = until_the_rig_is_over
         self.processes: dict = {}
         self._real_tier = tier is not None
         self._broker = broker or station_children.broker_argv(self.stage.folder)
@@ -146,6 +152,9 @@ class Rig:
             process.kill()
         for process in list(self.processes.values()):
             process.wait(WITHIN_S)
+        self.supervisor._events.put(sys.exit)
+        self.processes.clear()                   # each has the ends of two pipes
+        self._newest.clear()
         log_drain.drain(SINK.pending)
         sys.stderr = self._stderr
 
@@ -211,7 +220,7 @@ tools, folder, values = sys.argv[1:4]
 sys.argv[1:] = sys.argv[4:]
 sys.path.insert(0, tools)
 import station_children
-from edubotics_station import __main__ as station, netcheck, policy, supervisor, system_api
+from edubotics_station import __main__ as station, arm_watch, netcheck, policy, supervisor, system_api
 policy.long_paths = lambda: True                     # a test's own folder has a long name
 values = json.loads(values)
 if values.pop("HANGS", False):                       # what reads the network or empties a disk, for a minute
@@ -239,7 +248,7 @@ if values.pop("THREADS", False):                     # which ones there are at t
         return spawned(*given, **more)
     supervisor.spawn.spawn_child = noted
 for name, value in values.items():
-    setattr(supervisor, name, value)
+    setattr(next(module for module in (supervisor, arm_watch) if hasattr(module, name)), name, value)
 the_products = supervisor.children
 supervisor.children = lambda: {"arm_link": station_children.ArmLink(folder), "capture": station_children.Capture(folder),
                                "tier": station_children.tier_argv(folder)}
@@ -326,7 +335,7 @@ def a_port_of_its_own() -> int:
 
 class StationProcess:
     """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
-    is stopped, killed or left alone. ``values`` replace constants of ``supervisor``; ``HANGS``, ``REFUSED``
+    is stopped, killed or left alone. ``values`` replace constants of ``supervisor`` or ``arm_watch``; ``HANGS``, ``REFUSED``
     and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``, ``ACCOUNT``, ``BOARD`` and ``CAMERAS``; without ``reads`` the host lives and
     reads nothing the station says. ``python``: the interpreter it and its children run on."""
 

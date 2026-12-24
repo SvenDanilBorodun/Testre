@@ -132,7 +132,7 @@ def test_the_node_still_stamps_every_turn_of_its_sensor_loop():
 # ── the real tier, on every system ───────────────────────────────────────────────────────────────────────────
 
 # Where the node hangs at its stop, and a thread that holds the interpreter's lock, as a library in C can.
-HANGS = "from edubotics_runtime.node import Node\nimport time\nNode.destroy_node = lambda self: time.sleep(6)"
+HANGS = "from edubotics_runtime.node import Node\nimport time\nhangs = [6]\nNode.destroy_node = lambda self: hangs and time.sleep(hangs.pop())"
 STALLS = """
 import ctypes, os, sys, threading, time
 def stall():

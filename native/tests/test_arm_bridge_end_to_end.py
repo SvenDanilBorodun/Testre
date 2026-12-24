@@ -152,7 +152,7 @@ def test_a_tier_that_dies_in_a_motion_leaves_an_arm_that_stops_and_holds(arm):
 def test_the_heartbeats_end_with_the_stop_although_the_node_hangs(arm):
     """``Supervisor``'s docstring asked for this: the host is dead, the tier was told to end, and its node hangs in what it
     does last. The board's five minutes begin at the stop."""
-    arm(before="from edubotics_runtime.node import Node\nimport time\nNode.destroy_node = lambda self: time.sleep(6)")
+    arm(before="from edubotics_runtime.node import Node\nimport time\nhangs = [6]\nNode.destroy_node = lambda self: hangs and time.sleep(hangs.pop())")
     arm.activated()
     arm.tier.parent.send("shutdown")
     time.sleep(0.5)

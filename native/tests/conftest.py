@@ -21,6 +21,8 @@ of these markers:
   on Python 3.12 (``requirements-reference-lerobot051.linux.lock``), so it is deselected everywhere
   but where ``EDUBOTICS_REFERENCE_STACK=1`` says they are there: the Linux leg's fence step.
 
+After every file ``leaves.nothing_is_left_behind`` holds what it left in the process: threads, files, memory.
+
 A test without one of these markers, or with two, stops the run before any test runs.
 """
 
@@ -32,6 +34,9 @@ import runpy
 import sys
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+from leaves import nothing_is_left_behind  # noqa: E402,F401  (after every test file, for all of them)
 
 # The dev venv's path file (``make_dev_venv.sh``) names every import root of the app, GitHub's interpreters none: a test that
 # needs one puts it there itself, or it is green here and red there. The staged base on Windows runs without ``site`` and

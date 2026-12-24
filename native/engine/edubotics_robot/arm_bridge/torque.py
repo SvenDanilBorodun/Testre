@@ -170,6 +170,7 @@ class Power:
     def let_go(self) -> Answer:
         """The student does without power, and nobody but a student brings it back."""
         self._offs += 1
+        self.by_itself = False
         self._stands(None)
         held = self._readings.newest
         answer = self._link.torque_off()

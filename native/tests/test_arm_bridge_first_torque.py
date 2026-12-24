@@ -257,8 +257,11 @@ def lost_its_power(rig, how: str) -> None:
 
 @pytest.mark.parametrize("how", ["the board restarted", "the 12 V went and came back", "a servo was silent",
                                  "a servo lost its power", "five minutes without the app"])
-def test_an_arm_that_lost_its_power_by_itself_is_looked_at_again(today, how):
+def test_an_arm_that_lost_its_power_by_itself_is_looked_at_again(today, how, monkeypatch):
     """Today that needs „Umgebung starten“ once more, and a start looks."""
+    from bridge_rig import hurries
+
+    hurries(monkeypatch)
     sentence = today.says(with_joint(2, 50))
     with rig_at(START) as rig:
         rig.ready()

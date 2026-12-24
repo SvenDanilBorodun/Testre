@@ -31,6 +31,13 @@ HIDDEN = next(code.name for code in codes.CODES if not code.displayed and code.n
 
 
 @pytest.fixture(autouse=True)
+def nobody_waits_for_the_glide(monkeypatch):
+    from bridge_rig import hurries
+
+    hurries(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
 def the_shim():
     import bridge_rig  # noqa: F401  (before a test names a message)
 

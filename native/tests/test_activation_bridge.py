@@ -33,6 +33,20 @@ HOME = [0.0, 0.64, 0.64, 0.0, 0.0, 0.9]
 KEYS = sorted(set(wire.BITS["latch"]) - {"collision", "bus_fault"})
 
 
+@pytest.fixture(autouse=True)
+def nobody_waits_for_the_glide(monkeypatch):
+    from bridge_rig import hurries
+
+    hurries(monkeypatch)
+
+
+@pytest.fixture
+def in_real_time(nobody_waits_for_the_glide, monkeypatch):
+    from bridge_rig import hurries
+
+    hurries(monkeypatch, 1 / 8)
+
+
 def rig_of(**how):
     from bridge_rig import Rig
     import fake_link
@@ -169,18 +183,21 @@ def test_a_board_without_all_its_servos_says_which_and_goes_on_by_itself():
 
 
 @pytest.mark.parametrize("code", ["read", "provision_fault", "not_probed", "bad_mode", "edge"])
-def test_a_probe_that_heals_is_exactly_one_more_try(rig, code):
+def test_a_probe_that_heals_is_exactly_one_more_try(rig, code, monkeypatch):
+    from edubotics_robot.arm_bridge import torque
+
+    monkeypatch.setattr(torque, "RETRY_S", 0.25)             # a second: ``…_retries_three_times_and_is_shown``
     rig.link.answer("energise", *[code] * (3 if code in ("read", "not_probed") else 1))
     rig.until(lambda: rig.states and rig.states[-1]["state"] == "failed")
     if code in ("read", "not_probed"):
         rig.until(lambda: len(energised(rig)) == 3)
     tried = len(energised(rig))
     rig.link.on_its_thread(lambda: setattr(rig.link, "state", "provision_fault"))
-    time.sleep(1.3)
+    time.sleep(0.5)
     assert len(energised(rig)) == tried
     rig.link.on_its_thread(lambda: setattr(rig.link, "state", "limp"))
     rig.until(lambda: len(energised(rig)) == tried + 1)
-    time.sleep(1.3)
+    time.sleep(0.5)
     assert len(energised(rig)) == tried + 1
     assert rig.states[-1]["state"] == "idle", "what stood between the arm and its power is gone"
 
@@ -312,6 +329,7 @@ def test_a_kit_without_a_leader_activates_to_home(rig):
     assert rig.states[-1]["state"] == "active" and rig.states[-1]["has_leader"] is False, "until C5-02 nothing follows it"
 
 
+@pytest.mark.usefixtures("in_real_time")
 def test_the_card_goes_through_its_states_and_every_message_has_the_next_number(rig):
     rig.ready()
     rig.activate()
@@ -434,7 +452,6 @@ def test_what_ends_an_activation_wins_at_every_moment(rig, monkeypatch, what, wh
         assert judging.wait(5)
     elif when == "while it glides":
         rig.until(lambda: rig.bridge.readings.newest.state == "moving")
-        time.sleep(0.3)
     else:
         rig.state("active")
     import fake_link
@@ -451,14 +468,17 @@ def test_what_ends_an_activation_wins_at_every_moment(rig, monkeypatch, what, wh
     else:
         rig.link.link_state("lost", "absent", "no_board")
         sentence = fake_link.sentence("no_board")
+    if when == "while it glides":
+        assert rig.link.travelled < 0.7, "it was still under way"
     rig.until(lambda: rig.states[-1]["state"] == "failed" and rig.states[-1]["message"] == sentence)
     go_on.set()
-    time.sleep(4.5 if when == "while it glides" else 0.6)
+    time.sleep(1.0 if when == "while it glides" else 0.6)            # the check of the arrival would have come by now
     assert (rig.states[-1]["state"], rig.states[-1]["message"]) == ("failed", sentence)
     if when == "while it is judged" and what != "lost":
         assert "trajectory" not in [asked for asked, _ in rig.asked()], "judged before the board stopped"
 
 
+@pytest.mark.usefixtures("in_real_time")
 def test_a_program_after_the_press_leaves_the_robot_activated(rig):
     from bridge_rig import message
 
@@ -469,6 +489,7 @@ def test_a_program_after_the_press_leaves_the_robot_activated(rig):
     assert rig.state("active", 3)["message"] == agent().MSG_ACTIVE
 
 
+@pytest.mark.usefixtures("in_real_time")
 def test_an_arm_that_is_let_go_during_the_glide_is_not_pulled_back(rig):
     from std_srvs.srv import SetBool
 
@@ -482,6 +503,7 @@ def test_an_arm_that_is_let_go_during_the_glide_is_not_pulled_back(rig):
     assert rig.asked() == before and rig.bridge.readings.newest.state == "limp"
 
 
+@pytest.mark.usefixtures("in_real_time")
 def test_an_arm_nobody_reads_at_the_end_of_its_way_is_not_active(rig):
     rig.ready()
     rig.activate()

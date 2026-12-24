@@ -30,6 +30,7 @@ from sensor_msgs.msg import JointState  # noqa: E402
 from std_msgs.msg import String  # noqa: E402
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint  # noqa: E402
 import rclpy  # noqa: E402
+from edubotics_robot.arm_bridge import home  # noqa: E402
 from edubotics_robot.arm_bridge.bridge import ArmBridge  # noqa: E402
 from edubotics_runtime.node import Node  # noqa: E402
 
@@ -37,6 +38,15 @@ NAMES = ["joint1", "joint2", "joint3", "joint4", "joint5", "RL_joint"]
 HOME = [0.0, 0.64, 0.64, 0.0, 0.0, 0.9]
 WITHIN_S = 15.0
 LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+
+
+def hurries(monkeypatch, times: float = 8.0) -> None:
+    """For a test that is about something else than the time: nobody travels on the fake link, so the way home of three seconds
+    takes a fraction of it, and its check comes as much sooner. What is sent, and when it is to be there, stays."""
+    import fake_link
+
+    monkeypatch.setattr(fake_link, "HURRY", fake_link.HURRY * times)
+    monkeypatch.setattr(home, "CHECKED_AFTER_S", home.CHECKED_AFTER_S / times)
 
 
 def message(points, names=NAMES) -> JointTrajectory:
@@ -165,6 +175,7 @@ class Rig:
             raise self.broke[0]
         if self._spins:
             self._spinning.join(WITHIN_S)
+        self._workers._executor.shutdown(wait=False)     # rclpy's executor leaves its pool to the end of the process
         close = getattr(self.link, "close", None)
         if close is not None:
             close()
@@ -189,9 +200,12 @@ class Rig:
     def call(self, kind, name: str, within_s: float = WITHIN_S, **request):
         """A service call from a node of its own, as rosbridge makes it."""
         client = self.page.create_client(kind, name)
-        future = client.call_async(kind.Request(**request))
-        self.until(future.done, within_s)
-        return future.result()
+        try:
+            future = client.call_async(kind.Request(**request))
+            self.until(future.done, within_s)
+            return future.result()
+        finally:
+            self.page.destroy_client(client)
 
     def activate(self):
         from std_srvs.srv import Trigger

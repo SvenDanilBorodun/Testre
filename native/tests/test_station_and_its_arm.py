@@ -45,9 +45,12 @@ def robot():
         yield robot
 
 
+SILENT_S = 8.0           # as ``arm_watch.SILENT_S`` in this file's stations; that it is thirty is ``test_arm_watch.py``'s
+
+
 @pytest.fixture
 def anna(robot, tmp_path, product_python):  # noqa: F811
-    with Station(tmp_path / "anna", robot, product_python, shared=tmp_path / "kit") as station:
+    with Station(tmp_path / "anna", robot, product_python, shared=tmp_path / "kit", SILENT_S=SILENT_S) as station:
         assert station.status()["arm"]["warning"] == "" and not robot.now.powered
         station.start()
         robot.until(powered=True, beaten=True)
@@ -71,7 +74,7 @@ def test_a_lesson_a_cable_that_is_pulled_and_a_stop(robot, anna):
 def test_a_tier_that_hangs_and_one_that_dies_three_times(robot, anna):
     hangs = anna.child("edubotics_robot")
     os.kill(hangs, signal.SIGSTOP)
-    anna.says(SILENT, 2 * arm_watch.SILENT_S)
+    assert anna.says(SILENT) > SILENT_S - arm_watch.WORD_S
     os.kill(hangs, signal.SIGCONT)
     robot.until(beaten=True)
     anna.says("")
@@ -82,7 +85,7 @@ def test_a_tier_that_hangs_and_one_that_dies_three_times(robot, anna):
         anna.says(ALONE)
         robot.until(beaten=False)
     assert anna.how_it_ended()["message"] == texts_de.TIER_KEEPS_ENDING_DE and robot.now.powered
-    assert robot_stand.wrong(robot, anna, arm_watch.SILENT_S) == []
+    assert robot_stand.wrong(robot, anna, SILENT_S) == []
 
 
 @pytest.mark.parametrize("ends", [Station.killed, Station.logged_off])

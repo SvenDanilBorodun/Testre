@@ -28,6 +28,13 @@ START = [0.0, 0.9, 0.9, 0.0, 0.0, 0.3]
 NOT_SHOWN = {"empty_trajectory", "traj_done", "stop_done", "probe_result", "boot", "leader_ok", "ipc_overflow", "ok"}
 
 
+@pytest.fixture(autouse=True)
+def nobody_waits_for_the_glide(monkeypatch):
+    from bridge_rig import hurries
+
+    hurries(monkeypatch)
+
+
 @pytest.fixture
 def rig():
     from bridge_rig import Rig

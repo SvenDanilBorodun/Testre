@@ -28,6 +28,7 @@ from edubotics_robot.arm_bridge.link_iface import REQUEST_S, Answer, Event, Link
 PERIOD_S = 0.01
 SEED_RAD_S = 200 * spec.RAD_PER_TICK         # how fast the torque-on pulls a joint into its window
 HEARTBEAT_LIMIT_S = 1.0
+HURRY = 1.0                                  # how many times as fast as it was told the arm travels (``bridge_rig.hurries``)
 LATCHES = frozenset(wire.BITS["latch"])
 EVENT_OF = {"runaway": "runaway_torque_off", "bus_fault": "bus_fault_latched"}       # every other latch's is its own name
 EDGE = spec.EDGE_REFUSE_MARGIN_TICKS
@@ -82,6 +83,7 @@ class FakeLink:
         self._todo: queue.Queue = queue.Queue()
         self._session = threading.Event()
         self._path, self._begun = [], 0.0
+        self.travelled = 0.0                  # of the last way, 1.0 and more: it arrived
         self._setpoint = None
         self._heartbeat_at = None
         self._was_silent = False
@@ -184,7 +186,8 @@ class FakeLink:
         if self.state in ("moving", "setpoint") and silent:
             self._latch("link_lost" if self.state == "moving" else "setpoint_lost", True)
         if self.state == "moving":
-            gone = now - self._begun
+            gone = (now - self._begun) * HURRY
+            self.travelled = gone / self._path[-1][0]
             for (t0, a), (t1, b) in itertools.pairwise(self._path):
                 if t0 <= gone < t1:
                     self.position = [x + (y - x) * (gone - t0) / (t1 - t0) for x, y in zip(a, b)]

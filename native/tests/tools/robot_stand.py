@@ -138,10 +138,10 @@ class Station(station_rig.StationProcess):
     ``cameras``: the folder of a ``capture_rig.Stage``, the PC whose cameras its capture process has."""
 
     def __init__(self, folder: Path, robot: Robot, python: Path, *, account=("S-1-5-21-1", "Anna"), shared: Path,
-                 cameras=None) -> None:
+                 cameras=None, **values) -> None:
         folder.mkdir(exist_ok=True)
         super().__init__(folder, {"BOARD": robot.url, "ACCOUNT": [*account, str(shared)],
-                                  "CAMERAS": cameras and str(cameras)}, python=python)
+                                  "CAMERAS": cameras and str(cameras), **values}, python=python)
         self.warnings: list = []                 # (when it was asked, what the page showed)
         self._closed = threading.Event()
         self._tab = threading.Thread(target=self._watches, daemon=True, name="tab")

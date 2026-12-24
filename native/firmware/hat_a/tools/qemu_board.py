@@ -39,14 +39,15 @@ busy the computer was. Measured 2026-12-24 over 3 632 lost slots, most of them o
 that very cycle 3 579 times, QEMU's threads alone 52, neither once. What no witness sees is a virtual machine that is
 itself kept waiting: Linux inside it counts nothing then (load 3 there, 73 on the computer around it).
 
-And now and then this QEMU loses a core's wake-up: the core sleeps in WAITI while its tick is pending and enabled, which no
-ESP32 can, and after 300 ms ESP-IDF's interrupt watchdog restarts the chip (read with its debugger on 2026-12-24: core 0
-301 ms late with interrupt 6 pending and enabled, core 1 awake to its tick; 1 of 900 starts on a quiet computer, some 1 of
-50 updates on a busy one, on images from before B10 and after). The panic handler leaves where the cores were and which one's
-tick was missing (``g_exc_frames``), and the restart does not clear it: that core asleep, and the scenario is begun again,
-however quiet this computer was; anything else, and the board did it (``Symbols``, ``QemuBoard.asleep``). A core 1 that is
-not woken stops the bus task, and then the firmware's own monitor restarts the chip first (``sw``): nothing is left to read
-of that, so it is begun again only on a late computer.
+And now and then one emulated core stands still for 300 ms, and ESP-IDF's interrupt watchdog restarts the chip: the core
+sleeps in WAITI while its tick is pending and enabled, which no ESP32 can (read with QEMU's debugger on 2026-12-24: core 0
+301 ms late, core 1 5 ms). Either this QEMU did not wake it, or the computer around the virtual machine did not run the
+processor it sat on, which no witness in here sees. It comes in waves: 1 of 900 starts, then 4 in some 50 updates, on images
+from before B10 and after. The panic handler leaves where the cores were and which one's tick was missing
+(``g_exc_frames``), and the restart does not clear it: that core asleep, and the scenario is begun again, however quiet this
+computer was; anything else, and the board did it (``Symbols``, ``QemuBoard.asleep``). When it is core 1, the bus task
+stands still and the firmware's own monitor restarts the chip first (``sw``): nothing is left to read of that, so it is
+begun again only on a late computer.
 """
 
 from __future__ import annotations
@@ -905,7 +906,7 @@ def crash(command, reasons, after_s, within_s):
         end = time.monotonic() + 5.0
         while board.first_reason is None and time.monotonic() < end:     # the reader's thread asks where the cores were
             time.sleep(0.01)
-        p.expect(not board.asleep, "the harness takes this crash for a lost wake-up of QEMU's")
+        p.expect(not board.asleep, "the harness takes this crash for a core that QEMU let stand still")
         if not p.expect(reason in reasons, f"the chip restarted by {reason}, expected {sorted(reasons)}"):
             return
         p.expect(board.restart_s >= after_s, f"restarted after {board.restart_s} s, not before {after_s} s expected")

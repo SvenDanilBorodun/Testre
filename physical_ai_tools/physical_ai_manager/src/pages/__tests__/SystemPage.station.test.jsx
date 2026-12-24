@@ -356,7 +356,7 @@ describe('how it ended', () => {
 
   it('stands in the card for whoever opens the page, with its age, whoever clicked and wherever', async () => {
     const view = mount(CRASHED);
-    expect(within(env()).getByRole('alert')).toHaveTextContent(`Vor 12 Minuten: ${CRASHED.last_end.message}`);
+    expect(env()).toHaveTextContent(`Vor 12 Minuten: ${CRASHED.last_end.message}`);
     view.unmount();                                                     // another tab, a reload, a second window
     mount(CRASHED);
     expect(within(env()).getByRole('alert')).toHaveTextContent(CRASHED.last_end.message);
@@ -378,7 +378,10 @@ describe('how it ended', () => {
   it.each([[0, ''], [59, ''], [60, 'Vor einer Minute: '], [3599, 'Vor 59 Minuten: '], [3600, 'Vor einer Stunde: '], [9000, 'Vor 2 Stunden: '],
     [undefined, ''], ['alt', ''], [-5, '']])('%s s old: „%s“', (age, before) => {
     mount({ ...CRASHED, last_end: { ...CRASHED.last_end, age_s: age } });
-    expect(within(env()).getByRole('alert').textContent).toBe(before + CRASHED.last_end.message);
+    const said = within(env()).getByRole('alert');                     // the age is no news every minute
+    expect(said.textContent).toBe(CRASHED.last_end.message);
+    // eslint-disable-next-line testing-library/no-node-access -- the sentence as it is read
+    expect(said.parentElement.textContent).toBe(before + CRASHED.last_end.message);
   });
 
   it('a start that somebody cancelled is no fault, and is not said twice', async () => {
@@ -420,7 +423,8 @@ describe('how it ended', () => {
     expect(within(card('Daten zurücksetzen')).getByRole('alert')).toHaveTextContent(MANY.last_reset.message);
     expect(screen.getByTestId('scene-camera-hint')).toHaveTextContent(MANY.scene_camera_hint);
     become(view, { ...MANY, last_reset: { ok: true, message: 'Gelöscht.', age_s: 300 } });
-    expect(within(card('Daten zurücksetzen')).getByRole('status')).toHaveTextContent('Vor 5 Minuten: Gelöscht.');
+    expect(card('Daten zurücksetzen')).toHaveTextContent('Vor 5 Minuten: Gelöscht.');
+    expect(within(card('Daten zurücksetzen')).getByRole('status')).toHaveTextContent('Gelöscht.');
     expect(within(card('Daten zurücksetzen')).queryByRole('alert')).toBeNull();
   });
 

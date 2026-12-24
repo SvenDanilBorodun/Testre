@@ -677,7 +677,11 @@ class Supervisor:
         if before is ENDING is not after and self._arm_lets_go_at is not None:       # its arm link may have held the arm so far
             self._arm_lets_go_at = time.monotonic() + ARM_HOLDS_S
         self.stuck = self._machine.stuck and after in (STOPPING, ENDING)
-        self.phase = after                       # last: whoever sees it finds the two above as they are now
+        if actions[:1] == [(TOO_SLOW,)]:         # the reason of an end, before that is noted
+            actions.pop(0)
+            self._too_slow()
+        self._note_the_end()
+        self.phase = after                       # last: whoever sees it, or is answered, finds all this as it is now
         if self.phase is not before:
             if before is DOWN:
                 self._use += 1
@@ -691,7 +695,6 @@ class Supervisor:
                 self._DOES[action](self, *given)
             except Exception as error:   # noqa: BLE001 - the others are still to be done: a tier to be told, a page to be answered
                 _LOGGER.error(f"the supervisor could not {action} ({type(error).__name__}: {error})")
-        self._note_the_end()
 
     def _asked(self, what: str, answer: Future) -> None:
         fresh = (self.verdict is not None and self.verdict.follower_code == "ok"
@@ -708,7 +711,6 @@ class Supervisor:
     # ── the machine's actions ──────────────────────────────────────────────
 
     def _answer(self, request: Future, outcome: str) -> None:
-        self._note_the_end()                     # first: a page that has its answer finds the end in /status
         _give(request, self._answer_of(outcome))
 
     def _answer_of(self, outcome: str) -> Answer:
@@ -968,7 +970,7 @@ class Supervisor:
     def _finish(self) -> None:
         self.done.set_result(None)
 
-    _DOES = {ANSWER: _answer, SAY: _say, TOO_SLOW: _too_slow, NOT_BACK: _not_back,
+    _DOES = {ANSWER: _answer, SAY: _say, NOT_BACK: _not_back,
              LOOK: _look, KILL_LOOK: _kill_look, PREPARE: _prepare, START_PAIR: _start_pair,
              STOP_TIER: _stop_tier, END_SESSION: _end_session, TIER_GONE: _tier_gone, DONE: _finish,
              KILL_TIER: lambda self: self._kill(ROBOT_TIER), KILL_ARM_LINK: lambda self: self._kill(ARM_LINK),

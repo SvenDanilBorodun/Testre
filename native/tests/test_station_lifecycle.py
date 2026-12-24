@@ -509,6 +509,7 @@ def test_a_restart_that_cannot_be_prepared_says_why(tmp_path, monkeypatch, how, 
         rig.kill("robot")
         rig.wait_for(supervisor.WAITING)
         rig.wait_for(supervisor.DOWN)
+        assert rig.supervisor.last_end[0] == (supervisor.LOST, why)
         said = "[FEHLER] " + texts_de.NOT_BACK_DE.format(why=why)
         end = time.monotonic() + 5
         while said not in rig.log():

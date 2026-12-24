@@ -141,14 +141,15 @@ function StatusChip({ tone, led, children }) {
 
 // What the native app's station refused, or how something ended, in the card it
 // is about: these sentences name what the IT has to do, so no toast takes them away.
-function Refusal({ children, calm = false }) {
+// `ago` changes every minute and is no news: a screen reader is not told of it.
+function Refusal({ children, ago = '', calm = false }) {
   return (
     <div
-      role={calm ? 'status' : 'alert'}
       className={`mt-3 rounded-[14px] p-3 text-sm whitespace-pre-line [overflow-wrap:anywhere] ${
         calm ? 'bg-[var(--bg-sunk)] text-[var(--ink-2)]' : 'bg-[var(--danger-wash)] text-[color:var(--danger)]'}`}
     >
-      {children}
+      {ago}
+      <span role={calm ? 'status' : 'alert'}>{children}</span>
     </div>
   );
 }
@@ -1314,7 +1315,7 @@ export default function SystemPage() {
                 : 'Bitte zuerst den Roboterarm scannen (Schritt A) oder oben „Cloud-Modus" wählen.'}
             </p>
           )}
-          {station?.ended && <Refusal calm={station.endedAsAsked}>{station.ended}</Refusal>}
+          {station?.ended && <Refusal ago={station.ended.ago} calm={station.endedAsAsked}>{station.ended.message}</Refusal>}
           {/* A start that was refused is history once the environment runs. */}
           {!station?.up && refusedAt('start')}
           {refusedAt('stop')}
@@ -1446,7 +1447,7 @@ export default function SystemPage() {
               ? 'Löscht die Datensätze, den Hugging-Face-Zwischenspeicher und die Kalibrierung dieses Windows-Kontos sowie die Einstellungen des Roboters. Das kann nicht rückgängig gemacht werden.'
               : 'Löscht Datensätze, den Hugging-Face-Zwischenspeicher und die Roboter-Studio-Kalibrierung. Das kann nicht rückgängig gemacht werden.'}
           </p>
-          {station?.reset && <Refusal calm={!station.resetFailed}>{station.reset}</Refusal>}
+          {station?.reset && <Refusal ago={station.reset.ago} calm={!station.resetFailed}>{station.reset.message}</Refusal>}
           {refusedAt('reset')}
           {maintenanceLocked && (
             <p className="text-sm text-[var(--ink-2)]" data-testid="maintenance-only-reset">

@@ -62,13 +62,13 @@ function armOf(arm, label) {
   return { usable: code === 'ok', absent: NOT_THERE.includes(code), label: textOf(label), code, message: textOf(message) };
 }
 
-/** „Vor 5 Minuten: …": how something ended is read later than it was said. */
-function agedDe(noted) {
+/** How something ended, and how long ago: it is read later than it was said. */
+function endOf(noted) {
   const { message, age_s: age } = objectOf(noted);
-  if (textOf(message) === '') return '';
+  if (textOf(message) === '') return null;
   const minutes = Number.isFinite(age) ? Math.floor(age / 60) : 0;
   const [count, one, more] = minutes < 60 ? [minutes, 'einer Minute', 'Minuten'] : [Math.floor(minutes / 60), 'einer Stunde', 'Stunden'];
-  return count < 1 ? message : `Vor ${count === 1 ? one : `${count} ${more}`}: ${message}`;
+  return { ago: count < 1 ? '' : `Vor ${count === 1 ? one : `${count} ${more}`}: `, message };
 }
 
 /** Whether `/status` itself says `text`: then no page keeps it, or it would outlive what it is about. */
@@ -138,10 +138,10 @@ export function readStation(status, { starting = false, stopping = false, silent
     environment,
     starting: !silent && ON_ITS_WAY.includes(phase),
     up: !silent && (phase === 'up' || (phase === null && !!said.robot_tier_up)),
-    ended: starting ? '' : agedDe(said.last_end),
+    ended: starting ? null : endOf(said.last_end),
     // Whoever stopped a start asked for that end.
     endedAsAsked: objectOf(said.last_end).code === 'cancelled',
-    reset: agedDe(said.last_reset),
+    reset: endOf(said.last_reset),
     resetFailed: objectOf(said.last_reset).ok !== true,
     active,
     canStop: active || arm.torqued !== false,

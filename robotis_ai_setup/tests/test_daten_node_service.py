@@ -1345,6 +1345,32 @@ class BootRecovery(ServiceCase):
         for journal in (S.journal_path(src), S.journal_path(src2)):
             self.assertFalse(journal.exists())
 
+    def test_a_split_whose_journal_cannot_be_read_loses_neither_half(self):
+        """The journal alone knows the other half. Without it that half's build was cleared away as anybody's leftover, and
+        the next boot took the split for finished and removed the old copy: its episodes were nowhere."""
+        ns = self.root / 'lena'
+        src, new = ns / 'omx_f_s', ns / 'omx_f_n'
+        bak, build = pathlib.Path(f'{src}.bak_edit'), pathlib.Path(f'{new}.tmp_edit')
+        real = S.read_json
+        for failures, boots in ((3, ['back']), (99, [None, 'back'])):       # over in a moment, or not before the next boot
+            for folder, tag in ((src, 'rest'), (bak, 'original'), (build, 'moved')):
+                self.tree(folder, tag)
+            S.write_json_atomic(S.journal_path(src), {'op': 'split', 'path': str(src), 'new': str(new), 'records': {}})
+            left = [failures]
+
+            def trouble(path):
+                if path == S.journal_path(src) and left[0]:
+                    left[0] -= 1
+                    raise OSError(24, 'Too many open files')
+                return real(path)
+            for n, outcome in enumerate(boots):
+                with mock.patch.object(S, 'read_json', trouble if n == 0 else real):
+                    self.assertEqual(dict(self.svc.recover_all()).get('lena/omx_f_s'), outcome)
+                if outcome is None:
+                    self.assertTrue(bak.exists() and build.exists() and S.journal_path(src).exists())
+            self.assertEqual((src / 'meta/info.json').read_text(), 'original')
+            self.assertFalse(bak.exists() or build.exists() or S.journal_path(src).exists())
+
     def test_recovery_holds_an_edit_lease_and_skips_a_leased_dataset(self):
         ns = self.root / 'lena'
         x = self.tree(ns / 'omx_f_x', 'x')

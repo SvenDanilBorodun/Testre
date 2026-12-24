@@ -92,6 +92,7 @@ DL_RESULT = 'DL_RESULT::'             # = download_worker.RESULT_PREFIX / PROGRE
 DL_PROGRESS = 'DL_PROGRESS::'
 UPLOAD_STATUS_GRACE_S = 3.0          # the HF worker idle with no status for this long: the upload is lost
 ACCOUNT_RETRY_S = 30.0               # a failed account lookup is asked again after this long
+JOURNAL_TRIES = 5                    # one a second
 
 # (code, message) of each busy kind
 _BUSY = {'record': ('busy_record', T.BUSY_RECORD_DE), 'upload': ('busy_upload', T.BUSY_UPLOAD_DE),
@@ -1373,6 +1374,9 @@ class DatenService:
         with_journal = [p for p in found if S.journal_path(p).exists()]
         done = []
         for path in with_journal + [p for p in found if p not in with_journal]:
+            if path not in with_journal and any(S.journal_path(p).exists() for p in with_journal):
+                self._log('leftovers wait for the next start: one may be the other half of a split that is not decided')
+                break
             outcome = self._recover_one(path)
             if outcome:
                 done.append((f'{path.parent.name}/{path.name}', outcome))
@@ -1440,14 +1444,23 @@ class DatenService:
                 names.add(entry[1:-len('.sync.next.json')])
         return {n for n in names if _PART.fullmatch(n)}
 
+    def _journal_of(self, path):
+        """A split's journal, None without one. It is read again for some seconds when this PC cannot read it just now:
+        until it is, nothing of the split can be decided. Raises then."""
+        for _ in range(JOURNAL_TRIES - 1):
+            try:
+                return S.read_json(S.journal_path(path))
+            except (OSError, MemoryError):
+                self._sleep(1.0)
+        return S.read_json(S.journal_path(path))
+
     def _recover_one(self, path):
-        partner = None
         try:
-            journal = json.loads(S.journal_path(path).read_text(encoding='utf-8'))
-            if isinstance(journal, dict) and journal.get('new'):
-                partner = Path(journal['new'])
-        except (OSError, ValueError):
-            pass
+            journal = self._journal_of(path)
+        except (OSError, MemoryError) as e:                        # it names a dataset to hold too
+            self._log(f'recovery of {path.name} waits for the next start: {e!r}')
+            return None
+        partner = Path(journal['new']) if journal and journal.get('new') else None
         paths = [path] + ([partner] if partner is not None else [])
         keys = [self._key(p) for p in paths]
         with self._lock:

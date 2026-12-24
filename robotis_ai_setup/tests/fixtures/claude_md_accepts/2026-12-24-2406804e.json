@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "B17: every question of the bench is read by the keyboard's own thread, which is idle while a program the sitting started runs",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

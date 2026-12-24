@@ -1911,8 +1911,8 @@ jobs:
     runs-on: ubuntu-26.04
     # A process per module, as many at once as the runner has processors (2026-12-24: one process
     # was cut at 40 minutes, run 51469140480; main's took 32.1, run 51458070392). By those two
-    # runs' times per module, 2 734 s one after the other, four at once take 14.4 minutes, and
-    # 21.8 when two processes on one core slow each other down by 1.6. 50 is at least twice that.
+    # runs' times per module, 3 060 s one after the other, four at once take 15.3 minutes, and
+    # 23.2 when two processes on one core slow each other down by 1.6. 50 is at least twice that.
     # COMPUTED, not yet measured: put the first run's time here. A module that hangs is ended and
     # named by the script's own bound (MODULE_BOUND_S), well before this one.
     timeout-minutes: 50

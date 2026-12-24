@@ -270,9 +270,9 @@ client run on an injectable clock and an in-process transport (`edubotics_armlin
 `InProcessTransport`; the soft board's injected time) — no `sleep`, no wall-clock bound; at most one real-process
 class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 only, never a max); the tight numbers (1.0 s
 ± 10 ms, 100 µs) are proven by spike S11 and the benches. Budget: the whole `test_native_*` set ≤ 6 minutes on CI's
-2-vCPU runner, measured and recorded at B18. **The truth by 2026-12-24:** the set grew to 1 500 tests in 85 modules and
+2-vCPU runner, measured and recorded at B18. **The truth by 2026-12-24:** the set grew to 1 585 tests in 87 modules and
 took 32.1 minutes in one process on the 4-vCPU runner (main, run 51458070392) and over 40 with B09 (run 51469140480,
-cut). Since then every module has a process of its own, four at once: 14 to 22 minutes by those runs' times per module
+cut). Since then every module has a process of its own, four at once: 15 to 23 minutes by those runs' times per module
 (computed; `ci.yml`'s `native-tests` carries the measured time). The 6 minutes are no bar any more; the arm link's CPU
 budget (B14 acceptance 6) is.
 

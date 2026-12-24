@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "studio-perception-replay: a new AprilTag detector looks at one empty picture before anybody gets it",
+ "changes": [
+  ".claude/rules/studio-perception-replay.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

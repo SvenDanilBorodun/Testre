@@ -50,8 +50,10 @@ from physical_ai_server.data_processing import hub_sync as HS  # noqa: E402
 from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
 from test_v3_surgery_layout import build_dataset, build_real_dataset  # noqa: E402
 
-TEST_TIMEOUT_S = 240.0
-JOB_BOUND_S = 120.0
+# A job is a process of its own that imports LeRobot: 2.5 s on a workstation, about 6 s on GitHub's Windows runner
+# (2026-12-24), up to 90 s under an emulated Windows, and there once past 120 s beside a busy Mac.
+JOB_BOUND_S = 600.0
+TEST_TIMEOUT_S = JOB_BOUND_S + 300.0                  # the first job that hangs ends its test
 NS_NAME = 'lena-schmidt'
 
 

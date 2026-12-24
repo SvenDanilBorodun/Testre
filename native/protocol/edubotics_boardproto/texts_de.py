@@ -187,6 +187,18 @@ def _provision_fault(probe_code=None, **params) -> str:
     return sentence(probe_code, **params)
 
 
+def _dfu_state(silent=None) -> str:
+    """An update beside an arm that is not limp; with ``silent`` (servo ids): of which the board cannot know it."""
+    if not silent:
+        return ("Die Firmware kann nur aktualisiert werden, wenn der Arm abgelegt und weich ist. Bitte den Arm "
+                "ablegen, das Drehmoment ausschalten und es erneut versuchen. Das 12-V-Netzteil bleibt dabei "
+                "eingeschaltet.")
+    return ("Die Firmware kann nur aktualisiert werden, wenn der Arm abgelegt und weich ist. Ob er weich ist, weiß die "
+            f"Steuerplatine gerade nicht: Servo(s) {', '.join(str(sid) for sid in silent)} antworten nicht mehr. Bitte das "
+            "12-V-Netzteil und die Servokabel prüfen und es erneut versuchen. Hilft das nicht, bitte den Arm ablegen, ihn ganz "
+            "ausschalten (Netzteil und USB-Kabel) und wieder einschalten.")
+
+
 def _dfu_unconfirmed(probe_code=None, **params) -> str:
     """A new firmware that runs and is not confirmed yet; with ``probe_code``: because the arm answers worse than before
     the update."""
@@ -234,9 +246,7 @@ _SENTENCES = {
     "config_loosen": "Diese Einstellung kann während einer Sitzung nur strenger werden, nicht lockerer.",
     "bad_length": SUPPORT_DE,
     "unknown_type": SUPPORT_DE,
-    "dfu_state": ("Die Firmware kann nur aktualisiert werden, wenn der Arm abgelegt und weich ist. Bitte den Arm "
-                  "ablegen, das Drehmoment ausschalten und es erneut versuchen. Das 12-V-Netzteil bleibt dabei "
-                  "eingeschaltet."),
+    "dfu_state": _dfu_state,
     "dfu_sha_mismatch": ("Die Firmware ist bei der Übertragung beschädigt worden und wurde nicht aufgespielt. "
                          "Bitte die Aktualisierung erneut starten."),
     "dfu_signature": "Die Signatur der Firmware ist ungültig; die Firmware wurde nicht aufgespielt.",

@@ -571,8 +571,8 @@ FAULTS = {
                                   Gate, "test_a_reset_never_shortens_the_lock_out"),
     "a held arm may be unlocked": ([("passthrough.c", "    case BP_KERNEL_STATE_HOLD: return BP_CODE_NOT_LIMP;\n", "    case BP_KERNEL_STATE_HOLD: return BP_RESULT_OK;\n")],
                                    Gate, "test_refused_with_a_torqued_servo"),
-    "the belief about the torque": ([('kernel.c', '    refusal = bp_pass_all_limp(k->hal, k->board->probe.seen_ids);\n',
-         '    refusal = BP_RESULT_OK;\n')], Gate,
+    "the belief about the torque": ([('kernel.c', '    if (bp_probe_torqued(k->hal, k->board->probe.seen_ids, &silent)) return BP_CODE_NOT_LIMP;\n',
+         '    silent = 0;\n')], Gate,
         "test_refused_with_a_torqued_servo"),
     "a torqued fault may be unlocked": ([("passthrough.c", "return torque_mask ? BP_CODE_NOT_LIMP : BP_RESULT_OK;", "(void)torque_mask;\n        return BP_RESULT_OK;")],
                                         Gate, "test_refused_with_a_torqued_servo"),
@@ -600,23 +600,22 @@ FAULTS = {
                              "test_the_bounds_of_the_command"),
     "sixteen packets a cycle": ([("kernel.c", "            if (c->msg.type == BP_TYPE_PASSTHROUGH) left = 0;\n", "")], Rules,
                                 "test_sixteen_slow_packets_leave_the_watchdog_its_cycle"),
-    "the refused packet goes out": ([("passthrough.c", "    if (refusal != BP_RESULT_OK) return refusal;\n    memset(reply, 0, sizeof *reply);", "    memset(reply, 0, sizeof *reply);")],
+    "the refused packet goes out": ([("passthrough.c", "    if (refusal != BP_RESULT_OK) return refusal;\n    memset(reply, 0, sizeof *reply);", "    (void)refusal;\n    memset(reply, 0, sizeof *reply);")],
                                     Bytes, "test_nothing_outside_the_allowlist_reaches_a_servo"),
     "the nonce is the generator's alone": ([("passthrough.c", "        p->message[NONCE - 4u + k] ^= p->message[COUNTER_AT + k];\n", "")], Nonce,
                                            "test_no_repeat_over_1000_challenges_and_20_resets"),
     "the counter is kept in memory": ([("passthrough.c", "    if (!p->dfu->hal->save(ctx, &p->dfu->record)) return BP_CODE_DFU_FLASH;\n", "    (void)ctx;\n")],
                                       Nonce, "test_no_repeat_over_1000_challenges_and_20_resets"),
-    "a servo that says nothing counts as off": ([('passthrough.c', '        if (got != 0) return BP_CODE_READ;\n        if (reply.data[0]',
-         '        if (got == 0 && reply.data[0]')], Gate,
+    "a servo that says nothing counts as off": ([('kernel.c', '    if (silent) return BP_CODE_READ;\n', '')], Gate,
         "test_refused_with_a_torqued_servo"),
-    "a servo is asked once": ([('passthrough.c', 'attempt < 2 && got != 0',
-         'attempt < 1 && got != 0')], Gate,
+    "a servo is asked once": ([('probe.c', '        if (torque < 0) torque = read_register(hal, id, BP_REG_TORQUE_ENABLE, BP_REG_TORQUE_ENABLE_SIZE);\n', '')], Gate,
         "test_refused_with_a_torqued_servo"),
     "a challenge keeps an open gate open": ([('passthrough.c', '    p->issued_us = now_us(p);\n',
          '    p->issued_us = p->frame_us = now_us(p);\n')], Gate,
         "test_ten_minutes_without_a_frame"),
-    "a late answer is none": ([('passthrough.c', 'BP_REG_TORQUE_ENABLE, 1, BP_PROBE_TIMEOUT_US, &reply);',
-         'BP_REG_TORQUE_ENABLE, 1, BP_BUS_REPLY_WINDOW_US(1), &reply);')], Gate,
+    "a late answer is none": ([('probe.c', now + 'torque = read_register(hal, id, BP_REG_TORQUE_ENABLE, BP_REG_TORQUE_ENABLE_SIZE);',
+         now + '{ bp_bus_reply_t r; torque = bp_bus_read(hal, id, BP_REG_TORQUE_ENABLE, 1, BP_BUS_REPLY_WINDOW_US(1), &r) == 0 ? r.data[0] : -1; }')
+                             for now in ('        if (!(ids & bit)) continue;\n        ', '        if (torque < 0) ')], Gate,
         "test_refused_with_a_torqued_servo"),
 }
 
@@ -626,7 +625,9 @@ class Teeth(unittest.TestCase):
         hostbuild.need_compiler(self)
         for name, (edits, case, method) in FAULTS.items():
             with self.subTest(fault=name):
-                broken = type(case.__name__, (case,), {"CORE": hostbuild.core_with(edits)})
+                core = hostbuild.core_with(edits)
+                hostbuild.build_kernel_lib(1, core=core)             # one that does not compile is no fault that a test saw
+                broken = type(case.__name__, (case,), {"CORE": core})
                 result = unittest.TestResult()
                 broken(method).run(result)
                 self.assertTrue(result.failures or result.errors, f"{case.__name__}::{method} does not see it")

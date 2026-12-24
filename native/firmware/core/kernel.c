@@ -854,15 +854,32 @@ static void probe_again(bp_kernel_t *k, int64_t now)
     }
 }
 
-/* DFU_BEGIN: UPDATE, only with every servo off, so nothing the board guards is left to guard there. The arm is probed now:
- * the new image's confirm compares with this moment (core/dfu.h), and a limp arm that was well is not probed again. */
-static uint16_t cmd_dfu_begin(bp_kernel_t *k)
+/* Is the arm limp? The belief does not say it: servos can be switched on behind the board's back. So every servo of the arm
+ * that has answered since the start is asked now, and one that says nothing any more is unknown, not off (*detail: which). A
+ * board that has met none is not held up: for a firmware that cannot speak to its servos the update is the cure. */
+static uint16_t arm_refusal(bp_kernel_t *k, uint16_t *detail)
 {
+    uint32_t silent;
+    if (bp_probe_torqued(k->hal, k->board->met_ids & ALL, &silent)) return BP_CODE_DFU_STATE;
+    *detail = (uint16_t)silent;
+    return silent ? BP_CODE_DFU_STATE : BP_RESULT_OK;
+}
+
+/* DFU_BEGIN: UPDATE, only with every servo off, so nothing the board guards is left to guard there. A refusal leaves the
+ * belief and the state as they were. Then the arm is probed: the new image's confirm compares with this moment (core/dfu.h),
+ * a limp arm that was well is not probed again, and who was not there before is asked too. */
+static uint16_t cmd_dfu_begin(bp_kernel_t *k, uint16_t *detail)
+{
+    uint16_t refusal;
     if (k->state != S_BUS_SILENT && k->state != S_LIMP && k->state != S_PROVISION_FAULT && k->state != S_MIXED)
         return BP_CODE_DFU_STATE; /* BOOT_PROBING, HOLD (torque off first), MOVING … UPDATE */
-    if ((k->torque_mask | k->torque_read_mask) & ALL) return BP_CODE_DFU_STATE;
+    if (k->torque_mask & ALL) return BP_CODE_DFU_STATE;
+    refusal = arm_refusal(k, detail);
+    if (refusal != BP_RESULT_OK) return refusal;
     probe_again(k, k->board_us);
-    if (k->torque_mask) return BP_CODE_DFU_STATE; /* it found one that reads on */
+    refusal = arm_refusal(k, detail);
+    if (refusal != BP_RESULT_OK) return refusal;
+    k->torque_read_mask = 0; /* they have just said so */
     k->before_update = k->state;
     k->state = S_UPDATE;
     return BP_RESULT_OK;
@@ -880,9 +897,10 @@ static void leave_update(bp_kernel_t *k, uint8_t leave)
 static uint16_t cmd_unlock(bp_kernel_t *k)
 {
     uint16_t refusal = bp_pass_state_refusal(k->state, k->torque_mask);
+    uint32_t silent;
     if (refusal != BP_RESULT_OK) return refusal;
-    refusal = bp_pass_all_limp(k->hal, k->board->probe.seen_ids);
-    if (refusal != BP_RESULT_OK) return refusal;
+    if (bp_probe_torqued(k->hal, k->board->probe.seen_ids, &silent)) return BP_CODE_NOT_LIMP;
+    if (silent) return BP_CODE_READ;
     k->state = S_PASSTHROUGH;
     return BP_RESULT_OK;
 }
@@ -910,7 +928,7 @@ static void apply(bp_kernel_t *k, const bp_kcmd_t *c, uint8_t bus_fault_at_start
     case BP_TYPE_STOP: result = cmd_stop(k, &m->u.stop); break;
     case BP_TYPE_CLEAR_LATCH: result = cmd_clear_latch(k, &m->u.clear_latch); break;
     case BP_TYPE_CONFIG: result = cmd_config(k, &m->u.config); break;
-    case BP_TYPE_DFU_BEGIN: result = cmd_dfu_begin(k); break;
+    case BP_TYPE_DFU_BEGIN: result = cmd_dfu_begin(k, &detail); break;
     case BP_TYPE_PROV_UNLOCK: result = cmd_unlock(k); break;
     case BP_TYPE_PASSTHROUGH: result = cmd_passthrough(k, &m->u.passthrough, &detail); break;
     default: result = BP_CODE_NOT_IN_VARIANT; break;

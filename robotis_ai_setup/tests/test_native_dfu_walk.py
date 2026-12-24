@@ -46,6 +46,7 @@ SIZE = 3_000                # small images: six chunks
 POWERON, SW, PANIC, TASK_WDT, BROWNOUT = 1, 3, 4, 6, 9
 OF_THE_IMAGE = {SW, PANIC, TASK_WDT}                     # with nobody asking for it, the image has ended its trial itself
 TRIALS = 3
+ARM = frozenset(range(1, 7))
 FLASH_STATES = {"update", "passthrough", "limp", "hold", "bus_silent", "provision_fault", "boot_probing", "mixed_torque"}
 
 
@@ -125,7 +126,7 @@ class Life:
             self.struck = (None, 0)
 
     lost_confirm = False
-    by_hand = False         # a servo was switched on beside the board since the update began
+    by_hand = False         # a servo was switched on beside the board since the update began, or where the board could not know it
 
     # ── restarts ───────────────────────────────────────────────────────────
     def restart(self, reason, why):
@@ -236,6 +237,7 @@ class Life:
     def do_begin(self, candidate=None, then=True):
         """``then``: what most hosts do next follows at once."""
         kind, data, build = candidate or self.candidate()
+        self.starts()
         view, facts = self.sb.view(), self.flash.facts()
         got = self.rig.begin(data, build)
         self.note(f"DFU_BEGIN {kind} b{build} in {view['state_name']}: {got}")
@@ -246,13 +248,19 @@ class Life:
             self.rule(build > self.confirmed or self.lost_confirm, f"b{build} after b{self.confirmed}")
             self.rule(build not in self.banned, f"b{build} failed here before")
             self.rule(not facts["pending"] and not facts["other_selected"], "an update while another image is undecided")
-            on = [sid for sid in range(1, 7) if sid not in self.unplugged and self.sb.bus.torque(sid)]
-            self.rule(not on, f"an update of an arm under power: servos {on}")
-            self.by_hand = False
+            on = [sid for sid in range(1, 7) if self.sb.bus.torque(sid)]
+            self.rule(not self.met & set(on), f"an update of an arm under power: servos {on}")
+            unknown = self.met & self.unplugged
+            self.rule(not unknown, f"an update, and servos {sorted(unknown)} say nothing any more")
+            self.by_hand = bool(on)                             # behind a data line that was gone since the start: nobody could know
             self.began, self.sent = (kind, data, build), 0
             self.well_at_begin = not self.unplugged
             if then and self.rng.random() < 0.6:                    # most updates are meant to end well
                 self.do_data(whole=True)
+        elif got[0] == "dfu_state":
+            on = [sid for sid in range(1, 7) if self.sb.bus.torque(sid)]
+            self.rule(view["state_name"] not in ("limp", "bus_silent", "provision_fault") or on or view["torque_mask"] or self.perhaps_met & self.unplugged,
+                      f"a limp arm that answers whole is refused in {view['state_name']}")
         elif got[0] == "dfu_rejected" and not self.flash.dead:
             self.rule(build in self.banned, f"b{build} is banned, and it has not ended {TRIALS} trials by itself")
 
@@ -392,18 +400,34 @@ class Life:
     unplugged = frozenset()
     plugged_in_us = -10_000_000
 
+    met = perhaps_met = ARM     # servos the board has met since its start: surely, for they were there then; and at most
+    n_starts = 0
+
+    def starts(self):
+        """Has the board begun anew since the last look? Then it has met who is there now."""
+        if len(self.sb.resets) != self.n_starts:
+            self.n_starts = len(self.sb.resets)
+            self.met = self.perhaps_met = ARM - self.unplugged
+
     def do_plug(self):
         """One servo's plug, or the arm's 12 V; out, or everything in again. The board lives on its USB cable. The one cable
-        carries the supply too: a servo that was out comes back switched off."""
+        carries the supply too: a servo that was out comes back switched off. Or the data line alone (SW1, a broken wire): who is behind it
+        says nothing and keeps the torque it has."""
+        self.starts()
         out = self.rng.choice((set(), set(), {self.rng.randrange(1, 7)}, set(range(1, 7))))
+        line = self.rng.random() < 0.4
         for sid in range(1, 7):
-            self.sb.bus.set_silent(sid, sid in out)
-            if sid in out:
+            if sid in out and not line:
                 self.sb.bus.servo(sid).poke(40, 0)
+            elif sid in out and self.rng.random() < 0.3:
+                self.sb.bus.servo(sid).poke(40, 1)               # another program has switched it on
+                self.by_hand = True
+            self.sb.bus.set_silent(sid, sid in out)
         if self.unplugged and not out:
             self.plugged_in_us = self.sb.clock.now_us
         self.unplugged = frozenset(out)
-        self.note(f"unplugged: {sorted(out) or 'nothing'}")
+        self.perhaps_met = self.perhaps_met | ARM - self.unplugged
+        self.note(f"{'the data line of' if line else 'unplugged:'} {sorted(out) or 'nothing'}")
 
     # ── the end ────────────────────────────────────────────────────────────
     def rescued(self):

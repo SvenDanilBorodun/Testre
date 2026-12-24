@@ -138,21 +138,6 @@ int bp_pass_poll(const bp_pass_t *p, uint8_t state)
 }
 
 /* ── the bus task: every byte that goes out ──────────────────────────────── */
-uint16_t bp_pass_all_limp(const bp_hal_t *hal, uint32_t seen)
-{
-    uint8_t id;
-    for (id = 1; id <= BP_PROBE_PING_IDS; id++) {
-        bp_bus_reply_t reply;
-        int attempt, got = -1; /* asked as patiently as the probe asks: a servo fresh from the shop answers late */
-        if (!(seen & (1u << (id - 1u)))) continue;
-        for (attempt = 0; attempt < 2 && got != 0; attempt++)
-            got = bp_bus_read(hal, id, BP_REG_TORQUE_ENABLE, 1, BP_PROBE_TIMEOUT_US, &reply);
-        if (got != 0) return BP_CODE_READ;
-        if (reply.data[0] != 0u) return BP_CODE_NOT_LIMP;
-    }
-    return BP_RESULT_OK;
-}
-
 static int writable(uint32_t reg)
 {
     uint32_t mask = reg < 32u ? BP_PASSTHROUGH_WRITE_MASK_LO : BP_PASSTHROUGH_WRITE_MASK_HI;

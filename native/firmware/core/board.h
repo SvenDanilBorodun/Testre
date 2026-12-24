@@ -156,6 +156,7 @@ typedef struct {
     /* ── the bus task's own ── */
     uint8_t probed;
     bp_probe_result_t probe; /* the newest one, judged */
+    uint32_t met_ids;        /* every servo that answered a probe since the start */
     int64_t probed_at_us;
     uint8_t diag_active;
     bp_diag_run_t diag;

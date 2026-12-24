@@ -197,6 +197,93 @@ class States(DfuCase):
             rig.bus.servo(sid).poke_u16(40, 0)
             rig.restart(POWER_ON)
 
+    def test_the_board_goes_by_what_the_servos_say(self):
+        """Six servos switched on behind its back (another program, SW1 moved over), beside a host whose heartbeats keep its belief at 0: STATE says
+        limp, and every servo is asked at DFU_BEGIN. One that says nothing any more is unknown, not off: its bit is in the detail."""
+        def on(rig, sids=range(1, 7)):
+            for sid in sids:
+                rig.bus.servo(sid).poke_u16(40, 1)
+
+        def gone(rig, sids=range(1, 7)):
+            for sid in sids:
+                rig.bus.set_silent(sid, True)
+
+        def mute(rig, sid, registers):
+            for addr in registers:
+                rig.bus.drop_replies(sid, count=10_000, addr=addr)
+        for name, does, detail in (
+                ("a moment ago", on, 0),
+                ("and the health round has been round", lambda rig: (on(rig), rig.cycles(100)), 0),
+                ("and SW1 was moved over again: nobody answers", lambda rig: (on(rig), gone(rig)), 0x3F),
+                ("the same for a minute", lambda rig: (on(rig), gone(rig), rig.run_us(60_000_000)), 0x3F),
+                ("the chain is broken behind servo 3", lambda rig: (on(rig, (4, 5, 6)), gone(rig, (4, 5, 6))), 0x38),
+                ("servo 3 gives everything but its torque", lambda rig: (on(rig, (3,)), mute(rig, 3, (40,))), 0x04),
+                ("servo 3 answers PING alone", lambda rig: (on(rig, (3,)), mute(rig, 3, range(87))), 0x04),
+                ("limp, and the 12 V went off: the board cannot know", gone, 0x3F)):
+            with self.subTest(arm=name):
+                rig = self.rig()
+                rig.heartbeat(50_000)
+                does(rig)
+                believes = rig.state, rig.view()["torque_mask"], rig.latch
+                self.assertEqual(believes[:2], ("limp", 0))
+                self.assertEqual(rig.begin(rig.signed(2), 2), ("dfu_state", detail))
+                self.assertEqual((rig.state, rig.view()["torque_mask"], rig.latch), believes, "a refusal changed what the board believes")
+                self.assertEqual(rig.flash.log, [], "nothing was written")
+
+    def test_a_servo_the_last_probe_missed_is_still_unknown(self):
+        """An arm with a fault is probed every second, and the newest probe may have seen nobody."""
+        rig = self.rig()
+        rig.bus.set_silent(4, True)
+        rig.restart(POWER_ON)
+        self.assertEqual(rig.state, "provision_fault")
+        for sid in range(1, 7):
+            rig.bus.servo(sid).poke_u16(40, 1)
+            rig.bus.set_silent(sid, True)
+        rig.silent_for(2.5)
+        self.assertEqual(rig.state, "bus_silent")
+        self.assertEqual(rig.begin(rig.signed(2), 2), ("dfu_state", 0x37), "servo 4 has never been there")
+
+    def test_a_servo_that_has_just_been_switched_off_is_off(self):
+        """Before the health round has read it anew: what counts is the answer of now."""
+        rig = self.rig()
+        rig.bus.servo(5).poke_u16(40, 1)
+        rig.cycles(100)
+        self.assertEqual(rig.view()["torque_read_mask"], 1 << 4)
+        rig.bus.servo(5).poke_u16(40, 0)
+        self.assertEqual(rig.ask("DFU_BEGIN", cycles=1, size=6_000, sha256=bytes(32), build_number=2), OK)
+        self.assertEqual(rig.view()["torque_read_mask"], 0)
+
+    def test_a_servo_that_comes_with_the_update(self):
+        """It was not there since the start, answers PING at the probe of DFU_BEGIN, and does not say whether it holds."""
+        rig = self.rig()
+        rig.bus.set_silent(3, True)
+        rig.restart(POWER_ON)
+        rig.bus.set_silent(3, False)
+        rig.bus.servo(3).poke_u16(40, 1)
+        rig.bus.drop_replies(3, count=10_000, addr=40)
+        self.assertEqual(rig.ask("DFU_BEGIN", cycles=1, size=6_000, sha256=bytes(32), build_number=2), ("dfu_state", 0x04))
+
+    def test_one_lost_reply_holds_no_update_off(self):
+        for addr in (40, 9, 56):
+            with self.subTest(register=addr):
+                rig = self.rig()
+                rig.bus.drop_replies(3, count=1, addr=addr)
+                self.assertEqual(rig.begin(rig.signed(2), 2), OK)
+
+    def test_a_board_that_has_met_no_servo_takes_its_update(self):
+        """The HAT alone, an arm without its 12 V, or a firmware that cannot speak to its servos, whose cure is the update: nobody was there since
+        the start, so nobody is unknown. And a servo that hinders is out of the way after a restart without it."""
+        for name, silent in (("no arm", range(1, 7)), ("a servo that is broken", (4,))):
+            with self.subTest(arm=name):
+                rig = self.rig()
+                rig.cycles(20)
+                for sid in silent:
+                    rig.bus.set_silent(sid, True)
+                self.assertEqual(rig.begin(rig.signed(2), 2), ("dfu_state", sum(1 << sid - 1 for sid in silent)))
+                rig.restart(POWER_ON)
+                rig.update(2)
+                self.assertEqual(rig.running, 2)
+
     def test_nothing_but_the_update_leaves_update(self):
         """TORQUE_OFF, the BOOT key, a servo switched on by hand, every other command: UPDATE stays UPDATE."""
         rig = self.rig()
@@ -535,18 +622,22 @@ class Valid(DfuCase):
         self.assertEqual(rig.confirm(2), OK)
 
     def test_what_counts_is_the_arm_when_the_update_began(self):
-        """Not the last probe the old image happened to make: a limp arm is not probed again while it is well."""
-        for name, prepare, after, want in (
-                ("switched off in the morning", lambda rig: silent_arm(rig, True), lambda rig: None, "ok"),
-                ("switched off, and on again meanwhile", lambda rig: silent_arm(rig, True), lambda rig: silent_arm(rig, False), "ok"),
-                ("one servo's plug out since the start", lambda rig: rig.bus.set_silent(4, True), lambda rig: None, "ok"),
-                ("well, and switched off meanwhile", lambda rig: None, lambda rig: silent_arm(rig, True), "dfu_unconfirmed")):
+        def fault(rig):
+            rig.bus.servo(3).poke_u16(16, 0)                         # Max_Torque_Limit 0: a leader's servo
+        nothing = lambda rig: None  # noqa: E731
+        for name, at_start, since, after, want in (
+                ("off since the board's start", lambda rig: silent_arm(rig, True), nothing, nothing, "ok"),
+                ("off since the start, and switched on meanwhile", lambda rig: silent_arm(rig, True), nothing, lambda rig: silent_arm(rig, False), "ok"),
+                ("one servo's plug out since the start", lambda rig: rig.bus.set_silent(4, True), nothing, nothing, "ok"),
+                ("a fault that came after the start: a limp arm is not probed again while it is well", nothing, fault, nothing, "ok"),
+                ("a fault that came with the update", nothing, nothing, fault, "dfu_unconfirmed"),
+                ("well, and switched off meanwhile", nothing, nothing, lambda rig: silent_arm(rig, True), "dfu_unconfirmed")):
             with self.subTest(arm=name):
                 rig = self.rig()
+                at_start(rig)
+                rig.restart(POWER_ON)
                 rig.cycles(20)
-                prepare(rig)
-                rig.cycles(20)
-                self.assertEqual(rig.state, "limp")
+                since(rig)
                 self.assertEqual(rig.install(rig.signed(2), 2), OK)
                 after(rig)
                 rig.restart()
@@ -554,12 +645,16 @@ class Valid(DfuCase):
 
     def test_a_transfer_that_ends_goes_back_to_what_the_probe_found(self):
         rig = self.rig()
-        silent_arm(rig, True)
+        servo = rig.bus.servo(3)
+        limit = int.from_bytes(bytes(servo.reg[16:18]), "little")    # Max_Torque_Limit: 0 is a leader's servo
+        servo.poke_u16(16, 0)
+        rig.cycles(2)
+        self.assertEqual(rig.state, "limp", "a limp arm is not probed again while it is well")
         self.assertEqual(rig.begin(rig.signed(2), 2), OK)
         rig.hello()
         rig.cycles(2)
-        self.assertEqual(rig.state, "bus_silent")
-        silent_arm(rig, False)
+        self.assertEqual(rig.state, "provision_fault")
+        servo.poke_u16(16, limit)
         rig.silent_for(1.5)
         self.assertEqual(rig.state, "limp")
 
@@ -951,11 +1046,20 @@ FAULTS = {
                                    NeverDowngrade, "test_an_empty_counter_counts_as_the_running_number"),
     "a held arm may be updated": ([("kernel.c", "k->state != S_PROVISION_FAULT && k->state != S_MIXED)\n        return BP_CODE_DFU_STATE;",
                                     "k->state != S_PROVISION_FAULT && k->state != S_MIXED && k->state != S_HOLD)\n        return BP_CODE_DFU_STATE;"),
-                                   ("kernel.c", "if ((k->torque_mask | k->torque_read_mask) & ALL) return BP_CODE_DFU_STATE;", ""),
-                                   ("kernel.c", "    if (k->torque_mask) return BP_CODE_DFU_STATE; /* it found one that reads on */\n", "")],
+                                   ("kernel.c", "    if (k->torque_mask & ALL) return BP_CODE_DFU_STATE;\n    refusal = arm_refusal(k, detail);\n"
+                                    "    if (refusal != BP_RESULT_OK) return refusal;\n    probe_again(k, k->board_us);\n"
+                                    "    refusal = arm_refusal(k, detail);\n", "    probe_again(k, k->board_us);\n    refusal = *detail = 0;\n    (void)arm_refusal;\n")],
                                   States, "test_refused_while_moving_or_teleop"),
-    "the belief alone": ([("kernel.c", "if ((k->torque_mask | k->torque_read_mask) & ALL) return", "if (k->torque_mask & ALL) return")],
-                         States, "test_a_servo_switched_on_by_hand_holds_the_update_off"),
+    "a refusal changes the belief": ([("kernel.c", "    refusal = arm_refusal(k, detail);\n    if (refusal != BP_RESULT_OK) return refusal;\n    probe_again(k, k->board_us);\n",
+                                       "    probe_again(k, k->board_us);\n")], States, "test_the_board_goes_by_what_the_servos_say"),
+    "who came after the start is not asked": ([("kernel.c", "    probe_again(k, k->board_us);\n    refusal = arm_refusal(k, detail);\n    if (refusal != BP_RESULT_OK) "
+                                                "return refusal;\n    k->torque_read_mask", "    probe_again(k, k->board_us);\n    k->torque_read_mask")],
+                                              States, "test_a_servo_that_comes_with_the_update"),
+    "a servo that says nothing counts as off": ([("kernel.c", "    return silent ? BP_CODE_DFU_STATE : BP_RESULT_OK;\n", "    return BP_RESULT_OK;\n")],
+                                                States, "test_the_board_goes_by_what_the_servos_say"),
+    "the last probe's servos alone": ([("kernel.c", "k->board->met_ids & ALL", "k->board->probe.seen_ids & ALL")],
+                                      States, "test_a_servo_the_last_probe_missed_is_still_unknown"),
+    "a HAT without an arm takes none": ([("kernel.c", "k->board->met_ids & ALL", "ALL")], States, "test_a_board_that_has_met_no_servo_takes_its_update"),
     "only from LIMP": ([("kernel.c", "if (k->state != S_BUS_SILENT && k->state != S_LIMP && k->state != S_PROVISION_FAULT && k->state != S_MIXED)",
                          "if (k->state != S_LIMP)")], NeverDowngrade, "test_dfu_from_provision_fault"),
     "TORQUE_OFF leaves UPDATE": ([("kernel.c", "        k->state == S_UPDATE || k->state == S_PASSTHROUGH)\n        return;", "        0)\n        return;")],
@@ -988,7 +1092,7 @@ FAULTS = {
     "any magic": ([("dfu.c", 'if (memcmp(desc, "EDBD", 4) != 0) {', "if (0) {")], Signature, "test_an_old_signed_image_and_one_for_something_else"),
     "any board": ([("dfu.c", "} else if (desc[9] != BP_BOARD_KIND_HAT_A) {", "} else if (0) {")], Signature,
                   "test_an_old_signed_image_and_one_for_something_else"),
-    "the sender's build number is believed": ([("dfu.c", "} else if (le32(desc + 4) != d->build) {", "} else if (0) {")], Signature,
+    "the sender's build number is believed": ([("dfu.c", "} else if (le32(desc + 4) != d->build) {", "} else if (0 && le32(desc + 4) != d->build) {")], Signature,
                                               "test_an_old_signed_image_and_one_for_something_else"),
     "any variant number": ([("dfu.c", "} else if (variant < BP_VARIANT_PROD || variant > BP_VARIANT_DIAG) {", "} else if (0) {")], Signature,
                            "test_an_old_signed_image_and_one_for_something_else"),
@@ -1050,7 +1154,7 @@ FAULTS = {
                                       "    if (d->phase != BP_DFU_RECEIVING) return BP_CODE_DFU_STATE;\n    if (m->offset")], Abort,
                                     "test_thirty_seconds_without_a_frame_and_new_hello_abort"),
     "a HELLO does not end it": ([("kernel.c", "    bp_dfu_hello(&k->dfu);\n", "")], Abort, "test_thirty_seconds_without_a_frame_and_new_hello_abort"),
-    "an abort says nothing": ([("kernel.c", "if (leave == BP_DFU_LEAVE_TELL) event(", "if (0) event(")], Abort,
+    "an abort says nothing": ([("kernel.c", "if (leave == BP_DFU_LEAVE_TELL) event(", "if (leave == 99u) event(")], Abort,
                               "test_thirty_seconds_without_a_frame_and_new_hello_abort"),
     "an installed image is reported as aborted": ([("dfu.c", "< BP_DFU_SILENCE_US) return;\n    stop(d, d->phase == BP_DFU_INSTALLED ? BP_DFU_LEAVE : BP_DFU_LEAVE_TELL);",
                                                     "< BP_DFU_SILENCE_US) return;\n    stop(d, BP_DFU_LEAVE_TELL);")], Abort, "test_an_installed_image_waits_for_the_next_start"),
@@ -1070,13 +1174,13 @@ FAULTS = {
          '        if (0) {')], Signature,
         "test_a_selection_that_reads_now_one_thing_and_now_another"),
     "the marks of another trial are compared": ([('dfu.c', 'if (same(&d->record.trying, &running) && ',
-         'if (')], Valid,
+         'if (running.variant != 99u && ')], Valid,
         "test_a_record_that_cannot_be_written_stops_no_update"),
     "no update without a record": ([('dfu.c', '    (void)d->hal->save(ctx, &d->record);\n    d->selected = 1;',
          '    if (!d->hal->save(ctx, &d->record)) return fail(d, BP_CODE_DFU_FLASH);\n    d->selected = 1;')], Valid,
         "test_a_record_that_cannot_be_written_stops_no_update"),
-    "the arm of this morning": ([('kernel.c', '    probe_again(k, k->board_us);\n    if (k->torque_mask)',
-         '    if (k->torque_mask)')], Valid,
+    "the arm of this morning": ([('kernel.c', '    probe_again(k, k->board_us);\n    refusal = arm_refusal(k, detail);\n',
+         '    refusal = arm_refusal(k, detail);\n')], Valid,
         "test_what_counts_is_the_arm_when_the_update_began"),
     "a restart somebody asked for counts": ([('kernel.c', '    bp_dfu_let_go(&k->dfu);\n',
          '')], Rejected,
@@ -1105,9 +1209,6 @@ FAULTS = {
     "a pulled plug forgets the count": ([('dfu.c', '    if (other_aborted && ended_itself(reset_reason)) strike(r);',
          '    if (other_aborted && ended_itself(reset_reason)) strike(r);\n    else r->strikes = 0;')], Rejected,
         "test_pulled_plugs_between_do_not_forget"),
-    "the probe at DFU_BEGIN counts for nothing": ([('kernel.c', '    if (k->torque_mask) return BP_CODE_DFU_STATE; /* it found one that reads on */\n',
-         '')], States,
-        "test_a_servo_switched_on_a_moment_ago_does_too"),
 }
 
 
@@ -1123,7 +1224,9 @@ class Teeth(unittest.TestCase):
             if case is None:
                 continue                                             # held by the walk (test_native_dfu_walk.py)
             with self.subTest(fault=name):
-                broken = type(case.__name__, (case,), {"CORE": hostbuild.core_with(edits)})
+                core = hostbuild.core_with(edits)
+                hostbuild.build_kernel_lib(1, core=core)             # one that does not compile is no fault that a test saw
+                broken = type(case.__name__, (case,), {"CORE": core})
                 result = unittest.TestResult()
                 broken(method).run(result)
                 self.assertTrue(result.failures or result.errors, f"{case.__name__}::{method} does not see it")

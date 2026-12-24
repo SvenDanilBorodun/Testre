@@ -32,3 +32,11 @@
 
 - **`shipped_flood` was red in 1 of 11 jobs on GitHub**, for a computer that was late in each of its three tries. It gets six now, the flood scenarios alone (`FLOOD_REPEATS`; an update scenario of four minutes stays at three). More tries hide nothing: a slot that is lost while everybody was on time ends the scenario at once, so a board passes no more often than in one run on a quiet computer. That is a test (`test_more_tries_of_a_flood_hide_nothing`), and planted faults agree: ten slots a flood, red in 3 of 3; one slot in a thousand cycles, which a single quiet run misses in two of three cases, is still found now and then only.
 - **The simulated person of the bench does the three steps now** (`native_bench_play.py`): sitting 1 whole with the refused updates and the owner's key, sitting 6 with both plugs pulled by hand, a stop after some cuts and the rest on another day.
+
+## A belief is no reading (the same day, found by the bench's checker)
+
+- **An update could begin under a standing arm.** `torque_mask` is what the board believes. Six servos switched on behind its back were found by the probe of `DFU_BEGIN`; but with the data line gone (SW1 moved over, a broken chain) or a servo that answers no READ, silence passed for off. Now every servo the board has met since its start is asked, and silence is unknown. The sentence names the servos.
+- **Not "nobody answers, so no update"**: a board that has met no servo since its start goes on taking updates. Else a firmware that cannot speak to its servos would refuse its own cure, the same trap as the ban above; and a HAT alone could never be updated.
+- **A refusal used to change the belief**: the probe's find was adopted, and the mask became 6 of 6 without anybody having energised the arm. The servos are asked first now.
+- **The random lives held the belief too**: "a servo that was out comes back switched off". They have a data line of their own now, and a rule for the other side: a limp arm that answers whole is never refused.
+- **Five of the 106 planted faults of the update and the gate had never compiled**, and the tables took the failed build for a test that sees the fault. They compile now, all 106 are red, and both tables build the faulty core first.

@@ -576,21 +576,23 @@ class ArmLinkClient:
         return result
 
     def _firmware_update(self, image, sha256, build_number, progress_cb) -> Result:
-        code, detail, _tail, _params = self._request("fw_update_begin", ipc.encode_fw_begin(len(image), sha256, build_number),
-                                                     dfu.STEP_TIMEOUT_S)
-        if code != "ok" or detail:
-            return Result(code == "ok", code, detail, sentence(code))
+        def step(op, payload=b""):
+            code, detail, tail, params = self._request(op, payload, dfu.STEP_TIMEOUT_S)
+            return Result(code == "ok", code, detail, sentence(code, ipc.split_params(tail) if params is None else params))
+        got = step("fw_update_begin", ipc.encode_fw_begin(len(image), sha256, build_number))
+        if not got.ok or got.detail:
+            return got
         for at in range(0, len(image), ipc.FW_PIECE):
             piece = image[at:at + ipc.FW_PIECE]
-            code, detail, _tail, _params = self._request("fw_update_data", ipc.encode_fw_data(at, piece), dfu.STEP_TIMEOUT_S)
-            if code != "ok":
-                return Result(False, code, detail, sentence(code))
+            got = step("fw_update_data", ipc.encode_fw_data(at, piece))
+            if not got.ok:
+                return got
             if progress_cb is not None:
                 self._call(progress_cb, at + len(piece), len(image))
         for op in ("fw_update_end", "fw_update_confirm"):
-            code, detail, _tail, _params = self._request(op, b"", dfu.STEP_TIMEOUT_S)
-            if code != "ok":
-                return Result(False, code, detail, sentence(code))
+            got = step(op)
+            if not got.ok:
+                return got
         return Result(True, "ok")
 
     def read_state_ring(self) -> list:

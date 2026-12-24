@@ -558,6 +558,7 @@ void bp_board_probe(bp_board_t *b)
     uint8_t was_state = b->probe.kernel_state;
     b->probed_at_us = b->hal->now_us(b->hal->ctx);
     bp_probe_run(b->hal, &b->probe);
+    b->met_ids |= b->probe.seen_ids;
     b->probe_up[b->probe_pos.back] = b->probe;
     bp_latest_publish(&b->probe_pos);
     if (!b->probed || was_code != b->probe.probe_code || was_state != b->probe.kernel_state ||

@@ -409,13 +409,35 @@ class Arm(Base):
                     self.assertNotIn("wartet noch", got.sentence_de, "nothing waits any more")
                     self.after(rig, lambda rig=rig: self.arm(rig, ()))
 
-    def test_an_arm_that_was_off_before_is_no_reason_to_refuse(self):
-        for name, out in (("12 V off since the morning", range(1, 7)), ("one plug out", (2,))):
-            with self.subTest(what=name):
-                rig = self.rig()
-                self.arm(rig, out)
-                rig.run_for(3.0)
-                self.assertUpdated(rig, rig.update(rig.signed(2), 2), 2)
+    def test_an_arm_that_went_silent_waits_for_its_plug(self):
+        """The board has met its servos and hears them no more: nobody knows whether they hold. The sentence says which and what to look at; with
+        the plug in again the same release goes on, and also with the board started anew without them."""
+        for name, out, names in (("12 V off since the morning", range(1, 7), "Servo(s) 1, 2, 3, 4, 5, 6 antworten"), ("one plug out", (2,), "Servo(s) 2 antworten")):
+            for way_out in ("the plug in again", "off and on without it"):
+                with self.subTest(what=name, then=way_out):
+                    rig = self.rig()
+                    self.arm(rig, out)
+                    rig.run_for(3.0)
+                    got = rig.update(rig.signed(2), 2)
+                    self.assertEqual((got.ok, got.code), (False, "dfu_state"))
+                    self.assertIn(names, got.sentence_de)
+                    self.assertIn("12-V-Netzteil", got.sentence_de)
+                    if way_out == "the plug in again":
+                        self.arm(rig, ())
+                    else:
+                        rig.sb.reset(1)
+                    rig.run_for(3.0)
+                    self.assertUpdated(rig, rig.update(rig.signed(2), 2), 2)
+
+    def test_an_arm_another_program_left_standing(self):
+        """The six servos hold and the board's belief says limp: no update, and the arm keeps what it has."""
+        rig = self.rig()
+        for sid in range(1, 7):
+            rig.sb.bus.servo(sid).poke(40, 1)
+        got = rig.update(rig.signed(2), 2)
+        self.assertEqual((got.ok, got.code), (False, "dfu_state"))
+        self.assertIn("das Drehmoment ausschalten", got.sentence_de)
+        self.assertEqual(([rig.sb.bus.torque(sid) for sid in range(1, 7)], rig.running), ([1] * 6, 1))
 
     def test_one_lost_reply_is_no_worse_arm(self):
         for register in (3, 9, 16, 40, 56):

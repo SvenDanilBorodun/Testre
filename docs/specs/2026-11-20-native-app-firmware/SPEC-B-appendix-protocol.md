@@ -256,8 +256,11 @@ file offset 288 (image header 24 + segment header 8 + `esp_app_desc_t` 256), kep
 (offset 0, 512 B) therefore contains both descriptions and is checked before anything is written.
 
 Rules:
-- **States (FX-C2, tightened).** BEGIN only with **torque mask 0** — in LIMP, and in PROVISION_FAULT, BUS_SILENT and
-  MIXED_TORQUE once every servo is off (after TORQUE_OFF) — so a roll-forward that fixes a false fingerprint refusal can
+- **States (FX-C2, tightened).** BEGIN only with **every servo off, as the servos themselves say it in that moment** (as built,
+  2026-12-24: the torque mask is the board's belief, and servos can be switched on behind its back) — in LIMP, and in
+  PROVISION_FAULT, BUS_SILENT and MIXED_TORQUE once every servo is off (after TORQUE_OFF). A servo that has answered since the
+  board's start and says nothing now is unknown, not off: `dfu_state`, its bit in the `detail`. A refusal changes neither
+  state nor mask. A board that has met no servo since its start takes the update — so a roll-forward that fixes a false fingerprint refusal can
   always be installed (D-B10); never with a torqued servo (idle HOLD included: the host torques off first, which spec
   C's "arm laid down" consent already does), never in PASSTHROUGH, MOVING, STOPPING, TELEOP or SETPOINT (`dfu_state`).
   So in UPDATE every servo is off, the guards have nothing to guard, and the BOOT key and the idle torque-off are

@@ -1091,7 +1091,7 @@ class ArmLink:
                 update.touched_ns = self._clock.monotonic_ns()
             if ends(got):
                 self._end_update()
-        return Reply(got.code, got.detail)
+        return Reply(got.code, got.detail, params=self._refusal_params(got.code, got.detail))
 
     def _send_held(self, update) -> None:
         """The stop-class commands that came while the board could not listen (an erase stops its UART for up to 0.4 s,
@@ -1168,6 +1168,8 @@ class ArmLink:
             if code == "edge":
                 return {"offenders": [[spec.SERVO_IDS[j], pos[j]] for j in joints]}
             return {"offenders": [[spec.SERVO_IDS[j], goal[j], pos[j], 0] for j in joints]}
+        if code == "dfu_state" and detail:
+            return {"silent": [sid for sid in spec.SERVO_IDS if detail & 1 << sid - 1]}
         if code == "read_after_energise":
             return {"missing": [spec.SERVO_IDS[j] for j in range(len(spec.SERVO_IDS)) if detail & (1 << j)]}
         if code == "read":

@@ -61,9 +61,6 @@ int bp_pass_poll(const bp_pass_t *p, uint8_t state);
 uint16_t bp_pass_state_refusal(uint8_t state, uint8_t torque_mask);
 
 /* ── the bus task ── */
-/* BP_RESULT_OK when every servo the last probe heard (bit n − 1 of seen: id n) reads Torque_Enable 0 now; not_limp when one
- * does not, read when one says nothing any more, asked twice: unknown is not off. */
-uint16_t bp_pass_all_limp(const bp_hal_t *hal, uint32_t seen);
 /* May these bytes go onto the servo bus? BP_RESULT_OK or passthrough_forbidden with *detail. */
 uint16_t bp_pass_judge(const uint8_t *packet, size_t n, uint16_t *detail);
 /* Judges one packet, sends it and collects its reply: BP_RESULT_OK with *reply filled (n_replies 0: none came that

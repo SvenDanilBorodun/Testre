@@ -99,6 +99,12 @@ WRAPPER = textwrap.dedent('''
             b = bytearray(f.read_bytes()); b[len(b) // 2] ^= 0xFF; f.write_bytes(bytes(b))
             return _real(tmp, listing, progress)
         H._verify_against_listing = _flip
+    if os.environ.get('D2_SAY_FLUSHED'):
+        _fsync = H.PC.fsync_file
+        def _flushed(path):
+            _fsync(path)
+            print('FLUSHED::' + pathlib.Path(path).name, flush=True)
+        H.PC.fsync_file = _flushed
     if os.environ.get('D2_HOLD_CHECK'):              # held with its tmp written, until its watch ends it
         import time
         H._verify_against_listing = lambda *a, **k: time.sleep(3600)
@@ -1027,6 +1033,20 @@ def test_a_check_slower_than_the_stall_survives_on_its_heartbeats(hub, tmp_path,
     assert proc.run(threading.Event()) == {'ok': False, 'code': 'stalled'}
 
 
+def test_the_heartbeats_go_on_while_a_download_is_flushed(hub, tmp_path):
+    """A slow disk may need as long as a stall for a big dataset, and nothing arrives meanwhile: every file on the disk is
+    one more heartbeat, each another number than the one before."""
+    head, _ = seed(hub, 'omx_f_a', tmp_path)
+    r = subprocess.run(child(hub), input=json.dumps(request(
+        hub, 'lena-schmidt/omx_f_a', hub.root / 'lena-schmidt/omx_f_a', 'new', head)) + '\n',
+        text=True, capture_output=True, env=child_env(hub, D2_SAY_FLUSHED=1), timeout=120)
+    lines = [ln for ln in r.stdout.splitlines() if ln.startswith(('FLUSHED::', 'DL_PROGRESS::'))]
+    flush = lines[next(n for n, ln in enumerate(lines) if ln.startswith('FLUSHED::')):]
+    beats = [json.loads(ln[len('DL_PROGRESS::'):])['done'] for ln in lines if '"done"' in ln]
+    assert len(flush) >= 12 and all(ln.startswith(('FLUSHED::', 'DL_PROGRESS::')[n % 2]) for n, ln in enumerate(flush)), flush
+    assert beats == sorted(set(beats)), beats
+
+
 def test_a_result_printed_into_an_unfinished_progress_bar_is_the_result(hub, tmp_path, monkeypatch):
     """V1-1: the worker's watch printed its result while the hub library's
     progress bar stood unfinished on the merged pipe (``<bar>DL_RESULT::{...}``
@@ -1037,6 +1057,20 @@ def test_a_result_printed_into_an_unfinished_progress_bar_is_the_result(hub, tmp
     for mode in ('bar_then_old_result', 'bar_then_worker_result'):
         svc, proc = _stub_process(hub, monkeypatch, mode, target)
         assert proc.run(threading.Event()) == {'ok': False, 'code': 'token_changed'}, mode
+
+
+@renames_only
+@pytest.mark.parametrize('mode', ['new', 'replace'])
+def test_a_download_first_settles_an_edit_that_was_cut_off(hub, tmp_path, mode):
+    """Between its two renames an edit leaves only the backup: the card is „Nur online“ then, and loading that one would
+    have taken the takes that are nowhere else."""
+    head, src = seed(hub, 'omx_f_a', tmp_path)
+    target = hub.root / 'lena-schmidt/omx_f_a'
+    shutil.copytree(src, f'{target}.bak_edit')
+    (Path(f'{target}.bak_edit') / 'meta' / 'only here.txt').write_text('x', encoding='utf-8')
+    r = run_worker(hub, request(hub, 'lena-schmidt/omx_f_a', target, mode, head, meta_digest='what the page showed' if mode == 'replace' else None))
+    assert (r['ok'], r['code']) == (False, 'exists' if mode == 'new' else 'stale')
+    assert (target / 'meta' / 'only here.txt').exists() and not Path(f'{target}.bak_edit').exists()
 
 
 def _old_copy(target):

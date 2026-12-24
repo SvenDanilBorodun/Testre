@@ -2077,6 +2077,7 @@ class DataManager:
             self._last_warning_message = record_texts_de.DATASET_BUSY_START_DE
             raise HubCheckRefused(repo_id)
 
+        self._settle_edit(repo_id, root)
         # 1./2. The local copy; `root` is the folder with its files from here on.
         dataset, root = root, self._folder_at_start(root)
         if os.path.exists(root):
@@ -2131,6 +2132,23 @@ class DataManager:
             self._sync_base = None                        # absent: the hub holds no dataset
         return False
 
+    def _settle_edit(self, repo_id, dataset):
+        """An edit of this dataset that was cut off is finished or undone before a lesson is recorded on one half of it
+        (data_editor_v3.settle_edit). Refused while that cannot be decided."""
+        if not dataset_sync.edit_was_cut_off(dataset):
+            return
+        try:
+            self._with_stage_lock('settle_edit', dataset, 'data_editor_v3')
+        except (OSError, MemoryError) as e:
+            print(f'Start refused for {repo_id}: an edit of it is not settled: {e!r}', file=sys.stderr, flush=True)
+            self._last_warning_message = (_daten_texts().DATASET_FILE_BUSY_DE if dataset_paths.platform_compat.is_busy(e)
+                                          else record_texts_de.dataset_not_now_de(self._students_name()))
+            raise HubCheckRefused(repo_id) from e
+
+    def _students_name(self):
+        """The dataset as the student called it."""
+        return str(getattr(self._task_info, 'task_name', '') or '').strip() or self._save_repo_name
+
     def _folder_at_start(self, dataset):
         """The folder with the files of ``dataset`` once nobody else holds it, for a new
         one a folder it can be made in. With generations what an earlier edit or download
@@ -2143,12 +2161,12 @@ class DataManager:
         return dataset_paths.live_dir(dataset)
 
     @staticmethod
-    def _with_stage_lock(stage, dataset):
-        """One of hub_sync's stages, under the dataset's lock."""
+    def _with_stage_lock(stage, dataset, module='hub_sync'):
+        """A stage of that module, under the dataset's lock."""
         hub_sync = _sibling('hub_sync')
         lock = hub_sync.stage_lock(dataset)
         try:
-            getattr(hub_sync, stage)(dataset)
+            getattr(_sibling(module), stage)(dataset)
         finally:
             hub_sync.release_lock(lock)
 
@@ -2597,7 +2615,7 @@ class DataManager:
             elif dataset_paths.platform_compat.is_busy(e):
                 self._last_warning_message = _daten_texts().DATASET_FILE_BUSY_DE
             elif dataset_paths.platform_compat.unreadable(e) and not self._last_warning_message:
-                self._last_warning_message = record_texts_de.dataset_not_now_de(self._save_repo_name.split('/')[-1])
+                self._last_warning_message = record_texts_de.dataset_not_now_de(self._students_name())
             return False
 
     @staticmethod

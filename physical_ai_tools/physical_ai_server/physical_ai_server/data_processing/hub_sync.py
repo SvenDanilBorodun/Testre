@@ -186,7 +186,7 @@ def release_lock(fd):
             pass
 
 
-def swap_in(tmp, target, rec, tmp_suffix, bak_suffix, check=None):
+def swap_in(tmp, target, rec, tmp_suffix, bak_suffix, check=None, progress=None):
     """``tmp`` → ``target`` with the record made true in the same transaction
     (H-8): the record that will describe ``target`` is written first as
     ``.<name>.sync.next.json`` (it names the swap's tmp/bak suffixes), then
@@ -195,23 +195,31 @@ def swap_in(tmp, target, rec, tmp_suffix, bak_suffix, check=None):
     ``rec`` None writes no record. ``check(target)`` (optional) re-verifies the
     promoted tree before the record is promoted; a failure rolls the swap back
     and re-raises. ``recover`` finishes or undoes any break. With generations no
-    folder is renamed (``_swap_generation``)."""
+    folder is renamed (``_swap_generation``).
+
+    Nothing old goes before the new is on the disk (2026-12-24): ``tmp`` is flushed
+    before it gets the name, and the names before the bak goes. The system writes a
+    new file up to half a minute late, but its name and the removal of an old one
+    within seconds: a power cut soon after an edit took the whole dataset, and the
+    page had said done. ``progress(done, total)``: the files flushed."""
     if P.generations_on():
-        _swap_generation(tmp, target, rec, check)
+        _swap_generation(tmp, target, rec, check, progress)
         return
     target = Path(target)
     nxt = S.record_next_path(target)
-    S.write_json_atomic(nxt, {'record': rec, 'tmp': tmp_suffix, 'bak': bak_suffix})
     bak = Path(f'{target}{bak_suffix}') if target.exists() else None
-    if bak:
-        shutil.rmtree(bak, ignore_errors=True)
-        target.rename(bak)
     promoted = False
     try:
+        PC.fsync_tree(tmp, progress)
+        S.write_json_atomic(nxt, {'record': rec, 'tmp': tmp_suffix, 'bak': bak_suffix})
+        if bak:
+            shutil.rmtree(bak, ignore_errors=True)
+            target.rename(bak)
         Path(tmp).rename(target)
         promoted = True
         if check is not None:
             check(target)
+        PC.fsync_folder(target.parent)
     except BaseException:
         # roll back: the old copy (or nothing) at target, no next record, no tmp
         if promoted:
@@ -226,6 +234,17 @@ def swap_in(tmp, target, rec, tmp_suffix, bak_suffix, check=None):
         shutil.rmtree(bak, ignore_errors=True)
 
 
+def drop_backup(bak, *new):
+    """The old copy of an edit that was cut off goes, once the disk has the ``new`` ones: who
+    made them may have been a release that did not wait for it."""
+    if not Path(bak).exists():
+        return
+    for dataset in new:
+        PC.fsync_tree(dataset)
+        PC.fsync_folder(Path(dataset).parent)
+    shutil.rmtree(bak, ignore_errors=True)
+
+
 def _promote_next(target, nxt):
     j = S.read_json(nxt)
     if j is None:
@@ -236,7 +255,7 @@ def _promote_next(target, nxt):
     S.session_marker_path(target).unlink(missing_ok=True)
 
 
-def recover(target):
+def recover(target, *, keep_builds=False):
     """One dataset's recovery (boot recovery, and the download supervisor right
     after it killed a worker, H-9), under the dataset's lock (the caller's):
     decided by the rename state alone, never by hashing (P32's four states).
@@ -249,6 +268,9 @@ def recover(target):
     * a next record whose tmp still exists: the swap never started → dropped;
     * ``X.bak_*`` WITH ``X``: removed; every tmp dir of ``X``: removed (LAST, so a
       caller that recovers before removing the tmp sees the true state, U-1).
+
+    ``keep_builds``: the tmp dirs stay. One may be the other half of a split that is
+    not decided (``data_editor_v3.recover_split``).
 
     With generations there is no rename state: ``settle``, then the tmp dirs."""
     if P.generations_on():
@@ -269,9 +291,9 @@ def recover(target):
     else:
         nxt.unlink(missing_ok=True)                   # the swap never started (or never wrote a record)
     for b in baks:
-        if b.exists() and target.exists():
-            shutil.rmtree(b, ignore_errors=True)
-    for x in TMP_SUFFIXES:
+        if target.exists():
+            drop_backup(b, target)
+    for x in () if keep_builds else TMP_SUFFIXES:
         shutil.rmtree(f'{target}{x}', ignore_errors=True)
 
 
@@ -332,7 +354,7 @@ def point_to(dataset, name):
     S.write_json_atomic(P.pointer_path(dataset), {'generation': name})
 
 
-def _swap_generation(tmp, dataset, rec, check):
+def _swap_generation(tmp, dataset, rec, check, progress):
     """``swap_in`` with generations. The new content is checked and on the disk before ONE
     rename makes its mark the pointer: a crash, a power cut or a refusal at any point
     leaves the old content, and the new one marked, or the new one, whole and pointed at.
@@ -345,7 +367,7 @@ def _swap_generation(tmp, dataset, rec, check):
     try:
         if check is not None:
             check(tmp)
-        PC.fsync_tree(tmp)
+        PC.fsync_tree(tmp, progress)
         S.write_json_atomic(S.record_next_path(dataset), {
             'record': rec and {**rec, 'generation': new}, 'generation': new,
             'marker': S.marker_stamp(dataset), 'replaced': P.read_layout(dataset).live})
@@ -1019,6 +1041,7 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
     tmp = tmp_path_of(target, mode)
     lock = stage_lock(target)                             # this stage's own lock (G-3)
     try:
+        _sibling('data_editor_v3').settle_edit(target)    # else the only old copy goes with the swap
         here = P.live_dir(target)
         tmp = tmp_path_of(target, mode)
         if mode in ('new', 'copy') and here.exists():
@@ -1108,7 +1131,9 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
             rec = None
         if before_swap is not None:
             before_swap()
-        swap_in(tmp, target, rec, '.tmp_sync', '.bak_sync')
+        checked = sum(e['size'] for e in listing.values())      # the heartbeat goes on: a flush can take as long as a stall
+        swap_in(tmp, target, rec, '.tmp_sync', '.bak_sync',
+                progress=progress and (lambda done, total: progress(checked + done)))
         return {'revision': revision, 'dir': target, 'files': sha, 'trees': trees, 'private': private,
                 'fetched': 0}
     except BaseException:

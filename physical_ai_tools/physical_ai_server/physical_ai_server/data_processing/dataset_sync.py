@@ -168,6 +168,13 @@ def journal_path(root) -> Path:
     return root.parent / f'.{root.name}.journal.json'
 
 
+def edit_was_cut_off(root) -> bool:
+    """An edit or a download of this dataset ended between its renames: a split's journal or the old copy is still beside it.
+    Until it is settled (``data_editor_v3.settle_edit``) only they know where some of the takes are."""
+    return journal_path(root).exists() or any(
+        os.path.exists(f'{root}{suffix}') for suffix in RESERVED_SUFFIXES if suffix.startswith('.bak'))
+
+
 # D-3 (F1, 2026-12-11): LeRobot's streaming encoder makes one
 # tempfile.mkdtemp(dir=<dataset root>) per camera and take ('tmp' + 8 of
 # mkdtemp's characters) holding '<key>_streaming.mp4'; a take that ends cleanly

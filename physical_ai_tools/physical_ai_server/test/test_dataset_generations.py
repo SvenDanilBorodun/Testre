@@ -599,6 +599,20 @@ def test_a_split_that_dies_anywhere_is_done_or_undone(tmp_path, held):
     assert ends == {('old', None), ('rest', 'part')}
 
 
+def test_whoever_comes_next_first_settles_a_split_that_died(tmp_path):
+    """A Start, an edit and a download ask, for nobody may have recovered the dead worker. The dataset the student saw is
+    never another one by it: only the new half goes."""
+    between = 0
+    for step, ns in every_crash(tmp_path, 'split', make):
+        ds, part = ns / 'ds', ns / 'part'
+        now = (content(ds), content(part))
+        between += now == ('old', 'part')
+        assert E.settle_edit(ds) is False, f'step {step}'
+        assert (content(ds), content(part)) == (now if now != ('old', 'part') else ('old', None)), f'step {step}: {now}'
+        assert not S.edit_was_cut_off(ds), f'step {step}'
+    assert between, 'no crash point between the two swaps was seen'
+
+
 @pytest.mark.parametrize('changed', ['ds', 'part'])
 def test_a_split_that_died_never_takes_a_later_recording_back(tmp_path, changed):
     """Nobody recovered the dead worker, and the student went on: into the old dataset, or into the new one."""

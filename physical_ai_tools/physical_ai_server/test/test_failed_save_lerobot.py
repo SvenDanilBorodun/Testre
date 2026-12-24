@@ -217,9 +217,19 @@ def dead_after_a_save(tmp_path):
     return root
 
 
-def test_a_finished_take_the_note_does_not_know_is_kept(dead_after_a_save):
-    before = _content(dead_after_a_save)
+def test_a_finished_take_the_note_does_not_know_is_kept(dead_after_a_save, monkeypatch):
+    """And it is on the disk before the note goes, which has the small files as they were: a program that ends keeps no
+    promise for the system's memory, and a power cut soon after the start would have torn them for good."""
+    before, marker, real, flushed = _content(dead_after_a_save), dataset_sync.session_marker_path(dead_after_a_save), os.fsync, set()
+
+    def fsync(fd):
+        assert marker.exists()
+        flushed.add(os.fstat(fd).st_ino)
+        real(fd)
+    monkeypatch.setattr(os, 'fsync', fsync)
     said = data_editor_v3.repair_dataset_v3(str(dead_after_a_save), rebuild=False)
+    new = [p for p in dead_after_a_save.rglob('*') if p.is_file() and (p.stem.endswith('001') or p.parent.name == 'meta')]
+    assert len(new) == 4 + 3 and {p.stat().st_ino for p in new} <= flushed
     assert said == {'intact': True, 'rebuilt': False, 'kept': 2, 'lost': 0, 'left_out': []}
     assert _content(dead_after_a_save) == before
     v3_surgery.integrity(dead_after_a_save)

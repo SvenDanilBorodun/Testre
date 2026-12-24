@@ -114,7 +114,10 @@ def settle(dataset):
             or len(new) - new.count(root / 'meta') > len(set(new) - {root / 'meta'})):
         return None
     if journal._take_is_whole(episodes):
-        return KEPT if journal._small_files_fit(episodes) else UNFIT
+        if not journal._small_files_fit(episodes):
+            return UNFIT
+        journal.flush()                         # the note goes, and it has the small files as they were
+        return KEPT
     return UNDONE if journal._put_all_back() else None
 
 

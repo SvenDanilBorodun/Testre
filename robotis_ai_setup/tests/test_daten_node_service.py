@@ -1356,6 +1356,8 @@ class BootRecovery(ServiceCase):
             for folder, tag in ((src, 'rest'), (bak, 'original'), (build, 'moved')):
                 self.tree(folder, tag)
             S.write_json_atomic(S.journal_path(src), {'op': 'split', 'path': str(src), 'new': str(new), 'records': {}})
+            for folder, tag in ((pathlib.Path(f'{ns}/omx_f_z.bak_edit'), 'cut off'), (pathlib.Path(f'{ns}/omx_f_z.tmp_edit'), 'its build')):
+                self.tree(folder, tag)                          # another dataset, whose edit ended between its two renames
             left = [failures]
 
             def trouble(path):
@@ -1366,10 +1368,13 @@ class BootRecovery(ServiceCase):
             for n, outcome in enumerate(boots):
                 with mock.patch.object(S, 'read_json', trouble if n == 0 else real):
                     self.assertEqual(dict(self.svc.recover_all()).get('lena/omx_f_s'), outcome)
+                self.assertEqual((ns / 'omx_f_z/meta/info.json').read_text(), 'cut off', 'one split holds up nobody else')
                 if outcome is None:
                     self.assertTrue(bak.exists() and build.exists() and S.journal_path(src).exists())
             self.assertEqual((src / 'meta/info.json').read_text(), 'original')
             self.assertFalse(bak.exists() or build.exists() or S.journal_path(src).exists())
+            self.assertEqual(sorted(p.name for p in ns.iterdir() if '_edit' in p.name), [])
+            shutil.rmtree(ns / 'omx_f_z')
 
     def test_recovery_holds_an_edit_lease_and_skips_a_leased_dataset(self):
         ns = self.root / 'lena'
@@ -1381,9 +1386,9 @@ class BootRecovery(ServiceCase):
         seen = []
         real = HS.recover
 
-        def spy(target):
+        def spy(target, **k):
             seen.append((pathlib.Path(target).name, self.svc.busy_kind(target), self.svc.claim_record_lease(target)))
-            return real(target)
+            return real(target, **k)
         HS.recover = spy
         self.addCleanup(setattr, HS, 'recover', real)
         self.svc.recover_all()

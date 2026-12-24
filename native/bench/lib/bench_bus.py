@@ -29,7 +29,7 @@ for _p in (os.path.join(_NATIVE, "protocol"), os.path.join(_NATIVE, "armlink")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from . import driver_ast  # noqa: E402
+from . import driver_ast, trial  # noqa: E402
 
 DRIVER_TIMEOUT_S = 0.02        # FeetechBus's default reply timeout (the driver's)
 DRIVER_WRITE_TIMEOUT_S = 0.1   # the driver's serial write_timeout (FeetechBus.__init__)
@@ -205,9 +205,11 @@ def add_port_arguments(parser):
 
 
 def require_bench(args):
-    """Refuses (exit status 1, the reason printed) before anything is opened unless the operator passed ``--bench``."""
+    """Refuses (exit status 1, the reason printed) before anything is opened unless the operator passed ``--bench``, and
+    while the servos carry a trial value this run was not told about (``trial.check``)."""
     if not getattr(args, "bench", False):
         raise SystemExit(BENCH_FLAG_REFUSAL)
+    trial.check(getattr(args, "trial", None), getattr(args, "records_dir", None))
 
 
 def exclusive_serial(port, baudrate, timeout_s):

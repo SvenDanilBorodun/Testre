@@ -116,23 +116,25 @@ class B1AgainstTheCore(_WithBoard):
         tmp = self.tmp()
         prompts = []
         with contextlib.redirect_stdout(io.StringIO()):
-            verdict = b1.run(link, _args(tmp, cycles=20, period_us=10_000, shapes=[1, 2, 3, 4, 5]),
+            # 8 cycles: this board runs as fast as the host can, and a longer run would rightly fail against the host's clock
+            verdict = b1.run(link, _args(tmp, cycles=8, period_us=10_000, shapes=[1, 2, 3, 4, 5]),
                              "2026-12-07T00:00:00Z", ask=prompts.append)
         self.assertEqual(verdict, "pass")
         self.assertEqual(len(prompts), 1, "the operator is asked once, before the moved-by-hand run")
         folder = os.path.join(tmp, os.listdir(tmp)[0])
         record = self.assert_record(folder, "B1")
         self.assertEqual(set(record["summary"]), {"limp", "moved_by_hand", "failures"})
-        self.assertEqual(record["summary"]["limp"]["4"]["n"], 20)
+        self.assertEqual(record["summary"]["limp"]["4"]["n"], 8)
         self.assertLess(record["summary"]["limp"]["4"]["p99_us"], 3000)
         with open(os.path.join(folder, "raw", "bus_timing.csv.gz"), "rb") as fh:
             lines = gzip.decompress(fh.read()).decode().splitlines()
         self.assertEqual(len(lines), 1 + 10)  # header, 5 shapes × 2 conditions
 
     def test_the_bars(self):
-        def result(n=10000, p99=2000, missed=0, corrupt=0):
+        def result(n=10000, p99=2000, missed=0, corrupt=0, took_s=None):
             return {"n": n, "p50_us": 1500, "p99_us": p99, "max_us": p99, "missed": missed, "corrupt": corrupt,
-                    "hist": [0] * 32, "t_first_byte_median_us": [40] * 6}
+                    "hist": [0] * 32, "t_first_byte_median_us": [40] * 6,
+                    "took_s": (n - 1) / 100 if took_s is None else took_s}
         good = {"limp": {4: result(), 5: result(p99=3900)}}
         self.assertEqual(b1.judge(good)[1], "pass")
         self.assertEqual(b1.judge({"limp": {4: result(p99=3001)}})[1], "fail")
@@ -143,6 +145,10 @@ class B1AgainstTheCore(_WithBoard):
         self.assertEqual(b1.judge({"limp": {3: result(n=0)}})[1], "fail")
         self.assertEqual(b1.judge(good, 10000)[1], "pass")
         self.assertEqual(b1.judge({"limp": {4: result(n=100)}}, 10000)[0]["failures"], ["limp shape 4: 100 of 10000 cycles"])
+        # the board's word against this computer's clock: 0.2 % and the link's 0.1 s
+        self.assertEqual(b1.judge({"limp": {4: result(took_s=100.25)}})[1], "pass")
+        for took_s in (100.5, 99.5, 50.0, 200.0):
+            self.assertIn("its times mean nothing", b1.judge({"limp": {4: result(took_s=took_s)}})[0]["failures"][0])
 
 
 class B3AgainstTheCore(_WithBoard):

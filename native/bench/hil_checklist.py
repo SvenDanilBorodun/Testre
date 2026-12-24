@@ -78,6 +78,20 @@ LATER = {
 }
 
 
+def judge_cycles(health):
+    """X9 on HEALTH messages, each a tenth of a second: ``({numbers}, [failures])``."""
+    whole = [h["max_cycle_us"] for h in health if not h["bus_missed"] and not h["bus_corrupt"]]
+    out = {"max_cycle_us": max(whole, default=None), "with_lost_replies_us": max((h["max_cycle_us"] for h in health), default=None),
+           "healths": len(health), "healths_without_a_lost_reply": len(whole)}
+    out.update({key: sum(h[key] for h in health) for key in ("cycle_overruns", "bus_missed", "bus_corrupt")})
+    failures = [f"{out['cycle_overruns']} cycles ran over their 10 ms"] if out["cycle_overruns"] else []
+    if not whole or len(whole) < len(health) // 2:
+        failures.append(f"only {len(whole)} of {len(health)} tenths of a second without a lost reply")
+    elif out["max_cycle_us"] > BAR_CYCLE_US:
+        failures.append(f"a cycle took {out['max_cycle_us'] / 1000:.1f} ms, {BAR_CYCLE_US / 1000:.0f} is the most")
+    return out, failures
+
+
 class Items:
     """Each item: ``(numbers, [failures], raw rows)``; ``NotDone`` when the operator's part did not happen."""
 
@@ -270,16 +284,7 @@ class Items:
             mark = arm.mark()
             arm.finish(start, points[-1][1])
             health += arm.named("HEALTH", mark)[1:]    # the first one still counts the commands' cycles
-        whole = [h["max_cycle_us"] for h in health if not h["bus_missed"] and not h["bus_corrupt"]]
-        out = {"max_cycle_us": max(whole, default=None), "with_lost_replies_us": max(h["max_cycle_us"] for h in health),
-               "healths": len(health), "healths_without_a_lost_reply": len(whole)}
-        out.update({key: sum(h[key] for h in health) for key in ("cycle_overruns", "bus_missed", "bus_corrupt")})
-        failures = [f"{out['cycle_overruns']} cycles ran over their 10 ms"] if out["cycle_overruns"] else []
-        if len(whole) < len(health) // 2:
-            failures.append(f"only {len(whole)} of {len(health)} tenths of a second without a lost reply")
-        elif out["max_cycle_us"] > BAR_CYCLE_US:
-            failures.append(f"a cycle took {out['max_cycle_us'] / 1000:.1f} ms, {BAR_CYCLE_US / 1000:.0f} is the most")
-        return out, failures, []
+        return *judge_cycles(health), []
 
     def one_joint_at_a_time(self):
         """Ten degrees, one joint after the other. The board's reading of THAT joint moves by them and no other's does;
@@ -738,18 +743,19 @@ def run(arm, args, started_at, ask=input, script=__file__, servo_bus=None):
         def servo_bus():
             return bench_bus.open_bus(args.servo_port)
     items = Items(arm, ask, arm.opener, servo_bus)
-    summary, rows = hat_arm.run_cases(arm, args.items, lambda item: ITEMS[item](items), lambda: arm.state())
-    for item, why in LATER.items():
-        summary["not_run"][item] = f"waits for the update package (spec B, B10): {why}"
-    verdict = hat_arm.verdict_of(summary, CASES)
-    hat_arm.write_record(
-        "HIL", script, arm, args, started_at, parameters={"items": list(args.items)}, summary=summary,
+
+    def finish(summary, _rows):
+        for item, why in LATER.items():
+            summary["not_run"][item] = f"waits for the update package (spec B, B10): {why}"
+
+    verdict, _summary = hat_arm.cases_run(
+        "HIL", script, arm, args, started_at, ask, parameters={"items": list(args.items)}, cases=args.items, every_case=CASES,
+        one=lambda item: ITEMS[item](items), between=lambda: arm.state(), finish=finish,
         bar={"read_fail_us": READ_FAIL_US, "idle_us": IDLE_US, "idle_tolerance_us": BAR_IDLE_US,
              "after_hold_ticks": b4.BAR_HOLD_TICKS, "a_stop_ticks_s2": spec.A_STOP_TICKS_S2, "cycle_overruns": 0,
              "cycle_us": BAR_CYCLE_US, "command_us": COMMAND_BAR_US, "dtr_us": DTR_BAR_US, "one_joint_within_ticks": MOVED_WITHIN_TICKS,
              "same_reading": {"ticks": SAME_TICKS, "temperature_c": SAME_TEMP_C, "voltage_dv": SAME_VOLTAGE_DV},
-             "rest_ticks": hat_bars.REST_TICKS},
-        verdict=verdict, tables={"ring": (hat_arm.STATE_HEADER, rows)})
+             "rest_ticks": hat_bars.REST_TICKS})
     if arm.torque_mask:
         arm.finish_session(ask)
     return verdict

@@ -24,13 +24,19 @@ arm must stand where the program sent it (``run_cases``), whatever the case itse
 An arm left without a word is held by the board (link loss: it stops and holds), and falls limp when no host has
 spoken for 300 s. So a program that fails leaves it standing and says so; only ``release``, after the operator's
 answer, switches the torque off. A program that asks the operator something is silent too, for as long as he takes:
-``asks`` tells him so with every question while the arm is under power, and ends the case when he took longer than the
-board waits. All of this rests on the board reaching the servos: whoever moves SW1 away lets the arm go limp first.
+``asks`` tells him so with every question while the arm is under power (and speaks to the board once more right before, so
+that the minutes it promises begin with the question), and ends the case when he took longer than the board waits. All of
+this rests on the board reaching the servos: whoever moves SW1 away lets the arm go limp first.
+
+``cases_run`` is how a program runs its cases: the record is saved after each one, and Ctrl+C, a closed console or a
+defect in the program end the run with the record of what was finished; only then does the exception go on.
 """
 
 from __future__ import annotations
 
+import json
 import math
+import re
 import time
 
 from . import bench_arm, bench_bus, driver_ast, hat_bars, hat_link
@@ -119,6 +125,7 @@ class HatArm:
         self._offset_us = self._trip_us = None
         self.jitter_us = None
         self.torque_mask = 0            # the last the board said
+        self.ended = None               # the Ctrl+C or the defect that ended the run, raised again after its record
         self._driver = None
         self.geometry = driver_ast.load_geometry()
 
@@ -207,6 +214,11 @@ class HatArm:
         def asked(question):
             if not self.torque_mask:
                 return ask(question)
+            if self.beating:
+                try:
+                    self._beat()          # the last question may have taken most of the minutes
+                except OSError:           # the cable is out: they count from the last word that went through
+                    pass
             answer = ask(UNDER_POWER + question)
             if self.clock.now() - self.last_heartbeat >= HOLD_S:
                 raise NotDone(f"the answer took longer than the {HOLD_S / 60:.0f} minutes the board holds the arm without a "
@@ -450,12 +462,35 @@ class HatArm:
         self.close()
 
 
-def run_cases(arm, cases, one, between):
+def ended_by(exc):
+    return {"KeyboardInterrupt": "Ctrl+C", "EOFError": "a closed console"}.get(
+        type(exc).__name__, f"a defect in this program ({type(exc).__name__}: {exc})")
+
+
+def brief(numbers):
+    """What of a case's numbers fits on the operator's screen: single values and short lists; the record has the rest."""
+    short = {k: v for k, v in numbers.items() if not isinstance(v, dict) and not (
+        isinstance(v, (list, tuple)) and (len(v) > N or any(isinstance(x, (dict, list, tuple)) for x in v)))}
+    return "".join(f"\n    {k}: {v}" for k, v in short.items())
+
+
+def run_cases(arm, cases, one, between, keep=None):
     """Every case's ``one(case)`` = (numbers, failures, raw rows), then ``between()`` to be ready for the next. A
-    session that cannot go on, also one whose port fails, ends the list; what was found so far is kept. After each case
-    the arm must stand where ``between`` sent it, whatever the case itself judged. (summary, rows)."""
+    session that cannot go on, also one whose port fails, ends the list; what was found so far is kept, and ``keep(summary,
+    rows)`` hears of it after every case. After each case the arm must stand where ``between`` sent it, whatever the case
+    itself judged. Ctrl+C, a closed console or a defect in the program end the list too: ``arm.ended`` holds the
+    exception until the record is written (``write_record`` raises it). (summary, rows)."""
     summary = {"cases": {}, "failures": [], "not_run": {}}
     rows = []
+
+    def ended(exc, left, first=None):
+        arm.ended = exc
+        summary["ended_by"] = ended_by(exc)
+        arm.say(f"  ended by {summary['ended_by']}")
+        summary["not_run"].update(dict.fromkeys(left, "the program was ended before it"))
+        if first is not None:
+            summary["not_run"][first] = f"the program was ended in it, by {summary['ended_by']}"
+
     for k, case in enumerate(cases):
         arm.say(f"{case} …")
         numbers, found = {}, []
@@ -466,10 +501,13 @@ def run_cases(arm, cases, one, between):
             summary["not_run"][case] = str(exc)
         except (BenchStop, OSError) as exc:
             found = [str(exc)]
+        except BaseException as exc:  # noqa: BLE001 - Ctrl+C too: the record of what is done comes first
+            ended(exc, cases[k + 1:], case)
+            break
         summary["cases"][case] = dict(numbers, failures=found)
         summary["failures"] += [f"{case}: {f}" for f in found]
-        arm.say(f"  {'FAILED: ' + '; '.join(found) if found else 'not done' if case in summary['not_run'] else 'ok'}"
-                f"  {numbers}")
+        arm.say("  " + ("FAILED: " + "; ".join(found) if found else f"not done: {summary['not_run'][case]}"
+                        if case in summary["not_run"] else "ok") + brief(numbers))
         try:
             between()
             summary["failures"] += [f"after {case}: {f}" for f in arm.rest_failures()]
@@ -477,6 +515,12 @@ def run_cases(arm, cases, one, between):
             summary["failures"].append(f"after {case}: {exc}")
             summary["not_run"].update(dict.fromkeys(cases[k + 1:], "the session ended before it"))
             break
+        except BaseException as exc:  # noqa: BLE001
+            ended(exc, cases[k + 1:])
+            break
+        if keep is not None:
+            keep(dict(summary, not_run=dict(summary["not_run"], **dict.fromkeys(cases[k + 1:], "the program ended before it"))),
+                 rows)
     return summary, rows
 
 
@@ -542,8 +586,8 @@ def state_rows(part, items, arm):
     return out
 
 
-def add_arguments(parser):
-    parser.add_argument("--port", required=True, help="the HAT's ESP32 port (Windows: COMn)")
+def add_arguments(parser, port_required=True):
+    parser.add_argument("--port", required=port_required, help="the HAT's ESP32 port (Windows: COMn)")
     parser.add_argument("--bench", action="store_true", help="I am at the bench, a hand near the 12 V switch (required)")
     hat_link.add_rig_arguments(parser)
 
@@ -552,16 +596,63 @@ READY_QUESTION = ("The arm energises and moves. The camera tower is taken off, n
                   "the 12 V switch. Press Enter to go on, or Ctrl+C to stop ")
 
 
-def write_record(gate, script, arm, args, started_at, *, parameters, summary, bar, verdict, tables):
-    """The record of a run, and the sentence the operator reads."""
-    folder = hat_link.write_record(
-        gate, script, started_at=started_at, rig=hat_link.rig_from(args, arm.hello),
-        firmware=hat_link.firmware_of(arm.hello, args.image_sha256), parameters=dict(parameters, port=args.port),
-        summary=summary, proposed_bar=bar, verdict=verdict, raw_tables=tables, notes=args.notes,
-        records_dir=args.records_dir)
-    arm.say(f"{gate}: verdict by script {verdict}" + "".join(f"\n  - {f}" for f in summary.get("failures", ())) +
-            f"\nrecord: {folder}")
-    return folder
+def image_of(ack):
+    """The image that is on the board, as its own version says it: „b1“ (prod), „b1-bench-254t“ (Acceleration 254, the
+    tracker on)."""
+    return ack["fw_version"]
+
+
+def acceleration_of(ack):
+    """What a ``bench`` image writes as ``Acceleration`` in every motion; a prod image writes the arm spec's."""
+    found = re.search(r"-bench-([0-9]+)t?$", image_of(ack))
+    return int(found.group(1)) if found else spec.ACCELERATION_MOVING
+
+
+def tracker_of(ack):
+    return bool(ack["features"] >> G.FEATURES_BIT_TRACKER & 1)
+
+
+def need_image(arm, *, tracker=None, bench=True):
+    """Stops a program on an image it cannot use, before anything moves, and says which to flash."""
+    ack = arm.hello
+    if bench and ack["variant"] != G.VARIANT_BENCH:
+        raise BenchStop(f"this program needs a bench image, the board runs {image_of(ack)}: flash one (native/bench/flash_image.py)")
+    if tracker is not None and tracker_of(ack) != tracker:
+        raise BenchStop(f"this program needs an image {'with' if tracker else 'without'} the tracker, the board runs {image_of(ack)}")
+
+
+def cases_run(gate, script, arm, args, started_at, ask, *, parameters, bar, cases, every_case, one, between,
+              tables=lambda rows: {"ring": (STATE_HEADER, rows)}, finish=None, judge=verdict_of):
+    """The cases run (``run_cases``), the record saved after every one, judged and written: ``(verdict, summary)``.
+    ``finish(summary, rows)`` adds what is known only from all of them. What ended the run early, and a defect in ``finish``, is
+    raised again once the record is written."""
+    about = dict(parameters, port=args.port, image=image_of(arm.hello), trial=getattr(args, "trial", None))
+    facts = dict(started_at=started_at, rig=hat_link.rig_from(args, arm.hello),
+                 firmware=hat_link.firmware_of(arm.hello, args.image_sha256), parameters=about, proposed_bar=bar, notes=args.notes,
+                 records_dir=args.records_dir)
+    for folder in record.adopt_open(args.records_dir):
+        arm.say(f"an earlier run ended without a word; its record up to then: {folder}")
+    keeper = record.Keeper(gate, script, say=arm.say, **facts)
+    summary, rows = run_cases(arm, cases, one, between, keep=lambda s, r: keeper.save(s, tables(r)))
+    late = []
+    with record.signals_held(late):
+        try:
+            if finish is not None:
+                finish(summary, rows)
+        except Exception as exc:  # noqa: BLE001 - the cases are measured: their record comes first
+            arm.ended = arm.ended or exc
+            summary["failures"].append(f"the evaluation failed: {type(exc).__name__}: {exc}")
+        verdict = judge(summary, every_case)
+        try:
+            folder = record.write_record(gate, script, summary=summary, verdict=verdict, raw_tables=tables(rows), ask=ask, **facts)
+        except record.DiskRefused:
+            arm.say(json.dumps(summary, default=repr))      # the last place left
+            raise
+        keeper.done()
+    arm.say(f"{gate}: verdict by script {verdict}" + "".join(f"\n  - {f}" for f in summary["failures"]) + f"\nrecord: {folder}")
+    if arm.ended is not None or late:
+        raise arm.ended or late[0]
+    return verdict, summary
 
 
 def main(run, args, gate, script, parameters, opener=None):
@@ -570,14 +661,14 @@ def main(run, args, gate, script, parameters, opener=None):
     bench_bus.require_bench(args)
     started_at = hat_link.utc_now()
     record.preflight(gate, script, started_at=started_at, rig=hat_link.rig_from(args), parameters=parameters,
-                     notes=args.notes)
+                     notes=args.notes, records_dir=args.records_dir)
     with HatArm(opener or (lambda: hat_link.open_port(args.port, timeout=READ_TIMEOUT_S))) as arm:
         try:
             verdict = run(arm, args, started_at)
-        except (BenchStop, OSError) as exc:
+        except (BenchStop, record.RecordRefused, OSError) as exc:
             arm.say(f"STOPPED: {exc}")
             return 2
-        except KeyboardInterrupt:
-            arm.say("stopped by Ctrl+C")
+        except (KeyboardInterrupt, EOFError) as exc:
+            arm.say(f"stopped by {ended_by(exc)}")
             return 2
     return 0 if verdict == "pass" else 1

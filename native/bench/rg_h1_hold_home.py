@@ -60,16 +60,14 @@ from __future__ import annotations
 
 import argparse
 import collections
-import contextlib
 import math
 import os
-import signal
 import sys
 import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_arm, bench_bus, driver_ast, record  # noqa: E402
+from lib import bench_arm, bench_bus, driver_ast, hat_bars, record  # noqa: E402
 
 GATE = "RG-H1"
 HEALTH_SERVOS = (1, 2, 3, 4, 5, 6)  # every servo, the claw's included (verifier finding P15-12)
@@ -103,6 +101,22 @@ def _joint_rows(arm, t_s, positions):
     d = arm.driver
     return [[t_s, sid, d["rad_to_tick"](q, sign), repr(q)]
             for sid, q, sign in zip(d["SERVO_IDS"], positions, d["JOINT_SIGNS"])]
+
+
+class Falling:
+    """The joints of a falling arm, each counted on from its last reading the short way round: past the end of its map a servo
+    reads 0, 1, 2 …, and a joint that falls a degree too far has not turned a whole turn back."""
+
+    def __init__(self, arm, positions):
+        self.d = arm.driver
+        self.at = [round(q * sign / self.d["RAD_PER_TICK"]) for q, sign in zip(positions, self.d["JOINT_SIGNS"])]
+
+    def on(self, positions):
+        """The six joints now, in radians."""
+        d = self.d
+        self.at = [hat_bars.near(round(q * sign / d["RAD_PER_TICK"]), at)
+                   for q, sign, at in zip(positions, d["JOINT_SIGNS"], self.at)]
+        return [at * d["RAD_PER_TICK"] * sign for at, sign in zip(self.at, d["JOINT_SIGNS"])]
 
 
 def _stats(rows, until_s, due):
@@ -581,28 +595,6 @@ ALL_LIMP = "Every servo reads its torque off: the arm is limp."
 LAY_DOWN = " Then lay the arm down forward on the table, clear of the tower, and press Enter "
 
 
-@contextlib.contextmanager
-def _signals_held(late):
-    """Ctrl+C, and the SIGTERM and SIGBREAK ``bench_arm.protect`` turns into it, held for the block: each that arrives
-    is kept in ``late`` as a ``KeyboardInterrupt`` for the caller to raise once the record is written (verifier finding
-    FVQ-1: the end reads six silent servos for up to 0.6 s, and compressing a 2-hour hold's tables took 2.2 s on a
-    loaded PC, both with nothing on the screen, so a second Ctrl+C there lost the record; CPython issue 31388 defers
-    SIGINT around cleanup the same way). Only the main thread can set a handler; elsewhere nothing is held."""
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-    previous = {}
-    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
-        sig = getattr(signal, name, None)
-        if sig is not None and signal.getsignal(sig) is not None:
-            previous[sig] = signal.signal(sig, lambda _signum, _frame: late.append(KeyboardInterrupt()))
-    try:
-        yield
-    finally:
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
-
-
 def reposition_prompt(arm, glide, limp=True):
     """What the operator does after a refused HOME glide, the arm ``limp`` or left energised. A joint whose reading
     lies more than ``TOWER_WINDOW_TOLERANCE_TICKS`` (4) outside its EEPROM window (the torque-on's pull-in stops
@@ -697,14 +689,26 @@ def falls(state, ask, say, fall_tables):
         ask(f"{name}: the driver expects the limp arm to fall {direction}. A hand near, NOT on, the arm; "
             "nobody beside its fall direction; the 60 fps video running. Press Enter to switch the torque off ")
         rows = []
-        arm.node.on_joint_state = lambda msg, rows=rows: rows.extend(
-            _joint_rows(arm, round(arm.time.monotonic(), 3), msg.position))
+        falling = None if start is None else Falling(arm, start)
+
+        def fell(msg, rows=rows, falling=falling):
+            t_s = round(arm.time.monotonic(), 3)
+            if falling is None:
+                rows.extend(_joint_rows(arm, t_s, msg.position))
+                return
+            now = falling.on(msg.position)
+            rows.extend([t_s, sid, arm.driver["CENTER_TICK"] + tick, repr(q)]
+                        for sid, tick, q in zip(arm.driver["SERVO_IDS"], falling.at, now))
+
+        arm.node.on_joint_state = fell
         torque_off_ok = state.torque_off()
         try:
             arm.run(FALL_RECORD_S)
         finally:
             arm.node.on_joint_state = None
         final = arm.read_positions()
+        if final is not None and falling is not None:
+            final = falling.on(final)
         touched = ask("Did the arm touch the tower kit? (y/n) ").strip().lower()[:1]
         fall_tables[f"fall_{name}"] = (["t_s", "sid", "tick", "rad"], rows)
         out[name] = {"start_rad": None if start is None else [round(q, 4) for q in start],
@@ -1103,7 +1107,7 @@ def _session(arm, args, started_at, script, ask, lines, live, state, probe, prot
                           "fresh_share_min": FRESH_SHARE_MIN, "stop_rule_crossings": 0, "hold_s": args.hold_s},
             verdict=verdict, raw_tables=tables, notes=args.notes, records_dir=args.records_dir)
 
-    with _signals_held(late):
+    with record.signals_held(late):
         try:
             later(lambda: state.at_end(d["HOME_JOINTS_RAD"]))
             take_late()

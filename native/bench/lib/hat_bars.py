@@ -57,13 +57,18 @@ def degrees(ticks):
 
 def sag_ticks(goal):
     """Per joint, the design's worst sag with the arm at ``goal`` (ticks)."""
+    return [abs(sag) for sag in sag_signed(goal)]
+
+
+def sag_signed(goal):
+    """The same with its sign: how far short of its goal gravity would hold each joint (goal less position, ticks)."""
     fg = driver_ast.load_geometry()
     pose = [convert.tick_to_rad(goal[j], spec.JOINT_SIGNS[j]) for j in range(5)]
     torque = fg.limp_gravity_torques(pose)
     out = [0.0] * N
     for k in range(3):
-        out[k + 1] = abs(torque[k]) * fg.TOWER_DROOP_DESIGN_ENV_V1_RAD[k] / fg.TOWER_DROOP_TAU_AC_V1_NM[k] / \
-            spec.RAD_PER_TICK
+        out[k + 1] = -torque[k] * fg.TOWER_DROOP_DESIGN_ENV_V1_RAD[k] / fg.TOWER_DROOP_TAU_AC_V1_NM[k] / \
+            spec.RAD_PER_TICK * spec.JOINT_SIGNS[k + 1]
     return out
 
 
@@ -97,12 +102,12 @@ def lags(items):
     return [[abs(near(f["pos"][j], f["goal"][j]) - f["goal"][j]) for f in items] for j in range(N)]
 
 
-def follow_failures(items, speeds):
+def follow_failures(items, speeds, acceleration=spec.ACCELERATION_MOVING):
     """``({numbers}, [a sentence for every joint that does not follow])`` of a motion's snapshots: 99 in 100 of a joint's
-    lags lie within its bar."""
+    lags lie within its bar at the image's ``acceleration``."""
     if not items:
         return {}, ["no snapshot of the motion"]
-    bars = follow_bar([f["goal"] for f in items], speeds)
+    bars = follow_bar([f["goal"] for f in items], speeds, acceleration)
     p99 = [sorted(lag)[min(len(lag) - 1, math.ceil(0.99 * len(lag)) - 1)] for lag in lags(items)]
     return {"lag_p99_ticks": p99, "lag_bar_ticks": [round(b) for b in bars]}, \
         [f"joint {j + 1} lags its goal by {lag} ticks ({degrees(lag):.1f} degrees), {bar:.0f} is a good arm's most"

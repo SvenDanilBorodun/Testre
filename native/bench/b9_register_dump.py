@@ -42,7 +42,7 @@ NAMED = {0: "firmware_major", 1: "firmware_minor", 3: "model", 5: "id", 7: "retu
          21: "p_coefficient", 22: "d_coefficient", 23: "i_coefficient", 24: "minimum_startup_force",
          26: "cw_dead_zone", 27: "ccw_dead_zone", 28: "protection_current", 30: "angular_resolution",
          31: "homing_offset", 33: "operating_mode", 34: "protective_torque", 35: "protection_time",
-         36: "overload_torque", 38: "overcurrent_protection_time", 41: "acceleration", 48: "torque_limit",
+         36: "overload_torque", 37: "speed_loop_p", 38: "overcurrent_protection_time", 39: "speed_loop_i", 41: "acceleration", 48: "torque_limit",
          55: "lock", 84: "maximum_velocity_limit", 85: "maximum_acceleration", 86: "acceleration_multiplier"}
 TWO_BYTE = {3, 9, 11, 16, 28, 31, 48}
 ESPTOOL_COMMANDS = ("chip-id", "flash-id")

@@ -43,7 +43,6 @@ GLIDE_S = 3.0
 AWAY_AT_S = 0.6                      # the host goes this long after the motion began, so the stop falls into it
 SUSPENSIONS_S = (0.2, 0.5, 1.0, 2.0)
 GAP_S = 15.0
-SETTLE_S = 0.5
 # After a stop the servos still settle, a slow one longer: the arm stands still once no joint moves by more than
 # STILL_TICKS (its reading's own rounding) for STILL_S. That must begin within SETTLE_MOST_S, and from its end on the arm is
 # judged.
@@ -187,14 +186,20 @@ def judge_undisturbed(items, waypoints):
 
 
 def judge_gap(states):
-    """The STATEs of the 15 s without a setpoint, from ``SETTLE_S`` after the last row on."""
+    """The STATEs of the 15 s without a setpoint: from the last row's end on nothing changes a goal, and once the arm stands
+    still (``settled_span``, within ``SETTLE_MOST_S``) it does not move."""
     failures = []
-    if len(states) < 0.95 * (GAP_S - SETTLE_S) * 1e6 / TICK_US:
+    if len(states) < 0.95 * GAP_S * 1e6 / TICK_US:
         failures.append(f"only {len(states)} STATEs in the gap")
-        if not states:
-            return {}, failures
-    moved = max(max_step(states[0]["pos"], f["pos"]) for f in states)
-    out = {"moved_ticks": moved, "states": len(states)}
+    still = settled_span(states)
+    if still is None:
+        return {"states": len(states)}, failures + ["the arm did not come to rest in the gap"]
+    settled_us = states[still[0]]["board_us"] - states[0]["board_us"]
+    if settled_us > SETTLE_MOST_S * 1e6:
+        failures.append(f"the arm came to rest only {settled_us / 1e6:.1f} s after the last row")
+    rest = states[still[1]:]
+    moved = max(max_step(rest[0]["pos"], f["pos"]) for f in rest)
+    out = {"moved_ticks": moved, "states": len(states), "settled_after_us": int(settled_us)}
     if any(f["latch_mask"] for f in states) or any(STATE_NAME.get(f["kernel_state"]) != "setpoint" for f in states):
         failures.append("the board left SETPOINT in a gap that heartbeats covered")
     if any(f["goal"] != states[0]["goal"] for f in states):
@@ -336,9 +341,9 @@ def setpoint_case(arm):
     arm.must("MODE", mode=G.MODE_SETPOINT, reserved=0)
     arm.rows = hat_arm.stream_rows(2.0, arm.clock.now())
     mark, first = arm.mark(), len(arm.sent)
-    arm.run(2.0 + SETTLE_S)
+    arm.run(2.0 + 5 * TICK_US / 1e6)       # the last row is a rest frame: its goal is written with the next cycle
     gap = arm.mark()
-    arm.run(GAP_S - SETTLE_S)
+    arm.run(GAP_S)
     summary, failures = judge_gap(arm.named("STATE", gap))
     numbers, found = judge_rows(arm, arm.named("STATE", mark), first)
     summary.update(numbers)
@@ -372,15 +377,15 @@ def run(arm, args, started_at, ask=input, script=__file__):
         arm.glide_home()
         arm.compare_clocks()
 
-    summary, rows = hat_arm.run_cases(arm, args.cases, one, between)
-    summary["jitter_us"] = arm.jitter_us
-    verdict = hat_arm.verdict_of(summary, CASES)
-    hat_arm.write_record(
-        "B4", script, arm, args, started_at, parameters=parameters(args), summary=summary,
+    def finish(summary, _rows):
+        summary["jitter_us"] = arm.jitter_us
+
+    verdict, _summary = hat_arm.cases_run(
+        "B4", script, arm, args, started_at, ask, parameters=parameters(args), cases=args.cases, every_case=CASES, one=one,
+        between=between, finish=finish,
         bar={"stop_starts_us": T_LINK_US, "early_us": BAR_EARLY_US, "late_us": BAR_LATE_US,
              "a_stop_ticks_s2": spec.A_STOP_TICKS_S2, "after_hold_ticks": BAR_HOLD_TICKS, "gap_ticks": BAR_GAP_TICKS,
-             "undisturbed_goal_error_ticks": 0},
-        verdict=verdict, tables={"ring": (hat_arm.STATE_HEADER, rows)})
+             "undisturbed_goal_error_ticks": 0})
     arm.finish_session(ask)
     return verdict
 

@@ -181,12 +181,10 @@ def run(arm, args, started_at, ask=input, script=__file__):
 
     if not any(c.startswith("edge") for c in args.cases):
         between()
-    summary, rows = hat_arm.run_cases(arm, args.cases, one_and_note, between)
-    verdict = hat_arm.verdict_of(summary, CASES)
-    hat_arm.write_record(
-        "B10", script, arm, args, started_at, parameters=parameters(args), summary=summary,
-        bar={"edge_tick": EDGE_TICK, "goal_clamp_tick": CLAMP_TICK, "overshoot_below_ticks": MARGIN},
-        verdict=verdict, tables={"ring": (hat_arm.STATE_HEADER, rows)})
+    verdict, _summary = hat_arm.cases_run(
+        "B10", script, arm, args, started_at, ask, parameters=parameters(args), cases=args.cases, every_case=CASES,
+        one=one_and_note, between=between,
+        bar={"edge_tick": EDGE_TICK, "goal_clamp_tick": CLAMP_TICK, "overshoot_below_ticks": MARGIN})
     arm.finish_session(ask)
     return verdict
 

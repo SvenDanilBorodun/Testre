@@ -192,13 +192,10 @@ def run(arm, args, started_at, ask=input, script=__file__):
         arm.glide_home()
         arm.compare_clocks()
 
-    summary, rows = hat_arm.run_cases(arm, CASES, one, between)
-    verdict = hat_arm.verdict_of(summary, CASES)
-    hat_arm.write_record(
-        "B5", script, arm, args, started_at, parameters=PARAMETERS, summary=summary,
+    verdict, _summary = hat_arm.cases_run(
+        "B5", script, arm, args, started_at, ask, parameters=PARAMETERS, cases=CASES, every_case=CASES, one=one, between=between,
         bar={"p99_ratio": BAR_RATIO, "ratio_floor_ticks": FLOOR_TICKS, "swing_back_ticks": BAR_SWING_TICKS,
-             "latches": 0, "replay_goal_error_ticks": 0},
-        verdict=verdict, tables={"ring": (hat_arm.STATE_HEADER, rows)})
+             "latches": 0, "replay_goal_error_ticks": 0})
     arm.finish_session(ask)
     return verdict
 

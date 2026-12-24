@@ -1076,7 +1076,7 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
                                    parameters=parameters, summary=summary, proposed_bar={}, verdict="no_bar",
                                    raw_tables=tables, notes=args.notes, records_dir=args.records_dir)
 
-    with rg._signals_held(late):
+    with record.signals_held(late):
         try:
             later(restore_last)
             later(lambda: state.at_end(d["HOME_JOINTS_RAD"]))

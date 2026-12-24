@@ -95,11 +95,16 @@ def an_ordered_reset_shows(opener, last):
 def run(opener, args, started_at, script=__file__):
     phases = {}
     rows_out = []
-    ack = None
+    ack = ended = None
     last = None
     for phase, deasserted in PHASES:
         print(f"{phase}: {args.cycles} open/close cycles …", flush=True)
-        rows = [one_cycle(opener, deasserted) for _ in range(args.cycles)]
+        rows = []
+        try:
+            while len(rows) < args.cycles and ended is None:
+                rows.append(one_cycle(opener, deasserted))
+        except KeyboardInterrupt as exc:      # the cycles so far are kept
+            ended = exc
         phases[phase], last = count(rows, last)
         print(f"  {phases[phase]}", flush=True)
         rows_out += [[phase, i, r["t_mono_ns"], int(r["answered"]), int(r["en_pulse"]),
@@ -109,7 +114,8 @@ def run(opener, args, started_at, script=__file__):
     shows = phases["ordered_reset_shows"] = an_ordered_reset_shows(opener, last)
     if not shows:
         print("an ordered reset did not change the boot_id: nothing above can be believed")
-    verdict = "pass" if shows and clean(phases["deasserted"]) else "fail"
+    whole = all(phases[phase]["cycles"] == args.cycles for phase, _ in PHASES)
+    verdict = "fail" if not shows or not clean(phases["deasserted"]) else "pass" if whole else "no_bar"
     print(f"verdict by script: {verdict} (bar: 0 resets with DTR/RTS deasserted; defaults recorded: "
           f"{phases['pyserial_defaults']['resets']} resets)")
     ser = opener(True)
@@ -128,6 +134,8 @@ def run(opener, args, started_at, script=__file__):
                                rows_out)},
         notes=args.notes, records_dir=args.records_dir)
     print(f"record: {folder}")
+    if ended is not None:
+        raise ended
     return verdict
 
 
@@ -140,7 +148,11 @@ def main(argv=None):
     hat_link.add_rig_arguments(ap)
     args = ap.parse_args(argv)
     started_at = hat_link.utc_now()
-    verdict = run(lambda deasserted: hat_link.open_port(args.port, deasserted=deasserted), args, started_at)
+    try:
+        verdict = run(lambda deasserted: hat_link.open_port(args.port, deasserted=deasserted), args, started_at)
+    except KeyboardInterrupt:
+        print("stopped by Ctrl+C")
+        return 2
     return 0 if verdict == "pass" else 1
 
 

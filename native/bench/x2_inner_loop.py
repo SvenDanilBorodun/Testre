@@ -1,0 +1,198 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""Bench X2: the servo's own position loop, joint by joint, on the assembled arm (spec B, B17; appendix proofs §2.1).
+
+At three poses each joint swings five seconds about its place (up to about 2 rad/s, within 0.35 rad), jumps a quarter of a radian
+there and back, and swings once more another way. The research's servo is fitted to the first swing and the jumps
+(``lib/servo_model.py``) and judged on the second swing, which it has not seen: at most 8 ticks rms at the gain the arm ships with
+(P 32). With ``--trial p16`` the servos carry LeRobot's gain (``trial_registers.py``); that run is a comparison and has no bar.
+
+The planner and its acceleration are what X1 found on this arm; without X1's answer both models are fitted and the better one is
+named, and nothing is claimed about the planner. A motor limit that the motion never came near is „not identified“, not a number.
+The loops are written in the simulator's own form (``feetech_sim.INNER_LOOPS``).
+
+    python native/bench/x2_inner_loop.py --bench --port COM5 --arm-serial V1-0001        (image bench-254)
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import x1_planner as x1  # noqa: E402
+from lib import hat_arm, hat_bars, hat_link, moves, records, trial  # noqa: E402
+from lib.hat_arm import N, convert, spec  # noqa: E402
+
+GATE = "X2"
+BAR_RMS_TICKS = 8.0
+SWING_S = 5.0
+SWING_FPS = 30
+JUMP_RAD = 0.25
+# Three poses of the arm, the joints' own places in them: upright, reaching out, folded back (rad).
+POSES = {
+    "upright": (0.0, 1.5708, 2.0, 0.0, 0.0, 0.8),
+    "reaching": (0.4, 1.9, 2.3, -0.8, 0.3, 0.6),
+    "folded": (-0.4, 0.8, 1.1, 0.5, -0.3, 0.9),
+}
+CASES = tuple(f"{pose}:{joint + 1}" for pose in POSES for joint in range(N))
+# (hertz, rad) of what a swing is made of; the second one is what the fit has not seen
+SWINGS = {"first": ((0.4, 0.16), (1.1, 0.11), (2.4, 0.055)), "second": ((0.55, 0.15), (0.9, 0.12), (1.9, 0.07))}
+PHASE = {"first": 0.0, "second": 1.3}
+
+
+def swing(name, t):
+    ease = min(1.0, 2.0 * t, 2.0 * (SWING_S - t))
+    return max(0.0, ease) * sum(a * math.sin(2 * math.pi * f * t + PHASE[name] * k) for k, (f, a) in enumerate(SWINGS[name], 1))
+
+
+def swing_points(pose, joint, name):
+    points = []
+    for i in range(int(SWING_S * SWING_FPS) + 1):
+        q = list(pose)
+        q[joint] += swing(name, i / SWING_FPS)
+        points.append((q, i / SWING_FPS))
+    return points
+
+
+def track(states, joint):
+    """(goals, positions, the design's sag there) of one joint, a cycle each, from a STATE list."""
+    return [f["goal"][joint] for f in states], [f["pos"][joint] for f in states], [hat_bars.sag_signed(f["pos"])[joint] for f in states]
+
+
+def fit_joint(tracks, acceleration, planners):
+    """One joint's loop from ``[(what, goals, positions, sag)]``: ``servo_model.fit``'s answer with the planner that explains it best and
+    the rms on the unseen swings."""
+    from lib import servo_model  # noqa: PLC0415 - numpy, after the arm has been measured
+    best = None
+    for planner in planners:
+        def parts(seen):
+            return [servo_model.Part(g, p, acceleration, planner, sag) for what, g, p, sag in tracks if (what != "second") == seen]
+        found = servo_model.fit(parts(True))
+        found.update(planner=planner, validation_rms_ticks=round(servo_model.validate(parts(False), found), 2))
+        if best is None or found["validation_rms_ticks"] < best["validation_rms_ticks"]:
+            best = found
+    loop = best["loop"]
+    best["lag_ms"] = round(2000.0 * loop["zeta"] * (1.0 - loop["kappa"]) / loop["wn"], 1)      # what the loop trails a ramp by
+    return best
+
+
+def planner_of(args):
+    """((the planners to fit, ticks/s² of a register count), what X1 says)."""
+    verdict = x1.judge_records(args)
+    if verdict["planner"] == "can not tell":
+        return ("vc", "none"), verdict
+    return (verdict["planner"],), verdict
+
+
+def evaluate(tracks_of, acceleration, planners, bar=BAR_RMS_TICKS):
+    """``{joint: the fit}``, the failures."""
+    out, failures = {}, []
+    for joint in range(N):
+        tracks = tracks_of.get(joint, [])
+        if len([1 for what, *_series in tracks if what == "second"]) < len(POSES):
+            continue
+        fit = out[str(joint + 1)] = fit_joint(tracks, acceleration, planners)
+        if bar is not None and fit["validation_rms_ticks"] > bar:
+            failures.append(f"joint {joint + 1}: the servo model misses an unseen swing by {fit['validation_rms_ticks']} ticks rms, "
+                            f"{bar:.0f} is the most")
+    return out, failures
+
+
+def run(arm, args, started_at, ask=input, script=__file__):
+    ack = arm.connect()
+    arm.say(hat_link.describe_hello(ack))
+    hat_arm.need_image(arm, tracker=False)
+    acceleration = hat_arm.acceleration_of(ack)
+    planners, verdict = planner_of(args)
+    dump = records.newest(records.load(args.records_dir), "B9", args.arm_serial, servos="arm")
+    if dump is None:
+        raise hat_arm.BenchStop(f"no register dump of {args.arm_serial} yet: run b9_register_dump.py --servos arm first")
+    gains = {s.get("p_coefficient") for s in dump["summary"]["servos"].values()}
+    arm.say(f"X1 says of this arm's planner: {verdict['planner']}. The servos' P is " +
+            ("16 (the trial)" if args.trial == "p16" else f"{sorted(g for g in gains if g is not None)} by the dump {dump['record_id']}"))
+    arm.compare_clocks()
+    ask = arm.asks(ask)
+    ask(hat_arm.READY_QUESTION)
+    arm.ready()
+    tracks_of = {}
+    most = [254 if a is None else a for a in (verdict["maximum_acceleration_register"],)][0]
+    register = min(acceleration or most, most) if verdict.get("bounded_by_register") == 85 else acceleration or most
+
+    def one(case):
+        name, number = case.split(":")
+        pose, joint = POSES[name], int(number) - 1
+        moves.go_to(arm, pose, 1.5)
+        rows, kept, failures = [], [], []
+        for what in ("first", "second"):
+            points = swing_points(pose, joint, what)
+            mark = arm.start(points)
+            arm.finish(mark, SWING_S)
+            states = moves.watched(arm, mark)
+            kept.append((what, *track(states, joint)))
+            fastest = max(abs(b[0][joint] - a[0][joint]) * SWING_FPS for a, b in zip(points, points[1:])) * moves.PER_RAD
+            failures += [f"{what} swing: {f}" for f in moves.followed(states, joint, fastest, acceleration)]
+            rows += moves.rows(f"{case}:{what}", states, arm)
+        mark = arm.mark()
+        for way in (JUMP_RAD, 0.0, -JUMP_RAD, 0.0):
+            target = list(pose)
+            target[joint] = min(max(pose[joint] + way, spec.JOINT_LIMITS_RAD[joint][0]), spec.JOINT_LIMITS_RAD[joint][1])
+            moves.jump(arm, target)
+            arm.run(0.8)
+        states = moves.watched(arm, mark)
+        kept.append(("jumps", *track(states, joint)))
+        rows += moves.rows(f"{case}:jumps", states, arm)
+        tracks_of.setdefault(joint, []).extend(kept)
+        return {"cycles": sum(len(goals) for _what, goals, _p, _s in kept)}, failures, rows
+
+    def between():
+        arm.clear_latches()
+
+    def finish(summary, _rows):
+        if arm.ended is None:
+            arm.finish_session(ask)       # nothing is left for the arm: it need not stand under power while this counts
+        arm.say("  working out the servos' loops; this takes a minute or two …")
+        loops, failures = evaluate(tracks_of, 100.0 * register, planners, None if args.trial else BAR_RMS_TICKS)
+        summary.update(loops=loops, simulator={joint: fit["loop"] for joint, fit in loops.items()}, x1=verdict["planner"])
+        summary["failures"] += failures
+        for joint, fit in loops.items():
+            unknown = [k for k, known in fit["identified"].items() if not known]
+            arm.say(f"  joint {joint}: {fit['loop']}, {fit['sag_share']} of the design's sag, misses the unseen swings by {fit['validation_rms_ticks']} ticks rms"
+                    + (f"; not identified: {', '.join(unknown)}" if unknown else ""))
+
+    def judged(summary, every_case):
+        verdict_now = hat_arm.verdict_of(summary, every_case)
+        return "no_bar" if verdict_now == "pass" and args.trial else verdict_now
+
+    verdict_word, _summary = hat_arm.cases_run(
+        GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, one=one, between=between, finish=finish,
+        judge=judged, tables=moves.tables,
+        parameters=dict(parameters(args), acceleration=acceleration, registers_from=dump["record_id"], p=16 if args.trial == "p16" else None,
+                        registers={sid: {k: v for k, v in s.items() if k in x1.REGISTERS} for sid, s in dump["summary"]["servos"].items()}),
+        bar={} if args.trial else {"validation_rms_ticks": BAR_RMS_TICKS})
+    return verdict_word
+
+
+def parameters(args):
+    return {"cases": list(args.cases), "poses_rad": {k: list(v) for k, v in POSES.items()}, "swing_s": SWING_S, "jump_rad": JUMP_RAD}
+
+
+def main(argv=None, opener=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    hat_arm.add_arguments(ap)
+    trial.add_argument(ap)
+    ap.add_argument("--cases", type=lambda s: s.split(","), default=list(CASES),
+                    help=f"only these (no verdict „pass“ then): {', '.join(CASES)}")
+    args = ap.parse_args(argv)
+    if not set(args.cases) <= set(CASES):
+        ap.error(f"cases are {', '.join(CASES)}")
+    return hat_arm.main(run, args, GATE, __file__, parameters(args), opener)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

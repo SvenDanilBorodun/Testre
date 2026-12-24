@@ -17,6 +17,7 @@ import contextlib
 import copy
 import datetime
 import errno
+import io
 import json
 import math
 import os
@@ -1159,6 +1160,24 @@ def test_a_disk_that_is_full_at_that_moment_rejects_nothing(pc, monkeypatch, tmp
         word = pc.start(A)
     assert (word["present"], word["unread"], word["refused"]) == (False, [A], [])
     assert pc.aside(A) == [] and pc.waits_in(A) == [second]
+    assert pc.start(A)["code"] == "own" and pc.reads(A) == second
+
+
+def test_a_scanner_that_has_what_was_just_brought_in_rejects_nothing(pc, monkeypatch):
+    """The store answers „none“ for a file it could not open as well."""
+    pc.start(A)
+    second = pc.stopped_while_saving(A)
+    real = io.open
+
+    def busy(path, *how, **more):
+        if kit_state.INCOMING in str(path) and "w" not in "".join(map(str, how)):
+            raise held(path)
+        return real(path, *how, **more)
+    with monkeypatch.context() as patch:
+        patch.setattr("builtins.open", busy)
+        patch.setattr(io, "open", busy)                      # pathlib's
+        word = pc.start(A)
+    assert (word["present"], word["unread"], word["refused"]) == (False, [A], []) and pc.aside(A) == []
     assert pc.start(A)["code"] == "own" and pc.reads(A) == second
 
 

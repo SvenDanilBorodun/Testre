@@ -328,6 +328,7 @@ def test_two_stations_that_ask_at_the_same_moment_see_nobody(machine, monkeypatc
             raise BlockingIOError(11, "in use")
         return hold(path, make)
     monkeypatch.setattr(kit_state, "_hold", busy_at_first)
+    monkeypatch.setattr(kit_state, "ASKED_PATIENCE_S", 30.0)          # a runner's nap is no lesson either
     assert of(MAX, machine).holder() is None and len(asked) == 3
 
 
@@ -450,6 +451,7 @@ class Clock:
 
 @pytest.fixture
 def clock(monkeypatch):
+    monkeypatch.setattr(kit_state, "ASKED_PATIENCE_S", 0.0)           # it stands still, and so would whoever waits
     return Clock(monkeypatch)
 
 
@@ -553,13 +555,20 @@ def test_a_pc_whose_calendar_is_wrong_is_believed_its_own_start(machine, clock):
     assert of(EVA, machine).arm_left_s() == LONGEST - 45
 
 
-def test_an_arm_that_could_not_be_told_is_still_known_to_its_own_station(machine, clock, monkeypatch):
+@pytest.mark.parametrize("cut_off", [False, True])
+def test_an_arm_that_could_not_be_told_is_still_known_to_its_own_station(machine, clock, monkeypatch, cut_off):
     """A full disk: the station that wrote it goes by what it knows, and for the others it is one that died."""
     kit, other = of(MAX, machine), of(EVA, machine)
     kit.take("environment")
     kit.arm.looked(True)
+    write = os.write
+
+    def full_disk(number, data):
+        if cut_off:
+            return write(number, data[:20])
+        raise OSError(errno.ENOSPC, "full")
     with monkeypatch.context() as full:
-        full.setattr(kit_state.os, "write", lambda number, data: (_ for _ in ()).throw(OSError(errno.ENOSPC, "full")))
+        full.setattr(kit_state.os, "write", full_disk)
         kit.release("environment")
     clock.now += 100
     assert kit.arm_left_s() is None and kit.arm.left_s() == LONGEST - 100 and other.arm_left_s() == LONGEST
@@ -569,17 +578,94 @@ def test_an_arm_that_could_not_be_told_is_still_known_to_its_own_station(machine
     assert kit.arm_left_s() == other.arm_left_s() == 0.0
 
 
-@pytest.mark.parametrize("line", [b"", b"{", b"[1]", b"5", b'{"until": "9", "utc": 1.0}', b'{"until": NaN, "utc": 1.0}',
-                                  b'{"until": true, "utc": 1.0}', b'{"until": 50100, "utc": 1800000100.0}', b'{"until": 50100.0}',
-                                  b'{"since": 50100.0, "utc": 1800000100.0}', b'{"until": 50100.0, "utc": 1800000100.0, "x": 1}',
-                                  b"\xff\xfe", b"[" * 2000], ids=range(13))
-def test_what_anybody_may_have_written_there_is_no_arm(machine, clock, line):
-    """The file is every account's to write while nobody has it."""
+def write_there(machine, at: int, line: bytes) -> None:
     with open(machine / "owner.lock", "r+b") as lock:
-        lock.seek(kit_state.ARM_AT)
+        lock.seek(at)
         lock.write(line.ljust(kit_state.HOLDER))
+
+
+SPOILT = [b"{", b"[1]", b"5", b"{}", b'{"until": "9", "utc": 1.0}', b'{"until": NaN, "utc": 1.0}', b'{"until": true, "utc": 1.0}',
+          b'{"until": 50100, "utc": 1800000100.0}', b'{"until": 50100.0}', b'{"since": 50100.0, "utc": 1800000100.0}',
+          b'{"until": 50100.0, "utc": 1800000100.0, "x": 1}', b'{"until": ' + b"9" * 400 + b', "utc": 1.0}',
+          b'{"until": 1.0, "utc": ' + b"9" * 400 + b"}", b'{"until": ' + b"9" * 5000, b"\xff\xfe", b"[" * 2000, b"\0" * 2048]
+
+
+@pytest.mark.parametrize("line", SPOILT, ids=range(len(SPOILT)))
+def test_a_note_that_says_nothing_is_no_all_clear(machine, clock, line):
+    """Half a line of a station that died while it wrote, or anybody's: the file is every account's to write while nobody has
+    the robot. It ends nobody's request, it warns for the board's time at most, and the next station writes over it."""
+    write_there(machine, kit_state.ARM_AT, line)
     kit = of(EVA, machine)
-    assert kit.arm_left_s() == 0.0 and kit.take("a look") is None and kit.arm.alone() == ""
+    assert kit.arm_left_s() == LONGEST
+    clock.now += 100
+    assert kit.arm_left_s() == LONGEST - 100, "since it was seen first"
+    assert kit.take("a look") is None and kit.arm.alone() == arm_watch.ALONE
+    kit.arm.looked(False)
+    kit.release("a look")
+    assert kit.arm_left_s() == of(MAX, machine).arm_left_s() == 0.0
+
+
+def test_a_name_nobody_took_away_is_a_station_that_died(machine, clock):
+    """Also where its note could not be written: the name stands there, and nobody has the robot."""
+    assert of(EVA, machine).arm_left_s() == 0.0
+    write_there(machine, 0, kit_state._holder_line("SCHULE\\max", MAX.sid))
+    assert of(EVA, machine).arm_left_s() == LONGEST
+
+
+def test_no_content_of_the_kit_s_files_ends_who_reads_it(machine):
+    """The class: what every account may write is read by one rule, and that one names no kinds of exception."""
+    dice = random.Random(24)
+    contents = [*SPOILT, *(json.dumps(hostile.junk(dice)).encode() for _ in range(300)),
+                *(json.dumps({dice.choice(["until", "had_since"]): dice.choice(hostile.NUMBERS), "utc": dice.choice(hostile.NUMBERS)}).encode()
+                  for _ in range(200))]
+    for content in contents:
+        write_there(machine, dice.choice([0, kit_state.ARM_AT]), content[:kit_state.HOLDER])
+        (machine / "kit.json").write_bytes(content[:kit_state.SLOT].ljust(2 * kit_state.SLOT))
+        kit = of(dice.choice([MAX, EVA]), machine)
+        assert kit.holder() is None and 0.0 <= kit.arm_left_s() <= LONGEST and isinstance(kit_state._name_in(machine / "owner.lock"), str)
+        assert kit.last_read() == kit.read() and kit.take("a look") is None
+        kit.release()
+
+
+def test_a_lock_that_somebody_asks_at_the_same_moment_is_asked_again(machine, monkeypatch):
+    """Another station's poll has it for microseconds: that is no lesson of theirs, and no all clear."""
+    kit = of(MAX, machine)
+    kit.take("environment")
+    kit.arm.looked(True)
+    kit.release("environment")
+    hold, asked = kit_state._hold, []
+
+    def busy_at_first(path, make):
+        asked.append(path)
+        if len(asked) < 3:
+            raise BlockingIOError(11, "in use")
+        return hold(path, make)
+    monkeypatch.setattr(kit_state, "_hold", busy_at_first)
+    monkeypatch.setattr(kit_state, "ASKED_PATIENCE_S", 30.0)
+    assert LONGEST - 60 < of(EVA, machine).arm_left_s() <= LONGEST and len(asked) == 3
+
+
+def test_a_disk_that_does_not_give_the_note_is_no_all_clear(machine, clock, monkeypatch):
+    kit = of(MAX, machine)
+
+    read = os.read
+
+    def broken(number, size):
+        if size == kit_state.HOLDER:
+            raise OSError(errno.EIO, "a bad sector")
+        return read(number, size)
+    monkeypatch.setattr(kit_state.os, "read", broken)
+    assert kit.arm_left_s() == LONGEST and kit.take("a look") is None and kit.arm.alone() == arm_watch.ALONE
+
+
+def test_a_lock_that_cannot_be_read_leaves_a_station_what_it_knows(machine, clock, monkeypatch):
+    kit = of(MAX, machine)
+    kit.arm.was_left(200.0)
+
+    def refused(path, make):
+        raise PermissionError(13, "no right to it")
+    monkeypatch.setattr(kit_state, "_hold", refused)
+    assert kit.arm_left_s() is None and kit.arm.left_s() == 200.0
 
 
 def test_a_station_that_was_killed_leaves_no_lock(machine):

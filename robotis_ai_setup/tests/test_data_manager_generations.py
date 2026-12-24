@@ -84,8 +84,8 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
     def files(self):
         return sorted(p.relative_to(self.path).as_posix() for p in self.path.rglob('*') if p.is_file())
 
-    def start(self, **attributes):
-        dm = self.dm(S.legacy)
+    def start(self, live=S.legacy, **attributes):
+        dm = self.dm(live)
         for name, value in attributes.items():
             setattr(dm, name, value)
         return self.check(dm), dm._last_warning_message
@@ -124,6 +124,9 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
         S.MOD.record_rule.write_stamp(self.path / G2, 'grid')
         self.assertEqual(self.start(_record_rule='phase'),
                          (False, S.texts().resume_record_rule_de(S.NAME, 'grid', 'phase')))
+        (self.path / G2 / S.STAMP).write_bytes(S.tower_stamp(S.OLD_W))
+        self.assertEqual(self.start(S.tower_at(S.NEW_W), _record_rule='grid'),
+                         (False, S.texts().resume_scene_framing_de(S.NAME)))
         self.assertEqual(self.opened, [])
 
     def test_a_new_dataset_is_made_in_its_first_generation_with_its_stamps(self):
@@ -242,6 +245,23 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
             with self.subTest(stamp), mock.patch.object(os, 'open', shut):
                 self.assertEqual(self.start(_record_rule='phase'),
                                  (False, S.MOD._daten_texts().DATASET_FILE_BUSY_DE))
+        self.assertEqual(self.opened, [])
+
+    def test_a_framing_nobody_can_read_lets_no_other_window_in(self):
+        """The camera was read, and then a scanner took the stamp: its window is not „unknown“, which refuses nothing."""
+        self.edited()
+        (self.path / G2 / S.STAMP).write_bytes(S.tower_stamp(S.OLD_W))
+        real, reads = os.open, []
+
+        def shut(path, *a, **k):
+            if str(path).endswith('edubotics_scene_camera.json'):
+                reads.append(path)
+                if len(reads) > 1:
+                    raise held(path)
+            return real(path, *a, **k)
+        with mock.patch.object(os, 'open', shut):
+            self.assertEqual(self.start(S.tower_at(S.NEW_W)), (False, S.MOD._daten_texts().DATASET_FILE_BUSY_DE))
+        self.assertGreater(len(reads), 1)
         self.assertEqual(self.opened, [])
 
     def test_a_start_waits_for_a_scanner_that_is_gone_in_a_moment(self):

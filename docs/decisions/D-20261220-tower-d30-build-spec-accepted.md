@@ -5,6 +5,7 @@ status: accepted
 decided-by: owner
 title: Tower D30: the tower build spec's recommendations P1–P9 are accepted as a whole
 amends: D-20261213-tower-d4-recorded-window, D-20261214-tower-d10-f2-trimmed-f1-deferred, D-20261220-tower-d28-final-mount, D-20261220-tower-d29-skip-lens-campaign
+amended-by: D-20261221-tower-2-41-14-arm-check-guarded-lens-band, D-20261221-tower-2-41-14-production-check-capture-px, D-20261221-tower-2-41-14-p9-mat-tag-radii, D-20261221-tower-2-41-14-stage2-linear
 ---
 
 # Tower D30: the tower build spec's recommendations P1–P9 are accepted as a whole

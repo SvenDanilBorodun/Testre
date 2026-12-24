@@ -566,15 +566,15 @@
      -0.2758
     ],
     "404": [
-     0.3377,
-     -0.195
+     0.3213,
+     -0.1855
     ],
     "405": [
-     0.3767,
-     -0.1009
+     0.3545,
+     -0.0949
     ],
     "406": [
-     0.39,
+     0.365,
      0.0
     ],
     "407": [
@@ -696,24 +696,42 @@
   "FIXTURE_ID": "tower_v1",
   "FIXTURE_TAGS_F": {
    "480": [
-    -0.09,
-    0.165
+    -0.075,
+    0.1575
    ],
    "481": [
-    -0.14,
-    0.11
+    -0.0465,
+    0.121
    ]
   },
   "FIXTURE_TAG_SIZE_M": 0.025,
   "FIXTURE_TAG_Z_M": 0.0072,
   "FRAME": "F: origin on the joint-1 axis at the TABLE surface, x forward, y left, z up; metres, radians",
   "LENS_BAND": {
-   "c_px": 40.0,
-   "f_px": [
-    965.0,
-    1120.0
+   "aspect": [
+    0.985,
+    1.015
    ],
-   "k": 0.15
+   "cx_px": [
+    919.5,
+    1039.5
+   ],
+   "cy_px": [
+    499.5,
+    579.5
+   ],
+   "f_px": [
+    1150.0,
+    1300.0
+   ],
+   "k1": [
+    -0.2,
+    -0.05
+   ],
+   "k2": [
+    -0.05,
+    0.05
+   ]
   },
   "LENS_F": [
    -0.1,
@@ -723,11 +741,11 @@
   "LENS_FOLLOW_MAX_M": 0.01,
   "LENS_NOMINAL": {
    "aspect": 1.0,
-   "cx": 959.5,
+   "cx": 979.5,
    "cy": 539.5,
-   "f_px": 1037.8,
-   "k1": 0.0,
-   "k2": 0.0,
+   "f_px": 1251.0,
+   "k1": -0.135,
+   "k2": -0.005,
    "model": "kb2"
   },
   "LIFT_M": 0.0072,
@@ -741,10 +759,10 @@
   "OUTSIDE": {
    "height": 480,
    "width": 640,
-   "window_h": 960,
-   "window_w": 1280,
-   "window_x0": 320,
-   "window_y0": 60
+   "window_h": 1080,
+   "window_w": 1440,
+   "window_x0": 300,
+   "window_y0": 0
   },
   "PLATE_OUTLINE_F": [
    [
@@ -782,7 +800,7 @@
    ]
   },
   "TOWER_DROOP_KAPPA": {
-   "omx": 1.8,
+   "omx": 2.0,
    "v1": 2.6
   },
   "TOWER_DROOP_TAU_AC_NM": {
@@ -954,7 +972,7 @@
     "block",
     [
      -0.1455,
-     0.1495,
+     0.14585,
      0.565
     ],
     [
@@ -976,7 +994,7 @@
     ],
     [
      0.0232,
-     0.0232,
+     0.02685,
      0.045
     ]
    ],
@@ -1071,14 +1089,14 @@
     ]
    ]
   ],
-  "TOWER_RESIDUAL_DRIVER_M": 0.026,
+  "TOWER_RESIDUAL_DRIVER_M": 0.029,
   "TOWER_RESIDUAL_SERVER_M": {
-   "omx": 0.01,
-   "v1": 0.013
+   "omx": 0.0115,
+   "v1": 0.0145
   },
   "TOWER_RESIDUAL_UNCALIBRATED_M": {
-   "omx": 0.0195,
-   "v1": 0.026
+   "omx": 0.0235,
+   "v1": 0.029
   },
   "TOWER_SAMPLE_M": 0.0015,
   "TOWER_T1_PARTS": [
@@ -1097,6 +1115,6 @@
   ],
   "TOWER_TOP_ROTATION_M": 0.0026
  },
- "contract_hash": "0087eb45f8e74b0c831d11123ea3c48ed5e9c2a6a39c30ac6d8ff0fa0c8ce79c",
+ "contract_hash": "533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918",
  "source": "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/scene_fixture.py (rendered by tools/export_scene_fixture.py; never edit by hand)"
 }

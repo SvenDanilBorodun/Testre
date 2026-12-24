@@ -3939,7 +3939,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         arm model — this profile's solver with the solve's joint offsets, axis
         tilts and mat slopes, the contract's fingertip and joint-1 window — and
         the tower guard on it with the calibrated residual, the tower where the
-        arm check placed it and the gate's droop envelope."""
+        arm check placed it, carried by the same mat slopes, and the gate's
+        droop envelope."""
         from physical_ai_server.workflow import arm_model, fixture_guard, scene_fixture
         from physical_ai_server.workflow.autocal import service as calibration_service
         profile = getattr(self, '_arm_profile', None) or robot_profiles.resolve(None)
@@ -3952,7 +3953,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         guard = fixture_guard.make_guard(
             profile.profile_id, model.guard_frames, base_axis_x=model.base_axis_x,
             arm_check={'tower_pose': calibration['tower_pose'],
-                       'droop_envelope_rad': calibration_service.guard_margin_envelope(calibration, kind)},
+                       'droop_envelope_rad': calibration_service.guard_margin_envelope(calibration, kind),
+                       'tilt': calibration['tilt']},
             contract_hash=calibration.get('contract_hash'))
         return model, guard
 
@@ -7411,8 +7413,11 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 envelope = got.data.get('droop_envelope_rad')
                 if isinstance(envelope, (list, tuple)) and len(envelope) == 5:
                     envelope = list(envelope[1:4])
+                # the tower turns with the mat slopes the arm model's frames read (2.41.14, D-M2); the
+                # simulator's arm model never reads an arm check, so its tower stands on a flat mat
                 arm_check = {'tower_pose': (0.0, 0.0, 0.0) if simulated else got.data.get('tower_pose'),
-                             'droop_envelope_rad': envelope}
+                             'droop_envelope_rad': envelope,
+                             'tilt': (0.0, 0.0) if simulated else got.data.get('tilt')}
                 contract = got.data.get('contract_hash')
             guard = fixture_guard.make_guard(
                 profile_id, frames, base_axis_x=getattr(ik, 'base_axis_x', None),

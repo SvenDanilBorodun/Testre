@@ -21,8 +21,9 @@ Roboter-Studio-Modul vorzubereiten. Aufbauzeit: ~15 Minuten.
 >   Zum Aufnehmen/Teleoperieren später „Leader verbinden".
 > - Kalibriert wird **mit dem Turm-Kit**: Beim Öffnen von Roboter Studio prüft
 >   der Roboter die Kalibrierung von selbst, den **Arm-Check** startet man einmal
->   pro Kit (Roboter Studio → Kalibrierung). Die ChArUco-Tafel, die alten
->   Arbeits-Matten und der Schritt „Tisch vermessen“ sind entfallen.
+>   je Robotertyp (Roboter Studio → Kalibrierung; gespeichert bleibt nur der
+>   zuletzt gefahrene). Die ChArUco-Tafel, die alten Arbeits-Matten und der
+>   Schritt „Tisch vermessen“ sind entfallen.
 > - Es wird **nur die Szenen-Kamera** verwendet (die Turm-Kamera).
 > - Objekte werden **über AprilTags erkannt** (fester Objekt-Katalog) — es gibt
 >   **kein Farbprofil** mehr; farbige Würfel ohne Tag werden nicht erkannt.
@@ -105,22 +106,34 @@ nicht trainiert werden.
 Die ausführliche Anleitung mit Reihenfolge, USB-Anschlüssen und Fehlerbehebung
 steht in [`docs/TURM-KIT-AUFBAU.md`](../docs/TURM-KIT-AUFBAU.md). Kurz:
 
-- **Erst das Update, dann der Umbau:** Das Kit kommt vor dem Update. Bis der
-  Roboter Version 2.41.0 hat, bleibt die alte Szenen-Kamera montiert und nimmt
-  wie bisher auf.
+- **Erst das Update, dann der Umbau:** Bis der Roboter Version 2.41.14 (oder
+  neuer) hat, bleibt die alte Szenen-Kamera montiert; eine ältere Version lehnt
+  die versetzten Marker der neuen Grundplatte ab.
 - Roboter, Kameraturm und Szenen-Matte aufbauen (die alte Szenen-Kamera samt Fuß
-  abbauen, der fertig montierte Turm kommt mit seinem Fuß an ihre Stelle an die
-  Grundplatte, die beiden Laschen-Schrauben fest anziehen): die Matte bis
-  zum Anschlag an die Grundplatte schieben, glatt auflegen und die Ecken mit
-  den vier Klebepunkten fixieren. Die Turm-Kamera an einen eigenen USB-Anschluss, nie gemeinsam mit
-  der Greifer-Kamera an einen Hub.
+  abbauen; die Grundplatte des Kits kommt mit dem fertig montierten Turm; den
+  Roboter mit seinem Sockel – beim V1 Sockel B; der OMX braucht den neuen
+  OMX-Sockel, wie der Arm darauf kommt, sagt EduBotics – gerade auf die vier
+  Stifte setzen und die vier Schrauben M5 × 16 nur handfest anziehen, nie
+  fester): die Matte bis zum Anschlag an die Grundplatte schieben, glatt
+  auflegen und die Ecken mit den vier Klebepunkten fixieren. Die Turm-Kamera an
+  einen eigenen USB-Anschluss, nie gemeinsam mit der Greifer-Kamera an einen
+  Hub.
 - In der Einrichtung die Turm-Kamera als Szenen-Kamera auswählen und
   **„Turm-Kamera (Turm-Kit)“** ankreuzen (am Orange Pi im System-Fenster).
-- Roboter Studio öffnen: Die Kalibrierung wird von selbst geprüft. Beim ersten Mal
-  **„Arm-Check starten“**: das Kalibrier-Ziel auf den Greifer klipsen, den Tisch
-  frei räumen, 30 cm hinter dem Roboter frei lassen und Abstand halten — der Arm
+- **Nur OMX:** „Roboter aktivieren“ und „Grundstellung erneut anfahren“ prüfen
+  den Kameraturm nicht. Den Arm (mit Leader-Arm beide) schon vor „Umgebung
+  starten“ nach vorne über die Matte legen und diese Knöpfe erst dann drücken;
+  den Leader-Arm auch beim Führen nie nach hinten zur Kamera drehen.
+- Roboter Studio öffnen: Die Kalibrierung wird von selbst geprüft. Bei „OMX –
+  Voll“ dort zuerst „Leader abschalten (Roboter Studio)“ drücken (den
+  Follower-Arm festhalten, er wird kurz weich), sonst startet der Arm-Check
+  nicht. Beim ersten Mal **„Arm in die Grundstellung fahren“**, erst dann das
+  Kalibrier-Ziel auf den Greifer klipsen, den Tisch frei räumen, 30 cm hinter dem
+  Roboter frei lassen, Abstand halten und **„Arm-Check starten“** — der Arm
   fährt seine Posen selbst an. Danach das Kalibrier-Ziel abnehmen und bestätigen.
 - Wurde die Kamera verdreht, verlangt diese Prüfung einen neuen Arm-Check.
+- Jeder Robotertyp („OMX – Voll“ und „OMX – Roboter Studio (nur Follower)“
+  zählen getrennt) braucht seinen eigenen Arm-Check.
 - Notlösung, wenn der Arm-Check gerade nicht geht: **„Ohne Arm-Check fortfahren …“**.
   Der Arm bewegt sich nicht; nur die Kamera wird eingemessen (vorher „Kamera mit
   der Tafel vermessen“: die Kamera-Tafel nacheinander auf die Plätze legen oder
@@ -130,10 +143,10 @@ steht in [`docs/TURM-KIT-AUFBAU.md`](../docs/TURM-KIT-AUFBAU.md). Kurz:
   Arm-Check bald nachholen (`docs/TURM-KIT-AUFBAU.md`, „Ohne Arm-Check fortfahren“).
 - Die Ecke der Greifzone neben dem Kameraturm ist auf der Matte ausgespart:
   dort keine Objekte hinlegen.
-- **Nach dem Umbau neue Datensätze aufnehmen und neu trainieren:** Die
-  Turm-Kamera filmt aus einem anderen Blickwinkel, ein Datensatz der alten Kamera
-  lässt sich mit ihr nicht fortsetzen, und wie gut Modelle mit diesem Blickwinkel
-  lernen, ist noch nicht belegt.
+- **Nach dem Umbau neue Datensätze aufnehmen und neu trainieren** (nur
+  „OMX – Voll“): Die Turm-Kamera filmt aus einem anderen Blickwinkel, ein
+  Datensatz der alten Kamera lässt sich mit ihr nicht fortsetzen, und wie gut
+  Modelle mit diesem Blickwinkel lernen, ist noch nicht belegt.
 
 ### 2. AprilTags drucken und aufkleben
 
@@ -171,7 +184,9 @@ Kalibrierung und Marker-Erkennung sind beleuchtungsempfindlich:
 Bevor die Klasse startet:
 
 1. Umgebung starten, Web-Oberfläche öffnen, **Roboter-Studio-Tab**.
-2. **„Leader abschalten"** klicken — der Arm-Container startet kurz neu.
+2. Nur bei „OMX – Voll“: **„Leader abschalten (Roboter Studio)“** klicken — der
+   Arm-Container startet kurz neu; den Follower-Arm dabei festhalten, nach vorne
+   über die Matte gerichtet.
 3. Die Kalibrierung prüfen: Roboter Studio meldet „Kalibrierung in Ordnung.“ —
    sonst den Arm-Check starten (Schritt 1).
 4. **Greifzone prüfen:** ein Katalog-Objekt an den Innen- und Außenrand der
@@ -213,13 +228,18 @@ liegen in `classroom_kit/`:
 | `scene_mat_omx.pdf` | Szenen-Matte OMX, Seite = Blatt 380 × 660 mm | `python3 tools/generate_scene_mat.py --arm omx` |
 | `calibration_target_v1.pdf` | Etikett des Kalibrier-Ziels V1 (80 × 80 mm, Tags 500–508), A4 | `python3 tools/generate_calibration_target.py --arm v1` |
 | `calibration_target_omx.pdf` | Etikett des Kalibrier-Ziels OMX (80 × 80 mm, Tags 520–528), A4 | `python3 tools/generate_calibration_target.py --arm omx` |
-| `fixture_tags.pdf` | Turm-Marker 480 und 481 (je 35 × 35 mm, Maß der Taschen im Turm-Fuß), A4 | `python3 tools/generate_calibration_target.py --fixture-tags` |
+| `fixture_tags.pdf` | Turm-Marker 480 und 481 (je 35 × 35 mm, Maß der 35,00-mm-Taschen in der Grundplatte), A4 | `python3 tools/generate_calibration_target.py --fixture-tags` |
 | `sicherheit_im_unterricht.pdf` | Aushang „Sicherheit an der Roboterstation“, A3 hoch, Schriften eingebettet | `python3 tools/generate_safety_page.py` |
 
 Jedes Blatt außer dem Aushang nennt die Kit-Kennung `tower_v1` und die ersten
 8 Zeichen der Prüfsumme des Vertrags. Ändert sich der Vertrag (zum Beispiel,
 wenn der gemessene OMX-Fingerspitzen-Versatz eingetragen wird), diese fünf
-Dateien neu erzeugen; den Aushang, wenn sich die Regeln ändern.
+Dateien neu erzeugen; den Aushang, wenn sich die Regeln ändern. **Ab Version
+2.41.14** (Turm auf der echten Linse: die Marker 480/481 an ihren neuen Plätzen,
+die echte Linse, der größere Bildausschnitt, die näheren Marker 404–406 der
+V1-Matte) gelten nur noch Blätter mit der Prüfsumme von 2.41.14; ältere Blätter
+nicht mehr verwenden. Die Druckerei bekommt die Dateien erst mit der
+freigegebenen Version (die Prüfsumme auf Papier ist dann endgültig).
 
 Nicht für die Druckerei: die **Kamera-Tafel** `kamera_tafel.pdf` (A4 quer,
 6 × 4 Marker 540–563 zu 30 mm, eine Tafel für beide Arme; erzeugt mit
@@ -251,10 +271,12 @@ bis dahin nur noch wachsen.
 passenden Arms und ein Satz Turm-Marker):
 
 > Druck der beiliegenden PDF-Dateien im Maßstab 100 % auf mattes
-> Etikettenmaterial (nicht glänzend), etwa 0,3 mm dick (die Taschen im
-> Turm-Fuß sind 0,3 mm tief). Entlang der gedruckten Schnittlinien
+> Etikettenmaterial (nicht glänzend), etwa 0,3 mm dick (die Taschen in der
+> Grundplatte sind 0,3 mm tief). Entlang der gedruckten Schnittlinien
 > ausschneiden. Die beiden 100-mm-Marken je Blatt mit dem Lineal nachmessen:
-> je 100 mm ± 0,3 mm.
+> je 100 mm ± 0,3 mm. Bei den Turm-Markern 480 und 481 sitzt das schwarze
+> Quadrat auf 0,5 mm genau in der Mitte des Etiketts (nachmessen: der weiße
+> Rand ist auf allen vier Seiten gleich breit, ± 0,5 mm).
 
 **Bestelltext für die Druckerei – Aushang** (je Kit einer pro Station):
 
@@ -265,4 +287,17 @@ passenden Arms und ein Satz Turm-Marker):
 Beim Zusammenbau: das Ziel-Etikett so auf die Platte kleben, dass die Kante mit
 dem kurzen Balken zur Klammer zeigt; die Turm-Marker so in ihre Taschen kleben,
 dass der kurze Balken nach vorn zeigt (in die Blickrichtung des Roboters, zur
-Matte) – Marker 481 in die Tasche näher am Turm-Profil.
+Matte) – ab Version 2.41.14 Marker 481 in die Tasche näher am Roboter, 480 in
+die Tasche näher am Turm-Profil (vor 2.41.14 war es umgekehrt).
+
+**Jede Turm-Kamera vor der Auslieferung vermessen** (ab Version 2.41.14): scharf
+stellen, das Objektiv sichern (Markierung) und mit einer Kamera-Tafel aus der
+Druckerei vermessen. Ausgeliefert wird eine Kamera nur, wenn ihre Linse im
+Bereich `LENS_BAND` des Vertrags liegt, beide Turm-Marker samt weißem Rand
+mindestens 60 Bildpunkte vom Rand des vollen Kamerabilds (1920 × 1080) entfernt
+sind und der Arbeitsbereich beider Arme (bis Würfelhöhe) mindestens 30
+Bildpunkte des vollen Kamerabilds innerhalb des gespeicherten Bildausschnitts
+liegt. Kamera, Kit-Nummer, die sechs Linsenwerte, der Messfehler und die beiden
+Abstände kommen ins Kit-Protokoll. Die Regeln für Grundplatte, Sockel,
+Muttern und Schrauben stehen in `docs/TURM-KIT-AUFBAU.md` („Herstellung des
+Kits“).

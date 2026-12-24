@@ -335,6 +335,7 @@
     "robotis_ai_setup/pi_agent/phone_camera.py",
     "robotis_ai_setup/tests/ros_stubs.py",
     "robotis_ai_setup/tests/test_camera_bridge_d21.py",
+    "robotis_ai_setup/tests/test_camera_decodes_ignore_exif.py",
     "robotis_ai_setup/tests/test_capture_clock.py",
     "robotis_ai_setup/tests/test_gui_preview_crop.py",
     "robotis_ai_setup/tests/test_scene_camera_node.py",
@@ -346,7 +347,10 @@
    ],
    "mentions": [
     "native/engine/compat_ros/rclpy/executors.py",
-    "physical_ai_tools/physical_ai_server/test/test_autocal_service.py"
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/scene_fixture.py",
+    "physical_ai_tools/physical_ai_server/test/test_autocal_service.py",
+    "robotis_ai_setup/tests/test_scene_split_contract_lockstep.py",
+    "tools/bench_scene_split.py"
    ],
    "lines": [
     "e3b0c44298fc1c14",
@@ -360,9 +364,9 @@
     "e3b0c44298fc1c14",
     "b37d09b19f1f5f6e",
     "e3b0c44298fc1c14",
-    "8a5f4213d7449c67",
+    "21293b82f7f889b9",
     "e3b0c44298fc1c14",
-    "3168697adfda3f8e",
+    "a81af8712b8b06a3",
     "e3b0c44298fc1c14",
     "d5fe68499bf66596",
     "e3b0c44298fc1c14",
@@ -804,7 +808,8 @@
    "mentions": [
     "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py",
     "physical_ai_tools/physical_ai_server/test/test_record_command_dispatch.py",
-    "robotis_ai_setup/tests/test_resume_refusal_order.py"
+    "robotis_ai_setup/tests/test_resume_refusal_order.py",
+    "robotis_ai_setup/tests/test_scene_provenance_lockstep.py"
    ],
    "lines": [
     "e3b0c44298fc1c14",
@@ -815,8 +820,8 @@
     "e9f6d08911eae0d9",
     "e3b0c44298fc1c14",
     "b68f4100d3bfb26e",
-    "1e22c25f4aff6f22",
-    "e728a27701f37be2",
+    "bf29842a9f0d869b",
+    "d17915674229aeec",
     "e3b0c44298fc1c14"
    ]
   },
@@ -879,7 +884,7 @@
     "b40f09367f1b9dce",
     "e3b0c44298fc1c14",
     "f603cbca6de24400",
-    "9374d179d301949f",
+    "386d5f2f4aa65710",
     "e3b0c44298fc1c14",
     "1b948e2806c7a89b",
     "e3b0c44298fc1c14",
@@ -2295,7 +2300,9 @@
     "tools/feetech_provision.py",
     "tools/generate_calibration_target.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "physical_ai_tools/physical_ai_server/test/proofs_2_41_13/run_tower_residual_mc.py"
+   ],
    "lines": [
     "e3b0c44298fc1c14",
     "6367e997d8871837",
@@ -2333,8 +2340,8 @@
     "b75cb4eb2728d20c",
     "e3b0c44298fc1c14",
     "d6d7734ab13c5af4",
-    "a372e809579139d7",
-    "17b71e08d7a1bb99",
+    "2541b0b5c9e17e2a",
+    "203870bf7476ae65",
     "e3b0c44298fc1c14",
     "2c00b8bfd7d7a90c",
     "e3b0c44298fc1c14"
@@ -2816,7 +2823,10 @@
     "robotis_ai_setup/tests/test_scene_mat_generator.py"
    ],
    "mentions": [
-    "physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js"
+    "physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js",
+    "physical_ai_tools/physical_ai_server/test/autocal_sim.py",
+    "physical_ai_tools/physical_ai_server/test/proofs_2_41_13/run_spot_rescreen.py",
+    "physical_ai_tools/physical_ai_server/test/test_autocal_arm_check.py"
    ],
    "lines": [
     "e3b0c44298fc1c14",
@@ -2829,15 +2839,15 @@
     "95e4ff0ed483b753",
     "e3b0c44298fc1c14",
     "b9a8336b384941d0",
-    "ab400853fb6cdb08",
-    "905bd61527b015f2",
-    "001db7725a6bf286",
+    "6e38734afd9dbad7",
+    "f004c9910f053ef8",
+    "7539bf4185a0c4a8",
     "5f95718636bf6c94",
-    "8f07fb8fef278b76",
-    "d9963fad7c9fce94",
+    "59b8793e7db33fe7",
+    "107f06068cc14b61",
     "19cdccd6de225c2c",
     "982a66bfd1359af1",
-    "3c391b6839daeb1b",
+    "a0bd0c23b66110be",
     "cf34fc5781c3fc08",
     "fffedd51324f4d35",
     "a90464986a121246",
@@ -3319,6 +3329,7 @@
     "physical_ai_tools/physical_ai_server/test/test_greifziel_socket_contract.py",
     "physical_ai_tools/physical_ai_server/test/test_leader_teach.py",
     "physical_ai_tools/physical_ai_server/test/test_object_catalog.py",
+    "physical_ai_tools/physical_ai_server/test/test_perception_corner_accuracy.py",
     "physical_ai_tools/physical_ai_server/test/test_workshop_manual_callbacks.py",
     "robotis_ai_setup/cloud_training_api/app/routes/workflows.py",
     "robotis_ai_setup/cloud_training_api/app/validators/workflow.py",
@@ -3342,6 +3353,7 @@
     "e3b0c44298fc1c14",
     "51de42776739cd7e",
     "e9e8550b8e92a52c",
+    "fdbb34ecee1bdb09",
     "1a3450d713a2cda5",
     "3279650a022c5b70",
     "884d4ab91f6ea96a",

@@ -17,20 +17,32 @@ THE PROFILE. ``EDUBOTICS_SCENE_CAMERA_PROFILE`` is ``tower_v1`` or, for any
 other value and for its absence, ``legacy`` (today's camera path, untouched).
 With ``tower_v1`` one camera on the tower captures MJPEG 1920x1080 at 30 fps.
 The recorded scene picture (the "outside" frame, camera id 1, wire unchanged)
-is the 1280x960 window at (320, 60) reduced exactly 2:1 to 640x480;
-Roboter Studio gets the camera's own frame on camera id 16 at most 15 Hz; a
-JSON state message rides camera id 17. ``profile_id`` names this derivation
-(window, sizes, JPEG quality of the outside frame) for the dataset stamp.
+is the 1440x1080 window at (300, 0) — the largest 4:3 window, full height
+(2.41.14, decision D4: the real lens is narrower than the contract's first
+one, and the V1's zone left the 1280x960 window) — reduced 2.25:1 to
+640x480; Roboter Studio gets the camera's own frame on camera id 16 at most
+15 Hz; a JSON state message rides camera id 17. ``profile_id`` names this
+derivation (window, sizes, reduction, JPEG quality of the outside frame) for
+the dataset stamp.
 
-TWO DERIVATIONS, ONE PICTURE. ``outside_from_jpeg`` decodes the camera's own
-JPEG at half size and crops (no full decode); ``outside_from_bgr`` takes a
-decoded frame's window and reduces it with ``INTER_AREA``, which at exactly
-2:1 is the rounded 2x2 block mean. They differ by less than one level. A
-pixel (u, v) of the outside frame is the capture pixel (2u + 320.5,
-2v + 60.5). Their output is pinned bit for bit on CI's OpenCV (the goldens
-in tests/test_scene_split.py); ``selftest()`` re-proves the derivation with
-tolerances on whatever OpenCV build runs it, so a rounding difference of one
-level never switches the camera off while a wrong window does.
+TWO DERIVATIONS, ONE STAGE 2. Stage 1 makes the half-size image (960x540):
+``outside_from_jpeg`` decodes the camera's own JPEG at half size
+(``IMREAD_REDUCED_COLOR_2``, no full decode; with ``IMREAD_IGNORE_ORIENTATION``,
+so an EXIF orientation tag never turns or mirrors the picture: the cloud decode
+and the recorder's cv_bridge never follow one either), ``outside_from_bgr`` reduces a
+decoded frame 2:1 with ``INTER_AREA`` (the exact 2x2 block mean, rounded).
+Stage 2 (``_stage2``) is SHARED: the crop 720x540 at (150, 0) of the
+half-size image, reduced to 640x480 with ``STAGE2_INTERP``. So the two paths
+differ only in stage 1 (a reduction of the whole window by 2.25 straight from
+a decoded frame differed from the JPEG path by up to 39 levels on a tag
+frame; through one stage 2 they differ by at most 2). A pixel (u, v) of the
+outside frame is the capture pixel (2.25u + 300.625, 2.25v + 0.625): OpenCV's
+area and linear centre convention through both stages,
+2·(1.125u + 0.0625 + 150) + 0.5. The output is pinned bit for bit on CI's
+OpenCV (the goldens in tests/test_scene_split.py); ``selftest()`` re-proves
+the derivation with tolerances, and that a tag turns nothing, on whatever OpenCV build runs it, so a
+rounding difference of one level never switches the camera off while a wrong
+window does.
 
 THE CAPTURE VERIFIER. ``CaptureVerifier`` is a pure state machine with the
 time injected: closed -> opening -> verifying -> streaming -> fault. Only a
@@ -49,6 +61,7 @@ import hashlib
 import json
 import math
 import re
+import struct
 import time
 
 # ---------------------------------------------------------------------------
@@ -67,9 +80,29 @@ _PROFILE_STRIP = ' \t\r\n\v\f"\''
 # ---------------------------------------------------------------------------
 
 CAPTURE_W, CAPTURE_H, CAPTURE_FPS = 1920, 1080, 30
-WINDOW_X0, WINDOW_Y0, WINDOW_W, WINDOW_H = 320, 60, 1280, 960
+# The recorded window (scene_fixture.OUTSIDE, held equal by tests/test_scene_split_contract_lockstep.py).
+WINDOW_X0, WINDOW_Y0, WINDOW_W, WINDOW_H = 300, 0, 1440, 1080
 OUT_W, OUT_H = 640, 480
 OUTSIDE = f'{OUT_W}x{OUT_H}'
+# Stage 1 makes the half-size image; stage 2 crops the window out of it and reduces it to the outside frame.
+HALF_W, HALF_H = CAPTURE_W // 2, CAPTURE_H // 2
+CROP_X0, CROP_W, CROP_H = WINDOW_X0 // 2, WINDOW_W // 2, WINDOW_H // 2
+# Stage 2's interpolation, the ONE switch of the reduction: 'linear' (INTER_LINEAR), owner decision Q1 of 2026-12-21
+# (the 2.41.14 window research: INTER_AREA cost about 9 times the stage-2 CPU for 0.14 dB before the codec, which
+# removes 4-6 dB; W-G1 no longer picks it). 'area' (INTER_AREA) stays the one alternative, proven by the tests. It is
+# part of PROFILE_STRING, so a switch names a new derivation and a new profile_id (one framing: the window is the
+# same, scene_provenance.FRAMING_TEMPLATES names both). INTER_LINEAR gives the same bytes on every build the product
+# runs (measured: CI's 4.10.0.84, the GUI's pin 5.0.0.93 on Linux x86_64, the Pi arm image's apt 4.6.0; the GUI's
+# Windows wheel inspected, not run: an ipp HAL, no KleidiCV); only aarch64 wheels whose HAL is ARM's
+# KleidiCV 26.x (OpenCV 5.0's aarch64 wheels), which no product image ships, round it at most one level apart in about
+# half the pixels (plan folder probes/m_r5_selector_out.txt).
+STAGE2_INTERP = 'linear'
+_STAGE2_CV2_FLAG = {'area': 'INTER_AREA', 'linear': 'INTER_LINEAR'}
+# The window must start on an even capture pixel (the half-size image's crop is then exactly the window), fill the
+# capture's height (the self-test's vertical shift rolls the frame) and be 4:3 like the outside frame.
+if not (WINDOW_X0 % 2 == 0 and WINDOW_Y0 == 0 and WINDOW_H == CAPTURE_H and WINDOW_W * OUT_H == WINDOW_H * OUT_W
+        and 0 <= WINDOW_X0 and WINDOW_X0 + WINDOW_W <= CAPTURE_W and STAGE2_INTERP in _STAGE2_CV2_FLAG):
+    raise AssertionError('scene_split: the window must be even, full height, 4:3 and inside the capture')
 SCENE_CAM_ID, STUDIO_CAM_ID, STATE_CAM_ID, HELLO_CAM_ID = 1, 16, 17, 255
 STUDIO_MAX_HZ = 15.0
 HELLO = b'\x01'                  # payload of the hello frame AND the ingest's one-byte answer to it
@@ -89,7 +122,7 @@ LOW_FPS = 27.0                   # below this the state says fps_low; the stream
 
 PROFILE_STRING = (f'{PROFILE_TOWER}|{CAPTURE_W}x{CAPTURE_H}@{CAPTURE_FPS}|MJPG'
                   f'|window={WINDOW_X0},{WINDOW_Y0},{WINDOW_W},{WINDOW_H}'
-                  f'|out={OUT_W}x{OUT_H}|reduce=half_decode_crop|q={{q}}')
+                  f'|out={OUT_W}x{OUT_H}|reduce=half_crop_{STAGE2_INTERP}|q={{q}}')
 
 # ---------------------------------------------------------------------------
 # The verifier's states, faults and timings (spec 40 S1)
@@ -118,12 +151,28 @@ FPS_WINDOW_FRAMES = 31           # the measured rate spans the last 30 frame int
 STATE_KEYS = ('v', 'profile', 'state', 'width', 'height', 'fps', 'fps_low', 'passthrough',
               'outside', 'profile_id', 'platform', 'fault', 'dropped')
 
-# selftest() limits (P-T6; the probe's values on OpenCV 4.13 / 4.10 in brackets).
+# selftest() limits (2.41.14, the two-stage derivation). The reference is numpy's 2x2 block mean of the window (float)
+# reduced by the same stage 2. Measured with BOTH stage-2 choices on the arm64 wheels 4.6.0, 4.10.0.84, 4.13.0.92 and
+# 5.0.0.93 (docs/plans/2026-12-13-tower-two-tags/impl_2_41_13/probes/m_w1_selftest_limits_out.txt) and, for 'linear', in
+# the Pi arm image (apt 4.6.0, aarch64) and on x86_64 5.0.0.93 (m_r5_selftest_limits_linux_out.txt): INTER_AREA reads
+# the same on all, INTER_LINEAR the same everywhere except the arm64 5.0 wheel, whose HAL is KleidiCV 26.x and which no
+# product build ships ("linear KleidiCV" below). Each limit keeps at least twice the worst measured value inside
+# (a maximum is >= 2x the largest reading, a minimum <= half the smallest), so one level of rounding never switches
+# the camera off while a moved window does. Re-measured with the EXIF flag and 'linear' shipping (round 4,
+# probes/m_r4_selftest_limits_out.txt: the same readings); 'linear' binds, KleidiCV's bgr maximum 1.481 against 3.0:
+#                              area (all)        linear       linear KleidiCV
+#   bgr vs reference, max       0.994             0.998        1.481
+#   bgr vs moved 1 px, mean     3.932             3.938        3.943   (smallest of the four moves)
+#   jpeg vs reference, mean     0.915             0.950        0.964
+#   jpeg vs moved 2 px, mean    7.868             7.882        7.885   (one half-size pixel; smallest of the four)
 SELFTEST_JPEG_QUALITY = 90
-SELFTEST_BGR_MAX_DIFF = 1.0      # outside_from_bgr vs the 2x2 block mean, every pixel [0.50]
-SELFTEST_BGR_MOVED_MIN = 2.0     # ... vs the window moved by one capture pixel, mean [3.98]
-SELFTEST_JPEG_MEAN_DIFF = 2.5    # outside_from_jpeg vs the block mean, mean [1.18]
-SELFTEST_JPEG_MOVED_MIN = 5.0    # ... vs the crop moved by one half-size pixel, mean [8.00]
+SELFTEST_BGR_MAX_DIFF = 3.0      # outside_from_bgr vs the reference, every pixel
+SELFTEST_BGR_MOVED_MIN = 1.9     # ... vs the window moved by one capture pixel, mean
+SELFTEST_JPEG_MEAN_DIFF = 2.5    # outside_from_jpeg vs the reference, mean
+SELFTEST_JPEG_MOVED_MIN = 3.9    # ... vs the window moved by one half-size pixel (two capture pixels), mean
+# Every EXIF orientation but 1 (the identity): the self-test's JPEG tagged with each must give exactly its untagged
+# outside frame (2.41.14, WP-1). One flag decides all seven on an OpenCV build; each is checked on the build that runs.
+SELFTEST_EXIF_ORIENTATIONS = (2, 3, 4, 5, 6, 7, 8)
 
 _SHIFTS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 _PROFILE_ID_RE = re.compile(r'[0-9a-f]{12}')
@@ -152,8 +201,11 @@ def normalise_profile(value) -> str:
 
 def profile_id(jpeg_quality: int) -> str:
     """The first 12 hex digits of the sha256 of ``PROFILE_STRING`` with the
-    outside frame's JPEG quality: '3efca10f3a05' at 80 (Windows),
-    '8b7f72cb250c' at 95 (Orange Pi)."""
+    outside frame's JPEG quality: '9ea91e4e21e0' at 80 (Windows),
+    '2596ef50c5e3' at 95 (Orange Pi) with stage 2 'linear' ('1c54ab754981' /
+    '6fd28036e598' with 'area', never shipped). Until 2.41.12 the 1280x960
+    window's derivation was '3efca10f3a05' / '8b7f72cb250c'
+    (``scene_provenance.FRAMING_TEMPLATES`` names every one of them)."""
     if type(jpeg_quality) is not int or not 1 <= jpeg_quality <= 100:
         raise ValueError(f'a JPEG quality is an int in 1..100, not {jpeg_quality!r}')
     return hashlib.sha256(PROFILE_STRING.format(q=jpeg_quality).encode('utf-8')).hexdigest()[:12]
@@ -275,11 +327,11 @@ def _numpy_cv2():
 
 
 def outside_from_jpeg(data):
-    """The outside frame (480x640x3 uint8 BGR) from the camera's own JPEG: a
-    half-size decode, then the window's crop. Raises ``SplitError`` unless the
-    data is a complete 1920x1080 JPEG whose half-size decode is 960x540x3 (the
-    header size is read too: 1919x1080 and 1920x1079 also half-decode to
-    960x540)."""
+    """The outside frame (480x640x3 uint8 BGR) from the camera's own JPEG:
+    stage 1 is the half-size decode (960x540, an EXIF orientation ignored), then :func:`_stage2`. Raises
+    ``SplitError`` unless the data is a complete 1920x1080 JPEG whose
+    half-size decode is 960x540x3 (the header size is read too: 1919x1080 and
+    1920x1079 also half-decode to 960x540)."""
     kind, raw = _frame_kind(data)
     if kind != 'jpeg':
         raise SplitError('not a JPEG sample')
@@ -290,26 +342,40 @@ def outside_from_jpeg(data):
         raise SplitError('the JPEG is incomplete')
     np, cv2 = _numpy_cv2()
     try:
-        half = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
+        # Never the EXIF orientation: a tag must not turn or mirror the picture (5-8 would also transpose it).
+        half = cv2.imdecode(np.frombuffer(raw, np.uint8),
+                            cv2.IMREAD_REDUCED_COLOR_2 | cv2.IMREAD_IGNORE_ORIENTATION)
     except cv2.error as exc:
         raise SplitError(f'the half-size decode failed: {exc}') from None
-    if half is None or half.shape != (CAPTURE_H // 2, CAPTURE_W // 2, 3):
+    if half is None or half.shape != (HALF_H, HALF_W, 3):
         raise SplitError(f'the half-size decode is {None if half is None else half.shape}')
-    y0, x0 = WINDOW_Y0 // 2, WINDOW_X0 // 2
-    return np.ascontiguousarray(half[y0:y0 + OUT_H, x0:x0 + OUT_W])
+    return _stage2(np, cv2, half)
 
 
 def outside_from_bgr(frame):
     """The outside frame (480x640x3 uint8 BGR) from a decoded 1080x1920x3 uint8
-    frame: the window reduced 2:1 with INTER_AREA (the rounded 2x2 block mean).
-    Raises ``SplitError`` for any other frame."""
+    frame: stage 1 reduces the whole frame 2:1 with INTER_AREA (the rounded 2x2
+    block mean, 960x540), then :func:`_stage2`. Raises ``SplitError`` for any
+    other frame."""
     np, cv2 = _numpy_cv2()
     if (not isinstance(frame, np.ndarray) or frame.shape != (CAPTURE_H, CAPTURE_W, 3)
             or frame.dtype != np.uint8):
         shape = getattr(frame, 'shape', type(frame).__name__)
         raise SplitError(f'the frame is {shape}, not a {CAPTURE_H}x{CAPTURE_W}x3 uint8 image')
-    window = frame[WINDOW_Y0:WINDOW_Y0 + WINDOW_H, WINDOW_X0:WINDOW_X0 + WINDOW_W]
-    return cv2.resize(window, (OUT_W, OUT_H), interpolation=cv2.INTER_AREA)
+    half = cv2.resize(frame, (HALF_W, HALF_H), interpolation=cv2.INTER_AREA)
+    return _stage2(np, cv2, half)
+
+
+def _stage2(np, cv2, half):
+    """Stage 2, the same for both derivations: the window's crop of the
+    half-size image (``CROP_W`` x ``CROP_H`` at (``CROP_X0``, 0)) reduced to
+    ``OUT_W`` x ``OUT_H`` with ``STAGE2_INTERP``."""
+    return _stage2_crop(np, cv2, np.ascontiguousarray(half[0:CROP_H, CROP_X0:CROP_X0 + CROP_W]))
+
+
+def _stage2_crop(np, cv2, crop):
+    """Stage 2's reduction of a crop (any dtype cv2.resize takes) to the outside size."""
+    return cv2.resize(crop, (OUT_W, OUT_H), interpolation=getattr(cv2, _STAGE2_CV2_FLAG[STAGE2_INTERP]))
 
 
 # ---------------------------------------------------------------------------
@@ -341,11 +407,23 @@ def _selftest_frame(np):
     return frame
 
 
-def _block_mean(np, frame, dx, dy):
-    """numpy alone: the 2x2 block mean of the window moved by (dx, dy)."""
-    w = frame[WINDOW_Y0 + dy:WINDOW_Y0 + dy + WINDOW_H,
-              WINDOW_X0 + dx:WINDOW_X0 + dx + WINDOW_W].astype(np.float64)
-    return (w[0::2, 0::2] + w[0::2, 1::2] + w[1::2, 0::2] + w[1::2, 1::2]) / 4.0
+def _reference(np, cv2, frame, dx, dy):
+    """The derivation of the frame moved by (dx, dy) capture pixels, computed
+    another way: numpy's 2x2 block mean (unrounded, float) of the window, then
+    the same stage-2 reduction. The window is full height, so a vertical move
+    rolls the frame's rows; a horizontal one slices the window's columns."""
+    w = np.roll(frame, -dy, axis=0)[:, WINDOW_X0 + dx:WINDOW_X0 + dx + WINDOW_W].astype(np.float64)
+    half = (w[0::2, 0::2] + w[0::2, 1::2] + w[1::2, 0::2] + w[1::2, 1::2]) / 4.0
+    return _stage2_crop(np, cv2, half)
+
+
+def _exif_tagged(jpeg, orientation):
+    """``jpeg`` with an APP1 Exif segment right after SOI whose IFD0 holds the
+    Orientation tag (0x0112, SHORT) = ``orientation``."""
+    tiff = (b'II*\x00' + struct.pack('<I', 8) + struct.pack('<H', 1)
+            + struct.pack('<HHIHH', 0x0112, 3, 1, orientation, 0) + struct.pack('<I', 0))
+    body = b'Exif\x00\x00' + tiff
+    return jpeg[:2] + b'\xff\xe1' + struct.pack('>H', len(body) + 2) + body + jpeg[2:]
 
 
 def _not_outside(np, out, name):
@@ -358,7 +436,7 @@ def _not_outside(np, out, name):
 def _selftest():
     np, cv2 = _numpy_cv2()
     frame = _selftest_frame(np)
-    reference = _block_mean(np, frame, 0, 0)
+    reference = _reference(np, cv2, frame, 0, 0)
 
     out = outside_from_bgr(frame)
     reason = _not_outside(np, out, 'outside_from_bgr')
@@ -367,10 +445,10 @@ def _selftest():
     out = out.astype(np.float64)
     worst = float(np.abs(out - reference).max())
     if worst > SELFTEST_BGR_MAX_DIFF:
-        return (f'outside_from_bgr differs from the 2x2 block mean by up to {worst:.2f} levels '
+        return (f'outside_from_bgr differs from the reference derivation by up to {worst:.2f} levels '
                 f'(limit {SELFTEST_BGR_MAX_DIFF})')
     for dx, dy in _SHIFTS:
-        moved = float(np.abs(out - _block_mean(np, frame, dx, dy)).mean())
+        moved = float(np.abs(out - _reference(np, cv2, frame, dx, dy)).mean())
         if moved < SELFTEST_BGR_MOVED_MIN:
             return (f'outside_from_bgr is within {moved:.2f} levels of the window moved by '
                     f'({dx}, {dy}) (at least {SELFTEST_BGR_MOVED_MIN} expected)')
@@ -378,17 +456,25 @@ def _selftest():
     ok, encoded = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, SELFTEST_JPEG_QUALITY])
     if not ok:
         return 'cv2.imencode refused the self-test frame'
-    out = outside_from_jpeg(encoded.tobytes())
+    encoded = encoded.tobytes()
+    out = outside_from_jpeg(encoded)
     reason = _not_outside(np, out, 'outside_from_jpeg')
     if reason:
         return reason
+    for orientation in SELFTEST_EXIF_ORIENTATIONS:
+        try:
+            tagged = outside_from_jpeg(_exif_tagged(encoded, orientation))
+        except SplitError as exc:
+            return f'outside_from_jpeg follows the EXIF orientation {orientation} on this OpenCV build: {exc}'
+        if _not_outside(np, tagged, 'outside_from_jpeg') or not np.array_equal(tagged, out):
+            return f'outside_from_jpeg follows the EXIF orientation {orientation} on this OpenCV build'
     out = out.astype(np.float64)
     mean = float(np.abs(out - reference).mean())
     if mean > SELFTEST_JPEG_MEAN_DIFF:
-        return (f'outside_from_jpeg differs from the 2x2 block mean by {mean:.2f} levels on '
+        return (f'outside_from_jpeg differs from the reference derivation by {mean:.2f} levels on '
                 f'average (limit {SELFTEST_JPEG_MEAN_DIFF})')
     for dx, dy in _SHIFTS:
-        moved = float(np.abs(out - _block_mean(np, frame, 2 * dx, 2 * dy)).mean())
+        moved = float(np.abs(out - _reference(np, cv2, frame, 2 * dx, 2 * dy)).mean())
         if moved < SELFTEST_JPEG_MOVED_MIN:
             return (f'outside_from_jpeg is within {moved:.2f} levels of the crop moved by '
                     f'({dx}, {dy}) (at least {SELFTEST_JPEG_MOVED_MIN} expected)')

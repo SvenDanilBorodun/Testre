@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-21",
+ "reason": "round 5 (verify r4-2): the EXIF decode fence reads the called name whatever the receiver or alias, and the flags as an OR expression",
+ "changes": [
+  ".claude/rules/cameras.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

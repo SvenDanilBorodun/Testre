@@ -102,7 +102,7 @@ from physical_ai_server.workflow.autocal.camera_model import KB, LENS_FIELD_MIN_
 # ── what a look shows ────────────────────────────────────────────────────────
 BOARD_MIN_TAGS = 8
 PLATE_MIN_TAGS = _ac.CAPTURE_MIN_TARGET_TAGS
-EDGE_MARGIN_PX = 8.0
+EDGE_MARGIN_PX = _tags.EDGE_MARGIN_PX         # the calibration's one border rule (tags.near_border, 2.41.14)
 
 # ── the photo ────────────────────────────────────────────────────────────────
 TAG_DROP_PX = 1.0
@@ -435,20 +435,23 @@ class Spot(NamedTuple):
 
 # The pinned plan in the student's order (one side, then the other; on each side the flat spot first, then three
 # standing ones at nearly the same place, turned three ways) and its reserves. Why these: the module docstring.
+# 2.41.14 (BUILD-SPEC P-8, test/proofs_2_41_13/run_spot_rescreen.py): with the real lens (LENS_NOMINAL f 1251) P4, R1
+# and R3 lost two tags over the picture's edge; each moved by the smallest step that passes the table plan's screen
+# again (P4 from (0.15, -0.30), R1 from (0.10, -0.20), R3 from (0.05, 0.30)).
 SPOTS = (
     Spot('P1', 'flat', 0.10, -0.25),
     Spot('P2', 'stand', 0.05, -0.25, 0.0, 30.0),
     Spot('P3', 'stand', 0.05, -0.30, 40.0, 30.0),
-    Spot('P4', 'stand', 0.15, -0.30, -40.0, 50.0),
+    Spot('P4', 'stand', 0.11, -0.30, -40.0, 50.0),
     Spot('P5', 'flat', 0.10, 0.35),
     Spot('P6', 'stand', 0.05, 0.25, -40.0, 30.0),
     Spot('P7', 'stand', 0.05, 0.20, 40.0, 30.0),
     Spot('P8', 'stand', 0.20, 0.25, 0.0, 50.0),
 )
 RESERVE_SPOTS = (
-    Spot('R1', 'stand', 0.10, -0.20, 0.0, 50.0),
+    Spot('R1', 'stand', 0.06, -0.20, 0.0, 50.0),
     Spot('R2', 'stand', 0.05, 0.25, 0.0, 30.0),
-    Spot('R3', 'stand', 0.05, 0.30, 40.0, 50.0),
+    Spot('R3', 'stand', 0.08, 0.28, 40.0, 50.0),
     Spot('R4', 'stand', 0.20, 0.25, -40.0, 50.0),
 )
 SPOTS_BY_NAME = {s.name: s for s in SPOTS + RESERVE_SPOTS}
@@ -986,17 +989,25 @@ class Result(NamedTuple):
 
 
 def _gates(kb: dict, rms_px: float, bow_m: float) -> dict:
-    """Every gate's verdict (``True`` = passes): the RMS, the bow and the arm check's lens gates."""
-    band = _sf.LENS_BAND['f_px']
+    """Every gate's verdict (``True`` = passes): the RMS, the bow and the arm check's lens gates (the ONE
+    ``arm_check.lens_band_gates`` over the contract's ``LENS_BAND``, and the valid field)."""
     return {
         'rms': rms_px <= RMS_MAX_PX,
         'bow': bow_m <= BOW_MAX_M,
-        'lens_f': band[0] <= kb['f'] <= band[1],
-        'lens_pp': math.hypot(kb['cx'] - _sf.LENS_NOMINAL['cx'], kb['cy'] - _sf.LENS_NOMINAL['cy']) <= _ac.PP_MAX_PX,
-        'lens_aspect': abs(kb['aspect'] - 1.0) <= _ac.ASPECT_TOL,
-        'lens_k': max(abs(kb['k1']), abs(kb['k2'])) <= _ac.K_MAX,
+        **_ac.lens_band_gates(kb['f'], kb['aspect'], kb['cx'], kb['cy'], kb['k1'], kb['k2']),
         'lens_field': valid_theta(kb['k1'], kb['k2']) >= LENS_FIELD_MIN_RAD,
     }
+
+
+def gate_readings(result) -> list:
+    """``[(name, value, lo, hi)]`` of what :func:`_gates` judged for a solve's ``result``: the RMS, the bow, the six
+    ``LENS_BAND`` values and the valid field (``arm_check.failed_readings`` / ``readings_text`` log the failing
+    ones, 2.41.14 WP-R1)."""
+    kb = result.kb
+    out = [('rms', float(result.rms_px), 0.0, RMS_MAX_PX), ('bow', float(result.bow_m), 0.0, BOW_MAX_M)]
+    out += _ac.lens_band_readings(kb['f'], kb['aspect'], kb['cx'], kb['cy'], kb['k1'], kb['k2'])
+    out.append(('lens_field', float(valid_theta(kb['k1'], kb['k2'])), LENS_FIELD_MIN_RAD, math.inf))
+    return out
 
 
 def quality_of(rms_px: float) -> str:

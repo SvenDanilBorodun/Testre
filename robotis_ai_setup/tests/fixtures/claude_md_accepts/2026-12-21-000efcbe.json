@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-21",
+ "reason": "fix round 1 (verify m7): copy_stamp keeps the first source's profile_id when every source names one known framing",
+ "changes": [
+  ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

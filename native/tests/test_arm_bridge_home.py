@@ -46,7 +46,7 @@ def driver():
     return driver.node
 
 
-def go_home(rig, name="/v1/home"):
+def ask_for_home(rig, name="/v1/home"):
     from std_srvs.srv import Trigger
 
     return rig.call(Trigger, name)
@@ -78,7 +78,7 @@ def test_a_refused_glide_calls_no_link_method_and_keeps_torque(tower, where, ask
             rig.until(lambda: rig.states[-1]["message"] == sentence)
             assert rig.states[-1]["state"] == "failed"
         else:
-            answer = go_home(rig, asked_by)
+            answer = ask_for_home(rig, asked_by)
             assert (answer.success, answer.message) == (False, sentence)
         time.sleep(0.2)
         assert rig.asked() == before, "the latch stands: no program moves an arm that no activation has freed"
@@ -118,7 +118,7 @@ def test_a_joint_that_cannot_be_pulled_in_is_judged_at_once(tower):
 def test_the_glide_is_the_driver_s_own_and_one_message(name):
     with rig_at(START) as rig:
         rig.ready()
-        answer = go_home(rig, name)
+        answer = ask_for_home(rig, name)
         assert (answer.success, answer.message) == (True, "")
         what, (names, points, purpose) = rig.asked()[-1]
         assert (what, purpose, len(points)) == ("trajectory", "home", 150)
@@ -137,7 +137,7 @@ def test_a_limp_arm_is_energised_once_and_judged_by_a_new_reading():
         assert rig.call(SetBool, "/v1/set_torque", data=False).success
         rig.until(lambda: rig.bridge.readings.newest.state == "limp")
         before = len(rig.asked())
-        assert go_home(rig).success
+        assert ask_for_home(rig).success
         assert [what for what, _ in rig.asked()[before:]] == ["energise", "trajectory"]
 
 
@@ -149,7 +149,7 @@ def test_without_a_new_reading_there_is_no_glide():
         rig.link.sampling = False
         time.sleep(0.05)
         before = rig.asked()
-        answer = go_home(rig)
+        answer = ask_for_home(rig)
         from edubotics_robot.arm_bridge import driver as library
 
         assert (answer.success, answer.message) == (False, library.agent.MSG_NO_JOINTS)
@@ -206,7 +206,7 @@ def test_whoever_takes_the_rail_ends_the_check_of_the_arrival():
 
     with rig_at(START) as rig:
         rig.ready()
-        assert go_home(rig).success
+        assert ask_for_home(rig).success
         generation = rig.bridge.rail.generation
         ended: list = []
         thread = threading.Thread(target=lambda: ended.append(rig.bridge.home.arrived(generation)))

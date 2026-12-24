@@ -284,6 +284,15 @@ def test_an_arm_link_that_is_gone_ends_the_cloud_run_once(rig):
     rig.row(follower_state="absent", follower_code="armlink_gone", follower_message=texts_de.sentence("armlink_gone"))
 
 
+def test_a_board_that_is_gone_ends_the_cloud_run_once(rig):
+    """Its cable is out: whatever it latched nobody hears before it is back, and until then the page would say „läuft“."""
+    a_run(rig)
+    before, begun = rig.asked(), time.monotonic()
+    rig.link.link_state("lost", "absent", "no_board")
+    ended_once(rig, ours.CLOUD_ARM_LINK_LOST_DE, begun, before)
+    assert rig.state("failed")["message"] == texts_de.sentence("no_board")
+
+
 @pytest.mark.parametrize("latch", IN_A_RUN)
 @pytest.mark.parametrize("lost", ["nothing", "the event"])
 def test_any_latch_in_setpoint_ends_the_cloud_run_once(rig, latch, lost):

@@ -52,5 +52,7 @@ class TowerState:
     def _last_positions(self):
         return list(self._readings.newest.position)
 
-    def _trajectory_executing(self) -> bool:
+    def _moves(self) -> bool:
         return self._readings.newest.state in MOVING
+
+    _trajectory_executing = _moves

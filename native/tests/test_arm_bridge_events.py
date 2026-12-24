@@ -80,6 +80,17 @@ def test_a_notice_is_a_message_and_no_phase(rig):
     assert (phase, error) == (TaskStatus.READY, texts_de.sentence("status_bits", sid=2, error=0x20))
 
 
+def test_a_notice_stands_in_the_protokoll_of_the_page(rig, monkeypatch):
+    from edubotics_robot.arm_bridge import events
+    from edubotics_station import protokoll
+
+    lines: list = []
+    monkeypatch.setattr(events._LOGGER, "warning", lines.append)
+    for code in ("status_bits", "servo_torque_lost", "traj_aborted"):
+        rig.link.say(code)
+    assert len(lines) == 3 and all(line.startswith(protokoll.MARKERS) for line in lines), lines
+
+
 def test_a_code_is_said_once_in_five_seconds_and_another_one_at_once(rig, monkeypatch):
     from edubotics_robot.arm_bridge import events
 
@@ -162,6 +173,34 @@ def test_a_link_that_is_mended_in_time_fails_nothing_and_one_that_is_not_does(ri
     import fake_link
 
     assert rig.state("failed", 4)["message"] == fake_link.sentence("session")
+
+
+def test_a_link_that_goes_from_one_try_to_the_next_is_not_mended(rig):
+    import fake_link
+
+    for _ in range(4):
+        rig.link.link_state("connecting", "absent", "session")
+        time.sleep(0.7)
+    assert rig.states[-1] == {**rig.states[-1], "state": "failed", "message": fake_link.sentence("session")}
+
+
+def test_a_start_that_takes_its_time_is_no_failure():
+    """The arm link looks at every port before it answers: on a slow PC the first word comes after the bridge's."""
+    from bridge_rig import Rig
+    import fake_link
+
+    link = fake_link.FakeLink(START, connects="busy")
+    with Rig(link) as rig:
+        row = rig.row(follower_state="connecting")
+        assert row["follower_message"] == texts_de.sentence("busy")
+        time.sleep(2.5)
+        assert {state["state"] for state in rig.states} == {"idle"} and rig.notices() == []
+        answer = rig.activate()
+        assert (answer.success, answer.message) == (False, texts_de.sentence("busy"))
+        link._begin()
+        rig.row(follower_state="ok", follower_code="ok")
+        rig.ready()
+        assert rig.activate().success
 
 
 def test_a_leader_s_verdict_is_a_row_and_a_leader_that_is_not_there_no_fault(rig):

@@ -24,7 +24,7 @@ START = [0.0, 0.9, 0.9, 0.0, 0.0, 0.3]
 def readings():
     import bridge_rig  # noqa: F401  (the shim first)
     from edubotics_robot.arm_bridge.link_iface import LinkState, Sample
-    from edubotics_robot.arm_bridge.state import Readings
+    from edubotics_robot.arm_bridge.readings import Readings
 
     class Fed(Readings):
         """Fed by hand: ``arrival`` and ``board`` in seconds."""
@@ -68,10 +68,10 @@ def test_a_board_that_begins_anew_gets_a_new_map(readings, what):
 
 
 def test_nothing_else_makes_a_new_map(readings, monkeypatch):
-    from edubotics_robot.arm_bridge import state
+    from edubotics_robot.arm_bridge import readings as module
 
     made: list = []
-    monkeypatch.setattr(state, "ClockMap", lambda whole=state.ClockMap: made.append(1) or whole())
+    monkeypatch.setattr(module, "ClockMap", lambda whole=module.ClockMap: made.append(1) or whole())
     readings.link("ok")
     readings.run(1000.0, 50.0)
     readings.link("ok")                          # the leader came, the follower stayed

@@ -19,7 +19,7 @@ from edubotics_robot.arm_bridge.heartbeat import Heartbeat
 from edubotics_robot.arm_bridge.home import READING_S, Home
 from edubotics_robot.arm_bridge.link_iface import Event, LinkState, Sample
 from edubotics_robot.arm_bridge.rail import Rail
-from edubotics_robot.arm_bridge.state import Readings
+from edubotics_robot.arm_bridge.readings import Readings
 from edubotics_robot.arm_bridge.torque import Power, Services
 from edubotics_robot.arm_bridge.tower_state import TowerState
 from edubotics_runtime import cospin

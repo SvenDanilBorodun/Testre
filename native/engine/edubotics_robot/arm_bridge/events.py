@@ -11,8 +11,9 @@ moment stands in two more places: the arm rows of the System page (``Rows``) and
 
 What is this module's own: a leader that is not there is no fault (owner R6), so its row says it without a sentence. A board
 that restarts says so with ``boot``, which spec B does not show; the sentence is ours, and ``restart_hold``'s takes its place
-when the board found the arm under power. A ``boot`` before the first reading is the bridge meeting the board. A link that
-is ``connecting`` is being mended, a second or less; after ``MENDED_S`` it is a board that is not there.
+when the board found the arm under power. A ``boot`` before the first reading is the bridge meeting the board. A link
+that was there and is ``connecting`` is being mended, a second or less; after ``MENDED_S`` it is a board that is not there,
+and the one it left has stopped a cloud run's arm by itself. Before the first ``ok`` it is a start that takes its time.
 
 A latch is in every reading, its event comes once: the event has the better sentence and comes first, the reading is there
 when the event was lost. Either ends a cloud run, and any but a collision's ends the activation.
@@ -57,7 +58,7 @@ class Events:
         if not sentence_de or now - self._said.get(code, float("-inf")) < SAID_AGAIN_S:
             return
         self._said[code] = now
-        _LOGGER.warning(sentence_de)
+        _LOGGER.warning(sentence_de if sentence_de.startswith("[") else f"[WARNUNG] {sentence_de}")     # protokoll.MARKERS
         communicator = getattr(self._server(), "communicator", None)
         if communicator is not None:             # a page takes a status with an error as a message and nothing more
             communicator.publish_status(status=TaskStatus(phase=TaskStatus.READY, error=sentence_de))
@@ -104,7 +105,8 @@ class Events:
             "leader": ("ok", "") if state.leader == "ok" else (state.code, state.sentence_de) if about_the_leader
             else (NO_LEADER, "")}
         if state.follower == "connecting":
-            self._mending_since = time.monotonic()
+            if before is not None and before.follower == "ok":
+                self._mending_since = time.monotonic()
         else:
             self._mending_since = None
             if state.follower != "ok" and (before is None or before.follower != state.follower or before.code != state.code):
@@ -115,7 +117,7 @@ class Events:
 
     def _lost(self, code: str, sentence_de: str) -> None:
         self.notice(code, sentence_de)
-        self._rail.interrupted(texts_de.CLOUD_ARM_LINK_LOST_DE if code == "armlink_gone" else None)
+        self._rail.interrupted(texts_de.CLOUD_ARM_LINK_LOST_DE)
         self._activation.fail(sentence_de)
 
     def tick(self) -> None:

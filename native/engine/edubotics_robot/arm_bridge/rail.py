@@ -33,7 +33,7 @@ from rclpy.qos import QoSProfile
 from trajectory_msgs.msg import JointTrajectory
 
 from edubotics_robot import texts_de
-from edubotics_robot.arm_bridge.state import JOINT_NAMES
+from edubotics_robot.arm_bridge.readings import JOINT_NAMES
 from edubotics_runtime.logger import Logger
 
 TOPIC = "/leader/joint_trajectory"

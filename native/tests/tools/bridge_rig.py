@@ -68,9 +68,9 @@ class Server(Node):
         self.ends: list = []
         self.rail = self.create_publisher(JointTrajectory, "/leader/joint_trajectory", QoSProfile(depth=10))
         self.sees = True                         # its sensor loop turns
-        threading.Thread(target=self._sensor_loop, daemon=True).start()
+        threading.Thread(target=self._turns, daemon=True).start()
 
-    def _sensor_loop(self) -> None:
+    def _turns(self) -> None:
         while self.context.ok():
             if self.sees:
                 self._sensor_alive_mono = time.monotonic()
@@ -80,7 +80,7 @@ class Server(Node):
         self.on_inference = True
         self._cloud_run = object()
 
-    def _end_inference(self, reason_de="", end_reason="robot_stop", publish=True) -> bool:
+    def _end(self, reason_de="", end_reason="robot_stop", publish=True) -> bool:
         run, self._cloud_run = self._cloud_run, None
         if run is None:
             return False
@@ -92,6 +92,8 @@ class Server(Node):
 
             self.communicator.publish_status(TaskStatus(phase=TaskStatus.READY, error=reason_de))
         return True
+
+    _end_inference = _end
 
 
 class Control:
@@ -127,9 +129,9 @@ class Rig:
         time.sleep(self._node_after_s)
         self.node_at = time.monotonic()
         self.server = Server(self.context)
-        self.executor = MultiThreadedExecutor(num_threads=8, context=self.context)
-        self.executor.add_node(self.server)
-        self._spinning = threading.Thread(target=self._spin, args=(self.executor,), daemon=True, name="spin")
+        self._workers = MultiThreadedExecutor(num_threads=8, context=self.context)
+        self._workers.add_node(self.server)
+        self._spinning = threading.Thread(target=self._spin, args=(self._workers,), daemon=True, name="spin")
         if self._spins:
             self._spinning.start()
         return self

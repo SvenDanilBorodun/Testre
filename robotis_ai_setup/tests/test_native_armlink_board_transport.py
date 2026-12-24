@@ -111,11 +111,16 @@ class OpenRecipe(unittest.TestCase):
                         T.open_serial("COM7")
 
     def test_any_other_open_failure_stays_what_it_was(self):
-        missing = OSError("could not open port 'COM9': FileNotFoundError(2, 'The system cannot find the file')")
-        with mock.patch.dict(sys.modules, {"serial": fake_serial_module(fail=missing)}):
-            with self.assertRaises(OSError) as caught:
-                T.open_serial("COM9")
-        self.assertNotIsInstance(caught.exception, T.PortBusy)
+        """A driver that hangs is a PermissionError to Python as well: no program and no other account holds that port."""
+        missing = "could not open port 'COM9': FileNotFoundError(2, 'The system cannot find the file')"
+        hangs = ("Cannot configure port, something went wrong. Original message: "
+                 "PermissionError(13, 'A device attached to the system is not functioning.', None, 31)")
+        unknown = "could not open port 'COM9': PermissionError(13, 'Das Gerät erkennt den Befehl nicht.', None, 22)"
+        for said in (missing, hangs, unknown):
+            with self.subTest(said), mock.patch.dict(sys.modules, {"serial": fake_serial_module(fail=OSError(said))}):
+                with self.assertRaises(OSError) as caught:
+                    T.open_serial("COM9")
+                self.assertNotIsInstance(caught.exception, T.PortBusy)
 
 
 class NoPyserialNeeded(unittest.TestCase):

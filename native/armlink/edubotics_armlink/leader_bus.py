@@ -43,18 +43,20 @@ def checksum(body: bytes) -> int:
     return (~sum(body)) & 0xFF
 
 
+ANSWER_LATE_S = 0.1                      # one answer may come this much later than REPLY_TIMEOUT_S …
+CHECK_PATIENCE_S = 0.5                  # … and all the answers of one check together
+
+
 class Patience:
-    """What a check may wait beyond ``REPLY_TIMEOUT_S`` for answers a busy PC hands over late: ``LATE_S`` for one, and
+    """What a check may wait beyond ``REPLY_TIMEOUT_S`` for answers a busy PC hands over late: ``ANSWER_LATE_S`` for one, and
     ``left_ns`` for all of them together, which is what bounds the check. Measured on a Mac at a load of 45: 37 of 14 452
     answers came later than 20 ms, the latest after 41, several in a row, and none was lost."""
 
-    LATE_S, WHOLE_S = 0.1, 0.5
-
     def __init__(self):
-        self.left_ns = int(self.WHOLE_S * _NS_PER_S)
+        self.left_ns = int(CHECK_PATIENCE_S * _NS_PER_S)
 
     def for_one_ns(self) -> int:
-        return max(0, min(self.left_ns, int(self.LATE_S * _NS_PER_S)))
+        return max(0, min(self.left_ns, int(ANSWER_LATE_S * _NS_PER_S)))
 
 
 class LeaderBus:
@@ -65,6 +67,7 @@ class LeaderBus:
         self._clock = clock
         self._timeout_ns = int(timeout_s * _NS_PER_S)
         self._buf = bytearray()
+        self._looked_last = False
 
     # ── the one send ───────────────────────────────────────────────────────
     def _send(self, instr: int, sid: int, params: bytes = b"") -> None:
@@ -77,17 +80,21 @@ class LeaderBus:
         if hasattr(port, "reset_input_buffer"):
             port.reset_input_buffer()
         self._buf.clear()
+        self._looked_last = False                       # once for a question: a line that babbles has no end
         self._transport.write(b"\xff\xff" + body + bytes([checksum(body)]))
 
     # ── replies ────────────────────────────────────────────────────────────
     def _status(self, deadline_ns: int):
-        """The next well-formed status packet ``(id, error, params)``, or None by the deadline."""
+        """The next well-formed status packet ``(id, error, params)``, or None by the deadline, after one last look at what
+        lies in the port by then: a program that stood still finds its answer there."""
         while True:
             packet = self._take_packet()
             if packet is not None:
                 return packet
             if self._clock.monotonic_ns() >= deadline_ns:
-                return None
+                if self._looked_last or not self._transport.port.in_waiting:
+                    return None
+                self._looked_last = True
             data, _arrival = self._transport.read_chunk()
             self._buf += data
 

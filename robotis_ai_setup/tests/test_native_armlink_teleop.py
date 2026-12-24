@@ -268,6 +268,7 @@ class EngineEnds(RigCase):
                     self.assertNotEqual(rig.sb.view()["state_name"], "teleop")
                     t = rig.now_s()
                     reads = rig.leader_readings()
+                    self.assertGreater(reads, 10, "the relay read it until now")
                     rig.set_leader_pose(moved(POSE, 0, 0.2))
                     rig.run_for(0.3)
                     self.assertEqual(rig.board_frames("SETPOINT", since_s=t), [], "the relay sends nothing")
@@ -361,6 +362,15 @@ class ASilentLeaderServo(RigCase):
                 self.assertEqual(prep.code, "ok", prep)
                 self.assertGreater(rule.heard, self.REGISTERS + teleop.PREPARE_READS, "it was asked once more")
                 self.assertLess(rig.now_s() - start, 0.5 * C.REQUEST_TIMEOUT_S)
+
+    def test_the_readings_keep_their_distance_after_one_that_was_taken_again(self):
+        """The leader's speed is judged by them: close together, one tick of noise is a leader that moves."""
+        rig = self.rig()
+        rig.leader_bus.add_rule(LeaderSilence(14, self.REGISTERS))
+        before = len(rig.leader_packets())
+        self.assertEqual(rig.engine.teleop_prepare().code, "ok")
+        reads = [p.t_us for p in rig.leader_packets()[before:] if p.instr == fs.SYNC_READ][-teleop.PREPARE_READS:]
+        self.assertGreaterEqual(min(b - a for a, b in zip(reads, reads[1:])), 9_000)
 
     def test_every_servo_may_lose_one_and_the_app_still_hears_in_time(self):
         rig = self.rig()
@@ -911,6 +921,7 @@ class Latches(RigCase):
         self._trigger(rig, "stop_key")
         self.assertEqual(rig.teleop_state(), ("lost", "stop_key"))
         reads = rig.leader_readings()
+        self.assertGreater(reads, 10, "the relay read it until now")
         rig.run_for(0.3)
         self.assertEqual(rig.leader_readings(), reads, "the relay stopped reading the leader")
         self.assertTrue(rig.engine.clear_latch({"stop_key"}).ok)
@@ -1001,6 +1012,7 @@ class EngineSilence(RigCase):
         self.assertAlmostEqual((lost_ns - last_hb_ns) / 1e9, 1.0, delta=0.011)
         self.assertEqual(rig.latch_mask(), 0, "nothing for the board to latch in HOLD")
         reads = rig.leader_readings()
+        self.assertGreater(reads, 10, "the relay read it until now")
         rig.run_for(0.5)
         self.assertEqual(rig.leader_readings(), reads, "the relay stopped reading")
 

@@ -160,6 +160,8 @@ class Seat:
         self.state = OPENING
         self.sentence = ""
         self.is_compressed = True
+        self.first_path = ""                     # where it was when it moved for the first time in this lesson
+        self.has_moved = False                   # and it is not there now
 
     def is_(self, state: str, sentence: Optional[str] = None) -> None:
         """``sentence``: today's bridge's own, instead of the state's."""
@@ -522,8 +524,8 @@ class Bridge(camera_bridge.CameraBridge):
             state, sentence = SILENT, seat.says(SILENT)
         dark = self._lights[worker.role].look(brightness, now)
         if state == STREAMING:
-            sentence = (texts_de.CAPTURE_TOO_DARK_DE if dark else "" if seat.is_compressed
-                        else texts_de.CAPTURE_UNCOMPRESSED_DE).format(role=seat.name_de)
+            sentence = (texts_de.CAPTURE_TOO_DARK_DE if dark else texts_de.CAPTURE_UNCOMPRESSED_DE if not seat.is_compressed
+                        else texts_de.CAPTURE_REBOUND_DE if seat.has_moved else "").format(role=seat.name_de)
         return {"role": seat.role, "state": state, "message": sentence, "fps": round(fps, 1),
                 "dropped": worker.refused + sender.refused + worker.pictures.missed, "dark": dark,
                 "brightness": None if brightness is None else round(brightness)}
@@ -534,6 +536,8 @@ class Bridge(camera_bridge.CameraBridge):
         if state["state"] == OPENING:
             return
         sentence, before = state["message"], told.get(seat.role, "")
+        if sentence == texts_de.CAPTURE_REBOUND_DE.format(role=seat.name_de):
+            sentence = ""                        # the Protokoll has it from the moment it was found
         told[seat.role] = sentence
         line = "[WARNUNG] " + sentence if sentence else "[INFO] " + texts_de.CAPTURE_BACK_DE.format(role=seat.name_de)
         if sentence != before and now - said.get((seat.role, line), float("-inf")) >= SAME_LINE_S:

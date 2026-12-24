@@ -113,6 +113,11 @@ class Ipc(unittest.TestCase):
         as_windows_says_it = mock.Mock(**{"poll.side_effect": BrokenPipeError(109, "The pipe has been ended")})
         with self.assertRaises(EOFError):
             ipc.FrameReader(as_windows_says_it, _clock.SYSTEM, None, ipc.FrameWatch()).read_once(1.0)
+        for call in ("poll", "recv_bytes"):                          # any other error is a fault: exit 4, never a clean end
+            foreign = mock.Mock(**{f"{call}.side_effect": OSError(5, "I/O error")})
+            with self.subTest(call), self.assertRaises(OSError) as caught:
+                ipc.FrameReader(foreign, _clock.SYSTEM, None, ipc.FrameWatch()).read_once(1.0)
+            self.assertNotIsInstance(caught.exception, EOFError)
 
     def test_a_hello_of_another_version_is_answered_and_waited_past(self):
         clock = _clock.FakeClock()

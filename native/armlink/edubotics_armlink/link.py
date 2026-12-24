@@ -76,6 +76,7 @@ import logging
 import math
 import threading
 from typing import Optional
+import weakref
 
 from edubotics_boardproto import _generated as G
 from edubotics_boardproto import arm_spec_gen as spec
@@ -163,7 +164,7 @@ class ArmLink:
         self._state_any = None              # the newest STATE, a partial one too
         self._latch_base = 0               # the latch bits at PREPARE, less every bit cleared since (MAJOR-1)
         self._boot_id = None
-        self._boot_of = {}                  # board client → its newest EVENT boot (Received), also before attach
+        self._boot_of = weakref.WeakKeyDictionary()   # board client → its newest EVENT boot (Received), also before attach
         self._sent_boot_id = None           # the boot_id the engine last heard EVENT boot of
         # the leader
         self._leader: Optional[L.LeaderLink] = None if leader_scan is None else leader_scan.leader
@@ -230,7 +231,7 @@ class ArmLink:
             # board's boot event arrives.
             self._teleop_cmd_pending = self._on_cmd_id = 0
             self._latch_base = 0
-            boot = self._boot_of.get(client)
+            boot = None if client is None else self._boot_of.get(client)
             if boot is not None:
                 self._boot_id = boot.boot_id
         if boot is not None:
@@ -303,7 +304,8 @@ class ArmLink:
         self._session = True
         self._send_link_state()
         self._send_teleop_state()
-        boot = self._boot_of.get(self._client)
+        client = self._client
+        boot = None if client is None else self._boot_of.get(client)
         if boot is not None:
             self._send_boot(boot)                  # before the first sample of its boot_id (FX-A6)
 
@@ -655,27 +657,26 @@ class ArmLink:
 
     def _leader_lost(self, exc, link) -> None:
         """The port of ``link`` failed. Relay, PREPARE and the look can meet the same dead port: the first one says it, and
-        a leader found again meanwhile is none of theirs."""
+        a leader found again meanwhile is none of theirs. Decided and told in one hold; only then is the port let go, and
+        with that the scan may find a leader again: nothing said here comes after it."""
         with self._lock:
             if self._leader is not link:
                 return
-            self._leader = None
+            self._leader = self._leader_reading = None
             self._leader_state = "lost"
-            self._leader_reading = None
+            self._lose("leader_lost")
+            self.outbound.put("I_EVENT", ipc.armlink_event("leader_lost", self._clock.monotonic_ns()))
+            self._send_link_state("leader_lost")
+            self._leader_state = "absent"
         log.warning("the leader's port failed: %s", exc)
         if self._leader_scan is not None:
             self._leader_scan.leader = link
             self._leader_scan.lost()                       # closes the bus, event leader_lost
-        elif link is not None:
+        else:
             try:
                 link.bus.close()
             except OSError:
                 pass
-        self._lose("leader_lost")
-        self.outbound.put("I_EVENT", ipc.armlink_event("leader_lost", self._clock.monotonic_ns()))
-        self._send_link_state("leader_lost")
-        with self._lock:
-            self._leader_state = "absent"
 
     # ── the supervisor's timers ────────────────────────────────────────────
     def poll(self, now_ns: int) -> Optional[int]:
@@ -945,12 +946,14 @@ class ArmLink:
                 verdict = L.fingerprint(link.bus, asked=asked)
                 readings, times, last, beyond = [], [], None, 0
                 if verdict.code == "ok":
-                    start = self._clock.monotonic_ns()
-                    for i in range(T.PREPARE_READS):
-                        wait = start + i * int(T.PREPARE_PERIOD_S * _NS_PER_S) - self._clock.monotonic_ns()
+                    due, period = self._clock.monotonic_ns(), int(T.PREPARE_PERIOD_S * _NS_PER_S)
+                    for _ in range(T.PREPARE_READS):
+                        wait = due - self._clock.monotonic_ns()
                         if wait > 0:
                             self._sleep(wait / _NS_PER_S)
                         last = asked.sample(self._clock)
+                        # The leader's speed is judged by these: after one that was taken again the next keeps its distance.
+                        due = max(due, last.request_mono_ns if last.request_mono_ns >= due + period else 0) + period
                         ticks = mapping.follower_ticks(last.ticks)
                         action = mapping.radians(ticks)
                         self._publish_leader(last, action)

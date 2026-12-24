@@ -344,7 +344,7 @@ def test_a_start_ends_the_page_s_preview_and_refuses_another_one(tmp_path):
     adapter = with_cameras(tmp_path, TOWER)
     with Station(tmp_path, capture_process=adapter) as station:
         camera = camera_named(station, "1080P")
-        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": camera["path"], "role": "scene"}]})[0] == 200
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{**camera, "role": "scene"}]})[0] == 200
         with preview(station, camera["path"]) as client, Tier(station).ingest as ingest:
             parts(client, 1)
             station.stage.order(robot={"ingest_port": ingest.port})
@@ -389,7 +389,7 @@ def test_a_capture_process_that_dies_costs_a_gap_and_nothing_else(tmp_path):
     adapter = with_cameras(tmp_path, TOWER)
     with Station(tmp_path, capture_process=adapter) as station, Tier(station).ingest as ingest:
         camera = camera_named(station, "1080P")
-        station.ask("POST", "/cameras/roles", {"cameras": [{"path": camera["path"], "role": "scene"}]})
+        station.ask("POST", "/cameras/roles", {"cameras": [{**camera, "role": "scene"}]})
         station.stage.order(robot={"ingest_port": ingest.port})
         station.ask("POST", "/environment/start", {})
         ingest.wait_for(1, 20)
@@ -408,7 +408,7 @@ def entry_of(station: Station, role: str) -> dict:
 
 
 def give(station: Station, **cameras: dict) -> tuple:
-    return station.ask("POST", "/cameras/roles", {"cameras": [{"path": camera["path"], "role": role} for role, camera in cameras.items()]})
+    return station.ask("POST", "/cameras/roles", {"cameras": [{**camera, "role": role} for role, camera in cameras.items()]})
 
 
 def next_capture_process(station: Station) -> None:
@@ -480,8 +480,10 @@ def test_two_that_were_swapped_are_nobody_s_until_the_student_says_so(tmp_path):
         station.ask("POST", "/environment/stop", {})
         next_capture_process(station)
         wait_until(lambda: capture()["code"] == roles.UNSURE)
-        assert {camera["path"] for camera in station.ask("GET", "/cameras/scan")[1]["cameras"]} == {one["path"], two["path"]}
-        assert give(station, scene=two, gripper=one)[0] == 200, "by their pictures: each is under the other's link"
+        now = {camera["path"]: camera for camera in station.ask("GET", "/cameras/scan")[1]["cameras"]}
+        assert set(now) == {one["path"], two["path"]}
+        assert give(station, scene=two, gripper=one) == (409, {"ok": False, "message": station_texts.CAMERAS_CHANGED_DE}), "the list of before"
+        assert give(station, scene=now[two["path"]], gripper=now[one["path"]])[0] == 200, "by their pictures: each is under the other's link"
         wait_until(lambda: capture()["ok"])
         assert ingest.frames == []
         station.ask("POST", "/environment/start", {})
@@ -534,11 +536,37 @@ def test_a_choice_of_a_camera_that_was_changed_since_the_page_showed_it_is_refus
         assert station.kit.read().camera_roles == [] and adapter.stage.seen("opens") == []
 
 
+@pytest.mark.parametrize("second", [{"name": "second"}, WRIST], ids=["two of one model", "the V1's two"])
+def test_a_list_that_is_older_than_the_station_s_is_no_choice(tmp_path, second):
+    """Two cameras changed sockets, and another window, or this one, has searched since. What is saved is what somebody saw in
+    THEIR list, never what is under its links by now: the scene showed the other one."""
+    adapter = with_cameras(tmp_path, TOWER, second)
+    with Station(tmp_path, capture_process=adapter) as station, Tier(station).ingest as ingest:
+        station.kit.change(wrist_camera=True)
+        old = station.ask("GET", "/cameras/scan")[1]["cameras"]
+        for name in ("tower", second["name"]):
+            adapter.stage.do("pull", name)
+        time.sleep(1.5)                                      # a look
+        adapter.stage.do("plug", "tower", 2)
+        adapter.stage.do("plug", second["name"], 1)
+        new = wait_until(lambda: listed if len(listed := station.ask("GET", "/cameras/scan")[1]["cameras"]) == 2 else None)
+        one_new = next(camera for camera in new if camera["path"] != old[1]["path"])
+        for picked in ({"scene": old[0], "gripper": old[1]}, {"scene": old[0]}, {"scene": one_new, "gripper": old[1]}):
+            assert give(station, **picked) == (409, {"ok": False, "message": station_texts.CAMERAS_CHANGED_DE})
+        assert station.kit.read().camera_roles == []
+        station.ask("GET", "/cameras/scan")                  # another window searches, and nothing has moved: no reason to refuse
+        by_socket = {camera["path"].split("&0&")[-1][:4]: camera for camera in new}
+        assert give(station, scene=by_socket["0002"], gripper=by_socket["0001"])[0] == 200
+        station.stage.order(robot={"ingest_port": ingest.port})
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        assert ingest.wait_for(1)[0].jpeg == fake_pc.picture("tower") and ingest.wait_for(0)[0].jpeg == fake_pc.picture(second["name"])
+
+
 def test_a_lesson_that_begins_while_a_choice_is_looked_at_keeps_its_cameras(tmp_path):
     """The list takes its time; the arm does not wait for it. What the page shows is what is recorded."""
     with Station(tmp_path) as station:
         station.ask("GET", "/cameras/scan")
-        assert give(station, scene={"path": "cam-a"})[0] == 200
+        assert give(station, scene={"path": "cam-a", "arrived": "11"})[0] == 200
         ask = station.supervisor.ask_capture
 
         def slowly(event, answered_by, **fields):
@@ -547,7 +575,7 @@ def test_a_lesson_that_begins_while_a_choice_is_looked_at_keeps_its_cameras(tmp_
             assert station.supervisor.ask("start").result(30).outcome == supervisor.STARTED
             return answer
         station.supervisor.ask_capture = slowly
-        assert give(station, scene={"path": "cam-b"}) == (409, {"ok": False, "message": station_texts.STOP_FIRST_DE})
+        assert give(station, scene={"path": "cam-b", "arrived": "12"}) == (409, {"ok": False, "message": station_texts.STOP_FIRST_DE})
         assert entry_of(station, "scene")["path"] == station.stage.wait_for("capture", "bridge_start")[-1]["roles"][0]["path"] == "cam-a"
 
 
@@ -561,7 +589,7 @@ def test_a_pc_without_media_foundation_says_so_on_every_route(tmp_path):
             "ok": False, "code": "media_feature_pack", "message": texts_de.CAPTURE_NO_MEDIA_DE}
         station.front.front.system_api._cameras = {"x": kit_state.camera_of("x", "of an earlier scan", 1, "alone")}
         assert station.ask("GET", "/cameras/preview?device=x") == said
-        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "x", "role": "scene"}]}) == said
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "x", "arrived": "1", "role": "scene"}]}) == said
         station.kit.change(camera_roles=[entry("x", "scene")])
         assert station.ask("POST", "/scene-camera-profile", {"profile": "tower_v1"}) == said
         assert station.ask("POST", "/environment/start", {})[0] == 200
@@ -571,7 +599,7 @@ def test_a_probe_that_was_cut_off_judges_nothing(tmp_path):
     with Station(tmp_path, capture={"reason_de": "abgebrochen", "stopped": True}) as station:
         station.ask("GET", "/cameras/scan")
         before = station.kit.change(camera_roles=[entry("cam-a", "scene")], scene_camera_profile="tower_v1")
-        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "role": "scene"}]}) == (
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "arrived": "12", "role": "scene"}]}) == (
             409, {"ok": False, "message": "abgebrochen", "scene_camera_profile": "tower_v1"})
         assert station.kit.read() == before
 

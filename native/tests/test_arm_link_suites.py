@@ -27,7 +27,7 @@ import unit_test_partition as partition  # noqa: E402
 
 MODULES = [name for name in partition.all_modules(str(SUITE)) if name.startswith(partition.TIMED)]
 AT_ONCE = 2                      # as in native-tests: half of the runner's four processors
-ONE_MODULE_S = 900.0           # the slowest, test_native_armlink_teleop: 54 s (run 51604829693)
+ONE_MODULE_S = 900.0           # the slowest, test_native_armlink_teleop: 78 s (run 51608759306)
 NOT_ON_WINDOWS = {
     "test_native_armlink_ipc.IpcRealProcess.test_a_half_frame_ends_it_with_exit_4":
         "a Windows pipe hands over whole messages, so a frame cannot stop in its middle; what a cut-off message does there is "

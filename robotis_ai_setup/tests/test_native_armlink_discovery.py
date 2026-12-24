@@ -375,6 +375,14 @@ class ACableThatGoesWhileItIsAsked(DiscoveryCase):
                     self.assertEqual(result.follower_code, "no_board")
         self.fail("it was never found")
 
+    def test_the_scan_asks_the_next_port_when_one_goes(self):
+        for name in ("COM4", "COM5"):
+            self.world.add_adapter(name, leader_bus())
+        self.world.pull("COM4", after_writes=5)
+        scan = D.LeaderScan(owned=lambda: [], ports=self.world.ports, opener=self.world.open, clock=self.world.clock)
+        self.assertEqual(scan.poll().device, "COM5")
+        self.assertEqual(self.world.open_now(), ["COM5"])
+
     def test_the_scan_for_a_leader_goes_on(self):
         self.world.add_adapter("COM4", leader_bus())
         scan = D.LeaderScan(owned=lambda: [], ports=self.world.ports, opener=self.world.open, clock=self.world.clock)

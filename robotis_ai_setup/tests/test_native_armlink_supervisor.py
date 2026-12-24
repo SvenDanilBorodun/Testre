@@ -16,11 +16,13 @@ JUMP a newer motion command overtook (``ok``, ``detail`` 1: no code, no sentence
 
 from __future__ import annotations
 
+import gc
 import os
 import sys
 import threading
 import time
 import unittest
+import weakref
 from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -101,6 +103,43 @@ class Rediscovery(RigCase):
         self.assertTrue(rig.engine.energise().ok, "the new client serves the engine")
 
 
+    def test_a_client_whose_board_was_unplugged_is_forgotten(self):
+        """Else each pulled cable leaves one behind, 14 KB with all it knew (the long run, 2026-12-24)."""
+        rig = self.rig(leader_pose=None, rediscover=lambda rig: D.FollowerLink(
+            "follower-sim", *(lambda client, result: (client, result.hello_ack))(*rig.new_port_client())))
+        gone = []
+        for _ in range(3):
+            old = rig.board
+            gone.append(weakref.ref(old))
+            rig.port.failed = True
+            rig.run_until(lambda: rig.board is not old, limit_s=8.0)
+            rig.run_for(0.2)
+            del old
+        self.assertEqual([event.code for event in rig.events].count("boot"), 1, "the same board, told once")
+        gc.collect()
+        self.assertEqual([ref() for ref in gone], [None] * 3)
+
+    def test_a_pc_without_an_arm_has_an_arm_link_all_the_same(self):
+        """As it starts there: nothing found, the app says hello and hears why."""
+        arm_links_end, apps_end = ipc.in_process_pair(blocking=False)
+        core, states = K.ArmLink(arm_links_end), []
+        self.addCleanup(core.close)
+        core.attach_follower(None, None, "no_board")
+        core.attach_leader(None)
+
+        def both_go_on():
+            app.pump_io()
+            core.read_ipc()
+            core.run_requests()
+            core.flush_outbound()
+        app = C.ArmLinkClient.from_connection(apps_end, threads=False, pump=both_go_on,
+                                              on_link_state=lambda *state: states.append(state))
+        self.assertTrue(app.connect().ok)
+        both_go_on()
+        app.pump_io()
+        self.assertEqual(states, [("absent", "absent", "no_board")])
+        self.assertEqual(app.energise().code, "no_board")
+
     def test_the_failed_port_is_let_go_before_the_search(self):
         """A port belongs to one opener at a time. One that failed and is still there (a write that got stuck, an error of
         its driver) would refuse the arm link's own search for as long as the arm link had it open."""
@@ -117,6 +156,16 @@ class Rediscovery(RigCase):
         rig.port.failed = True
         rig.run_for(4.5)
         self.assertEqual(open_at_the_search, [False] * 3)
+
+    def test_a_port_that_will_not_close_does_not_keep_it_from_the_search(self):
+        searched = []
+        rig = self.rig(leader_pose=None, rediscover=lambda rig: searched.append(rig.now_s()))
+        rig.run_for(0.2)
+        rig.port.close = mock.Mock(side_effect=OSError("the device was removed"))
+        rig.port.failed = True
+        rig.run_for(4.5)
+        self.assertEqual(len(searched), 3)
+        self.assertTrue(rig.port.close.called)
 
 
 class ReplugDuringTheHandover(RigCase):
@@ -286,24 +335,50 @@ class Leader(RigCase):
                 self.assertEqual(asked, [(fs.PING, spec.LEADER_SERVO_IDS[0])] * 5, "one PING every two seconds")
 
     def test_two_who_meet_the_dead_port_lose_the_leader_once(self):
-        """The look and a PREPARE at the same moment. The slower one must not throw away the leader found meanwhile."""
-        for found_again in (False, True):
-            with self.subTest(found_again=found_again):
-                rig = self.rig()
-                rig.run_for(0.1)
-                dead, new = rig.link.leader, D.LeaderLink("leader-sim-2", mock.Mock())
+        """Two of the look, the relay and a PREPARE at the same moment. The slower one, whichever it is, must not throw away
+        the leader found meanwhile."""
+        for slower, call in (("the look", "ping"), ("a PREPARE", "ping"), ("the relay", "sync_read")):
+            for found_again in (False, True):
+                with self.subTest(slower, found_again=found_again):
+                    rig = self.rig()
+                    if slower == "the relay":
+                        self.assertTrue(rig.engine.teleop_prepare().result.ok)
+                    rig.run_for(0.1)
+                    dead, new = rig.link.leader, D.LeaderLink("leader-sim-2", mock.Mock())
 
-                def while_it_waited(_sid):
-                    rig.link._leader_lost(OSError("removed"), dead)  # noqa: SLF001 - the PREPARE's side of it
-                    if found_again:
-                        rig.link.attach_leader(new)
-                    raise OSError("removed")
+                    def while_it_waited(*_args):
+                        rig.link._leader_lost(OSError("removed"), dead)          # noqa: SLF001 - the faster one
+                        if found_again:
+                            rig.link.attach_leader(new)
+                        raise OSError("removed")
 
-                with mock.patch.object(dead.bus, "ping", while_it_waited):
-                    rig.run_until(lambda: rig.link.leader is not dead, limit_s=3.0)
-                rig.run_for(0.1)
-                self.assertIs(rig.link.leader, new if found_again else None)
-                self.assertEqual([e.code for e in rig.events].count("leader_lost"), 1)
+                    with mock.patch.object(dead.bus, call, while_it_waited):
+                        if slower == "a PREPARE":
+                            self.assertEqual(rig.engine.teleop_prepare().code, "leader_absent")
+                        rig.run_until(lambda: rig.link.leader is not dead, limit_s=3.0)
+                    self.assertIs(rig.link.leader, new if found_again else None)
+                    self.assertEqual([e.code for e in rig.events].count("leader_lost"), 1)
+
+    def test_a_leader_found_while_its_loss_is_being_told_is_there(self):
+        """The scan is quick and the one who tells the loss is held up: the app hears „lost“ before „found“, and the arm
+        link's own word stays true (the check's M1)."""
+        rig = self.rig()
+        rig.run_for(0.1)
+        dead, new = rig.link.leader, D.LeaderLink("leader-sim-2", mock.Mock())
+        scan = mock.Mock(poll=lambda: None)
+
+        def closed():                                                # from here on a scan may find it
+            rig.link.attach_leader(new)
+            rig.link.outbound.put("I_EVENT", ipc.armlink_event("leader_ok", rig.now_ns()))
+        scan.lost = closed
+        rig.link.set_leader_scan(scan)
+        rig.link._leader_lost(OSError("a write got stuck"), dead)     # noqa: SLF001
+        rig.run_for(0.1)
+        self.assertEqual([e.code for e in rig.events][-2:], ["leader_lost", "leader_ok"])
+        self.assertEqual([state[1] for state in rig.link_states][-2:], ["lost", "ok"])
+        rig.link._send_link_state()                                   # noqa: SLF001 - the next one, whatever brings it
+        rig.run_for(0.1)
+        self.assertEqual((rig.link_states[-1][1], rig.link.leader), ("ok", new))
 
     def test_a_leader_without_power_is_not_lost_by_that(self):
         rig = self.rig()

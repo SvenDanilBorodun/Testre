@@ -12,6 +12,7 @@ of the PC's USB ports is ours. ``serial_line`` says what carries the bytes on ea
 from __future__ import annotations
 
 import multiprocessing
+import os
 from pathlib import Path
 import sys
 import threading
@@ -192,12 +193,15 @@ def test_a_cable_pulled_in_a_motion_and_put_back(bench):
 
 @pytest.mark.windows
 def test_the_machine_s_own_port():
-    """A serial driver of Windows itself, where the machine has one: GitHub's runner does (a 16550 of its virtual machine,
-    nobody at the other end). What the pipe above only claims is asked there: the opener's recipe, a port that is taken, a
-    read that runs out of time, a rate the driver refuses."""
+    """A serial driver of Windows itself: GitHub's runner has a port (a 16550 of its virtual machine, nobody at the other
+    end). What the pipe above only claims is asked there: the opener's recipe, a port that is taken, a read that runs out of
+    time, a rate the driver refuses. It writes to the port and pulses EN, which restarts an arm's board: so only as the proof's
+    user on GitHub's machine, and on no USB port there either."""
     from serial.tools import list_ports
 
-    names = [port.device for port in list_ports.comports()]
+    if "EDUBOTICS_PROOF_USER" not in os.environ:
+        pytest.skip("it writes to a serial port: on the proof's own machine alone")
+    names = [port.device for port in list_ports.comports() if port.vid is None]
     if not names:
         pytest.skip("this machine has no serial port of its own")
     slow = 115_200                                  # a 16550's; it refuses the board's two million
@@ -225,10 +229,11 @@ def test_a_port_that_is_open_is_busy(bench):
     second = bench.station()
     assert second.links[-1] == ("absent", "absent", "port_busy")
     station.child.kill()
-    end = time.monotonic() + WITHIN_S
-    while time.monotonic() < end:
+    begun = time.monotonic()
+    while time.monotonic() - begun < WITHIN_S:
         third = bench.station()
         if third.links[-1][0] == "ok":
+            print(f"the port was free again within {time.monotonic() - begun:.1f} s, an arm link's start included")
             return
         time.sleep(0.2)
     pytest.fail(f"{third.links[-1]} {third.child.said}")
